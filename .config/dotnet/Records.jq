@@ -149,8 +149,9 @@ def meant: . as $record | if .meaning != null then . else .meaning = (first($rec
     | $holder.parameters[] | select(.path == $when.path) | .cases[] | select(.name == $when.case) | .meaning // empty) // null) end;
 
 def limits: .member as $member | .shape as $shape
-    | if $shape.type == "uint" or ($shape.form | IN("quantity", "float", "share", "vector", "whole") | not) or ($member.least == null and $member.most == null) or ($member.least == -2147483648 and $member.most == 2147483647) then empty
-      else "Range(\($member.least | bound($shape.quantity) // "double.NegativeInfinity"), \($member.most | bound($shape.quantity) // "double.PositiveInfinity"))",
+    | if $shape.type == "uint" or ($shape.form | IN("quantity", "float", "share", "vector", "whole") | not) then empty
+      else (if ($member.least == null and $member.most == null) or ($member.least == -2147483648 and $member.most == 2147483647) then empty
+            else "Range(\($member.least | bound($shape.quantity) // "double.NegativeInfinity"), \($member.most | bound($shape.quantity) // "double.PositiveInfinity"))" end),
           (if $member.usual_least == null then empty else "Usual(\($member.usual_least | bound($shape.quantity)), \($member.usual_most | bound($shape.quantity)))" end) end;
 
 def record($firsts): . as $record | (.name | bare) as $name | [properties] as $properties | [.presets[]? | look($record.name)] as $looks
