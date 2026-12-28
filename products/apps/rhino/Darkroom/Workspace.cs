@@ -233,7 +233,7 @@ internal sealed record Workspace(
             CompareSide.Plain => Picture.Frame.IsSome,
             CompareSide.Prior => Picture.RegisteredPrevious.IsSome,
             CompareSide.Look look => Picture.Frame.IsSome && Looks.FindStack(look.Id).IsSome,
-            CompareSide.Model model => Picture.LiveViewport == Some(model.Viewport),
+            CompareSide.Model model => Picture.Viewer.Exists(viewer => viewer.Viewport == model.Viewport),
             CompareSide.Channel channel => Picture.Frame.Exists(frame => frame.Channels.Exists(held => held == channel.Source)),
         };
 

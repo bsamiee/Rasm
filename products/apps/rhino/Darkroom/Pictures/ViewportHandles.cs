@@ -106,11 +106,11 @@ internal static class ViewportHandles {
                 && (session.Hidden || ((session.Tool != PanelInterface.Files || !ProofRows.HasProof(state, session)) && !state.ShowsSheet)))))
             .Map(session => {
                 bool bare = session.Hidden || view.CornerHeld;
+                bool lighting = !bare && session.Tool == PanelInterface.Render && !state.RenderingPreview
+                    && SceneLighting.InModel(workspace.Document) && SceneLighting.Focused(state).IsSome;
                 return view.ViewportComparison.Filter(_ => !bare).Match(
-                    Some: styles => ComparisonStrip.Shown(workspace, styles).IfNone(Widget.Empty),
+                    Some: styles => ComparisonStrip.Shown(workspace, styles).IfNone(Widget.Empty) + (lighting ? SceneLighting.Handles(workspace) : Widget.Empty),
                     None: () => {
-                        bool lighting = !bare && session.Tool == PanelInterface.Render && !state.RenderingPreview
-                            && SceneLighting.InModel(workspace.Document) && SceneLighting.Focused(state).IsSome;
                         Widget picture = state.Picture.Frame.Filter(_ => view.CornerHeld || (view.CameraPlayback.IsNone && !lighting
                                 && (session.Tool != PanelInterface.Views || !view.ShowViewport)
                                 && (session.Tool != PanelInterface.Picture || !state.ShowingModel || view.Tool.IsSome || view.Proof.IsSome)))
@@ -229,7 +229,7 @@ internal static class ViewportHandles {
                 from print in state.Picture.Prints.Find(entry.Id)
                 from stack in entry.Stack(state.Looks, state.Stack).ToOption()
                 let camera = print.Camera
-                let behind = state.Picture.LiveCamera.Exists(live => camera.Sheet.Plane.DistanceTo(live.Pose.Frame.Origin) < 0d)
+                let behind = state.Picture.Viewer.Exists(viewer => camera.Sheet.Plane.DistanceTo(viewer.Camera.Pose.Frame.Origin) < 0d)
                 select new WidgetPart(new CameraPicture(camera, entry.Id, (print, stack), size =>
                     PictureCache.Of(state.Document).Kept(state.Document, print.Source, KeptSize.Picture, frame => RenderPicture.Shown(state, frame, new PictureKind.Graded(stack))(size))) {
                     Projection = new PictureProjection.Standing(),

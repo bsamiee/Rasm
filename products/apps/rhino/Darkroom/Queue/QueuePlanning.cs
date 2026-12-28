@@ -70,7 +70,7 @@ internal static class QueuePlanning {
         View overview = new View.Flex(PhysicalAxis.Vertical, [PanelLayout.Rule,
             summary,
             new View.Flex(PhysicalAxis.Horizontal, [
-                PanelLayout.Line(styleLabel, PanelLayout.Button(workspace.Picture.LiveStyle.Map(static mode => mode.Name).IfNone(styleLabel), chooseStyle, styleLabel))
+                PanelLayout.Line(styleLabel, PanelLayout.Button(workspace.Picture.LiveStyle.IfNone(styleLabel), chooseStyle, styleLabel))
                     .Stretched(PhysicalAxis.Horizontal),
                 PanelLayout.Button(Wording.Write(LocalText.Culture, "Views.CompareStyles"), ViewportComparison.Open(workspace), icon: Overlays.IconFor("Compare")),
             ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal),

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Darkroom.Grading;
@@ -122,10 +123,11 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     public Option<GradedFrame> Previous { get; init; }
     public Gamut Working { get; init; } = Gamut.StandardRgb;
     public Option<CameraView> LiveCamera { get; init; }
-    internal Option<(string Name, float Left, float Width)> LiveRegion { get; init; }
-    public Option<string> LiveCameraName => LiveRegion.Map(static region => region.Name).Filter(static name => !string.IsNullOrWhiteSpace(name));
-    internal Option<ViewportStyleChoice> LiveStyle { get; init; }
-    public Option<Guid> LiveViewport { get; init; }
+    public Option<string> LiveCameraName { get; init; }
+    public Option<string> LiveStyle { get; init; }
+
+    [Description("Viewport that shows the picture: the one whose styles are compared, else one that stands at the camera of the picture, else the active one")]
+    public Option<(Guid Viewport, CameraView Camera)> Viewer { get; init; }
     public Option<DocumentStamp> SceneStamp { get; init; }
     internal (long Model, long Cameras) PlanRevision { get; init; }
     internal HashMap<Guid, long> PlanPorts { get; init; }
@@ -152,7 +154,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
            where (long)prior.Pixels.Width * now.Pixels.Height == (long)prior.Pixels.Height * now.Pixels.Width && now.Matches(prior, tolerances)
            select previous;
 
-    public bool Walking(Tolerances tolerances) => Frame.Exists(frame => LiveCamera.Exists(live => !live.Pose.Matches(frame.Camera.Pose, tolerances)));
+    public bool Walking(Tolerances tolerances) => Frame.Exists(frame => Viewer.Exists(viewer => !viewer.Camera.Pose.Matches(frame.Camera.Pose, tolerances)));
 
     public Fin<GradedFrame> RequiredFrame => Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(Frame)));
 
@@ -195,10 +197,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         Atom<long> revisions = Atom(0L);
         Atom<(long Model, long Cameras)> plan = Atom((Model: 0L, Cameras: 0L));
         Atom<HashMap<Guid, long>> ports = Atom(HashMap<Guid, long>());
-        Atom<long> styleVersion = Atom(0L);
-        Atom<Option<(Guid Viewport, long Version, ViewportStyleChoice Mode)>> style = Atom(Option<(Guid Viewport, long Version, ViewportStyleChoice Mode)>.None);
-        HostEvent<Unit> styles = (Viewports.ModeSwitched.In(doc).Signal() + DisplayModes.Changed.Signal()).PerTurn()
-            .Choose(_ => Some(styleVersion.Swap(static version => version + 1))).Signal();
+        HostEvent<Unit> styles = (Viewports.ModeSwitched.In(doc).Signal() + DisplayModes.Changed.Signal()).PerTurn().Signal();
         HostEvent<Unit> model = (DocumentEvents.ModelChanged(doc) + DocumentEvents.PropertiesChanged.In(doc).Signal()).PerTurn()
             .Choose(_ => Some(plan.Swap(static revision => (revision.Model + 1, revision.Cameras)))).Signal();
         HostEvent<Unit> cameras = NamedTable.Catalog(NamedViewState.Table, SnapshotState.Table).Marks
@@ -247,6 +246,14 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             => Held(comparison, previous, static (prior, kept) => prior.Kept == kept, kept =>
                 Scopes.Acquired(KeptFrames.Find(doc, kept, KeptSize.Picture)).Map(frame => (Kept: kept, Frame: frame)))
                 .Map(static found => found.Bind(static prior => prior.Frame));
+
+        IO<Option<(Guid Viewport, CameraView Camera)>> Viewing(Option<(Guid Viewport, CameraView Camera)> active, Option<ViewportComparison> styles, Option<GradedFrame> frame, Tolerances tolerances) {
+            bool Shows((Guid Viewport, CameraView Camera) viewer)
+                => styles.Match(Some: held => viewer.Viewport == held.ViewportId,
+                    None: () => frame.ForAll(graded => viewer.Camera.Pose.Matches(graded.Camera.Pose, tolerances)));
+            return active.ForAll(Shows) ? IO.pure(active)
+                : CameraSource.Read(doc, new ViewportSet.Every(ViewTypeFilter.All, Details: true)).Map(seen => seen.Find(Shows) || active);
+        }
 
         IO<DocumentMark> watchScene =
             from opened in DocumentMark.Since(doc)
@@ -298,31 +305,24 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from sceneMark in Held(scene, Conversions.Present(shown.ViewportComparison.IsSome || shown.ComparedModel.IsSome, unit),
                 static (_, _) => true, _ => watchScene)
             from stamp in sceneMark.Traverse(static mark => mark.Stamp).As()
+            from followed in cache.Follow(stamp)
             from tolerances in Tolerances.Read(doc)
             from active in live.Read
-            let version = styleVersion.Value
-            from liveStyle in active.Traverse(current => style.Value.Filter(rating => rating.Viewport == current.Viewport && rating.Version == version)
-                .Map(rating => IO.pure(Some(rating.Mode))).IfNone(() => ViewportComparison.CurrentOf(doc, new ViewportTarget.Id(current.Viewport))
-                    .Bind(found => style.SwapIO(_ => Some((current.Viewport, version, found.Mode))).Map(_ => Some(found.Mode)))
-                    | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<ViewportStyleChoice>.None)))).As()
             let result = picture.IfNone(static () => new PictureReading(None))
+            from viewer in Viewing(active, shown.ViewportComparison, result.Frame, tolerances)
             from projection in IO.lift(() => (
                 Sheets: result.Frame.Map(graded => Sheeted(doc, graded.Camera.Sheet)).IfNone(HashMap<Key, Transform>()),
-                Region: from current in active
-                        from viewPort in Optional(doc.Views.ActiveView)
-                        where viewPort.ActiveViewportID == current.Viewport
-                        let local = viewPort.ActiveViewport
-                        let bounds = local.Bounds
-                        let width = (float)viewPort.MainViewport.Bounds.Width
-                        where width > 0f && bounds.Width > 0
-                        select (local.Name, local.Id == viewPort.MainViewport.Id ? 0f : bounds.Left / width, bounds.Width / width))).OnMainThread
+                Live: Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewport).Filter(port => active.Exists(current => current.Viewport == port.Id)).Map(static port => {
+                    using DisplayModeDescription? style = port.DisplayMode;
+                    return (port.Name, Style: Optional(style?.LocalName));
+                }))).OnMainThread
             select result with {
                 Sheets = projection.Sheets,
                 Previous = previous,
                 LiveCamera = active.Map(static current => current.Camera),
-                LiveRegion = projection.Region,
-                LiveStyle = liveStyle.Flatten(),
-                LiveViewport = active.Map(static current => current.Viewport),
+                LiveCameraName = projection.Live.Map(static port => port.Name).Filter(static name => !string.IsNullOrWhiteSpace(name)),
+                LiveStyle = projection.Live.Bind(static port => port.Style),
+                Viewer = viewer,
                 SceneStamp = stamp,
                 PlanRevision = plan.Value,
                 PlanPorts = ports.Value,

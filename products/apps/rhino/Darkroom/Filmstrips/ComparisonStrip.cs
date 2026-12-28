@@ -138,7 +138,7 @@ internal static class ComparisonStrip {
     }
 
     public static Option<Widget> Shown(WidgetState<Workspace> workspace, ViewportComparison styles)
-        => from camera in workspace.Value.Picture.LiveCamera.Filter(_ => styles.Stands(workspace.Value))
+        => from camera in workspace.Value.Picture.Viewer.Filter(_ => styles.Stands(workspace.Value)).Map(static viewer => viewer.Camera)
            from theme in workspace.Theme
            from drawn in Drawn(workspace, camera, Scope(styles.Session.IfNone(styles.ViewportId), styles.Page),
                Candidates(workspace.Value, styles, theme.Motion, Some(camera)), styles.Filling)
@@ -153,10 +153,9 @@ internal static class ComparisonStrip {
         return new PictureBands(scope, camera, bands) {
             Unavailable = (Wording.Write(LocalText.Culture, "Strip.Loading"), Wording.Write(LocalText.Culture, "Strip.Unavailable")),
             Filling = filling.Map(fill => fill.Id.Under(scope)),
-            Over = from viewer in picture.LiveCamera
+            Over = from viewer in picture.Viewer
                    from tolerance in picture.Tolerance
-                   select (viewer, tolerance),
-            Region = picture.LiveRegion.Map(static region => (region.Left, region.Width)).IfNone((0f, 1f)),
+                   select (viewer.Camera, tolerance),
             Chosen = Some(s_chosen),
         }.In(workspace);
     }

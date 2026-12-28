@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using System.Threading.Channels;
@@ -55,6 +56,7 @@ internal sealed class PictureCache : IDisposable {
         new ConcurrentLruBuilder<(Guid, long, EffectChain, Guid), PictureDifference>().WithCapacity(Capacity).Build();
     private readonly Ref<Option<Owned<(ComparisonPage Page, CancellationToken Token)>>> _active =
         Ref(Option<Owned<(ComparisonPage, CancellationToken)>>.None);
+    private readonly Atom<Option<DocumentStamp>> _scene = Atom(Option<DocumentStamp>.None);
     private readonly Channel<Unit> _displaying = Channel.CreateBounded<Unit>(1);
     private readonly Channel<Unit> _reading = Channel.CreateBounded<Unit>(1);
     private int _disposed;
@@ -82,11 +84,17 @@ internal sealed class PictureCache : IDisposable {
         => Used(key, () => render().Map(static texture => new Rendered(texture, None)),
             static picture => IO.lift(() => picture.Texture.Retain().ToFin(Errors.Cancelled)));
 
+    [Description("Names the scene comparisons show now. A capture still waiting for an earlier one is given up, so views keep up with a light that is dragged")]
+    internal IO<Unit> Follow(Option<DocumentStamp> scene) => _scene.SwapIO(_ => scene).Map(unit);
+
     internal IO<TextureLease> GetOrCapture(CaptureKey key, Func<IO<TextureLease>> capture)
-        => use(Lease(_captures, key, () => capture().Bind(texture => IO.lift(() => Drop(_captures, old => old.Comparison == key.Comparison
-                && old.Capture.Mode == key.Capture.Mode
-                && old.Appearance.Exists(stale => key.Appearance.Exists(stale.Precedes)))) >> Trim(_captures, texture).Map(texture))
-            .Uninterrupted.OnMainThread, key.Comparison))
+        => use(Lease(_captures, key, () => (
+                from wanted in IO.lift(() => guard<Error>(key.Comparison.IsNone || _scene.Value.ForAll(scene => scene == key.Scene), () => Errors.Cancelled).ToFin())
+                from texture in capture()
+                from dropped in IO.lift(() => Drop(_captures, old => old.Comparison == key.Comparison && old.Capture.Mode == key.Capture.Mode
+                    && (old.Scene != key.Scene || old.Appearance.Exists(stale => key.Appearance.Exists(stale.Precedes)))))
+                from trimmed in Trim(_captures, texture)
+                select texture).Uninterrupted.OnMainThread, key.Comparison))
             .Bind(static held => IO.lift(() => held.Value.Retain().ToFin(Errors.Cancelled))).Bracket();
 
     internal IO<T> Film<T>(PictureKey key, Func<IO<(TextureLease Texture, PictureDifference Reach)>> render, Func<TextureLease, PictureDifference, IO<T>> read)

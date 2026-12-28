@@ -279,7 +279,7 @@ internal static class ViewRows {
             from pictured in print.Traverse(stored => IO.lift(workspace.Run.Grade(current, workspace.Looks, workspace.Stack))
                 .Map(grade => (stored.Kept, Grade: grade))).As()
             from camera in print.Bind(static stored => stored.Camera).Match(Some: IO.pure, None: () => current.Camera(workspace.Document, moment))
-            from stood in Land(workspace.Document, camera, workspace.Picture.LiveViewport)
+            from stood in Land(workspace.Document, camera, workspace.Picture.Viewer.Map(static viewer => viewer.Viewport))
             from selected in Workspace.Write(workspace.Document, held => Located(workspace, held, current, moment, pictured) with {
                 ShowViewport = print.IsNone && (showViewport || held.ShowViewport),
             })
