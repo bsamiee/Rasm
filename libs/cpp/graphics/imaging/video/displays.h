@@ -13,8 +13,19 @@ enum {
     display_group_lanes = 32,
     display_reduced_columns = 256,
     display_reduced_rows = 1024,
-    display_constant_halo_axis = 0
+    display_line_limit = 8192,
+    display_field_limit = 16,
+    display_constant_halo_axis = 0,
+    display_constant_scanned = 1
 };
+
+// --- [RASTER]
+
+typedef struct SUBJECT(form) imaging_raster_lines {
+    uint32_t count PARAMETER(parameter_unit_one, 0U, display_line_limit, "Lines that hold the picture");
+    uint32_t fields PARAMETER(parameter_unit_one, 0U, display_field_limit, "Passes that draw them in turn, 2 for an interlaced picture, 0 or 1 for a progressive one") USUAL(1.0F, 2.0F);
+    uint32_t first PARAMETER(parameter_unit_one, 0U, 15U, "Line the first pass starts on, 1 where the lower field of an interlaced picture comes first") USUAL(0.0F, 1.0F);
+} imaging_raster_lines;
 
 // --- [MASK]
 
@@ -103,10 +114,7 @@ typedef struct SUBJECT(age) Display_magnet {
 } Display_magnet;
 
 typedef struct SUBJECT(form) Display_beam {
-    uint32_t lines PARAMETER(
-        parameter_unit_one, 0U, 8192U, "Lines the beam draws down the picture, 0 for a display of cells. A signal that reaches the tube decides them, with their fields and the rate");
-    uint32_t fields PARAMETER(parameter_unit_one, 0U, 16U, "Passes the beam takes over a picture, 2 where it is interlaced") USUAL(1.0F, 2.0F);
-    uint32_t first PARAMETER(parameter_unit_one, 0U, 15U, "Line its first pass starts on, 1 where the lower field of an interlaced picture comes first") USUAL(0.0F, 1.0F);
+    imaging_raster_lines lines MEANING("Lines the beam draws, none for a display of cells. A signal that reaches the tube decides them and the rate");
     packed_float2 overscan PARAMETER(parameter_unit_one, -1.0F, 10.0F, "Share of the face the beam sweeps past its edges, -1 collapsed to a line or a dot") LANES("across", "down") USUAL(-0.1F, 0.1F);
     packed_float2 spot PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Diameter of the beam at 5% of its peak, for the faintest and for white light") LANES("faintest", "white") USUAL(0.0001F, 0.003F);
     packed_float2 red PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Landing error of the red beam at the middle of the face") LANES("right", "down") USUAL(-0.002F, 0.002F);
@@ -207,6 +215,7 @@ typedef struct SUBJECT(form) Display_view {
     uint32_t refresh SUPPLIED("Pictures shown since the start, which dither over frames counts");
 } Display_view;
 
+static_assert(sizeof(imaging_raster_lines) == 12U && alignof(imaging_raster_lines) == 4U);
 static_assert(sizeof(Display_aperture) == 36U && alignof(Display_aperture) == 4U);
 static_assert(sizeof(Display_layout) == 612U && alignof(Display_layout) == 4U);
 static_assert(sizeof(Display_primaries) == 32U && alignof(Display_primaries) == 4U);
@@ -224,6 +233,23 @@ static_assert(sizeof(Display_projection) == 40U && alignof(Display_projection) =
 static_assert(sizeof(imaging_display) == 1044U && alignof(imaging_display) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline uint32_t imaging_raster_fields(const imaging_raster_lines lines) { return lines.fields > 1U ? lines.fields : 1U; }
+
+MEANING("Faces of a wall, side by side and above each other") static inline simd_uint2 imaging_display_faces(const Display_wall wall) {
+    const simd_uint2 faces = {wall.columns > 1U ? wall.columns : 1U, wall.rows > 1U ? wall.rows : 1U};
+    return faces;
+}
+
+MEANING("Faces a picture is spread over, side by side and above each other") static inline simd_uint2 imaging_display_pictures(const Display_wall wall) {
+    const simd_uint2 faces = imaging_display_faces(wall);
+    const simd_uint2 pictures = {wall.repeated != 0U ? 1U : faces.x, wall.repeated != 0U ? 1U : faces.y};
+    return pictures;
+}
+
+MEANING("Meters from a lit point to the light its faceplate turns back, 0 for a face without one") static inline float imaging_display_halo_radius(const Display_glass glass) {
+    return glass.thickness > 0.0F && glass.index > 1.0F ? 2.0F * glass.thickness / PRECISE(sqrt)(glass.index * glass.index - 1.0F) : 0.0F;
+}
 
 #ifndef __METAL_VERSION__
 
@@ -484,21 +510,15 @@ static inline auto aimed(const float2 turns) -> metal::float3x3 {
     return {point, float2(metal::length(across.slope), metal::length(down.slope)), -metal::normalize(ray), normal, pixel.y / output.y, blur};
 }
 
-static inline auto halo_radius(const Display_glass glass) -> float { return 2.0F * glass.thickness / metal::sqrt(glass.index * glass.index - 1.0F); }
-
 // --- [WALLS]
 
-static inline auto faces(const Display_wall wall) -> uint2 { return metal::max(uint2(wall.columns, wall.rows), 1U); }
-
-static inline auto pictures(const Display_wall wall) -> uint2 { return wall.repeated != 0U ? uint2(1U) : faces(wall); }
-
 static inline auto wall_index(const Display_face face, const Display_wall wall, const float2 point) -> uint2 {
-    const float2 count = float2(faces(wall));
+    const float2 count = float2(imaging_display_faces(wall));
     return uint2(metal::clamp(metal::floor(point / (float2(face.size) + float2(wall.gap)) + 0.5F * count), 0.0F, count - 1.0F));
 }
 
 [[gnu::always_inline]] static inline auto wall_face(const Display_face face, const Display_wall wall, const uint2 at) -> Wall_face {
-    const float2 count = float2(faces(wall));
+    const float2 count = float2(imaging_display_faces(wall));
     const float2 size = face.size;
     const float2 pitch = size + float2(wall.gap);
     const float2 index = float2(at);
@@ -572,7 +592,7 @@ struct Raster {
     Display display;
     float2 load;
 
-    auto swept() const -> float2 { return metal::max(1.0F + float2(display->beam.overscan) + display->beam.swelling * load, 1.0F / float(display->beam.lines)) * float2(display->screen.face.size); }
+    auto swept() const -> float2 { return metal::max(1.0F + float2(display->beam.overscan) + display->beam.swelling * load, 1.0F / float(display->beam.lines.count)) * float2(display->screen.face.size); }
 
     auto gathered() const -> float {
         const float2 gain = float2(display->screen.face.size) / swept();
@@ -607,9 +627,9 @@ struct Raster {
         const float2 size = screen->face.size;
         const Footprint seen = sight.footprint(screen->face, view);
         const float height = metal::max(seen.extent.y, FLT_EPSILON * size.y);
-        const float lines = float(display->beam.lines);
-        const uint passes = metal::max(display->beam.fields, 1U);
-        const float behind = float(passes - display->beam.first % passes);
+        const float lines = float(display->beam.lines.count);
+        const uint passes = imaging_raster_fields(display->beam.lines);
+        const float behind = float(passes - display->beam.lines.first % passes);
         const float pitch = swept().y / lines;
         const float limit = brightest(view);
         const float place = seen.center.y - 0.5F * (size.y - swept().y);
@@ -771,7 +791,7 @@ template <typename Display, typename Light, typename Glow, typename Surface>
     const float2 center = view.center;
     const Display_face flat = with<&Display_face::curvature>(face, packed_float2(0.0F));
     const auto direct = [&] {
-        const float2 count = float2(faces(wall));
+        const float2 count = float2(imaging_display_faces(wall));
         const float tall = count.y * (face.size[1] + wall.gap[1]) - wall.gap[1];
         const Wall_face shown = wall_face(face, wall, metal::any(count > 1.0F) ? wall_index(face, wall, sighted(flat, tall, view, center, pixel, output).point) : uint2(0U));
         const Sight sight = sighted(face, tall, view, center - shown.center, pixel, output);

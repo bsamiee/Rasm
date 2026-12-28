@@ -94,7 +94,8 @@ auto resized(Plan& plan, Resource picture, const imaging_resizing& resizing, con
         return same ? output.source == scheduling_source_caller : changes(axis);
     }) | std::ranges::to<std::vector>();
     const bool colored = resizing.numbers == 0U && !same;
-    const auto between = plane(format_ceiling(output.format) > 0.0F ? scheduling_format_rgba16_float : scheduling_format_rgba32_float, output.extent[0], resizing.rows);
+    const auto rows = plane(format_ceiling(output.format) > 0.0F ? scheduling_format_rgba16_float : scheduling_format_rgba32_float, output.extent[0], resizing.rows);
+    const auto between = output.step == scheduling::stands_whole ? scheduling::standing_whole(rows) : rows;
     return std::ranges::fold_left(steps, picture, [&](Resource held, const Resized_axis& axis) {
         const bool last = &axis == &steps.back();
         const auto breadth = static_cast<float>(axis.texels) / static_cast<float>(axis.whole);

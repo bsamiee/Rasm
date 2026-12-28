@@ -322,14 +322,13 @@ template <typename Layer>
     const float2 size = face.size;
     const display::Mask mask{&machine->screen, display::No_tile{}};
     const display::Raster raster{machine, float2(0.0F)};
-    const bool scanned = machine->beam.lines > 0U;
+    const bool scanned = machine->beam.lines.count > 0U;
     const float2 sweep = scanned ? raster.swept() : size;
     const auto place_of = [&](const float2 share) { return site.bounds.xy + share * site.bounds.zw; };
     const auto within = [](const float2 share) { return metal::all(share == metal::saturate(share)); };
     const auto glow = [&](const float2 point, const display::Wall_face shown) {
         const float2 share = shown.place((point / sweep + 0.5F) * size);
-        const float deviation = face.glass.thickness > 0.0F && face.glass.index > 1.0F ? M_SQRT1_2_F * display::halo_radius(face.glass) : 0.0F;
-        const float2 spread = deviation / shown.span * site.bounds.zw;
+        const float2 spread = M_SQRT1_2_F * imaging_display_halo_radius(face.glass) / shown.span * site.bounds.zw;
         const auto softened = [&] { return at.soft(place_of(share), metal::float2x2(float2(spread.x, 0.0F), float2(0.0F, spread.y))).rgb; };
         return within(share) ? (scanned ? raster.gathered() : 1.0F) * softened() : float3(0.0F);
     };
