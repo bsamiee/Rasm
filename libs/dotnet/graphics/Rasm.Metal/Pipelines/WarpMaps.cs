@@ -148,7 +148,7 @@ internal static class WarpMaps {
             center = stroke.Center, travel = stroke.Travel, radius = stroke.Radius, pressure = stroke.Pressure, turn = (float)stroke.Turn.Radians, falloff = stroke.Falloff,
         };
 
-    private static Picture Brushwork(Seq<BrushStroke> strokes, Picture input)
+    internal static Picture Brushwork(Seq<BrushStroke> strokes, Picture input)
         => new KernelRun(KernelRecord.Kernel(new Warp_brushwork { count = (uint)strokes.Count }, ShaderFunction.ImagingWarpStrokes) with {
             Reads = [KernelResource.Unbound, KernelResource.Unbound, KernelRows.Of<Warp_stroke>([.. strokes.Map(Stroke)])],
             Constants = [((int)InternalMetalTypes.warp_constant_freezing, 0u)],

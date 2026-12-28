@@ -9,7 +9,6 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Print;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Video;
 using Rasm.Imaging.Warping;
@@ -383,7 +382,6 @@ internal sealed class PictureGraph {
             Picture.Positional positional => positional.Operation switch {
                 PositionalOperation.Unpremultiply when positional.Input is Picture.Positional { Operation: PositionalOperation.Premultiply } paired => Digest(paired.Input),
                 PositionalOperation.EdgeSource { Channel: var channel } when channel == EdgeChannel.Color => Digest(positional.Input),
-                Screening screening => PixelKernels.Positional(screening, positional.Input).Bind(step => Lower(positional, new Work.FusedChain(positional.Input, Straight(positional.Input, [step])))),
                 var operation => PixelKernels.Positional(operation, positional.Input).Bind(step => Lower(positional, new Work.FusedChain(positional.Input, [step]))),
             },
             Picture.Filtered filtered => Lower(filtered, Filtering.Plan(filtered)),

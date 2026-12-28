@@ -8,7 +8,6 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Print;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
 
@@ -118,7 +117,6 @@ internal static class PixelKernels {
                 lens = new Lens { projection = depth.Lens.Parameters(), focus = depth.Focus.Optics(depth.Lens) },
                 zone = new Vector2((float)depth.Zone.Before.Meters, (float)depth.Zone.Behind.Meters), strength = depth.Strength,
             }),
-            Screening screening => Impressions.Encode(screening),
             PositionalOperation.Reciprocal => new KernelRecord(ShaderFunction.Reciprocal),
         };
 

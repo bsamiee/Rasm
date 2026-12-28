@@ -1,54 +1,127 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Warping;
 using Rasm.Traversals;
 
 namespace Rasm.Imaging.Print;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public enum PrintStage {
+    [Description("Gray plates before any screen, trapped, grown and curved, four to a plane")] Separations,
+    [Description("Screened plates before the press, as the distance in pixels to the edge of a mark, below 0 where they print")] Plates,
+    [Description("Share of each pixel under each ink, then the mean film")] Impressions,
+    [Description("Height of the ink over the bare sheet in meters")] Relief,
+    [Description("Bare sheet without a plate: height and slope, place on the flat sheet, stains")] Stock,
+    [Description("Printed sheet without a lamp: reflectance, relief, specular with roughness, transmission")] Surface,
+    [Description("Printed sheet in the light it hangs in")] Proof,
+}
+
+[Description("Part of a sheet a picture shows, its middle in meters from the middle of the sheet")]
+public sealed record SheetView(PixelExtent Extent, float TexelSize, Vector2 Center = default) {
+    internal Vector2 Size => Extent.Point(Vector2.One) * TexelSize;
+
+    public Fin<SheetView> Part(Rectangle window)
+        => PixelExtent.Validated(window.Width, window.Height).Map(size => new SheetView(size, TexelSize,
+            Center + new Vector2(window.Left + window.Right - Extent.Width, window.Top + window.Bottom - Extent.Height) * (0.5f * TexelSize)));
+}
+
+[Description("What a sheet turns back and how it stands, which another lamp can light and another sheet can lie on")]
+public sealed record SheetSurface(
+    [property: Description("Linear color with coverage in alpha")] Picture Reflectance,
+    [property: Description("Height in meters, slope across and down, and coverage")] Picture Relief) {
+    [Description("Light the face mirrors straight on, then its roughness")] public Option<Picture> Specular { get; init; }
+    [Description("Light it passes from behind, then the share of metal in its face")] public Option<Picture> Transmission { get; init; }
+}
+
+[Description("What a sheet lies on")]
+public readonly union SheetGround(PrintedSheet, SheetSurface) {
+    public SheetSurface Under(SheetView view)
+        => this switch {
+            PrintedSheet sheet => (sheet with { Window = view }).Surface,
+            SheetSurface surface => surface,
+        };
+}
+
 [Description("Fixed marks a print head sets one by one")]
 public sealed record Rasterizing(Print_raster Marks, Plate_diffusion Diffusion);
 
-public enum PrintStage { Separations, Plates, Impressions, Relief, Surface, Proof }
-
-public sealed record PrintedSheet(Picture Picture, PrintProcess Process, Paper_sheet Paper, PixelExtent Extent, float TexelSize) {
+[Description("A picture printed on paper. The picture covers the whole printed size, given in meters")]
+public sealed record PrintedSheet(Picture Picture, PixelExtent Pixels, Vector2 Size, PrintProcess Process, PaperSheet Paper) {
+    private const float TexelsToARow = 8f;
     private static readonly PixelContent s_values = new PixelContent.Values();
 
-    [Description("Size of the whole sheet in pixels and the place in it where the drawn window starts")]
-    public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+    internal static PrintedSheet Of(Picture input, EffectContext context, float texel, PrintProcess process, PaperSheet paper) {
+        Vector2 size = context.Extent.Point(Vector2.One) * texel;
+        Vector2 origin = context.Window.Map(static held => new Vector2(held.Origin.X, held.Origin.Y)).IfNone(Vector2.Zero);
+        return new(input.Converted(context.Encoding, ColorMetadata.LinearSrgb.Encoding), context.Extent, size, process, paper) {
+            Middle = (origin - context.Canvas.Point(Vector2.One) / 2f) * texel + size / 2f,
+        };
+    }
 
-    [Description("Part of the sheet the picture, its artwork and its bends cover, in meters from the middle of the sheet. The drawn window where left out")]
-    public Option<(Vector2 Middle, Vector2 Size)> Area { get; init; }
+    [Description("Middle of the picture in meters from the middle of the sheet")]
+    public Vector2 Middle { get; init; }
+
+    [Description("Part and scale of the sheet to draw, the picture at its own pixels where left out. Parts of one sheet join without a seam")]
+    public Option<SheetView> Window { get; init; }
+
+    public SheetView View => Window.IfNone(() => new SheetView(Pixels, Size.X / Pixels.Width, Middle));
 
     [Description("Pictures of four channels each for the plates that print artwork, all of one size")]
     public Seq<Picture> Artwork { get; init; }
 
-    public int Rounds { get; init; } = 6;
+    [Description("Times the grains of a screen push each other apart")]
+    [Range(1, 32)] public int Rounds { get; init; } = 6;
+
+    [Description("Print head that sets fixed marks in place of the plates' screens")]
     public Option<Rasterizing> Raster { get; init; }
-    public Option<Picture> Bends { get; init; }
+
+    [Description("Picture whose dark parts print first in every cell, in place of the drawn mark")]
     public Option<Picture> ScreenPicture { get; init; }
+
+    [Description("Shifts the rows of a screen follow, meters across in red and down in green")]
+    public Option<Picture> Bends { get; init; }
+
+    [Description("Heights of the bare stock in meters over the drawn part")]
     public Option<Picture> Relief { get; init; }
-    public Seq<Photocopier> Copies { get; init; }
-    public Option<Scanned_sheet> Scan { get; init; }
+
+    [Description("What the sheet lies on, a pile of its own stock where left out")]
+    public Option<SheetGround> Ground { get; init; }
+
     public Viewing_lamp Lamp { get; init; }
 
-    // --- [PLACES]
+    // --- [FORM]
 
-    public Vector2 Center => Window.Map(held => new Vector2(held.Origin.X, held.Origin.Y) + (Across(Extent) - Across(held.Extent)) / 2f).IfNone(Vector2.Zero) * TexelSize;
+    [Description("Strokes drawn along the form, which lead the rows of plates that follow one. The picture leads where nothing else does")]
+    public Seq<BrushStroke> Strokes { get; init; }
 
-    public (Vector2 Middle, Vector2 Size) Covered => Area.IfNone(() => (Center, Across(Extent) * TexelSize));
+    [Description("Positions of the surface the picture shows, whose bends lead where no stroke does")]
+    public Option<Picture> Positions { get; init; }
 
-    private PixelExtent Toned
-        => Area.Map(held => Vector2.Max(Vector2.Round(held.Size / TexelSize), Vector2.One))
-            .Map(static size => PixelExtent.Validated(int.CreateSaturating(size.X), int.CreateSaturating(size.Y)).ThrowIfFail()).IfNone(Extent);
+    [Description("Normal map that leads where neither strokes nor positions say anything")]
+    public Option<Picture> Normals { get; init; }
 
-    private static Vector2 Across(PixelExtent extent) => new(extent.Width, extent.Height);
+    [Description("Directions the rows run along, none where every row is straight")]
+    public Option<Picture> Form
+        => Process.FormPitch.Map(Picture (pitch) => {
+            float row = pitch * Pixels.Width / Size.X;
+            float scale = float.Min(1f, TexelsToARow / row);
+            PixelExtent grid = PixelExtent.Validated(int.Max(1, (int)float.Ceiling(Pixels.Width * scale)), int.Max(1, (int)float.Ceiling(Pixels.Height * scale))).ThrowIfFail();
+            return new Picture.Generated(grid, new Printing.Form(Strokes, Positions.Map(held => (Structure_source.positions, Fitted(held))).ToSeq()
+                + (Normals.ToSeq() + Seq(Picture)).Map(held => (Structure_source.picture, Fitted(held))), 0.5f * row * scale));
+
+            Picture Fitted(Picture guide) => grid == Pixels ? guide : new Picture.Filtered(guide, new ImageFilter.Scale(grid, Sampling.Lanczos));
+        });
 
     // --- [PICTURES]
 
@@ -56,17 +129,23 @@ public sealed record PrintedSheet(Picture Picture, PrintProcess Process, Paper_s
 
     public Picture Proof => At(PrintStage.Proof);
 
-    public Picture Form => new Picture.Generated(Extent, new Printing.SheetRelief(this));
+    public SheetSurface Surface
+        => new(Plane(PrintStage.Surface, 0), Plane(PrintStage.Surface, 1)) { Specular = Plane(PrintStage.Surface, 2), Transmission = Plane(PrintStage.Surface, 3) };
 
-    public (Picture Reflectance, Picture Relief, Picture Transmission) Surface => (Plane(PrintStage.Surface, 0), Plane(PrintStage.Surface, 1), Plane(PrintStage.Surface, 2));
+    [Description("Bare sheet with its folds and wear, before any plate")]
+    public (Picture Relief, Picture Place, Picture Stains) Stock => (Plane(PrintStage.Stock, 0), Plane(PrintStage.Stock, 1), Plane(PrintStage.Stock, 2));
 
-    internal Picture Solved => new Picture.Generated(Toned, new Printing.Tones(this));
-
-    internal Picture Original => Copies.Fold(Picture, (held, copier) => new Picture.Generated(Toned, new Printing.Copied(held, copier)));
+    public Picture Captured(SheetCapture capture) => capture.Of(Plane(PrintStage.Surface, 0), View.Extent, View.Size, Plane(PrintStage.Surface, 1));
 
     private Picture Plane(PrintStage stage, int index) => new Picture.Generated(Drawn(stage), new ProceduralField.Slice(At(stage), index));
 
-    private PixelExtent Drawn(PrintStage stage) => stage is PrintStage.Separations ? Toned : Extent;
+    private PixelExtent Drawn(PrintStage stage) => stage is PrintStage.Separations ? Pixels : View.Extent;
+
+    [Description("How far a picture of one part has to go past it, none where the whole picture or sheet decides")]
+    internal Option<EffectReach> Reach
+        => Process.FormPitch.IsSome || Raster.IsSome || !Paper.Level
+            ? None
+            : new EffectReach(int.CreateSaturating(float.Ceiling(Process.Reach(Middle.Length() + 0.5f * Size.Length()) / View.TexelSize)) + 4);
 
     // --- [PLATES]
 
@@ -95,7 +174,7 @@ public sealed record PrintedSheet(Picture Picture, PrintProcess Process, Paper_s
     private IO<Seq<PixelFrame>> Dots(Rectangle region, PixelExtent plate, Plate_setter setter, IRenderer renderer, Seq<Picture> labels) {
         int count = Process.Plates.Count;
         int first = region.X / 8;
-        int bytes = (region.Right + 7) / 8 - first;
+        int bytes = (plate.Width + 7) / 8 - first;
         int rows = renderer.Largest.Height / count;
         return from size in IO.lift(PixelExtent.Validated(region.Width, region.Height))
                from strips in toSeq(Enumerable.Sequence(region.Top, region.Bottom - 1, rows)).MapM(top =>
