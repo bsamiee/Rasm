@@ -85,7 +85,7 @@ struct Bead_course {
 // --- [COURSES]
 
 static inline auto coursed(const Dual<2> across, const float pitch, const float tread, const float fall, const float swell) -> Dual<2> {
-    return Repeated_section<Bead_course>{{tread, fall / pitch, swell / pitch}, 0.0F, 1.0F}(across / pitch) * pitch;
+    return Repeated<Profile<Bead_course>>{{{tread, fall / pitch, swell / pitch}}}(across / pitch) * pitch;
 }
 
 static inline auto terraced(const Dual<2> across, const float layer, const float incline, const float bulge) -> Dual<2> {
