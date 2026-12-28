@@ -146,22 +146,19 @@ auto opened(const Library& library, const mesh_body& mesh, const mesh_raster& ra
 }
 
 }
-}
 
-// --- [INTERFACE]
-
-auto material_atlas_create(
+extern "C" auto material_atlas_create(
     const material_library* library, const mesh_body* mesh, const mesh_raster* raster, material_atlas* _Nullable* _Nonnull atlas, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
-    return graphics::materials::answered(data::outcomes::borrowed(error), contain([&]() -> std::expected<void, Failure> {
-        return on_device(*library)
-            .and_then([&](const graphics::materials::Library& held) { return graphics::materials::opened(held, *mesh, *raster); })
-            .transform([&](std::unique_ptr<material_atlas> made) { *atlas = made.release(); });
+    return answered(data::outcomes::borrowed(error), contain([&]() -> std::expected<void, Failure> {
+        return on_device(*library).and_then([&](const Library& held) { return opened(held, *mesh, *raster); }).transform([&](std::unique_ptr<material_atlas> made) { *atlas = made.release(); });
     }));
 }
 
-auto material_atlas_domain_read(const material_atlas* atlas) noexcept -> material_domain { return atlas->domain; }
+extern "C" auto material_atlas_domain_read(const material_atlas* atlas) noexcept -> material_domain { return atlas->domain; }
 
-auto material_atlas_destroy(material_atlas* _Nullable atlas) noexcept -> void { const std::unique_ptr<material_atlas> held{atlas}; }
+extern "C" auto material_atlas_destroy(material_atlas* _Nullable atlas) noexcept -> void { const std::unique_ptr<material_atlas> held{atlas}; }
+
+}
 
 #pragma clang assume_nonnull end

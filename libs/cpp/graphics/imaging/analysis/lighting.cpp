@@ -582,23 +582,21 @@ auto planned(const imaging_lighting& lighting, const scheduling_request& request
 
 }
 
-}
-
 #pragma clang assume_nonnull end
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_lighting_plan(const imaging_lighting* lighting, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated(
-        [&] { return graphics::imaging::accepted(*lighting, *request).transform([&] { return graphics::imaging::planned(*lighting, *request); }); }, storage, size, refusal);
+    return scheduling::stated([&] { return accepted(*lighting, *request).transform([&] { return planned(*lighting, *request); }); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_light_read(const imaging_lighting* lighting, const float* readings, const float* facings, imaging_light* light) noexcept -> void {
     constexpr auto lanes = 4UZ;
     const auto table = data::outcomes::borrowed(readings, lanes * measured_columns * imaging_light_row_count);
     const auto faces = data::outcomes::borrowed(facings, lanes * imaging_light_facing_side * imaging_light_facing_side);
-    const auto pi = graphics::imaging::half_turn;
-    *light = graphics::imaging::read(table, imaging_light_row_whole).weight > 0.0F
-                 ? graphics::imaging::answered(*lighting, table, faces)
-                 : imaging_light{.direction = {0.0F, 0.0F, 1.0F}, .turn_spread = pi, .height_spread = 0.5F * pi, .size_spread = 0.5F * pi};
+    *light = read(table, imaging_light_row_whole).weight > 0.0F
+                 ? answered(*lighting, table, faces)
+                 : imaging_light{.direction = {0.0F, 0.0F, 1.0F}, .turn_spread = half_turn, .height_spread = 0.5F * half_turn, .size_spread = 0.5F * half_turn};
+}
+
 }

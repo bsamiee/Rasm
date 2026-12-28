@@ -189,17 +189,16 @@ auto planned(const imaging_jpeg_history& history, const scheduling_request& requ
 
 }
 
-}
+// --- [INTERFACE]
 
-// --- [EXPORTED]
-
-extern "C" auto imaging_codec_measurement_type() noexcept -> const field_type* { return &graphics::imaging::measurement; }
+extern "C" auto imaging_codec_measurement_type() noexcept -> const field_type* { return &measurement; }
 
 extern "C" auto imaging_codec_plan(const imaging_codec* clip, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::accepted(*clip, *request).transform([&] { return graphics::imaging::planned(*clip, *request); }); }, storage, size, refusal);
+    return scheduling::stated([&] { return accepted(*clip, *request).transform([&] { return planned(*clip, *request); }); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_jpeg_plan(const imaging_jpeg_history* history, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated(
-        [&] { return graphics::imaging::accepted(*history, *request).transform([&] { return graphics::imaging::planned(*history, *request); }); }, storage, size, refusal);
+    return scheduling::stated([&] { return accepted(*history, *request).transform([&] { return planned(*history, *request); }); }, storage, size, refusal);
+}
+
 }

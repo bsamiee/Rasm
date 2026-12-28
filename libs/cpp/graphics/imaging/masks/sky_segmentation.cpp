@@ -74,12 +74,10 @@ auto planned(const imaging_sky& sky, const scheduling_request& request) -> std::
 
 }
 
-}
-
 #pragma clang assume_nonnull end
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
 extern "C" auto imaging_sky_plan(const imaging_sky* sky, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*sky, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*sky, *request); }, storage, size, refusal);
+}
+
 }

@@ -182,8 +182,6 @@ auto rendered(double peak, const metal_working_gamut& limit) -> Aces_rendering {
 
 }
 
+extern "C" auto imaging_aces_rendering_for(float peak, metal_working_gamut limit) noexcept -> Aces_rendering { return rendered(peak, limit); }
+
 }
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-extern "C" auto imaging_aces_rendering_for(float peak, metal_working_gamut limit) noexcept -> Aces_rendering { return graphics::imaging::rendered(peak, limit); }

@@ -359,10 +359,10 @@ auto planned(const imaging_mosaic& work, const scheduling_request& request) -> s
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_mosaic_plan(const imaging_mosaic* mosaic, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(graphics::imaging::placed(*mosaic, *request), *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(placed(*mosaic, *request), *request); }, storage, size, refusal);
+}
+
 }

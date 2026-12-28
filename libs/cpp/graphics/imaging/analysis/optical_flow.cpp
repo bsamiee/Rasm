@@ -185,15 +185,15 @@ auto planned(const Imaging_frame_between& between, const scheduling_request& req
 
 }
 
-}
-
-// --- [PLANS]
+// --- [INTERFACE]
 
 extern "C" auto imaging_flow_plan(const Imaging_flow* flow, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*flow, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*flow, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_frame_between_plan(const Imaging_frame_between* between, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*between, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*between, *request); }, storage, size, refusal);
+}
+
 }

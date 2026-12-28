@@ -165,10 +165,8 @@ auto planned(const viewport_model& model, const scheduling_request& request) -> 
 
 }
 
+extern "C" auto viewport_model_plan(const viewport_model* model, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return scheduling::stated([&] { return planned(*model, *request); }, storage, size, refusal);
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-extern "C" auto viewport_model_plan(const viewport_model* model, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::viewport::planned(*model, *request); }, storage, size, refusal);
 }

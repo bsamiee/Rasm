@@ -1801,8 +1801,8 @@ auto answered(std::optional<const material_error* _Nullable&> error, std::expect
     return status;
 }
 
-}
+// --- [INTERFACE]
 
-auto material_error_destroy(const material_error* _Nullable error) noexcept -> void {
-    std::default_delete<const graphics::materials::Told_error>{}(static_cast<const graphics::materials::Told_error*>(error));
+extern "C" auto material_error_destroy(const material_error* _Nullable error) noexcept -> void { std::default_delete<const Told_error>{}(static_cast<const Told_error*>(error)); }
+
 }

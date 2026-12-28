@@ -68,13 +68,11 @@ auto planned(const imaging_density& density, const scheduling_request& request) 
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
 extern "C" auto imaging_density_plan(const imaging_density* density, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*density, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*density, *request); }, storage, size, refusal);
+}
+
 }
 
 #pragma clang assume_nonnull end

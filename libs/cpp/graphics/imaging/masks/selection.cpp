@@ -59,15 +59,13 @@ auto planned(const imaging_selection& selection, const scheduling_request& reque
 
 }
 
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extern "C" auto imaging_key_type(void) noexcept -> const field_type* { return &graphics::imaging::key_type; }
+extern "C" auto imaging_key_type(void) noexcept -> const field_type* { return &key_type; }
 
 extern "C" auto imaging_selection_plan(const imaging_selection* selection, const scheduling_request* request, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*selection, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*selection, *request); }, storage, size, refusal);
+}
+
 }
 
 #pragma clang assume_nonnull end
