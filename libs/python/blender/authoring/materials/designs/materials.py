@@ -116,9 +116,17 @@ class MaterialDesign(bpy.types.PropertyGroup):
 
     @classmethod
     def place(
-        cls, context: bpy.types.Context, receiver: bpy.types.Object, design: Design | DesignTree, /, *, name: str | None = None, like: bpy.types.Material | None = None
+        cls,
+        context: bpy.types.Context,
+        receiver: bpy.types.Object,
+        design: Design | DesignTree,
+        /,
+        *,
+        name: str | None = None,
+        like: bpy.types.Material | None = None,
+        slots: tuple[int, ...] | None = None,
     ) -> Outcome["MaterialDesign"]:
-        """Gives the active slot of an object a new material that holds a design, one `like` another keeping its shading and bake settings.
+        """Gives slots of an object, the active one where none are chosen, a new material that holds a design, one `like` another keeping its shading and bake settings.
 
         A design read from a file or text becomes a tree of its own, and every object given one tree follows it.
 
@@ -126,13 +134,21 @@ class MaterialDesign(bpy.types.PropertyGroup):
             The design of the new material, or a fault with the object as it was.
         """
         with ExitStack() as scope:
-            match design:
-                case DesignTree():
-                    tree = Ok(design)
-                case _:
-                    title = name or ("Material" if design.substance is None else design.substance.name)
-                    tree = DesignTree.new(title, scene_unit(context), scope).bind(lambda made: made.place(design).map(lambda _: made))
-            return commit(tree.bind(lambda held: _worn(scope, receiver, held, name or held.name, like)), scope)
+
+            def worn(tree: DesignTree, /) -> Outcome[MaterialDesign]:
+                def held(material: bpy.types.Material, made: MaterialDesign, /) -> Outcome[MaterialDesign]:
+                    made.tree = tree
+                    return assign_material(scope, receiver, material, slots=slots).bind(lambda _: cls.of(material))
+
+                made = bpy_call(tree, bpy.data.materials.new, name or tree.name) if like is None else copy_id(like)
+                return build_id(made, lambda material: cls.of(material).bind(partial(held, material)), scope)
+
+            if isinstance(design, DesignTree):
+                tree = Ok(design)
+            else:
+                title = name or ("Material" if design.substance is None else design.substance.name)
+                tree = DesignTree.new(title, scene_unit(context), scope).bind(lambda made: made.place(design).map(lambda _: made))
+            return commit(tree.bind(worn), scope)
 
     def vary(self, context: bpy.types.Context, receiver: bpy.types.Object, /) -> Outcome["MaterialDesign"]:
         """Gives an object a material of its own that lays this design, in every slot that wears this one, so that the object alone can change.
@@ -143,18 +159,14 @@ class MaterialDesign(bpy.types.PropertyGroup):
         Returns:
             The design of the new material, or a fault for a material without a design.
         """
-        material = self.material
-        slots = tuple(index for index, slot in enumerate(receiver.material_slots) if slot.material == material)
+        slots = tuple(index for index, slot in enumerate(receiver.material_slots) if slot.material == self.material)
 
-        def laid(shared: DesignTree, scope: ExitStack, /) -> Outcome[MaterialDesign]:
-            def over(tree: DesignTree, /) -> Outcome[MaterialDesign]:
-                tree.lay(shared)
-                return _worn(scope, receiver, tree, tree.name, material, slots or None)
-
-            return DesignTree.new(f"{shared.name} {receiver.name}", scene_unit(context), scope).bind(over)
+        def over(shared: DesignTree, tree: DesignTree, /) -> Outcome[MaterialDesign]:
+            tree.lay(shared)
+            return MaterialDesign.place(context, receiver, tree, like=self.material, slots=slots or None)
 
         with ExitStack() as scope:
-            return commit(self.required.bind(lambda shared: laid(shared, scope)), scope)
+            return commit(self.required.bind(lambda shared: DesignTree.new(f"{shared.name} {receiver.name}", scene_unit(context), scope).bind(partial(over, shared))), scope)
 
     # --- [BAKING]
 
@@ -206,17 +218,6 @@ def active_item(context: bpy.types.Context, /) -> Outcome[bpy.types.Object]:
 def scene_unit(context: bpy.types.Context, /) -> float:
     """Meters of one unit of the scene."""
     return length_scale(context.scene.unit_settings) if context.scene is not None else 1.0
-
-
-def _worn(scope: ExitStack, receiver: bpy.types.Object, tree: DesignTree, name: str, like: bpy.types.Material | None, slots: tuple[int, ...] | None = None, /) -> Outcome[MaterialDesign]:
-    """Gives slots of an object, the active one where none are chosen, a new material that holds a tree."""
-
-    def held(material: bpy.types.Material, design: MaterialDesign, /) -> Outcome[bpy.types.Material]:
-        design.tree = tree
-        return assign_material(scope, receiver, material, slots=slots).map(lambda _: material)
-
-    made = bpy_call(tree, bpy.data.materials.new, name) if like is None else copy_id(like)
-    return build_id(made, lambda material: MaterialDesign.of(material).bind(partial(held, material)), scope).bind(MaterialDesign.of)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

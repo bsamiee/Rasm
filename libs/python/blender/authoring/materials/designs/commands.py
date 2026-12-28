@@ -19,7 +19,7 @@ from rasm.datablocks.rna.structs import BpyStruct
 from rasm.materials.designs.controls import stated
 from rasm.materials.designs.definitions import LIBRARY, Offered, offered_listing
 from rasm.materials.designs.materials import active_item, MaterialDesign, scene_unit
-from rasm.materials.designs.nodes import GroupNode, StageNode, TREE
+from rasm.materials.designs.nodes import GroupNode, StageNode
 from rasm.materials.designs.trees import design_trees, DesignTree
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.names import label
@@ -58,9 +58,11 @@ class InDesignEditor(Condition, frozen=True, kw_only=True):
 
     @override
     def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        space = context.space_data
-        shown = isinstance(space, bpy.types.SpaceNodeEditor) and space.tree_type == TREE and space.edit_tree is not None
-        return shown and (isinstance(space.edit_tree.nodes.active, GroupNode) or len(space.path) > 1)
+        match context.space_data:
+            case bpy.types.SpaceNodeEditor(edit_tree=DesignTree() as tree) as space:
+                return isinstance(tree.nodes.active, GroupNode) or len(space.path) > 1
+            case _:
+                return False
 
     @property
     @override

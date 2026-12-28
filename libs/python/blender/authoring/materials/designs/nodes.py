@@ -118,6 +118,7 @@ class MaterialDesignPoint(bpy.types.PropertyGroup):
 class Answering(Listed):
     """Points and choices that turn what a field gives into what a control takes."""
 
+    name: str
     knots: Annotated[PropertyCollection[MaterialDesignPoint], bpy.props.CollectionProperty(type=MaterialDesignPoint, name="Points")]
     points: Annotated[
         int,
