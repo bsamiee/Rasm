@@ -267,10 +267,16 @@ static inline auto clear_absent_part(thread Stage& own) -> decltype(void(own.*Pa
     own.*Part = {};
 }
 
+template <auto Part, typename Stage>
+static inline auto past_absent_part(thread Stage& own, const uint left) -> uint {
+    (left & 1U) != 0U ? clear_absent_part<Part>(own) : void();
+    return left >> 1U;
+}
+
 MEANING("Clears the parts of a record that do nothing, beside the text that runs it, so that the compiler drops them there") template <auto... Part, typename Stage>
 static inline auto clear_absent_parts([[maybe_unused]] thread Stage& own) -> void {
     [[maybe_unused]] uint left = is_function_constant_defined(material_absent) ? material_absent : 0U;
-    ((void((left & 1U) != 0U ? clear_absent_part<Part>(own) : void()), left >>= 1U), ...);
+    (void(left = past_absent_part<Part>(own, left)), ...);
 }
 
 MEANING("Runs a stage once by the record its fields state here, then once more for each field that changes here, with that field moved on by a step. Every round has a record of its own to "
