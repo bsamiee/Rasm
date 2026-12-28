@@ -227,7 +227,7 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
     }
 
     [Description("A square that faces up, as far as the reach on each side of its middle")]
-    internal static MeshBody Level(float reach)
+    public static MeshBody Level(float reach)
         => new(new Vector3[] { new(-reach, -reach, 0f), new(reach, -reach, 0f), new(reach, reach, 0f), new(-reach, reach, 0f) }, new uint[] { 0u, 1u, 2u, 0u, 2u, 3u });
 
     private static MeshPlacement Placement(Standing standing, Mesh mesh, Transform stretch, MeshShape shape, double meters) {
