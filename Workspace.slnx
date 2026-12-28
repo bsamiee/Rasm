@@ -19,6 +19,7 @@
         <Project Path="libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/geometry/">
+        <Project Path="libs/dotnet/geometry/Rasm.Geometry.Meshes/Rasm.Geometry.Meshes.csproj" />
         <Project Path="libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/graphics/">
