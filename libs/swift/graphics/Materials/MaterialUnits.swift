@@ -133,7 +133,7 @@ extension MaterialDesign {
         var list = unsafe room.list(in: arena)
         try unsafe library.runtime.settled { error in unsafe library.runtime.design_units_read(handle, given, asked, &list, error) }
         let found = unsafe UnitRoom(list)
-        return try unsafe room.holds(found) ? MaterialUnits(list) : listed(request, as: instance, in: found)
+        return try unsafe room.holds(found) ? MaterialUnits(list, on: instance?.walls ?? []) : listed(request, as: instance, in: found)
     }
 
     private func started(_ request: MaterialUnits.Request, as instance: MaterialBake.Instance, room: Int) throws(RenderingError) -> [material_unit_start] {
@@ -186,7 +186,8 @@ extension UnitRoom {
 extension RecordArena { @unsafe fileprivate func rows<Row>(_ count: Int) -> UnsafeMutablePointer<Row> { unsafe room(count * MemoryLayout<Row>.stride).bindMemory(to: Row.self, capacity: count) } }
 
 extension MaterialUnits {
-    @unsafe fileprivate init(_ list: material_unit_list) {
+    @unsafe fileprivate init(_ list: material_unit_list, on walls: [MaterialWall]) {
+        let given = Self.numbered(walls.flatMap(\.zones).compactMap(\.name).filter { name in name.text != nil })
         units = unsafe Array(UnsafeBufferPointer(start: list.units, count: list.unit_count))
         corners = unsafe Array(UnsafeBufferPointer(start: list.corners, count: list.corner_count))
         joints = unsafe UnsafeBufferPointer(start: list.joints, count: list.joint_count).map { joint in
@@ -195,7 +196,8 @@ extension MaterialUnits {
                 region: Int(joint.region), units: (Int(joint.units.0), Int(joint.units.1)))
         }
         zones = unsafe UnsafeBufferPointer(start: list.zones, count: list.zone_count).map { zone in
-            unsafe Zone(name: MaterialName(zone.named, zone.name), number: zone.zone, index: Int(zone.place) - 1, copy: Int(zone.copy))
+            unsafe Zone(
+                name: MaterialName(zone.named, zone.name).map { name in given[name.number] ?? name }, number: zone.zone, index: Int(zone.place) - 1, copy: Int(zone.copy))
         }
         tallies = unsafe UnsafeBufferPointer(start: list.tallies, count: list.tally_count).map { tally in
             unsafe Tally(
@@ -205,9 +207,10 @@ extension MaterialUnits {
             unsafe Order(kind: MaterialName(order.kind, order.kind_name), lot: MaterialName(order.lot, order.lot_name), size: SIMD3(order.size), count: Int(order.count))
         }
         (unplaced, period) = unsafe (list.unplaced, SIMD2(list.`repeat`.x, list.`repeat`.y))
-        let known: [MaterialName] = tallies.flatMap { tally in [tally.kind, tally.lot].compactMap(\.self) }
-        names = Dictionary(known.map { name in (name.number, name) }) { first, _ in first }
+        names = Self.numbered(tallies.flatMap { tally in [tally.kind, tally.lot].compactMap(\.self) })
     }
+
+    private static func numbered(_ names: [MaterialName]) -> [UInt32: MaterialName] { Dictionary(names.map { name in (name.number, name) }) { first, _ in first } }
 }
 
 // --- [LOWERING] ------------------------------------------------------------------------
