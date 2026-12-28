@@ -5,6 +5,7 @@ from bisect import bisect_right
 from collections.abc import Callable, Mapping
 from enum import auto
 from functools import cache, partial
+from itertools import pairwise
 from math import inf, log2, radians
 from pathlib import Path, PurePosixPath
 from typing import Annotated, ClassVar, Final, override, Self
@@ -39,7 +40,7 @@ from rasm.rasters.files.clips import Clip
 from rasm.rasters.files.images import emitted, opened, read_pixels, Subimage
 from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.noise import Seed
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
 from rasm.records.hashes import content_hash, ContentHash, file_hash
 from rasm.render.execution.render import private_scenes
@@ -68,10 +69,11 @@ class Drawing(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 class _Source(msgspec.Struct, frozen=True, kw_only=True):
-    """What a frame is drawn from. `means` holds the entering picture averaged down to a few pixels."""
+    """What a frame is drawn from. `after` is the hash of what the frame it goes on from was drawn from, and `means` the entering picture averaged down to a few pixels."""
 
     effect: str
     settings: ContentHash
+    after: ContentHash | None
     picture: ContentHash
     means: bytes
 
@@ -82,7 +84,7 @@ class _Source(msgspec.Struct, frozen=True, kw_only=True):
             held, other = (numpy.frombuffer(source.means, numpy.float32) for source in (self, wanted))
             return numpy.allclose(held, other, rtol=0.0, atol=_SAME_CODE)
 
-        return self.settings == wanted.settings and (self.picture == wanted.picture or (near and alike()))
+        return (self.settings, self.after) == (wanted.settings, wanted.after) and (self.picture == wanted.picture or (near and alike()))
 
 
 class _Stored(msgspec.Struct, frozen=True, kw_only=True):
@@ -159,10 +161,22 @@ class _Moment(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return self.first or (self.past is not None and self.past.stream is not None)
 
     def prior(self) -> Outcome[_Source | None]:
-        """Reads what the frame before was drawn from, which carries a change on to every frame after it."""
-        if self.first or self.past is not None:
+        """Reads what the frame before was drawn from, which carries a change on to every frame after it.
+
+        Returns:
+            That of the frame before, nothing for a first frame, or where the stored ones back to the first no longer follow each other.
+        """
+
+        def unbroken(frames: tuple[_Stored | None, ...]) -> _Source | None:
+            sources = tuple(None if held is None else held.source for held in frames)
+            count = next((index for index, source in enumerate(sources, 1) if source is None or source.after is None), 0)
+            links = pairwise(sources[:count])
+            return sources[0] if count and all(later is not None and earlier is not None and later.after == content_hash(_Source, earlier) for later, earlier in links) else None
+
+        path, step = self.path, self.stage.scene.frame_step
+        if self.first or self.past is not None or path is None:
             return Ok(None if self.past is None else self.past.source)
-        return _Stored.find(None if self.path is None else self.path.with_stem(f"{self.before:04}")).map(lambda held: None if held is None else held.source)
+        return completed(_Stored.find(path.with_stem(f"{number:04}")) for number in range(self.before, -1, -step)).map(unbroken)
 
 
 class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
@@ -226,8 +240,8 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         Returns:
             The drawn picture, nothing before the effect starts, or a fault for a frame that neither a file holds nor this machine can draw.
         """
-        scene, view = stage.scene, stage.image.spec().get_string_attribute("view")
-        number, before = scene.frame_current, scene.frame_current - scene.frame_step
+        scene, number, before = stage.scene, stage.scene.frame_current, stage.scene.frame_current - stage.scene.frame_step
+        view = stage.image.spec().get_string_attribute("view") if scene.render.use_multiview else ""
         if float(self.started(number)) <= 0.0:
             return Ok(NOTHING)
         aside, held = scene.original.session_uid in private_scenes(), stage.kept.get((stage.name, view))
@@ -236,7 +250,7 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
             view=view,
             path=None if aside or not self.folder else Path(bpy.path.abspath(self.folder), view, f"{number:04}.exr"),
             aside=aside,
-            first=not self.keeps or float(self.started(before)) <= 0.0,
+            first=not self.keeps or before < 0 or float(self.started(before)) <= 0.0,
             past=held if isinstance(held, _Kept) and held.frame == before else None,
         )
         return pixels(stage.image).bind(lambda picture: combined(self._source(moment, picture), _Stored.find(moment.path)).bind(partial(self._chosen, moment, picture)))
@@ -246,8 +260,9 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         stage, (rows, columns, _) = moment.stage, picture.shape
 
         def stated(means: NDArray[numpy.float32], files: tuple[ContentHash, ...], prior: _Source | None) -> _Source:
-            settings = content_hash(type(self), msgspec.structs.replace(self, folder=""), moment.number, stage.rasters, rate(stage.scene), files, prior)
-            return _Source(effect=f"{stage.scene.name}/{stage.name}", settings=settings, picture=content_hash(DrawnEffect, arrays=(picture,)), means=means.tobytes())
+            settings = content_hash(type(self), msgspec.structs.replace(self, folder=""), moment.number, stage.rasters, rate(stage.scene), files)
+            after = None if prior is None else content_hash(_Source, prior)
+            return _Source(effect=f"{stage.scene.name}/{stage.name}", settings=settings, after=after, picture=content_hash(DrawnEffect, arrays=(picture,)), means=means.tobytes())
 
         means = reduced(picture, (0.0, 0.0, columns, rows), (min(columns, 32), min(rows, 18)))
         return combined(means, accumulated(map(_file_hash, self.files)), moment.prior()).map(stated)
