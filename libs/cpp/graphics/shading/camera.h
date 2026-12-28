@@ -34,24 +34,27 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_camera_projecti
 } shading_camera_projection;
 
 typedef struct shading_camera_distortion {
-    float k1 MEANING("Share of its radius by which a point moves outward, for each squared radius on the image plane");
-    float k2 MEANING("The same for the fourth power");
-    float p1 MEANING("Shift down from a lens that stands aslant to the sensor, for each squared radius");
-    float p2 MEANING("Shift to the right");
-    float k3 MEANING("The same as k1 for the sixth power");
-    float k4 MEANING("The same for the eighth power, which a fisheye needs");
-    float fold MEANING("Squared radius from which the picture would turn back over itself, as shading_camera_folding finds it. 0 for a lens that never does");
+    float k1 PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Share of its radius by which a point moves outward, for each squared radius on the image plane");
+    float k2 PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "The same for the fourth power");
+    float p1 PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Shift down from a lens that stands aslant to the sensor, for each squared radius");
+    float p2 PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Shift to the right");
+    float k3 PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "The same as k1 for the sixth power");
+    float k4 PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "The same for the eighth power, which a fisheye needs");
+    float fold PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Squared radius from which the picture would turn back over itself, as shading_camera_folding finds it. 0 for a lens that never does");
 } shading_camera_distortion;
 
 typedef struct shading_camera_lens {
     shading_camera_projection kind;
     uint32_t width MEANING("Pixels across the picture");
     uint32_t height;
-    packed_float2 center MEANING("Point of the image plane at the middle of the picture, to the right and up. The plane lies one focal length ahead");
-    packed_float2 size MEANING("Width and height of the picture on the image plane");
-    float factor MEANING("Fisheye factor k. The radius at angle a is tan(k a) / k above 0, a at 0 and sin(k a) / k below: 0.5 stereographic, 0 equidistant, -0.5 equisolid, -1 orthographic");
+    packed_float2 center PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Point of the image plane at the middle of the picture, to the right and up. The plane lies one focal length ahead");
+    packed_float2 size PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Width and height of the picture on the image plane");
+    float factor PARAMETER(parameter_unit_one,
+        -1.0F,
+        1.0F,
+        "Fisheye factor k. The radius at angle a is tan(k a) / k above 0, a at 0 and sin(k a) / k below: 0.5 stereographic, 0 equidistant, -0.5 equisolid, -1 orthographic");
     float sweep PARAMETER(parameter_unit_radian, 0.0F, 6.2831855F, "Angle across which the lens sees, 0 for all its projection allows");
-    packed_float2 panini MEANING("Distance of a Panini view's eye behind the axis in radii, and the share by which level lines are straightened");
+    packed_float2 panini PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Distance of a Panini view's eye behind the axis in radii, and the share by which level lines are straightened");
     shading_camera_distortion distortion MEANING("Bend of the image plane, zeros for none");
 } shading_camera_lens;
 

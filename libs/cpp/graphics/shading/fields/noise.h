@@ -75,21 +75,21 @@ typedef struct metal_octaves_parameters {
 
 typedef struct metal_perlin_parameters {
     metal_fractal_code fractal;
-    float offset;
-    float gain;
+    float offset PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Level added to each octave before the next multiplies it, for the kinds that multiply. It raises the valleys") USUAL(0.0F, 2.0F);
+    float gain PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Weight a high octave gives the one above it, for ridges and hybrids") USUAL(0.0F, 4.0F);
 } metal_perlin_parameters;
 
 typedef struct metal_voronoi_parameters {
     metal_voronoi_feature_code feature;
-    float exponent;
-    float randomness;
-    float smoothness;
+    float exponent PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Exponent of the distance: 1 for diamonds, 2 for round cells, more toward squares") USUAL(0.5F, 8.0F);
+    float randomness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the points stray from a square grid");
+    float smoothness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How softly neighboring cells run together");
 } metal_voronoi_parameters;
 
 typedef struct metal_gabor_parameters {
-    float frequency;
-    float anisotropy;
-    float orientation;
+    float frequency PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Waves in one cell") USUAL(1.0F, 8.0F);
+    float anisotropy PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How closely the waves keep to one heading, 0 for every heading");
+    float orientation PARAMETER(parameter_unit_radian, -6.2832F, 6.2832F, "Heading of the waves");
 } metal_gabor_parameters;
 
 typedef struct metal_shard_parameters {
@@ -104,18 +104,18 @@ typedef struct metal_magic_parameters {
 typedef struct metal_wave_noise_parameters {
     metal_wave_type_code type;
     metal_wave_profile_code profile;
-    float phase;
-    float detail_scale;
+    float phase PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Place along a wave at which the pattern starts") USUAL(-3.1416F, 3.1416F);
+    float detail_scale PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Frequency of the noise that bends the waves, over theirs") USUAL(0.0F, 4.0F);
 } metal_wave_noise_parameters;
 
 typedef struct metal_noise_source_parameters {
-    float scale_x;
-    float scale_y;
-    float drift_x;
-    float drift_y;
-    float evolution;
+    float scale_x PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance from one swell or cell to the next across");
+    float scale_y PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "The same distance down");
+    float drift_x PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Length the pattern has moved across");
+    float drift_y PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Length it has moved down");
+    float evolution PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Patterns it has turned through");
     metal_octaves_parameters octaves;
-    float distortion;
+    float distortion PARAMETER(parameter_unit_one, 0.0F, INFINITY, "How far another noise pulls it out of place, in lengths of a swell") USUAL(0.0F, 1.0F);
     uint32_t stages PARAMETER(parameter_unit_one, 0, metal_noise_limit_stages, "Times the distortion is bent by itself. 0 and 1 bend once");
     int32_t dimensions;
     metal_noise_basis_code basis;

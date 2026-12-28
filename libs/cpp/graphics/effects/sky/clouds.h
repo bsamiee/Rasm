@@ -72,7 +72,7 @@ typedef struct effect_cloud_sheet {
 } effect_cloud_sheet;
 
 typedef struct effect_cloud_station {
-    packed_float3 place MEANING("Meters from the origin of the deck, y up from the ground of the site");
+    packed_float3 place PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Place from the origin of the deck, y up from the ground of the site");
     float radius PARAMETER(parameter_unit_meter, -20000.0F, 20000.0F, "Radius of the trail there. Below 0 the line ends at this point, and the next one starts another") USUAL(5.0F, 500.0F);
 } effect_cloud_station;
 

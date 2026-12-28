@@ -47,7 +47,7 @@ typedef struct effect_drops_stroke {
 } effect_drops_stroke;
 
 typedef struct effect_drops {
-    packed_float3 facing MEANING("Unit normal of the wet side, y up. The eye looks out through the pane");
+    packed_float3 facing PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Unit normal of the wet side, y up. The eye looks out through the pane");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.001F, 100.0F, "Sides of the pane") USUAL(0.1F, 2.0F);
     packed_float2 contact PARAMETER(parameter_unit_radian, 0.05F, 3.0F, "Angle at which the edge of a drop draws back, and at which it moves on. Far apart on dirty glass, close on waxed")
         USUAL(0.2F, 1.9F);

@@ -19,7 +19,7 @@ typedef struct imaging_density_transfer {
     metal_table_texture glow MEANING("Light by opacity in place of the color, none to keep the color");
     packed_float3 extinction PARAMETER(parameter_unit_one, -1.0F, INFINITY, "Optical depth of full density in red, green and blue. Below 0 takes density as opacity") USUAL(0.5F, 8.0F);
     float absorbed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light behind it the matter takes, 0 for matter that only shines");
-    packed_float3 toward MEANING("Step toward the light over which shade is read, in the lengths of the matter, up along y");
+    packed_float3 toward PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Step toward the light over which shade is read, in the lengths of the matter, up along y");
     float shadow PARAMETER(parameter_unit_stop, -16.0F, 16.0F, "Light a place loses where the step toward the light runs into full density") USUAL(0.0F, 4.0F);
     float lit PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the tone that follows the side turned to the light. The rest follows density");
     float risen PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the tone that follows height from base to top");
@@ -37,16 +37,16 @@ typedef struct imaging_noise_density {
     metal_noise_source_parameters bend MEANING("Noise that moves the places the first is read at");
     metal_seed_parameters seed;
     packed_float2 lean PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Places the matter is carried along x and z for each it stands higher, as wind shears smoke") USUAL(-2.0F, 2.0F);
-    float bend_reach MEANING("Farthest a place moves, 0 for none");
-    float vortex_radius MEANING("Radius of a vortex the matter winds into, 0 for none");
-    float vortex_twist MEANING("Turns between its rim and its middle");
-    float vortex_tunnel MEANING("Depth of its funnel over its radius");
-    float vortex_turns MEANING("Turns it has made");
+    float bend_reach PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Farthest a place moves, 0 for none");
+    float vortex_radius PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Radius of a vortex the matter winds into, 0 for none");
+    float vortex_twist PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns between its rim and its middle");
+    float vortex_tunnel PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Depth of its funnel over its radius");
+    float vortex_turns PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns it has made");
     uint32_t vortex_arms;
-    packed_float3 envelope MEANING("One over the half width, height and depth at which the matter ends, 0 for none");
-    float contrast MEANING("Swing of the noise around its mean");
+    packed_float3 envelope PARAMETER(parameter_unit_one, 0.0F, INFINITY, "One over the half width, height and depth at which the matter ends, 0 for none");
+    float contrast PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Swing of the noise around its mean");
     float threshold_offset PARAMETER(parameter_unit_one, -0.5F, 0.5F, "Level of the noise that takes half density, over its mean");
-    float bank MEANING("Height at which the matter has thinned to nothing, 0 to leave it whole");
+    float bank PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Height at which the matter has thinned to nothing, 0 to leave it whole");
 #ifdef __METAL_VERSION__
     auto operator()(const float4 place, const metal::float2x2 pixel = metal::float2x2(0.0F)) const -> struct Density_sample;
     auto shaded(const struct Density_sample here, const float3 toward) const -> float;
