@@ -247,8 +247,7 @@ vector_paths_fit(const vector_pen_sample* samples, size_t count, const vector_sm
 vector_paths_draw_by_hand(const vector_paths* paths, const vector_hand* hand, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Measures the hand that drew strokes from their samples as they were recorded, a vector_path for each stroke whose verbs are not read. usual states the unit, and what the "
-                         "strokes do not show stays as it says. Straight strokes show the time, the pace, the bow and the wobble, bent ones without a corner the speed in a bend. Measured once more "
-                         "from its own answer it comes nearer") vector_hand
+                         "strokes do not show stays as it says. Straight strokes show the time, the pace, the bow and the wobble, bent ones without a corner the speed in a bend") vector_hand
 vector_hand_measured(vector_hand usual, vector_paths strokes, vector_smoothing smoothing);
 
 // --- [HATCHES]
