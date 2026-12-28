@@ -4,11 +4,11 @@
         "reference": "Hexagonal Concrete Paving_Poly Haven",
         "width": 1.6,
         "formed": [
-            { "stage": "material_units", "base": "hexagon_pavers", "size": [0.1713, 0.1471], "joint": [0.0065, 0.0065], "edge": { "width": 0.003, "depth": 0.0013 }, "tolerance": { "thickness": 0.00056, "lippage": [0.00036, 0.00023] } },
-            { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.44, 0.355, 0.255] }, "pitch": 0.0021, "speckle": 0.41, "mottle": 0.052, "patch": 0.051, "relief": 0.000078 }, "exposure": { "recess": 0.00034, "cut": 0.00069, "residue": 0.62 } },
+            { "stage": "material_units", "base": "hexagon_pavers", "size": [0.1713, 0.1471], "joint": [0.009, 0.009], "edge": { "width": 0.003, "depth": 0.0013 }, "tolerance": { "thickness": 0.00056, "lippage": [0.00036, 0.00023] } },
+            { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.44, 0.355, 0.255] }, "pitch": 0.0021, "speckle": 0.17, "mottle": 0.052, "patch": 0.051, "relief": 0.000078 }, "exposure": { "recess": 0.000071, "cut": 0.00012, "residue": 0.96 } },
             { "stage": "material_abrasion", "base": "trodden" },
             { "stage": "material_shade_variation", "base": "slight" },
-            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.112, 0.088, 0.062] }, "speckle": 0.42 } }, "joint": { "recess": 0.0019 } }
+            { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.112, 0.088, 0.062] }, "speckle": 0.42 } }, "joint": { "recess": 0.0011 } }
         ]
     },
     {
@@ -21,9 +21,9 @@
                 "base": "random_rubble",
                 "size": [0.322, 0.245],
                 "joint": [0.032, 0.032],
-                "edge": { "base": "hammer_dressed", "width": 0.018, "corner": 0.032, "depth": 0.012 },
-                "tolerance": { "base": "rubble", "lippage": [0.002, 0.00115], "thickness": 0.004, "bow": 0.0035 },
-                "crown": { "base": "split_sandstone", "rise": [0.008, 0.007] },
+                "edge": { "base": "hammer_dressed", "width": 0.031, "corner": 0.061, "depth": 0.012 },
+                "tolerance": { "base": "rubble", "lippage": [0.002, 0.00115], "thickness": 0.004, "bow": 0.011, "end_rise": 0.013 },
+                "crown": { "base": "split_sandstone", "rise": [0.013, 0.009] },
                 "depth": 0.047
             },
             {
@@ -38,7 +38,7 @@
             { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.0021, "wavelength": 0.15, "hurst": 0.68 }, "splitting": 0.073, "bruising": 0.24 },
             { "stage": "material_rind", "base": "patina", "tint": [0.71, 0.69, 0.57], "loss": { "torn": { "share": 0.89, "sizes": { "least": 0.0005234, "most": 0.067, "exponent": 1.43, "reach": 0.201, "contrast": 0.62, "bare": 0.16 } } } },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.173, 0.158, 0.146] } } },
-            { "stage": "material_pointing", "base": "rubble_lime", "mortar": { "matrix": { "body": { "color": [0.119, 0.098, 0.074] } } }, "joint": { "recess": 0.02 } }
+            { "stage": "material_pointing", "base": "rubble_lime", "mortar": { "matrix": { "body": { "color": [0.119, 0.098, 0.074] } } }, "joint": { "recess": 0.014 } }
         ]
     },
     {
@@ -122,10 +122,10 @@
                 "stage": "material_units",
                 "base": "cobbles",
                 "size": [0.186, 0.166],
-                "joint": [0.013, 0.014],
-                "edge": { "width": 0.005, "depth": 0.002, "corner": 0.018 },
+                "joint": [0.022, 0.019],
+                "edge": { "width": 0.011, "depth": 0.004, "corner": 0.031 },
                 "crown": { "rise": [0.004, 0.003] },
-                "tolerance": { "thickness": 0.002, "lippage": [0.00176, 0.0007], "drift": 0.0016, "bow": 0.0013 },
+                "tolerance": { "thickness": 0.003, "lippage": [0.00176, 0.0007], "drift": 0.0016, "bow": 0.005, "end_rise": 0.007 },
                 "depth": 0.012
             },
             {
@@ -139,9 +139,8 @@
                 },
                 "growth": { "domain": 0.022, "clustering": 0.18 }
             },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.32, 0.29, 0.26] } } },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.204, 0.224, 0.26] } } },
             { "stage": "material_dressing", "base": "split", "depth": 0, "breaking": { "amplitude": 0.00053, "wavelength": 0.09, "hurst": 0.56 }, "splitting": 0, "bruising": 0.03 },
-            { "stage": "material_rind", "base": "patina", "tint": [0.62, 0.61, 0.58], "loss": { "torn": { "share": 0.15, "border": 0.009, "sizes": { "least": 0.0001719, "most": 0.022, "exponent": 1.43, "reach": 0.066, "contrast": 0.62, "bare": 0.16 } } } },
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.15, 0.125, 0.095] } } }, "joint": { "recess": 0.006 } }
         ]
     },
@@ -153,10 +152,10 @@
             {
                 "stage": "material_bed",
                 "base": "river_pebbles",
-                "fines": { "body": { "color": [0.112, 0.086, 0.061] } },
+                "fines": { "body": { "color": [0.138, 0.116, 0.091] } },
                 "stones": {
                     "aggregate": {
-                        "packing": { "volume": 0.73, "grading": { "sieves": [{ "opening": 0.29, "passing": 1 }, { "opening": 0.205, "passing": 0.67 }, { "opening": 0.124, "passing": 0.19 }, { "opening": 0.074 }] }, "shape": { "base": "river", "roundness": 0.5, "roundness_spread": 0.26 } },
+                        "packing": { "volume": 0.809, "grading": { "sieves": [{ "opening": 0.29, "passing": 1 }, { "opening": 0.205, "passing": 0.67 }, { "opening": 0.124, "passing": 0.19 }, { "opening": 0.074 }] }, "shape": { "base": "river", "roundness": 0.35, "roundness_spread": 0.26 } },
                         "parts": [
                             { "name": "brown", "kind": { "base": "sandstone", "body": { "color": [0.19, 0.114, 0.064] } }, "share": 0.48 },
                             { "name": "gray", "kind": "basalt", "share": 0.31 },
@@ -164,7 +163,7 @@
                             { "name": "limestone", "kind": "limestone", "share": 0.02 }
                         ]
                     },
-                    "exposure": { "recess": 0.012, "cut": 0.038, "residue": 0.27 }
+                    "exposure": { "recess": 0.009, "cut": 0.099, "residue": 0.48, "proud": 0.062, "fillet": 0.005 }
                 }
             },
             { "stage": "material_abrasion", "base": "trodden" }
@@ -179,10 +178,10 @@
                 "stage": "material_units",
                 "base": "cobbles",
                 "size": [0.169, 0.116],
-                "joint": [0.014, 0.014],
+                "joint": [0.022, 0.021],
                 "edge": { "width": 0.008, "depth": 0.0017, "corner": 0.016 },
                 "crown": { "rise": [0.003, 0.002] },
-                "tolerance": { "thickness": 0.0014, "lippage": [0.0011, 0.00063], "drift": 0.0016, "bow": 0.0019 },
+                "tolerance": { "thickness": 0.0014, "lippage": [0.0011, 0.00063], "drift": 0.0016, "bow": 0.004, "end_rise": 0.006 },
                 "depth": 0.012
             },
             {
@@ -204,7 +203,10 @@
                 "stage": "material_growth",
                 "base": "moss",
                 "cover": {
-                    "fronts": { "preference": { "seam": 2.5, "pit": 0.38, "moisture": 0.16, "soil": 0.13, "reach": 0.003, "least": 3.13 }, "sites": { "delay": 91, "speed": 0.00097, "sizes": { "least": 0.0002422, "most": 0.031, "exponent": 1.36, "reach": 0.061, "contrast": 1.83, "bare": 0.2 } } },
+                    "fronts": {
+                        "preference": { "seam": 4.3, "pit": 0.38, "moisture": 0.16, "soil": 0.13, "reach": 0.003, "least": 1.44 },
+                        "sites": { "delay": 13, "speed": 0.00164, "sizes": { "least": 0.0002422, "most": 0.031, "exponent": 1.36, "reach": 0.061, "contrast": 0.85, "bare": 0.073 } }
+                    },
                     "thickness": 0.002,
                     "matter": { "fresh": { "color": [0.132, 0.221, 0.018] }, "aged": { "color": [0.052, 0.054, 0.009] } }
                 },
