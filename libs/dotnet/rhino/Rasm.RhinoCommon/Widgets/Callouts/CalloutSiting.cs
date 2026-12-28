@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
@@ -398,17 +399,28 @@ internal sealed record CalloutField(CalloutFootprint Footprint, Box2d Room, doub
     }
 
     internal Option<Vector2d> Sited(Seq<Vector2d> sites, Option<Vector2d> prior, double hold)
-        => Best(Fits(sites, prior, lead: false), static fit => fit, hold).Map(static fit => fit.At);
+        => Best(Fits(sites, prior, lead: false, hold), static fit => fit, hold).Map(static fit => fit.At);
 
-    internal Seq<Fit> Fits(Seq<Vector2d> sites, Option<Vector2d> prior, bool lead)
+    [Description("""
+        The places `Best` can choose from, nearest first. Once one has no fault, none that turns farther away or costs more than it by the hold is measured,
+        as an arcade gives thousands of places in every view it is seen in
+        """)]
+    internal Seq<Fit> Fits(Seq<Vector2d> sites, Option<Vector2d> prior, bool lead, double hold = 0d)
         => Bounds.Filter(_ => !sites.IsEmpty || Toward.IsSome).Map(bounds => {
             Seq<Vector2d> authored = sites.Map(bounds.Clamp).Distinct();
-            Seq<Fit> initial = Evaluate(authored);
-            Option<Vector2d> search = Toward || Conversions.Present(!initial.Exists(static fit => fit.Tier is (false, false, false, false, false, _)), new Vector2d(0d, 1d));
+            (Seq<Fit> Fits, (double Direction, double Cost) Limit) initial = Measured(authored, ([], (double.PositiveInfinity, double.PositiveInfinity)));
+            Option<Vector2d> search = Toward || Conversions.Present(double.IsPositiveInfinity(initial.Limit.Direction), new Vector2d(0d, 1d));
             Seq<Vector2d> extra = search.Map(axis => Around(axis, lead).Map(bounds.Clamp)).IfNone([]);
-            return initial + Evaluate((extra + prior.ToSeq()).Distinct().Filter(site => !authored.Exists(candidate => candidate == site)));
+            return Measured((extra + prior.ToSeq()).Distinct().Filter(site => !authored.Exists(candidate => candidate == site)), initial).Fits;
 
-            Seq<Fit> Evaluate(Seq<Vector2d> points) => points.Filter(site => Admits(bounds, site)).Map(site => Scored(site, lead, prior));
+            (Seq<Fit> Fits, (double Direction, double Cost) Limit) Measured(Seq<Vector2d> points, (Seq<Fit> Fits, (double Direction, double Cost) Limit) held)
+                => toSeq(points.Map(site => (Site: site, Turn: Turned(site))).OrderBy(static row => (row.Turn.Direction, row.Turn.Cost))).FoldWhile(held,
+                    (state, row) => !Admits(bounds, row.Site) ? state : Scored(row.Site, row.Turn, lead, prior) switch {
+                        { Tier: (false, false, false, false, false, var direction) } fit when (direction, fit.Cost + hold).CompareTo(state.Limit) < 0
+                            => (state.Fits.Add(fit), (direction, fit.Cost + hold)),
+                        var fit => (state.Fits.Add(fit), state.Limit),
+                    },
+                    static step => (step.Value.Turn.Direction, step.Value.Turn.Cost).CompareTo(step.State.Limit) <= 0);
         }).IfNone([]);
 
     internal static Option<T> Best<T>(Seq<T> choices, Func<T, Fit> fit, double hold, Func<T, int>? preference = null) where T : notnull {
@@ -434,6 +446,7 @@ internal sealed record CalloutField(CalloutFootprint Footprint, Box2d Room, doub
         Vector2d side = new(-axis.Y, axis.X);
         Box2d span = new(new Interval(-Footprint.Support(-side), Footprint.Support(side)), new Interval(-Footprint.Support(-axis), Footprint.Support(axis)));
         Seq<Box2d> panels = (Reserved + Occupied).Map(box => new Box2d(box.Project(side), box.Project(axis))).Strict();
+        ((Vector2d From, Vector2d Along)[] near, (Vector2d From, Vector2d Along)[] far) = (Turned(kept), Turned(Obstacles));
         return gaps.Bind(gap => {
             Box2d ink = span.Inflated(gap);
             Seq<double> lanes = Seq(0d, -ink.X.T0, -ink.X.T1) + panels.Bind(box => Seq(box.X.T0 - ink.X.T1, box.X.T1 - ink.X.T0));
@@ -442,22 +455,35 @@ internal sealed record CalloutField(CalloutFootprint Footprint, Box2d Room, doub
 
         Seq<double> Contacts(Box2d ink, double across) {
             Interval band = new(across + ink.X.T0, across + ink.X.T1);
-            double near = Limits(kept).Max(0d) - ink.Y.T0;
-            (double local, double far) = Limits(Obstacles).Fold((Local: 0d, Far: 0d), (held, edge) =>
-                (edge <= near + ink.Y.T1 ? double.Max(held.Local, edge) : held.Local, double.Max(held.Far, edge)));
-            return Seq(-ink.Y.T0, near, local - ink.Y.T0, far - ink.Y.T0) + panels.Filter(box => box.X.T0 < band.T1 && band.T0 < box.X.T1)
+            double start = Reach(near, band, 0d).Farthest - ink.Y.T0;
+            (double local, double farthest) = Reach(far, band, start + ink.Y.T1);
+            return Seq(-ink.Y.T0, start, local - ink.Y.T0, farthest - ink.Y.T0) + panels.Filter(box => box.X.T0 < band.T1 && band.T0 < box.X.T1)
                 .Bind(box => Seq(box.Y.T0 - ink.Y.T1, box.Y.T1 - ink.Y.T0));
-
-            Seq<double> Limits(Seq<(Vector2d From, Vector2d To)> segments)
-                => segments.Choose(segment => {
-                    Vector2d direction = segment.To - segment.From;
-                    double front = direction * axis;
-                    return Box2d.Slab(segment.From * side, direction * side, band).Map(span => segment.From * axis + front * (front > 0d ? span.T1 : span.T0));
-                });
         }
+
+        (Vector2d From, Vector2d Along)[] Turned(Seq<(Vector2d From, Vector2d To)> segments)
+            => [.. segments.Map(segment => (new Vector2d(segment.From * side, segment.From * axis), new Vector2d((segment.To - segment.From) * side, (segment.To - segment.From) * axis)))];
     }
 
-    private Fit Scored(Vector2d site, bool lead, Option<Vector2d> prior) {
+    [Description("How far segments reach along an axis inside a band across it, and how far those do that end within a limit")]
+    private static (double Within, double Farthest) Reach((Vector2d From, Vector2d Along)[] segments, Interval band, double limit) {
+        (double within, double farthest) = (0d, 0d);
+        foreach ((Vector2d from, Vector2d along) in segments) {
+            (double first, double last) = along.X is 0d ? (0d, 1d) : ((band.T0 - from.X) / along.X, (band.T1 - from.X) / along.X);
+            (double enter, double exit) = (double.Max(0d, double.Min(first, last)), double.Min(1d, double.Max(first, last)));
+            double edge = enter <= exit && (along.X is not 0d || band.IncludesParameter(from.X)) ? from.Y + along.Y * (along.Y > 0d ? exit : enter) : double.NegativeInfinity;
+            (within, farthest) = (edge <= limit ? double.Max(within, edge) : within, double.Max(farthest, edge));
+        }
+        return (within, farthest);
+    }
+
+    private (double Length, double Angle, double Direction, double Cost) Turned(Vector2d site) {
+        double length = CalloutSite.Length(site);
+        double angle = Toward.Map(axis => length > 0d ? double.AcosPi(double.Clamp(site * axis / length, -1d, 1d)) : 1d).IfNone(0d);
+        return (length, angle, double.Round(angle * Directions / 2d, MidpointRounding.ToEven), length + angle * length);
+    }
+
+    private Fit Scored(Vector2d site, (double Length, double Angle, double Direction, double Cost) turn, bool lead, Option<Vector2d> prior) {
         Seq<Box2d> boxes = Footprint.Boxes;
         double Overlap(Box2d box) => Footprint.Overlaps(box) ? boxes.Sum(own => own.Overlap(box)) : 0d;
         double encroached = Clear.Map(point => double.Max(0d, Margin + Footprint.Depth(point - site))).Max(0d);
@@ -468,12 +494,10 @@ internal sealed record CalloutField(CalloutFootprint Footprint, Box2d Room, doub
         double close = crossed > 0d || Margin <= 0d ? 0d : nearby.Map(segment => Footprint.Crossing(segment.From - site, segment.To - site, Margin)).Max(0d);
         double crowded = close + double.Sqrt(double.Max(0d, bordered - overlapped)) + ProtectedLines
             .Map(line => Footprint.Crossing(line.From - site, line.To - site, Margin + LeaderRadius)).Max(0d);
-        double length = CalloutSite.Length(site);
-        double angle = Toward.Map(axis => length > 0d ? double.AcosPi(double.Clamp(site * axis / length, -1d, 1d)) : 1d).IfNone(0d);
         Seq<Vector2d> route = lead ? Lead(site) : [];
-        double distance = route.Count > 2 ? double.Abs(site.X) + double.Abs(site.Y) : length;
-        return new Fit(site, route, (encroached > 0d, overlapped > 0d, crossed > 0d, lead && route.IsEmpty, crowded > 0d, double.Round(angle * Directions / 2d, MidpointRounding.ToEven)),
-            encroached + double.Sqrt(overlapped) + crowded + crossed + distance + angle * length, prior.Map(at => CalloutSite.Length(at - site)).IfNone(double.PositiveInfinity));
+        double distance = route.Count > 2 ? double.Abs(site.X) + double.Abs(site.Y) : turn.Length;
+        return new Fit(site, route, (encroached > 0d, overlapped > 0d, crossed > 0d, lead && route.IsEmpty, crowded > 0d, turn.Direction),
+            encroached + double.Sqrt(overlapped) + crowded + crossed + distance + turn.Angle * turn.Length, prior.Map(at => CalloutSite.Length(at - site)).IfNone(double.PositiveInfinity));
     }
 }
 
