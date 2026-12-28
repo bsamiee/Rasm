@@ -21,7 +21,6 @@
 
 #include "graphics/vector/drawing.hpp"
 #include "graphics/vector/glyphs.h"
-#include "graphics/vector/nearest.h"
 #include "graphics/vector/paths.h"
 #include "metal/image.hpp"
 #include "testing/tolerance.hpp"

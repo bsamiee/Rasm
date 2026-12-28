@@ -818,7 +818,7 @@ TEST_CASE("One draw fills color, coverage whatever the opacity, and the names of
             CHECK(Tolerance{.absolute = 0.012}(share[0], overlap(x, 2.5F, 11.25F)));
         });
         const auto named = std::array{0UZ, 4UZ, 6UZ, 10UZ, 12UZ} | std::views::transform([&](std::size_t column) { return names[4UZ * 16UZ + column]; });
-        CHECK_THAT(named, RangeEquals(std::array<std::uint32_t, 5>{vector_none, 1U, 2U, 2U, vector_none}));
+        CHECK_THAT(named, RangeEquals(std::array<std::uint32_t, 5>{0U, 1U, 2U, 2U, 0U}));
     }
 }
 

@@ -13,6 +13,8 @@
 #else
 #include <stddef.h>
 #include <stdint.h>
+
+#include "graphics/shading/fields/paths.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -70,6 +72,13 @@ typedef struct vector_glyph_picture {
     uint32_t first_texel MEANING("Its premultiplied half4 texels, from the top row down");
 } vector_glyph_picture;
 
+typedef struct vector_distance_atlas {
+    simd_uint2 tile MEANING("Texels of one tile, which holds one outline with y up");
+    uint32_t columns;
+    float reach MEANING("Texels from an edge at which distance ends");
+} vector_distance_atlas;
+
+static_assert(sizeof(vector_distance_atlas) == 16U && alignof(vector_distance_atlas) == 8U);
 static_assert(sizeof(vector_glyph_set) == 16U && alignof(vector_glyph_set) == 4U);
 static_assert(sizeof(vector_glyph_outline) == 24U && alignof(vector_glyph_outline) == 4U);
 static_assert(sizeof(vector_glyph_curve) == 32U && alignof(vector_glyph_curve) == 4U);
@@ -300,6 +309,12 @@ extern "C" {
         float tolerance,
         void* _Nullable storage,
         size_t size);
+
+[[gnu::nothrow]] MEANING("Bytes of the tree over the outline of one tile of an atlas, 0 where it needs more than field_tree_leaf_limit leaves") size_t
+    vector_outline_tree_size(const vector_arc* _Nullable arcs, uint32_t arc_count);
+
+[[gnu::nothrow]] MEANING("Writes the tree an atlas of distances is read from. placed holds the channels an arc counts in, one bit each") void vector_outline_tree_write(
+    const vector_arc* _Nullable arcs, uint32_t arc_count, field_tree* _Nonnull tree);
 
 #ifdef __cplusplus
 }

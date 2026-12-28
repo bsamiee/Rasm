@@ -21,7 +21,7 @@
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/strokes.h"
 #include "graphics/shading/vectors.h"
-#include "nearest.h"
+#include "glyphs.h"
 #include "paths.h"
 #include "paths.hpp"
 

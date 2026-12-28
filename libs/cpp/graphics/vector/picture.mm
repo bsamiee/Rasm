@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -82,6 +81,7 @@ struct vector_picture {
     id<MTLBuffer> drawing;
     std::vector<id<MTLTexture>> images;
     std::optional<Prepared_views> prepared{};
+    std::vector<std::byte> counts{};
 };
 
 namespace {
@@ -99,12 +99,19 @@ constexpr auto role_bit = [](std::size_t role) static { return std::uint64_t{1} 
 
 // --- [DRAWING]
 
-auto copied(const Queue& queue, const vector_drawing& stated, id<MTLBuffer> _Nullable before, packed_float4& changed) -> std::expected<id<MTLBuffer>, Failure> {
+auto copied(const Queue& queue, const vector_drawing& stated, id<MTLBuffer> _Nullable before, vector_change* _Nullable changed) -> std::expected<id<MTLBuffer>, Failure> {
     scheduling_refusal refusal{};
-    const auto write = [&](void* _Nullable storage, std::size_t size) { return vector_drawing_write(&stated, before.contents, &changed, storage, size, &refusal); };
-    const auto size = write(nullptr, 0UZ);
-    const auto filled = [&](id<MTLBuffer> made) { return write(made.contents, size) != 0UZ ? std::expected<id<MTLBuffer>, Failure>{made} : refused(refusal); };
-    return size != 0UZ ? graphics::scheduling::buffer(queue.memory(), size, MTLResourceStorageModeShared).and_then(filled) : refused(refusal);
+    const auto buffer = [&](std::size_t size) { return graphics::scheduling::buffer(queue.memory(), size, MTLResourceStorageModeShared); };
+    const auto fill = [&](id<MTLBuffer> room) -> std::expected<id<MTLBuffer>, Failure> {
+        const auto size = vector_drawing_write(&stated, before.contents, changed, room.contents, room.length, &refusal);
+        const auto resized = [&] {
+            return buffer(size).and_then([&](id<MTLBuffer> made) {
+                return vector_drawing_write(&stated, before.contents, changed, made.contents, size, &refusal) != 0UZ ? std::expected<id<MTLBuffer>, Failure>{made} : refused(refusal);
+            });
+        };
+        return size == 0UZ ? refused(refusal) : size == room.length ? std::expected<id<MTLBuffer>, Failure>{room} : resized();
+    };
+    return before != nil ? buffer(before.length).and_then(fill) : fill(nil);
 }
 
 auto images_of(const Queue& queue, const vector_drawing& drawing) -> std::expected<std::vector<id<MTLTexture>>, Failure> {
@@ -134,6 +141,7 @@ auto planned(const vector_picture& picture, const Prepared_views& views, schedul
         .views = views.views.data(),
         .view_count = views.views.size(),
         .counts = views.counts.empty() ? nullptr : views.counts.data(),
+        .counts_size = views.counts.size(),
         .scratch = views.scratch,
         .blended = blended ? 1U : 0U,
         .query = query
@@ -151,7 +159,7 @@ auto operation_of(const vector_picture& picture, std::span<const std::byte> plan
 // --- [PREPARATION]
 
 auto started(vector_picture& picture, const vector_preparation& stated) -> Preparing {
-    Prepared_views views{.views = viewed(stated.views, stated.view_count) | std::ranges::to<std::vector>(), .scratch = stated.scratch, .resources = std::vector<Bound>(role_count)};
+    Prepared_views views{.views = viewed(stated.views, stated.view_count) | std::ranges::to<std::vector>(), .scratch = stated.scratch, .counts = picture.counts, .resources = std::vector<Bound>(role_count)};
     views.resources[vector_picture_role_drawing].resource = picture.drawing;
     return {.picture = picture, .views = std::move(views)};
 }
@@ -169,7 +177,7 @@ auto opened(Preparing& preparing) -> std::expected<void, Failure> {
             views.resources[vector_picture_role_drawing].resource = picture.drawing;
             return asked();
         };
-        return !views.counts.empty() && names(plan_of(stated), vector_picture_role_counts) ? restart() : std::expected<std::vector<std::byte>, Failure>{std::move(stated)};
+        return views.resources[vector_picture_role_lists].resource != nil && names(plan_of(stated), vector_picture_role_counts) ? restart() : std::expected<std::vector<std::byte>, Failure>{std::move(stated)};
     };
     return asked().and_then(counted_again).and_then([&](std::vector<std::byte> stated) {
         plan = std::move(stated);
@@ -229,7 +237,10 @@ auto prepared(std::span<const vector_preparation> stated) -> std::expected<void,
                          | std::ranges::to<std::vector>();
         std::ranges::for_each(preparing, [](Preparing& held) static { held.picture.prepared.reset(); });
         return iterate(preparing.size(), [&](std::size_t) { return advanced(*queue, preparing); }).transform([&](std::size_t) {
-            std::ranges::for_each(preparing, [](Preparing& held) static { held.picture.prepared = std::move(held.views); });
+            std::ranges::for_each(preparing, [](Preparing& held) static {
+                held.picture.counts = held.views.counts;
+                held.picture.prepared = std::move(held.views);
+            });
         });
     };
     return valid({{.holds = std::ranges::all_of(stated, drawable), .reason = "a picture is prepared for at least one view, and each view has at least one pixel"},
@@ -315,23 +326,20 @@ auto vector_picture_create(graphics_session* session, const vector_drawing* draw
     return reported(error, [&] {
         const auto& queue = session->queue;
         return images_of(*queue, *drawing).and_then([&](std::vector<id<MTLTexture>> images) {
-            packed_float4 changed{};
-            return copied(*queue, *drawing, nil, changed).transform([&](id<MTLBuffer> block) { *picture = new vector_picture{.queue = queue, .drawing = block, .images = std::move(images)}; });
+            return copied(*queue, *drawing, nil, nullptr).transform([&](id<MTLBuffer> block) { *picture = new vector_picture{.queue = queue, .drawing = block, .images = std::move(images)}; });
         });
     });
 }
 
-auto vector_picture_update(vector_picture* picture, const vector_drawing* drawing, packed_float4* _Nullable changed, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
+auto vector_picture_update(vector_picture* picture, const vector_drawing* drawing, vector_change* _Nullable changed, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return reported(error, [&] {
         return images_of(*picture->queue, *drawing).and_then([&](std::vector<id<MTLTexture>> images) {
-            packed_float4 moved{};
-            return copied(*picture->queue, *drawing, picture->drawing, moved).transform([&](id<MTLBuffer> block) {
-                const bool same = std::bit_cast<std::array<float, 4>>(moved) == std::array<float, 4>{};
+            return copied(*picture->queue, *drawing, picture->drawing, changed).transform([&](id<MTLBuffer> block) {
+                const auto bytes = [](id<MTLBuffer> held) static { return viewed(static_cast<const std::byte*>(held.contents), held.length); };
+                const bool same = std::ranges::equal(bytes(picture->drawing), bytes(block));
                 picture->prepared = same ? std::exchange(picture->prepared, std::nullopt) : std::nullopt;
                 picture->drawing = same ? picture->drawing : block;
                 picture->images = std::move(images);
-                std::ranges::copy(std::array{moved.x, moved.y, moved.z, moved.w} | std::views::take(changed != nullptr ? 4 : 0),
-                    viewed(static_cast<float*>(__builtin_assume_aligned(changed, alignof(float))), 4UZ).begin());
             });
         });
     });

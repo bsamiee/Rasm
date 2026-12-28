@@ -712,7 +712,7 @@ template <typename Emit>
     const auto seen = [&](const uint at) { return at != vector_none && region.meets(paced(at), vector_stroke_reach(stroke), frame.plain); };
     const bool continuous = stroke.dash_count == 0U && !varying && stroke.offset == 0.0F;
     const bool2 joined = continuous ? bool2(seen(place.previous), seen(place.next)) : bool2(false);
-    const uint own = branch(seed, place.contour);
+    const uint own = branch(seed, place.contour - source.spans[0U].contour);
     const float2 back = place.opens() ? -end_beyond(stroke.start, branch(own, 0U)) * path.direction(0.0F) : float2(0.0F);
     const float2 ahead = place.closes() ? end_beyond(stroke.end, branch(own, 1U)) * path.direction(1.0F) : float2(0.0F);
     const auto drawn = [&] {
@@ -727,7 +727,7 @@ template <typename Emit>
             joined.x,
             joined.y
         };
-        run_outline(stroke, curve, body, banding, branch(branch(seed, index), piece.dash), shown, tolerance, emit);
+        run_outline(stroke, curve, body, banding, branch(branch(seed, index - source.first), piece.dash), shown, tolerance, emit);
     };
     const auto pointed = [&] {
         const bool first = piece.start <= 0.0F;

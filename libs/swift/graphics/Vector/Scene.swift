@@ -21,13 +21,24 @@ public import simd
     public var flatness: Float = 0x1p-9
     public var spread: Float = 0
     public var dither: Float = 0
+    public var tracesStrokes: Bool = false
+
+    public func showing(_ change: vector_change) -> Self? {
+        let part = vector_view_changed(record(of: 0..<0), change)
+        var view = self
+        (view.origin, view.extent, view.place) = (SIMD2(part.origin.0, part.origin.1), SIMD2(part.extent.0, part.extent.1), SIMD2(part.place.0, part.place.1))
+        return part.extent.0 > 0 && part.extent.1 > 0 ? view : nil
+    }
 
     fileprivate func record(in drawing: VectorDrawing) -> vector_view {
-        let shown = nodes.map { nodes in nodes.isEmpty ? drawing.nodeCount..<drawing.nodeCount : nodes } ?? 0..<0
-        return vector_view(
+        record(of: nodes.map { nodes in nodes.isEmpty ? drawing.nodeCount..<drawing.nodeCount : nodes } ?? 0..<0)
+    }
+
+    private func record(of shown: Range<Int>) -> vector_view {
+        vector_view(
             transform: .init(c0: .init(transform.columns.0), c1: .init(transform.columns.1), c2: .init(transform.columns.2)), background: background, origin: (origin.x, origin.y),
             extent: (extent.x, extent.y), place: (place.x, place.y), first_node: UInt32(clamping: shown.lowerBound), node_count: UInt32(clamping: shown.count), regions: regions, flatness: flatness,
-            spread: spread, dither: dither)
+            spread: spread, dither: dither, strokes: tracesStrokes ? 1 : 0)
     }
 }
 
@@ -65,9 +76,11 @@ public final class VectorScene: Sendable {
             case let held? where held.library === library: held.tables
             default:
                 try await preparations.value(for: ObjectIdentifier(library)) { [self] () async throws(RenderingError) in
-                    let block = try library.device.buffer(copying: drawing.block.span, label: "VectorDrawing")
+                    let block = try drawing.buffer(on: library.device)
                     let images = drawing.images.map { image in PassResourceUsage(resource: image, access: .read(stages: .dispatch)) }
-                    let made = try await prepare([.drawing: .buffer(block, accesses: images)], on: ring, using: library)
+                    let known = drawing.counts.withLock { counts in counts }
+                    let made = try await prepare([.drawing: .buffer(block, accesses: images)], counts: known, on: ring, using: library)
+                    drawing.counts.withLock { counts in counts = made.counts }
                     latest.withLock { held in held = (library: library, tables: made) }
                     return made
                 }
@@ -100,7 +113,7 @@ public final class VectorScene: Sendable {
                 unsafe records.withUnsafeBufferPointer { views in
                     unsafe counts.withUnsafeBytes { counts in
                         var viewing = unsafe vector_viewing(
-                            drawing: block.baseAddress.unsafelyUnwrapped, views: views.baseAddress.unsafelyUnwrapped, view_count: views.count, counts: counts.isEmpty ? nil : counts.baseAddress,
+                            drawing: block.baseAddress.unsafelyUnwrapped, views: views.baseAddress.unsafelyUnwrapped, view_count: views.count, counts: counts.isEmpty ? nil : counts.baseAddress, counts_size: counts.count,
                             scratch: memory ?? 0, blended: blending ? 1 : 0, reserved: 0, query: vector_query())
                         return unsafe vector_picture_plan(&viewing, request, storage, size, refusal)
                     }

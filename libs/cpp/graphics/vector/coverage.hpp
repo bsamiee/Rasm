@@ -353,11 +353,6 @@ struct Tile_region {
     vector_tile_list list;
     uint2 tile;
 
-    struct Clip {
-        uint row MEANING("Tile its outline crosses, vector_none where it does not");
-        bool covers;
-    };
-
     struct Within {
         uint level;
         bool2 seen;
@@ -365,16 +360,7 @@ struct Tile_region {
 
     auto unseen(const uint level) const -> bool { return level != vector_none && (levels[level].flags & vector_level_flags_unseen) != 0; }
 
-    auto clip_of(const uint level) const -> Clip {
-        const uint clip = levels[level].clip;
-        const Strip_place at = clip != vector_none ? strip_at(placed[clip], tile) : Strip_place{vector_none, 0U};
-        const auto held = [&] {
-            const vector_strip strip = strips[at.strip];
-            const bool crossed = (strip.crossed & at.bit()) != 0U && strip.first_tile != vector_none;
-            return Clip{crossed ? at.row_in(strip) : uint(vector_none), (strip.covered & at.bit()) != 0U};
-        };
-        return at.strip != vector_none ? held() : Clip{vector_none, false};
-    }
+    auto clip_of(const uint level) const -> Shape_tile { return shape_tile(placed, strips, levels[level].clip, tile); }
 
     template <typename Each>
     auto within(const uint level, const Each each_clip) const -> bool2 {
@@ -398,8 +384,8 @@ struct Tile_region {
 
     auto clipped(const uint level, const float2 one, const float2 other) const -> bool2 {
         return within(level, [&](const uint own) {
-            const Clip clip = clip_of(own);
-            return clip.row != vector_none ? filled(clip.row, levels[own].clip, one, other) : bool2(clip.covers);
+            const Shape_tile clip = clip_of(own);
+            return clip.row != vector_none ? filled(clip.row, levels[own].clip, one, other) : bool2(clip.covered);
         });
     }
 
@@ -427,7 +413,7 @@ struct Tile_region {
         const auto covers = [&](const uint index, const bool) {
             const vector_reference reference = references[list.first + list.count - 1U - index];
             const uint level = placed[reference.placed].level;
-            return reference.tile == vector_none && !unseen(level) && metal::all(within(level, [&](const uint own) { return bool2(clip_of(own).covers); }));
+            return reference.tile == vector_none && !unseen(level) && metal::all(within(level, [&](const uint own) { return bool2(clip_of(own).covered); }));
         };
         return fold(Steps<vector_item_limit>(list.count), false, covers, [](const bool held) { return !held; });
     }
