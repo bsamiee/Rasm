@@ -26,8 +26,11 @@
         <ProjectReference Include="../Rasm.Metal/Rasm.Metal.csproj" />
     </ItemGroup>
 
+    <ItemGroup Label="Usings">
+        <Using Include="Rasm.Metal.Commands" />
+    </ItemGroup>
+
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeSources)scheduling/status.h;$(NativeSources)scheduling/plan.h" MethodClassName="StatusTypes" />
         <BindingHeader Include="$(NativeSources)effects/volumes/froxels.h;$(NativeSources)effects/water/surface.h" MethodClassName="EffectTypes" Access="Public" />
         <BindingHeader Include="$(NativeSources)simulation/**/*.h" LibraryPath="$(InterfaceLibrary)" Access="Public"
             Using="Rasm.Imaging.Skies;Rasm.Imaging.Shading;Rasm.Metal.Commands" />

@@ -5,6 +5,7 @@
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Run image effects and your own shaders on a Metal GPU, on pixels or textures</Description>
+        <InterfaceLibrary>rasm-graphics</InterfaceLibrary>
         <EmbedMetalLibrary>true</EmbedMetalLibrary>
     </PropertyGroup>
 
@@ -43,12 +44,16 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeSources)effects/particles/populations.h" MethodClassName="PopulationTypes" Access="Public" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Patterns;Rasm.Imaging.Shading" />
-        <BindingHeader Include="$(NativeSources)effects/coverage.h;$(NativeSources)effects/transitions/scene.h" MethodClassName="TransitionTypes" Access="Public" Layout="true" Namespace="$(RootNamespace)" Using="Rasm.Imaging.Shading" />
+        <InterfaceHeader Include="$(NativeSources)effects/**/*.h;$(NativeSources)imaging/**/*.h;$(NativeSources)reconstruction/*.h;$(NativeSources)scheduling/*.h;$(NativeSources)session/*.h;$(NativeSources)shading/**/*.h;$(NativeSources)vector/*.h;$(NativeSources)viewport/*.h" Exclude="$(NativeSources)vector/picture.h" />
+        <BindingHeader Include="$(NativeSources)session/session.h;$(NativeSources)reconstruction/frames.h" LibraryPath="$(InterfaceLibrary)" Namespace="$(RootNamespace).Commands" />
+        <BindingHeader Include="$(NativeSources)scheduling/commands.h;$(NativeSources)scheduling/pace.h;$(NativeSources)scheduling/plan.h;$(NativeSources)scheduling/status.h" MethodClassName="SchedulingTypes" Access="Public" Namespace="$(RootNamespace).Commands" />
+        <BindingHeader Include="$(NativeSources)effects/particles/populations.h" MethodClassName="PopulationTypes" Access="Public" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Patterns;Rasm.Imaging.Shading" Plans="exclude" />
+        <BindingHeader Include="$(NativeSources)effects/coverage.h;$(NativeSources)effects/transitions/scene.h" MethodClassName="TransitionTypes" Access="Public" Layout="true" Namespace="$(RootNamespace)" Using="Rasm.Imaging.Shading" Plans="exclude" />
         <BindingHeader Include="$(NativeSources)imaging/filters/distance_transform.h" MethodClassName="DistanceTypes" Layout="true" Bodies="true" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Shading" />
-        <BindingHeader Include="$(NativeSources)imaging/**/*.h;$(NativeSources)reconstruction/*.h;$(NativeSources)viewport/*.h;$(NativeSources)charts/columns.h;$(NativeSources)charts/frame.h;$(NativeSources)charts/scaled.h;$(NativeSources)effects/environment/stars.h" Exclude="@(ImageRecord);@(ImagePlan);$(NativeSources)imaging/print/proof.h;$(NativeSources)imaging/filters/distance_transform.h"
-            MethodClassName="InternalMetalTypes" Layout="true" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Skies;Rasm.Imaging.Media;Rasm.Imaging.Patterns;Rasm.Imaging.Relief;Rasm.Imaging.Shading" Presets="false" />
-        <BindingHeader Include="$(NativeSources)scheduling/pace.h" MethodClassName="PaceTypes" Access="Public" Namespace="$(RootNamespace).Commands" />
+        <BindingHeader Include="$(NativeSources)imaging/**/*.h;$(NativeSources)reconstruction/*.h;$(NativeSources)viewport/*.h;$(NativeSources)charts/columns.h;$(NativeSources)charts/frame.h;$(NativeSources)charts/scaled.h;$(NativeSources)effects/environment/stars.h" Exclude="@(ImageRecord);$(NativeSources)reconstruction/frames.h;$(NativeSources)imaging/filters/distance_transform.h"
+            MethodClassName="InternalMetalTypes" Layout="true" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Skies;Rasm.Imaging.Media;Rasm.Imaging.Patterns;Rasm.Imaging.Relief;Rasm.Imaging.Shading" Presets="false" Plans="exclude" />
+        <BindingHeader Include="@(BindingHeader->WithMetadataValue('Plans', 'exclude'));@(ImageRecord)" MethodClassName="Planners" Access="Internal" Layout="false" Presets="true" Plans="include" Namespace="$(RootNamespace).Commands"
+            Using="Rasm.Imaging.Skies;Rasm.Imaging.Media;Rasm.Imaging.Patterns;Rasm.Imaging.Relief;Rasm.Imaging.Shading;$(RootNamespace).Pipelines" />
     </ItemGroup>
 
     <ItemGroup Label="Package Files">

@@ -50,11 +50,12 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeSources)shading/**/*.h" MethodClassName="ShadingTypes" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Shading" Presets="false" />
+        <BindingHeader Include="$(NativeSources)shading/**/*.h" Exclude="$(NativeSources)shading/surfaces/fiber.h;$(NativeSources)shading/surfaces/properties.h" MethodClassName="ShadingTypes" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Shading" Presets="false" />
+        <BindingHeader Include="$(NativeSources)shading/surfaces/fiber.h;$(NativeSources)shading/surfaces/properties.h" MethodClassName="ShadingTypes" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Shading" />
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'CameraTypes'))" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Shading" Presets="false" />
-        <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'ReliefTypes'))" Access="Public" Layout="true" Namespace="$(RootNamespace).Relief" Using="$(RootNamespace).Shading" Presets="false" />
-        <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'ProceduralTypes'))" Access="Public" Layout="true" Namespace="$(RootNamespace).Patterns" Using="$(RootNamespace).Shading" />
-        <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'MediaTypes'))" Access="Public" Layout="true" Namespace="$(RootNamespace).Media" Using="$(RootNamespace).Shading;static $(RootNamespace).Shading.ShadingTypes" />
+        <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'ReliefTypes'))" Access="Public" Layout="true" Namespace="$(RootNamespace).Relief" Using="$(RootNamespace).Shading" Presets="false" Plans="exclude" />
+        <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'ProceduralTypes'))" Access="Public" Layout="true" Namespace="$(RootNamespace).Patterns" Using="$(RootNamespace).Shading" Plans="exclude" />
+        <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'MediaTypes'))" Access="Public" Layout="true" Namespace="$(RootNamespace).Media" Using="$(RootNamespace).Shading;static $(RootNamespace).Shading.ShadingTypes" Plans="exclude" />
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'PlateTypes'))" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Media" Using="$(RootNamespace).Shading" />
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'WarpPoses'))" Layout="true" Bodies="true" Namespace="$(RootNamespace).Warping" Using="$(RootNamespace).Shading;static $(RootNamespace).Shading.ShadingTypes" Presets="false" />
         <BindingHeader Include="$(NativeSources)imaging/analysis/appearance.h" MethodClassName="AnalysisTypes" Access="Public" Layout="true" Bodies="true" Namespace="$(RootNamespace).Analysis" Using="$(RootNamespace).Shading;static $(RootNamespace).Shading.ShadingTypes" />

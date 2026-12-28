@@ -7,8 +7,12 @@ namespace Rasm.ClangSharp;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class BundledNativeLibrary {
+    private static Lazy<nint> s_bundled = new((nint)0);
+
+    public static nint Export(string function) => NativeLibrary.GetExport(s_bundled.Value, function);
+
     public static void Register(Assembly assembly, string library, bool shared = false) {
-        Lazy<nint> bundled = new(() => assembly.Location switch {
+        s_bundled = new(() => assembly.Location switch {
             "" => 0,
             var location when Path.GetDirectoryName(location) is var folder
                 && (OperatingSystem.IsMacOS() ? $"lib{library}.dylib" : OperatingSystem.IsWindows() ? $"{library}.dll" : $"lib{library}.so") is var file
@@ -18,6 +22,6 @@ internal static class BundledNativeLibrary {
                 && new AssemblyDependencyResolver(location).ResolveUnmanagedDllToPath(library) is { } component => NativeLibrary.Load(component),
             _ => 0,
         });
-        NativeLibrary.SetDllImportResolver(assembly, (name, _, _) => string.Equals(name, library, StringComparison.Ordinal) ? bundled.Value : 0);
+        NativeLibrary.SetDllImportResolver(assembly, (name, _, _) => string.Equals(name, library, StringComparison.Ordinal) ? s_bundled.Value : 0);
     }
 }
