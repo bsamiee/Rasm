@@ -238,7 +238,7 @@ extension ComputeCommand {
             case .threads, .threadgroups, .cooperative: nil
             }
         try bound.threadgroupMemory.fit(in: device, beside: pipeline.staticThreadgroupMemoryLength)
-        return .dispatch(pipeline, bound, grid: grid, group: try Renderer.threadgroupSize(for: grid, pipeline: pipeline), indirect: indirect)
+        return .dispatch(pipeline, bound, grid: grid, group: try grid.threadsPerThreadgroup(of: pipeline), indirect: indirect)
     }
 }
 
@@ -422,8 +422,8 @@ extension Pass.MeshGrid {
         let mostObjects = pipeline.maxTotalThreadsPerObjectThreadgroup
         let isCountable =
             switch self {
-            case .threads(let threads): Renderer.isCountable(threads)
-            case .threadgroups(let groups): Renderer.isCountable(groups, by: objectThreads) && (mostObjects > 0 || groups.count <= Double(pipeline.maxTotalThreadgroupsPerMeshGrid))
+            case .threads(let threads): threads.isCountable()
+            case .threadgroups(let groups): groups.isCountable(by: objectThreads) && (mostObjects > 0 || groups.count <= Double(pipeline.maxTotalThreadgroupsPerMeshGrid))
             case .indirect: true
             }
         switch self {
@@ -444,29 +444,29 @@ extension Pass.MeshGrid {
 
 // --- [GRIDS]
 
-extension Renderer {
-    package static func threadgroupSize(for grid: Pass.Grid, pipeline: any MTLComputePipelineState) throws(RenderingError) -> MTLSize {
+extension Pass.Grid {
+    package func threadsPerThreadgroup(of pipeline: any MTLComputePipelineState) throws(RenderingError) -> MTLSize {
         let most = pipeline.maxTotalThreadsPerThreadgroup
         let width = max(min(pipeline.threadExecutionWidth, most), 1)
         let limit = pipeline.device.maxThreadsPerThreadgroup
         let required = pipeline.requiredThreadsPerThreadgroup.nonempty
         let row = MTLSize(width: min(most, limit.width), height: 1, depth: 1)
         let (group, isCountable): (MTLSize?, Bool) =
-            switch grid {
+            switch self {
             case .threads(let threads, let stated):
                 (
                     stated ?? required ?? MTLSize(width: min(width, limit.width), height: min(threads.height, most / width, limit.height), depth: 1),
-                    isCountable(threads) && required.map { size in threads.sides % size.sides == .zero } ?? true
+                    threads.isCountable() && required.map { size in threads.sides % size.sides == .zero } ?? true
                 )
             case .threadgroups(let groups, let stated):
                 {
                     let threads = stated ?? required ?? row
-                    return (threads, isCountable(groups, by: threads))
+                    return (threads, groups.isCountable(by: threads))
                 }()
             case .cooperative(let groups, let simdgroups):
                 {
                     let threads = MTLSize(width: min(simdgroups, most) * pipeline.threadExecutionWidth, height: 1, depth: 1)
-                    return (threads, isCountable(groups, by: threads))
+                    return (threads, groups.isCountable(by: threads))
                 }()
             case .indirectThreadgroups(_, _, let threads): (threads ?? required ?? row, true)
             case .indirect: (required ?? .one, true)
@@ -476,10 +476,6 @@ extension Renderer {
         case .some, nil: throw .unmet(.parameters)
         }
     }
-
-    static func isCountable(_ extent: MTLSize, by group: MTLSize = .one) -> Bool {
-        all(extent.sides .> .zero) && all(group.sides .> .zero) && all(extent.sides .<= SIMD3(repeating: Int(UInt32.max)) / group.sides)
-    }
 }
 
 extension MTLSize {
@@ -488,6 +484,8 @@ extension MTLSize {
     var sides: SIMD3<Int> { SIMD3(width, height, depth) }
     fileprivate var count: Double { Double(width) * Double(height) * Double(depth) }
     fileprivate var nonempty: Self? { all(sides .> .zero) ? self : nil }
+
+    func isCountable(by group: Self = .one) -> Bool { all(sides .> .zero) && all(group.sides .> .zero) && all(sides .<= SIMD3(repeating: Int(UInt32.max)) / group.sides) }
 
     fileprivate func fits(_ total: Int, within limit: Self) -> Bool { all(sides .> .zero) && all(sides .<= limit.sides) && width <= total / height / depth }
 }

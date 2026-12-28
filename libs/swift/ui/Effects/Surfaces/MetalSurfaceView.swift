@@ -84,7 +84,7 @@ private struct SurfaceHostState: Sendable {
     private var statusContinuation: AsyncStream<MetalSurfaceStatus>.Continuation?
     private var statusTask: Task<Void, Never>?
     var isInView = true
-    var heldTime: Double? { didSet { heldTime == oldValue ? () : syncScheduling(invalidatingDemand: true) } }
+    var heldTime: Double? { didSet { (heldTime == oldValue ? nil : self)?.syncScheduling(invalidatingDemand: true) } }
     var onPresentation: (@MainActor @Sendable (SurfacePresentation<State>?) -> Void)?
     var onStatusChange: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)?
     public private(set) var metalLayer: CAMetalLayer?
@@ -376,7 +376,7 @@ private struct SurfaceHostState: Sendable {
                     case let kept? where kept.device === device: kept
                     default: try FrameRing(device: device, depth: configuration.ringDepth, label: configuration.label)
                     }
-                try ring.residency.attachLayer(drawableLayer, to: ring.commandQueue, owner: self, evictable: false)
+                try ring.residency.attachLayer(drawableLayer, owner: self, evictable: false)
                 _ = activeSession(for: ring)
                 layer?.addSublayer(drawableLayer)
                 frameRing = ring
@@ -469,7 +469,7 @@ private struct SurfaceHostState: Sendable {
             detachRingResources(layer: layer)
             do throws(RenderingError) {
                 let ring = try FrameRing(device: device, depth: configuration.ringDepth, label: configuration.label)
-                try ring.residency.attachLayer(layer, to: ring.commandQueue, owner: self, evictable: false)
+                try ring.residency.attachLayer(layer, owner: self, evictable: false)
                 frameRing = ring
                 _ = activeSession(for: ring)
                 pipelineError = nil
@@ -487,7 +487,7 @@ private struct SurfaceHostState: Sendable {
     private func detachRingResources(layer: CAMetalLayer?) {
         computeSession = nil
         switch (frameRing, layer) {
-        case (let ring?, let layer?): ring.residency.detachLayer(layer, from: ring.commandQueue)
+        case (let ring?, let layer?): ring.residency.detachLayer(layer)
         default: ()
         }
         frameRing = nil
@@ -538,7 +538,7 @@ private struct SurfaceHostState: Sendable {
     private func releaseDrawables() {
         stopScheduling()
         switch (frameRing, metalLayer) {
-        case (let ring?, let layer?): ring.residency.detachLayer(layer, from: ring.commandQueue)
+        case (let ring?, let layer?): ring.residency.detachLayer(layer)
         default: ()
         }
         metalLayer.take()?.removeFromSuperlayer()
