@@ -126,7 +126,8 @@ def stop_jobs(call: Call) -> None:
 class JobProgress:
     """Share done of the operator that runs in steps, with the button of `stop_jobs`, and nothing while none runs."""
 
-    def declarations(self, _addon: Addon, /) -> Declarations:
+    @staticmethod
+    def declarations(_addon: Addon, /) -> Declarations:
         """Registers the jobs and the button."""
         return JOBS, stop_jobs
 
