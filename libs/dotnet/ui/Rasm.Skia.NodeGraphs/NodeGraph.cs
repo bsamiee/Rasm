@@ -166,7 +166,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
                 Chosen = Selecting,
                 Walks = true,
                 Marquee = Editor.Marquee,
-                Face = (key, _) => (Placed.FindNode(key).Map(node => Faced(node, visible.Contains(key), kept.Contains(key))) || Placed.FindFrame(key).Map(Framed)).IfNone(View.Empty),
+                Face = (key, _) => (Placed.FindNode(key).Map<View>(node => Faced(node, visible.Contains(key), kept.Contains(key))) || Placed.FindFrame(key).Map(Framed)).IfNone(View.Empty),
                 Span = key => BoxOf(key).Map(static box => new Vector2(box.Width, box.Height)),
             };
             return new View.Layers(drag.Drawn(Plane, s_gridlines + regions + wires.Map(held => Wired(held.Wire, held.Route, cycles)) + Seq(new View.Plotted(Plane, labels).Grown())).Grown()
@@ -181,7 +181,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
                        }) { Align = UnitPoint.Bottom }).Grown()).ToSeq())) {
                 Behavior = Behavior.None with {
                     Drop = Editor.Rewires ? Some(new Drop((transfer, _, _) => transfer switch {
-                        CarriedItems items => Detached(items),
+                        CarriedItems items => Lifted(items).Map(lifted => lifted.Wire.Bind(Graph.FindWire).Filter(Graph.IsLoose).Map(Disconnected).IfNone(unitIO)),
                         _ => Editor.Pasted.ToFin(Fault.Of(SkiaReason.Unfit, transfer)).Bind(paste => paste(transfer, Lead)),
                     })) : None,
                     Lift = Editor.Copied.Map(copy => new Lift(keys => copy(ChosenNodes.IsEmpty ? keys.Filter(key => Graph.FindNode(key).IsSome).Strict() : ChosenNodes))),
@@ -204,7 +204,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
 
     // --- [NODES]
 
-    private View Faced(PlacedBox<GraphNode> held, bool visible, bool kept) {
+    private View.Layers Faced(PlacedBox<GraphNode> held, bool visible, bool kept) {
         GraphNode node = Graph.FindNode(held.Value.Key).IfNone(held.Value);
         bool collapsed = Graph.Collapsed.Contains(node.Key);
         View content = !visible ? View.Empty
@@ -312,7 +312,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
         => Plane.WithBounds(box).Filter(_ => !ports.IsEmpty)
             .Map(inside => new View.Plotted(inside, ports.Map(port => new Positioned(port.At, Handle(port)) { Align = UnitPoint.Center })).Grown());
 
-    private View Handle(PlacedPort port) {
+    private View.Layers Handle(PlacedPort port) {
         Key key = port.Key.Identity;
         Seq<Wire> attached = Graph.ConnectedTo(port.Key);
         Option<Wire> chosen = attached.Find(wire => Chosen.Contains(wire.Identity));
@@ -361,9 +361,6 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
         return (name, change, Committed(Graph.FindPort(to).IsSome ? to.Identity : node, name, change));
     }
 
-    private Fin<IO<Unit>> Detached(CarriedItems items)
-        => Lifted(items).Map(lifted => lifted.Wire.Bind(Graph.FindWire).Filter(Graph.IsLoose).Map(Disconnected).IfNone(unitIO));
-
     // --- [JOINING]
 
     [Description("Ports of a node that take a wire from another port, or give one to it")]
@@ -405,14 +402,14 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
             _ => Fault.Of(SkiaReason.Unfit, (DataTransfer)items),
         };
 
-    private View Preview(PlacedPort source, Option<Key> carried, Vector2 pointer) {
+    private View.Layers Preview(PlacedPort source, Option<Key> carried, Vector2 pointer) {
         (float clearance, float width) = Editor.Layout.WireSize();
         Option<PlacedPort> target = Placed.HitPort(pointer, float.Max(clearance, width)).Filter(key => key != source.Key || Graph.Schema.SelfLoops).Bind(Placed.FindPort);
         Option<Fin<Graph>> joined = target.Map(to => Join(to.Key.Node, to.Port, to.Receives, (source.Key, carried)).Change(Graph));
         PortKey start = carried.Bind(Graph.FindWire).Map(static wire => wire.From).IfNone(source.Key);
         Wire wire = joined.Bind(static next => next.ToOption()).Bind(static next => next.Wires.Last)
             .IfNone(() => new Wire(start, target.Map(static to => to.Key).IfNone(start))) with { Id = s_preview };
-        return new View.Layers(Line(wire, Placed.Route(wire, target.IsSome ? None : Some(pointer)), [joined.Exists(static next => next.IsFail) ? StyleState.Refused : StyleState.Highlighted])
+        return new View.Layers(Line(wire, Placed.Route(wire, target.IsSome ? None : Some(pointer), CancellationToken.None), [joined.Exists(static next => next.IsFail) ? StyleState.Refused : StyleState.Highlighted])
             .Cons(joined.Bind(static next => next.Match<Option<Error>>(Succ: static _ => None, Fail: static error => error)).Map<View>(error => new View.Mark(new Figure.Label(
                 new Figure.Path([pointer, pointer + Editor.Layout.Cell with { Y = 0f }]), [Worded(error)])) { Style = new(StyleRole.Tag) { States = [StyleState.Refused] } }).ToSeq()));
     }
@@ -537,6 +534,6 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
     private Seq<(string Name, MessageValue Value)> Ends(Wire wire) => [("from", Named(wire.From)), ("to", Named(wire.To))];
 
     private string Worded(Error error)
-        => error.Filter<Fault<GraphReason>>().Head is Fault<GraphReason> { Subject: string subject, Reason: var refused }
-            ? refused.Map(reason => Say("Graph.Refused", ("reason", reason.Key), ("port", subject))).IfNone(error.Message) : error.Message;
+        => error.FoldM(leaf => leaf is Fault<GraphReason> { Subject: string subject, Reason: var refused }
+            ? refused.Map(reason => Say("Graph.Refused", ("reason", reason.Key), ("port", subject))).ToSeq() : []).As().Head.IfNone(error.Message);
 }
