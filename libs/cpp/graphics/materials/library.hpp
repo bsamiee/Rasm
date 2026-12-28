@@ -27,6 +27,7 @@
 #include "materials.h"
 #include "program.h"
 #include "records.hpp"
+#include "spacings.hpp"
 #include "stage.h"
 
 #pragma clang assume_nonnull begin
@@ -157,6 +158,7 @@ struct Program {
         });
         return planned;
     }()};
+    mutable Kept_spacings spacings{};
 
     auto width() const -> float {
         constexpr auto unstated = 1.0F;
