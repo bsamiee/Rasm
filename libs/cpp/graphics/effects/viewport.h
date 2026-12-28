@@ -79,5 +79,5 @@ static_assert(sizeof(shader_line_segment) == 44U && alignof(shader_line_segment)
 static_assert(sizeof(shader_splat) == 52U && alignof(shader_splat) == 4U);
 static_assert(sizeof(shader_splat_projection) == 48U && alignof(shader_splat_projection) == 16U);
 static_assert(sizeof(shader_draft_stroke) == 64U && alignof(shader_draft_stroke) == 16U);
-static_assert(sizeof(shader_draft_lines) == 320U && alignof(shader_draft_lines) == 16U);
-static_assert(sizeof(shader_splat_view) == 192U && alignof(shader_splat_view) == 16U);
+static_assert(sizeof(shader_draft_lines) == 336U && alignof(shader_draft_lines) == 16U);
+static_assert(sizeof(shader_splat_view) == 208U && alignof(shader_splat_view) == 16U);
