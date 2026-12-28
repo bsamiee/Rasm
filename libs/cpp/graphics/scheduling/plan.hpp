@@ -549,12 +549,13 @@ private:
     // --- [IDENTITY]
 
     auto digest(bool with_records) const -> std::uint64_t {
+        const auto selection = selected();
         Hashed held{.with_records = with_records};
         std::ranges::for_each(resources_, [&](scheduling_resource resource) {
             resource.identity = with_records ? resource.identity : 0U;
             held.digest.add(std::as_bytes(std::span{&resource, 1UZ}));
         });
-        held.digest.add(std::as_bytes(std::span{selected().steps}));
+        held.digest.add(std::as_bytes(std::span{selection.steps}));
         std::ranges::for_each(steps_, [&](scheduling_pass pass) {
             pass.weight = 0.0F;
             pass = copied(held, pass, std::identity{});
