@@ -64,7 +64,7 @@ constexpr constant float boundary_reach = 2.0F;
         const float sense = side == 0U ? 1.0F : -1.0F;
         const auto distance = [&](const int2 reach, const float4 stored) { return edge_distance(float2(reach), boundary_reach * stored.z, stored.xy, sense, domain.texel_size); };
         column.walk([&](const uint row, const uint held, const uint count) {
-            const int2 at(int(across), int(row));
+            const int2 at = int2(int(across), int(row));
             const auto sited = [&](const uint from) {
                 const int2 reach = column.reach(row, from);
                 return distance(reach, edge(at - reach));
