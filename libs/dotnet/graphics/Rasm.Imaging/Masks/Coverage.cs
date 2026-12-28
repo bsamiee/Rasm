@@ -16,8 +16,8 @@ namespace Rasm.Imaging.Masks;
 public sealed record Coverage(params Seq<CoverageLayer> Layers) {
     public static Coverage Whole { get; } = new();
 
-    public static Coverage Highlights { get; } = new CoverageSource.Light(EdgeChannel.Luma, new LevelRange(4f * Metering.MiddleGray, float.PositiveInfinity));
-    public static Coverage Shadows { get; } = new CoverageSource.Light(EdgeChannel.Luma, new LevelRange(float.NegativeInfinity, Metering.MiddleGray / 4f));
+    public static Coverage Highlights { get; } = new CoverageSource.Light(EdgeChannel.Luma, new LevelRange(Metering.Light(2d), float.PositiveInfinity));
+    public static Coverage Shadows { get; } = new CoverageSource.Light(EdgeChannel.Luma, new LevelRange(float.NegativeInfinity, Metering.Light(-2d)));
     public static Coverage Peaks { get; } = CoverageSource.Peaks.Default;
     public static Coverage Sky { get; } = CoverageSource.Sky.Default;
     public static Coverage Far { get; } = CoverageSource.Distance.Default;

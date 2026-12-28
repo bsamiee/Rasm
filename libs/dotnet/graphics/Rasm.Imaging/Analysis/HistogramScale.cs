@@ -34,20 +34,18 @@ public closed record HistogramScale {
         public override Seq<float> Ticks {
             get {
                 int first = (int)float.Ceiling(Stops.Low);
-                return toSeq(Enumerable.Range(first, (int)float.Floor(Stops.High) - first + 1)).Map(static stop => RelativeLight(stop));
+                return toSeq(Enumerable.Range(first, (int)float.Floor(Stops.High) - first + 1)).Map(static stop => Metering.Light(stop));
             }
         }
 
-        public override float LowerBound(int bin) => RelativeLight(double.Lerp(Stops.Low, Stops.High, (double)bin / Bins));
+        public override float LowerBound(int bin) => Metering.Light(double.Lerp(Stops.Low, Stops.High, (double)bin / Bins));
 
         [MethodShape]
         public static Fin<Exposure> Validated(int bins, LevelRange stops, Gamut working)
             => PixelExtent.Validated(bins, 1).Bind(extent => Fault.Unless(
-                    stops.Low < stops.High && float.IsNormal(RelativeLight(stops.Low)) && float.IsFinite(RelativeLight(stops.High)) && float.IsFinite(bins / (stops.High - stops.Low)),
+                    stops.Low < stops.High && float.IsNormal(Metering.Light(stops.Low)) && float.IsFinite(Metering.Light(stops.High)) && float.IsFinite(bins / (stops.High - stops.Low)),
                     ImagingReason.Range, stops)
                 .Map(_ => new Exposure(extent.Width, stops, working)));
-
-        private static float RelativeLight(double stops) => (float)(Metering.MiddleGray * double.Exp2(stops));
     }
 
     public int Bins { get; }

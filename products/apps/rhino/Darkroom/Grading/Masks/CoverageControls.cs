@@ -83,7 +83,7 @@ internal static class CoverageControls {
             }));
 
     internal static CoverageLayer LightEnded(CoverageLayer layer, CoverageSource.Light light, int index, double stops) {
-        float moved = LightAt(stops);
+        float moved = Metering.Light(stops);
         (float, float) ends = (index, light.LuminanceRamp) switch {
             (0, true) => (float.Min(moved, light.Levels.High * float.Exp2(-(float)LightStops.Step)), light.Levels.High),
             (_, true) => (light.Levels.Low, float.Max(moved, light.Levels.Low * float.Exp2((float)LightStops.Step))),
@@ -127,7 +127,5 @@ internal static class CoverageControls {
             Inverted = layer.Inverted != (pair.Near > pair.Far),
         };
 
-    internal static float LightAt(double stops) => Metering.MiddleGray * float.Exp2((float)stops);
-
-    internal static double StopsAt(float light) => double.Clamp(double.Log2(light / Metering.MiddleGray), LightStops.Low.At, LightStops.High.At);
+    internal static double StopsAt(float light) => double.Clamp(Metering.Stops(light), LightStops.Low.At, LightStops.High.At);
 }

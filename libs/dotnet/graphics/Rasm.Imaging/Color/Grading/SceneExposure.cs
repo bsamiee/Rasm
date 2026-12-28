@@ -18,7 +18,7 @@ public sealed record SceneExposure([property: Range(-SceneExposure.Reach, SceneE
     public static SceneExposure Default { get; } = new();
 
     public static Fin<SceneExposure> Metered(Vector3 light, Gamut working)
-        => float.Log2(Metering.MiddleGray / Vector3.Dot(working.Luminance, light)) switch {
+        => -Metering.Stops(Vector3.Dot(working.Luminance, light)) switch {
             >= -Reach and <= Reach and var stops => new SceneExposure(stops),
             _ => Fault.Of(ImagingReason.Range, light),
         };

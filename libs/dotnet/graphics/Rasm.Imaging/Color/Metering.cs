@@ -24,6 +24,10 @@ public sealed partial class Metering {
                 ImagingReason.Range, (low, high, center, start, end))
             .Map(_ => new Metering(low, high, center, start, end));
 
+    public static float Light(double stops) => (float)(MiddleGray * double.Exp2(stops));
+
+    public static float Stops(float light) => float.Log2(float.Max(light, 0f) / MiddleGray);
+
     public Rectangle Window(PixelExtent extent) {
         Vector2 start = Vector2.Round(extent.Point(Start), MidpointRounding.ToEven);
         Vector2 end = Vector2.Round(extent.Point(End), MidpointRounding.ToEven);

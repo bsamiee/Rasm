@@ -45,7 +45,7 @@ internal sealed class LevelsReading(
     private static readonly Samples s_empty = new(ReadOnlyMemory<float>.Empty);
     private readonly Samples _formed = Plot(formedHistogram);
 
-    public static float DisplayWhite { get; } = -float.Log2(Metering.MiddleGray);
+    public static float DisplayWhite { get; } = Metering.Stops(1f);
     public PixelExtent ProxyExtent { get; } = proxyExtent;
     public Seq<Samples> PictureHistogram { get; } = histograms.Map(Plot).Strict();
     public Option<(Fraction Shadows, Fraction Highlights)> Clipping { get; } = clipping;
@@ -375,7 +375,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                     new ChromaticBand(new UnitRect(UnitPoint.Start, UnitPoint.BottomTrailing)) { LumaPower = 1f, ChromaPower = 1f },
                 ])))
             .Apply((levels, colors) => picture with {
-                HighlightStops = Conversions.Present(levels.High is > 0f and < float.PositiveInfinity, float.Log2(levels.High / Metering.MiddleGray)),
+                HighlightStops = Conversions.Present(levels.High is > 0f and < float.PositiveInfinity, Metering.Stops(levels.High)),
                 Accent = colors.Bands.Head.Filter(_ => colors.MeanChroma > 7f / byte.MaxValue).Bind(Hue),
             }).As();
         return use(proxy.Run<PictureReading>(graph => (graph.Root, reading), EffectChain.Empty, proxy.Extent), static ran => ran.Picture.Dispose()).Map(static ran => ran.Value).Bracket();
@@ -441,7 +441,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         UnitRect area = new(UnitPoint.Clamped(margin), UnitPoint.Clamped(Vector2.One - margin));
         Seq<(int Stops, float Level, UnitPoint Near)> targets = toSeq(Enumerable.Range(low + 1, high - low - 1)).Map(static tick => {
             int stops = tick * ScopeKind.ContourInterval;
-            float light = Metering.MiddleGray * float.Exp2(stops - s_labelHeadroom);
+            float light = Metering.Light(stops - s_labelHeadroom);
             return (stops, light, UnitPoint.Clamped(new Vector2(float.Lerp(0.12f, 0.88f, (stops - ScopeKind.Stops.Low) / ScopeKind.Stops.Span), 0.54f)));
         });
         return grid.Crossings(targets, area, static cell => double.Lerp(cell.Darkest, cell.Lightest, 0.5d)).Map(static crossing => (crossing.At, crossing.Id)).Strict();

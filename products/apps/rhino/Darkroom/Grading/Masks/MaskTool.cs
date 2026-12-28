@@ -6,6 +6,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
@@ -311,9 +312,9 @@ internal static class MaskTool {
     private static LevelRange Band(LevelRange range)
         => (float.IsFinite(range.Low), float.IsFinite(range.High)) switch {
             (true, true) => new LevelRange(range.Low, float.PositiveInfinity),
-            (false, true) => new LevelRange(CoverageControls.LightAt(double.Max(CoverageControls.LightStops.Low.At, CoverageControls.StopsAt(range.High) - 2d)), range.High),
-            (true, false) => new LevelRange(range.Low, CoverageControls.LightAt(double.Min(CoverageControls.LightStops.High.At, CoverageControls.StopsAt(range.Low) + 2d))),
-            (false, false) => new LevelRange(CoverageControls.LightAt(-2d), CoverageControls.LightAt(2d)),
+            (false, true) => new LevelRange(Metering.Light(double.Max(CoverageControls.LightStops.Low.At, CoverageControls.StopsAt(range.High) - 2d)), range.High),
+            (true, false) => new LevelRange(range.Low, Metering.Light(double.Min(CoverageControls.LightStops.High.At, CoverageControls.StopsAt(range.Low) + 2d))),
+            (false, false) => new LevelRange(Metering.Light(-2d), Metering.Light(2d)),
         };
 
     // --- [TEXT]

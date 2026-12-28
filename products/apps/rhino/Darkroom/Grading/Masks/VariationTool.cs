@@ -7,6 +7,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
@@ -55,7 +56,7 @@ internal static class VariationTool {
                distance: new VariationSource.Area(depth.Filter(at => at > UnitsNet.Length.FromMeters(2d))
                    .Map(at => new CoverageSource.Distance(at / 2d, at * 1.5d)).IfNone(CoverageSource.Distance.Default)),
                light: new VariationSource.Area(CoverageSource.Light.Default with {
-                   Levels = new LevelRange(CoverageControls.LightAt(-2d), CoverageControls.LightAt(2d)),
+                   Levels = new LevelRange(Metering.Light(-2d), Metering.Light(2d)),
                    LuminanceRamp = true,
                }),
                patches: new VariationSource.Area(CoverageSource.Clouds.Default),
