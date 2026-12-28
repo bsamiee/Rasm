@@ -11,7 +11,6 @@
 #include "graphics/shading/primitives.h"
 #include "log.h"
 #ifdef __METAL_VERSION__
-#include "graphics/materials/coatings/dye.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/weathering/fronts.h"
 #include "graphics/shading/color/pigment.h"
