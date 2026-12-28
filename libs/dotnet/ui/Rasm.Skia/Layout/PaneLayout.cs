@@ -41,16 +41,16 @@ public sealed record Stage(SKRect Bounds, float Scale) {
 }
 
 public closed record ToneField {
-    public sealed record Uniform(float Darkest, float Lightest) : ToneField;
+    public sealed record Uniform(LuminanceRange Range) : ToneField;
 
     public sealed record Grid(
         SKRect Bounds,
         int Columns,
         int Rows,
-        ReadOnlyMemory<(float Darkest, float Lightest)> Cells,
-        Option<(float Darkest, float Lightest)> Outside = default) : ToneField {
+        ReadOnlyMemory<Option<LuminanceRange>> Cells,
+        Option<LuminanceRange> Outside = default) : ToneField {
         public Seq<(T Id, UnitPoint At)> Crossings<T>(Seq<(T Id, float Level, UnitPoint Near)> targets, UnitRect area,
-            Func<(float Darkest, float Lightest), Option<float>> sample) where T : notnull {
+            Func<LuminanceRange, double> sample) where T : notnull {
             return targets.IsEmpty || Columns <= 0 || Rows <= 0 || (long)Columns * Rows != Cells.Length ? [] : Find();
 
             Seq<(T Id, UnitPoint At)> Find() {
@@ -64,7 +64,7 @@ public closed record ToneField {
                 int height = lastRow - firstRow + 1;
                 float[] tones = [.. from row in Enumerable.Range(firstRow, height)
                                     from column in Enumerable.Range(firstColumn, width)
-                                    select sample(Cells.Span[row * Columns + column]).Filter(float.IsFinite).IfNone(float.NaN)];
+                                    select (float)Cells.Span[row * Columns + column].Map(sample).Filter(double.IsFinite).IfNone(double.NaN)];
                 return targets.Choose(target => {
                     Vector2 preferred = target.Near.Vector;
                     (Vector2 point, float distance) = Edges(1, height, width - 1, target.Level)
@@ -89,32 +89,30 @@ public closed record ToneField {
             }
         }
 
-        internal Option<(float Darkest, float Lightest)> Sampled(SKRect frame) {
+        internal Option<LuminanceRange> Sampled(SKRect frame) {
             SKRect overlap = SKRect.Intersect(Bounds, frame);
             return overlap is { Width: > 0f, Height: > 0f } ? Range() : Outside;
 
-            Option<(float Darkest, float Lightest)> Range() {
+            Option<LuminanceRange> Range() {
                 int left = int.Clamp(int.CreateSaturating(double.Floor(((double)overlap.Left - Bounds.Left) * Columns / Bounds.Width)), 0, Columns);
                 int right = int.Clamp(int.CreateSaturating(double.Ceiling(((double)overlap.Right - Bounds.Left) * Columns / Bounds.Width)), left, Columns);
                 int top = int.Clamp(int.CreateSaturating(double.Floor(((double)overlap.Top - Bounds.Top) * Rows / Bounds.Height)), 0, Rows);
                 int bottom = int.Clamp(int.CreateSaturating(double.Ceiling(((double)overlap.Bottom - Bounds.Top) * Rows / Bounds.Height)), top, Rows);
-                (float darkest, float lightest) = (from row in Enumerable.Range(top, bottom - top)
-                                                   from column in Enumerable.Range(left, right - left)
-                                                   select Cells.Span[row * Columns + column])
-                    .Aggregate(Outside.Filter(_ => !Bounds.Contains(frame)).IfNone((Darkest: float.PositiveInfinity, Lightest: float.NegativeInfinity)), static (range, cell) =>
-                        (Darkest: float.Min(range.Darkest, cell.Darkest), Lightest: float.Max(range.Lightest, cell.Lightest)));
-                return darkest <= lightest ? Some((darkest, lightest)) : None;
+                return LuminanceRange.Covering((Bounds.Contains(frame) ? [] : Outside.ToSeq())
+                    + toSeq(from row in Enumerable.Range(top, bottom - top)
+                            from column in Enumerable.Range(left, right - left)
+                            select Cells.Span[row * Columns + column]).Somes());
             }
         }
     }
 
-    public Option<(float Darkest, float Lightest)> Over(SKRect frame)
-        => frame is { Width: > 0f, Height: > 0f } && SpatialIndex.Finite(frame) ? (this switch {
-            Uniform uniform => Some((uniform.Darkest, uniform.Lightest)),
+    public Option<LuminanceRange> Over(SKRect frame)
+        => frame is { Width: > 0f, Height: > 0f } && SpatialIndex.Finite(frame) ? this switch {
+            Uniform { Range: var range } => Some(range),
             Grid { Rows: > 0, Columns: > 0, Bounds: { Width: > 0f, Height: > 0f } } grid
                 when SpatialIndex.Finite(grid.Bounds) && (long)grid.Rows * grid.Columns == grid.Cells.Length => grid.Sampled(frame),
-            Grid => Option<(float Darkest, float Lightest)>.None,
-        }).Filter(static range => range.Darkest >= 0f && range.Darkest <= range.Lightest && range.Lightest <= 1f) : None;
+            Grid => Option<LuminanceRange>.None,
+        } : None;
 }
 
 public sealed record StageRegion(Key Key, SKRect Frame) {

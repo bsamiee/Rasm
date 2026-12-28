@@ -17,6 +17,7 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.ApplicationSettings;
@@ -30,7 +31,7 @@ namespace Rasm.RhinoCommon.UI.Panes;
 
 internal sealed partial class ViewportArea : IDisposable {
     private sealed record Seat(RhinoView View, Option<nint> Content) {
-        internal (float Darkest, float Lightest) Tones { get; init; } = Shades(View);
+        internal Option<LuminanceRange> Tones { get; init; } = Shades(View);
 
         internal Option<CameraSample> Camera(HashMap<uint, CameraSample> pictures)
             => pictures.Find(View.RuntimeSerialNumber).Filter(sample => sample.Viewport == View.ActiveViewportID);
@@ -118,11 +119,11 @@ internal sealed partial class ViewportArea : IDisposable {
 
     private static ToneField Beneath(Held held, HashMap<uint, CameraSample> pictures, StageRegion region) {
         Option<Seat> seat = held.Views.Find(region.Key);
-        (float Darkest, float Lightest) shades = seat.Map(static found => found.Tones).IfNone((0f, 1f));
+        LuminanceRange shades = seat.Bind(static found => found.Tones).IfNone(LuminanceRange.Full);
         return seat.Bind(found => found.Camera(pictures)).Bind(static sample => sample.Tones)
             .Match<ToneField>(
                 Some: grid => grid with { Bounds = SKRect.Create(grid.Bounds.Location + region.Frame.Location, grid.Bounds.Size), Outside = Some(shades) },
-                None: () => new ToneField.Uniform(shades.Darkest, shades.Lightest));
+                None: () => new ToneField.Uniform(shades));
     }
 
     private static unsafe Option<float> AxesSide
@@ -150,7 +151,7 @@ internal sealed partial class ViewportArea : IDisposable {
                 (float)rect.Width,
                 (float)rect.Height)));
 
-    private static (float Darkest, float Lightest) Shades(RhinoView view) {
+    private static Option<LuminanceRange> Shades(RhinoView view) {
         using DisplayModeDescription? display = view.ActiveViewport.DisplayMode;
         Seq<System.Drawing.Color> colors = Optional(display).Map(static held => {
             DisplayPipelineAttributes mode = held.DisplayAttributes;
@@ -163,9 +164,7 @@ internal sealed partial class ViewportArea : IDisposable {
             };
             return fill.Add(mode.ObjectColor);
         }).IfNone(static () => Seq(AppearanceSettings.ViewportBackgroundColor));
-        return colors.Distinct()
-            .Map(static color => (float)RhinoTheme.ToUnicolour(color).RelativeLuminance)
-            .Fold((Darkest: 1f, Lightest: 0f), static (range, tone) => (float.Min(range.Darkest, tone), float.Max(range.Lightest, tone)));
+        return LuminanceRange.Covering(colors.Distinct().Map(static color => RhinoTheme.ToUnicolour(color).RelativeLuminance));
     }
 
     [SupportedOSPlatform("macos")]

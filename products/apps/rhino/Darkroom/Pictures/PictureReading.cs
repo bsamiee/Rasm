@@ -459,7 +459,6 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             float light = Metering.MiddleGray * float.Exp2(stops - s_labelHeadroom);
             return (stops, light, UnitPoint.Clamped(new Vector2(float.Lerp(0.12f, 0.88f, (stops - ScopeKind.Stops.Low) / ScopeKind.Stops.Span), 0.54f)));
         });
-        return grid.Crossings(targets, area, static cell => cell.Lightest > 0f && float.IsFinite(cell.Darkest) && cell.Darkest <= cell.Lightest
-            ? Some(float.Lerp(cell.Darkest, cell.Lightest, 0.5f)) : None).Map(static crossing => (crossing.At, crossing.Id)).Strict();
+        return grid.Crossings(targets, area, static cell => double.Lerp(cell.Darkest, cell.Lightest, 0.5d)).Map(static crossing => (crossing.At, crossing.Id)).Strict();
     }
 }
