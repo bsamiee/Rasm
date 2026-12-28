@@ -13,7 +13,7 @@
         "flat": { "title": "Colors alone", "source": "Defaults of the C# and Swift mosaics, without their rim", "grout": [0.0, 0.0, 0.0], "covering": 1.0, "joint_roughness": 1.0, "stone": "level", "gold": "level", "lamp": { "toward": [0.0, 0.0, 1.0], "ambient": 1.0 } },
         "floor": {
             "title": "Floor under a lamp",
-            "source": "Joints of about 2 mm by eye and one white marble that varies by 4.6 to 4.9 L* around 79, 0.22 stops, on the bath floor of Homs, 537/538, Met 40.185, public domain, https://www.metmuseum.org/art/collection/search/470267, 2.64 m on its shorter side. Rim of 0.3 mm, light and roughness chosen",
+            "source": "Joints of about 2 mm by eye and one white marble that varies by 4.6 to 4.9 L* around 79, 0.22 stops, on a bath floor from Antioch, 537/538, Met 40.185, public domain, https://www.metmuseum.org/art/collection/search/470267, 2.64 m on its shorter side. Rim of 0.3 mm, light and roughness chosen",
             "grout": [0.3, 0.28, 0.25],
             "covering": 1.0,
             "joint": 0.00076,
@@ -37,7 +37,7 @@
         "palladianum": { "title": "Opus palladianum", "source": "Broken pieces without rows. Spacing as the cellular mosaic of C#", "base": "regulatum", "cuts": { "scatter": 1.0, "exponent": 2.0 } },
         "tessellatum": {
             "title": "Opus tessellatum",
-            "source": "Bath floor of Homs, 537/538, Met 40.185, picture in the public domain, https://www.metmuseum.org/art/collection/search/470267. 24,000 to 26,000 pieces counted over its middle 2.17 by 1.87 m, one for every 12.4 to 13.0 mm squared with its joint, here 12.7 mm on the shorter side of 2.64 m. Stagger, smoothing and fitting chosen",
+            "source": "Bath floor from Antioch, 537/538, Met 40.185, picture in the public domain, https://www.metmuseum.org/art/collection/search/470267. 24,000 to 26,000 pieces counted over its middle 2.17 by 1.87 m, one for every 12.4 to 13.0 mm squared with its joint, here 12.7 mm on the shorter side of 2.64 m. Stagger, smoothing and fitting chosen",
             "arrangement": "rows",
             "size": 0.0048,
             "proportion": 1.0,
