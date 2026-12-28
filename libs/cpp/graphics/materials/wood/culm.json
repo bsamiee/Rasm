@@ -157,6 +157,14 @@
             "split": 0.0012,
             "stains": "culm_mold"
         },
+        "reed": {
+            "title": "Thatching reed",
+            "source": "Phragmites communis stem sizes from https://link.springer.com/article/10.1007/s10853-023-08996-1, diameter 3–8 mm, walls under 1 mm. A 5 mm stem with a 0.5 mm wall. Skin, node proportions, splitting and finish estimated for dry thatch.",
+            "base": "dried",
+            "radius": 0.0025, "wall": 0.0005, "skin_depth": 0.000056, "skin_roughness": 0.85,
+            "nodes": { "spacing": 0.16, "width": 0.0014, "rise": 0.00016, "branched_rise": 0.0002, "lip": 0.00013, "sway": 0.0001, "buds": 0 },
+            "split": 0.00014
+        },
         "mature": {
             "title": "Mature bamboo",
             "base": "green",
@@ -202,6 +210,7 @@
         "strip": { "source": "Strip split from the wall of a stalk of 100 mm", "distance": 0.045, "stem_scatter": 5.0, "pith_scatter": 0.006, "turn_scatter": 6.2832, "seed": 5 },
         "strip_edge": { "source": "Edge of such a strip", "distance": 0.045, "angle": 1.5708, "stem_scatter": 5.0, "pith_scatter": 0.004, "turn_scatter": 6.2832, "seed": 5 },
         "culm": { "source": "Stalk left round", "radius": 0.026, "wall": 0.006, "bow": 0.04, "bow_length": 1.7, "stem_scatter": 5.0, "seed": 5 },
+        "sheared": { "base": "culm", "source": "Cut through the reed preset at an estimated 55 degrees to square, exposing just under one and a half diameters.", "radius": 0.0025, "wall": 0.0005, "bevel": 0.95993 },
         "slender_culm": { "base": "culm", "radius": 0.016, "wall": 0.004 },
         "timber_culm": { "base": "culm", "radius": 0.0455, "wall": 0.0095, "bow_length": 2.6 },
         "stout_culm": { "base": "culm", "radius": 0.055, "wall": 0.015, "bow_length": 3.0 },

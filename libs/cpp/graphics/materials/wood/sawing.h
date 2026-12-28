@@ -40,6 +40,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_sawing {
         USUAL(0.005F, 0.3F);
     float wall PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Thickness of the wall it shows around its hollow where it lies split in half with the pith side up, its radius where it is solid")
         USUAL(0.003F, 0.02F);
+    float bevel PARAMETER(parameter_unit_radian, -1.56F, 1.56F, "Slant of the cut from square at the foot of a round piece, below 0 at its head, 0 where no end shows");
     float bow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest it strays sideways, over its radius") USUAL(0.0F, 0.2F);
     float bow_length PARAMETER(parameter_unit_meter, 0.01F, 100.0F, "Length over which it strays") USUAL(0.3F, 3.0F);
     float arc PARAMETER(parameter_unit_per_meter, 0.0F, 100.0F, "Curvature of the path the knife takes, 0 slicing flat and 1 over the distance peeling the log");
@@ -81,6 +82,7 @@ struct Wood_cut {
     float pith = 0.0F;
     Dual<2> rise MEANING("Meters a stem left round stands over a flat face here") = 0.0F;
     Dual<2> beyond MEANING("Meters past the side of such a stem") = -INFINITY;
+    float visibility = 1.0F;
 
     auto location() const -> Surface_location { return Surface_location::of({{{point[0], point[1], point[2] + pith}}}, outward); }
 
@@ -139,13 +141,32 @@ struct Wood_cut {
         const float tip = draw.z < reversed ? -1.0F : 1.0F;
         const float side = lying * piece.turned();
         const auto local = rotation(-direction) * ((laid - seat) * (piece.facing * float2(tip, lying * tip)));
-        const auto arched = [&]() -> Dual<2> {
+        struct Section {
+            Dual<2> surface;
+            Dual<2> edge;
+            float visibility;
+        };
+        const auto arched = [&]() __attribute__((always_inline)) -> Section {
             constexpr float lowest = 0.05F;
             const float bore = metal::max(radius - wall, 0.0F);
             const auto reached = [&](const float reach) { return sqrt(max(reach * reach - face[1] * face[1], lowest * lowest * reach * reach)); };
-            return lying > 0.0F ? reached(radius) : metal::abs(face[1].value) < bore ? -reached(bore) : Dual<2>();
+            const Dual<2> edge = abs(face[1]) - radius;
+            const bool over_bore = metal::abs(face[1].value) < bore;
+            const Dual<2> crown = reached(radius);
+            const Dual<2> bottom = over_bore ? -reached(bore) : Dual<2>();
+            const auto sheared = [&]() __attribute__((always_inline)) -> Section {
+                const Dual<2> from_end = half_extent.x * drawn + face[0] * metal::copysign(1.0F, bevel);
+                const Dual<2> plane = from_end / metal::tan(metal::abs(bevel)) - radius;
+                const Dual<2> opening = length(face[1], plane);
+                const Dual<2> hollow = over_bore ? shape_coverage(opening - bore) : Dual<2>();
+                const float inset = metal::max(plane.value - bottom.value, 0.0F);
+                const float lost = hollow.value * safe_div(inset * inset, inset * inset + bore * bore);
+                return {mix(min(plane, crown), bottom, hollow), plane.value < 0.0F ? opening - radius : edge, 1.0F - lost};
+            };
+            return pieced && lying > 0.0F && metal::abs(bevel) > 0.0F ? sheared() : Section{lying > 0.0F ? crown : bottom, edge, 1.0F};
         };
-        const Dual<2> front = round ? arched() : Dual<2>();
+        const Section extent = round ? arched() : Section{};
+        const Dual<2> front = extent.surface;
 
         // --- [PATH_OF_THE_KNIFE]
 
@@ -176,7 +197,7 @@ struct Wood_cut {
         const auto rounded = [&]() __attribute__((always_inline)) -> Wood_cut {
             const float seen = frequency_clamp(held.site.footprint() * growth / (2.0F * radius));
             const Dual<2> rise = (front / growth - radius) * seen + unresolved_slopes(plane_axis(within, float2(0.0F, 1.0F)), 1.0F, seen);
-            return with<&Wood_cut::rise, &Wood_cut::beyond>(flat, rise, (abs(face[1]) - radius) / growth);
+            return with<&Wood_cut::rise, &Wood_cut::beyond, &Wood_cut::visibility>(flat, rise, extent.edge / growth, extent.visibility);
         };
         return round ? rounded() : flat;
     });
@@ -187,7 +208,7 @@ struct Wood_cut {
     const Surface_state flat = held.with<&Surface_state::stock, &Surface_state::element>(sawn.location(), sawn.log);
     const auto rounded = [&]() __attribute__((always_inline)) {
         const auto parted = with<&shading_surface_properties::opacity>(held.surface, held.surface.opacity * shape_coverage(sawn.beyond).value);
-        return flat.with<&Surface_state::surface, &Surface_state::edge, &Surface_state::contact>(parted, max(held.edge, sawn.beyond), metal::max(held.gap.value - sawn.beyond.value, 0.0F))
+        return flat.with<&Surface_state::surface, &Surface_state::edge, &Surface_state::contact, &Surface_state::local_visibility>(parted, max(held.edge, sawn.beyond), metal::max(held.gap.value - sawn.beyond.value, 0.0F), held.local_visibility * sawn.visibility)
             .raised(sawn.rise);
     };
     return radius > 0.0F ? rounded() : flat;

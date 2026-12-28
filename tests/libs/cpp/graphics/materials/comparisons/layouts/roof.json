@@ -23,7 +23,6 @@
         "name": "polyhaven-reed-roof-04",
         "reference": "Reed Roof 04_Poly Haven",
         "width": 2.5,
-        "missing": "The culms carry the color and relief of reeds but lack the hollow ends of cut bundles at the eaves",
         "formed": [
             {
                 "stage": "material_units",
@@ -37,8 +36,8 @@
                 "lap": [0.045, 0],
                 "angle": 1.5708
             },
-            { "stage": "material_sawing", "base": "slender_culm", "radius": 0.0025, "wall": 0.0005 },
-            { "stage": "material_culm", "base": "dried", "radius": 0.0025, "wall": 0.0005, "skin": [0.37, 0.27, 0.155], "skin_roughness": 0.85 },
+            { "stage": "material_sawing", "base": "sheared", "radius": 0.0025 },
+            { "stage": "material_culm", "base": "reed", "radius": 0.0025, "skin": [0.37, 0.27, 0.155] },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.3, 0.32, 0.36], "roughness": 0.05 } } }
         ]
     }

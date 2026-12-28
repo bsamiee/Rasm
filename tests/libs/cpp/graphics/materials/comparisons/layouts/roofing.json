@@ -67,7 +67,6 @@
         "name": "thatch-reed",
         "reference": "Norfolk Reed Thatched Roof_10910_Poliigon",
         "width": 2.5,
-        "missing": "The culms carry the color and relief of reeds but lack the hollow ends of cut bundles at the eaves",
         "formed": [
             {
                 "stage": "material_units",
@@ -81,8 +80,8 @@
                 "lap": [0.045, 0],
                 "angle": 1.5708
             },
-            { "stage": "material_sawing", "base": "slender_culm", "radius": 0.003, "wall": 0.0005 },
-            { "stage": "material_culm", "base": "dried", "radius": 0.003, "wall": 0.0005, "skin": [0.17, 0.123, 0.062], "skin_roughness": 0.85 },
+            { "stage": "material_sawing", "base": "sheared", "radius": 0.003 },
+            { "stage": "material_culm", "base": "reed", "radius": 0.003, "skin": [0.17, 0.123, 0.062] },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.3, 0.32, 0.36], "roughness": 0.05 } } }
         ]
     },
