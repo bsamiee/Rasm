@@ -4,8 +4,9 @@ from typing import Annotated, Final, override
 
 import bpy
 import msgspec
+from rasm.nodes.expressions.conditions import switch
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
 
-from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
@@ -13,15 +14,13 @@ from rasm.compositing.operations.emission import Incandescence
 from rasm.compositing.operations.motion import Clock
 from rasm.compositing.operations.procedural import Perlin
 from rasm.compositing.operations.shapes import turned
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.terms import Expr, Input, math, vector, xyz
 from rasm.nodes.expressions.textures import MapRange, Noise
+from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative
 
 from ..operations.emission import Emission, OptionalEmission, SpectrumKind
-from ..operations.nodes import PanelToggle
 from ..operations.textures import TextureBasis
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -54,9 +53,9 @@ class Vortex(msgspec.Struct, frozen=True, kw_only=True):
 
     def wound(self, axis: Expr, time: Expr) -> Expr:
         """Places the point on a cone, whose circumference the texture repeats around."""
-        reach = vector("LENGTH", axis) / self.radius
+        reach = vector_math("LENGTH", axis) / self.radius
         phase = math("MULTIPLY_ADD", math("ARCTAN2", axis["Y"], axis["X"]), self.arms, math("MULTIPLY_ADD", 1.0 - reach, self.twirl, time * self.spin))
-        return vector("SCALE", xyz(math("COSINE", phase), math("SINE", phase), self.tunnel), math("MINIMUM", reach, 1.0) * self.radius)
+        return vector_math("SCALE", combine_xyz(math("COSINE", phase), math("SINE", phase), self.tunnel), math("MINIMUM", reach, 1.0) * self.radius)
 
 
 class FractalNoise(CompositorRecord, frozen=True, kw_only=True):
@@ -81,15 +80,15 @@ class FractalNoise(CompositorRecord, frozen=True, kw_only=True):
         """Gives off light and takes it away by the density of the texture, with the smoke's coverage as alpha."""
         time = self.clock.time()
         axis = turned(inputs.space, self.center, self.angle)
-        reach = math("MAXIMUM", 1.0 - vector("LENGTH", vector("DIVIDE", axis, self.falloff.size)), 0.0)
-        point = switched(self.vortex.use, axis, self.vortex.wound(axis, time)) - vector("SCALE", self.drift, time)
-        lost = switched(self.falloff.use, 0.0, 1.0 - reach * reach)
+        reach = math("MAXIMUM", 1.0 - vector_math("LENGTH", vector_math("DIVIDE", axis, self.falloff.size)), 0.0)
+        point = switch(self.vortex.use, axis, self.vortex.wound(axis, time)) - vector_math("SCALE", self.drift, time)
+        lost = switch(self.falloff.use, 0.0, 1.0 - reach * reach)
         density, tone = self.texture.sampled(point, time * self.evolution, self.seed, stream=stream(FractalNoise.texture), loss=lost)
-        coverage = 1.0 - switched(self.smoke.use, 1.0, math("EXPONENT", -(density * self.smoke.density)))
+        coverage = 1.0 - switch(self.smoke.use, 1.0, math("EXPONENT", -(density * self.smoke.density)))
 
         def lit(color: Expr) -> Expr:
-            light = switched(self.glow.use, (0.0, 0.0, 0.0), vector("SCALE", color, density))
-            return with_alpha(light + vector("SCALE", self.smoke.color, coverage), coverage)
+            light = switch(self.glow.use, (0.0, 0.0, 0.0), vector_math("SCALE", color, density))
+            return set_alpha(light + vector_math("SCALE", self.smoke.color, coverage), coverage)
 
         return self.glow.emitter(inputs.config).map(lambda emit: lit(emit(tone)))
 

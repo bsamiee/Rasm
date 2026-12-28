@@ -5,11 +5,11 @@ from typing import Annotated, override
 
 import bpy
 import msgspec
+from rasm.nodes.expressions.values import clamp, combine_color, combine_xyz, Expr, Input, math, mix, vector_math
 
 from rasm.materials.forming.fields import ruggedness
 from rasm.materials.forming.processes import Length, number, picked, Process, Share, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color
-from rasm.nodes.expressions.terms import clamped, Expr, math, mixed, rgba, Term, vector, xyz
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -17,8 +17,8 @@ from rasm.nodes.expressions.terms import clamped, Expr, math, mixed, rgba, Term,
 class Indices(msgspec.Struct, frozen=True, kw_only=True):
     """Complex refractive index of a metal in red, green and blue light, at 650, 550 and 450 nm."""
 
-    refractive_index: Annotated[Term, bpy.types.NodeSocketVector, msgspec.Meta(description="Index of refraction n")] = (0.238, 1.007, 1.24)
-    extinction: Annotated[Term, bpy.types.NodeSocketVector, msgspec.Meta(description="Extinction coefficient k")] = (3.626, 2.582, 2.393)
+    refractive_index: Annotated[Input, bpy.types.NodeSocketVector, msgspec.Meta(description="Index of refraction n")] = (0.238, 1.007, 1.24)
+    extinction: Annotated[Input, bpy.types.NodeSocketVector, msgspec.Meta(description="Extinction coefficient k")] = (3.626, 2.582, 2.393)
 
 
 class Alloy(Enum):
@@ -61,11 +61,11 @@ class Metal(Process, frozen=True, kw_only=True):
         """Replaces the substance by the metal, and lays its swells and its skin over the relief it finds."""
         seed, indices = held.object + self.seed, picked(Alloy, self.alloy, self.indices)
         face, edge = conductor_colors(indices.refractive_index, indices.extinction)
-        gloss = clamped(math("EXPONENT", ruggedness(held.stock, self.patch, 0.55, seed=seed) * self.mottle) * self.roughness, 0.005, 1.0)
-        body = Substance(color=mixed(self.measured, self.color, face), roughness=gloss, ior=number(1.5), metalness=number(1.0), edge_tint=mixed(self.measured, self.edge_tint, edge))
+        gloss = clamp(math("EXPONENT", ruggedness(held.stock, self.patch, 0.55, seed=seed) * self.mottle) * self.roughness, 0.005, 1.0)
+        body = Substance(color=mix(self.measured, self.color, face), roughness=gloss, ior=number(1.5), metalness=number(1.0), edge_tint=mix(self.measured, self.edge_tint, edge))
         read = math("GREATER_THAN", self.measured, 0.5)
         metal = msgspec.structs.replace(
-            held.replaced(body, hardness=self.hardness), refractive_index=vector("SCALE", indices.refractive_index, read), extinction=vector("SCALE", indices.extinction, read)
+            held.replaced(body, hardness=self.hardness), refractive_index=vector_math("SCALE", indices.refractive_index, read), extinction=vector_math("SCALE", indices.extinction, read)
         )
         swelling = ruggedness(held.stock, self.reach, 0.4, seed=seed + 1.0, octaves=3.0) * self.swell
         skin = ruggedness(held.stock, self.grain, 0.55, seed=seed + 2.0, octaves=3.0) * self.relief
@@ -75,22 +75,22 @@ class Metal(Process, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def conductor_colors(index: Term, extinction: Term, /) -> tuple[Expr, Expr]:
+def conductor_colors(index: Input, extinction: Input, /) -> tuple[Expr, Expr]:
     """Projects complex optical constants to the facing color and edge tint of a coated OpenPBR substrate."""
-    n, k = (vector("MAXIMUM", value, 0.0) for value in (index, extinction))
+    n, k = (vector_math("MAXIMUM", value, 0.0) for value in (index, extinction))
     n2, k2 = n * n, k * k
     facing = 1.0 - 4.0 * n / (n2 + 2.0 * n + 1.0 + k2)
     cosine = 1.0 / 7.0
     c2, s2 = cosine * cosine, 1.0 - cosine * cosine
     difference = n2 - k2 - s2
     norm2 = difference * difference + 4.0 * n2 * k2
-    norm = xyz(*(math("SQRT", norm2[channel]) for channel in ("X", "Y", "Z")))
+    norm = combine_xyz(*(math("SQRT", norm2[channel]) for channel in ("X", "Y", "Z")))
     real2 = (norm + difference) * 0.5
-    term = 2.0 * cosine * xyz(*(math("SQRT", real2[channel]) for channel in ("X", "Y", "Z")))
+    term = 2.0 * cosine * combine_xyz(*(math("SQRT", real2[channel]) for channel in ("X", "Y", "Z")))
     perpendicular = (norm + c2 - term) / (norm + c2 + term)
     parallel = (norm * c2 + s2 * s2 - term * s2) / (norm * c2 + s2 * s2 + term * s2)
     edge = perpendicular * (1.0 + parallel) * 0.5 / (facing + (1.0 - facing) * (1.0 - cosine) ** 5)
-    facing_rgb, edge_rgb = (rgba(*(math("ADD", value[channel], 0.0, clamp=True) for channel in ("X", "Y", "Z"))) for value in (facing, edge))
+    facing_rgb, edge_rgb = (combine_color(*(math("ADD", value[channel], 0.0, clamp=True) for channel in ("X", "Y", "Z"))) for value in (facing, edge))
     return facing_rgb, edge_rgb
 
 

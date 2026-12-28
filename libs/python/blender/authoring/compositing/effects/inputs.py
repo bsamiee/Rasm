@@ -8,6 +8,9 @@ from itertools import groupby
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.interfaces.panels import InterfacePanel
+from rasm.nodes.trees.keys import KeyedTree, runtime_properties
 from typing_extensions import TypeForm
 
 from rasm.addons.addon import Addon
@@ -16,11 +19,8 @@ from rasm.datablocks.rna.paths import rna, RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, rna_definition, RnaOwner
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.nodes.interfaces.declarations import InterfacePanel
-from rasm.nodes.interfaces.keys import InterfaceKeys, runtime_properties, runtime_socket
 from rasm.nodes.interfaces.menus import Choice, MenuItem
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.records import item_key
+from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.writes import written_member
 from rasm.records.faults import accumulated, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
@@ -61,7 +61,7 @@ def grouped(entry: CompositorOwner) -> Outcome[bpy.types.NodeTree]:
     return option.of_optional(entry.node_group).to_result_with(partial(Fault.of, Reason.ABSENT, entry, member="node_group"))
 
 
-def input_sockets(keys: InterfaceKeys) -> dict[Identifier, bpy.types.NodeTreeInterfaceSocket]:
+def input_sockets(keys: KeyedTree) -> dict[Identifier, bpy.types.NodeTreeInterfaceSocket]:
     """Returns live input sockets by declared key, including panel toggles."""
     live = keys.live
     return {key: socket for key, identifier in keys.sockets.inputs.items() if isinstance(socket := live[identifier], bpy.types.NodeTreeInterfaceSocket)}
@@ -74,12 +74,12 @@ def inputs_of(entry: CompositorOwner) -> Outcome[BpyStruct]:
 
 def interface_input(entry: CompositorOwner, identifier: str) -> Outcome[BpyStruct]:
     """Resolves live entry input by interface socket identifier."""
-    return runtime_socket(entry, identifier)
+    return runtime_properties(entry, "inputs", identifier)
 
 
 def entry_input(addon: Addon, entry: CompositorOwner, *path: Step) -> Outcome[BpyStruct]:
     """Resolves the live entry input a declaration path ends at after interface rebuilds."""
-    return InterfaceKeys.of_owner(entry, addon.manifest.id).bind(lambda keys: keys.bound(entry, path_key(*path)))
+    return KeyedTree.used_by(entry, addon.manifest.id).bind(lambda keys: keys.bound(entry, path_key(*path)))
 
 
 # --- [READS]
@@ -101,7 +101,7 @@ def entry_values[T](addon: Addon, entry: CompositorOwner, keys: Iterable[Identif
     return (
         Ok(dict[Identifier, T]())
         if not requested
-        else InterfaceKeys.of_owner(entry, addon.manifest.id).bind(
+        else KeyedTree.used_by(entry, addon.manifest.id).bind(
             lambda keys: accumulated(keys.bound(entry, key).bind(read_value).bind(lambda value: read(key, value)).map(lambda value: (key, value)) for key in requested).map(dict[Identifier, T])
         )
     )
@@ -176,7 +176,7 @@ def regrouped(snapshot_value: Snapshot, owners: Mapping[RnaPath, Node[Value, Rna
 
 def captured(addon: Addon, entry: CompositorOwner, prefix: Identifier = "") -> Outcome[Snapshot]:
     """Captures the entry's input values at the item keys under a prefix, every key while empty."""
-    return InterfaceKeys.of_owner(entry, addon.manifest.id).bind(
+    return KeyedTree.used_by(entry, addon.manifest.id).bind(
         lambda keys: (
             inputs_of(entry)
             .bind(lambda owner: Snapshot.capture(owner, inactive=True))
@@ -188,12 +188,12 @@ def captured(addon: Addon, entry: CompositorOwner, prefix: Identifier = "") -> O
 def restored(addon: Addon, entry: CompositorOwner, values: Snapshot) -> Outcome[bool]:
     """Writes captured input values at the entry's item keys they name, answering whether any changed."""
 
-    def placed(inputs: RnaOwner, keys: InterfaceKeys) -> Outcome[bool]:
+    def placed(inputs: RnaOwner, keys: KeyedTree) -> Outcome[bool]:
         native = projected(values, ((key, socket.identifier) for key, socket in input_sockets(keys).items()))
         applied = msgspec.structs.replace(native, struct=rna_definition(inputs).identifier).apply(inputs)
         return applied.outcome.map(lambda _: bool(applied.written))
 
-    return InterfaceKeys.of_owner(entry, addon.manifest.id).bind(lambda keys: inputs_of(entry).bind(lambda inputs: placed(inputs, keys)))
+    return KeyedTree.used_by(entry, addon.manifest.id).bind(lambda keys: inputs_of(entry).bind(lambda inputs: placed(inputs, keys)))
 
 
 # --- [WRITES]
@@ -201,12 +201,12 @@ def restored(addon: Addon, entry: CompositorOwner, values: Snapshot) -> Outcome[
 
 def entered(addon: Addon, entry: CompositorOwner, values: Mapping[Identifier, Value]) -> Outcome[bool]:
     """Writes entry input values by interface key over one addressing pass, answering whether any changed."""
-    return InterfaceKeys.of_owner(entry, addon.manifest.id).bind(lambda keys: assigned(entry, keys, values))
+    return KeyedTree.used_by(entry, addon.manifest.id).bind(lambda keys: assigned(entry, keys, values))
 
 
 def defaulted(addon: Addon, entry: CompositorOwner, prefix: Identifier = "", *, values: Mapping[Identifier, Value] | None = None, keep: frozenset[Identifier] = frozenset()) -> Outcome[bool]:
     """Writes supplied values and native defaults to input keys under a prefix, keeping excluded keys."""
-    return InterfaceKeys.of_owner(entry, addon.manifest.id).bind(
+    return KeyedTree.used_by(entry, addon.manifest.id).bind(
         lambda keys: assigned(
             entry,
             keys,
@@ -220,7 +220,7 @@ def defaulted(addon: Addon, entry: CompositorOwner, prefix: Identifier = "", *, 
     )
 
 
-def assigned(entry: CompositorOwner, keys: InterfaceKeys, values: Mapping[Identifier, Value], /) -> Outcome[bool]:
+def assigned(entry: CompositorOwner, keys: KeyedTree, values: Mapping[Identifier, Value], /) -> Outcome[bool]:
     with ExitStack() as rollback:
         return commit(accumulated(written_member(rollback, partial(keys.bound, entry, key), ("value",), value) for key, value in values.items()).map(any), rollback)
 

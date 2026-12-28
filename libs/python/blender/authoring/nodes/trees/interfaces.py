@@ -1,4 +1,4 @@
-"""Apply ordered native node tree interfaces."""
+"""Edits that bring the interface of a live tree to a declaration, with a user's own items beside it."""
 
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack
@@ -8,17 +8,17 @@ from types import MappingProxyType
 import bpy
 from expression import Error, Ok, Some
 import msgspec
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
+from rasm.nodes.settings.contents import EditorSettings
+from rasm.nodes.trees.keys import Address, InterfaceItem, KeyedTree
+from rasm.nodes.trees.sockets import interface_of
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing, written
-from rasm.nodes.graphs.content import Edited
-from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
-from rasm.nodes.interfaces.keys import Address, InterfaceItem, InterfaceKeys
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.sockets import interface_of
+from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.writes import applied_changes, remembered, writable_members
 from rasm.records.faults import accumulated, completed, Fault, Outcome, typed
 from rasm.records.fields import Identifier
@@ -35,17 +35,16 @@ class InterfaceRow(msgspec.Struct, frozen=True, kw_only=True):
     parent: Identifier | None
     members: Mapping[RnaPath, Value]
     linked: Mapping[RnaPath, Value] = MappingProxyType({})
-    control: Edited | None = None
+    control: EditorSettings | None = None
 
     @classmethod
     def of(cls, desired: Interface, /) -> Iterator["InterfaceRow"]:
-        """Reads an interface in Blender order, a panel's toggle as a port within it."""
+        """Reads an interface in Blender order, a panel's checkbox as a port within it."""
         for address, entry, parent in desired.addressed():
             match entry:
-                case InterfacePanel(key=key, title=title, toggle=toggle):
+                case InterfacePanel(key=key, title=title, checkbox=checkbox):
                     yield cls(address=address, parent=parent, members={("name",): title, ("description",): entry.description, ("default_closed",): entry.closed})
-                    gates = (Socket(key=key, kind=bpy.types.NodeSocketBool, name=title, default_value=value, is_panel_toggle=True) for value in toggle.to_list())
-                    yield from (cls.port(("TOGGLE", key), key, gate) for gate in gates)
+                    yield from (cls.port(("TOGGLE", key), key, gate) for gate in checkbox.to_list())
                 case socket, _:
                     yield cls.port(address, parent, socket)
 
@@ -79,7 +78,7 @@ class InterfaceEdit(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def edited_interface(keys: InterfaceKeys, desired: Interface, rollback: ExitStack, watch_users: Callable[[], None], /) -> Outcome[InterfaceEdit]:
+def edited_interface(keys: KeyedTree, desired: Interface, rollback: ExitStack, watch_users: Callable[[], None], /) -> Outcome[InterfaceEdit]:
     """Keeps, adds, states and orders the declared items beside a user's own, before any node socket is addressed."""
     interface, held, rows = interface_of(keys.tree), keys.resolved, tuple(InterfaceRow.of(desired))
     ports = tuple(row for row in rows if row.address[0] != "PANEL")

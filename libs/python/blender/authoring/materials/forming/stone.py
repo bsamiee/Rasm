@@ -6,17 +6,17 @@ from typing import Annotated, override
 
 import bpy
 import msgspec
+from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
 
 from rasm.materials.forming.fields import allotted, bodies, Body, Courses, deviate, patches, profile, ruggedness, tone
 from rasm.materials.forming.processes import Amount, Angle, Length, number, Offset, Process, Share, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color, Ior
-from rasm.nodes.expressions.terms import clamped, Expr, math, mixed, positive, rotated, Scalar, vector, xyz
 from rasm.nodes.expressions.textures import Voronoi, WhiteNoise
-from rasm.nodes.interfaces.ports import Fixed
+from rasm.nodes.interfaces.sockets import Fixed
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Throw = Annotated[Scalar, msgspec.Meta(ge=-1.0, le=1.0, extra={"unit": "m"})]
+type Throw = Annotated[Input[float], msgspec.Meta(ge=-1.0, le=1.0, extra={"unit": "m"})]
 
 # --- [ATTITUDE]
 
@@ -31,12 +31,12 @@ class Attitude(msgspec.Struct, frozen=True, kw_only=True):
     def normal(self) -> Expr:
         """Direction across the planes, in X along the face, Y up it and Z out of it."""
         level = math("COSINE", self.lean)
-        return xyz(math("SINE", self.rise) * level * -1.0, math("COSINE", self.rise) * level, math("SINE", self.lean))
+        return combine_xyz(math("SINE", self.rise) * level * -1.0, math("COSINE", self.rise) * level, math("SINE", self.lean))
 
     @property
     def trace(self) -> Expr:
         """Direction the planes run in on the face."""
-        return xyz(math("COSINE", self.rise), math("SINE", self.rise))
+        return combine_xyz(math("COSINE", self.rise), math("SINE", self.rise))
 
 
 class Folds(msgspec.Struct, frozen=True, kw_only=True):
@@ -48,7 +48,7 @@ class Folds(msgspec.Struct, frozen=True, kw_only=True):
 
     def depth(self, stock: Expr, attitude: Attitude, seed: Expr, /) -> Expr:
         """Distance across the layers, as they lay before they were folded."""
-        return vector("DOT_PRODUCT", stock, attitude.normal) + ruggedness(stock, self.wavelength, self.raggedness, seed=seed, octaves=4.0) * self.amplitude
+        return vector_math("DOT_PRODUCT", stock, attitude.normal) + ruggedness(stock, self.wavelength, self.raggedness, seed=seed, octaves=4.0) * self.amplitude
 
 
 # --- [BEDS]
@@ -101,25 +101,25 @@ class Banded(Process, frozen=True, kw_only=True):
         laid = Courses(pitch=number(beds.thickness), departure=math("MULTIPLY", math("MULTIPLY", beds.thickness, beds.variation), 0.48), seed=seed)
         bed = laid.at(depth)
         low, high = laid.edge(bed), laid.edge(bed + 1.0)
-        marks = WhiteNoise(noise_dimensions="4D").node(xyz(bed, 3.0), seed, socket="Color", socket_type=bpy.types.NodeSocketColor)
+        marks = WhiteNoise(noise_dimensions="4D").node(combine_xyz(bed, 3.0), seed, socket="Color", socket_type=bpy.types.NodeSocketColor)
 
         slant = (marks["Blue"] * 2.0 - 1.0) * beds.slant
-        inner = (depth - low) * math("COSINE", slant) + vector("DOT_PRODUCT", held.stock, self.attitude.trace) * math("SINE", slant)
+        inner = (depth - low) * math("COSINE", slant) + vector_math("DOT_PRODUCT", held.stock, self.attitude.trace) * math("SINE", slant)
         laminae = Courses(pitch=number(beds.lamina), departure=math("MULTIPLY", beds.lamina, 0.4), seed=seed + 1.0, course=bed)
-        stripe = WhiteNoise(noise_dimensions="4D").node(xyz(laminae.at(inner), bed), seed + 2.0)
-        mottled = ruggedness(held.stock / xyz(3.0, 1.0, 3.0), self.patch, 0.6, seed=seed + 3.0) * self.mottle
-        shade = clamped(0.5 + (marks["Red"] - 0.5) * 2.0 * beds.contrast + (stripe - 0.5) * beds.striping + mottled)
+        stripe = WhiteNoise(noise_dimensions="4D").node(combine_xyz(laminae.at(inner), bed), seed + 2.0)
+        mottled = ruggedness(held.stock / combine_xyz(3.0, 1.0, 3.0), self.patch, 0.6, seed=seed + 3.0) * self.mottle
+        shade = clamp(0.5 + (marks["Red"] - 0.5) * 2.0 * beds.contrast + (stripe - 0.5) * beds.striping + mottled)
 
-        teeth = ruggedness(held.stock * xyz(1.0, 0.2, 1.0), partings.tooth, 0.7, seed=seed + 4.0, octaves=3.0) * partings.suture
+        teeth = ruggedness(held.stock * combine_xyz(1.0, 0.2, 1.0), partings.tooth, 0.7, seed=seed + 4.0, octaves=3.0) * partings.suture
         contact = bed + ((high - depth) < (depth - low))
-        filmed = WhiteNoise(noise_dimensions="4D").node(xyz(contact, 5.0), seed) < partings.share
+        filmed = WhiteNoise(noise_dimensions="4D").node(combine_xyz(contact, 5.0), seed) < partings.share
         separation = abs(math("MINIMUM", depth - low, high - depth) + teeth * (filmed > 0.0))
         film = math("EXPONENT", (separation / partings.thickness) ** 2.0 * -1.0) * filmed
 
-        rock = Substance.of(mixed(shade, self.dark, self.pale), self.roughness, ior=self.ior)
+        rock = Substance.of(mix(shade, self.dark, self.pale), self.roughness, ior=self.ior)
         body = Substance.of(partings.color, 0.85, ior=self.ior).over(rock, film)
         soft = marks["Green"] + film * (1.0 - marks["Green"])
-        stone = held.replaced(body, hardness=clamped(self.hardness - (soft - 0.5) * self.softening, 0.02, 1.0), pores=clamped(self.porosity * (0.6 + marks["Green"] * 0.8)))
+        stone = held.replaced(body, hardness=clamp(self.hardness - (soft - 0.5) * self.softening, 0.02, 1.0), pores=clamp(self.porosity * (0.6 + marks["Green"] * 0.8)))
         shelf = profile(math("MINIMUM", depth - low, high - depth), (0.0, math("MULTIPLY", beds.thickness, 0.15)))
         return stone.raised(soft * (0.4 + shelf * 0.6) * self.recession * -1.0, math("MULTIPLY", beds.thickness, 0.3), deviation=math("MULTIPLY", self.recession, 0.1))
 
@@ -149,9 +149,9 @@ class Shells(Process, frozen=True, kw_only=True):
 
         def buried(state: SurfaceState, body: Body, /) -> SurfaceState:
             own, other = body.draw(1.0), body.draw(2.0)
-            local = rotated(body.offset, xyz((other["Red"] - 0.5) * 2.0 * self.tilt, own["Blue"] * tau, (own["Green"] - 0.5) * 2.0 * self.tilt), None)
-            place = local / (xyz(1.0, self.flatness, 0.8) * body.radius)
-            out = vector("LENGTH", place)
+            local = vector_rotate(body.offset, combine_xyz((other["Red"] - 0.5) * 2.0 * self.tilt, own["Blue"] * tau, (own["Green"] - 0.5) * 2.0 * self.tilt), None)
+            place = local / (combine_xyz(1.0, self.flatness, 0.8) * body.radius)
+            out = vector_math("LENGTH", place)
             half = 1.0 - profile((place["X"] + (other["Green"] - 0.5) * 0.6) * (other["Blue"] < self.broken), (0.0, 0.08))
             inside = (1.0 - profile(out, (0.92, 1.0))) * half * (body.inside > body.radius * -0.5)
             walled = inside * profile(out - math("SUBTRACT", 1.0, self.wall), (-0.06, 0.02))
@@ -175,7 +175,7 @@ class Ground(msgspec.Struct, frozen=True, kw_only=True):
     share: Annotated[Share, msgspec.Meta(description="Mean share of that mineral", extra={"usual": (0.0, 0.5)})] = 0.12
     clouding: Annotated[Amount, msgspec.Meta(description="Standard deviation of its logarithm between clouds", extra={"usual": (0.0, 2.0)})] = 0.9
     cloud: Annotated[Length, msgspec.Meta(description="Thickness of the largest cloud", extra={"usual": (0.02, 1.0)})] = 0.12
-    stretch: Annotated[Scalar, msgspec.Meta(ge=1.0, le=40.0, description="Length of a cloud along the layers over its thickness", extra={"usual": (1.0, 12.0)})] = 4.0
+    stretch: Annotated[Input[float], msgspec.Meta(ge=1.0, le=40.0, description="Length of a cloud along the layers over its thickness", extra={"usual": (1.0, 12.0)})] = 4.0
     veiling: Annotated[Amount, msgspec.Meta(description="The same between fine veils along the layers", extra={"usual": (0.0, 2.0)})] = 0.6
     veil: Annotated[Length, msgspec.Meta(description="Thickness of a veil", extra={"usual": (0.001, 0.05)})] = 0.008
     attitude: Attitude = Attitude(rise=0.7)
@@ -183,10 +183,10 @@ class Ground(msgspec.Struct, frozen=True, kw_only=True):
 
     def clouded(self, stock: Expr, seed: Expr, /) -> Expr:
         """Share of the clouding mineral at a place of the block."""
-        depth, along = self.folds.depth(stock, self.attitude, seed), vector("DOT_PRODUCT", stock, self.attitude.trace)
-        layered = xyz(along / self.stretch, depth, stock["Z"] / self.stretch)
+        depth, along = self.folds.depth(stock, self.attitude, seed), vector_math("DOT_PRODUCT", stock, self.attitude.trace)
+        layered = combine_xyz(along / self.stretch, depth, stock["Z"] / self.stretch)
         clouds = ruggedness(layered, self.cloud, 0.55, seed=seed + 1.0, octaves=6.0) * self.clouding
-        veils = ruggedness(xyz(layered["X"] * 0.3, depth, layered["Z"] * 0.3), self.veil, 0.55, seed=seed + 2.0, octaves=3.0) * self.veiling
+        veils = ruggedness(combine_xyz(layered["X"] * 0.3, depth, layered["Z"] * 0.3), self.veil, 0.55, seed=seed + 2.0, octaves=3.0) * self.veiling
         return 1.0 - math("EXPONENT", math("EXPONENT", clouds + veils) * self.share * -1.0)
 
 
@@ -212,18 +212,18 @@ class Vein(msgspec.Struct, frozen=True, kw_only=True):
         """Cuts the block with the nearest of these veins, and finds where its rock lay before."""
         normal, trace = self.attitude.normal, self.attitude.trace
         strayed = ruggedness(stock, self.length, self.raggedness, seed=seed, octaves=6.0) * self.bend
-        across = vector("DOT_PRODUCT", stock, normal) + strayed
+        across = vector_math("DOT_PRODUCT", stock, normal) + strayed
         lines = Courses(pitch=number(self.spacing), departure=math("MULTIPLY", self.spacing, 0.42), seed=seed + 1.0)
         nearest = math("FLOOR", across / self.spacing + 0.5)
         gap = across - lines.edge(nearest)
-        marks = WhiteNoise(noise_dimensions="4D").node(xyz(nearest, 7.0), seed, socket="Color", socket_type=bpy.types.NodeSocketColor)
-        plane = xyz(vector("DOT_PRODUCT", stock, trace), nearest * 3.7, stock["Z"])
+        marks = WhiteNoise(noise_dimensions="4D").node(combine_xyz(nearest, 7.0), seed, socket="Color", socket_type=bpy.types.NodeSocketColor)
+        plane = combine_xyz(vector_math("DOT_PRODUCT", stock, trace), nearest * 3.7, stock["Z"])
         opened = patches(ruggedness(plane, self.length, 0.6, seed=seed + 2.0), self.share, 1.2)
-        half = opened * mixed(marks["Green"], 0.2, 1.0) * (1.0 + clamped(ruggedness(stock, math("MULTIPLY", self.width, 4.0), 0.6, seed=seed + 3.0), -1.0, 1.0) * 0.5) * self.width * 0.5
+        half = opened * mix(marks["Green"], 0.2, 1.0) * (1.0 + clamp(ruggedness(stock, math("MULTIPLY", self.width, 4.0), 0.6, seed=seed + 3.0), -1.0, 1.0) * 0.5) * self.width * 0.5
         distance = abs(gap)
         edge = half * 0.15 + 0.00005
         fill = 1.0 - profile(distance, (half - edge, half + edge))
-        grown = ruggedness(xyz(distance / half * 2.0, marks["Blue"] * 9.0, plane["X"] * 0.3), 1.0, seed=seed + 4.0, octaves=2.0)
+        grown = ruggedness(combine_xyz(distance / half * 2.0, marks["Blue"] * 9.0, plane["X"] * 0.3), 1.0, seed=seed + 4.0, octaves=2.0)
         support = math("MULTIPLY", self.spacing, 0.4)
         moved = ((gap > 0.0) - 0.5) * opened * (1.0 - profile(distance, (0.0, support))) * self.slip
         return Section(
@@ -246,7 +246,7 @@ class Section(msgspec.Struct, frozen=True, kw_only=True):
 
     def through(self, rock: Substance, /) -> Substance:
         """The rock soaked beside the vein, and the filling over it."""
-        soaked = msgspec.structs.replace(rock, color=rock.color * mixed(self.beside, (1.0, 1.0, 1.0, 1.0), self.vein.bleach))
+        soaked = msgspec.structs.replace(rock, color=rock.color * mix(self.beside, (1.0, 1.0, 1.0, 1.0), self.vein.bleach))
         return Substance.of(self.vein.color, rock.roughness, ior=rock.ior).toned(self.tone).over(soaked, self.fill * self.vein.opacity)
 
 
@@ -275,12 +275,12 @@ class Veined(Process, frozen=True, kw_only=True):
         start: tuple[Expr, tuple[Section, ...]] = (held.stock, ())
         resting, sections = reduce(undone, reversed(tuple(enumerate(self.veins))), start)
         clouded = self.ground.clouded(resting, seed)
-        rock = Substance.of(mixed(clouded, self.ground.color, self.ground.impurity), self.roughness, ior=self.ior)
+        rock = Substance.of(mix(clouded, self.ground.color, self.ground.impurity), self.roughness, ior=self.ior)
         body = reduce(lambda below, section: section.through(below), sections, rock)
         filled = reduce(lambda total, section: math("MAXIMUM", total, section.fill * section.vein.opacity), sections, number(0.0))
         rise = reduce(lambda total, section: total + section.fill * section.vein.relief, sections, number(0.0))
         stone = held.replaced(body, hardness=self.hardness, pores=self.porosity).raised(rise, 0.002)
-        return msgspec.structs.replace(stone, scattering=(1.0 - clouded) * (1.0 - filled * 0.5) * self.scattering, free_path=xyz(1.0, 0.84, 0.73) * self.free_path)
+        return msgspec.structs.replace(stone, scattering=(1.0 - clouded) * (1.0 - filled * 0.5) * self.scattering, free_path=combine_xyz(1.0, 0.84, 0.73) * self.free_path)
 
 
 # --- [CRYSTALS]
@@ -304,7 +304,7 @@ class Crystals(Process, frozen=True, kw_only=True):
         kept = 1.0 - profile(held.footprint, (math("MULTIPLY", self.size, 0.5), math("MULTIPLY", self.size, 2.0)))
         seam = (1.0 - profile(border, (0.0, 0.09))) * self.border * kept
         toned = held.body.toned(math("EXPONENT", deviate(marks["Red"]) * self.shade * kept) * (1.0 - seam))
-        body = msgspec.structs.replace(toned, roughness=clamped(toned.roughness * tone(marks["Green"], math("MULTIPLY", self.glint, 2.0)), 0.01, 1.0))
+        body = msgspec.structs.replace(toned, roughness=clamp(toned.roughness * tone(marks["Green"], math("MULTIPLY", self.glint, 2.0)), 0.01, 1.0))
         return msgspec.structs.replace(held, body=body).raised(deviate(marks["Blue"]) * self.step, self.size, deviation=self.step)
 
 
@@ -351,16 +351,16 @@ class Granite(Process, frozen=True, kw_only=True):
         shade = math("EXPONENT", deviate(marks["Green"]) * read(mineral.shade for mineral in self.minerals) + inside)
         body = Substance.of(read(mineral.color for mineral in self.minerals), read(mineral.roughness for mineral in self.minerals), ior=self.ior).toned(shade)
         rock = held.replaced(body, hardness=read(mineral.hardness for mineral in self.minerals), pores=self.porosity)
-        return msgspec.structs.replace(rock, scattering=read(mineral.scattering for mineral in self.minerals), free_path=xyz(1.0, 0.9, 0.8) * self.free_path)
+        return msgspec.structs.replace(rock, scattering=read(mineral.scattering for mineral in self.minerals), free_path=combine_xyz(1.0, 0.9, 0.8) * self.free_path)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _grown(stock: Expr, size: Scalar, spread: Scalar, raggedness: Scalar, seed: Expr, /) -> tuple[Expr, Expr]:
+def _grown(stock: Expr, size: Input[float], spread: Input[float], raggedness: Input[float], seed: Expr, /) -> tuple[Expr, Expr]:
     """Draws of the crystal at a place, and the distance to its border over its size."""
-    stray = xyz(*(ruggedness(stock, size, 0.5, seed=seed + stream, octaves=2.0) for stream in (1.0, 2.0, 3.0))) * raggedness * 0.5
-    sample = stock / size + stray + xyz(seed * pi, seed)
+    stray = combine_xyz(*(ruggedness(stock, size, 0.5, seed=seed + stream, octaves=2.0) for stream in (1.0, 2.0, 3.0))) * raggedness * 0.5
+    sample = stock / size + stray + combine_xyz(seed * pi, seed)
     cells = Voronoi(scale=1.0, randomness=spread)
     border = msgspec.structs.replace(cells, feature="DISTANCE_TO_EDGE").node(sample, socket="Distance")
     return cells.node(sample, socket="Color", socket_type=bpy.types.NodeSocketColor), border

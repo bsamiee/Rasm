@@ -1,18 +1,20 @@
-"""Native curve maps, their clipping, and coordinate transforms."""
+"""Curve maps, their clipping and coordinate transforms, and the nodes that hold them."""
 
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from types import MappingProxyType
-from typing import Annotated, Literal, override, TYPE_CHECKING
+from typing import Annotated, Final, Literal, override, TYPE_CHECKING
 
 import bpy
+from expression import Some
 import msgspec
+from rasm.nodes.expressions.values import Expr, Input
+from rasm.nodes.settings.contents import EditorSettings
 
 from rasm.datablocks.rna.availability import find_struct
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.graphs.content import Edited
 from rasm.records.faults import Outcome
 
 if TYPE_CHECKING:
@@ -40,7 +42,7 @@ class CurveAxes(msgspec.Struct, frozen=True, kw_only=True):
         return (y - self.slope * x - self.offset) / self.scale
 
 
-class CurvePoints(Edited, frozen=True, kw_only=True):
+class CurvePoints(EditorSettings, frozen=True, kw_only=True):
     """Curve maps, clipping, endpoint extension, and per-point interpolation."""
 
     editor = bpy.types.CurveMapping
@@ -76,6 +78,11 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
 
         return find_struct(holder, bpy.types.CurveMapping).map(captured)
 
+    def node(self, value: Input, /, *, factor: Input[float] = 1.0) -> Expr:
+        """Builds the Float, Vector or RGB Curves node its maps fill, over a value and at a factor."""
+        kind, shape = _NODES[self.closure_type]
+        return msgspec.structs.replace(Expr.of(kind, factor, value, socket_type=shape), content=Some(self))
+
     @property
     @override
     def members(self) -> Mapping[str, Value]:
@@ -99,6 +106,12 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
 
         return super().drawn(holder, rollback).bind(lambda changed: framed().map(lambda _: changed))
 
+
+_NODES: Final[Mapping[object, tuple[type[bpy.types.Node], type[bpy.types.NodeSocket]]]] = MappingProxyType({
+    "FLOAT_CURVE": (bpy.types.ShaderNodeFloatCurve, bpy.types.NodeSocketFloat),
+    "VECTOR_CURVES": (bpy.types.ShaderNodeVectorCurve, bpy.types.NodeSocketVector),
+    "RGB_CURVES": (bpy.types.ShaderNodeRGBCurve, bpy.types.NodeSocketColor),
+})
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

@@ -10,6 +10,9 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Block
 import msgspec
 import PyOpenColorIO
+from rasm.nodes.groups.graphs import End, INPUTS, OUTPUTS
+from rasm.nodes.trees.keys import KeyedTree
+from rasm.nodes.trees.sockets import socket_at
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
@@ -33,11 +36,8 @@ from rasm.editors.interface.buttons import Button
 from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import AreaQuery
 from rasm.editors.screens.arrangements import EditorState
-from rasm.nodes.graphs.topology import End, INPUTS, OUTPUTS
-from rasm.nodes.interfaces.sockets import socket_at
-from rasm.nodes.trees.editing import created, removed
-from rasm.nodes.trees.links import endpoints, linked_sockets, links_of
-from rasm.nodes.trees.ownership import OwnedNodes
+from rasm.nodes.trees.editing import new_node, remove_item
+from rasm.nodes.trees.links import endpoints, links_of, new_link
 from rasm.rasters.color.processors import called
 from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.images import ImageFile
@@ -121,7 +121,7 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
             pending = held[handle] = PendingRead(name=entry.name, encoding=encoding, region=region, consume=consume)
             deferred(handle, pending, file)
 
-        def prepared(config: PyOpenColorIO.Config, keyed_nodes: OwnedNodes, source: bpy.types.NodeSocket) -> Outcome[None]:
+        def prepared(config: PyOpenColorIO.Config, keyed_nodes: KeyedTree, source: bpy.types.NodeSocket) -> Outcome[None]:
             return (
                 entering_space(config, entry, source.identifier)
                 .to_result_with(partial(Fault.of, Reason.ABSENT, entry, member="encoding colorspace"))
@@ -131,7 +131,7 @@ class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
 
         return combined(
             called(PyOpenColorIO.GetCurrentConfig, entry.name),
-            grouped(entry).bind(lambda tree: (keyed_nodes := OwnedNodes.of(tree, addon.manifest.id)).socket(INPUTS, COLOR_INPUT.key, output=True).map(lambda source: (keyed_nodes, source))),
+            grouped(entry).bind(lambda tree: (keyed_nodes := KeyedTree.of(tree, addon.manifest.id)).socket(INPUTS, COLOR_INPUT.key, output=True).map(lambda source: (keyed_nodes, source))),
         ).bind(lambda config, nodes: prepared(config, *nodes))
 
     def _delivered(self, addon: Addon, handle: IdReference[bpy.types.Scene], pending: PendingRead, file: ImageFile) -> Outcome[Option[str]]:
@@ -223,7 +223,7 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         node_query = AreaQuery(space=bpy.types.SpaceNodeEditor, ui_type=rna_definition(bpy.types.CompositorNodeTree).identifier)
         chosen = call.properties
 
-        def viewed(entry: bpy.types.SceneCompositorEffect, keyed_nodes: OwnedNodes) -> Outcome[None]:
+        def viewed(entry: bpy.types.SceneCompositorEffect, keyed_nodes: KeyedTree) -> Outcome[None]:
             entering = (
                 option
                 .of_optional(keyed_nodes.nodes.get(OUTPUTS))
@@ -251,7 +251,7 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         ).bind(
             lambda node_state, viewer_state, entry: (
                 grouped(entry)
-                .map(lambda tree: OwnedNodes.of(tree, call.addon.manifest.id))
+                .map(lambda tree: KeyedTree.of(tree, call.addon.manifest.id))
                 .bind(partial(viewed, entry))
                 .bind(lambda _: context_member(call.context, bpy.types.WindowManager).bind(partial(focus_editors, node_state, viewer_state)))
             )
@@ -308,13 +308,13 @@ def cleared_viewer(addon: Addon, entry: bpy.types.SceneCompositorEffect) -> Outc
     """Removes owned Viewer, answering whether it existed."""
 
     def cleared(tree: bpy.types.NodeTree) -> Outcome[bool]:
-        keyed_nodes = OwnedNodes.of(tree, addon.manifest.id)
-        return option.of_optional(keyed_nodes.nodes.get(VIEWER)).map(lambda viewer: removed(tree, viewer).map(lambda _: True)).default_value(Ok(False))
+        keyed_nodes = KeyedTree.of(tree, addon.manifest.id)
+        return option.of_optional(keyed_nodes.nodes.get(VIEWER)).map(lambda viewer: remove_item(tree, viewer).map(lambda _: True)).default_value(Ok(False))
 
     return grouped(entry).bind(cleared)
 
 
-def connected_viewer(addon: Addon, entry: bpy.types.SceneCompositorEffect, keyed_nodes: OwnedNodes, source: bpy.types.NodeSocket) -> Outcome[None]:
+def connected_viewer(addon: Addon, entry: bpy.types.SceneCompositorEffect, keyed_nodes: KeyedTree, source: bpy.types.NodeSocket) -> Outcome[None]:
     """Connects and activates the prepared native source, retaining the old Viewer until linking succeeds."""
     tree = keyed_nodes.interface.tree
     viewer = keyed_nodes.nodes.get(VIEWER)
@@ -323,7 +323,7 @@ def connected_viewer(addon: Addon, entry: bpy.types.SceneCompositorEffect, keyed
         placed = (
             Ok(viewer)
             if viewer is not None
-            else remove_on_exit(rollback, tree.nodes.remove, created(tree, bpy.types.CompositorNodeViewer)).bind(
+            else remove_on_exit(rollback, tree.nodes.remove, new_node(tree, bpy.types.CompositorNodeViewer)).bind(
                 lambda node: OwnershipTag(key=VIEWER).write(addon.manifest.id, node).map(lambda _: node)
             )
         )
@@ -331,8 +331,8 @@ def connected_viewer(addon: Addon, entry: bpy.types.SceneCompositorEffect, keyed
             placed.bind(
                 lambda node: (
                     socket_at(node.inputs, "Image")
-                    .bind(lambda target: remove_on_exit(rollback, tree.links.remove, linked_sockets(tree, source, target, verify_limits=False)))
-                    .bind(lambda link: accumulated(removed(tree, old) for old in stale if old != link))
+                    .bind(lambda target: remove_on_exit(rollback, tree.links.remove, new_link(tree, source, target, verify_limits=False)))
+                    .bind(lambda link: accumulated(remove_item(tree, old) for old in stale if old != link))
                     .map(lambda _: node)
                 )
             ),

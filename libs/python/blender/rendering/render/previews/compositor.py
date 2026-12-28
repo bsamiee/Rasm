@@ -12,6 +12,10 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.groups.graphs import Graph
+from rasm.nodes.interfaces.panels import Interface
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.inputs import inputs_of, restored
@@ -25,13 +29,8 @@ from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.pixels import write_pixels
 from rasm.image_data.settings import ImageSettings
-from rasm.nodes.expressions.terms import Expr
-from rasm.nodes.graphs.groups import build_group
-from rasm.nodes.graphs.topology import Graph
-from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.trees.editing import group_set
-from rasm.nodes.trees.reconciliation import install_group
+from rasm.nodes.interfaces.sockets import Socket
+from rasm.nodes.trees.editing import set_group_tree
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.frames import Raster, Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome
@@ -113,7 +112,9 @@ def compose_preview(addon: Addon, staging: Staging, scene: bpy.types.Scene, rele
                 return Ok(tree)
 
             def redirected(copy: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
-                return accumulated(chain((written(copy.nodes[name], ("mute",), value=True) for name in outputs), (group_set(copy.nodes[name], child) for name, child in changed))).map(lambda _: copy)
+                return accumulated(chain((written(copy.nodes[name], ("mute",), value=True) for name in outputs), (set_group_tree(copy.nodes[name], child) for name, child in changed))).map(
+                    lambda _: copy
+                )
 
             refused = partial(Fault.of, BlenderReason.REFUSED, tree, member="copy")
             copied_tree = catch(tree.copy, exception=RuntimeError)().map_error(refused).bind(lambda copy: option.of_optional(copy).to_result_with(refused))
@@ -148,8 +149,8 @@ def build_preview_input(addon: Addon, pixels: NDArray[numpy.float32], image_owne
         return (
             (Ok(None) if tuple(image.size) == (width, height) else catch(image.scale, exception=RuntimeError)(width, height).map_error(partial(Fault.of, BlenderReason.REFUSED, image_owner.key)))
             .bind(lambda _: write_pixels(image, pixels))
-            .bind(lambda _: build_group(input_key, face, {"image": source}, bpy.types.CompositorNodeTree, name=Some("Preview Input")))
-            .bind(lambda group: install_group(msgspec.structs.replace(group, saved=Persistence.RUNTIME), addon.manifest.id))
+            .bind(lambda _: NodeGroup.of(input_key, face, {"image": source}, bpy.types.CompositorNodeTree, name="Preview Input"))
+            .bind(lambda group: msgspec.structs.replace(group, saved=Persistence.RUNTIME).install(addon.manifest.id))
         )
 
     return image_owner.acquire(addon.manifest.id, new_image, filled=lambda image: settings.apply(image).map(lambda _: image)).bind(graphed)

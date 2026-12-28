@@ -12,6 +12,10 @@ from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import Block, seq
 import msgspec
 import msgspec.inspect
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.interfaces.panels import InterfacePanel
+from rasm.nodes.trees.keys import KeyedTree
+from rasm.nodes.trees.sockets import interface_sockets
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
@@ -38,12 +42,7 @@ from rasm.editors.interface.items import Content, Layout
 from rasm.editors.interface.lists import UIList
 from rasm.editors.interface.panels import EditorRegion, Panel
 from rasm.editors.interface.properties import properties, Property, value_cell
-from rasm.nodes.interfaces.declarations import InterfacePanel
-from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.records import item_key
-from rasm.nodes.interfaces.sockets import interface_sockets
-from rasm.nodes.trees.ownership import owned
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.lenses import Lens
@@ -202,7 +201,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 for _, panel, _, _ in row.interface.walked()
                 if isinstance(panel, InterfacePanel) and not panel.panels and len(panel.inputs) == 2
                 for hue, luma in (panel.inputs,)
-                if hue.stock.is_none() and luma.stock.is_none() and hue.base is bpy.types.NodeSocketColor and luma.base is bpy.types.NodeSocketFloat
+                if hue.source.is_none() and luma.source.is_none() and hue.base is bpy.types.NodeSocketColor and luma.base is bpy.types.NodeSocketFloat
             )
             controls = partial(effect_inputs, wheels, include_inputs=include_inputs)
             return Layout(controls, partial(self.fielded, row), *settings, *row.rows).drawn(addon).map(lambda draw: (row.kind, draw))
@@ -299,7 +298,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 match self.rows.row(addon, entry):
                     case Some(offered):
                         parts[offered.kind](layout, entry, context)
-                        node_editors(layout, owned(group, addon.manifest.id).values())
+                        node_editors(layout, KeyedTree.of(group, addon.manifest.id).nodes.values())
                     case _:
                         addon.log.faults(accumulated(pinned.checked(context, entry) for pinned in self.rows.pinned if pinned.ownership.tag(addon.manifest.id, group).is_some()))
             case _:
@@ -376,7 +375,7 @@ def effect_inputs(wheels: tuple[InterfacePanel, ...], layout: bpy.types.UILayout
     """Draws the effect's native grading wheels and, where needed, the remaining exposed socket values."""
     match holder:
         case bpy.types.SceneCompositorEffect(node_group=bpy.types.NodeTree() as group) as entry if wheels or include_inputs:
-            keys = InterfaceKeys.of(group, addon.manifest.id)
+            keys = KeyedTree.of(group, addon.manifest.id)
             columns = layout.grid_flow(row_major=True, even_columns=True) if wheels else layout
             columns.use_property_split = not wheels and layout.use_property_split
             wheel_sockets = frozenset(socket.key for panel in wheels for socket in panel.inputs)

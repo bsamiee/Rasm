@@ -9,6 +9,7 @@ from typing import Final, override, Protocol
 import bpy
 from expression import Error, Ok, Option
 from expression.collections import seq
+from rasm.nodes.settings.images import FileImage
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import bpy_call
@@ -17,7 +18,6 @@ from rasm.materials.interchange.bindings import ar, shade, usd
 from rasm.materials.interchange.imports.definitions import Definitions
 from rasm.materials.interchange.imports.materials import install_material, MaterialPlan
 from rasm.materials.interchange.imports.usd_graphs import material_plans
-from rasm.nodes.controls.images import Loaded
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.textures.errors import MaterialXError
 
@@ -45,14 +45,14 @@ class SceneImportContext(Protocol):
         """Returns the data-blocks Blender created by prim path."""
 
 
-class PackagedImage(Loaded, frozen=True, kw_only=True):
+class PackagedImage(FileImage, frozen=True, kw_only=True):
     """Image inside a USD package that Blender's importer copies out when a node takes it."""
 
     @override
     def apply(self, live: bpy.types.Node, namespace: str, scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
         return (
             bpy_call(self.path, TEXTURE_IMPORT.get(), str(self.path))
-            .bind(lambda file: Loaded(path=file[0], packed=file[1], settings=self.settings).reconcile(live, namespace, scope=scope, rollback=rollback))
+            .bind(lambda file: FileImage(path=file[0], packed=file[1], settings=self.settings).reconcile(live, namespace, scope=scope, rollback=rollback))
             .map(lambda _: None)
         )
 
@@ -63,11 +63,11 @@ class PackagedImage(Loaded, frozen=True, kw_only=True):
 def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, object], report: Callable[[str, Outcome[tuple[Fault, ...]]], None], /) -> type[bpy.types.USDHook]:
     """Installs editable MaterialX shaders during USD import, and reports what each lost or why Blender's own stands."""
 
-    def declared(path: str, reading: ImageSettings, /) -> Loaded:
+    def declared(path: str, reading: ImageSettings, /) -> FileImage:
         packaged = ar.IsPackageRelativePath(path)
         if packaged and settings["import_textures_mode"] == "IMPORT_NONE":
             raise MaterialXError("MaterialX image requires package texture import", path)
-        return (PackagedImage if packaged else Loaded)(path=path, settings=reading)
+        return (PackagedImage if packaged else FileImage)(path=path, settings=reading)
 
     @cache
     def planner() -> Callable[[object], Outcome[MaterialPlan]]:

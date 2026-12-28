@@ -10,6 +10,7 @@ from typing import Final
 import bpy
 import numpy
 import PyOpenColorIO
+from rasm.nodes.expressions.values import ROTATION_AXES
 
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.materials.interchange.arithmetic import SCALAR_OPERATIONS, VECTOR_OPERATIONS
@@ -19,7 +20,6 @@ from rasm.materials.interchange.exports.fields import FIELD_OPERATIONS, float_va
 from rasm.materials.interchange.exports.networks import ShaderNetwork
 from rasm.materials.interchange.exports.sources import MaterialExport, socket_inputs
 from rasm.materials.texture_maps.sampling import MATERIALX_ADDRESS
-from rasm.nodes.expressions.terms import TURNS
 from rasm.nodes.trees.traversal import SocketOccurrence
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import data_library
@@ -124,7 +124,7 @@ def operand_author(export: MaterialExport, /) -> Callable[[SocketOccurrence, str
             case bpy.types.ShaderNodeVectorMath(operation=mode) if (name := MATH_OPERATIONS.get(mode)) is not None:
                 return network.materialx(f"ND_{name}_vector3", *(operand(port, "vector3") for port in held.inputs()))
             case bpy.types.ShaderNodeVectorRotate(rotation_type=mode, invert=inverted) if mode != "EULER_XYZ":
-                axis = read("Axis", "vector3") if mode == "AXIS_ANGLE" else next(gf.Vec3f(*value) for value, turn in TURNS.items() if turn == mode and isinstance(value, tuple))
+                axis = read("Axis", "vector3") if mode == "AXIS_ANGLE" else next(gf.Vec3f(*value) for value, turn in ROTATION_AXES.items() if turn == mode and isinstance(value, tuple))
                 amount = scalar("multiply", read("Angle", "float"), degrees(1.0 if inverted else -1.0))
                 value, center = (read(name, "vector3") for name in ("Vector", "Center"))
                 if center == gf.Vec3f(0.0):

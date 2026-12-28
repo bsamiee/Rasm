@@ -5,14 +5,13 @@ from itertools import accumulate, starmap
 from typing import Annotated, ClassVar
 
 import bpy
-from expression import Some
 import msgspec
 import PyOpenColorIO
+from rasm.nodes.expressions.conditions import switch, where
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, vector_math
+from rasm.nodes.groups.functions import node_group
 
 from rasm.compositing.color.transforms import logarithmic, saturated
-from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.terms import Expr, Input, math, rgba, Term, vector, xyz
-from rasm.nodes.graphs.groups import grouped
 from rasm.rasters.color.processors import GRAY, Stops
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative
@@ -38,7 +37,7 @@ class Shift(Amount, frozen=True, kw_only=True):
     @property
     def rgb(self) -> Expr:
         """Value added per channel, the color counting by its distance from white."""
-        return vector("ADD", vector("SUBTRACT", self.color, (1.0, 1.0, 1.0)), self.master)
+        return vector_math("ADD", vector_math("SUBTRACT", self.color, (1.0, 1.0, 1.0)), self.master)
 
 
 class Strength(Amount, frozen=True, kw_only=True):
@@ -49,7 +48,7 @@ class Strength(Amount, frozen=True, kw_only=True):
     @property
     def rgb(self) -> Expr:
         """Strength per channel."""
-        return vector("SCALE", self.color, self.master)
+        return vector_math("SCALE", self.color, self.master)
 
 
 class Gain(Amount, frozen=True, kw_only=True):
@@ -60,7 +59,7 @@ class Gain(Amount, frozen=True, kw_only=True):
     @property
     def rgb(self) -> Expr:
         """Factor per channel."""
-        return vector("SCALE", self.color, math("POWER", 2.0, self.stops))
+        return vector_math("SCALE", self.color, math("POWER", 2.0, self.stops))
 
 
 class Contrast(Strength, frozen=True, kw_only=True):
@@ -82,10 +81,10 @@ class Linear(msgspec.Struct, frozen=True, kw_only=True):
 
     def __call__(self, light: Expr, /) -> Expr:
         """`GradingPrimaryTransform` in `GRADING_LIN` style."""
-        lit = vector("MULTIPLY", vector("ADD", light, self.offset.rgb), self.gain.rgb)
+        lit = vector_math("MULTIPLY", vector_math("ADD", light, self.offset.rgb), self.gain.rgb)
         center = math("MULTIPLY", math("POWER", 2.0, self.contrast.pivot), GRAY)
-        turned = vector("SCALE", vector("POWER", vector("DIVIDE", vector("ABSOLUTE", lit), xyz(center, center, center)), self.contrast.rgb), center)
-        return saturated(vector("MULTIPLY", vector("SIGN", lit), turned), self.saturation)
+        turned = vector_math("SCALE", vector_math("POWER", vector_math("DIVIDE", vector_math("ABSOLUTE", lit), combine_xyz(center, center, center)), self.contrast.rgb), center)
+        return saturated(vector_math("MULTIPLY", vector_math("SIGN", lit), turned), self.saturation)
 
 
 class Log(msgspec.Struct, frozen=True, kw_only=True):
@@ -101,7 +100,7 @@ class Log(msgspec.Struct, frozen=True, kw_only=True):
     def __call__(self, values: Expr, gray: float, /) -> Expr:
         """`GradingPrimaryTransform` in `GRADING_LOG` style, contrast turning about middle gray's own log value and brightness given in log values."""
         pivot = math("ADD", self.contrast.pivot, gray)
-        turned = vector("MULTIPLY_ADD", vector("ADD", values, self.brightness.rgb) - pivot, self.contrast.rgb, pivot)
+        turned = vector_math("MULTIPLY_ADD", vector_math("ADD", values, self.brightness.rgb) - pivot, self.contrast.rgb, pivot)
         return saturated(bent(turned, self.gamma.rgb, self.black, self.white), self.saturation)
 
 
@@ -118,9 +117,9 @@ class LiftGammaGain(msgspec.Struct, frozen=True, kw_only=True):
 
     def __call__(self, values: Expr, /) -> Expr:
         """`GradingPrimaryTransform` in `GRADING_VIDEO` style."""
-        raised = vector("SUBTRACT", self.lift.rgb, self.black)
-        slope = math("SUBTRACT", self.white, self.black) / vector("ADD", vector("DIVIDE", self.white, self.gain.rgb), raised)
-        lined = vector("MULTIPLY_ADD", vector("ADD", values, self.offset.rgb) + raised, slope, self.black)
+        raised = vector_math("SUBTRACT", self.lift.rgb, self.black)
+        slope = math("SUBTRACT", self.white, self.black) / vector_math("ADD", vector_math("DIVIDE", self.white, self.gain.rgb), raised)
+        lined = vector_math("MULTIPLY_ADD", vector_math("ADD", values, self.offset.rgb) + raised, slope, self.black)
         return saturated(bent(lined, self.gamma.rgb, self.black, self.white), self.saturation)
 
 
@@ -139,21 +138,21 @@ class Zone(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def adjustments(self) -> tuple[Expr, Expr, Expr]:
         """Adjustment of each channel."""
-        tint = vector("MULTIPLY_ADD", self.color, (self.reach,) * 3, (1.0 - self.reach,) * 3)
+        tint = vector_math("MULTIPLY_ADD", self.color, (self.reach,) * 3, (1.0 - self.reach,) * 3)
         return tint["X"], tint["Y"], tint["Z"]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def bent(values: Expr, gamma: Expr, black: Term, white: Term, /) -> Expr:
+def bent(values: Expr, gamma: Expr, black: Input, white: Input, /) -> Expr:
     """Raises values to one over gamma between a black and a white that stay in place, mirrored below black."""
     span = math("SUBTRACT", white, black)
-    share = vector("DIVIDE", vector("SUBTRACT", values, black), span)
-    return vector("MULTIPLY_ADD", vector("MULTIPLY", vector("SIGN", share), vector("POWER", vector("ABSOLUTE", share), 1.0 / gamma)), span, black)
+    share = vector_math("DIVIDE", vector_math("SUBTRACT", values, black), span)
+    return vector_math("MULTIPLY_ADD", vector_math("MULTIPLY", vector_math("SIGN", share), vector_math("POWER", vector_math("ABSOLUTE", share), 1.0 / gamma)), span, black)
 
 
-def tone(color: Expr, *, blacks: Zone, shadows: Zone, midtones: Zone, highlights: Zone, whites: Zone, contrast: Term) -> Outcome[Expr]:
+def tone(color: Expr, *, blacks: Zone, shadows: Zone, midtones: Zone, highlights: Zone, whites: Zone, contrast: Input) -> Outcome[Expr]:
     """`GradingToneTransform` in `GRADING_LIN` style on OCIO's log stop axis: zone chain per channel with master placement, then S-contrast."""
     zones = tuple((zone.master, zone.adjustments) for zone in (midtones, highlights, whites, shadows, blacks))
     whites_start, whites_end = (tone_highlights(edge, highlights.master, highlights.start, highlights.width) for edge in (whites.start, math("ADD", whites.start, whites.width)))
@@ -173,23 +172,23 @@ def tone(color: Expr, *, blacks: Zone, shadows: Zone, midtones: Zone, highlights
         return tone_contrast(reduce(lambda held, step: step[0](held, *step[1:]), steps, value), contrast)
 
     def returned(entering: Expr) -> Outcome[Expr]:
-        return logarithmic(PyOpenColorIO.TRANSFORM_DIR_INVERSE, rgba(*starmap(graded, enumerate((entering["Red"], entering["Green"], entering["Blue"])))))
+        return logarithmic(PyOpenColorIO.TRANSFORM_DIR_INVERSE, combine_color(*starmap(graded, enumerate((entering["Red"], entering["Green"], entering["Blue"])))))
 
     return (
         logarithmic(PyOpenColorIO.TRANSFORM_DIR_FORWARD, color)
         .bind(returned)
-        .map(lambda linear: switched(math("GREATER_THAN", total, 0.0), linear, vector("MINIMUM", linear, (65504.0, 65504.0, 65504.0))))
+        .map(lambda linear: switch(math("GREATER_THAN", total, 0.0), linear, vector_math("MINIMUM", linear, (65504.0, 65504.0, 65504.0))))
     )
 
 
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_segment"))
+@node_group(bpy.types.CompositorNodeTree, key="grades_segment")
 def tone_segment(value: Expr | float, start: Expr | float, end: Expr | float, level: Expr | float, start_slope: Expr | float, end_slope: Expr | float) -> Expr:
     """Quadratic piece with linear slope between endpoints."""
     run = value - start
     return math("MULTIPLY_ADD", run, math("MULTIPLY_ADD", run / (end - start) * 0.5, end_slope - start_slope, start_slope), level)
 
 
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_inverse"))
+@node_group(bpy.types.CompositorNodeTree, key="grades_inverse")
 def tone_inverse(value: Expr, start: Expr, end: Expr, level: Expr, start_slope: Expr | float, end_slope: Expr | float) -> Expr:
     """Stable root of quadratic piece."""
     span, constant = end - start, level - value
@@ -198,7 +197,7 @@ def tone_inverse(value: Expr, start: Expr, end: Expr, level: Expr, start_slope: 
     return math("MULTIPLY_ADD", constant * -2.0 / (root + linear), span, start)
 
 
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_pivot"))
+@node_group(bpy.types.CompositorNodeTree, key="grades_pivot")
 def tone_pivot(value: Expr, low: Expr, high: Expr, low_slope: Expr | float, high_slope: Expr | float, reverse: Expr) -> Expr:
     """Forward and inverse quadratic pairs joined at pivot midpoint."""
     middle, knee = math("MULTIPLY_ADD", high - low, 0.5, low), math("MULTIPLY_ADD", low_slope + high_slope, -0.5, 2.0)
@@ -207,30 +206,30 @@ def tone_pivot(value: Expr, low: Expr, high: Expr, low_slope: Expr | float, high
     rising = where(value < middle, tone_segment(value, low, middle, low, low_slope, knee), tone_segment(value, middle, high, crest, knee, high_slope))
     falling = where(value < crest, tone_inverse(value, low, middle, low, low_slope, knee), tone_inverse(value, middle, high, crest, knee, high_slope))
     forward = where(within, where(under, math("MULTIPLY_ADD", below, low_slope, low), rising), math("MULTIPLY_ADD", above, high_slope, high))
-    return switched(reverse, forward, where(within, where(under, below / low_slope + low, falling), above / high_slope + high))
+    return switch(reverse, forward, where(within, where(under, below / low_slope + low, falling), above / high_slope + high))
 
 
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_slope"))
+@node_group(bpy.types.CompositorNodeTree, key="grades_slope")
 def tone_slope(adjustment: Expr) -> Expr:
     """OCIO end slope symmetric about adjustment one."""
     return math("MAXIMUM", 1.0 - abs(adjustment - 1.0), 0.01)
 
 
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_highlights"))
+@node_group(bpy.types.CompositorNodeTree, key="grades_highlights")
 def tone_highlights(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr:
     """Highlight pivot pair with minimum gap."""
     pivot = start + width
     return tone_pivot(value, math("MINIMUM", start, pivot - 0.01), pivot, 1.0, tone_slope(adjustment), adjustment < 1.0)
 
 
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_shadows"))
+@node_group(bpy.types.CompositorNodeTree, key="grades_shadows")
 def tone_shadows(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr:
     """Shadow pivot pair with minimum gap."""
     pivot = start - width
     return tone_pivot(value, pivot, math("MAXIMUM", start, pivot + 0.01), tone_slope(adjustment), 1.0, adjustment > 1.0)
 
 
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_midtones"))
+@node_group(bpy.types.CompositorNodeTree, key="grades_midtones")
 def tone_midtones(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr:
     """Equal-area midtone curve between linear-style endpoints."""
     low, high = -5.5, 7.5
@@ -244,7 +243,7 @@ def tone_midtones(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Ex
     rise = math("MULTIPLY_ADD", swing, math("MULTIPLY_ADD", high - fourth, -0.4, tenth) / (low - second), 1.0)
     upper = center > 1.0
     knots: tuple[Expr | float, ...] = (low, first, second, third, fourth, high)
-    slopes: tuple[Expr | float, ...] = (1.0, switched(upper, math("MULTIPLY_ADD", swing, 0.4, 1.0), rise), swing + 1.0, 1.0 - swing, switched(upper, fall, math("MULTIPLY_ADD", swing, -0.4, 1.0)), 1.0)
+    slopes: tuple[Expr | float, ...] = (1.0, switch(upper, math("MULTIPLY_ADD", swing, 0.4, 1.0), rise), swing + 1.0, 1.0 - swing, switch(upper, fall, math("MULTIPLY_ADD", swing, -0.4, 1.0)), 1.0)
     spans = tuple(zip(knots, knots[1:], slopes, slopes[1:]))
     levels = tuple(accumulate(spans, lambda level, span: tone_segment(span[1], span[0], span[1], level, span[2], span[3]), initial=low))
     pieces = tuple(tone_segment(value, left, right, level, entering, leaving) for (left, right, entering, leaving), level in zip(spans, levels[:-1], strict=True))
@@ -252,7 +251,7 @@ def tone_midtones(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Ex
     return where(value < high, where(value < low, value, picked), value - high + levels[-1])
 
 
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_whites"))
+@node_group(bpy.types.CompositorNodeTree, key="grades_whites")
 def tone_whites(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr:
     """White compression and inverse expansion with quadratic HDR extension."""
     end, slope = start + width, tone_slope(adjustment)
@@ -264,10 +263,10 @@ def tone_whites(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr
     linear = math("MULTIPLY_ADD", twice, -2.0, flat)
     quadratic = math("MULTIPLY_ADD", math("MULTIPLY_ADD", square, value, linear), value, width / gain + start - (twice + linear) * end)
     back = (tone_inverse(math("MULTIPLY_ADD", value - start, gain, start), start, end, start, 1.0, slope) - start) / gain + start
-    return switched(adjustment < 1.0, where(inside, where(under, value, back), quadratic), falling)
+    return switch(adjustment < 1.0, where(inside, where(under, value, back), quadratic), falling)
 
 
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_blacks"))
+@node_group(bpy.types.CompositorNodeTree, key="grades_blacks")
 def tone_blacks(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr:
     """Black compression and inverse expansion from shadow-derived start."""
     low, slope = start - width, tone_slope(adjustment)
@@ -276,18 +275,18 @@ def tone_blacks(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr
     falling = where(value < low, math("MULTIPLY_ADD", value - low, slope, floor), where(inside, tone_segment(value, low, start, floor, slope, 1.0), value))
     scaled = math("MULTIPLY_ADD", value - start, gain, start)
     inner = where(scaled < floor, (scaled - floor) / slope + low, tone_inverse(scaled, low, start, floor, slope, 1.0))
-    return switched(adjustment > 1.0, where(inside, (inner - start) / gain + start, value), falling)
+    return switch(adjustment > 1.0, where(inside, (inner - start) / gain + start, value), falling)
 
 
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_contrast"))
+@node_group(bpy.types.CompositorNodeTree, key="grades_contrast")
 def tone_contrast(value: Expr, contrast: Expr) -> Expr:
     """S-contrast with independent positive and negative shoulders."""
     steep = 1.0 / math("MULTIPLY_ADD", math("MINIMUM", contrast, 1.99), -0.8125, 1.8125)
-    gain = switched(contrast > 1.0, math("MULTIPLY_ADD", math("MAXIMUM", contrast, 0.01), 0.71875, 0.28125), steep)
+    gain = switch(contrast > 1.0, math("MULTIPLY_ADD", math("MAXIMUM", contrast, 0.01), 0.71875, 0.28125), steep)
     return where(value < 0.0, -tone_contrast_end(-value, gain, 5.5), tone_contrast_end(value, gain, 6.5))
 
 
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_contrast_end"))
+@node_group(bpy.types.CompositorNodeTree, key="grades_contrast_end")
 def tone_contrast_end(value: Expr, gain: Expr, limit: Expr | float) -> Expr:
     """Contrast shoulder, reflected for negative endpoint."""
     flat, level = 1.0 / gain, limit * 0.25
@@ -295,8 +294,8 @@ def tone_contrast_end(value: Expr, gain: Expr, limit: Expr | float) -> Expr:
     least, doubled = (limit - first) * 0.3, limit / (gain + 1.0) * 2.0
     last = doubled - first
     wide, narrow, middle = limit < last, last - first < least, math("MULTIPLY_ADD", least, 0.5, first)
-    start, end = switched(wide, first, doubled - limit), switched(wide, switched(narrow, last, first + least), limit)
-    slope = switched(wide, switched(narrow, flat, (limit - gain * middle) / (limit - middle)), flat)
+    start, end = switch(wide, first, doubled - limit), switch(wide, switch(narrow, last, first + least), limit)
+    slope = switch(wide, switch(narrow, flat, (limit - gain * middle) / (limit - middle)), flat)
     tail = math("MULTIPLY_ADD", value - end, slope, tone_segment(end, start, end, level, gain, slope))
     return where(value < end, where(value < start, value * gain, tone_segment(value, start, end, level, gain, slope)), tail)
 

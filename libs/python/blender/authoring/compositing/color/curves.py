@@ -8,12 +8,12 @@ from typing import Final
 import bpy
 from expression import Some
 import msgspec
+from rasm.nodes.expressions.values import clamp, Expr, Input, math
+from rasm.nodes.expressions.zones import Closure
+from rasm.nodes.settings.curves import CurvePoints, Handle
+from rasm.nodes.trees.keys import GroupUser, KeyedTree
 
 from rasm.datablocks.rna.availability import find_struct
-from rasm.nodes.controls.curves import CurvePoints, Handle
-from rasm.nodes.expressions.regions import Closure
-from rasm.nodes.expressions.terms import clamped, Expr, Input, math, Term
-from rasm.nodes.interfaces.keys import InterfaceKeys, RuntimeNodeOwner
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier
 
@@ -27,7 +27,7 @@ NEAREST: Final = 1.0 / 256.0
 # --- [READING]
 
 
-def curve(shape: Input[CurvePoints], value: Term, /) -> Expr:
+def curve(shape: Input[CurvePoints], value: Input, /) -> Expr:
     """Passes a value or a color through a curve, whether the closure of its socket or the points themselves."""
     match shape:
         case Expr():
@@ -47,7 +47,7 @@ def periodic(shape: Input[CurvePoints], turn: Expr, /) -> Expr:
     mean = (start + end) * 0.5
 
     def near(distance: Expr) -> Expr:
-        share = clamped(1.0 - distance / SEAM)
+        share = clamp(1.0 - distance / SEAM)
         return share * share * (3.0 - share * 2.0)
 
     return curve(shape, turn) + (mean - start) * near(turn) + (mean - end) * near(math("SUBTRACT", 1.0, turn))
@@ -56,7 +56,7 @@ def periodic(shape: Input[CurvePoints], turn: Expr, /) -> Expr:
 # --- [EDITING]
 
 
-def mark_curves(owner: RuntimeNodeOwner, namespace: str, places: dict[Identifier, Sequence[Sequence[float]]], /) -> Outcome[bool]:
+def mark_curves(owner: GroupUser, namespace: str, places: dict[Identifier, Sequence[Sequence[float]]], /) -> Outcome[bool]:
     """Adds a point at each place of each curve an owner shows, on the curve as it stands, so the picture stays until a point moves.
 
     `places` holds one row of positions per curve of a control. A place beside a point gets none.
@@ -75,7 +75,7 @@ def mark_curves(owner: RuntimeNodeOwner, namespace: str, places: dict[Identifier
         grown = tuple(sorted((*zip(points, modes, strict=True), *new)) for points, modes, new in zip(held.maps, handles, added, strict=True))
         return msgspec.structs.replace(held, maps=tuple(tuple(point for point, _ in row) for row in grown), handle=tuple(tuple(mode for _, mode in row) for row in grown))
 
-    def written(keys: InterfaceKeys) -> Outcome[bool]:
+    def written(keys: KeyedTree) -> Outcome[bool]:
         def changed(key: Identifier, rows: Sequence[Sequence[float]]) -> Outcome[tuple[Identifier, CurvePoints]]:
             holder = keys.bound(owner, key)
             return (
@@ -86,7 +86,7 @@ def mark_curves(owner: RuntimeNodeOwner, namespace: str, places: dict[Identifier
 
         return accumulated(starmap(changed, places.items())).bind(lambda found: keys.write(owner, dict(found)))
 
-    return InterfaceKeys.of_owner(owner, namespace).bind(written)
+    return KeyedTree.used_by(owner, namespace).bind(written)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

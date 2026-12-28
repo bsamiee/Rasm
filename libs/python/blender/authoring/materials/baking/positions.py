@@ -14,16 +14,16 @@ from mathutils import Color
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from rasm.image_data.pixels import read_pixels
+from rasm.nodes.expressions.values import combine_color, Expr, Input
 from scipy.sparse import coo_array
 from scipy.sparse.csgraph import connected_components
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.snapshots.restoration import temporary
+from rasm.image_data.pixels import read_pixels
 from rasm.materials.baking.cycles import bake_maps
 from rasm.materials.baking.passes import Bake, ShaderField
-from rasm.nodes.expressions.terms import Expr, rgba, Scalar
 from rasm.nodes.expressions.textures import AmbientOcclusion
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.textures.geometry import principal_curvatures
@@ -151,7 +151,7 @@ def surface_domain(
                 attribute.data.foreach_set("value", numpy.ascontiguousarray(values))
                 return _attribute(attribute.name, "Fac")
 
-            lanes: tuple[Scalar, ...] = (stored("FACE", charts), stored("FACE", slots), *chain.from_iterable(painted.values()))
+            lanes: tuple[Input[float], ...] = (stored("FACE", charts), stored("FACE", slots), *chain.from_iterable(painted.values()))
             if reach is not None:
                 lanes += (AmbientOcclusion(distance=reach / unit, samples=samples).node(), *(stored("POINT", bend) for bend in _convexity(mesh, unit).T))
 
@@ -180,7 +180,7 @@ def surface_domain(
                 scope.callback(bpy.data.batch_remove, ids=images)
                 return completed(map(read_pixels, images)).map(arranged)
 
-            passes = (msgspec.structs.replace(target, source=ShaderField(value=rgba(*pack, *(0.0,) * (3 - len(pack))))) for pack in batched(lanes, 3))
+            passes = (msgspec.structs.replace(target, source=ShaderField(value=combine_color(*pack, *(0.0,) * (3 - len(pack))))) for pack in batched(lanes, 3))
             return bake_maps(context, surface, (msgspec.structs.replace(target, source="POSITION"), *passes), uv_map=chart).bind(read)
 
     return bpy_call(receiver, baked).bind(identity)

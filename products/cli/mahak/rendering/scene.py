@@ -17,6 +17,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
+from rasm.nodes.expressions.values import Expr, Input
 
 from rasm.datablocks.rna.structs import resolve_path
 from rasm.datablocks.rna.writes import assigned
@@ -29,8 +30,7 @@ from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.lights import Rig
 from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface
-from rasm.nodes.expressions import terms
-from rasm.nodes.expressions.terms import Expr, Term
+from rasm.nodes.expressions import values
 from rasm.nodes.trees.editing import emptied
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_oetf, xyz_to_oklab
 from rasm.rasters.files.buffers import by_rows
@@ -137,9 +137,9 @@ class Laid(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     relief carry a detail over.
     """
 
-    surface: Term
-    displacement: Term | None
-    thickness: Term
+    surface: Input
+    displacement: Input | None
+    thickness: Input
     extent: Extent
     maps: MaterialMaps
     heights: Plane | None
@@ -589,7 +589,7 @@ def parts(camera: Camera, points: NDArray[numpy.float64], faced: NDArray[numpy.b
 # --- [MATERIALS]
 
 
-def installed(surface: Term, displacement: Term | None, thickness: Term = None, /) -> bpy.types.Material:
+def installed(surface: Input, displacement: Input | None, thickness: Input = None, /) -> bpy.types.Material:
     """Makes a material of a shader and the relief that moves the mesh and shades what the mesh cannot hold."""
     return required(
         emptied(bpy.data.materials.new(NAMESPACE)).bind(
@@ -630,7 +630,7 @@ def placed(scene: bpy.types.Scene, name: str, data: bpy.types.ID, /) -> bpy.type
     return held
 
 
-def square(name: str, side: float, surface: Term, /) -> bpy.types.Mesh:
+def square(name: str, side: float, surface: Input, /) -> bpy.types.Mesh:
     """Makes a flat square around the origin, facing up, with a material of its own."""
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata([(-side, -side, 0.0), (side, -side, 0.0), (side, side, 0.0), (-side, side, 0.0)], (), [(0, 1, 2, 3)])
@@ -664,8 +664,8 @@ def lit(scene: bpy.types.Scene, rig: Rig, span: float, gain: tuple[float, float,
 def ruled(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
     """Hangs a sheet ruled every centimeter behind a surface, which passes the light from behind it."""
     place = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Position", socket_type=bpy.types.NodeSocketVector)
-    lines = tuple(terms.math("LESS_THAN", terms.math("PINGPONG", place[axis], 0.5 * RULING), 0.015 * RULING) for axis in ("X", "Y"))
-    paper = terms.math("SUBTRACT", 1.0, terms.math("MAXIMUM", *lines))
+    lines = tuple(values.math("LESS_THAN", values.math("PINGPONG", place[axis], 0.5 * RULING), 0.015 * RULING) for axis in ("X", "Y"))
+    paper = values.math("SUBTRACT", 1.0, values.math("MAXIMUM", *lines))
     placed(scene, "backdrop", square("backdrop", 4.0 * span, Expr.of(bpy.types.ShaderNodeBsdfTranslucent, paper))).location = (0.0, 0.0, -depth)
 
 

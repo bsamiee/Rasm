@@ -9,16 +9,14 @@ import bpy
 from expression import NOTHING, Option, option, Some
 from expression.collections import seq
 import msgspec
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.interfaces.panels import Interface
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
 from rasm.datablocks.ids.ownership import Ownership, OwnershipTag, Persistence
 from rasm.datablocks.rna.conditions import Condition
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr
-from rasm.nodes.graphs.groups import build_group
-from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.trees.reconciliation import install_group
 from rasm.records.faults import accumulated, Outcome
 from rasm.render.compositor_effects import add_effect, COLOR_INPUT, COLOR_RESULT, COMPOSITING, Enabled, keeping_active
 
@@ -94,9 +92,9 @@ def capturing(addon: Addon, scene: bpy.types.Scene, before: bpy.types.SceneCompo
             COMPOSITING
             .check(bpy.context, Some(scene))
             .bind(lambda _: accumulated(Enabled.RENDER.descriptor.write(entry, value=False) for entry in suffix))
-            .bind(lambda _: build_group("input_capture", interface, {COLOR_RESULT.key: group_input(COLOR_INPUT).keeping(*output)}, bpy.types.CompositorNodeTree))
+            .bind(lambda _: NodeGroup.of("input_capture", interface, {COLOR_RESULT.key: group_input(COLOR_INPUT).keeping(*output)}, bpy.types.CompositorNodeTree))
             .map(lambda group: msgspec.structs.replace(group, single=False, saved=Persistence.RUNTIME))
-            .bind(lambda group: install_group(group, addon.manifest.id, of=Some(scene), scope=Some(scope)))
+            .bind(lambda group: group.install(addon.manifest.id, of=Some(scene), scope=Some(scope)))
             .bind(lambda tree: add_effect(scene, tree, index=at, scope=scope))
         )
 

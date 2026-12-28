@@ -5,6 +5,7 @@ from typing import Final
 import bpy
 from expression import Ok, Option, option, Some
 import msgspec
+from rasm.nodes.interfaces.controls import item_key
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
@@ -14,7 +15,6 @@ from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.editors.interface.buttons import Button
-from rasm.nodes.interfaces.records import item_key
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
 

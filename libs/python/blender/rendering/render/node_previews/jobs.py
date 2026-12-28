@@ -16,6 +16,7 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
+from rasm.nodes.groups.graphs import Graph
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.snapshots.records import Snapshot
@@ -24,7 +25,6 @@ from rasm.editors.rectangles import Rect
 from rasm.editors.screens.areas import EditorArea, view_rect
 from rasm.editors.theme import Metrics
 from rasm.image_data.color.management import display_view, working_space
-from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage

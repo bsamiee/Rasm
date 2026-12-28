@@ -9,6 +9,9 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.nodes.expressions.values import combine_color, Expr, Input, math
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.settings.curves import CurvePoints
 
 from rasm.addons.addon import Addon
 from rasm.compositing.color.curves import curve, mark_curves, periodic
@@ -18,10 +21,7 @@ from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.panels.viewers import READ
 from rasm.image_data.color.management import ColorspaceName
-from rasm.nodes.controls.curves import CurvePoints
-from rasm.nodes.expressions.terms import Expr, Input, math, rgba
-from rasm.nodes.interfaces.ports import Fixed
-from rasm.nodes.interfaces.records import item_key
+from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.processors import converted, lin_to_log
 from rasm.rasters.files.images import ImageFile
@@ -92,8 +92,8 @@ class HueCurves(CompositorRecord, frozen=True, kw_only=True):
             lit = 1.0 - (1.0 - strength(periodic(self.hue_vs_luminance, turn))) * math("MINIMUM", vivid, 1.0)
             stops = (curve(self.luminance_vs_luminance, tone) - 0.5) * TONES
             turned = math("FRACT", hue + periodic(self.hue_vs_hue, turn) - 0.5)
-            return logarithmic(inverse, rgba(stops, stops, stops)).bind(
-                lambda decoded: hsy(inputs.config, inverse, rgba(turned, vivid, decoded["Blue"] * lit * strength(curve(self.saturation_vs_luminance, vivid))))
+            return logarithmic(inverse, combine_color(stops, stops, stops)).bind(
+                lambda decoded: hsy(inputs.config, inverse, combine_color(turned, vivid, decoded["Blue"] * lit * strength(curve(self.saturation_vs_luminance, vivid))))
             )
 
         return hsy(inputs.config, forward, inputs.color).bind(lambda spaced: logarithmic(forward, spaced).bind(partial(changed, spaced)))

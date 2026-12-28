@@ -14,21 +14,20 @@ from expression.extra.result import catch
 import msgspec.structs
 import numpy
 from numpy.typing import ArrayLike, NDArray
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.geometry.attributes import store_named_attribute, STORED_ATTRIBUTES
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.groups.graphs import RESULT
+from rasm.nodes.interfaces.panels import Interface
+from rasm.nodes.interfaces.socket_types import base_socket
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.evaluation.geometry import attribute_values
 from rasm.datablocks.ids.ownership import Persistence
 from rasm.datablocks.rna.structs import struct_at
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr
-from rasm.nodes.geometry.fields import stored, STORED_ATTRIBUTES
 from rasm.nodes.geometry.modifiers import attach_modifier
-from rasm.nodes.graphs.groups import build_group
-from rasm.nodes.graphs.topology import RESULT
-from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.sockets import base_socket
+from rasm.nodes.interfaces.sockets import Socket
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -44,7 +43,7 @@ type Samples = NDArray[numpy.float32 | numpy.int32 | numpy.bool_]
 
 
 @overload
-def sampled(
+def evaluate_fields(
     namespace: str,
     columns: Mapping[str, ArrayLike],
     *roots: Expr,
@@ -55,12 +54,12 @@ def sampled(
 
 
 @overload
-def sampled(
+def evaluate_fields(
     namespace: str, columns: Mapping[str, ArrayLike], *roots: Expr, native: bool, column_types: Mapping[str, type[bpy.types.NodeSocket]] = MappingProxyType({}), size: int | None = None
 ) -> Outcome[tuple[Samples, ...]]: ...
 
 
-def sampled(
+def evaluate_fields(
     namespace: str, columns: Mapping[str, ArrayLike], *roots: Expr, native: bool = False, column_types: Mapping[str, type[bpy.types.NodeSocket]] = MappingProxyType({}), size: int | None = None
 ) -> Outcome[tuple[Samples, ...]]:
     """Evaluate point fields, broadcasting input columns across the inferred or supplied point count."""
@@ -76,7 +75,7 @@ def sampled(
     label = ".sampled"
     names = (name for index in count() if (name := f"{label}_{index}") not in columns)
     outputs = tuple(zip(islice(names, len(roots)), roots, strict=True))
-    geometry = reduce(lambda geometry, pair: stored(geometry, *pair), outputs, group_input(GEOMETRY_SOCKET))
+    geometry = reduce(lambda geometry, pair: store_named_attribute(geometry, *pair), outputs, group_input(GEOMETRY_SOCKET))
 
     with ExitStack() as scratch:
         scene = bpy.data.scenes.new(label)
@@ -123,7 +122,7 @@ def sampled(
         interface = Interface(inputs=(GEOMETRY_SOCKET,), outputs=(msgspec.structs.replace(GEOMETRY_SOCKET, key=RESULT),))
         return (
             accumulated(starmap(attributed, buffers))
-            .bind(lambda _: build_group(label, interface, {RESULT: geometry}, bpy.types.GeometryNodeTree, name=Some(label)))
+            .bind(lambda _: NodeGroup.of(label, interface, {RESULT: geometry}, bpy.types.GeometryNodeTree, name=label))
             .bind(lambda group: attach_modifier(msgspec.structs.replace(group, saved=Persistence.RUNTIME, single=False), holder, namespace, scope=Some(scratch)))
             .bind(geometry_read)
         )
@@ -145,4 +144,4 @@ def _column(source: ArrayLike, declared: type[bpy.types.NodeSocket] | None, /) -
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Samples", "sampled"]
+__all__ = ["evaluate_fields"]

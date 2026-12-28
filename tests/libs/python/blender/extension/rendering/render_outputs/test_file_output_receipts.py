@@ -8,7 +8,7 @@ from expression import NOTHING, Some
 
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.scenes import add_file_output
-from rasm.nodes.trees.links import linked_sockets
+from rasm.nodes.trees.links import new_link
 from rasm.render.files.nodes import FileItem, FileItems, FileLabels
 from rasm.render.files.written import node_files, Written
 from rasm.render_jobs.outputs import Output
@@ -33,7 +33,7 @@ def test_multilayer_receipt_tracks_real_file_and_ignores_muted_outputs(camera_sc
     assert isinstance(tree, bpy.types.CompositorNodeTree)
     source = next(node for node in tree.nodes if isinstance(node, bpy.types.NodeGroupInput))
     assert node.inputs is not None
-    link = settled(linked_sockets(tree, source.outputs[0], node.inputs[0]))
+    link = settled(new_link(tree, source.outputs[0], node.inputs[0]))
 
     def receipts() -> tuple[Written, ...]:
         return settled(node_files(scene, node, scene.frame_current, namespace, Some(False)))

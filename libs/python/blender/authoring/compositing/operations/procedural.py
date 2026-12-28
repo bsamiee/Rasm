@@ -6,18 +6,18 @@ from typing import Annotated, Final, get_args
 
 import bpy
 import msgspec
+from rasm.nodes.expressions.conditions import menu_switches, switch
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
+from rasm.nodes.interfaces.controls import controls, decode_controls, item_key, replace_controls
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import chosen, path_key, Step
 from rasm.compositing.operations.motion import origin
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions import textures
-from rasm.nodes.expressions.choices import menus, switched
-from rasm.nodes.expressions.terms import Expr, math, Scalar, vector, xyz
-from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.records import bound, controls, decoded, item_key
+from rasm.nodes.interfaces.sockets import Socket
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Identifier, Positive
 from rasm.records.structs import Case
@@ -108,46 +108,46 @@ def based(values: Mapping[Identifier, Value], current: Basis, /, *path: Step) ->
     def read(case: Basis) -> Outcome[Basis]:
         kind = type(case)
         case_key = item_key(prefix, kind)
-        return combined(decoded(case.texture, values, item_key(case_key, kind.texture)), decoded(case.cut, values, item_key(case_key, kind.cut))).bind(
-            lambda texture, cut: decoded(msgspec.structs.replace(case, texture=texture, cut=cut), values, case_key)
+        return combined(decode_controls(case.texture, values, item_key(case_key, kind.texture)), decode_controls(case.cut, values, item_key(case_key, kind.cut))).bind(
+            lambda texture, cut: decode_controls(msgspec.structs.replace(case, texture=texture, cut=cut), values, case_key)
         )
 
     return chosen(values, BASIS_KINDS, *path, TEXTURE_SOCKET).map(lambda kind: current if isinstance(current, kind) else kind()).bind(read)
 
 
 def textured(
-    shell: GraphInputs, panel: InterfacePanel, selected_basis: Basis, point: Expr, time: Scalar, seed: Scalar, *, loss: Scalar = 0.0, streams: tuple[int, *tuple[int, ...]]
+    shell: GraphInputs, panel: InterfacePanel, selected_basis: Basis, point: Expr, time: Input[float], seed: Input[float], *, loss: Input[float] = 0.0, streams: tuple[int, *tuple[int, ...]]
 ) -> tuple[tuple[Expr, Expr], ...]:
     """Returns `(density, tone)` per stream of the basis panel's texture menu, every stream switched by one Menu Switch."""
 
     def streamed(case: Basis) -> tuple[Expr, ...]:
-        held = bound(case, {key: shell.input(key) for key, _ in controls(case, panel.key, type(case))}, panel.key, type(case))
+        held = replace_controls(case, {key: shell.input(key) for key, _ in controls(case, panel.key, type(case))}, panel.key, type(case))
         return tuple(part for stream in streams for part in drawn(held, point, time, origin(seed, float(stream)), loss))
 
-    columns: tuple[Expr, ...] = menus(shell.input(panel, TEXTURE_SOCKET), {MenuItem.of(type(case)): streamed(case) for case in cased(BASIS_KINDS, selected_basis)})
+    columns: tuple[Expr, ...] = menu_switches(shell.input(panel, TEXTURE_SOCKET), {MenuItem.of(type(case)): streamed(case) for case in cased(BASIS_KINDS, selected_basis)})
     return tuple(zip(columns[::2], columns[1::2]))
 
 
-def drawn(case: Basis, point: Expr, time: Scalar, offset: Expr, loss: Scalar = 0.0) -> tuple[Expr, Expr]:
+def drawn(case: Basis, point: Expr, time: Input[float], offset: Expr, loss: Input[float] = 0.0) -> tuple[Expr, Expr]:
     """Density and tone of one procedural texture basis case at a decorrelation offset."""
 
     def sampled() -> Expr:
         match case:
             case Perlin(texture=noise, stretch=stretch):
-                return textures.evolving(noise, (point + offset) / xyz(1.0, stretch, 1.0), time)
+                return textures.evolving(noise, (point + offset) / combine_xyz(1.0, stretch, 1.0), time)
             case Voronoi(texture=texture) | Gabor(texture=texture) | Magic(texture=texture):
                 return textures.evolving(texture, point + offset, time)
             case Wave(texture=wave):
                 travel = math("MULTIPLY_ADD", time, -tau, 0.0 if wave.phase_offset is None else wave.phase_offset)
-                return msgspec.structs.replace(wave, phase_offset=travel).node(point + vector("MULTIPLY", offset, (0.0, 0.0, 1.0)))
+                return msgspec.structs.replace(wave, phase_offset=travel).node(point + vector_math("MULTIPLY", offset, (0.0, 0.0, 1.0)))
             case White(texture=noise, spacing=spacing):
-                return textures.evolving(noise, vector("FLOOR", (point + offset) / xyz(spacing, spacing, 1.0)), math("FLOOR", time))
+                return textures.evolving(noise, vector_math("FLOOR", (point + offset) / combine_xyz(spacing, spacing, 1.0)), math("FLOOR", time))
 
     density = case.cut.node(sampled() - loss)
     match case:
         case Voronoi(cell_color=cell_color):
             color = textures.evolving(case.feature_cells, point + offset, time, socket="Color")
-            return switched(cell_color, density, density * color["Green"]), switched(cell_color, density, color["Red"])
+            return switch(cell_color, density, density * color["Green"]), switch(cell_color, density, color["Red"])
         case _:
             return density, density
 

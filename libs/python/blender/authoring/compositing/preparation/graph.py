@@ -12,6 +12,12 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
+from rasm.nodes.expressions.values import combine_color, Expr, vector_math
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.groups.graphs import INPUTS
+from rasm.nodes.interfaces.panels import Interface
+from rasm.nodes.trees.keys import KeyedTree
+from rasm.nodes.trees.sockets import socket_at
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.camera_inputs import CameraFrame
@@ -27,17 +33,8 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.restoration import temporary
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr, rgba, vector
-from rasm.nodes.graphs.groups import build_group
-from rasm.nodes.graphs.topology import INPUTS
-from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.keys import InterfaceKeys
-from rasm.nodes.interfaces.sockets import socket_at
-from rasm.nodes.trees.editing import created, group_set, group_tree
-from rasm.nodes.trees.links import endpoints, linked_sockets, links_of
-from rasm.nodes.trees.ownership import OwnedNodes
-from rasm.nodes.trees.reconciliation import install_group
+from rasm.nodes.trees.editing import group_tree, new_node, set_group_tree
+from rasm.nodes.trees.links import endpoints, links_of, new_link
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.color.processors import color_space
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -111,7 +108,7 @@ class StagedScene:
                 accumulated(
                     written(live, ("mute",), value=True).map(lambda _: None)
                     if isinstance(live, bpy.types.CompositorNodeOutputFile | bpy.types.CompositorNodeViewer)
-                    else group_tree(live).bind(lambda child: option.of_optional(copies.get(child))).map(lambda copy: group_set(live, copy)).default_value(Ok(None))
+                    else group_tree(live).bind(lambda child: option.of_optional(copies.get(child))).map(lambda copy: set_group_tree(live, copy)).default_value(Ok(None))
                     for tree in copies.values()
                     for live in tree.nodes
                 )
@@ -129,13 +126,13 @@ class StagedScene:
         location = dimensions(realized).at("Location", bpy.types.NodeSocketVector)
         neutral = Expr(kind=bpy.types.CompositorNodeTranslate, inputs=(("Image", realized), ("X", -location["X"]), ("Y", -location["Y"])), socket="Image", socket_type=bpy.types.NodeSocketColor)
         space = FrameSpace.of(realized, frame.aspect, frame.scale)
-        pitch = vector("DIVIDE", (1.0, 1.0, 0.0), space.scale)
+        pitch = vector_math("DIVIDE", (1.0, 1.0, 0.0), space.scale)
         minimum, maximum = (
             tuple(Expr(kind=bpy.types.CompositorNodeLevels, inputs=(("Image", space.point), ("Channel", channel)), socket=socket) for channel in ("Red", "Green")) for socket in ("Minimum", "Maximum")
         )
         terms: Mapping[Identifier, Expr] = {
             "carrier": Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", (2, 1)),), socket="Image", socket_type=bpy.types.NodeSocketColor),
-            "bounds": rgba(
+            "bounds": combine_color(
                 minimum[0] + (location["X"] - 0.5) * pitch["X"],
                 minimum[1] + (location["Y"] - 0.5) * pitch["Y"],
                 maximum[0] + (location["X"] + 0.5) * pitch["X"],
@@ -235,7 +232,7 @@ class StagedScene:
                 sockets = {socket.identifier: socket for socket in target.inputs}
                 return accumulated(
                     read(socket).map(lambda val: (key, val))
-                    for key, identifier in InterfaceKeys.of(tree, self.addon.manifest.id).sockets.inputs.items()
+                    for key, identifier in KeyedTree.of(tree, self.addon.manifest.id).sockets.inputs.items()
                     if key != COLOR_INPUT.key and (socket := sockets.get(identifier)) is not None
                 ).map(dict[Identifier, Value])
 
@@ -267,27 +264,29 @@ class StagedScene:
         group = (
             combined(color_space(self.config, PyOpenColorIO.ROLE_SCENE_LINEAR), color_space(self.config, PyOpenColorIO.ROLE_DATA))
             .map(partial(self.output, path.stem, raster, path.parent, camera))
-            .bind(lambda roots: build_group("stage_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: raster.keeping(*roots)}, bpy.types.CompositorNodeTree))
+            .bind(lambda roots: NodeGroup.of("stage_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: raster.keeping(*roots)}, bpy.types.CompositorNodeTree))
         )
 
         def connect(source: bpy.types.NodeSocket, capture: bpy.types.NodeTree) -> Outcome[None]:
-            keys = InterfaceKeys.of(capture, self.addon.manifest.id).sockets
+            keys = KeyedTree.of(capture, self.addon.manifest.id).sockets
             links = links_of(source)
 
             def wired(node: bpy.types.CompositorNodeGroup) -> Outcome[None]:
                 def insert(inlet: bpy.types.NodeSocket, outlet: bpy.types.NodeSocket) -> Outcome[None]:
-                    return linked_sockets(tree, source, inlet).bind(lambda _: accumulated(relinked(tree, outlet, link) for link in links)).map(lambda _: None)
+                    return new_link(tree, source, inlet).bind(lambda _: accumulated(relinked(tree, outlet, link) for link in links)).map(lambda _: None)
 
-                return group_set(node, capture).bind(lambda _: combined(socket_at(node.inputs, COLOR_INPUT.key, keys.inputs), socket_at(node.outputs, COLOR_RESULT.key, keys.outputs)).bind(insert))
+                return set_group_tree(node, capture).bind(
+                    lambda _: combined(socket_at(node.inputs, COLOR_INPUT.key, keys.inputs), socket_at(node.outputs, COLOR_RESULT.key, keys.outputs)).bind(insert)
+                )
 
-            return created(tree, bpy.types.CompositorNodeGroup).bind(wired)
+            return new_node(tree, bpy.types.CompositorNodeGroup).bind(wired)
 
         return combined(
-            OwnedNodes.of(tree, self.addon.manifest.id).socket(INPUTS, COLOR_INPUT.key, output=True),
+            KeyedTree.of(tree, self.addon.manifest.id).socket(INPUTS, COLOR_INPUT.key, output=True),
             remove_on_exit(
                 scope,
                 bpy.data.node_groups.remove,
-                group.map(lambda held: msgspec.structs.replace(held, single=False, saved=Persistence.RUNTIME)).bind(lambda held: install_group(held, self.addon.manifest.id)),
+                group.map(lambda held: msgspec.structs.replace(held, single=False, saved=Persistence.RUNTIME)).bind(lambda held: held.install(self.addon.manifest.id)),
             ),
         ).bind(connect)
 
@@ -300,7 +299,7 @@ def repointed(owner: Owner, group: bpy.types.NodeTree, /) -> Outcome[None]:
         case bpy.types.SceneCompositorEffect():
             return Authored.of(owner).bind(lambda before: msgspec.structs.replace(before, group=group).assigned())
         case bpy.types.CompositorNodeGroup():
-            return group_set(owner, group)
+            return set_group_tree(owner, group)
 
 
 def relinked(tree: bpy.types.NodeTree, outlet: bpy.types.NodeSocket, link: bpy.types.NodeLink, /) -> Outcome[None]:
@@ -311,7 +310,7 @@ def relinked(tree: bpy.types.NodeTree, outlet: bpy.types.NodeSocket, link: bpy.t
             replacement.swap_multi_input_sort_id(link)
         tree.links.remove(link)
 
-    return linked_sockets(tree, outlet, inlet, verify_limits=False).map(replace)
+    return new_link(tree, outlet, inlet, verify_limits=False).map(replace)
 
 
 def copied_group[T: bpy.types.NodeTree](scope: ExitStack, tree: T) -> Outcome[T]:

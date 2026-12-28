@@ -8,13 +8,13 @@ from typing import Annotated
 import bpy
 import msgspec
 import PyOpenColorIO
+from rasm.nodes.expressions.values import clamp, Expr, Input
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.groups.graphs import End
+from rasm.nodes.interfaces.controls import controls
 
 from rasm.compositing.operations.masks import ASPECT_SOCKET, KEY, KEYING, relayed, SCALE_SOCKET
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.nodes.expressions.placement import place_group
-from rasm.nodes.expressions.terms import clamped, Expr, Input, Term
-from rasm.nodes.graphs.topology import End, NodeGroup
-from rasm.nodes.interfaces.records import controls
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.compositor_effects import COLOR_INPUT
@@ -93,7 +93,7 @@ class Mask(msgspec.Struct, frozen=True, kw_only=True):
     qualifier: Qualifier = Qualifier()
     transition: Transition = Transition()
 
-    def coverage(self, image: Expr, aspect: Term, scale: Term, config: PyOpenColorIO.Config, /) -> Outcome[Expr]:
+    def coverage(self, image: Expr, aspect: Input, scale: Input, config: PyOpenColorIO.Config, /) -> Outcome[Expr]:
         """Coverage of the chosen source over the displayed frame of an image, inside a graph.
 
         Args:
@@ -112,10 +112,10 @@ class Mask(msgspec.Struct, frozen=True, kw_only=True):
                 **frame,
                 **{key.removesuffix("_use"): part.value if isinstance(part.value, Expr | End) else socket.default_value for key, part in controls(panel) for socket in part.socket.to_list()},
             }
-            return place_group(group, relayed(operands.__getitem__, group.interface), KEY.key)
+            return group.node(relayed(operands.__getitem__, group.interface), KEY.key)
 
         def chosen(keys: tuple[Expr, ...]) -> Expr:
-            return abs(self.invert - clamped(menu_switch(self.source, dict(zip(MaskSource, (image["Alpha"], *keys), strict=True)))))
+            return abs(self.invert - clamp(menu_switch(self.source, dict(zip(MaskSource, (image["Alpha"], *keys), strict=True)))))
 
         panels = (self.shape, self.qualifier, self.transition)
         return accumulated(build(config).map(partial(keyed, panel)) for panel, (_, _, build) in zip(panels, KEYING, strict=True)).map(chosen)
@@ -124,7 +124,7 @@ class Mask(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def grayscale(image: Term, /) -> Expr:
+def grayscale(image: Input, /) -> Expr:
     """Luminance of an image by the working space's own weights."""
     return Expr(kind=bpy.types.CompositorNodeRGBToBW, inputs=(("Image", image),), socket="Val")
 

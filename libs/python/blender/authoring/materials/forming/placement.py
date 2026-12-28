@@ -11,6 +11,13 @@ from bl_ui.space_view3d import VIEW3D_MT_object_context_menu
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.groups.functions import GroupFunction
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.trees.insertion import insert_group, insert_on_links
+from rasm.nodes.trees.keys import KeyedTree
+from rasm.nodes.trees.sockets import set_defaults
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
@@ -45,16 +52,10 @@ from rasm.materials.weathering.deposits import Dust, Growth, Leaks
 from rasm.materials.weathering.erosion import Abrasion, Erosion
 from rasm.materials.weathering.liquids import Water
 from rasm.materials.weathering.storms import storm
-from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.geometry.modifiers import attach_modifier
-from rasm.nodes.graphs.groups import Group
-from rasm.nodes.graphs.topology import NodeGroup
-from rasm.nodes.interfaces.keys import InterfaceKeys
-from rasm.nodes.interfaces.records import item_key
-from rasm.nodes.trees.editing import created, emptied, group_set, group_tree, tree_of
-from rasm.nodes.trees.links import linked_sockets, links_of
-from rasm.nodes.trees.reconciliation import install_group, valued
-from rasm.records.faults import completed, Fault, Outcome, Reason
+from rasm.nodes.trees.editing import emptied, group_tree, new_node, tree_of
+from rasm.nodes.trees.links import links_of, new_link
+from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import label
 from rasm.records.transactions import commit, remove_on_exit
@@ -101,7 +102,7 @@ PROCESSES: Final[tuple[type[Process], ...]] = (
 )
 GAP: Final = 60.0
 _KEYS: Final[Mapping[str, type[Process]]] = MappingProxyType({item_key(kind): kind for kind in PROCESSES})
-_READINGS: Final[Mapping[str, Group[...]]] = MappingProxyType({group.body.__name__: group for group in (blend_surfaces, surface_properties, surroundings)})
+_READINGS: Final[Mapping[str, GroupFunction[...]]] = MappingProxyType({group.body.__name__: group for group in (blend_surfaces, surface_properties, surroundings)})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -212,7 +213,7 @@ def _chained(
     """Splices processes behind a node of a tree, whose own consumers then read the last of them."""
 
     def spliced(lead: Outcome[bpy.types.Node], process: Process, /) -> Outcome[bpy.types.Node]:
-        return lead.bind(lambda source: _placed(scope, tree, process, namespace, source).bind(lambda node: _between(tree, source, node, namespace)))
+        return lead.bind(lambda source: _placed(scope, tree, process, namespace, source).bind(lambda node: _between(scope, source, node, namespace)))
 
     closing = _closing(tree, namespace)
     source = after if after is not None and _surface(after, namespace, side="OUTPUT").is_ok() else closing.bind(partial(_before, namespace)).to_optional()
@@ -235,22 +236,11 @@ def _placed(scope: ExitStack, tree: bpy.types.NodeTree, process: Process, namesp
     if linked:
         return Error(Fault.of(Reason.OUTSIDE, type(process), linked, member="values, as an expression belongs to a graph a script composes"))
     values = {str(address): term for address, term in placed.inputs if not isinstance(term, Expr)}
-    return placed.content.map(lambda content: _grouped(scope, tree, content, namespace, after, values)).default_with(lambda: Error(Fault.of(Reason.ABSENT, type(process), member="group")))
-
-
-def _grouped(scope: ExitStack, tree: bpy.types.NodeTree, group: object, namespace: str, after: bpy.types.Node | None, values: Mapping[Identifier, Value], /) -> Outcome[bpy.types.Node]:
-    """Adds a group node beside another and writes its values by key."""
-    if not isinstance(group, NodeGroup):
-        return Error(Fault.of(Reason.INVALID, tree, group, member="node group"))
-
-    def filled(definition: bpy.types.NodeTree, node: bpy.types.ShaderNodeGroup, /) -> Outcome[bpy.types.Node]:
-        node.width = definition.default_group_node_width
-        node.location = (0.0, 0.0) if after is None else (after.location.x + after.width + GAP, after.location.y)
-        return group_set(node, definition).bind(lambda _: valued(node.inputs, values, InterfaceKeys.of(definition, namespace).sockets.inputs)).map(lambda _: node)
-
-    return install_group(
-        group, namespace, use=lambda definition, _: remove_on_exit(scope, tree.nodes.remove, created(tree, bpy.types.ShaderNodeGroup)).bind(partial(filled, definition)), scope=Some(scope)
-    )
+    match placed.content:
+        case Some(NodeGroup() as group):
+            return insert_group(tree, group, namespace, values, after=after, gap=GAP, scope=Some(scope))
+        case _:
+            return Error(Fault.of(Reason.ABSENT, type(process), member="group"))
 
 
 def _finished(scope: ExitStack, material: bpy.types.Material, tree: bpy.types.ShaderNodeTree, namespace: str, last: bpy.types.Node, /) -> Outcome[bpy.types.Node]:
@@ -258,16 +248,16 @@ def _finished(scope: ExitStack, material: bpy.types.Material, tree: bpy.types.Sh
 
     def linked(node: bpy.types.Node, /) -> Outcome[bpy.types.Node]:
         output = tree.get_output_node("ALL")
-        held = Ok(output) if isinstance(output, bpy.types.ShaderNodeOutputMaterial) else remove_on_exit(scope, tree.nodes.remove, created(tree, bpy.types.ShaderNodeOutputMaterial))
+        held = Ok(output) if isinstance(output, bpy.types.ShaderNodeOutputMaterial) else remove_on_exit(scope, tree.nodes.remove, new_node(tree, bpy.types.ShaderNodeOutputMaterial))
 
         def wired(terminal: bpy.types.ShaderNodeOutputMaterial, /) -> Outcome[bpy.types.Node]:
             terminal.location = (node.location.x + node.width + GAP, node.location.y)
             ends = (("surface", "Surface"), ("displacement", "Displacement"))
-            return completed(_keyed(node, key, namespace, side="OUTPUT").bind(lambda outlet: linked_sockets(tree, outlet, terminal.inputs[inlet])) for key, inlet in ends).map(lambda _: node)
+            return completed(_keyed(node, key, namespace, side="OUTPUT").bind(lambda outlet: new_link(tree, outlet, terminal.inputs[inlet])) for key, inlet in ends).map(lambda _: node)
 
         return held.bind(wired)
 
-    return _grouped(scope, tree, shade_surface.group, namespace, last, {}).bind(linked).bind(lambda node: DISPLACEMENT_METHOD.write(material, "BUMP").map(lambda _: node))
+    return insert_group(tree, shade_surface.group, namespace, after=last, gap=GAP, scope=Some(scope)).bind(linked).bind(lambda node: DISPLACEMENT_METHOD.write(material, "BUMP").map(lambda _: node))
 
 
 # --- [LINKS]
@@ -275,7 +265,7 @@ def _finished(scope: ExitStack, material: bpy.types.Material, tree: bpy.types.Sh
 
 def _keyed(node: bpy.types.Node, key: Identifier, namespace: str, /, *, side: str) -> Outcome[bpy.types.NodeSocket]:
     """Socket of a group node by the key its definition declares."""
-    return InterfaceKeys.of_node(node, namespace).bind(lambda keys: keys.node_socket(node, key, side="OUTPUT" if side == "OUTPUT" else "INPUT"))
+    return KeyedTree.used_by(node, namespace).bind(lambda keys: keys.bound(node, key, side="OUTPUT" if side == "OUTPUT" else "INPUT"))
 
 
 def _surface(node: bpy.types.Node, namespace: str, /, *, side: str) -> Outcome[bpy.types.NodeSocket]:
@@ -298,22 +288,13 @@ def _before(namespace: str, node: bpy.types.Node, /) -> Option[bpy.types.Node]:
 
 def _joined(tree: bpy.types.NodeTree, source: bpy.types.Node, target: bpy.types.Node, namespace: str, /) -> Outcome[bpy.types.Node]:
     """Passes the surface from one process to the next."""
-    return _surface(source, namespace, side="OUTPUT").bind(lambda outlet: _surface(target, namespace, side="INPUT").bind(partial(linked_sockets, tree, outlet))).map(lambda _: target)
+    return _surface(source, namespace, side="OUTPUT").bind(lambda outlet: _surface(target, namespace, side="INPUT").bind(partial(new_link, tree, outlet))).map(lambda _: target)
 
 
-def _between(tree: bpy.types.NodeTree, source: bpy.types.Node, node: bpy.types.Node, namespace: str, /) -> Outcome[bpy.types.Node]:
+def _between(scope: ExitStack, source: bpy.types.Node, node: bpy.types.Node, namespace: str, /) -> Outcome[bpy.types.Node]:
     """Puts a process between another and whatever read it, and moves those behind it aside."""
-
-    def rewired(outlet: bpy.types.NodeSocket, passed: bpy.types.NodeSocket, /) -> Outcome[None]:
-        targets = tuple(link.to_socket for link in links_of(outlet) if link.to_socket is not None)
-        behind = tuple(other for other in tree.nodes if other != node and other.parent is None and other.location.x > source.location.x)
-        if targets:
-            for other in behind:
-                other.location.x += node.width + GAP
-        return completed(linked_sockets(tree, passed, target) for target in targets).map(lambda _: None)
-
-    ends = _surface(source, namespace, side="OUTPUT").bind(lambda outlet: _surface(node, namespace, side="OUTPUT").bind(partial(rewired, outlet)))
-    return ends.bind(lambda _: _joined(tree, source, node, namespace))
+    ends = combined(_surface(source, namespace, side="OUTPUT"), _surface(node, namespace, side="INPUT"), _surface(node, namespace, side="OUTPUT"))
+    return ends.bind(lambda held, inlet, outlet: insert_on_links(held, node, inlet=inlet, outlet=outlet, gap=GAP, scope=Some(scope)))
 
 
 # --- [MESH]
@@ -335,7 +316,7 @@ def displace(
 
         def measured(tree: bpy.types.ShaderNodeTree, /) -> Outcome[None]:
             stocks = (node for node in tree.nodes for group in group_tree(node).to_list() for mark in OwnershipTag.read(namespace, group).to_list() if mark.key == key)
-            return completed(valued(node.inputs, {"step": spacing_m or 0.0}, keys.sockets.inputs) for node in stocks for keys in InterfaceKeys.of_node(node, namespace).to_option().to_list()).map(
+            return completed(set_defaults(node.inputs, {"step": spacing_m or 0.0}, keys.sockets.inputs) for node in stocks for keys in KeyedTree.used_by(node, namespace).to_option().to_list()).map(
                 lambda _: None
             )
 
@@ -409,7 +390,7 @@ def place_surface_node(call: Call[ReadingChoice]) -> Outcome[OperatorResult]:
         return Error(Fault.of(Reason.ABSENT, call.context, member="edit_tree"))
     active = option.of_optional(tree.nodes.active).filter(lambda node: _surface(node, namespace, side="OUTPUT").is_ok()).to_optional()
     with ExitStack() as rollback:
-        placed = _grouped(rollback, tree, _READINGS[call.properties.reading].group, namespace, active, {})
+        placed = insert_group(tree, _READINGS[call.properties.reading].group, namespace, after=active, gap=GAP, scope=Some(rollback))
         linked = placed.map(lambda node: _joined(tree, active, node, namespace) if active is not None and _surface(node, namespace, side="INPUT").is_ok() else Ok(node))
         return commit(linked.bind(lambda held: held), rollback).map(lambda _: Finished())
 

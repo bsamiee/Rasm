@@ -12,6 +12,9 @@ import msgspec
 import numpy
 import OpenImageIO
 import PyOpenColorIO
+from rasm.nodes.expressions.conditions import menu_switch, switch
+from rasm.nodes.expressions.values import clamp, Expr, Input, mix, vector_math
+from rasm.nodes.settings.images import image_texture
 
 from rasm.addons.addon import Addon
 from rasm.compositing.color.transforms import space_item
@@ -25,11 +28,9 @@ from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
+from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.settings import ImageSettings
-from rasm.nodes.controls.images import Generated
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.terms import clamped, Expr, Input, mixed, vector
-from rasm.nodes.interfaces.ports import Fixed, Socket
+from rasm.nodes.interfaces.sockets import Fixed, Socket
 from rasm.rasters.files.buffers import blue_noise_tpdf, Coding, Depth, IntegerDepth
 from rasm.rasters.files.formats import Format, Storage
 from rasm.rasters.files.images import ImageFile, read_file
@@ -43,7 +44,6 @@ from rasm.render.formats.images import code_step, rounds_straight
 from rasm.render_jobs.outputs import Output
 
 from ..formation.display import displayed_frame
-from ..operations.nodes import image_node, menu_switch
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -85,8 +85,8 @@ class Dither(CompositorRecord, frozen=True, kw_only=True):
         source, step = inputs.color, inputs.input(STEP)
 
         def noised(data: str) -> Expr:
-            tile = image_node(
-                Generated(
+            tile = image_texture(
+                GeneratedImage(
                     ownership=TILE,
                     content=content_hash(Dither, Coding.BLUE_NOISE.name, providers=(OpenImageIO,)),
                     name="Blue Noise Tile",
@@ -94,12 +94,12 @@ class Dither(CompositorRecord, frozen=True, kw_only=True):
                     settings=ImageSettings(colorspace=data),
                 )
             )
-            uv = vector("ADD", vector("DIVIDE", PixelGrid.of(source).point, dimensions(tile)), (0.0, 0.0, 1.0))
+            uv = vector_math("ADD", vector_math("DIVIDE", PixelGrid.of(source).point, dimensions(tile)), (0.0, 0.0, 1.0))
             noise = uv_mapped(tile, uv, interpolation="Nearest", extension=("Repeat", "Repeat"))
-            weight = switched(inputs.input(STRAIGHT), 1.0, source["Alpha"])
-            value = vector("DIVIDE", source, weight)
-            room = clamped(vector("DIVIDE", vector("MINIMUM", value, vector("SUBTRACT", (1.0, 1.0, 1.0), value)), step * 0.5))
-            dithered = mixed(1.0, source, vector("SCALE", vector("MULTIPLY", room, noise), step * weight), blend="ADD")
+            weight = switch(inputs.input(STRAIGHT), 1.0, source["Alpha"])
+            value = vector_math("DIVIDE", source, weight)
+            room = clamp(vector_math("DIVIDE", vector_math("MINIMUM", value, vector_math("SUBTRACT", (1.0, 1.0, 1.0), value)), step * 0.5))
+            dithered = mix(1.0, source, vector_math("SCALE", vector_math("MULTIPLY", room, noise), step * weight), blend="ADD")
             return menu_switch(self.method, {DitherMethod.BLUE_NOISE: dithered, DitherMethod.DIFFUSED: source})
 
         return space_item(inputs.config, PyOpenColorIO.ROLE_DATA).map(noised)

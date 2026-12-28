@@ -8,6 +8,7 @@ from typing import Annotated, ClassVar, Final, Self
 import bpy
 from expression import NOTHING, Option, Some
 import msgspec
+from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
@@ -20,7 +21,6 @@ from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.editors.interface.buttons import Button
 from rasm.editors.interface.items import Content, Layout
 from rasm.editors.interface.panels import Panel
-from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT, Enabled
@@ -127,7 +127,7 @@ def draw_entry_locks(layout: bpy.types.UILayout, context: bpy.types.Context, dat
 
     match data:
         case bpy.types.SceneCompositorEffect() as entry:
-            for sockets in addon.log.to_option(InterfaceKeys.of_owner(entry, addon.manifest.id).map(input_sockets)).to_list():
+            for sockets in addon.log.to_option(KeyedTree.used_by(entry, addon.manifest.id).map(input_sockets)).to_list():
                 for name, key in (
                     *((descriptor.prop.name, descriptor.path) for enabled in Enabled for descriptor in (enabled.descriptor,)),
                     *((named(item), (key,)) for key, item in sockets.items() if key != COLOR_INPUT.key and not item.hide_in_modifier),

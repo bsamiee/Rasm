@@ -11,6 +11,9 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.settings.contents import EditorSettings
+from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.compositing.effects.inputs import entry_value
 from rasm.compositing.operations.blending import MODE, OPACITY, photoshop
@@ -18,9 +21,6 @@ from rasm.compositing.stacks.layers import Adjustment, COMPOSITE_PART, LayerStac
 from rasm.compositing.stacks.store import LayerStackService, nested_tree
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.interfaces.keys import grouped_value
-from rasm.nodes.interfaces.records import item_key
-from rasm.nodes.trees.ownership import owned
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Coded, Depth, unassociated
 from rasm.rasters.files.documents import Document, DocumentLayers, LayerGroup, PixelLayer
@@ -43,9 +43,11 @@ def document(stacking: LayerStackService, config: PyOpenColorIO.Config, view: Di
         .bind(lambda text: catch(int, exception=ValueError)(text).map_error(partial(Fault.of, BlenderReason.REFUSED, frame.path)))
     )
 
-    def read_tree(tree: bpy.types.NodeTree, record: LayerStack, at: int, valued_reader: Callable[[Identifier], Outcome[Value]]) -> Outcome[tuple[DocumentLayers, NDArray[numpy.float32]]]:
+    def read_tree(
+        tree: bpy.types.NodeTree, record: LayerStack, at: int, valued_reader: Callable[[Identifier], Outcome[Value | EditorSettings]]
+    ) -> Outcome[tuple[DocumentLayers, NDArray[numpy.float32]]]:
         shown = frozenset(layer.key for layer, _ in record.composited())
-        nodes = owned(tree, stack_identity.manifest.id)
+        nodes = KeyedTree.of(tree, stack_identity.manifest.id).nodes
         path = (
             Seq(nodes.values())
             .try_pick(lambda node: option.of_optional(try_downcast(bpy.types.CompositorNodeOutputFile, node)))
@@ -75,7 +77,7 @@ def document(stacking: LayerStackService, config: PyOpenColorIO.Config, view: Di
 
                 def grouped(inner: bpy.types.NodeTree) -> Outcome[LayerGroup]:
                     return combined(stacking.read(inner), blend(layer)).bind(
-                        lambda inner_record, mode: read_tree(inner, inner_record, at, partial(grouped_value, stack_identity.manifest.id, inner, nodes[layer.node])).map(
+                        lambda inner_record, mode: read_tree(inner, inner_record, at, partial(KeyedTree.of(inner, stack_identity.manifest.id).value, nodes[layer.node])).map(
                             lambda held: LayerGroup(name=layer.name, layers=held[0], mode=photoshop(str(mode[0])), opacity=mode[1], visible=visible)
                         )
                     )

@@ -10,20 +10,19 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
 import PyOpenColorIO
+from rasm.nodes.expressions.conditions import menu_switch, switch
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.groups.functions import node_group
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 
 from rasm.compositing.color.transforms import converted_color, hsy, logarithmic, straight
 from rasm.compositing.effects.graph_inputs import declared_inputs
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace, shorter, uv_mapped
 from rasm.compositing.operations.shapes import turned
-from rasm.nodes.expressions.choices import menu, switched
-from rasm.nodes.expressions.placement import group_input, place_group
-from rasm.nodes.expressions.terms import Expr, Input, math, Scalar, Term, vector, xyz
-from rasm.nodes.graphs.groups import build_group, grouped
-from rasm.nodes.graphs.topology import NodeGroup
-from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.records import item_key
+from rasm.nodes.interfaces.sockets import Socket
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT
@@ -129,7 +128,7 @@ def input_socket(socket: Socket) -> Expr:
     return group_input(socket.key, socket.refined)
 
 
-def relayed(outer: Callable[[Identifier], Term], interface: Interface) -> dict[Identifier, Term]:
+def relayed(outer: Callable[[Identifier], Input], interface: Interface) -> dict[Identifier, Input]:
     """Returns operands for a group's input sockets and panel toggles."""
     return {item.key: outer(item.key) for item in declared_inputs(interface)}
 
@@ -137,38 +136,38 @@ def relayed(outer: Callable[[Identifier], Term], interface: Interface) -> dict[I
 # --- [LUMINANCE]
 
 
-def luminance(config: PyOpenColorIO.Config, image: Term) -> Outcome[Expr]:
+def luminance(config: PyOpenColorIO.Config, image: Input) -> Outcome[Expr]:
     """Places the working-space Y of an image."""
-    return luminance_group(config).map(lambda group: place_group(group, {COLOR_INPUT.key: image}, LUMINANCE.key))
+    return luminance_group(config).map(lambda group: group.node({COLOR_INPUT.key: image}, LUMINANCE.key))
 
 
 def luminance_group(config: PyOpenColorIO.Config) -> Outcome[NodeGroup]:
     """Returns the working-space Y group from scene-linear conversion."""
     return converted_color("xyz", config, PyOpenColorIO.ROLE_SCENE_LINEAR, PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY, input_socket(COLOR_INPUT)).bind(
-        lambda xyz_space: build_group("working_luminance", Interface(inputs=(COLOR_INPUT,), outputs=(LUMINANCE,)), {LUMINANCE.key: xyz_space["Green"]}, bpy.types.CompositorNodeTree)
+        lambda xyz_space: NodeGroup.of("working_luminance", Interface(inputs=(COLOR_INPUT,), outputs=(LUMINANCE,)), {LUMINANCE.key: xyz_space["Green"]}, bpy.types.CompositorNodeTree)
     )
 
 
 # --- [EDGES]
 
 
-def stroke_field(core: Expr, width: Scalar, /) -> tuple[Expr, Expr]:
+def stroke_field(core: Expr, width: Input[float], /) -> tuple[Expr, Expr]:
     """Returns a mask's signed pixel distance and stroke width sampled at the nearest feature pixel."""
     signed = Expr(kind=bpy.types.CompositorNodeMaskToSDF, inputs=(("Mask", core),), socket="SDF")
     seeded = core * width
-    step = vector("DIVIDE", (1.0, 1.0, 0.0), dimensions(seeded))
+    step = vector_math("DIVIDE", (1.0, 1.0, 0.0), dimensions(seeded))
     nearest = signed.at("Nearest Pixel", bpy.types.NodeSocketIntVector2D)
-    uv = vector("MULTIPLY_ADD", nearest, step, vector("MULTIPLY_ADD", step, (0.5, 0.5, 0.0), (0.0, 0.0, 1.0)))
+    uv = vector_math("MULTIPLY_ADD", nearest, step, vector_math("MULTIPLY_ADD", step, (0.5, 0.5, 0.0), (0.0, 0.0, 1.0)))
     return signed, uv_mapped(seeded, uv, interpolation="Nearest")["Red"]
 
 
-def centered_stroke(core: Expr, width: Scalar, /) -> Expr:
+def centered_stroke(core: Expr, width: Input[float], /) -> Expr:
     """Expands a contour to an antialiased stroke of the declared pixel width."""
     signed, sampled = stroke_field(core, width)
     return math("MULTIPLY_ADD", signed, -1.0, sampled * 0.5, clamp=True)
 
 
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("masks_edge"))
+@node_group(bpy.types.CompositorNodeTree, key="masks_edge")
 def edge(distance: Expr, softness: Input[float]) -> Mapping[Identifier, Expr]:
     """Smoothstep edge over a signed distance, an inclusive step at zero softness."""
     soft = Expr(
@@ -177,10 +176,10 @@ def edge(distance: Expr, softness: Input[float]) -> Mapping[Identifier, Expr]:
         members={"interpolation_type": "SMOOTHSTEP", "clamp": True},
         socket="Result",
     )
-    return {KEY.key: switched(math("GREATER_THAN", softness, 0.0), 1.0 - (distance < 0.0), soft)}
+    return {KEY.key: switch(math("GREATER_THAN", softness, 0.0), 1.0 - (distance < 0.0), soft)}
 
 
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("masks_band"))
+@node_group(bpy.types.CompositorNodeTree, key="masks_band")
 def band(value: Expr, low: Expr, high: Expr, softness: Expr) -> Mapping[Identifier, Expr]:
     """Feathered interval key, empty when high is below low."""
     return {KEY.key: edge(value - low, softness) * edge(high - value, softness) * (1.0 - (high < low))}
@@ -192,7 +191,7 @@ def band(value: Expr, low: Expr, high: Expr, softness: Expr) -> Mapping[Identifi
 def framed_key_group(key: Identifier, interface: Interface, body: Callable[[FrameSpace], Expr]) -> Outcome[NodeGroup]:
     """Builds a key group over the displayed frame of its image, its inputs after the frame heads."""
     framed = msgspec.structs.replace(interface, inputs=(*FRAMED_SOCKETS, *interface.inputs), outputs=(KEY,))
-    return build_group(key, framed, {KEY.key: body(FrameSpace.of(*(input_socket(socket) for socket in FRAMED_SOCKETS)))}, bpy.types.CompositorNodeTree)
+    return NodeGroup.of(key, framed, {KEY.key: body(FrameSpace.of(*(input_socket(socket) for socket in FRAMED_SOCKETS)))}, bpy.types.CompositorNodeTree)
 
 
 @functools.cache
@@ -203,16 +202,16 @@ def shape() -> Outcome[NodeGroup]:
     def shaped(space: FrameSpace) -> Expr:
         plane = turned(space, position, rotation) / extent
         folded_pt = abs(plane)
-        inside = menu(outline, {BOX_ITEM: math("MAXIMUM", folded_pt["X"], folded_pt["Y"]) < 1.0, ELLIPSE_ITEM: vector("DOT_PRODUCT", plane, plane) < 1.0}) * (shorter(extent) > 0.0)
+        inside = menu_switch(outline, {BOX_ITEM: math("MAXIMUM", folded_pt["X"], folded_pt["Y"]) < 1.0, ELLIPSE_ITEM: vector_math("DOT_PRODUCT", plane, plane) < 1.0}) * (shorter(extent) > 0.0)
         return Expr(kind=bpy.types.CompositorNodeBlur, inputs=(("Image", inside), ("Size", space.pixel_size(feather))), socket="Image")
 
     return framed_key_group("shape", SHAPE, shaped)
 
 
-def outlined(image: Term, aspect: Term, scale: Term, outer: Callable[[Socket], Term]) -> Outcome[Expr]:
+def outlined(image: Input, aspect: Input, scale: Input, outer: Callable[[Socket], Input]) -> Outcome[Expr]:
     """Places the shape key group over the displayed frame of an image."""
-    framed: dict[Identifier, Term] = {COLOR_INPUT.key: image, ASPECT_SOCKET.key: aspect, SCALE_SOCKET.key: scale}
-    return shape().map(lambda group: place_group(group, {**framed, **{socket.key: outer(socket) for socket in SHAPE.inputs}}, KEY.key))
+    framed: dict[Identifier, Input] = {COLOR_INPUT.key: image, ASPECT_SOCKET.key: aspect, SCALE_SOCKET.key: scale}
+    return shape().map(lambda group: group.node({**framed, **{socket.key: outer(socket) for socket in SHAPE.inputs}}, KEY.key))
 
 
 @functools.cache
@@ -221,18 +220,18 @@ def wipe() -> Outcome[NodeGroup]:
     completion, angle, softness = map(input_socket, TRANSITION.inputs)
 
     def traveled(space: FrameSpace) -> Expr:
-        direction = xyz(math("COSINE", angle), math("SINE", angle))
+        direction = combine_xyz(math("COSINE", angle), math("SINE", angle))
         corner = space.extent * direction
         low, high = (math(operation, corner["X"], 0.0) + math(operation, corner["Y"], 0.0) for operation in ("MINIMUM", "MAXIMUM"))
-        travel = (vector("DOT_PRODUCT", space.point, direction) - low) / (high - low)
+        travel = (vector_math("DOT_PRODUCT", space.point, direction) - low) / (high - low)
         soft = Expr(
             kind=bpy.types.ShaderNodeMapRange,
             inputs=(("Value", completion * (softness + 1.0) - travel), ("From Min", 0.0), ("From Max", softness), ("To Min", 0.0), ("To Max", 1.0)),
             members={"interpolation_type": "LINEAR", "clamp": True},
             socket="Result",
         )
-        revealed = switched(softness > 0.0, 1.0 - (travel > completion), soft)
-        return switched(completion < 1.0, 1.0, switched(completion > 0.0, 0.0, revealed))
+        revealed = switch(softness > 0.0, 1.0 - (travel > completion), soft)
+        return switch(completion < 1.0, 1.0, switch(completion > 0.0, 0.0, revealed))
 
     return framed_key_group("wipe", TRANSITION, traveled)
 
@@ -250,13 +249,13 @@ def qualifier(config: PyOpenColorIO.Config) -> Outcome[NodeGroup]:
             (saturation, band(color["Green"], *map(input_socket, saturation.inputs))),
             (level, band(logged["Blue"], *map(input_socket, level.inputs))),
         )
-        hue_gate, saturation_gate, luminance_gate = (switched(group_input(panel.key), 1.0, key) for panel, key in keys)
+        hue_gate, saturation_gate, luminance_gate = (switch(group_input(panel.key), 1.0, key) for panel, key in keys)
         return hue_gate * saturation_gate * luminance_gate
 
     return (
         hsy(config, forward, straight(input_socket(COLOR_INPUT)))
         .bind(lambda color: logarithmic(forward, color).map(lambda logged: qualified(color, logged)))
-        .bind(lambda key: build_group("qualifier", msgspec.structs.replace(QUALIFIER, inputs=(COLOR_INPUT,), outputs=(KEY,)), {KEY.key: key}, bpy.types.CompositorNodeTree))
+        .bind(lambda key: NodeGroup.of("qualifier", msgspec.structs.replace(QUALIFIER, inputs=(COLOR_INPUT,), outputs=(KEY,)), {KEY.key: key}, bpy.types.CompositorNodeTree))
     )
 
 
@@ -264,10 +263,10 @@ def matte(luminance_node_group: NodeGroup) -> Outcome[NodeGroup]:
     """Returns the track matte group keying clamped alpha or associated working-space Y."""
     image = input_socket(COLOR_INPUT)
     channel, complement = map(input_socket, TRACK_MATTE.inputs)
-    selected = menu(channel, {ALPHA_ITEM: image["Alpha"], LUMINOUS_ITEM: place_group(luminance_node_group, {COLOR_INPUT.key: image}, LUMINANCE.key)})
+    selected = menu_switch(channel, {ALPHA_ITEM: image["Alpha"], LUMINOUS_ITEM: luminance_node_group.node({COLOR_INPUT.key: image}, LUMINANCE.key)})
     clamped = Expr(kind=bpy.types.ShaderNodeClamp, inputs=(("Value", selected), ("Min", 0.0), ("Max", 1.0)), socket="Result")
     interface = msgspec.structs.replace(TRACK_MATTE, inputs=(COLOR_INPUT, *TRACK_MATTE.inputs), outputs=(KEY,))
-    return build_group("track_matte", interface, {KEY.key: abs(complement - clamped)}, bpy.types.CompositorNodeTree)
+    return NodeGroup.of("track_matte", interface, {KEY.key: abs(complement - clamped)}, bpy.types.CompositorNodeTree)
 
 
 KEYING: Final[tuple[tuple[MenuItem, Interface, Callable[[PyOpenColorIO.Config], Outcome[NodeGroup]]], ...]] = (
@@ -285,15 +284,15 @@ def masked(count: int) -> tuple[InterfacePanel, ...]:
     return tuple(InterfacePanel.of(str(index), MASK, name=f"Mask {index}") for index in range(1, count + 1))
 
 
-def mask_coverage(count: int, image: Term, aspect: Term, scale: Term, outer: Callable[[Identifier], Expr], config: PyOpenColorIO.Config) -> Outcome[Option[Expr]]:
+def mask_coverage(count: int, image: Input, aspect: Input, scale: Input, outer: Callable[[Identifier], Expr], config: PyOpenColorIO.Config) -> Outcome[Option[Expr]]:
     """Returns chained coverage of `count` masks over the displayed frame, Nothing at zero count."""
 
     def chained(group: NodeGroup) -> Expr:
         frame = {COLOR_INPUT.key: image, ASPECT_SOCKET.key: aspect, SCALE_SOCKET.key: scale}
 
-        def step(running: Term, index: int) -> Expr:
+        def step(running: Input, index: int) -> Expr:
             operands = frame | {RUNNING_SOCKET.key: running, FIRST_SOCKET.key: index == 1}
-            return place_group(group, relayed(lambda key: operands[key] if key in operands else outer(item_key(index, key)), group.interface), COVERAGE_SOCKET.key)
+            return group.node(relayed(lambda key: operands[key] if key in operands else outer(item_key(index, key)), group.interface), COVERAGE_SOCKET.key)
 
         return functools.reduce(step, range(2, count + 1), step(0.0, 1))
 
@@ -306,17 +305,17 @@ def mask(config: PyOpenColorIO.Config) -> Outcome[NodeGroup]:
     shared = frozenset(socket.key for socket in heads)
 
     def placed_mask(item: MenuItem, group: NodeGroup) -> Expr:
-        return place_group(group, relayed(lambda key: group_input(key if key in shared else item_key(CHOICE_SOCKET.key, item.name.lower(), key)), group.interface), KEY.key)
+        return group.node(relayed(lambda key: group_input(key if key in shared else item_key(CHOICE_SOCKET.key, item.name.lower(), key)), group.interface), KEY.key)
 
     def keyed(groups: tuple[NodeGroup, ...]) -> Expr:
-        key = abs(input_socket(INVERT_SOCKET) - menu(input_socket(CHOICE_SOCKET), {item: placed_mask(item, group) for item, group in zip(CHOICE_SOCKET.items, groups, strict=True)}))
+        key = abs(input_socket(INVERT_SOCKET) - menu_switch(input_socket(CHOICE_SOCKET), {item: placed_mask(item, group) for item, group in zip(CHOICE_SOCKET.items, groups, strict=True)}))
         running = input_socket(RUNNING_SOCKET)
-        remaining = switched(input_socket(FIRST_SOCKET), running, 1.0)
+        remaining = switch(input_socket(FIRST_SOCKET), running, 1.0)
         joins = {MenuItem.of(operation): math(operation.value, running if operation is MaskOperation.ADD else remaining, key, clamp=True) for operation in MaskOperation}
-        return menu(input_socket(OPERATION_SOCKET), joins)
+        return menu_switch(input_socket(OPERATION_SOCKET), joins)
 
     interface = msgspec.structs.replace(MASK, inputs=(*heads, *MASK.inputs), outputs=(COVERAGE_SOCKET,))
-    return accumulated(build(config) for _, _, build in KEYING).map(keyed).bind(lambda key: build_group("mask", interface, {COVERAGE_SOCKET.key: key}, bpy.types.CompositorNodeTree))
+    return accumulated(build(config) for _, _, build in KEYING).map(keyed).bind(lambda key: NodeGroup.of("mask", interface, {COVERAGE_SOCKET.key: key}, bpy.types.CompositorNodeTree))
 
 
 MASK: Final = Interface(

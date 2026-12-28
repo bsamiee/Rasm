@@ -14,6 +14,9 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.nodes.expressions.conditions import menu_switch
+from rasm.nodes.expressions.values import Expr, Input
+from rasm.nodes.interfaces.controls import item_key
 
 from rasm.addons.addon import Addon
 from rasm.compositing.color import tone_curves
@@ -24,12 +27,8 @@ from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.panels.viewers import READ
 from rasm.image_data.color.management import ColorspaceName
-from rasm.nodes.expressions.choices import menu
-from rasm.nodes.expressions.terms import Expr, Input
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Fixed
-from rasm.nodes.interfaces.records import item_key
-from rasm.nodes.interfaces.stock import StockInput
+from rasm.nodes.interfaces.sockets import Fixed, NodeInput
 from rasm.rasters.analysis.metering import Extent, Samples
 from rasm.rasters.color.lattices import cube_split, Lattice, Rational
 from rasm.rasters.color.processors import REC709_SCENE, rendering_basis
@@ -84,7 +83,7 @@ class ToneCurve(StagedEffect, frozen=True, kw_only=True):
         """Runs the chosen curve between the rendering primaries."""
 
         def shaped(channels: Expr) -> Expr:
-            return menu(self.curve, {MenuItem.of(choice): curve(channels) for choice, curve in self.curves.items()})
+            return menu_switch(self.curve, {MenuItem.of(choice): curve(channels) for choice, curve in self.curves.items()})
 
         return rendering_basis(inputs.config, self.space).map(lambda basis: self.rendering(inputs.color, basis, shaped))
 
@@ -124,10 +123,10 @@ class KhronosPBRNeutral(CompositorRecord, frozen=True, kw_only=True):
 class Photoreceptor(CompositorRecord, frozen=True, kw_only=True):
     """Reinhard and Devlin's response of the eye, adapting to the picture or to each pixel."""
 
-    intensity: Annotated[Input[float], StockInput(node=bpy.types.CompositorNodeTonemap, input="Intensity")] = 0.0
-    contrast: Annotated[Input[float], StockInput(node=bpy.types.CompositorNodeTonemap, input="Contrast")] = 0.0
-    light_adaptation: Annotated[Input[float], StockInput(node=bpy.types.CompositorNodeTonemap, input="Light Adaptation")] = 0.0
-    chromatic_adaptation: Annotated[Input[float], StockInput(node=bpy.types.CompositorNodeTonemap, input="Chromatic Adaptation")] = 0.0
+    intensity: Annotated[Input[float], NodeInput(node=bpy.types.CompositorNodeTonemap, input="Intensity")] = 0.0
+    contrast: Annotated[Input[float], NodeInput(node=bpy.types.CompositorNodeTonemap, input="Contrast")] = 0.0
+    light_adaptation: Annotated[Input[float], NodeInput(node=bpy.types.CompositorNodeTonemap, input="Light Adaptation")] = 0.0
+    chromatic_adaptation: Annotated[Input[float], NodeInput(node=bpy.types.CompositorNodeTonemap, input="Chromatic Adaptation")] = 0.0
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:

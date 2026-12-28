@@ -12,6 +12,8 @@ from mathutils import Matrix
 import msgspec
 import numpy
 import PyOpenColorIO
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.groups.graphs import Graph
 
 from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attached, Attachment
@@ -44,8 +46,6 @@ from rasm.lights.placement import aim_at
 from rasm.lights.rig_placement import rig_frame, RigSetup
 from rasm.lights.worlds.backdrops import BackdropSource
 from rasm.lights.worlds.environment import reverted, swapped
-from rasm.nodes.expressions.lowering import lower_expressions
-from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.analysis.lighting import Lighting, LightingReading
@@ -219,9 +219,7 @@ def place_lights(
             return build_id(catch(bpy.data.materials.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, name)), emptied)
 
         def painted(material: bpy.types.Material) -> Outcome[bpy.types.Material]:
-            return (
-                combined(lower_expressions(bpy.types.ShaderNodeTree, output), tree_of(material)).bind(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=scope)).map(lambda _: material)
-            )
+            return combined(Graph.of(bpy.types.ShaderNodeTree, output), tree_of(material)).bind(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=scope)).map(lambda _: material)
 
         def configured(pair: tuple[bpy.types.Object, bpy.types.Mesh]) -> Outcome[bpy.types.Object]:
             item, mesh = pair

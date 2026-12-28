@@ -10,6 +10,10 @@ from expression import NOTHING, Option, Some
 from expression.extra.result import catch
 from mathutils import Color, Matrix, Vector
 import numpy
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
+from rasm.nodes.groups.functions import node_group
+from rasm.nodes.groups.graphs import Graph, OUTPUTS
+from rasm.nodes.interfaces.controls import item_key
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.dialogs import Popup
@@ -21,11 +25,6 @@ from rasm.datablocks.objects.creation import owned_object
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.rna.writes import written
-from rasm.nodes.expressions.lowering import lower_expressions
-from rasm.nodes.expressions.terms import Expr, math, Scalar, vector, xyz
-from rasm.nodes.graphs.groups import grouped
-from rasm.nodes.graphs.topology import OUTPUTS
-from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import Fault, Outcome
@@ -59,24 +58,24 @@ class CloudLayer(bpy.types.PropertyGroup):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@grouped(kind=bpy.types.ShaderNodeTree, key=Some(item_key("worlds", "cloud_density")), name=Some(bpy.path.display_name("cloud_density")))
+@node_group(bpy.types.ShaderNodeTree, key=item_key("worlds", "cloud_density"), name=bpy.path.display_name("cloud_density"))
 def cloud_density(
     position: Annotated[Expr, bpy.types.NodeSocketVector],
     extent: Annotated[Expr, bpy.types.NodeSocketVector],
-    coverage: Scalar,
-    mass_size: Scalar,
-    detail_size: Scalar,
-    erosion: Scalar,
-    rise: Scalar,
-    fall: Scalar,
-    weather: Scalar = 1.0,
+    coverage: Input[float],
+    mass_size: Input[float],
+    detail_size: Input[float],
+    erosion: Input[float],
+    rise: Input[float],
+    fall: Input[float],
+    weather: Input[float] = 1.0,
     offset: Annotated[Expr | tuple[float, float, float], bpy.types.NodeSocketVector] = (0.0, 0.0, 0.0),
     wind_shear: Annotated[Expr | tuple[float, float, float], bpy.types.NodeSocketVector] = (0.0, 0.0, 0.0),
 ) -> Expr:
     """Returns a cloud water fraction in layer coordinates, with independent weather, elevation, mass, and erosion fields."""
     height = math("MULTIPLY", position["Z"] / extent["Z"] + 0.5, 1.0, clamp=True)
 
-    def ramp(edge: Scalar, value: Expr) -> Expr:
+    def ramp(edge: Input[float], value: Expr) -> Expr:
         return Expr(
             kind=bpy.types.ShaderNodeMapRange,
             inputs=(("Value", value), ("From Max", math("MAXIMUM", edge, float(numpy.finfo(numpy.float32).eps)))),
@@ -88,7 +87,7 @@ def cloud_density(
     edge = math("MINIMUM", *(extent[axis] * 0.5 - abs(position[axis]) for axis in ("X", "Y")))
     moving = position + offset + height * wind_shear
 
-    def texture(kind: type[bpy.types.Node], scale: Scalar, socket: str) -> Expr:
+    def texture(kind: type[bpy.types.Node], scale: Input[float], socket: str) -> Expr:
         return Expr(kind=kind, inputs=(("Vector", moving), ("Scale", math("DIVIDE", 1.0, scale))), socket=socket)
 
     mass = texture(bpy.types.ShaderNodeTexNoise, mass_size, "Fac")
@@ -103,14 +102,14 @@ def placed_cloud(scene: bpy.types.Scene, cloud: CloudLayer, addon: Addon, /, *, 
     name = f"{scene.name} Cloud Layer"
     meters_per_unit = length_scale(scene.unit_settings)
     position = Expr(kind=bpy.types.ShaderNodeTexCoord, socket="Object", socket_type=bpy.types.NodeSocketVector) * meters_per_unit
-    density = cloud_density(position, xyz(*cloud.extent[:]), cloud.coverage, cloud.mass_size, cloud.detail_size, cloud.erosion, cloud.rise, cloud.fall)
+    density = cloud_density(position, combine_xyz(*cloud.extent[:]), cloud.coverage, cloud.mass_size, cloud.detail_size, cloud.erosion, cloud.rise, cloud.fall)
     extinction = density * (cloud.extinction * meters_per_unit)
     albedo = cloud.albedo[:]
     volume = Expr(
         kind=bpy.types.ShaderNodeVolumeCoefficients,
         inputs=(
-            ("Absorption Coefficients", vector("SCALE", tuple(1.0 - value for value in albedo), extinction)),
-            ("Scatter Coefficients", vector("SCALE", albedo, extinction)),
+            ("Absorption Coefficients", vector_math("SCALE", tuple(1.0 - value for value in albedo), extinction)),
+            ("Scatter Coefficients", vector_math("SCALE", albedo, extinction)),
             ("Diameter", cloud.diameter),
         ),
         members={"phase": "MIE"},
@@ -121,7 +120,8 @@ def placed_cloud(scene: bpy.types.Scene, cloud: CloudLayer, addon: Addon, /, *, 
 
     def prepared(material: bpy.types.Material) -> Outcome[bpy.types.Material]:
         return (
-            lower_expressions(bpy.types.ShaderNodeTree, output)
+            Graph
+            .of(bpy.types.ShaderNodeTree, output)
             .bind(lambda graph: tree_of(material).bind(lambda tree: reconcile_tree(graph, tree, addon.manifest.id, scope=Some(rollback))))
             .map(lambda _: material)
         )

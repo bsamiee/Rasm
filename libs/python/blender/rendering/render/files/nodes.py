@@ -11,6 +11,8 @@ from expression import Error, Ok, Option, option, try_downcast
 from expression.collections import seq
 from idprop.types import IDPropertyGroup
 import msgspec
+from rasm.nodes.interfaces.items import ordered_items
+from rasm.nodes.settings.contents import ItemSettings, SocketMap
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import property_identifier
@@ -18,9 +20,7 @@ from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned, differing
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.nodes.graphs.content import ItemContent, SocketMap
-from rasm.nodes.interfaces.collections import ordered_items
-from rasm.nodes.trees.links import links_of, reconcile_links, SocketAddress, top_first
+from rasm.nodes.trees.links import links_of, set_links, SocketAddress, top_first
 from rasm.records.faults import accumulated, combined, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, unwrap
@@ -62,7 +62,7 @@ class FileItem(Settings, frozen=True, kw_only=True):
     label: str | None = None
 
 
-class FileItems(ItemContent, frozen=True, kw_only=True):
+class FileItems(ItemSettings, frozen=True, kw_only=True):
     """Ordered File Output items, addressed independently of the names Blender makes unique."""
 
     items: Mapping[str, FileItem]
@@ -127,15 +127,14 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
 
         def relink() -> Outcome[None]:
             wanted = tuple((source, target, muted) for out, inlet, muted in before for source in out.socket().to_option().to_list() for target in inlet.socket().to_option().to_list())
-            candidates = tuple(link for link in top_first(tree) if link.to_node == output)
-            return reconcile_links(tree, wanted, candidates, lambda _: False, restore=True).map(lambda _: None)
+            return set_links(tree, wanted).map(lambda _: None)
 
         try:
             with ExitStack() as rollback:
                 before = tuple(
                     (SocketAddress.of(source), SocketAddress.of(target), link.is_muted)
                     for link in top_first(tree)
-                    if link.to_node == output and (source := link.from_socket) is not None and (target := link.to_socket) is not None
+                    if (source := link.from_socket) is not None and (target := link.to_socket) is not None
                 )
                 rollback.callback(lambda: unwrap(relink()))
                 staged = accumulated(_prepared(output, rollback, matched.get(key), item) for key, item in self.items.items())

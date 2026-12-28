@@ -3,14 +3,14 @@
 from typing import Annotated, Final, override
 
 import msgspec
+from rasm.nodes.expressions.conditions import switch
+from rasm.nodes.expressions.values import Expr, Input, math, vector_math
 
 from rasm.compositing.color.transforms import AXES
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.masks import luminance
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.terms import Expr, Input, math, vector
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative
 
@@ -30,9 +30,9 @@ class Saturation(CompositorRecord, frozen=True, kw_only=True):
         red, green, blue = (color[axis] for axis in AXES)
         muted = math("MAXIMUM", math("MINIMUM", math("MINIMUM", red, green), blue), 0.0) / math("MAXIMUM", math("MAXIMUM", red, green), blue)
         vivid = 1.0 - muted
-        weight = switched(math("GREATER_THAN", self.vibrance, 0.0), vivid * vivid * 0.5, muted * muted)
+        weight = switch(math("GREATER_THAN", self.vibrance, 0.0), vivid * vivid * 0.5, muted * muted)
         factor = math("MULTIPLY_ADD", self.vibrance, weight, 1.0) * self.saturation
-        return luminance(inputs.config, color).map(lambda level: vector("MULTIPLY_ADD", vector("SUBTRACT", color, level), factor, level))
+        return luminance(inputs.config, color).map(lambda level: vector_math("MULTIPLY_ADD", vector_math("SUBTRACT", color, level), factor, level))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

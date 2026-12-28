@@ -3,6 +3,8 @@
 from typing import Annotated, Final, override
 
 import msgspec
+from rasm.nodes.expressions.conditions import compare, where
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, positive, vector_math
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
@@ -10,9 +12,7 @@ from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
 from rasm.compositing.operations.coordinates import PixelGrid
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import Clock, origin
-from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.choices import equal, where
-from rasm.nodes.expressions.terms import Expr, Input, math, positive, vector, xyz
+from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.textures import WhiteNoise
 from rasm.rasters.arithmetic import gaussian
 from rasm.rasters.color.processors import GRAY
@@ -39,16 +39,16 @@ class SensorNoise(CompositorRecord, frozen=True, kw_only=True):
         """Adds normal draws per pixel, their variance rising with the light from the read noise."""
         source, grid = inputs.color, PixelGrid.of(inputs.color)
         own, shared = math("SQRT", self.color), math("SQRT", math("SUBTRACT", 1.0, self.color))
-        site = vector("FLOOR", grid.base / grid.inverse) + origin(self.seed, float(stream(SensorNoise)), math("FLOOR", self.clock.time()))
+        site = vector_math("FLOOR", grid.base / grid.inverse) + origin(self.seed, float(stream(SensorNoise)), math("FLOOR", self.clock.time()))
         draws = tuple(WhiteNoise(noise_dimensions="4D").node(site, float(index)) for index in range(4))
-        (common, red), (green, blue) = gaussian(draws[0], draws[1], EXPRESSIONS), gaussian(draws[2], draws[3], EXPRESSIONS)
+        (common, red), (green, blue) = gaussian(draws[0], draws[1], array_api), gaussian(draws[2], draws[3], array_api)
         gain, floor = math("MULTIPLY", self.shot, self.shot) / GRAY, math("MULTIPLY", self.read, self.read)
 
         def noisy(level: Expr) -> Expr:
-            channels = vector("POWER", vector("MULTIPLY_ADD", vector("MAXIMUM", source, (0.0, 0.0, 0.0)), gain, floor), (0.5, 0.5, 0.5))
+            channels = vector_math("POWER", vector_math("MULTIPLY_ADD", vector_math("MAXIMUM", source, (0.0, 0.0, 0.0)), gain, floor), (0.5, 0.5, 0.5))
             brightness = math("SQRT", math("MULTIPLY_ADD", positive(level), gain, floor))
-            scatter = vector("SCALE", xyz(red, green, blue), own) * channels + common * shared * brightness
-            return where(equal(source["Alpha"], 0.0), source, vector("ADD", source, scatter))
+            scatter = vector_math("SCALE", combine_xyz(red, green, blue), own) * channels + common * shared * brightness
+            return where(compare("EQUAL", source["Alpha"], 0.0, data_type=bpy.types.NodeSocketFloat, epsilon=0.0), source, vector_math("ADD", source, scatter))
 
         return luminance(inputs.config, source).map(noisy)
 

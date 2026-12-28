@@ -8,9 +8,12 @@ from typing import Annotated, Final, Self
 import bpy
 from expression import Ok
 import msgspec
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.interfaces.panels import InterfacePanel
+from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
-from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.inputs import CompositorOwner, DerivedInputs, entry_values
 from rasm.compositing.operations.coordinates import dimensions
 from rasm.datablocks.animation import curves
@@ -19,11 +22,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, path_from_id
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.expressions.terms import Expr, Input, math, Scalar, vector, xyz
-from rasm.nodes.interfaces.declarations import InterfacePanel
-from rasm.nodes.interfaces.keys import InterfaceKeys
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.records import item_key
+from rasm.nodes.interfaces.sockets import Socket
 from rasm.rasters.sampling.noise import SEED_BOUND
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Count, Identifier, NonNegative
@@ -121,7 +120,7 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
         lengths = curves.sample(scene.render, ("motion_blur_shutter",), frames)
         opening = Shutter.of(scene).opening
 
-        def baked(sampled_lengths: tuple[float, ...], keys: InterfaceKeys) -> Outcome[tuple[Animation[Keyframes], ...]]:
+        def baked(sampled_lengths: tuple[float, ...], keys: KeyedTree) -> Outcome[tuple[Animation[Keyframes], ...]]:
             moments = tuple(tuple(frame + (opening + side) * length for frame, length in zip(frames, sampled_lengths)) for side in range(2))
             sources = {socket.key: keys.bound(entry, socket.key) for socket in self.sockets}
 
@@ -141,7 +140,7 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
                 for side in range(2)
             ).map(lambda channels: tuple(channel for held in channels for channel in held))
 
-        return combined(lengths, InterfaceKeys.of_owner(entry, addon.manifest.id)).bind(baked) if self.sockets else lengths.map(lambda _: ())
+        return combined(lengths, KeyedTree.used_by(entry, addon.manifest.id)).bind(baked) if self.sockets else lengths.map(lambda _: ())
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -154,20 +153,20 @@ def rate(scene: bpy.types.Scene) -> float:
     return scene.render.fps / scene.render.fps_base
 
 
-def clocked(read: Callable[[Socket], Scalar], panel: InterfacePanel) -> Expr:
+def clocked(read: Callable[[Socket], Input[float]], panel: InterfacePanel) -> Expr:
     """Uses the compositor's own frame and elapsed seconds to hold a clock panel's time."""
     speed, hold = (read(panel.socket(field)) for field in (Clock.speed, Clock.hold))
     frame = Expr(kind=bpy.types.CompositorNodeSceneTime, socket="Frame")
     return frame.at("Seconds") * (held_frame(frame, hold) / frame) * speed
 
 
-def clock(speed: Scalar, hold: Scalar, rate_fps: Scalar) -> Expr:
+def clock(speed: Input[float], hold: Input[float], rate_fps: Input[float]) -> Expr:
     """Clock units of a speed at the scene frame held `hold` frames at a time."""
     frame = Expr(kind=bpy.types.CompositorNodeSceneTime, socket="Frame")
     return held_frame(frame, hold) / rate_fps * speed
 
 
-def held_frame(frame: Scalar, hold: Scalar, /) -> Expr:
+def held_frame(frame: Input[float], hold: Input[float], /) -> Expr:
     return math("MULTIPLY", math("FLOOR", math("DIVIDE", frame, hold)), hold)
 
 
@@ -176,31 +175,31 @@ timing: Final = DerivedInputs(of=lambda _addon, scene, _entry: Ok({RATE.key: rat
 # --- [NOISE]
 
 
-def hashed(seed: Scalar, noise: Scalar, pattern: Scalar = 0, instance: Scalar = 0) -> Expr:
+def hashed(seed: Input[float], noise: Input[float], pattern: Input[float] = 0, instance: Input[float] = 0) -> Expr:
     """Builds the seeded uniform of one noise, each component in [0, 1]."""
     return Expr(
         kind=bpy.types.ShaderNodeTexWhiteNoise,
-        inputs=(("Vector", xyz(seed, noise, pattern)), ("W", instance)),
+        inputs=(("Vector", combine_xyz(seed, noise, pattern)), ("W", instance)),
         members={"noise_dimensions": "4D"},
         socket="Color",
         socket_type=bpy.types.NodeSocketColor,
     )
 
 
-def origin(seed: Scalar, noise: Scalar, pattern: Scalar = 0, instance: Scalar = 0) -> Expr:
+def origin(seed: Input[float], noise: Input[float], pattern: Input[float] = 0, instance: Input[float] = 0) -> Expr:
     """Builds the decorrelation origin of one noise, its `hashed` uniform spread over 256 units per axis."""
-    return vector("SCALE", hashed(seed, noise, pattern, instance), 256.0)
+    return vector_math("SCALE", hashed(seed, noise, pattern, instance), 256.0)
 
 
 # --- [SHUTTERS]
 
 
-def trailed(image: Expr, source: Scalar, opened: Expr, stepped: Expr) -> Expr:
+def trailed(image: Expr, source: Input[float], opened: Expr, stepped: Expr) -> Expr:
     """Smears an associated image along the motion between shutter endpoints through Directional Blur, normalized by the trail's own coverage."""
     sides = dimensions(source)
-    translation = vector("MULTIPLY", vector("SUBTRACT", opened, (0.5, 0.5, 1.0)), sides)
-    factor = vector("MULTIPLY", vector("SUBTRACT", stepped, opened), sides)
-    scale, rotation, length, diagonal = vector("LENGTH", factor), math("ARCTAN2", factor["Y"], factor["X"]), vector("LENGTH", translation), vector("LENGTH", sides)
+    translation = vector_math("MULTIPLY", vector_math("SUBTRACT", opened, (0.5, 0.5, 1.0)), sides)
+    factor = vector_math("MULTIPLY", vector_math("SUBTRACT", stepped, opened), sides)
+    scale, rotation, length, diagonal = vector_math("LENGTH", factor), math("ARCTAN2", factor["Y"], factor["X"]), vector_math("LENGTH", translation), vector_math("LENGTH", sides)
     settings = (
         ("Scale", scale),
         ("Rotation", rotation),
@@ -212,11 +211,11 @@ def trailed(image: Expr, source: Scalar, opened: Expr, stepped: Expr) -> Expr:
     def blurred(held: Expr) -> Expr:
         return Expr(kind=bpy.types.CompositorNodeDBlur, inputs=(("Image", held), ("Center", (0.5, 0.5)), *settings), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
-    unit = vector(
-        "ADD", vector("SCALE", Expr(kind=bpy.types.CompositorNodeImageCoordinates, inputs=(("Image", source),), socket="Pixel", socket_type=bpy.types.NodeSocketVector), 0.0), (1.0, 1.0, 1.0)
+    unit = vector_math(
+        "ADD", vector_math("SCALE", Expr(kind=bpy.types.CompositorNodeImageCoordinates, inputs=(("Image", source),), socket="Pixel", socket_type=bpy.types.NodeSocketVector), 0.0), (1.0, 1.0, 1.0)
     )
-    trail, coverage = blurred(image), blurred(with_alpha(unit, 1.0))
-    return with_alpha(vector("DIVIDE", trail, coverage), trail["Alpha"] / coverage["Alpha"])
+    trail, coverage = blurred(image), blurred(set_alpha(unit, 1.0))
+    return set_alpha(vector_math("DIVIDE", trail, coverage), trail["Alpha"] / coverage["Alpha"])
 
 
 shutter: Final = DerivedInputs(

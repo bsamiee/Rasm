@@ -12,6 +12,8 @@ from expression import Ok, option, Some
 from expression.collections import Block
 from expression.extra.result import catch
 import msgspec
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.dialogs import Popup
@@ -34,9 +36,7 @@ from rasm.datablocks.rna.structs import bpy_type, BpyStruct, context_member
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.images import load_image
-from rasm.nodes.interfaces.records import item_key
-from rasm.nodes.trees.editing import created, group_set
-from rasm.nodes.trees.ownership import owned
+from rasm.nodes.trees.editing import new_node, set_group_tree
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.lenses import Lens
@@ -229,7 +229,7 @@ def add_nested_stack(stacking: LayerStackService, call: Call[Switched]) -> Outco
     return (
         stacking
         .named(call.properties.stack)
-        .bind(lambda group: insert_layers(stacking, call.context, (partial(noded_layer, stacking, bpy.types.CompositorNodeGroup, lambda node: group_set(node, group)),)))
+        .bind(lambda group: insert_layers(stacking, call.context, (partial(noded_layer, stacking, bpy.types.CompositorNodeGroup, lambda node: set_group_tree(node, group)),)))
         .map(lambda _: Finished())
     )
 
@@ -268,11 +268,11 @@ def copied_layer(stacking: LayerStackService, source: bpy.types.NodeTree, layer:
     copy = msgspec.structs.replace(layer, key=key)
     return accumulated(
         Snapshot.capture(node).bind(
-            lambda snapshot_val: remove_on_exit(scope, tree.nodes.remove, created(tree, type(node))).bind(
+            lambda snapshot_val: remove_on_exit(scope, tree.nodes.remove, new_node(tree, type(node))).bind(
                 lambda made: snapshot_val.apply(made).outcome.bind(lambda _: OwnershipTag(key=copy.node).write(stacking.addon.manifest.id, made))
             )
         )
-        for node in option.of_optional(owned(source, stacking.addon.manifest.id).get(layer.node)).to_list()
+        for node in option.of_optional(KeyedTree.of(source, stacking.addon.manifest.id).nodes.get(layer.node)).to_list()
     ).map(lambda _: copy)
 
 
@@ -285,7 +285,7 @@ def noded_layer(
         output = Block.of_seq(node.outputs).filter(lambda socket: socket.enabled).try_head().to_result_with(partial(Fault.of, Reason.ABSENT, kind, member="outputs"))
         return output.map(lambda socket: StackLayer(key=key, name=node.bl_label, source=NodeSource(node=node.bl_idname, output=socket.name)))
 
-    return remove_on_exit(scope, tree.nodes.remove, created(tree, kind)).bind(
+    return remove_on_exit(scope, tree.nodes.remove, new_node(tree, kind)).bind(
         lambda node: OwnershipTag(key=item_key(key, StackLayer.source)).write(stacking.addon.manifest.id, node).bind(lambda _: setup(node)).bind(lambda _: first(node))
     )
 

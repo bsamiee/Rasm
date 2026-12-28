@@ -7,8 +7,11 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok, option
 import msgspec
+from rasm.nodes.expressions.conditions import switch
+from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, set_alpha, vector_math
+from rasm.nodes.settings.images import FileImage, image_texture
 
-from rasm.compositing.color.transforms import extreme, with_alpha
+from rasm.compositing.color.transforms import extreme
 from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
@@ -16,9 +19,7 @@ from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.coordinates import FrameSpace, PixelGrid, uv_mapped
 from rasm.compositing.operations.masks import centered_stroke, luminance
 from rasm.compositing.panels.fields import FilePath
-from rasm.nodes.controls.images import Loaded
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.terms import clamped, Expr, Input, math, mixed, vector, xyz
+from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.processors import GRAY
 from rasm.records.faults import Outcome
@@ -27,7 +28,6 @@ from rasm.render.compositor_effects import Enabled
 
 from ..operations.filters import antialiased, neighbor, percentile, statistic
 from ..operations.masks import Mask
-from ..operations.nodes import image_node, PanelToggle
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -44,7 +44,7 @@ class Hatch(msgspec.Struct, frozen=True, kw_only=True):
     def over(self, image: Expr, area: Expr, frame: FrameSpace) -> Expr:
         """Image with the stripes over an area."""
         striped = math("FRACT", (frame.point["X"] + frame.point["Y"]) / math("MAXIMUM", self.spacing, 2.0 / frame.greater)) < self.duty
-        return switched(self.use, image, mixed(area * striped * self.opacity, image, self.color))
+        return switch(self.use, image, mix(area * striped * self.opacity, image, self.color))
 
 
 # --- [EXPOSURE]
@@ -74,7 +74,7 @@ class ExposureContours(CompositorRecord, frozen=True, kw_only=True):
             grid = PixelGrid.of(zone)
             crossing = math("MAXIMUM", *(abs(zone - neighbor(grid, zone, step)) > 0.5 for step in ((1, 0), (0, 1))))
             line = antialiased(centered_stroke(crossing, math("MAXIMUM", frame.pixels(self.width), 1.0)))
-            return mixed(line, self.zebra.over(source, level > self.zebra.threshold, frame), self.color)
+            return mix(line, self.zebra.over(source, level > self.zebra.threshold, frame), self.color)
 
         return luminance(inputs.config, source).map(contoured)
 
@@ -104,8 +104,8 @@ class MatteView(CompositorRecord, frozen=True, kw_only=True):
             bounded = (statistic(selected, "Maximum") > 0.5) * (statistic(selected, "Minimum") < 0.5)
             line = antialiased(bounded * centered_stroke(selected, math("MAXIMUM", frame.pixels(self.outline_width), 1.0)))
             outside = 1.0 - selected
-            covered = self.hatch.over(vector("SCALE", source, math("SUBTRACT", 1.0, self.dim)), outside, frame)
-            return with_alpha(mixed(line, mixed(outside, source, covered), self.outline_color), 1.0)
+            covered = self.hatch.over(vector_math("SCALE", source, math("SUBTRACT", 1.0, self.dim)), outside, frame)
+            return set_alpha(mix(line, mix(outside, source, covered), self.outline_color), 1.0)
 
         return self.mask.coverage(source, inputs.input(FRAME_ASPECT), inputs.input(FRAME_SCALE), inputs.config).map(shown)
 
@@ -136,15 +136,15 @@ class Difference(CompositorRecord, frozen=True, kw_only=True):
         after, fraction = inputs.color, inputs.space.fraction
 
         def compared(path: str) -> Expr:
-            return uv_mapped(image_node(Loaded(path=Path(path))), xyz(fraction["X"], fraction["Y"], 1.0), extension=("Extend", "Extend"))
+            return uv_mapped(image_texture(FileImage(path=Path(path))), combine_xyz(fraction["X"], fraction["Y"], 1.0), extension=("Extend", "Extend"))
 
         before = option.of_optional(self.reference).map(compared).default_with(lambda: inputs.layer("Image"))
-        change, midpoint = vector("SUBTRACT", after, before), 0.5
+        change, midpoint = vector_math("SUBTRACT", after, before), 0.5
         changed = extreme("MAXIMUM", abs(change)) * (before["Alpha"] > 0.0) * (after["Alpha"] > 0.0)
         reach = percentile(changed, self.auto_gain.percentile)
-        measured = switched(reach > 0.0, 1.0, math("MINIMUM", self.auto_gain.ceiling, midpoint / reach))
-        plate = clamped(vector("MULTIPLY_ADD", change, switched(self.auto_gain.use, self.gain, measured), midpoint))
-        return Ok(with_alpha(plate, math("MAXIMUM", before["Alpha"], after["Alpha"]), masked=True))
+        measured = switch(reach > 0.0, 1.0, math("MINIMUM", self.auto_gain.ceiling, midpoint / reach))
+        plate = clamp(vector_math("MULTIPLY_ADD", change, switch(self.auto_gain.use, self.gain, measured), midpoint))
+        return Ok(set_alpha(plate, math("MAXIMUM", before["Alpha"], after["Alpha"]), mask=True))
 
     requested = staticmethod(precise)
 

@@ -50,7 +50,7 @@ def test_pixelate_posterize_and_halftone_keep_means_levels_hues_and_tones(extens
     plain = place_effect(camera_scene, posterize, values={"levels": 3})
     numpy.testing.assert_allclose(sampler((plain,), ramp)[0, :, 0], numpy.repeat((0.0, 0.5, 1.0), (4, 8, 4)), atol=2e-3)
 
-    crossed = place_effect(camera_scene, posterize, values={"levels": 3, "dither_use": True, "dither_strength": 1.0})
+    crossed = place_effect(camera_scene, posterize, values={"levels": 3, "dither": True, "dither_strength": 1.0})
     dithered = sampler((crossed,), numpy.full((16, 16, 4), (0.25, 0.25, 0.25, 1.0), dtype=numpy.float32))[..., 0]
     numpy.testing.assert_allclose(numpy.sort(dithered.ravel()), numpy.repeat((0.0, 0.5), dithered.size // 2), atol=2e-3)
 
@@ -87,16 +87,7 @@ def test_outline_requests_its_passes_and_draws_tone_lines_over_paper(extension: 
     assert bare.precise
     assert indexed.precise
 
-    drawn = {
-        "paper_use": True,
-        "outer_use": False,
-        "inner_use": True,
-        "inner_crease_angle_use": False,
-        "inner_materials": False,
-        "inner_contrast_use": True,
-        "inner_contrast_step": 0.1,
-        "inner_frame_width": 0.15,
-    }
+    drawn = {"paper": True, "outer": False, "inner": True, "inner_crease_angle": False, "inner_materials": False, "inner_contrast": True, "inner_contrast_step": 0.1, "inner_frame_width": 0.15}
     black, gray, white = (numpy.full((16, 16, 4), (tone, tone, tone, 1.0), dtype=numpy.float32) for tone in (0.0, 0.5, 1.0))
     step = black.copy()
     step[:, 8:, :3] = 1.0
@@ -145,7 +136,7 @@ def test_film_damage_marks_nothing_when_off_and_closes_the_gate_over_the_corners
     entry = place_effect(camera_scene, damage_mod.film_damage)
     defaults = inputs.valued(settled(inputs.captured(addon, entry)))
     off = {**defaults, **{f"{part}_use": False for part in ("dust", "scratches", "hairs", "weave", "gate")}}
-    gated = {**off, "gate_use": True, "gate_inset": 0.25, "gate_radius": 0.0, "gate_feather": 0.0, "gate_roughness": 0.0, "gate_color": (0.0, 0.0, 0.0, 1.0)}
+    gated = {**off, "gate": True, "gate_inset": 0.25, "gate_radius": 0.0, "gate_feather": 0.0, "gate_roughness": 0.0, "gate_color": (0.0, 0.0, 0.0, 1.0)}
     first, second = (numpy.full((12, 12, 4), (*rgb, 1.0), dtype=numpy.float32) for rgb in ((0.6, 0.5, 0.4), (0.2, 0.3, 0.4)))
 
     def worn(plane: NDArray[numpy.float32], values: Mapping[Identifier, Value]) -> tuple[NDArray[numpy.float32], float]:
@@ -278,11 +269,11 @@ def test_instruments_mark_stops_isolate_a_matte_and_scale_differences(
     after = numpy.full((16, 16, 4), (0.45, 0.35, 0.4, 1.0), dtype=numpy.float32)
     path = tmp_path / "before.exr"
     settled(extension.vendored(ImageFile)(pixels=before, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR).written(path, extension.vendored(Storage)(), {}, ocio_config))
-    difference = place_effect(camera_scene, instruments.difference, record=instruments.difference.record(reference=str(path)), values={"auto_gain_use": False, "gain": 4.0})
+    difference = place_effect(camera_scene, instruments.difference, record=instruments.difference.record(reference=str(path)), values={"auto_gain": False, "gain": 4.0})
     assert_pixels_close(sampler((difference,), before)[..., :3], numpy.full((16, 16, 3), 0.5, dtype=numpy.float32), atol=3e-3, label="difference-none")
     assert_pixels_close(sampler((difference,), after)[8, 8, :3], numpy.array((0.7, 0.3, 0.5), dtype=numpy.float32), atol=3e-3, label="difference-stated-gain")
 
     outlying = after.copy()
     outlying[0, :4, :3] = 5.0
-    settled(extension.vendored(entered)(addon, difference, {"auto_gain_use": True, "auto_gain_percentile": 0.96, "auto_gain_ceiling": 64.0}))
+    settled(extension.vendored(entered)(addon, difference, {"auto_gain": True, "auto_gain_percentile": 0.96, "auto_gain_ceiling": 64.0}))
     assert_pixels_close(sampler((difference,), outlying)[8, 8, :3], numpy.array((1.0, 0.0, 0.5), dtype=numpy.float32), atol=2e-2, label="difference-automatic-gain")

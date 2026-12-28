@@ -9,6 +9,11 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Error, Ok, Option, Some
 import msgspec
+from rasm.nodes.expressions.conditions import menu_switch, switch
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
+from rasm.nodes.expressions.zones import repeat_zone
+from rasm.nodes.interfaces.controls import decode_controls
+from rasm.nodes.settings.ramps import ColorRamp, ColorStop
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -24,14 +29,9 @@ from rasm.compositing.operations.procedural import Perlin
 from rasm.compositing.operations.shapes import coverage
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.nodes.controls.ramps import Ramp, Stop
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.regions import repeat_zone
-from rasm.nodes.expressions.terms import Expr, Input, math, mixed, rotated, Term, vector, xyz
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.records import decoded
-from rasm.nodes.interfaces.stock import StockInput
+from rasm.nodes.interfaces.sockets import NodeInput, PanelToggle
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
@@ -40,7 +40,6 @@ from rasm.render.view_layers.passes import PassRequest
 
 from ..operations.emission import Emission, SpectrumKind
 from ..operations.filters import Highlights, statistic
-from ..operations.nodes import menu_switch, PanelToggle
 from ..operations.optics import Iris
 from ..operations.textures import TextureBasis
 
@@ -70,8 +69,8 @@ class LightSource(msgspec.Struct, frozen=True, kw_only=True):
         kinds = menu_switch(self.kind, dict.fromkeys(SourceKind, 0.0))
         placed, distant = (kinds.at(MenuItem.of(kind).name, bpy.types.NodeSocketBool) for kind in (SourceKind.FRAME_POSITION, SourceKind.SUN))
         sighted = Sighted.of(self.object, distant)
-        occluded = switched(placed, (inputs.layer("Depth", bpy.types.NodeSocketFloat) < sighted.depth) * self.occlusion, 0.0)
-        return switched(placed, sighted.position, self.position), switched(placed, sighted.ahead, 1.0), occluded
+        occluded = switch(placed, (inputs.layer("Depth", bpy.types.NodeSocketFloat) < sighted.depth) * self.occlusion, 0.0)
+        return switch(placed, sighted.position, self.position), switch(placed, sighted.ahead, 1.0), occluded
 
     def checked(self, scene: bpy.types.Scene) -> Outcome[None]:
         """Refuses a source without its object, and a camera that cannot see it."""
@@ -92,7 +91,7 @@ class LightRays(CompositorRecord, frozen=True, kw_only=True):
 
     length: Annotated[Input[NonNegative], msgspec.Meta(description="Reach of the rays over greater frame side", extra={"usual": (0.2, 0.8)})] = 0.5
     color: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Scene-linear color and strength of the rays")] = (1.0, 1.0, 1.0, 1.0)
-    jitter: Annotated[Input[Unit], StockInput(node=bpy.types.CompositorNodeGlare, input="Jitter")] = 0.0
+    jitter: Annotated[Input[Unit], NodeInput(node=bpy.types.CompositorNodeGlare, input="Jitter")] = 0.0
     source: LightSource = LightSource()
     highlights: Highlights = Highlights()
 
@@ -101,10 +100,10 @@ class LightRays(CompositorRecord, frozen=True, kw_only=True):
         """Adds the highlights that nothing hides, smeared away from the light."""
         frame, source = inputs.space, inputs.color
         position, ahead, occluded = self.source.located(inputs)
-        light = vector("SCALE", highlight(source, self.highlights.threshold, self.highlights.smoothness), 1.0 - occluded)
-        size = frame.pixels(self.length) / vector("LENGTH", dimensions(source))
+        light = vector_math("SCALE", highlight(source, self.highlights.threshold, self.highlights.smoothness), 1.0 - occluded)
+        size = frame.pixels(self.length) / vector_math("LENGTH", dimensions(source))
         rays = glare(light, "Sun Beams", inputs={"Sun Position": frame.sampled(position), "Size": size, "Jitter": self.jitter})
-        return Ok(mixed(1.0, source, vector("SCALE", vector("MULTIPLY", rays, self.color), ahead), blend="ADD"))
+        return Ok(mix(1.0, source, vector_math("SCALE", vector_math("MULTIPLY", rays, self.color), ahead), blend="ADD"))
 
     @staticmethod
     @override
@@ -186,7 +185,7 @@ class GhostRow(msgspec.Struct, frozen=True, kw_only=True):
     coloring: Annotated[Input[GhostColoring], msgspec.Meta(description="What decides the color of a ghost")] = GhostColoring.EACH
     light: Annotated[Emission, msgspec.Meta(description="Light from the first ghost to the last")] = Emission(
         kind=SpectrumKind.GRADIENT,
-        gradient=Gradient(ramp=Ramp(stops=(Stop(position=0.0, color=(0.12, 0.02, 0.2)), Stop(position=0.5, color=(0.02, 0.1, 0.08)), Stop(position=1.0, color=(0.2, 0.08, 0.02))))),
+        gradient=Gradient(ramp=ColorRamp(stops=(ColorStop(position=0.0, color=(0.12, 0.02, 0.2)), ColorStop(position=0.5, color=(0.02, 0.1, 0.08)), ColorStop(position=1.0, color=(0.2, 0.08, 0.02))))),
         intensity=0.0,
     )
     iris: Iris = Iris()
@@ -205,21 +204,21 @@ class GhostRow(msgspec.Struct, frozen=True, kw_only=True):
         """
         point = self.iris.image(self.fringe)
         soft = blurred(point, math("MULTIPLY", self.softness, 256.0), extend_bounds=True)
-        margin = vector("DIVIDE", dimensions(point), dimensions(soft))
-        along = vector("DOT_PRODUCT", offset, axis) / vector("DOT_PRODUCT", axis, axis)
+        margin = vector_math("DIVIDE", dimensions(point), dimensions(soft))
+        along = vector_math("DOT_PRODUCT", offset, axis) / vector_math("DOT_PRODUCT", axis, axis)
         graded = math("DIVIDE", along - self.first, math("SUBTRACT", self.last, self.first), clamp=True)
 
         def reflected(index: Expr, held: Expr) -> Expr:
             drawn = hashed(seed, float(stream(GhostRow)), instance=index)
             shrink = 1.0 - drawn["X"] * self.variation
             slot = math("MULTIPLY_ADD", drawn["Y"] - 0.5, self.variation, index + 0.5) / self.count
-            place = mixed(slot, self.first, self.last)
-            flipped = vector("SCALE", offset - vector("SCALE", axis, place), math("MULTIPLY_ADD", place < 0.0, -2.0, 1.0)) / (shrink * self.radius)
-            uv = vector("MULTIPLY_ADD", flipped, vector("MULTIPLY", margin, (0.5, 0.5, 0.0)), (0.5, 0.5, 1.0))
-            ghost = vector("SCALE", uv_mapped(soft, uv, interpolation="Anisotropic"), 1.0 / (shrink * shrink))
-            return held + vector("MULTIPLY", ghost, emit(menu_switch(self.coloring, {GhostColoring.EACH: slot, GhostColoring.ALONG: graded})))
+            place = mix(slot, self.first, self.last)
+            flipped = vector_math("SCALE", offset - vector_math("SCALE", axis, place), math("MULTIPLY_ADD", place < 0.0, -2.0, 1.0)) / (shrink * self.radius)
+            uv = vector_math("MULTIPLY_ADD", flipped, vector_math("MULTIPLY", margin, (0.5, 0.5, 0.0)), (0.5, 0.5, 1.0))
+            ghost = vector_math("SCALE", uv_mapped(soft, uv, interpolation="Anisotropic"), 1.0 / (shrink * shrink))
+            return held + vector_math("MULTIPLY", ghost, emit(menu_switch(self.coloring, {GhostColoring.EACH: slot, GhostColoring.ALONG: graded})))
 
-        return repeat_zone(self.count, xyz(), reflected, key=Some("ghosts"))
+        return repeat_zone(self.count, combine_xyz(), reflected, key=Some("ghosts"))
 
 
 class LensFlare(CompositorRecord, frozen=True, kw_only=True):
@@ -241,9 +240,9 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
         center, pixel = frame.extent * 0.5, 1.0 / frame.greater
         position, ahead, occluded = self.source.located(inputs)
         axis, offset = position * frame.extent - center, frame.point - position * frame.extent
-        distance = vector("LENGTH", offset)
+        distance = vector_math("LENGTH", offset)
 
-        def fading(reach: Term, length: Input[float]) -> tuple[Expr, Expr]:
+        def fading(reach: Input, length: Input[float]) -> tuple[Expr, Expr]:
             """Share of the way to the end, and the square of what is left."""
             left = math("MAXIMUM", math("SUBTRACT", length, reach), 0.0) / length
             return math("MINIMUM", math("DIVIDE", reach, length), 1.0), left * left
@@ -252,12 +251,12 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
         disc = coverage(edge, diameter, 0.0, pixel)
         visible = ahead * (1.0 - statistic(disc * occluded, "Mean") / statistic(disc, "Mean"))
 
-        around = vector("SCALE", vector("NORMALIZE", offset), math("DIVIDE", burst.streaks, tau))
+        around = vector_math("SCALE", vector_math("NORMALIZE", offset), math("DIVIDE", burst.streaks, tau))
         streak, _ = burst.texture.sampled(around, burst.clock.time(), self.seed, stream=stream(Starburst))
         burst_tone, burst_left = fading(distance, burst.length)
-        turned = rotated(offset, line.angle, inverted=True)
+        turned = vector_rotate(offset, line.angle, inverted=True)
         line_tone, line_left = fading(abs(turned["X"]), line.length)
-        across = vector("LENGTH", offset + vector("SCALE", axis, math("SUBTRACT", 1.0, ring.magnification))) - ring.radius
+        across = vector_math("LENGTH", offset + vector_math("SCALE", axis, math("SUBTRACT", 1.0, ring.magnification))) - ring.radius
         drawn = (
             (self.hotspot, coverage(edge, diameter, self.hotspot.softness, pixel), fading(distance, self.size)[0]),
             (burst, math("MAXIMUM", math("MULTIPLY_ADD", streak, 2.0, -1.0), 0.0) ** burst.sharpness * burst_left, burst_tone),
@@ -267,9 +266,9 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
 
         def summed(emitters: tuple[Callable[[Expr], Expr], ...]) -> Expr:
             *emits, ghost = emitters
-            first, *rest = (switched(part.use, (0.0, 0.0, 0.0), vector("SCALE", emit(tone), weight)) for (part, weight, tone), emit in zip(drawn, emits, strict=True))
-            ghosts = switched(self.ghosts.use, (0.0, 0.0, 0.0), self.ghosts.lit(axis, frame.point - center, self.seed, ghost))
-            return mixed(1.0, inputs.color, vector("SCALE", sum(rest, first) + ghosts, visible), blend="ADD")
+            first, *rest = (switch(part.use, (0.0, 0.0, 0.0), vector_math("SCALE", emit(tone), weight)) for (part, weight, tone), emit in zip(drawn, emits, strict=True))
+            ghosts = switch(self.ghosts.use, (0.0, 0.0, 0.0), self.ghosts.lit(axis, frame.point - center, self.seed, ghost))
+            return mix(1.0, inputs.color, vector_math("SCALE", sum(rest, first) + ghosts, visible), blend="ADD")
 
         return accumulated(part.light.emitter(inputs.config) for part in (self.hotspot, burst, line, ring, self.ghosts)).map(summed)
 
@@ -283,7 +282,7 @@ def source_checked(field: object, addon: Addon, scene: bpy.types.Scene, entry: O
     """Checks the source an entry holds in a field of its record."""
 
     def checked(held: bpy.types.SceneCompositorEffect) -> Outcome[None]:
-        return captured(addon, held).map(valued).bind(lambda values: decoded(LightSource(), values, field)).bind(lambda source: source.checked(scene))
+        return captured(addon, held).map(valued).bind(lambda values: decode_controls(LightSource(), values, field)).bind(lambda source: source.checked(scene))
 
     return entry.map(checked).default_value(Ok(None))
 

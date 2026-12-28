@@ -11,14 +11,14 @@ from expression import Error, Ok, Some
 from expression.collections import seq
 from MaterialX.PyMaterialXCore import Document, Node
 from msgspec import Struct
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.settings.images import FileImage
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.materials.interchange.imports.definitions import Definitions, Instance
 from rasm.materials.interchange.imports.operations import PortValue
 from rasm.materials.surfaces.outputs import install_surface
-from rasm.nodes.controls.images import Loaded
-from rasm.nodes.expressions.terms import Expr
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.layout import arrange_tree
 from rasm.records.faults import accumulated, converted_value, Fault, Faults, Outcome, Reason
@@ -88,7 +88,7 @@ def import_material(path: Path, namespace: str, /, *, material_path: str | None 
     """Create an editable MaterialX surface, using the receiving mesh's UV layers for named coordinates."""
 
     def planned(material: Node, /) -> Outcome[MaterialPlan]:
-        definitions = Definitions.of(bpy.context.scene, lambda file, settings: Loaded(path=file, settings=settings))
+        definitions = Definitions.of(bpy.context.scene, lambda file, settings: FileImage(path=file, settings=settings))
         charts = frozenset(uv_maps)
         instance = Instance(meters_per_unit=definitions.scene_scale, charts=lambda: charts)
         resolve = definitions.reader(material.getDocument(), instance)

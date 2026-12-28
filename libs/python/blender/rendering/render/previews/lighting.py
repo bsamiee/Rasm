@@ -6,6 +6,8 @@ from functools import partial
 import bpy
 from expression.extra.result import catch
 import msgspec
+from rasm.nodes.expressions.values import Expr, Input
+from rasm.nodes.groups.graphs import Graph
 
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.paths import RnaPath
@@ -13,8 +15,6 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.images import load_image
 from rasm.lights.worlds.shaders import shaders
-from rasm.nodes.expressions.terms import Expr, Term
-from rasm.nodes.graphs.topology import Graph
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import NonNegative
 from rasm.records.structs import Case
@@ -48,7 +48,7 @@ class PreviewLighting(msgspec.Struct, frozen=True, kw_only=True):
     def prepared(self) -> Outcome[tuple[Graph, tuple[bpy.types.Image, ...]]]:
         """Builds the world graph over its actual studio image or flat white backdrop."""
 
-        def graphed(color: Term, images: tuple[bpy.types.Image, ...]) -> Outcome[tuple[Graph, tuple[bpy.types.Image, ...]]]:
+        def graphed(color: Input, images: tuple[bpy.types.Image, ...]) -> Outcome[tuple[Graph, tuple[bpy.types.Image, ...]]]:
             return shaders(Expr(kind=bpy.types.ShaderNodeBackground, inputs=(("Color", color), ("Strength", self.strength)), socket="Background")).map(lambda graph: (graph, images))
 
         match self.ambient:

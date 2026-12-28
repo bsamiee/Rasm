@@ -12,6 +12,11 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import Block
 import msgspec
 import numpy
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.groups.graphs import Graph, Node
+from rasm.nodes.interfaces.panels import Interface
+from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
@@ -32,15 +37,8 @@ from rasm.editors.interface.forms import Form
 from rasm.editors.interface.items import Content, Layout
 from rasm.editors.interface.panels import Panel
 from rasm.editors.interface.presets import PresetList
-from rasm.nodes.expressions.lowering import lower_expressions
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr
-from rasm.nodes.graphs.groups import build_group
-from rasm.nodes.graphs.topology import Graph, Node, NodeGroup
-from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.trees.ownership import owned
-from rasm.nodes.trees.reconciliation import install_group, reconcile_tree
+from rasm.nodes.interfaces.sockets import Socket
+from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.sampling.noise import rng
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -103,7 +101,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
         return sources(scene, layer, rendered, source, self.routing.struct(layer), Role[self.layers.struct(layer).role], self.lobe, flags)
 
     def _graph(self, scene: bpy.types.Scene, tree: Option[bpy.types.NodeTree], path: Outcome[OutputPath], flags: PassFlags) -> Outcome[NodeGroup]:
-        held = tree.map(lambda found: owned(found, self.addon.manifest.id)).default_value({})
+        held = tree.map(lambda found: KeyedTree.of(found, self.addon.manifest.id).nodes).default_value({})
         keys = {layer.name: f"layer_{index}" for index, layer in enumerate(used(scene))}
 
         def frame(layer: bpy.types.ViewLayer, source: bpy.types.CompositorNodeRLayers) -> Outcome[Graph]:
@@ -118,7 +116,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
             return (
                 sources(scene, layer, rendered, source, routing, Role[tag.role], self.lobe, flags)
                 .bind(placed)
-                .bind(lambda files: lower_expressions(bpy.types.CompositorNodeTree, rendered, *files))
+                .bind(lambda files: Graph.of(bpy.types.CompositorNodeTree, rendered, *files))
                 .map(
                     lambda graph: msgspec.structs.replace(
                         graph,
@@ -131,7 +129,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
             )
 
         def grouped(frames: tuple[Graph, ...]) -> Outcome[NodeGroup]:
-            return build_group(
+            return NodeGroup.of(
                 RoutingRow.ownership.key,
                 Interface(outputs=(Socket(key="result", name="Image", kind=bpy.types.NodeSocketColor),), inputs=(Socket(key="image", kind=bpy.types.NodeSocketColor),)),
                 {"result": group_input("image", bpy.types.NodeSocketColor)},
@@ -161,7 +159,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
                 .bind(lambda _: self._graph(scene, held, path, flags))
                 .bind(
                     lambda group: held.map(lambda tree: reconcile_tree(group, tree, self.addon.manifest.id)).default_with(
-                        lambda: install_group(group, self.addon.manifest.id, of=Some(scene)).map(lambda _: True)
+                        lambda: group.install(self.addon.manifest.id, of=Some(scene)).map(lambda _: True)
                     )
                 )
             )
@@ -248,7 +246,7 @@ class RoutingRow(msgspec.Struct, frozen=True):
             node_files(scene, node, frame, addon.manifest.id, animation)
             for tree in nested(trees, muted=False)
             if self.ownership.tag(addon.manifest.id, tree).is_some()
-            for node in owned(tree, addon.manifest.id).values()
+            for node in KeyedTree.of(tree, addon.manifest.id).nodes.values()
             if isinstance(node, bpy.types.CompositorNodeOutputFile) and not node.mute
         ).map(lambda groups: tuple(itertools.chain.from_iterable(groups)))
 
@@ -328,7 +326,9 @@ def unlisted(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[FileSock
         taken = {row.name for row in routing.routing.struct(layer).files}
 
         def from_tree(tree: bpy.types.NodeTree) -> Outcome[tuple[FileSocket, ...]]:
-            source = next((node for node in owned(tree, addon.manifest.id).values() if isinstance(node, bpy.types.CompositorNodeRLayers) and node.scene == scene and node.layer == layer.name), None)
+            source = next(
+                (node for node in KeyedTree.of(tree, addon.manifest.id).nodes.values() if isinstance(node, bpy.types.CompositorNodeRLayers) and node.scene == scene and node.layer == layer.name), None
+            )
             return (
                 routing.sources_for(scene, layer, render_layer(scene, layer.name), source, PassFlags.of()).map(lambda found: tuple(socket for socket in found if socket.name not in taken))
                 if source is not None

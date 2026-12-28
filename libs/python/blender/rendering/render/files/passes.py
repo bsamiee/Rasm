@@ -9,18 +9,17 @@ from typing import Annotated, Final, Literal
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, set_alpha
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES
 
 from rasm.addons.settings.attachments import Attachment
-from rasm.compositing.color.transforms import with_alpha
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_flag, enum_items
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import PropertyCollection
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.expressions.terms import Expr, rgba, xyz
-from rasm.nodes.graphs.topology import NodeGroup
-from rasm.nodes.interfaces.sockets import base_socket, DATA_TYPES
 from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
@@ -129,7 +128,7 @@ def turned(vector: Expr, axes: tuple[Axis, Axis, Axis], camera: Option[bpy.types
         )
     ).default_value(vector)
     names: Mapping[int, Literal["X", "Y", "Z"]] = {1: "X", 2: "Y", 3: "Z"}
-    return rotated if axes == (1, 2, 3) else xyz(*(-rotated[names[-axis]] if axis < 0 else rotated[names[axis]] for axis in axes))
+    return rotated if axes == (1, 2, 3) else combine_xyz(*(-rotated[names[-axis]] if axis < 0 else rotated[names[axis]] for axis in axes))
 
 
 def sources(
@@ -169,7 +168,7 @@ def sources(
             case VectorSpace() as space, True:
                 return Ok(turned(read, NUKE_AXES[space], NOTHING))
             case None, True if name == "Vector":
-                return Ok(rgba(read["Blue"], read["Alpha"], read["Red"], read["Green"]))
+                return Ok(combine_color(read["Blue"], read["Alpha"], read["Red"], read["Green"]))
             case _:
                 return Ok(read)
 
@@ -213,7 +212,7 @@ def sources(
         ).map(
             lambda covers: (
                 sourced(
-                    with_alpha(functools.reduce(Expr.__add__, (cover * (*color, 1.0) for cover, color in covers)), functools.reduce(Expr.__add__, (cover for cover, _ in covers))),
+                    set_alpha(functools.reduce(Expr.__add__, (cover * (*color, 1.0) for cover, color in covers)), functools.reduce(Expr.__add__, (cover for cover, _ in covers))),
                     key(type(entity), entity.name),
                     name,
                     bpy.types.NodeSocketColor,

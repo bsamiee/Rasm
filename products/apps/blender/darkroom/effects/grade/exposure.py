@@ -10,6 +10,9 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.nodes.expressions.values import Expr, Input, math
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -24,11 +27,8 @@ from rasm.datablocks.evaluation.depsgraph import evaluate_frames, SceneFrame
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, path_from_id
-from rasm.nodes.expressions.terms import Expr, Input, math, Term
 from rasm.nodes.expressions.textures import Noise
-from rasm.nodes.interfaces.keys import InterfaceKeys
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.records import item_key
+from rasm.nodes.interfaces.sockets import Socket
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.processors import Stops
 from rasm.rasters.files.images import ImageFile
@@ -88,7 +88,7 @@ class Levels(CompositorRecord, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def exposed(color: Term, stops: Term) -> Expr:
+def exposed(color: Input, stops: Input) -> Expr:
     """Scales RGB by two to the stops through the Exposure node, alpha unchanged."""
     return Expr(kind=bpy.types.CompositorNodeExposure, inputs=(("Image", color), ("Exposure", stops)), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
@@ -99,7 +99,7 @@ def _products(
     keys = (item_key(Exposure.stops), path_key(BLEND, OPACITY))
 
     def samples(entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[tuple[float, ...], ...]]:
-        return InterfaceKeys.of_owner(entry, addon.manifest.id).bind(
+        return KeyedTree.used_by(entry, addon.manifest.id).bind(
             lambda interface: accumulated((*(interface.bound(entry, key).bind(lambda owner: read(owner, ("value",))) for key in keys), read(entry, (enabled.value,))))
         )
 

@@ -11,6 +11,7 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
+from rasm.nodes.trees.sockets import interface_sockets
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Startup
@@ -20,7 +21,6 @@ from rasm.compositing.effects.inputs import interface_input, read_value
 from rasm.compositing.sequencer.strips import sequencer_compositor_groups
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.nodes.interfaces.sockets import interface_sockets
 from rasm.nodes.trees.writes import written_member
 from rasm.rasters.color.processors import called, space_processor
 from rasm.records.faults import accumulated, completed, converted_value, Outcome

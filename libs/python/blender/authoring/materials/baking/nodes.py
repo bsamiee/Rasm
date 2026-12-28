@@ -13,6 +13,7 @@ from mathutils import Color
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.nodes.expressions.values import Expr, Input, vector_math, vector_rotate
 
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.units import length_scale
@@ -26,7 +27,6 @@ from rasm.materials.surfaces.anisotropy import geometry_normal
 from rasm.materials.surfaces.closures import openpbr_role, openpbr_term, PRINCIPLED_INPUTS, stock_default
 from rasm.materials.surfaces.inputs import arithmetic, product
 from rasm.materials.surfaces.normals import tangent_normal
-from rasm.nodes.expressions.terms import Expr, rotated, Scalar, Term, vector
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.textures.materials.derived import height_slope
@@ -89,12 +89,12 @@ def bake_nodes(context: bpy.types.Context, domain: SurfaceDomain, /, *, white_lu
     shaders = tuple(tree for tree in trees if isinstance(tree, bpy.types.ShaderNodeTree))
     values = partial(_values, domain.uv_map)
 
-    def surveyed(closure: bpy.types.Node, /) -> Outcome[dict[str, Term]]:
+    def surveyed(closure: bpy.types.Node, /) -> Outcome[dict[str, Input]]:
         inputs, _ = closure_inputs(closure)
         stated = values(closure, inputs)
         return Error(Fault.of(Reason.OUTSIDE, closure.id_data, closure.bl_idname, member="closures that state a surface")) if stated is None else Ok(stated)
 
-    def baked(held: Listing, closures: tuple[dict[str, Term], ...], /) -> Outcome[MaterialMaps]:
+    def baked(held: Listing, closures: tuple[dict[str, Input], ...], /) -> Outcome[MaterialMaps]:
         slots = domain.receiver.material_slots
         unknown = not slots or any(slot.material is None for slot in slots) or any(isinstance(node, bpy.types.ShaderNodeAddShader) for tree in shaders for node in tree.nodes)
         uniform, lanes = _planned(closures, unknown=unknown)
@@ -102,7 +102,7 @@ def bake_nodes(context: bpy.types.Context, domain: SurfaceDomain, /, *, white_lu
         target = Bake(image=(columns, rows), clear=True, margin=0, displaced=False)
         packs = tuple(batched(lanes, 3))
 
-        def shown(pack: tuple[_Lane, ...], closure: bpy.types.Node, inputs: Mapping[str, Term], /) -> tuple[Scalar, Scalar, Scalar]:
+        def shown(pack: tuple[_Lane, ...], closure: bpy.types.Node, inputs: Mapping[str, Input], /) -> tuple[Input[float], Input[float], Input[float]]:
             stated = values(closure, inputs) or {}
             first, second, third = (*(_weighed(stated, lane) for lane in pack), 0.0, 0.0)[:3]
             return first, second, third
@@ -158,7 +158,7 @@ def _evaluated(scope: ExitStack, context: bpy.types.Context, receiver: bpy.types
 # --- [CLOSURES]
 
 
-def _values(uv_map: str, closure: bpy.types.Node, inputs: Mapping[str, Term], /) -> dict[str, Term] | None:
+def _values(uv_map: str, closure: bpy.types.Node, inputs: Mapping[str, Input], /) -> dict[str, Input] | None:
     """States a closure in OpenPBR terms, those it leaves alone missing, or `None` for one no surface property describes.
 
     `body` is 1 for a closure that covers what lies behind it, and `clear` the share it lets through.
@@ -168,7 +168,7 @@ def _values(uv_map: str, closure: bpy.types.Node, inputs: Mapping[str, Term], /)
     """
     read = inputs.get
     color, rough, bent = read("Color"), read("Roughness"), {"Normal": read("Normal")}
-    matte: dict[str, Term] = {_BODY: 1.0, "specular_weight": 0.0}
+    matte: dict[str, Input] = {_BODY: 1.0, "specular_weight": 0.0}
     match closure:
         case bpy.types.ShaderNodeBsdfOpenPBR():
             stated = {openpbr_term(name): term for name, term in inputs.items()}
@@ -223,25 +223,25 @@ def _values(uv_map: str, closure: bpy.types.Node, inputs: Mapping[str, Term], /)
             return None
 
 
-def _brushed(uv_map: str, inputs: Mapping[str, Term], /) -> dict[str, Term]:
+def _brushed(uv_map: str, inputs: Mapping[str, Input], /) -> dict[str, Input]:
     """Roughness and stretch of a closure that states its anisotropy as Blender's glossy ones do."""
     amount = _scaled(inputs.get("Anisotropy"), 0.9)
     return {"specular_roughness": _widened(_scalar(inputs.get("Roughness")), amount), **_stretched(uv_map, amount, inputs.get("Tangent"), inputs.get("Rotation"))}
 
 
-def _filmed(inputs: Mapping[str, Term], /) -> dict[str, Term]:
+def _filmed(inputs: Mapping[str, Input], /) -> dict[str, Input]:
     """Film of a closure that states its thickness in nanometers and has one wherever that is above 0."""
     thickness = _scaled(inputs.get("Thin Film Thickness", 0.0), 0.001)
     present = float(thickness > 0.0) if isinstance(thickness, int | float) else arithmetic("GREATER_THAN", _scalar(thickness), 0.0)
     return {"thin_film_weight": present, "thin_film_thickness": thickness, "thin_film_ior": inputs.get("Thin Film IOR")}
 
 
-def _dispersed(stated: Mapping[str, Term], /) -> Scalar:
+def _dispersed(stated: Mapping[str, Input], /) -> Input[float]:
     """Reciprocal of the Abbe number."""
     return arithmetic("DIVIDE", _scalar(stated.get("transmission_dispersion_scale", 0.0)), _scalar(stated.get("transmission_dispersion_abbe_number", 20.0)))
 
 
-def _scalar(term: Term, /) -> Scalar:
+def _scalar(term: Input, /) -> Input[float]:
     """One number of a term, that of its first lane where it holds several."""
     match term:
         case tuple() | Expr(socket_type=bpy.types.NodeSocketColor | bpy.types.NodeSocketVector):
@@ -254,7 +254,7 @@ def _scalar(term: Term, /) -> Scalar:
             return 0.0
 
 
-def _lane(term: Term, index: int, /) -> Scalar:
+def _lane(term: Input, index: int, /) -> Input[float]:
     match term:
         case tuple():
             return float(term[index])
@@ -266,7 +266,7 @@ def _lane(term: Term, index: int, /) -> Scalar:
             return _scalar(term)
 
 
-def _scaled(term: Term, factor: Term, /) -> Term:
+def _scaled(term: Input, factor: Input, /) -> Input:
     """Scales a number or three lanes by one factor, `None` for a missing term."""
     if term is None:
         return None
@@ -275,17 +275,17 @@ def _scaled(term: Term, factor: Term, /) -> Term:
         case tuple() if isinstance(scale, int | float):
             return tuple(float(lane) * scale for lane in term[:3])
         case tuple():
-            return vector("SCALE", tuple(term[:3]), scale)
+            return vector_math("SCALE", tuple(term[:3]), scale)
         case Expr(socket_type=kind) if kind in {bpy.types.NodeSocketColor, bpy.types.NodeSocketVector}:
-            return vector("SCALE", term, scale)
+            return vector_math("SCALE", term, scale)
         case _:
             return product(_scalar(term), scale)
 
 
-def _reflectance(ior: Term, extinction: Term, /) -> Term:
+def _reflectance(ior: Input, extinction: Input, /) -> Input:
     """Color of a conductor head-on from its complex index of refraction in each band."""
 
-    def band(index: int, /) -> Scalar:
+    def band(index: int, /) -> Input[float]:
         n, k = _lane(ior, index), _lane(extinction, index)
         absorbed = arithmetic("MULTIPLY", k, k)
         away, toward = (arithmetic("ADD", arithmetic("POWER", arithmetic(step, n, 1.0), 2.0), absorbed) for step in ("SUBTRACT", "ADD"))
@@ -299,7 +299,7 @@ def _reflectance(ior: Term, extinction: Term, /) -> Term:
     )
 
 
-def _widened(roughness: Scalar, anisotropy: Term, /) -> Scalar:
+def _widened(roughness: Input[float], anisotropy: Input, /) -> Input[float]:
     """Roughness by the mean of both squared widths, from one that states their product."""
     amount = _scalar(anisotropy)
     if amount == 0.0:
@@ -309,7 +309,7 @@ def _widened(roughness: Scalar, anisotropy: Term, /) -> Scalar:
     return arithmetic("MULTIPLY", roughness, arithmetic("POWER", spread, 0.25))
 
 
-def _stretched(uv_map: str, anisotropy: Term, tangent: Term, turns: Term, /) -> dict[str, Term]:
+def _stretched(uv_map: str, anisotropy: Input, tangent: Input, turns: Input, /) -> dict[str, Input]:
     """Stretch of a highlight as a vector at twice its angle in the UV frame, along U where nothing states a tangent."""
     amount = _scalar(anisotropy)
     if amount == 0.0:
@@ -319,13 +319,13 @@ def _stretched(uv_map: str, anisotropy: Term, tangent: Term, turns: Term, /) -> 
         angle = 2.0 * tau * turned
         return {_STRETCH: _paired(product(amount, float(numpy.cos(angle))), product(amount, float(numpy.sin(angle))))}
     u, v, _ = _frame(uv_map)
-    axis = rotated(u if tangent is None else tangent, arithmetic("MULTIPLY", turned, tau), geometry_normal())
-    along, up = vector("DOT_PRODUCT", axis, u), vector("DOT_PRODUCT", axis, v)
+    axis = vector_rotate(u if tangent is None else tangent, arithmetic("MULTIPLY", turned, tau), geometry_normal())
+    along, up = vector_math("DOT_PRODUCT", axis, u), vector_math("DOT_PRODUCT", axis, v)
     angle = arithmetic("MULTIPLY", 2.0, arithmetic("ARCTAN2", up, along))
     return {_STRETCH: _paired(product(amount, arithmetic("COSINE", angle)), product(amount, arithmetic("SINE", angle)))}
 
 
-def _paired(first: Scalar, second: Scalar, /) -> Term:
+def _paired(first: Input[float], second: Input[float], /) -> Input:
     if isinstance(first, int | float) and isinstance(second, int | float):
         return float(first), float(second)
     return Expr(kind=bpy.types.ShaderNodeCombineXYZ, inputs=(("X", first), ("Y", second)), socket=0, socket_type=bpy.types.NodeSocketVector)
@@ -336,14 +336,14 @@ def _frame(uv_map: str, /) -> tuple[Expr, Expr, Expr]:
     return tangent_normal((1.0, 0.0, 0.0), uv_map=uv_map, signed=True), tangent_normal((0.0, 1.0, 0.0), uv_map=uv_map, signed=True), geometry_normal()
 
 
-def _tilted(uv_map: str, normals: Mapping[str, Term], /) -> dict[str, Term]:
+def _tilted(uv_map: str, normals: Mapping[str, Input], /) -> dict[str, Input]:
     """States shading normals in the UV frame, straight out where nothing tilts them."""
     names = {"Normal": _NORMAL, "Coat Normal": _COAT_NORMAL}
 
-    def local(normal: Term, /) -> Term:
+    def local(normal: Input, /) -> Input:
         if normal is None:
             return 0.0, 0.0, 1.0
-        x, y, z = (vector("DOT_PRODUCT", normal, axis) for axis in _frame(uv_map))
+        x, y, z = (vector_math("DOT_PRODUCT", normal, axis) for axis in _frame(uv_map))
         return Expr(kind=bpy.types.ShaderNodeCombineXYZ, inputs=(("X", x), ("Y", y), ("Z", z)), socket=0, socket_type=bpy.types.NodeSocketVector)
 
     return {names[name]: local(normal) for name, normal in normals.items()}
@@ -352,7 +352,7 @@ def _tilted(uv_map: str, normals: Mapping[str, Term], /) -> dict[str, Term]:
 # --- [LANES]
 
 
-def _weighed(stated: Mapping[str, Term], lane: _Lane, /) -> Scalar:
+def _weighed(stated: Mapping[str, Input], lane: _Lane, /) -> Input[float]:
     """Value of one lane times the area its lobe covers, or that area alone for a lane without a value."""
     lobe, name, index = lane
     if lobe == _CLEAR:
@@ -362,7 +362,7 @@ def _weighed(stated: Mapping[str, Term], lane: _Lane, /) -> Scalar:
     return area if name is None else product(area, _value(stated, name, index))
 
 
-def _value(stated: Mapping[str, Term], name: str, index: int, /) -> Scalar:
+def _value(stated: Mapping[str, Input], name: str, index: int, /) -> Input[float]:
     term = stated.get(name)
     if term is None:
         term = {_NORMAL: (0.0, 0.0, 1.0), _COAT_NORMAL: (0.0, 0.0, 1.0), _STRETCH: (0.0, 0.0), "subsurface_reach": (0.0, 0.0, 0.0), "dispersion": 0.0}.get(name)
@@ -370,7 +370,7 @@ def _value(stated: Mapping[str, Term], name: str, index: int, /) -> Scalar:
     return value if name not in _POWERS else arithmetic("POWER", value, _POWERS[name])
 
 
-def _planned(closures: tuple[dict[str, Term], ...], /, *, unknown: bool) -> tuple[dict[_Lane, Plane | float], tuple[_Lane, ...]]:
+def _planned(closures: tuple[dict[str, Input], ...], /, *, unknown: bool) -> tuple[dict[_Lane, Plane | float], tuple[_Lane, ...]]:
     """Tells the lanes every closure agrees on from those that need a bake, leaving out lobes no closure has. `unknown` says closures add up or are not all here, so agreement proves nothing.
 
     Returns:

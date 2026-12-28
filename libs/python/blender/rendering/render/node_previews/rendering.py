@@ -10,6 +10,10 @@ from expression import NOTHING, Ok, option, Some
 from expression.extra.result import catch
 from mathutils import Vector
 import msgspec
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.groups.graphs import Graph
+from rasm.nodes.settings.contents import Members
+from rasm.nodes.trees.sockets import socket_at
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import BlenderReason, bpy_call
@@ -17,12 +21,8 @@ from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import assigned, written
 from rasm.materials.overrides import Clay, shaded
-from rasm.nodes.expressions.lowering import lower_expressions
-from rasm.nodes.expressions.terms import Expr
-from rasm.nodes.graphs.topology import Graph, Members
-from rasm.nodes.interfaces.sockets import socket_at
-from rasm.nodes.trees.editing import active_output, created, group_set, group_tree, tree_of
-from rasm.nodes.trees.links import endpoints, linked_sockets
+from rasm.nodes.trees.editing import active_output, group_tree, new_node, set_group_tree, tree_of
+from rasm.nodes.trees.links import endpoints, new_link
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.capture.results import intermediate
@@ -93,7 +93,7 @@ def _swatched(addon: Addon, target: PreviewTarget) -> Outcome[bpy.types.Material
         )
         field = Expr(kind=type(source), inputs=inputs, members=own, socket=target.socket, key=Some("field"))
         emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", field),), socket="Emission", key=Some("emission"))
-        return lower_expressions(
+        return Graph.of(
             bpy.types.ShaderNodeTree,
             Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", emission),), members={"target": "ALL"}, key=Some("output")),
             *(Expr(kind=bpy.types.ShaderNodeOutputAOV, inputs=(("Value", field),), members={"aov_name": name}, key=Some("aov")) for name in aov.to_list()),
@@ -111,12 +111,12 @@ def _clayed(addon: Addon, copies: ExitStack, target: PreviewTarget) -> Outcome[b
     def material_set(group: bpy.types.NodeTree, upstream: bpy.types.NodeSocket, material: bpy.types.Material) -> Outcome[None]:
         def connected(output: bpy.types.NodeGroupOutput, node: bpy.types.Node) -> Outcome[None]:
             return accumulated((
-                socket_at(node.inputs, "Geometry").bind(lambda socket: linked_sockets(group, upstream, socket)),
-                socket_at(node.outputs, "Geometry").bind(lambda socket: linked_sockets(group, socket, output.inputs[0])),
+                socket_at(node.inputs, "Geometry").bind(lambda socket: new_link(group, upstream, socket)),
+                socket_at(node.outputs, "Geometry").bind(lambda socket: new_link(group, socket, output.inputs[0])),
                 socket_at(node.inputs, "Material").bind(lambda socket: written(socket, ("default_value",), material)),
             )).map(lambda _: None)
 
-        return combined(active_output(group), created(group, bpy.types.GeometryNodeSetMaterial)).bind(connected)
+        return combined(active_output(group), new_node(group, bpy.types.GeometryNodeSetMaterial)).bind(connected)
 
     def prepared(copied: bpy.types.Object, group: bpy.types.NodeTree, material: bpy.types.Material) -> Outcome[bpy.types.Object]:
         modifiers = copied.modifiers
@@ -142,7 +142,7 @@ def _exposed(addon: Addon, copies: ExitStack, target: PreviewTarget, root: bpy.t
                 group_tree(node)
                 .to_result_with(partial(Fault.of, Reason.ABSENT, node, member=bpy.types.NodeTree))
                 .bind(lambda inner: _copied(addon, inner, copies))
-                .bind(lambda inner: group_set(node, inner).map(lambda _: (inner, (node, *parents))))
+                .bind(lambda inner: set_group_tree(node, inner).map(lambda _: (inner, (node, *parents))))
             )
 
         return _node(tree, name).bind(entered)
@@ -152,7 +152,7 @@ def _exposed(addon: Addon, copies: ExitStack, target: PreviewTarget, root: bpy.t
             return (
                 active_output(tree)
                 .bind(lambda output: socket_at(output.inputs, "__extend__"))
-                .bind(lambda socket: linked_sockets(tree, source, socket, handle_dynamic_sockets=True))
+                .bind(lambda socket: new_link(tree, source, socket, handle_dynamic_sockets=True))
                 .bind(lambda link: socket_at(parent.outputs, endpoints(link)[3].identifier))
             )
 

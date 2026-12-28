@@ -6,11 +6,11 @@ from typing import Self
 
 import bpy
 import msgspec
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
 
 from rasm.materials.surfaces.closures import Bsdf, bsdf_inputs, bsdf_socket, input_value, socket_name
 from rasm.materials.surfaces.inputs import product, unit_factor, value_or
 from rasm.materials.surfaces.normals import tangent_normal, uv_frame
-from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, Term, vector, xyz
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -18,14 +18,14 @@ from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, Ter
 class Orientation(msgspec.Struct, frozen=True):
     """Signed GGX stretch with double-angle UV moments or an explicit world tangent."""
 
-    cosine: Scalar
-    sine: Scalar
-    stretch: Scalar = 1.0
-    rotation_turns: Scalar = 0.0
-    tangent: Term = None
+    cosine: Input[float]
+    sine: Input[float]
+    stretch: Input[float] = 1.0
+    rotation_turns: Input[float] = 0.0
+    tangent: Input = None
 
     @classmethod
-    def from_tangent(cls, tangent: Term, stretch: Scalar, /, *, rotation_turns: Scalar = 0.0) -> Self:
+    def from_tangent(cls, tangent: Input, stretch: Input[float], /, *, rotation_turns: Input[float] = 0.0) -> Self:
         """Sets the primary axis in world space, with negative stretch swapping the two widths."""
         return cls(1.0, 0.0, stretch, rotation_turns, tangent)
 
@@ -33,15 +33,15 @@ class Orientation(msgspec.Struct, frozen=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def aspect_fit(energy: Term, ratio: Term, /) -> tuple[Expr, Expr]:
+def aspect_fit(energy: Input, ratio: Input, /) -> tuple[Expr, Expr]:
     """Fit roughness and anisotropy to the energy and aspect ratio of a GGX lobe."""
     aspect = math("MAXIMUM", 0.1, ratio)
     return (math("MULTIPLY", energy, (2.0 * aspect) / (1.0 + aspect**2.0)) ** 0.25, (1.0 - aspect) / 0.9)
 
 
 def lobe_inputs(
-    names: Mapping[str, str], kind: Bsdf, native: Mapping[str, Term], uv_map: str, orientation: Orientation | None, variance: Scalar | None, normal: Term, prefix: str, /
-) -> dict[str, Term]:
+    names: Mapping[str, str], kind: Bsdf, native: Mapping[str, Input], uv_map: str, orientation: Orientation | None, variance: Input[float] | None, normal: Input, prefix: str, /
+) -> dict[str, Input]:
     """Project the tangent onto the surface and broaden the lobe by its slope variance."""
     rough, anisotropy, tangent = (names[prefix + name] for name in ("roughness", "anisotropy", "tangent"))
     socket = socket_name(kind, rough)
@@ -66,7 +66,7 @@ def lobe_inputs(
         case Orientation(cosine=cosine, sine=sine, stretch=stretch, tangent=axis, rotation_turns=turns):
             x = stretch if cosine == 1.0 else math("MULTIPLY", cosine, stretch)
             y = 0.0 if sine == 0.0 else math("MULTIPLY", sine, stretch)
-            magnitude = math("ABSOLUTE", x) if y == 0.0 else vector("LENGTH", xyz(x, y))
+            magnitude = math("ABSOLUTE", x) if y == 0.0 else vector_math("LENGTH", combine_xyz(x, y))
             aspect = 1.0 - unit_factor(magnitude)
             major, minor = moment / math("MAXIMUM", moment, aspect), moment * aspect
             angle = math("MULTIPLY_ADD", turns, tau, 0.5 * math("ARCTAN2", y, x))
@@ -81,20 +81,20 @@ def lobe_inputs(
     return bsdf_inputs(kind, ((rough, fitted), (anisotropy, amount), (tangent, _project(axis, value_or(normal, geometry)))))
 
 
-def _project(axis: Term, normal: Term, /) -> Expr:
-    return vector("NORMALIZE", vector("CROSS_PRODUCT", normal, vector("CROSS_PRODUCT", axis, normal)))
+def _project(axis: Input, normal: Input, /) -> Expr:
+    return vector_math("NORMALIZE", vector_math("CROSS_PRODUCT", normal, vector_math("CROSS_PRODUCT", axis, normal)))
 
 
-def _oriented_axis(uv_map: str, tangent: Term, angle: Expr, geometry: Expr, /) -> Expr:
-    axis = mixed(abs(geometry["Z"]) < 0.9, (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+def _oriented_axis(uv_map: str, tangent: Input, angle: Expr, geometry: Expr, /) -> Expr:
+    axis = mix(abs(geometry["Z"]) < 0.9, (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
     base = _project(value_or(tangent, axis), geometry)
-    turned = rotated(base, angle, geometry)
+    turned = vector_rotate(base, angle, geometry)
     if tangent is not None:
         return turned
 
-    chart = tangent_normal(xyz(math("COSINE", angle), math("SINE", angle)), uv_map=uv_map, base="DISPLACED", signed=True)
+    chart = tangent_normal(combine_xyz(math("COSINE", angle), math("SINE", angle)), uv_map=uv_map, base="DISPLACED", signed=True)
     _, chart_tangent = uv_frame(uv_map)
-    return mixed(vector("LENGTH", chart_tangent) > 0.0, turned, chart)
+    return mix(vector_math("LENGTH", chart_tangent) > 0.0, turned, chart)
 
 
 def geometry_normal() -> Expr:

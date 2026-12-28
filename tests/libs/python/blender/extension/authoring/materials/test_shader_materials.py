@@ -11,6 +11,9 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import pytest
+from rasm.nodes.expressions.values import Input
+from rasm.nodes.groups.functions import node_group
+from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.scenes import emission_plane
@@ -29,10 +32,7 @@ from rasm.materials.surfaces.outputs import install_surface
 from rasm.materials.texture_maps.sets import Textured
 from rasm.materials.weathering.deposition import deposition
 from rasm.materials.weathering.runoff import runoff
-from rasm.nodes.expressions.terms import Scalar, Term
-from rasm.nodes.geometry.modifiers import attach_modifier, execute_tool
-from rasm.nodes.graphs.groups import grouped
-from rasm.nodes.interfaces.keys import InterfaceKeys
+from rasm.nodes.geometry.modifiers import attach_modifier, run_node_tool
 from rasm.nodes.trees.editing import tree_of
 from rasm.testing.outcomes import settled
 from rasm.testing.shaders import material_listing
@@ -47,7 +47,7 @@ type Receiver = tuple[bpy.types.Object, bpy.types.Material, bpy.types.MeshUVLoop
 class _Cut(msgspec.Struct, frozen=True, kw_only=True):
     """Depth of a cut below the surface."""
 
-    depth_m: Scalar = 0.0
+    depth_m: Input[float] = 0.0
 
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -323,16 +323,16 @@ def test_bake_reads_named_uv_and_restores_shared_material(scene: bpy.types.Scene
 def test_bake_resolves_signed_output_after_artist_renames_a_shared_panel_key(addon: Addon, receiver_uv: Receiver) -> None:
     """Bake a signed field through native identifiers after its display name changes."""
 
-    @grouped(kind=bpy.types.ShaderNodeTree)
-    def cut(height_m: _Cut) -> dict[str, Term]:
+    @node_group(bpy.types.ShaderNodeTree)
+    def cut(height_m: _Cut) -> dict[str, Input]:
         return SurfaceFields(height_m=height_m.depth_m).outputs(1.0)
 
     receiver, material, uv = receiver_uv
     depth = -0.01425
     tree = settled(tree_of(settled(install_surface(material, cut(_Cut(depth_m=depth)), addon.manifest.id))))
     group = next(node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeGroup))
-    keys = settled(InterfaceKeys.of_node(group, addon.manifest.id))
-    settled(keys.socket("height_m", side="OUTPUT")).name = "Wear"
+    keys = settled(KeyedTree.used_by(group, addon.manifest.id))
+    settled(keys.interface_socket("height_m", side="OUTPUT")).name = "Wear"
     maps = settled(bake_maps(bpy.context, receiver, {"height_m": Bake(image=(26, 13))}, uv_map=uv.name, namespace=addon.manifest.id, groups={material: group}))
     numpy.testing.assert_allclose(settled(read_pixels(maps["height_m"]))[..., :3], depth)
 
@@ -435,7 +435,7 @@ def test_deposited_mask_stays_on_receiver(addon: Addon, linked: Callable[[bpy.ty
 
     assert samples() == pytest.approx((0.0, 0.5, 0.5, 0.0))
     with bpy.context.temp_override(active_object=wall, object=wall, selected_objects=[wall], selected_editable_objects=[wall]):
-        settled(execute_tool(tree, addon.manifest.id, setup | {"attribute": "deposit"}))
+        settled(run_node_tool(tree, addon.manifest.id, setup | {"attribute": "deposit"}))
     shield.location.z = 1.0
     assert samples() == pytest.approx((0.5,) * 4)
     wall.location.x = 8.0

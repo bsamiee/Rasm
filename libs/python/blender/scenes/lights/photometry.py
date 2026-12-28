@@ -4,6 +4,9 @@ from typing import TYPE_CHECKING
 
 import bpy
 from expression import Ok
+from rasm.nodes.expressions.values import Expr, Input
+from rasm.nodes.groups.graphs import Graph
+from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.rna.definitions import redeclared
@@ -12,10 +15,7 @@ from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.lighting_design.rigs.emitters import Area, Point, Spot, Sun
 from rasm.lighting_design.rigs.placement import PlacedLight
-from rasm.nodes.expressions.lowering import lower_expressions
-from rasm.nodes.expressions.terms import Expr, Term
 from rasm.nodes.trees.editing import tree_of
-from rasm.nodes.trees.ownership import owned
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import Outcome
 
@@ -56,16 +56,16 @@ def emitted(placement: PlacedLight, power: float) -> tuple["rna_enums.LightTypeI
 def ies_reconciled(light: bpy.types.Light, profile: str | None, addon: Addon, /) -> Outcome[None]:
     """Applies an IES profile or restores white emission in an owned light node tree."""
 
-    def configured(tree: bpy.types.NodeTree, strength: Term, /) -> Outcome[None]:
+    def configured(tree: bpy.types.NodeTree, strength: Input, /) -> Outcome[None]:
         emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", strength)), socket="Emission")
         output = Expr(kind=bpy.types.ShaderNodeOutputLight, inputs=(("Surface", emission),), members={"is_active_output": True})
-        return lower_expressions(bpy.types.ShaderNodeTree, output).bind(lambda graph: reconcile_tree(graph, tree, addon.manifest.id)).map(lambda _: None)
+        return Graph.of(bpy.types.ShaderNodeTree, output).bind(lambda graph: reconcile_tree(graph, tree, addon.manifest.id)).map(lambda _: None)
 
     if profile is not None and profile:
         ies = Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac")
         return tree_of(light).bind(lambda tree: configured(tree, ies))
     tree = light.node_tree
-    return configured(tree, 1.0) if tree is not None and owned(tree, addon.manifest.id) else Ok(None)
+    return configured(tree, 1.0) if tree is not None and KeyedTree.of(tree, addon.manifest.id).nodes else Ok(None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

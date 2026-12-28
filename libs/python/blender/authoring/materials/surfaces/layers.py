@@ -5,10 +5,11 @@ from functools import reduce
 from itertools import accumulate, starmap
 from typing import Final
 
+from rasm.nodes.expressions.simplification import simplified
+from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
+
 from rasm.materials.surfaces.closures import Bsdf, bsdf_socket, stock_default
 from rasm.materials.surfaces.inputs import arithmetic, product
-from rasm.nodes.expressions.lowering import folded
-from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -17,29 +18,29 @@ _SHARES: Final[Mapping[str, str]] = {"coat": "coat_weight", "film": "film_weight
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def mix_terms(factor: Scalar, first: Term, second: Term, /) -> Term:
+def mix_terms(factor: Input[float], first: Input, second: Input, /) -> Input:
     """Blends shader terms, equal ones, an end of the range and literals needing no node."""
-    return folded(mixed(factor, first, second))
+    return simplified(mix(factor, first, second))
 
 
-def layered[T](blend: Callable[[Scalar, T, T], T], factors: tuple[Scalar, ...], terms: tuple[T, ...], /) -> T:
+def layered[T](blend: Callable[[Input[float], T, T], T], factors: tuple[Input[float], ...], terms: tuple[T, ...], /) -> T:
     """Combine layers from the substrate outward using their coverage factors."""
     return reduce(lambda lower, layer: blend(layer[0], lower, layer[1]), zip(factors[1:], terms[1:], strict=True), terms[0])
 
 
-def phase_areas(factors: tuple[Expr | float, ...], /) -> tuple[Term, ...]:
+def phase_areas(factors: tuple[Expr | float, ...], /) -> tuple[Input, ...]:
     """Return the visible area of each phase after occlusion by higher layers."""
     remaining = accumulate((1.0 - factor for factor in reversed(factors[1:])), product, initial=1.0)
     return tuple(starmap(product, zip(reversed(factors), remaining, strict=True)))[::-1]
 
 
-def mix_fields(ports: Mapping[str, str], kind: Bsdf, factors: tuple[Scalar, ...], phases: tuple[dict[str, Term], ...], /) -> dict[str, Term]:
+def mix_fields(ports: Mapping[str, str], kind: Bsdf, factors: tuple[Input[float], ...], phases: tuple[dict[str, Input], ...], /) -> dict[str, Input]:
     """Averages the properties of phases that share a point, those of a lobe by the area it covers, so a coat over half a point keeps its thickness."""
 
-    def held(name: str, /) -> tuple[Term, ...]:
+    def held(name: str, /) -> tuple[Input, ...]:
         return tuple(_phase_term(ports, kind, phase, name) for phase in phases)
 
-    def shares(name: str, /) -> tuple[Scalar, ...]:
+    def shares(name: str, /) -> tuple[Input[float], ...]:
         lobe = _SHARES.get(name.partition("_")[0], name)
         return factors if name in {lobe, "coat_height_m"} else _weighted(factors, tuple(value if isinstance(value, float | int | Expr) else 0.0 for value in held(lobe)))
 
@@ -47,12 +48,12 @@ def mix_fields(ports: Mapping[str, str], kind: Bsdf, factors: tuple[Scalar, ...]
     return {name: _phase_mix(name, shares(name), held(name)) for name in names}
 
 
-def _weighted(factors: tuple[Scalar, ...], weights: tuple[Scalar, ...], /) -> tuple[Scalar, ...]:
+def _weighted(factors: tuple[Input[float], ...], weights: tuple[Input[float], ...], /) -> tuple[Input[float], ...]:
     """Turns coverage by whole layers into coverage by the share of each layer that `weights` state."""
     if all(weight == weights[0] for weight in weights[1:]):
         return factors
 
-    def widened(held: tuple[Scalar, Scalar], row: tuple[Scalar, Scalar], /) -> tuple[Scalar, Scalar]:
+    def widened(held: tuple[Input[float], Input[float]], row: tuple[Input[float], Input[float]], /) -> tuple[Input[float], Input[float]]:
         (_, whole), (factor, weight) = held, row
         layer = product(factor, weight)
         total = arithmetic("ADD", product(whole, arithmetic("SUBTRACT", 1.0, factor)), layer)
@@ -61,7 +62,7 @@ def _weighted(factors: tuple[Scalar, ...], weights: tuple[Scalar, ...], /) -> tu
     return tuple(share for share, _ in accumulate(zip(factors[1:], weights[1:], strict=True), widened, initial=(factors[0], weights[0])))
 
 
-def _phase_term(ports: Mapping[str, str], kind: Bsdf, phase: Mapping[str, Term], name: str, /) -> Term:
+def _phase_term(ports: Mapping[str, str], kind: Bsdf, phase: Mapping[str, Input], name: str, /) -> Input:
     if name in phase:
         return phase[name]
     match name:
@@ -79,7 +80,7 @@ def _phase_term(ports: Mapping[str, str], kind: Bsdf, phase: Mapping[str, Term],
             return 0.0
 
 
-def _phase_mix(name: str, factors: tuple[Scalar, ...], terms: tuple[Term, ...], /) -> Term:
+def _phase_mix(name: str, factors: tuple[Input[float], ...], terms: tuple[Input, ...], /) -> Input:
     if all(term == terms[0] for term in terms[1:]):
         return terms[0]
     match name:
@@ -90,7 +91,7 @@ def _phase_mix(name: str, factors: tuple[Scalar, ...], terms: tuple[Term, ...], 
             root = math("SQRT", amplitude)
             return math("DIVIDE", math("ADD", 1.0, root), math("SUBTRACT", 1.0, root))
         case "normal" | "coat_normal" | "tangent" | "coat_tangent":
-            return vector("NORMALIZE", layered(mix_terms, factors, terms))
+            return vector_math("NORMALIZE", layered(mix_terms, factors, terms))
         case _:
             return layered(mix_terms, factors, terms)
 

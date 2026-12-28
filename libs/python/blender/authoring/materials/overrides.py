@@ -11,6 +11,7 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 import msgspec
+from rasm.nodes.expressions.values import Expr, Input
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import BlenderReason
@@ -26,7 +27,6 @@ from rasm.materials.surfaces.closures import bsdf
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.materials.texture_maps.sampling import image_texture
 from rasm.materials.texture_maps.sets import Textured
-from rasm.nodes.expressions.terms import Expr, Term
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.fields import NonNegative, Unit
@@ -90,7 +90,7 @@ class Utility(Case, frozen=True, kw_only=True):
 def shaded(held: bpy.types.Material, setup: ShadingSetup, addon: Addon, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Material]:
     """Installs a setup's surface, displacement, and shader passes."""
 
-    def emission(color: Term, strength: float) -> Expr:
+    def emission(color: Input, strength: float) -> Expr:
         return Expr.of(bpy.types.ShaderNodeEmission, color, strength, socket_type=bpy.types.NodeSocketShader)
 
     displacement = None

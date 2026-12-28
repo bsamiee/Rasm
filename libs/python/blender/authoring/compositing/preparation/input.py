@@ -10,17 +10,18 @@ from expression import NOTHING
 from expression.collections import seq
 import OpenImageIO
 import PyOpenColorIO
+from rasm.nodes.groups.graphs import INPUTS
+from rasm.nodes.settings.contents import member_paths
+from rasm.nodes.trees.keys import KeyedTree
+from rasm.nodes.trees.sockets import socket_at
 
 from rasm.addons.addon import Addon
 from rasm.compositing.preparation.graph import StagedScene
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.restoration import temporary
-from rasm.nodes.graphs.topology import INPUTS, member_paths
-from rasm.nodes.interfaces.sockets import socket_at
-from rasm.nodes.trees.editing import created
-from rasm.nodes.trees.links import linked_sockets
-from rasm.nodes.trees.ownership import OwnedNodes
+from rasm.nodes.trees.editing import new_node
+from rasm.nodes.trees.links import new_link
 from rasm.rasters.color.processors import color_space
 from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
@@ -48,15 +49,15 @@ def captured_input(addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneC
                     .apply(target, addon.manifest.id, NOTHING, selected)
                     .bind(lambda _: assigned(target, member_paths(file_output(path.parent, "", exr_format(linear.getName())))))
                     .bind(lambda _: socket_at(target.inputs, 0))
-                    .bind(lambda inlet: linked_sockets(tree, socket, inlet))
+                    .bind(lambda inlet: new_link(tree, socket, inlet))
                     .map(lambda _: None)
                 )
 
             return (
-                OwnedNodes
+                KeyedTree
                 .of(tree, addon.manifest.id)
                 .socket(INPUTS, COLOR_INPUT.key, output=True)
-                .bind(lambda socket: created(tree, bpy.types.CompositorNodeOutputFile).bind(partial(output, tree, socket)))
+                .bind(lambda socket: new_node(tree, bpy.types.CompositorNodeOutputFile).bind(partial(output, tree, socket)))
             )
 
         def read(_: object) -> Outcome[ImageFile]:

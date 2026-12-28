@@ -6,6 +6,7 @@ from typing import Final, Literal, Self
 
 import bpy
 from expression import NOTHING
+from MaterialX import PyMaterialXCore
 from MaterialX.PyMaterialXCore import (
     BSDF_TYPE_STRING,
     Color3,
@@ -13,7 +14,6 @@ from MaterialX.PyMaterialXCore import (
     DISPLACEMENT_SHADER_TYPE_STRING,
     Document,
     EDF_TYPE_STRING,
-    Input,
     LinearUnitConverter,
     NodeDef,
     NodeGraph,
@@ -31,6 +31,8 @@ from msgspec import Struct
 from msgspec.structs import replace
 import numpy
 import PyOpenColorIO
+from rasm.nodes.expressions.values import broadcast, Expr, Input, math, mix, vector_math
+from rasm.nodes.settings.images import FileImage
 
 from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.units import length_scale
@@ -41,8 +43,6 @@ from rasm.materials.surfaces.closures import bsdf, conductor_bsdf
 from rasm.materials.surfaces.inputs import product, unit_factor
 from rasm.materials.surfaces.normals import displacement, uv_frame
 from rasm.materials.texture_maps.sampling import ADDRESS_MODES, IMAGE_INTERPOLATION, image_texture
-from rasm.nodes.controls.images import Loaded
-from rasm.nodes.expressions.terms import broadcast_term, Expr, math, mixed, Term, vector
 from rasm.rasters.color.identifiers import named_space
 from rasm.rasters.color.processors import space_processor, WorkingSpace
 from rasm.records.faults import converted_value
@@ -94,7 +94,7 @@ class PlacedNode(Struct, frozen=True, kw_only=True):
     instance: Instance
 
     @property
-    def terms(self) -> dict[str, Term]:
+    def terms(self) -> dict[str, Input]:
         """Input expressions and literals by name."""
         return {key: value.term for key, value in self.inputs.items()}
 
@@ -120,10 +120,10 @@ class Definitions(Struct, frozen=True, kw_only=True):
     units: Mapping[str, float]
     scene_scale: float
     sockets: Mapping[str, str]
-    load: Callable[[str, ImageSettings], Loaded]
+    load: Callable[[str, ImageSettings], FileImage]
 
     @classmethod
-    def of(cls, scene: bpy.types.Scene | None, load: Callable[[str, ImageSettings], Loaded], /) -> Self:
+    def of(cls, scene: bpy.types.Scene | None, load: Callable[[str, ImageSettings], FileImage], /) -> Self:
         """Reads the scene's length unit with the open file's working space and OpenColorIO configuration."""
         library = data_library()
         distance = next(kind for kind in library.getUnitTypeDefs() if kind.getName() == "distance")
@@ -164,7 +164,7 @@ class Definitions(Struct, frozen=True, kw_only=True):
         """Reads a value authored in a MaterialX document, or the geometry an unconnected input falls back to."""
         value, kind, encoding = port.getValue(), port.getType(), port.getActiveColorSpace()
         match value:
-            case None if isinstance(port, Input) and port.getDefaultGeomPropString() == "UV0":
+            case None if isinstance(port, PyMaterialXCore.Input) and port.getDefaultGeomPropString() == "UV0":
                 return PortValue(uv_frame("")[0], coordinates=frozenset(("",)))
             case str() if kind == "filename":
                 return PortValue(resolved_filename(port, self.search), encoding=encoding)
@@ -181,7 +181,7 @@ class Definitions(Struct, frozen=True, kw_only=True):
             connection=lambda port, value: value.at_unit(port.getUnit()),
         )
 
-    def length(self, node: PlacedNode, key: str, target: float, default: str = "", /) -> Term:
+    def length(self, node: PlacedNode, key: str, target: float, default: str = "", /) -> Input:
         """Convert an authored distance to the target coordinate system."""
         held, instance = node.inputs[key], node.instance
         unit = held.unit or (held.opinion.unit if held.opinion is not None else "")
@@ -191,11 +191,11 @@ class Definitions(Struct, frozen=True, kw_only=True):
             case _, 1.0:
                 return held.term
             case "vector3", factor:
-                return vector("SCALE", held.term, factor)
+                return vector_math("SCALE", held.term, factor)
             case _, factor:
                 return product(held.term, factor)
 
-    def translate(self, declaration: NodeDef, output: Output, operand: Callable[[Input], PortValue], /, *, instance: Instance | None = None) -> PortValue:
+    def translate(self, declaration: NodeDef, output: Output, operand: Callable[[PyMaterialXCore.Input], PortValue], /, *, instance: Instance | None = None) -> PortValue:
         """Build a native shader node or expand its MaterialX implementation graph."""
         name, kind = declaration.getNodeString(), output.getType()
         if name == "normalize" and instance is not None and isinstance(chart := instance.metadata.get("tangentChart"), str):
@@ -204,7 +204,7 @@ class Definitions(Struct, frozen=True, kw_only=True):
         implementation = declaration.getImplementation()
         placed = instance if instance is not None else Instance(meters_per_unit=self.scene_scale)
 
-        def resolved(port: Input, /) -> PortValue:
+        def resolved(port: PyMaterialXCore.Input, /) -> PortValue:
             return operand(port).at_unit(placed.units.get(port.getName(), ""))
 
         def expanded(graph: NodeGraph, /) -> PortValue:
@@ -326,17 +326,17 @@ def conductor(definitions: Definitions, node: PlacedNode, /) -> PortValue | None
     x, y = (node.inputs["roughness"].channel(index) for index in range(2))
     normal, tangent = terms["normal"], terms["tangent"]
     basis = tangent if tangent is not None else shading_frame("tangent")
-    turned = vector("CROSS_PRODUCT", normal if normal is not None else shading_frame("normal"), basis)
+    turned = vector_math("CROSS_PRODUCT", normal if normal is not None else shading_frame("normal"), basis)
     match x, y:
         case float(), float():
             narrow, wide, oriented = min(x, y), max(x, y), turned if y > x else basis
         case _:
             narrow, wide = math("MINIMUM", x, y), math("MAXIMUM", x, y)
-            oriented = mixed(math("GREATER_THAN", y, x), basis, turned, socket_type=bpy.types.NodeSocketVector)
+            oriented = mix(math("GREATER_THAN", y, x), basis, turned, socket_type=bpy.types.NodeSocketVector)
     ratio = 1.0 if wide == 0.0 else narrow / wide if isinstance(wide, float) else math("DIVIDE", narrow, wide)
     lobe = conductor_bsdf(
-        broadcast_term(terms["ior"], bpy.types.NodeSocketVector),
-        broadcast_term(terms["extinction"], bpy.types.NodeSocketVector),
+        broadcast(terms["ior"], bpy.types.NodeSocketVector),
+        broadcast(terms["extinction"], bpy.types.NodeSocketVector),
         roughness=(wide * narrow) ** 0.25,
         anisotropy=unit_factor((1.0 - ratio) / 0.9),
         normal=normal,
@@ -367,7 +367,7 @@ def unlit_surface(_: Definitions, node: PlacedNode, /) -> PortValue:
         case (float(red), float(green), float(blue), _), float(gain):
             attenuated = (red * gain, green * gain, blue * gain, 1.0)
         case _:
-            attenuated = vector("SCALE", tint, transmission)
+            attenuated = vector_math("SCALE", tint, transmission)
     emitted = Expr.of(bpy.types.ShaderNodeEmission, terms["emission_color"], product(1.0 - transmission, terms["emission"]), socket_type=bpy.types.NodeSocketShader)
     transmitted = Expr.of(bpy.types.ShaderNodeBsdfTransparent, attenuated, socket_type=bpy.types.NodeSocketShader)
     uncovered = Expr.of(bpy.types.ShaderNodeBsdfTransparent, socket_type=bpy.types.NodeSocketShader)
@@ -375,7 +375,7 @@ def unlit_surface(_: Definitions, node: PlacedNode, /) -> PortValue:
     return PortValue(mixed_values(opacity, uncovered, surface))
 
 
-def volume_coefficients(*coefficients: tuple[str, Term]) -> Expr:
+def volume_coefficients(*coefficients: tuple[str, Input]) -> Expr:
     """Places Blender's volume node over absorption, scattering and emission coefficients."""
     return Expr(kind=bpy.types.ShaderNodeVolumeCoefficients, socket="Volume", socket_type=bpy.types.NodeSocketShader, inputs=coefficients)
 

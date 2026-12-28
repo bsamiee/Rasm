@@ -5,12 +5,12 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok
 import msgspec
+from rasm.nodes.expressions.values import Expr, Input, math
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.nodes.expressions.terms import Expr, Input, math
-from rasm.nodes.interfaces.stock import StockInput
+from rasm.nodes.interfaces.sockets import NodeInput
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative
 
@@ -21,20 +21,20 @@ class Anisotropic(msgspec.Struct, frozen=True, kw_only=True):
     """Strokes following the direction of the picture."""
 
     uniformity: Annotated[Input[NonNegative], msgspec.Meta(description="Radius smoothing stroke direction, over greater frame side")] = 1 / 480
-    sharpness: Annotated[Input[float], StockInput(node=bpy.types.CompositorNodeKuwahara, input="Sharpness")] = 1.0
-    eccentricity: Annotated[Input[float], StockInput(node=bpy.types.CompositorNodeKuwahara, input="Eccentricity")] = 1.0
+    sharpness: Annotated[Input[float], NodeInput(node=bpy.types.CompositorNodeKuwahara, input="Sharpness")] = 1.0
+    eccentricity: Annotated[Input[float], NodeInput(node=bpy.types.CompositorNodeKuwahara, input="Eccentricity")] = 1.0
 
 
 class Classic(msgspec.Struct, frozen=True, kw_only=True):
     """Square regions of even color."""
 
-    high_precision: Annotated[Input[bool], StockInput(node=bpy.types.CompositorNodeKuwahara, input="High Precision")] = False
+    high_precision: Annotated[Input[bool], NodeInput(node=bpy.types.CompositorNodeKuwahara, input="High Precision")] = False
 
 
 class Kuwahara(CompositorRecord, frozen=True, kw_only=True):
     """Painterly smoothing measured over the frame, so strokes keep their size at every resolution."""
 
-    type: Annotated[Input[str], StockInput(node=bpy.types.CompositorNodeKuwahara, input="Type")] = "Anisotropic"
+    type: Annotated[Input[str], NodeInput(node=bpy.types.CompositorNodeKuwahara, input="Type")] = "Anisotropic"
     size: Annotated[Input[NonNegative], msgspec.Meta(description="Stroke radius over greater frame side", extra={"usual": (0.001, 0.02)})] = 1 / 320
     anisotropic: Anisotropic = Anisotropic()
     classic: Classic = Classic()

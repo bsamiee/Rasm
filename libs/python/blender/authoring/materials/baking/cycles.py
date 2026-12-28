@@ -16,7 +16,7 @@ from rasm.datablocks.rna.structs import struct_at
 from rasm.datablocks.snapshots.restoration import temporary
 from rasm.materials.baking.passes import Bake, BakeOptions, Projection, ShaderField
 from rasm.materials.baking.routing import field_tree, group_outputs, route_signal
-from rasm.nodes.trees.editing import created, tree_of
+from rasm.nodes.trees.editing import new_node, tree_of
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.transactions import commit
 
@@ -75,7 +75,7 @@ def bake_maps(
     ports = cache(partial(group_outputs, options.get("groups", {}), options.get("namespace")))
 
     def target(tree: bpy.types.ShaderNodeTree, /) -> Outcome[tuple[bpy.types.ShaderNodeTree, bpy.types.ShaderNodeTexImage]]:
-        return created(tree, bpy.types.ShaderNodeTexImage).map(lambda node: (tree, node))
+        return new_node(tree, bpy.types.ShaderNodeTexImage).map(lambda node: (tree, node))
 
     def run() -> Outcome[tuple[bpy.types.Image, ...]]:
         project_fields = projection is not None and any(not isinstance(item.source, str) for _, item in requests)

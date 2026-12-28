@@ -6,6 +6,8 @@ from typing import Annotated, Final, override
 import msgspec
 import numpy
 import PyOpenColorIO
+from rasm.nodes.expressions.conditions import menu_switch
+from rasm.nodes.expressions.values import Expr, Input
 
 from rasm.compositing.color.grading import Contrast, LiftGammaGain, Linear, Log
 from rasm.compositing.color.transforms import converted_color
@@ -13,10 +15,8 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.image_data.color.management import ColorspaceName
-from rasm.nodes.expressions.choices import menu
-from rasm.nodes.expressions.terms import Expr, Input
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Fixed
+from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.color.processors import converted, GRAY
 from rasm.records.faults import combined, Outcome
 
@@ -51,7 +51,7 @@ class PrimaryGrade(CompositorRecord, frozen=True, kw_only=True):
             return combined(
                 converted_color("log_result", config, self.space, working, self.log(encoded, middle)),
                 converted_color("lift_gamma_gain_result", config, self.space, working, self.lift_gamma_gain(encoded)),
-            ).map(lambda log, video: menu(self.style, {MenuItem.of(Style.LINEAR): self.linear(inputs.color), MenuItem.of(Style.LOG): log, MenuItem.of(Style.LIFT_GAMMA_GAIN): video}))
+            ).map(lambda log, video: menu_switch(self.style, {MenuItem.of(Style.LINEAR): self.linear(inputs.color), MenuItem.of(Style.LOG): log, MenuItem.of(Style.LIFT_GAMMA_GAIN): video}))
 
         return combined(converted_color("grading_space", config, working, self.space, inputs.color), gray).bind(graded)
 

@@ -8,18 +8,18 @@ import bpy
 from expression import NOTHING, Option
 import msgspec
 import PyOpenColorIO
-from rasm.rasters.frames import Raster
+from rasm.nodes.expressions.conditions import menu_switch
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
+from rasm.nodes.groups.definitions import group_input
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE
 from rasm.compositing.effects.inputs import path_key, Step
 from rasm.compositing.operations.coordinates import FrameSpace, PixelGrid
-from rasm.nodes.expressions.choices import menu
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr, math, Term, vector, xyz
-from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.sockets import Socket
+from rasm.rasters.frames import Raster
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
 from rasm.render.files.render_layers import OutputPorts
@@ -54,7 +54,7 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def stock(self, *items: Interface | Socket) -> dict[str | int, Expr]:
         """Binds declared stock controls to their native node input identifiers."""
-        return {stock.input: self.input(socket) for item in items for socket in (item.inputs if isinstance(item, Interface) else (item,)) for stock in socket.stock.to_list()}
+        return {stock.input: self.input(socket) for item in items for socket in (item.inputs if isinstance(item, Interface) else (item,)) for stock in socket.source.to_list()}
 
     @cached_property
     def space(self) -> FrameSpace:
@@ -63,18 +63,18 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def framed(rasters: tuple[Raster, Raster]) -> FrameSpace:
             data, camera = rasters
             width, height = data.bounds.right - data.bounds.left, data.bounds.top - data.bounds.bottom
-            extent = xyz(camera.bounds.right - camera.bounds.left, camera.bounds.top - camera.bounds.bottom)
+            extent = combine_xyz(camera.bounds.right - camera.bounds.left, camera.bounds.top - camera.bounds.bottom)
             offset = (data.bounds.left - camera.bounds.left, data.bounds.bottom - camera.bounds.bottom)
-            point = vector("MULTIPLY_ADD", PixelGrid.of(self.color).base, (width, height, 0.0), (*offset, 0.0))
+            point = vector_math("MULTIPLY_ADD", PixelGrid.of(self.color).base, (width, height, 0.0), (*offset, 0.0))
             dx, dy = map(float, data.step)
             return FrameSpace(
                 point=point,
                 extent=extent,
                 greater=math("DIVIDE", 1.0, dy),
-                fraction=vector("DIVIDE", point, extent),
-                scale=xyz(1.0 / dx, 1.0 / dy),
-                uv_scale=vector("DIVIDE", extent, (width, height, 1.0)),
-                margin=xyz((camera.bounds.left - data.bounds.left) / width, (camera.bounds.bottom - data.bounds.bottom) / height, 1.0),
+                fraction=vector_math("DIVIDE", point, extent),
+                scale=combine_xyz(1.0 / dx, 1.0 / dy),
+                uv_scale=vector_math("DIVIDE", extent, (width, height, 1.0)),
+                margin=combine_xyz((camera.bounds.left - data.bounds.left) / width, (camera.bounds.bottom - data.bounds.bottom) / height, 1.0),
             )
 
         return self.rasters.map(framed).default_with(lambda: FrameSpace.of(self.color, self.input(FRAME_ASPECT), self.input(FRAME_SCALE)))
@@ -89,11 +89,11 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         identifier, kind = self.output_ports.get(socket) or next((port for port in self.output_ports.values() if port[0] == socket), (socket, bpy.types.NodeSocketColor))
         return self.render.at(identifier, socket_type or kind)
 
-    def menu(self, *path: Step, cases: Mapping[MenuItem, Term], socket_type: Option[type[bpy.types.NodeSocket]] = NOTHING) -> Expr:
+    def menu(self, *path: Step, cases: Mapping[MenuItem, Input], socket_type: Option[type[bpy.types.NodeSocket]] = NOTHING) -> Expr:
         """Switches between terms in the declared menu order."""
         key = path_key(*path)
         socket = self.sockets[key]
-        return menu(group_input(socket), {item: cases[item] for item in socket.items}, socket_type=socket_type)
+        return menu_switch(group_input(socket), {item: cases[item] for item in socket.items}, socket_type=socket_type)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

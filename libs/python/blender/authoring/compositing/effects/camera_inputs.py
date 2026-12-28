@@ -11,7 +11,7 @@ from rasm.addons.addon import Addon
 from rasm.compositing.effects.inputs import DerivedInputs, entry_values
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.sockets import Socket
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import Outcome, typed
 from rasm.records.fields import Identifier

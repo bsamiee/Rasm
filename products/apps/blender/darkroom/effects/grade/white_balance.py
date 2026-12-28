@@ -7,6 +7,7 @@ import bpy
 from expression import Ok
 import msgspec
 import PyOpenColorIO
+from rasm.nodes.expressions.values import Expr, Input
 
 from rasm.addons.addon import Addon
 from rasm.compositing.color.transforms import color_balance
@@ -14,8 +15,7 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.panels.viewers import READ
-from rasm.nodes.expressions.terms import Expr, Input
-from rasm.nodes.interfaces.stock import StockInput
+from rasm.nodes.interfaces.sockets import NodeInput
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.colorimetry import WhitePoint
 from rasm.rasters.files.images import ImageFile
@@ -29,10 +29,10 @@ class White(msgspec.Struct, frozen=True, kw_only=True):
 
     temperature: Annotated[
         Input[float],
-        StockInput(node=bpy.types.CompositorNodeColorBalance, input="Input Temperature"),
+        NodeInput(node=bpy.types.CompositorNodeColorBalance, input="Input Temperature"),
         msgspec.Meta(description="Candles near 2000, daylight near 6500, open shade above 8000", extra={"unit": "K", "usual": (3000.0, 9000.0)}),
     ] = 6500.0
-    tint: Annotated[Input[float], StockInput(node=bpy.types.CompositorNodeColorBalance, input="Input Tint"), msgspec.Meta(description="Greener above 10, more magenta below, daylight at 10")] = 10.0
+    tint: Annotated[Input[float], NodeInput(node=bpy.types.CompositorNodeColorBalance, input="Input Tint"), msgspec.Meta(description="Greener above 10, more magenta below, daylight at 10")] = 10.0
 
 
 class WhiteBalance(CompositorRecord, frozen=True, kw_only=True):

@@ -5,33 +5,54 @@ from typing import Annotated
 
 import bpy
 import msgspec.structs
+from rasm.nodes.expressions.conditions import compare, switch
+from rasm.nodes.expressions.matrices import combine_transform, invert_matrix, multiply_matrices, transform_point
+from rasm.nodes.expressions.values import boolean_math, clamp, Expr, float_to_integer, Input, math, positive, vector_math
+from rasm.nodes.expressions.zones import foreach_zone, repeat_zone
+from rasm.nodes.geometry.attributes import capture_attribute, evaluate_at_index, INDEX, named_attribute, POSITION, store_named_attribute
+from rasm.nodes.groups.functions import node_group
 
 from rasm.materials.surfaces.inputs import Factor
 from rasm.materials.weathering.deposition import accumulated
 from rasm.materials.weathering.events import Crossing, Fate, Load, Packet, Received, ZERO
-from rasm.nodes.expressions.choices import compare, switched
-from rasm.nodes.expressions.regions import repeat_zone
-from rasm.nodes.expressions.terms import boolean_math, clamped, Expr, float_to_int, math, positive, Scalar, Term, vector
 from rasm.nodes.expressions.textures import Noise
-from rasm.nodes.geometry.fields import at_index, capture, column, column_or, INDEX, POSITION, stored
-from rasm.nodes.geometry.matrices import composed, inverted, transform, transformed
-from rasm.nodes.geometry.meshes import element_count, element_points, face_delivery, face_of, face_sum, grouped_sum, joined, moved, on_corner, selected
-from rasm.nodes.geometry.queries import closest, located, nearest_value, object_info, placed, raycast, receiver_transform, sampled_index, statistic, surface_value
-from rasm.nodes.geometry.zones import Empty, foreach_zone
-from rasm.nodes.graphs.groups import grouped
+from rasm.nodes.geometry.meshes import (
+    accumulate_field,
+    domain_size,
+    face_corner_sum,
+    face_of_corner,
+    join_geometry,
+    mesh_to_points,
+    next_edge_value,
+    separate_geometry,
+    set_position,
+    sum_points_on_faces,
+)
+from rasm.nodes.geometry.queries import (
+    attribute_statistic,
+    geometry_proximity,
+    object_geometry,
+    object_info,
+    raycast,
+    sample_at_nearest,
+    sample_index,
+    sample_nearest_surface,
+    self_object_transform,
+    transform_geometry,
+)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Attribute = Annotated[Term, bpy.types.NodeSocketString]
-type Distance = Annotated[Scalar, bpy.types.NodeSocketFloatDistance]
-type Donor = Annotated[Term, bpy.types.NodeSocketObject]
+type Attribute = Annotated[Input, bpy.types.NodeSocketString]
+type Distance = Annotated[Input[float], bpy.types.NodeSocketFloatDistance]
+type Donor = Annotated[Input, bpy.types.NodeSocketObject]
 
 
 class Release(msgspec.Struct, frozen=True, kw_only=True):
     """Source, path and blockers of falling water."""
 
-    reach: Annotated[Term, bpy.types.NodeSocketVectorTranslation] = (0.0, 0.0, -1.0)
-    flight_time: Annotated[Scalar, bpy.types.NodeSocketFloatTime] = 0.0
+    reach: Annotated[Input, bpy.types.NodeSocketVectorTranslation] = (0.0, 0.0, -1.0)
+    flight_time: Annotated[Input[float], bpy.types.NodeSocketFloatTime] = 0.0
     source_mask: Attribute = ""
     feeder: Donor = None
     feeder_release: Attribute = ""
@@ -44,7 +65,7 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
 
     travel: Annotated[Distance, msgspec.Meta(ge=0.0, description="Farthest a stream runs over the surface, whatever height it fell from.")] = 2.0
     holdback: Annotated[Factor, msgspec.Meta(ge=0.0, le=1.0, description="Coverage a face gathers before its water moves on.")] = 0.05
-    channeling: Annotated[Scalar, msgspec.Meta(ge=1.0, le=16.0, description="Preference for the steepest way down. One shares water by slope as a sheet, more gathers it in streams.")] = 6.0
+    channeling: Annotated[Input[float], msgspec.Meta(ge=1.0, le=16.0, description="Preference for the steepest way down. One shares water by slope as a sheet, more gathers it in streams.")] = 6.0
     spreading: Annotated[Factor, msgspec.Meta(ge=0.0, le=1.0, description="Share of the moving film that runs across the slope within a brush width.")] = 0.05
     rim: Annotated[Factor, msgspec.Meta(ge=0.0, le=1.0, description="Extra uptake where a wet face borders a drier one, which outlines a dried stream.")] = 0.5
     guides: Donor = None
@@ -53,7 +74,7 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
     support: Distance = 0.0
     migration: Distance = 0.015
     breakup: Factor = 0.25
-    uptake: Annotated[Scalar, msgspec.Meta(ge=0.0, description="Share of the film the surface takes, per meter it runs.")] = 0.45
+    uptake: Annotated[Input[float], msgspec.Meta(ge=0.0, description="Share of the film the surface takes, per meter it runs.")] = 0.45
     uptake_mask: Attribute = ""
     amount: Factor = 1.0
     receiver_chart: Attribute = ""
@@ -64,8 +85,8 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
 class Discharge(msgspec.Struct, frozen=True, kw_only=True):
     """Rate water leaves a source at, and the attributes that pass loads on."""
 
-    rate: Annotated[Scalar, msgspec.Meta(description="Water the whole source releases, in cubic meters per second.")] = 0.0
-    concentration: Scalar = 0.0
+    rate: Annotated[Input[float], msgspec.Meta(description="Water the whole source releases, in cubic meters per second.")] = 0.0
+    concentration: Input[float] = 0.0
     feeder_discharge: Attribute = ""
     feeder_solute: Attribute = ""
     feeder_velocity: Attribute = ""
@@ -73,7 +94,7 @@ class Discharge(msgspec.Struct, frozen=True, kw_only=True):
     events_attribute: Annotated[Attribute, msgspec.Meta(description="Prefix for delivered loads and dated first-contact packets.")] = ""
     supply_attribute: Attribute = ""
     concentration_attribute: Attribute = ""
-    meters_per_unit: Scalar = 1.0
+    meters_per_unit: Input[float] = 1.0
     resolution: Annotated[Distance, msgspec.Meta(description="Spacing of the points water leaves from and longest step it runs, in meters. Finer faces shorten the step.")] = 0.015
 
 
@@ -127,99 +148,99 @@ class Wash(msgspec.Struct, frozen=True, kw_only=True):
 # --- [SOURCES]
 
 
-def fed(release: Release, mask: Term, site: Site, /) -> tuple[Expr, Expr]:
+def fed(release: Release, mask: Input, site: Site, /) -> tuple[Expr, Expr]:
     """Places the feeder, and finds the share of its wet ports or faces that reaches a point of the source."""
     boolean = bpy.types.NodeSocketBool
-    feeder = located(release.feeder, site.frame)
-    coverage = column(switched(compare("EQUAL", release.feeder_mask, ""), release.feeder_mask, mask))
+    feeder = object_geometry(release.feeder, site.frame)
+    coverage = named_attribute(switch(compare("EQUAL", release.feeder_mask, ""), release.feeder_mask, mask))
     marked = compare("NOT_EQUAL", release.feeder_release, "")
-    ports = element_points(feeder, selection=boolean_math("AND", column(release.feeder_release, boolean), coverage > 0.0))
-    faces = selected(feeder, coverage > 0.0, domain="FACE")
-    port, wet = closest(ports, POSITION, element="POINTS"), closest(faces, POSITION)
-    nearby = switched(marked, wet.at("Is Valid", boolean), port.at("Is Valid", boolean))
-    wetness = switched(marked, surface_value(faces, wet, coverage), nearest_value(ports, coverage, POSITION))
-    toward = switched(marked, wet, port) - POSITION
-    distance = vector("LENGTH", toward)
-    intercepted = raycast(joined(feeder, site.blockers), POSITION, vector("SCALE", vector("NORMALIZE", toward), positive(distance - site.clearance)))
-    present = element_count(object_info(release.feeder, instance=True), "INSTANCE")
+    ports = mesh_to_points(feeder, selection=boolean_math("AND", named_attribute(release.feeder_release, boolean), coverage > 0.0))
+    faces = separate_geometry(feeder, coverage > 0.0, domain="FACE")
+    port, wet = geometry_proximity(ports, POSITION, element="POINTS"), geometry_proximity(faces, POSITION)
+    nearby = switch(marked, wet.at("Is Valid", boolean), port.at("Is Valid", boolean))
+    wetness = switch(marked, sample_nearest_surface(faces, wet, coverage), sample_at_nearest(ports, coverage, POSITION))
+    toward = switch(marked, wet, port) - POSITION
+    distance = vector_math("LENGTH", toward)
+    intercepted = raycast(join_geometry(feeder, site.blockers), POSITION, vector_math("SCALE", vector_math("NORMALIZE", toward), positive(distance - site.clearance)))
+    present = domain_size(object_info(release.feeder, instance=True), "INSTANCE")
     connected = boolean_math("AND", nearby, boolean_math("NOT", intercepted))
-    return feeder, switched(present > 0.0, 1.0, clamped(wetness) * (distance < site.intake) * connected)
+    return feeder, switch(present > 0.0, 1.0, clamp(wetness) * (distance < site.intake) * connected)
 
 
-def openings(source: Term, mask: Term, site: Site, /) -> tuple[Expr, Expr, Expr]:
+def openings(source: Input, mask: Input, site: Site, /) -> tuple[Expr, Expr, Expr]:
     """Samples the faces, loose edges and loose vertices of a source, with the open area and the whole area each sample stands for."""
     integer, spot = bpy.types.NodeSocketInt, site.pitch**2.0
-    donor = located(source, site.frame)
+    donor = object_geometry(source, site.frame)
     area = Expr.of(bpy.types.GeometryNodeInputMeshFaceArea, socket="Area")
     start = Expr.of(bpy.types.GeometryNodeInputMeshEdgeVertices, socket="Position 1", socket_type=bpy.types.NodeSocketVector)
-    length = vector("DISTANCE", start, start.at("Position 2", bpy.types.NodeSocketVector))
+    length = vector_math("DISTANCE", start, start.at("Position 2", bpy.types.NodeSocketVector))
     loose_edge = Expr.of(bpy.types.GeometryNodeInputMeshEdgeNeighbors, socket="Face Count", socket_type=integer) < 1
     loose_vertex = Expr.of(bpy.types.GeometryNodeInputMeshVertexNeighbors, socket="Vertex Count", socket_type=integer) < 1
     large, whole = area > 4.0 * spot, ".runoff_aperture"
     scattered = Expr(
         kind=bpy.types.GeometryNodeDistributePointsOnFaces, inputs=(("Mesh", donor), ("Selection", large), ("Density", 1.0 / spot)), socket="Points", socket_type=bpy.types.NodeSocketGeometry
     )
-    samples = joined(
-        stored(scattered, whole, spot),
-        element_points(stored(donor, whole, area, domain="FACE"), selection=boolean_math("NOT", large), mode="FACES"),
-        element_points(stored(donor, whole, length * site.pitch, domain="EDGE"), selection=loose_edge, mode="EDGES"),
-        element_points(stored(donor, whole, spot), selection=loose_vertex),
+    samples = join_geometry(
+        store_named_attribute(scattered, whole, spot),
+        mesh_to_points(store_named_attribute(donor, whole, area, domain="FACE"), selection=boolean_math("NOT", large), mode="FACES"),
+        mesh_to_points(store_named_attribute(donor, whole, length * site.pitch, domain="EDGE"), selection=loose_edge, mode="EDGES"),
+        mesh_to_points(store_named_attribute(donor, whole, spot), selection=loose_vertex),
     )
-    return samples, clamped(column_or(mask, 1.0)) * column(whole), column(whole)
+    return samples, clamp(named_attribute(mask, default=1.0)) * named_attribute(whole), named_attribute(whole)
 
 
-def emitted(source: Term, release: Release, discharge: Discharge, mask: Term, site: Site, /) -> tuple[Expr, Packet]:
+def emitted(source: Input, release: Release, discharge: Discharge, mask: Input, site: Site, /) -> tuple[Expr, Packet]:
     """Emits the stated discharge over the openings of a source, or relays the outlets or dated packets of a feeder."""
     feeder, reached = fed(release, mask, site)
     samples, opened, whole = openings(source, release.source_mask, site)
     dose = opened * reached
-    water = positive(discharge.rate) * dose / statistic(samples, opened)
-    stated, given = capture(samples, "POINT", Packet(water=water, salt=water * positive(discharge.concentration), share=dose / statistic(samples, whole)))
-    drained, carried = (positive(column(name)) for name in (discharge.feeder_discharge, discharge.feeder_solute))
-    relay, sent = capture(feeder, "EDGE", Packet(water=drained, salt=carried, launch=column(discharge.feeder_velocity, bpy.types.NodeSocketVector)))
+    water = positive(discharge.rate) * dose / attribute_statistic(samples, opened)
+    stated, given = capture_attribute(samples, "POINT", Packet(water=water, salt=water * positive(discharge.concentration), share=dose / attribute_statistic(samples, whole)))
+    drained, carried = (positive(named_attribute(name)) for name in (discharge.feeder_discharge, discharge.feeder_solute))
+    relay, sent = capture_attribute(feeder, "EDGE", Packet(water=drained, salt=carried, launch=named_attribute(discharge.feeder_velocity, bpy.types.NodeSocketVector)))
     waiting, dated = Packet.arriving(feeder, discharge.feeder_events, Fate.RELEASED)
     timed, relayed = (compare("NOT_EQUAL", name, "") for name in (discharge.feeder_events, discharge.feeder_discharge))
 
-    def supplied(manual: Term, outlet: Term, due: Term, /) -> Expr:
-        return switched(timed, switched(relayed, manual, outlet), due)
+    def supplied(manual: Input, outlet: Input, due: Input, /) -> Expr:
+        return switch(timed, switch(relayed, manual, outlet), due)
 
-    emitters = supplied(selected(stated, given.share > 0.0), element_points(relay, selection=sent.water > 0.0, mode="EDGES"), waiting)
+    emitters = supplied(separate_geometry(stated, given.share > 0.0), mesh_to_points(relay, selection=sent.water > 0.0, mode="EDGES"), waiting)
     records = map(msgspec.structs.asdict, (given, sent, dated))
     load = Packet(**{name: supplied(*terms) for name, *terms in zip(Packet.__struct_fields__, *(record.values() for record in records), strict=True)})
-    share = switched(boolean_math("OR", timed, relayed), load.share, load.water / statistic(emitters, load.water))
-    return capture(emitters, "POINT", msgspec.structs.replace(load, share=share))
+    share = switch(boolean_math("OR", timed, relayed), load.share, load.water / attribute_statistic(emitters, load.water))
+    return capture_attribute(emitters, "POINT", msgspec.structs.replace(load, share=share))
 
 
-def flown(emitters: Expr, packet: Packet, release: Release, discharge: Discharge, gravity: Term, site: Site, /) -> Expr:
+def flown(emitters: Expr, packet: Packet, release: Release, discharge: Discharge, gravity: Input, site: Site, /) -> Expr:
     """Casts every emitter along its fall and returns its packet where the fall ends."""
     duration, position = positive(release.flight_time), bpy.types.NodeSocketVector
-    bend = vector("SCALE", gravity, 0.5 * duration * duration)
-    divisions = float_to_int(math("MAXIMUM", 1.0, math("SQRT", vector("LENGTH", bend) / (4.0 * site.clearance))), rounding_mode="CEILING")
+    bend = vector_math("SCALE", gravity, 0.5 * duration * duration)
+    divisions = float_to_integer(math("MAXIMUM", 1.0, math("SQRT", vector_math("LENGTH", bend) / (4.0 * site.clearance))), rounding_mode="CEILING")
     timed, relayed, moving = (compare("NOT_EQUAL", name, "") for name in (discharge.feeder_events, discharge.feeder_discharge, discharge.feeder_velocity))
     launched = boolean_math("AND", duration > 0.0, boolean_math("OR", timed, boolean_math("AND", relayed, moving)))
-    displacement = switched(launched, vector("SCALE", release.reach, site.scale) - bend, vector("SCALE", packet.launch, duration))
+    displacement = switch(launched, vector_math("SCALE", release.reach, site.scale) - bend, vector_math("SCALE", packet.launch, duration))
 
     def cast(step: Expr, held: Flight) -> Flight:
         a, b = step / divisions, (step + 1.0) / divisions
-        start = POSITION + vector("SCALE", displacement + vector("SCALE", bend, a), a)
-        offset = vector("SCALE", displacement + vector("SCALE", bend, a + b), b - a)
+        start = POSITION + vector_math("SCALE", displacement + vector_math("SCALE", bend, a), a)
+        offset = vector_math("SCALE", displacement + vector_math("SCALE", bend, a + b), b - a)
         hit, shield = (raycast(target, start, offset, site.face) for target in (site.surface, site.blockers))
         nearer = compare("LESS_EQUAL", shield.at("Hit Distance"), hit.at("Hit Distance"))
         blocked = boolean_math("AND", shield, boolean_math("OR", boolean_math("NOT", hit), nearer))
         stops = boolean_math("OR", hit, shield)
         ends = boolean_math("OR", stops, compare("GREATER_EQUAL", step + 1.0, divisions))
-        distance = switched(blocked, hit.at("Hit Distance"), shield.at("Hit Distance"))
-        place = switched(stops, start + offset, switched(blocked, hit.at("Hit Position", position), shield.at("Hit Position", position)))
+        distance = switch(blocked, hit.at("Hit Distance"), shield.at("Hit Distance"))
+        place = switch(stops, start + offset, switch(blocked, hit.at("Hit Position", position), shield.at("Hit Position", position)))
         arrived = msgspec.structs.replace(
             packet,
-            fate=switched(blocked, switched(hit, Fate.LOST.value, Fate.LANDED.value), Fate.BLOCKED.value),
+            fate=switch(blocked, switch(hit, Fate.LOST.value, Fate.LANDED.value), Fate.BLOCKED.value),
             face=hit.at("Attribute", bpy.types.NodeSocketInt),
-            start=packet.start + duration * (a + (b - a) * switched(stops, 1.0, distance / vector("LENGTH", offset))),
+            start=packet.start + duration * (a + (b - a) * switch(stops, 1.0, distance / vector_math("LENGTH", offset))),
         )
-        landing = moved(arrived.published(selected(held.falling, ends), discharge.events_attribute, "POINT"), place)
-        return Flight(falling=selected(held.falling, boolean_math("NOT", ends)), ended=joined(held.ended, landing))
+        landing = set_position(arrived.published(separate_geometry(held.falling, ends), discharge.events_attribute, "POINT"), place)
+        return Flight(falling=separate_geometry(held.falling, boolean_math("NOT", ends)), ended=join_geometry(held.ended, landing))
 
-    return repeat_zone(divisions, Flight(falling=emitters, ended=selected(emitters, selection=False)), cast).ended
+    return repeat_zone(divisions, Flight(falling=emitters, ended=separate_geometry(emitters, selection=False)), cast).ended
 
 
 # --- [SURFACE]
@@ -227,38 +248,38 @@ def flown(emitters: Expr, packet: Packet, release: Release, discharge: Discharge
 
 def guided(landed: Expr, packet: Packet, film: Film, site: Site, /) -> tuple[Expr, Expr, Expr, Expr]:
     """Divides each landing among the guide curves in reach, and returns what no guide took and the receiver with the wet and the dried part of the strokes the rest paints."""
-    support = switched(compare("GREATER_THAN", film.support, 0.0), site.radius * 0.5, math("MULTIPLY", film.support, site.scale))
+    support = switch(compare("GREATER_THAN", film.support, 0.0), site.radius * 0.5, math("MULTIPLY", film.support, site.scale))
     cyclic = Expr.of(bpy.types.GeometryNodeInputSplineCyclic, socket_type=bpy.types.NodeSocketBool)
     bore = Expr.of(bpy.types.GeometryNodeInputRadius)
-    routes = selected(located(film.guides, site.frame), boolean_math("NOT", cyclic), domain="CURVE")
+    routes = separate_geometry(object_geometry(film.guides, site.frame), boolean_math("NOT", cyclic), domain="CURVE")
     head = Expr(kind=bpy.types.GeometryNodeSampleCurve, inputs=(("Curves", routes), ("Curve Index", INDEX), ("Value", bore)), socket="Position", socket_type=bpy.types.NodeSocketVector)
-    foot = closest(site.surface, head)
-    entrance = Inlet(position=foot, chart=surface_value(site.surface, foot, site.chart), opening=positive(head.at("Value")) * (foot.at("Distance") < support))
-    impact = Inlet(position=POSITION, chart=sampled_index(site.surface, site.chart, packet.face, domain="FACE"), opening=ZERO + 1.0)
+    foot = geometry_proximity(site.surface, head)
+    entrance = Inlet(position=foot, chart=sample_nearest_surface(site.surface, foot, site.chart), opening=positive(head.at("Value")) * (foot.at("Distance") < support))
+    impact = Inlet(position=POSITION, chart=sample_index(site.surface, site.chart, packet.face, domain="FACE"), opening=ZERO + 1.0)
 
     def taken(landing: Inlet, guide: Inlet) -> Expr:
-        distance = vector("DISTANCE", landing.position, guide.position)
-        return compare("EQUAL", landing.chart, guide.chart) * guide.opening * clamped(1.0 - distance / site.intake) * (distance < site.intake)
+        distance = vector_math("DISTANCE", landing.position, guide.position)
+        return compare("EQUAL", landing.chart, guide.chart) * guide.opening * clamp(1.0 - distance / site.intake) * (distance < site.intake)
 
-    split = foreach_zone(landed, impact, lambda _, _element, landing: (statistic(routes, taken(landing, entrance), domain="CURVE"), Empty()))
-    fed_curves = foreach_zone(routes, entrance, lambda _, _element, guide: (statistic(split.geometry, packet.share * taken(impact, guide) / split.main), Empty()), domain="CURVE")
-    unguided = face_delivery(site.surface, split.geometry, packet.face, packet.share * compare("LESS_EQUAL", split.main, 0.0))
+    split = foreach_zone(landed, impact, lambda _, _element, landing: (attribute_statistic(routes, taken(landing, entrance), domain="CURVE"), {}))
+    fed_curves = foreach_zone(routes, entrance, lambda _, _element, guide: (attribute_statistic(split.geometry, packet.share * taken(impact, guide) / split.main), {}), domain="CURVE")
+    unguided = sum_points_on_faces(site.surface, split.geometry, packet.face, packet.share * compare("LESS_EQUAL", split.main, 0.0))
 
     arc = Expr.of(bpy.types.GeometryNodeSplineParameter, socket="Length")
-    curves, track = capture(selected(fed_curves.geometry, fed_curves.main > 0.0, domain="CURVE"), "POINT", {"Arc": arc, "Load": fed_curves.main})
+    curves, track = capture_attribute(separate_geometry(fed_curves.geometry, fed_curves.main > 0.0, domain="CURVE"), "POINT", {"Arc": arc, "Load": fed_curves.main})
     points = Expr(kind=bpy.types.GeometryNodeCurveToPoints, members={"mode": "LENGTH"}, inputs=(("Curve", curves), ("Length", site.pitch)), socket="Points", socket_type=bpy.types.NodeSocketGeometry)
-    feet = closest(site.surface, POSITION)
-    points, path = capture(points, "POINT", {"Position": feet, "Chart": surface_value(site.surface, feet, site.chart), "Radius": bore}, selection=feet.at("Distance") < support)
-    trail = moved(selected(points, path["Radius"] > 0.0), path["Position"])
-    near = closest(trail, POSITION, group=path["Chart"], sample_group=site.chart, element="POINTS")
-    travelled, rate, width = (nearest_value(trail, field, near) for field in (track["Arc"], track["Load"], path["Radius"]))
-    stroke = rate * near.at("Is Valid", bpy.types.NodeSocketBool) * clamped(1.0 - (near.at("Distance") / (site.radius * width)) ** 2.0) ** 2.0
+    feet = geometry_proximity(site.surface, POSITION)
+    points, path = capture_attribute(points, "POINT", {"Position": feet, "Chart": sample_nearest_surface(site.surface, feet, site.chart), "Radius": bore}, selection=feet.at("Distance") < support)
+    trail = set_position(separate_geometry(points, path["Radius"] > 0.0), path["Position"])
+    near = geometry_proximity(trail, POSITION, group=path["Chart"], sample_group=site.chart, element="POINTS")
+    travelled, rate, width = (sample_at_nearest(trail, field, near) for field in (track["Arc"], track["Load"], path["Radius"]))
+    stroke = rate * near.at("Is Valid", bpy.types.NodeSocketBool) * clamp(1.0 - (near.at("Distance") / (site.radius * width)) ** 2.0) ** 2.0
     wet = math("EXPONENT", -site.absorption * travelled)
-    surface, painted = capture(site.surface, "CORNER", {"Wet": stroke * wet, "Dried": stroke * (1.0 - wet)})
+    surface, painted = capture_attribute(site.surface, "CORNER", {"Wet": stroke * wet, "Dried": stroke * (1.0 - wet)})
     return unguided, surface, painted["Wet"], painted["Dried"]
 
 
-def washed(mesh: Expr, arrivals: Expr, film: Film, gravity: Term, site: Site, /) -> Wash:
+def washed(mesh: Expr, arrivals: Expr, film: Film, gravity: Input, site: Site, /) -> Wash:
     """Runs water from face to face in streams.
 
     Each face holds back a film, passes the rest on as fast as its slopes allow and mostly down the
@@ -268,48 +289,48 @@ def washed(mesh: Expr, arrivals: Expr, film: Film, gravity: Term, site: Site, /)
     Returns:
         The mesh with the coverage that ran over each face and the coverage it kept.
     """
-    own, down = face_of(INDEX), vector("NORMALIZE", gravity)
+    own, down = face_of_corner(INDEX), vector_math("NORMALIZE", gravity)
     mesh, crossing = Crossing.captured(mesh, site.chart)
-    center, beside, middle = at_index(POSITION, "FACE", own), crossing.facing(POSITION), on_corner(POSITION)
-    distance = vector("DISTANCE", center, middle) + vector("DISTANCE", middle, beside)
-    spacing = statistic(mesh, distance, "Mean", selection=crossing.shared, domain="CORNER")
-    stride = switched(spacing > 0.0, site.pitch, math("MINIMUM", site.pitch, spacing))
+    center, beside, middle = evaluate_at_index(POSITION, "FACE", own), crossing.facing(POSITION), next_edge_value(POSITION)
+    distance = vector_math("DISTANCE", center, middle) + vector_math("DISTANCE", middle, beside)
+    spacing = attribute_statistic(mesh, distance, "Mean", selection=crossing.shared, domain="CORNER")
+    stride = switch(spacing > 0.0, site.pitch, math("MINIMUM", site.pitch, spacing))
 
-    variation = (2.0 * Noise(detail=1.0, scale=1.0).node(middle / (2.0 * site.radius)) - 1.0) * clamped(film.breakup)
+    variation = (2.0 * Noise(detail=1.0, scale=1.0).node(middle / (2.0 * site.radius)) - 1.0) * clamp(film.breakup)
     normal = Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=bpy.types.NodeSocketVector)
     drift = variation * positive(film.migration) * site.scale / (distance + site.radius)
-    grade = vector("DOT_PRODUCT", down + vector("SCALE", vector("CROSS_PRODUCT", down, at_index(normal, "FACE", own)), drift), (beside - center) / distance)
+    grade = vector_math("DOT_PRODUCT", down + vector_math("SCALE", vector_math("CROSS_PRODUCT", down, evaluate_at_index(normal, "FACE", own)), drift), (beside - center) / distance)
     slope, brush = positive(grade), site.radius * (1.0 + 0.5 * variation)
-    width = crossing.shared * on_corner(positive(film.edge_conductivity)) * clamped(stride / distance) * math("MINIMUM", site.area, crossing.facing(site.area))
-    sideways = clamped(film.spreading) * brush / (brush + distance) * positive(1.0 - abs(grade))
-    mesh, way = capture(mesh, "CORNER", {"Slope": width * slope, "Pull": width * slope ** math("MAXIMUM", film.channeling, 1.0), "Sideways": width * sideways})
-    downhill, pull, across = (grouped_sum(way[name], own, "CORNER") for name in ("Slope", "Pull", "Sideways"))
+    width = crossing.shared * next_edge_value(positive(film.edge_conductivity)) * clamp(stride / distance) * math("MINIMUM", site.area, crossing.facing(site.area))
+    sideways = clamp(film.spreading) * brush / (brush + distance) * positive(1.0 - abs(grade))
+    mesh, way = capture_attribute(mesh, "CORNER", {"Slope": width * slope, "Pull": width * slope ** math("MAXIMUM", film.channeling, 1.0), "Sideways": width * sideways})
+    downhill, pull, across = (accumulate_field(way[name], own, "CORNER") for name in ("Slope", "Pull", "Sideways"))
     running = (way["Pull"] / pull * downhill + way["Sideways"]) / math("MAXIMUM", 1.0, (downhill + across) / site.area)
-    mesh, way = capture(mesh, "CORNER", {"Running": running})
+    mesh, way = capture_attribute(mesh, "CORNER", {"Running": running})
     arrived = arrivals * (pi * site.radius**2.0) / site.area
-    mesh, face = capture(mesh, "FACE", {"Uptake": 1.0 - math("EXPONENT", -site.absorption * stride), "Arrived": arrived})
+    mesh, face = capture_attribute(mesh, "FACE", {"Uptake": 1.0 - math("EXPONENT", -site.absorption * stride), "Arrived": arrived})
 
     def advanced(_: Expr, held: Wash) -> Wash:
-        passed = way["Running"] * positive(held.moving - clamped(film.holdback))
-        mesh, coat = capture(held.mesh, "FACE", {"Film": positive(held.moving - face_sum(crossing.net(passed)) / site.area)})
+        passed = way["Running"] * positive(held.moving - clamp(film.holdback))
+        mesh, coat = capture_attribute(held.mesh, "FACE", {"Film": positive(held.moving - face_corner_sum(crossing.net(passed)) / site.area)})
         wet, wet_beside = coat["Film"], crossing.facing(coat["Film"])
-        border = clamped(0.5 * face_sum(crossing.shared * positive(wet - wet_beside) / (wet + wet_beside)))
-        kept = wet * clamped(face["Uptake"] * (1.0 + clamped(film.rim) * border))
-        mesh, left = capture(mesh, "FACE", {"moving": wet - kept, "peak": math("MAXIMUM", held.peak, wet - kept), "kept": held.kept + kept})
+        border = clamp(0.5 * face_corner_sum(crossing.shared * positive(wet - wet_beside) / (wet + wet_beside)))
+        kept = wet * clamp(face["Uptake"] * (1.0 + clamp(film.rim) * border))
+        mesh, left = capture_attribute(mesh, "FACE", {"moving": wet - kept, "peak": math("MAXIMUM", held.peak, wet - kept), "kept": held.kept + kept})
         return Wash(mesh=mesh, **left)
 
-    steps = float_to_int(positive(math("MULTIPLY", film.travel, site.scale)) / stride, rounding_mode="CEILING")
+    steps = float_to_integer(positive(math("MULTIPLY", film.travel, site.scale)) / stride, rounding_mode="CEILING")
     return repeat_zone(steps, Wash(mesh=mesh, moving=face["Arrived"], peak=face["Arrived"], kept=ZERO), advanced)
 
 
 # --- [GROUP]
 
 
-@grouped(kind=bpy.types.GeometryNodeTree, members={"is_tool": True, "is_modifier": True, "is_type_mesh": True, "is_mode_object": True, "node_tool_idname": "geometry.runoff"})
+@node_group(bpy.types.GeometryNodeTree, members={"is_tool": True, "is_modifier": True, "is_type_mesh": True, "is_mode_object": True, "node_tool_idname": "geometry.runoff"})
 def runoff(
     geometry: Annotated[Expr, bpy.types.NodeSocketGeometry],
     source: Donor,
-    gravity: Annotated[Term, bpy.types.NodeSocketVector],
+    gravity: Annotated[Input, bpy.types.NodeSocketVector],
     attribute: Attribute,
     *,
     release: Release = Release(),
@@ -332,13 +353,13 @@ def runoff(
         `Received` record on the faces and a `Packet` record on a point for each packet, landed or not.
     """
     integer = bpy.types.NodeSocketInt
-    receiver, scale = receiver_transform(), positive(discharge.meters_per_unit)
-    frame = composed(transform(scale=scale), transform(translation=-transformed((0.0, 0.0, 0.0), receiver)))
-    metric_frame = composed(frame, receiver)
-    explicit = column(film.receiver_chart, integer)
-    chart = switched(explicit.at("Exists", bpy.types.NodeSocketBool), Expr.of(bpy.types.GeometryNodeInputMeshIsland, socket_type=integer), explicit)
+    receiver, scale = self_object_transform(), positive(discharge.meters_per_unit)
+    frame = multiply_matrices(combine_transform(scale=scale), combine_transform(translation=-transform_point((0.0, 0.0, 0.0), receiver)))
+    metric_frame = multiply_matrices(frame, receiver)
+    explicit = named_attribute(film.receiver_chart, integer)
+    chart = switch(explicit.at("Exists", bpy.types.NodeSocketBool), Expr.of(bpy.types.GeometryNodeInputMeshIsland, socket_type=integer), explicit)
     area = Expr.of(bpy.types.GeometryNodeInputMeshFaceArea, socket="Area")
-    surface, face = capture(placed(geometry, metric_frame), "FACE", {"Face": INDEX, "Chart": chart, "Area": area})
+    surface, face = capture_attribute(transform_geometry(geometry, metric_frame), "FACE", {"Face": INDEX, "Chart": chart, "Area": area})
     site = Site(
         surface=surface,
         face=face["Face"],
@@ -349,30 +370,30 @@ def runoff(
         pitch=math("MAXIMUM", discharge.resolution, 1e-5),
         radius=positive(math("MULTIPLY", film.width, scale)),
         intake=positive(math("MULTIPLY", film.intake, scale)),
-        absorption=positive(film.uptake) * clamped(column_or(film.uptake_mask, 1.0)),
-        blockers=located(release.blocker, frame),
+        absorption=positive(film.uptake) * clamp(named_attribute(film.uptake_mask, default=1.0)),
+        blockers=object_geometry(release.blocker, frame),
     )
-    mask = switched(compare("EQUAL", release.source_mask, ""), release.source_mask, attribute)
+    mask = switch(compare("EQUAL", release.source_mask, ""), release.source_mask, attribute)
     impacts = flown(*emitted(source, release, discharge, mask, site), release, discharge, gravity, site)
     landed, packet = Packet.arriving(impacts, discharge.events_attribute, Fate.LANDED)
 
     unguided, painted, stroke, dried = guided(landed, packet, film, site)
     wash = washed(painted, unguided, film, gravity, site)
 
-    def covered(held: Expr, name: Term, coverage: Expr, /) -> Expr:
-        return accumulated(held, name, film.amount * sampled_index(wash.mesh, coverage, INDEX))
+    def covered(held: Expr, name: Input, coverage: Expr, /) -> Expr:
+        return accumulated(held, name, film.amount * sample_index(wash.mesh, coverage, INDEX))
 
-    distinct = switched(compare("EQUAL", film.retained_attribute, attribute), film.retained_attribute, "")
+    distinct = switch(compare("EQUAL", film.retained_attribute, attribute), film.retained_attribute, "")
     soaked = covered(covered(geometry, attribute, wash.peak + stroke), distinct, wash.kept + dried)
 
-    metric_area = sampled_index(surface, site.area, INDEX, domain="FACE")
-    delivered = face_delivery(surface, landed, packet.face, Load(water=packet.water, salt=packet.salt))
+    metric_area = sample_index(surface, site.area, INDEX, domain="FACE")
+    delivered = sum_points_on_faces(surface, landed, packet.face, Load(water=packet.water, salt=packet.salt))
     timed = compare("NOT_EQUAL", discharge.feeder_events, "")
-    supplied = stored(switched(site.radius > 0.0, geometry, soaked), discharge.supply_attribute, switched(timed, delivered.water, 0.0) / metric_area, domain="FACE")
-    output = stored(supplied, discharge.concentration_attribute, delivered.salt / delivered.water, domain="FACE")
+    supplied = store_named_attribute(switch(site.radius > 0.0, geometry, soaked), discharge.supply_attribute, switch(timed, delivered.water, 0.0) / metric_area, domain="FACE")
+    output = store_named_attribute(supplied, discharge.concentration_attribute, delivered.salt / delivered.water, domain="FACE")
     received = Received(received_water=delivered.water / metric_area, received_solute=delivered.salt / metric_area).published(output, discharge.events_attribute, "FACE")
     exported = boolean_math("AND", timed, compare("NOT_EQUAL", discharge.events_attribute, ""))
-    return switched(scale > 0.0, geometry, switched(exported, output, joined(received, placed(impacts, inverted(metric_frame)))))
+    return switch(scale > 0.0, geometry, switch(exported, output, join_geometry(received, transform_geometry(impacts, invert_matrix(metric_frame)))))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

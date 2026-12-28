@@ -7,8 +7,9 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok, Some
 import msgspec
+from rasm.nodes.expressions.conditions import menu_switch, switch, where
+from rasm.nodes.expressions.values import Expr, Input, math, mix, set_alpha, vector_math
 
-from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, depth_precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
@@ -16,8 +17,7 @@ from rasm.compositing.operations.filters import blurred
 from rasm.compositing.operations.motion import Clock
 from rasm.compositing.operations.optics import camera_object, to_camera_space
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.terms import Expr, Input, math, mixed, vector
+from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.color.colorimetry import srgb_eotf
 from rasm.rasters.color.processors import GRAY
 from rasm.rasters.sampling.noise import Seed, stream
@@ -26,7 +26,6 @@ from rasm.records.fields import NonNegative, Unit
 from rasm.render.cameras.settings import camera_type
 
 from ..operations.filters import antialiased
-from ..operations.nodes import menu_switch, PanelToggle
 from ..operations.optics import view_ray
 from ..operations.textures import TextureBasis
 
@@ -116,20 +115,20 @@ class Fog(CompositorRecord, frozen=True, kw_only=True):
         along = menu_switch(self.distance, {FogDistance.RAY: depth / abs(ray["Z"]), FogDistance.DEPTH: depth})
         length = math("MAXIMUM", along - self.start, 0.0)
 
-        climb = vector("DOT_PRODUCT", ray, to_camera_space((0.0, 0.0, 1.0)))
+        climb = vector_math("DOT_PRODUCT", ray, to_camera_space((0.0, 0.0, 1.0)))
         entering = (camera_object("Location", bpy.types.NodeSocketVector)["Z"] - height.level + climb * self.start) / height.falloff
         rise = climb * length / height.falloff
         thinning = math("EXPONENT", math("MINIMUM", -entering, 50.0)) * where(abs(rise) > 1e-4, (1.0 - math("EXPONENT", -rise)) / rise, 1.0)
 
-        thickness = length * switched(height.use, 1.0, thinning) * math("DIVIDE", log(20.0), self.visibility)
+        thickness = length * switch(height.use, 1.0, thinning) * math("DIVIDE", log(20.0), self.visibility)
         transmitted = math("EXPONENT", -thickness)
         kept = antialiased(where(math("MULTIPLY", self.cutoff.use, along > self.cutoff.distance), 1.0, transmitted))
         (density, _) = patches.texture.sampled(frame.point, patches.clock.time(), patches.seed, stream=stream(Patches.texture))
-        coverage = (1.0 - kept) * (1.0 - switched(patches.use, 0.0, density * patches.variation))
+        coverage = (1.0 - kept) * (1.0 - switch(patches.use, 0.0, density * patches.variation))
 
         spread = blurred(color, frame.pixel_size(self.diffused.radius))
-        light = menu_switch(self.source, {FogLight.AMBIENT: self.ambient.color, FogLight.DIFFUSED: vector("MULTIPLY", spread, self.diffused.tint)})
-        return Ok(with_alpha(mixed(coverage, color, light), math("MULTIPLY_ADD", color["Alpha"], 1.0 - coverage, coverage)))
+        light = menu_switch(self.source, {FogLight.AMBIENT: self.ambient.color, FogLight.DIFFUSED: vector_math("MULTIPLY", spread, self.diffused.tint)})
+        return Ok(set_alpha(mix(coverage, color, light), math("MULTIPLY_ADD", color["Alpha"], 1.0 - coverage, coverage)))
 
     requested = staticmethod(depth_precise)
 

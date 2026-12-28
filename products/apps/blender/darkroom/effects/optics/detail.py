@@ -7,6 +7,11 @@ from typing import Annotated, Final, override
 import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
+from rasm.nodes.expressions.conditions import menu_switch, switch, where
+from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.groups.functions import node_group
+from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import DerivedInputs
@@ -20,21 +25,14 @@ from rasm.compositing.stacks.graph import TermFiltering
 from rasm.compositing.stacks.recombination import LightGroups, Lobes, Recombined, TermFilter
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.placement import place_group
-from rasm.nodes.expressions.terms import Expr, Input, math, mixed, vector
-from rasm.nodes.graphs.groups import grouped
-from rasm.nodes.graphs.topology import NodeGroup
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.records import bound, controls, item_key
-from rasm.nodes.interfaces.stock import StockInput
+from rasm.nodes.interfaces.sockets import NodeInput, PanelToggle
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT
 from rasm.render.view_layers.passes import denoising_guides, Family, PassRequest
 
 from ..grade.exposure import LATER, later
-from ..operations.nodes import menu_switch, PanelToggle
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -56,9 +54,9 @@ class Filter(msgspec.Struct, frozen=True, kw_only=True):
     """Settings of Open Image Denoise."""
 
     guides: Input[Guides] = Guides.ALBEDO_AND_NORMAL
-    hdr: Annotated[Input[bool], StockInput(node=bpy.types.CompositorNodeDenoise, input="HDR")] = True
-    prefilter: Annotated[Input[str], StockInput(node=bpy.types.CompositorNodeDenoise, input="Prefilter")] = "Accurate"
-    quality: Annotated[Input[str], StockInput(node=bpy.types.CompositorNodeDenoise, input="Quality")] = "Follow Scene"
+    hdr: Annotated[Input[bool], NodeInput(node=bpy.types.CompositorNodeDenoise, input="HDR")] = True
+    prefilter: Annotated[Input[str], NodeInput(node=bpy.types.CompositorNodeDenoise, input="Prefilter")] = "Accurate"
+    quality: Annotated[Input[str], NodeInput(node=bpy.types.CompositorNodeDenoise, input="Quality")] = "Follow Scene"
 
 
 class OptionalFilter(Filter, frozen=True, kw_only=True):
@@ -110,7 +108,7 @@ class Denoise(CompositorRecord, frozen=True, kw_only=True):
         def targeted(level: Expr) -> ResultOverBase:
             clean = denoiser(inputs.color, level, *guide_passes(inputs.render, inputs.passes), self.frame, self.fireflies)
             result = menu_switch(self.target, {Target.FRAME: clean, Target.LIGHT_PASSES: inputs.color, Target.LIGHT_GROUPS: inputs.color})
-            return ResultOverBase(result=result, base=switched(result.at(MenuItem.of(Target.FRAME).name), inputs.color, clean.at("noisy", bpy.types.NodeSocketColor)))
+            return ResultOverBase(result=result, base=switch(result.at(MenuItem.of(Target.FRAME).name), inputs.color, clean.at("noisy", bpy.types.NodeSocketColor)))
 
         return luminance(inputs.config, inputs.color).map(targeted)
 
@@ -129,7 +127,7 @@ class Sharpen(CompositorRecord, frozen=True, kw_only=True):
 
         def sharpened(level: Expr) -> Expr:
             held = math("SUBTRACT", 1.0, inputs.input(LATER) * filtered(level, "Sobel")["Red"] * 0.25, clamp=True)
-            return vector("MULTIPLY_ADD", filtered(source, "Laplace"), held * self.sharpness, source)
+            return vector_math("MULTIPLY_ADD", filtered(source, "Laplace"), held * self.sharpness, source)
 
         return luminance(inputs.config, source).map(sharpened)
 
@@ -137,7 +135,7 @@ class Sharpen(CompositorRecord, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@grouped(kind=bpy.types.CompositorNodeTree)
+@node_group(bpy.types.CompositorNodeTree)
 def denoiser(
     image: Annotated[Expr, bpy.types.NodeSocketColor],
     level: Expr,
@@ -162,9 +160,9 @@ def denoiser(
     rank, dark = 4, 0.0001
     fourth, valid = ranked(level, RING, rank)
     marked = (level > fourth * fireflies.threshold) * (1.0 - (level < dark)) * (1.0 - (valid < float(rank)))
-    clean = switched(fireflies.use, image, mixed(1.0, image, where(marked, fourth / level, 1.0), blend="MULTIPLY"))
+    clean = switch(fireflies.use, image, mix(1.0, image, where(marked, fourth / level, 1.0), blend="MULTIPLY"))
     color = menu_switch(settings.guides, {Guides.NONE: NEUTRAL[0], Guides.ALBEDO: albedo, Guides.ALBEDO_AND_NORMAL: albedo})
-    direction = switched(color.at(MenuItem.of(Guides.ALBEDO_AND_NORMAL).name), NEUTRAL[1], normal)
+    direction = switch(color.at(MenuItem.of(Guides.ALBEDO_AND_NORMAL).name), NEUTRAL[1], normal)
     return {"color": denoised(clean, albedo=color, normal=direction, hdr=settings.hdr, prefilter=settings.prefilter, quality=settings.quality), "noisy": clean}
 
 
@@ -176,7 +174,7 @@ def guide_passes(render: Expr, outputs: Mapping[str, str], family: Option[Family
 
 def term_filter(source: Recombined, read: Callable[[Identifier], Expr], luminance: NodeGroup) -> Outcome[TermFilter]:
     """Filters the terms of a recombined layer while a Denoise effect on it targets light passes or light groups."""
-    held = bound(Denoise(), {key: read(key) for key, _ in controls(Denoise())})
+    held = replace_controls(Denoise(), {key: read(key) for key, _ in controls(Denoise())})
     targets, opacity = menu_switch(held.target, dict.fromkeys(Target, 0.0)), read(item_key(BLEND, OPACITY.key))
 
     def filtered(key: Identifier, term: Expr, family: Option[Family], render: Expr, outputs: Mapping[str, str]) -> Expr:
@@ -187,9 +185,9 @@ def term_filter(source: Recombined, read: Callable[[Identifier], Expr], luminanc
                 active = targets.at(MenuItem.of(Target.LIGHT_PASSES).name) * settings.use
             case LightGroups():
                 settings, active = held.light_groups, targets.at(MenuItem.of(Target.LIGHT_GROUPS).name)
-        level = place_group(luminance, {COLOR_INPUT.key: term}, LUMINANCE.key)
+        level = luminance.node({COLOR_INPUT.key: term}, LUMINANCE.key)
         clean = denoiser(term, level, *guide_passes(render, outputs, family), settings, held.fireflies)
-        return switched(active, term, mixed(opacity, clean.at("noisy", bpy.types.NodeSocketColor), clean))
+        return switch(active, term, mix(opacity, clean.at("noisy", bpy.types.NodeSocketColor), clean))
 
     return Ok(filtered)
 

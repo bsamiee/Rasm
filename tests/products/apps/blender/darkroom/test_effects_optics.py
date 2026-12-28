@@ -37,7 +37,7 @@ def test_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_later_gai
     exposure_mod = extension.module("effects.grade.exposure")
 
     settled(assigned(camera_scene, {("render", "engine"): "CYCLES", ("cycles", "use_denoising"): True}))
-    denoise_entry = place_effect(camera_scene, detail_mod.denoise, values={"fireflies_use": True, "fireflies_threshold": 2.0, "frame_guides": "None"})
+    denoise_entry = place_effect(camera_scene, detail_mod.denoise, values={"fireflies": True, "fireflies_threshold": 2.0, "frame_guides": "None"})
     assert camera_scene.path_resolve("cycles.use_denoising") is False
 
     spiked = numpy.full((16, 16, 4), (0.2, 0.2, 0.2, 1.0), dtype=numpy.float32)
@@ -244,7 +244,7 @@ def test_flares_and_fog_refuse_invalid_sources_and_cameras_and_emit_nonnegative_
     field_out = sampler((field_entry,), dark_plane)
     assert not numpy.allclose(field_out[..., :3], dark_plane[..., :3], atol=1e-4)
 
-    beyond = place_effect(camera_scene, fog, values={"visibility": 1.0, "cutoff_use": True, "cutoff_distance": 0.0})
+    beyond = place_effect(camera_scene, fog, values={"visibility": 1.0, "cutoff": True, "cutoff_distance": 0.0})
     assert_pixels_close(sampler((beyond,), dark_plane), dark_plane, rtol=0.0, atol=1e-4, label="fog-past-cutoff")
 
 

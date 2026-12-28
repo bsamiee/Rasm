@@ -11,29 +11,29 @@ from typing import Annotated, get_type_hints, override, Self
 
 import bpy
 import msgspec
+from rasm.nodes.expressions.conditions import menu_switches
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, positive, vector_math
+from rasm.nodes.groups.functions import GroupFunction, node_group
+from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
 
 from rasm.materials.forming.fields import profile, resolved
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.materials.surfaces.normals import shading_vector, uv_frame
 from rasm.nodes.expressions.bundles import combine_bundle, separate_bundle
-from rasm.nodes.expressions.choices import menus
-from rasm.nodes.expressions.terms import Expr, math, mixed, positive, rgba, Scalar, Term, vector, xyz
 from rasm.nodes.expressions.textures import WhiteNoise
-from rasm.nodes.graphs.groups import Group, grouped
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.records import bound, controls, item_key
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Amount = Annotated[Scalar, msgspec.Meta(ge=0.0)]
-type Angle = Annotated[Scalar, msgspec.Meta(ge=-pi, le=pi, extra={"unit": "rad"})]
-type Length = Annotated[Scalar, msgspec.Meta(ge=0.0, extra={"unit": "m"})]
-type Offset = Annotated[Scalar, msgspec.Meta(extra={"unit": "m"})]
-type Place = Annotated[Term, bpy.types.NodeSocketVectorTranslation]
-type Direction = Annotated[Term, bpy.types.NodeSocketVectorDirection]
-type Share = Annotated[Scalar, msgspec.Meta(ge=0.0, le=1.0)]
-type Temperature = Annotated[Scalar, msgspec.Meta(ge=0.0, extra={"unit": "K"})]
-type Years = Annotated[Scalar, msgspec.Meta(ge=0.0, extra={"unit": "a"})]
+type Amount = Annotated[Input[float], msgspec.Meta(ge=0.0)]
+type Angle = Annotated[Input[float], msgspec.Meta(ge=-pi, le=pi, extra={"unit": "rad"})]
+type Length = Annotated[Input[float], msgspec.Meta(ge=0.0, extra={"unit": "m"})]
+type Offset = Annotated[Input[float], msgspec.Meta(extra={"unit": "m"})]
+type Place = Annotated[Input, bpy.types.NodeSocketVectorTranslation]
+type Direction = Annotated[Input, bpy.types.NodeSocketVectorDirection]
+type Share = Annotated[Input[float], msgspec.Meta(ge=0.0, le=1.0)]
+type Temperature = Annotated[Input[float], msgspec.Meta(ge=0.0, extra={"unit": "K"})]
+type Years = Annotated[Input[float], msgspec.Meta(ge=0.0, extra={"unit": "a"})]
 type Formed = Annotated[
     Expr | None, bpy.types.NodeSocketBundle, msgspec.Meta(description="Surface the processes before this one formed. Left open, the process works on bare stock in the object's own meters")
 ]
@@ -44,14 +44,14 @@ type _Vector = Annotated[Expr, bpy.types.NodeSocketVector]
 # --- [SURFACE]
 
 
-def number(value: Scalar, /) -> Expr:
+def number(value: Input[float], /) -> Expr:
     """States a number as an expression."""
     return math("ADD", value, 0.0)
 
 
-def colored(value: Term, /) -> Expr:
+def colored(value: Input, /) -> Expr:
     """States a color as an expression."""
-    return mixed(0.0, value, value, socket_type=bpy.types.NodeSocketColor)
+    return mix(0.0, value, value, socket_type=bpy.types.NodeSocketColor)
 
 
 class Substance(msgspec.Struct, frozen=True, kw_only=True):
@@ -61,10 +61,10 @@ class Substance(msgspec.Struct, frozen=True, kw_only=True):
     roughness: Expr
     ior: Expr = number(1.5)
     metalness: Expr = number(0.0)
-    edge_tint: _Tint = rgba(1.0, 1.0, 1.0)
+    edge_tint: _Tint = combine_color(1.0, 1.0, 1.0)
 
     @classmethod
-    def of(cls, color: Term, roughness: Scalar, /, *, ior: Scalar = 1.5) -> Self:
+    def of(cls, color: Input, roughness: Input[float], /, *, ior: Input[float] = 1.5) -> Self:
         """States a mineral, paste or film by its color and roughness."""
         return cls(color=colored(color), roughness=number(roughness), ior=number(ior))
 
@@ -74,13 +74,13 @@ class Substance(msgspec.Struct, frozen=True, kw_only=True):
 
     def over(self, lower: "Substance", share: Expr, /) -> "Substance":
         """This substance over a share of another."""
-        slopes = mixed(share, lower.roughness**4.0, self.roughness**4.0)
+        slopes = mix(share, lower.roughness**4.0, self.roughness**4.0)
         return Substance(
-            color=mixed(share, lower.color, self.color),
+            color=mix(share, lower.color, self.color),
             roughness=slopes**0.25,
-            ior=mixed(share, lower.ior, self.ior),
-            metalness=mixed(share, lower.metalness, self.metalness),
-            edge_tint=mixed(share, lower.edge_tint, self.edge_tint),
+            ior=mix(share, lower.ior, self.ior),
+            metalness=mix(share, lower.metalness, self.metalness),
+            edge_tint=mix(share, lower.edge_tint, self.edge_tint),
         )
 
 
@@ -105,8 +105,8 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True):
     def transmittance(self) -> Expr:
         """Color light keeps on its way through a clear layer and back."""
         depth, color = self.thickness / self.hiding, self.substance.color
-        kept = rgba(color["Red"] ** depth, color["Green"] ** depth, color["Blue"] ** depth)
-        return mixed(self.clear, (1.0, 1.0, 1.0, 1.0), kept)
+        kept = combine_color(color["Red"] ** depth, color["Green"] ** depth, color["Blue"] ** depth)
+        return mix(self.clear, (1.0, 1.0, 1.0, 1.0), kept)
 
     def over(self, lower: Substance, /) -> Substance:
         """What shows of a substance beneath the layer."""
@@ -114,7 +114,7 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True):
         return msgspec.structs.replace(shown, color=shown.color * self.transmittance)
 
 
-_NOTHING = Layer(substance=Substance(color=rgba(1.0, 1.0, 1.0), roughness=number(0.8)), thickness=number(0.0))
+_NOTHING = Layer(substance=Substance(color=combine_color(1.0, 1.0, 1.0), roughness=number(0.8)), thickness=number(0.0))
 
 
 class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
@@ -135,15 +135,15 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
     `water` darken them once the material is shaded.
     """
 
-    site: _Vector = xyz()
-    stock: _Vector = xyz()
-    facing: _Vector = xyz(0.0, -1.0, 0.0)
-    along: _Vector = xyz(1.0, 0.0, 0.0)
-    upward: _Vector = xyz(0.0, 0.0, 1.0)
-    element: _Vector = xyz()
-    center: _Vector = xyz()
-    within: _Vector = xyz()
-    half_extent: _Vector = xyz(1000.0, 1000.0, 1000.0)
+    site: _Vector = combine_xyz()
+    stock: _Vector = combine_xyz()
+    facing: _Vector = combine_xyz(0.0, -1.0, 0.0)
+    along: _Vector = combine_xyz(1.0, 0.0, 0.0)
+    upward: _Vector = combine_xyz(0.0, 0.0, 1.0)
+    element: _Vector = combine_xyz()
+    center: _Vector = combine_xyz()
+    within: _Vector = combine_xyz()
+    half_extent: _Vector = combine_xyz(1000.0, 1000.0, 1000.0)
     turn: Expr = number(0.0)
     part: Expr = number(0.0)
     lot: Expr = number(0.0)
@@ -158,13 +158,13 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
     carried: Expr = number(0.0)
     slope_variance: Expr = number(0.0)
 
-    body: Substance = Substance(color=rgba(0.5, 0.48, 0.45), roughness=number(0.8))
+    body: Substance = Substance(color=combine_color(0.5, 0.48, 0.45), roughness=number(0.8))
     layers: tuple[Layer, Layer, Layer] = (_NOTHING, _NOTHING, _NOTHING)
     scattering: Expr = number(0.0)
-    free_path: _Vector = xyz()
-    refractive_index: _Vector = xyz()
-    extinction: _Vector = xyz()
-    lay: _Vector = xyz(1.0, 0.0, 0.0)
+    free_path: _Vector = combine_xyz()
+    refractive_index: _Vector = combine_xyz()
+    extinction: _Vector = combine_xyz()
+    lay: _Vector = combine_xyz(1.0, 0.0, 0.0)
     anisotropy: Expr = number(0.0)
     thin_film_thickness: Expr = number(0.0)
     thin_film_ior: Expr = number(1.4)
@@ -185,14 +185,14 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
     # --- [LINKS]
 
     @classmethod
-    def entered(cls, surface: Term, /) -> Self:
+    def entered(cls, surface: Input, /) -> Self:
         """Reads the surface a link carries, bare stock standing in for each property the link lacks."""
         kind = bpy.types.NodeSocketBundle
         held = Expr(kind=bpy.types.NodeJoinBundle, inputs=(("Bundle", surface), ("Bundle", _bare())), socket="Bundle", socket_type=kind)
         return separate_bundle(held, cls())
 
     @property
-    def bundle(self) -> dict[str, Term]:
+    def bundle(self) -> dict[str, Input]:
         """One link that carries the whole surface."""
         return {"surface": combine_bundle(self)}
 
@@ -203,7 +203,7 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
         """Distances from the piece's straight sides, along it and up it."""
         return self.half_extent - abs(self.within)
 
-    def draw(self, seed: Scalar, stream: float, /) -> Expr:
+    def draw(self, seed: Input[float], stream: float, /) -> Expr:
         """Three uniform numbers of the piece, apart for every stream and object."""
         return WhiteNoise(noise_dimensions="4D").node(self.element, self.object + seed + stream, socket="Color", socket_type=bpy.types.NodeSocketColor)
 
@@ -214,7 +214,7 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [SUBSTANCE]
 
-    def replaced(self, body: Substance, /, *, hardness: Scalar, pores: Scalar = 0.0, pore_depth: Scalar | None = None) -> Self:
+    def replaced(self, body: Substance, /, *, hardness: Input[float], pores: Input[float] = 0.0, pore_depth: Input[float] | None = None) -> Self:
         """Makes the body of another substance, and keeps its place, its pieces and its relief."""
         return msgspec.structs.replace(
             self,
@@ -224,8 +224,8 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
             pores=number(pores),
             pore_depth=self.pore_depth if pore_depth is None else number(pore_depth),
             scattering=number(0.0),
-            refractive_index=xyz(),
-            extinction=xyz(),
+            refractive_index=combine_xyz(),
+            extinction=combine_xyz(),
             anisotropy=number(0.0),
             thin_film_thickness=number(0.0),
         )
@@ -242,7 +242,7 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [RELIEF]
 
-    def raised(self, rise: Expr, pitch: Scalar | None = None, /, *, deviation: Scalar = 0.0) -> Self:
+    def raised(self, rise: Expr, pitch: Input[float] | None = None, /, *, deviation: Input[float] = 0.0) -> Self:
         """Moves the body and what lies on it, a pitch leaving relief finer than the mesh to the normal and finer than a pixel to the highlight."""
         if pitch is None:
             seen, meshed, hidden = rise, rise, number(0.0)
@@ -258,7 +258,7 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
         lower, middle = upper
         return msgspec.structs.replace(self, body=deepest.over(self.body), layers=(lower, middle, layer))
 
-    def laid(self, layer: Layer, pitch: Scalar | None = None, /, *, deviation: Scalar = 0.0) -> Self:
+    def laid(self, layer: Layer, pitch: Input[float] | None = None, /, *, deviation: Input[float] = 0.0) -> Self:
         """Adds a layer that raises the surface by its thickness."""
         return self.coated(layer).raised(layer.thickness, pitch, deviation=deviation)
 
@@ -267,7 +267,7 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
         held = self.coated(layer)
         return msgspec.structs.replace(held, coat_height=held.coat_height + layer.thickness, carried=held.carried + layer.thickness)
 
-    def carved(self, depth: Expr, pitch: Scalar | None = None, /, *, deviation: Scalar = 0.0) -> Self:
+    def carved(self, depth: Expr, pitch: Input[float] | None = None, /, *, deviation: Input[float] = 0.0) -> Self:
         """Removes depth from the outside in, through as many layers as it reaches, so whatever lies beneath shows and the face it opens is new."""
 
         def peeled(held: tuple[Expr, tuple[Layer, ...]], layer: Layer, /) -> tuple[Expr, tuple[Layer, ...]]:
@@ -289,7 +289,7 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
             thin_film_thickness=self.thin_film_thickness * kept_share,
         )
 
-    def pressed(self, lift: Expr, pitch: Scalar, /, *, deviation: Scalar = 0.0) -> Self:
+    def pressed(self, lift: Expr, pitch: Input[float], /, *, deviation: Input[float] = 0.0) -> Self:
         """Cuts into the face where the lift is below 0, and raises it with what lies on it elsewhere."""
         return self.carved(positive(lift * -1.0), pitch).raised(positive(lift), pitch, deviation=deviation)
 
@@ -316,7 +316,7 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
         """Another surface over a share of the area, each point keeping the piece and place of the surface that covers it."""
 
         def shared(factor: Expr, first: Expr, second: Expr, /) -> Expr:
-            return first if first is second else mixed(factor, first, second)
+            return first if first is second else mix(factor, first, second)
 
         def merged(first: Layer, second: Layer, /) -> Layer:
             """Both layers side by side, each giving its substance by the matter it brings, so a face without one adds nothing to the color of the other."""
@@ -354,7 +354,7 @@ class Process(msgspec.Struct, frozen=True, kw_only=True):
     Any control takes a value or an expression, and in the shader editor any link.
     """
 
-    seed: Annotated[Scalar, msgspec.Meta(description="Draw of everything the process leaves to chance")] = 0.0
+    seed: Annotated[Input[float], msgspec.Meta(description="Draw of everything the process leaves to chance")] = 0.0
 
     @abstractmethod
     def formed(self, held: SurfaceState, /) -> SurfaceState:
@@ -377,19 +377,19 @@ class _Body:
         self.__annotations__ = {"surface": Formed, **{name: hints[name] for name in names}}
         self.__signature__ = Signature((Parameter("surface", Parameter.POSITIONAL_ONLY, default=None), *(Parameter(name, Parameter.KEYWORD_ONLY, default=getattr(self.plain, name)) for name in names)))
 
-    def __call__(self, surface: Expr | None, /, **controls: object) -> Mapping[str, Term]:
+    def __call__(self, surface: Expr | None, /, **controls: object) -> Mapping[str, Input]:
         return msgspec.structs.replace(self.plain, **controls).formed(SurfaceState.entered(surface)).bundle
 
 
-def chosen[C: Enum](choice: C | Expr, cases: Mapping[C, tuple[Term, ...]], /) -> tuple[Expr, ...]:
+def chosen[C: Enum](choice: C | Expr, cases: Mapping[C, tuple[Input, ...]], /) -> tuple[Expr, ...]:
     """Values of a named case, one menu selecting every one of them, so a shader runs the chosen case alone."""
-    return menus(choice if isinstance(choice, Expr) else MenuItem.of(choice), {MenuItem.of(case): row for case, row in cases.items()})
+    return menu_switches(choice if isinstance(choice, Expr) else MenuItem.of(choice), {MenuItem.of(case): row for case, row in cases.items()})
 
 
 def picked[R: msgspec.Struct](kind: type[Enum], choice: Enum | Expr, custom: R, /) -> R:
     """Record a named case holds, one menu selecting every control of it, a case that holds none taking the custom one."""
     rows = {case: tuple(part.value for _, part in controls(custom if case.value is None else case.value)) for case in kind}
-    return bound(custom, dict(zip((key for key, _ in controls(custom)), chosen(choice, rows), strict=True)))
+    return replace_controls(custom, dict(zip((key for key, _ in controls(custom)), chosen(choice, rows), strict=True)))
 
 
 def summary(documented: object, /) -> str:
@@ -398,9 +398,9 @@ def summary(documented: object, /) -> str:
 
 
 @cache
-def process_group(kind: type[Process], /) -> Group[...]:
+def process_group(kind: type[Process], /) -> GroupFunction[...]:
     """Node group of a process, its controls sockets and its records panels."""
-    return grouped(kind=bpy.types.ShaderNodeTree, members={"description": summary(kind), "color_tag": "SHADER", "default_group_node_width": 220})(_Body(kind))
+    return node_group(bpy.types.ShaderNodeTree, members={"description": summary(kind), "color_tag": "SHADER", "default_group_node_width": 220})(_Body(kind))
 
 
 # --- [STOCK]
@@ -441,36 +441,36 @@ class Stock(Process, frozen=True, kw_only=True):
         """Starts a surface, whatever came before it."""
         vectors, coordinate = bpy.types.NodeSocketVector, Expr.of(bpy.types.ShaderNodeTexCoord, socket="Object", socket_type=bpy.types.NodeSocketVector)
         normal = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="True Normal", socket_type=vectors)
-        upward = vector("NORMALIZE", self.up)
+        upward = vector_math("NORMALIZE", self.up)
         axes = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
         lengthwise, crosswise, risen = (shading_vector(axis, vector_type="VECTOR", to="WORLD") for axis in axes)
-        scale = xyz(vector("LENGTH", lengthwise), vector("LENGTH", crosswise), vector("LENGTH", risen))
+        scale = combine_xyz(vector_math("LENGTH", lengthwise), vector_math("LENGTH", crosswise), vector_math("LENGTH", risen))
 
         def along_axes(direction: Expr, /) -> Expr:
             return shading_vector(direction, vector_type="VECTOR", to="OBJECT") * scale
 
         solid = coordinate * scale * self.meters_per_unit
-        out, pull, climb = along_axes(normal), along_axes(upward * -1.0), vector("DOT_PRODUCT", normal, upward)
+        out, pull, climb = along_axes(normal), along_axes(upward * -1.0), vector_math("DOT_PRODUCT", normal, upward)
         faced = abs(out)
         across = faced["X"] > faced["Y"]
         level = faced["Z"] > 2.0**-0.5
-        wall = xyz(solid["X"] + solid["Y"], solid["Z"], mixed(across, solid["Y"], solid["X"]))
+        wall = combine_xyz(solid["X"] + solid["Y"], solid["Z"], mix(across, solid["Y"], solid["X"]))
         chart, tangent = uv_frame("")
-        spread = vector("NORMALIZE", tangent)
-        rise = vector("CROSS_PRODUCT", normal, spread)
-        flat = xyz(pull["X"], pull["Y"])
+        spread = vector_math("NORMALIZE", tangent)
+        rise = vector_math("CROSS_PRODUCT", normal, spread)
+        flat = combine_xyz(pull["X"], pull["Y"])
         place, falling, rightward, climbing = chosen(
             self.coordinates,
             {
                 Coordinates.OBJECT: (
-                    mixed(level, wall, solid),
-                    mixed(level, xyz(mixed(across, pull["X"], pull["Y"]), pull["Z"]), flat),
-                    mixed(level, mixed(across, lengthwise, crosswise), lengthwise),
-                    mixed(level, risen, crosswise),
+                    mix(level, wall, solid),
+                    mix(level, combine_xyz(mix(across, pull["X"], pull["Y"]), pull["Z"]), flat),
+                    mix(level, mix(across, lengthwise, crosswise), lengthwise),
+                    mix(level, risen, crosswise),
                 ),
                 Coordinates.PLAN: (solid, flat, lengthwise, crosswise),
-                Coordinates.UV: (chart * self.extent, xyz(*(-vector("DOT_PRODUCT", upward, axis) for axis in (spread, rise))), spread, rise),
-                Coordinates.POSITION: (vector("ADD", self.position, (0.0, 0.0, 0.0)), flat, lengthwise, crosswise),
+                Coordinates.UV: (chart * self.extent, combine_xyz(*(-vector_math("DOT_PRODUCT", upward, axis) for axis in (spread, rise))), spread, rise),
+                Coordinates.POSITION: (vector_math("ADD", self.position, (0.0, 0.0, 0.0)), flat, lengthwise, crosswise),
             },
         )
         distance = Expr.of(bpy.types.ShaderNodeCameraData, socket="View Distance")
@@ -478,9 +478,9 @@ class Stock(Process, frozen=True, kw_only=True):
         stock = SurfaceState(
             site=place,
             stock=place + self.origin,
-            facing=falling + xyz(z=climb),
-            along=vector("NORMALIZE", rightward),
-            upward=vector("NORMALIZE", climbing),
+            facing=falling + combine_xyz(z=climb),
+            along=vector_math("NORMALIZE", rightward),
+            upward=vector_math("NORMALIZE", climbing),
             within=place,
             object=random * self.vary * 512.0,
             body=Substance.of(self.color, self.roughness, ior=self.ior),
@@ -498,8 +498,8 @@ class Stock(Process, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@grouped(kind=bpy.types.ShaderNodeTree)
-def _bare() -> dict[str, Term]:
+@node_group(bpy.types.ShaderNodeTree)
+def _bare() -> dict[str, Input]:
     """Plain mineral in the object's own meters, where a process is given no surface."""
     return Stock().formed(SurfaceState()).bundle
 

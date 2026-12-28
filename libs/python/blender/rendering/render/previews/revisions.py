@@ -6,13 +6,13 @@ from typing import Final
 
 import bpy
 import msgspec
+from rasm.nodes.trees.keys import runtime_properties
+from rasm.nodes.trees.sockets import interface_sockets
 
 from rasm.addons.lifecycle.resources import Resource
 from rasm.compositing.effects.inputs import read_value
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.color.management import working_space
-from rasm.nodes.interfaces.keys import runtime_socket
-from rasm.nodes.interfaces.sockets import interface_sockets
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -92,7 +92,7 @@ def effect_socket_summary(entry: bpy.types.SceneCompositorEffect) -> tuple[str, 
     """Reads an effect's live inputs by native interface identifier."""
     group = entry.node_group
     sockets = (
-        tuple((socket.identifier, value) for socket in interface_sockets(group, "INPUT") for value in runtime_socket(entry, socket.identifier).bind(read_value).to_option().to_list())
+        tuple((socket.identifier, value) for socket in interface_sockets(group, "INPUT") for value in runtime_properties(entry, "inputs", socket.identifier).bind(read_value).to_option().to_list())
         if group is not None
         else ()
     )

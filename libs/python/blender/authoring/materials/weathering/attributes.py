@@ -4,8 +4,7 @@ from collections.abc import Mapping
 from typing import Final
 
 import bpy
-
-from rasm.nodes.expressions.terms import Expr
+from rasm.nodes.expressions.values import Expr
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

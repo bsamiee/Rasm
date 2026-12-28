@@ -14,18 +14,15 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.nodes.expressions.values import Expr, mix, set_alpha
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.interfaces.panels import Interface
+from rasm.nodes.interfaces.socket_types import DATA_TYPES
 
 from rasm.addons.addon import Addon
-from rasm.compositing.color.transforms import with_alpha
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.ownership import Persistence
 from rasm.datablocks.ids.references import IdName
-from rasm.nodes.expressions.placement import group_input
-from rasm.nodes.expressions.terms import Expr, mixed
-from rasm.nodes.graphs.groups import build_group
-from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.sockets import DATA_TYPES
-from rasm.nodes.trees.reconciliation import install_group
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import combined, Fault, Outcome, Reason
@@ -62,7 +59,7 @@ def capture(addon: Addon, render: Callable[[bpy.types.Scene], Outcome[object]], 
     image = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
     colorspace = bpy.data.colorspace.working_space
     domain = Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", size),), socket="Image", socket_type=bpy.types.NodeSocketColor, key=Some("domain"))
-    fitted = with_alpha(mixed(1.0, domain, image, socket_type=bpy.types.NodeSocketColor), image["Alpha"])
+    fitted = set_alpha(mix(1.0, domain, image, socket_type=bpy.types.NodeSocketColor), image["Alpha"])
 
     try:
         with TemporaryDirectory(dir=bpy.app.tempdir) as directory, ExitStack() as release:
@@ -83,8 +80,8 @@ def capture(addon: Addon, render: Callable[[bpy.types.Scene], Outcome[object]], 
                     members=file_output(Path(directory), "", exr_format(colorspace)),
                     content=Some(FileItems(items={key: FileItem(name=key, socket_type=DATA_TYPES[term.socket_type]) for key, term in sources.items()})),
                 )
-                group = build_group("preview_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: image.keeping(sink)}, bpy.types.CompositorNodeTree)
-                tree = group.bind(lambda graph: install_group(msgspec.structs.replace(graph, saved=Persistence.RUNTIME, single=False), addon.manifest.id))
+                group = NodeGroup.of("preview_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: image.keeping(sink)}, bpy.types.CompositorNodeTree)
+                tree = group.bind(lambda graph: msgspec.structs.replace(graph, saved=Persistence.RUNTIME, single=False).install(addon.manifest.id))
                 return remove_on_exit(release, bpy.data.node_groups.remove, tree).bind(partial(add_effect, scene, scope=release))
 
             def read(item: str, *channels: str) -> Outcome[NDArray[numpy.float32]]:

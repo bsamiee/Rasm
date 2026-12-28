@@ -12,11 +12,12 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.nodes.expressions.conditions import menu_switch, switch, where
+from rasm.nodes.expressions.values import combine_color, Component, Expr, Input, math, mix, set_alpha, vector_math
 
 from rasm.addons.operators.file_browser import SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.camera_inputs import FRAME_METERS
 from rasm.compositing.effects.entries import Named
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -31,12 +32,10 @@ from rasm.compositing.operations.shapes import box, ellipse, turned
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.terms import Component, Expr, Input, math, mixed, rgba, vector
+from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.textures import MapRange
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Fixed
+from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.arithmetic import ARRAYS
 from rasm.rasters.camera.lenses import Radial
 from rasm.rasters.files.formats import Storage
@@ -49,7 +48,6 @@ from rasm.render.resolution.regions import Whole
 
 from ..operations.filters import bokeh_blurred, iris_convolved
 from ..operations.masks import MaskOutline
-from ..operations.nodes import menu_switch
 from ..operations.optics import Iris
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -112,8 +110,8 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
         projected = confusion(inputs.layer("Depth"), self.depth_of_field.f_stop, inputs.input(FRAME_METERS), cap)
         spread = blurred(projected, frame.pixel_size(cap), socket_type=bpy.types.NodeSocketFloat)
 
-        beyond = math("MAXIMUM", vector("LENGTH", vector("DIVIDE", turned(frame, ellipse_area.center, ellipse_area.angle), ellipse_area.size)) - 1.0, 0.0)
-        rising = math("DIVIDE", beyond * shorter(vector("ADD", ellipse_area.size, (0.0, 0.0, 0.0))), ellipse_area.feather, clamp=True)
+        beyond = math("MAXIMUM", vector_math("LENGTH", vector_math("DIVIDE", turned(frame, ellipse_area.center, ellipse_area.angle), ellipse_area.size)) - 1.0, 0.0)
+        rising = math("DIVIDE", beyond * shorter(vector_math("ADD", ellipse_area.size, (0.0, 0.0, 0.0))), ellipse_area.feather, clamp=True)
         across = abs(turned(frame, band.center, band.angle)["Y"])
         leaving = math("DIVIDE", math("MULTIPLY_ADD", band.width, -0.5, across), band.feather, clamp=True)
 
@@ -122,7 +120,7 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
         )
         bokeh = self.iris.image(self.fringe)
         varying, even = bokeh_blurred(inputs.color, bokeh, frame.pixels(radius)), iris_convolved(inputs.color, bokeh, frame.pixels(cap))
-        return Ok(switched(radius.at(MenuItem.of(Focus.UNIFORM).name), varying, even))
+        return Ok(switch(radius.at(MenuItem.of(Focus.UNIFORM).name), varying, even))
 
     requested = staticmethod(depth_precise)
 
@@ -159,7 +157,7 @@ class LensDistortion(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Samples the picture through the lens map or its inverse."""
         frame = inputs.space
-        lens = Radial.fitted(self.distortion, self.fit, shorter(frame.extent), EXPRESSIONS, aspect=1.0)
+        lens = Radial.fitted(self.distortion, self.fit, shorter(frame.extent), array_api, aspect=1.0)
         positions = menu_switch(self.direction, {DistortionDirection.DISTORT: radial(frame, lens.to_rectilinear), DistortionDirection.UNDISTORT: radial(frame, lens.to_lens)})
         return Ok(extended(inputs.color, frame.covered(positions), self.extension, clipped=False))
 
@@ -210,14 +208,14 @@ class ChromaticAberration(CompositorRecord, frozen=True, kw_only=True):
             return extended(inputs.color, frame.covered(radial(frame, lens.to_rectilinear)), self.extension, clipped=False)
 
         samples = tuple((bent(factor), weight) for factor, weight in self.spectrum)
-        (first, *colors), (alpha, *alphas) = (vector("MULTIPLY", sample, weight) for sample, weight in samples), (sample["Alpha"] / self.samples for sample, _ in samples)
-        lateral, bokeh = with_alpha(sum(colors, first), sum(alphas, alpha)), self.iris.image()
+        (first, *colors), (alpha, *alphas) = (vector_math("MULTIPLY", sample, weight) for sample, weight in samples), (sample["Alpha"] / self.samples for sample, _ in samples)
+        lateral, bokeh = set_alpha(sum(colors, first), sum(alphas, alpha)), self.iris.image()
 
         def unfocused(channel: Component, share: float) -> Expr:
             return iris_convolved(lateral[channel], bokeh, frame.pixels(math("MULTIPLY", self.axial, share)))[channel]
 
-        fringed = rgba(unfocused("Red", 0.5), lateral["Green"], unfocused("Blue", 1.0), lateral["Alpha"])
-        return Ok(switched(math("GREATER_THAN", self.axial, 0.0), lateral, fringed))
+        fringed = combine_color(unfocused("Red", 0.5), lateral["Green"], unfocused("Blue", 1.0), lateral["Alpha"])
+        return Ok(switch(math("GREATER_THAN", self.axial, 0.0), lateral, fringed))
 
 
 # --- [VIGNETTE]
@@ -255,7 +253,7 @@ class Vignette(CompositorRecord, frozen=True, kw_only=True):
         """Mixes the picture toward the outer color by the light each pixel keeps."""
         source, shaped = inputs.color, self.shaped
         alpha, local = source["Alpha"], turned(inputs.space, shaped.position, shaped.rotation)
-        sides = vector("SCALE", shaped.size, 2.0)
+        sides = vector_math("SCALE", shaped.size, 2.0)
         distance = menu_switch(
             shaped.outline, {MaskOutline.BOX: box(local, sides["X"], sides["Y"], shaped.roundness).distance, MaskOutline.ELLIPSE: ellipse(local, sides["X"], sides["Y"], 2.0).distance}
         )
@@ -265,8 +263,8 @@ class Vignette(CompositorRecord, frozen=True, kw_only=True):
         peak = math("MAXIMUM", math("MAXIMUM", source["Red"], source["Green"]), source["Blue"])
         spared = where(alpha > 0.0, MapRange(interpolation_type="SMOOTHSTEP", from_max=alpha).node(peak) * self.highlights, 0.0)
         light = 1.0 - (1.0 - kept) * self.amount * (1.0 - spared)
-        outside = switched(kept.at(MenuItem.of(VignetteFalloff.SHAPED).name), (0.0, 0.0, 0.0, 1.0), shaped.color)
-        return Ok(mixed(light, with_alpha(outside, alpha, masked=True), source))
+        outside = switch(kept.at(MenuItem.of(VignetteFalloff.SHAPED).name), (0.0, 0.0, 0.0, 1.0), shaped.color)
+        return Ok(mix(light, set_alpha(outside, alpha, mask=True), source))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

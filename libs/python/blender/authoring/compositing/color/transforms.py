@@ -7,20 +7,19 @@ from types import MappingProxyType
 from typing import Final, Literal
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option
 import numpy
 import PyOpenColorIO
+from rasm.nodes.expressions.conditions import compare, where
+from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, invert_matrix, multiply_matrices, transform_direction
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, set_alpha, vector_math
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.interfaces.panels import Interface
+from rasm.nodes.settings.contents import Members
 
 from rasm.datablocks.rna.values import Value
 from rasm.image_data.color.management import display_view_properties, EmulationMode
-from rasm.nodes.expressions.choices import equal, where
-from rasm.nodes.expressions.placement import group_input, place_group
-from rasm.nodes.expressions.terms import Component, Expr, math, mixed, rgba, Scalar, Term, vector, xyz
-from rasm.nodes.geometry.matrices import composed, inverted, matrix, transform, transformed
-from rasm.nodes.graphs.groups import build_group
-from rasm.nodes.graphs.topology import Members, NodeGroup
-from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.sockets import Socket
 from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
 from rasm.rasters.color.processors import lin_to_log, luma, processor
 from rasm.rasters.color.viewing import DisplayView
@@ -59,7 +58,7 @@ def space_endpoint(config: PyOpenColorIO.Config, name: str, /) -> Outcome[tuple[
     )
 
 
-def converted_color(key: Identifier, config: PyOpenColorIO.Config, source: str, target: str, entering: Term) -> Outcome[Expr]:
+def converted_color(key: Identifier, config: PyOpenColorIO.Config, source: str, target: str, entering: Input) -> Outcome[Expr]:
     """Converts straight RGB between OCIO spaces using their native names and available interop IDs."""
 
     def build(inbound: tuple[str, str], outbound: tuple[str, str]) -> Expr:
@@ -69,19 +68,19 @@ def converted_color(key: Identifier, config: PyOpenColorIO.Config, source: str, 
     return combined(space_endpoint(config, source), space_endpoint(config, target)).map(build)
 
 
-def convert_to_display(image: Term, view: DisplayView, /, *, invert: Term = False, emulation: EmulationMode = "AUTO", key: Option[Identifier] = NOTHING) -> Expr:
+def convert_to_display(image: Input, view: DisplayView, /, *, invert: Input = False, emulation: EmulationMode = "AUTO", key: Option[Identifier] = NOTHING) -> Expr:
     """Applies the display transform, exposure in stops, and gamma or reverses those operations."""
     node_members = display_view_properties(view, emulation=emulation, exposure=False)
 
-    def scaled(source: Term, exposure: float) -> Expr:
-        return vector("SCALE", source, 2.0**exposure)
+    def scaled(source: Input, exposure: float) -> Expr:
+        return vector_math("SCALE", source, 2.0**exposure)
 
-    def gamma(source: Term, exponent: float) -> Expr:
+    def gamma(source: Input, exponent: float) -> Expr:
         return Expr(kind=bpy.types.ShaderNodeGamma, inputs=(("Color", source), ("Gamma", exponent)), socket="Color", socket_type=bpy.types.NodeSocketColor)
 
     exposed, graded = view.exposure != 0.0, view.gamma != 1.0
 
-    def directed[T: Term](source: T, forward: T | Expr, inverse: T | Expr) -> T | Expr:
+    def directed[T: Input](source: T, forward: T | Expr, inverse: T | Expr) -> T | Expr:
         return inverse if invert is True else forward if invert is False else where(invert, inverse, forward) if exposed or graded else source
 
     entering = directed(image, scaled(image, view.exposure) if exposed else image, gamma(image, view.gamma) if graded else image)
@@ -100,29 +99,22 @@ def pointwise_color(key: Identifier, entering: Expr, operation: Callable[[Expr],
 
 def associated_color(key: Identifier, adjusted: Expr, alpha: Expr, /) -> Expr:
     """Associates RGB with alpha while keeping transformed RGB at zero alpha."""
-    restored = with_alpha(adjusted, alpha)
+    restored = set_alpha(adjusted, alpha)
     associated = Expr(kind=bpy.types.CompositorNodePremulKey, inputs=(("Image", restored),), socket="Image", socket_type=bpy.types.NodeSocketColor)
-    return where(equal(alpha, 0.0), restored, associated).keyed(key)
+    return where(compare("EQUAL", alpha, 0.0, data_type=bpy.types.NodeSocketFloat, epsilon=0.0), restored, associated).keyed(key)
 
 
-def straight(image: Term) -> Expr:
+def straight(image: Input) -> Expr:
     """Divides associated color by its alpha through Alpha Convert."""
     return Expr(kind=bpy.types.CompositorNodePremulKey, inputs=(("Image", image), ("Type", "To Straight")), socket="Image", socket_type=bpy.types.NodeSocketColor)
-
-
-def with_alpha(image: Term, alpha: Term, *, masked: bool = False) -> Expr:
-    """Sets an image's alpha through Set Alpha, replacing it, or scaling every channel by it where `masked`."""
-    return Expr(
-        kind=bpy.types.CompositorNodeSetAlpha, inputs=(("Image", image), ("Alpha", alpha), ("Type", "Apply Mask" if masked else "Replace Alpha")), socket="Image", socket_type=bpy.types.NodeSocketColor
-    )
 
 
 # --- [COORDINATES]
 
 
-def logarithmic(direction: PyOpenColorIO.TransformDirection, image: Term) -> Outcome[Expr]:
+def logarithmic(direction: PyOpenColorIO.TransformDirection, image: Input) -> Outcome[Expr]:
     """Places OCIO channel stop coordinates of an image, the LogCamera encoding forward and its decoding inverse."""
-    return logarithmic_group(direction).map(lambda group: place_group(group, {COLOR_INPUT.key: image}, COLOR_RESULT.key))
+    return logarithmic_group(direction).map(lambda group: group.node({COLOR_INPUT.key: image}, COLOR_RESULT.key))
 
 
 @cache
@@ -155,9 +147,9 @@ def logarithmic_group(direction: PyOpenColorIO.TransformDirection) -> Outcome[No
     return rgb_converter_group(key, title, lambda red, green, blue: (channel(red, 0), channel(green, 1), channel(blue, 2)))
 
 
-def hsy(config: PyOpenColorIO.Config, direction: PyOpenColorIO.TransformDirection, image: Term) -> Outcome[Expr]:
+def hsy(config: PyOpenColorIO.Config, direction: PyOpenColorIO.TransformDirection, image: Input) -> Outcome[Expr]:
     """Places OCIO linear HSY coordinates of an image over the configuration's scene-linear luma weights."""
-    return luma(config).bind(lambda weights: hsy_group(direction, tuple(map(float, weights)))).map(lambda group: place_group(group, {COLOR_INPUT.key: image}, COLOR_RESULT.key))
+    return luma(config).bind(lambda weights: hsy_group(direction, tuple(map(float, weights)))).map(lambda group: group.node({COLOR_INPUT.key: image}, COLOR_RESULT.key))
 
 
 @cache
@@ -183,7 +175,7 @@ def hsy_group(direction: PyOpenColorIO.TransformDirection, weights: tuple[float,
         sectors = tuple((channels[(index + 1) % 3] - channels[(index + 2) % 3]) / delta + float(2 * index + 1) for index in range(3))
         hue = where(low < high, where(first < high, where(second < high, sectors[2], sectors[1]), sectors[0]), 0.0) / 6.0
         high_saturation = distance / math("MAXIMUM", math("MULTIPLY_ADD", distance, 0.07, 1e-6), first + second + third + bias)
-        return hue, mixed(lit(level), distance * low_gain, high_saturation) * chroma_gain, level
+        return hue, mix(lit(level), distance * low_gain, high_saturation) * chroma_gain, level
 
     def inverse_hsy(hue: Expr, saturation: Expr, level: Expr) -> tuple[Expr, Expr, Expr]:
         sector = math("FRACT", math("MULTIPLY_ADD", level < 0.0, 0.5, hue) - 1.0 / 6.0) * 6.0
@@ -215,13 +207,13 @@ def rgb_converter_group(key: Identifier, name: str, body: Callable[[Expr, Expr, 
     """Converts RGB channels and passes alpha unchanged."""
     image = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
     rgb = body(image["Red"], image["Green"], image["Blue"])
-    return build_group(key, Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: rgba(*rgb, image["Alpha"])}, bpy.types.CompositorNodeTree, name=Some(name))
+    return NodeGroup.of(key, Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: combine_color(*rgb, image["Alpha"])}, bpy.types.CompositorNodeTree, name=name)
 
 
 def ycc(color: Expr, weights: tuple[float, float, float]) -> tuple[Expr, Expr, Expr]:
     """Splits RGB into luma and blue and red differences, each difference scaled to unit swing, over a space's luma weights."""
     red, _, blue = weights
-    level = vector("DOT_PRODUCT", color, weights)
+    level = vector_math("DOT_PRODUCT", color, weights)
     return level, (color["Z"] - level) / (2.0 * (1.0 - blue)), (color["X"] - level) / (2.0 * (1.0 - red))
 
 
@@ -229,7 +221,7 @@ def from_ycc(level: Expr, blue_difference: Expr, red_difference: Expr, weights: 
     """Joins luma and unit-swing blue and red differences into RGB over a space's luma weights, the inverse of `ycc`."""
     red_weight, green_weight, blue_weight = weights
     red, blue = level + red_difference * (2.0 * (1.0 - red_weight)), level + blue_difference * (2.0 * (1.0 - blue_weight))
-    return xyz(red, (level - red * red_weight - blue * blue_weight) / green_weight, blue)
+    return combine_xyz(red, (level - red * red_weight - blue * blue_weight) / green_weight, blue)
 
 
 # --- [MATRICES]
@@ -249,52 +241,52 @@ def matrix_values(config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Tran
     return processor(config, transform_op).bind(reduced)
 
 
-def matrixed(color: Term, rows: tuple[Term, Term, Term], offset: Term = (0.0, 0.0, 0.0)) -> Expr:
+def matrixed(color: Input, rows: tuple[Input, Input, Input], offset: Input = (0.0, 0.0, 0.0)) -> Expr:
     """Applies RGB matrix rows and their offset, the `MATRIX` inputs, to straight RGB."""
-    return vector("ADD", xyz(*(vector("DOT_PRODUCT", color, row) for row in rows)), offset)
+    return vector_math("ADD", combine_xyz(*(vector_math("DOT_PRODUCT", color, row) for row in rows)), offset)
 
 
-def spanned(points: tuple[Expr, ...], white: Term) -> Expr:
+def spanned(points: tuple[Expr, ...], white: Input) -> Expr:
     """RGB-to-XYZ matrix of chromaticity points, columns scaled to the XYZ white."""
-    columns = matrix({
+    columns = combine_matrix({
         cell: value
         for column, point in enumerate(points, 1)
         for cell, value in (((1, column), point["X"] / point["Y"]), ((2, column), 1.0), ((3, column), (1.0 - point["X"] - point["Y"]) / point["Y"]))
     })
-    return composed(columns, transform(scale=transformed(white, inverted(columns), kind=bpy.types.FunctionNodeTransformDirection)))
+    return multiply_matrices(columns, combine_transform(scale=transform_direction(white, invert_matrix(columns))))
 
 
 # --- [GRADING]
 
 
-def color_balance(image: Term, kind: ColorBalanceType = "Lift/Gamma/Gain", /, *, factor: Term = 1.0, inputs: Mapping[str | int, Term] | Mapping[str, Term] = MappingProxyType({})) -> Expr:
+def color_balance(image: Input, kind: ColorBalanceType = "Lift/Gamma/Gain", /, *, factor: Input = 1.0, inputs: Mapping[str | int, Input] | Mapping[str, Input] = MappingProxyType({})) -> Expr:
     """Applies the selected color balance method with the supplied input controls."""
-    merged: dict[str | int, Term] = {"Image": image, "Factor": factor, "Type": kind, **inputs}
+    merged: dict[str | int, Input] = {"Image": image, "Factor": factor, "Type": kind, **inputs}
     return Expr(kind=bpy.types.CompositorNodeColorBalance, inputs=tuple(merged.items()), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
-def cdl(color: Expr, slope: Term, offset: Term, power: Term, saturation: Term) -> Expr:
+def cdl(color: Expr, slope: Input, offset: Input, power: Input, saturation: Input) -> Expr:
     """ASC CDL in OCIO's `CDL_NO_CLAMP` style, negative slopes passing power unchanged, saturation about OCIO's CDL luma."""
-    sloped = vector("MULTIPLY_ADD", color, slope, offset)
-    return saturated(vector("POWER", vector("MAXIMUM", sloped, (0.0, 0.0, 0.0)), power) + vector("MINIMUM", sloped, (0.0, 0.0, 0.0)), saturation)
+    sloped = vector_math("MULTIPLY_ADD", color, slope, offset)
+    return saturated(vector_math("POWER", vector_math("MAXIMUM", sloped, (0.0, 0.0, 0.0)), power) + vector_math("MINIMUM", sloped, (0.0, 0.0, 0.0)), saturation)
 
 
-def saturated(color: Expr, saturation: Term) -> Expr:
+def saturated(color: Expr, saturation: Input) -> Expr:
     """Scales RGB away from OCIO's CDL luma by a saturation."""
-    level = vector("DOT_PRODUCT", color, SATURATION_LUMA)
-    return vector("MULTIPLY_ADD", color - level, saturation, level)
+    level = vector_math("DOT_PRODUCT", color, SATURATION_LUMA)
+    return vector_math("MULTIPLY_ADD", color - level, saturation, level)
 
 
 # --- [GAMUT]
 
 
-def gamut_compression(color: Expr, *, limits: tuple[Term, Term, Term], thresholds: tuple[Term, Term, Term], power: Term) -> Expr:
+def gamut_compression(color: Expr, *, limits: tuple[Input, Input, Input], thresholds: tuple[Input, Input, Input], power: Input) -> Expr:
     """`FixedFunctionTransform` `FIXED_FUNCTION_ACES_GAMUT_COMP_13` with bounded powers and a defined zero-achromatic case."""
     channels = (color["Red"], color["Green"], color["Blue"])
     achromatic = math("MAXIMUM", math("MAXIMUM", channels[0], channels[1]), channels[2])
     sign, inverse = math("SIGN", achromatic), math("DIVIDE", 1.0, power)
 
-    def channel(value: Expr, bound: Term, floor: Term) -> Expr:
+    def channel(value: Expr, bound: Input, floor: Input) -> Expr:
         headroom = math("SUBTRACT", 1.0, floor)
         scale = headroom / (1.0 - (headroom / math("SUBTRACT", bound, floor)) ** power) ** inverse
         distance = sign - value / abs(achromatic)
@@ -303,13 +295,13 @@ def gamut_compression(color: Expr, *, limits: tuple[Term, Term, Term], threshold
         pulled = math("MINIMUM", distance, floor) + lower / (1.0 + (lower / math("MAXIMUM", excess, scale)) ** power) ** inverse
         return where(distance > floor, achromatic * (1.0 - sign * pulled), where(abs(sign), value, 0.0))
 
-    return rgba(*map(channel, channels, limits, thresholds))
+    return combine_color(*map(channel, channels, limits, thresholds))
 
 
 def nonnegative(color: Expr) -> Expr:
     """Desaturates negative channels toward the non-negative channel mean."""
-    level = math("MAXIMUM", vector("DOT_PRODUCT", color, (1.0 / 3.0,) * 3), 0.0)
-    return mixed(math("MINIMUM", level / (level - extreme("MINIMUM", color)), 1.0), xyz(level, level, level), color)
+    level = math("MAXIMUM", vector_math("DOT_PRODUCT", color, (1.0 / 3.0,) * 3), 0.0)
+    return mix(math("MINIMUM", level / (level - extreme("MINIMUM", color)), 1.0), combine_xyz(level, level, level), color)
 
 
 def extreme(operation: Literal["MINIMUM", "MAXIMUM"], value: Expr) -> Expr:
@@ -326,28 +318,32 @@ def st2084(values: Expr, direction: PyOpenColorIO.TransformDirection) -> Expr:
     c = ST2084_CONSTANTS
     match direction:
         case PyOpenColorIO.TRANSFORM_DIR_FORWARD:
-            powered = vector("POWER", vector("MAXIMUM", values, (0.0, 0.0, 0.0)), (c.m1,) * 3)
-            return vector("POWER", vector("DIVIDE", vector("MULTIPLY_ADD", powered, (c.c2,) * 3, (c.c1,) * 3), vector("MULTIPLY_ADD", powered, (c.c3,) * 3, (1.0,) * 3)), (c.m2,) * 3)
+            powered = vector_math("POWER", vector_math("MAXIMUM", values, (0.0, 0.0, 0.0)), (c.m1,) * 3)
+            return vector_math(
+                "POWER", vector_math("DIVIDE", vector_math("MULTIPLY_ADD", powered, (c.c2,) * 3, (c.c1,) * 3), vector_math("MULTIPLY_ADD", powered, (c.c3,) * 3, (1.0,) * 3)), (c.m2,) * 3
+            )
         case _:
-            powered = vector("POWER", vector("MAXIMUM", values, (0.0, 0.0, 0.0)), (1.0 / c.m2,) * 3)
-            return vector("POWER", vector("DIVIDE", vector("MAXIMUM", powered - (c.c1,) * 3, (0.0, 0.0, 0.0)), vector("MULTIPLY_ADD", powered, (-c.c3,) * 3, (c.c2,) * 3)), (1.0 / c.m1,) * 3)
+            powered = vector_math("POWER", vector_math("MAXIMUM", values, (0.0, 0.0, 0.0)), (1.0 / c.m2,) * 3)
+            return vector_math(
+                "POWER", vector_math("DIVIDE", vector_math("MAXIMUM", powered - (c.c1,) * 3, (0.0, 0.0, 0.0)), vector_math("MULTIPLY_ADD", powered, (-c.c3,) * 3, (c.c2,) * 3)), (1.0 / c.m1,) * 3
+            )
 
 
-def eetf(codes: Expr, *, source: Scalar, target: Scalar, black: Scalar = 0.0, knee: Scalar = 0.5) -> Expr:
+def eetf(codes: Expr, *, source: Input[float], target: Input[float], black: Input[float] = 0.0, knee: Input[float] = 0.5) -> Expr:
     """BT.2390 EETF over PQ codes relative to the source peak code: Hermite shoulder into target peak and black lift, peaks in nits."""
     limit = math("MINIMUM", target, source)
-    encoded = st2084(vector("DIVIDE", xyz(source, limit, math("MULTIPLY", black, limit)), (ST2084_CONSTANTS.peak,) * 3), PyOpenColorIO.TRANSFORM_DIR_FORWARD)
+    encoded = st2084(vector_math("DIVIDE", combine_xyz(source, limit, math("MULTIPLY", black, limit)), (ST2084_CONSTANTS.peak,) * 3), PyOpenColorIO.TRANSFORM_DIR_FORWARD)
     reference = encoded["X"]
     peak, floor = encoded["Y"] / reference, encoded["Z"] / reference
     start = math("MULTIPLY_ADD", knee, peak - 1.0, peak)
     exponent = math("MINIMUM", 1.0 / floor, 4.0)
     gain = 1.0 / ((1.0 - peak) ** exponent * (floor / peak) + 1.0)
     lift = gain * floor
-    clipped = vector("MINIMUM", vector("MAXIMUM", vector("DIVIDE", codes, reference), (0.0, 0.0, 0.0)), (1.0, 1.0, 1.0))
-    position = vector("MAXIMUM", clipped - start, (0.0, 0.0, 0.0)) / (1.0 - start)
+    clipped = vector_math("MINIMUM", vector_math("MAXIMUM", vector_math("DIVIDE", codes, reference), (0.0, 0.0, 0.0)), (1.0, 1.0, 1.0))
+    position = vector_math("MAXIMUM", clipped - start, (0.0, 0.0, 0.0)) / (1.0 - start)
     rolled = position * position * (position * (start + 1.0 - 2.0 * peak) + (peak * 3.0 - 2.0 - start)) + clipped
     lifted = rolled * gain + ((1.0 - rolled) ** exponent * lift + (floor - lift))
-    return vector("SCALE", vector("MINIMUM", vector("MAXIMUM", lifted, floor), peak), reference)
+    return vector_math("SCALE", vector_math("MINIMUM", vector_math("MAXIMUM", lifted, floor), peak), reference)
 
 
 def preserved(rendering: Expr, shaped: Expr, hue: Expr) -> Expr:
@@ -366,15 +362,15 @@ def preserved(rendering: Expr, shaped: Expr, hue: Expr) -> Expr:
 
     (r_min, r_mid, r_max), (f_min, f_mid, f_max) = ranked(rendering), ranked(shaped)
     share = (r_mid - r_min) / (r_max - r_min)
-    naive = mixed(hue, f_mid, math("MULTIPLY_ADD", f_max - f_min, share, f_min))
-    total = mixed(r_min / (r_min + r_mid) * 2.0, f_min + f_max + naive, vector("DOT_PRODUCT", shaped, (1.0,) * 3))
+    naive = mix(hue, f_mid, math("MULTIPLY_ADD", f_max - f_min, share, f_min))
+    total = mix(r_min / (r_min + r_mid) * 2.0, f_min + f_max + naive, vector_math("DOT_PRODUCT", shaped, (1.0,) * 3))
     rest_low, rest_high = total - f_max, total - f_min
-    mid_low = mixed(hue, f_mid, mixed(share, rest_low, f_max)) / math("MULTIPLY_ADD", hue, 1.0 - share, 1.0)
-    mid_high = mixed(hue, f_mid, mixed(share, f_min, rest_high)) / math("MULTIPLY_ADD", hue, share, 1.0)
+    mid_low = mix(hue, f_mid, mix(share, rest_low, f_max)) / math("MULTIPLY_ADD", hue, 1.0 - share, 1.0)
+    mid_high = mix(hue, f_mid, mix(share, f_min, rest_high)) / math("MULTIPLY_ADD", hue, share, 1.0)
     high_hue = naive > f_mid
     middle, minimum, maximum = where(high_hue, mid_high, mid_low), where(high_hue, f_min, rest_low - mid_low), where(high_hue, rest_high - mid_high, f_max)
-    toward = vector("MULTIPLY_ADD", vector("SIGN", rendering - r_max), maximum - middle, maximum + minimum - middle)
-    return vector("MULTIPLY_ADD", vector("SIGN", rendering - r_min), middle - minimum, toward)
+    toward = vector_math("MULTIPLY_ADD", vector_math("SIGN", rendering - r_max), maximum - middle, maximum + minimum - middle)
+    return vector_math("MULTIPLY_ADD", vector_math("SIGN", rendering - r_min), middle - minimum, toward)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
@@ -402,6 +398,5 @@ __all__ = [
     "spanned",
     "st2084",
     "straight",
-    "with_alpha",
     "ycc",
 ]

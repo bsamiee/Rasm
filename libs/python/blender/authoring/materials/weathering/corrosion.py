@@ -4,18 +4,18 @@ from enum import Enum
 from typing import Annotated, override
 
 import msgspec
+from rasm.nodes.expressions.values import clamp, Expr, Input, math, mix, positive
 
 from rasm.materials.forming.fields import bodies, gathered, ruggedness, spread_since
 from rasm.materials.forming.processes import Amount, Layer, Length, number, picked, Process, Share, Substance, SurfaceState, Temperature, Years
 from rasm.materials.surfaces.inputs import Color, Ior
 from rasm.materials.weathering.deposits import Preference
-from rasm.nodes.expressions.terms import clamped, Expr, math, mixed, positive, Scalar
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Settling = Annotated[Amount, msgspec.Meta(extra={"unit": "mg/(m2 d)"})]
-type Rate = Annotated[Scalar, msgspec.Meta(ge=0.0)]
-type Sensitivity = Annotated[Scalar, msgspec.Meta(ge=-1.0, le=1.0)]
+type Rate = Annotated[Input[float], msgspec.Meta(ge=0.0)]
+type Sensitivity = Annotated[Input[float], msgspec.Meta(ge=-1.0, le=1.0)]
 
 # --- [AIR]
 
@@ -39,10 +39,10 @@ class Pollutant(msgspec.Struct, frozen=True, kw_only=True):
     cooling: Annotated[Sensitivity, msgspec.Meta(description="Growth of that logarithm for each kelvin below it")] = 0.15
     warming: Annotated[Sensitivity, msgspec.Meta(description="Growth of that logarithm for each kelvin above it")] = -0.054
 
-    def lost(self, climate: Climate, settling: Scalar, /) -> Expr:
+    def lost(self, climate: Climate, settling: Input[float], /) -> Expr:
         """Micrometers this pollutant takes in the first year."""
         over = math("SUBTRACT", climate.temperature, self.reference)
-        warmth = over * mixed(over < 0.0, self.warming, self.cooling)
+        warmth = over * mix(over < 0.0, self.warming, self.cooling)
         return math("POWER", settling, self.exponent) * math("EXPONENT", math("MULTIPLY", self.humidity, climate.humidity) + warmth) * self.loss
 
 
@@ -64,7 +64,7 @@ class Product(msgspec.Struct, frozen=True, kw_only=True):
     def layer(self, lost: Expr, years: Expr, uneven: Expr, /) -> Layer:
         """The layer after a depth of metal was lost to it."""
         grown = 1.0 - math("EXPONENT", lost * self.swelling / math("MAXIMUM", self.limit, 0.0000001) * -1.0)
-        color = mixed(1.0 - math("EXPONENT", years * -1.0 / self.turning), self.fresh, self.aged)
+        color = mix(1.0 - math("EXPONENT", years * -1.0 / self.turning), self.fresh, self.aged)
         return Layer(substance=Substance.of(color, self.roughness), thickness=positive(grown * uneven) * self.limit, hiding=number(self.hiding))
 
 
@@ -158,7 +158,7 @@ class Corrosion(Process, frozen=True, kw_only=True):
         deepened = dug[1] * self.digging * (1.0 - math("EXPONENT", corroding * -0.2))
         eaten = msgspec.structs.replace(held.carved(lost + deepened, self.pit, deviation=math("MULTIPLY", self.pit, 0.01)), age=held.age)
         crusted = eaten.laid(inner, self.crystal).laid(soaked, self.crystal, deviation=outer.thickness * 0.2)
-        return msgspec.structs.replace(crusted, pores=mixed(outer.opacity, held.pores, 0.35), hardness=mixed(outer.opacity, held.hardness, held.hardness * 0.6))
+        return msgspec.structs.replace(crusted, pores=mix(outer.opacity, held.pores, 0.35), hardness=mix(outer.opacity, held.hardness, held.hardness * 0.6))
 
 
 class Tarnish(Process, frozen=True, kw_only=True):
@@ -182,7 +182,7 @@ class Tarnish(Process, frozen=True, kw_only=True):
         gained = self.preference.rate(held, held.object + self.seed + 1.0) * uneven * self.growth
         settled = gained / (gained + self.wear)
         share = settled + (held.thin_film_thickness / self.limit - settled) * math("EXPONENT", (gained + self.wear) * years * -1.0)
-        dulled = msgspec.structs.replace(held.body, color=held.body.color * (1.0 - clamped(share) * self.dulling))
+        dulled = msgspec.structs.replace(held.body, color=held.body.color * (1.0 - clamp(share) * self.dulling))
         return msgspec.structs.replace(held, body=dulled, thin_film_thickness=positive(share) * self.limit, thin_film_ior=number(self.ior))
 
 

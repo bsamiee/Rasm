@@ -1,1 +1,1 @@
-"""Socket expressions and their lowering into node graphs."""
+"""Values that build nodes, and the calculations over them."""

@@ -8,11 +8,11 @@ from typing import Final
 
 import bpy
 import msgspec
+from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
 from rasm.nodes.trees.links import endpoints
-from rasm.nodes.trees.ownership import owned
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.mappings import grouped
 from rasm.records.traversal import reachable
@@ -87,7 +87,7 @@ def node_size(node: bpy.types.Node, scale: float, spacing: Spacing, /) -> tuple[
 def arrange_tree(tree: bpy.types.NodeTree, namespace: str, *, spacing: Spacing = SPACING, nodes: Iterable[bpy.types.Node] | None = None) -> Outcome[bool]:
     """Arranges owned nodes, or places the supplied nodes beside the rest of the tree, frames wrapping their members."""
     scale = context_member(bpy.context, bpy.types.Preferences).to_option().map(lambda preferences: preferences.system.ui_scale).default_value(1.0)
-    chosen = tuple(owned(tree, namespace).values() if nodes is None else nodes)
+    chosen = tuple(KeyedTree.of(tree, namespace).nodes.values() if nodes is None else nodes)
     enclosed = frozenset(reachable(chosen, lambda node: () if node.parent is None else (node.parent,)))
     beside = (node for node in tree.nodes if nodes is not None and node not in enclosed)
     boundary = max((node.location_absolute.x + node_size(node, scale, spacing)[0] + spacing.across for node in beside), default=None)

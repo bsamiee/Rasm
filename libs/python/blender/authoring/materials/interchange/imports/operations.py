@@ -9,13 +9,13 @@ from typing import Final, Literal
 import bpy
 from msgspec import Struct
 from msgspec.structs import replace
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
 
 from rasm.materials.interchange.arithmetic import SCALAR_OPERATIONS, VECTOR_OPERATIONS
 from rasm.materials.surfaces.closures import mix_shader
 from rasm.materials.surfaces.inputs import product
 from rasm.materials.surfaces.normals import bump, tangent_normal, uv_frame
 from rasm.materials.weathering.attributes import geometry_attribute
-from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, rotated, Scalar, Term, vector, xyz
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.graph import component_count, component_index
 
@@ -35,8 +35,8 @@ VALUE_INPUTS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType({
 class HeightField(Struct, frozen=True):
     """Height and gain that a normal map turns into a bump."""
 
-    height: Term
-    strength: Term
+    height: Input
+    strength: Input
 
 
 class Opinion(Struct, frozen=True):
@@ -60,8 +60,8 @@ class PortValue(Struct, frozen=True):
         unit: MaterialX distance unit.
     """
 
-    value: Term | HeightField
-    components: tuple[Scalar, ...] = ()
+    value: Input | HeightField
+    components: tuple[Input[float], ...] = ()
     coordinates: frozenset[str | None] = frozenset()
     samples: frozenset[str | None] = frozenset()
     opinion: Opinion | None = None
@@ -73,7 +73,7 @@ class PortValue(Struct, frozen=True):
         return replace(self, unit=unit) if unit and unit != self.unit else self
 
     @property
-    def term(self) -> Term:
+    def term(self) -> Input:
         """Expression or literal, refusing a height outside a normal map."""
         match self.value:
             case HeightField():
@@ -81,7 +81,7 @@ class PortValue(Struct, frozen=True):
             case value:
                 return value
 
-    def channel(self, index: int, /) -> Scalar:
+    def channel(self, index: int, /) -> Input[float]:
         """Reads one scalar component."""
         match self.term, index:
             case _, position if position < len(self.components):
@@ -103,7 +103,7 @@ class PortValue(Struct, frozen=True):
 # --- [COMPONENTS]
 
 
-def scalar_term(term: Term, /) -> Scalar:
+def scalar_term(term: Input, /) -> Input[float]:
     """Narrows a term to a scalar operand."""
     match term:
         case Expr() | float():
@@ -114,15 +114,15 @@ def scalar_term(term: Term, /) -> Scalar:
             raise MaterialXError("expected a MaterialX scalar", term)
 
 
-def packed_value(components: tuple[Scalar, ...], /, *, color: bool) -> PortValue:
+def packed_value(components: tuple[Input[float], ...], /, *, color: bool) -> PortValue:
     """Combines scalar components into a vector or color, keeping each component readable."""
     match components:
         case (value,):
             return PortValue(value)
         case (x, y):
-            return PortValue(xyz(x, y), components)
+            return PortValue(combine_xyz(x, y), components)
         case (x, y, z) | (x, y, z, _):
-            return PortValue(rgba(x, y, z, *components[3:]) if color else xyz(x, y, z), components)
+            return PortValue(combine_color(x, y, z, *components[3:]) if color else combine_xyz(x, y, z), components)
         case _:
             raise MaterialXError("unsupported MaterialX width", len(components))
 
@@ -162,23 +162,25 @@ def normal_map(
             coordinates=unidentified,
         )
     flat = (0.5, 0.5, 1.0)
-    gains = xyz(scale.channel(0), scale.channel(gain_width - 1), 1.0)
-    mask = math("GREATER_THAN", vector("DOT_PRODUCT", sample.term, sample.term), 0.0)
-    encoded = vector("MULTIPLY_ADD", vector("SUBTRACT", sample.term, flat), vector("SCALE", gains, mask), flat)
+    gains = combine_xyz(scale.channel(0), scale.channel(gain_width - 1), 1.0)
+    mask = math("GREATER_THAN", vector_math("DOT_PRODUCT", sample.term, sample.term), 0.0)
+    encoded = vector_math("MULTIPLY_ADD", vector_math("SUBTRACT", sample.term, flat), vector_math("SCALE", gains, mask), flat)
     authored = tangent, bitangent, normal
     match authored:
         case (None, None, None):
             return PortValue(tangent_normal(encoded, uv_map=chart, base=base), coordinates=unidentified)
         case _:
-            signed = PortValue(vector("MULTIPLY_ADD", encoded, (2.0, 2.0, 2.0), (-1.0, -1.0, -1.0)))
-            x, y, z = (vector("SCALE", term if term is not None else shading_frame(axis, chart), signed.channel(index)) for index, (axis, term) in enumerate(zip(FRAME_AXES, authored, strict=True)))
-            return PortValue(vector("NORMALIZE", vector("ADD", vector("ADD", x, y), z)), coordinates=unidentified)
+            signed = PortValue(vector_math("MULTIPLY_ADD", encoded, (2.0, 2.0, 2.0), (-1.0, -1.0, -1.0)))
+            x, y, z = (
+                vector_math("SCALE", term if term is not None else shading_frame(axis, chart), signed.channel(index)) for index, (axis, term) in enumerate(zip(FRAME_AXES, authored, strict=True))
+            )
+            return PortValue(vector_math("NORMALIZE", vector_math("ADD", vector_math("ADD", x, y), z)), coordinates=unidentified)
 
 
 # --- [CLOSURES]
 
 
-def mixed_values(factor: Term, back: Term, front: Term, /) -> Term:
+def mixed_values(factor: Input, back: Input, front: Input, /) -> Input:
     """Mixes numbers without clamping, or closures where an absent side is black."""
     match back, front:
         case Expr(socket_type=bpy.types.NodeSocketShader), Expr(socket_type=bpy.types.NodeSocketShader):
@@ -188,11 +190,11 @@ def mixed_values(factor: Term, back: Term, front: Term, /) -> Term:
         case None, None:
             return None
         case _:
-            native = mixed(factor, back, front, socket_type=bpy.types.NodeSocketFloat)
+            native = mix(factor, back, front, socket_type=bpy.types.NodeSocketFloat)
             return replace(native, members={**native.members, "clamp_factor": False})
 
 
-def added_shaders(*closures: Term) -> Term:
+def added_shaders(*closures: Input) -> Input:
     """Adds the present closures."""
     match tuple(closure for closure in closures if closure is not None):
         case ():
@@ -255,7 +257,7 @@ def native_operation(name: str, output: str, kind: str, inputs: Mapping[str, Por
             return PortValue(shading_frame(name), coordinates=unidentified)
         case (("rotate2d" | "rotate3d"), _):
             value, clockwise_degrees, *axis = values.values()
-            return carried(PortValue(rotated(value, product(clockwise_degrees, -pi / 180.0), *axis)))
+            return carried(PortValue(vector_rotate(value, product(clockwise_degrees, -pi / 180.0), *axis)))
         case "transformnormal" | "transformvector" | "transformpoint", {"in": term, "fromspace": str(origin), "tospace": str(target)} if {origin, target} <= {"world", "object"}:
             return carried(
                 PortValue(
@@ -268,7 +270,7 @@ def native_operation(name: str, output: str, kind: str, inputs: Mapping[str, Por
                 )
             )
         case _, _ if name in VECTOR_OPERATIONS and not color and max(widths.values(), default=0) in {2, 3} and (size == 3 or name not in SCALAR_OPERATIONS):
-            return carried(PortValue(vector(VECTOR_OPERATIONS[name], *values.values())))
+            return carried(PortValue(vector_math(VECTOR_OPERATIONS[name], *values.values())))
         case _, _ if size <= 1:
             return carried(PortValue(_scalar(name, *values.values())))
         case _, _ if size > 1 and max(widths.values(), default=0) <= size:
@@ -278,7 +280,7 @@ def native_operation(name: str, output: str, kind: str, inputs: Mapping[str, Por
             raise MaterialXError("unsupported MaterialX operation", name, output, widths)
 
 
-def _scalar(name: str, *terms: Term) -> Term:
+def _scalar(name: str, *terms: Input) -> Input:
     match name, terms:
         case "clamp", _:
             return Expr.of(bpy.types.ShaderNodeClamp, *terms)

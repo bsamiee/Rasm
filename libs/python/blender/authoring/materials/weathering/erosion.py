@@ -3,10 +3,10 @@
 from typing import Annotated, override
 
 import msgspec
+from rasm.nodes.expressions.values import clamp, math, mix, positive
 
 from rasm.materials.forming.fields import patches, ruggedness
 from rasm.materials.forming.processes import Length, Process, Share, SurfaceState, Years
-from rasm.nodes.expressions.terms import clamped, math, mixed, positive
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -46,9 +46,9 @@ class Abrasion(Process, frozen=True, kw_only=True):
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Cuts only what stands above the plane, so layers survive in hollows and part on crests."""
         reached = patches(ruggedness(held.site, self.patch, 0.55, seed=held.object + self.seed), self.share, 0.6)
-        yielding = mixed(self.pressure, positive(1.0 - held.hardness), 1.0)
+        yielding = mix(self.pressure, positive(1.0 - held.hardness), 1.0)
         touched = positive(yielding * self.depth - held.hollow) * reached
-        return held.carved(touched, self.patch).polished(clamped(touched * 20000.0) * self.polish)
+        return held.carved(touched, self.patch).polished(clamp(touched * 20000.0) * self.polish)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

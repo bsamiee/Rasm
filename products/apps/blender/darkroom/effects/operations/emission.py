@@ -7,13 +7,12 @@ from typing import Annotated
 import bpy
 import msgspec
 import PyOpenColorIO
+from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
+from rasm.nodes.groups.definitions import NodeGroup
 
 from rasm.compositing.operations.emission import Gradient, Incandescence, Tint
 from rasm.compositing.operations.masks import LUMINANCE, luminance_group
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.nodes.expressions.placement import place_group
-from rasm.nodes.expressions.terms import Expr, Input, math, mixed, vector
-from rasm.nodes.graphs.topology import NodeGroup
 from rasm.rasters.color.processors import Stops
 from rasm.records.faults import Outcome
 from rasm.render.compositor_effects import COLOR_INPUT
@@ -46,15 +45,15 @@ class Emission(msgspec.Struct, frozen=True, kw_only=True):
 
         def emitting(luminance: NodeGroup) -> Callable[[Expr], Expr]:
             def lit(tone: Expr) -> Expr:
-                temperature = mixed(tone, self.incandescence.cool, self.incandescence.hot)
+                temperature = mix(tone, self.incandescence.cool, self.incandescence.hot)
                 glowing = Expr(kind=bpy.types.ShaderNodeBlackbody, inputs=(("Temperature", temperature),), socket="Color", socket_type=bpy.types.NodeSocketColor)
-                level = place_group(luminance, {COLOR_INPUT.key: glowing}, LUMINANCE.key)
+                level = luminance.node({COLOR_INPUT.key: glowing}, LUMINANCE.key)
                 colors = {
-                    SpectrumKind.TINT: mixed(tone, self.tint.start, self.tint.end),
-                    SpectrumKind.INCANDESCENCE: vector("DIVIDE", glowing, level),
+                    SpectrumKind.TINT: mix(tone, self.tint.start, self.tint.end),
+                    SpectrumKind.INCANDESCENCE: vector_math("DIVIDE", glowing, level),
                     SpectrumKind.GRADIENT: color_ramp(self.gradient.ramp, tone),
                 }
-                return vector("SCALE", menu_switch(self.kind, colors), brightness)
+                return vector_math("SCALE", menu_switch(self.kind, colors), brightness)
 
             return lit
 

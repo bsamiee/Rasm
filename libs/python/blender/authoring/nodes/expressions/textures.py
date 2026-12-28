@@ -1,30 +1,28 @@
-"""Nodes stated as records of native settings and inputs, each input a number or an expression."""
+"""Texture and shading nodes as records of their settings and inputs, each input a value or an expression."""
 
 from collections.abc import Mapping
 from itertools import starmap
-from typing import Annotated, ClassVar, Self
+from typing import Annotated, ClassVar, override, Self
 
 import bpy
 from expression import Error, Ok, Some
 import msgspec
 import numpy
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, output_type
+from rasm.nodes.interfaces.items import ItemCollection, SocketItem, SocketItems
 
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.nodes.expressions.terms import Expr, Input, output_shape, Scalar, Term, xyz
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.stock import resolve_stocks, StockInput
-from rasm.nodes.interfaces.zones import SocketItem, ZoneItems, ZoneSection
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.nodes.interfaces.sockets import NodeInput, Socket
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Texture = Noise | Voronoi | Wave | Magic | Gabor | WhiteNoise
 type Number = Input[float] | None
 type Direction = Input[tuple[float, float, float]] | None
 
 
-class StockNode(msgspec.Struct, frozen=True, kw_only=True):
-    """Stated values of one stock node: fields its RNA declares hold host identifiers, every other field the input its display name names, None leaving the node its own value."""
+class NodeRecord(msgspec.Struct, frozen=True, kw_only=True):
+    """Settings and inputs of one node: a field Blender declares as a property of the node sets it, any other names an input by its display name, and None leaves the node its own value."""
 
     kind: ClassVar[type[bpy.types.Node]]
     coordinates: ClassVar[tuple[str, ...]] = ("Vector", "W")
@@ -32,19 +30,20 @@ class StockNode(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def sockets(self) -> tuple[Socket, ...]:
-        """Group sockets of every input field by field name, each declared as the stock node declares its input."""
+        """Group sockets of every input field by field name, each declared as the node declares its input."""
         return tuple(
-            Socket(key=field, kind=StockInput(node=self.kind, input=bpy.path.display_name(field)), default_value=None if isinstance(value, msgspec.Struct) else value)
+            Socket(key=field, kind=NodeInput(node=self.kind, input=bpy.path.display_name(field)), default_value=None if isinstance(value, msgspec.Struct) else value)
             for field, value in msgspec.structs.asdict(self).items()
             if field not in self.kind.bl_rna.properties
         )
 
     def settled(self) -> Outcome[Self]:
         """Returns the record with every input left to the node at the value Blender gives it."""
-        silent = {socket.key: stock for socket in self.sockets if getattr(self, socket.key) is None for stock in socket.stock.to_list()}
-        return resolve_stocks(silent.values()).map(lambda specs: msgspec.structs.replace(self, **{field: specs[stock].default_value for field, stock in silent.items()}))
+        silent = {socket.key: source for socket in self.sockets if getattr(self, socket.key) is None for source in socket.source.to_list()}
+        declared = accumulated(source.declared().map(lambda socket: (field, socket.default_value)) for field, source in silent.items())
+        return declared.map(lambda values: msgspec.structs.replace(self, **dict(values)))
 
-    def node(self, *operands: Term, socket: str | int | None = None, socket_type: type[bpy.types.NodeSocket] | None = None) -> Expr:
+    def node(self, *operands: Input, socket: str | int | None = None, socket_type: type[bpy.types.NodeSocket] | None = None) -> Expr:
         """Builds the node over its coordinates and stated fields, the reconciler leaving sockets the members disable unlinked."""
         rna, read = self.kind.bl_rna.properties, self.result if socket is None else socket
         stated = {field: value for field, value in msgspec.structs.asdict(self).items() if value is not None}
@@ -54,14 +53,36 @@ class StockNode(msgspec.Struct, frozen=True, kw_only=True):
             inputs=tuple((address, term) for address, term in inputs if term is not None),
             members={field: value for field, value in stated.items() if field in rna},
             socket=read,
-            socket_type=socket_type or output_shape(self.kind, read),
+            socket_type=socket_type or output_type(self.kind, read),
         )
 
 
 # --- [TEXTURES]
 
 
-class Noise(StockNode, frozen=True, kw_only=True):
+class Texture(NodeRecord, frozen=True, kw_only=True):
+    """Texture node read at a point in space."""
+
+    @property
+    def dimensions(self) -> str:
+        """Space the texture varies over, `1D` to `4D`."""
+        return "3D"
+
+    def evolving(self, point: Expr, time: Input[float], /, *, socket: str | int | None = None, socket_type: type[bpy.types.NodeSocket] | None = None) -> Expr:
+        """Builds the node at a point evolving over time, along W where the texture reads one and along Z where it reads three axes."""
+        match self.dimensions:
+            case "1D":
+                operands: tuple[Input, ...] = (None, point["X"])
+            case "2D":
+                operands = (point,)
+            case "4D":
+                operands = (point, time)
+            case _:
+                operands = (point + combine_xyz(z=time),)
+        return self.node(*operands, socket=socket, socket_type=socket_type)
+
+
+class Noise(Texture, frozen=True, kw_only=True):
     """Noise Texture node: distorted fractal Perlin noise."""
 
     kind = bpy.types.ShaderNodeTexNoise
@@ -76,8 +97,13 @@ class Noise(StockNode, frozen=True, kw_only=True):
     gain: Number = None
     distortion: Number = None
 
+    @property
+    @override
+    def dimensions(self) -> str:
+        return self.noise_dimensions
 
-class Voronoi(StockNode, frozen=True, kw_only=True):
+
+class Voronoi(Texture, frozen=True, kw_only=True):
     """Voronoi Texture node: fractal cellular distances, colors, and feature points."""
 
     kind = bpy.types.ShaderNodeTexVoronoi
@@ -93,6 +119,11 @@ class Voronoi(StockNode, frozen=True, kw_only=True):
     exponent: Number = None
     randomness: Number = None
 
+    @property
+    @override
+    def dimensions(self) -> str:
+        return self.voronoi_dimensions
+
     def color_bounds(self) -> Outcome[tuple[float, float]]:
         """Returns [0, 1] for finite CPU Geometry Nodes colors in 1D with zero detail or roughness in F1, F2, or Smooth F1 with nonpositive smoothing."""
 
@@ -103,7 +134,7 @@ class Voronoi(StockNode, frozen=True, kw_only=True):
         return self.settled().filter_with(bounded, lambda _: Fault.of(Reason.OUTSIDE, type(self), self, member="finite output bounds")).map(lambda _: (0.0, 1.0))
 
 
-class Wave(StockNode, frozen=True, kw_only=True):
+class Wave(Texture, frozen=True, kw_only=True):
     """Wave Texture node: bands or rings of a periodic profile, distorted by fractal noise."""
 
     kind = bpy.types.ShaderNodeTexWave
@@ -121,7 +152,7 @@ class Wave(StockNode, frozen=True, kw_only=True):
     phase_offset: Number = None
 
 
-class Magic(StockNode, frozen=True, kw_only=True):
+class Magic(Texture, frozen=True, kw_only=True):
     """Magic Texture node: nested trigonometric turbulence."""
 
     kind = bpy.types.ShaderNodeTexMagic
@@ -132,7 +163,7 @@ class Magic(StockNode, frozen=True, kw_only=True):
     distortion: Number = None
 
 
-class Gabor(StockNode, frozen=True, kw_only=True):
+class Gabor(Texture, frozen=True, kw_only=True):
     """Gabor Texture node: sparse oscillations sharing a frequency and an orientation, read as `Value`, `Phase` or `Intensity`."""
 
     kind = bpy.types.ShaderNodeTexGabor
@@ -144,18 +175,28 @@ class Gabor(StockNode, frozen=True, kw_only=True):
     orientation_2d: Number = None
     orientation_3d: Direction = None
 
+    @property
+    @override
+    def dimensions(self) -> str:
+        return self.gabor_type
 
-class WhiteNoise(StockNode, frozen=True, kw_only=True):
+
+class WhiteNoise(Texture, frozen=True, kw_only=True):
     """White Noise Texture node: a uniform value and color hashed from the coordinates themselves."""
 
     kind = bpy.types.ShaderNodeTexWhiteNoise
     noise_dimensions: Annotated[str, Descriptor.of(kind, ("noise_dimensions",), bpy.types.EnumProperty)] = "3D"
 
+    @property
+    @override
+    def dimensions(self) -> str:
+        return self.noise_dimensions
+
 
 # --- [SURROUNDINGS]
 
 
-class AmbientOcclusion(StockNode, frozen=True, kw_only=True):
+class AmbientOcclusion(NodeRecord, frozen=True, kw_only=True):
     """Ambient Occlusion node: openness to the sky within a distance, or thickness when it looks inside. Fully open while Cycles displaces the mesh."""
 
     kind = bpy.types.ShaderNodeAmbientOcclusion
@@ -168,7 +209,7 @@ class AmbientOcclusion(StockNode, frozen=True, kw_only=True):
     normal: Direction = None
 
 
-class Bevel(StockNode, frozen=True, kw_only=True):
+class Bevel(NodeRecord, frozen=True, kw_only=True):
     """Bevel node: the normal of edges rounded to a radius. Unchanged while Cycles displaces the mesh."""
 
     kind = bpy.types.ShaderNodeBevel
@@ -179,7 +220,7 @@ class Bevel(StockNode, frozen=True, kw_only=True):
     normal: Direction = None
 
 
-class Raycast(StockNode, frozen=True, kw_only=True):
+class Raycast(NodeRecord, frozen=True, kw_only=True):
     """Raycast node from a position along a direction, read as `Is Hit`, `Self Hit`, `Hit Distance`, `Hit Position` or `Hit Normal`. No hit while Cycles displaces the mesh."""
 
     kind = bpy.types.ShaderNodeRaycast
@@ -188,20 +229,20 @@ class Raycast(StockNode, frozen=True, kw_only=True):
     only_local: bool = False
     length: Number = None
 
-    def sampled(self, attributes: Mapping[str, type[bpy.types.NodeSocket]], *operands: Term) -> tuple[Expr, Mapping[str, Expr]]:
+    def sampled(self, attributes: Mapping[str, type[bpy.types.NodeSocket]], *operands: Input) -> tuple[Expr, Mapping[str, Expr]]:
         """Casts the ray and returns it beside each named attribute of the surface it hits, zero without a hit and throughout EEVEE."""
-        section = ZoneSection.SAMPLE
+        section = ItemCollection.SAMPLE
         ports = tuple(starmap(SocketItem, attributes.items()))
         ray = self.node(*operands)
         names = ((section.address(port), port.name) for port in ports)
-        cast = msgspec.structs.replace(ray, inputs=(*ray.inputs, *names), content=Some(ZoneItems.of(section, ports)))
+        cast = msgspec.structs.replace(ray, inputs=(*ray.inputs, *names), content=Some(SocketItems.of(section, ports)))
         return cast, {port.name: cast.at(section.address(port), port.kind) for port in ports}
 
 
 # --- [RANGES]
 
 
-class MapRange(StockNode, frozen=True, kw_only=True):
+class MapRange(NodeRecord, frozen=True, kw_only=True):
     """Map Range node over floats, read at `Result`, the first enabled output."""
 
     kind = bpy.types.ShaderNodeMapRange
@@ -230,23 +271,6 @@ class MapRange(StockNode, frozen=True, kw_only=True):
         return self.settled().bind(enclosed)
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def evolving(texture: Texture, point: Expr, time: Scalar, /, *, socket: str | int | None = None, socket_type: type[bpy.types.NodeSocket] | None = None) -> Expr:
-    """Builds a texture node at a point evolving over time, along W where the texture reads one and along Z where it reads three axes."""
-    match texture:
-        case Noise(noise_dimensions="1D") | WhiteNoise(noise_dimensions="1D") | Voronoi(voronoi_dimensions="1D"):
-            operands: tuple[Term, ...] = (None, point["X"])
-        case Noise(noise_dimensions="4D") | WhiteNoise(noise_dimensions="4D") | Voronoi(voronoi_dimensions="4D"):
-            operands = (point, time)
-        case Noise(noise_dimensions="2D") | WhiteNoise(noise_dimensions="2D") | Voronoi(voronoi_dimensions="2D") | Gabor(gabor_type="2D"):
-            operands = (point,)
-        case _:
-            operands = (point + xyz(z=time),)
-    return texture.node(*operands, socket=socket, socket_type=socket_type)
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["AmbientOcclusion", "Bevel", "Gabor", "Magic", "MapRange", "Noise", "Raycast", "StockNode", "Texture", "Voronoi", "Wave", "WhiteNoise", "evolving"]
+__all__ = ["AmbientOcclusion", "Bevel", "Gabor", "Magic", "MapRange", "NodeRecord", "Noise", "Raycast", "Texture", "Voronoi", "Wave", "WhiteNoise"]

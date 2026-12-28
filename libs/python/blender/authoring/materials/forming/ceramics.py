@@ -5,16 +5,16 @@ from math import tau
 from typing import Annotated, override
 
 import msgspec
+from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
 
 from rasm.materials.forming.fields import allotted, bodies, deviate, gathered, patches, profile, ruggedness, strands
 from rasm.materials.forming.processes import Amount, Layer, Length, number, Offset, Process, Share, Substance, SurfaceState, Temperature
 from rasm.materials.surfaces.inputs import Color, Ior
-from rasm.nodes.expressions.terms import clamped, Expr, math, mixed, positive, Scalar, vector, xyz
 from rasm.nodes.expressions.textures import WhiteNoise
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Warming = Annotated[Scalar, msgspec.Meta(ge=-400.0, le=400.0, extra={"unit": "K"})]
+type Warming = Annotated[Input[float], msgspec.Meta(ge=-400.0, le=400.0, extra={"unit": "K"})]
 
 
 class Marks(msgspec.Struct, frozen=True, kw_only=True):
@@ -60,22 +60,22 @@ class Forming(Process, frozen=True, kw_only=True):
         folds, tool = self.creases, self.marks
         swelling = ruggedness(stock, self.reach, self.raggedness, seed=seed) * self.swell
 
-        bent = stock + xyz(y=ruggedness(stock, math("MULTIPLY", folds.distance, 2.0), seed=seed + 1.0, octaves=2.0) * folds.distance * 0.5)
-        lines = abs(ruggedness(bent / xyz(folds.stretch, 1.0, 1.0), folds.distance, 0.45, seed=seed + 2.0, octaves=3.0)) * folds.distance * 0.3
+        bent = stock + combine_xyz(y=ruggedness(stock, math("MULTIPLY", folds.distance, 2.0), seed=seed + 1.0, octaves=2.0) * folds.distance * 0.5)
+        lines = abs(ruggedness(bent / combine_xyz(folds.stretch, 1.0, 1.0), folds.distance, 0.45, seed=seed + 2.0, octaves=3.0)) * folds.distance * 0.3
         folded = patches(ruggedness(stock, self.reach, 0.5, seed=seed + 3.0), folds.share, 0.8)
         crease = positive(1.0 - lines * 2.0 / folds.width) ** 1.5 * folded * folds.depth
 
         strokes = strands(stock, tool.length, tool.width, tool.share, stray=tool.stray, seed=seed + 4.0)
-        scored = reduce(lambda total, stroke: total + stroke.pressure * mixed(stroke.marks["Red"], 0.3, 1.0), strokes, number(0.0)) * tool.depth
+        scored = reduce(lambda total, stroke: total + stroke.pressure * mix(stroke.marks["Red"], 0.3, 1.0), strokes, number(0.0)) * tool.depth
 
         dried = held.draw(self.seed, 5.0)
-        across = vector("DOT_PRODUCT", held.within, xyz(math("COSINE", dried["Green"] * tau), math("SINE", dried["Green"] * tau)))
+        across = vector_math("DOT_PRODUCT", held.within, combine_xyz(math("COSINE", dried["Green"] * tau), math("SINE", dried["Green"] * tau)))
         split = abs(across + ruggedness(stock, 0.03, 0.6, seed=seed + 6.0) * 0.004)
         gash = positive(1.0 - split * 2.0 / self.gape) * (dried["Red"] < self.cracked) * self.gape * 3.0
 
         lost, sunk, _ = gathered(bodies(stock, self.pit, self.pits, raggedness=0.3, seed=seed + 7.0), math("MULTIPLY", self.pit, 0.1))
         stuck, proud, shade = gathered(bodies(stock, self.grain, self.sand, halvings=1, seed=seed + 8.0), math("MULTIPLY", self.grain, 0.15))
-        sanded = Substance.of(self.sand_color, 0.75).toned(mixed(shade, 0.6, 1.3)).over(held.body, stuck * (1.0 - lost))
+        sanded = Substance.of(self.sand_color, 0.75).toned(mix(shade, 0.6, 1.3)).over(held.body, stuck * (1.0 - lost))
         shaped = msgspec.structs.replace(held, body=sanded).raised(swelling, self.reach, deviation=self.swell)
         marked = shaped.raised(crease * -1.0 - gash, folds.width, deviation=math("MULTIPLY", folds.depth, 0.2)).raised(scored * -1.0, tool.width, deviation=math("MULTIPLY", tool.depth, 0.3))
         return marked.raised(sunk * -0.8, self.pit, deviation=math("MULTIPLY", self.pit, 0.02)).raised(proud * 0.6, self.grain, deviation=math("MULTIPLY", self.grain, 0.05))
@@ -149,19 +149,19 @@ class Firing(Process, frozen=True, kw_only=True):
         core = self._tinted(clay, reached, tint)
         starved = msgspec.structs.replace(core, color=core.color * self.heart)
         shown = self._tinted(clay, surface_heat, tint)
-        closed = clamped((surface_heat - self.maturity) / self.range)
+        closed = clamp((surface_heat - self.maturity) / self.range)
         fired = msgspec.structs.replace(
-            held, body=starved, lot=lot, heat=surface_heat, pores=held.pores * (1.0 - closed * 0.85), hardness=clamped(held.hardness + (surface_heat - self.maturity) / self.range * 0.12)
+            held, body=starved, lot=lot, heat=surface_heat, pores=held.pores * (1.0 - closed * 0.85), hardness=clamp(held.hardness + (surface_heat - self.maturity) / self.range * 0.12)
         )
-        crown = positive(1.0 - vector("DOT_PRODUCT", axis, axis) * 0.5) * clamped((reached - self.maturity) / self.range) * self.bow
+        crown = positive(1.0 - vector_math("DOT_PRODUCT", axis, axis) * 0.5) * clamp((reached - self.maturity) / self.range) * self.bow
         return fired.coated(Layer(substance=shown, thickness=number(self.skin), hiding=math("MULTIPLY", self.skin, 0.25))).raised(crown)
 
     def _tinted(self, clay: Substance, heat: Expr, tint: Expr, /) -> Substance:
         """Clay in the color and gloss a heat leaves, passing through its own color at maturity."""
-        over = clamped((heat - self.maturity) / self.range, -1.0, 1.0)
+        over = clamp((heat - self.maturity) / self.range, -1.0, 1.0)
         cool, hot = positive(over * -1.0), positive(over)
-        color = clay.color * tint * mixed(cool, (1.0, 1.0, 1.0, 1.0), self.soft) * mixed(hot, (1.0, 1.0, 1.0, 1.0), self.hard)
-        return msgspec.structs.replace(clay, color=color, roughness=mixed(hot, clay.roughness, self.sintered))
+        color = clay.color * tint * mix(cool, (1.0, 1.0, 1.0, 1.0), self.soft) * mix(hot, (1.0, 1.0, 1.0, 1.0), self.hard)
+        return msgspec.structs.replace(clay, color=color, roughness=mix(hot, clay.roughness, self.sintered))
 
 
 class Glaze(Process, frozen=True, kw_only=True):
@@ -205,11 +205,11 @@ class GlazeSpeckle(Process, frozen=True, kw_only=True):
     @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Lays each speck in the glass, faded toward its outline."""
-        drawn = held.stock / xyz(1.0, self.running, 1.0)
+        drawn = held.stock / combine_xyz(1.0, self.running, 1.0)
         strewn = bodies(drawn, self.size, self.share, raggedness=0.3, seed=held.object + self.seed)
         cover, _, _ = gathered(strewn, math("MULTIPLY", self.size, 0.5))
         shade = WhiteNoise().node(held.element, socket="Value")
-        return held.coated(Layer(substance=Substance.of(self.color, 0.1), thickness=cover * mixed(shade, 0.00002, 0.00005), hiding=number(0.00003)))
+        return held.coated(Layer(substance=Substance.of(self.color, 0.1), thickness=cover * mix(shade, 0.00002, 0.00005), hiding=number(0.00003)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

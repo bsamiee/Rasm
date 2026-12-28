@@ -7,12 +7,12 @@ from statistics import NormalDist
 from typing import Annotated, override
 
 import msgspec
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, positive, vector_math, vector_rotate
 
 from rasm.materials.forming.fields import patches, resolved, ruggedness, strands
 from rasm.materials.forming.processes import Amount, Angle, chosen, Length, number, Offset, Place, Process, Share, Substance, SurfaceState
-from rasm.nodes.expressions.terms import Expr, math, mixed, positive, rotated, Scalar, vector, xyz
 from rasm.nodes.expressions.textures import Voronoi, WhiteNoise
-from rasm.nodes.interfaces.ports import Fixed
+from rasm.nodes.interfaces.sockets import Fixed
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -32,14 +32,14 @@ class SawMarks(Process, frozen=True, kw_only=True):
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Counts passes across the way the blade ran, bowed by its radius, and draws the depth of each."""
         seed, own = held.object + self.seed, held.draw(self.seed, 1.0)
-        local = rotated(held.within, math("MULTIPLY", self.angle, -1.0))
+        local = vector_rotate(held.within, math("MULTIPLY", self.angle, -1.0))
         bowed = local["Y"] + local["X"] * local["X"] / math("MULTIPLY", self.radius, 2.0)
         wandered = ruggedness(held.stock, math("MULTIPLY", self.pitch, 10.0), 0.5, seed=seed, octaves=3.0) * self.shake
         place = bowed / self.pitch + wandered + own["Green"]
-        mark = WhiteNoise().node(xyz(math("FLOOR", place), own["Blue"] * 64.0, seed), socket="Value")
+        mark = WhiteNoise().node(combine_xyz(math("FLOOR", place), own["Blue"] * 64.0, seed), socket="Value")
         groove = 1.0 - abs(math("FRACT", place) * 2.0 - 1.0)
         kept = 1.0 - patches(ruggedness(held.stock, math("MULTIPLY", self.pitch, 25.0), 0.5, seed=seed + 1.0), self.faded, 0.8)
-        cut = groove * groove * mixed(self.unevenness, 1.0, mark) * kept * self.depth
+        cut = groove * groove * mix(self.unevenness, 1.0, mark) * kept * self.depth
         return held.pressed(cut * -1.0, self.pitch, deviation=math("MULTIPLY", math("ABSOLUTE", self.depth), 0.25))
 
 
@@ -66,8 +66,8 @@ class Machined(Process, frozen=True, kw_only=True):
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Finds the pass each place was cut by, and how far it lies from the middle of that pass."""
         seed = held.object + self.seed
-        out = vector("SUBTRACT", held.within, self.middle)
-        spoke = vector("NORMALIZE", xyz(out["X"], out["Y"]))
+        out = vector_math("SUBTRACT", held.within, self.middle)
+        spoke = vector_math("NORMALIZE", combine_xyz(out["X"], out["Y"]))
         ridge = math("DIVIDE", math("MULTIPLY", self.feed, self.feed), math("MULTIPLY", self.nose, 8.0))
 
         def passed(across: Expr, stream: float, /) -> Expr:
@@ -75,20 +75,20 @@ class Machined(Process, frozen=True, kw_only=True):
             place = across / self.feed
             line = math("FLOOR", place)
             aside = (place - line - 0.5) * 2.0
-            return ridge * (1.0 - aside * aside) + WhiteNoise().node(xyz(line, held.draw(self.seed, 1.0)["Red"] * 64.0, seed + stream), socket="Value") * self.runout
+            return ridge * (1.0 - aside * aside) + WhiteNoise().node(combine_xyz(line, held.draw(self.seed, 1.0)["Red"] * 64.0, seed + stream), socket="Value") * self.runout
 
-        def straight(turn: Scalar, stream: float, /) -> Expr:
-            return passed(rotated(held.within, math("MULTIPLY", turn, -1.0))["Y"], stream)
+        def straight(turn: Input[float], stream: float, /) -> Expr:
+            return passed(vector_rotate(held.within, math("MULTIPLY", turn, -1.0))["Y"], stream)
 
         half = math("MULTIPLY", self.crossing, 0.5)
         crossed = math("MAXIMUM", straight(math("ADD", self.angle, half), 1.0), straight(math("SUBTRACT", self.angle, half), 2.0))
-        single = mixed(math("GREATER_THAN", self.crossing, 0.0), straight(self.angle, 1.0), crossed)
+        single = mix(math("GREATER_THAN", self.crossing, 0.0), straight(self.angle, 1.0), crossed)
         heading = held.turn + self.angle
         cut, lay = chosen(
             self.path,
             {
-                ToolPath.STRAIGHT: (single, xyz(math("COSINE", heading), math("SINE", heading))),
-                ToolPath.ROUND: (passed(vector("LENGTH", xyz(out["X"], out["Y"])), 3.0), rotated(xyz(spoke["Y"] * -1.0, spoke["X"]), held.turn)),
+                ToolPath.STRAIGHT: (single, combine_xyz(math("COSINE", heading), math("SINE", heading))),
+                ToolPath.ROUND: (passed(vector_math("LENGTH", combine_xyz(out["X"], out["Y"])), 3.0), vector_rotate(combine_xyz(spoke["Y"] * -1.0, spoke["X"]), held.turn)),
             },
         )
         worked = held.carved(cut + self.depth, self.feed, deviation=ridge * 0.3)
@@ -118,7 +118,7 @@ class Blows(Process, frozen=True, kw_only=True):
         def struck(floor: Expr, order: int, /) -> Expr:
             """Bowl of the nearest blow, its middle lower the closer the blow landed to the face."""
             pitch = math("MULTIPLY", self.size, 0.72**order)
-            distance = Voronoi(scale=1.0, randomness=self.spread).node(held.site / pitch + xyz(seed, order * 7.0, seed + order), socket="Distance")
+            distance = Voronoi(scale=1.0, randomness=self.spread).node(held.site / pitch + combine_xyz(seed, order * 7.0, seed + order), socket="Distance")
             bowl = (distance * distance - 0.25) * pitch * self.slope
             return math("SMOOTH_MIN", floor, bowl, math("MULTIPLY", depth, self.softness))
 
@@ -148,18 +148,18 @@ class Scratches(Process, frozen=True, kw_only=True):
         """Draws each pass at its own angle, the deepest scratch at a place deciding what is left there."""
         seed = held.object + self.seed
         ranks = tuple(NormalDist().inv_cdf((order + 0.5) / self.passes) for order in range(self.passes))
-        lengthwise = rotated(held.within, math("MULTIPLY", self.angle, -1.0))
-        pressed = math("EXPONENT", ruggedness(lengthwise / xyz(12.0, 1.0, 1.0), self.band, 0.4, seed=seed, octaves=2.0) * self.unevenness)
+        lengthwise = vector_rotate(held.within, math("MULTIPLY", self.angle, -1.0))
+        pressed = math("EXPONENT", ruggedness(lengthwise / combine_xyz(12.0, 1.0, 1.0), self.band, 0.4, seed=seed, octaves=2.0) * self.unevenness)
         section = math("MULTIPLY_ADD", self.burr, 4.0, 1.0)
         shifted = held.stock - held.within
 
         def drawn(state: tuple[Expr, Expr], pass_: tuple[int, float], /) -> tuple[Expr, Expr]:
             order, rank = pass_
-            turned = rotated(held.within, math("MULTIPLY", math("MULTIPLY_ADD", self.spread, rank, self.angle), -1.0))
+            turned = vector_rotate(held.within, math("MULTIPLY", math("MULTIPLY_ADD", self.spread, rank, self.angle), -1.0))
             strokes = strands(
-                turned + xyz(shifted["X"], shifted["Y"]), self.length, self.width, math("DIVIDE", self.share, self.passes), stray=self.stray, halvings=self.halvings, seed=seed + 20.0 * order
+                turned + combine_xyz(shifted["X"], shifted["Y"]), self.length, self.width, math("DIVIDE", self.share, self.passes), stray=self.stray, halvings=self.halvings, seed=seed + 20.0 * order
             )
-            cuts = tuple(stroke.pressure * (1.0 - stroke.across * stroke.across * section) * mixed(stroke.marks["Red"], 0.25, 1.0) for stroke in strokes)
+            cuts = tuple(stroke.pressure * (1.0 - stroke.across * stroke.across * section) * mix(stroke.marks["Red"], 0.25, 1.0) for stroke in strokes)
             return reduce(lambda held_, cut: (math("MAXIMUM", held_[0], cut), math("MAXIMUM", held_[1], cut * -1.0)), cuts, state)
 
         cut, lip = reduce(drawn, enumerate(ranks), (number(0.0), number(0.0)))
@@ -168,7 +168,7 @@ class Scratches(Process, frozen=True, kw_only=True):
         aligned = math("EXPONENT", math("MULTIPLY", math("POWER", self.spread, 2.0), -2.0)) * (1.0 - resolved(held.footprint, self.width)) * self.share * 0.85
         heading = held.turn + self.angle
         return msgspec.structs.replace(
-            scored, lay=mixed(aligned > held.anisotropy, held.lay, xyz(math("COSINE", heading), math("SINE", heading))), anisotropy=math("MAXIMUM", held.anisotropy, aligned)
+            scored, lay=mix(aligned > held.anisotropy, held.lay, combine_xyz(math("COSINE", heading), math("SINE", heading))), anisotropy=math("MAXIMUM", held.anisotropy, aligned)
         )
 
 

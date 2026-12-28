@@ -6,6 +6,8 @@ from typing import Annotated, Final, override
 import msgspec
 import numpy
 import PyOpenColorIO
+from rasm.nodes.expressions.conditions import menu_switch
+from rasm.nodes.expressions.values import Expr, Input
 
 from rasm.compositing.color import transforms
 from rasm.compositing.color.transform_nodes import transform_nodes
@@ -13,10 +15,8 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.image_data.color.management import ColorspaceName
-from rasm.nodes.expressions.choices import menu
-from rasm.nodes.expressions.terms import Expr, Input
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Fixed
+from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.color.processors import bracketed, color_space
 from rasm.records.faults import Outcome
 
@@ -73,7 +73,7 @@ class GamutCompression(CompositorRecord, frozen=True, kw_only=True):
         return (
             reference(inputs.config, self.space)
             .bind(lambda transform: transform_nodes("reference", "Reference Gamut Compression", inputs.config, transform, inputs.color))
-            .map(lambda expr: menu(self.mode, {MenuItem.of(Method.REFERENCE): expr, MenuItem.of(Method.CUSTOM): custom}))
+            .map(lambda expr: menu_switch(self.mode, {MenuItem.of(Method.REFERENCE): expr, MenuItem.of(Method.CUSTOM): custom}))
         )
 
 

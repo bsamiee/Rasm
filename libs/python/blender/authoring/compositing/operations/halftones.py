@@ -5,13 +5,13 @@ from math import pi, sqrt
 from typing import Annotated
 
 import bpy
+from rasm.nodes.expressions.conditions import switch, where
+from rasm.nodes.expressions.values import clamp, combine_color, Expr, Input, math, mix, vector_math, vector_rotate
+from rasm.nodes.groups.functions import node_group
 
 from rasm.compositing.operations.coordinates import PixelGrid
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.terms import clamped, Expr, Input, math, mixed, rgba, rotated, vector
 from rasm.nodes.expressions.textures import Voronoi
-from rasm.nodes.graphs.groups import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -45,14 +45,14 @@ def separated(image: Expr, black_generation: Input[float], total_ink: Input[floa
     Returns:
         Cyan, magenta, yellow and black in the red, green, blue and alpha channels.
     """
-    red, green, blue = (clamped(image[channel]) for channel in ("Red", "Green", "Blue"))
+    red, green, blue = (clamp(image[channel]) for channel in ("Red", "Green", "Blue"))
     black = math("MINIMUM", (1.0 - math("MAXIMUM", math("MAXIMUM", red, green), blue)) * black_generation, total_ink)
     cyan, magenta, yellow = (math("DIVIDE", 1.0 - light - black, 1.0 - black, clamp=True) for light in (red, green, blue))
     allowed = math("DIVIDE", math("SUBTRACT", total_ink, black), cyan + magenta + yellow, clamp=True)
-    return rgba(allowed * cyan, allowed * magenta, allowed * yellow, black)
+    return combine_color(allowed * cyan, allowed * magenta, allowed * yellow, black)
 
 
-@grouped(kind=bpy.types.CompositorNodeTree)
+@node_group(bpy.types.CompositorNodeTree)
 def screen(
     position: Annotated[Expr, bpy.types.NodeSocketVector],
     phase: Annotated[Expr, bpy.types.NodeSocketVector],
@@ -78,9 +78,9 @@ def screen(
     Returns:
         Coverage from 0 to 1, each point ranked by the tone whose dot first reaches it. Where dots come closer than two pixels the plain tone shows.
     """
-    lattice = rotated(position, angle, inverted=True) / pitch + phase
+    lattice = vector_rotate(position, angle, inverted=True) / pitch + phase
     offset = lattice - Voronoi(voronoi_dimensions="2D", scale=1.0, randomness=irregularity).node(lattice, socket="Position")
-    across, along, distance = abs(offset["X"]), abs(offset["Y"]), vector("LENGTH", offset)
+    across, along, distance = abs(offset["X"]), abs(offset["Y"]), vector_math("LENGTH", offset)
 
     reach = math("MAXIMUM", distance, 0.5)
     segment = math("MULTIPLY_ADD", reach * reach, math("ARCCOSINE", 0.5 / reach), math("SQRT", reach * reach - 0.25) * -0.5)
@@ -89,13 +89,13 @@ def screen(
     a, b = weights["X"], weights["Y"]
     span = across * a + along * b
     weighted_rank = (span * span - math("MAXIMUM", span - a * 0.5, 0.0) ** 2.0 - math("MAXIMUM", span - b * 0.5, 0.0) ** 2.0) * 2.0 / (a * b)
-    rank = switched(weights["Z"] > 0.5, weighted_rank, switched(weights["Z"] > 1.5, round_rank, square_rank))
+    rank = switch(weights["Z"] > 0.5, weighted_rank, switch(weights["Z"] > 1.5, round_rank, square_rank))
 
     grid = PixelGrid.of(rank)
     edge = abs(grid.neighbor(rank, (1, 0)) - rank) + abs(grid.neighbor(rank, (0, 1)) - rank)
-    inside = where(edge > 0.0, clamped(0.5 + (tone - rank) / edge), rank < tone)
+    inside = where(edge > 0.0, clamp(0.5 + (tone - rank) / edge), rank < tone)
     dots = (tone > 0.0) * where(tone < 1.0, inside, 1.0)
-    return mixed(clamped(pitch * resolution - 1.0), tone, dots)
+    return mix(clamp(pitch * resolution - 1.0), tone, dots)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

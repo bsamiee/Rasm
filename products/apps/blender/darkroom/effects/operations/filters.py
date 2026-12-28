@@ -5,13 +5,13 @@ from typing import Annotated, Literal
 
 import bpy
 import msgspec
+from rasm.nodes.expressions.conditions import switch
+from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, socket_type_of, vector_math
+from rasm.nodes.expressions.zones import repeat_zone
 
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace, PixelGrid, shorter, uv_mapped
 from rasm.compositing.operations.filters import convolve_psf, glare
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.regions import repeat_zone
-from rasm.nodes.expressions.terms import Component, Expr, Input, math, mixed, Term, vector, widest, xyz
-from rasm.nodes.interfaces.stock import StockInput
+from rasm.nodes.interfaces.sockets import NodeInput
 from rasm.records.fields import NonNegative
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -20,8 +20,8 @@ from rasm.records.fields import NonNegative
 class Highlights(msgspec.Struct, frozen=True, kw_only=True):
     """Bright parts an effect starts from."""
 
-    threshold: Annotated[Input[NonNegative], StockInput(node=bpy.types.CompositorNodeGlare, input="Highlights Threshold")] = 1.0
-    smoothness: Annotated[Input[NonNegative], StockInput(node=bpy.types.CompositorNodeGlare, input="Highlights Smoothness")] = 0.1
+    threshold: Annotated[Input[NonNegative], NodeInput(node=bpy.types.CompositorNodeGlare, input="Highlights Threshold")] = 1.0
+    smoothness: Annotated[Input[NonNegative], NodeInput(node=bpy.types.CompositorNodeGlare, input="Highlights Smoothness")] = 0.1
 
 
 class Bracket(msgspec.Struct, frozen=True):
@@ -43,7 +43,7 @@ def neighbor(grid: PixelGrid, image: Expr, step: tuple[int, int], /) -> Expr:
 
 def antialiased(image: Expr, /) -> Expr:
     """Smooths the stairs of hard edges in a mask or a picture."""
-    return Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", image),), socket="Image", socket_type=widest(image))
+    return Expr(kind=bpy.types.CompositorNodeAntiAliasing, inputs=(("Image", image),), socket="Image", socket_type=socket_type_of(image))
 
 
 def gradient(height: Expr, frame: FrameSpace, span: Input[float], /) -> Expr:
@@ -52,13 +52,13 @@ def gradient(height: Expr, frame: FrameSpace, span: Input[float], /) -> Expr:
     def read(point: Expr) -> Expr:
         return uv_mapped(height, frame.sampled(point / frame.extent), extension=("Extend", "Extend"), socket_type=bpy.types.NodeSocketFloat)
 
-    return vector("SCALE", xyz(*(read(frame.point + shift) - read(frame.point - shift) for shift in (xyz(span), xyz(0.0, span)))), math("DIVIDE", 0.5, span))
+    return vector_math("SCALE", combine_xyz(*(read(frame.point + shift) - read(frame.point - shift) for shift in (combine_xyz(span), combine_xyz(0.0, span)))), math("DIVIDE", 0.5, span))
 
 
 # --- [STATISTICS]
 
 
-def statistic(image: Term, kind: Literal["Mean", "Standard Deviation", "Minimum", "Maximum"], /, *, channel: Component = "Red") -> Expr:
+def statistic(image: Input, kind: Literal["Mean", "Standard Deviation", "Minimum", "Maximum"], /, *, channel: Component = "Red") -> Expr:
     """One number over every pixel of an image's channel."""
     return Expr(kind=bpy.types.CompositorNodeLevels, inputs=(("Image", image), ("Channel", channel)), socket=kind)
 
@@ -74,7 +74,7 @@ def percentile(image: Expr, share: Input[float], /) -> Expr:
     def halved(_step: Expr, held: Bracket) -> Bracket:
         middle = (held.low + held.high) * 0.5
         reached = statistic((image > 0.0) * (image < middle), "Mean") / occupied > share
-        return Bracket(low=switched(reached, middle, held.low), high=switched(reached, held.high, middle))
+        return Bracket(low=switch(reached, middle, held.low), high=switch(reached, held.high, middle))
 
     return repeat_zone(12, Bracket(low=math("MULTIPLY", occupied, 0.0), high=statistic(image, "Maximum")), halved).high
 
@@ -94,9 +94,9 @@ def bloomed(image: Expr, width: Input[float]) -> Expr:
     lower, upper, part = math("MINIMUM", whole, most), math("MINIMUM", whole + 1.0, most), octaves - whole
 
     def summed(count: Expr) -> Expr:
-        return vector("SCALE", glare(image, "Bloom", inputs={"Size": 2.0 ** (count + 0.5) / shortest}), count)
+        return vector_math("SCALE", glare(image, "Bloom", inputs={"Size": 2.0 ** (count + 0.5) / shortest}), count)
 
-    return vector("DIVIDE", mixed(part, summed(lower), summed(upper)), mixed(part, lower, upper))
+    return vector_math("DIVIDE", mix(part, summed(lower), summed(upper)), mix(part, lower, upper))
 
 
 def streaked(image: Expr, length: Input[float], angle: Input[float]) -> Expr:
@@ -105,27 +105,27 @@ def streaked(image: Expr, length: Input[float], angle: Input[float]) -> Expr:
     Returns:
         Light fading over the length at any picture size. The Glare node's streaks reach a fixed number of pixels and shorten as a picture grows.
     """
-    diagonal = vector("LENGTH", dimensions(image))
+    diagonal = vector_math("LENGTH", dimensions(image))
 
     def arm(share: float, turn: float) -> Expr:
         reach = math("MULTIPLY", length, share)
         settings = (("Translation Amount", reach / diagonal), ("Translation Direction", math("ADD", angle, turn)), ("Samples", math("CEIL", math("LOGARITHM", math("MAXIMUM", reach, 2.0), 2.0))))
         return Expr(kind=bpy.types.CompositorNodeDBlur, inputs=(("Image", image), *settings), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
-    first, *rest = (vector("SCALE", arm(share, turn), 1.0 / 6.0) for share in (1.0, 1.0 / 4.0, 1.0 / 16.0) for turn in (0.0, pi))
+    first, *rest = (vector_math("SCALE", arm(share, turn), 1.0 / 6.0) for share in (1.0, 1.0 / 4.0, 1.0 / 16.0) for turn in (0.0, pi))
     return sum(rest, first)
 
 
 # --- [CONVOLUTION]
 
 
-def bokeh_blurred(image: Term, bokeh: Expr, radius: Term, /) -> Expr:
+def bokeh_blurred(image: Input, bokeh: Expr, radius: Input, /) -> Expr:
     """Blurs each pixel through a bokeh image at its own radius in pixels."""
     inputs = (("Image", image), ("Bokeh", bokeh), ("Size", radius))
     return Expr(kind=bpy.types.CompositorNodeBokehBlur, inputs=inputs, socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
-def iris_convolved(image: Term, bokeh: Expr, radius: Input[float]) -> Expr:
+def iris_convolved(image: Input, bokeh: Expr, radius: Input[float]) -> Expr:
     """Blurs a whole image evenly through a bokeh image at a radius in pixels, keeping its light.
 
     Returns:
@@ -133,10 +133,10 @@ def iris_convolved(image: Term, bokeh: Expr, radius: Input[float]) -> Expr:
     """
     reach = math("MAXIMUM", radius, 0.5)
     side = math("MULTIPLY_ADD", math("CEIL", reach), 2.0, 1.0)
-    canvas = Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", xyz(side, side)),), socket="Image", socket_type=bpy.types.NodeSocketColor)
+    canvas = Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", combine_xyz(side, side)),), socket="Image", socket_type=bpy.types.NodeSocketColor)
     pixel = Expr(kind=bpy.types.CompositorNodeImageCoordinates, inputs=(("Image", canvas),), socket="Pixel", socket_type=bpy.types.NodeSocketVector)
-    centered = vector("SUBTRACT", pixel, vector("MULTIPLY", xyz(side - 1.0, side - 1.0), (0.5, 0.5, 0.0)))
-    uv = vector("ADD", vector("SCALE", centered, 0.5 / reach), (0.5, 0.5, 1.0))
+    centered = vector_math("SUBTRACT", pixel, vector_math("MULTIPLY", combine_xyz(side - 1.0, side - 1.0), (0.5, 0.5, 0.0)))
+    uv = vector_math("ADD", vector_math("SCALE", centered, 0.5 / reach), (0.5, 0.5, 1.0))
     return convolve_psf(image, uv_mapped(bokeh, uv, interpolation="Anisotropic"), normalize=True)
 
 

@@ -10,6 +10,7 @@ from typing import ClassVar
 import bpy
 from expression import Ok, Option, Some
 import msgspec
+from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration
@@ -25,7 +26,6 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier, Name
 from rasm.records.mappings import grouped
@@ -224,11 +224,11 @@ def taken_or_matching(taken: Option[EffectValues], source: EffectValues, own: Ef
 def visible(addon: Addon, entry: bpy.types.SceneCompositorEffect, values: Snapshot, /) -> Outcome[Snapshot]:
     """Leaves out the entering image and the inputs a scene writes itself."""
 
-    def filtered(keys: InterfaceKeys) -> Snapshot:
+    def filtered(keys: KeyedTree) -> Snapshot:
         shown = frozenset(key for key, socket in input_sockets(keys).items() if key != COLOR_INPUT.key and not socket.hide_in_modifier)
         return regrouped(values, {path: node for path, node in values.tree.rows if path and path[0] in shown})
 
-    return InterfaceKeys.of_owner(entry, addon.manifest.id).map(filtered)
+    return KeyedTree.used_by(entry, addon.manifest.id).map(filtered)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

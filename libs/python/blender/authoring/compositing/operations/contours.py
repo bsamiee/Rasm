@@ -3,13 +3,13 @@
 from math import sqrt
 
 import bpy
+from rasm.nodes.expressions.conditions import switch
+from rasm.nodes.expressions.matrices import separate_matrix
+from rasm.nodes.expressions.values import Expr, Input, math, positive, vector_math
 
 from rasm.compositing.operations.coordinates import PixelGrid, uv_mapped
 from rasm.compositing.operations.filters import filtered
 from rasm.compositing.operations.optics import camera_info
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.terms import Expr, Input, math, positive, Term, vector
-from rasm.nodes.geometry.matrices import cell
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ def depth_contours(depth: Expr, gap: Input[float], orthographic: Expr) -> tuple[
         Mask of the contour, the reciprocal distance of the nearest surface beside each pixel, and the mask of the nearer side.
     """
     inverse = math("DIVIDE", 1.0, depth)
-    coordinate = switched(orthographic, inverse, depth)
+    coordinate = switch(orthographic, inverse, depth)
     occluding = math("DIVIDE", filtered(coordinate, "Laplace"), coordinate) * (8.0 / (3.0 * sqrt(2.0))) > gap
     return occluding, dilated(inverse, 1), math("LESS_THAN", filtered(inverse, "Soften"), inverse * math("MULTIPLY_ADD", gap, -0.25, 1.0))
 
@@ -36,14 +36,14 @@ def depth_contours(depth: Expr, gap: Input[float], orthographic: Expr) -> tuple[
 def creases(normals: Expr, angle: Input[float], grid: PixelGrid, greater: Expr) -> Expr:
     """Masks pixels whose surface turns past an angle, none beside a pixel without a surface."""
     change, samples = differences(normals, grid, greater)
-    bare = sum((vector("LENGTH", sample) < 0.5 for sample in samples[1:]), vector("LENGTH", samples[0]) < 0.5)
+    bare = sum((vector_math("LENGTH", sample) < 0.5 for sample in samples[1:]), vector_math("LENGTH", samples[0]) < 0.5)
     return (change > math("SINE", math("MULTIPLY", angle, 0.5)) * 2.0) * (bare < 0.5)
 
 
 def world_scale(nearest: Expr, orthographic: Expr, share: Input[float]) -> Expr:
     """Share of the greater frame side a unit length on the surface covers at a reciprocal distance."""
-    focal = math("MINIMUM", *(abs(cell(camera_info("Projection Matrix"), index, index)) for index in (1, 2))) * 0.5 / share
-    return switched(orthographic, focal * nearest, focal)
+    focal = math("MINIMUM", *(abs(separate_matrix(camera_info("Projection Matrix"), index, index)) for index in (1, 2))) * 0.5 / share
+    return switch(orthographic, focal * nearest, focal)
 
 
 # --- [PICTURE]
@@ -63,7 +63,7 @@ def tone_contours(image: Expr, step: Input[float], grid: PixelGrid, greater: Exp
 # --- [NEIGHBORHOODS]
 
 
-def dilated(mask: Term, steps: int) -> Expr:
+def dilated(mask: Input, steps: int) -> Expr:
     """Grows a mask by whole pixels, or shrinks it by a negative count."""
     return Expr(kind=bpy.types.CompositorNodeDilateErode, inputs=(("Mask", mask), ("Size", steps)), socket="Mask")
 
@@ -81,12 +81,12 @@ def differences(image: Expr, grid: PixelGrid, greater: Expr) -> tuple[Expr, tupl
     span = math("MAXIMUM", math("ROUND", greater / 3840.0), 1.0)
 
     def sampled(x: float, y: float) -> Expr:
-        uv = grid.at(vector("SCALE", (x, y, 0.0), span), grid.inverse)
+        uv = grid.at(vector_math("SCALE", (x, y, 0.0), span), grid.inverse)
         return uv_mapped(image, uv, interpolation="Nearest", extension=("Extend", "Extend"), socket_type=bpy.types.NodeSocketVector)
 
     right, left, above, below = sampled(1.0, 0.0), sampled(-1.0, 0.0), sampled(0.0, 1.0), sampled(0.0, -1.0)
     across, along = right - left, above - below
-    return math("SQRT", vector("DOT_PRODUCT", across, across) + vector("DOT_PRODUCT", along, along)), (right, left, above, below)
+    return math("SQRT", vector_math("DOT_PRODUCT", across, across) + vector_math("DOT_PRODUCT", along, along)), (right, left, above, below)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

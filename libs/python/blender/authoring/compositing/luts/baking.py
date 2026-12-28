@@ -14,6 +14,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.nodes.settings.contents import member_paths
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.file_browser import SaveFile
@@ -34,7 +35,6 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.image_data.color.management import display_view, working_space
-from rasm.nodes.graphs.topology import member_paths
 from rasm.rasters.color.lattices import Lattice, LATTICE_SIZES, Shaper
 from rasm.rasters.color.processors import color_space, converted
 from rasm.rasters.color.viewing import DisplayView

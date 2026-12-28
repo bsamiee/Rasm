@@ -10,6 +10,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.nodes.expressions.values import clamp, Expr, Input, math, mix, vector_math
+from rasm.nodes.settings.images import image_texture
 
 from rasm.compositing.color.transforms import space_item
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -20,18 +22,15 @@ from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import Clock, origin
 from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.images import read_image
 from rasm.image_data.settings import ImageSettings
-from rasm.nodes.controls.images import Generated
-from rasm.nodes.expressions.terms import clamped, Expr, Input, math, mixed, vector
 from rasm.rasters.color.processors import GRAY, Stops
 from rasm.rasters.files.images import read_file
 from rasm.rasters.sampling.noise import blue_noise_tile, correlated, normal_scores, Seed, stream
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash, ContentHash
-
-from ..operations.nodes import image_node
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -55,11 +54,11 @@ class Tones(msgspec.Struct, frozen=True, kw_only=True):
         stops = math("LOGARITHM", math("MAXIMUM", level, 1e-6) / GRAY, 2.0)
 
         def past(distance: Expr) -> Expr:
-            step = clamped(distance / self.softness + 0.5)
+            step = clamp(distance / self.softness + 0.5)
             return step * step * (3.0 - step * 2.0)
 
-        toned = mixed(past(math("SUBTRACT", self.dark, stops)), self.midtones, self.shadows)
-        return mixed(past(stops - self.bright), toned, self.highlights)
+        toned = mix(past(math("SUBTRACT", self.dark, stops)), self.midtones, self.shadows)
+        return mix(past(stops - self.bright), toned, self.highlights)
 
 
 class FilmGrain(CompositorRecord, frozen=True, kw_only=True):
@@ -79,19 +78,19 @@ class FilmGrain(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Multiplies light by a lognormal factor of mean 1, read from a tile of normal scores that moves with every step of the clock."""
-        phase = vector("FRACTION", origin(self.seed, float(stream(FilmGrain)), math("FLOOR", self.clock.time())))
+        phase = vector_math("FRACTION", origin(self.seed, float(stream(FilmGrain)), math("FLOOR", self.clock.time())))
         own, shared = math("SQRT", self.color), math("SQRT", math("SUBTRACT", 1.0, self.color))
 
         def developed(field: tuple[NDArray[numpy.float32], ContentHash, str, Input[float]], space: str) -> Expr:
             plane, key, name, extent = field
-            image = image_node(Generated(ownership=TILES, content=key, name=name, pixels=lambda: Ok(Some(plane)), settings=ImageSettings(colorspace=space, alpha_mode="CHANNEL_PACKED")))
-            place = vector("MULTIPLY_ADD", vector("SCALE", phase, extent), (1.0, 1.0, 0.0), inputs.space.point)
+            image = image_texture(GeneratedImage(ownership=TILES, content=key, name=name, pixels=lambda: Ok(Some(plane)), settings=ImageSettings(colorspace=space, alpha_mode="CHANNEL_PACKED")))
+            place = vector_math("MULTIPLY_ADD", vector_math("SCALE", phase, extent), (1.0, 1.0, 0.0), inputs.space.point)
             scores = tiled(image, place, math("DIVIDE", plane.shape[1], extent), correlated(plane))
-            normal = vector("MULTIPLY_ADD", scores, own, scores["Alpha"] * shared)
-            return vector("POWER", (numpy.e,) * 3, vector("MULTIPLY_ADD", normal, self.strength, math("MULTIPLY", self.strength, self.strength) * -0.5))
+            normal = vector_math("MULTIPLY_ADD", scores, own, scores["Alpha"] * shared)
+            return vector_math("POWER", (numpy.e,) * 3, vector_math("MULTIPLY_ADD", normal, self.strength, math("MULTIPLY", self.strength, self.strength) * -0.5))
 
         return combined(luminance(inputs.config, inputs.color), combined(self.field(inputs), space_item(inputs.config, PyOpenColorIO.ROLE_DATA)).map(developed)).map(
-            lambda level, factor: mixed(self.tones.share(level), inputs.color, factor, blend="MULTIPLY")
+            lambda level, factor: mix(self.tones.share(level), inputs.color, factor, blend="MULTIPLY")
         )
 
     def field(self, inputs: GraphInputs, /) -> Outcome[tuple[NDArray[numpy.float32], ContentHash, str, Input[float]]]:

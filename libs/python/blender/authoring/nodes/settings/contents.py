@@ -1,4 +1,4 @@
-"""Content of native nodes beyond their members, and the sockets it adds."""
+"""What a node holds beyond its properties: another tree, items with their sockets, a curve, a ramp or an image."""
 
 from abc import abstractmethod
 from collections.abc import Callable, Mapping
@@ -10,6 +10,7 @@ from typing import ClassVar, override, Self, TYPE_CHECKING
 import bpy
 from expression import Ok, Option, Some
 import msgspec.structs
+from rasm.nodes.interfaces.socket_types import StructureType
 
 from rasm.datablocks.ids.ownership import OwnershipTag
 from rasm.datablocks.rna.availability import find_struct
@@ -25,7 +26,23 @@ from rasm.records.trees import Node, Tree
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+    from rasm.nodes.trees.reconciliation import Reconciliation
+
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+type Members = Mapping[str | RnaPath, Value] | Mapping[RnaPath, Value] | Mapping[str, Value]
+
+
+class Membered(msgspec.Struct, frozen=True, kw_only=True):
+    """Record holding RNA members under their paths, an identifier given as its one-step path."""
+
+    members: Members = MappingProxyType({})
+
+    @property
+    def paths(self) -> Mapping[RnaPath, Value]:
+        """Members by RNA path."""
+        return member_paths(self.members)
 
 
 class SocketMap(msgspec.Struct, frozen=True, kw_only=True):
@@ -39,20 +56,34 @@ class SocketMap(msgspec.Struct, frozen=True, kw_only=True):
         return self.outputs if output else self.inputs
 
 
-class Content(msgspec.Struct, frozen=True, kw_only=True):
-    """Native node content whose state extends beyond member assignments."""
+class NodeContent(msgspec.Struct, frozen=True, kw_only=True):
+    """What a node holds beyond its properties and the values of its sockets."""
 
     @property
     def digest_form(self) -> object:
         """Encodable form that tells this declaration from another."""
         return msgspec.to_builtins(self, enc_hook=str)
 
+    @property
+    def node_form(self) -> object:
+        """Part of the declaration that makes a node holding it another node, the rest changing that node in place."""
+        return self.digest_form
+
+    @property
+    def outputs(self) -> Mapping[str | int, tuple[type[bpy.types.NodeSocket], StructureType]]:
+        """Type and structure of the outputs this content gives its node, by position and by declared address."""
+        return MappingProxyType({})
+
     @abstractmethod
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
         """Whether the live node holds this content."""
 
+    @abstractmethod
+    def fill(self, live: bpy.types.Node, edit: "Reconciliation", /) -> Outcome[bool]:
+        """Gives a live node this content within an edit of its tree, answering whether it changed."""
 
-class NodeSettings(Content, frozen=True, kw_only=True):
+
+class NodeSettings(NodeContent, frozen=True, kw_only=True):
     """Node state written directly and restored if a later edit fails."""
 
     @abstractmethod
@@ -69,16 +100,20 @@ class NodeSettings(Content, frozen=True, kw_only=True):
 
         return self.holds(live, namespace).bind(lambda held: Ok(False) if held else change())
 
+    @override
+    def fill(self, live: bpy.types.Node, edit: "Reconciliation", /) -> Outcome[bool]:
+        return self.reconcile(live, edit.namespace, scope=Some(edit.resources), rollback=edit.rollback)
 
-class ItemContent(NodeSettings, frozen=True, kw_only=True):
-    """Content with declared addresses for native sockets."""
+
+class ItemSettings(NodeSettings, frozen=True, kw_only=True):
+    """Items a node makes sockets of, each reached by its declared address."""
 
     @abstractmethod
     def sockets(self, live: bpy.types.Node, namespace: str, /) -> SocketMap:
         """Socket identifiers by declared address."""
 
 
-class Edited(NodeSettings, frozen=True, kw_only=True):
+class EditorSettings(NodeSettings, frozen=True, kw_only=True):
     """Curve or ramp in a native editor, whose later edits by hand stay until its declaration changes."""
 
     editor: ClassVar[type[BpyStruct]]
@@ -150,6 +185,11 @@ class Edited(NodeSettings, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def member_paths(members: Members) -> Mapping[RnaPath, Value]:
+    """Returns members by RNA path, an identifier as its one-step path."""
+    return MappingProxyType({(key,) if isinstance(key, str) else key: value for key, value in members.items()})
+
+
 def stamped_mark(namespace: str, live: bpy.types.Node, content: Option[ContentHash]) -> Outcome[None]:
     """Updates the declaration stamp on an owned node."""
     return (
@@ -162,4 +202,4 @@ def stamped_mark(namespace: str, live: bpy.types.Node, content: Option[ContentHa
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Content", "Edited", "ItemContent", "NodeSettings", "SocketMap"]
+__all__ = ["ItemSettings", "Members", "NodeContent", "NodeSettings", "SocketMap", "member_paths"]

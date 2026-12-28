@@ -5,13 +5,13 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok
 import msgspec
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord
 from rasm.compositing.operations.motion import Clock
 from rasm.compositing.operations.procedural import Perlin
-from rasm.nodes.expressions.terms import Expr, Input, math, mixed, vector, xyz
 from rasm.nodes.expressions.textures import MapRange, Noise
 from rasm.rasters.arithmetic import smoothstep
 from rasm.rasters.color.processors import Stops
@@ -46,14 +46,14 @@ class LightLeak(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Adds light falling from the farthest edge along the angle, broken up by the texture."""
         frame, time = inputs.space, self.clock.time()
-        toward = xyz(math("COSINE", self.angle), math("SINE", self.angle))
-        edge = vector("DOT_PRODUCT", abs(toward), frame.extent) * 0.5
-        inward = edge - vector("DOT_PRODUCT", frame.point - frame.extent * 0.5, toward)
+        toward = combine_xyz(math("COSINE", self.angle), math("SINE", self.angle))
+        edge = vector_math("DOT_PRODUCT", abs(toward), frame.extent) * 0.5
+        inward = edge - vector_math("DOT_PRODUCT", frame.point - frame.extent * 0.5, toward)
         falling = smoothstep(math("SUBTRACT", 1.0, inward / self.reach, clamp=True))
-        point = frame.point - vector("SCALE", self.drift, time)
+        point = frame.point - vector_math("SCALE", self.drift, time)
         density, _ = self.texture.sampled(point, time * self.evolution, self.seed, stream=stream(LightLeak))
         light = falling * falling * (1.0 - (1.0 - density) * self.unevenness) * math("POWER", 2.0, self.intensity)
-        return Ok(mixed(1.0, inputs.color, vector("SCALE", self.color, light), blend="ADD"))
+        return Ok(mix(1.0, inputs.color, vector_math("SCALE", self.color, light), blend="ADD"))
 
     requested = staticmethod(precise)
 

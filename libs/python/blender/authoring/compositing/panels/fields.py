@@ -9,15 +9,15 @@ import bpy
 from expression import NOTHING, Option, Some
 import msgspec
 import msgspec.inspect
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.settings.contents import NodeContent
 from typing_extensions import TypeForm
 from typing_inspection.introspection import AnnotationSource, inspect_annotation
 
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.graphs.content import Content
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Fixed
-from rasm.nodes.interfaces.records import item_key
+from rasm.nodes.interfaces.sockets import Fixed
 from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -49,8 +49,8 @@ def declared_fields(record: msgspec.Struct, /) -> Mapping[Identifier, tuple[Fiel
             focused, keyed_path, val = (*lens, getattr(type(held), name)), (*parts, name), getattr(held, name)
             yield item_key(*keyed_path), (FieldInfo(lens=focused, annotation=annotation), val)
             match val:
-                case msgspec.Struct() as inner if not isinstance(inner, Content):
-                    cases_found = tuple(case for case in field_cases(annotation) if not issubclass(case, Content))
+                case msgspec.Struct() as inner if not isinstance(inner, NodeContent):
+                    cases_found = tuple(case for case in field_cases(annotation) if not issubclass(case, NodeContent))
                     yield from fields(inner, focused, (*keyed_path, type(inner)) if len(cases_found) > 1 else keyed_path)
                 case _:
                     pass

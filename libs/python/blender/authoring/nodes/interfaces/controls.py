@@ -1,4 +1,4 @@
-"""Controls of records and of tuples of records, read as sockets and set from values or expressions."""
+"""Fields of a record as the controls of a group: the sockets they take, and the record with values or expressions in their place."""
 
 from collections.abc import Iterator, Mapping
 from enum import Enum
@@ -12,12 +12,12 @@ from expression import Error, Ok, Option, option
 from expression.extra.result import catch
 import msgspec.structs
 import numpy
+from rasm.nodes.settings.contents import NodeContent
 
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.graphs.content import Content
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Fixed, Socket, value_types
+from rasm.nodes.interfaces.sockets import Fixed, Socket, Toggle, value_types
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import words
@@ -27,7 +27,7 @@ from rasm.records.names import words
 
 @runtime_checkable
 class Socketed(Protocol):
-    """Record stating the group sockets its fields take (a stock node's settings) in place of the sockets its field types give."""
+    """Record stating the group sockets its fields take (the inputs of a node) in place of the sockets its field types give."""
 
     @property
     def sockets(self) -> tuple[Socket, ...]:
@@ -48,13 +48,22 @@ class Part(msgspec.Struct, frozen=True):
         """Builds the part with the socket its type gives."""
         return cls(name, value, annotation, Socket.of(name, annotation, value))
 
+    @property
+    def toggle(self) -> bool:
+        """Whether the part is the checkbox of the panel its record makes."""
+        return any(entry is Toggle for _, metadata in value_types(self.annotation) for entry in metadata)
+
+    def key(self, *path: object) -> Identifier:
+        """Item key of the control under a path, a panel's checkbox going by the panel itself."""
+        return item_key(*path) if path and self.toggle else item_key(*path, self.name)
+
     def controls(self, *path: object) -> Iterator[tuple[Identifier, "Part"]]:
         """The part itself or every control within it, with its item key under a path."""
-        return iter(((item_key(*path, self.name), self),)) if self.socket.is_some() else controls(self.value, *path, self.name, annotation=self.annotation)
+        return iter(((self.key(*path), self),)) if self.socket.is_some() else controls(self.value, *path, self.name, annotation=self.annotation)
 
-    def bound(self, values: Mapping[Identifier, object], *path: object) -> object:
+    def replaced(self, values: Mapping[Identifier, object], *path: object) -> object:
         """Returns the value with every control `values` holds set to it."""
-        return values.get(item_key(*path, self.name), self.value) if self.socket.is_some() else bound(self.value, values, *path, self.name, annotation=self.annotation)
+        return values.get(self.key(*path), self.value) if self.socket.is_some() else replace_controls(self.value, values, *path, self.name, annotation=self.annotation)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -94,7 +103,7 @@ def parts(held: object, annotation: object = None, /) -> tuple[Part, ...]:
     types = value_types(annotation)
     fixed = tuple(entry for _, metadata in types for entry in metadata if entry is Fixed)
     match held:
-        case Content() | IdName():
+        case NodeContent() | IdName():
             return ()
         case msgspec.Struct() if isinstance(held, Socketed) and not fixed:
             sockets = {socket.key: socket for socket in held.sockets}
@@ -118,10 +127,10 @@ def controls(held: object, /, *path: object, annotation: object = None) -> Itera
     return (row for part in parts(held, annotation) for row in part.controls(*path))
 
 
-def bound[T](held: T, values: Mapping[Identifier, object], /, *path: object, annotation: object = None) -> T:
+def replace_controls[T](held: T, values: Mapping[Identifier, object], /, *path: object, annotation: object = None) -> T:
     """Returns the same record or tuple with each control `values` holds set to it, whether a value or the expression that reads its socket."""
     held_parts = parts(held, annotation)
-    changes = {part.name: value for part in held_parts if (value := part.bound(values, *path)) is not part.value}
+    changes = {part.name: value for part in held_parts if (value := part.replaced(values, *path)) is not part.value}
     match held:
         case msgspec.Struct() if changes:
             return msgspec.structs.replace(held, **changes)
@@ -131,7 +140,7 @@ def bound[T](held: T, values: Mapping[Identifier, object], /, *path: object, ann
             return held
 
 
-def decoded[T: msgspec.Struct](record: T, values: Mapping[Identifier, Value], /, *path: object) -> Outcome[T]:
+def decode_controls[T: msgspec.Struct](record: T, values: Mapping[Identifier, Value], /, *path: object) -> Outcome[T]:
     """Decodes a record from socket values by item key, every control without a value keeping the record's."""
 
     def read(key: Identifier, part: Part, socket: Socket) -> Outcome[tuple[Identifier, object]]:
@@ -152,7 +161,7 @@ def decoded[T: msgspec.Struct](record: T, values: Mapping[Identifier, Value], /,
 
     def rebuilt(rows: tuple[tuple[Identifier, object], ...]) -> Outcome[T]:
         try:
-            return Ok(bound(record, dict(rows), *path))
+            return Ok(replace_controls(record, dict(rows), *path))
         except (TypeError, ValueError) as error:
             return Error(Fault.of(Reason.INVALID, type(record), error))
 
@@ -176,4 +185,4 @@ def annotated(kind: object, metadata: tuple[object, ...], /) -> object:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["bound", "controls", "decoded", "item_key"]
+__all__ = ["Part", "controls", "decode_controls", "item_key", "parts", "replace_controls"]

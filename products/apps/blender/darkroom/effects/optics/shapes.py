@@ -8,8 +8,11 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok, Some
 import msgspec
+from rasm.nodes.expressions.conditions import menu_switch, switch
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, set_alpha, vector_math, vector_rotate
+from rasm.nodes.groups.functions import GroupFunction, node_group
+from rasm.nodes.settings.ramps import ColorRamp
 
-from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
@@ -39,19 +42,14 @@ from rasm.compositing.operations.shapes import (
     turned,
 )
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.nodes.controls.ramps import Ramp
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.terms import Expr, Input, math, mixed, rotated, vector, xyz
 from rasm.nodes.expressions.textures import MapRange, Noise
-from rasm.nodes.graphs.groups import Group, grouped
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Fixed
+from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 
 from ..operations.emission import OptionalEmission, SpectrumKind
-from ..operations.nodes import color_ramp, menu_switch, PanelToggle
 from ..operations.textures import TextureBasis
 from ..operations.waves import Oscillation
 
@@ -174,7 +172,7 @@ class Bar(Box, frozen=True, kw_only=True):
         """Signed distance to the outline of the filled part."""
         filled, half = math("MULTIPLY", self.width, self.completion), math("MULTIPLY", self.width, 0.5)
         clip = menu_switch(self.growth, {Growth.START: point["X"] - filled + half, Growth.CENTER: abs(point["X"]) - filled * 0.5, Growth.EDGES: half - filled * 0.5 - abs(point["X"])})
-        shown = switched(clip.at(MenuItem.of(Growth.EDGES).name), filled, filled * 0.5)
+        shown = switch(clip.at(MenuItem.of(Growth.EDGES).name), filled, filled * 0.5)
         return Bounded(distance=math("MAXIMUM", box(point, self.width, self.height, self.roundness).distance, clip), width=math("MINIMUM", shown, self.height))
 
 
@@ -235,7 +233,7 @@ class Figure(msgspec.Struct, frozen=True, kw_only=True):
 
     def field(self, frame: FrameSpace) -> Bounded:
         """Signed distance to the chosen form over greater frame sides."""
-        scale = switched(self.fit_short_side, 1.0, shorter(frame.extent))
+        scale = switch(self.fit_short_side, 1.0, shorter(frame.extent))
         point = turned(frame, self.position, self.rotation) / scale
         forms = (self.box, self.ellipse, self.triangle, self.cross, self.heart, self.line, self.bar, self.grid, self.polygon, self.ring)
         return Bounded.of(menu_switch(self.primitive, {kind: form.field(point).packed for kind, form in zip(Primitive, forms, strict=True)}) * scale)
@@ -324,7 +322,7 @@ class Waves(Oscillation, frozen=True, kw_only=True):
     def along(self, parameter: Expr) -> Expr:
         """The parameter itself, or its height on the wave."""
         (level,) = self.levels(parameter)
-        return switched(self.use, parameter, level)
+        return switch(self.use, parameter, level)
 
 
 class GradientPaint(msgspec.Struct, frozen=True, kw_only=True):
@@ -332,7 +330,7 @@ class GradientPaint(msgspec.Struct, frozen=True, kw_only=True):
 
     geometry: Annotated[Input[Geometry], msgspec.Meta(description="Way the gradient runs")] = Geometry.LINEAR
     extension: Annotated[Input[Border], msgspec.Meta(description="What lies past the last color")] = Border.CLAMP
-    ramp: Annotated[Ramp, msgspec.Meta(description="Colors from first to last")] = Ramp()
+    ramp: Annotated[ColorRamp, msgspec.Meta(description="Colors from first to last")] = ColorRamp()
     linear: LinearCourse = LinearCourse(origin=(0.0, 0.5))
     radial: RadialCourse = RadialCourse()
     angular: Course = Course()
@@ -345,7 +343,7 @@ class GradientPaint(msgspec.Struct, frozen=True, kw_only=True):
         courses = (self.linear, self.radial, self.angular, self.diamond, self.rectangular)
         parameter = menu_switch(self.geometry, {kind: course.parameter(frame) for kind, course in zip(Geometry, courses, strict=True)})
         place, inside = folded(self.extension, self.waves.along(parameter))
-        color = color_ramp(self.ramp, place)
+        color = self.ramp.node(place)
         return color, color.at("Alpha", bpy.types.NodeSocketFloat) * inside
 
 
@@ -372,7 +370,7 @@ class CornerPaint(msgspec.Struct, frozen=True, kw_only=True):
     def painted(self, frame: FrameSpace) -> Expr:
         """Color of each pixel."""
         across, up = (MapRange(interpolation_type="SMOOTHERSTEP").node(frame.fraction[axis]) for axis in ("X", "Y"))
-        return mixed(up, mixed(across, self.bottom_left, self.bottom_right), mixed(across, self.top_left, self.top_right))
+        return mix(up, mix(across, self.bottom_left, self.bottom_right), mix(across, self.top_left, self.top_right))
 
 
 class CellColoring(DescribedEnum):
@@ -396,7 +394,7 @@ class CellPaint(Grid, frozen=True, kw_only=True):
         distance, cell = lattice(frame.point, self.cell_width, self.cell_height, self.offset, self.line)
         random = hashed(self.seed, float(stream(CellPaint)), cell["X"], cell["Y"])["Red"]
         weight = menu_switch(self.coloring, {CellColoring.CHECKER: (cell["X"] + cell["Y"]) % 2.0, CellColoring.RANDOM: random})
-        return mixed(coverage(distance, Some(self.line), 0.0, 1.0 / frame.greater), mixed(weight, self.first, self.second), self.line_color)
+        return mix(coverage(distance, Some(self.line), 0.0, 1.0 / frame.greater), mix(weight, self.first, self.second), self.line_color)
 
 
 class Fill(msgspec.Struct, frozen=True, kw_only=True):
@@ -413,7 +411,7 @@ class Fill(msgspec.Struct, frozen=True, kw_only=True):
         """Color of each pixel, and how much of it shows."""
         graded, shown = self.gradient.painted(frame)
         color = menu_switch(self.paint, {Paint.COLOR: self.color, Paint.GRADIENT: graded, Paint.CORNERS: self.corners.painted(frame), Paint.CELLS: self.cells.painted(frame)})
-        return color, switched(self.use, 0.0, switched(color.at(MenuItem.of(Paint.GRADIENT).name), 1.0, shown))
+        return color, switch(self.use, 0.0, switch(color.at(MenuItem.of(Paint.GRADIENT).name), 1.0, shown))
 
 
 class Ink(msgspec.Struct, frozen=True, kw_only=True):
@@ -494,7 +492,7 @@ class Letterbox(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Paints outside the largest area of the aspect the frame holds."""
         frame, extent = inputs.space, inputs.space.extent
-        aspect = switched(math("GREATER_THAN", self.aspect, 0.0), extent["X"] / extent["Y"], self.aspect)
+        aspect = switch(math("GREATER_THAN", self.aspect, 0.0), extent["X"] / extent["Y"], self.aspect)
         width = math("MINIMUM", extent["Y"] * aspect, extent["X"])
         height = width / aspect
         margin = math("MINIMUM", width, height) * self.inset
@@ -544,12 +542,12 @@ class Lightning(CompositorRecord, frozen=True, kw_only=True):
             level = (index + 1).bit_length()
             cell, remainder = divmod((2 * (index + 1 - 2 ** (level - 1)) + 1) * span, 2**level)
             offset = span + index * (span + 2)
-            root = mixed(remainder / 2**level, vertex(cell), vertex(cell + 1))
+            root = mix(remainder / 2**level, vertex(cell), vertex(cell + 1))
             angle = (drawn(float(family + offset), time, self.seed) * 0.5 + 1.0) * self.fork_angle * (-1.0 if index % 2 else 1.0)
-            tip = root + vector("SCALE", rotated(end - start, angle), (drawn(float(family + offset + 1), time, self.seed) * 0.5 + 1.0) * self.fork_length)
-            return subdivided(root, tip, xyz(radius * self.fork_thickness), offset + 2)
+            tip = root + vector_math("SCALE", vector_rotate(end - start, angle), (drawn(float(family + offset + 1), time, self.seed) * 0.5 + 1.0) * self.fork_length)
+            return subdivided(root, tip, combine_xyz(radius * self.fork_thickness), offset + 2)
 
-        bolt = reduce(Bounded.nearer, map(fork, range(self.forks)), subdivided(start, end, xyz(radius, radius), 0))
+        bolt = reduce(Bounded.nearer, map(fork, range(self.forks)), subdivided(start, end, combine_xyz(radius, radius), 0))
         return drawn_area(inputs, bolt, fill=self.fill, outline=self.outline, glow=self.glow, edge=self.edge, invert=self.invert)
 
     requested = staticmethod(precise)
@@ -564,7 +562,7 @@ class Gradient(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Paints the whole frame, the ramp's own alpha letting the picture through."""
         color, shown = self.fill.painted(inputs.space)
-        return Ok(with_alpha(vector("SCALE", color, shown), shown))
+        return Ok(set_alpha(vector_math("SCALE", color, shown), shown))
 
     requested = staticmethod(precise)
 
@@ -579,15 +577,15 @@ def drawn_area(inputs: GraphInputs, area: Bounded, /, *, fill: Fill, outline: In
     frame, pixel = inputs.space, 1.0 / inputs.space.greater
     bumps, _ = edge.texture.sampled(frame.point, 0.0, edge.seed, stream=stream(Edge))
     rough = area.distance - (bumps * 2.0 - 1.0) * edge.roughness
-    signed, width = switched(invert, rough, -rough), Some(switched(invert, area.width, math("ADD", edge.softness, pixel)))
+    signed, width = switch(invert, rough, -rough), Some(switch(invert, area.width, math("ADD", edge.softness, pixel)))
     covered, inner, outer = (coverage(signed, width, edge.softness, pixel, growth) for growth in (0.0, outline.offset, math("ADD", outline.offset, outline.width)))
 
     color, shown = fill.painted(frame)
-    filled, outlined = covered * shown, switched(outline.use, 0.0, outer - inner)
+    filled, outlined = covered * shown, switch(outline.use, 0.0, outer - inner)
 
     def lit(light: Expr) -> Expr:
-        painted = vector("SCALE", color, filled) + vector("SCALE", outline.color, outlined)
-        return with_alpha(painted + switched(glow.use, (0.0, 0.0, 0.0), vector("SCALE", light, covered)), filled + outlined)
+        painted = vector_math("SCALE", color, filled) + vector_math("SCALE", outline.color, outlined)
+        return set_alpha(painted + switch(glow.use, (0.0, 0.0, 0.0), vector_math("SCALE", light, covered)), filled + outlined)
 
     return glow.emitter(inputs.config).map(lambda emit: lit(emit(covered)))
 
@@ -600,14 +598,14 @@ def drawn(family: Input[float], time: Input[float], seed: Input[float]) -> Expr:
     return math("MULTIPLY_ADD", hashed(seed, family, math("FLOOR", time))["Red"], 2.0, -1.0)
 
 
-@grouped(kind=bpy.types.CompositorNodeTree)
+@node_group(bpy.types.CompositorNodeTree)
 def bisection(start: Point, end: Point, family: Input[float], time: Input[float], seed: Input[float], displacement: Input[float]) -> Expr:
     """Middle of a piece of the bolt, pushed sideways by a draw."""
-    return mixed(0.5, start, end) + rotated(end - start, tau / 4.0) * (drawn(family, time, seed) * displacement)
+    return mix(0.5, start, end) + vector_rotate(end - start, tau / 4.0) * (drawn(family, time, seed) * displacement)
 
 
 @cache
-def channel(depth: int) -> Group[[Point, Point, Point, Point, Input[float], Input[float], Input[float], Input[float]]]:
+def channel(depth: int) -> GroupFunction[[Point, Point, Point, Point, Input[float], Input[float], Input[float], Input[float]]]:
     """Group drawing a bolt split a number of times, its end radii in X and Y of `radii`."""
 
     def body(point: Point, start: Point, end: Point, radii: Point, family: Input[float], time: Input[float], seed: Input[float], displacement: Input[float]) -> Expr:
@@ -615,11 +613,11 @@ def channel(depth: int) -> Group[[Point, Point, Point, Point, Input[float], Inpu
             return stroke(point, start, end, radii["X"], radii["Y"]).packed
         half, lower = float(2 ** (depth - 1)), channel(depth - 1)
         split = bisection(start, end, math("ADD", family, half), time, seed, displacement)
-        middle = mixed(0.5, radii["X"], radii["Y"])
-        left = Bounded.of(lower(point, start, split, xyz(radii["X"], middle), family, time, seed, displacement))
-        return left.nearer(Bounded.of(lower(point, split, end, xyz(middle, radii["Y"]), math("ADD", family, half), time, seed, displacement))).packed
+        middle = mix(0.5, radii["X"], radii["Y"])
+        left = Bounded.of(lower(point, start, split, combine_xyz(radii["X"], middle), family, time, seed, displacement))
+        return left.nearer(Bounded.of(lower(point, split, end, combine_xyz(middle, radii["Y"]), math("ADD", family, half), time, seed, displacement))).packed
 
-    return grouped(kind=bpy.types.CompositorNodeTree, key=Some(f"lightning_channel_{depth}"))(body)
+    return node_group(bpy.types.CompositorNodeTree, key=f"lightning_channel_{depth}")(body)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

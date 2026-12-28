@@ -9,14 +9,15 @@ from expression import NOTHING, Ok, Option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
+from rasm.nodes.expressions.values import Input
+from rasm.nodes.geometry.attributes import named_attribute, POSITION
+from rasm.nodes.geometry.evaluation import evaluate_fields
 
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import EffectScale, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.operations.motion import Clock
-from rasm.nodes.expressions.terms import Input
 from rasm.nodes.expressions.textures import Noise, Voronoi
-from rasm.nodes.geometry.fields import column, POSITION
-from rasm.nodes.geometry.sampling import sampled
+from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.arithmetic import smoothstep
 from rasm.rasters.files.buffers import located, pixels
 from rasm.rasters.frames import Raster, Rectangle, resampled
@@ -27,7 +28,6 @@ from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import AtLeastOne, NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
 
-from ..operations.nodes import PanelToggle
 from ..planes import PLANES, sampled_plane
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -92,15 +92,15 @@ class Hairs(msgspec.Struct, frozen=True, kw_only=True):
                 coverage = (border * self.length < self.width / 2.0) * (color[:, 0] < chance) * kept
                 return numpy.column_stack((coverage, coverage * (color[:, 1] < self.white))).astype(numpy.float64)
 
-            position = (POSITION, column("w"))
-            return sampled(
+            position = (POSITION, named_attribute("w"))
+            return evaluate_fields(
                 namespace,
                 at,
                 Voronoi(voronoi_dimensions="4D", feature="DISTANCE_TO_EDGE", scale=1.0).node(*position),
                 Voronoi(voronoi_dimensions="4D", scale=1.0).node(*position, socket="Color", socket_type=bpy.types.NodeSocketColor),
             ).map(covered)
 
-        return sampled(namespace, columns, *(bend.node(column(name, bpy.types.NodeSocketVector)) for name in columns)).bind(bordered)
+        return evaluate_fields(namespace, columns, *(bend.node(named_attribute(name, bpy.types.NodeSocketVector)) for name in columns)).bind(bordered)
 
 
 class Weave(msgspec.Struct, frozen=True, kw_only=True):
@@ -114,7 +114,7 @@ class Weave(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the shift of the film at a time, across and up."""
         at = numpy.array([(clock * self.rate, stream(Weave.amplitude, axis, seed), 0.0) for axis in range(2)], dtype=numpy.float64)
         wander = Noise(noise_dimensions="2D", scale=1.0, detail=0.0).node(POSITION)
-        return sampled(namespace, {"position": at}, wander).map(lambda found: numpy.asarray(self.amplitude) * (2.0 * found[0].astype(numpy.float64) - 1.0))
+        return evaluate_fields(namespace, {"position": at}, wander).map(lambda found: numpy.asarray(self.amplitude) * (2.0 * found[0].astype(numpy.float64) - 1.0))
 
 
 class Gate(msgspec.Struct, frozen=True, kw_only=True):
@@ -146,7 +146,7 @@ class Gate(msgspec.Struct, frozen=True, kw_only=True):
         if self.roughness == 0.0:
             return Ok(passed(distance))
         at = numpy.column_stack((points, numpy.full(len(points), stream(Gate, seed))))
-        return sampled(namespace, {"position": at}, self.edge.node(POSITION)).map(lambda found: passed(distance + self.roughness * (2.0 * found[0].astype(numpy.float64) - 1.0)))
+        return evaluate_fields(namespace, {"position": at}, self.edge.node(POSITION)).map(lambda found: passed(distance + self.roughness * (2.0 * found[0].astype(numpy.float64) - 1.0)))
 
 
 class FilmDamage(StagedEffect, frozen=True, kw_only=True):

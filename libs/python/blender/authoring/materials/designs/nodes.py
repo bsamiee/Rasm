@@ -10,13 +10,13 @@ import bpy
 from expression import Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
+from rasm.nodes.settings.contents import NodeSettings
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.enums import EnumItem, items_or_none
 from rasm.datablocks.rna.structs import PropertyCollection
 from rasm.materials.designs.controls import control_value, hold, is_usual, list_size, nested, Outline, outline, path_steps
-from rasm.nodes.graphs.content import NodeSettings
 from rasm.records.faults import Outcome
 from rasm.records.names import label
 from rasm.textures.materials.listing import Control, Listing, Role, Stage, Value

@@ -5,8 +5,7 @@ from typing import NotRequired, TYPE_CHECKING, TypedDict
 
 import bpy
 import msgspec
-
-from rasm.nodes.expressions.terms import Scalar, Term
+from rasm.nodes.expressions.values import Input
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -34,7 +33,7 @@ class Normals(msgspec.Struct, frozen=True, kw_only=True):
 class ShaderField(msgspec.Struct, frozen=True, kw_only=True):
     """A shader term evaluated on all sampled material slots."""
 
-    value: Term
+    value: Input
 
 
 class Closures(msgspec.Struct, frozen=True, kw_only=True):
@@ -44,7 +43,7 @@ class Closures(msgspec.Struct, frozen=True, kw_only=True):
     its number, or an expression where something is linked to it, and `None` where it has neither.
     """
 
-    lanes: Callable[[bpy.types.Node, Mapping[str, Term]], tuple[Scalar, Scalar, Scalar]]
+    lanes: Callable[[bpy.types.Node, Mapping[str, Input]], tuple[Input[float], Input[float], Input[float]]]
 
 
 class Displacement(msgspec.Struct, frozen=True, kw_only=True):

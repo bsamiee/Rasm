@@ -9,6 +9,9 @@ from typing import Annotated, Final, override
 import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
+from rasm.nodes.expressions.conditions import menu_switch, switch
+from rasm.nodes.expressions.values import clamp, combine_color, Expr, Input, math, mix
+from rasm.nodes.settings.ramps import ColorRamp
 
 from rasm.compositing.effects.camera_inputs import FRAME_SCALE
 from rasm.compositing.effects.graph_inputs import GraphInputs
@@ -21,17 +24,13 @@ from rasm.compositing.operations.masks import centered_stroke, stroke_field
 from rasm.compositing.operations.optics import camera_info
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.nodes.controls.ramps import Ramp
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.terms import clamped, Expr, Input, math, mixed, rgba
-from rasm.nodes.interfaces.ports import Fixed
+from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.view_layers.passes import CryptomatteKind, DEPTH, PassRequest
 
 from ..operations.filters import antialiased
 from ..operations.masks import grayscale
-from ..operations.nodes import color_ramp, menu_switch, PanelToggle
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -140,7 +139,7 @@ class DepthTaper(msgspec.Struct, frozen=True, kw_only=True):
 
     use: PanelToggle = False
     near: Annotated[Input[float], msgspec.Meta(ge=1e-6, description="Distance up to which lines keep their width", extra={"unit": "m"})] = 3.048
-    width: Annotated[Ramp, msgspec.Meta(description="Share of the width kept, at the near distance over the line's distance")] = Ramp()
+    width: Annotated[ColorRamp, msgspec.Meta(description="Share of the width kept, at the near distance over the line's distance")] = ColorRamp()
 
 
 class Paper(msgspec.Struct, frozen=True, kw_only=True):
@@ -173,10 +172,10 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
         depth, normals = inputs.layer("Depth", bpy.types.NodeSocketFloat), inputs.layer("Normal", bpy.types.NodeSocketVector)
         occluding, nearest, nearer = depth_contours(depth, outer.depth_gap.gap, orthographic)
         surface = world_scale(nearest, orthographic, inputs.input(FRAME_SCALE))
-        kept = color_ramp(self.taper.width, math("MULTIPLY", self.taper.near, nearest, clamp=True))
+        kept = self.taper.width.node(math("MULTIPLY", self.taper.near, nearest, clamp=True))
         tapered = Expr(kind=bpy.types.CompositorNodeSeparateColor, inputs=(("Image", kept),), members={"mode": "HSV"}, socket="Blue")
-        level = clamped(blurred(grayscale(source), frame.pixel_size(paper.softening), socket_type=bpy.types.NodeSocketFloat))
-        canvas = switched(paper.use, source, mixed(paper.underlay, paper.color, rgba(level, level, level)))
+        level = clamp(blurred(grayscale(source), frame.pixel_size(paper.softening), socket_type=bpy.types.NodeSocketFloat))
+        canvas = switch(paper.use, source, mix(paper.underlay, paper.color, combine_color(level, level, level)))
 
         def reach(line: LineStyle) -> Expr:
             """Line width in pixels at each contour."""
@@ -184,19 +183,19 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
                 line.measure,
                 {WidthMeasure.FRAME: frame.pixels(line.frame_width), WidthMeasure.WORLD: frame.pixels(math("MINIMUM", line.world_width * surface, line.limit)), WidthMeasure.PIXELS: line.pixel_width},
             )
-            return switched(self.taper.use, width, width * tapered)
+            return switch(self.taper.use, width, width * tapered)
 
         def inked(line: OuterLines | InnerLines, stroke: Expr, below: Expr) -> Expr:
             """Canvas with the line over it."""
             inputs = (("Background", below), ("Foreground", line.color), ("Fac", antialiased(stroke)))
-            return switched(line.use, below, Expr(kind=bpy.types.CompositorNodeAlphaOver, inputs=inputs, socket="Image", socket_type=bpy.types.NodeSocketColor))
+            return switch(line.use, below, Expr(kind=bpy.types.CompositorNodeAlphaOver, inputs=inputs, socket="Image", socket_type=bpy.types.NodeSocketColor))
 
         def drawn(identities: tuple[Expr, ...]) -> Expr:
             objects, materials = map(identity_changes, identities) if identities else (0.0, 0.0)
-            outer_core = math("MAXIMUM", switched(outer.depth_gap.use, 0.0, occluding), switched(outer.objects, 0.0, objects))
-            creased = switched(inner.crease_angle.use, 0.0, creases(normals, inner.crease_angle.angle, grid, frame.greater))
-            toned = switched(inner.contrast.use, 0.0, tone_contours(source, inner.contrast.step, grid, frame.greater))
-            inner_terms = math("MAXIMUM", math("MAXIMUM", creased, switched(inner.materials, 0.0, materials)), toned)
+            outer_core = math("MAXIMUM", switch(outer.depth_gap.use, 0.0, occluding), switch(outer.objects, 0.0, objects))
+            creased = switch(inner.crease_angle.use, 0.0, creases(normals, inner.crease_angle.angle, grid, frame.greater))
+            toned = switch(inner.contrast.use, 0.0, tone_contours(source, inner.contrast.step, grid, frame.greater))
+            inner_terms = math("MAXIMUM", math("MAXIMUM", creased, switch(inner.materials, 0.0, materials)), toned)
 
             near_core, outer_reach = outer_core * nearer, reach(outer)
             (near_distance, near_width), (far_distance, far_width) = stroke_field(near_core, outer_reach), stroke_field(outer_core - near_core, outer_reach)

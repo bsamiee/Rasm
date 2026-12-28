@@ -11,6 +11,8 @@ from expression.extra.result import catch
 from mathutils import Color
 import msgspec
 import numpy
+from rasm.nodes.expressions.values import Expr, mix
+from rasm.nodes.groups.graphs import Graph
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import Call, Operator
@@ -35,8 +37,6 @@ from rasm.editors.interface.forms import Form
 from rasm.editors.interface.menus import Append
 from rasm.editors.interface.panels import Panel
 from rasm.lights.photometry import TEMPERATURE
-from rasm.nodes.expressions.lowering import lower_expressions
-from rasm.nodes.expressions.terms import Expr, mixed
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.records.faults import combined, Fault, Outcome, typed
@@ -90,7 +90,7 @@ def lit(record: MeshLight, item: bpy.types.Object, addon: Addon) -> Outcome[None
     """Reconciles emitter geometry, material, and ray visibility."""
     half, filtered = record.size / 2.0, (*record.color[:], 1.0)
     tint = (
-        mixed(1.0, Expr(kind=bpy.types.ShaderNodeBlackbody, inputs=(("Temperature", record.temperature),), socket="Color", socket_type=bpy.types.NodeSocketColor), filtered, blend="MULTIPLY")
+        mix(1.0, Expr(kind=bpy.types.ShaderNodeBlackbody, inputs=(("Temperature", record.temperature),), socket="Color", socket_type=bpy.types.NodeSocketColor), filtered, blend="MULTIPLY")
         if record.use_temperature
         else filtered
     )
@@ -114,9 +114,9 @@ def lit(record: MeshLight, item: bpy.types.Object, addon: Addon) -> Outcome[None
     return (
         typed(bpy.types.Mesh, f"{item!r}.data", item.data)
         .bind(
-            lambda mesh: combined(
-                lower_expressions(bpy.types.ShaderNodeTree, Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", surface),), members={"is_active_output": True})), vertices
-            ).bind(lambda lowered_graph, verts: shaped(mesh, verts, (range(len(verts)),)).map(lambda _: lowered_graph))
+            lambda mesh: combined(Graph.of(bpy.types.ShaderNodeTree, Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", surface),), members={"is_active_output": True})), vertices).bind(
+                lambda lowered_graph, verts: shaped(mesh, verts, (range(len(verts)),)).map(lambda _: lowered_graph)
+            )
         )
         .bind(
             lambda wanted: MeshLights.material.acquire(

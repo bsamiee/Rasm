@@ -10,6 +10,7 @@ from typing import ClassVar, Literal, Self
 
 import bpy
 import msgspec
+from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, vector_math
 
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.image_data.images import udim_path
@@ -17,7 +18,6 @@ from rasm.image_data.settings import ImageSettings
 from rasm.materials.surfaces.closures import bsdf, bsdf_inputs, openpbr_role
 from rasm.materials.surfaces.normals import bump, displacement, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_texture, ImagePlane, ImageSource
-from rasm.nodes.expressions.terms import Component, Expr, math, mixed, Term, vector, xyz
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Finite, Unit
 from rasm.records.structs import Case
@@ -93,13 +93,13 @@ def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Calla
 
     if setup.projection == "FLAT":
         uv, _ = uv_frame(setup.uv_map)
-        coordinates = uv if setup.repeat == (1.0, 1.0) else vector("MULTIPLY", uv, (*setup.repeat, 1.0))
+        coordinates = uv if setup.repeat == (1.0, 1.0) else vector_math("MULTIPLY", uv, (*setup.repeat, 1.0))
 
         def flat(member: MapKind, source: ImageSource, component: Component | None, /) -> Expr:
             color = sampled(member, source, coordinates, component)
             if (convention := member.convention) is None:
                 return color
-            encoded = color if mirror_u == mirror_v == 1.0 else vector("MULTIPLY_ADD", color, (mirror_u, mirror_v, 1.0), ((1.0 - mirror_u) * 0.5, (1.0 - mirror_v) * 0.5, 0.0))
+            encoded = color if mirror_u == mirror_v == 1.0 else vector_math("MULTIPLY_ADD", color, (mirror_u, mirror_v, 1.0), ((1.0 - mirror_u) * 0.5, (1.0 - mirror_v) * 0.5, 0.0))
             return tangent_normal(encoded, uv_map=setup.uv_map, convention=convention, base=base)
 
         return flat
@@ -117,11 +117,11 @@ def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Calla
         margin = peak * (1.0 - setup.projection_blend)
         a, b, c = (math("MAXIMUM", component - margin, 0.0) for component in (x, y, z))
 
-    def frame(facing: Expr, u: Expr, v: Expr, along_u: Term, along_v: Term, /) -> tuple[Expr, Expr, Expr]:
+    def frame(facing: Expr, u: Expr, v: Expr, along_u: Input, along_v: Input, /) -> tuple[Expr, Expr, Expr]:
         flip = math("LESS_THAN", facing, 0.0)
         direction = 1.0 - 2.0 * flip
-        coordinates = xyz(math("MULTIPLY_ADD", direction * u, setup.repeat[0], flip), v * setup.repeat[1])
-        return coordinates, vector("SCALE", along_u, direction * mirror_u), vector("SCALE", along_v, mirror_v)
+        coordinates = combine_xyz(math("MULTIPLY_ADD", direction * u, setup.repeat[0], flip), v * setup.repeat[1])
+        return coordinates, vector_math("SCALE", along_u, direction * mirror_u), vector_math("SCALE", along_v, mirror_v)
 
     axis_x, axis_y, axis_z = (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
     px, py, pz = position["X"], position["Y"], position["Z"]
@@ -130,19 +130,19 @@ def _placed(setup: Textured, base: Literal["ORIGINAL", "DISPLACED"], /) -> Calla
     def box(member: MapKind, source: ImageSource, component: Component | None, /) -> Expr:
         colors = tuple(sampled(member, source, coordinates, component) for coordinates, _, _ in frames)
         if (convention := member.convention) is None:
-            return mixed(c / (a + b + c), mixed(b / (a + b), colors[0], colors[1]), colors[2])
+            return mix(c / (a + b + c), mix(b / (a + b), colors[0], colors[1]), colors[2])
 
         reference = normal if base == "DISPLACED" else shading_vector(tangent_normal((0.5, 0.5, 1.0, 1.0), uv_map=setup.uv_map, base=base), vector_type="NORMAL", to="OBJECT")
         sign = -1.0 if convention == "DIRECTX" else 1.0
 
         def tilted(color: Expr, u: Expr, v: Expr, weight: Expr, /) -> Expr:
-            slope = vector("MULTIPLY_ADD", color, (2.0, 2.0 * sign, 2.0), (-1.0, -sign, -1.0))
-            axis = vector("SCALE", u, slope["X"]) + vector("SCALE", v, slope["Y"])
-            tangent = axis - vector("SCALE", reference, vector("DOT_PRODUCT", axis, reference))
-            return vector("SCALE", tangent + vector("SCALE", reference, slope["Z"]), weight)
+            slope = vector_math("MULTIPLY_ADD", color, (2.0, 2.0 * sign, 2.0), (-1.0, -sign, -1.0))
+            axis = vector_math("SCALE", u, slope["X"]) + vector_math("SCALE", v, slope["Y"])
+            tangent = axis - vector_math("SCALE", reference, vector_math("DOT_PRODUCT", axis, reference))
+            return vector_math("SCALE", tangent + vector_math("SCALE", reference, slope["Z"]), weight)
 
         value = reduce(Expr.__add__, (tilted(color, u, v, weight) for color, (_, u, v), weight in zip(colors, frames, (a, b, c), strict=True)))
-        return vector("NORMALIZE", shading_vector(value, vector_type="NORMAL", to="WORLD"))
+        return vector_math("NORMALIZE", shading_vector(value, vector_type="NORMAL", to="WORLD"))
 
     return box
 

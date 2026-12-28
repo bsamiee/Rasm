@@ -8,13 +8,13 @@ from types import MappingProxyType
 from MaterialX.PyMaterialXCore import DISPLACEMENT_SHADER_TYPE_STRING, Input, NodeDef, Output, SURFACE_SHADER_TYPE_STRING, VOLUME_SHADER_TYPE_STRING
 from msgspec import Struct
 from msgspec.structs import replace
+from rasm.nodes.expressions.values import math
 
 from rasm.materials.interchange.bindings import CONTEXT, geom, gf, sdf, sdr, shade, THICKNESS, TYPES, usd
 from rasm.materials.interchange.imports.definitions import Definitions, Instance
 from rasm.materials.interchange.imports.materials import material_plan, MaterialPlan
 from rasm.materials.interchange.imports.operations import FRAME_AXES, Opinion, PortValue, scalar_term
 from rasm.materials.interchange.usd_shaders import authored_layer, color_space, color_space_name, MATERIAL_TERMINALS, materialx_declaration, shader_definition, value_producer, written_by_blender
-from rasm.nodes.expressions.terms import math
 from rasm.records.faults import Outcome
 from rasm.records.traversal import reachable
 from rasm.textures.errors import MaterialXError

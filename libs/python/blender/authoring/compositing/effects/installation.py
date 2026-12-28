@@ -11,6 +11,13 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 import msgspec
 import PyOpenColorIO
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.groups.graphs import End, INPUTS, Link, Node, OUTPUTS
+from rasm.nodes.interfaces.controls import controls, decode_controls, item_key, Part, replace_controls
+from rasm.nodes.interfaces.panels import Interface
+from rasm.nodes.settings.contents import EditorSettings, SocketMap
+from rasm.nodes.trees.keys import KeyedTree
+from rasm.nodes.trees.sockets import socket_at
 
 from rasm.addons.addon import Addon
 from rasm.addons.registration.declarations import Declaration, Declarations
@@ -30,15 +37,9 @@ from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.editors.interface.items import Content, Layout
-from rasm.nodes.graphs.content import Edited, SocketMap
-from rasm.nodes.graphs.topology import End, INPUTS, Link, Node, NodeGroup, OUTPUTS
-from rasm.nodes.interfaces.declarations import Interface, record_interface
-from rasm.nodes.interfaces.keys import InterfaceKeys
-from rasm.nodes.interfaces.ports import value_types
-from rasm.nodes.interfaces.records import bound, controls, decoded, item_key, Part
-from rasm.nodes.interfaces.sockets import socket_at
+from rasm.nodes.interfaces.sockets import value_types
 from rasm.nodes.trees.links import endpoints, links_of
-from rasm.nodes.trees.reconciliation import install_group, reconcile_tree
+from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color.processors import called
 from rasm.rasters.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
@@ -103,7 +104,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     def __post_init__(self) -> None:
         """Reads the interface from the record unless one is stated, the key of the main control from its field path, and the range it usually covers from its field."""
         if self.interface is FROM_RECORD and self.default is not None:
-            msgspec.structs.force_setattr(self, "interface", record_interface(self.default))
+            msgspec.structs.force_setattr(self, "interface", Interface.from_record(self.default))
         if isinstance(self.main, tuple):
             msgspec.structs.force_setattr(self, "main", item_key(*self.main))
         if self.usual is None and self.default is not None:
@@ -160,8 +161,8 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 
     def interface_of(self, record: CompositorRecord) -> Interface:
         """Interface of one record, whose own length of a tuple or choice of case decides its panels."""
-        shared = FROM_RECORD if self.default is None else record_interface(self.default)
-        return record_interface(record) if self.interface == shared else self.interface
+        shared = FROM_RECORD if self.default is None else Interface.from_record(self.default)
+        return Interface.from_record(record) if self.interface == shared else self.interface
 
     def controls(self, record: CompositorRecord) -> Mapping[Identifier, Part]:
         """Controls of a record that its group shows as sockets, by input key."""
@@ -174,8 +175,8 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 
     def structure_of[T: CompositorRecord](self, record: Entry[T]) -> Entry[T]:
         """Entry record with every value control back at its default, which leaves what shapes the group: fixed fields, curves and ramps."""
-        defaults = {} if self.default is None else {key: part.value for key, part in self.controls(self.default).items() if not isinstance(part.value, Edited)}
-        return Entry(bound(record.record, defaults), blend=record.blend)
+        defaults = {} if self.default is None else {key: part.value for key, part in self.controls(self.default).items() if not isinstance(part.value, EditorSettings)}
+        return Entry(replace_controls(record.record, defaults), blend=record.blend)
 
     # --- [RECORDS]
 
@@ -214,14 +215,14 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
     def read(self, addon: Addon, entry: bpy.types.SceneCompositorEffect) -> Outcome[Entry[R]]:
         """Reads an entry's record as the artist left it: the entry's input values, and the curves and ramps drawn in its group's interface."""
 
-        def filled(record: Entry[R], keys: InterfaceKeys) -> Outcome[Entry[R]]:
+        def filled(record: Entry[R], keys: KeyedTree) -> Outcome[Entry[R]]:
             controlled = self.controls(record.record)
-            edited = {key: part.value for key, part in controlled.items() if isinstance(part.value, Edited)}
-            drawn = accumulated(keys.socket(key).bind(lambda socket: control.read(socket.type_recast())).map(lambda current: (key, current)) for key, control in edited.items())
+            edited = {key: part.value for key, part in controlled.items() if isinstance(part.value, EditorSettings)}
+            drawn = accumulated(keys.interface_socket(key).bind(lambda socket: control.read(socket.type_recast())).map(lambda current: (key, current)) for key, control in edited.items())
             values = entry_values(addon, entry, (key for key in controlled if key not in edited), lambda _key, value: Ok(value))
-            return combined(values.bind(lambda found: decoded(record.record, found)), drawn).map(lambda current, curves: Entry(bound(current, dict(curves)), blend=record.blend))
+            return combined(values.bind(lambda found: decode_controls(record.record, found)), drawn).map(lambda current, curves: Entry(replace_controls(current, dict(curves)), blend=record.blend))
 
-        return combined(self.structure(addon, entry), InterfaceKeys.of_owner(entry, addon.manifest.id)).bind(filled)
+        return combined(self.structure(addon, entry), KeyedTree.used_by(entry, addon.manifest.id)).bind(filled)
 
     def current(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[Option[R]]:
         """Reads the earliest owned record, returning Nothing when absent."""
@@ -442,7 +443,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
             live = own.reuse(addon.manifest.id, source=origin).or_else(tree)
 
             def refresh(target_tree: bpy.types.NodeTree) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
-                return refreshed(group, target_tree, InterfaceKeys.of(target_tree, addon.manifest.id).sockets)
+                return refreshed(group, target_tree, KeyedTree.of(target_tree, addon.manifest.id).sockets)
 
             def adopted(target: bpy.types.NodeTree) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
                 def copied() -> Outcome[tuple[bpy.types.NodeTree, bool]]:
@@ -459,7 +460,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
                 can_refresh = marked_origin and preview.is_none() and rasters.is_none() and (own.single or target.users <= 1)
                 return codec.read(target).bind(lambda current: refresh(target) if current == Some(structure) else copied()) if can_refresh else copied()
 
-            return live.map(adopted).default_with(lambda: install_group(group, addon.manifest.id, of=origin, scope=scope).map(lambda made: (made, True)))
+            return live.map(adopted).default_with(lambda: group.install(addon.manifest.id, of=origin, scope=scope).map(lambda made: (made, True)))
 
         definition = called(PyOpenColorIO.GetCurrentConfig, scene).bind(
             lambda config: self.grouped(addon, scene, structure, config, entry=entry, source=source, preview=preview, rasters=rasters, scope=scope)
@@ -486,7 +487,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
 def drawn_within(value: object, /) -> bool:
     """Whether a record holds a curve or ramp at any depth, whose hand edits belong to one entry."""
     match value:
-        case Edited():
+        case EditorSettings():
             return True
         case msgspec.Struct():
             return any(map(drawn_within, msgspec.structs.astuple(value)))

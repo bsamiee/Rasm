@@ -1,6 +1,7 @@
 """Chart calibration: scene pairing of a sampled source chart with reference values or a second image's chart, shader matrix splice, and LUT/transform exports."""
 
 from collections.abc import Callable
+from contextlib import ExitStack
 from enum import auto, Enum
 from functools import cached_property, partial
 import math
@@ -19,7 +20,7 @@ from rasm.addons.operators.results import Finished, OperatorResult, Report
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.forms import PropertyCallbacks
-from rasm.compositing.effects.splice import inserted
+from rasm.nodes.trees.insertion import insert_group, insert_on_links, select_node
 from rasm.compositing.luts.baking import Baking, extension, Writing
 from rasm.datablocks.rna.conditions import AllOf, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -37,6 +38,7 @@ from rasm.materials.surfaces.color import color_matrix
 from rasm.rasters.color.calibration import Calibration, Colors
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.files.luts import LutOutput
+from rasm.records.transactions import commit
 from rasm.records.faults import combined, Fault, Outcome
 from rasm.records.names import label
 from rasm.review.calibration.editing import ChartEditing
@@ -187,7 +189,17 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def spliced(chosen: NodeEditor, found: Calibrated) -> Outcome[OperatorResult]:
             calibration = found.calibration
             rows = dict(zip(("red", "green", "blue"), map(tuple, calibration.matrix.tolist()), strict=True))
-            return chosen.edit(lambda live: inserted(live.tree, live.active, live.cursor, color_matrix.group, call.addon, inputs={**rows, "gain": math.exp2(calibration.exposure)})).map(
+
+            def placed(live: NodeEditor) -> Outcome[bpy.types.Node]:
+                after = live.active.to_optional()
+                outlet = None if after is None else next((socket for socket in after.outputs if socket.enabled), None)
+                values = {**rows, "gain": math.exp2(calibration.exposure)}
+                with ExitStack() as rollback:
+                    made = insert_group(live.tree, color_matrix.group, call.addon.manifest.id, values, after=after, location=live.cursor, scope=Some(rollback))
+                    routed = made if outlet is None else made.bind(partial(insert_on_links, outlet, scope=Some(rollback)))
+                    return commit(routed.bind(partial(select_node, scope=Some(rollback))), rollback)
+
+            return chosen.edit(placed).map(
                 lambda _: Finished(reports=(*self.conditioned(found.fit), ("INFO", "Inserted calibration matrix")))
             )
 

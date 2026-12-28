@@ -33,6 +33,7 @@ from rasm.editors.interface.data_paths import DataPath
 from rasm.editors.interface.forms import Form
 from rasm.editors.interface.panels import Panel
 from rasm.editors.interface.properties import Property
+from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.settings import ImageSettings
 from rasm.lighting_design.references.presets import DISTRIBUTIONS, GELS, REFERENCES
 from rasm.lighting_design.references.setups import ReferenceLighting
@@ -58,7 +59,6 @@ from rasm.lights.rigs import (
     stated_rig,
 )
 from rasm.lights.worlds.environment import reverted
-from rasm.nodes.controls.images import Generated
 from rasm.rasters.sampling.noise import SEED_BOUND
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash
@@ -174,7 +174,7 @@ def referenced_image(recipe: Callable[[RigState], ReferenceLighting], holder: bp
     config = PyOpenColorIO.GetCurrentConfig()
     height = setup.height or setup.size
     return (
-        Generated(
+        GeneratedImage(
             ownership=REFERENCE_IMAGE,
             content=content_hash(RigState, chosen_recipe, config.getCacheID().encode(), arrays=(numpy.asarray((setup.size, height), dtype=numpy.int64),)),
             name=f"{holder.name} Reference",

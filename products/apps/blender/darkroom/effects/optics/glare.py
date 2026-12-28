@@ -11,6 +11,12 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.nodes.expressions.conditions import switch, where
+from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, vector_math
+from rasm.nodes.expressions.zones import repeat_zone
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.settings.images import image_texture
+from rasm.nodes.settings.ramps import ColorRamp, ColorStop
 import scipy
 
 from rasm.addons.addon import Addon
@@ -31,14 +37,9 @@ from rasm.editors.image_editor.viewers import image_rect
 from rasm.editors.interface.gizmos import Drag, Gizmo, GizmoGroup, GizmoShape
 from rasm.editors.rectangles import Rect
 from rasm.image_data.color.management import working_space
+from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.settings import ImageSettings
-from rasm.nodes.controls.images import Generated
-from rasm.nodes.controls.ramps import Ramp, Stop
-from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.regions import repeat_zone
-from rasm.nodes.expressions.terms import Component, Expr, Input, math, mixed, vector, xyz
-from rasm.nodes.interfaces.ports import Fixed, Socket
-from rasm.nodes.interfaces.records import item_key
+from rasm.nodes.interfaces.sockets import Fixed, PanelToggle, Socket
 from rasm.rasters.camera.apertures import Pupil
 from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.noise import Specks
@@ -47,7 +48,6 @@ from rasm.records.fields import NonNegative, Unit
 from rasm.records.hashes import content_hash
 
 from ..operations.filters import bloomed, Highlights, iris_convolved, streaked
-from ..operations.nodes import color_ramp, image_node, PanelToggle
 from ..operations.optics import Iris
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -96,20 +96,20 @@ class Bloom(CompositorRecord, frozen=True, kw_only=True):
         frame, color, dirt = inputs.space, inputs.color, self.lens_dirt
         octaves, reference = (math("LOGARITHM", math("MAXIMUM", width, 2.0), 2.0) for width in (frame.pixels(self.size), math("MULTIPLY", self.size, 1920.0)))
         share = math("DIVIDE", math("MULTIPLY", self.scatter, octaves), reference, clamp=True)
-        light = switched(self.highlights.use, color, highlight(color, self.highlights.threshold, self.highlights.smoothness))
-        glow = vector("MULTIPLY", bloomed(light, frame.pixels(self.size)), self.tint)
-        clean = vector("SCALE", glow, share) + vector("MULTIPLY_ADD", light, -share, color)
+        light = switch(self.highlights.use, color, highlight(color, self.highlights.threshold, self.highlights.smoothness))
+        glow = vector_math("MULTIPLY", bloomed(light, frame.pixels(self.size)), self.tint)
+        clean = vector_math("SCALE", glow, share) + vector_math("MULTIPLY_ADD", light, -share, color)
 
         def dirtied(camera: Raster) -> Expr:
-            field = Generated(
+            field = GeneratedImage(
                 ownership=DIRT_FIELDS,
                 content=content_hash(Specks, dirt.specks, camera.shape, providers=(numpy,)),
                 name="Lens Dirt",
                 pixels=lambda: Ok(Some(numpy.broadcast_to((coverage := dirt.specks.field(camera.shape))[..., None], (*coverage.shape, 3)))),
                 settings=ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA),
             )
-            covered = uv_mapped(image_node(field), xyz(frame.fraction["X"], frame.fraction["Y"], 1.0))
-            return switched(dirt.use, clean, clean + vector("SCALE", vector("MULTIPLY", glow, covered), share * dirt.strength))
+            covered = uv_mapped(image_texture(field), combine_xyz(frame.fraction["X"], frame.fraction["Y"], 1.0))
+            return switch(dirt.use, clean, clean + vector_math("SCALE", vector_math("MULTIPLY", glow, covered), share * dirt.strength))
 
         return inputs.camera().map(dirtied)
 
@@ -140,8 +140,8 @@ class Glare(StagedEffect, frozen=True, kw_only=True):
         sides = dimensions(inputs.color)
         spanned = math("MULTIPLY", self.veil.view_angle, math("MAXIMUM", sides["X"], sides["Y"]) / inputs.space.greater)
         size = math("DIVIDE", pi - spanned, pi * 17.0 / 18.0, clamp=True) ** 3.0
-        veiled = switched(self.veil.use, inputs.color, filters.glare(inputs.color, "Fog Glow", inputs={"Size": size}))
-        return Ok(inputs.rasters.map(lambda rasters: switched(self.diffraction, veiled, convolved(veiled, pupil_kernel(self.pupil, inputs.config, rasters)))).default_value(veiled))
+        veiled = switch(self.veil.use, inputs.color, filters.glare(inputs.color, "Fog Glow", inputs={"Size": size}))
+        return Ok(inputs.rasters.map(lambda rasters: switch(self.diffraction, veiled, convolved(veiled, pupil_kernel(self.pupil, inputs.config, rasters)))).default_value(veiled))
 
     @override
     def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
@@ -167,9 +167,9 @@ class ApertureDiffraction(StagedEffect, frozen=True, kw_only=True):
                 "Highlights Smoothness": self.highlights.smoothness,
                 "Strength": self.strength * math("POWER", 2.0, self.recovery),
                 "Kernel Data Type": "Color",
-                "Color Kernel": image_node(pupil_kernel(self.pupil, inputs.config, rasters)),
+                "Color Kernel": image_texture(pupil_kernel(self.pupil, inputs.config, rasters)),
             }
-            return mixed(1.0, inputs.color, filters.glare(inputs.color, "Kernel", inputs=controls), blend="ADD")
+            return mix(1.0, inputs.color, filters.glare(inputs.color, "Kernel", inputs=controls), blend="ADD")
 
         return Ok(inputs.rasters.map(starred).default_value(inputs.color))
 
@@ -198,8 +198,8 @@ class Streaks(CompositorRecord, frozen=True, kw_only=True):
         def lined(index: Expr, held: Expr) -> Expr:
             return held + streaked(light, length, math("ADD", self.angle, index * pi / self.lines))
 
-        spread = repeat_zone(self.lines, xyz(), lined, key=Some("lines"))
-        return Ok(mixed(1.0, inputs.color, vector("SCALE", vector("MULTIPLY", spread, self.color), self.strength), blend="ADD"))
+        spread = repeat_zone(self.lines, combine_xyz(), lined, key=Some("lines"))
+        return Ok(mix(1.0, inputs.color, vector_math("SCALE", vector_math("MULTIPLY", spread, self.color), self.strength), blend="ADD"))
 
 
 class Ghosts(CompositorRecord, frozen=True, kw_only=True):
@@ -211,8 +211,8 @@ class Ghosts(CompositorRecord, frozen=True, kw_only=True):
     last: Annotated[Input[float], msgspec.Meta(description="Magnification of the last ghost")] = -1.5
     size: Annotated[Input[NonNegative], msgspec.Meta(description="Radius of a ghost at magnification 1, over greater frame side", extra={"usual": (0.002, 0.05)})] = 0.015
     dispersion: Annotated[Input[Unit], msgspec.Meta(description="Difference in magnification between red and blue")] = 0.02
-    coating: Annotated[Ramp, msgspec.Meta(description="Color the lens coatings give each ghost, from first to last")] = Ramp(
-        stops=(Stop(position=0.0, color=(0.55, 0.35, 1.0)), Stop(position=0.5, color=(0.3, 1.0, 0.75)), Stop(position=1.0, color=(1.0, 0.6, 0.3)))
+    coating: Annotated[ColorRamp, msgspec.Meta(description="Color the lens coatings give each ghost, from first to last")] = ColorRamp(
+        stops=(ColorStop(position=0.0, color=(0.55, 0.35, 1.0)), ColorStop(position=0.5, color=(0.3, 1.0, 0.75)), ColorStop(position=1.0, color=(1.0, 0.6, 0.3)))
     )
     iris: Iris = Iris()
     highlights: Highlights = Highlights(threshold=1.0, smoothness=0.25)
@@ -226,22 +226,22 @@ class Ghosts(CompositorRecord, frozen=True, kw_only=True):
         """
         frame = inputs.space
         spots = iris_convolved(highlight(inputs.color, self.highlights.threshold, self.highlights.smoothness), self.iris.image(), frame.pixels(self.size))
-        offset, corner = frame.point - frame.extent * 0.5, vector("LENGTH", frame.extent) * 0.5
+        offset, corner = frame.point - frame.extent * 0.5, vector_math("LENGTH", frame.extent) * 0.5
 
         def reflected(index: Expr, held: Expr) -> Expr:
             position = math("DIVIDE", index + 0.5, self.count)
-            magnification = mixed(position, self.first, self.last)
+            magnification = mix(position, self.first, self.last)
 
             def channel(name: Component, shift: float) -> Expr:
                 source = offset / math("MULTIPLY", magnification, math("MULTIPLY_ADD", self.dispersion, shift, 1.0))
-                fade = math("SUBTRACT", 1.0, (vector("LENGTH", source) / corner) ** 2.0, clamp=True)
+                fade = math("SUBTRACT", 1.0, (vector_math("LENGTH", source) / corner) ** 2.0, clamp=True)
                 return uv_mapped(spots, frame.sampled((source + frame.extent * 0.5) / frame.extent))[name] * fade
 
-            light = xyz(channel("Red", -0.5), channel("Green", 0.0), channel("Blue", 0.5))
-            return held + where(abs(magnification) > 1e-3, vector("MULTIPLY", light, color_ramp(self.coating, position)), (0.0, 0.0, 0.0))
+            light = combine_xyz(channel("Red", -0.5), channel("Green", 0.0), channel("Blue", 0.5))
+            return held + where(abs(magnification) > 1e-3, vector_math("MULTIPLY", light, self.coating.node(position)), (0.0, 0.0, 0.0))
 
-        ghosts = repeat_zone(self.count, xyz(), reflected, key=Some("ghosts"))
-        return Ok(mixed(1.0, inputs.color, vector("SCALE", ghosts, self.strength), blend="ADD"))
+        ghosts = repeat_zone(self.count, combine_xyz(), reflected, key=Some("ghosts"))
+        return Ok(mix(1.0, inputs.color, vector_math("SCALE", ghosts, self.strength), blend="ADD"))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -249,7 +249,7 @@ class Ghosts(CompositorRecord, frozen=True, kw_only=True):
 # --- [KERNELS]
 
 
-def pupil_kernel(pupil: Pupil, config: PyOpenColorIO.Config, rasters: tuple[Raster, Raster]) -> Generated:
+def pupil_kernel(pupil: Pupil, config: PyOpenColorIO.Config, rasters: tuple[Raster, Raster]) -> GeneratedImage:
     """Diffraction pattern of a pupil in the file's working RGB space, one image shared by the effects that ask for it."""
     data, camera = rasters
     working = working_space()
@@ -258,7 +258,7 @@ def pupil_kernel(pupil: Pupil, config: PyOpenColorIO.Config, rasters: tuple[Rast
     def plane() -> Outcome[Option[NDArray[numpy.float32]]]:
         return pupil.kernel(config, data, camera=camera, working=working)
 
-    return Generated(ownership=KERNELS, content=content, name="Spectral Pupil", pixels=plane, settings=ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA))
+    return GeneratedImage(ownership=KERNELS, content=content, name="Spectral Pupil", pixels=plane, settings=ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA))
 
 
 # --- [GIZMO]

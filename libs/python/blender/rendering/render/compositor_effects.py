@@ -16,7 +16,7 @@ from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import written
-from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.sockets import Socket
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.transactions import commit, remove_on_exit, unwrap
 

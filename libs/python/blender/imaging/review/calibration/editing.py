@@ -34,8 +34,8 @@ from rasm.editors.interface.buttons import Button
 from rasm.editors.interface.gizmos import Gizmo, GizmoGroup
 from rasm.editors.interface.items import Content, Layout, separator
 from rasm.editors.interface.properties import properties
+from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.settings import ImageSettings
-from rasm.nodes.controls.images import Generated
 from rasm.rasters.camera.panoramas import PanoramaView
 from rasm.rasters.color.calibration import Colors
 from rasm.rasters.color.charts import ChartPlacement, Clipped, Finding, PublishedChart, Reversed, Skewed, Wide
@@ -222,7 +222,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 )
 
             return (
-                Generated(
+                GeneratedImage(
                     ownership=self.charting.views,
                     content=content_hash(PanoramaView, view, arrays=(plane,)),
                     name=f"{image.name} View",

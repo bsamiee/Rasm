@@ -2,11 +2,11 @@
 
 import bpy
 import numpy
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.geometry.attributes import named_attribute
+from rasm.nodes.geometry.evaluation import evaluate_fields
 
 from rasm.addons.addon import Addon
-from rasm.nodes.expressions.terms import Expr
-from rasm.nodes.geometry.fields import column
-from rasm.nodes.geometry.sampling import sampled
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -20,12 +20,12 @@ def test_sampled_broadcasts_scalars_and_vectors_without_losing_native_integers(a
     vector = bpy.types.NodeSocketVector
     index = Expr(kind=bpy.types.GeometryNodeInputIndex, socket="Index", socket_type=integer)
     values, integers, directions, indices = settled(
-        sampled(
+        evaluate_fields(
             addon.manifest.id,
             {"offset": 3.0, ".sampled_0": [exact_integer], "direction": (1.0, -2.0, 3.0)},
-            column("offset") + 0.5,
-            column(".sampled_0", integer),
-            column("direction", vector),
+            named_attribute("offset") + 0.5,
+            named_attribute(".sampled_0", integer),
+            named_attribute("direction", vector),
             index,
             native=True,
             column_types={"direction": vector},

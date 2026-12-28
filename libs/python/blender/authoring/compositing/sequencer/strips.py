@@ -13,6 +13,8 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.interfaces.controls import item_key
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
@@ -36,10 +38,7 @@ from rasm.datablocks.rna.writes import written
 from rasm.editors.interface.buttons import Button
 from rasm.editors.interface.menus import Append, Menu
 from rasm.editors.screens.arrangements import EditorState
-from rasm.nodes.graphs.topology import NodeGroup
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.records import item_key
-from rasm.nodes.trees.reconciliation import install_group
+from rasm.nodes.interfaces.sockets import Socket
 from rasm.rasters.color.processors import called
 from rasm.records.faults import combined, Fault, Outcome, Reason, typed
 from rasm.records.transactions import commit, remove_on_exit
@@ -182,7 +181,7 @@ def placed_effect(
             owner = strip_ownership(group.ownership, holder)
             interface = msgspec.structs.replace(group.interface, inputs=(FADER, *group.interface.inputs)) if holder is StripHolder.STRIP else group.interface
             definition = msgspec.structs.replace(group, key=owner.key, interface=interface)
-            return install_group(definition, addon.manifest.id, of=Some(scene), scope=held)
+            return definition.install(addon.manifest.id, of=Some(scene), scope=held)
 
         return commit(
             called(PyOpenColorIO.GetCurrentConfig, effect.kind)

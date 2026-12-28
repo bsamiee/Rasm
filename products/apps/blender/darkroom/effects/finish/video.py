@@ -11,6 +11,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
+from rasm.nodes.expressions.conditions import menu_switch, switch, where
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Component, Expr, Input, math, mix, vector_math
 
 from rasm.compositing.color.transforms import from_ycc, ycc
 from rasm.compositing.effects.camera_inputs import FRAME_SCALE
@@ -21,10 +23,9 @@ from rasm.compositing.operations.coordinates import Border, extended, FrameSpace
 from rasm.compositing.operations.filters import blurred
 from rasm.compositing.operations.motion import Clock, origin
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.terms import Component, Expr, Input, math, mixed, rgba, Term, vector, xyz
+from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.textures import WhiteNoise
+from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.arithmetic import gaussian
 from rasm.rasters.color.colorimetry import ycbcr_weights
 from rasm.rasters.files.buffers import associated, Depth, located, pixels, rescaled, resized, unassociated
@@ -32,8 +33,6 @@ from rasm.rasters.files.formats import generations, Subsampling
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import Count, NonNegative, Unit
-
-from ..operations.nodes import menu_switch, PanelToggle
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -97,18 +96,18 @@ class DigitalGlitch(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Draws which blocks are struck, where each one reads from and how strongly its color bends, anew at each change of the clock."""
         scan = Scan(frame=inputs.space, seed=self.seed, time=self.clock.time())
-        draws = scan.white(DigitalGlitch.block, vector("FLOOR", vector("DIVIDE", scan.frame.point, self.block)))
+        draws = scan.white(DigitalGlitch.block, vector_math("FLOOR", vector_math("DIVIDE", scan.frame.point, self.block)))
         struck, tone = draws < self.coverage, draws.at("Color", bpy.types.NodeSocketColor)
         source = scan.x + math("MULTIPLY_ADD", tone["Red"], 2.0, -1.0) * self.displacement * struck
 
         def channel(name: Component, direction: float) -> Expr:
             return scan.sampled(inputs.color, math("MULTIPLY_ADD", self.split, direction, source), across=Border.PERIODIC, up=Border.BLACK)[name]
 
-        luma, blue, red = ycc(rgba(channel("Red", -0.5), channel("Green", 0.0), channel("Blue", 0.5)), LUMA)
+        luma, blue, red = ycc(combine_color(channel("Red", -0.5), channel("Green", 0.0), channel("Blue", 0.5)), LUMA)
         bend = 2.0 ** math("MULTIPLY_ADD", tone["Green"], 4.0, -2.0)
 
         def bent(difference: Expr) -> Expr:
-            return mixed(struck * self.miscolor, difference, math("SIGN", difference) * (abs(difference) * 2.0) ** bend * 0.5)
+            return mix(struck * self.miscolor, difference, math("SIGN", difference) * (abs(difference) * 2.0) ** bend * 0.5)
 
         return Ok(from_ycc(luma, bent(blue), bent(red), LUMA))
 
@@ -149,7 +148,7 @@ class Scan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @property
     def sample(self) -> Expr:
         """Cell of the signal along each line, as wide as the line is high."""
-        return xyz(math("FLOOR", self.x * math("ROUND", self.frame.extent["X"] / self.frame.extent["Y"] * self.lines)), self.line)
+        return combine_xyz(math("FLOOR", self.x * math("ROUND", self.frame.extent["X"] / self.frame.extent["Y"] * self.lines)), self.line)
 
     def resolved(self, lines: Input[float]) -> Expr:
         """Blur radius that leaves a horizontal resolution in TV lines, as a share of the width."""
@@ -157,11 +156,11 @@ class Scan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def sampled(self, image: Expr, x: Input[float], y: Input[float] | None = None, *, across: Border = Border.CLAMP, up: Border = Border.CLAMP) -> Expr:
         """Reads an image at shares of the frame."""
-        return extended(image, self.frame.sampled(xyz(x, self.y if y is None else y)), (across, up), clipped=True)
+        return extended(image, self.frame.sampled(combine_xyz(x, self.y if y is None else y)), (across, up), clipped=True)
 
     def smoothed(self, image: Expr, across: Input[float], up: Input[float] = 0.0) -> Expr:
         """Blurs an image by shares of the frame."""
-        return blurred(image, self.frame.pixel_size(xyz(across, up) * self.frame.extent))
+        return blurred(image, self.frame.pixel_size(combine_xyz(across, up) * self.frame.extent))
 
     def white(self, part: object, cell: Expr, draw: int = 0) -> Expr:
         """Uniform noise of one part over cells, apart for each draw."""
@@ -170,7 +169,7 @@ class Scan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def normal(self, part: object, cell: Expr) -> tuple[Expr, Expr]:
         """Two independent normal draws of one part over cells of a plane."""
         first, second = (self.white(part, cell, draw) for draw in range(2))
-        return gaussian(first, second, EXPRESSIONS)
+        return gaussian(first, second, array_api)
 
 
 class Tape(msgspec.Struct, frozen=True, kw_only=True):
@@ -197,21 +196,21 @@ class Tape(msgspec.Struct, frozen=True, kw_only=True):
         """
         place = scan.line / self.jitter_lines
         step, turn = math("FLOOR", place), math("FRACT", place) * (pi / 2.0)
-        near, far = (scan.normal(Tape.jitter, xyz(step + offset))[0] for offset in (0.0, 1.0))
+        near, far = (scan.normal(Tape.jitter, combine_xyz(step + offset))[0] for offset in (0.0, 1.0))
         shake = (near * math("COSINE", turn) + far * math("SINE", turn)) * self.jitter
 
         head = scan.y / self.head_switching
         torn = math("MINIMUM", head / 0.9, math("MULTIPLY_ADD", head, -10.0, 10.0)) * ((1.0 - (scan.y < 0.0)) * (scan.y < self.head_switching)) * self.skew
         climb = math("FRACT", scan.time * self.tracking_rate)
         lost = math("MULTIPLY_ADD", abs(math("WRAP", scan.y - climb, 0.5, -0.5)) / self.tracking_height, -2.0, 1.0, clamp=True)
-        jump = math("MULTIPLY_ADD", scan.white(Tape.bounce, xyz()), 2.0, -1.0) * self.bounce
+        jump = math("MULTIPLY_ADD", scan.white(Tape.bounce, combine_xyz()), 2.0, -1.0) * self.bounce
 
         picture = scan.sampled(image, scan.x + shake + torn + lost * self.tracking_shift, scan.y + jump, up=Border.BLACK)
         luma, blue, red = ycc(picture, LUMA)
-        snowed = from_ycc(mixed(lost * self.tracking_noise, luma, scan.white(Tape.tracking_noise, scan.sample)), blue, red, LUMA)
+        snowed = from_ycc(mix(lost * self.tracking_noise, luma, scan.white(Tape.tracking_noise, scan.sample)), blue, red, LUMA)
         dash = scan.x / self.dropout_length
-        struck = scan.white(Tape.dropouts, xyz(math("FLOOR", dash), scan.line)) < self.dropouts
-        return mixed((1.0 - math("FRACT", dash)) * struck, snowed, (1.0, 1.0, 1.0))
+        struck = scan.white(Tape.dropouts, combine_xyz(math("FLOOR", dash), scan.line)) < self.dropouts
+        return mix((1.0 - math("FRACT", dash)) * struck, snowed, (1.0, 1.0, 1.0))
 
 
 class Echo(msgspec.Struct, frozen=True, kw_only=True):
@@ -250,16 +249,16 @@ class Reception(msgspec.Struct, frozen=True, kw_only=True):
             math("MULTIPLY_ADD", noise, self.chroma_noise, math("MULTIPLY_ADD", fine, wave, difference))
             for difference, wave, noise in ((blue, math("COSINE", carrier), blue_noise), (red, math("SINE", carrier), red_noise))
         )
-        color = scan.smoothed(rgba(*colored, 0.0), scan.resolved(self.chroma_resolution), math("DIVIDE", self.chroma_lines, scan.lines))
+        color = scan.smoothed(combine_color(*colored, 0.0), scan.resolved(self.chroma_resolution), math("DIVIDE", self.chroma_lines, scan.lines))
         chroma = scan.sampled(color, scan.x - self.chroma_delay)
 
         level = scan.smoothed(math("MULTIPLY_ADD", snow, self.noise, luma), width)["Red"]
         beside = (scan.sampled(level, math("MULTIPLY_ADD", width / 3.0, direction, scan.x))["Red"] for direction in (-1.0, 1.0))
         overshoot = level * 2.0 - math("ADD", *beside)
-        signal = rgba(math("MULTIPLY_ADD", overshoot, self.ringing, level), chroma["Red"] * self.saturation, chroma["Green"] * self.saturation)
+        signal = combine_color(math("MULTIPLY_ADD", overshoot, self.ringing, level), chroma["Red"] * self.saturation, chroma["Green"] * self.saturation)
 
         share = math("DIVIDE", self.echo.strength, math("ADD", self.echo.strength, 1.0))
-        echoed = switched(self.echo.use, signal, mixed(share, signal, scan.sampled(signal, scan.x - self.echo.delay)))
+        echoed = switch(self.echo.use, signal, mix(share, signal, scan.sampled(signal, scan.x - self.echo.delay)))
         bar = 1.0 - math("MULTIPLY_ADD", math("SINE", math("MULTIPLY_ADD", scan.time, -0.002, scan.y) * tau), 0.5, 0.5) * self.hum
         return from_ycc(echoed["Red"] * bar, echoed["Green"], echoed["Blue"], LUMA)
 
@@ -291,7 +290,7 @@ class ShadowMask(msgspec.Struct, frozen=True, kw_only=True):
         lit, rows = 1.0 - layout["X"], math("DIVIDE", self.triads, scan.frame.extent["X"] / scan.frame.extent["Y"])
         across, down = (scan.x * self.triads, half[0] * self.triads, layout["Z"]), (scan.y * rows, half[1] * rows, layout["Y"])
 
-        def covered(axis: tuple[Expr, Expr, Expr], parity: int, start: Term, span: Input[float]) -> Expr:
+        def covered(axis: tuple[Expr, Expr, Expr], parity: int, start: Input, span: Input[float]) -> Expr:
             """Length of the repeating strip inside the pixel, from the difference of its running length."""
             center, reach, stagger = axis
             shifted = math("MULTIPLY_ADD", stagger, parity, center)
@@ -299,15 +298,15 @@ class ShadowMask(msgspec.Struct, frozen=True, kw_only=True):
             def running(sign: float) -> Expr:
                 at = math("MULTIPLY_ADD", reach, sign, shifted)
                 whole = math("FLOOR", at / 2.0)
-                phase = vector("SUBTRACT", math("MULTIPLY_ADD", whole, -2.0, at), start)
-                return vector("MULTIPLY_ADD", whole, span, vector("MINIMUM", vector("MAXIMUM", phase, 0.0), span))
+                phase = vector_math("SUBTRACT", math("MULTIPLY_ADD", whole, -2.0, at), start)
+                return vector_math("MULTIPLY_ADD", whole, span, vector_math("MINIMUM", vector_math("MAXIMUM", phase, 0.0), span))
 
             return running(1.0) - running(-1.0)
 
         thirds = tuple(index / 3.0 for index in range(3))
         first, *rest = (covered(across, row, tuple(column + third for third in thirds), 1.0 / 3.0) * covered(down, column, float(row), lit) for row, column in product(range(2), repeat=2))
         area = across[1] * 2.0 * (down[1] * 2.0)
-        return vector("MULTIPLY_ADD", sum(rest, first) / area / lit * 3.0, self.strength, math("SUBTRACT", 1.0, self.strength))
+        return vector_math("MULTIPLY_ADD", sum(rest, first) / area / lit * 3.0, self.strength, math("SUBTRACT", 1.0, self.strength))
 
 
 class Scanlines(msgspec.Struct, frozen=True, kw_only=True):
@@ -323,7 +322,7 @@ class Scanlines(msgspec.Struct, frozen=True, kw_only=True):
 
         def row(sign: float) -> Expr:
             raster = ((math("MULTIPLY_ADD", half, sign, scan.y) - 0.5) / height + 0.5) * scan.lines
-            return switched(self.interlaced, raster, (raster + field) * 0.5)
+            return switch(self.interlaced, raster, (raster + field) * 0.5)
 
         low, high = row(-1.0), row(1.0)
         dark = ((math("SINE", high * tau) - math("SINE", low * tau)) / ((high - low) * (2.0 * tau)) + 0.5) * self.strength
@@ -356,21 +355,21 @@ class Tube(msgspec.Struct, frozen=True, kw_only=True):
 
         least, falling = math("DIVIDE", 1.0, scan.lines), math("MULTIPLY_ADD", self.collapse, -2.0, 1.0)
         height, width = math("MAXIMUM", falling, least), math("MINIMUM", math("MAXIMUM", falling + 1.0, least), 1.0)
-        at = vector("ADD", (frame.fraction - (0.5, 0.5, 0.0)) / xyz(width, height, 1.0), (0.5, 0.5, 0.0))
+        at = vector_math("ADD", (frame.fraction - (0.5, 0.5, 0.0)) / combine_xyz(width, height, 1.0), (0.5, 0.5, 0.0))
         beam = extended(rolled, frame.sampled(at), Border.BLACK, clipped=True) / (width * height)
 
         radius = frame.pixel_size(self.glow.radius)
         near = blurred(beam, radius)
-        glowing = switched(self.glow.use, beam, mixed(0.89, blurred(near, radius * (4.0, 1.0, 0.0)), near))
-        lined = switched(self.scanlines.use, glowing, vector("SCALE", glowing, self.scanlines.light(scan, height, half[1])))
-        lit = switched(self.mask.use, lined, vector("MULTIPLY", lined, self.mask.gain(scan, half)))
+        glowing = switch(self.glow.use, beam, mix(0.89, blurred(near, radius * (4.0, 1.0, 0.0)), near))
+        lined = switch(self.scanlines.use, glowing, vector_math("SCALE", glowing, self.scanlines.light(scan, height, half[1])))
+        lit = switch(self.mask.use, lined, vector_math("MULTIPLY", lined, self.mask.gain(scan, half)))
 
         offset = frame.point * (2.0, 2.0, 0.0) - frame.extent
-        bulged = vector("SCALE", offset, math("DIVIDE", math("SQRT", self.curvature) * 2.0, math("ADD", self.curvature, 1.0)))
-        seen = 1.0 - (vector("LENGTH", bulged) > 1.0)
-        depth = vector("LENGTH", vector("ADD", bulged, (0.0, 0.0, 1.0))) + 1.0
+        bulged = vector_math("SCALE", offset, math("DIVIDE", math("SQRT", self.curvature) * 2.0, math("ADD", self.curvature, 1.0)))
+        seen = 1.0 - (vector_math("LENGTH", bulged) > 1.0)
+        depth = vector_math("LENGTH", vector_math("ADD", bulged, (0.0, 0.0, 1.0))) + 1.0
         scale = where(seen, 1.0 / (math("ADD", self.curvature, 1.0) * depth), 0.0)
-        return extended(lit, vector("MULTIPLY_ADD", vector("SCALE", offset / frame.extent, share), scale, xyz(0.5, 0.5, seen)), Border.BLACK, clipped=True)
+        return extended(lit, vector_math("MULTIPLY_ADD", vector_math("SCALE", offset / frame.extent, share), scale, combine_xyz(0.5, 0.5, seen)), Border.BLACK, clipped=True)
 
 
 class AnalogDamage(CompositorRecord, frozen=True, kw_only=True):
@@ -387,9 +386,9 @@ class AnalogDamage(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Runs the picture through the parts in use, in the order a signal meets them."""
         scan = Scan(frame=inputs.space, seed=self.seed, time=self.clock.time(), lines=self.lines)
-        played = switched(self.tape.use, inputs.color, self.tape.played(inputs.color, scan))
-        received = switched(self.reception.use, played, self.reception.received(played, scan))
-        return Ok(switched(self.tube.use, received, self.tube.shown(received, scan, inputs.input(FRAME_SCALE))))
+        played = switch(self.tape.use, inputs.color, self.tape.played(inputs.color, scan))
+        received = switch(self.reception.use, played, self.reception.received(played, scan))
+        return Ok(switch(self.tube.use, received, self.tube.shown(received, scan, inputs.input(FRAME_SCALE))))
 
     requested = staticmethod(precise)
 

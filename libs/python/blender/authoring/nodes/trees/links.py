@@ -1,21 +1,21 @@
-"""Live node links, native sibling order, and reversible socket addresses."""
+"""Links of live trees: making them, their order on a socket, the reroutes they run through, and their reconciliation."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import ExitStack
 from functools import cache, partial, reduce
 from itertools import groupby
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, NOTHING, Ok, Option, option
 from expression.extra.result import catch
 import msgspec
+from rasm.nodes.interfaces.items import matched_items
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.writes import written
-from rasm.nodes.interfaces.collections import matched_items
-from rasm.nodes.trees.editing import removed
+from rasm.nodes.trees.editing import remove_item
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
-from rasm.records.transactions import unwrap
+from rasm.records.transactions import commit, unwrap
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -53,9 +53,7 @@ def links_of(socket: bpy.types.NodeSocket) -> tuple[bpy.types.NodeLink, ...]:
     return tuple(sorted(links, key=lambda link: link.multi_input_sort_id, reverse=True)) if socket.is_multi_input else links
 
 
-def linked_sockets(
-    tree: bpy.types.NodeTree, source: bpy.types.NodeSocket, target: bpy.types.NodeSocket, *, verify_limits: bool = True, handle_dynamic_sockets: bool = False
-) -> Outcome[bpy.types.NodeLink]:
+def new_link(tree: bpy.types.NodeTree, source: bpy.types.NodeSocket, target: bpy.types.NodeSocket, *, verify_limits: bool = True, handle_dynamic_sockets: bool = False) -> Outcome[bpy.types.NodeLink]:
     """Create a native link. Dynamic insertion may replace its endpoint sockets."""
     ports = (source.identifier, target.identifier)
 
@@ -160,7 +158,7 @@ def reconcile_links(
 
     def connect(row: tuple[SocketAddress, SocketAddress, bool | None, bpy.types.NodeLink | None], /) -> Outcome[tuple[bpy.types.NodeLink, bool]]:
         source, target, muted, held = row
-        wire = combined(source.socket(), target.socket()).bind(partial(linked_sockets, tree, verify_limits=False, handle_dynamic_sockets=handle_dynamic_sockets)) if held is None else Ok(held)
+        wire = combined(source.socket(), target.socket()).bind(partial(new_link, tree, verify_limits=False, handle_dynamic_sockets=handle_dynamic_sockets)) if held is None else Ok(held)
         return wire.bind(lambda link: written(link, ("is_muted",), muted).map(lambda prior: (link, held is None or prior.is_some())) if muted is not None else Ok((link, held is None)))
 
     def sort(additions: tuple[tuple[bpy.types.NodeLink, bool], ...], /) -> Outcome[tuple[tuple[bpy.types.NodeLink, ...], bool]]:
@@ -174,9 +172,26 @@ def reconcile_links(
         moved = completed(ordered(group) for group in groups if group != tuple(sorted(group, key=lambda link: link.multi_input_sort_id, reverse=True)))
         return moved.map(lambda changed: (connected, bool(obsolete or changed) or any(wrote for _, wrote in additions)))
 
-    return completed(removed(tree, link) for link in obsolete).bind(lambda _: completed(map(connect, reversed(rows)))).bind(sort)
+    return completed(remove_item(tree, link) for link in obsolete).bind(lambda _: completed(map(connect, reversed(rows)))).bind(sort)
+
+
+def set_links(tree: bpy.types.NodeTree, rows: Iterable[tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bool | None]], /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bool]:
+    """Gives a tree exactly these links, leaving each that is already there as it is.
+
+    Args:
+        tree: Tree whose links are set.
+        rows: Output, input and mute flag of every link, `None` keeping the flag it has. Those into one multi-input socket come top first, as `links_of` reads them.
+        scope: Puts every link back in its place when it unwinds.
+
+    Returns:
+        Whether any link changed.
+    """
+    with ExitStack() as rollback:
+        preserve_links(tree, rollback)
+        edit = reconcile_links(tree, tuple(rows), top_first(tree), lambda _: True, restore=True, handle_dynamic_sockets=True)
+        return commit(edit.map(lambda done: done[1]), rollback, scope)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SocketAddress", "endpoints", "linked_sockets", "links_of", "ordered", "preserve_links", "reconcile_links", "top_first"]
+__all__ = ["SocketAddress", "endpoints", "links_of", "new_link", "set_links", "top_first"]

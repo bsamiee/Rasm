@@ -9,14 +9,14 @@ import bpy
 from expression import Ok, Some
 import numpy
 import PyOpenColorIO
+from rasm.nodes.expressions.conditions import where
+from rasm.nodes.expressions.matrices import combine_matrix, transform_point
+from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, math, positive, vector_math
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.settings.curves import CurvePoints, Points
 
 from rasm.compositing.color.luts import curved, latticed
 from rasm.compositing.color.transforms import AXES, cdl, gamut_compression
-from rasm.nodes.controls.curves import CurvePoints, Points
-from rasm.nodes.expressions.choices import where
-from rasm.nodes.expressions.terms import clamped, Expr, math, positive, vector, xyz
-from rasm.nodes.geometry.matrices import matrix, transformed
-from rasm.nodes.interfaces.records import item_key
 from rasm.rasters.color.lattices import Lattice, Rational
 from rasm.rasters.color.processors import optimized_group, processor
 from rasm.records.faults import Outcome
@@ -62,8 +62,8 @@ def operation_nodes(config: PyOpenColorIO.Config, operation: PyOpenColorIO.Trans
     match operation:
         case PyOpenColorIO.MatrixTransform() if forward:
             cells = numpy.column_stack((numpy.reshape(operation.getMatrix(), (4, 4))[:3, :3], operation.getOffset()[:3]))
-            linear = matrix({(row + 1, column + 1): float(cell) for (row, column), cell in numpy.ndenumerate(cells)})
-            return lambda color: Ok(transformed(color, linear))
+            linear = combine_matrix({(row + 1, column + 1): float(cell) for (row, column), cell in numpy.ndenumerate(cells)})
+            return lambda color: Ok(transform_point(color, linear))
         case PyOpenColorIO.RangeTransform() if forward:
             return lambda color: Ok(ranged(operation, color))
         case PyOpenColorIO.LogAffineTransform() | PyOpenColorIO.LogCameraTransform():
@@ -73,7 +73,7 @@ def operation_nodes(config: PyOpenColorIO.Config, operation: PyOpenColorIO.Trans
         case PyOpenColorIO.ExponentWithLinearTransform() if operation.getNegativeStyle() == PyOpenColorIO.NEGATIVE_LINEAR:
             return lambda color: Ok(raised_from_line(operation, color, forward=forward))
         case PyOpenColorIO.CDLTransform() if forward and operation.getStyle() == PyOpenColorIO.CDL_NO_CLAMP:
-            return lambda color: Ok(cdl(color, xyz(*operation.getSlope()), xyz(*operation.getOffset()), xyz(*operation.getPower()), operation.getSat()))
+            return lambda color: Ok(cdl(color, combine_xyz(*operation.getSlope()), combine_xyz(*operation.getOffset()), combine_xyz(*operation.getPower()), operation.getSat()))
         case PyOpenColorIO.FixedFunctionTransform() if forward and operation.getStyle() == PyOpenColorIO.FIXED_FUNCTION_ACES_GAMUT_COMP_13:
             cyan, magenta, yellow, cyan_threshold, magenta_threshold, yellow_threshold, power = operation.getParams()
             return lambda color: Ok(gamut_compression(color, limits=(cyan, magenta, yellow), thresholds=(cyan_threshold, magenta_threshold, yellow_threshold), power=power))
@@ -85,7 +85,7 @@ def operation_nodes(config: PyOpenColorIO.Config, operation: PyOpenColorIO.Trans
 
 def per_channel(color: Expr, response: Callable[[Expr, int], Expr]) -> Expr:
     """Joins the response of each channel, given its value and index."""
-    return xyz(*(response(color[axis], index) for index, axis in enumerate(AXES)))
+    return combine_xyz(*(response(color[axis], index) for index, axis in enumerate(AXES)))
 
 
 def table_curves(color: Expr, maps: tuple[Points, Points, Points]) -> Expr:
@@ -102,12 +102,12 @@ def ranged(operation: PyOpenColorIO.RangeTransform, color: Expr) -> Expr:
     entering = tuple(value for held, value in ((operation.hasMinInValue(), operation.getMinInValue()), (operation.hasMaxInValue(), operation.getMaxInValue())) if held)
     leaving = tuple(value for held, value in ((operation.hasMinOutValue(), operation.getMinOutValue()), (operation.hasMaxOutValue(), operation.getMaxOutValue())) if held)
     scale = (leaving[1] - leaving[0]) / (entering[1] - entering[0]) if len(entering) == 2 else 1.0
-    fitted = vector("MULTIPLY_ADD", color, (scale,) * 3, (leaving[0] - scale * entering[0],) * 3)
+    fitted = vector_math("MULTIPLY_ADD", color, (scale,) * 3, (leaving[0] - scale * entering[0],) * 3)
     if operation.getStyle() == PyOpenColorIO.RANGE_NO_CLAMP:
         return fitted
     low = leaving[0] if operation.hasMinOutValue() else -float(numpy.finfo(numpy.float32).max)
     high = leaving[-1] if operation.hasMaxOutValue() else float(numpy.finfo(numpy.float32).max)
-    return clamped(fitted, low, high)
+    return clamp(fitted, low, high)
 
 
 def logged(operation: PyOpenColorIO.LogAffineTransform | PyOpenColorIO.LogCameraTransform, color: Expr, *, forward: bool) -> Expr:
@@ -148,11 +148,11 @@ def raised(operation: PyOpenColorIO.ExponentTransform, color: Expr, *, forward: 
     exponents = (red, green, blue) if forward else (1.0 / red, 1.0 / green, 1.0 / blue)
     match operation.getNegativeStyle():
         case PyOpenColorIO.NEGATIVE_MIRROR:
-            return vector("MULTIPLY", vector("SIGN", color), vector("POWER", vector("ABSOLUTE", color), exponents))
+            return vector_math("MULTIPLY", vector_math("SIGN", color), vector_math("POWER", vector_math("ABSOLUTE", color), exponents))
         case PyOpenColorIO.NEGATIVE_PASS_THRU:
-            return vector("ADD", vector("POWER", positive(color), exponents), vector("MINIMUM", color, (0.0, 0.0, 0.0)))
+            return vector_math("ADD", vector_math("POWER", positive(color), exponents), vector_math("MINIMUM", color, (0.0, 0.0, 0.0)))
         case _:
-            return vector("POWER", positive(color), exponents)
+            return vector_math("POWER", positive(color), exponents)
 
 
 def raised_from_line(operation: PyOpenColorIO.ExponentWithLinearTransform, color: Expr, *, forward: bool) -> Expr:

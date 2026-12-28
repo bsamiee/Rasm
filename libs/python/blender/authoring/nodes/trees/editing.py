@@ -1,12 +1,13 @@
-"""Native node and node-tree creation, ownership, and lookup."""
+"""New nodes, groups and group nodes, and the tree a data-block or group node holds."""
 
 from collections.abc import Mapping
+from contextlib import ExitStack
 from functools import partial
 from types import MappingProxyType
 from typing import Final, overload
 
 import bpy
-from expression import Error, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 
 from rasm.datablocks.errors import BlenderReason
@@ -14,6 +15,7 @@ from rasm.datablocks.ids.references import embedded_ids
 from rasm.datablocks.rna.structs import rna_definition, struct_at
 from rasm.datablocks.rna.writes import written
 from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
+from rasm.records.transactions import commit, remove_on_exit
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -23,26 +25,22 @@ NATIVE_NODES: Final[Mapping[type[bpy.types.NodeTree], Mapping[type[bpy.types.Nod
         bpy.types.ShaderNodeSeparateColor: bpy.types.CompositorNodeSeparateColor,
         bpy.types.ShaderNodeCombineColor: bpy.types.CompositorNodeCombineColor,
         bpy.types.ShaderNodeGroup: bpy.types.CompositorNodeGroup,
+        bpy.types.ShaderNodeTexImage: bpy.types.CompositorNodeImage,
     }),
     bpy.types.GeometryNodeTree: MappingProxyType({
         bpy.types.ShaderNodeSeparateColor: bpy.types.FunctionNodeSeparateColor,
         bpy.types.ShaderNodeCombineColor: bpy.types.FunctionNodeCombineColor,
         bpy.types.ShaderNodeGroup: bpy.types.GeometryNodeGroup,
+        bpy.types.ShaderNodeTexImage: bpy.types.GeometryNodeImageTexture,
     }),
 })
-
-OUTPUT_NODES: Final[tuple[type[bpy.types.Node], ...]] = (bpy.types.ShaderNodeOutputMaterial, bpy.types.ShaderNodeOutputWorld, bpy.types.ShaderNodeOutputLight, bpy.types.NodeGroupOutput)
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type Holder = bpy.types.NodeTree | bpy.types.Material | bpy.types.World | bpy.types.Light
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [NODES]
 
 
-def native(tree: type[bpy.types.NodeTree], kind: type[bpy.types.Node]) -> Outcome[type[bpy.types.Node]]:
+def node_class(tree: type[bpy.types.NodeTree], kind: type[bpy.types.Node]) -> Outcome[type[bpy.types.Node]]:
     """Returns the class a `tree` builds for a shader-tree node class, refusal fault for an unsupported tree."""
     return (
         option
@@ -52,8 +50,8 @@ def native(tree: type[bpy.types.NodeTree], kind: type[bpy.types.Node]) -> Outcom
     )
 
 
-def created[N: bpy.types.Node](tree: bpy.types.NodeTree, kind: type[N]) -> Outcome[N]:
-    """Adds node by its registered RNA identifier."""
+def new_node[N: bpy.types.Node](tree: bpy.types.NodeTree, kind: type[N]) -> Outcome[N]:
+    """Adds a node of a class, `refused` fault for one the tree or the build lacks."""
     identifier = rna_definition(kind).identifier
 
     def narrowed(built: bpy.types.Node) -> Outcome[N]:
@@ -68,7 +66,7 @@ def created[N: bpy.types.Node](tree: bpy.types.NodeTree, kind: type[N]) -> Outco
     return catch(tree.nodes.new, exception=RuntimeError)(identifier).map_error(partial(Fault.of, BlenderReason.REFUSED, tree.nodes)).bind(narrowed)
 
 
-def removed(tree: bpy.types.NodeTree, item: bpy.types.Node | bpy.types.NodeLink, /) -> Outcome[None]:
+def remove_item(tree: bpy.types.NodeTree, item: bpy.types.Node | bpy.types.NodeLink, /) -> Outcome[None]:
     """Removes a node or link through its owning collection."""
     match item:
         case bpy.types.NodeLink():
@@ -78,8 +76,15 @@ def removed(tree: bpy.types.NodeTree, item: bpy.types.Node | bpy.types.NodeLink,
     return result.map_error(partial(Fault.of, BlenderReason.REFUSED, tree))
 
 
-def group_set(node: bpy.types.Node, group: bpy.types.NodeTree) -> Outcome[None]:
-    """Attach a native group definition and preserve any prior attachment on refusal."""
+def new_group_node(tree: bpy.types.NodeTree, group: bpy.types.NodeTree, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Node]:
+    """Adds a group node of the class a tree builds, using a definition."""
+    with ExitStack() as rollback:
+        made = remove_on_exit(rollback, tree.nodes.remove, node_class(type(tree), bpy.types.ShaderNodeGroup).bind(partial(new_node, tree)))
+        return commit(made.bind(lambda node: set_group_tree(node, group).map(lambda _: node)), rollback, scope)
+
+
+def set_group_tree(node: bpy.types.Node, group: bpy.types.NodeTree) -> Outcome[None]:
+    """Points a group node at a definition, keeping its prior one when Blender refuses."""
     previous = group_tree(node)
 
     def attached(_: object, /) -> Outcome[None]:
@@ -135,4 +140,4 @@ def new_group[T: bpy.types.NodeTree](kind: type[T], name: str, /) -> Outcome[T]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["OUTPUT_NODES", "Holder", "active_output", "created", "emptied", "group_set", "group_tree", "native", "new_group", "removed", "tree_of"]
+__all__ = ["active_output", "emptied", "group_tree", "new_group", "new_group_node", "new_node", "remove_item", "set_group_tree", "tree_of"]

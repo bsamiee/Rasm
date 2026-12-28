@@ -10,13 +10,14 @@ from typing import get_args, override, Self, TypeAliasType
 import bpy
 from expression import Option, option
 import msgspec
+from rasm.nodes.interfaces.items import DeclaredItems, Item, ItemCollection, NodeItems
+from rasm.nodes.interfaces.socket_types import StructureType
+from rasm.nodes.trees.sockets import socket_at
 
+from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing
-from rasm.nodes.interfaces.collections import Item, NodeItems
-from rasm.nodes.interfaces.sockets import socket_at
-from rasm.nodes.interfaces.zones import VariableItems, ZoneSection
 from rasm.nodes.trees.writes import written_member
 from rasm.records.faults import combined, Outcome, typed
 from rasm.records.names import label
@@ -32,9 +33,21 @@ class MenuItem(Item, frozen=True, kw_only=True):
     description: str = ""
 
     @classmethod
-    def of(cls, choice: Choice, /) -> Self:
-        """Builds the item an enum member or union case class selects, a member named by its name in words, a case by its class name in `label` words and described by its own docstring."""
+    def of(cls, choice: "MenuItem | Choice", /) -> "MenuItem":
+        """Builds the item a choice selects, an item standing for itself.
+
+        Returns:
+            A case class under its class name in words and its docstring. An enum member that holds one
+            goes by that class, and any other by its own name in words, with the description a
+            `DescribedEnum` states beside its value.
+        """
         match choice:
+            case MenuItem():
+                return choice
+            case Enum(value=type() as case) if issubclass(case, msgspec.Struct):
+                return cls.of(case)
+            case DescribedEnum(name=name, description=description):
+                return cls(name=bpy.path.display_name(name.lower()), description=description)
             case Enum(name=name):
                 return cls(name=bpy.path.display_name(name.lower()))
             case _:
@@ -50,7 +63,7 @@ class MenuItem(Item, frozen=True, kw_only=True):
         return option.of_optional(next((choice for choice in choices if MenuItem.of(choice).name == name), None))
 
 
-class MenuItems(VariableItems, frozen=True, kw_only=True):
+class MenuItems(DeclaredItems, frozen=True, kw_only=True):
     """Ordered Menu Switch items, the content a Menu Switch node holds, an absent selection keeping a native one that names an item and taking the first item otherwise."""
 
     items: tuple[MenuItem, ...]
@@ -69,8 +82,14 @@ class MenuItems(VariableItems, frozen=True, kw_only=True):
 
     @property
     @override
-    def declared(self) -> tuple[tuple[ZoneSection, tuple[MenuItem, ...]], ...]:
-        return ((ZoneSection.MENU, self.items),)
+    def declared(self) -> tuple[tuple[ItemCollection, tuple[MenuItem, ...]], ...]:
+        return ((ItemCollection.MENU, self.items),)
+
+    @property
+    @override
+    def outputs(self) -> Mapping[str | int, tuple[type[bpy.types.NodeSocket], StructureType]]:
+        gate: tuple[type[bpy.types.NodeSocket], StructureType] = (bpy.types.NodeSocketBool, "AUTO")
+        return {address: gate for index, item in enumerate(self.items, 1) for address in (index, item.name, ItemCollection.MENU.address(item))}
 
     def _choice(self, live: bpy.types.Node, namespace: str, /) -> Outcome[tuple[bpy.types.NodeSocketMenu, Value]]:
         """Reads the menu socket beside the native item name it should hold."""

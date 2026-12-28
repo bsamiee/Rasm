@@ -13,6 +13,10 @@ import numpy
 from numpy.typing import ArrayLike, NDArray
 import OpenImageIO
 import PyOpenColorIO
+from rasm.nodes.geometry.attributes import named_attribute, POSITION
+from rasm.nodes.geometry.evaluation import evaluate_fields
+from rasm.nodes.interfaces.controls import decode_controls, item_key
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 import scipy
 from scipy.sparse import csr_array
 from scipy.spatial import cKDTree
@@ -27,10 +31,6 @@ from rasm.compositing.operations.optics import IRIS
 from rasm.compositing.operations.procedural import based, bases, Basis, drawn, Perlin, Voronoi
 from rasm.image_data.color.management import working_space
 from rasm.nodes.expressions.textures import Noise
-from rasm.nodes.geometry.fields import POSITION, W
-from rasm.nodes.geometry.sampling import sampled
-from rasm.nodes.interfaces.declarations import Interface, InterfacePanel, record_interface
-from rasm.nodes.interfaces.records import decoded, item_key
 from rasm.rasters.arithmetic import ARRAYS
 from rasm.rasters.camera.apertures import Aperture
 from rasm.rasters.camera.lenses import fringed
@@ -268,8 +268,8 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             numpy.divide(flux * light * (1.0 - self.incandescence + self.incandescence * thermal), numpy.square(aperture[:, None] * channels), out=emitted, where=channels > 0.0)
 
         fade = self.fade * (opening != closing)
-        wind = tuple(drawn(self.wind, POSITION, W, origin(float(self.seed), float(stream(Particles.wind, axis))))[0] for axis in range(2)) if self.turbulence else ()
-        flicker = Noise(noise_dimensions="4D", scale=1.0, detail=0.0).node(POSITION, W) if twinkle else None
+        wind = tuple(drawn(self.wind, POSITION, named_attribute("w"), origin(float(self.seed), float(stream(Particles.wind, axis))))[0] for axis in range(2)) if self.turbulence else ()
+        flicker = Noise(noise_dimensions="4D", scale=1.0, detail=0.0).node(POSITION, named_attribute("w")) if twinkle else None
 
         def moved(indices: NDArray[numpy.int32 | numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
             depths = scales[indices, None]
@@ -278,7 +278,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             if not wind or not len(indices):
                 return Ok(positions)
             return (
-                sampled(addon.manifest.id, {"position": numpy.pad(global_positions / depths, ((0, 0), (0, 1))), "w": self.evolution * times / rate}, *wind)
+                evaluate_fields(addon.manifest.id, {"position": numpy.pad(global_positions / depths, ((0, 0), (0, 1))), "w": self.evolution * times / rate}, *wind)
                 .map(lambda fields: numpy.stack(fields, axis=-1, dtype=numpy.float64))
                 .filter_with(lambda fields: bool(numpy.isfinite(fields).all()), partial(Fault.of, Reason.OUTSIDE, item_key(type(self), Particles.wind), member="finite density"))
                 .map(lambda fields: positions + self.turbulence * depths * (2.0 * fields - 1.0))
@@ -291,7 +291,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         def modulated(indices: NDArray[numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
             if flicker is None or not len(indices):
                 return Ok(numpy.ones(len(indices), dtype=numpy.float64))
-            return sampled(addon.manifest.id, {"position": keys[indices].astype(numpy.float64), "w": scintillation_time + self.scintillation.speed / rate * (times - held)}, flicker).map(
+            return evaluate_fields(addon.manifest.id, {"position": keys[indices].astype(numpy.float64), "w": scintillation_time + self.scintillation.speed / rate * (times - held)}, flicker).map(
                 lambda fields: 1.0 - twinkle * fields[0].astype(numpy.float64)
             )
 
@@ -352,7 +352,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         light = self.emission or Emission()
         lit = toggled(
             stage.values,
-            lambda: colored(stage.values, light.spectrum, EMISSION, SPECTRUM).bind(lambda held: decoded(msgspec.structs.replace(light, spectrum=held), stage.values, EMISSION.key)),
+            lambda: colored(stage.values, light.spectrum, EMISSION, SPECTRUM).bind(lambda held: decode_controls(msgspec.structs.replace(light, spectrum=held), stage.values, EMISSION.key)),
             EMISSION,
         )
 
@@ -369,7 +369,7 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
                 working=working_space(),
             )
 
-        return combined(decoded(self, stage.values), covered, lit, based(stage.values, self.wind, WIND)).bind(rendered).map(Some)
+        return combined(decode_controls(self, stage.values), covered, lit, based(stage.values, self.wind, WIND)).bind(rendered).map(Some)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -405,7 +405,7 @@ WIND: Final = bases(item_key(Particles.wind), DEFAULTS.wind, "Texture displacing
 particles: Final = CompositorEffect(
     Particles,
     interface=Interface(
-        inputs=record_interface(DEFAULTS).inputs,
+        inputs=Interface.from_record(DEFAULTS).inputs,
         panels=(
             POPULATION,
             COVERAGE,

@@ -7,15 +7,14 @@ from typing import Final, Self
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
+from rasm.nodes.expressions.values import Expr, math, mix, set_alpha
+from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 
-from rasm.compositing.color.transforms import with_alpha
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.lights.groups import LightGroupEdits
-from rasm.nodes.expressions.terms import Expr, math, mixed
-from rasm.nodes.graphs.topology import NodeGroup
-from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.records import item_key
+from rasm.nodes.interfaces.sockets import Socket
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.structs import Case
@@ -123,7 +122,7 @@ class Recombined(Case, frozen=True, kw_only=True):
             return Ok(sum(terms[1:], terms[0])) if terms else Error(Fault.of(Reason.ABSENT, tuple(offered), member=requested))
 
         def finished(color: Outcome[Expr]) -> Outcome[Expr]:
-            return combined(socket("Alpha"), color).map(lambda alpha, rgb: with_alpha(rgb, alpha))
+            return combined(socket("Alpha"), color).map(lambda alpha, rgb: set_alpha(rgb, alpha))
 
         match self.recombination:
             case Lobes():
@@ -134,7 +133,7 @@ class Recombined(Case, frozen=True, kw_only=True):
                     *other, occlusion = held
                     lighting = tuple(gained(key, guided(key, source, Some(family))) for key, family in families for source in lobed(flags.families[family], sockets, lobe).to_list())
                     strength = math("MULTIPLY", outer(OCCLUSION_PANEL), outer(item_key(OCCLUSION_PANEL, STRENGTH.key)))
-                    return finished(total(lighting, ", ".join(key for key, _ in families)).map(lambda lit: sum(other, mixed(strength, lit, occlusion, blend="MULTIPLY"))))
+                    return finished(total(lighting, ", ".join(key for key, _ in families)).map(lambda lit: sum(other, mix(strength, lit, occlusion, blend="MULTIPLY"))))
 
                 terms = (socket(held.prop.name).map(lambda node: gained(key, guided(key, node))) for key, held in kept if isinstance(held, Descriptor))
                 occluded = socket(OCCLUSION.prop.name).map(lambda node: guided(OCCLUSION_PANEL, node))
@@ -146,7 +145,7 @@ class Recombined(Case, frozen=True, kw_only=True):
                     return finished(
                         total(
                             tuple(
-                                gained(item_key(GROUP, index), mixed(1.0, guided(name, source), outer(item_key(GROUP, index, TINT.key)), blend="MULTIPLY"))
+                                gained(item_key(GROUP, index), mix(1.0, guided(name, source), outer(item_key(GROUP, index, TINT.key)), blend="MULTIPLY"))
                                 for index, (name, source) in enumerate(zip(groups, found, strict=True), 1)
                             ),
                             "groups",

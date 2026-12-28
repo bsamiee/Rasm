@@ -13,6 +13,9 @@ from mathutils import Matrix
 import msgspec
 import numpy
 import PyOpenColorIO
+from rasm.nodes.expressions.values import Expr, Input, mix
+from rasm.nodes.groups.graphs import Graph
+from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.blocks import build_id, remove_ids
@@ -27,10 +30,7 @@ from rasm.datablocks.rna.writes import assigned, written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.lighting_design.rigs.placement import Background, PlacedCard, PlacedLight, PlacedRig, Rig
 from rasm.lights.photometry import emitted
-from rasm.nodes.expressions.lowering import lower_expressions
-from rasm.nodes.expressions.terms import Expr, mixed, Term
 from rasm.nodes.trees.editing import emptied, tree_of
-from rasm.nodes.trees.ownership import owned
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color.colorimetry import Rgb
 from rasm.records.faults import accumulated, combined, Fault, Outcome
@@ -176,14 +176,14 @@ def place_light(center: bpy.types.Object, home: bpy.types.Collection, slot: int,
 
 def apply_ies(light: bpy.types.Light, profile: str | None, namespace: str, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
     """Shapes a lamp's beam by the IES file of a fixture, or gives it back an even beam. A node tree someone else made stays as it is."""
-    strength: Term = Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac") if profile else 1.0
+    strength: Input = Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac") if profile else 1.0
     emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", strength)), socket="Emission")
     output = Expr(kind=bpy.types.ShaderNodeOutputLight, inputs=(("Surface", emission),), members={"is_active_output": True})
 
     def shape_beam(tree: bpy.types.ShaderNodeTree) -> Outcome[None]:
         return (
-            lower_expressions(bpy.types.ShaderNodeTree, output).bind(lambda graph: reconcile_tree(graph, tree, namespace, scope=scope)).map(lambda _: None)
-            if profile or owned(tree, namespace)
+            Graph.of(bpy.types.ShaderNodeTree, output).bind(lambda graph: reconcile_tree(graph, tree, namespace, scope=scope)).map(lambda _: None)
+            if profile or KeyedTree.of(tree, namespace).nodes
             else Ok(None)
         )
 
@@ -201,7 +201,7 @@ def place_card(center: bpy.types.Object, home: bpy.types.Collection, slot: int, 
         return build_id(catch(bpy.data.materials.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, name)), emptied)
 
     def paint(material: bpy.types.Material) -> Outcome[bpy.types.Material]:
-        return combined(lower_expressions(bpy.types.ShaderNodeTree, output), tree_of(material)).bind(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=scope)).map(lambda _: material)
+        return combined(Graph.of(bpy.types.ShaderNodeTree, output), tree_of(material)).bind(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=scope)).map(lambda _: material)
 
     def configure(item: bpy.types.Object, mesh: bpy.types.Mesh) -> Outcome[bpy.types.Object]:
         state = aim_at(center, placement.location, Snapshot.of(bpy.types.Object, {("visible_camera",): False}))
@@ -226,14 +226,14 @@ def place_sky(scene: bpy.types.Scene, sky: Background | None, namespace: str, /,
 
     def fill(background: Background, world: bpy.types.World) -> Outcome[bpy.types.World]:
         gel = (*background.color, 1.0)
-        color: Term = (
+        color: Input = (
             gel
             if background.temperature is None
-            else mixed(1.0, Expr(kind=bpy.types.ShaderNodeBlackbody, inputs=(("Temperature", background.temperature),), socket="Color", socket_type=bpy.types.NodeSocketColor), gel, blend="MULTIPLY")
+            else mix(1.0, Expr(kind=bpy.types.ShaderNodeBlackbody, inputs=(("Temperature", background.temperature),), socket="Color", socket_type=bpy.types.NodeSocketColor), gel, blend="MULTIPLY")
         )
         surface = Expr.of(bpy.types.ShaderNodeBackground, color, background.strength, socket_type=bpy.types.NodeSocketShader)
         output = Expr(kind=bpy.types.ShaderNodeOutputWorld, inputs=(("Surface", surface),), members={"is_active_output": True})
-        return combined(lower_expressions(bpy.types.ShaderNodeTree, output), tree_of(world)).bind(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=scope)).map(lambda _: world)
+        return combined(Graph.of(bpy.types.ShaderNodeTree, output), tree_of(world)).bind(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=scope)).map(lambda _: world)
 
     def show(world: bpy.types.World | None) -> Outcome[None]:
         return written(scene, ("world",), world).map(lambda _: seq.iter(lambda undo: undo.callback(written, scene, ("world",), shown.to_optional()))(scope.to_list()))

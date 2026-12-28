@@ -4,12 +4,12 @@ from enum import auto
 from typing import Annotated
 
 import msgspec
+from rasm.nodes.expressions.conditions import menu_switches
+from rasm.nodes.expressions.values import Expr, Input
 
 from rasm.compositing.operations.motion import origin
 from rasm.compositing.operations.procedural import drawn, Gabor, Magic, Perlin, Voronoi, Wave, White
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.nodes.expressions.choices import menus
-from rasm.nodes.expressions.terms import Expr, Input
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.rasters.sampling.noise import Seed
 
@@ -58,7 +58,7 @@ class TextureBasis(msgspec.Struct, frozen=True, kw_only=True):
         """
         textures = dict(zip(TextureKind, (self.perlin, self.voronoi, self.wave, self.gabor, self.magic, self.white), strict=True))
         cases = {MenuItem.of(kind): tuple(part for stream in streams for part in drawn(texture, point, time, origin(seed, float(stream)), loss)) for kind, texture in textures.items()}
-        columns = menus(MenuItem.of(self.kind) if isinstance(self.kind, TextureKind) else self.kind, cases)
+        columns = menu_switches(MenuItem.of(self.kind) if isinstance(self.kind, TextureKind) else self.kind, cases)
         return tuple(zip(columns[::2], columns[1::2], strict=True))
 
 

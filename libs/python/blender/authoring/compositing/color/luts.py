@@ -8,15 +8,16 @@ from expression import Ok, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
+from rasm.nodes.expressions.matrices import combine_matrix, transform_point
+from rasm.nodes.expressions.values import combine_xyz, Expr, math, vector_math
+from rasm.nodes.groups.functions import node_group
+from rasm.nodes.settings.curves import Points
+from rasm.nodes.settings.images import image_texture
 
 from rasm.compositing.color.transforms import AXES, space_item
 from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.settings import ImageSettings
-from rasm.nodes.controls.curves import Points
-from rasm.nodes.controls.images import Generated
-from rasm.nodes.expressions.terms import Expr, math, vector, xyz
-from rasm.nodes.geometry.matrices import matrix, transformed
-from rasm.nodes.graphs.groups import grouped
 from rasm.rasters.color.lattices import Lattice, Logarithmic, Rational, Uniform
 from rasm.rasters.color.processors import converted, processor
 from rasm.records.faults import Outcome
@@ -35,38 +36,38 @@ def tabled(key: Identifier, name: str, lattice: Lattice, plane: NDArray[numpy.fl
     match lattice.shaper:
         case Uniform(low=low, high=high):
             scale = max(abs(low), abs(high))
-            encoded = vector("DIVIDE", vector("SUBTRACT", vector("DIVIDE", source, (scale,) * 3), (low / scale,) * 3), (high / scale - low / scale,) * 3)
+            encoded = vector_math("DIVIDE", vector_math("SUBTRACT", vector_math("DIVIDE", source, (scale,) * 3), (low / scale,) * 3), (high / scale - low / scale,) * 3)
         case Logarithmic(low=low, span=span):
             tiny = float(numpy.finfo(numpy.float32).tiny)
-            encoded = xyz(*(math("MULTIPLY_ADD", math("LOGARITHM", math("MAXIMUM", source[axis] + 2.0**low, tiny), 2.0), 1.0 / span, -low / span) for axis in AXES))
+            encoded = combine_xyz(*(math("MULTIPLY_ADD", math("LOGARITHM", math("MAXIMUM", source[axis] + 2.0**low, tiny), 2.0), 1.0 / span, -low / span) for axis in AXES))
         case Rational():
-            positive = vector("MAXIMUM", source, (0.0,) * 3)
+            positive = vector_math("MAXIMUM", source, (0.0,) * 3)
             encoded = positive / (positive + (1.0,) * 3)
 
     def sampled_table(data: str) -> Expr:
-        image = Generated(ownership=TILES, content=content_hash(Lattice, lattice, arrays=(plane,)), name=name, pixels=lambda: Ok(Some(plane)), settings=ImageSettings(colorspace=data))
-        return tetrahedral(encoded, Expr(kind=bpy.types.CompositorNodeImage, content=Some(image), socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(key), float(lattice.size))
+        image = GeneratedImage(ownership=TILES, content=content_hash(Lattice, lattice, arrays=(plane,)), name=name, pixels=lambda: Ok(Some(plane)), settings=ImageSettings(colorspace=data))
+        return tetrahedral(encoded, image_texture(image).keyed(key), float(lattice.size))
 
     return space_item(config, PyOpenColorIO.ROLE_DATA).map(sampled_table)
 
 
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_tetrahedral"))
+@node_group(bpy.types.CompositorNodeTree, key="grades_tetrahedral")
 def tetrahedral(encoded: Annotated[Expr, bpy.types.NodeSocketVector], tile: Annotated[Expr, bpy.types.NodeSocketColor], size: Expr | float) -> Mapping[Identifier, Expr]:
     """Tetrahedral interpolation of a packed table tile at encoded coordinates over the table's cube size."""
     limit = size - 1.0
-    limits = xyz(limit, limit, limit)
-    index = vector("MINIMUM", vector("MAXIMUM", (0.0, 0.0, 0.0), encoded * limits), limits)
-    base = vector("FLOOR", index)
+    limits = combine_xyz(limit, limit, limit)
+    index = vector_math("MINIMUM", vector_math("MAXIMUM", (0.0, 0.0, 0.0), encoded * limits), limits)
+    base = vector_math("FLOOR", index)
     fraction = index - base
     red, green, blue = fraction["X"], fraction["Y"], fraction["Z"]
     ordered = (red > green, green > blue, red > blue)
     unordered = tuple(1.0 - order for order in ordered)
     largest = (ordered[0] * ordered[2], unordered[0] * ordered[1])
     smallest = (unordered[0] * unordered[2], ordered[0] * ordered[1])
-    toward, away = xyz(*largest, 1.0 - (largest[0] + largest[1])), xyz(*smallest, 1.0 - (smallest[0] + smallest[1]))
-    high, low = vector("DOT_PRODUCT", fraction, toward), vector("DOT_PRODUCT", fraction, away)
-    middle = vector("DOT_PRODUCT", fraction, (1.0, 1.0, 1.0)) - high - low
-    opposite = vector("ADD", base, (1.0, 1.0, 1.0))
+    toward, away = combine_xyz(*largest, 1.0 - (largest[0] + largest[1])), combine_xyz(*smallest, 1.0 - (smallest[0] + smallest[1]))
+    high, low = vector_math("DOT_PRODUCT", fraction, toward), vector_math("DOT_PRODUCT", fraction, away)
+    middle = vector_math("DOT_PRODUCT", fraction, (1.0, 1.0, 1.0)) - high - low
+    opposite = vector_math("ADD", base, (1.0, 1.0, 1.0))
     reciprocal = 1.0 / size
     square = reciprocal * reciprocal
     cells: tuple[tuple[Expr | float, ...], ...] = (
@@ -75,17 +76,17 @@ def tetrahedral(encoded: Annotated[Expr, bpy.types.NodeSocketVector], tile: Anno
         (0.0, 0.0, 0.0, 1.0),
         (0.0, 0.0, 0.0, 1.0),
     )
-    addressing = matrix({(row, column): cell for row, row_cells in enumerate(cells, 1) for column, cell in enumerate(row_cells, 1)})
-    vertices = (base, vector("MINIMUM", base + toward, limits), vector("MINIMUM", opposite - away, limits), vector("MINIMUM", opposite, limits))
+    addressing = combine_matrix({(row, column): cell for row, row_cells in enumerate(cells, 1) for column, cell in enumerate(row_cells, 1)})
+    vertices = (base, vector_math("MINIMUM", base + toward, limits), vector_math("MINIMUM", opposite - away, limits), vector_math("MINIMUM", opposite, limits))
 
     def lookup(vertex: Expr, weight: Expr) -> Expr:
         mapped = Expr(
             kind=bpy.types.CompositorNodeMapUV,
-            inputs=(("Image", tile), ("UV", transformed(vertex, addressing)), ("Interpolation", "Nearest"), ("Extension X", "Extend"), ("Extension Y", "Extend")),
+            inputs=(("Image", tile), ("UV", transform_point(vertex, addressing)), ("Interpolation", "Nearest"), ("Extension X", "Extend"), ("Extension Y", "Extend")),
             socket="Image",
             socket_type=bpy.types.NodeSocketColor,
         )
-        return vector("SCALE", mapped, weight)
+        return vector_math("SCALE", mapped, weight)
 
     terms = tuple(map(lookup, vertices, (1.0 - high, high - middle, middle - low, low)))
     return {"color": sum(terms[1:], terms[0])}

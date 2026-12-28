@@ -1,27 +1,29 @@
-"""Declarative nodes, links, and graph composition."""
+"""Nodes, links and zones of one tree as declarations, and the graph expressions come to."""
 
 from collections import defaultdict
 from collections.abc import Hashable, Iterable, Iterator, Mapping
-from functools import cached_property
-from itertools import chain, count
+from functools import cache, cached_property
+from graphlib import TopologicalSorter
+from itertools import chain, count, starmap
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final, override
+from typing import Final
 
 import bpy
-from expression import Error, NOTHING, Nothing, Ok, Option, Some
+from expression import Error, NOTHING, Nothing, Option, Some
 import msgspec
 import numpy
+from rasm.nodes.expressions.simplification import CHANNELS, fitted, input_shape, Inputs, shorter
+from rasm.nodes.expressions.values import Expr, Input
+from rasm.nodes.settings.contents import Membered, Members, NodeContent
 
-from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.graphs.content import Content, NodeSettings
-from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.trees.editing import group_tree
+from rasm.nodes.trees.editing import node_class
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
+from rasm.records.traversal import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -30,8 +32,6 @@ OUTPUTS: Final[Identifier] = "outputs"
 RESULT: Final[Identifier] = "result"
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-type Members = Mapping[str | RnaPath, Value] | Mapping[RnaPath, Value] | Mapping[str, Value]
 
 
 class ZonePair(msgspec.Struct, frozen=True, kw_only=True):
@@ -56,55 +56,13 @@ class Link(msgspec.Struct, frozen=True, kw_only=True):
     muted: bool | None = None
 
 
-class Membered(msgspec.Struct, frozen=True, kw_only=True):
-    """Record holding RNA members under their paths, an identifier given as its one-step path."""
-
-    members: Members = MappingProxyType({})
-
-    @property
-    def paths(self) -> Mapping[RnaPath, Value]:
-        """Members by RNA path."""
-        return member_paths(self.members)
-
-
-class NodeGroup(Content, frozen=True, kw_only=True):
-    """A generated group definition with shared or per-placement ownership."""
-
-    key: Identifier
-    name: str
-    graph: "Graph"
-    interface: Interface = Interface()
-    saved: Persistence = Persistence.USED
-    single: bool = True
-    reuse_imports: bool = False
-
-    @property
-    def ownership(self) -> Ownership[bpy.types.NodeTree]:
-        """Native ownership of the generated definition."""
-        return Ownership(kind=self.graph.kind, key=self.key, persistence=self.saved, single=self.single)
-
-    @property
-    @override
-    def digest_form(self) -> object:
-        return (self.key, self.saved, self.single, self.graph.digest_form, self.interface)
-
-    def imported_ownership(self) -> tuple[Ownership[bpy.types.NodeTree], ...]:
-        """Returns this definition and descendant ownership rows that opt into import reuse."""
-        own = (self.ownership,) if self.reuse_imports else ()
-        return tuple(dict.fromkeys((*own, *(row for group in self.graph.contents.values() if isinstance(group, NodeGroup) for row in group.imported_ownership()))))
-
-    @override
-    def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
-        return Ok(group_tree(live).bind(lambda tree: self.ownership.tag(namespace, tree)).is_some())
-
-
 class Node(Membered, frozen=True, kw_only=True):
     """Desired node with members by path and socket values by address."""
 
     kind: type[bpy.types.Node]
     inputs: Mapping[str | int, Value] = MappingProxyType({})
     outputs: Mapping[str | int, Value] = MappingProxyType({})
-    content: Option[NodeGroup | NodeSettings] = NOTHING
+    content: Option[NodeContent] = NOTHING
     parent: Identifier | None = None
     derived: bool = False
     """Whether the key comes from what the node holds, so an edit gives the same step another key."""
@@ -117,6 +75,16 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
     nodes: Mapping[Identifier, Node] = MappingProxyType({})
     links: tuple[Link, ...] = ()
     zones: tuple[ZonePair, ...] = ()
+
+    @staticmethod
+    def of(kind: type[bpy.types.NodeTree], /, *roots: Expr) -> Outcome["Graph"]:
+        """Lowers expressions into one graph, sharing value nodes and leaving out those that change nothing, private occurrences, keyed nodes and kept roots staying.
+
+        Returns:
+            The graph, a fault for a tree class that has no nodes for expressions or for two
+            declarations under one key.
+        """
+        return _lowered(kind, roots)
 
     @classmethod
     def merged(
@@ -152,7 +120,7 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
         return accumulated(conflicts).map(composed)
 
     @property
-    def contents(self) -> dict[Identifier, NodeGroup | NodeSettings]:
+    def contents(self) -> dict[Identifier, NodeContent]:
         """Content each placed node holds, by key."""
         return {key: content for key, node in self.nodes.items() for content in node.content.to_list()}
 
@@ -176,10 +144,96 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [EXPRESSIONS]
 
-def member_paths(members: Members) -> Mapping[RnaPath, Value]:
-    """Returns members by RNA path, an identifier as its one-step path."""
-    return MappingProxyType({(key,) if isinstance(key, str) else key: value for key, value in members.items()})
+
+def _lowered(tree: type[bpy.types.NodeTree], roots: tuple[Expr, ...], /) -> Outcome[Graph]:
+    shader = tree is bpy.types.ShaderNodeTree
+
+    def stated(expr: Expr) -> tuple[tuple[str | int, Input], ...]:
+        """Inputs the tree's own node class holds, shader trees combining no opacity."""
+        return tuple(row for row in expr.inputs if CHANNELS.get(row[0]) != CHANNELS["Alpha"]) if shader and expr.kind is bpy.types.ShaderNodeCombineColor else expr.inputs
+
+    @cache
+    def settled(expr: Expr) -> Input:
+        match None if expr.key.is_some() else shorter(expr, operands, shader=shader):
+            case Expr(socket_type=shape) as found if shape is expr.socket_type:
+                return settled(found)
+            case None | Expr():
+                return expr
+            case constant:
+                return constant
+
+    @cache
+    def operands(expr: Expr) -> tuple[tuple[str | int, Input], ...]:
+        """Keep a literal thickness as the socket default and supply the link the material output reads."""
+        values = tuple((address, fitted(settled(term), input_shape(expr, address)) if isinstance(term, Expr) else term) for address, term in stated(expr))
+        if expr.kind is bpy.types.ShaderNodeOutputMaterial:
+            thickness = (
+                (address, Expr(kind=bpy.types.ShaderNodeValue, members={("outputs", 0, "default_value"): float(value)}))
+                for address, value in values
+                if address in {"Thickness", 3} and isinstance(value, int | float)
+            )
+            return (*values, *thickness)
+        return values
+
+    def arranged(seeds: Iterable[Expr], inputs: Inputs) -> tuple[tuple[Expr, ...], tuple[Expr, ...]]:
+        def sources(expr: Expr) -> tuple[Expr, ...]:
+            return (*(term for _, term in inputs(expr.occurrence) if isinstance(term, Expr)), *expr.occurrence.paired.to_list())
+
+        views = tuple(reachable(seeds, lambda expr: sources(expr) + expr.kept))
+        return views, tuple(TopologicalSorter({expr.occurrence: tuple(source.occurrence for source in sources(expr)) for expr in views}).static_order())
+
+    views, upstream_first = arranged(roots, stated)
+    simplest = {expr: operands(expr) for expr in upstream_first}
+    _, order = arranged((*roots, *(root for view in views for root in (*view.kept, *((view,) if view.key.is_some() else ())))), lambda expr: simplest[expr] if expr in simplest else operands(expr))
+
+    indices: defaultdict[tuple[type[bpy.types.Node], object], count[int]] = defaultdict(count)
+    regions = {
+        region: next(indices[expr.kind, expr.content.map(lambda content: content.node_form).to_optional()])
+        for region, expr in {expr.region: expr for expr in order if expr.region is not None and expr.key.is_none()}.items()
+    }
+
+    @cache
+    def wired(expr: Expr) -> tuple[tuple[str | int, End | Value], ...]:
+        return tuple((address, End(node=keyed(term.occurrence), socket=term.socket) if isinstance(term, Expr) else term) for address, term in operands(expr))
+
+    @cache
+    def declaration(expr: Expr) -> tuple[object, ...]:
+        return (
+            expr.kind.__name__,
+            ordered_members(expr.paths),
+            wired(expr),
+            expr.content.map(lambda content: content.node_form).to_optional(),
+            expr.paired.map(lambda partner: keyed(partner.occurrence)).to_optional(),
+        )
+
+    @cache
+    def keyed(expr: Expr) -> Identifier:
+        match expr.key:
+            case Some(key):
+                return key
+            case _:
+                return f"n{content_hash(Expr, encode((*declaration(expr), *(() if expr.region is None else (regions[expr.region],))))).hex()}"
+
+    def signature(expr: Expr) -> tuple[object, ...]:
+        return expr.region, declaration(expr), expr.content.map(lambda content: content.digest_form).to_optional()
+
+    placed = {keyed(expr): expr for expr in order}
+    clashing = tuple(dict.fromkeys(key for expr in order if (held := placed[key := keyed(expr)]) is not expr and signature(held) != signature(expr)))
+    if clashing:
+        return Error(Fault.of(Reason.OUTSIDE, tree, clashing, member="distinct expression declarations"))
+
+    def claimed(key: Identifier, expr: Expr) -> Outcome[tuple[Identifier, Node]]:
+        literals = {address: term for address, term in wired(expr) if not isinstance(term, End)}
+        return node_class(tree, expr.kind).map(lambda kind: (key, Node(kind=kind, members=expr.paths, inputs=literals, content=expr.content, derived=expr.key.is_none())))
+
+    links = (Link(source=term, target=End(node=key, socket=address)) for key, expr in placed.items() for address, term in wired(expr) if isinstance(term, End))
+    zones = (ZonePair(input_key=keyed(partner.occurrence), output_key=key) for key, expr in placed.items() for partner in expr.paired.to_list())
+    return accumulated(starmap(claimed, placed.items())).bind(lambda nodes: Graph.merged(tree, nodes=nodes, links=links, zones=zones))
+
+
+# --- [DIGESTS]
 
 
 def ordered_members(members: Mapping[RnaPath, Value]) -> tuple[tuple[RnaPath, Value], ...]:
@@ -219,4 +273,4 @@ def occurrences(links: Iterable[Link], /) -> Iterable[tuple[Link, int]]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["INPUTS", "OUTPUTS", "RESULT", "End", "Graph", "Link", "Membered", "Members", "Node", "NodeGroup", "ZonePair", "member_paths"]
+__all__ = ["INPUTS", "OUTPUTS", "RESULT", "End", "Graph", "Link", "Node", "ZonePair"]

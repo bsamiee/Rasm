@@ -12,6 +12,8 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.groups.definitions import group_input, NodeGroup
 
 from rasm.compositing.effects.inputs import captured, restored
 from rasm.compositing.effects.records import Prepared, Stage
@@ -24,12 +26,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned, written
 from rasm.image_data.images import load_image
 from rasm.image_data.settings import ImageSettings
-from rasm.nodes.expressions.placement import group_input, place_group
-from rasm.nodes.expressions.terms import Expr
-from rasm.nodes.graphs.groups import build_group
-from rasm.nodes.graphs.topology import NodeGroup
-from rasm.nodes.trees.editing import group_set
-from rasm.nodes.trees.reconciliation import install_group
+from rasm.nodes.trees.editing import set_group_tree
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.color.processors import color_space
 from rasm.rasters.files.buffers import checked, pixels
@@ -172,14 +169,13 @@ class PreparedStages:
                 ).map(lambda group: msgspec.structs.replace(group, key=f"{group.key}_{name}", name=f"{group.name} {name}", single=False, saved=Persistence.RUNTIME))
 
             def composed(render_groups: tuple[NodeGroup, ...]) -> Outcome[bpy.types.NodeTree]:
-                outputs = tuple(
-                    (name, place_group(group, {**relayed(group_input, group.interface), **members}, COLOR_RESULT.key)) for (name, _, _, members), group in zip(plan, render_groups, strict=True)
-                )
+                outputs = tuple((name, group.node({**relayed(group_input, group.interface), **members}, COLOR_RESULT.key)) for (name, _, _, members), group in zip(plan, render_groups, strict=True))
                 result = outputs[0][1] if len(outputs) == 1 else Expr(kind=bpy.types.CompositorNodeSwitchView, inputs=outputs, socket="Image", socket_type=bpy.types.NodeSocketColor)
                 return (
-                    build_group(row.ownership(record).key, render_groups[0].interface, {COLOR_RESULT.key: result}, bpy.types.CompositorNodeTree, name=Some(row.title))
+                    NodeGroup
+                    .of(row.ownership(record).key, render_groups[0].interface, {COLOR_RESULT.key: result}, bpy.types.CompositorNodeTree, name=row.title)
                     .map(lambda group: msgspec.structs.replace(group, single=False, saved=Persistence.RUNTIME))
-                    .bind(lambda group: install_group(group, self.staging.addon.manifest.id, of=Some(self.staging.scene)))
+                    .bind(lambda group: group.install(self.staging.addon.manifest.id, of=Some(self.staging.scene)))
                     .map(owned_tree)
                     .bind(lambda tree: row.stored(self.staging.addon, row.record).write(tree, record).map(lambda _: tree))
                 )
@@ -191,7 +187,7 @@ class PreparedStages:
             wrote = (
                 captured(self.staging.addon, owner).bind(lambda values: written(owner, ("node_group",), tree).bind(lambda _: restored(self.staging.addon, owner, values)).map(lambda _: None))
                 if isinstance(owner, bpy.types.SceneCompositorEffect)
-                else group_set(owner, tree)
+                else set_group_tree(owner, tree)
             )
             return wrote.bind(lambda _: Authored.of(entry))
 

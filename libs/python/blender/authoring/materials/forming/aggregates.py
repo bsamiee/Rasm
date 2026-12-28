@@ -6,12 +6,12 @@ from typing import Annotated, Final, override
 
 import bpy
 import msgspec
+from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, positive, vector_math
 
 from rasm.materials.forming.fields import bodies, cracked, gathered, packed, patches, profile, ruggedness
 from rasm.materials.forming.processes import Amount, Layer, Length, number, Process, Share, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color, Ior
-from rasm.nodes.expressions.terms import Component, Expr, math, mixed, positive, Scalar, Term, vector, xyz
-from rasm.nodes.interfaces.ports import Fixed
+from rasm.nodes.interfaces.sockets import Fixed
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -52,7 +52,7 @@ class Spots(Process, frozen=True, kw_only=True):
     opacity: Annotated[Share, msgspec.Meta(description="Share of the ground a spot hides, 0 leaving its relief alone")] = 1.0
     size: Annotated[Length, msgspec.Meta(description="Diameter of the largest spot", extra={"usual": (0.0003, 0.02)})] = 0.003
     share: Annotated[Share, msgspec.Meta(description="Area all of them take, up to about a third", extra={"usual": (0.0, 0.3)})] = 0.08
-    relief: Annotated[Scalar, msgspec.Meta(ge=-2.0, le=2.0, description="Rise of a spot over its radius, a pit below 0", extra={"usual": (-0.8, 0.6)})] = 0.15
+    relief: Annotated[Input[float], msgspec.Meta(ge=-2.0, le=2.0, description="Rise of a spot over its radius, a pit below 0", extra={"usual": (-0.8, 0.6)})] = 0.15
     raggedness: Annotated[Share, msgspec.Meta(description="Departure of the outline over the radius", extra={"usual": (0.0, 0.3)})] = 0.2
     grading: Annotated[Share, msgspec.Meta(description="Share of the size over which a spot fades out")] = 0.12
     gathering: Annotated[Amount, msgspec.Meta(description="How far spots crowd in some places and leave others clear, 0 for an even spread", extra={"usual": (0.0, 2.0)})] = 0.0
@@ -65,7 +65,7 @@ class Spots(Process, frozen=True, kw_only=True):
         """Lays spots as one skin, or sinks them as pits that show what lies below."""
         strewn = bodies(held.stock, self.size, self.share, raggedness=self.raggedness, halvings=self.halvings, gathering=self.gathering, cluster=self.cluster, seed=held.object + self.seed)
         cover, rise, shade = gathered(strewn, math("MULTIPLY", self.size, self.grading))
-        skin = Layer(substance=Substance.of(mixed(shade, self.dark, self.pale), self.roughness), thickness=cover * self.opacity * 0.0002, hiding=number(0.00003))
+        skin = Layer(substance=Substance.of(mix(shade, self.dark, self.pale), self.roughness), thickness=cover * self.opacity * 0.0002, hiding=number(0.00003))
         return held.pressed(rise * self.relief, math("MULTIPLY", self.size, 0.5), deviation=math("MULTIPLY", self.size, 0.03)).coated(skin)
 
 
@@ -94,13 +94,13 @@ class Aggregate(Process, frozen=True, kw_only=True):
         seed = held.object + self.seed
         wash = positive(1.0 + ruggedness(held.site, 0.08, 0.6, seed=seed + 9.0) * self.scour) * self.recess
         depth = wash + self.cut
-        section = held.stock + xyz(z=depth * -1.0)
+        section = held.stock + combine_xyz(z=depth * -1.0)
         stones = packed(section, self.size, self.volume, film=self.film, roundness=self.roundness, halvings=self.halvings, seed=seed)
 
         def stood(state: tuple[Expr, Expr, Expr, Expr], body: tuple[Expr, Expr, Expr, Expr], /) -> tuple[Expr, Expr, Expr, Expr]:
             (cover, rise, shade, gone), (share, dome, mark, draw) = state, body
             taken = share * (1.0 - cover)
-            return cover + taken, rise + taken * dome, mixed(taken, shade, mark), mixed(taken, gone, draw)
+            return cover + taken, rise + taken * dome, mix(taken, shade, mark), mix(taken, gone, draw)
 
         edge = math("MAXIMUM", held.step, math("MULTIPLY", self.size, 0.03))
         members = ((stone.cover(edge), stone.dome, stone.shade, stone.draw(1.0)["Red"]) for stone in stones)
@@ -112,7 +112,7 @@ class Aggregate(Process, frozen=True, kw_only=True):
         figure = math("EXPONENT", ruggedness(section, grain, 0.6, seed=seed + 5.0) * self.variety)
         paste = held.carved(depth)
         socket = paste.raised(dome * math("MULTIPLY", self.size, -0.25), self.size)
-        stone = Substance.of(mixed(shade, self.dark, self.pale), self.roughness).toned(figure)
+        stone = Substance.of(mix(shade, self.dark, self.pale), self.roughness).toned(figure)
         rock = paste.raised(dome * wash, self.size, deviation=math("MULTIPLY", self.recess, 0.2)).replaced(stone, hardness=self.hardness, pores=held.pores * 0.1)
         return paste.joined(socket, bared * fallen).joined(msgspec.structs.replace(rock, plane=held.plane - self.cut), bared * (1.0 - fallen))
 
@@ -132,7 +132,7 @@ class Fractures(Process, frozen=True, kw_only=True):
     stain: Annotated[Color, msgspec.Meta(description="Color of the dirt that entered")] = (0.075, 0.045, 0.026, 1.0)
     stained: Annotated[Share, msgspec.Meta(description="Share of the light that dirt hides at a crack")] = 0.6
     soaking: Annotated[Length, msgspec.Meta(description="Distance the stain enters the body beside a crack", extra={"usual": (0.0, 0.003)})] = 0.0002
-    traces: Annotated[Term, bpy.types.NodeSocketVector, msgspec.Meta(description="Distance in meters to drawn cracks of three generations, as Trace Distances stores it. Below 0 reads none")] = (
+    traces: Annotated[Input, bpy.types.NodeSocketVector, msgspec.Meta(description="Distance in meters to drawn cracks of three generations, as Trace Distances stores it. Below 0 reads none")] = (
         -1.0,
         -1.0,
         -1.0,
@@ -143,8 +143,8 @@ class Fractures(Process, frozen=True, kw_only=True):
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Opens each generation as a V, narrower and shallower than the one before it."""
         seed = held.object + self.seed
-        stray = xyz(*(ruggedness(held.stock, self.reach, 0.5, seed=seed + stream) for stream in (31.0, 32.0))) * self.bend
-        cracks, _ = cracked(xyz(held.stock["X"], held.stock["Y"]) + stray, self.along, self.across, divisions=self.divisions, spread=self.spread, share=self.share, seed=seed)
+        stray = combine_xyz(*(ruggedness(held.stock, self.reach, 0.5, seed=seed + stream) for stream in (31.0, 32.0))) * self.bend
+        cracks, _ = cracked(combine_xyz(held.stock["X"], held.stock["Y"]) + stray, self.along, self.across, divisions=self.divisions, spread=self.spread, share=self.share, seed=seed)
 
         def deepened(state: tuple[Expr, Expr], crack: tuple[Expr, Expr, Expr], /) -> tuple[Expr, Expr]:
             (groove, dirt), (distance, opened, size) = state, crack
@@ -153,7 +153,7 @@ class Fractures(Process, frozen=True, kw_only=True):
             soaked = math("EXPONENT", positive(distance - half) / math("ADD", self.soaking, 0.000001) * -1.0) * opened * size
             return math("MAXIMUM", groove, cut), math("MAXIMUM", dirt, soaked)
 
-        drawn = vector("ADD", self.traces, (0.0, 0.0, 0.0))
+        drawn = vector_math("ADD", self.traces, (0.0, 0.0, 0.0))
         traced = ((drawn[axis], 1.0 - (drawn[axis] < 0.0), generation) for generation, axis in enumerate(TRACES))
         grown = ((crack.distance, crack.opened, max(index - 1, 0)) for index, crack in enumerate(cracks))
         sized = ((distance, opened, math("POWER", self.scaling, float(generation))) for distance, opened, generation in (*grown, *traced))

@@ -9,6 +9,10 @@ import bpy
 from expression import Ok, Some
 import msgspec
 import PyOpenColorIO
+from rasm.nodes.expressions.conditions import menu_switch, switch
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, positive, vector_math, vector_rotate
+from rasm.nodes.expressions.zones import repeat_zone
+from rasm.nodes.settings.images import FileImage, image_texture
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import DerivedInputs
@@ -22,12 +26,8 @@ from rasm.compositing.operations.procedural import Perlin
 from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.image_data.settings import ImageSettings
-from rasm.nodes.controls.images import Loaded
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.regions import repeat_zone
-from rasm.nodes.expressions.terms import Expr, Input, math, positive, rotated, vector, xyz
 from rasm.nodes.expressions.textures import Noise
-from rasm.nodes.interfaces.ports import Fixed
+from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
 from rasm.rasters.arithmetic import smoothstep
 from rasm.rasters.color.processors import GRAY
 from rasm.rasters.sampling.noise import Seed, stream
@@ -36,7 +36,6 @@ from rasm.records.fields import NonNegative, Unit
 
 from ..grade.exposure import LATER, later
 from ..operations.filters import gradient
-from ..operations.nodes import image_node, menu_switch, PanelToggle
 from ..operations.textures import TextureBasis
 from ..operations.warping import WarpSampling
 from ..operations.waves import Oscillation
@@ -61,11 +60,11 @@ class Twirl(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Turns each point back by the angle its distance leaves."""
         frame = inputs.space
-        arm = frame.point - vector("MULTIPLY", self.center, frame.extent)
-        reach = math("POWER", vector("LENGTH", arm) / self.radius, math("DIVIDE", 1.0, self.falloff))
+        arm = frame.point - vector_math("MULTIPLY", self.center, frame.extent)
+        reach = math("POWER", vector_math("LENGTH", arm) / self.radius, math("DIVIDE", 1.0, self.falloff))
         sector = math("COSINE", (math("ARCTAN2", arm["Y"], arm["X"]) - self.arm_offset) * self.arms) * 0.5 + 0.5
         turn = smoothstep(math("SUBTRACT", 1.0, reach, clamp=True)) * sector * self.angle
-        return Ok(self.sampling.warped(inputs.color, arm - rotated(arm, -turn), frame))
+        return Ok(self.sampling.warped(inputs.color, arm - vector_rotate(arm, -turn), frame))
 
     requested = staticmethod(precise)
 
@@ -117,9 +116,9 @@ class WaveWarp(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Sums the shifts of every wave, then pushes the picture along the front."""
         frame = inputs.space
-        outward = frame.point - vector("MULTIPLY", self.center, frame.extent)
-        distance, spoke = vector("LENGTH", outward), vector("NORMALIZE", outward)
-        tangent, dying = xyz(-spoke["Y"], spoke["X"]), math("MAXIMUM", 1.0 - distance / self.radius, 0.0)
+        outward = frame.point - vector_math("MULTIPLY", self.center, frame.extent)
+        distance, spoke = vector_math("LENGTH", outward), vector_math("NORMALIZE", outward)
+        tangent, dying = combine_xyz(-spoke["Y"], spoke["X"]), math("MAXIMUM", 1.0 - distance / self.radius, 0.0)
         several, others = math("GREATER_THAN", self.count, 1.0), math("MAXIMUM", math("SUBTRACT", self.count, 1.0), 1.0)
 
         def crest(index: Expr, held: Crests) -> Crests:
@@ -127,14 +126,16 @@ class WaveWarp(CompositorRecord, frozen=True, kw_only=True):
             wavelength = (1.0 - draw["Red"] * self.variation.wavelength) * self.wavelength
             amplitude = (1.0 - draw["Green"] * self.variation.amplitude) * self.amplitude / self.count
             heading = math("MULTIPLY_ADD", (index / others - 0.5) * several, self.spread, self.direction)
-            along, start = xyz(math("COSINE", heading), math("SINE", heading)), draw["Blue"] * several
-            straight, ring = self.oscillation.levels(vector("DOT_PRODUCT", frame.point - frame.extent * 0.5, along) / wavelength + start, distance / wavelength + start)
-            return Crests(linear=held.linear + vector("SCALE", xyz(-along["Y"], along["X"]), amplitude * (straight * 2.0 - 1.0)), circular=held.circular + amplitude * (ring * 2.0 - 1.0) * dying)
+            along, start = combine_xyz(math("COSINE", heading), math("SINE", heading)), draw["Blue"] * several
+            straight, ring = self.oscillation.levels(vector_math("DOT_PRODUCT", frame.point - frame.extent * 0.5, along) / wavelength + start, distance / wavelength + start)
+            return Crests(
+                linear=held.linear + vector_math("SCALE", combine_xyz(-along["Y"], along["X"]), amplitude * (straight * 2.0 - 1.0)), circular=held.circular + amplitude * (ring * 2.0 - 1.0) * dying
+            )
 
-        crests = repeat_zone(self.count, Crests(linear=xyz(), circular=positive(0.0)), crest, key=Some("waves"))
+        crests = repeat_zone(self.count, Crests(linear=combine_xyz(), circular=positive(0.0)), crest, key=Some("waves"))
         ways = {WaveFront.RADIAL: spoke, WaveFront.ZIGZAG: tangent, WaveFront.POND: (spoke + tangent) * 0.5**0.5}
-        shift = menu_switch(self.front, {WaveFront.LINEAR: crests.linear, **{front: vector("SCALE", way, crests.circular) for front, way in ways.items()}})
-        return Ok(self.sampling.warped(inputs.color, vector("MULTIPLY", shift, self.axes), frame))
+        shift = menu_switch(self.front, {WaveFront.LINEAR: crests.linear, **{front: vector_math("SCALE", way, crests.circular) for front, way in ways.items()}})
+        return Ok(self.sampling.warped(inputs.color, vector_math("MULTIPLY", shift, self.axes), frame))
 
     requested = staticmethod(precise)
 
@@ -158,8 +159,8 @@ class TurbulentDisplace(CompositorRecord, frozen=True, kw_only=True):
         frame = inputs.space
         streams = (stream(TurbulentDisplace, 0), stream(TurbulentDisplace, 1))
         (across, _), (up, _) = self.texture.patterns(frame.point, self.clock.time(), self.seed, streams=streams)
-        shift = vector("MULTIPLY", xyz(across * 2.0 - 1.0, up * 2.0 - 1.0), self.axes)
-        return Ok(self.sampling.warped(inputs.color, vector("SCALE", shift, self.amplitude), frame))
+        shift = vector_math("MULTIPLY", combine_xyz(across * 2.0 - 1.0, up * 2.0 - 1.0), self.axes)
+        return Ok(self.sampling.warped(inputs.color, vector_math("SCALE", shift, self.amplitude), frame))
 
     requested = staticmethod(precise)
 
@@ -180,12 +181,12 @@ class Bulge(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Moves each distance from the middle toward its place on a sphere."""
         frame = inputs.space
-        arm = vector("MULTIPLY", frame.point - vector("MULTIPLY", self.center, frame.extent), self.axes)
-        distance = vector("LENGTH", arm) / self.radius
+        arm = vector_math("MULTIPLY", frame.point - vector_math("MULTIPLY", self.center, frame.extent), self.axes)
+        distance = vector_math("LENGTH", arm) / self.radius
         inside = math("MINIMUM", distance, 1.0)
-        target = switched(math("LESS_THAN", self.amount, 0.0), math("ARCSINE", inside) * (2.0 / pi), math("SINE", inside * (pi / 2.0)))
+        target = switch(math("LESS_THAN", self.amount, 0.0), math("ARCSINE", inside) * (2.0 / pi), math("SINE", inside * (pi / 2.0)))
         share = (target - inside) / inside * (distance < 1.0) * math("ABSOLUTE", self.amount)
-        return Ok(self.sampling.warped(inputs.color, vector("SCALE", arm, -share), frame))
+        return Ok(self.sampling.warped(inputs.color, vector_math("SCALE", arm, -share), frame))
 
     requested = staticmethod(precise)
 
@@ -225,38 +226,38 @@ class DisplacementMap(CompositorRecord, frozen=True, kw_only=True):
         """Lays the map over the frame and turns its colors into shifts, or into places to read."""
         frame, color, turn, tile = inputs.space, inputs.color, self.rotation, self.tile
         data = self.reading in {MapReading.RED_GREEN, MapReading.ST_MAP}
-        plane = color if self.image is None else image_node(Loaded(path=Path(self.image), settings=ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA) if data else ImageSettings()))
+        plane = color if self.image is None else image_texture(FileImage(path=Path(self.image), settings=ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA) if data else ImageSettings()))
 
         def read(image: Expr, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketColor) -> Expr:
             """An image laid over the frame, turned and repeated."""
-            local = rotated(frame.point, turn, inverted=True)
-            place = vector("ADD", switched(tile.use, local / frame.extent, vector("FRACTION", local / tile.size)), (0.0, 0.0, 1.0))
+            local = vector_rotate(frame.point, turn, inverted=True)
+            place = vector_math("ADD", switch(tile.use, local / frame.extent, vector_math("FRACTION", local / tile.size)), (0.0, 0.0, 1.0))
             return uv_mapped(image, frame.sampled(place) if self.image is None else place, extension=("Extend", "Extend"), socket_type=socket_type)
 
         def shifted(field: Expr, coverage: Input[float] = 1.0) -> Expr:
             return self.sampling.warped(color, field, frame, coverage=coverage)
 
         def pushed(field: Expr) -> Expr:
-            return shifted(rotated(vector("MULTIPLY", vector("MULTIPLY", field, self.amount), frame.extent), turn))
+            return shifted(vector_rotate(vector_math("MULTIPLY", vector_math("MULTIPLY", field, self.amount), frame.extent), turn))
 
         def leveled(level: Expr) -> Expr:
-            blur = vector("MULTIPLY", dimensions(plane), vector("DIVIDE", xyz(self.softness, self.softness), switched(tile.use, frame.extent, tile.size)))
+            blur = vector_math("MULTIPLY", dimensions(plane), vector_math("DIVIDE", combine_xyz(self.softness, self.softness), switch(tile.use, frame.extent, tile.size)))
             height = blurred(luma_height(level, inputs.input(LATER)), blur, socket_type=bpy.types.NodeSocketFloat)
             laid = read(height, bpy.types.NodeSocketFloat)
             if self.reading is MapReading.SLOPE:
                 return pushed(gradient(laid, frame, 1.0 / frame.greater))
             held = laid * 2.0 - 1.0
-            return pushed(xyz(held, held))
+            return pushed(combine_xyz(held, held))
 
         match self.reading:
             case MapReading.LUMINANCE | MapReading.SLOPE:
                 return luminance(inputs.config, plane).map(leveled)
             case MapReading.RED_GREEN:
                 texel = read(plane)
-                return Ok(pushed(xyz(texel["Red"] * 2.0 - 1.0, texel["Green"] * 2.0 - 1.0)))
+                return Ok(pushed(combine_xyz(texel["Red"] * 2.0 - 1.0, texel["Green"] * 2.0 - 1.0)))
             case MapReading.ST_MAP:
                 texel = read(plane)
-                return Ok(shifted(frame.point - rotated(vector("MULTIPLY", xyz(texel["Red"], texel["Green"]), frame.extent), turn), texel["Blue"]))
+                return Ok(shifted(frame.point - vector_rotate(vector_math("MULTIPLY", combine_xyz(texel["Red"], texel["Green"]), frame.extent), turn), texel["Blue"]))
 
     requested = staticmethod(precise)
 

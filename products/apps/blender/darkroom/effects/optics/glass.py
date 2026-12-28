@@ -6,17 +6,16 @@ from typing import Annotated, Final, override
 
 from expression import Ok
 import msgspec
+from rasm.nodes.expressions.conditions import menu_switch, switch, where
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, set_alpha, vector_math, vector_rotate
 
-from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.filters import blurred
 from rasm.compositing.operations.motion import Clock, hashed, origin
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.choices import switched, where
-from rasm.nodes.expressions.terms import Expr, Input, math, mixed, rotated, vector, xyz
+from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.textures import Noise
 from rasm.rasters.arithmetic import smoothstep
 from rasm.rasters.sampling.integration import placement, Population
@@ -25,7 +24,6 @@ from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 
 from ..operations.filters import gradient
-from ..operations.nodes import menu_switch
 from ..operations.warping import WarpSampling
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -58,7 +56,7 @@ class Glass(CompositorRecord, frozen=True, kw_only=True):
         """Shifts the picture down the slopes of the chosen relief."""
         frame = inputs.space
         cell = frame.point / self.size
-        fraction = vector("FRACTION", cell)
+        fraction = vector_math("FRACTION", cell)
         across, up = fraction["X"] * 2.0 - 1.0, fraction["Y"] * 2.0 - 1.0
         heights = {
             GlassSurface.FROSTED: Noise(noise_dimensions="2D", scale=1.0).node(cell + origin(self.seed, float(stream(Glass)))),
@@ -67,7 +65,7 @@ class Glass(CompositorRecord, frozen=True, kw_only=True):
             GlassSurface.LENSES: math("SQRT", math("MAXIMUM", 1.0 - (across * across + up * up), 0.0)),
         }
         relief = blurred(menu_switch(self.surface, heights), frame.pixel_size(self.softness), socket_type=heights[GlassSurface.FROSTED].socket_type)
-        shift = vector("SCALE", gradient(relief, frame, 1.0 / frame.greater), math("MULTIPLY", self.strength, self.size))
+        shift = vector_math("SCALE", gradient(relief, frame, 1.0 / frame.greater), math("MULTIPLY", self.strength, self.size))
         return Ok(self.sampling.warped(blurred(inputs.color, frame.pixel_size(self.blur)), shift, frame))
 
     requested = staticmethod(precise)
@@ -100,29 +98,29 @@ class Raindrops(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Places a drop in each cell that has one, then lays the scene as it sees it over the picture."""
         frame, color, drops, trails = inputs.space, inputs.color, self.drops, self.trails
-        falling = rotated(frame.point, self.slant) + xyz(0.0, self.clock.time() * drops.spacing)
-        site = vector("FLOOR", falling / drops.spacing)
+        falling = vector_rotate(frame.point, self.slant) + combine_xyz(0.0, self.clock.time() * drops.spacing)
+        site = vector_math("FLOOR", falling / drops.spacing)
         first, second = (hashed(self.seed, float(stream(Raindrops, index)), site["X"], site["Y"]) for index in range(2))
         draws = tuple(draw[channel] for draw in (first, second) for channel in ("Red", "Green", "Blue"))
         x, y, radius, gain = placement(
-            (site["X"], site["Y"]), draws, EXPRESSIONS.exp2, spacing=drops.spacing, diameter=math("MULTIPLY", drops.spacing, drops.size), variation=drops.variation, spread=drops.spread
+            (site["X"], site["Y"]), draws, array_api.exp2, spacing=drops.spacing, diameter=math("MULTIPLY", drops.spacing, drops.size), variation=drops.variation, spread=drops.spread
         )
-        present, local = first["Red"] < drops.density, falling - xyz(x, y)
+        present, local = first["Red"] < drops.density, falling - combine_xyz(x, y)
 
         def edged(distance: Expr) -> Expr:
-            return switched(drops.softness, distance < 1.0, smoothstep(math("DIVIDE", 1.0 - distance, drops.softness, clamp=True)))
+            return switch(drops.softness, distance < 1.0, smoothstep(math("DIVIDE", 1.0 - distance, drops.softness, clamp=True)))
 
-        drop = edged(vector("LENGTH", local) / radius)
+        drop = edged(vector_math("LENGTH", local) / radius)
         behind = where(local["Y"] > 0.0, 0.0, math("MAXIMUM", 1.0 + local["Y"] / (y - site["Y"] * drops.spacing), 0.0)) * trails.strength
         sideways = abs(local["X"]) / (radius * 0.5)
         streak = behind * (1.0 - drop) * math("SQRT", math("MAXIMUM", 1.0 - sideways * sideways, 0.0)) * present
         relief = blurred(streak, frame.pixel_size(trails.softness), socket_type=streak.socket_type)
 
-        inverted = vector("SCALE", rotated(local, self.slant, inverted=True), (drop > 0.0) * present * math("ADD", self.refraction, 1.0))
-        shift = inverted + vector("SCALE", gradient(relief, frame, 1.0 / frame.greater), math("MULTIPLY", trails.refraction, drops.spacing))
+        inverted = vector_math("SCALE", vector_rotate(local, self.slant, inverted=True), (drop > 0.0) * present * math("ADD", self.refraction, 1.0))
+        shift = inverted + vector_math("SCALE", gradient(relief, frame, 1.0 / frame.greater), math("MULTIPLY", trails.refraction, drops.spacing))
         seen = self.sampling.warped(blurred(color, frame.pixel_size(self.blur)), shift, frame)
         covered = math("MAXIMUM", drop, behind * edged(sideways)) * gain * present
-        return Ok(with_alpha(mixed(covered, color, seen), mixed(covered, color["Alpha"], seen["Alpha"])))
+        return Ok(set_alpha(mix(covered, color, seen), mix(covered, color["Alpha"], seen["Alpha"])))
 
     requested = staticmethod(precise)
 

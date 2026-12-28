@@ -26,7 +26,7 @@ from rasm.editors.image_editor.viewers import image_rect
 from rasm.editors.interface.buttons import Button
 from rasm.editors.interface.items import Layout
 from rasm.editors.screens.areas import AreaRef, EditorArea
-from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.sockets import Socket
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash, ContentHash

@@ -7,6 +7,8 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok
 import msgspec
+from rasm.nodes.expressions.conditions import menu_switch
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math, vector_rotate
 
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
@@ -15,13 +17,10 @@ from rasm.compositing.operations.coordinates import Border, extended, shorter
 from rasm.compositing.operations.optics import camera_info, seen, to_camera_space
 from rasm.compositing.operations.shapes import turned
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.terms import Expr, Input, math, rotated, vector, xyz
-from rasm.nodes.interfaces.ports import Fixed
+from rasm.nodes.expressions import array_api
+from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.camera.panoramas import Equirectangular, folded, from_polar, Panoramas, to_polar
 from rasm.records.faults import Outcome
-
-from ..operations.nodes import menu_switch
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -39,10 +38,10 @@ class Kaleidoscope(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Samples the picture where each point falls once folded into the first wedge."""
         frame = inputs.space
-        center = vector("MULTIPLY", self.center, frame.extent)
+        center = vector_math("MULTIPLY", self.center, frame.extent)
         local = turned(frame, self.center, self.angle)
-        wedge = xyz(*folded(local["X"], local["Y"], mirrors=self.mirrors, angle=0.0, zoom=1.0, ns=EXPRESSIONS))
-        source = vector("SCALE", rotated(wedge, self.angle), math("DIVIDE", 1.0, self.zoom)) + center
+        wedge = combine_xyz(*folded(local["X"], local["Y"], mirrors=self.mirrors, angle=0.0, zoom=1.0, ns=array_api))
+        source = vector_math("SCALE", vector_rotate(wedge, self.angle), math("DIVIDE", 1.0, self.zoom)) + center
         return Ok(extended(inputs.color, frame.sampled(source / frame.extent), self.extension, clipped=True))
 
     requested = staticmethod(precise)
@@ -58,7 +57,7 @@ class Tile(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Samples the picture at positions scaled about the center."""
-        uv = vector("ADD", vector("SCALE", vector("SUBTRACT", inputs.space.fraction, self.center), self.count), self.center)
+        uv = vector_math("ADD", vector_math("SCALE", vector_math("SUBTRACT", inputs.space.fraction, self.center), self.count), self.center)
         return Ok(extended(inputs.color, inputs.space.sampled(uv), self.extension, clipped=True))
 
     requested = staticmethod(precise)
@@ -81,12 +80,12 @@ class PolarCoordinates(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Samples the picture through the conversion between angle and distance and across and up."""
         frame = inputs.space
-        short, unit = shorter(frame.extent), vector("ADD", frame.fraction, (0.0, 0.0, 1.0))["Z"]
+        short, unit = shorter(frame.extent), vector_math("ADD", frame.fraction, (0.0, 0.0, 1.0))["Z"]
         offset = frame.point - frame.extent * 0.5
-        s, t, _ = to_polar((offset["X"] / short + 0.5, offset["Y"] / short + 0.5, unit), EXPRESSIONS)
-        u, v, _ = from_polar((frame.fraction["X"], frame.fraction["Y"], unit), EXPRESSIONS)
-        unwrapped = vector("MULTIPLY_ADD", xyz(u - 0.5, v - 0.5) / frame.extent, xyz(short, short), (0.5, 0.5, 0.0))
-        uv = menu_switch(self.conversion, {Conversion.RECTANGULAR_TO_POLAR: frame.sampled(xyz(s, t)), Conversion.POLAR_TO_RECTANGULAR: frame.sampled(unwrapped)})
+        s, t, _ = to_polar((offset["X"] / short + 0.5, offset["Y"] / short + 0.5, unit), array_api)
+        u, v, _ = from_polar((frame.fraction["X"], frame.fraction["Y"], unit), array_api)
+        unwrapped = vector_math("MULTIPLY_ADD", combine_xyz(u - 0.5, v - 0.5) / frame.extent, combine_xyz(short, short), (0.5, 0.5, 0.0))
+        uv = menu_switch(self.conversion, {Conversion.RECTANGULAR_TO_POLAR: frame.sampled(combine_xyz(s, t)), Conversion.POLAR_TO_RECTANGULAR: frame.sampled(unwrapped)})
         return Ok(extended(inputs.color, uv, self.extension, clipped=True))
 
     requested = staticmethod(precise)
@@ -101,12 +100,12 @@ class Panorama(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Samples the picture along the ray of each panorama pixel, leveled to the horizon for upright projections."""
-        frame, unit = inputs.space, vector("ADD", inputs.space.fraction, (0.0, 0.0, 1.0))["Z"]
+        frame, unit = inputs.space, vector_math("ADD", inputs.space.fraction, (0.0, 0.0, 1.0))["Z"]
         offset = frame.point - frame.extent * 0.5
         across, along = (offset["X"], offset["Y"]) if self.projection.centered else (frame.fraction["X"], frame.fraction["Y"])
-        x, y, z, coverage = self.projection.to_ray((across, along, unit), EXPRESSIONS)
-        ray, up = xyz(x, y, z), to_camera_space((0.0, 0.0, 1.0))
-        turn = xyz(-math("ARCTAN2", -up["Z"], vector("LENGTH", xyz(up["X"], up["Y"]))), 0.0, -math("ARCTAN2", up["X"], up["Y"]))
+        x, y, z, coverage = self.projection.to_ray((across, along, unit), array_api)
+        ray, up = combine_xyz(x, y, z), to_camera_space((0.0, 0.0, 1.0))
+        turn = combine_xyz(-math("ARCTAN2", -up["Z"], vector_math("LENGTH", combine_xyz(up["X"], up["Y"]))), 0.0, -math("ARCTAN2", up["X"], up["Y"]))
         level = Expr.of(bpy.types.FunctionNodeEulerToRotation, turn, socket_type=bpy.types.NodeSocketRotation)
         leveled = Expr.of(bpy.types.FunctionNodeRotateVector, ray, level, socket_type=bpy.types.NodeSocketVector) if self.projection.upright else ray
         return Ok(extended(inputs.color, seen(leveled, camera_info("Projection Matrix"), coverage), self.extension, clipped=True))

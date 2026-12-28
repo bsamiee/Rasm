@@ -8,6 +8,7 @@ import bpy
 from expression import Ok
 import msgspec
 import PyOpenColorIO
+from rasm.nodes.expressions.values import Expr
 
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
@@ -22,8 +23,7 @@ from rasm.compositing.luts.files import reloaded
 from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.rna.structs import context_member
 from rasm.image_data.color.management import ColorspaceName
-from rasm.nodes.expressions.terms import Expr
-from rasm.nodes.interfaces.ports import Fixed
+from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.files.luts import LutFormat
 from rasm.records.faults import Outcome
 

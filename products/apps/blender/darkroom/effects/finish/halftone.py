@@ -8,8 +8,9 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok
 import msgspec
+from rasm.nodes.expressions.conditions import menu_switch
+from rasm.nodes.expressions.values import clamp, Component, Expr, Input, math, mix, set_alpha, vector_math
 
-from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
@@ -17,13 +18,11 @@ from rasm.compositing.operations.coordinates import shorter, uv_mapped
 from rasm.compositing.operations.halftones import Dot, screen, separated
 from rasm.compositing.operations.motion import Clock, origin
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.nodes.expressions.terms import clamped, Component, Expr, Input, math, mixed, Term, vector
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import Unit
 
 from ..operations.masks import grayscale
-from ..operations.nodes import menu_switch
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -98,12 +97,12 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
         pitch = math("DIVIDE", 25.4, math("MULTIPLY", self.ruling, self.print_width))
         centered, weights = frame.point - frame.extent * 0.5, menu_switch(self.dot, {dot: dot.weights for dot in Dot})
 
-        def printed(tone: Expr, instance: int, gain: Input[float], *, phase: Term = (0.0, 0.0, 0.0), scale: Input[float] = 1.0, turn: Input[float] = 0.0) -> Expr:
+        def printed(tone: Expr, instance: int, gain: Input[float], *, phase: Input = (0.0, 0.0, 0.0), scale: Input[float] = 1.0, turn: Input[float] = 0.0) -> Expr:
             """Coverage of one plate."""
-            shuffled = vector("FLOOR", origin(self.seed, stream(Halftone), math("FLOOR", self.redraw.time()), instance))
+            shuffled = vector_math("FLOOR", origin(self.seed, stream(Halftone), math("FLOOR", self.redraw.time()), instance))
             return screen(
                 centered,
-                vector("ADD", shuffled, phase),
+                vector_math("ADD", shuffled, phase),
                 math("ADD", self.angle, turn),
                 math("MULTIPLY", pitch, scale),
                 shorter(frame.scale),
@@ -112,20 +111,20 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
                 math("MULTIPLY_ADD", 4.0 * tone * (1.0 - tone), gain, tone, clamp=True),
             )
 
-        inked = printed(1.0 - clamped(grayscale(source)), 0, self.mono.dot_gain)
-        single = with_alpha(mixed(inked, self.paper, mixed(self.ink_lift, self.mono.color, self.paper)), inked)
+        inked = printed(1.0 - clamp(grayscale(source)), 0, self.mono.dot_gain)
+        single = set_alpha(mix(inked, self.paper, mix(self.ink_lift, self.mono.color, self.paper)), inked)
 
         plates = separated(source, process.black_generation, process.total_ink)
         inks: tuple[tuple[Component, ProcessInk], ...] = (("Red", process.cyan), ("Green", process.magenta), ("Blue", process.yellow), ("Alpha", process.black))
 
         def registered(channel: Component, ink: ProcessInk) -> Expr:
-            shift = vector("SCALE", ink.registration, math("DIVIDE", 1.0, self.print_width))
+            shift = vector_math("SCALE", ink.registration, math("DIVIDE", 1.0, self.print_width))
             return uv_mapped(plates, frame.sampled((frame.point - shift) / frame.extent), extension=("Extend", "Extend"))[channel]
 
         coverage = tuple(printed(registered(channel, ink), instance, ink.dot_gain, phase=ink.phase, scale=ink.scale, turn=ink.angle) for instance, (channel, ink) in enumerate(inks))
-        overprint = reduce(lambda stock, layer: mixed(layer[0], stock, layer[1].color, blend="MULTIPLY"), zip(coverage, (ink for _, ink in inks), strict=True), self.paper)
-        proof = with_alpha(mixed(self.ink_lift, overprint, self.paper), 1.0 - prod(1.0 - plate for plate in coverage))
-        shown = menu_switch(process.plate, dict(zip(Plate, (proof, *(with_alpha(1.0 - plate, plate) for plate in coverage)), strict=True)))
+        overprint = reduce(lambda stock, layer: mix(layer[0], stock, layer[1].color, blend="MULTIPLY"), zip(coverage, (ink for _, ink in inks), strict=True), self.paper)
+        proof = set_alpha(mix(self.ink_lift, overprint, self.paper), 1.0 - prod(1.0 - plate for plate in coverage))
+        shown = menu_switch(process.plate, dict(zip(Plate, (proof, *(set_alpha(1.0 - plate, plate) for plate in coverage)), strict=True)))
         return Ok(menu_switch(self.inks, {Inks.MONO: single, Inks.PROCESS: shown}))
 
     requested = staticmethod(precise)

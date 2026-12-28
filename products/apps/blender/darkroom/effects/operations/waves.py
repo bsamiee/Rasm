@@ -5,11 +5,11 @@ from math import tau
 from typing import Annotated
 
 import msgspec
+from rasm.nodes.expressions.conditions import menu_switches, switch
+from rasm.nodes.expressions.values import Expr, Input, math
 
 from rasm.compositing.operations.motion import Clock
-from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.choices import menus, switched
-from rasm.nodes.expressions.terms import Expr, Input, math
+from rasm.nodes.expressions import array_api
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.rasters.arithmetic import periodic
 
@@ -35,9 +35,9 @@ class Oscillation(msgspec.Struct, frozen=True, kw_only=True):
     def levels(self, *places: Expr) -> tuple[Expr, ...]:
         """Height from 0 to 1 at places counted in waves."""
         moved = tuple(place + (math("DIVIDE", self.phase, tau) - self.clock.time()) for place in places)
-        cases = {MenuItem.of(form): tuple(periodic(kind, place, EXPRESSIONS) for place in moved) for form, kind in ((WaveForm.SINE, "SIN"), (WaveForm.SAW, "SAW"), (WaveForm.TRIANGLE, "TRI"))}
-        smooth = menus(MenuItem.of(self.form) if isinstance(self.form, WaveForm) else self.form, cases)
-        return tuple(switched(self.steps, level, math("MINIMUM", math("FLOOR", level * math("ADD", self.steps, 1.0)) / self.steps, 1.0)) for level in smooth)
+        cases = {MenuItem.of(form): tuple(periodic(kind, place, array_api) for place in moved) for form, kind in ((WaveForm.SINE, "SIN"), (WaveForm.SAW, "SAW"), (WaveForm.TRIANGLE, "TRI"))}
+        smooth = menu_switches(MenuItem.of(self.form) if isinstance(self.form, WaveForm) else self.form, cases)
+        return tuple(switch(self.steps, level, math("MINIMUM", math("FLOOR", level * math("ADD", self.steps, 1.0)) / self.steps, 1.0)) for level in smooth)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

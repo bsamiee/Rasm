@@ -8,7 +8,11 @@ from typing import Final, override
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
-from rasm.rasters.frames import Homography, Quad
+from rasm.nodes.expressions.conditions import switch
+from rasm.nodes.expressions.matrices import invert_matrix, multiply_matrices, transform_point
+from rasm.nodes.expressions.values import combine_xyz, Expr, math, vector_math
+from rasm.nodes.interfaces.controls import item_key, replace_controls
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 
 from rasm.addons.addon import Addon
 from rasm.compositing.effects.camera_inputs import FRAME_SCALE
@@ -21,14 +25,10 @@ from rasm.compositing.operations.motion import CLOCK, Clock, clock, LENGTH, OPEN
 from rasm.compositing.operations.optics import camera_info, reaimed
 from rasm.compositing.stacks.graph import AFFINE
 from rasm.datablocks.rna.values import Value
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.terms import Expr, math, vector, xyz
-from rasm.nodes.expressions.textures import evolving, Noise
-from rasm.nodes.geometry.matrices import composed, inverted, transformed
-from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.records import bound, item_key
+from rasm.nodes.interfaces.sockets import Socket
+from rasm.rasters.frames import Homography, Quad
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
@@ -96,51 +96,53 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
             speed, hold = (shaken(CLOCK.socket(field)) for field in (Clock.speed, Clock.hold))
             time = math("MULTIPLY_ADD", offset * length / rate, speed, clock(speed, hold, rate))
 
-            noise = bound(SHAKE_NOISE, {socket.key: shaken(socket) for socket in NOISE.inputs}, NOISE.key)
-            x, y, angle, stops = (math("MULTIPLY_ADD", evolving(noise, xyz(time + origin(shaken(SEED), float(stream(Transform, SHAKE.key, axis)))["X"]), 0.0), 2.0, -1.0) for axis in range(4))
+            noise = replace_controls(SHAKE_NOISE, {socket.key: shaken(socket) for socket in NOISE.inputs}, NOISE.key)
+            x, y, angle, stops = (math("MULTIPLY_ADD", noise.evolving(combine_xyz(time + origin(shaken(SEED), float(stream(Transform, SHAKE.key, axis)))["X"]), 0.0), 2.0, -1.0) for axis in range(4))
             jitter = frame.placement(
-                switched(gate, (0.0, 0.0, 0.0), vector("DIVIDE", vector("MULTIPLY", xyz(x, y), shaken(SHAKE_POSITION)), frame.extent)),
-                switched(gate, 0.0, angle * shaken(SHAKE_ROTATION)),
-                switched(gate, 1.0, 2.0 ** (stops * shaken(SHAKE_SCALE))),
+                switch(gate, (0.0, 0.0, 0.0), vector_math("DIVIDE", vector_math("MULTIPLY", combine_xyz(x, y), shaken(SHAKE_POSITION)), frame.extent)),
+                switch(gate, 0.0, angle * shaken(SHAKE_ROTATION)),
+                switch(gate, 1.0, 2.0 ** (stops * shaken(SHAKE_SCALE))),
                 (0.0, 0.0, 0.0),
                 (0.5, 0.5, 0.0),
             )
             placed = functools.partial(sided, side, PLACEMENT)
-            drift = frame.placement(vector("SCALE", sided(side, TRAVEL), offset), sided(side, TURN) * offset, 2.0 ** (sided(side, ZOOM) * offset), (0.0, 0.0, 0.0), placed(pivot))
-            return composed(drift, composed(jitter, frame.placement(placed(position), placed(rotation), placed(scale), placed(skew), placed(pivot))))
+            drift = frame.placement(vector_math("SCALE", sided(side, TRAVEL), offset), sided(side, TURN) * offset, 2.0 ** (sided(side, ZOOM) * offset), (0.0, 0.0, 0.0), placed(pivot))
+            return multiply_matrices(drift, multiply_matrices(jitter, frame.placement(placed(position), placed(rotation), placed(scale), placed(skew), placed(pivot))))
 
         def mapped(side: int | None, fraction: Expr, *, forward: bool = False) -> Expr:
             matrix = pose(side)
 
             def pinning(held: Expr, *, ahead: bool) -> Expr:
-                return switched(shell.input(CORNER_PIN), held, pinned(held, (first, second, third), forward=ahead))
+                return switch(shell.input(CORNER_PIN), held, pinned(held, (first, second, third), forward=ahead))
 
             def tilting(held: Expr, *, ahead: bool) -> Expr:
                 return reaimed(held, lens, sided(side, PERSPECTIVE, HEADING), sided(side, PERSPECTIVE, ELEVATION), share, forward=ahead)
 
             source = tilting(pinning(fraction, ahead=True), ahead=True) if forward else fraction
-            moved = transformed(vector("MULTIPLY", source, frame.extent), matrix if forward else inverted(matrix))
-            target = vector("MULTIPLY_ADD", (0.0, 0.0, 1.0), source["Z"], vector("DIVIDE", moved, frame.extent))
+            moved = transform_point(vector_math("MULTIPLY", source, frame.extent), matrix if forward else invert_matrix(matrix))
+            target = vector_math("MULTIPLY_ADD", (0.0, 0.0, 1.0), source["Z"], vector_math("DIVIDE", moved, frame.extent))
             projected = target if forward else pinning(tilting(target, ahead=False), ahead=False)
-            return vector("MULTIPLY_ADD", (0.0, 0.0, 1.0), projected["Z"] * inverted(matrix).at("Invertible"), vector("MULTIPLY", projected, (1.0, 1.0, 0.0)))
+            return vector_math("MULTIPLY_ADD", (0.0, 0.0, 1.0), projected["Z"] * invert_matrix(matrix).at("Invertible"), vector_math("MULTIPLY", projected, (1.0, 1.0, 0.0)))
 
-        start = vector("ADD", frame.fraction, (0.0, 0.0, 1.0))
+        start = vector_math("ADD", frame.fraction, (0.0, 0.0, 1.0))
         blurred = shell.input(MOTION_BLUR)
-        uv = frame.covered(switched(blurred, mapped(None, start), mapped(0, start))).keyed("uv")
+        uv = frame.covered(switch(blurred, mapped(None, start), mapped(0, start))).keyed("uv")
         image = extended(shell.color, uv, shell.input(EXTENSION), clipped=True)
         center = (0.5, 0.5, 1.0)
-        opened, stepped = (frame.sampled(mapped(1, mapped(0, frame.from_uv(at)), forward=True)) for at in (center, vector("ADD", center, vector("DIVIDE", (1.0, 0.0, 0.0), dimensions(shell.color)))))
+        opened, stepped = (
+            frame.sampled(mapped(1, mapped(0, frame.from_uv(at)), forward=True)) for at in (center, vector_math("ADD", center, vector_math("DIVIDE", (1.0, 0.0, 0.0), dimensions(shell.color))))
+        )
         still = functools.reduce(
             mul,
             (
-                switched(shell.input(CORNER_PIN), 1.0, 0.0),
+                switch(shell.input(CORNER_PIN), 1.0, 0.0),
                 math("COMPARE", abs(sided(None, PERSPECTIVE, HEADING)) + abs(sided(None, PERSPECTIVE, ELEVATION)), 0.0, 0.0),
-                switched(gate, 1.0, 0.0),
+                switch(gate, 1.0, 0.0),
                 *(math("COMPARE", abs(sided(None, member)), 0.0, 0.0) for member in (TURN, ZOOM)),
-                math("COMPARE", vector("LENGTH", sided(None, TRAVEL)), 0.0, 0.0),
+                math("COMPARE", vector_math("LENGTH", sided(None, TRAVEL)), 0.0, 0.0),
             ),
         )
-        return Ok(switched(blurred, image, switched(still, trailed(image, shell.color, opened, stepped), image)))
+        return Ok(switch(blurred, image, switch(still, trailed(image, shell.color, opened, stepped), image)))
 
     requested = staticmethod(precise)
 

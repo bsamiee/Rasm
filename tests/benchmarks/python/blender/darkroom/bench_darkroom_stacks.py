@@ -2,6 +2,7 @@
 
 import bpy
 from expression import Some
+from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
 from rasm.blender_host.plugin import Extension
@@ -12,7 +13,6 @@ from rasm.compositing.stacks.layers import LayerStack
 from rasm.compositing.stacks.store import LayerStackService
 from rasm.datablocks.operators import call_operator
 from rasm.nodes.trees.links import endpoints
-from rasm.nodes.trees.ownership import owned
 from rasm.testing.bench import BenchmarkFixture, digest_bytes
 from rasm.testing.outcomes import settled
 
@@ -50,13 +50,13 @@ def test_remove_middle_grade(benchmark: BenchmarkFixture, extension: Extension, 
         return settled(call_operator(addon.name(bpy.types.Operator, command.key), params))
 
     restored()
-    source = extension.vendored(owned)(tree, addon.manifest.id)[base.node].as_pointer()
+    source = extension.vendored(KeyedTree).of(tree, addon.manifest.id).nodes[base.node].as_pointer()
     blocks = len(tuple(bpy.data.all_ids))
     assert benchmark.pedantic(removed, setup=restored, rounds=24, warmup_rounds=2) == {"FINISHED"}
     assert len(tuple(bpy.data.all_ids)) <= blocks
     assert settled(stacks.read(tree)) == after
     assert inputs.valued(settled(inputs.captured(addon, entry)))[shifted] == retained_mix
-    assert extension.vendored(owned)(tree, addon.manifest.id)[base.node].as_pointer() == source
+    assert extension.vendored(KeyedTree).of(tree, addon.manifest.id).nodes[base.node].as_pointer() == source
     assert all(link.is_valid for link in tree.links)
     links = sorted((source.name, outlet.identifier, target.name, inlet.identifier) for source, outlet, target, inlet in map(endpoints, tree.links))
     benchmark.extra_info["digest"] = digest_bytes(repr(links).encode())

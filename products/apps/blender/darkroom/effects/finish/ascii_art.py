@@ -6,23 +6,22 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok
 import msgspec
+from rasm.nodes.expressions.conditions import menu_switch
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, set_alpha, vector_math
 
-from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
 from rasm.compositing.operations.coordinates import dimensions, shorter, uv_mapped
 from rasm.compositing.operations.motion import Clock, origin
 from rasm.datablocks.rna.enums import DescribedEnum
-from rasm.nodes.expressions.terms import Expr, Input, math, mixed, vector, xyz
 from rasm.nodes.expressions.textures import WhiteNoise
-from rasm.nodes.interfaces.ports import Fixed
+from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import Unit
 
 from ..operations.masks import grayscale
-from ..operations.nodes import menu_switch
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -55,15 +54,15 @@ class ASCIIArt(CompositorRecord, frozen=True, kw_only=True):
         height = shorter(frame.extent) / self.rows
         strip = Expr(kind=bpy.types.CompositorNodeStringToImage, inputs=(("String", "\n".join(self.characters)), ("Size", height * frame.greater), ("Wrap", False)), socket="Image")
         sides = dimensions(strip)
-        cell = xyz(height * (sides["X"] / sides["Y"] * count), height, 1.0)
-        index, within = vector("FLOOR", frame.point / cell), vector("FRACTION", frame.point / cell)
-        middle = uv_mapped(source, frame.sampled(vector("ADD", index, (0.5, 0.5, 0.0)) * cell / frame.extent), extension=("Extend", "Extend"))
+        cell = combine_xyz(height * (sides["X"] / sides["Y"] * count), height, 1.0)
+        index, within = vector_math("FLOOR", frame.point / cell), vector_math("FRACTION", frame.point / cell)
+        middle = uv_mapped(source, frame.sampled(vector_math("ADD", index, (0.5, 0.5, 0.0)) * cell / frame.extent), extension=("Extend", "Extend"))
 
-        shuffled = vector("FLOOR", origin(self.seed, stream(ASCIIArt), math("FLOOR", self.redraw.time())))
+        shuffled = vector_math("FLOOR", origin(self.seed, stream(ASCIIArt), math("FLOOR", self.redraw.time())))
         draw = WhiteNoise().node(index + shuffled)
         tone = math("MULTIPLY_ADD", draw - 0.5, self.irregularity, grayscale(middle), clamp=True)
         place = (count - 1) - math("MINIMUM", math("FLOOR", tone * count), count - 1)
-        covered = uv_mapped(strip, xyz(within["X"], (place + within["Y"]) / count, 1.0), extension=("Extend", "Extend"))["Red"]
+        covered = uv_mapped(strip, combine_xyz(within["X"], (place + within["Y"]) / count, 1.0), extension=("Extend", "Extend"))["Red"]
         hue = Expr(
             kind=bpy.types.CompositorNodeCombineColor,
             inputs=(("Red", draw.at("Color", bpy.types.NodeSocketColor)["Red"]), ("Green", self.saturation), ("Blue", 1.0), ("Alpha", 1.0)),
@@ -72,7 +71,7 @@ class ASCIIArt(CompositorRecord, frozen=True, kw_only=True):
             socket_type=bpy.types.NodeSocketColor,
         )
         color = menu_switch(self.coloring, {CharacterColoring.PICTURE: middle, CharacterColoring.INK: self.ink, CharacterColoring.RANDOM: hue})
-        return Ok(with_alpha(mixed(covered, self.paper, color), covered))
+        return Ok(set_alpha(mix(covered, self.paper, color), covered))
 
     requested = staticmethod(precise)
 

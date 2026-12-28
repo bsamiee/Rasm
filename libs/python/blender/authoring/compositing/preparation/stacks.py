@@ -7,6 +7,8 @@ import itertools
 import bpy
 from expression import Error, Ok, Option, option, Some
 import msgspec
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.compositing.effects.camera_inputs import CameraFrame
 from rasm.compositing.effects.inputs import entered, restored
@@ -17,9 +19,7 @@ from rasm.compositing.stacks.layers import EFFECTS, LayerStack, OWNERSHIP, Rende
 from rasm.compositing.stacks.recombination import Recombined
 from rasm.compositing.stacks.store import LayerStackService, stacked_by
 from rasm.datablocks.ids.ownership import Persistence
-from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.editing import new_group
-from rasm.nodes.trees.ownership import owned
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -86,7 +86,7 @@ def preview_stack(
 
 def stack_stages(stacking: LayerStackService, tree: bpy.types.NodeTree) -> Outcome[tuple[StageTarget, ...]]:
     """Reads CPU targets in layer and effect execution order, retaining each native group instance path."""
-    groups = {key: node for key, node in owned(tree, stacking.addon.manifest.id).items() if isinstance(node, bpy.types.CompositorNodeGroup)}
+    groups = {key: node for key, node in KeyedTree.of(tree, stacking.addon.manifest.id).nodes.items() if isinstance(node, bpy.types.CompositorNodeGroup)}
 
     def targets(layer: StackLayer) -> Outcome[tuple[StageTarget, ...]]:
         source = option.of_optional(groups.get(layer.node)).bind(lambda node: stacked_by(stacking.addon, node.node_tree).map(lambda inner: (node, inner)))

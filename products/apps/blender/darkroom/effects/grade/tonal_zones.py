@@ -4,12 +4,12 @@ from typing import Annotated, Final, override
 
 import msgspec
 import PyOpenColorIO
+from rasm.nodes.expressions.values import Expr, Input
 
 from rasm.compositing.color.grading import tone, Zone
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.nodes.expressions.terms import Expr, Input
 from rasm.records.faults import Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------

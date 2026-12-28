@@ -12,6 +12,10 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
+from rasm.nodes.expressions.values import Expr, Input
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.interfaces.panels import Interface
+from rasm.nodes.trees.sockets import socket_at
 
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.operators import call_operator
@@ -21,13 +25,7 @@ from rasm.datablocks.rna.paths import rna, RnaPath
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
-from rasm.nodes.expressions.placement import group_input, place_group
-from rasm.nodes.expressions.terms import Expr, Term
-from rasm.nodes.graphs.groups import build_group
-from rasm.nodes.graphs.topology import NodeGroup
-from rasm.nodes.interfaces.declarations import Interface
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.sockets import socket_at
+from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.links import links_of
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
@@ -251,19 +249,19 @@ def lobe_group() -> Outcome[NodeGroup]:
         inputs=tuple(Socket(key=slot, kind=bpy.types.NodeSocketColor, default_value=(1.0, 1.0, 1.0, 1.0) if slot is LightSlot.COLOR else (0.0, 0.0, 0.0, 1.0)) for slot in LightSlot),
     )
     terms = {slot: group_input(slot, bpy.types.NodeSocketColor) for slot in LightSlot}
-    return build_group("lobe_total", interface, {"total": (terms[LightSlot.DIRECT] + terms[LightSlot.INDIRECT]) * terms[LightSlot.COLOR]}, bpy.types.CompositorNodeTree)
+    return NodeGroup.of("lobe_total", interface, {"total": (terms[LightSlot.DIRECT] + terms[LightSlot.INDIRECT]) * terms[LightSlot.COLOR]}, bpy.types.CompositorNodeTree)
 
 
-def lobed(slots: Mapping[LightSlot, frozenset[Descriptor]], offered: Mapping[str, Term], group: NodeGroup, *, lighting: frozenset[LightSlot] = frozenset(LightSlot)) -> Option[Expr]:
+def lobed(slots: Mapping[LightSlot, frozenset[Descriptor]], offered: Mapping[str, Input], group: NodeGroup, *, lighting: frozenset[LightSlot] = frozenset(LightSlot)) -> Option[Expr]:
     """Places the lobe group over offered pass sockets, absent without a selected direct or indirect output."""
-    linked: dict[Identifier, Term] = {
+    linked: dict[Identifier, Input] = {
         slot: offered[name]
         for slot, flags in slots.items()
         if slot in lighting or slot is LightSlot.COLOR
         for names in (sorted({label(flag.prop.identifier.removeprefix("use_pass_")) for flag in flags}) + sorted({flag.prop.name for flag in flags}),)
         if (name := next((candidate for candidate in names if candidate in offered), None)) is not None
     }
-    return Some(place_group(group, linked, "total")) if linked.keys() & {LightSlot.DIRECT, LightSlot.INDIRECT} else NOTHING
+    return Some(group.node(linked, "total")) if linked.keys() & {LightSlot.DIRECT, LightSlot.INDIRECT} else NOTHING
 
 
 def _changed(scope: ExitStack, owner: BpyStruct, path: RnaPath, value: Value) -> Outcome[None]:
