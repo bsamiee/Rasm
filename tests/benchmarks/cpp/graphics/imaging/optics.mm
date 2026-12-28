@@ -574,45 +574,48 @@ auto outlines_workload(const Compute_harness& harness, const benchmark::State& s
 auto local_tone_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     constexpr std::uint32_t references = 16U;
-    const auto levels = std::views::iota(1U, 10U) | std::views::transform([&](std::uint32_t level) { return reduced(extent, level); }) | std::ranges::to<std::vector>();
-    const auto record = [&](std::size_t level) {
-        return harness.upload(std::views::single(Local_tone{
-            .luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F},
-            .pivot = std::log2(0.18F),
-            .contrast = {1.0F, 1.0F},
-            .lift = {1.5F, -2.0F},
-            .reach = 2.0F,
-            .detail = {1.0F, 1.0F},
-            .edge = 1.0F,
-            .noise = 0.02F,
-            .first_reference = -9.0F,
-            .reference_spacing = 1.0F,
-            .references = references,
-            .gain = 0.4F,
-            .coarsest = static_cast<std::uint32_t>(level == levels.size()),
-            .veil_level = 1U,
-            .veil_power = 1.0F
-        }));
+    constexpr std::uint32_t base = 8U;
+    constexpr NSUInteger slices = (references / 4U) + 1U;
+    const auto levels = std::views::iota(1U, base + 1U) | std::views::transform([&](std::uint32_t level) { return reduced(extent, level); }) | std::ranges::to<std::vector>();
+    const std::vector<float> gains(base, 0.4F);
+    const Local_tone tone{
+        .light = {.rgb = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
+        .pivot = std::log2(0.18F),
+        .contrast = {1.0F, 1.0F},
+        .lift = {1.5F, -2.0F},
+        .reach = 2.0F,
+        .detail = {1.0F, 1.0F},
+        .edge = 1.0F,
+        .noise = 0.02F,
+        .first_reference = -9.0F,
+        .reference_spacing = 1.0F,
+        .references = references,
+        .levels = base,
+        .base = base,
+        .equalization = {},
+        .haze = {}
     };
-    const auto stored = [&](const Extent& size) { return harness.texture(size.size(), MTLPixelFormatRGBA16Float, sampled_usage | MTLTextureUsageShaderWrite, {}, {.slices = 1U + (references / 2U)}); };
+    const auto stored = [&](const Extent& size) { return harness.texture(size.size(), MTLPixelFormatRGBA16Float, sampled_usage | MTLTextureUsageShaderWrite, {}, {.slices = slices}); };
     return lift(
-        [&](std::vector<id<MTLBuffer>> records, std::vector<id<MTLTexture>> fields, std::vector<id<MTLTexture>> changes, id<MTLTexture> output, id<MTLTexture> first, id<MTLTexture> second) {
+        [&](id<MTLBuffer> record, id<MTLBuffer> bands, std::vector<id<MTLTexture>> fields, id<MTLTexture> output, id<MTLTexture> first, id<MTLTexture> second) {
             const auto frame = [&](id<MTLTexture> source) {
-                auto steps = std::vector<Step>{kernel({.entry = "local_tone_fields"}, levels[0], fields[0], {source, source}, {records[0]})};
-                steps.append_range(
-                    std::views::iota(1UZ, levels.size()) | std::views::transform([&](std::size_t at) { return kernel({.entry = "local_tone_reduce"}, levels[at], fields[at], {fields[at - 1]}); }));
-                steps.append_range(std::views::indices(levels.size()) | std::views::reverse | std::views::transform([&](std::size_t at) {
-                    const auto coarser = std::min(at + 1, levels.size() - 1);
-                    return kernel({.entry = "local_tone_collapse"}, levels[at], changes[at], {fields[at], fields[coarser], at + 1 == levels.size() ? source : changes[coarser]}, {records[at + 1]});
+                auto steps = std::vector<Step>{kernel({.entry = "imaging_tone_levels"}, levels[0], fields[0], {source}, {record})};
+                steps.append_range(std::views::iota(1UZ, levels.size()) | std::views::transform([&](std::size_t at) {
+                    auto reduction = kernel({.entry = "imaging_tone_reduced"}, levels[at], fields[at], {fields[at - 1]});
+                    reduction.grid.depth = slices;
+                    return reduction;
                 }));
-                steps.emplace_back(kernel({.entry = "local_tone"}, extent, output, {source, fields[0], changes[0], fields[0], source}, {records[0]}));
+                test::metal::Dispatch toned{.entry = "imaging_local_tone", .buffers = {{.index = 2, .buffer = bands}}};
+                toned.textures.append_range(std::views::zip_transform(
+                    [](std::size_t level, id<MTLTexture> texture) { return test::metal::Texture_binding{.index = 5U + level, .texture = texture}; }, std::views::indices(fields.size()), fields));
+                steps.emplace_back(kernel(std::move(toned), extent, output, {source}, {record}));
                 return steps;
             };
             return Gpu_workload{.frames = {frame(first), frame(second)}, .output = output};
         },
-        test::metal::collected(std::views::iota(std::size_t{0}, levels.size() + 1) | std::views::transform(record)),
+        harness.upload(std::views::single(tone)),
+        harness.upload(gains),
         test::metal::collected(levels | std::views::transform(stored)),
-        test::metal::collected(levels | std::views::transform([&](const Extent& size) { return plane_of(harness, size, MTLPixelFormatR16Float); })),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
         image_of(harness, extent, 0U),
         image_of(harness, extent, 1U));

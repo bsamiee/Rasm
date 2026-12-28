@@ -265,9 +265,9 @@ public static partial class ShaderTypes {
 
     internal static partial Color_match Parameters(this Matching.Apply source);
 
-    internal static partial Haze Parameters(this HazeRemoval source, Vector3 air);
+    internal static partial Haze Parameters(this HazeRemoval source, Vector3 air, uint measured_air, uint veil_level);
 
-    internal static partial Airlight Estimate(this HazeRemoval source);
+    internal static partial Tone_equalization Parameters(this ToneEqualization source, float darkest, float range);
 
     internal static partial Canvas_weave_parameters Parameters(this CanvasWeave source);
 

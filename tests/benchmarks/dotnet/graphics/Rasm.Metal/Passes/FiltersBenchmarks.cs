@@ -67,14 +67,16 @@ public class FiltersBenchmarks : FramePassBenchmarks {
         int middle = Extent.Height / 2 * Extent.Width;
         DigestValidator.Require(nameof(Filter), Regime switch {
             FilterRegime.GaussianPyramid => Step(24),
-            FilterRegime.LocalToneSurrounds => pixels[middle + Probes.Dark].Y > pixels[middle + Probes.Bright].Y
-                && pixels[middle].Y < source[middle].Y && pixels[middle + Extent.Width - 1].Y < source[middle + Extent.Width - 1].Y
+            FilterRegime.LocalToneSurrounds => pixels[middle].Y * source[middle + Extent.Width - 1].Y > pixels[middle + Extent.Width - 1].Y * source[middle].Y
+                && Level(middle, middle + Extent.Width / 2 - 1) && Level(middle + Extent.Width - 1, middle + Extent.Width / 2)
                 && Enumerable.Range(0, pixels.Length).All(index => {
                     Vector4 color = pixels[index];
                     return color.W == source[index].W && color.Y > 0f && color.X == 2f * color.Y && color.Y == 2f * color.Z;
                 }),
             FilterRegime.BloomPyramid or FilterRegime.BokehGather => Roughness(pixels) < Roughness(source),
         });
+
+        bool Level(int far, int beside) => float.Abs(float.Log2(pixels[beside].Y / pixels[far].Y)) < 0.02f;
 
         bool Step(int sigma) {
             ImmutableArray<double> kernel = Gaussian.Kernel(sigma).ThrowIfFail();

@@ -128,7 +128,6 @@ internal static class Filtering {
             ImageFilter.Ghosts ghosts => Pass(target => target.Scope.Image(ghosts.Wide).Bind(wide => target.Scope.Dispatch(ghosts.Parameters(), target.Destination, [target.Source, wide], ghosts.Count))),
             ImageFilter.BokehGather gather => Pass(target => Defocus.Gather(target, gather)),
             ImageFilter.LocalTone tone => Pass(target => LocalContrast.Toned(target, tone)),
-            ImageFilter.Equalized equalized => Pass(target => LocalContrast.Equalized(target, equalized)),
             ImageFilter.Extremum extremum => Pass(target => Restoration.Extreme(target, extremum)),
             ImageFilter.NoiseReduction noise => Pass(target => Restoration.Quieted(target, noise)),
             ImageFilter.DefectRepair defects => Pass(target => Restoration.Repaired(target, defects)),

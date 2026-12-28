@@ -171,12 +171,15 @@ public sealed record Equalize(
     public ShortSideLength Tile { get; init; } = ShortSideLength.Create(1f / 6f);
     [Description("Stops around middle gray the histogram covers")]
     public LevelRange Stops { get; init; } = new(-9.5f, 4.5f);
+    [Description("Moves areas and leaves their texture and noise as they are. Off, each pixel moves alone")]
+    public bool KeepsDetail { get; init; } = true;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
         int Tiles(int length) => int.Clamp((int)double.Round(length / double.Max(1d, Tile.Pixels(context.Extent)), MidpointRounding.ToEven), 1, 64);
         return Amount is 0f ? Option<EffectResult>.None
-            : Some<EffectResult>(new PixelPass.Filtered(input,
-                new ImageFilter.Equalized(Tiles(context.Extent.Width), Tiles(context.Extent.Height), Stops, Limit, Amount, context.Working)));
+            : Some<EffectResult>(new PixelPass.Filtered(input, new ImageFilter.LocalTone([], context.Working) {
+                Equalization = new ToneEqualization(Tiles(context.Extent.Width), Tiles(context.Extent.Height), Stops, Limit, Amount), Base = KeepsDetail ? None : Some(0),
+            }));
     }
 }
 
