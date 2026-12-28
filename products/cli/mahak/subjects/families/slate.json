@@ -1,7 +1,7 @@
 [
     {
         "name": "lichen-rock",
-        "title": "Lichen Covered Slate Rock_12410_Poliigon",
+        "reference": "Lichen Covered Slate Rock_12410_Poliigon",
         "width": 2.5,
         "missing": "A second lichen, brown and cracked, in patches of 20 to 40 cm on the same face as the white rosettes: `growth` lays one kind a stage, so it takes a second stage of the same preset",
         "formed": [
@@ -27,7 +27,7 @@
     },
     {
         "name": "cleft-wall",
-        "title": "Cleft Slate Stone Wall_12649_Poliigon",
+        "reference": "Cleft Slate Stone Wall_12649_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -41,7 +41,7 @@
     },
     {
         "name": "cleft-tile-ochre",
-        "title": "Cleft Slate Square Tile, Grey And Ochre_11335_Poliigon",
+        "reference": "Cleft Slate Square Tile, Grey And Ochre_11335_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "wall_tile", "size": [0.605, 0.6], "joint": [0.02, 0.02], "depth": 0.008, "cell": "stack", "cut": [3, 3, 3] },
@@ -66,7 +66,7 @@
     },
     {
         "name": "square-tile-blue",
-        "title": "Square Slate Cleft Stone Tile, Blue Grey_11918_Poliigon",
+        "reference": "Square Slate Cleft Stone Tile, Blue Grey_11918_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "wall_tile", "size": [0.413, 0.413], "joint": [0.006, 0.006], "depth": 0.004, "cell": "stack", "cut": [1.6, 1.6, 1.6] },

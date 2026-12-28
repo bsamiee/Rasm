@@ -1,19 +1,19 @@
 [
-    { "name": "brushed-satin", "title": "Brushed Satin Copper Metal_13322_Poliigon", "width": 0.3, "formed": [{ "stage": "material_metal", "base": "satin_copper" }] },
-    { "name": "crosshatched", "title": "Crosshatched Copper Metal_13326_Poliigon", "width": 0.3, "formed": [{ "stage": "material_metal", "base": "crosshatched_copper" }] },
+    { "name": "brushed-satin", "reference": "Brushed Satin Copper Metal_13322_Poliigon", "width": 0.3, "formed": [{ "stage": "material_metal", "base": "satin_copper" }] },
+    { "name": "crosshatched", "reference": "Crosshatched Copper Metal_13326_Poliigon", "width": 0.3, "formed": [{ "stage": "material_metal", "base": "crosshatched_copper" }] },
     {
         "name": "cast-pitted",
-        "title": "Pitted Cast Copper Metal_13325_Poliigon",
+        "reference": "Pitted Cast Copper Metal_13325_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "copper" },
             { "stage": "material_finish", "base": "cast" }
         ]
     },
-    { "name": "polished", "title": "Polished Copper Metal_13327_Poliigon", "width": 0.3, "formed": [{ "stage": "material_metal", "base": "polished_copper" }] },
+    { "name": "polished", "reference": "Polished Copper Metal_13327_Poliigon", "width": 0.3, "formed": [{ "stage": "material_metal", "base": "polished_copper" }] },
     {
         "name": "patina-panels",
-        "title": "Weathered Oxidized Copper Metal WallTexture_11588_Poliigon",
+        "reference": "Weathered Oxidized Copper Metal WallTexture_11588_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_alloy", "base": "copper" },

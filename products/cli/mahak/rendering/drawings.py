@@ -12,9 +12,9 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 
-from rasm.mahak.subjects.captures import Provenance, Route
+from rasm.mahak.subjects.captures import Provenance
 from rasm.mahak.subjects.maps import Maps
-from rasm.mahak.views.frames import Frame
+from rasm.mahak.views.frames import Frame, Scale
 from rasm.mahak.views.windows import Window
 from rasm.rasters.analysis.texture import relief
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
@@ -117,7 +117,8 @@ class Drawing(msgspec.Struct, frozen=True, kw_only=True):
     def shown(self, window: Window, frame: Frame, size: tuple[int, int], white: tuple[float, float, float] | None, /) -> Frame:
         """States a drawn picture by its real size, where on the maps it lies, how many of their texels it holds and the exposure it was taken at."""
         columns, rows = size
-        drawn = msgspec.structs.replace(frame, columns=columns, rows=rows, resolution=min(columns, rows), white=white or frame.white)
+        scale = Scale.ASSUMED if self.maps is not None and self.maps.width is None else frame.scale
+        drawn = msgspec.structs.replace(frame, columns=columns, rows=rows, resolution=min(columns, rows), white=white or frame.white, scale=scale)
         match self.bounds, self.native:
             case (dx, dy), (across, down):
                 left, top, wide, high = window.region((across, down), (dx, dy))
@@ -183,7 +184,7 @@ def mapped(maps: Maps, /) -> Outcome[Drawing]:
     def drawing(depth: Relief, hashes: tuple[bytes, ...], /) -> Drawing:
         return Drawing(
             name=content_hash(Drawing, bounds, depth, tuple(zip((file.name for file in maps.files), hashes, strict=True))).hex(),
-            provenance=maps.provenance or Provenance(route=Route.MAPS, input=str(maps.folder)),
+            provenance=maps.provenance,
             maps=maps,
             bounds=bounds,
             native=native,

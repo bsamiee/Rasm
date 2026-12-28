@@ -121,7 +121,8 @@ async def graded(
     root = Path(checkout.stdout.decode().strip())
     book = (record or root / RECORD).resolve()
 
-    catalog = Catalog(library=tuple(path.expanduser() for path in library), presets=True, medium=medium, width=width, rate=rate)
+    cache = platformdirs.user_cache_path(_CONSOLE.name, ensure_exists=True)
+    catalog = Catalog(cache=cache, library=tuple(path.expanduser() for path in library), presets=True, medium=medium, width=width, rate=rate)
 
     async def shown(plan: Study, subject: Subject, chosen: Subject | None, /) -> bool:
         outcome = await (catalog.opposite(subject) if chosen is None else Ok(chosen)).abind(lambda real: compare(plan, subject, real))
@@ -153,8 +154,7 @@ async def graded(
         case Ok(history), Ok(selected_models), Ok(real):
             work = tuple({outcome.ok.word: outcome.ok for outcome in found if isinstance(outcome, Ok)}.values())
             sources = tuple(subject.source for subject in (*work, real) if subject is not None)
-            cache = platformdirs.user_cache_path(_CONSOLE.name, ensure_exists=True)
-            drawing = any(isinstance(source, Design | Maps) for source in sources) or any(subject.reference is not None or subject.title for subject in work)
+            drawing = any(isinstance(source, Design | Maps) for source in sources) or any(subject.reference for subject in work)
             opened = await Renderer.open(tuple(shlex.split(worker)), CapacityLimiter(sandboxes), cache, blender) if drawing else Ok(None)
             sys.stderr.writelines(f"{fault.message}\n" for fault in (opened.error if isinstance(opened, Error) else ()))
             with shaders(root / "libs/cpp", commit) if any(isinstance(source, Design) for source in sources) else nullcontext() as source:

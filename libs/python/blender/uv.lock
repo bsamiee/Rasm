@@ -1804,7 +1804,7 @@ dependencies = [
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-materials" },
     { name = "rasm-blender-nodes" },
-    { name = "rasm-rasters", extra = ["video"] },
+    { name = "rasm-rasters", extra = ["photos", "video"] },
     { name = "rasm-records" },
     { name = "rasm-textures" },
     { name = "scipy" },

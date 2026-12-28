@@ -1,7 +1,7 @@
 """Stills and clips as frames read from their headers, the exposure a card in them settles, and the display codes of the parts a judge asks for."""
 
 from collections.abc import Callable, Iterable
-from functools import cache, partial
+from functools import partial
 from itertools import starmap
 import math
 from pathlib import Path
@@ -10,14 +10,13 @@ from expression import Ok
 import msgspec
 import numpy
 from numpy.typing import NDArray
-import OpenImageIO
 
-from rasm.mahak.subjects.captures import Capture, Captures, Evidence
+from rasm.mahak.subjects.captures import Capture, Captures, clip_of, Evidence
 from rasm.mahak.views.frames import Card, Frame, Side
 from rasm.rasters.color.colorimetry import srgb_eotf
 from rasm.rasters.files.buffers import reduced
 from rasm.rasters.files.clips import Clip
-from rasm.rasters.files.images import opened, read_display, write_codes
+from rasm.rasters.files.images import display_size, read_display, write_codes
 from rasm.records.faults import completed, Outcome
 from rasm.records.hashes import content_hash, file_hash
 from rasm.records.mappings import grouped
@@ -44,30 +43,19 @@ def acquired(side: Side, captures: Captures, /) -> Outcome[Evidence]:
     """Reads what the files of a manifest hold without keeping a picture: sizes, content, the times of a clip and the exposure a card settles.
 
     Returns:
-        One frame for each still and each picture of a clip. A capture that names a view and leaves out its form or elevation has those of the view.
+        One frame for each still and each picture of a clip. A capture that names a view and leaves out its form or elevation has those of the view, and captures of one view in one light that state no place count up in their order.
     """
 
-    def framed(capture: Capture, /) -> Outcome[tuple[tuple[Frame, Path], ...]]:
+    def framed(capture: Capture, place: int, /) -> Outcome[tuple[tuple[Frame, Path], ...]]:
         path = Path(capture.file)
         shot = capture.view.shot if capture.view is not None else None
-        frame = Frame(
-            side=side,
-            specimen=capture.specimen or captures.provenance.specimen,
-            view=capture.view,
-            light=capture.light,
-            rig=capture.rig,
-            channel=capture.channel,
-            setting=capture.setting,
-            place=capture.place,
-            index=capture.index,
-            time=capture.index / capture.rate if capture.time is None and capture.index is not None and capture.rate is not None else capture.time,
-            rate=capture.rate,
-            form=capture.form or (shot.form if shot is not None else None),
-            width=capture.width,
-            elevation=capture.elevation if capture.elevation is not None or shot is None else shot.elevation,
-            distance=capture.distance,
-            thickness=capture.thickness,
-            origin=capture.origin,
+        stated = msgspec.convert({**msgspec.structs.asdict(capture), "side": side, "place": place}, Frame)
+        frame = msgspec.structs.replace(
+            stated,
+            specimen=stated.specimen or captures.provenance.specimen,
+            time=stated.index / stated.rate if stated.time is None and stated.index is not None and stated.rate is not None else stated.time,
+            form=stated.form if stated.form is not None or shot is None else shot.form,
+            elevation=stated.elevation if stated.elevation is not None or shot is None else shot.elevation,
         )
 
         def lit(held: Frame, /) -> Outcome[Frame]:
@@ -86,7 +74,9 @@ def acquired(side: Side, captures: Captures, /) -> Outcome[Evidence]:
                     index=index,
                     time=start + time,
                     rate=rate,
-                    width=None if capture.width is None else capture.width * (1.0 if shot is None else shot.closing(time)),
+                    width=None
+                    if capture.width is None
+                    else capture.width * (1.0 if shot is None else shot.closing(time / (clip.times[-1] or 1.0), capture.closes / capture.width if capture.closes is not None else None)),
                     columns=clip.size[0],
                     rows=clip.size[1],
                     resolution=min(clip.size),
@@ -94,12 +84,14 @@ def acquired(side: Side, captures: Captures, /) -> Outcome[Evidence]:
                 for index, (time, digest) in enumerate(zip(clip.times, clip.hashes, strict=True))
             )
 
-        frames = clip_of(path).map(moving) if path.suffix.lower() in Clip.suffixes else opened(path, lambda image: Ok(still(upright(image.spec()))))
+        frames = clip_of(path).map(moving) if path.suffix.lower() in Clip.suffixes else display_size(path).map(still)
         return frames.bind(lambda held: completed(map(lit, held[:1])).map(lambda first: tuple(msgspec.structs.replace(item, white=first[0].white) for item in held))).bind(
             lambda held: file_hash(path).map(lambda digest: tuple((msgspec.structs.replace(item, source=digest.hex(), content=item.content or digest.hex()), path) for item in held))
         )
 
-    return completed(map(framed, captures.captures)).map(
+    alike = grouped(((capture.view, capture.light, capture.channel, capture.setting, capture.index, capture.time), at) for at, capture in enumerate(captures.captures) if capture.place is None)
+    counted = {at: place for group in alike.values() for place, at in enumerate(group)}
+    return completed(framed(capture, capture.place if capture.place is not None else counted[at]) for at, capture in enumerate(captures.captures)).map(
         lambda groups: Evidence(
             frames=tuple(pair for group in groups for pair in group),
             identity=content_hash(Captures, sorted({frame.source for group in groups for frame, _ in group})).hex(),
@@ -107,17 +99,6 @@ def acquired(side: Side, captures: Captures, /) -> Outcome[Evidence]:
             captures=captures.captures,
         )
     )
-
-
-def upright(spec: OpenImageIO.ImageSpec, /) -> tuple[int, int]:
-    """Columns and rows of a picture as a viewer turns it."""
-    return (spec.width, spec.height) if spec.get_int_attribute("Orientation", 1) < 5 else (spec.height, spec.width)
-
-
-@cache
-def clip_of(path: Path, /) -> Outcome[Clip]:
-    """Reads the times and hashes of a clip once a run."""
-    return Clip.read(path)
 
 
 def measured(path: Path, card: Card, /) -> Outcome[tuple[float, float, float] | None]:

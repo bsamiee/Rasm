@@ -1,7 +1,7 @@
 [
     {
         "name": "metal-panel",
-        "title": "Peeling Painted Metal Panel Wall, White_9946_Poliigon",
+        "reference": "Peeling Painted Metal Panel Wall, White_9946_Poliigon",
         "width": 2.5,
         "missing": "Screws that rust through the paint: the rim of a screw is not in the edge a front reads",
         "formed": [
@@ -71,7 +71,7 @@
     },
     {
         "name": "multi-coat-plaster",
-        "title": "Peeling Multi-Coat Painted Plaster, Cream_12249_Poliigon",
+        "reference": "Peeling Multi-Coat Painted Plaster, Cream_12249_Poliigon",
         "width": 2.5,
         "missing": "A band of the wall where every coat failed further than below it",
         "formed": [
@@ -185,7 +185,7 @@
     },
     {
         "name": "concrete-ceiling",
-        "title": "Weathered Peeling Paint Concrete Ceiling, Grey_12128_Poliigon",
+        "reference": "Weathered Peeling Paint Concrete Ceiling, Grey_12128_Poliigon",
         "width": 2.5,
         "missing": "Cover spalled in lines along the bars, with the rusted bars in the bottom of the groove",
         "formed": [
@@ -215,7 +215,7 @@
     },
     {
         "name": "wood-board",
-        "title": "Peeling Paint Oak Wood Board, Brown_11269_Poliigon",
+        "reference": "Peeling Paint Oak Wood Board, Brown_11269_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_timber", "base": "larch_fence" },
@@ -256,7 +256,7 @@
     },
     {
         "name": "wood-wall",
-        "title": "Peeling Painted Wood Wall_10005_Poliigon",
+        "reference": "Peeling Painted Wood Wall_10005_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_timber", "base": "larch_fence", "boards": { "size": [1.05, 0.092], "joint": [0.002, 0.004] } },

@@ -1,7 +1,7 @@
 [
     {
         "name": "cast",
-        "title": "Cast Silver Metal_13363_Poliigon",
+        "reference": "Cast Silver Metal_13363_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "silver" },

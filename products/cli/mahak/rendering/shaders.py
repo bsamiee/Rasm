@@ -54,7 +54,7 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def run(self, *command: str | Path) -> Outcome[bytes]:
         """Runs one tool on the source, in the shell of its checkout where this one has no compiler, and returns what it printed or the last lines of what it refused."""
-        enter, place = ((), self.folder) if shutil.which("clang") else (("flakenv", "exec", "--", "env", f"--chdir={self.folder}"), self.source)
+        enter, place = ((), self.folder) if shutil.which("clang") is not None else (("flakenv", "exec", "--", "env", f"--chdir={self.folder}"), self.source)
         done = subprocess.run((*enter, *command), cwd=place, capture_output=True, check=False)
         return Ok(done.stdout) if done.returncode == 0 else Error(Fault.of(Reason.INVALID, "design", done.stderr.decode(errors="replace").strip()[-600:]))
 
@@ -92,8 +92,8 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
     match records:
         case {"material_weathering": _}:
             return Error(Fault.of(Reason.OUTSIDE, "a design drawn on a processor", "weathering, which reads neighboring texels", member="pointwise stages"))
-        case _ if design.files or design.document.fields:
-            return Error(Fault.of(Reason.OUTSIDE, "a design drawn on a processor", "fields or pictures", member="stages alone"))
+        case _ if design.document.fields:
+            return Error(Fault.of(Reason.OUTSIDE, "a design drawn on a processor", "fields", member="stages alone"))
         case _ if strangers:
             return Error(Fault.of(Reason.ABSENT, "the material library", member=f"stage {', '.join(sorted(strangers))}"))
         case _:

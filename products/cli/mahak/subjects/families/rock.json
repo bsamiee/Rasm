@@ -1,8 +1,8 @@
 [
-    { "name": "sandstone-cliff", "title": "Eroded Sandstone Cliff_13497_Poliigon", "width": 24.0, "formed": [{ "stage": "material_granular", "base": "cliff" }] },
+    { "name": "sandstone-cliff", "reference": "Eroded Sandstone Cliff_13497_Poliigon", "width": 24.0, "formed": [{ "stage": "material_granular", "base": "cliff" }] },
     {
         "name": "polyhaven-rock-face-03",
-        "title": "Rock Face 03_Poly Haven",
+        "reference": "Rock Face 03_Poly Haven",
         "formed": [
             { "stage": "material_granular", "base": "ironstone" },
             { "stage": "material_rind", "base": "spalled" },
@@ -12,17 +12,17 @@
     },
     {
         "name": "polyhaven-sandstone-cracks",
-        "title": "Sandstone Cracks_Poly Haven",
+        "reference": "Sandstone Cracks_Poly Haven",
         "formed": [
             { "stage": "material_granular", "base": "sandstone" },
             { "stage": "material_rind", "base": "spalled" },
             { "stage": "material_fractures", "base": "weathering" }
         ]
     },
-    { "name": "volcanic-flow", "title": "Ashy Flowy Volcanic Rock_11472_Poliigon", "width": 2.5, "formed": [{ "stage": "material_lava", "base": "ropy" }] },
+    { "name": "volcanic-flow", "reference": "Ashy Flowy Volcanic Rock_11472_Poliigon", "width": 2.5, "formed": [{ "stage": "material_lava", "base": "ropy" }] },
     {
         "name": "ironstone",
-        "title": "Ironstone Bedrock_12161_Poliigon",
+        "reference": "Ironstone Bedrock_12161_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_granular", "base": "ironstone" },
@@ -32,7 +32,7 @@
     },
     {
         "name": "polyhaven-lichen-rock",
-        "title": "Lichen Rock_Poly Haven",
+        "reference": "Lichen Rock_Poly Haven",
         "width": 2.0,
         "formed": [
             { "stage": "material_granular", "base": "ironstone", "bed": { "body": { "color": [0.045, 0.024, 0.018] }, "grain": 0.02 } },
@@ -42,7 +42,7 @@
     },
     {
         "name": "polyhaven-mossy-rock",
-        "title": "Mossy Rock_Poly Haven",
+        "reference": "Mossy Rock_Poly Haven",
         "formed": [
             { "stage": "material_granular", "base": "basalt", "bed": { "body": { "color": [0.17, 0.17, 0.16] } } },
             { "stage": "material_rind", "base": "spalled" },
@@ -52,7 +52,7 @@
     },
     {
         "name": "polyhaven-rock-pitted-mossy",
-        "title": "Rock Pitted Mossy_Poly Haven",
+        "reference": "Rock Pitted Mossy_Poly Haven",
         "width": 1.0,
         "formed": [
             { "stage": "material_granular", "base": "sandstone", "bed": { "body": { "color": [0.58, 0.34, 0.2] } } },

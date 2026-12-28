@@ -151,7 +151,7 @@ async def draw(
             return
         case _:
             frames = tuple(framed(across, lamp, pixels=pixels, thickness=thickness, backdrop=backdrop) for across, lamp in product(dict.fromkeys(width), dict.fromkeys(light)))
-    catalog = Catalog(library=tuple(folder.expanduser() for folder in library), presets=source is not None)
+    catalog = Catalog(cache=platformdirs.user_cache_path("mahak"), library=tuple(folder.expanduser() for folder in library), presets=source is not None)
 
     def ready() -> tuple[Outcome[Sheet], ...]:
         with nullcontext() if source is None else shaders.shaders(source, revision) as snapshot:

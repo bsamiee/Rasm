@@ -1,7 +1,7 @@
 [
     {
         "name": "reindeer-lichen",
-        "title": "Grey Reindeer Lichen_Textures",
+        "reference": "Grey Reindeer Lichen_Textures",
         "width": 1.0,
         "formed": [
             { "stage": "material_soil", "base": "loose_earth" },
@@ -10,7 +10,7 @@
     },
     {
         "name": "forest-carpet",
-        "title": "Moss Forest Ground_Textures",
+        "reference": "Moss Forest Ground_Textures",
         "width": 1.0,
         "formed": [
             { "stage": "material_soil", "base": "trodden_clay" },
@@ -19,7 +19,7 @@
     },
     {
         "name": "cobblestone",
-        "title": "Mossy Cobblestone Ground_11445_Poliigon",
+        "reference": "Mossy Cobblestone Ground_11445_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -51,7 +51,7 @@
     },
     {
         "name": "concrete-wall",
-        "title": "Mossy Concrete Wall_12393_Poliigon",
+        "reference": "Mossy Concrete Wall_12393_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_concrete", "base": "steel_formed" },
@@ -61,7 +61,7 @@
     },
     {
         "name": "grassy-field",
-        "title": "Mossy Grassy Field Ground_12588_Poliigon",
+        "reference": "Mossy Grassy Field Ground_12588_Poliigon",
         "width": 24.0,
         "formed": [
             { "stage": "material_soil", "base": "trodden_clay" },

@@ -1,7 +1,7 @@
 [
     {
         "name": "etched-cream",
-        "title": "Etched Ceramic Tile, Cream_12324_Poliigon",
+        "reference": "Etched Ceramic Tile, Cream_12324_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [0.272, 0.203], "joint": [0.006, 0.006], "depth": 0.003, "cell": "running", "scatter": [0.05, 0], "tolerance": "machined", "edge": "eased", "cut": [1, 1, 1] },
@@ -10,23 +10,23 @@
             { "stage": "material_pointing", "base": "cement", "mortar": { "body": { "color": [0.36, 0.27, 0.17] } }, "joint": { "recess": 0.001 } }
         ]
     },
-    { "name": "talavera-blue", "title": "Talavera Ceramic Glossy Tile, Blue_13738_Poliigon", "width": 2.5, "formed": [{ "stage": "material_glazed_tile", "base": "talavera_interlace" }] },
-    { "name": "talavera-relief", "title": "Talavera Relief Ceramic Tile_13529_Poliigon", "width": 2.5, "formed": [{ "stage": "material_glazed_tile", "base": "talavera_marigold" }] },
+    { "name": "talavera-blue", "reference": "Talavera Ceramic Glossy Tile, Blue_13738_Poliigon", "width": 2.5, "formed": [{ "stage": "material_glazed_tile", "base": "talavera_interlace" }] },
+    { "name": "talavera-relief", "reference": "Talavera Relief Ceramic Tile_13529_Poliigon", "width": 2.5, "formed": [{ "stage": "material_glazed_tile", "base": "talavera_marigold" }] },
     {
         "name": "fishscale-gloss",
-        "title": "Fishscale Ceramic Glossy Tile_13886_Poliigon",
+        "reference": "Fishscale Ceramic Glossy Tile_13886_Poliigon",
         "width": 2.5,
         "formed": [{ "stage": "material_glazed_tile", "base": "clear", "glaze": { "melt": { "film": { "colorants": [{ "pigment": { "color": [0.235, 0.22, 0.235] }, "share": 1 }], "roughness": 0.37 } } }, "units": { "size": [0.076, 0.1765], "joint": [0.002, 0.002], "cell": "fishscale" } }]
     },
     {
         "name": "polyhaven-marble-mosaic-tiles",
-        "title": "Marble Mosaic Tiles_Poly Haven",
+        "reference": "Marble Mosaic Tiles_Poly Haven",
         "width": 1.6,
         "formed": [{ "stage": "material_terrazzo", "base": "palladiana", "layout": { "size": [0.194, 0.194], "joint": [0.006, 0.006], "depth": 0.003, "cell": "checker" }, "binder": { "color": [0.36, 0.22, 0.12] }, "alternate": [0.11, 0.055, 0.045], "alternation": 1 }]
     },
     {
         "name": "ambientcg-tiles-119",
-        "title": "Tiles 119_ambientCG",
+        "reference": "Tiles 119_ambientCG",
         "width": 0.7,
         "formed": [
             { "stage": "material_glazed_tile", "base": "clear", "glaze": { "melt": { "film": { "colorants": [{ "pigment": { "color": [0.6, 0.72, 0.56] }, "share": 1 }], "roughness": 0.04 } } }, "units": { "size": [0.0485, 0.0485], "joint": [0.0015, 0.0015], "cell": "penny_dotted" } },
@@ -35,7 +35,7 @@
     },
     {
         "name": "ceramic-gloss-stack",
-        "title": "Elongated Vertical Stack Bond Ceramic Glossy Tile_14247_Poliigon",
+        "reference": "Elongated Vertical Stack Bond Ceramic Glossy Tile_14247_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_glazed_tile", "base": "clear", "glaze": { "melt": { "film": { "colorants": [{ "pigment": { "color": [0.125, 0.202, 0.22] }, "share": 1 }], "roughness": 0.4 } } }, "units": { "size": [0.081, 0.354], "joint": [0.002, 0.002], "cell": "stack" } },
@@ -44,7 +44,7 @@
     },
     {
         "name": "ceramic-gloss-rectangular",
-        "title": "Rectangular Ceramic Glossy Tile_14244_Poliigon",
+        "reference": "Rectangular Ceramic Glossy Tile_14244_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_glazed_tile", "base": "clear", "glaze": { "melt": { "film": { "colorants": [{ "pigment": { "color": [0.136, 0.049, 0.058] }, "share": 1 }], "roughness": 0.4 } } }, "units": { "size": [0.081, 0.354], "joint": [0.002, 0.002], "cell": "stack" } },
@@ -53,7 +53,7 @@
     },
     {
         "name": "matte-teal",
-        "title": "Rectangular Matte Ceramic Tile, Teal Blue_11282_Poliigon",
+        "reference": "Rectangular Matte Ceramic Tile, Teal Blue_11282_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -68,7 +68,7 @@
     },
     {
         "name": "polyhaven-tiled-floor-001",
-        "title": "Tiled Floor 001_Poly Haven",
+        "reference": "Tiled Floor 001_Poly Haven",
         "width": 1.5,
         "formed": [
             { "stage": "material_units", "base": "hexagon_pavers", "turns": 4, "size": [0.296, 0.296], "joint": [0.004, 0.004], "depth": 0.004, "cell": "stack", "tolerance": "machined", "edge": "eased", "cut": [4, 4, 4] },
@@ -78,7 +78,7 @@
     },
     {
         "name": "ambientcg-tiles-107",
-        "title": "Tiles 107_ambientCG",
+        "reference": "Tiles 107_ambientCG",
         "width": 1.2,
         "formed": [
             {
@@ -92,7 +92,7 @@
     },
     {
         "name": "polyhaven-worn-tile-floor",
-        "title": "Worn Tile Floor_Poly Haven",
+        "reference": "Worn Tile Floor_Poly Haven",
         "width": 1.2,
         "formed": [
             { "stage": "material_units", "base": "hexagon_pavers", "turns": 4, "size": [0.293, 0.293], "joint": [0.007, 0.007], "depth": 0.006, "cell": "stack", "tolerance": "molded", "edge": "worn", "cut": [4, 4, 4] },
@@ -103,7 +103,7 @@
     },
     {
         "name": "glazed-terracotta-circular",
-        "title": "Circular Glazed Terracotta Tile, White_13797_Poliigon",
+        "reference": "Circular Glazed Terracotta Tile, White_13797_Poliigon",
         "width": 2.5,
         "formed": [
             {

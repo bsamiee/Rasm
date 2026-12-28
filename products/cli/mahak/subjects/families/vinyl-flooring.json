@@ -1,7 +1,7 @@
 [
     {
         "name": "polyhaven-linoleum-brown",
-        "title": "Linoleum Brown_Poly Haven",
+        "reference": "Linoleum Brown_Poly Haven",
         "width": 2.0,
         "formed": [
             {
@@ -24,7 +24,7 @@
     },
     {
         "name": "polyhaven-old-linoleum-flooring-01",
-        "title": "Old Linoleum Flooring 01_Poly Haven",
+        "reference": "Old Linoleum Flooring 01_Poly Haven",
         "width": 1.9900001287460327,
         "formed": [
             { "stage": "material_units", "base": "wall_tile", "size": [0.166, 0.166], "joint": [0.0015, 0.0015], "depth": 0.0002, "cell": "octagon", "tolerance": { "thickness": 0.0 } },

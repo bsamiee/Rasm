@@ -1,7 +1,7 @@
 [
     {
         "name": "polyhaven-clay-roof-tiles-02",
-        "title": "Clay Roof Tiles 02_Poly Haven",
+        "reference": "Clay Roof Tiles 02_Poly Haven",
         "width": 4.5,
         "formed": [
             { "stage": "material_units", "base": "barrel_tiles", "size": [0.163, 0.36] },
@@ -12,7 +12,7 @@
     },
     {
         "name": "polyhaven-grey-roof-tiles",
-        "title": "Grey Roof Tiles_Poly Haven",
+        "reference": "Grey Roof Tiles_Poly Haven",
         "width": 3.4,
         "formed": [
             { "stage": "material_units", "base": "pantiles", "size": [0.21, 0.34] },
@@ -23,7 +23,7 @@
     },
     {
         "name": "polyhaven-reed-roof-04",
-        "title": "Reed Roof 04_Poly Haven",
+        "reference": "Reed Roof 04_Poly Haven",
         "width": 3,
         "formed": [
             {

@@ -1,9 +1,9 @@
 [
-    { "name": "dimpled", "title": "Dimpled Plastic_8469_Poliigon", "width": 0.3, "formed": [{ "stage": "material_molded", "base": "polyethylene_dimpled", "body": { "color": [0.016, 0.016, 0.016], "roughness": 0.3 } }] },
-    { "name": "dry-blast-mold", "title": "Dry Blast Mold Plastic, Black_7495_Poliigon", "width": 0.3, "formed": [{ "stage": "material_molded", "base": "abs_eroded", "body": { "color": [0.057, 0.057, 0.056] }, "erosion": "vdi_24" }] },
+    { "name": "dimpled", "reference": "Dimpled Plastic_8469_Poliigon", "width": 0.3, "formed": [{ "stage": "material_molded", "base": "polyethylene_dimpled", "body": { "color": [0.016, 0.016, 0.016], "roughness": 0.3 } }] },
+    { "name": "dry-blast-mold", "reference": "Dry Blast Mold Plastic, Black_7495_Poliigon", "width": 0.3, "formed": [{ "stage": "material_molded", "base": "abs_eroded", "body": { "color": [0.057, 0.057, 0.056] }, "erosion": "vdi_24" }] },
     {
         "name": "ambientcg-plastic-010",
-        "title": "Plastic 010_ambientCG",
+        "reference": "Plastic 010_ambientCG",
         "width": 0.3,
         "formed": [
             {
@@ -17,12 +17,12 @@
             }
         ]
     },
-    { "name": "ambientcg-sponge-001", "title": "Sponge 001_ambientCG", "width": 0.1, "formed": [{ "stage": "material_molded", "base": "sponge", "body": { "color": [0.459, 0.268, 0.018] } }] },
-    { "name": "abs-worn", "title": "Worn ABS Plastic, Gray_7486_Poliigon", "width": 0.3, "formed": [{ "stage": "material_molded", "base": "abs_worn", "body": { "color": [0.387, 0.387, 0.387], "roughness": 0.2 } }] },
-    { "name": "padded-envelope", "title": "Padded Plastic Envelope Packaging_13201_Poliigon", "width": 0.3, "formed": [{ "stage": "material_molded", "base": "bubble_wrap", "body": { "color": [0.537, 0.513, 0.526] } }] },
+    { "name": "ambientcg-sponge-001", "reference": "Sponge 001_ambientCG", "width": 0.1, "formed": [{ "stage": "material_molded", "base": "sponge", "body": { "color": [0.459, 0.268, 0.018] } }] },
+    { "name": "abs-worn", "reference": "Worn ABS Plastic, Gray_7486_Poliigon", "width": 0.3, "formed": [{ "stage": "material_molded", "base": "abs_worn", "body": { "color": [0.387, 0.387, 0.387], "roughness": 0.2 } }] },
+    { "name": "padded-envelope", "reference": "Padded Plastic Envelope Packaging_13201_Poliigon", "width": 0.3, "formed": [{ "stage": "material_molded", "base": "bubble_wrap", "body": { "color": [0.537, 0.513, 0.526] } }] },
     {
         "name": "polyhaven-polystyrene",
-        "title": "Polystyrene_Poly Haven",
+        "reference": "Polystyrene_Poly Haven",
         "width": 0.6,
         "formed": [
             {
@@ -35,7 +35,7 @@
     },
     {
         "name": "substance-quartz-acrylic-polymer",
-        "title": "Quartz Acrylic Polymer_Substance",
+        "reference": "Quartz Acrylic Polymer_Substance",
         "width": 0.2,
         "formed": [
             {

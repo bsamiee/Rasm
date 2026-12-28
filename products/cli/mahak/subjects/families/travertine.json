@@ -1,7 +1,7 @@
 [
     {
         "name": "honed-cladding",
-        "title": "Honed Travertine Large Format Wall Cladding, Cream_12119_Poliigon",
+        "reference": "Honed Travertine Large Format Wall Cladding, Cream_12119_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "wall_tile", "size": [0.5, 0.833], "joint": [0.001, 0.001], "depth": 0.002, "cell": "running", "cut": [1.6, 1.6, 1.6] },
@@ -28,7 +28,7 @@
     },
     {
         "name": "brown-polished",
-        "title": "Polished Travertine Stone Slab, Brown_13448_Poliigon",
+        "reference": "Polished Travertine Stone Slab, Brown_13448_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -46,7 +46,7 @@
     },
     {
         "name": "yellow-polished",
-        "title": "Polished Travertine Stone Slab_13452_Poliigon",
+        "reference": "Polished Travertine Stone Slab_13452_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -64,7 +64,7 @@
     },
     {
         "name": "ambientcg-travertine-009",
-        "title": "Travertine 009_ambientCG",
+        "reference": "Travertine 009_ambientCG",
         "formed": [
             {
                 "stage": "material_banded_stone",
@@ -88,7 +88,7 @@
     },
     {
         "name": "slab-vein-cut",
-        "title": "Travertine Slab 3_Textures",
+        "reference": "Travertine Slab 3_Textures",
         "width": 1.5,
         "formed": [
             {
@@ -106,7 +106,7 @@
     },
     {
         "name": "vein-cut-facade",
-        "title": "Vein Cut Travertine Stone Facade_13028_Poliigon",
+        "reference": "Vein Cut Travertine Stone Facade_13028_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "wall_tile", "size": [1.25, 1.12], "joint": [0.002, 0.002], "depth": 0.003, "cell": "running", "cut": [1.6, 1.6, 1.6], "tolerance": { "thickness": 0.0008 } },
@@ -125,7 +125,7 @@
     },
     {
         "name": "worn-tile",
-        "title": "Large Travertine Stone Tile Sidewalk_12395_Poliigon",
+        "reference": "Large Travertine Stone Tile Sidewalk_12395_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "wall_tile", "size": [0.62, 0.41], "joint": [0.005, 0.005], "depth": 0.006, "cell": "running", "cut": [1.6, 1.6, 1.6], "turns": 2, "edge": { "base": "eased", "breaks": { "share": 0.3, "size": 0.012, "slope": 0.3, "halvings": 2 } } },

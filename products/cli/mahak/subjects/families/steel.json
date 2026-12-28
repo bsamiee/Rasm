@@ -1,7 +1,7 @@
 [
     {
         "name": "brushed",
-        "title": "Brushed Steel Metal_13386_Poliigon",
+        "reference": "Brushed Steel Metal_13386_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "chromium" },
@@ -11,7 +11,7 @@
     },
     {
         "name": "crosshatched",
-        "title": "Crosshatched Steel Metal_13389_Poliigon",
+        "reference": "Crosshatched Steel Metal_13389_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "chromium" },
@@ -20,17 +20,17 @@
     },
     {
         "name": "riveted-plate-distressed",
-        "title": "Distressed Riveted Steel Plate, Dark Grey_12605_Poliigon",
+        "reference": "Distressed Riveted Steel Plate, Dark Grey_12605_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_profile", "base": "riveted_bands" },
             { "stage": "material_painted_metal", "base": "distressed_black" }
         ]
     },
-    { "name": "hammered", "title": "Hammered Steel_Textures", "width": 0.4, "formed": [{ "stage": "material_treated_metal", "base": "forged_steel" }] },
+    { "name": "hammered", "reference": "Hammered Steel_Textures", "width": 0.4, "formed": [{ "stage": "material_treated_metal", "base": "forged_steel" }] },
     {
         "name": "medieval-forged",
-        "title": "Medieval Metal 3_Textures",
+        "reference": "Medieval Metal 3_Textures",
         "width": 0.5,
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
@@ -41,17 +41,17 @@
     },
     {
         "name": "cast-pitted",
-        "title": "Pitted Cast Steel Metal_13388_Poliigon",
+        "reference": "Pitted Cast Steel Metal_13388_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "chromium" },
             { "stage": "material_finish", "base": "cast_pitted" }
         ]
     },
-    { "name": "polished", "title": "Polished Steel Metal_13390_Poliigon", "width": 0.3, "formed": [{ "stage": "material_metal", "base": "plated_chromium" }] },
+    { "name": "polished", "reference": "Polished Steel Metal_13390_Poliigon", "width": 0.3, "formed": [{ "stage": "material_metal", "base": "plated_chromium" }] },
     {
         "name": "sandblasted",
-        "title": "Sandblasted Steel Metal_13392_Poliigon",
+        "reference": "Sandblasted Steel Metal_13392_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "chromium" },
@@ -60,7 +60,7 @@
     },
     {
         "name": "scratched-polished",
-        "title": "Scratched Polished Steel Metal_13391_Poliigon",
+        "reference": "Scratched Polished Steel Metal_13391_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "chromium" },

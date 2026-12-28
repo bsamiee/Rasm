@@ -1,7 +1,7 @@
 [
     {
         "name": "polyhaven-japanese-stone-wall",
-        "title": "Japanese Stone Wall_Poly Haven",
+        "reference": "Japanese Stone Wall_Poly Haven",
         "width": 2.0,
         "formed": [
             {
@@ -15,7 +15,7 @@
     },
     {
         "name": "rubble-lichen",
-        "title": "Lichen Spotted Rubble Stone Wall, Beige_12148_Poliigon",
+        "reference": "Lichen Spotted Rubble Stone Wall, Beige_12148_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -30,7 +30,7 @@
     },
     {
         "name": "polyhaven-rock-wall-08",
-        "title": "Rock Wall 08_Poly Haven",
+        "reference": "Rock Wall 08_Poly Haven",
         "width": 2.2,
         "formed": [
             {
@@ -44,7 +44,7 @@
     },
     {
         "name": "polyhaven-rustic-stone-wall-02",
-        "title": "Rustic Stone Wall 02_Poly Haven",
+        "reference": "Rustic Stone Wall 02_Poly Haven",
         "width": 2.0,
         "formed": [
             {
@@ -58,19 +58,19 @@
     },
     {
         "name": "rubble-scan",
-        "title": "Stone Wall 41_Textures",
+        "reference": "Stone Wall 41_Textures",
         "width": 2.0,
         "formed": [{ "stage": "material_rubble", "base": "limestone", "units": { "size": [0.21, 0.066], "joint": [0.03, 0.034] }, "stone": { "bed": { "body": { "color": [0.34, 0.27, 0.215] } } }, "pointing": { "base": "lime", "mortar": { "body": { "color": [0.2, 0.13, 0.082] } }, "joint": { "recess": 0.004 } } }]
     },
     {
         "name": "rubble-mortared",
-        "title": "Thick Mortar On Weathered Rubble Stone Wall_11966_Poliigon",
+        "reference": "Thick Mortar On Weathered Rubble Stone Wall_11966_Poliigon",
         "width": 2.5,
         "formed": [{ "stage": "material_rubble", "base": "sandstone", "units": { "size": [0.4, 0.36], "joint": [0.03, 0.03] }, "stone": { "bed": { "body": { "color": [0.32, 0.2, 0.1] } } }, "pointing": { "base": "cement", "mortar": { "body": { "color": [0.26, 0.25, 0.22] } }, "joint": "beaded" } }]
     },
     {
         "name": "rubble-weathered",
-        "title": "Weathered Rubble Stone Wall_12156_Poliigon",
+        "reference": "Weathered Rubble Stone Wall_12156_Poliigon",
         "width": 2.5,
         "formed": [
             {

@@ -1,7 +1,7 @@
 [
     {
         "name": "concrete-tile",
-        "title": "Interlocking Concrete Roof Tile, Warm Gray_11991_Poliigon",
+        "reference": "Interlocking Concrete Roof Tile, Warm Gray_11991_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "plain_tiles", "size": [0.36, 0.415], "crown": "ribbed" },
@@ -10,7 +10,7 @@
     },
     {
         "name": "terracotta-tiles",
-        "title": "Roofing Terracotta 2_Textures",
+        "reference": "Roofing Terracotta 2_Textures",
         "width": 2.0,
         "formed": [
             { "stage": "material_units", "base": "plain_tiles", "size": [0.166, 0.334] },
@@ -20,7 +20,7 @@
     },
     {
         "name": "polyhaven-bitumen",
-        "title": "Bitumen_Poly Haven",
+        "reference": "Bitumen_Poly Haven",
         "width": 19.999996185302734,
         "formed": [
             { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [20, 6.6], "joint": [0, 0.02], "depth": 0.004, "cell": "stack", "tolerance": "floor", "edge": "eased" },
@@ -28,10 +28,10 @@
             { "stage": "material_application", "base": "roller" }
         ]
     },
-    { "name": "ambientcg-solar-panel-003", "title": "Solar Panel 003_ambientCG", "width": 1.3, "formed": [{ "stage": "material_photovoltaic", "base": "monocrystalline" }] },
+    { "name": "ambientcg-solar-panel-003", "reference": "Solar Panel 003_ambientCG", "width": 1.3, "formed": [{ "stage": "material_photovoltaic", "base": "monocrystalline" }] },
     {
         "name": "asphalt-shingle",
-        "title": "Weathered Asphalt Shingle Roofing, Warm Grey_11967_Poliigon",
+        "reference": "Weathered Asphalt Shingle Roofing, Warm Grey_11967_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [0.5, 0.312], "joint": [0.004, 0], "depth": 0.005, "cell": "running", "lap": [0, 0.02], "tolerance": "machined", "edge": { "base": "chamfered", "corner": 0.05 } },
@@ -40,7 +40,7 @@
     },
     {
         "name": "slate",
-        "title": "Slate Roofing 1_Textures",
+        "reference": "Slate Roofing 1_Textures",
         "width": 1.5,
         "formed": [
             { "stage": "material_units", "base": "slates", "size": [0.215, 0.32] },
@@ -51,7 +51,7 @@
     },
     {
         "name": "thatch-reed",
-        "title": "Norfolk Reed Thatched Roof_10910_Poliigon",
+        "reference": "Norfolk Reed Thatched Roof_10910_Poliigon",
         "width": 2.5,
         "formed": [
             {
@@ -73,7 +73,7 @@
     },
     {
         "name": "wood-shakes-mossy",
-        "title": "Mossy Shakes Wood Roofing_10415_Poliigon",
+        "reference": "Mossy Shakes Wood Roofing_10415_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_timber", "base": "cedar", "greying": "silver", "boards": { "size": [0.1, 0.622], "joint": [0.003, 0], "depth": 0.012, "cell": "stack", "lap": [0, 0.03], "scatter": [0.3, 0.01] } },
@@ -83,7 +83,7 @@
     },
     {
         "name": "wood-shingle-riven",
-        "title": "Weathered Riven Wood Shingle Roofing, Silver Grey_9236_Poliigon",
+        "reference": "Weathered Riven Wood Shingle Roofing, Silver Grey_9236_Poliigon",
         "width": 2.5,
         "formed": [{ "stage": "material_timber", "base": "larch_silvered", "boards": { "size": [0.05, 0.227], "joint": [0.002, 0], "depth": 0.008, "cell": "stack", "lap": [0, 0.03], "scatter": [0.35, 0.03] } }]
     }

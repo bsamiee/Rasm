@@ -1,7 +1,7 @@
 [
     {
         "name": "polyhaven-brown-leather",
-        "title": "Brown Leather_Poly Haven",
+        "reference": "Brown Leather_Poly Haven",
         "width": 0.3,
         "formed": [
             {
@@ -15,7 +15,7 @@
     },
     {
         "name": "substance-calfskin-leather-mariposa-emboss",
-        "title": "Calfskin Leather Mariposa Emboss_Substance",
+        "reference": "Calfskin Leather Mariposa Emboss_Substance",
         "width": 0.3,
         "missing": "The drawing itself. material_layer over the same hide presses it with a picture as its area and a thickness of -0.0004, which a chain has no words for",
         "formed": [
@@ -28,10 +28,10 @@
             }
         ]
     },
-    { "name": "distressed-amber", "title": "Distressed Leather, Amber_9245_Poliigon", "width": 0.3, "formed": [{ "stage": "material_leather", "base": "distressed", "dye": { "color": [0.364, 0.063, 0.0281], "depth": 1.0, "absorption": 0.25, "mottling": 0.35, "reach": 0.03 } }] },
+    { "name": "distressed-amber", "reference": "Distressed Leather, Amber_9245_Poliigon", "width": 0.3, "formed": [{ "stage": "material_leather", "base": "distressed", "dye": { "color": [0.364, 0.063, 0.0281], "depth": 1.0, "absorption": 0.25, "mottling": 0.35, "reach": 0.03 } }] },
     {
         "name": "ambientcg-leather-030",
-        "title": "Leather 030_ambientCG",
+        "reference": "Leather 030_ambientCG",
         "width": 0.3,
         "formed": [
             {
@@ -46,7 +46,7 @@
     },
     {
         "name": "ambientcg-leather-037",
-        "title": "Leather 037_ambientCG",
+        "reference": "Leather 037_ambientCG",
         "width": 0.15,
         "formed": [
             {
@@ -60,7 +60,7 @@
     },
     {
         "name": "polyhaven-leather-red-02",
-        "title": "Leather Red 02_Poly Haven",
+        "reference": "Leather Red 02_Poly Haven",
         "width": 0.15,
         "formed": [
             {
@@ -74,13 +74,13 @@
     },
     {
         "name": "pebble-grain",
-        "title": "Pebble Grain Leather, Teal_9243_Poliigon",
+        "reference": "Pebble Grain Leather, Teal_9243_Poliigon",
         "width": 0.3,
         "formed": [{ "stage": "material_leather", "base": "pigmented", "dye": { "color": [0.00502, 0.0144, 0.0219], "depth": 1.0, "absorption": 0.25, "mottling": 0.03, "reach": 0.05 }, "finish": { "film": { "base": "patent", "thickness": 2e-5, "leveling": 0.0001, "roughness": 0.5 } } }]
     },
     {
         "name": "plain-closeup",
-        "title": "Plain Leather_Textures",
+        "reference": "Plain Leather_Textures",
         "width": 0.2,
         "formed": [
             {
@@ -94,13 +94,13 @@
     },
     {
         "name": "tanned-worn",
-        "title": "Worn Tanned Leather, Red Orange_9323_Poliigon",
+        "reference": "Worn Tanned Leather, Red Orange_9323_Poliigon",
         "width": 0.3,
         "formed": [{ "stage": "material_leather", "base": "waxed", "dye": { "color": [0.24, 0.0376, 0.0161], "depth": 1.0, "absorption": 0.25, "mottling": 0.45, "reach": 0.04 }, "dressing": { "load": 0.45, "rubbing": 0.6, "burnish": 0.3, "haze": 0.2 } }]
     },
     {
         "name": "wrinkled-top-grade",
-        "title": "Wrinkled Top Grade Leather, Brown_9247_Poliigon",
+        "reference": "Wrinkled Top Grade Leather, Brown_9247_Poliigon",
         "width": 0.3,
         "formed": [
             {
@@ -114,7 +114,7 @@
     },
     {
         "name": "flesh-side",
-        "title": "Leather Back Side_Textures",
+        "reference": "Leather Back Side_Textures",
         "width": 0.15,
         "formed": [
             {
@@ -132,5 +132,10 @@
             }
         ]
     },
-    { "name": "suede", "title": "Rough Suede Leather_9257_Poliigon", "width": 0.3, "formed": [{ "stage": "material_leather", "base": "aniline", "hide": "suede", "dye": { "color": [0.296, 0.107, 0.0745], "depth": 1.0, "absorption": 0.0, "mottling": 0.08, "reach": 0.05 }, "dressing": { "load": 0.0, "burnish": 0.0 } }] }
+    {
+        "name": "suede",
+        "reference": "Rough Suede Leather_9257_Poliigon",
+        "width": 0.3,
+        "formed": [{ "stage": "material_leather", "base": "aniline", "hide": "suede", "dye": { "color": [0.296, 0.107, 0.0745], "depth": 1.0, "absorption": 0.0, "mottling": 0.08, "reach": 0.05 }, "dressing": { "load": 0.0, "burnish": 0.0 } }]
+    }
 ]

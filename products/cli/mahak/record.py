@@ -16,7 +16,7 @@ from rasm.mahak.comparisons.pairs import Role
 from rasm.mahak.judges import certain, Judge, Judged, named, Place, told, unreliable
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, FLOOR, HALVES, overall, PASS, Severity, TRIALS, UNNAMED
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import Anchor, Provenance, Scale
+from rasm.mahak.subjects.captures import Anchor, Provenance
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.shots import CROP
 from rasm.records.faults import completed, Fault, Outcome, Reason
@@ -200,7 +200,6 @@ def grade(kit: Comparison, token: str, families: frozenset[str], judges: tuple[J
     provisional = (
         *(reason for applies, reason in requirements if applies),
         *kit.omitted,
-        *(f"{side} physical scale was {origin.scale}" for side, origin in kit.origins.items() if origin.scale is not Scale.STATED),
         *(f"{judged.judge} replaced: {judged.replaced}" for judged in judges if judged.replaced),
         *(f"{judged.judge} has no settled scale for {kit.medium}" for judged in counted if judged.judge not in known and comparison),
         *(f"{judged.judge} {issue}" for judged in judges for issue in judged.open),

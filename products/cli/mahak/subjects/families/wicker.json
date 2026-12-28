@@ -1,7 +1,7 @@
 [
     {
         "name": "bamboo-thin",
-        "title": "Thin Bamboo Wicker_Textures",
+        "reference": "Thin Bamboo Wicker_Textures",
         "width": 0.4,
         "formed": [
             {
@@ -16,7 +16,7 @@
     },
     {
         "name": "ambientcg-wicker-004",
-        "title": "Wicker 004_ambientCG",
+        "reference": "Wicker 004_ambientCG",
         "formed": [
             {
                 "stage": "material_plaiting",

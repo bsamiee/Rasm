@@ -9,7 +9,7 @@ import msgspec
 
 from rasm.mahak.views.lights import Light, Rig
 from rasm.mahak.views.shots import Channel, CROP, Form, View
-from rasm.records.fields import Unit
+from rasm.records.fields import Finite, NonNegative, Positive, Unit
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -29,42 +29,60 @@ class Card(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid
     file: str = ""
 
 
-class Frame(msgspec.Struct, frozen=True, kw_only=True):
-    """One picture at one pixel for each pixel a judge sees.
+class Scale(StrEnum):
+    """How the width of a picture is known: by a person, a file beside it or an instrument, from the lens and focus of its camera, or by nobody."""
 
-    A frame without a view stands beside the reference at the texel size of the coarser of both. `source` names the
-    content of the file it comes from, `content` that of the picture alone and `specimen` the thing it shows, which
-    all crops of one photograph share. `place` counts the places of one thing, `crop` the crops at full size from 1,
-    `index` the pictures of a clip and `time` its seconds.
+    STATED = auto()
+    ESTIMATED = auto()
+    ASSUMED = auto()
 
-    `width` is the meters its columns span, `distance` the meters from the camera to its middle and `thickness` those
-    light crosses in it. `backdrop` is the meters behind it at which a ruled grid stands for light to bend. `rig` states lamps that stand apart from those of its `light`. `white` is the linear Rec.709
-    a white surface square to the light reads, which holds both exposure and color balance. `bounds` is the part of
-    the source it shows, and `resolution` the pixels of the source its shorter side holds.
+
+class Conditions(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+    """What decides which pictures may stand beside each other, None for what nobody states.
+
+    `specimen` names the thing a picture shows, which all crops of one photograph share. `index` counts the pictures
+    of a clip, `time` its seconds and `slowdown` how many times slower than life it plays. `width` is the meters its columns span, as `scale` knows them, `distance` those
+    from the camera to its middle and `thickness` those light crosses in it. `elevation` is the camera's height above
+    the surface in degrees, and `rig` states lamps that stand apart from those of its `light`.
     """
 
-    side: Side
-    source: str = ""
-    content: str = ""
     specimen: str = ""
     view: View | None = None
     light: Light | None = None
     rig: Rig | None = None
     channel: Channel | None = None
-    setting: str = ""
+    setting: Annotated[str, msgspec.Meta(max_length=64, pattern=r"^[\w.-]*$")] = ""
+    index: int | None = None
+    time: NonNegative | None = None
+    rate: Positive | None = None
+    slowdown: Positive | None = 1.0
+    form: Form | None = None
+    width: Positive | None = None
+    scale: Scale = Scale.STATED
+    elevation: Annotated[float, msgspec.Meta(ge=-90, le=90)] | None = None
+    distance: Positive | None = None
+    thickness: Positive | None = None
+    origin: tuple[Finite, Finite] | None = None
+
+
+class Frame(Conditions, frozen=True, kw_only=True):
+    """One picture at one pixel for each pixel a judge sees.
+
+    A frame without a view stands beside the reference at the texel size of the coarser of both. `source` names the
+    content of the file it comes from and `content` that of the picture alone. `place` counts the places of one thing
+    and `crop` the crops at full size from 1. `backdrop` is the meters behind the thing at which a ruled grid stands
+    for light to bend. `white` is the linear Rec.709 a white surface square to the light reads, which holds both
+    exposure and color balance. `bounds` is the part of the source it shows, and `resolution` the pixels of the source
+    its shorter side holds.
+    """
+
+    side: Side
+    source: str = ""
+    content: str = ""
     place: int = 0
     crop: int = 0
-    index: int | None = None
-    time: float | None = None
-    rate: float | None = None
-    form: Form | None = None
-    width: float | None = None
-    elevation: float | None = None
-    distance: float | None = None
-    thickness: float | None = None
     backdrop: float | None = None
     white: tuple[float, float, float] | None = None
-    origin: tuple[float, float] | None = None
     columns: int = 0
     rows: int = 0
     resolution: int | None = None
@@ -209,9 +227,10 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def unsettled(self) -> tuple[str, ...]:
-        """What decides its look and neither its producer states nor its pixels settle: exposure and lamps under a light, and the distance of a camera that looks along the plane."""
+        """What decides its look and neither its producer states nor its pixels settle: a width nobody measured, exposure and lamps under a light, and the distance of a camera that looks along the plane."""
         lit = self.light is not None
         held = {
+            "width": self.width is not None and self.scale is not Scale.STATED,
             "exposure": lit and self.white is None,
             "lamps": self.light in {Light.SUN, Light.STUDIO, Light.RAKING} and self.rig is None,
             "camera distance": self.footprint > (self.span or 0.0) and self.distance is None,
@@ -228,7 +247,7 @@ def differences(first: Frame, second: Frame, /) -> tuple[str, ...]:
     def alike(left: float | None, right: float | None, /, *, share: float = 0.0, within: float = 0.0) -> bool:
         return left is right if left is None or right is None else math.isclose(left, right, rel_tol=share, abs_tol=within)
 
-    rigs, whites, distances = (first.rig, second.rig), (first.white, second.white), (first.distance, second.distance)
+    rigs, whites, distances, speeds = (first.rig, second.rig), (first.white, second.white), (first.distance, second.distance), (first.slowdown, second.slowdown)
     held = {
         "form": first.form is second.form,
         "elevation": alike(first.elevation, second.elevation, within=2.0),
@@ -238,6 +257,7 @@ def differences(first: Frame, second: Frame, /) -> tuple[str, ...]:
         "light": rigs[0] is None or rigs[1] is None or rigs[0].alike(rigs[1]),
         "exposure": whites[0] is None or whites[1] is None or all(alike(own, real, share=0.07) for own, real in zip(*whites, strict=True)),
         "cadence": alike(first.rate, second.rate, share=0.02),
+        "speed": None in speeds or alike(*speeds, share=0.05),
     }
     return tuple(name for name, same in held.items() if not same)
 
