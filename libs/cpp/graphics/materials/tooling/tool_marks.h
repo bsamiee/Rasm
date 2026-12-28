@@ -391,8 +391,12 @@ struct Tool_contact {
     auto bordered(const float reach) const -> Dual<2> {
         const float width = breadth / reach;
         const auto near = [&] {
-            const Dual<2> depth = min(max(-edge, 0.0F), breadth) / reach;
-            return (exp(-depth) + exp(depth - width)) / (1.0F + metal::exp(-width));
+            const Dual<2> inward = max(-edge, 0.0F);
+            const auto across = [&] {
+                const Dual<2> depth = min(inward, breadth);
+                return (exp(-depth / reach) + exp((depth - breadth) / reach)) / (1.0F + metal::exp(-width));
+            };
+            return breadth < FLT_MAX ? across() : exp(-inward / reach);
         };
         const auto mean = [&] { return Dual<2>(safe_div(2.0F * metal::precise::tanh(0.5F * width), width, 1.0F)); };
         return reach <= 0.0F || (distinct && edge.value == -FLT_MAX) ? Dual<2>() : distinct ? near() : mean();
@@ -874,11 +878,14 @@ inline auto material_tool_marks::scratched(const Tool_path& path, const float fi
         const Dual<2> bearing_down = load * grit.pressed(path) * metal::exp(metal::clamp(0.25F * bridging * met.crest, -sharpest, sharpest));
         const bool clad = choosing && !leveling && metal::isfinite(met.rind.value);
         const Dual<2> beneath = clad ? yielded(met.core) : own;
-        const Dual<2> pace = leveling || !choosing ? Dual<2>(1.0F) : mix(own / whole, 1.0F, met.bordered(bridging));
-        const auto passed = [&](const Dual<2> taken, const Dual<2> slowed) { return clad && taken.value > met.rind.value ? met.rind + (taken - met.rind) * slowed : taken; };
-        const Dual<2> given = (leveling ? load : bearing_down * whole / yielded(reference)) * depth();
-        const Dual<2> lowered = clad ? passed(given, beneath / whole) : given;
-        const Dual<2> sunk = clad ? passed(given * pace, beneath / (whole * pace)) : given * pace;
+        const Dual<2> blended = leveling || !choosing ? whole : mix(own, whole, met.bordered(bridging));
+        const Dual<2> given = (leveling ? load : bearing_down / yielded(reference)) * depth();
+        const auto passed = [&](const Dual<2> response) {
+            const Dual<2> taken = given * response;
+            return clad && taken.value > met.rind.value ? met.rind + (taken - met.rind) * (beneath / response) : taken;
+        };
+        const Dual<2> lowered = passed(whole);
+        const Dual<2> sunk = passed(blended);
         const bool through = clad && sunk.value > met.rind.value;
         const Dual<2> proud = leveling ? Dual<2>() : max((met.relief.height - met.relief.crest).without_unresolved_variance(), 0.0F);
         const Worked_relief resting = with<&Worked_relief::height>(met.relief, met.relief.height - proud);
