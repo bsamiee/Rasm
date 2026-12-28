@@ -416,9 +416,7 @@ inline auto material_fiber::operator()(const Dual<2> across, const Dual<2> along
 
 // --- [COMPOSITING]
 
-static inline auto plane_field(const Surface_location at, const Dual<2> field) -> Dual<2> {
-    return {field.value, raster_plane(at) * metric_relief(at, field).slope};
-}
+static inline auto plane_field(const Surface_location at, const Dual<2> field) -> Dual<2> { return {field.value, raster_plane(at) * metric_relief(at, field).slope}; }
 
 inline auto Cloth_sample::bedded(const Surface_state ground) const -> Surface_state {
     const float share = metal::saturate(cover);
