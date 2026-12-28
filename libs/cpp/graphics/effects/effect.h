@@ -447,11 +447,6 @@ template <typename Color>
     return varied(number.value, number.least, covered(number.coverage, at, color));
 }
 
-template <typename Color>
-[[gnu::always_inline]] static inline auto limit_amount(const shader_limit limit, const Site site, const Color color) -> float {
-    return limit.least == 1.0F || limit.mix == 0.0F ? limit.mix : varied(limit.mix, limit.least, covered(limit.coverage, site, color));
-}
-
 // --- [SCATTER]
 
 template <typename Color>

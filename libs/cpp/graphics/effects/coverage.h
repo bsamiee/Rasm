@@ -6,7 +6,6 @@
 #include <stdint.h>
 #endif
 
-#include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/parameter.h"
@@ -67,13 +66,6 @@ typedef struct shader_scatter {
     metal_scatter_parameters elements;
 } shader_scatter;
 
-typedef struct shader_limit {
-    shader_coverage coverage;
-    float mix;
-    Blending_parameters blending;
-    float least MEANING("Share of the effect that stays where the coverage ends");
-} shader_limit;
-
 typedef struct shader_luma_sampling {
     simd_uint2 grid;
     metal_pixel_encoding pixels;
@@ -101,7 +93,6 @@ static_assert(sizeof(shader_effect_frame) == 12U && alignof(shader_effect_frame)
 static_assert(sizeof(shader_coverage) == 48U && alignof(shader_coverage) == 16U);
 static_assert(sizeof(shader_varying) == 64U && alignof(shader_varying) == 16U);
 static_assert(sizeof(shader_scatter) == 496U && alignof(shader_scatter) == 16U);
-static_assert(sizeof(shader_limit) == 96U && alignof(shader_limit) == 16U);
 static_assert(sizeof(shader_luma_sampling) == 16U && alignof(shader_luma_sampling) == 8U);
 static_assert(sizeof(shader_luma_reduce_result) == 8U && alignof(shader_luma_reduce_result) == 4U);
 
@@ -112,25 +103,10 @@ static_assert(sizeof(shader_luma_reduce_result) == 8U && alignof(shader_luma_red
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-template <typename T>
-static inline auto interval_coverage(const T local, const T extent, const T footprint) -> T {
-    const T reciprocal = T(1.0F) / metal::max(footprint, T(FLT_MIN));
-    return metal::clamp(T(0.5F) + metal::min(local, extent - local) * reciprocal, T(0.0F), metal::saturate(extent * reciprocal));
-}
-
-static inline auto box_coverage(const float2 point, const float4 bounds, const float2 footprint) -> float {
-    const float2 overlap = interval_coverage(point - bounds.xy, bounds.zw, footprint);
-    return overlap.x * overlap.y;
-}
-
 static inline auto light_coverage(const shader_coverage field, const float4 color) -> float {
     const float level = srgb_encoded(float3(luminance(color))).x;
     const float2 inside = metal::saturate(1.0F + float2(level - field.shape.x, field.shape.y - level) / metal::max(field.feather, 1e-4F));
     const float2 eased = inside * inside * (3.0F - 2.0F * inside);
     return eased.x * eased.y;
-}
-
-static inline auto coverage_falloff(const float coverage, const float power) -> float {
-    return coverage <= 0.0F ? 0.0F : coverage >= 1.0F ? 1.0F : power == 1.0F ? coverage : metal::fast::powr(coverage, power);
 }
 #endif
