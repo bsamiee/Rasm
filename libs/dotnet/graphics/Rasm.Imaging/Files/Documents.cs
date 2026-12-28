@@ -82,7 +82,8 @@ internal static class Documents {
 
     [Description("Layers Photoshop keeps in a TIFF, each decoded at the first read of its pixels")]
     internal static IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>> Layers(ImageBytes bytes, string path)
-        => (from tiff in TiffFiles.Opened(PictureFile.Reader(bytes), path, "r")
+        => (from stream in use(() => PictureFile.Reader(bytes))
+            from tiff in TiffFiles.Opened(stream, path, "r")
             from directory in IO.lift(() => tiff.GetField(SourceField.Tag) is [_, var block] ? LayerData.Directory(block.GetBytes()) : Option<LayerDirectory>.None)
             from canvas in IO.lift(TiffFiles.Extent(tiff))
             from layers in IO.lift(directory.Traverse(held => held.Layered(canvas, TiffFiles.EncodingOf(tiff)).Map(layers => (held.Depth, Layers: layers))).As())

@@ -130,7 +130,8 @@ internal static class TiffFiles {
     }
 
     internal static IO<OpenedImage> Image(ImageBytes bytes, string path, int page)
-        => from tiff in Opened(PictureFile.Reader(bytes), path, "r", layered: false)
+        => from stream in use(() => PictureFile.Reader(bytes))
+           from tiff in Opened(stream, path, "r", layered: false)
            from placed in IO.lift(() => Fault.Unless(page is >= 0 and <= short.MaxValue && Placed(tiff, (short)page), ImagingReason.NoSamples, (path, page)))
            from recorded in IO.lift(() => page is 0 && Recorded(tiff))
            let finished = IO.lift(() => Finished(tiff, bytes, path, (short)page))
