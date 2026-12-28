@@ -104,8 +104,8 @@ inline auto material_lanes::passing(const Surface_location at, const float width
     const bool followed_on = reach > 0.0F;
     const float breadth = metal::sqrt(2.0F * ((followed_on ? 0.0F : wander * wander) + width * width / 12.0F));
     const auto trafficked = [&] {
-        const Lane_place way = placed(at, spacing, period);
-        const Lane_place place = followed_on ? way : with<&Lane_place::stray>(way, 0.0F);
+        const Lane_place drawn = placed(at, spacing, period);
+        const Lane_place place = followed_on ? drawn : with<&Lane_place::stray>(drawn, 0.0F);
         const Dual<2> near = place.seen(farthest * breadth + 0.5F * gauge);
         const Dual<2> busy = followed(place, farthest * breadth, Dual<2>(), [&](const Dual<2>& held, const Track_lane way) {
             const Dual<2> beside = gauge > 0.0F ? abs(way.across) - 0.5F * gauge : way.across;
