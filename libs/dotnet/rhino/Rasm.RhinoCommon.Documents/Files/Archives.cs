@@ -142,11 +142,11 @@ public static class Archives {
 
     // --- [WRITES]
 
-    public static IO<Unit> Write(File3dm model, FilePath path, Option<File3dmWriteOptions> options = default)
+    public static IO<Unit> Write(File3dm model, FilePath path, Option<File3dmWriteOptions> options = default, FileWriteMode mode = FileWriteMode.Overwrite)
         => FilePublication.WritePath(path, staged => OffThread(IO.lift(() =>
             model.WriteWithLog(staged, options.ValueUnsafe(), out string log)
                 ? Fin.Succ(unit)
-                : Fault.Of(RhinoReason.Unwritable, path, inner: Error.New(log)))), suffix: Some(ModelFormat.Extension), output: PathOutput.RelativeToFolder);
+                : Fault.Of(RhinoReason.Unwritable, path, inner: Error.New(log)))), mode, suffix: Some(ModelFormat.Extension), output: PathOutput.RelativeToFolder);
 
     public static IO<ReadOnlyMemory<byte>> Bytes(File3dm model, Option<File3dmWriteOptions> options = default)
         => IO.lift(() => Optional(model.ToByteArray(options.ValueUnsafe()))
@@ -157,17 +157,18 @@ public static class Archives {
         => OffThread(files.MapM(static file => file.Existing)
             .Bind(present => IO.lift(() => Calls.Each(present, (file, index) => Fault.Unless(model.EmbeddedFiles.Add(file), RhinoReason.Declined, file, index)).Map(static _ => unit))));
 
-    public static IO<Seq<FilePath>> Extract(File3dm model, FolderPath folder)
-        => OffThread(
-            from candidates in IO.lift(() => Conversions.Rows(model.EmbeddedFiles)
-                .Traverse(file => NamePart.From(Path.GetFileName(file.Filename.Replace('\\', Path.DirectorySeparatorChar)))
-                    .Bind(part => FilePath.From(Path.Join(folder.To(), part.To())))
-                    .Map(path => (File: file, Path: path)))
-                .As())
-            from rows in IO.lift(Conversions.Unique(candidates, static row => row.Path.To(), StringComparer.OrdinalIgnoreCase))
-            from directory in unless(rows.IsEmpty, IO.lift(() => ignore(Directory.CreateDirectory(folder)))).As()
-            from saved in IO.lift(() => Calls.Each(rows, static (row, index) => Fault.Unless(row.File.SaveToFile(row.Path), RhinoReason.Unwritable, row.Path, index)))
-            select rows.Map(static row => row.Path));
+    public static IO<Seq<FilePath>> Extract(File3dm model, FolderPath folder, FileWriteMode mode = FileWriteMode.Overwrite)
+        => from candidates in IO.lift(() => Conversions.Rows(model.EmbeddedFiles)
+               .Traverse(file => NamePart.From(Path.GetFileName(file.Filename.Replace('\\', Path.DirectorySeparatorChar)))
+                   .Bind(part => FilePath.From(Path.Join(folder.To(), part.To())))
+                   .Map(path => (File: file, Path: path)))
+               .As())
+           from rows in IO.lift(Conversions.Unique(candidates, static row => row.Path.To(), StringComparer.OrdinalIgnoreCase))
+           from saved in FilePublication.Together(
+               rows.Map<(FilePath Target, BlobSource Source)>(static row => (row.Path, new BlobSource.PathWriter(staged =>
+                   OffThread(IO.lift(() => Fault.Unless(row.File.SaveToFile(staged), RhinoReason.Unwritable, row.Path)))))).Strict(),
+               mode)
+           select rows.Map(static row => row.Path);
 
     // --- [READS]
 
