@@ -2,10 +2,10 @@
 
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
-from functools import partial
+from functools import cache, partial
 from itertools import batched, chain, product, starmap
 from pathlib import Path
-from typing import Final
+from typing import Final, get_args, Self
 
 import msgspec
 import numpy
@@ -13,8 +13,8 @@ import numpy
 from rasm.mahak.comparisons.comparison import Comparison
 from rasm.mahak.comparisons.pairs import degraded, Position, Role
 from rasm.mahak.comparisons.pictures import displayed, Request, shown
-from rasm.mahak.judging.responses import Assessment, Defect, Diagnosis, Judgment, Preference, Rating, Recognition
-from rasm.mahak.rubric.attributes import Attribute, Discrimination, Severity, tables
+from rasm.mahak.judging.responses import Assessment, Defect, Diagnosis, Difference, Judgment, Preference, Rating, Recognition
+from rasm.mahak.rubric.attributes import Attribute, Discrimination, tables
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.matching import RUN, RUNS
@@ -33,8 +33,8 @@ _RECOGNIZE: Final = (
 _PREFER: Final = (
     "Left and right show the same subject under the same conditions. Say in one sentence each what shows on the left and on the right. "
     "Then name the side you would rather have for its quality and coherence, or null if you want neither more. "
-    "Last, say which side is a photograph or recording of a real thing, and whether you could tell at once, after a look, or not at all. Both can be real and both can be made. "
-    "Write null and 'not at all' when you cannot tell."
+    f"Last, say which side is a photograph or recording of a real thing, and when you could tell: {', '.join(Discrimination)}. Both can be real and both can be made. "
+    f"Write null and '{Discrimination.NOT_AT_ALL}' when you cannot tell."
 )
 _ASSESS: Final = (
     "Pictures with the same number show the same place under the same conditions. A picture marked as reduced holds finer detail than it shows, so use it for what is visible from afar. All others are at full size.\n\n"
@@ -62,23 +62,33 @@ type Response = Recognition | Preference | Assessment | Diagnosis
 
 
 class Session[T: Response](msgspec.Struct, frozen=True, kw_only=True):
-    """One question to a judge who has seen nothing before it: its pictures by their neutral names, the form of its answer and, kept from the judge, the position of the candidate."""
+    """One question to a judge who has seen nothing before it: its pictures by their neutral names and the form of its answer.
 
-    name: str
+    Kept from the judge are the position of the candidate, the name of a picture spoiled on purpose and whether the
+    question has been asked before. `captions` say what each number shows, and `started` is the answer as far as the
+    question settles it, both for the page a person answers on.
+    """
+
     form: type[T]
     question: str
     pictures: Mapping[str, Frame]
     candidate: Position = Position.LEFT
     asked: tuple[tuple[Position, Attribute], ...] = ()
     spoiled: str = ""
+    again: bool = False
+    captions: tuple[str, ...] = ()
+    started: Mapping[str, object] = {}
 
     @property
     def schema(self) -> Mapping[str, object]:
-        """The form of the answer in JSON Schema, without the notes this product keeps on its own types."""
+        """The form of the answer in JSON Schema with every field required, as services ask for it, without the notes this product keeps on its own types."""
         (root,), held = msgspec.json.schema_components((self.form,), ref_template="#/$defs/{name}")
 
         def plain(node: object, /) -> object:
             match node:
+                case {"properties": dict() as fields, **rest}:
+                    kept = {key: plain(value) for key, value in rest.items() if key not in {"title", "description", "required"}}
+                    return {**kept, "properties": {key: plain(value) for key, value in fields.items()}, "required": list(fields)}
                 case dict():
                     return {key: plain(value) for key, value in node.items() if key not in {"title", "description", "default"}}
                 case list():
@@ -90,50 +100,54 @@ class Session[T: Response](msgspec.Struct, frozen=True, kw_only=True):
         whole = parts.pop(str(root["$ref"]).rpartition("/")[2])
         return msgspec.convert(whole, dict[str, object]) | ({"$defs": parts} if parts else {})
 
+    def identity(self, *asked: object) -> str:
+        """Names it by all an answer follows from, together with who is `asked`, and by neither its number nor its comparison, so that an answer is found again wherever the same question comes up."""
+        return content_hash(Session, *asked, self.question, self.schema, {name: frame.identity for name, frame in self.pictures.items()}, self.spoiled, self.again).hex()
+
+    @property
+    def matter(self) -> int:
+        """The place of its matter among all, in the order a judge answers them."""
+        return get_args(Response.__value__).index(self.form) + 1
+
+    def room(self, identity: str, /) -> str:
+        """Names the folder a judge finds it in by its matter and an `identity`, so that names come in the order to answer and tell nothing else."""
+        return f"{self.matter}-{identity[:12]}"
+
     def files(self, folder: Path, /) -> Mapping[str, Path]:
         """Where a study keeps each of its pictures, by what the pixels follow from."""
         return {name: folder / f"{content_hash(Frame, frame.identity, name == self.spoiled).hex()}.webp" for name, frame in self.pictures.items()}
 
-    def lacking(self, folder: Path, /) -> Mapping[Path, tuple[Frame, bool]]:
-        """The pictures a study does not hold yet, each with the part of the evidence it shows and whether it is spoiled on purpose."""
-        return {path: (self.pictures[name], name == self.spoiled) for name, path in self.files(folder).items() if not path.is_file()}
+    def side(self, position: Position, /) -> Side:
+        """Whose pictures stand at a position."""
+        return Side.CANDIDATE if position is self.candidate else Side.REFERENCE
 
     # --- [ANSWERS]
 
     def flaws(self, answer: Response, /) -> tuple[str, ...]:
         """Names, by its field, what keeps an answer in the right form from answering this question."""
 
-        def placed(defect: Defect, stem: str, /) -> bool:
+        def placed(defect: Defect, side: Side, /) -> bool:
             frame = self.pictures.get(defect.picture)
-            return frame is not None and defect.picture.startswith(stem) and defect.located(frame)
+            return frame is not None and frame.side is side and defect.located(frame)
 
         def rated(at: int, rating: Rating, /) -> Iterator[tuple[str, bool]]:
-            field = f"$.ratings[{at}]"
-            yield f"{field}.picture is no picture of the {rating.position}", rating.picture in self.pictures and rating.picture.startswith(rating.position)
-            yield f"{field}.observation says nothing", bool(rating.observation.strip())
-            yield from ((f"{field}.defects[{nth}] lies outside the pictures of the {rating.position}", placed(defect, rating.position)) for nth, defect in enumerate(rating.defects))
+            side, own = self.side(rating.position), self.pictures.get(rating.picture)
+            yield f"$.ratings[{at}].picture is no picture of the {rating.position}", own is not None and own.side is side
+            yield from ((f"$.ratings[{at}].defects[{nth}] names no loss inside a picture of the {rating.position}", placed(defect, side)) for nth, defect in enumerate(rating.defects))
 
         claims: Iterable[tuple[str, bool]]
         match answer:
-            case Recognition(observation=seen, substance=substance, x=x, y=y):
+            case Recognition(substance=substance, x=x, y=y):
                 (frame,) = self.pictures.values()
-                claims = (
-                    ("$.observation says nothing", bool(seen.strip())),
-                    ("$.substance names nothing", bool(substance.strip())),
-                    ("$.x and $.y lie outside the picture", 0 <= x < frame.columns and 0 <= y < frame.rows),
-                )
-            case Preference(left=left, right=right, real=real, told=told):
-                claims = (
-                    ("$.left says nothing", bool(left.strip())),
-                    ("$.right says nothing", bool(right.strip())),
-                    ("$.told contradicts $.real", (real is None) == (told is Discrimination.NOT_AT_ALL)),
-                )
+                claims = (("$.substance names nothing", bool(substance.strip())), ("$.x and $.y lie outside the picture", 0 <= x < frame.columns and 0 <= y < frame.rows))
+            case Preference(real=real, told=told):
+                claims = (("$.told contradicts $.real", (real is None) == (told is Discrimination.NOT_AT_ALL)),)
             case Assessment(ratings=ratings):
                 given = Counter((rating.position, rating.attribute) for rating in ratings)
-                counts = ((f"$.ratings holds {given[key]} ratings for {key[1].label} on the {key[0]}", given[key] == int(key in self.asked)) for key in {*self.asked, *given})
+                counts = ((f"$.ratings holds {given[key]} ratings for {key[1].label} on the {key[0]}", given[key] == int(key in self.asked)) for key in dict.fromkeys((*self.asked, *given)))
                 claims = chain(counts, chain.from_iterable(starmap(rated, enumerate(ratings))))
             case Diagnosis(differences=differences):
-                claims = ((f"$.differences[{at}].defect lies outside the pictures of the candidate", placed(held.defect, Side.CANDIDATE)) for at, held in enumerate(differences))
+                claims = ((f"$.differences[{at}].defect names no loss inside a picture of the {Side.CANDIDATE}", placed(held.defect, Side.CANDIDATE)) for at, held in enumerate(differences))
         return tuple(text for text, holds in claims if not holds)
 
     def traced(self, comparison: Comparison, defect: Defect, /) -> Defect:
@@ -153,13 +167,60 @@ class Session[T: Response](msgspec.Struct, frozen=True, kw_only=True):
         return frame.file, msgspec.structs.replace(seen, x=x, y=y)
 
 
+class Questions(msgspec.Struct, frozen=True, kw_only=True):
+    """Every blind question of a comparison: the substance of each side, each trial by its file, the ratings of each condition and one of those asked `again`, which the first of the pair is."""
+
+    recognitions: tuple[Session[Recognition], ...]
+    preferences: Mapping[str, Session[Preference]]
+    assessments: tuple[Session[Assessment], ...]
+    again: tuple[Session[Assessment], Session[Assessment]] | None = None
+
+    @classmethod
+    def of(cls, comparison: Comparison, /) -> Self:
+        """Asks for one matter at a time.
+
+        Neither side names the substance of the other, a pair and its swap are apart, as a judge that sees both can
+        answer the second from the first, and the question asked again has its sides exchanged, which shows how far a
+        judge moves on the same pictures.
+
+        Returns:
+            Every question a judge answers before the sides are named.
+        """
+        conditions = tuple(_conditions(comparison))
+        asked = tuple(_assessment(comparison, pairs, run=run) for pairs, run in conditions)
+        twice = min(zip(conditions, asked, strict=True), key=lambda row: comparison.draw(f"again {_shown(row[0][0])}").random(), default=None)
+        return cls(
+            recognitions=tuple(Session(form=Recognition, question=_RECOGNIZE, pictures={"picture.webp": fitted(frame)}) for frame in comparison.neutral),
+            preferences={
+                pair.file: Session(
+                    form=Preference,
+                    question=f"{_PREFER}\n\nBoth show {caption}.",
+                    pictures={f"{position}.webp": frame for position, frame in zip(Position, both, strict=True)},
+                    spoiled=f"{pair.made}.webp" if pair.role is Role.DEGRADED else "",
+                    captions=(caption,),
+                )
+                for pair in comparison.pairs
+                for both in ((fitted(comparison.pictures[pair.left]), fitted(comparison.pictures[pair.right])),)
+                for caption in (min(both, key=lambda frame: frame.side).description,)
+            },
+            assessments=asked,
+            again=None if twice is None else (twice[1], _assessment(comparison, twice[0][0], run=twice[0][1], again=True)),
+        )
+
+    @property
+    def blind(self) -> tuple[Session[Recognition] | Session[Preference] | Session[Assessment], ...]:
+        """All of them in the order they are asked."""
+        return (*self.recognitions, *self.preferences.values(), *self.assessments, *(self.again or ())[1:])
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [PICTURES]
 
 
-def drawn(comparison: Comparison, lacking: Mapping[Path, tuple[Frame, bool]], /) -> Outcome[None]:
-    """Writes some pictures, each cut out of its source at the size a judge sees and each source read once."""
+def drawn(comparison: Comparison, sessions: Iterable[Session[Response]], folder: Path, /) -> Outcome[None]:
+    """Writes the pictures of some questions a folder does not hold yet, each cut out of its source at the size a judge sees and each source read once."""
+    lacking = {path: (session.pictures[name], name == session.spoiled) for session in sessions for name, path in session.files(folder).items() if not path.is_file()}
     spoiled = (displayed(frame, comparison.source(frame)).map(degraded).bind(partial(write_codes, path)) for path, (frame, ruined) in lacking.items() if ruined)
     return completed(spoiled).bind(lambda _: shown(Request(frame, comparison.source(frame), path) for path, (frame, ruined) in lacking.items() if not ruined))
 
@@ -184,45 +245,22 @@ def _traced(comparison: Comparison, frame: Frame, x: int, y: int, /) -> tuple[in
     return min(max(int(column), 0), whole.columns - 1), min(max(int(row), 0), whole.rows - 1), frame.native[2] / frame.columns * whole.columns / width
 
 
-def _numbered(comparison: Comparison, frames: Iterable[Frame], /) -> str:
-    """Lists what each number shows without naming a side or a producer."""
+def _numbered(comparison: Comparison, frames: Iterable[Frame], /) -> tuple[str, ...]:
+    """Says what each number shows without naming a side or a producer."""
 
     def line(nth: int, frame: Frame, /) -> str:
         whole = comparison.pictures.get(msgspec.structs.replace(frame, crop=0).file, comparison.pictures[frame.file])
         times = frame.native[2] / frame.columns * whole.columns / whole.native[2]
         return f"{nth}  {frame.description}{f', reduced {times:.2g} times' if times > 1.001 else ''}"
 
-    return "\n".join(starmap(line, enumerate(frames, 1)))
+    return tuple(starmap(line, enumerate(frames, 1)))
 
 
-# --- [BLIND]
+# --- [RATINGS]
 
 
-def recognitions(comparison: Comparison, /) -> tuple[Session[Recognition], ...]:
-    """Asks for the substance of each side in a question of its own, so neither names the other."""
-    return tuple(Session(name=f"1-recognition-{at}", form=Recognition, question=_RECOGNIZE, pictures={"picture.webp": fitted(frame)}) for at, frame in enumerate(comparison.neutral, 1))
-
-
-def preferences(comparison: Comparison, /) -> Mapping[str, Session[Preference]]:
-    """Asks about each trial alone, by its file, as a judge that sees a pair and its swap together can answer the second from the first."""
-
-    def asked(at: int, frames: tuple[Frame, Frame], spoiled: str, /) -> Session[Preference]:
-        return Session(
-            name=f"2-preference-{at:02}",
-            form=Preference,
-            question=f"{_PREFER}\n\nBoth show {fitted(frames[0]).description}.",
-            pictures={f"{position}.webp": fitted(frame) for position, frame in zip(Position, frames, strict=True)},
-            spoiled=spoiled,
-        )
-
-    return {
-        pair.file: asked(at, (comparison.pictures[pair.left], comparison.pictures[pair.right]), f"{pair.made}.webp" if pair.role is Role.DEGRADED else "")
-        for at, pair in enumerate(comparison.pairs, 1)
-    }
-
-
-def assessments(comparison: Comparison, /) -> tuple[Session[Assessment], ...]:
-    """Asks for ratings one condition at a time: a whole with crops of it, several places or maps of one view, or moments of one clip."""
+def _conditions(comparison: Comparison, /) -> Iterator[tuple[tuple[tuple[Frame, ...], ...], bool]]:
+    """Gathers what one question about ratings shows: a whole with crops of it, several places or maps of one view, or moments of one clip, a run of adjacent ones marked as such."""
     stills = grouped(((pair[0].view, pair[0].view and pair[0].light, pair[0].setting), pair) for pair in comparison.views if not pair[0].moving)
     clips = grouped((pair[0].track, pair) for pair in comparison.views if pair[0].moving)
 
@@ -231,32 +269,43 @@ def assessments(comparison: Comparison, /) -> tuple[Session[Assessment], ...]:
         yield from (tuple(sorted(group, key=lambda pair: pair[0].crop))[:RUN] for group in held if len(group) > 1)
         yield from batched((group[0] for group in held if len(group) == 1), RUN)
 
-    def moments(pairs: tuple[tuple[Frame, ...], ...], /) -> Iterator[tuple[bool, tuple[tuple[Frame, ...], ...]]]:
+    def moments(pairs: tuple[tuple[Frame, ...], ...], /) -> Iterator[tuple[tuple[tuple[Frame, ...], ...], bool]]:
         ordered = sorted(pairs, key=_moment)
         start, end = _moment(ordered[0]), _moment(ordered[-1])
         spread = (min(ordered, key=lambda pair: abs(_moment(pair) - at)) for at in numpy.linspace(start, end, RUN))
-        yield False, tuple(dict.fromkeys(spread))
+        yield tuple(dict.fromkeys(spread)), False
         draw = comparison.draw(f"crops of {ordered[0][0].match}")
         for first in dict.fromkeys(round(float(at)) for at in numpy.linspace(0, len(ordered) - RUN, RUNS)) if len(ordered) > RUN else ():
             x, y = (int(at) for at in draw.integers((ordered[0][0].columns, ordered[0][0].rows)))
-            yield True, tuple(tuple(around(frame, x, y) for frame in pair) for pair in ordered[first : first + RUN])
+            yield tuple(tuple(around(frame, x, y) for frame in pair) for pair in ordered[first : first + RUN]), True
 
-    conditions = chain(((False, group) for pairs in stills.values() for group in places(pairs)), chain.from_iterable(map(moments, clips.values())))
-    return tuple(assessment(comparison, f"3-assessment-{at:02}", group, _visible((pair[0] for pair in group), run=run)) for at, (run, group) in enumerate(conditions, 1))
+    yield from ((group, False) for pairs in stills.values() for group in places(pairs))
+    yield from chain.from_iterable(map(moments, clips.values()))
 
 
-def assessment(comparison: Comparison, name: str, pairs: tuple[tuple[Frame, ...], ...], attributes: tuple[Attribute, ...], /) -> Session[Assessment]:
-    """Asks for ratings of both sides of some matched pictures, the candidate on a side drawn for this question."""
-    positions = tuple(Position)[: len(pairs[0])]
-    candidate = positions[int(comparison.draw(name).integers(len(positions)))]
-    sides = "Left and right are two sources of one subject." if len(positions) > 1 else "There is one source. Use left for every rating."
+def _assessment(comparison: Comparison, pairs: tuple[tuple[Frame, ...], ...], /, *, run: bool = False, again: bool = False) -> Session[Assessment]:
+    """Asks for ratings of both sides of some matched pictures, for the attributes they can show between them, and in a `run` of adjacent ones for those that change from one to the next.
+
+    Returns:
+        The question, with the candidate on a side drawn by what it shows, and on the other where it is asked `again`.
+    """
+    positions, seen = tuple(Position)[: len(pairs[0])], frozenset[Attribute]().union(*(pair[0].attributes for pair in pairs))
+    attributes = tuple(item for item in Attribute if item in seen and (not run or item in {Attribute.VARIETY, Attribute.DETAIL, Attribute.MOTION}))
+    candidate = positions[(int(comparison.draw(_shown(pairs)).integers(len(positions))) + again) % len(positions)]
+    pictures = {f"{position}-{nth}.webp": fitted(pair[position is not candidate]) for nth, pair in enumerate(pairs, 1) for position in positions}
+    captions = _numbered(comparison, (fitted(pair[0]) for pair in pairs))
+    sides = "Left and right are two sources of one subject." if len(positions) > 1 else f"There is one source. Use {candidate} for every rating."
     return Session(
-        name=name,
         form=Assessment,
-        question="\n\n".join((f"{sides} {_ASSESS}", f"The numbers show:\n{_numbered(comparison, (fitted(pair[0]) for pair in pairs))}", comparison.medium.context(attributes), tables(attributes))),
-        pictures={f"{position}-{nth}.webp": fitted(pair[position is not candidate]) for nth, pair in enumerate(pairs, 1) for position in positions},
+        question="\n\n".join((f"{sides} {_ASSESS}", "\n".join(("The numbers show:", *captions)), comparison.medium.context(attributes), tables(attributes))),
+        pictures=pictures,
         candidate=candidate,
         asked=tuple(product(positions, attributes)),
+        again=again,
+        captions=captions,
+        started={
+            "ratings": tuple({"position": position, "attribute": attribute, "picture": f"{position}-1.webp", "observation": "", "defects": ()} for attribute in attributes for position in positions)
+        },
     )
 
 
@@ -266,72 +315,62 @@ def _moment(pair: tuple[Frame, ...], /) -> float:
     return float(frame.index or 0) if frame.time is None else frame.time
 
 
-def _visible(frames: Iterable[Frame], /, *, run: bool = False) -> tuple[Attribute, ...]:
-    """The attributes some pictures can show between them, and in a `run` of adjacent ones those that change from one to the next."""
-    held = frozenset[Attribute]().union(*(frame.attributes for frame in frames))
-    return tuple(item for item in Attribute if item in held and (not run or item in {Attribute.VARIETY, Attribute.DETAIL, Attribute.MOTION}))
-
-
-def repeated(comparison: Comparison, sessions: tuple[Session[Assessment], ...], /) -> tuple[Session[Assessment], Session[Assessment]] | None:
-    """Pairs one question with itself, asked again with its sides exchanged, which shows how far a judge moves on the same pictures."""
-    match sessions:
-        case ():
-            return None
-        case _:
-            first = sessions[int(comparison.draw("repeat").integers(len(sessions)))]
-    turned = dict(zip(Position, reversed(Position), strict=True)) if len({position for position, _ in first.asked}) > 1 else {position: position for position in Position}
-    names = {name: f"{turned[Position(position)]}-{rest}" for name in first.pictures for position, _, rest in (name.partition("-"),)}
-    again = msgspec.structs.replace(first, name="4-repeat", pictures=dict(sorted((names[name], frame) for name, frame in first.pictures.items())), candidate=turned[first.candidate])
-    return first, again
+def _shown(pairs: tuple[tuple[Frame, ...], ...], /) -> str:
+    """Names a question about ratings by what it shows."""
+    return " ".join(pair[0].match for pair in pairs)
 
 
 def closer(comparison: Comparison, seen: Mapping[str, Recognition], /) -> tuple[Session[Assessment], ...]:
     """Shows at full size, on both sides, the places a judge picked in wholes it saw reduced."""
     chosen = tuple((pair, spot) for file, spot in seen.items() for pair in comparison.views if file in {frame.file for frame in pair} and max(pair[0].columns, pair[0].rows) > WHOLE)
     places = tuple(tuple(around(frame, spot.x, spot.y) for frame in pair) for pair, spot in chosen)
-    return (assessment(comparison, "5-closer", places, _visible(pair[0] for pair in places)),) if places else ()
+    return (_assessment(comparison, places),) if places else ()
 
 
-def wording(medium: Medium, /) -> str:
-    """Every word all assessments of a medium share, which a judge's scale is settled on."""
-    return f"{_ASSESS}\n\n{medium.context()}\n\n{tables()}"
+@cache
+def rubric(medium: Medium, /) -> str:
+    """Identifies every word all assessments of a medium share, which a judge's scale is settled on, so one settled on other words stops counting."""
+    return content_hash(Session, _ASSESS, medium.context(), tables()).hex()
 
 
 # --- [REVEALED]
 
 
-def diagnosis(comparison: Comparison, judgment: Judgment, /) -> tuple[Session[Diagnosis], tuple[tuple[Attribute, Defect], ...]] | None:
-    """Shows a judge its own most severe marks at full size beside the reference, once its blind answers are in.
-
-    Returns:
-        The question with the marks it shows, or None for a judge that marked nothing.
-    """
-    severities = tuple(Severity)
-    marks = sorted(((severities.index(defect.severity), rating.score or 0.0, defect.picture, defect.x, defect.y), rating.attribute, defect) for rating in judgment.ratings for defect in rating.defects)
-    chosen = tuple(group[0] for group in grouped((rank[2:], (attribute, defect)) for rank, attribute, defect in marks).values())[:RUN]
-    if not chosen:
-        return None
+def diagnosis(comparison: Comparison, judgment: Judgment, /) -> Session[Diagnosis] | None:
+    """Shows a judge the most severe of its own marks at full size beside the reference, once its blind answers are in, and nothing to one that marked nothing."""
     opposite = {own.file: other for own, other in comparison.matched}
 
-    def placed(nth: int, attribute: Attribute, defect: Defect, /) -> tuple[Mapping[str, Frame], str]:
-        own = comparison.pictures[defect.picture]
-        size = max(CROP, round(1.5 * defect.across))
-        part = around(own, defect.x, defect.y, size)
-        other = opposite.get(own.file)
+    def placed(nth: int, mark: Difference, /) -> tuple[Mapping[str, Frame], Difference]:
+        defect, name = mark.defect, f"{Side.CANDIDATE}-{nth}.webp"
+        own, size = comparison.pictures[defect.picture], max(CROP, round(1.5 * defect.across))
+        part, other = around(own, defect.x, defect.y, size), opposite.get(own.file)
         left, top, width, _ = part.native
-        x, y = ((at + 0.5 - corner) * part.columns / width for at, corner in zip(own.source_pixel(defect.x, defect.y), (left, top), strict=True))
-        pictures = {f"{Side.CANDIDATE}-{nth}.webp": part} | ({} if other is None else {f"{Side.REFERENCE}-{nth}.webp": around(other, defect.x, defect.y, size)})
-        return pictures, f"{nth}  {attribute.label}, {defect.severity}, at x {x:.0f} y {y:.0f} in {Side.CANDIDATE}-{nth}.webp: {defect.loss}"
+        x, y = (int((at + 0.5 - corner) * part.columns / width) for at, corner in zip(own.source_pixel(defect.x, defect.y), (left, top), strict=True))
+        across = max(1, round(defect.across * own.native[2] / own.columns * part.columns / width))
+        shown_place = msgspec.structs.replace(defect, picture=name, x=min(x, part.columns - 1), y=min(y, part.rows - 1), across=min(across, max(part.columns, part.rows)))
+        return {name: part} | ({} if other is None else {f"{Side.REFERENCE}-{nth}.webp": around(other, defect.x, defect.y, size)}), msgspec.structs.replace(mark, defect=shown_place)
 
-    parts = tuple(placed(nth, *mark) for nth, mark in enumerate(chosen, 1))
-    pictures = {name: frame for held, _ in parts for name, frame in held.items()}
-    lead = _DIAGNOSE if opposite else f"{_DIAGNOSE}\n\nNo reference is present. Say so where it limits a difference."
-    question = "\n\n".join((
-        lead,
-        f"The subject is {comparison.subject}.",
-        "The marks:\n" + "\n".join(text for _, text in parts),
-        f"The numbers show:\n{_numbered(comparison, (held[f'{Side.CANDIDATE}-{nth}.webp'] for nth, (held, _) in enumerate(parts, 1)))}",
-        comparison.medium.context(dict.fromkeys(attribute for attribute, _ in chosen)),
-        tables(dict.fromkeys(attribute for attribute, _ in chosen)),
-    ))
-    return Session(name="6-diagnosis", form=Diagnosis, question=question, pictures=pictures), chosen
+    match tuple(starmap(placed, enumerate(judgment.marks[:RUN], 1))):
+        case ():
+            return None
+        case places:
+            marks = tuple(mark for _, mark in places)
+    attributes = tuple(dict.fromkeys(mark.attribute for mark in marks))
+    captions = _numbered(comparison, (pictures[mark.defect.picture] for pictures, mark in places))
+    lines = (
+        f"{nth}  {mark.attribute.label}, {held.severity}, {held.across} wide at x {held.x} y {held.y} in {held.picture}: {held.loss}" for nth, mark in enumerate(marks, 1) for held in (mark.defect,)
+    )
+    return Session(
+        form=Diagnosis,
+        question="\n\n".join((
+            _DIAGNOSE if opposite else f"{_DIAGNOSE}\n\nNo reference is present. Say so where it limits a difference.",
+            f"The subject is {comparison.subject}.",
+            "\n".join(("The marks:", *lines)),
+            "\n".join(("The numbers show:", *captions)),
+            comparison.medium.context(attributes),
+            tables(attributes),
+        )),
+        pictures={name: frame for pictures, _ in places for name, frame in pictures.items()},
+        captions=captions,
+        started={"differences": msgspec.to_builtins(marks), "strengths": ()},
+    )
