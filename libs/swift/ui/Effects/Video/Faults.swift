@@ -46,7 +46,3 @@ internal import simd
         try textures.present(saved, as: encoding, in: frame, into: &graph)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == BlockGlitch { public static var blockGlitch: Self { Self() } }

@@ -234,9 +234,11 @@ static inline auto dielectric_surface(const float3 color = metal_surface_propert
     return with<&metal_surface_properties::base, &metal_surface_properties::roughness>(metal_surface_properties_dielectric, float4(color, metal_surface_properties_dielectric.base.a), roughness);
 }
 
-static inline auto hazed(const metal_surface_properties surface, const float share, const float spread) -> metal_surface_properties {
-    return with<&metal_surface_properties::haze, &metal_surface_properties::haze_roughness, &metal_surface_properties::haze_anisotropy>(
-        surface, float4(float3(1.0F), share), metal::mix(surface.roughness, 1.0F, spread), surface.anisotropy);
+MEANING("A wider highlight on the face. Where more light flashes back from inside the body, that flash keeps the one second highlight a surface holds") static inline auto hazed(
+    const metal_surface_properties surface, const float share, const float spread) -> metal_surface_properties {
+    const auto veiled = with<&metal_surface_properties::haze, &metal_surface_properties::haze_roughness, &metal_surface_properties::haze_anisotropy, &metal_surface_properties::haze_within>(
+        surface, float4(float3(1.0F), share), metal::mix(surface.roughness, 1.0F, spread), surface.anisotropy, 0.0F);
+    return surface.haze.a * surface.haze_within > share ? surface : veiled;
 }
 
 struct Mixture {
@@ -290,7 +292,9 @@ struct Highlight {
             return metal::mix(at.specular.rgb * (at.specular.a * surface_index_reflect(at.ior)), at.conductor.rgb * at.conductor_weight, at.conductor.a);
         };
         const auto strength = [](const float3 color) { return metal::dot(color, float3(1.0F / 3.0F)); };
-        const auto colored = carrying([&](const thread metal_surface_properties& at) { return dielectric(at) * at.base.a * metal::max(strength(at.base.rgb), 0.0F); });
+        const auto matte = [&](const thread metal_surface_properties& at) { return dielectric(at) * at.base.a * metal::max(strength(at.base.rgb), 0.0F); };
+        const auto colored = carrying(matte);
+        const auto edged = carrying([&](const thread metal_surface_properties& at) { return metallic(at) * at.conductor_weight + matte(at) * at.haze.a * at.haze_within; });
         const float flash = colored.mean(first.haze.a * first.haze_within, second.haze.a * second.haze_within);
         const metal::float2x3 colors(reflectance(first), reflectance(second));
         const metal::float2x3 scattered(first.haze.rgb * first.haze.a, second.haze.rgb * second.haze.a);
@@ -362,7 +366,7 @@ struct Highlight {
         return {
             .base = tint(based, insulating, first.base, second.base),
             .conductor = tint(conducting, seen, first.conductor, second.conductor),
-            .edge = conducting.mean(float3(first.edge), float3(second.edge)),
+            .edge = edged.mean(float3(first.edge), float3(second.edge)),
             .diffuse_roughness = diffuse.mean(first.diffuse_roughness, second.diffuse_roughness),
             .specular = tint(interface, insulating, first.specular, second.specular),
             .roughness = core.roughness,

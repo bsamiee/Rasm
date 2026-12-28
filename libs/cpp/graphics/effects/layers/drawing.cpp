@@ -189,7 +189,7 @@ auto softened(Plan& plan, Resource layer, shading_color_encoding encoding) -> Re
 
 auto carried(const effect_layer& layer) -> std::expected<void, scheduling_refusal> {
     const auto rows = Rows::of(layer);
-    const auto within_list = [](const char* control, std::uint32_t first, std::size_t count, std::size_t held, std::uint32_t row) static {
+    const auto within_list = [](scheduling::Control_name control, std::uint32_t first, std::size_t count, std::size_t held, std::uint32_t row) static {
         return within(control, count > 0U ? static_cast<double>(first) + static_cast<double>(count) : 0.0, 0.0, static_cast<double>(held), row);
     };
     const auto styled = [&](const effect_layer_style& style, std::uint32_t row) {
@@ -223,7 +223,7 @@ auto carried(const effect_layer_drawing& drawing, const scheduling_request& requ
 
 auto carried(const effect_layer_sheet& sheet, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto placed = [&](const effect_layer_placed& group, std::uint32_t row) {
-        const auto named = [&](const char* control, std::uint32_t number) {
+        const auto named = [&](scheduling::Control_name control, std::uint32_t number) {
             return within(control, number, 0.0, effect_layer_most_pictures, row).and_then([&] {
                 return supplies(request, effect_layer_sheet_role_pictures + std::max(number, 1U) - 1U, control, number > 0U, row);
             });

@@ -11,6 +11,7 @@
 #include <string>
 #include <utility>
 
+#include "graphics/scheduling/plan.hpp"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
 #include "plans.hpp"
@@ -92,7 +93,7 @@ auto sought_burn(double seconds) {
         const auto lit = [](std::uint32_t x, std::uint32_t y) static { return x / 160U % 3U == 1U && y / 160U % 3U == 1U ? texel_of(0.6F, 0.55F, 0.4F) : texel_of(0.004F, 0.003F, 0.006F); };
         const auto extent = extent_of(state);
         return Work{
-            .planner = reinterpret_cast<scheduling_planner>(imaging_film_burn_plan),
+            .planner = graphics::scheduling::planner_of<imaging_film_burn_plan>,
             .record = std::make_shared<Imaging_film_burning>(imaging_film_burning_shown(imaging_film_burn_stuck_frame, {}, film_gauge_super8, extent.width, extent.height, seconds)),
             .picture = imaging_film_burn_role_transmitted,
             .given = {{.role = imaging_film_burn_role_picture, .texel = lit}},

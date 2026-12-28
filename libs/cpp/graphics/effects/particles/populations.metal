@@ -13,6 +13,7 @@
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
 #include "populations.h"
+#include "sprites.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -54,15 +55,12 @@ template <typename Store>
 [[gnu::always_inline]] static inline auto emitted(const population_emission emission, const device uchar* const fields, const uint3 cell, const Store store) -> uint {
     const float across = 0.5F * emission.tile;
     const Population_view view{.at = float2(emission.origin) + (float2(cell.xy) + 0.5F) * emission.tile, .stratum = int(cell.z)};
-    const auto owned = [&](const uint held, const Scattered element, const float2 offset, const Scatter_lattice lattice) {
+    const auto owned = [&](const uint held, const Scatter_element element, const float2 offset, const Scatter_lattice lattice) {
         const bool inside = metal::all(-offset >= -across && -offset < across);
         return inside ? (store(held, element, lattice), held + 1U) : held;
     };
-    const auto walked = [&] {
-        const auto reach = [&](const float, const float, const Scatter_lattice) { return M_SQRT2_F * across; };
-        return population_fold(emission.population, view, reach, followed_elements(fields, emission), followed_clusters(fields, emission), 0U, owned);
-    };
-    return cell.z <= scatter_strata(emission.population.elements) ? walked() : 0U;
+    const auto reach = [&](const float, const float, const Scatter_lattice) { return M_SQRT2_F * across; };
+    return Population{emission.population}.fold(view, reach, followed_elements(fields, emission), followed_clusters(fields, emission), 0U, owned);
 }
 
 static inline auto thread_place(constant population_emission& emission, const uint3 cell) -> uint { return (cell.z * emission.tiles + cell.y) * emission.tiles + cell.x; }
@@ -73,7 +71,7 @@ INSTANTIATE_EFFECT(effect_population_layer);
 
 [[kernel]] void population_count(device uint* const counts [[buffer(0)]], constant population_emission& emission [[buffer(1)]], const device uchar* const fields [[buffer(2)]]) {
     const uint3 cell = grid_index();
-    counts[thread_place(emission, cell)] = emitted(emission, fields, cell, [](const uint, const Scattered, const Scatter_lattice) {});
+    counts[thread_place(emission, cell)] = emitted(emission, fields, cell, [](const uint, const Scatter_element, const Scatter_lattice) {});
 }
 
 [[kernel]] void population_emit(device population_element* const elements [[buffer(0)]],
@@ -82,12 +80,11 @@ INSTANTIATE_EFFECT(effect_population_layer);
     const device uint* const starts [[buffer(3)]],
     const device uchar* const fields [[buffer(4)]]) {
     const uint3 cell = grid_index();
-    const metal_scatter_parameters scatter = emission.population.elements;
+    const Scatter scatter(emission.population.elements);
     const auto read = followed_elements(fields, emission);
     const uint first = starts[thread_place(emission, cell)];
-    emitted(emission, fields, cell, [&](const uint rank, const Scattered element, const Scatter_lattice lattice) {
-        each(Steps<1>(uint(first + rank < draw.capacity)),
-            [&](const uint) { elements[first + rank] = stored(element, scatter_attitude(scatter, element, scatter_stream(scatter, read, element.site)), lattice); });
+    emitted(emission, fields, cell, [&](const uint rank, const Scatter_element element, const Scatter_lattice lattice) {
+        each(Steps<1>(uint(first + rank < draw.capacity)), [&](const uint) { elements[first + rank] = stored(element, scatter.attitude(element, read), lattice); });
     });
 }
 
@@ -97,7 +94,7 @@ INSTANTIATE_EFFECT(effect_population_layer);
     const device uchar* const fields [[buffer(3)]]) {
     const uint index = grid_index().x;
     const auto crowded = [&] {
-        return population_crowded(emission.population, scattered(elements[index]), emission.clearance, emission.contact, followed_elements(fields, emission), followed_clusters(fields, emission));
+        return Population{emission.population}.crowds(scattered(elements[index]), emission.clearance, emission.contact, followed_elements(fields, emission), followed_clusters(fields, emission));
     };
     each(Steps<1>(uint(index < metal::min(draw.count, draw.capacity) && crowded())), [&](const uint) { elements[index].share = 0.0F; });
 }
@@ -113,7 +110,7 @@ INSTANTIATE_EFFECT(effect_population_layer);
     constexpr uint span = 2U * uint(around) + 1U;
     const auto drawn = [&] {
         const float2 offset = unit_draws(int4(int2(position), 0, 0), relaxation.seed).xy - 0.5F;
-        return float4(offset, even_rank(0.5F, int3(int2(position), 0), relaxation.seed, 1.0F), 1.0F);
+        return float4(offset, Scatter::even_rank(0.5F, int3(int2(position), 0), relaxation.seed, 1.0F), 1.0F);
     };
     const auto relaxed = [&] {
         const float4 held = sites.read(position);
@@ -129,22 +126,44 @@ INSTANTIATE_EFFECT(effect_population_layer);
     output.write(relaxation.round == 0U ? drawn() : relaxed(), position);
 }
 
-INSTANTIATE("population_cull", object, element_cull, population_sprite);
-INSTANTIATE("population_quads", mesh, element_quads, population_sprite);
-
-[[fragment]] auto population_fragment(const Drawn_element drawn [[stage_in]],
-    metal::texture2d<float, metal::access::read> colors [[texture(0)]],
-    const device population_element* const elements [[buffer(0)]],
-    constant population_sprite& sprite [[buffer(1)]],
-    const device uchar* const outline [[buffer(2)]]) -> float4 {
-    const population_element element = elements[drawn.index];
-    const Sprite stamp{sprite, outline, pixel_length(sprite.frame)};
-    const Scattered held = scattered(element);
-    const bool shown = stamp.framed(held, stamp.reach(held.size, element.scale));
-    const auto painted = [&] {
-        const float4 fill = ramp_sample(colors, 0U, sprite.colors, 0.0F, held.draw.x);
-        const Stamp placed{held, unpacked_turn(element.attitude), drawn.place - held.site - stamp.swayed(held.site), element.scale};
-        return stamp.painted(float4(0.0F), placed, fill, colors.read(uint2(sprite.colors, 0U)));
+[[kernel]] void population_sprites(device effect_sprite* const sprites [[buffer(0)]],
+    device uint& shown [[buffer(1)]],
+    constant population_draw& draw [[buffer(2)]],
+    const device population_element* const elements [[buffer(3)]],
+    constant effect_population_sprites& drawing [[buffer(4)]],
+    const metal::texture2d<float, metal::access::read> colors [[texture(0)]]) {
+    const uint index = grid_index().x;
+    const uint count = metal::min3(draw.count, draw.capacity, drawing.capacity);
+    const auto inverted = [](const metal::float2x2 turn) { return metal::float2x2(float2(turn[1].y, -turn[0].y), float2(-turn[1].x, turn[0].x)) * (1.0F / metal::determinant(turn)); };
+    const auto placed = [&] {
+        const population_sprite look = drawing.drawn;
+        const population_element element = elements[index];
+        const Scatter_element held = scattered(element);
+        const Sprite stamp{look, nullptr, pixel_length(look.frame)};
+        const metal::float3x2 frame = transform(look.frame);
+        const metal::float2x2 pixels = inverted(metal::float2x2(frame[0], frame[1]));
+        const Facing facing(unpacked_turn(element.attitude), look.thinness);
+        const float nearer = stamp.lensed() ? metal::powr(metal::max(look.lens.spread, 1.0F), -held.draw.y) : 1.0F;
+        const float size = held.size * nearer;
+        const float opened = stamp.lensed() ? look.lens.iris.circumradius * look.lens.defocus * metal::abs(element.scale * nearer - look.lens.focus) : 0.0F;
+        const metal::float2x2 axes = pixels * inverted(metal::float2x2(facing.local(float2(1.0F, 0.0F)), facing.local(float2(0.0F, 1.0F)))) * size;
+        const float4 fill = ramp_sample(colors, 0U, look.colors, 0.0F, held.draw.x);
+        const float presence = stamp.framed(held, stamp.reach(held.size, element.scale)) ? held.share * fill.a : 0.0F;
+        return effect_sprite{
+            .place = pixels * (held.site + stamp.swayed(held.site) - frame[2]),
+            .depth = 1.0F / element.scale,
+            .number = element.key,
+            .axes = float4(axes[0], axes[1]),
+            .slope = float2(0.0F),
+            .blur = opened / stamp.pixel,
+            .softness = look.softness,
+            .travel = float3(0.0F),
+            .shape = drawing.shape,
+            .picture = drawing.picture,
+            .light = presence * held.gain * fill.rgb,
+            .opacity = presence * (1.0F - look.additivity)
+        };
     };
-    return shown ? painted() : float4(0.0F);
+    index < count ? void(sprites[index] = placed()) : void();
+    index == 0U ? void(shown = count) : void();
 }

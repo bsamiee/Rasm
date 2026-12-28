@@ -22,11 +22,11 @@ constexpr constant uint placement_attempts = 8U;
     const float side = metal::min(extent.x, extent.y);
     const float3 draws = unit_draws(index, seed).xyz;
     const auto clustered = [&] {
-        const Scatter_population elements(starts);
+        const Scatter elements(starts);
         const auto read = scatter_followed(fields, span, starts.time);
         const auto sample = [&](const uint attempt, const float4 held) -> float4 {
             const float4 random = unit_draws(index, seed, attempt, 1U);
-            const auto element = scatter_element(elements, (random.xy - 0.5F) * extent / side, random.z, 0.0F, read);
+            const auto element = elements.element((random.xy - 0.5F) * extent / side, random.z, 0.0F, read);
             const float2 center = element.site * side + 0.5F * extent;
             const float2 offset = bearing(random.w * math_tau) * (metal::fast::sqrt(element.draw.x) * element.size * side);
             const float2 position = center + offset;

@@ -104,13 +104,15 @@ auto at_row(std::uint32_t row, std::expected<void, scheduling_refusal> checked) 
     });
 }
 
-auto below(const char* control, std::uint32_t value, std::size_t count) -> std::expected<void, scheduling_refusal> { return within(control, value, 0.0, static_cast<double>(count) - 1.0); }
+auto below(graphics::scheduling::Control_name control, std::uint32_t value, std::size_t count) -> std::expected<void, scheduling_refusal> {
+    return within(control, value, 0.0, static_cast<double>(count) - 1.0);
+}
 
-auto below_or_none(const char* control, std::uint32_t value, std::size_t count) -> std::expected<void, scheduling_refusal> {
+auto below_or_none(graphics::scheduling::Control_name control, std::uint32_t value, std::size_t count) -> std::expected<void, scheduling_refusal> {
     return value == vector_none ? std::expected<void, scheduling_refusal>{} : below(control, value, count);
 }
 
-auto run_within(const char* control, std::uint32_t first, std::uint32_t count, std::size_t rows) -> std::expected<void, scheduling_refusal> {
+auto run_within(graphics::scheduling::Control_name control, std::uint32_t first, std::uint32_t count, std::size_t rows) -> std::expected<void, scheduling_refusal> {
     return within(control, static_cast<double>(first) + count, 0.0, count == 0U ? std::numeric_limits<double>::max() : static_cast<double>(rows));
 }
 
@@ -118,7 +120,7 @@ auto finite_run(std::span<const float> values) -> std::size_t {
     return static_cast<std::size_t>(std::ranges::find_if_not(values, [](float value) static { return std::isfinite(value); }) - values.begin());
 }
 
-auto finite(const char* control, std::span<const float> values) -> std::expected<void, scheduling_refusal> {
+auto finite(graphics::scheduling::Control_name control, std::span<const float> values) -> std::expected<void, scheduling_refusal> {
     const auto run = finite_run(values);
     return run == values.size() ? std::expected<void, scheduling_refusal>{} : within(control, static_cast<double>(values[run]), -greatest_finite, greatest_finite);
 }
@@ -251,7 +253,9 @@ private:
 
     auto visit(std::size_t first, std::size_t end, const Surroundings& around) -> std::expected<void, scheduling_refusal> {
         return std::ranges::fold_left(siblings(first, end), std::expected<void, scheduling_refusal>{}, [&](std::expected<void, scheduling_refusal> held, std::size_t node) {
-            return std::move(held).and_then([&] { return visit(node, around); });
+            return std::move(held).and_then([&] { return within("nodes.count", rows_.get().nodes[node].count, 0U, end - node - 1U, static_cast<std::uint32_t>(node + 1U)); }).and_then([&] {
+                return visit(node, around);
+            });
         });
     }
 

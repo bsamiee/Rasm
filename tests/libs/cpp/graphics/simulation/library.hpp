@@ -4,14 +4,16 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
-#include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <ranges>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -22,65 +24,60 @@
 
 namespace test::simulation {
 
-using metal::checked;
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-inline constexpr simulation_fuel gas{
-    .heat = 5e7F,
-    .heat_capacity = 1200.0F,
-    .oxygen = 4.0F,
-    .ignition = 700.0F,
-    .activation = 9000.0F,
-    .rate = 200.0F,
-    .soot_yield = 0.0F,
-    .soot_growth = 0.0F,
-    .soot_burning = 0.0F,
-    .gas_absorption = 0.0F,
-    .mixing = 0.0F,
-    .weight = 0.0F
-};
-inline constexpr simulation_air air{.temperature = 293.0F, .density = 1.2F, .oxygen = 0.232F, .expansion = 0.0F};
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-inline auto done(auto call) -> void {
+// --- [CALLS]
+
+auto done(auto call, auto&&... stated) -> void {
     void* error = nullptr;
-    const scheduling_status status = call(&error);
+    const scheduling_status status = call(std::forward<decltype(stated)>(stated)..., &error);
     NSError* const refusal = (__bridge_transfer NSError*)error;
     INFO([NSString stringWithFormat:@"%@", refusal].UTF8String);
     REQUIRE(status == scheduling_status_done);
 }
 
-template <typename Made, auto Destroy>
-auto made(auto create) -> std::unique_ptr<Made, std::constant_wrapper<Destroy>> {
+template <typename Made>
+auto made(auto create, void (*destroy)(Made*), auto... stated) -> std::unique_ptr<Made, void (*)(Made*)> {
     Made* value = nullptr;
-    done([&](void** error) { return create(&value, error); });
-    return std::unique_ptr<Made, std::constant_wrapper<Destroy>>{value};
+    done(create, stated..., &value);
+    return {value, destroy};
 }
 
-struct Library {
-    test::metal::Compute_harness gpu = checked(test::metal::Compute_harness::open({}));
-    id<MTL4CommandQueue> queue = [gpu.device() newMTL4CommandQueue];
-    std::unique_ptr<simulation_library, std::constant_wrapper<simulation_library_destroy>> held = made<simulation_library, simulation_library_destroy>([this](auto value, auto error) {
-        const scheduling_shaders shaders{.path = SIMULATION_SHADERS, .bytes = nullptr, .size = 0U};
-        return simulation_library_open(queue, &shaders, 1U, nullptr, value, error);
-    });
+// --- [WORLDS]
 
-    auto texture(NSUInteger width, NSUInteger height, MTLPixelFormat format, std::span<const std::byte> texels = {}) const -> id<MTLTexture> {
-        return checked(gpu.texture(MTLSizeMake(width, height, 1U), format, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, texels));
+struct Library {
+    metal::Compute_harness gpu = metal::checked(metal::Compute_harness::open({}));
+    std::unique_ptr<simulation_library, void (*)(simulation_library*)> held = [this] {
+        const scheduling_shaders shaders{.path = SIMULATION_SHADERS, .bytes = nullptr, .size = 0U};
+        return made(simulation_library_open, simulation_library_destroy, [gpu.device() newMTL4CommandQueue], &shaders, 1UZ, nullptr, scheduling_memory{});
+    }();
+
+    template <std::regular_invocable<NSUInteger, NSUInteger> Texel>
+    auto filled(NSUInteger width, NSUInteger height, Texel texel, metal::Texture_layout layout = {}) const -> id<MTLTexture> {
+        constexpr auto format = std::same_as<std::invoke_result_t<Texel&, NSUInteger, NSUInteger>, float> ? MTLPixelFormatR32Float : MTLPixelFormatRGBA32Float;
+        const auto texels = std::views::indices(width * height) | std::views::transform([&](NSUInteger at) { return std::invoke(texel, at % width, at / width); }) | std::ranges::to<std::vector>();
+        return metal::checked(gpu.texture(MTLSizeMake(width, height, 1U), format, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, std::as_bytes(std::span{texels}), layout));
     }
 
     auto read(id<MTLTexture> source, NSUInteger slice = 0U) const -> std::vector<std::array<float, 4>> {
+        struct Layout {
+            MTLPixelFormat format;
+            std::size_t lanes;
+            bool whole;
+        };
+
+        constexpr std::array layouts{
+            Layout{.format = MTLPixelFormatR16Float, .lanes = 1UZ, .whole = false},
+            Layout{.format = MTLPixelFormatRG16Float, .lanes = 2UZ, .whole = false},
+            Layout{.format = MTLPixelFormatRGBA16Float, .lanes = 4UZ, .whole = false},
+            Layout{.format = MTLPixelFormatRGBA32Float, .lanes = 4UZ, .whole = true}
+        };
+        const auto layout = std::ranges::find(layouts, source.pixelFormat, &Layout::format);
+        REQUIRE(layout != layouts.end());
+        const auto lanes = layout->lanes;
         const MTLSize size{.width = source.width, .height = source.height, .depth = source.depth};
-        const bool whole = source.pixelFormat == MTLPixelFormatRGBA32Float;
-        const auto lanes = whole || source.pixelFormat == MTLPixelFormatRGBA16Float ? 4UZ
-                           : source.pixelFormat == MTLPixelFormatRG16Float          ? 2UZ
-                           : source.pixelFormat == MTLPixelFormatR16Float           ? 1UZ
-                                                                                    : 0UZ;
-        REQUIRE(lanes > 0U);
-        const auto row = size.width * lanes * (whole ? sizeof(float) : sizeof(_Float16));
-        const auto buffer = checked(gpu.buffer(row * size.height * size.depth));
+        const auto row = size.width * lanes * (layout->whole ? sizeof(float) : sizeof(_Float16));
+        const auto buffer = metal::checked(gpu.buffer(row * size.height * size.depth));
         const id<MTLCommandBuffer> commands = [[gpu.device() newCommandQueue] commandBuffer];
         const id<MTLBlitCommandEncoder> encoder = [commands blitCommandEncoder];
         [encoder copyFromTexture:source
@@ -96,112 +93,121 @@ struct Library {
         [commands commit];
         [commands waitUntilCompleted];
         REQUIRE(commands.error == nil);
-        const auto singles = test::metal::buffer_span<const float>(buffer);
-        const auto halves = test::metal::buffer_span<const _Float16>(buffer);
+        const auto singles = metal::buffer_span<const float>(buffer);
+        const auto halves = metal::buffer_span<const _Float16>(buffer);
         return std::views::indices(size.width * size.height * size.depth) | std::views::transform([&](std::size_t cell) {
-            const auto lane = [&](std::size_t at) { return at >= lanes ? 0.0F : whole ? singles[cell * lanes + at] : static_cast<float>(halves[cell * lanes + at]); };
+            const auto lane = [&](std::size_t at) { return at >= lanes ? 0.0F : layout->whole ? singles[cell * lanes + at] : static_cast<float>(halves[cell * lanes + at]); };
             return std::array{lane(0U), lane(1U), lane(2U), lane(3U)};
         }) | std::ranges::to<std::vector>();
     }
 };
 
 struct World {
-    std::unique_ptr<simulation_world, std::constant_wrapper<simulation_world_destroy>> held;
+    std::reference_wrapper<const Library> library;
+    std::unique_ptr<simulation_world, void (*)(simulation_world*)> held;
 
-    World(const Library& library, const simulation_clock& clock)
-        : held{made<simulation_world, simulation_world_destroy>([&](auto value, auto error) { return simulation_world_create(library.held.get(), &clock, value, error); })} {}
+    World(const Library& owner, const simulation_clock& clock)
+        : library{owner}, held{made(simulation_world_create, simulation_world_destroy, owner.held.get(), &clock)} {}
 
     auto advance(double time, const std::uint32_t* cancelled = nullptr) const -> scheduling_status {
         return simulation_world_advance(held.get(), time, scheduling_pace_shared, cancelled, nullptr, nullptr);
     }
 
-    auto reach(double time) const -> void {
-        done([&](void** error) { return simulation_world_advance(held.get(), time, scheduling_pace_shared, nullptr, nullptr, error); });
+    auto reach(double time) const -> void { done(simulation_world_advance, held.get(), time, scheduling_pace_shared, nullptr, nullptr); }
+
+    auto frame() const { return std::unique_ptr<simulation_frame, void (*)(simulation_frame*)>{simulation_world_frame_read(held.get()), simulation_frame_destroy}; }
+
+    auto stored(auto read, const auto* solver, auto quantity) const -> std::vector<std::array<float, 4>> {
+        const auto shown = frame();
+        field_picture field{};
+        done(read, solver, shown.get(), quantity, &field);
+        return library.get().read((__bridge id<MTLTexture>)field.picture.texture);
+    }
+};
+
+// --- [FLUIDS]
+
+inline constexpr simulation_fluid_parameters weighty{.gravity = {.x = 0.0F, .y = -9.81F, .z = 0.0F}, .buoyancy = 1.0F, .sharpness = 1.0F};
+
+struct Setting {
+    simulation_clock clock{.frame = 1.0 / 60.0, .history = 0U};
+    simulation_domain domain{};
+    simulation_resolution resolution{.cell = 0.02F, .refinement = 1U, .courant = 2.0F, .steps = 32U, .cycles = 6U, .solver = simulation_solver_automatic};
+    simulation_fluid_scene scene{.fluid = {.sharpness = 1.0F}, .air = {.temperature = 293.0F, .density = 1.2F, .oxygen = 0.232F, .expansion = 0.0F}};
+    std::vector<simulation_fluid_source> sources{};
+    std::vector<simulation_body> bodies{};
+
+    static auto cube(std::uint32_t cells, float cell, simulation_side border) -> Setting {
+        const auto side = static_cast<float>(cells) * cell;
+        Setting cubic{.domain = {.size = {.x = side, .y = side, .z = side}, .lower = {border, border, border}, .upper = {border, border, border}}};
+        cubic.resolution.cell = cell;
+        return cubic;
     }
 
-    auto frame() const { return std::unique_ptr<simulation_frame, std::constant_wrapper<simulation_frame_destroy>>{simulation_world_frame_read(held.get())}; }
+    auto whole() const -> simulation_shape {
+        const auto& [origin, size, lower, upper] = domain;
+        return {.center = {.x = origin.x + 0.5F * size.x, .y = origin.y + 0.5F * size.y, .z = origin.z + 0.5F * size.z}, .extent = size};
+    }
+
+    auto stated() const [[clang::lifetimebound]] -> simulation_fluid_scene {
+        auto given = scene;
+        given.sources = {.first = sources.data(), .count = static_cast<std::uint32_t>(sources.size())};
+        given.bodies = {.first = bodies.data(), .count = static_cast<std::uint32_t>(bodies.size())};
+        return given;
+    }
 };
 
 struct Fluid {
-    std::reference_wrapper<const Library> library;
     World world;
-    std::unique_ptr<simulation_fluid, std::constant_wrapper<simulation_fluid_destroy>> held;
+    std::unique_ptr<simulation_fluid, void (*)(simulation_fluid*)> held;
 
-    Fluid(const Library& owner, const simulation_clock& clock, const simulation_domain& domain, const simulation_resolution& resolution, const simulation_fluid_scene& scene)
-        : library{owner},
-          world{owner, clock},
-          held{made<simulation_fluid, simulation_fluid_destroy>([&](auto value, auto error) { return simulation_fluid_create(world.held.get(), &domain, &resolution, &scene, value, error); })} {}
+    Fluid(const Library& library, const Setting& setting)
+        : world{library, setting.clock}, held{[&] {
+              const auto scene = setting.stated();
+              return made(simulation_fluid_create, simulation_fluid_destroy, world.held.get(), &setting.domain, &setting.resolution, &scene);
+          }()} {}
 
-    auto edit(const simulation_fluid_scene& scene) const -> void {
-        done([&](void** error) { return simulation_fluid_edit(held.get(), &scene, error); });
+    auto edit(const Setting& setting) const -> void {
+        const auto scene = setting.stated();
+        done(simulation_fluid_edit, held.get(), &scene);
     }
 
-    auto volume(const simulation_frame* frame, simulation_quantity quantity) const -> field_picture {
-        field_picture volume{};
-        done([&](void** error) { return simulation_fluid_field_read(held.get(), frame, quantity, &volume, error); });
-        return volume;
+    auto volume(const simulation_frame* shown, simulation_quantity quantity) const -> field_picture {
+        field_picture field{};
+        done(simulation_fluid_field_read, held.get(), shown, quantity, &field);
+        return field;
     }
 
-    auto stored(const simulation_frame* frame, simulation_quantity quantity) const -> std::vector<std::array<float, 4>> {
-        return library.get().read((__bridge id<MTLTexture>)volume(frame, quantity).picture.texture);
-    }
-
-    auto stored(simulation_quantity quantity) const -> std::vector<std::array<float, 4>> { return stored(world.frame().get(), quantity); }
-
-    auto values(simulation_quantity quantity) const -> std::vector<float> {
-        const auto frame = world.frame();
-        const auto read = volume(frame.get(), quantity);
-        return stored(frame.get(), quantity) | std::views::transform([&](const auto& lanes) { return read.offset + read.scale * lanes[read.first]; }) | std::ranges::to<std::vector>();
-    }
+    auto stored(simulation_quantity quantity) const -> std::vector<std::array<float, 4>> { return world.stored(simulation_fluid_field_read, held.get(), quantity); }
 
     auto at(double time, simulation_quantity quantity) const -> std::vector<std::array<float, 4>> {
         world.reach(time);
         return stored(quantity);
     }
-};
 
-inline auto ball(packed_float3 center, float radius) -> simulation_shape { return {.radius = radius, .center = center, .extent = {.x = radius, .y = radius, .z = radius}}; }
-
-struct Plume {
-    static constexpr auto cells = 32UZ;
-    static constexpr auto side = 0.64F;
-    static constexpr auto cell = side / float{cells};
-    static constexpr packed_float3 burner{.x = 0.32F, .y = 0.08F, .z = 0.32F};
-    static constexpr packed_float3 body{.x = 0.32F, .y = 0.4F, .z = 0.32F};
-
-    std::array<simulation_fluid_source, 1> sources{};
-    std::array<simulation_body, 1> bodies{};
-    simulation_clock clock{.frame = 1.0 / 60.0, .history = 1ULL << 30U};
-    simulation_domain domain{
-        .size = {.x = side, .y = side, .z = side},
-        .lower = {simulation_side_open, simulation_side_closed, simulation_side_open},
-        .upper = {simulation_side_open, simulation_side_open, simulation_side_open}
-    };
-    simulation_resolution resolution{.cell = cell, .refinement = 1U, .courant = 2.0F, .steps = 8U, .cycles = 4U, .solver = simulation_solver_automatic};
-    simulation_fluid_scene scene{};
-
-    Plume(simulation_solver solver, bool blocked) {
-        sources[0].shape = ball(burner, 0.06F);
-        sources[0].matter = {.temperature = 593.0F, .smoke = 1e-3F, .color = {1.0F, 1.0F, 1.0F}};
-        sources[0].rates = {.temperature = 50.0F, .smoke = 50.0F};
-        sources[0].active = {0.0F, 100.0F};
-        bodies[0].shape = ball(body, 0.09F);
-        bodies[0].velocity = {.x = 0.3F, .y = 0.0F, .z = 0.0F};
-        resolution.solver = solver;
-        scene.fluid.gravity = {.x = 0.0F, .y = -9.81F, .z = 0.0F};
-        scene.fluid.buoyancy = 1.0F;
-        scene.fluid.sharpness = 1.0F;
-        scene.air = air;
-        scene.sources = sources.data();
-        scene.source_count = sources.size();
-        scene.bodies = bodies.data();
-        scene.body_count = blocked ? bodies.size() : 0U;
-    }
-
-    static auto near(std::array<std::size_t, 3> at, packed_float3 center, float radius) -> bool {
-        const std::array offset{(float(at[0]) + 0.5F) * cell - center.x, (float(at[1]) + 0.5F) * cell - center.y, (float(at[2]) + 0.5F) * cell - center.z};
-        return std::hypot(offset[0], offset[1], offset[2]) < radius;
+    auto values(simulation_quantity quantity) const -> std::vector<float> {
+        const auto field = volume(world.frame().get(), quantity);
+        return stored(quantity) | std::views::transform([&](const auto& lanes) { return field.offset + field.scale * lanes[field.first]; }) | std::ranges::to<std::vector>();
     }
 };
+
+constexpr auto ball(packed_float3 center, float radius) -> simulation_shape { return {.radius = radius, .center = center, .extent = {.x = radius, .y = radius, .z = radius}}; }
+
+inline auto given(const simulation_shape& shape, simulation_matter matter, float rate, packed_float2 active, simulation_supply supply = simulation_supply_toward) -> simulation_fluid_source {
+    const auto paced = [rate](float value) { return value > 0.0F ? rate : 0.0F; };
+    matter.color = {1.0F, 1.0F, 1.0F};
+    return {.shape = shape, .matter = matter, .rates = {.temperature = paced(matter.temperature), .fuel = paced(matter.fuel), .smoke = paced(matter.smoke)}, .supply = supply, .active = active};
+}
+
+inline auto plume(simulation_solver solver, bool blocked) -> Setting {
+    auto setting = Setting::cube(32U, 0.02F, simulation_side_open);
+    setting.clock.history = 1ULL << 30U;
+    setting.domain.lower[1] = simulation_side_closed;
+    setting.resolution.solver = solver;
+    setting.scene.fluid = weighty;
+    setting.sources = {given(ball({.x = 0.32F, .y = 0.08F, .z = 0.32F}, 0.06F), {.temperature = 593.0F, .smoke = 1e-3F}, 50.0F, {0.0F, 100.0F})};
+    setting.bodies.assign(blocked ? 1U : 0U, simulation_body{.shape = ball({.x = 0.32F, .y = 0.4F, .z = 0.32F}, 0.09F), .velocity = {.x = 0.3F, .y = 0.0F, .z = 0.0F}});
+    return setting;
+}
 
 }

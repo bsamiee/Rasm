@@ -153,7 +153,8 @@ typedef struct viewport_mesh {
 typedef enum __attribute__((enum_extensibility(closed))) viewport_drawing_role : uint32_t {
     viewport_drawing_role_bodies
     MEANING("One viewport_body for each body. The buffers their addresses name are reached by the operation. A cut takes the part of the triangle it crosses, and its material too where "
-            "the body states viewport_none. The surfaces bound before it hide lines, and without any every line is "
+            "the body states viewport_none. Where the surfaces name a cut by the first part of its body, as a fill does, so do its lines. The surfaces bound before it hide lines, and without any "
+            "every line is "
             "in view. With identities a cut is left out where another solid covers its own, and drawn once where two solids touch") = viewport_surface_roles,
     viewport_drawing_role_topologies MEANING("One viewport_topology for each body, in the same order. Their buffers are reached too"),
     viewport_drawing_role_segments MEANING("viewport_segment rows, those of one chain in its order"),
@@ -225,7 +226,8 @@ typedef struct viewport_line_sample {
 
 #ifndef __METAL_VERSION__
 [[gnu::nothrow]]
-MEANING("Finds the edges of a mesh, each with the first two triangles beside it, in the order of their vertices. Vertices at one place count as one, so a seam of normals is no free edge. Takes "
+MEANING("Finds the edges of a mesh, each with the first two triangles beside it, in the order of their vertices. Vertices at one place count as one, so a seam of normals is no free edge, and a "
+        "triangle that closes to a line, as at a pole, parts no two faces. Takes "
         "room for three edges for each triangle and one for each line. Returns how many it wrote, 0 where memory ran out") uint32_t viewport_edges_write(const viewport_mesh* mesh,
     viewport_edge* edges,
     uint32_t* _Nullable sides MEANING("Three edges for each triangle, from each corner to the next"),

@@ -36,8 +36,6 @@ public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SurfaceEffect where Self == PointGradient { public static var pointGradient: Self { Self() } }
-
 extension SurfaceEffect where Self == Limited<PointGradient> {
     public static var ambientWash: Self {
         let drift = SIMD2<Float>(repeating: 0.18)

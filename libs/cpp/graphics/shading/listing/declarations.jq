@@ -114,7 +114,9 @@ def accepted(faults): [faults] | unique | if . == [] then . else map("\(.)\n") |
 
 def owned($book): . as $path | any($book.own[]; . as $package | $path | strings | . == $package or sub("\\.json$"; ".h") == $package or startswith("\($package)/"));
 
-def book($given; joined): $given.documents as $documents | {own: ($given.own | paths)} as $named | records as $records | enumerations as $enumerations | scalars($records; $enumerations) as $scalars | places($given.places) as $places | {
+def book($given; joined): {own: ($given.own | paths)} as $named | records as $records | enumerations as $enumerations | scalars($records; $enumerations) as $scalars | places($given.places) as $places
+| ($places.homes | map({key: ., value: true}) | from_entries) as $headers
+| ($given.documents | map(select($headers[.path | sub("\\.json$"; ".h")] or any(.content | keys[]; $records[.] != null)))) as $documents | {
     records: $records,
     enumerations: $enumerations,
     scalars: $scalars,

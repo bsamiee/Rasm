@@ -1,5 +1,5 @@
 {
-    "material_painted_metal": {
+    "material_protective_paint": {
         "weathered_steel": {
             "source": "studies/evidence/masonry/coats.md 5: rust creeps 6 mm a year from a scribe under epoxy by the sea, and 0.2 mm inland under heavy paints (Corros. Mater. Degrad. 2024, 5:485, table 5). Thin alkyd in town is taken at 2 mm. Runs follow the CC0 map green_metal_rust, Poly Haven. Waits are estimates",
             "paint": {
@@ -24,7 +24,7 @@
                 },
                 "undercoat": 0.93
             },
-            "corrosion": { "system": "steel", "climate": "urban" },
+            "corrosion": { "system": "steel", "climate": "urban", "age": 14.0 },
             "leaks": { "base": "rust", "age": 0.0, "retention": 0.0025 },
             "supply": 0.4
         },
@@ -52,7 +52,7 @@
                 "loss": { "fronts": { "preference": { "runoff": 0.0, "reach": 0.006, "clustering": 0.8, "cluster": 0.14 }, "sites": { "spacing": 0.11, "delay": 30.0, "speed": 0.0014 }, "drift": [0.0009, 0.0005], "scoring": 0.3, "grain": 0.038, "wander": 0.00038 }, "age": 16.0, "holding": 2.0, "crazing": 0.01 },
                 "undercoat": 0.85
             },
-            "corrosion": { "climate": "sheltered" },
+            "corrosion": { "climate": "sheltered", "age": 16.0 },
             "supply": 0.1
         },
         "scored_enamel": {
@@ -95,7 +95,7 @@
                 },
                 "undercoat": 0.8
             },
-            "corrosion": { "system": "steel", "climate": "urban" },
+            "corrosion": { "system": "steel", "climate": "urban", "age": 12.0 },
             "leaks": { "base": "rust", "age": 0.0, "run": { "length": 0.18, "width": 0.003 }, "retention": 0.0015 }
         },
         "distressed_black": {
@@ -135,7 +135,7 @@
                 },
                 "undercoat": 0.7
             },
-            "corrosion": { "system": "steel", "climate": "indoor", "rubbing": 4e-5, "hollow": 0.0004 },
+            "corrosion": { "system": "steel", "climate": "indoor", "age": 10.0, "rubbing": 4e-5, "hollow": 0.0004 },
             "supply": 0.05
         },
         "removed_sign": {
@@ -297,11 +297,11 @@
                 },
                 "undercoat": 1.0
             },
-            "corrosion": { "system": "zinc", "climate": "rural" },
+            "corrosion": { "system": "zinc", "climate": "rural", "age": 9.0 },
             "supply": 0.3
         },
         "overpainted_rust": {
-            "source": "One coat brushed over six years of rust, which shows its crust through and gives way first over the pits. Rates and waits are estimates",
+            "source": "One coat brushed over old rust, a stage a design lays before it, whose crust shows through. It gives way first over the pits. Rates and waits are estimates",
             "paint": {
                 "coats": [
                     {
@@ -328,9 +328,43 @@
                 },
                 "undercoat": 1.0
             },
-            "corrosion": { "system": "steel", "climate": "urban", "age": 6.0 },
+            "corrosion": { "system": "steel", "climate": "urban", "age": 4.0 },
             "leaks": { "base": "rust", "age": 0.0, "retention": 0.0015 },
             "supply": 0.5
+        },
+        "salt_fogged_gray": {
+            "source": "FHWA-HRT-11-046, eight gray paints on blasted steel after 2,160 hours of frost, ultraviolet light and salt fog. Films of 0.14 to 0.55 mm (table 9), and 0.7 to 15.9 mm of creep from a cut after 4,320 to 6,840 hours (table 16). Blisters of 5 to 6 mm stay closed (figure 44). Chloride follows from 0.05% brine at 1.5 ml an hour on 80 cm2, the rate a fog cabinet is set to. Sulfur, waits and the rust fed through closed paint are estimates",
+            "paint": {
+                "coats": [
+                    {
+                        "name": "color",
+                        "base": "enamel",
+                        "film": { "thickness": 0.00025, "coats": 1, "roughness": 0.35 },
+                        "pigments": {
+                            "colorants": [
+                                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
+                                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.019 },
+                                { "name": "ultramarine", "pigment": "pigment_ultramarine", "share": 0.0006 }
+                            ],
+                            "chalking": 0.05
+                        },
+                        "cracks": { "loss": 0.0 },
+                        "blisters": { "share": 0.0 },
+                        "loss": { "age": 0.0 }
+                    }
+                ],
+                "loss": { "fronts": { "sites": { "spacing": 0.01, "delay": 0.3, "speed": 0.025, "speed_spread": 0.6, "raggedness": 0.03, "generations": 1 }, "seed": 91 }, "age": 0.2464, "holding": 1.0, "holding_spread": 1.0, "edge": 0.5, "seed": 92 },
+                "undercoat": 1.0
+            },
+            "corrosion": { "system": "underfilm_steel", "climate": { "base": "marine", "temperature": 309.0, "humidity": 0.8, "sulfur": 150.0, "chloride": 320.0, "rain": 0.38 }, "age": 0.2464 },
+            "leaks": { "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 0.2464, "run": { "length": 0.03, "width": 0.0015, "filling": 0.1, "drip": 0.0006, "gathering": 0.3 }, "thickness": 3e-5, "hanging": 0.0 },
+            "supply": 0.4
+        },
+        "weathered_in_place": {
+            "base": "weathered_steel",
+            "source": "Painted in 2012. Its air and years are those of the place a design states, a town wall in London where it states none",
+            "paint": { "loss": { "age": { "field": { "stage": "material_setting", "base": "years", "span": [2012.0, 0.0] }, "lane": "x" } } },
+            "corrosion": { "climate": "of_its_place", "age": { "field": { "stage": "material_setting", "base": "years", "span": [2012.0, 0.0] }, "lane": "x" } }
         }
     }
 }

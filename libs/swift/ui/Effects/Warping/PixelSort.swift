@@ -63,7 +63,7 @@ internal import simd
     public var share: Float = 1
     public var margin: Float = 0
     public var hold: Double = 0
-    public var seed: Int32 = 0
+    public var seed: UInt32 = 0
 
     public var appliesLimit: Bool { true }
     public var drivers: EffectDriver { hold > 0 ? .clock : [] }
@@ -95,7 +95,7 @@ internal import simd
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let headings: (rows: [SIMD4<Float>], columns: Int, refusal: InlinePass.Requirement?) =
+        let headings: (rows: [SIMD4<Float>], columns: Int, refusal: RenderingError?) =
             switch path {
             case .line: ([], 0, nil)
             case .motion(.texture, _): ([], 0, .textureInputs)
@@ -146,7 +146,3 @@ internal import simd
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == PixelSort { public static var pixelSort: Self { Self() } }

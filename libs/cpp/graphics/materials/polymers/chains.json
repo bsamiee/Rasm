@@ -209,7 +209,7 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "polypropylene" },
-                { "stage": "material_embossing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell" }] },
+                { "stage": "material_pressing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell" }] },
                 { "stage": "material_marks", "base": "vdi_18" }
             ]
         },
@@ -229,7 +229,7 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "vinyl" },
-                { "stage": "material_embossing", "base": "grained", "flattening": 0.0, "with": [{ "stage": "material_hide", "base": "haircell", "grain": "pebble" }] },
+                { "stage": "material_pressing", "base": "even", "with": [{ "stage": "material_hide", "base": "haircell", "grain": "pebble" }] },
                 { "stage": "material_marks", "base": "vdi_18" }
             ]
         },
@@ -510,7 +510,7 @@
             "width": 0.25,
             "stages": [
                 { "stage": "material_compound", "base": "abs_silver" },
-                { "stage": "material_embossing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell" }] },
+                { "stage": "material_pressing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell" }] },
                 { "stage": "material_marks", "base": "vdi_24" },
                 { "stage": "material_molding", "base": "housing" },
                 { "stage": "material_parting_line", "base": "insert" }

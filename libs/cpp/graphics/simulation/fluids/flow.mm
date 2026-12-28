@@ -7,8 +7,11 @@
 #include <tuple>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
+
 namespace {
 
+using data::outcomes::borrowed;
 using data::outcomes::each;
 using graphics::scheduling::Argument;
 using graphics::scheduling::bytes;
@@ -23,7 +26,6 @@ using graphics::scheduling::reported;
 using graphics::scheduling::required;
 using graphics::scheduling::Transient;
 using graphics::scheduling::Transients;
-using graphics::scheduling::viewed;
 using graphics::simulation::along;
 using graphics::simulation::Bodies;
 using graphics::simulation::Bound_rows;
@@ -49,7 +51,8 @@ constexpr auto even_share = 0.01F;
 constexpr auto most_parts = 255.0F;
 constexpr auto sources_list = offsetof(simulation_fluid_scene, sources) + 1U;
 constexpr auto bodies_list = offsetof(simulation_fluid_scene, bodies) + 1U;
-constexpr auto fuel_list = offsetof(simulation_fluid_scene, fuel) + 1U;
+
+static_assert(offsetof(simulation_fluid_scene, fuel) == offsetof(Fluid::Whole, numbers.fuel) && offsetof(simulation_fluid_scene, air) == offsetof(Fluid::Whole, air));
 
 enum class Draft : std::uint8_t { matter, loads, vorticity, acceleration, predicted, provisional, drained };
 
@@ -91,7 +94,7 @@ auto drives(const simulation_fluid_scene& scene, float frame, std::span<const si
             length(source.force),
             given(matter.temperature - (toward ? air.temperature : 0.0F), rates.temperature),
             given(matter.smoke, rates.smoke) * spread,
-            scene.fuel != nullptr ? std::min(fuel, 1.0F) * simulation_fuel_lightness(*scene.fuel) : 0.0F);
+            std::min(fuel, 1.0F) * simulation_fuel_lightness(scene.fuel));
     };
     const auto moved = [&](const simulation_body& body) {
         return weighed(always, length(body.velocity) + length(body.spin) * length(body.shape.extent), 0.0F, body.warming > 0.0F ? body.temperature - air.temperature : 0.0F, 0.0F);
@@ -110,7 +113,7 @@ auto driven(const Fluid::Scene& scene, const Moment& moment, float Fluid::Drive:
     return std::ranges::fold_left(scene.drives | std::views::transform(met), 0.0F, [](float held, float next) static { return std::fmax(held, next); });
 }
 
-auto found(const Fluid::State& state, simulation_measure measure) -> float { return viewed(static_cast<const float*>(state.measures.contents), simulation_measures)[measure]; }
+auto found(const Fluid::State& state, simulation_measure measure) -> float { return borrowed(static_cast<const float*>(state.measures.contents), simulation_measures)[measure]; }
 
 }
 
@@ -119,20 +122,21 @@ namespace graphics::simulation {
 // --- [SCENE]
 
 auto Fluid::scene(const simulation_fluid_scene& stated, double frame) const -> std::expected<Scene, Failure> {
-    const auto fed = viewed(stated.sources, stated.source_count);
-    const auto standing = viewed(stated.bodies, stated.body_count);
+    const auto fed = borrowed(stated.sources.first, stated.sources.count);
+    const auto standing = borrowed(stated.bodies.first, stated.bodies.count);
     const auto& air = stated.air;
-    const auto* const fuel = stated.fuel;
+    const auto& fuel = stated.fuel;
+    const auto reaches = [&](std::size_t list, std::size_t first, std::size_t length) {
+        return std::ranges::any_of(borrowed(stated.follows.controls, stated.follows.control_count),
+            [&](const field_control& control) { return control.rows == list && control.offset < first + length && first < control.offset + control.lanes * sizeof(float); });
+    };
+    const bool burns = fuel.rate > 0.0F || reaches(0U, offsetof(simulation_fluid_scene, fuel.rate), sizeof(float));
     const auto closed = [](const simulation_body& body) static { return !(body.openness > 0.0F); };
     const auto colorful = [](const simulation_fluid_source& source) static {
         const auto& color = source.matter.color;
         return (source.rates.smoke > 0.0F && (color.x != 1.0F || color.y != 1.0F || color.z != 1.0F)) || source.rates.color > 0.0F;
     };
     const auto build = [&](const std::shared_ptr<const Kept_fields>& follows, Bodies bodies) {
-        const auto reaches = [&](std::size_t list, std::size_t first, std::size_t length) {
-            return std::ranges::any_of(viewed(stated.follows.controls, stated.follows.control_count),
-                [&](const field_control& control) { return control.rows == list && control.offset < first + length && first < control.offset + control.lanes * sizeof(float); });
-        };
         const auto in_sources = [&](std::size_t first, std::size_t length) { return reaches(sources_list, first, length); };
         const auto content = [&](const simulation_shape& shape) {
             constexpr auto rounded = std::numbers::pi_v<float> / 6.0F;
@@ -143,7 +147,7 @@ auto Fluid::scene(const simulation_fluid_scene& stated, double frame) const -> s
         auto needed = named(*follows);
         const bool warm = std::ranges::any_of(standing, [](const simulation_body& body) static { return body.warming > 0.0F; });
         return Scene{
-            .stated = {.numbers = {.fluid = stated.fluid, .fuel = fuel != nullptr ? *fuel : simulation_fuel{}}, .air = air},
+            .stated = {.numbers = {.fluid = stated.fluid, .fuel = fuel}, .air = air},
             .sources = fed | std::ranges::to<std::vector>(),
             .bodies = std::move(bodies),
             .follows = follows,
@@ -162,7 +166,7 @@ auto Fluid::scene(const simulation_fluid_scene& stated, double frame) const -> s
                      {.holds = fed.size() <= simulation_most_sources, .reason = std::format("a scene takes at most {} sources", +simulation_most_sources)},
                      {.holds = std::ranges::all_of(fed, [](const simulation_fluid_source& source) static { return source.supply <= simulation_supply_total; }),
                          .reason = "a source gives matter in a way simulation_supply lists"},
-                     {.holds = fuel == nullptr || (fuel->heat_capacity > 0.0F && fuel->ignition > 0.0F && air.temperature > 0.0F && air.oxygen > 0.0F),
+                     {.holds = !burns || (fuel.heat_capacity > 0.0F && fuel.ignition > 0.0F && air.temperature > 0.0F && air.oxygen > 0.0F),
                          .reason = "fuel burns with a heat capacity and an ignition temperature, in air with temperature and oxygen"},
                  })
         .and_then([&] {
@@ -170,11 +174,11 @@ auto Fluid::scene(const simulation_fluid_scene& stated, double frame) const -> s
                 const auto end = control.offset + control.lanes * sizeof(float);
                 const auto inside = [&](std::size_t list, std::size_t count, std::size_t length) { return control.rows == list && control.row < count && end <= length; };
                 return inside(0U, 1U, offsetof(simulation_fluid_scene, tracked)) || inside(sources_list, fed.size(), sizeof(simulation_fluid_source))
-                       || inside(bodies_list, standing.size(), sizeof(simulation_body)) || inside(fuel_list, fuel != nullptr ? 1U : 0U, sizeof(simulation_fuel));
+                       || inside(bodies_list, standing.size(), sizeof(simulation_body));
             };
             return valid(
-                {{.holds = std::ranges::all_of(viewed(stated.follows.controls, stated.follows.control_count), fits),
-                    .reason = "lie in the fluid, its air, its fuel, a source or a body",
+                {{.holds = std::ranges::all_of(borrowed(stated.follows.controls, stated.follows.control_count), fits),
+                    .reason = "lie in the fluid, its fuel, its air, a source or a body",
                     .control = "follows.controls"}});
         })
         .and_then([&] { return Kept_fields::of(stated.follows); })
@@ -198,19 +202,18 @@ auto Fluid::lowered(const Scene& scene, Field_moment moment) const -> std::expec
             std::array{offsetof(simulation_fluid_scene, fluid.wind), sizeof(packed_float3)},
             std::array{offsetof(simulation_fluid_scene, fluid.diffusivity), sizeof(float)},
             std::array{offsetof(simulation_fluid_scene, fluid.sharpness), sizeof(float)},
+            std::array{offsetof(simulation_fluid_scene, fuel.weight), sizeof(float)},
             std::array{offsetof(simulation_fluid_scene, air), sizeof(simulation_air)}
         };
         return std::ranges::any_of(members, [&](const auto& member) { return control.offset >= member[0] && control.offset < member[0] + member[1]; });
     };
-    const auto weighs = [](const field_control& control) static { return control.offset == offsetof(simulation_fuel, weight); };
-    const auto in_air = [](const field_control& control) static { return control.offset >= offsetof(simulation_fluid_scene, air); };
+    const auto fuels = [](const field_control& control) static { return control.offset >= offsetof(simulation_fluid_scene, fuel) && control.offset < offsetof(simulation_fluid_scene, air); };
     const auto fades = [](const field_control& control) static {
         return control.offset >= offsetof(simulation_fluid_scene, fluid.fading) && control.offset < offsetof(simulation_fluid_scene, fluid.viscosity);
     };
     const auto lifts = [](const field_control& control) static { return control.offset < offsetof(simulation_fluid_scene, fluid.wind); };
-    const auto placed = [](std::vector<field_control> controls, auto chosen, std::ptrdiff_t shift) static {
-        std::erase_if(controls, std::not_fn(chosen));
-        std::ranges::for_each(controls, [&](field_control& control) { control.offset = static_cast<std::uint32_t>(control.offset + shift); });
+    const auto chosen = [](std::vector<field_control> controls, auto taken) static {
+        std::erase_if(controls, std::not_fn(taken));
         return controls;
     };
     const auto followed_in = [](std::span<const field_control> controls, std::size_t first, std::size_t last) static {
@@ -225,18 +228,12 @@ auto Fluid::lowered(const Scene& scene, Field_moment moment) const -> std::expec
         const bool given = source.push > 0.0F || source.expansion > 0.0F || std::hypot(source.force.x, source.force.y, source.force.z) > 0.0F;
         return given || followed_in(controls, offsetof(simulation_fluid_source, push), offsetof(simulation_fluid_source, active));
     };
-    constexpr auto fuel_place = static_cast<std::ptrdiff_t>(offsetof(simulation_fluid_numbers, fuel));
-    constexpr auto air_shift = static_cast<std::ptrdiff_t>(offsetof(Whole, air)) - static_cast<std::ptrdiff_t>(offsetof(simulation_fluid_scene, air));
     const auto& follows = *scene.follows;
     const auto own = follows.controls(0U);
-    const auto burning = follows.controls(fuel_list);
-    const bool mixes = scene.stated.numbers.fuel.mixing > 0.0F || !burning.empty();
-    auto even = placed(own, [&](const field_control& control) { return whole(control) && !in_air(control); }, 0);
-    even.append_range(placed(own, in_air, air_shift));
-    even.append_range(placed(burning, weighs, fuel_place));
-    auto changing = placed(own, [&](const field_control& control) { return fades(control) || (mixes && lifts(control)); }, 0);
-    changing.append_range(placed(burning, std::not_fn(weighs), fuel_place));
-    const auto moving = placed(own, [&](const field_control& control) { return !whole(control) && !fades(control); }, 0);
+    const bool mixes = scene.stated.numbers.fuel.mixing > 0.0F || std::ranges::any_of(own, fuels);
+    const auto even = chosen(own, whole);
+    const auto changing = chosen(own, [&](const field_control& control) { return !whole(control) && (fuels(control) || fades(control) || (mixes && lifts(control))); });
+    const auto moving = chosen(own, [&](const field_control& control) { return !whole(control) && !fuels(control) && !fades(control); });
     const auto listed = [&](const simulation_fluid_numbers& numbers, std::span<const field_control> controls, auto takes) {
         const auto feed = [&](std::expected<Rows, Failure> held, const auto& entry) -> std::expected<Rows, Failure> {
             const auto& [index, source] = entry;

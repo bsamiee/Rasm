@@ -234,7 +234,7 @@ struct Star_walk {
     auto passed(const float air) const -> float3 { return metal::any(float3(record.extinction) > 0.0F) ? metal::exp(-air * float3(record.extinction)) : float3(1.0F); }
 
     template <typename Tint>
-    [[gnu::always_inline]] auto light(const Scattered star, const float2 offset, const float2 smear, const float radius, const Tint tint) const -> float3 {
+    [[gnu::always_inline]] auto light(const Scatter_element star, const float2 offset, const float2 smear, const float radius, const Tint tint) const -> float3 {
         const effect_star_spread spread = record.spread;
         const float length = metal::length(smear);
         const bool moving = length > pixel * metal::sqrt(FLT_EPSILON);
@@ -270,12 +270,12 @@ struct Star_walk {
             const float2 whole = smear(at, lattice) / remaining;
             return whole * metal::min(1.0F, safe_div(widest * lattice.pitch, metal::length(whole), 1.0F));
         };
-        const auto lit = [&](const float3 held, const Scattered star, const float2 offset, const Scatter_lattice lattice)
+        const auto lit = [&](const float3 held, const Scatter_element star, const float2 offset, const Scatter_lattice lattice)
                              __attribute__((always_inline)) { return held + light(star, turn * offset, turn * smear(star.site, lattice), radius(star.size, star.gain, lattice), tint); };
-        const Scatter_population drawn(elements);
+        const Scatter drawn(elements);
         const auto mean = [&](const Scatter_lattice level) {
-            const float2 moments = scatter_moments(drawn, level);
-            return scatter_tint(elements, level, tint) * (moments.x * moments.y);
+            const float2 moments = drawn.moments(level);
+            return drawn.tint(level, tint) * (moments.x * moments.y);
         };
         const auto averaged = [&](const float3 held, const float count, const Scatter_lattice lattice, const float3 color) {
             const Scatter_numbers there = read(elements, at);
@@ -283,7 +283,7 @@ struct Star_walk {
             return held + color * passed(air(turn * at)) * (count * lattice.scale * lattice.scale * star_total(values.x, values.y));
         };
         const Population_view view{at, pixel * pixel, record.crowding};
-        return population_fold<effect_star_most_visits>({elements, record.clusters, record.cluster}, view, reach, read, read_cluster, float3(0.0F), lit, mean, averaged, sweep);
+        return Population{{elements, record.clusters, record.cluster}}.fold<effect_star_most_visits>(view, reach, read, read_cluster, float3(0.0F), lit, mean, averaged, sweep);
     }
 };
 

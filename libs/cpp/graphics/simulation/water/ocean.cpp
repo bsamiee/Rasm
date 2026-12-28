@@ -185,7 +185,7 @@ auto checked_bands(const effect_water_bands& bands) -> std::expected<void, sched
 }
 
 auto checked_sea(const simulation_ocean_sea& sea) -> std::expected<void, scheduling_refusal> {
-    const auto positive = [](const char* control, float value, std::uint32_t row = 0U) static { return within(control, double{value}, least_normal, greatest_finite, row); };
+    const auto positive = [](scheduling::Control_name control, float value, std::uint32_t row = 0U) static { return within(control, double{value}, least_normal, greatest_finite, row); };
     const auto periodic = [&](const auto& swell, std::uint32_t row) {
         return positive("sea.swells.period", swell.period, row).and_then([&] { return positive("sea.swells.spread", swell.spread, row); }).and_then([&] {
             return positive("sea.swells.irregularity", swell.irregularity, row);

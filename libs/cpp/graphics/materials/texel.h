@@ -134,7 +134,9 @@
     SEEN(coarse_glint_roughness, 169U, 1, (0.0F), area, held.flakes.roughness.y, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the face of one of them")) \
     SEEN(coarse_glint_share, 170U, 1, (0.0F), area, held.flakes.coarse, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light all facets mirror that comes off them")) \
     HELD(leveled, 171U, 1, (0.0F), area, Differential, leveled, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Way the line of the face came down under tools that plane it, which a chip or a dent leaves alone")) \
-    SEEN(wall, 172U, 4, (0.0F, 0.0F, 0.0F, 0.0F), front, float4(way, wall.lean, wall.roughness), TRANSFORM(gradient) PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Way in meters to the right and down to the nearest wall inside the body, as a crack, a cut edge or a cleft, the largest number where none is near. Then the angle it leans from square, above 0 where its foot lies farther off, and its roughness")) \
+    SEEN(wall, 172U, 2, (0.0F, 0.0F), front, way, TRANSFORM(gradient) PARAMETER(parameter_unit_meter, -__FLT_MAX__, __FLT_MAX__, "Way to the right and down to the nearest wall inside the body, as a crack, a cut edge or a cleft, the largest number where none is near")) \
+    SEEN(wall_lean, 174U, 1, (0.0F), front, wall.lean, PARAMETER(parameter_unit_radian, -1.5707964F, 1.5707964F, "Angle that wall leans from square to the face, above 0 where its foot lies farther off than its mouth")) \
+    SEEN(wall_roughness, 175U, 1, (0.0F), front, wall.roughness, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of that wall, 0 for a clean break")) \
     SEEN(wall_depth, 176U, 1, (0.0F), front, walled ? wall.depth : 0.0F, PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth that wall reaches below the face, 0 where none is near and the largest number where it goes through the body")) \
     SEEN(wall_share, 177U, 1, (1.0F), front, wall.share, PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Part of that wall that stands open and mirrors, less than 1 where a crack closed again"))
 

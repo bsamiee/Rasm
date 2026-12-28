@@ -19,7 +19,6 @@ using data::outcomes::borrowed;
 using data::outcomes::each;
 using data::outcomes::Overloaded;
 using graphics::scheduling::Cause;
-using graphics::scheduling::viewed;
 
 namespace graphics::materials {
 
@@ -103,7 +102,7 @@ auto case_names() -> std::vector<std::string> {
 }
 
 auto cases_of(const material_parameter& parameter) -> std::vector<std::string> {
-    return listed_names(viewed(parameter.cases, parameter.case_count), [](const material_case& held) static { return held.name; });
+    return listed_names(borrowed(parameter.cases, parameter.case_count), [](const material_case& held) static { return held.name; });
 }
 
 auto quoted(std::string_view text) -> std::string { return glz::write_json(text).value_or(std::string{}); }
@@ -180,14 +179,14 @@ auto fits(const material_parameter& parameter, double value) -> bool {
 auto is_combined(const material_parameter& parameter) -> bool { return (parameter.flags & material_parameter_flags_combined) != 0U; }
 
 auto is_case(const material_parameter& parameter, double value) -> bool {
-    const auto cases = viewed(parameter.cases, parameter.case_count);
+    const auto cases = borrowed(parameter.cases, parameter.case_count);
     const auto every = std::ranges::fold_left(cases | std::views::transform(&material_case::value), std::int64_t{}, std::bit_or{});
     const bool sums = is_combined(parameter) && value >= 0.0 && value <= static_cast<double>(every) && std::is_eq(std::trunc(value) <=> value) && (static_cast<std::int64_t>(value) & ~every) == 0;
     return cases.empty() || sums || std::ranges::any_of(cases, [&](const material_case& held) { return std::is_eq(static_cast<double>(held.value) <=> value); });
 }
 
 auto nearest(const material_parameter& parameter, double value) -> double {
-    const auto cases = viewed(parameter.cases, parameter.case_count);
+    const auto cases = borrowed(parameter.cases, parameter.case_count);
     return cases.empty() ? std::clamp(value, parameter.least, parameter.most) : is_case(parameter, value) ? value : static_cast<double>(cases.front().value);
 }
 
@@ -199,7 +198,7 @@ auto entry_of(auto& rows, const Record& wanted, std::size_t index) -> decltype(r
 // --- [ENCODING]
 
 auto number_json(const material_parameter& parameter, double value) -> glz::generic {
-    const auto cases = viewed(parameter.cases, parameter.case_count);
+    const auto cases = borrowed(parameter.cases, parameter.case_count);
     const auto choice = std::ranges::find_if(cases, [&](const material_case& held) { return std::is_eq(static_cast<double>(held.value) <=> value); });
     const auto sum = [&] {
         const auto held = static_cast<std::int64_t>(value);
@@ -227,7 +226,7 @@ auto knots_json(const material_parameter& parameter, const Response& response, s
 
 auto response(const field_response& held) -> Response {
     return {
-        .knots = viewed(held.knots.first, held.knots.count) | std::views::transform([](const field_knot& knot) static {
+        .knots = borrowed(held.knots.first, held.knots.count) | std::views::transform([](const field_knot& knot) static {
             return Knot{.at = knot.at, .value = {double{knot.value.x}, double{knot.value.y}, double{knot.value.z}, double{knot.value.w}}};
         }) | std::ranges::to<std::vector>(),
         .blend = held.blend,
@@ -530,7 +529,7 @@ auto lane_of(const material_parameter& parameter, const glz::generic& value, con
         }).transform([](std::int64_t held) static { return static_cast<double>(held); });
     };
     const auto* const text = value.get_if<std::string>();
-    const auto cases = viewed(parameter.cases, parameter.case_count);
+    const auto cases = borrowed(parameter.cases, parameter.case_count);
     const auto choice = std::ranges::find_if(cases, [&](const material_case& held) { return text != nullptr && *text == held.name; });
     return names != nullptr        ? sum()
            : text == nullptr       ? number(value, place, parameter.scalar)
@@ -1009,8 +1008,8 @@ struct Writer {
 
     static auto allowed(const material_parameter& parameter, double value, const std::string& place) -> std::expected<void, Refusal> {
         const auto unit = std::string_view{parameter.code} == "1" || std::string_view{parameter.code}.empty() ? std::string{} : std::format(" {}", parameter.code);
-        const auto [least, most] =
-            parameter.case_count > 0U ? std::ranges::minmax(viewed(parameter.cases, parameter.case_count) | std::views::transform(&material_case::value)) : std::ranges::min_max_result<std::int64_t>{};
+        const auto [least, most] = parameter.case_count > 0U ? std::ranges::minmax(borrowed(parameter.cases, parameter.case_count) | std::views::transform(&material_case::value))
+                                                             : std::ranges::min_max_result<std::int64_t>{};
         return !is_case(parameter, value) ? refused(material_refusal_outside,
                                                 place,
                                                 std::format("is {}, no choice of it. {}", printed_number(value), offered({}, cases_of(parameter))),
@@ -1349,7 +1348,7 @@ auto read_object(const glz::generic::object_t& stated, const std::string& place,
 // --- [NODES]
 
 auto name_in(const material_node& node) -> std::string {
-    const auto rows = viewed(node.entries, node.entry_count);
+    const auto rows = borrowed(node.entries, node.entry_count);
     const auto whole = std::ranges::find_if(rows, [](const material_entry& row) static { return *row.place == '\0' && row.name != nullptr; });
     return whole != rows.end() ? std::string{whole->name} : std::string{};
 }
@@ -1493,7 +1492,7 @@ auto Importer::source(std::uint32_t number, const std::string& at) const -> std:
 
 auto Importer::step(const material_node& node, const std::string& place) const -> std::expected<Step, Refusal> {
     const auto definition = catalog.get().record(node.stage);
-    const auto entries = viewed(node.entries, node.entry_count);
+    const auto entries = borrowed(node.entries, node.entry_count);
     const auto text = [](const char* _Nullable held) static { return std::string{held != nullptr ? held : ""}; };
     const auto tree = [&](this const auto& self, const Definition& of, std::span<const std::byte> bytes, const std::string& path) -> std::expected<Record, Refusal> {
         const auto entry = std::ranges::find_if(entries, [&](const material_entry& held) { return path == held.place; });
@@ -1531,7 +1530,7 @@ auto Importer::step(const material_node& node, const std::string& place) const -
             };
             const auto rows = [&] {
                 const auto count = std::size_t{got<std::uint32_t>(own.subspan(sizeof(void*)))};
-                return records(viewed(static_cast<const std::byte*>(got<const void*>(own)), count * part->size), count);
+                return records(borrowed(static_cast<const std::byte*>(got<const void*>(own)), count * part->size), count);
             };
             const auto guide = [&] {
                 const auto slot = got<material_guide>(own);
@@ -1576,8 +1575,8 @@ auto Importer::step(const material_node& node, const std::string& place) const -
                : control.field == 0U ? refused(material_refusal_unfit, at, "names no field to follow")
                                      : source(control.field, joined(at, "field")).and_then(drive);
     };
-    const auto controls = viewed(node.controls, node.control_count);
-    const auto rested = viewed(node.held, node.held_count);
+    const auto controls = borrowed(node.controls, node.control_count);
+    const auto rested = borrowed(node.held, node.held_count);
     const auto finish = [&](Record held) {
         const auto attached = [&](std::span<const field_control> given, bool follows) {
             return each(std::views::indices(given.size()), [&, follows](std::size_t index) { return attach(held, given[index], index, follows); });
@@ -1586,7 +1585,7 @@ auto Importer::step(const material_node& node, const std::string& place) const -
             trim(held);
             name_entries(held, nullptr);
             const auto usual = node.stated == nullptr ? standard_of(catalog, held, nullptr) : std::nullopt;
-            const auto places = viewed(node.stated, node.stated_count) | std::views::transform(text) | std::ranges::to<std::vector>();
+            const auto places = borrowed(node.stated, node.stated_count) | std::views::transform(text) | std::ranges::to<std::vector>();
             std::ranges::for_each(borrowed(node.stated != nullptr ? &places : nullptr), [&](const std::vector<std::string>& stated) { state_only(held, stated); });
             std::ranges::for_each(borrowed(usual ? &*usual : nullptr), [&](const Record& standing) { state_differences(held, standing); });
             return Step{.record = std::move(held)};
@@ -1597,7 +1596,7 @@ auto Importer::step(const material_node& node, const std::string& place) const -
            : definition->role == material_role_field && (node.before != 0U || node.second != 0U)
                ? refused(material_refusal_unfit, place, "names the fields it takes in its record, not in before or second")
            : controls.size() != node.control_count || rested.size() != node.held_count ? refused(material_refusal_malformed, place, "counts controls it does not hold")
-                                                                                       : tree(*definition, viewed(static_cast<const std::byte*>(node.record), node.size), {}).and_then(finish);
+                                                                                       : tree(*definition, borrowed(static_cast<const std::byte*>(node.record), node.size), {}).and_then(finish);
 }
 
 // --- [PRESETS]
@@ -1616,7 +1615,7 @@ auto preset_graph(const Catalog& catalog, const Definition& definition, const gl
 
 auto preset_record(const Catalog& catalog, const Definition& definition, std::string_view name) -> std::optional<Record> {
     return definition.preset(name).and_then([&](const material_preset& preset) {
-        const Importer reader{.catalog = catalog, .fields = viewed(preset.fields, preset.field_count)};
+        const Importer reader{.catalog = catalog, .fields = borrowed(preset.fields, preset.field_count)};
         return reader.step(*preset.node, std::string{name})
             .transform([&](Step made) {
                 made.record.name.clear();

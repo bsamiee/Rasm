@@ -45,7 +45,7 @@ constexpr field_type key_type{
 
 auto planned(const imaging_selection& selection, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto roles = 64U;
-    const auto chain = scheduling::Field_chain::of(selection.fields);
+    const auto chain = scheduling::chain_of(selection.fields);
     return every(within("canvas.shutter", selection.canvas.shutter, 0.0, greatest_finite), within("fields.pictures", chain.pictures, 0.0, roles - imaging_selection_role_followed)).transform([&] {
         Plan plan{request, imaging_selection_role_matte};
         auto handles = chain.handles(plan, imaging_selection_role_followed, 0U);

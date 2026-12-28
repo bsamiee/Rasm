@@ -291,7 +291,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             [
                 "Concurrency", "Desktop", "Effects", "Encoding", "Files", "Interface", "Keyboard", "OverlayLayout", "Pointer", "Processes", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms", "CasePaths",
                 "CasePathsCore", "IdentifiedCollections", "OrderedCollections", "PropertyBased", "Tagged"
-            ], metal: ["Color", "Desktop", "Effects", "OverlayLayout", "Rendering", "AsyncAlgorithms"])
+            ], metal: ["Color", "Desktop", "Effects", "Interface", "OverlayLayout", "Rendering", "WindowServer", "AsyncAlgorithms"])
     ),
     (
         library(
@@ -392,8 +392,8 @@ let exported: [(target: Target, suite: Suite?)] = [
         library(
             "Viewport", "libs/swift/ui/Viewport",
             [
-                "Concurrency", "Effects", "Imaging", "Interface", "Materials", "MaterialsLayout", "Meshes", "Pointer", "ReconstructionLayout", "Rendering", "ShadingLayout", "Vector", "VectorLayout",
-                "ViewportLayout", "Algorithms", "IdentifiedCollections", "MemberwiseInit", "OrderedCollections"
+                "Concurrency", "Effects", "EffectsLayout", "Imaging", "Interface", "Materials", "MaterialsLayout", "Meshes", "Pointer", "ReconstructionLayout", "Rendering", "ShadingLayout", "Vector",
+                "VectorLayout", "ViewportLayout", "Algorithms", "IdentifiedCollections", "MemberwiseInit", "OrderedCollections"
             ], swift: resourceSwiftSettings), Suite([], metal: ["Concurrency", "Effects", "Meshes", "Rendering", "ShadingLayout", "ViewportLayout", "IdentifiedCollections"])
     )
 ]
@@ -424,7 +424,7 @@ let layouts: [Target] = [
             "analysis/differences.metal", "analysis/light_rigs.json", "analysis/lighting.metal", "analysis/measurement.metal", "analysis/motion_layers.metal", "analysis/optical_flow.metal",
             "analysis/overlays.metal", "analysis/pyramids.metal", "analysis/reference_lighting.json", "analysis/reference_lighting.metal", "analysis/scores.metal", "analysis/sorting.metal",
             "analysis/stripes.metal", "analysis/structure_tensor.metal", "camera/aperture.json", "camera/defocus.json", "camera/defocus.metal", "camera/diffraction.json", "camera/diffraction.metal",
-            "camera/exposure.json", "camera/flares.json", "camera/flares.metal", "camera/glare.metal", "camera/lens.json", "camera/lens.metal", "camera/motion_blur.metal", "camera/sensors.json",
+            "camera/exposure.json", "camera/flares.json", "camera/flares.metal", "camera/glare.json", "camera/glare.metal", "camera/lens.json", "camera/lens.metal", "camera/motion_blur.metal", "camera/sensors.json",
             "camera/sensors.metal", "camera/vignetting.metal", "color/blue_noise.metal", "color/chroma_subsampling.metal", "color/dither.metal", "color/gain_maps.metal", "color/layers.metal",
             "color/matching.metal", "color/program.metal", "film/burn.json", "film/burn.metal", "film/damage.json", "film/damage.metal", "film/emulsions.json", "film/emulsions.metal",
             "film/frame.json", "film/light_leaks.json", "film/light_leaks.metal", "film/stocks.json", "filters/blur.metal", "filters/convolution.metal", "filters/distance_transform.metal",
@@ -444,7 +444,7 @@ let layouts: [Target] = [
             "camera/sensors.cpp", "color/blue_noise.cpp", "color/dither.cpp", "color/grading.cpp", "color/layers.cpp", "color/matching.cpp", "film/burn.cpp", "film/photograph.cpp", "filters/blur.cpp",
             "filters/convolution.cpp", "filters/distance_transform.cpp", "filters/edges.cpp", "filters/guided.cpp", "filters/local_tone.cpp", "filters/morphology.cpp", "filters/neural_network.cpp",
             "filters/repair.cpp", "filters/restoration.cpp", "masks/foreground.cpp", "masks/selection.cpp", "masks/sky_segmentation.cpp", "painting/glyphs.cpp", "painting/hatching.cpp",
-            "painting/kuwahara.cpp", "painting/mosaics.cpp", "painting/paint.cpp", "painting/stippling.cpp", "patterns/fields.cpp", "patterns/ornament.cpp", "print/copying.cpp", "print/proof.cpp",
+            "painting/kuwahara.cpp", "painting/mosaics.cpp", "painting/paint.cpp", "painting/stippling.cpp", "patterns/fields.cpp", "patterns/density.cpp", "patterns/ornament.cpp", "print/copying.cpp", "print/paper.cpp", "print/proof.cpp",
             "relief/erosion.cpp", "relief/measurement.cpp", "relief/padding.cpp", "relighting.cpp", "video/codecs.cpp", "video/glitch.cpp", "video/playback.cpp", "warping/meshes.cpp",
             "warping/pixel_sort.cpp", "warping/resampling.cpp", "warping/strokes.cpp"
         ], c: cSettings + [.unsafeFlags([nativeInclude])]),
@@ -456,7 +456,7 @@ let layouts: [Target] = [
     layout(
         "SchedulingLayout", "libs/cpp/graphics/scheduling", ["ShadingLayout"],
         exclude: ["ordering.metal"],
-        sources: ["ordering.cpp", "pace.cpp"]),
+        sources: ["clock.m", "ordering.cpp", "pace.cpp"], c: cSettings + [.unsafeFlags([nativeInclude])]),
     layout(
         "ShadingLayout", "libs/cpp/graphics/shading",
         exclude: [

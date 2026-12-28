@@ -102,7 +102,7 @@
         "formed": [
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground" },
-            { "stage": "material_painted_metal", "base": "weathered_steel" }
+            { "stage": "material_protective_paint", "base": "weathered_steel" }
         ]
     },
     {
@@ -186,7 +186,7 @@
             { "stage": "material_stamping", "base": "teardrop" },
             { "stage": "material_alloy", "base": "carbon_steel" },
             { "stage": "material_metal_finish", "base": "roll_ground" },
-            { "stage": "material_painted_metal", "base": "weathered_steel" },
+            { "stage": "material_protective_paint", "base": "weathered_steel" },
             { "stage": "material_dust", "base": "household", "up": [0.0, 0.0, 1.0] }
         ]
     },

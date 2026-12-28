@@ -8,9 +8,9 @@ internal import Testing
 
 struct EffectChainTests {
     @EffectChain private static func layeredBackdrop(withRelief: Bool) -> EffectChain {
-        EffectChain(.backdropBlur(radius: 14), id: "background")
+        EffectChain(BackdropBlur(saturation: 1), id: "background")
         withRelief ? EffectChain.buildExpression(Emboss()) : EffectChain.buildBlock()
-        EffectChain(.backdropBlur(radius: 14), id: "foreground")
+        EffectChain(BackdropBlur(saturation: 1), id: "foreground")
     }
 
     @Test func effectsKeepTheirIdentityWhenTheOneBetweenThemOrTransparencyChanges() {

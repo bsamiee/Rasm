@@ -137,6 +137,7 @@ static_assert(sizeof(material_cover) == 600U && sizeof(material_growth) == 632U 
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/filtered.h"
@@ -222,13 +223,13 @@ static inline auto phase_progress(const float years, const float time, const flo
 }
 
 [[gnu::always_inline]] static inline auto grow_crust(const material_crust crust, const material_fronts fronts, const Surface_state held, const Dual<2> age, const Deposit under) -> Deposit {
-    const float2 period = held.period.length;
     const Front site = fronts.within(crust.sites, 3U)(held, age);
     const Front_extent mound = sample_front_extent(site, 0.5F * site.size);
     const Dual<2> inside = domed(mound.inward);
     const Dual<2> dome = saturating_growth(mound.extent * crust.relief, under.depth * crust.gathering) * inside;
-    const Dual<2> crumb = crust.crystal > 0.0F ? ground_noise(held.site, period, crust.crystal, growth_hurst, branch(fronts.seed, 4U)) : Dual<2>();
-    const auto place = [&](const uint lane) { return crust.patch > 0.0F ? ground_noise(held.site, period, crust.patch, 0.0F, branch(fronts.seed, 26U + lane), 8.0F) : Dual<2>(); };
+    const Dual<2> crumb = crust.crystal > 0.0F ? rough(held.site, patch_wavelength * crust.crystal, growth_hurst, branch(fronts.seed, 4U)) : Dual<2>();
+    const float patch = patch_wavelength * crust.patch;
+    const auto place = [&](const uint lane) { return patch > 0.0F ? rough(held.site, patch, 0.0F, branch(fronts.seed, 26U + lane), 0x1p-7F * patch) : Dual<2>(); };
     const Dual<2> richness = place(0U) * (crust.variation * M_SQRT1_2_F);
     const float skin = crust.renewal > 0.0F ? saturating_growth(under.age, crust.renewal).value : under.age;
     const float drawn = crust.variation * M_SQRT1_2_F * normal_quantile(metal::mix(0.5F, site.draws.z, inside.value));
@@ -358,7 +359,7 @@ inline auto material_growing_years::vigor(const material_needs needs, const Dual
     const Dual<2> left = lifetime > 0.0F ? exp(-max(since * (1.0F / lifetime) - 1.0F, 0.0F)) : Dual<2>(1.0F);
     const auto renewed = [&] {
         const float size = crust.patch > 0.0F ? crust.patch : fronts.grain > 0.0F ? fronts.grain : fronts.sites.spacing;
-        return mix(patches(ground_noise(held.site, held.period.length, size, growth_hurst, branch(fronts.seed, 8U)), regrowth), 1.0F, left);
+        return mix(patches(rough(held.site, patch_wavelength * size, growth_hurst, branch(fronts.seed, 8U)), regrowth), 1.0F, left);
     };
     return regrowth > 0.0F && left.value < 1.0F ? renewed() : left;
 }

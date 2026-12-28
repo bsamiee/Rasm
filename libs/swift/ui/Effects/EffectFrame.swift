@@ -2,12 +2,12 @@ public import CoreGraphics
 internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
-internal import Rendering
+public import Rendering
 internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct EffectFrame: Equatable, Sendable {
+@MemberwiseInit(.public) public struct EffectFrame: Editable, Equatable, Sendable {
     public var bounds: CGRect
     public var context: EffectContext = .idle
     public var budget: EffectBudget = .full
@@ -16,7 +16,7 @@ internal import ShadingLayout
     @Init(.ignore) internal var grids: FieldGrids? = nil
 }
 
-@MemberwiseInit(.public) public struct EffectTextures: Sendable {
+@MemberwiseInit(.public) public struct EffectTextures: Editable, Sendable {
     public var source: (any MTLTexture)? = nil
     public var picture: (any MTLTexture)? = nil
     public var destination: any MTLTexture
@@ -57,13 +57,7 @@ extension EffectFrame {
         return frame
     }
 
-    public func with(_ edit: (inout EffectContext) -> Void) -> Self {
-        var copy = self
-        edit(&copy.context)
-        return copy
-    }
-
-    public func at(_ time: Double) -> Self { with { context in context.time = time } }
+    public func at(_ time: Double) -> Self { with { frame in frame.context.time = time } }
 
     internal func laid(_ texture: any MTLTexture) -> Field {
         let (size, margin) = (bounds.size.extent, margin)
@@ -73,12 +67,6 @@ extension EffectFrame {
 }
 
 extension EffectTextures {
-    internal func with(_ edit: (inout Self) -> Void) -> Self {
-        var copy = self
-        edit(&copy)
-        return copy
-    }
-
     internal func content() throws(RenderingError) -> any MTLTexture {
         switch source {
         case let source?: source

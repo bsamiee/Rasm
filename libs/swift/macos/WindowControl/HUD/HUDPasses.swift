@@ -161,19 +161,11 @@ public struct WindowProxyStyle: Codable, Equatable, Sendable {
 // --- [PASSES]
 
 enum HUDShaderPass: Hashable, Sendable {
-    case radialMenu
-    case zoneQuad
-    case zoneField
-    case tilingGuide
     case focusBorder
     case windowProxy(mode: overlay_window_proxy_mode, textured: Bool = true)
 
     var entryPoints: (vertex: String, fragment: String) {
         switch self {
-        case .radialMenu: ("window_control_radial_menu_vertex", "window_control_radial_menu_fragment")
-        case .zoneQuad: ("window_control_zone_quad_vertex", "window_control_zone_overlay_fragment")
-        case .zoneField: ("window_control_zone_field_vertex", "window_control_zone_field_fragment")
-        case .tilingGuide: ("window_control_tiling_guide_vertex", "window_control_tiling_guide_fragment")
         case .focusBorder: ("window_control_focus_border_vertex", "window_control_focus_border_fragment")
         case .windowProxy: ("window_control_window_proxy_vertex", "window_control_window_proxy_fragment")
         }
@@ -181,7 +173,7 @@ enum HUDShaderPass: Hashable, Sendable {
 
     var functionConstants: FunctionConstants {
         switch self {
-        case .radialMenu, .zoneQuad, .zoneField, .tilingGuide, .focusBorder: [:]
+        case .focusBorder: [:]
         case .windowProxy(let mode, let textured): [Int(overlay_proxy_mode_index): .uint32(mode.rawValue), Int(overlay_proxy_texture_index): .bool(textured)]
         }
     }
@@ -199,28 +191,6 @@ struct HUDOverlayViewport {
         return overlay_frame(
             shadow_color: shadowColor, key: light.key, inv_size: SIMD2(1 / Float(max(size.width, 1)), 1 / Float(max(size.height, 1))), pixel: 1 / pixelScale, headroom: headroom,
             shadow_feather: shadowFeather, glow_extent: glowExtent, thickness: thickness, bezel: 0, index: 1.5, flags: flags, room: light.room)
-    }
-}
-
-struct ZonePassInput {
-    var glowColor: SIMD4<Float>
-    var shadowColor: SIMD4<Float>
-    var instances: [overlay_zone_instance]
-    var configuration = ZonePreviewConfiguration()
-    var zoneOffset: UInt32 = 0
-    var zoneCount: UInt32 = .max
-    var flags = overlay_flags.continuous_corners
-
-    var indices: Range<Int> { instances.indices.dropFirst(Int(zoneOffset)).prefix(Int(zoneCount)) }
-
-    fileprivate func bindings(in viewport: HUDOverlayViewport, scratch: inout ScratchArena) throws(RenderingError) -> [BufferBinding] {
-        let zones = instances.span.extracting(indices)
-        let uniforms = overlay_zone_pass_uniforms(
-            frame: viewport.frame(
-                flags: flags, headroom: configuration.hdrBoost, shadowColor: shadowColor, shadowFeather: configuration.shadowFeather, lighting: configuration.lighting,
-                reflectance: configuration.glassRimIntensity, thickness: configuration.appearance == .glass ? clampedHUDMetric(configuration.glassThickness ?? 6) : 0), glow_color: glowColor,
-            morph_k: configuration.mergeDistance, accent: configuration.appearance == .custom ? 1 : 0, halo_strength: 0.5, zone_offset: 0, zone_count: UInt32(zones.count))
-        return try scratch.bind(uniforms, zones)
     }
 }
 
@@ -332,19 +302,11 @@ struct WindowProxyPassInput: Equatable {
 }
 
 enum HUDPass {
-    case radialMenu(overlay_radial_menu_uniforms)
-    case zoneQuads(ZonePassInput)
-    case zoneField(ZonePassInput)
-    case tilingGuides([overlay_tiling_guide_instance])
     case focusBorders(FocusBorderPassInput)
     case windowProxies(WindowProxyPassInput, texture: (any MTLTexture)? = nil)
 
     var shader: HUDShaderPass {
         switch self {
-        case .radialMenu: .radialMenu
-        case .zoneQuads: .zoneQuad
-        case .zoneField: .zoneField
-        case .tilingGuides: .tilingGuide
         case .focusBorders: .focusBorder
         case .windowProxies(let input, let texture): .windowProxy(mode: input.presented.shaderValue, textured: texture != nil)
         }
@@ -354,12 +316,6 @@ enum HUDPass {
         in viewport: HUDOverlayViewport, device: any MTLDevice
     ) throws(RenderingError) -> (texture: (any MTLTexture)?, vertices: Int, instances: Int, bind: (inout ScratchArena) throws(RenderingError) -> [BufferBinding])? {
         switch self {
-        case .radialMenu(let uniforms): (nil, (max(Int(uniforms.segment_count), Int(overlay_minimum_segments)) + 1) * 2, 1, { arena throws(RenderingError) in [try arena.allocate(uniforms).binding] })
-        case .zoneQuads(let input) where input.indices.isEmpty, .zoneField(let input) where input.indices.isEmpty: nil
-        case .zoneQuads(let input): (nil, 4, input.indices.count, { arena throws(RenderingError) in try input.bindings(in: viewport, scratch: &arena) })
-        case .zoneField(let input): (nil, 4, 1, { arena throws(RenderingError) in try input.bindings(in: viewport, scratch: &arena) })
-        case .tilingGuides(let guides) where guides.isEmpty: nil
-        case .tilingGuides(let guides): (nil, 4, guides.count, { arena throws(RenderingError) in try arena.bind(viewport.frame(), guides.span) })
         case .focusBorders(let input) where input.instances.isEmpty: nil
         case .focusBorders(let input): (nil, 10, input.instances.count, { arena throws(RenderingError) in try input.bindings(in: viewport, scratch: &arena) })
         case .windowProxies(_, let texture?) where texture.device !== device: throw .unmet(.sameDevice)
@@ -453,17 +409,6 @@ extension ScratchArena {
 }
 
 extension SIMD4<Float> { fileprivate func covering(_ least: SIMD2<Float>) -> Self { Self(lowHalf: lowHalf, highHalf: pointwiseMax(highHalf, least)) } }
-
-extension overlay_zone_instance {
-    init(
-        bounds: CGRect, fillColor: SIMD4<Float>, accentColor: SIMD4<Float>, borderColor: SIMD4<Float>, cornerRadii: BezelRadii, borderWidth: Float = 1, glowRadius: Float = 8,
-        sensitivityHalo: Float = 0, haloWidth: Float = 1, progress: Float = 1, flags: overlay_flags = .continuous_corners, shadowOffset: SIMD2<Float> = .zero
-    ) {
-        self.init(
-            bounds: bounds.overlayBounds, corner_radii: cornerRadii.overlayRadii, fill_color: fillColor, accent_color: accentColor, border_color: borderColor, border_width: borderWidth,
-            glow_radius: glowRadius, sensitivity_halo: sensitivityHalo, halo_width: haloWidth, progress: progress, flags: flags, shadow_offset: shadowOffset)
-    }
-}
 
 extension CGRect { var overlayBounds: SIMD4<Float> { SIMD4(Float(minX), Float(minY), Float(width), Float(height)) } }
 

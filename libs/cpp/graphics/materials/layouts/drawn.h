@@ -13,8 +13,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #else
-#include "graphics/vector/drawings.h"
-#include "graphics/vector/paths.h"
+#include "graphics/vector/outlines.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -26,7 +25,7 @@
 typedef struct material_drawing {
     const vector_paths* paths MEANING("Outlines of the units, a path for each with its holes, in meters of the material with y up. Units may touch and never overlap");
     const material_set_unit* _Nullable units MEANING("A row for each path, null where the paths say it all. A size of 0 takes the middle, the direction and the size of the area its path encloses. "
-                                                     "Piece, corners and stock are not read");
+                                                     "Its number of the piece, corners, region, depth of the piece and stock are not read");
     vector_fill_rule rule MEANING("What a path encloses");
     float flatness PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Most an edge may leave its curve by, 0 for the finest a drawing holds");
 } material_drawing;
@@ -93,7 +92,7 @@ struct Drawn_unit {
         const Surface_location raw = turned(rotation(cut.turn * draws.w), within) * float3(1.0F, -1.0F, 1.0F);
         const float3 size(float2(unit.size), unit.depth);
         return {
-            {.own = {.element = unit.element, .place = unit.element, .kind = unit.kind, .lot = unit.lot},
+            {.own = {.element = unit.element, .place = unit.element, .kind = unit.kind, .lot = unit.lot, .standing = 0.5F + unit.standing},
                 .within = within,
                 .half_extent = metal::select(float3(INFINITY), 0.5F * size, size > 0.0F),
                 .center = float3(float2(unit.middle), 0.0F),

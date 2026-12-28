@@ -190,7 +190,6 @@ extension metal_cluster_parameters {
 extension metal_cluster_parameters { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension SurfaceEffect where Self == Starfield {
-    public static var starfield: Self { Self() }
     public static var starCluster: Self {
         Self(stars: Scatter(spacing: 1.0 / 165, size: 0.001, density: Varying(1, follows: .clusters(), least: 0.05), brightness: -5.5, levels: 7, growth: 0.12, rise: 1.3))
     }

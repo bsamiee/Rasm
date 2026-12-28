@@ -122,5 +122,3 @@ extension LayerFlakes {
             spike_reach: max(spikeReach, 0), spike_angle: Float(spikeAngle.radians))
     }
 }
-
-extension SurfaceEffect where Self == SpecularSweep { public static var specularSweep: Self { Self() } }

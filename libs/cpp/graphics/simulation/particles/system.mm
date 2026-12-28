@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/simulation/domain.hpp"
@@ -76,11 +77,11 @@ struct simulation_particles {
 
 namespace {
 
+using data::outcomes::borrowed;
 using graphics::scheduling::Bound;
 using graphics::scheduling::Failure;
 using graphics::scheduling::refused;
 using graphics::scheduling::reported;
-using graphics::scheduling::viewed;
 using graphics::simulation::Particles;
 
 }
@@ -91,9 +92,9 @@ namespace graphics::simulation {
 
 Particles::Design::Design(const simulation_particle_design& design)
     : stated{design}, air{design.fluid != nullptr ? design.fluid->held.track : nullptr} {
-    stated.fields = nodes.fields(viewed(design.fields, design.field_count), particle_fields).data();
-    stated.sources = nodes.hold(viewed(design.sources, design.source_count), source_bytes).data();
-    stated.forces = nodes.hold(viewed(design.forces, design.force_count), force_bytes).data();
+    stated.fields = nodes.fields(borrowed(design.fields, design.field_count), particle_fields).data();
+    stated.sources = nodes.hold(borrowed(design.sources, design.source_count), source_bytes).data();
+    stated.forces = nodes.hold(borrowed(design.forces, design.force_count), force_bytes).data();
     stated.fluid = nullptr;
 }
 

@@ -160,8 +160,8 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
         const Strand_sample flake = strands.sampled<4U * material_strand_visits>(guide);
         const auto exposed = [&] {
             const float4 draw = unit_draws(flake.element, wood.seed);
-            const Dual<2> along = flake.half_length > 0.0F ? flake.run() * flake.half_length : guide.along;
-            const Dual<2> across = flake.half_length > 0.0F ? flake.offset() : guide.across;
+            const Dual<2> along = flake.half_length > 0.0F ? flake.run * flake.half_length : guide.along;
+            const Dual<2> across = flake.half_length > 0.0F ? flake.offset : guide.across;
             const auto lean = rotation(flakes.slicing * (2.0F * draw.x - 1.0F));
             const float pith = flakes.distance > 0.0F ? flakes.distance * (0.5F + draw.z) : wood.stem.radius * metal::sqrt(draw.z);
             const auto section = metal::transpose(lean) * Dual_vector<2, 2>{{{across, at.along(float3(0.0F, 0.0F, 1.0F))}}};

@@ -48,6 +48,65 @@ static inline uint32_t mixed_word(const uint32_t word) {
     return second ^ (second >> 15U);
 }
 
+#ifndef __METAL_VERSION__
+#pragma clang assume_nonnull begin
+#pragma clang unsafe_buffer_usage begin
+
+// --- [SEEDS]
+
+static inline uint32_t metal_seed_taken(const uint32_t held, const uint32_t word, const uint32_t factor, const uint32_t turn, const uint32_t after) {
+    const uint32_t sum = (uint32_t)(held + (uint64_t)word * factor & 0xFFFFFFFFU);
+    return (uint32_t)((uint64_t)(sum << turn | sum >> (32U - turn)) * after & 0xFFFFFFFFU);
+}
+
+static inline uint32_t metal_seed_mixed(const uint32_t held) {
+    const uint32_t first = (uint32_t)((uint64_t)(held ^ held >> 15U) * 2246822519U & 0xFFFFFFFFU);
+    const uint32_t second = (uint32_t)((uint64_t)(first ^ first >> 13U) * 3266489917U & 0xFFFFFFFFU);
+    return second ^ second >> 16U;
+}
+
+static inline uint32_t metal_seed_word(const uint8_t* const bytes) { return (uint32_t)bytes[0] | (uint32_t)bytes[1] << 8U | (uint32_t)bytes[2] << 16U | (uint32_t)bytes[3] << 24U; }
+
+MEANING("Stream named by a key in UTF-8, by XXH32") static inline uint32_t metal_seed_stream(const char* const name) {
+    const uint8_t* const bytes = (const uint8_t*)name;
+    const uint32_t count = (uint32_t)__builtin_strlen(name);
+    const uint32_t turns[4] = {1U, 7U, 12U, 18U};
+    uint32_t lanes[4] = {606290984U, 2246822519U, 0U, 1640531535U};
+    uint32_t at = 0U;
+    for (; at + 16U <= count; at += 16U) {
+        for (uint32_t lane = 0U; lane < 4U; lane++) {
+            lanes[lane] = metal_seed_taken(lanes[lane], metal_seed_word(bytes + at + 4U * lane), 2246822519U, 13U, 2654435761U);
+        }
+    }
+    uint32_t held = count >= 16U ? 0U : 374761393U;
+    for (uint32_t lane = 0U; count >= 16U && lane < 4U; lane++) {
+        held = (uint32_t)((uint64_t)held + (lanes[lane] << turns[lane] | lanes[lane] >> (32U - turns[lane])) & 0xFFFFFFFFU);
+    }
+    held = (uint32_t)((uint64_t)held + count & 0xFFFFFFFFU);
+    for (; at + 4U <= count; at += 4U) {
+        held = metal_seed_taken(held, metal_seed_word(bytes + at), 3266489917U, 17U, 668265263U);
+    }
+    for (; at < count; at++) {
+        held = metal_seed_taken(held, bytes[at], 374761393U, 11U, 2654435761U);
+    }
+    return metal_seed_mixed(held);
+}
+
+MEANING("Stream of one use of another, by its number") static inline uint32_t metal_seed_use(const uint32_t stream, const uint32_t use) {
+    const uint32_t held = metal_seed_taken(374761393U + 8U, stream, 3266489917U, 17U, 668265263U);
+    return metal_seed_mixed(metal_seed_taken(held, use, 3266489917U, 17U, 668265263U));
+}
+
+MEANING("One word of a whole seed, for a field that takes no more") static inline uint32_t metal_seed_hashed(const metal_seed_parameters seed) {
+    const uint32_t numbered = metal_seed_taken(374761393U + 12U, (uint32_t)seed.seed, 3266489917U, 17U, 668265263U);
+    const uint32_t drawn = metal_seed_taken(numbered, seed.draw, 3266489917U, 17U, 668265263U);
+    return metal_seed_mixed(metal_seed_taken(drawn, seed.stream, 3266489917U, 17U, 668265263U));
+}
+
+#pragma clang unsafe_buffer_usage end
+#pragma clang assume_nonnull end
+#endif
+
 #pragma clang diagnostic pop
 
 #ifdef __METAL_VERSION__

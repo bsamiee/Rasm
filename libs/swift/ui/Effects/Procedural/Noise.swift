@@ -53,16 +53,18 @@ public import SwiftUI
     public var stages: UInt32 = 0
     public var dimensions: Int32 = 3
     public var drift: CGSize = .zero
-    public var evolution: CGFloat = 0
+    public var changesPerSecond: Double = 0
 
-    internal func layout(cell: CGSize, rise: CGFloat = 0, evolution extra: CGFloat = 0, time: Double, seed: metal_seed_parameters = .init()) -> field_noise {
-        let turned = Double(evolution + extra) * time
+    internal var isMoving: Bool { drift != .zero || changesPerSecond != 0 }
+
+    internal func layout(cell: CGSize, time: Double, seed: metal_seed_parameters = .init()) -> field_noise {
+        let turned = changesPerSecond * time
         let length = SIMD2(max(.leastNormalMagnitude, Float(cell.width)), max(.leastNormalMagnitude, Float(cell.height)))
         let unit = basis.unit
         var source = field_noise()
         source.wavelength = .init(x: unit * length.x, y: dimensions > 1 ? unit * length.y : 0, z: dimensions > 2 ? unit * length.x : 0)
         source.place.origin = .init(
-            x: Float(Double(drift.width) * time), y: Float(Double(drift.height + rise) * time),
+            x: Float(Double(drift.width) * time), y: Float(Double(drift.height) * time),
             z: -length.x * Float(basis.period.map { period in turned.truncatingRemainder(dividingBy: period) } ?? turned))
         source.seed = seed.hashed
         source.octaves = octaves.layout

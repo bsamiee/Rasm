@@ -5,6 +5,7 @@
 #include <cmath>
 #include <limits>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/relief/padding.h"
 
 using graphics::scheduling::bytes;
@@ -79,7 +80,8 @@ auto Plane::writable(const Library& library, MTLSize size) const -> bool {
 
 auto Output::over(const Library& library, const material_window& stated) -> Output {
     Output made{
-        .planes = scheduling::viewed(stated.planes, stated.plane_count) | std::views::transform([&](const material_plane& plane) { return Plane{library, plane}; }) | std::ranges::to<std::vector>(),
+        .planes =
+            data::outcomes::borrowed(stated.planes, stated.plane_count) | std::views::transform([&](const material_plane& plane) { return Plane{library, plane}; }) | std::ranges::to<std::vector>(),
         .base = {.x = stated.first.x, .y = stated.first.y},
         .rows = borrowed(stated.rows),
         .row_mask = stated.row_mask,
@@ -251,7 +253,7 @@ auto Delivery::pad(const Output& output, const Padded_output& padded) -> void {
             std::ranges::for_each(std::views::indices(std::uint32_t{material_plane_lanes}) | std::views::filter([&](std::uint32_t channel) { return (plane.kept() >> channel & 1U) != 0U; }),
                 [&](std::uint32_t channel) { std::span{asked.lanes}[material_plane_lanes * place + channel].turn = imaging_turn_kept; });
         });
-        recorder.run(imaging_padding_plan, asked, output.size(), given, wanted);
+        recorder.run<imaging_padding_plan>(asked, output.size(), given, wanted);
     });
 }
 

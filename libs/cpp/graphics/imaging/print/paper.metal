@@ -16,10 +16,9 @@
 #include "halftones.h"
 #include "inks.h"
 #include "paper.h"
+#include "paper.hpp"
 #include "processes.h"
 #include "tearing.h"
-
-constant uint scattered_down [[function_constant(sheet_scatter_constant_down)]];
 
 namespace {
 
@@ -189,29 +188,6 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     write_bound(stain, float4(formed.browning, formed.tar, formed.charred, formed.water), position);
 }
 
-// --- [SCATTERED_LIGHT]
-
-[[kernel]] void imaging_sheet_scatter(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d_array<float, metal::access::sample> films [[texture(1)]],
-    const device Print_process& process [[buffer(0)]]) {
-    constexpr uint most = 24U;
-    const uint3 position = grid_index();
-    const float2 extent = float2(texture_extent(output));
-    const float deviation = process.stock.spread / process.texel_size;
-    const float reach = 3.0F * deviation;
-    const Steps<most> steps(metal::max(metal::ceil(0.5F * reach), 1.0F));
-    const float stride = reach / float(steps.count);
-    const float2 axis = (scattered_down != 0U ? float2(0.0F, 1.0F) : float2(1.0F, 0.0F)) / extent;
-    const float2 uv = shading::sample_position(position.xy) / extent;
-    const metal::float2x4 sum = fold(steps, metal::float2x4(0.0F), [&](const uint tap, const metal::float2x4 held) {
-        const float offset = (float(tap) + 0.5F) * stride;
-        const float weight = metal::exp(-0.5F * metal::pow(offset / deviation, 2.0F));
-        const float4 pair = films.sample(smooth, uv + offset * axis, position.z) + films.sample(smooth, uv - offset * axis, position.z);
-        return held + metal::float2x4(weight * pair, float4(2.0F * weight));
-    });
-    output.write(sum[0] / sum[1], position.xy, position.z);
-}
-
 // --- [SURFACE]
 
 [[kernel]] void imaging_sheet_surface(metal::texture2d<float, metal::access::write> reflectance [[texture(0)]],
@@ -223,16 +199,17 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     metal::texture2d<float, metal::access::read> form [[texture(6)]],
     metal::texture2d<float, metal::access::read> place [[texture(7)]],
     metal::texture2d<float, metal::access::read> stain [[texture(8)]],
-    metal::texture2d_array<float, metal::access::sample> impressions [[texture(9)]],
-    metal::texture2d_array<float, metal::access::sample> scattered [[texture(10)]],
+    metal::texture2d_array<float, metal::access::read> impressions [[texture(9)]],
+    metal::texture2d_array<float, metal::access::sample> surroundings [[texture(10)]],
     metal::texture2d<float, metal::access::read> inks [[texture(11)]],
     metal::texture2d<float, metal::access::sample> tooth_relief [[texture(12)]],
-    metal::texture2d<float, metal::access::sample> ink_relief [[texture(13)]],
+    metal::texture2d<float, metal::access::read> ink_relief [[texture(13)]],
     metal::texture2d<float, metal::access::read> lamp [[texture(14)]],
     metal::texture2d<float, metal::access::read> beneath [[texture(15)]],
     metal::texture2d<float, metal::access::read> beneath_relief [[texture(16)]],
     metal::texture2d<float, metal::access::sample> back [[texture(17)]],
     const device Print_process& process [[buffer(0)]],
+    const device Print_process& around [[buffer(1)]],
     const device Paper_sheet& sheet [[buffer(2)]]) {
     const uint2 position = grid_position();
     const Paper_stock stock = process.stock;
@@ -247,43 +224,48 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     const float4 origin = place.read(position);
     const float4 dose = stain.read(position);
     const float2 point = pixel + origin.xy;
+    const float2 turned = float2(-1.0F, 1.0F);
     const bool front = origin.w > 0.0F;
+    const float2 face_place = front ? point : turned * point;
     const float kept = (1.0F - origin.z) * (front ? 1.0F : sheet.duplex);
 
-    const Sheet_window printed{center, float2(texture_extent(impressions)) * texel};
-    const auto films_at = [&](const metal::texture2d_array<float, metal::access::sample> films, const float2 at, const uint group) { return plate_films(films, smooth, printed(at), group, groups); };
-    const float3 washed = carried_away(rows, point, texel, branch(field, 5U));
-    const auto looked = [&](const metal::texture2d_array<float, metal::access::sample> films, const uint group) {
-        const Plate_films own = films_at(films, point, group);
-        const auto bled = [&] {
-            constexpr uint taps = 6U;
-            const float4 lifted = washed.z * plate_lanes(process, group, 0.0F, [&](const uint index, const uint) { return print_plates(process)[index].ink.solubility; });
-            const Plate_films carried = fold(Steps<taps>(), Plate_films{}, [&](const uint tap, const Plate_films held) {
-                const float share = (float(tap) + 0.5F) / float(taps);
-                return held + films_at(films, point - share * washed.xy, group) * (2.0F * (1.0F - share) / float(taps));
-            });
-            return Plate_films{metal::max(own.share * (1.0F - 0.3F * lifted), lifted * carried.share), own.film * (1.0F - lifted) + lifted * carried.film};
-        };
-        return (washed.z > 0.0F ? bled() : own) * kept;
+    const float2 films_extent = float2(texture_extent(surroundings));
+    const auto films_at = [&](const float2 at, const uint group) {
+        return plate_films(surroundings, smooth, Sheet_window{float2(around.center), films_extent * around.texel_size}(at), group, groups);
     };
+    const auto strayed = [&](const uint group) {
+        const float2 at = Sheet_window{float2(around.center), films_extent * around.texel_size}(face_place)*films_extent;
+        return cubic_bspline_taps([&](const float2 tap, const float weight) { return plate_films(surroundings, smooth, tap / films_extent, group, groups) * weight; }, at - 0.5F, bool2(true));
+    };
+    const float3 washed = carried_away(rows, point, texel, branch(field, 5U));
+    const auto bled = [&](const Plate_films own, const uint group) {
+        constexpr uint most = 24U;
+        const float4 lifted = washed.z * plate_lanes(process, group, 0.0F, [&](const uint index, const uint) { return print_plates(process)[index].ink.solubility; });
+        const Steps<most> taps(metal::max(metal::ceil(0.5F * metal::length(washed.xy) / around.texel_size), 1.0F));
+        const Plate_films carried = fold(taps, Plate_films{}, [&](const uint tap, const Plate_films held) {
+            const float share = (float(tap) + 0.5F) / float(taps.count);
+            return held + films_at(face_place - share * washed.xy, group) * (2.0F * (1.0F - share) / float(taps.count));
+        });
+        return Plate_films{metal::max(own.share * (1.0F - 0.3F * lifted), lifted * carried.share), own.film * (1.0F - lifted) + lifted * carried.film};
+    };
+    const auto looked = [&](const Plate_films own, const uint group) { return (washed.z > 0.0F ? bled(own, group) : own) * kept; };
+    const auto films = [&](const uint group) { return looked(plate_films(impressions, position, group, groups), group); };
+    const bool scatters = !metal::is_null_texture(surroundings) && around.texel_size > texel;
     const auto look = [&](const uint group) {
-        const Plate_films near = looked(impressions, group);
-        return Print_place{near, metal::is_null_texture(scattered) ? near : looked(scattered, group)};
+        const Plate_films near = films(group);
+        return Print_place{near, scatters ? looked(strayed(group), group) : near};
     };
 
     const bool measured = !metal::is_null_texture(tooth_relief) && !stock.tooth.pictured();
-    const auto raised_at = [&](const float2 step) {
-        const float2 at = point + step * texel;
-        const auto carried = [&](const metal::texture2d<float, metal::access::sample> height) {
-            return metal::is_null_texture(height) ? 0.0F : height.sample(smooth, Sheet_window{center, float2(texture_extent(height)) * texel}(at)).r;
-        };
-        return float2(measured ? carried(tooth_relief) : 0.0F, kept * carried(ink_relief));
+    const auto raised_at = [&](const int2 step) {
+        const auto carried = [&] { return tooth_relief.sample(smooth, Sheet_window{center, float2(texture_extent(tooth_relief)) * texel}(point + float2(step) * texel)).r; };
+        return float2(measured ? carried() : 0.0F, metal::is_null_texture(ink_relief) ? 0.0F : kept * clamped(ink_relief, int2(position), step).r);
     };
     const float pressed = plate_marked(sheet.plate_mark, point).w * rubbed(sheet.rubbing, point, texel, branch(field, 3U)).w;
-    const Dual<2> tooth = measured ? Dual<2>() : tooth_of(stock, tooth_relief, point, texel, process.paper).seen;
+    const Dual<2> tooth = measured ? Dual<2>() : tooth_of(stock, tooth_relief, face_place, texel, process.paper).seen;
     const float2 fine(pressed, 1.0F);
-    const float2 across = (raised_at(float2(1.0F, 0.0F)) - raised_at(float2(-1.0F, 0.0F))) / (2.0F * texel);
-    const float2 down = (raised_at(float2(0.0F, 1.0F)) - raised_at(float2(0.0F, -1.0F))) / (2.0F * texel);
+    const float2 across = (raised_at(int2(1, 0)) - raised_at(int2(-1, 0))) / (2.0F * texel);
+    const float2 down = (raised_at(int2(0, 1)) - raised_at(int2(0, -1))) / (2.0F * texel);
     const bool stacked = !metal::is_null_texture(beneath);
     const float4 below = stacked ? beneath.read(position) : float4(0.0F);
     const float4 under = metal::is_null_texture(beneath_relief) ? float4(0.0F) : beneath_relief.read(position);
@@ -301,10 +283,9 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     constexpr float water_index = 1.333F;
     const Paper_body body{dry.absorption, dry.scattering * Band_spectrum(metal::mix(1.0F, scattering_ratio(cellulose_index, 1.0F, water_index), dose.w))};
     const Band_spectrum pile = sheet_bands(stock);
-    const float2 turned = float2(-1.0F, 1.0F);
     const auto repeated = [&] {
         return 1.0F - sheet.duplex * metal::saturate(fold(Steps<(plate_limit_count + 3U) / 4U>(groups), 0.0F, [&](const uint group, const float held) {
-            return held + metal::dot(films_at(impressions, turned * point, group).share, float4(1.0F));
+            return held + metal::dot(films_at(turned * point, group).share, float4(1.0F));
         }));
     };
     const auto printed_behind = [&] { return Band_spectrum::reflecting(back.sample(smooth, Sheet_window{turned * center, float2(texture_extent(back)) * texel}(turned * point)).rgb); };
@@ -316,7 +297,7 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     const Lamp_response seen{lamp, inks, process.count};
     const Lamp_light light = seen(
         printed_reflectance(body.reflected(ground) * (front ? Band_spectrum(1.0F) : twice), face.light),
-        [&](const uint plate) { return looked(impressions, plate / 4U)[plate % 4U]; },
+        [&](const uint plate) { return films(plate / 4U)[plate % 4U]; },
         !metal::is_null_texture(emission));
     const Band_spectrum once = face.light.passed.mapped([](const float4 returned) { return metal::sqrt(metal::saturate(returned)); });
     const float binder = dielectric_fresnel(1.0F, print_binder_index);
@@ -324,7 +305,7 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     const Sheet_face bare_face{
         light.color * (1.0F - face.mirrored),
         light.emission.rgb * (1.0F - face.mirrored),
-        shape.x + metal::dot(raised_at(float2(0.0F)), fine) + pressed * tooth.value + caliper_here + sheet.contact * under.x,
+        shape.x + metal::dot(raised_at(int2(0)), fine) + pressed * tooth.value + caliper_here + sheet.contact * under.x,
         shape.yz + float2(metal::dot(across, fine), metal::dot(down, fine)) + pressed * tooth.slope + sheet.contact * under.yz,
         binder * (1.0F - face.mirrored) + face.facing,
         face.mirrored,
@@ -365,35 +346,24 @@ static inline auto laid_on(const Sheet_face face, const Fastened held) -> Sheet_
     metal::texture2d<float, metal::access::read> relief [[texture(2)]],
     metal::texture2d<float, metal::access::read> specular [[texture(3)]],
     metal::texture2d<float, metal::access::read> transmission [[texture(4)]],
-    constant Imaging_sheet_light& lighting [[buffer(0)]]) {
-    constexpr uint steps = 32U;
-    constexpr float sharpest = 0.01F;
+    metal::texture2d<float, metal::access::sample> surroundings [[texture(5)]],
+    constant Sheet_lighting& lighting [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const uint2 place = position + (texture_extent(relief) - texture_extent(output)) / 2U;
+    const int2 extent = int2(texture_extent(relief));
+    const float texel = lighting.texel_size;
     const Sheet_light light = lighting.light;
-    const float4 color = reflectance.read(place);
-    const float4 shape = relief.read(place);
-    const float4 mirror = specular.read(place);
-    const float4 through = transmission.read(place);
-
-    const float3 lamp = light.direction();
-    const float level = metal::length(lamp.xy);
-    const float elevation = metal::precise::atan2(lamp.z, level);
-    const auto shadowed = [&] {
-        const float reach = lighting.highest * level / (lamp.z * lighting.texel_size);
-        const float2 toward = lamp.xy / level;
-        const float steepest = fold(Steps<steps>(metal::ceil(reach)), 0.0F, [&](const uint step, const float held) {
-            const float share = (float(step) + 1.0F) / float(steps);
-            const float distance = metal::max(reach * share * share, float(step) + 1.0F);
-            const float4 there = relief.read(uint2(metal::clamp(int2(metal::rint(float2(place) + toward * distance)), int2(0), int2(texture_extent(relief)) - 1)));
-            return metal::max(held, there.w * (there.x - shape.x) / (distance * lighting.texel_size));
-        });
-        const float width = metal::max(0.5F * light.spread, sharpest);
-        return normal_survival((metal::atan(steepest) - elevation) / width) / normal_survival(-elevation / width);
+    const float4 color = reflectance.read(position);
+    const float4 shape = relief.read(position);
+    const float2 own = Sheet_window{float2(lighting.center), float2(extent) * texel}.place(position, texel);
+    const auto beyond = [&](const float2 at) { return surroundings.sample(smooth, Sheet_window{float2(lighting.around), float2(texture_extent(surroundings)) * lighting.around_texel}(at)); };
+    const bool surrounded = !metal::is_null_texture(surroundings);
+    const float level = surrounded ? beyond(own).x : 0.0F;
+    const auto rise = [&](const float2 step) {
+        const int2 at = int2(metal::rint(float2(position) + step));
+        const bool seen = !surrounded || metal::all(at >= 0 && at < extent);
+        const float4 there = seen ? clamped(relief, at) : beyond(own + step * texel);
+        return there.w * (there.x - (seen ? shape.x : level));
     };
-    const float lit = level > 0.0F && light.ambient < 1.0F && lighting.highest > 0.0F ? shadowed() : 1.0F;
-    const auto facing = [&](const float cosine) { return fresnel_schlick(cosine, mirror.rgb); };
-    const float2 slope = shape.yz;
-    const float3 seen = color.rgb * light.shade(slope, lit) + lit * light.highlight(slope, mirror.a, facing) + light.ambient * through.a * mirror.rgb + light.behind * through.rgb;
-    output.write(premultiply(float4(seen, color.a)), position);
+    const float lit = light.reaching(rise, lighting.highest, texel);
+    output.write(premultiply(float4(light(color.rgb, shape.yz, specular.read(position), transmission.read(position), lit), color.a)), position);
 }

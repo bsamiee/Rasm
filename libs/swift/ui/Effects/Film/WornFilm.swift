@@ -73,8 +73,6 @@ internal import simd
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SurfaceEffect where Self == WornFilm { public static var wornFilm: Self { Self() } }
-
 extension WornFilm {
     public var drivers: EffectDriver { gauge.rate != 0 && isVisible ? .clock : [] }
     public var authoredColors: Set<Color> { Set(leaks.lazy.map(\.tint)) }

@@ -28,15 +28,18 @@ typedef struct SUBJECT(relief) material_broken_face {
 struct Split_opening {
     Dual<2> outside MEANING("Distance to the nearest opening, below 0 inside it") = INFINITY;
     Dual<2> share MEANING("Share of the pixel open") = 0.0F;
+    float breadth MEANING("Meters it stands open here") = 0.0F;
 };
 #endif
 
 typedef struct SUBJECT(joints) material_split {
-    float width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Widest a fold has torn open, 0 for none") USUAL(0.0005F, 0.004F);
+    float width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Breadth a fold tears open by, a few openings standing twice as wide and most narrower, 0 for none") USUAL(0.0005F, 0.005F);
     float length PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Distance between one opening and the next along a fold") USUAL(0.01F, 0.06F);
-    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the folds torn open, beside the openings a crossing starts as it wears through");
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the folds torn open");
+    float crossings PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the crossings that wore through, each hole running on along one of its two folds for about that length to either side")
+        USUAL(0.0F, 0.9F);
 #ifdef __METAL_VERSION__
-    auto opened(const thread Creased_sheet& sheet, const float reach, const float rupture, const uint field) const -> Split_opening;
+    auto opened(const thread Creased_sheet& sheet, const Surface_location at, const uint field) const -> Split_opening;
 #endif
 } material_split;
 
@@ -44,8 +47,10 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_folding {
     Sheet_crease_rows folds MEANING("Folds in the order they were made, each with the angle it was folded to");
     packed_float2 center PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Point those folds are measured from");
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction they are measured along");
-    float memory PARAMETER(
-        parameter_unit_one, 0.0F, 1.0F, "Share of its angle a fold keeps once let go, about 0.8 for copy paper, 0.7 for polyester film, 0.35 for polyethylene and 1 for aluminum foil");
+    float memory PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "Share of its angle a fold keeps once let go, about 0.8 for copy paper, 0.7 for polyester film, 0.64 for cotton shirting, 0.35 for polyethylene and 1 for aluminum foil");
     float opening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the bends pulled, ironed or pressed out since, the broken face staying");
     float wander PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Farthest a fold strays from its line") USUAL(0.0F, 0.0005F);
     float wander_length PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Distance along a fold between one stray and the next") USUAL(0.01F, 0.1F);
@@ -60,7 +65,6 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_folding {
     material_broken_face face;
     material_split split;
     float crossing_wear PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face lost where folds cross, before that of either fold") USUAL(0.2F, 0.95F);
-    float rupture PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet worn through where folds cross, from which the folds tear open") USUAL(0.0F, 0.5F);
     float pressing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the finer relief pressed flat beside a fold");
     uint32_t seed SEED("Draw of the sheet");
     STAGE
@@ -136,19 +140,25 @@ MEANING("Breaks the face over a share of the surface, its tufts standing out of 
     return broken.value > 0.0F ? torn() : held;
 }
 
-MEANING("Openings along the nearest fold, likeliest within their own length of a crossing that wore through") inline auto material_split::opened(
-    const thread Creased_sheet& sheet, const float reach, const float rupture, const uint field) const -> Split_opening {
-    const auto parted = [&]() -> Split_opening {
-        const float started = sheet.crossing > 0.0F ? rupture * metal::powr(sheet.crossing, metal::pow(reach / length, 2.0F)) : 0.0F;
-        const float chance = metal::min(metal::mix(share, 1.0F, started), 1.0F - FLT_EPSILON);
-        const Dual<2> place = sheet.run / length;
-        const Dual<2> draw = gradient_noise(branch(field, sheet.nearest))(float2(place.value, 0.5F), metal::length(place.slope));
-        const Dual<2> gaping = place.mapped(draw.value, draw.slope.x, draw.curvature[0].x) + normal_quantile(chance);
+MEANING("Nearer of an opening along the nearest fold and the hole at its crossing, where one of the two folds gives way") inline auto material_split::opened(
+    const thread Creased_sheet& sheet, const Surface_location at, const uint field) const -> Split_opening {
+    const auto lens = [&](const Dual<2> off, const Dual<2> gaping) -> Split_opening {
         const Dual<2> breadth = max(gaping, 0.0F) * width;
-        const Dual<2> outside = ::length(sheet.away, max(-gaping, 0.0F) * (0.5F * length)) - breadth * 0.5F;
-        return {outside, shape_coverage(outside) - shape_coverage(outside + breadth)};
+        const Dual<2> outside = ::length(off, max(-gaping, 0.0F) * (0.5F * length)) - breadth * 0.5F;
+        return {outside, shape_coverage(outside) - shape_coverage(outside + breadth), breadth.value};
     };
-    return width > 0.0F && share + rupture * sheet.crossing > 0.0F && metal::isfinite(sheet.away.value) ? parted() : Split_opening{};
+    const auto chance = [](const float wanted) { return normal_quantile(metal::min(wanted, 1.0F - FLT_EPSILON)); };
+    const auto crossed = [&] {
+        const float2 draw = unit_draws(sheet.nearest ^ sheet.second_nearest, field).xy;
+        const bool own = (draw.y < 0.5F) == (sheet.nearest < sheet.second_nearest);
+        const float turned = metal::abs(wedge(safe_normalize(sheet.away.slope), safe_normalize(sheet.second.slope)));
+        const Dual<2> along = abs(select(sheet.away, sheet.second, own)) * (1.0F / (length * metal::max(turned, FLT_EPSILON)));
+        return lens(select(sheet.second, sheet.away, own), normal_quantile(draw.x) + chance(crossings) - along);
+    };
+    const bool torn = width > 0.0F && metal::isfinite(sheet.away.value);
+    const Split_opening gash = torn && share > 0.0F ? lens(sheet.away, undulation(at, length, field) + chance(share)) : Split_opening{};
+    const Split_opening hole = torn && crossings > 0.0F && metal::isfinite(sheet.second.value) ? crossed() : Split_opening{};
+    return hole.outside.value < gash.outside.value ? hole : gash;
 }
 
 // --- [FOLDING]
@@ -179,19 +189,15 @@ inline auto material_folding::operator()(const Surface_state held) const -> Surf
     const float caliper = 0.5F * sheet.thickness;
     const Dual<2> pressed = pressing > 0.0F && within(sheet.crossing) ? max(min(held.height, caliper), -caliper) * nearing(sheet.crossing) * pressing : Dual<2>();
 
-    const Split_opening gash = split.opened(found, sheet.crossing, rupture, branch(seed, ~0U));
-    const float outside = gash.outside.value;
-    const float rim = metal::isfinite(outside) ? metal::exp(-metal::max(outside, 0.0F) / face.tuft) * metal::saturate((metal::abs(found.away.value) - outside) / face.tuft) : 0.0F;
+    const Split_opening gash = split.opened(folds.count > 0U ? folded : found, at, branch(seed, ~0U));
+    const float rim = metal::exp(-metal::max(gash.outside.value, 0.0F) / face.tuft) * metal::saturate(0.5F * gash.breadth / face.tuft);
     const float bent = crease_wear * metal::saturate(safe_div(fallen.value, creases.depth));
     const float lined = companion_wear * metal::saturate(safe_div(beside.value, companions.depth));
     const float worn = 1.0F - (1.0F - found.strain) * (1.0F - bent) * (1.0F - lined) * (1.0F - crossing_wear * found.crossing) * (1.0F - rim);
-    const Dual<2> through = face.frayed(at, rupture * found.crossing, branch(seed, ~1U));
-    const Surface_state broken = face(held, worn, branch(seed, ~2U));
+    const Surface_state broken = face(held, worn, branch(seed, ~1U));
     return broken
         .with<&Surface_state::surface, &Surface_state::edge, &Surface_state::displacement>(
-            with<&metal_surface_properties::opacity>(broken.surface, broken.surface.opacity * (1.0F - gash.share.value) * (1.0F - through.value)),
-            max(held.edge, -gash.outside),
-            held.displacement - found.drawn)
+            with<&metal_surface_properties::opacity>(broken.surface, broken.surface.opacity * (1.0F - gash.share.value)), max(held.edge, -gash.outside), held.displacement - found.drawn)
         .raised(found.height + (beside + fallen) * left - pressed);
 }
 

@@ -125,6 +125,7 @@
     "Plate_setter": { "sheetfed": { "title": "Sheet-fed", "source": "2400 dots an inch as commonly stated. The margin chosen", "resolution": 2400.0, "margin": 0.015, "marks": "sheetfed" } },
     "Print_plate": {
         "offset": { "screen": "offset", "press": "offset" },
+        "stochastic_offset": { "source": "Ruling gives dots of 20 um", "screen": { "base": "offset", "ruling": 1270.0, "lattice": { "columns": 160, "aspect": 1.0 }, "grain": "stochastic" }, "press": "offset" },
         "offset_on_card": { "screen": { "base": "offset", "ruling": 164.0 }, "press": "offset_on_card" },
         "flexography": { "screen": { "tool": 6e-5 }, "press": "flexography" },
         "newsprint": { "screen": "newsprint", "press": "newsprint" },

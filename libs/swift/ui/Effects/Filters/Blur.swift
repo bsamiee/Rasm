@@ -73,11 +73,6 @@ public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SurfaceEffect where Self == Blur {
-    public static var blur: Self { Self() }
-    public static func blur(radius: EffectLength) -> Self { Self(radius: radius) }
-}
-
 extension imaging_blur_frame {
     internal init(_ frame: EffectFrame, of picture: any MTLTexture) {
         let format = picture.pixelFormat

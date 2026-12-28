@@ -40,7 +40,7 @@ typedef struct material_unit_request {
 typedef struct material_unit_tally {
     const char* _Nullable kind_name MEANING("Name of the kind in the design, null where it has none. The design owns every name");
     const char* _Nullable lot_name;
-    uint32_t kind MEANING("Entry of the layout's kinds, counted from 1, 0 for none");
+    uint32_t kind MEANING("Number that name stands for, 0 for none");
     uint32_t lot MEANING("Number that name stands for, 0 for none");
     uint32_t whole MEANING("Units no edge or opening cuts, those laid in a smaller size included");
     uint32_t cut MEANING("Pieces edges and openings cut");

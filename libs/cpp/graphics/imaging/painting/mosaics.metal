@@ -482,7 +482,7 @@ inline auto summed(const device imaging_mosaic_sum& sum) -> float4 {
         }
     };
     const auto closed = [&](const Run run) {
-        return run.number != 0U ? each(Steps<uint(imaging_mosaic_lanes)>(), [&](const uint lane) { return add_wide(sums[run.number - 1U].lanes[lane], run.total[lane]); }) : 0U;
+        return run.number - 1U < record.numbers ? each(Steps<uint(imaging_mosaic_lanes)>(), [&](const uint lane) { return add_wide(sums[run.number - 1U].lanes[lane], run.total[lane]); }) : 0U;
     };
     const uint width = mosaic_summed == imaging_mosaic_summed_places ? pieces.get_width() : picture.get_width();
     const Run last = fold(Steps<uint(imaging_mosaic_strip)>(metal::subsat(width, first)), Run{0U, long4(0)}, [&](const uint step, const Run run) {

@@ -11,7 +11,6 @@
 #include <numbers>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
@@ -52,7 +51,9 @@ constexpr auto endless = std::numeric_limits<double>::infinity();
 
 auto picture(const scheduling_request& request, scheduling_format format = scheduling_format_any) -> scheduling_resource { return scheduling::plane(format, request.width, request.height); }
 
-auto flat(std::string_view control, const shading_camera_view& camera) -> std::expected<void, scheduling_refusal> { return within(control, shading_camera_matrices_of(camera).exact, 1.0, 1.0); }
+auto flat(scheduling::Control_name control, const shading_camera_view& camera) -> std::expected<void, scheduling_refusal> {
+    return within(control, shading_camera_matrices_of(camera).exact, 1.0, 1.0);
+}
 
 auto surface_of(Plan& plan, const scheduling_request& request) -> std::vector<Resource> {
     const auto supplied = [&](viewport_surface_role role, scheduling_format format) { return plan.supplied(role, picture(request, format)); };

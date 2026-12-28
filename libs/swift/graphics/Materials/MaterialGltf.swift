@@ -1,5 +1,6 @@
 internal import Encoding
 public import Foundation
+internal import Imaging
 internal import MaterialsLayout
 public import Rendering
 internal import ShadingLayout
@@ -45,28 +46,57 @@ private struct GltfSlot {
 }
 
 private struct GltfBuffer {
-    var data = Data()
-    var views: [JSONValue] = []
+    enum Content {
+        case bytes(Data)
+        case file(URL, count: Int)
 
-    mutating func add(_ bytes: Data, for target: Int? = nil) -> JSONValue {
-        let view = ["buffer": .integer(0), "byteOffset": .integer(Int128(data.count)), "byteLength": .integer(Int128(bytes.count))].merging(target.map { ["target": .integer(Int128($0))] } ?? [:]) { one, _ in one }
+        var count: Int {
+            switch self {
+            case .bytes(let data): data.count
+            case .file(_, let count): count
+            }
+        }
+
+        func data() throws(any Error) -> Data {
+            switch self {
+            case .bytes(let data): data
+            case .file(let url, _): try Data(contentsOf: url, options: .mappedIfSafe)
+            }
+        }
+    }
+
+    private(set) var parts: [Content] = []
+    private(set) var views: [JSONValue] = []
+    private(set) var count = 0
+
+    mutating func add(_ content: Content, for target: Int? = nil) -> JSONValue {
+        let view = ["buffer": .integer(0), "byteOffset": .integer(Int128(count)), "byteLength": .integer(Int128(content.count))].merging(target.map { ["target": .integer(Int128($0))] } ?? [:]) { one, _ in one }
         views.append(.object(view))
-        data.append(bytes + Data(count: (4 - bytes.count % 4) % 4))
+        parts.append(content)
+        count += Self.whole(content.count)
         return .integer(Int128(views.count - 1))
     }
+
+    func write(to file: FileHandle) throws(any Error) {
+        try parts.forEach { part in
+            try file.write(contentsOf: part.data())
+            try file.write(contentsOf: Data(count: Self.whole(part.count) - part.count))
+        }
+    }
+
+    static func whole(_ count: Int) -> Int { (count + 3) / 4 * 4 }
 }
 
 private struct GltfAsset {
     let name: String
     let pictures: [String: MeasuredPicture]
-    let images: [String: Data]
+    let order: [String]
     let found: MaterialFindings
     let domain: MaterialProgram.Domain
     let vertices: ShapeVertices?
     let notes: [(String, String)]
 
     private var isSolid: Bool { found.range(.geometry_thin_walled, lane: 0).lowerBound < 1 }
-    private var order: [String] { images.keys.sorted() }
 
     // --- [MATERIAL]
 
@@ -177,8 +207,8 @@ private struct GltfAsset {
                     ("POSITION", packed(vertices.positions.flatMap { [$0.x, $0.y, $0.z] }), "VEC3", bounds), ("NORMAL", packed(vertices.normals.flatMap { [$0.x, $0.y, $0.z] }), "VEC3", [:]),
                     ("TEXCOORD_0", packed(vertices.coordinates.map { SIMD2($0.x, 1 - $0.y) }), "VEC2", [:])
                 ] + (needsTangents ? [("TANGENT", packed(vertices.tangents), "VEC4", [:])] : [])
-            let attributes = rows.map { row in accessor(buffer.add(row.1, for: 34962), row.2, 5126, count, row.3) }
-            let indices = accessor(buffer.add(packed(vertices.triangles), for: 34963), "SCALAR", 5125, vertices.triangles.count)
+            let attributes = rows.map { row in accessor(buffer.add(.bytes(row.1), for: 34962), row.2, 5126, count, row.3) }
+            let indices = accessor(buffer.add(.bytes(packed(vertices.triangles)), for: 34963), "SCALAR", 5125, vertices.triangles.count)
             let places = Dictionary(uniqueKeysWithValues: rows.enumerated().map { index, row in (row.0, JSONValue.integer(Int128(index))) })
             let primitive: [String: JSONValue] = ["attributes": .object(places), "indices": .integer(Int128(rows.count)), "material": .integer(0)]
             return [
@@ -190,20 +220,22 @@ private struct GltfAsset {
 
     // --- [WRITING]
 
-    func files(at url: URL) throws(RenderingError) -> [(url: URL, data: Data)] {
-        let isPacked = url.pathExtension.lowercased() != "gltf"
-        let folder = url.deletingLastPathComponent()
+    func write(_ file: String, in folder: URL) throws(RenderingError) -> [String] {
+        let isPacked = !file.lowercased().hasSuffix(".gltf")
         var buffer = GltfBuffer()
         let laid = geometry(in: &buffer)
         func link(_ file: String) -> JSONValue { .string(file.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file) }
-        let pictured = order.map { suffix in
-            let place: (key: String, value: JSONValue) = isPacked ? ("bufferView", buffer.add(images[suffix] ?? Data())) : ("uri", link("\(name)_\(suffix).png"))
+        let pictured = try order.map { suffix throws(RenderingError) in
+            let image = "\(name)_\(suffix).png"
+            let url = folder.appending(component: image)
+            let size = try RenderingError.bridging(as: RenderingError.unwritten) { try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 }
+            let place: (key: String, value: JSONValue) = isPacked ? ("bufferView", buffer.add(.file(url, count: size))) : ("uri", link(image))
             return JSONValue.object(["name": .string(suffix), "mimeType": .string("image/png"), place.key: place.value])
         }
         let wraps = [domain.across, domain.down].map { mode in JSONValue.integer(mode.gltf) }
-        let bytes = JSONValue.integer(Int128(buffer.data.count))
+        let bytes = JSONValue.integer(Int128(buffer.count))
         let whole: [String: JSONValue] = isPacked ? ["byteLength": bytes] : ["byteLength": bytes, "uri": link("\(name).bin")]
-        let buffers: [String: JSONValue] = buffer.data.isEmpty ? [:] : ["bufferViews": .array(buffer.views), "buffers": .array([.object(whole)])]
+        let buffers: [String: JSONValue] = buffer.count == 0 ? [:] : ["bufferViews": .array(buffer.views), "buffers": .array([.object(whole)])]
         let textures: [String: JSONValue] =
             order.isEmpty
             ? [:]
@@ -218,19 +250,25 @@ private struct GltfAsset {
         let encoder = JSONEncoder()
         encoder.outputFormatting = isPacked ? [.sortedKeys, .withoutEscapingSlashes] : [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]
         let text = try RenderingError.bridging(as: RenderingError.unwritten) { try encoder.encode(JSONValue.object(document)) }
-        let beside = order.compactMap { suffix in images[suffix].map { data in (url: folder.appending(component: "\(name)_\(suffix).png"), data: data) } }
-        let geometry = buffer.data.isEmpty ? [] : [(url: folder.appending(component: "\(name).bin"), data: buffer.data)]
-        return isPacked ? [(url, Self.packed(text, buffer.data))] : [(url, text)] + beside + geometry
+        let binary = isPacked || buffer.count == 0 ? file : "\(name).bin"
+        let opened = try [binary: Data()].merging([file: isPacked ? Self.head(text, before: buffer.count) : text]) { _, latest in latest }
+        try RenderingError.bridging(as: RenderingError.unwritten) {
+            try opened.forEach { name, data in try data.write(to: folder.appending(component: name)) }
+            let held = try FileHandle(forWritingTo: folder.appending(component: binary))
+            _ = try held.seekToEnd()
+            try buffer.write(to: held)
+            try held.close()
+        }
+        return [file] + (isPacked ? [] : order.map { suffix in "\(name)_\(suffix).png" }) + (binary == file ? [] : [binary])
     }
 
-    private static func packed(_ text: Data, _ buffer: Data) -> Data {
-        func word(_ value: Int) -> Data { withUnsafeBytes(of: UInt32(value).littleEndian) { bytes in unsafe Data(bytes) } }
-        func chunk(_ data: Data, _ kind: Int, filling space: UInt8) -> Data {
-            let whole = data + Data(repeating: space, count: (4 - data.count % 4) % 4)
-            return word(whole.count) + word(kind) + whole
-        }
-        let body = chunk(text, 0x4E4F_534A, filling: 0x20) + (buffer.isEmpty ? Data() : chunk(buffer, 0x004E_4942, filling: 0))
-        return word(0x4654_6C67) + word(2) + word(12 + body.count) + body
+    private static func head(_ text: Data, before count: Int) throws(RenderingError) -> Data {
+        func words(_ values: [Int]) -> Data { values.map { value in UInt32(value).littleEndian }.withUnsafeBytes { bytes in unsafe Data(bytes) } }
+        let whole = GltfBuffer.whole(text.count)
+        let total = 20 + whole + (count == 0 ? 0 : 8 + count)
+        try RenderingError.require(total <= Int(UInt32.max), .capacity(total, limit: Int(UInt32.max)))
+        let json = text + Data(repeating: 0x20, count: whole - text.count)
+        return words([0x4654_6C67, 2, total, whole, 0x4E4F_534A]) + json + (count == 0 ? Data() : words([count, 0x004E_4942]))
     }
 }
 
@@ -282,11 +320,15 @@ extension MaterialBake {
         let found = try await findings()
         let vertices = try ShapeVertices(shape, over: domain)
         let pictures = try await measured(ExchangePicture.gltf(facing: found.range(.specular_ior, lane: 0).upperBound), within: found.measure)
-        let images = try await encoded(pictures.values, within: found.measure, progress: progress)
         let lost = library.deliveries["gltf"]?.outcomes(for: found).filter { outcome in outcome.rule.fidelity == .dropped }.map(\.property) ?? []
+        let stem = url.deletingPathExtension().lastPathComponent
+        let maps = pictures.values.filter(\.isMap)
         let asset = GltfAsset(
-            name: url.deletingPathExtension().lastPathComponent, pictures: pictures, images: images, found: found, domain: domain, vertices: vertices,
+            name: stem, pictures: pictures, order: maps.map(\.picture.suffix).sorted(), found: found, domain: domain, vertices: vertices,
             notes: found.fields(over: domain, white: nil, where: Set(lost + [.coat, .coat_ior, .coat_darkening]).contains))
-        return try asset.files(at: url).map { file throws(RenderingError) in try file.data.written(to: file.url) }
+        return try await deliver(to: url.deletingLastPathComponent()) { staging async throws(RenderingError) in
+            try await write(maps.map { map in (map.file(of: stem), map.storing) }, to: staging, within: found.measure, progress: progress, material_exchanged)
+            return try asset.write(url.lastPathComponent, in: staging)
+        }
     }
 }

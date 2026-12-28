@@ -229,9 +229,3 @@ extension WarpMap {
         self.init(Warp_homography(map: .init(), matrix: metal_packed_float4x4(layer)))
     }
 }
-
-extension SurfaceEffect where Self == Warp.CornerPin { public static var cornerPin: Self { Self() } }
-extension SurfaceEffect where Self == Warp.Tilt { public static var tilt: Self { Self() } }
-extension SurfaceEffect where Self == Warp.Shake { public static var cameraShake: Self { Self() } }
-extension SurfaceEffect where Self == Warp.Panorama { public static var panorama: Self { Self() } }
-extension SurfaceEffect where Self == Warp.Lens { public static var lensWarp: Self { Self() } }

@@ -23,7 +23,3 @@ public import SwiftUI
         return EffectDraw(Edge_matte(matte: matte, reach: texels), reach: .square(texels * Float(frame.context.pixelLength)))
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == EdgeMatte { public static var edgeMatte: Self { Self() } }

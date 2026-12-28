@@ -461,9 +461,13 @@ static inline auto halftone_applied(const float4 color, const float2 point, cons
 
 // --- [FACES]
 
-template <typename Texture>
-static inline auto plate_films(const Texture impressions, const metal::sampler filter, const float2 uv, const uint group, const uint groups) -> Plate_films {
+static inline auto plate_films(const metal::texture2d_array<float, metal::access::sample> impressions, const metal::sampler filter, const float2 uv, const uint group, const uint groups)
+    -> Plate_films {
     return {impressions.sample(filter, uv, group), impressions.sample(filter, uv, group + groups)};
+}
+
+static inline auto plate_films(const metal::texture2d_array<float, metal::access::read> impressions, const uint2 position, const uint group, const uint groups) -> Plate_films {
+    return {impressions.read(position, group), impressions.read(position, group + groups)};
 }
 
 template <typename Table, typename Look>

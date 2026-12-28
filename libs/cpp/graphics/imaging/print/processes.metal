@@ -474,19 +474,20 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
 // --- [IMPRESSIONS]
 
 [[kernel]] void imaging_impressions(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d_array<float, metal::access::sample> edges [[texture(1)]],
+    metal::texture2d_array<float, metal::access::read> edges [[texture(1)]],
     metal::texture2d_array<float, metal::access::sample> separations [[texture(2)]],
     metal::texture2d<float, metal::access::sample> tooth [[texture(3)]],
     metal::texture2d_array<float, metal::access::read> ghosts [[texture(4)]],
     metal::texture2d_array<float, metal::access::read> tracks [[texture(5)]],
+    metal::texture2d<float, metal::access::read> places [[texture(6)]],
+    metal::texture2d<float, metal::access::read> toner [[texture(7)]],
     const device Print_process& process [[buffer(0)]]) {
     const uint3 position = grid_index();
     const uint group = position.z;
     const uint groups = print_groups(process);
     const float texel = process.texel_size;
     const float2 center(process.center);
-    const float2 point = Sheet_window{center, float2(texture_extent(output)) * texel}.place(position.xy, texel);
-    const Sheet_window exposed{center, float2(texture_extent(edges)) * texel};
+    const float2 point = printed_place(places, position.xy, Sheet_window{center, float2(texture_extent(output)) * texel}.place(position.xy, texel));
     const Paper_stock stock = process.stock;
     const auto carried = [&] {
         const auto height = [&](const float2 at) { return tooth.sample(smooth, Sheet_window{center, float2(texture_extent(tooth)) * texel}(at)).r; };
@@ -504,11 +505,6 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
         const Print_screen screen = plate.screen;
         const uint own = branch(seeded(process.press), index);
         const float band = metal::length(float3(texel, press.raggedness * texel * metal::length(level.slope), press.raggedness * metal::sqrt(12.0F * level.variance)));
-        const auto edge_at = [&](const float2 at) { return edges.sample(smooth, exposed(at), group)[index % 4U]; };
-        const auto smeared = [&] {
-            constexpr uint taps = 4U;
-            return fold(Steps<taps>(), INFINITY, [&](const uint tap, const float held) { return metal::min(held, edge_at(point - float2(press.slur) * float(tap) / float(taps - 1U))); });
-        };
         const float mottled = varied(press.mottle, point, texel, branch(own, 1U));
         const float streaked = varied(press.streaks, point, texel, branch(own, 2U));
         const auto worn = [&] { return varied(press.mottle, plate_place(process, index, point), texel, branch(branch(seeded(process.screen), index), 1U)); };
@@ -523,7 +519,7 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
             const float gap = (normal_quantile(1.0F - chatter.amount) - ridge) * chatter.width / texel;
             return metal::min(edge, metal::max(gap, chatter.width / texel - edge));
         };
-        const float edge = metal::any(float2(press.slur) != 0.0F) ? smeared() : edge_at(point);
+        const float edge = edges.read(position.xy, group)[index % 4U];
         const float2 mark = inked(press.chatter.amount > 0.0F ? standing(edge) : edge);
         const auto tone = [&] { return separations.sample(bounded_picture, picture_place(process, plate_place(process, index, point)), group)[index % 4U]; };
         const float deepened = press.depth > 0.0F ? tone_film(press, tone()) : 1.0F;
@@ -540,7 +536,16 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
         const float lifted = 1.0F - metal::powr(1.0F - press.feed.lift, float(later));
         return float2(metal::max(metal::max3(reached * pool.x, ghost, thrown), track), metal::max(reached * pool.y * film + press.ghost * ghost + lifted * track, thrown));
     };
-    const auto laid = [&](const uint lane) { return 4U * group + lane < process.count ? struck(4U * group + lane) : float2(0.0F); };
+    const auto fused = [&](const uint index) {
+        const float2 extent = float2(texture_extent(toner));
+        const float2 uv = picture_place(process, point);
+        const bool copied = index == 0U && metal::all(uv >= 0.0F && uv < 1.0F);
+        return float2(copied ? metal::saturate(1.0F - area_average(toner, uv * extent, metal::max(texel / float2(process.size) * extent, 1.0F)).g) : 0.0F);
+    };
+    const auto laid = [&](const uint lane) {
+        const uint index = 4U * group + lane;
+        return index >= process.count ? float2(0.0F) : metal::is_null_texture(toner) ? struck(index) : fused(index);
+    };
     const metal::float2x4 films = metal::transpose(metal::float4x2(laid(0U), laid(1U), laid(2U), laid(3U)));
     output.write(films[0], position.xy, group);
     output.write(films[1], position.xy, group + groups);
@@ -568,14 +573,10 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
 }
 
 [[kernel]] void imaging_print_relief(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d_array<float, metal::access::sample> impressions [[texture(1)]],
+    metal::texture2d_array<float, metal::access::read> impressions [[texture(1)]],
     const device Print_process& process [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float texel = process.texel_size;
-    const float2 center(process.center);
-    const float2 point = Sheet_window{center, float2(texture_extent(output)) * texel}.place(position, texel);
-    const float2 uv = Sheet_window{center, float2(texture_extent(impressions)) * texel}(point);
-    const auto films_at = [&](const uint group) { return plate_films(impressions, smooth, uv, group, print_groups(process)); };
+    const auto films_at = [&](const uint group) { return plate_films(impressions, position, group, print_groups(process)); };
     const float height = fold_plates(process, 0.0F, films_at, [&](const uint index, const uint lane, const Plate_films films, const float raised) {
         const device Print_press& press = print_plates(process)[index].press;
         return raised + films.film[lane] * press.film * (1.0F - press.absorbed) - films.share[lane] * press.bite;

@@ -168,7 +168,7 @@
             "substances": [
                 {
                     "name": "strands",
-                    "wood": { "wood": { "base": "pine", "sapwood": [0.62, 0.42, 0.24], "heartwood": [0.32, 0.16, 0.075], "living": 0.068 }, "stem": { "base": "pole", "radius": 0.09 }, "grain": "straight", "defects": { "stain": { "base": "blue_stain", "share": 0.07 } }, "trees": 12 },
+                    "wood": { "wood": { "base": "pine", "sapwood": [0.62, 0.42, 0.24], "heartwood": [0.32, 0.16, 0.075], "living": 0.068 }, "stem": { "base": "pole", "radius": 0.09 }, "grain": "straight", "defects": { "stain": { "base": "blue_stain", "places": { "share": 0.07 } } }, "trees": 12 },
                     "flakes": "strands"
                 }
             ],

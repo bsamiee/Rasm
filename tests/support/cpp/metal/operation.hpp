@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -103,9 +102,19 @@ struct Operation_stage {
         const auto given = std::views::concat(supplied, results);
         std::vector<graphics_resource> resources(std::ranges::max(given | std::views::transform(&Supplied::role)) + 1U);
         std::ranges::for_each(given, [&](const Supplied& next) { resources[next.role].object = next.object; });
+
+        struct Asked {
+            decltype(planner) plan;
+            std::reference_wrapper<const Record> record;
+        };
+
+        const Asked asked{.plan = planner, .record = std::cref(record)};
         const graphics_operation operation{
-            .planner = std::bit_cast<scheduling_planner>(planner),
-            .record = &record,
+            .planner = [](const void* held, const scheduling_request* request, void* storage, std::size_t room, scheduling_refusal* refusal) static -> std::size_t {
+                const auto& [plan, stated] = *static_cast<const Asked*>(held);
+                return std::invoke(plan, &stated.get(), request, storage, room, refusal);
+            },
+            .record = &asked,
             .shaders = shaders.get(),
             .request = {.width = size.width, .height = size.height, .held = bits(supplied), .wanted = bits(results)},
             .resources = resources.data(),
@@ -138,9 +147,15 @@ struct Operation_stage {
 
     template <typename Item, typename Record>
         requires std::is_trivially_copyable_v<Item>
-    auto items(Plans<Record> auto planner, const Record& record, std::uint32_t role, std::size_t count, std::initializer_list<Supplied> supplied = {}) const -> std::vector<Item> {
+    auto items(Plans<Record> auto planner,
+        const Record& record,
+        std::uint32_t role,
+        std::size_t count,
+        std::initializer_list<Supplied> supplied = {},
+        std::initializer_list<id<MTLResource>> reached = {}) const -> std::vector<Item> {
         const auto filled = buffer(std::vector<Item>(count));
-        run(planner, record, {.role = role, .object = filled}, supplied);
+        const Supplied result{.role = role, .object = filled};
+        run(planner, record, std::span{&result, 1UZ}, std::span<const Supplied>{supplied}, std::span<const id<MTLResource>>{reached});
         std::vector<Item> read(count);
         std::ranges::copy(buffer_span<const std::byte>(filled).first(count * sizeof(Item)), std::as_writable_bytes(std::span{read}).begin());
         return read;

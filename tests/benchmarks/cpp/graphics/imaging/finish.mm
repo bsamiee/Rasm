@@ -139,7 +139,7 @@ auto register_finish(const std::expected<std::shared_ptr<Bench_context>, std::st
     register_workload(context, "imaging/film/grain", film_grain);
     register_workload(context, "imaging/video/tape_play", signal("imaging_tape_play", video_tape_vhs));
     register_workload(context, "imaging/video/demodulate", signal("imaging_video_demodulate", video_decoder_trap));
-    register_workload(context, "imaging/video/decode", signal("imaging_video_decode", video_decoder_comb));
+    register_workload(context, "imaging/video/decode", signal("imaging_video_decode", video_decoder_comb_filter));
 }
 
 }

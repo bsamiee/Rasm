@@ -46,10 +46,57 @@
             "roughness": 0.09
         }
     },
+    "material_particle_shape": { "ball": { "flatness": 1.0, "elongation": 1.0, "roundness": 1.0 } },
     "material_inclusions": {
-        "seeds": { "content": 0.0009, "diameter": 0.0014, "spread": 1.8, "elongation": 0.15, "disorder": 0.16, "shallowest": 0.15, "deepest": 0.85, "clustering": 0.6, "cluster": 0.05 },
-        "drawn_seeds": { "content": 0.00026, "diameter": 0.0004, "spread": 0.8, "elongation": 1.2, "direction": 1.5708, "disorder": 0.1, "shallowest": 0.1, "deepest": 0.9, "clustering": 1.0, "cluster": 0.06 },
-        "stones": { "color": [0.75, 0.72, 0.66], "matter": 1.0, "content": 3e-5, "diameter": 0.001, "spread": 0.8, "elongation": 0.2, "disorder": 3.1416, "shallowest": 0.1, "deepest": 0.9, "raggedness": 0.25, "seed": 1 }
+        "seeds": {
+            "bodies": {
+                "grading": {
+                    "sieves": [
+                        { "opening": 0.00488, "passing": 1.0 },
+                        { "opening": 0.000402, "passing": 0.0 }
+                    ]
+                },
+                "shape": "ball",
+                "volume": 0.0009,
+                "clustering": { "reach": [0.07, 0.07, 0.07], "contrast": 0.6 }
+            },
+            "stretch": 1.15,
+            "shallowest": 0.15,
+            "deepest": 0.85
+        },
+        "drawn_seeds": {
+            "bodies": {
+                "grading": {
+                    "sieves": [
+                        { "opening": 0.000696, "passing": 1.0 },
+                        { "opening": 0.00023, "passing": 0.0 }
+                    ]
+                },
+                "shape": "ball",
+                "volume": 0.00026,
+                "clustering": { "reach": [0.084, 0.084, 0.084], "contrast": 1.0 }
+            },
+            "stretch": 2.2,
+            "direction": 1.5708,
+            "shallowest": 0.1,
+            "deepest": 0.9
+        },
+        "stones": {
+            "bodies": {
+                "grading": {
+                    "sieves": [
+                        { "opening": 0.00174, "passing": 1.0 },
+                        { "opening": 0.000574, "passing": 0.0 }
+                    ]
+                },
+                "shape": { "base": "ball", "elongation": 0.833, "raggedness": 0.25, "fraying": 0.7 },
+                "volume": 3e-5,
+                "seed": 1
+            },
+            "matter": { "color": [0.75, 0.72, 0.66] },
+            "shallowest": 0.1,
+            "deepest": 0.9
+        }
     },
     "material_clefts": {
         "quenched": {
@@ -105,7 +152,22 @@
         "onyx": {
             "matrix": { "absorption": [9.0, 14.0, 24.0], "scattering": [53.5, 64.125, 65.2857], "ior": 1.6 },
             "zoning": "flowstone",
-            "inclusions": [{ "base": "stones", "color": [0.2, 0.14, 0.08], "content": 0.002, "diameter": 0.0016, "clustering": 0.8, "cluster": 0.015 }],
+            "inclusions": [
+                {
+                    "base": "stones",
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.00279, "passing": 1.0 },
+                                { "opening": 0.000919, "passing": 0.0 }
+                            ]
+                        },
+                        "volume": 0.002,
+                        "clustering": { "reach": [0.021, 0.021, 0.021], "contrast": 0.8 }
+                    },
+                    "matter": { "color": [0.2, 0.14, 0.08] }
+                }
+            ],
             "clefts": ["healed"],
             "faces": ["buffed", "buffed"],
             "thickness": 0.012
@@ -125,8 +187,39 @@
                 "share": 1.2
             },
             "inclusions": [
-                { "color": [0.62, 0.66, 0.58], "matter": 1.0, "content": 0.0076, "diameter": 0.0009, "spread": 1.2, "elongation": 1.0, "direction": 0.7, "disorder": 0.8, "deepest": 0.08, "clustering": 1.6, "cluster": 0.02, "raggedness": 0.35 },
-                { "color": [0.03, 0.035, 0.03], "matter": 1.0, "content": 0.0011, "diameter": 0.0006, "spread": 1.0, "elongation": 0.6, "disorder": 3.1416, "deepest": 0.06, "clustering": 2.0, "cluster": 0.03, "raggedness": 0.3, "seed": 1 }
+                {
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.00207, "passing": 1.0 },
+                                { "opening": 0.000392, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": { "base": "ball", "elongation": 0.707, "raggedness": 0.35, "fraying": 0.7 },
+                        "volume": 0.0076,
+                        "clustering": { "reach": [0.028, 0.028, 0.028], "contrast": 1.6 }
+                    },
+                    "matter": { "color": [0.62, 0.66, 0.58] },
+                    "stretch": 1.41,
+                    "direction": 0.7,
+                    "deepest": 0.08
+                },
+                {
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0012, "passing": 1.0 },
+                                { "opening": 0.0003, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": { "base": "ball", "elongation": 0.625, "raggedness": 0.3, "fraying": 0.7 },
+                        "volume": 0.0011,
+                        "clustering": { "reach": [0.042, 0.042, 0.042], "contrast": 2.0 },
+                        "seed": 1
+                    },
+                    "matter": { "color": [0.03, 0.035, 0.03] },
+                    "deepest": 0.06
+                }
             ],
             "faces": [{ "base": "buffed" }, { "base": "buffed" }],
             "thickness": 0.014

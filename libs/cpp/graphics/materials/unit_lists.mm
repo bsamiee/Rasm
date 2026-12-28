@@ -70,7 +70,7 @@ struct Layout_record {
     std::vector<Address> choices;
     std::vector<material_set_corner> edges;
 
-    std::vector<const char* _Nullable> kinds;
+    std::map<std::uint32_t, const char* _Nullable> kinds;
     std::map<std::uint32_t, const char* _Nullable> lots;
     std::vector<std::uint32_t> joints;
 };
@@ -545,7 +545,9 @@ auto layout_record(const material_design& design, std::span<const material_node>
             const auto places = [&](std::string_view record) {
                 return inner | std::views::filter([=](const Part& part) { return part.definition->name == record; }) | std::views::transform(&Part::at) | std::ranges::to<std::vector>();
             };
-            const auto number = [&](const Address& at) { return got<material_lot>(made.at(at)).name; };
+            const auto numbered = [&](std::string_view record, auto number) {
+                return std::views::zip(places(record) | std::views::transform(number), named(design, surface - 1U, inner, record)) | std::ranges::to<std::map<std::uint32_t, const char* _Nullable>>();
+            };
             const auto objects = places("material_unit_object");
             const auto joint = [&](const Address& at) { return got<material_joint_width>(made.at(at)).name; };
             return Layout_record{
@@ -557,9 +559,8 @@ auto layout_record(const material_design& design, std::span<const material_node>
                 .choices = places("material_unit_choice"),
                 .edges = edges_of(made, objects, object),
                 .joints = places("material_joint_width") | std::views::transform(joint) | std::ranges::to<std::vector>(),
-                .kinds = named(design, surface - 1U, inner, "material_unit_kind"),
-                .lots = std::views::zip(places("material_lot") | std::views::transform(number), named(design, surface - 1U, inner, "material_lot"))
-                        | std::ranges::to<std::map<std::uint32_t, const char* _Nullable>>(),
+                .kinds = numbered("material_unit_kind", [&](const Address& at) { return got<material_unit_kind>(made.at(at)).name; }),
+                .lots = numbered("material_lot", [&](const Address& at) { return got<material_lot>(made.at(at)).name; }),
             };
         };
         return layout != parts.end() ? std::optional{found()} : std::nullopt;
@@ -857,9 +858,12 @@ auto start_of(const Set_units& found, const Unit_count& count, material_landing 
 
 auto write(const Layout_record& record, const Set_units& found, Unit_count count, material_unit_list& list) -> void {
     const auto name = [&](auto& row) {
-        const auto lot = record.lots.find(row.lot);
-        row.kind_name = row.kind > 0U && row.kind <= record.kinds.size() ? record.kinds[row.kind - 1U] : nullptr;
-        row.lot_name = lot != record.lots.end() ? lot->second : nullptr;
+        const auto called = [](const auto& names, std::uint32_t number) static {
+            const auto found = names.find(number);
+            return found != names.end() ? found->second : nullptr;
+        };
+        row.kind_name = called(record.kinds, row.kind);
+        row.lot_name = called(record.lots, row.lot);
     };
     std::ranges::for_each(count.tallies, name);
     std::ranges::for_each(count.orders, name);
@@ -1005,7 +1009,8 @@ auto material_design_starts_read(const material_design* design,
         const auto stated = data::outcomes::borrowed(instance);
         const auto measured = [&](const auto& held) {
             const auto& [library, record] = held;
-            return data::outcomes::traverse(std::views::cartesian_product(landings, landings), [&](const auto& landing) {
+            const auto beside = [&](material_landing up) { return landings | std::views::transform([up](material_landing along) { return std::pair{up, along}; }); };
+            return data::outcomes::traverse(landings | std::views::transform(beside) | std::views::join, [&](const auto& landing) {
                 const auto [up, along] = landing;
                 return graphics::materials::set_out(library, graphics::materials::landed(record, along, up), *request, stated ? stated->object : 0U)
                     .transform([&](const graphics::materials::Set_units& found) {

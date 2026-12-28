@@ -211,10 +211,11 @@ extern "C" auto scheduling_cost_permits(scheduling_cost cost, double work, doubl
 extern "C" auto scheduling_cost_observe(scheduling_cost cost, double work, double seconds) noexcept -> scheduling_cost {
     const auto revised = [&] {
         const auto expected = graphics::scheduling::fixed(cost) + cost.rate * work;
-        const auto duration = seconds < expected ? std::midpoint(seconds, expected) : seconds;
         const auto distance = std::abs(work - cost.work) / std::fmax(work, cost.work);
+        const bool second = cost.rate <= 0.0 && distance > 0.0;
+        const auto duration = seconds < expected && !second ? std::midpoint(seconds, expected) : seconds;
         const auto slope = distance > 0.0 ? (duration - cost.seconds) / (work - cost.work) : 0.0;
-        const auto combined = std::lerp(cost.rate * (duration / expected), slope, cost.rate > 0.0 ? distance : 1.0);
+        const auto combined = std::lerp(cost.rate * (duration / expected), slope, second ? 1.0 : distance);
         return scheduling_cost{.work = work, .seconds = duration, .rate = std::clamp(combined, 0.0, duration / work), .largest = std::fmax(cost.largest, work), .proven = std::fmax(cost.proven, work)};
     };
     return graphics::scheduling::known(cost) ? revised() : scheduling_cost{.work = work, .seconds = seconds, .rate = 0.0, .largest = work, .proven = work};

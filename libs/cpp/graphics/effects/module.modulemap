@@ -4,7 +4,6 @@ module EffectsLayout {
     use ReconstructionLayout
     use SchedulingLayout
     use ShadingLayout
-    use ViewportLayout
     umbrella "."
     exclude header "particles/sprites.hpp"
     exclude header "scene.hpp"

@@ -1,3 +1,5 @@
+internal import Algorithms
+internal import CoreGraphics
 @unsafe @preconcurrency internal import Metal
 @unsafe @preconcurrency internal import QuartzCore
 internal import Rendering
@@ -6,6 +8,15 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct RegionSurface: View {
+    private struct Drawing: Equatable, Sendable {
+        let groups: [RegionGroup]
+        let size: CGSize
+        let part: CGRect?
+    }
+
+    @Environment(\.surfaceEffectContext) private var context
+    @Environment(\.layoutDirection) private var direction
+
     private let groups: [RegionGroup]
     private let effects: ImageEffectChain?
     private let configuration: MetalSurfaceConfiguration
@@ -22,9 +33,27 @@ public struct RegionSurface: View {
     }
 
     public var body: some View {
+        GeometryReader { proxy in
+            ForEach(parts(of: proxy.size).indexed(), id: \.index) { _, part in
+                let shown = part ?? CGRect(origin: .zero, size: proxy.size)
+                surface(over: part, of: proxy.size).environment(\.layoutDirection, direction).frame(width: shown.width, height: shown.height).offset(x: shown.minX, y: shown.minY)
+            }
+        }.environment(\.layoutDirection, .leftToRight)
+    }
+
+    private func parts(of size: CGSize) -> [CGRect?] {
+        let (whole, drawn) = (CGRect(origin: .zero, size: size), groups.filter(\.isDrawable))
+        let splits = effects == nil && onPresentation == nil && !drawn.isEmpty
+        let hole = splits ? drawn.reduce(whole) { hole, group in hole.intersection(group.hole(in: context)) }.insetBy(dx: 2, dy: 2).integral : .null
+        return 2 * hole.width * hole.height > whole.width * whole.height ? whole.strips(around: hole) : [nil]
+    }
+
+    private func surface(over part: CGRect?, of size: CGSize) -> some View {
         let drivers = RegionSheet(groups: groups).drivers.union(effects?.drivers ?? [])
-        let program: MetalSurfaceProgram<[RegionGroup]> = .encoder { [effects] graph, drawing throws(RenderingError) in
-            let (sheet, frame, target) = (RegionSheet(groups: drawing.state).settled(in: drawing.frame.context), drawing.frame, drawing.drawable.texture)
+        let program: MetalSurfaceProgram<Drawing> = .encoder { [effects] graph, drawing throws(RenderingError) in
+            let (state, shown, target) = (drawing.state, drawing.frame, drawing.drawable.texture)
+            let sheet = RegionSheet(groups: state.groups).settled(in: shown.context)
+            let frame = EffectFrame(bounds: CGRect(origin: .zero, size: state.size), context: shown.context, budget: shown.budget, canvas: state.part)
             switch effects {
             case nil: try sheet.encode(drawing.textures, in: frame, into: &graph)
             case let effects?:
@@ -35,7 +64,24 @@ public struct RegionSurface: View {
                 try effects.encode(EffectTextures(source: page, destination: target, session: drawing.session), in: frame, into: &graph)
             }
         }
-        MetalSurface(
-            MetalSurfaceContent(state: groups, program: program, cadence: drivers.contains(.clock) ? .display : .demand), configuration: configuration, onPresentation: onPresentation)
+        let reported: (@MainActor @Sendable (SurfacePresentation<Drawing>?) -> Void)? = onPresentation.map { report in
+            { shown in
+                report(shown.map { shown in SurfacePresentation(state: shown.state.groups, time: shown.time, target: shown.target, presented: shown.presented, gpu: shown.gpu) })
+            }
+        }
+        return MetalSurface(
+            MetalSurfaceContent(state: Drawing(groups: groups, size: size, part: part), program: program, cadence: drivers.contains(.clock) ? .display : .demand), configuration: configuration,
+            pipelines: [.render(vertex: "effect_layer_vertex", fragment: "effect_layer_fragment", blend: .premultipliedAlpha)], onPresentation: reported)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CGRect {
+    fileprivate func strips(around hole: Self) -> [CGRect?] {
+        [
+            Self(x: minX, y: minY, width: width, height: hole.minY - minY), Self(x: minX, y: hole.maxY, width: width, height: maxY - hole.maxY),
+            Self(x: minX, y: hole.minY, width: hole.minX - minX, height: hole.height), Self(x: hole.maxX, y: hole.minY, width: maxX - hole.maxX, height: hole.height)
+        ].filter { strip in !strip.isEmpty }
     }
 }

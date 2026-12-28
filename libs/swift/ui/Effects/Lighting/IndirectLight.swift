@@ -2,7 +2,7 @@ public import CoreGraphics
 public import EffectsLayout
 internal import Imaging
 internal import MemberwiseInit
-@unsafe @preconcurrency internal import Metal
+@unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
 public import SwiftUI
@@ -41,17 +41,21 @@ public import SwiftUI
         var light = light(in: frame, over: frame.context.pixelLength)
         light.reach = max(1, light.reach)
         (light.source, light.destination) = (space.stored(in: source.pixelFormat).displayEncoding, space.stored(in: destination.pixelFormat).displayEncoding)
-        try graph.encode(
-            Pass.Plan(
-                effect_indirect_light_plan, light, reading: [effect_indirect_light_role.scene: .texture(source)], writing: [effect_indirect_light_role.picture: .texture(destination)],
-                library: .bundle(EffectLibrary.bundle)))
+        try graph.encode(light.plan(of: source, into: [.picture: destination]))
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension effect_indirect_light {
+    public func plan(of scene: any MTLTexture, reading pictures: [effect_indirect_light_role: any MTLTexture] = [:], into results: [effect_indirect_light_role: any MTLTexture]) -> Pass.Plan {
+        Pass.Plan(
+            effect_indirect_light_plan, self, reading: pictures.merging([.scene: scene]) { _, scene in scene }.mapValues { .texture($0) }, writing: results.mapValues { .texture($0) },
+            library: .bundle(EffectLibrary.bundle))
+    }
+}
+
 extension SurfaceEffect where Self == IndirectLight {
-    public static var glowingSources: Self { Self() }
     public static var neonLight: Self { Self(light: .neon, reach: .share(1), falloff: 0.002, gain: 1) }
     public static var bouncedLight: Self { Self(light: .bounce, reach: 14, gain: 1) }
 }

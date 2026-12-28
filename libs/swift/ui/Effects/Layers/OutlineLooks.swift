@@ -1,7 +1,11 @@
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
+internal import Imaging
+internal import ImagingLayout
 internal import MemberwiseInit
+@unsafe @preconcurrency internal import Metal
+public import Rendering
 internal import ShadingLayout
 public import SwiftUI
 
@@ -63,7 +67,8 @@ public import SwiftUI
             left: bloomAtBreak.unit, glare: max(glare, 0), source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count), breaks: UInt32(gaps.count), seed: seed,
             reserved: (0, 0))
         return EffectDraw(
-            record, payload: edge.rows(followedBy: Data(elements: gaps)), picture: edge.image.map(FieldPicture.image), spread: .square(max(effect_layer_tube_spread(record), 0)))
+            record, payload: edge.rows(followedBy: Data(elements: gaps)), picture: edge.image.map(FieldPicture.image), reach: .zero,
+            spread: .square(max(effect_layer_tube_spread(record), 0)))
     }
 }
 
@@ -94,7 +99,52 @@ public import SwiftUI
             spread: Float(max(frame.points(spread), 0)), stroke: Float(max(frame.points(stroke), 0)), share: max(share, 0), age: Float(age).unit, density: density.unit, response: response.unit,
             settled: settled.unit, grain: max(grain, 0), depletion: max(depletion, 0), source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count), seed: seed,
             reserved: (0, 0, 0))
-        return EffectDraw(record, payload: edge.rows(), picture: edge.image.map(FieldPicture.image), spread: .square(effect_layer_bleed_reach(record)))
+        return EffectDraw(record, payload: edge.rows(), picture: edge.image.map(FieldPicture.image), reach: .zero, spread: .square(effect_layer_bleed_reach(record)))
+    }
+}
+
+@MemberwiseInit(.public) public struct AlphaOutline: ComputeEffect, Equatable {
+    public enum Position: Float, Sendable {
+        case inside = -1
+        case center = 0
+        case outside = 1
+    }
+
+    private struct Drawn: DrawnEffect {
+        let outline: AlphaOutline
+        let distance: FieldPicture
+        let range: Float
+
+        var drivers: EffectDriver { outline.drivers }
+        var authoredColors: Set<Color> { outline.authoredColors }
+
+        func draw(in frame: EffectFrame) -> EffectDraw {
+            let record = effect_alpha_outline(width: Float(outline.width.value), reach: Float(outline.maxDistance), alignment: outline.position.rawValue, range: range, margin: frame.margin)
+            let reach = Float(range > 0 ? min(outline.maxDistance, CGFloat(range)) : outline.maxDistance) + Float(frame.context.pixelLength)
+            return EffectDraw(
+                record, members: outline.width.members(at: \.width, reach: .element), colors: [frame.context.resolveColor(outline.color, fallback: \.accent)], picture: distance, reach: .square(reach))
+        }
+    }
+
+    public var width: Varying = 2
+    public var maxDistance: CGFloat = 8
+    public var position: Position = .outside
+    public var alphaThreshold: Float = 0.5
+    public var color: Color? = nil
+
+    public var drivers: EffectDriver { width.drivers }
+    public var authoredColors: Set<Color> { .stated(color) }
+    public var appliesLimit: Bool { true }
+
+    public func frame(distance: Image, range: CGFloat) -> some DrawnEffect { Drawn(outline: self, distance: .image(distance), range: Float(range)) }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let source = try textures.content()
+        let field = try graph.effectTexture(like: source, format: .r16Float, label: "Effects.AlphaOutline")
+        let level = min(max(alphaThreshold, .leastNormalMagnitude), 1)
+        let shape = imaging_outline(over: Relief_domain(texelSize: SIMD2(repeating: Float(frame.context.pixelLength))), channel: source.pixelFormat.hasAlpha ? 3 : 0, level: level)
+        try graph.encode(shape.plan(of: source, into: field))
+        try Drawn(outline: self, distance: .texture(field), range: 0).encode(textures, in: frame, into: &graph)
     }
 }
 
@@ -106,7 +156,3 @@ extension NeonTube.Glow {
         return (SIMD3(light.x, light.y, light.z) * (light.w * max(strength, 0)), SIMD2(Float(max(frame.points(radius), 0)), max(ending, 0)))
     }
 }
-
-extension SurfaceEffect where Self == NeonTube { public static var neon: Self { Self() } }
-
-extension SurfaceEffect where Self == BledInk { public static var bledInk: Self { Self() } }

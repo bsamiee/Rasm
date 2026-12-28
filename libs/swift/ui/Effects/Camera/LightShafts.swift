@@ -32,7 +32,7 @@ public import SwiftUI
         let color = frame.context.resolveLinearSRGB(tint)
         let longest = reach.map(frame.points) ?? Double(hypot(size.width, size.height))
         let shafts = imaging_shafts(
-            lamp: imaging_lamp(at: place, light: max(intensity, 0) * color.w * SIMD3(color.x, color.y, color.z), radius: max(lampRadius, 0)),
+            lamp: imaging_lamp(at: place, light: .one, radius: max(lampRadius, 0)), light: .init(max(intensity, 0) * color.w * SIMD3(color.x, color.y, color.z)),
             reach: Float(max(longest, 0) / Double(max(1, min(size.width, size.height)))), density: min(max(density, 0), 1.5), falloff: max(falloff, 0), jitter: min(max(jitter, 0), 1),
             samples: UInt32(min(frame.reads(), Int(imaging_shafts_sample_limit))), shade: min(max(shade, 0), 1), seed: metal_seed_parameters(seed: seed, stream: "light-rays"))
         let span = CGFloat(shafts.density)
@@ -42,7 +42,3 @@ public import SwiftUI
             dithers: true)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == LightShafts { public static var lightShafts: Self { Self() } }

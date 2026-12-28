@@ -346,23 +346,6 @@ inline auto material_interlacing::operator()(const Surface_location at, const Pa
     constexpr float shaded = 0.5F;
     constexpr float cosine_power = 0.125F * M_PI_F * M_PI_F;
 
-    struct Strand {
-        Dual<2> height;
-        Dual<2> area;
-        Dual<2> along;
-        Dual<2> offset;
-        float2 heading;
-        float contact = INFINITY;
-        float visibility = 1.0F;
-        uint key;
-    };
-
-    struct Distant {
-        Dual<2> area;
-        Dual<2> height;
-        float2 heading;
-    };
-
     struct Reached {
         Ranking<4U> strands;
         Dual<2> edge;
@@ -388,7 +371,7 @@ inline auto material_interlacing::operator()(const Surface_location at, const Pa
         return own.laid() ? metal::max(deepest, bend + (own.twist > 0.0F ? 1.0F : 0.5F) * own.thickness - metal::min3(bends.x, bends.y, 0.0F)) : deepest;
     });
 
-    const auto strand_at = [&](const uint index) -> Strand {
+    const auto strand_at = [&](const uint index) -> Interlacing_sample {
         const uint way = index / beside;
         const material_interlaced_way own = ways.first[way];
         const Strand_way strand = way_of(way);
@@ -422,16 +405,16 @@ inline auto material_interlacing::operator()(const Surface_location at, const Pa
         return {
             .height = met.lift(along, level) + raised + coiled(0.5F, own.thickness) + rest + own.cut(offset),
             .area = own.cover(offset),
-            .along = Dual<2>(along.value, along.slope / narrowing),
-            .offset = offset,
             .heading = bearing(2.0F * (own.direction + metal::atan(slant))),
             .contact = near.x,
             .visibility = near.y,
-            .key = words.x
+            .run = {Dual<2>(along.value, along.slope / narrowing), offset, false},
+            .key = words.x,
+            .way = way
         };
     };
 
-    const auto distant = [&](const uint way) -> Distant {
+    const auto distant = [&](const uint way) -> Interlacing_sample {
         const material_interlaced_way own = ways.first[way];
         const Strand_way strand = way_of(way);
         const Dual<2> along = axis(strand.turn()[0]);
@@ -452,49 +435,39 @@ inline auto material_interlacing::operator()(const Surface_location at, const Pa
         });
         const float crossways = own.section.energy();
         return {
-            .area = regular ? own.cover(offset, own.apart()) : Dual<2>(metal::min(own.width / own.apart() * metal::rsqrt(straightness), 1.0F)),
             .height = own.cut(offset, own.apart()).without_unresolved_variance() + (rest + climbed.x) + hidden(across, straightness * crossways)
                       + hidden(along, own.lift * own.lift * bend + climbed.y + (1.0F - straightness) * crossways),
+            .area = regular ? own.cover(offset, own.apart()) : Dual<2>(metal::min(own.width / own.apart() * metal::rsqrt(straightness), 1.0F)),
             .heading = bearing(2.0F * own.direction) * (2.0F * straightness - 1.0F)
         };
     };
 
     const auto interlaced = [&](const float finest) -> Interlacing_sample {
         const float seen = frequency_clamp(2.0F * at.footprint() / finest);
-        const Distant canopy = fold(every, Distant{}, [&](const uint way, const Distant sum) {
-            const auto added = [&]() -> Distant {
-                const Distant own = distant(way);
+        const Interlacing_sample canopy = fold(every, Interlacing_sample{}, [&](const uint way, const Interlacing_sample sum) {
+            const auto added = [&]() -> Interlacing_sample {
+                const Interlacing_sample own = distant(way);
                 const Dual<2> front = weave.shown(way, [&](const uint other) { return distant(other).area; });
                 const Dual<2> part = front * own.height.without_unresolved_variance();
                 const Dual<2> shared = with<&Dual<2>::slope_covariance>(part, part.slope_covariance + front.value * own.height.slope_covariance);
-                return {sum.area + front, sum.height + shared, sum.heading + front.value * own.heading};
+                return {.height = sum.height + shared, .area = sum.area + front, .heading = sum.heading + front.value * own.heading};
             };
             return seen < 1.0F && ways.first[way].laid() ? added() : sum;
         });
         const auto resolved = [&]() -> Interlacing_sample {
             const Reached reached = fold(Steps<beside * interlaced_ways_limit>(beside * count), Reached{{}, INFINITY}, [&](const uint index, const Reached before) {
                 const auto passed = [&]() -> Reached {
-                    const Strand own = strand_at(index);
-                    const Dual<2> beyond = abs(own.offset) - 0.5F * ways.first[index / beside].width;
+                    const Interlacing_sample own = strand_at(index);
+                    const Dual<2> beyond = abs(own.run.across) - 0.5F * ways.first[index / beside].width;
                     return {own.area.value > 0.0F ? before.strands.met(-own.height.value, index) : before.strands, min(before.edge, beyond)};
                 };
                 return ways.first[index / beside].laid() ? passed() : before;
             });
             const Stacked woven = stacked(reached.strands, 0.0F, strand_at);
-            const Strand front = woven.largest > 0.0F ? strand_at(woven.front) : Strand{};
-            return {
-                .height = woven.height,
-                .area = woven.area,
-                .edge = reached.edge,
-                .heading = front.heading,
-                .contact = front.contact,
-                .visibility = front.visibility,
-                .run = {front.along, front.offset, false},
-                .key = front.key,
-                .way = woven.front / beside
-            };
+            const Interlacing_sample front = woven.largest > 0.0F ? strand_at(woven.front) : Interlacing_sample{};
+            return with<&Interlacing_sample::height, &Interlacing_sample::area, &Interlacing_sample::edge>(front, woven.height, woven.area, reached.edge);
         };
-        const Interlacing_sample far{.height = canopy.height, .area = canopy.area, .heading = safe_div(canopy.heading, float2(canopy.area.value))};
+        const Interlacing_sample far = with<&Interlacing_sample::heading>(canopy, safe_div(canopy.heading, float2(canopy.area.value)));
         const auto blended = [&]() -> Interlacing_sample {
             const Interlacing_sample close = resolved();
             return with<&Interlacing_sample::height, &Interlacing_sample::area, &Interlacing_sample::heading, &Interlacing_sample::visibility>(

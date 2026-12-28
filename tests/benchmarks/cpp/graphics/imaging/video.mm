@@ -15,6 +15,7 @@
 
 #include "graphics/imaging/video/codecs.h"
 #include "graphics/imaging/video/glitch.h"
+#include "graphics/scheduling/plan.hpp"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
 #include "plans.hpp"
@@ -93,7 +94,7 @@ auto codec(const Compute_harness& harness, const benchmark::State& state) -> std
 
 auto glitch(const benchmark::State&) -> Work {
     return {
-        .planner = reinterpret_cast<scheduling_planner>(imaging_glitch_plan),
+        .planner = graphics::scheduling::planner_of<imaging_glitch_plan>,
         .record = std::make_shared<const imaging_glitch>(imaging_glitch{
             .glitch =
                 {.blocks = {.density = 0.4F, .gain = 1.0F, .spacing = 0.02F, .levels = 4U, .layers = 1U},

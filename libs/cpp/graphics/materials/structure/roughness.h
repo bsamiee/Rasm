@@ -120,7 +120,7 @@ static inline auto local_relief(const Surface_state held, const float radius) ->
 
 // --- [PATCHES]
 
-inline auto material_patches::level(const Surface_location at) const -> Dual<2> { return rough(lay_axes(direction, stretch) * at, size, hurst, seed, metal::max(finest, finest_relief)); }
+inline auto material_patches::level(const Surface_location at) const -> Dual<2> { return rough(lay_axes(direction, stretch) * at, size, hurst, seed, finest); }
 
 inline auto material_patches::covered(const Dual<2> level) const -> Dual<2> { return patches(level, share, change_across(border, size, hurst)); }
 

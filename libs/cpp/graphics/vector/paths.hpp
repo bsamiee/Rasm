@@ -14,7 +14,6 @@
 #include <numeric>
 #include <ranges>
 #include <span>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -204,12 +203,12 @@ struct Outlined_paths {
 };
 
 struct Limit {
-    std::string_view control;
+    scheduling::Control_name control;
     double value;
     double least;
     double most;
 
-    Limit(std::string_view named [[clang::lifetimebound]], auto stated, auto low, auto high)
+    Limit(scheduling::Control_name named, auto stated, auto low, auto high)
         : control{named}, value{static_cast<double>(stated)}, least{static_cast<double>(low)}, most{static_cast<double>(high)} {}
 };
 

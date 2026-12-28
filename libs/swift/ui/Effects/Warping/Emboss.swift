@@ -20,7 +20,3 @@ internal import simd
             ? EffectDraw(record, reach: CGSize(simd_abs(record.facing) * record.radius)) : .unchanged
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == Emboss { public static var emboss: Self { Self() } }

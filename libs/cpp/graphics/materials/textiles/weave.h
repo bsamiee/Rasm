@@ -841,7 +841,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     const float2 opening = pitch * (1.0F - float2(occupied(0, bare.x).value, occupied(1, bare.y).value));
     const float aperture = metal::sqrt(opening.x * opening.y);
     const Crossed_sample sample = sample_filtered_cloth<3U>(held.stock, metal::min(pitch.x, pitch.y), near, far, 0.0F, aperture);
-    const Surface_state cloth = sample.over(held, depth, Embedded);
+    const Surface_state cloth = sample.over(held, depth, Embedded ? 0.0F : storey * (1.0F + cloths));
     const Dual<2> opacity = saturate(sample.first.area() + sample.second.area()).pulled_back(pixel);
     const float2 drawn_out = means.raised * float2(sample.first.cover, sample.second.cover);
     const auto teaseled = [&] {

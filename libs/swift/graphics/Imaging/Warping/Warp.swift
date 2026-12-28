@@ -13,7 +13,7 @@ public protocol WarpRecord: BitwiseCopyable, Sendable {
 
 public protocol WarpRow: BitwiseCopyable, Sendable { static var kind: warp_map_code { get } }
 
-public struct ImageWarp: Sendable {
+public struct ImageWarp: FieldFollower, Sendable {
     public struct Map: Sendable {
         fileprivate let kind: warp_map_code
         fileprivate let isFollowing: Bool
@@ -58,13 +58,13 @@ public struct ImageWarp: Sendable {
 
     public var sampling: Warp_sampling
     public var softened: (any MTLTexture)?
-    public var following: [FieldMember<Warp_sampling>]
+    public var members: [FieldMember<Warp_sampling>]
     private let moments: [[Map]]
 
     public init(
-        _ sampling: Warp_sampling = .init(.cubic), softened: (any MTLTexture)? = nil, following: [FieldMember<Warp_sampling>] = [], maps: (_ seconds: Float) throws(RenderingError) -> [Map]
+        _ sampling: Warp_sampling = .init(.cubic), softened: (any MTLTexture)? = nil, members: [FieldMember<Warp_sampling>] = [], maps: (_ seconds: Float) throws(RenderingError) -> [Map]
     ) throws(RenderingError) {
-        (self.sampling, self.softened, self.following) = (sampling, softened, following)
+        (self.sampling, self.softened, self.members) = (sampling, softened, members)
         moments = try (0..<max(1, sampling.moments)).map { index throws(RenderingError) in try maps(imaging_warp_moment(sampling, index)) }
         try RenderingError.require(moments.count <= Int(warp_most_moments), .capacity(moments.count, limit: Int(warp_most_moments)))
         let longest = moments.map(\.count).max() ?? 0
@@ -89,21 +89,21 @@ extension ImageWarp.Map {
 
     private static func stated(_ kind: warp_map_code, share: Float, across: warp_edge, down: warp_edge) -> Warp_map { Warp_map(kind: kind, share: share, across: across, down: down, fields: 0) }
 
-    public init<Record: WarpRecord>(_ record: Record, share: Float = 1, across: warp_edge = .open, down: warp_edge = .open, following members: [FieldMember<Record>] = []) throws(RenderingError) {
+    public init<Record: WarpRecord>(_ record: Record, share: Float = 1, across: warp_edge = .open, down: warp_edge = .open, members: [FieldMember<Record>] = []) throws(RenderingError) {
         var stated = record
         stated.map = Self.stated(Record.kind, share: share, across: across, down: down)
         try self.init(Record.kind, stated, members)
     }
 
     public init<Row: WarpRow>(
-        _ rows: some Collection<Row>, share: Float = 1, across: warp_edge = .open, down: warp_edge = .open, following members: [FieldMember<Warp_rows>] = []
+        _ rows: some Collection<Row>, share: Float = 1, across: warp_edge = .open, down: warp_edge = .open, members: [FieldMember<Warp_rows>] = []
     ) throws(RenderingError) {
         let record = Warp_rows(map: Self.stated(Row.kind, share: share, across: across, down: down), count: UInt32(clamping: rows.count))
         try self.init(Row.kind, record, members, rows: Array(rows).withUnsafeBytes { bytes in unsafe Data(bytes) }, rowCount: rows.count)
     }
 
     public init(
-        _ picture: Warp_picture, in plane: any MTLTexture, share: Float = 1, across: warp_edge = .open, down: warp_edge = .open, following members: [FieldMember<Warp_picture>] = []
+        _ picture: Warp_picture, in plane: any MTLTexture, share: Float = 1, across: warp_edge = .open, down: warp_edge = .open, members: [FieldMember<Warp_picture>] = []
     ) throws(RenderingError) {
         var stated = Pass.attach(picture, [(\.plane, plane)])
         stated.map = Self.stated(.picture, share: share, across: across, down: down)
@@ -111,7 +111,7 @@ extension ImageWarp.Map {
     }
 
     public init(
-        _ motion: Warp_motion, in plane: any MTLTexture, share: Float = 1, across: warp_edge = .open, down: warp_edge = .open, following members: [FieldMember<Warp_motion>] = []
+        _ motion: Warp_motion, in plane: any MTLTexture, share: Float = 1, across: warp_edge = .open, down: warp_edge = .open, members: [FieldMember<Warp_motion>] = []
     ) throws(RenderingError) {
         var stated = Pass.attach(motion, [(\.plane, plane)])
         stated.map = Self.stated(.motion, share: share, across: across, down: down)
@@ -194,13 +194,13 @@ extension ImageWarp {
             return Step(bytes: Self.stepped(steps.reduce(into: Data()) { chain, step in chain += Self.stepped(step.bytes) }), reads: steps.flatMap(\.reads))
         }
         let joined = chains.reduce(into: Data()) { bytes, chain in bytes += chain.bytes }
-        let head = try Self.followed(AuthoredRecord(stated, following), by: \Warp_sampling.fields, behind: joined, reads: softened.map { [$0] } ?? [], under: conditions(0), on: device)
+        let head = try Self.followed(AuthoredRecord(stated, members), by: \Warp_sampling.fields, behind: joined, reads: softened.map { [$0] } ?? [], under: conditions(0), on: device)
         return Encoded(sampling: stated, moments: joined, bytes: Array(head.bytes), reads: head.reads + chains.flatMap(\.reads))
     }
 
     private var constants: FunctionConstants {
         let kinds = moments.joined().reduce(0 as UInt32) { kinds, map in kinds | 1 << map.kind.rawValue }
-        let isFollowing = !following.isEmpty || moments.joined().contains(where: \.isFollowing)
+        let isFollowing = !members.isEmpty || moments.joined().contains(where: \.isFollowing)
         return [Int(warp_constant_kinds): .uint32(kinds), Int(warp_constant_followed): .bool(isFollowing)]
     }
 

@@ -120,6 +120,7 @@ static_assert(sizeof(material_corrosion) == sizeof(material_corrosion_system) + 
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
@@ -260,10 +261,11 @@ inline auto material_corrosion::stained(const Surface_state held, const Dual<2> 
     const float inside = metal::mix(0.5F * site.covered.value, crown.value, resolved);
     const float skin = crust.renewal > 0.0F ? saturating_growth(years, crust.renewal).value : layer.age;
     const float age = metal::mix(skin, metal::max(site.since, 0.0F), inside);
-    const auto drawn_over = [&](const float wavelength, const float hurst, const uint stream, const float octaves) {
-        return collected<4U>([&](const uint lane) { return ground_noise(held.site, held.period.length, wavelength, hurst, branch(branch(system.attack.seed, stream), lane), octaves); });
+    const auto drawn_over = [&](const float size, const float hurst, const uint stream) {
+        const float wavelength = patch_wavelength * size;
+        return collected<4U>([&](const uint lane) { return rough(held.site, wavelength, hurst, branch(branch(system.attack.seed, stream), lane), 0x1p-7F * wavelength); });
     };
-    const auto places = crust.patch > 0.0F ? drawn_over(crust.patch, 0.0F, 6U, 8.0F) : metal::array<Dual<2>, 4>{};
+    const auto places = crust.patch > 0.0F ? drawn_over(crust.patch, 0.0F, 6U) : metal::array<Dual<2>, 4>{};
     const float kept = 1.0F - places[0].variance;
     const float2 bounds = unit_draws(uint2(0U, UINT_MAX));
     const float drawn = normal_quantile(metal::clamp(metal::mix(0.5F, site.draws.z, resolved), bounds.x, bounds.y));
@@ -284,7 +286,7 @@ inline auto material_corrosion::stained(const Surface_state held, const Dual<2> 
         return Precipitate{{thickness, age, {ageing.value, local.x, local.y}, mound}, standard * unit, seen};
     };
     const auto crystallized = [&] {
-        const auto grains = drawn_over(crust.crystal, growth_hurst, 4U, 12.0F);
+        const auto grains = drawn_over(crust.crystal, growth_hurst, 4U);
         const Dual<2> tips = with<&Dual<2>::variance>(grains[0], 0.0F);
         const Dual<2> mobile = saturating_growth(depth, crust.crystal * crust.crumble);
         const float surplus = metal::precise::tanh(0.5F * ageing.value);

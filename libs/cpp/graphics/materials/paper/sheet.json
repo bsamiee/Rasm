@@ -246,28 +246,28 @@
             "width": 0.05,
             "stages": [
                 { "stage": "material_paper", "base": "copy" },
-                { "stage": "material_calendering", "base": "machine" }
+                { "stage": "material_pressing", "base": "machine", "with": [] }
             ]
         },
         "bible_paper": {
             "width": 0.05,
             "stages": [
                 { "stage": "material_paper", "base": "bible" },
-                { "stage": "material_calendering", "base": "machine" }
+                { "stage": "material_pressing", "base": "machine", "with": [] }
             ]
         },
         "tracing_paper": {
             "width": 0.05,
             "stages": [
                 { "stage": "material_paper", "base": "tracing" },
-                { "stage": "material_calendering", "base": "machine" }
+                { "stage": "material_pressing", "base": "machine", "with": [] }
             ]
         },
         "kraft_paper": {
             "width": 0.05,
             "stages": [
                 { "stage": "material_paper", "base": "kraft" },
-                { "stage": "material_calendering", "base": "machine" }
+                { "stage": "material_pressing", "base": "machine", "with": [] }
             ]
         },
         "white_top_kraft": {
@@ -275,7 +275,7 @@
             "stages": [
                 { "stage": "material_paper", "base": "kraft" },
                 { "stage": "material_paper_coating", "base": "white_top" },
-                { "stage": "material_calendering", "base": "machine" }
+                { "stage": "material_pressing", "base": "machine", "with": [] }
             ]
         },
         "art_paper": {
@@ -284,7 +284,7 @@
             "stages": [
                 { "stage": "material_paper", "base": "coating_base" },
                 { "stage": "material_paper_coating", "base": "gloss" },
-                { "stage": "material_calendering", "base": "super" }
+                { "stage": "material_pressing", "base": "super", "with": [] }
             ]
         },
         "matt_coated_paper": {
@@ -300,7 +300,7 @@
             "width": 0.05,
             "stages": [
                 { "stage": "material_paper", "base": "watercolor", "pulp": { "density": 850.0 }, "seed": 3 },
-                { "stage": "material_calendering", "base": "plate" }
+                { "stage": "material_pressing", "base": "plate", "with": [] }
             ]
         },
         "watermarked_paper": {

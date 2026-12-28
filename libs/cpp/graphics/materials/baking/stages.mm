@@ -24,7 +24,6 @@ using graphics::scheduling::Digest;
 using graphics::scheduling::filled;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
-using graphics::scheduling::viewed;
 
 namespace graphics::materials {
 
@@ -46,7 +45,7 @@ auto rounded(double value) -> double {
 auto workload_of(const Catalog& catalog, const Node& node, float texel) -> std::uint64_t {
     const auto add = [](Digest held, double value) static { return held.add(std::bit_cast<std::uint64_t>(value)); };
     const auto answered_by = [&](Digest held, const field_response& response) {
-        return std::ranges::fold_left(viewed(response.knots.first, response.knots.count), add(held, response.knots.count), [&](Digest sum, const field_knot& knot) {
+        return std::ranges::fold_left(data::outcomes::borrowed(response.knots.first, response.knots.count), add(held, response.knots.count), [&](Digest sum, const field_knot& knot) {
             return std::ranges::fold_left(
                 std::array{knot.value.x, knot.value.y, knot.value.z, knot.value.w}, sum, [&](Digest total, float lane) { return add(total, rounded(static_cast<double>(lane))); });
         });
@@ -71,7 +70,7 @@ auto workload_of(const Catalog& catalog, const Node& node, float texel) -> std::
             const auto rows = [&] {
                 const auto list = got<field_knot_rows>(own);
                 const void* const first = list.first;
-                return entries(add(sum, list.count), viewed(static_cast<const std::byte*>(first), list.count * part->size), list.count);
+                return entries(add(sum, list.count), data::outcomes::borrowed(static_cast<const std::byte*>(first), list.count * part->size), list.count);
             };
             switch (parameter.kind) {
             case material_parameter_kind_number:

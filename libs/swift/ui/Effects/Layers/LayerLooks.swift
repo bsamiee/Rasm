@@ -99,9 +99,9 @@ extension SurfaceEffect where Self == LayerBody {
 
     public static var droplets: Self {
         Self(
-            outline: .figures([.beads(LayerBeads())], flow: 1.5),
             surface: LayerSurface(
-                profile: LayerProfile(rise: 3, cornerShare: 1, section: .round), material: .glass(dielectric_water, dispersion: 0), backing: LayerBacking(thickness: 3, distance: 6)))
+                front: .beaded(18, share: 0.2, grades: 4, contact: .degrees(75), flow: 1.5, bare: 1, life: 6), material: .glass(dielectric_water, dispersion: 0),
+                backing: LayerBacking(thickness: 0, distance: 6)))
     }
 
     public static var volumetricJelly: Self {
@@ -118,9 +118,7 @@ extension SurfaceEffect where Self == LayerBody {
 // --- [METALS]
 
 extension SurfaceEffect where Self == LayerBody {
-    public static var metallicCoat: Self { .metallicCoat(.brushedAluminum) }
-
-    public static func metallicCoat(_ metal: LayerMaterial, opacity: Float = 0.45) -> Self {
+    public static func metallicCoat(_ metal: LayerMaterial = .brushedAluminum, opacity: Float = 0.45) -> Self {
         Self(
             outline: .content,
             surface: LayerSurface(
@@ -132,8 +130,6 @@ extension SurfaceEffect where Self == LayerBody {
 // --- [FINISHES]
 
 extension SurfaceEffect where Self == LayerBody {
-    public static var foil: Self { .foil() }
-
     public static func foil(_ relief: effect_foil_relief = .flat, stars: Scatter? = nil) -> Self {
         let sheet = LayerSurface(
             profile: LayerProfile(dome: .share(0.125), center: .pointer(resting: UnitPoint(x: 0.8, y: 0.7))), tilt: LayerTilt(rocking: 0.15), material: .opaque(.stated(.white)),

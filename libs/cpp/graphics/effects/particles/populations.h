@@ -6,6 +6,7 @@
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "sprites.h"
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
 #include "graphics/shading/kernel.h"
@@ -66,7 +67,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_population_role 
 typedef struct population_draw {
     uint32_t count MEANING("Elements found, whether or not they fit");
     uint32_t capacity MEANING("Elements the buffer holds");
-    uint32_t groups MEANING("Groups of population_batch that cover those held, as an indirect dispatch or mesh draw reads them")[3];
+    uint32_t groups MEANING("Groups of population_batch that cover those held, as an indirect dispatch reads them")[3];
 } population_draw;
 
 typedef struct SUBJECT(motion) population_relaxation {
@@ -115,6 +116,23 @@ typedef struct SUBJECT(form) effect_population_layer {
     population_sprite sprite MEANING("How each is drawn. The picture gives the frame, the extent and the places over it");
 } effect_population_layer;
 
+typedef struct effect_population_sprites {
+    population_sprite drawn MEANING("How an element is drawn. Its program and its style, with outline, rough edge and holes, belong to effect_population_layer");
+    uint32_t capacity SUPPLIED("Most elements the buffer holds");
+    effect_sprite_shape shape MEANING("Disc, or a picture or an outline whose half axes are the radius of an element");
+    uint16_t picture MEANING("Place in the caller's pictures, for a picture or an outline");
+} effect_population_sprites;
+
+typedef enum __attribute__((enum_extensibility(closed))) effect_population_sprites_role : uint32_t {
+    effect_population_sprites_role_draw MEANING("effect_population_role_draw of the elements"),
+    effect_population_sprites_role_elements MEANING("effect_population_role_elements"),
+    effect_population_sprites_role_colors MEANING("Ramp from which each element takes a color by its first draw, straight alpha"),
+    effect_population_sprites_role_sprites
+    MEANING("An effect_sprite for each element, in their order. One without presence, or cut by the frame where only whole ones show, has neither light nor cover"),
+    effect_population_sprites_role_count MEANING("How many there are, for effect_sprites_role_count")
+} effect_population_sprites_role;
+
+static_assert(sizeof(effect_population_sprites) == 400U && alignof(effect_population_sprites) == 4U);
 static_assert(sizeof(population_element) == 52U && alignof(population_element) == 4U);
 static_assert(sizeof(population_emission) == 592U && alignof(population_emission) == 8U);
 static_assert(sizeof(population_draw) == 20U && alignof(population_draw) == 4U);
@@ -124,20 +142,6 @@ static_assert(sizeof(population_sprite) == 392U && alignof(population_sprite) ==
 static_assert(sizeof(effect_population_layer) == 936U && alignof(effect_population_layer) == 8U);
 
 #ifdef __METAL_VERSION__
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Drawn_element {
-    float4 position [[position]];
-    float2 place;
-    uint index [[flat]];
-};
-
-struct Element_batch {
-    uint first;
-    uint count;
-    uchar kept[population_batch];
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -157,7 +161,7 @@ static inline auto unpacked_turn(const uint bits) -> float4 {
     return widest == 0U ? float4(largest, rest) : widest == 1U ? float4(rest.x, largest, rest.yz) : widest == 2U ? float4(rest.xy, largest, rest.z) : float4(rest, largest);
 }
 
-static inline auto stored(const Scattered element, const float4 attitude, const Scatter_lattice lattice) -> population_element {
+static inline auto stored(const Scatter_element element, const float4 attitude, const Scatter_lattice lattice) -> population_element {
     return {
         {metal::pack_float_to_unorm2x16(element.draw.xy), metal::pack_float_to_unorm2x16(element.draw.zw)},
         packed_turn(attitude),
@@ -173,7 +177,7 @@ static inline auto stored(const Scattered element, const float4 attitude, const 
     };
 }
 
-static inline auto scattered(const population_element element) -> Scattered {
+static inline auto scattered(const population_element element) -> Scatter_element {
     return {
         float4(metal::unpack_unorm2x16_to_float(element.draw[0]), metal::unpack_unorm2x16_to_float(element.draw[1])),
         float2(element.site),
@@ -189,7 +193,7 @@ static inline auto scattered(const population_element element) -> Scattered {
 // --- [SPRITES]
 
 struct Stamp {
-    Scattered element;
+    Scatter_element element;
     float4 attitude;
     float2 offset;
     float scale;
@@ -244,16 +248,16 @@ struct Sprite {
 
     auto carried(const Stamp placed) const -> Stamp { return with<&Stamp::offset>(placed, placed.offset - swayed(placed.element.site)); }
 
-    [[gnu::always_inline]] auto filled(const metal_scatter_parameters elements) const -> float {
-        return lensed() ? 1.0F : metal::max(scatter_facing(elements), drawn.thinness) * (plain() ? soft_disc_share(drawn.softness) : 1.0F);
+    [[gnu::always_inline]] auto filled(const Scatter elements) const -> float {
+        return lensed() ? 1.0F : metal::max(elements.facing(), drawn.thinness) * (plain() ? soft_disc_share(drawn.softness) : 1.0F);
     }
 
-    auto framed(const Scattered element, const float limit) const -> bool {
+    auto framed(const Scatter_element element, const float limit) const -> bool {
         const metal::float3x2 within = transform(drawn.within);
         return drawn.whole == 0U || metal::all(metal::abs(within * float3(element.site, 1.0F) - 0.5F) + limit * (metal::abs(within[0]) + metal::abs(within[1])) <= 0.5F);
     }
 
-    auto outer_size(const Scattered element) const -> float { return metal::max(element.size, pixel); }
+    auto outer_size(const Scatter_element element) const -> float { return metal::max(element.size, pixel); }
 
     auto disc(const float2 local, const float size) const -> Shape_sample<float> { return {metal::length(local) - size, INFINITY}; }
 
@@ -290,7 +294,7 @@ struct Sprite {
         return shaped(stamped, sampled(stamped.offset), facing.steepness([&](const float2 place) { return unit * sampled(place).distance; }, stamped.offset, pixel)).rough();
     }
 
-    auto spread(const Scattered element, const float2 offset, const float scale) const -> float4 {
+    auto spread(const Scatter_element element, const float2 offset, const float scale) const -> float4 {
         const float nearer = metal::powr(metal::max(drawn.lens.spread, 1.0F), -element.draw.y);
         const float core = element.size * nearer;
         const float radius = core + drawn.lens.defocus * metal::abs(scale * nearer - drawn.lens.focus);
@@ -309,7 +313,7 @@ struct Sprite {
 
     auto laid(const float4 held, const float4 front) const -> float4 { return drawn.style.inverted == 0U ? source_over(held, front) : metal::max(held, front); }
 
-    auto stamped(const Scattered element, const float2 cover, const float4 fill, const float4 ink) const -> float4 {
+    auto stamped(const Scatter_element element, const float2 cover, const float4 fill, const float4 ink) const -> float4 {
         const float4 over = shape_paint(metal::saturate(cover), fill, ink) * element.share;
         const float4 lit(over.rgb * element.gain, over.a * (1.0F - drawn.additivity));
         return drawn.style.inverted == 0U ? lit : float4(1.0F - cover.x, cover.y, 0.0F, 0.0F) * metal::saturate(element.gain * element.share);
@@ -402,16 +406,11 @@ struct Stamps {
         each(Steps<most_rough>(), [&](const uint index) { rough[index] < most ? void(covers[rough[index]] = shape(rough[index]).rough()) : void(); });
         return fold(Steps<most>(count()), under, [&](const uint rank, const float4 held) {
             const uint at = place(rank);
-            const Scattered element = latest[at].element;
+            const Scatter_element element = latest[at].element;
             return sprite.laid(held, sprite.stamped(element, covers[at], tint(element.draw.x), ink));
         });
     }
 };
-
-[[gnu::always_inline]] static inline auto element_bounds(const population_sprite sprite, const population_element element) -> float4 {
-    const float reach = Sprite{sprite, nullptr, pixel_length(sprite.frame)}.reach(element.size, element.scale);
-    return float2(element.site).xyxy + float4(-reach, -reach, reach, reach);
-}
 
 template <uint Most = metal_population_budget, typename Read, typename Read_cluster, typename Tint>
 [[gnu::always_inline]] static inline auto population_light(
@@ -424,28 +423,26 @@ template <uint Most = metal_population_budget, typename Read, typename Read_clus
         float4 color;
     };
 
-    const Scatter_population drawn(elements);
+    const Scatter drawn(elements);
     const auto mean = [&](const Scatter_lattice level) __attribute__((always_inline)) {
-        return Average{scatter_moments(drawn, level), scatter_tint(elements, level, [&](const float draw) __attribute__((always_inline)) { return premultiply(tint(draw)); })};
+        return Average{drawn.moments(level), drawn.tint(level, [&](const float draw) __attribute__((always_inline)) { return premultiply(tint(draw)); })};
     };
     const auto averaged = [&](const float4 held, const float count, const Scatter_lattice lattice, const Average seen) __attribute__((always_inline)) {
         const Scatter_numbers there = read(elements, at);
         const float2 values = metal::max(float2(there.size, there.gain), 0.0F);
         const float side = values.x * lattice.scale;
-        const float cover = -expm1(-M_PI_F * stamp.filled(elements) * count * seen.moments.x * side * side);
+        const float cover = -expm1(-M_PI_F * stamp.filled(drawn) * count * seen.moments.x * side * side);
         return source_over(held, cover * float4(seen.color.rgb * seen.moments.y * values.y, seen.color.a * (1.0F - stamp.drawn.additivity)));
     };
     const bool holed = stamp.drawn.style.inverted != 0U;
     const Population_view view{at, stamp.pixel * stamp.pixel, holed ? 0.0F : stamp.drawn.crowding};
     const auto walked = [&](const auto paint) __attribute__((always_inline)) {
-        const auto near = [&](const float4 held, const Scattered element, const float2 offset, const Scatter_lattice lattice) __attribute__((always_inline)) {
+        const auto near = [&](const float4 held, const Scatter_element element, const float2 offset, const Scatter_lattice lattice) __attribute__((always_inline)) {
             const float limit = stamp.reach(element.size, lattice.scale);
-            const auto stamped = [&]() __attribute__((always_inline)) {
-                return paint(held, Stamp{element, scatter_attitude(elements, element, scatter_stream(elements, read, element.site)), offset, lattice.scale});
-            };
+            const auto stamped = [&]() __attribute__((always_inline)) { return paint(held, Stamp{element, drawn.attitude(element, read), offset, lattice.scale}); };
             return metal::length(offset) < limit && stamp.framed(element, limit) ? stamped() : held;
         };
-        return population_fold<Most>(population, view, reach, read, read_cluster, float4(0.0F), near, mean, averaged);
+        return Population{population}.fold<Most>(view, reach, read, read_cluster, float4(0.0F), near, mean, averaged);
     };
     const auto simply = [&]() __attribute__((always_inline)) {
         return walked([&](const float4 held, const Stamp placed) __attribute__((always_inline)) { return stamp.laid(held, stamp.simply(stamp.carried(placed), tint(placed.element.draw.x), ink)); });
@@ -482,64 +479,6 @@ template <typename Layer, typename Element>
     return site.shown(source_over(site.linear(at.center()), light));
 }
 
-// --- [DRAWS]
-
-static inline auto clip_frame(const metal::float3x2 frame, const float2 extent) -> metal::float3x2 {
-    const float2 scale = float2(2.0F, -2.0F) / (extent * metal::determinant(metal::float2x2(frame[0], frame[1])));
-    const metal::float2x2 turn(scale * float2(frame[1].y, -frame[0].y), scale * float2(-frame[1].x, frame[0].x));
-    return metal::float3x2(turn[0], turn[1], float2(-1.0F, 1.0F) - turn * frame[2]);
-}
-
-template <typename Drawn>
-[[object, required_threads_per_threadgroup(population_batch, 1, 1), max_total_threadgroups_per_mesh_grid(1)]] void element_cull(object_data Element_batch& batch [[payload]],
-    metal::mesh_grid_properties grid,
-    const device population_element* const elements [[buffer(0)]],
-    constant Drawn& drawn [[buffer(1)]],
-    constant population_draw& draw [[buffer(2)]],
-    const uint group [[threadgroup_position_in_grid]],
-    const uint lane [[thread_position_in_threadgroup]]) {
-    const uint first = group * uint(population_batch);
-    const uint index = first + lane;
-    const auto visible = [&] {
-        const population_element element = elements[index];
-        const metal::float3x2 clip = clip_frame(transform(drawn.frame), float2(drawn.extent));
-        const float4 bounds = element_bounds(drawn, element);
-        const float2 half_size = 0.5F * (bounds.zw - bounds.xy);
-        const float2 center = clip * float3(bounds.xy + half_size, 1.0F);
-        return element.share > 0.0F && metal::all(metal::abs(center) < 1.0F + metal::abs(clip[0]) * half_size.x + metal::abs(clip[1]) * half_size.y);
-    };
-    const uint kept = uint(index < metal::min(draw.count, draw.capacity) && visible());
-    const Ranked<uint> places = simd_ranked(kept);
-    each(Steps<1>(kept), [&](const uint) { batch.kept[places.before] = uchar(lane); });
-    each(Steps<1>(uint(lane == 0U)), [&](const uint) {
-        batch.first = first;
-        batch.count = places.total;
-        grid.set_threadgroups_per_grid(uint3(uint(places.total > 0U), 1U, 1U));
-    });
-}
-
-template <typename Drawn>
-[[mesh, required_threads_per_threadgroup(population_batch, 1, 1)]] void element_quads(metal::mesh<Drawn_element, void, 4 * population_batch, 2 * population_batch, metal::topology::triangle> shape,
-    const object_data Element_batch& batch [[payload]],
-    const device population_element* const elements [[buffer(0)]],
-    constant Drawn& drawn [[buffer(1)]],
-    const uint lane [[thread_position_in_threadgroup]]) {
-    constexpr metal::array<uchar, 6> winding{{0U, 1U, 2U, 2U, 1U, 3U}};
-    each(Steps<1>(uint(lane == 0U)), [&](const uint) { shape.set_primitive_count(2U * batch.count); });
-    each(Steps<1>(uint(lane < batch.count)), [&](const uint) {
-        const uint index = batch.first + batch.kept[lane];
-        const population_element element = elements[index];
-        const metal::float3x2 clip = clip_frame(transform(drawn.frame), float2(drawn.extent));
-        const float4 bounds = element_bounds(drawn, element);
-        const float depth = metal::exp2(-element.magnitude);
-        each(Steps<4>(), [&](const uint corner) {
-            const float2 place = metal::select(bounds.xy, bounds.zw, bool2(corner & 1U, corner >> 1U));
-            shape.set_vertex(4U * lane + corner, Drawn_element{float4(clip * float3(place, 1.0F), depth, 1.0F), place, index});
-        });
-        each(Steps<6>(), [&](const uint at) { shape.set_index(6U * lane + at, uchar(4U * lane + winding[at])); });
-    });
-}
-
 #else
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -552,6 +491,9 @@ extern "C" {
 
 [[gnu::nothrow]] MEANING("Passes that write out every element of a population over a square region, the same however finely it is tiled") size_t effect_population_plan(
     const effect_population* population, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Turns the elements a population wrote out into sprites for effect_sprites_plan, those of farther layers behind those of nearer ones") size_t effect_population_sprites_plan(
+    const effect_population_sprites* sprites, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

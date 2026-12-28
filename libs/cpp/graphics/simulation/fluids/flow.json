@@ -125,7 +125,33 @@
             "fluid": "air",
             "air": "air",
             "fuel": "wood",
-            "sources": [{ "base": "hearth", "shape": { "field": "patches", "lane": "y" } }]
+            "sources": [
+                {
+                    "base": "hearth",
+                    "rates": {
+                        "temperature": {
+                            "field": "patches",
+                            "lane": "y",
+                            "value": 1.0,
+                            "knots": [
+                                [0.0, 0.0],
+                                [1.0, 1.0]
+                            ],
+                            "blend": "linear"
+                        },
+                        "fuel": {
+                            "field": "patches",
+                            "lane": "y",
+                            "value": 0.00161,
+                            "knots": [
+                                [0.0, 0.0],
+                                [1.0, 0.00161]
+                            ],
+                            "blend": "linear"
+                        }
+                    }
+                }
+            ]
         },
         "patchy_fog": {
             "synonyms": ["wisps of fog", "broken fog"],
@@ -133,7 +159,33 @@
             "fields": { "patches": { "stage": "field_noise", "place": { "basis": "site" }, "wavelength": [0.1, 0.1, 0.1], "evolution": 1.0, "seed": 5, "basis": "perlin", "octaves": { "detail": 0.0, "roughness": 0.5, "lacunarity": 2.0 } } },
             "fluid": "air",
             "air": "air",
-            "sources": [{ "base": "cold_fog", "shape": { "field": "patches", "lane": "y" } }]
+            "sources": [
+                {
+                    "base": "cold_fog",
+                    "rates": {
+                        "temperature": {
+                            "field": "patches",
+                            "lane": "y",
+                            "value": 20.0,
+                            "knots": [
+                                [0.0, 0.0],
+                                [1.0, 20.0]
+                            ],
+                            "blend": "linear"
+                        },
+                        "smoke": {
+                            "field": "patches",
+                            "lane": "y",
+                            "value": 20.0,
+                            "knots": [
+                                [0.0, 0.0],
+                                [1.0, 20.0]
+                            ],
+                            "blend": "linear"
+                        }
+                    }
+                }
+            ]
         }
     }
 }

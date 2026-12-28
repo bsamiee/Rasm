@@ -8,11 +8,11 @@
 #include "log.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/ridges.h"
 #include "graphics/materials/textiles/fibers.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -58,10 +58,7 @@ typedef struct ROLE(substance, 0.3F) SUBJECT(form) material_culm {
     material_spots stains MEANING("Mold and lichen that spot the skin of an old stalk");
     float radius PARAMETER(parameter_unit_meter, 0.001F, 0.5F, "Radius of the skin, that of the round piece it fills") USUAL(0.01F, 0.08F);
     float wall PARAMETER(parameter_unit_meter, 0.0005F, 0.5F, "Thickness of the wall under it, the radius for a solid stalk") USUAL(0.005F, 0.02F);
-    float size PARAMETER(parameter_unit_meter, 0.00001F, 0.01F, "Median diameter of a strand") USUAL(0.0003F, 0.0015F);
-    float spread PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Halvings and doublings their diameters reach either side of the median") USUAL(0.0F, 0.6F);
-    float disorder PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Farthest a strand stands from an even grid, in spacings") USUAL(0.1F, 0.3F);
-    float crowding PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Strands on a square millimeter under the skin") USUAL(0.5F, 8.0F);
+    material_vessels strands MEANING("Strands of fiber, as they crowd under the skin");
     float thinning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of them missing at the inner face of the wall") USUAL(0.4F, 0.8F);
     float hollow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a strand its open vessels take") USUAL(0.05F, 0.3F);
     float ground_density PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Density of the soft tissue over that of water") USUAL(0.2F, 0.5F);
@@ -171,10 +168,9 @@ struct Culm_node {
     const Grain_point frayed{grain.growth, grain.along, grain.across * scale, grain.through * scale};
     const Dual<2> depth = (radius - reach) / wall;
     const auto standing = [&](const float beyond) { return 1.0F - thinning * saturate(depth - beyond / wall); };
-    const Vessel_population strands{size, crowding, spread, disorder, 0.0F};
     const Dual_vector<2, 2> facing{{{normal.y, normal.z}}};
-    const auto bundled = [&] { return vessels_seen(strands, frayed, facing, fibers.length, branch(stalk, 4U), standing(0.0F), [&](const float beyond) { return standing(beyond).value; }); };
-    const Lumen_sample cut = crowding * size > 0.0F ? bundled() : Lumen_sample{};
+    const auto bundled = [&] { return strands.seen(frayed, facing, fibers.length, branch(stalk, 4U), standing(0.0F), [&](const float beyond) { return standing(beyond).value; }); };
+    const Lumen_sample cut = strands.crowding * strands.diameter > 0.0F ? bundled() : Lumen_sample{};
     const float inside = float(depth.value > 0.0F && depth.value < 1.0F);
     const Dual<2> share = saturate(cut.share) * inside;
 
@@ -226,7 +222,7 @@ struct Culm_node {
     const Dual<2> walls = mix(fibers.spread(at, heading, (1.0F - share.value) * (1.0F - covered.value)), Dual<2>(), pore.share);
     const uint kind = sealed.value > 0.5F || (lined.value < 0.5F && node.swell.value > 0.5F) ? material_stalk_node : lined.value > 0.5F ? material_stalk_hollow : material_stalk_internode;
     const Surface_state cut_open = Wood_sample::celled(held.with<&Surface_state::surface, &Surface_state::constituent>(finished, kind), solid, pore).raised(relief + walls);
-    const Surface_state grown = cut_open.with<&Surface_state::height>(cut_open.height + fibers.tilted(at, heading, normal) * ((1.0F - pore.share.value) * (1.0F - covered.value)));
+    const Surface_state grown = fibers.flashed(cut_open, at, heading, (1.0F - pore.share.value) * (1.0F - covered.value));
 
     // --- [AGE]
 

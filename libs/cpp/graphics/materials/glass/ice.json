@@ -8,7 +8,23 @@
         "black_ice": {
             "matrix": "ice",
             "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 0.009, "skin": 0.1, "onset": 0.2, "apart": 0.7, "content": { "clouds": { "size": 0.2, "stretch": 0.4, "contrast": 1.2, "hurst": 0.6 } } },
-            "inclusions": [{ "content": 0.00084, "diameter": 0.006, "spread": 1.5, "shallowest": 0.03, "deepest": 0.4, "clustering": 2.2, "cluster": 0.15 }],
+            "inclusions": [
+                {
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.017, "passing": 1.0 },
+                                { "opening": 0.00212, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": "ball",
+                        "volume": 0.00084,
+                        "clustering": { "reach": [0.21, 0.21, 0.21], "contrast": 2.2 }
+                    },
+                    "shallowest": 0.03,
+                    "deepest": 0.4
+                }
+            ],
             "clefts": [
                 {
                     "cracks": {
@@ -73,7 +89,23 @@
             "synonyms": ["clear ice block", "sculpture ice"],
             "matrix": "ice",
             "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 0.012, "skin": 0.05, "onset": 0.04, "content": { "clouds": { "size": 0.05, "stretch": 0.4, "contrast": 1.2, "hurst": 0.6 } } },
-            "inclusions": [{ "content": 0.002, "diameter": 0.0022, "spread": 1.2, "shallowest": 0.2, "deepest": 0.9, "clustering": 1.8, "cluster": 0.05 }],
+            "inclusions": [
+                {
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.00505, "passing": 1.0 },
+                                { "opening": 0.000958, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": "ball",
+                        "volume": 0.002,
+                        "clustering": { "reach": [0.07, 0.07, 0.07], "contrast": 1.8 }
+                    },
+                    "shallowest": 0.2,
+                    "deepest": 0.9
+                }
+            ],
             "clefts": [{ "base": "healed_crack", "cracks": { "network": { "attitude": { "strike": 0.7, "lean": 0.45 }, "spacing": 0.16, "length": 0.22, "depth": 0.12, "share": 0.3, "aperture": 0.0002 } }, "depth": 0.07, "air": 0.35, "hackle": 0.024, "contrast": 1.3 }],
             "faces": [{ "swell": { "base": "melt", "amplitude": 0.000248, "wavelength": 0.09 }, "roughness": 0.04 }, { "swell": { "base": "melt", "amplitude": 0.000331, "wavelength": 0.12 } }],
             "thickness": 0.12
@@ -81,7 +113,24 @@
         "cloudy_ice": {
             "matrix": "ice",
             "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 1.0, "skin": 0.0065, "onset": 0.0016, "closing": 0.5, "content": { "clouds": { "size": 0.012, "stretch": 0.4, "contrast": 1.6, "hurst": 0.6 } } },
-            "inclusions": [{ "content": 0.006, "diameter": 0.0009, "spread": 0.8, "shallowest": 0.3, "deepest": 0.7, "clustering": 2.2, "cluster": 0.012, "seed": 1 }],
+            "inclusions": [
+                {
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.00157, "passing": 1.0 },
+                                { "opening": 0.000517, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": "ball",
+                        "volume": 0.006,
+                        "clustering": { "reach": [0.0168, 0.0168, 0.0168], "contrast": 2.2 },
+                        "seed": 1
+                    },
+                    "shallowest": 0.3,
+                    "deepest": 0.7
+                }
+            ],
             "clefts": [
                 {
                     "base": "healed_crack",
@@ -109,11 +158,28 @@
                     "beds": { "thickness": 0.018, "variation": 1.0, "correlation": 0.3, "extent": 40.0, "pinching": 1.0, "gradation": 0.35, "doublings": 4 },
                     "attitude": { "strike": -0.4708, "lean": 0.2208 }
                 },
-                "content": { "grading": { "contrast": 1.6, "coherence": 0.35 }, "clouds": { "size": 0.075, "stretch": 2.0, "contrast": 0.8, "hurst": 0.6 } },
+                "content": { "grading": { "contrast": 2.1, "coherence": 0.35 }, "clouds": { "size": 0.075, "stretch": 2.0, "contrast": 0.8, "hurst": 0.6 } },
                 "second": "white_ice",
                 "share": 0.065
             },
-            "inclusions": [{ "content": 0.0011, "diameter": 0.0018, "spread": 1.0, "elongation": 1.0, "direction": 1.1, "disorder": 0.2, "deepest": 0.04, "clustering": 2.0, "cluster": 0.1 }],
+            "inclusions": [
+                {
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0036, "passing": 1.0 },
+                                { "opening": 0.0009, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": "ball",
+                        "volume": 0.0011,
+                        "clustering": { "reach": [0.14, 0.14, 0.14], "contrast": 2.0 }
+                    },
+                    "stretch": 2.0,
+                    "direction": 1.1,
+                    "deepest": 0.04
+                }
+            ],
             "clefts": [
                 {
                     "base": "healed_crack",
@@ -132,8 +198,38 @@
             "matrix": "ice",
             "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 0.16, "content": { "clouds": { "size": 0.03, "stretch": 1.4, "contrast": 1.1, "hurst": 0.4 } } },
             "inclusions": [
-                { "content": 0.0529, "diameter": 0.0011, "spread": 1.4, "elongation": 0.4, "disorder": 3.1416, "shallowest": 0.02, "deepest": 0.5, "clustering": 1.0, "cluster": 0.05, "seed": 10 },
-                { "base": "stones", "color": [0.2, 0.16, 0.11], "content": 0.0006, "diameter": 0.0006, "spread": 1.4, "shallowest": 0.02, "deepest": 0.4, "clustering": 2.6, "cluster": 0.12 }
+                {
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.0029, "passing": 1.0 },
+                                { "opening": 0.000417, "passing": 0.0 }
+                            ]
+                        },
+                        "shape": { "base": "ball", "elongation": 0.714 },
+                        "volume": 0.0529,
+                        "clustering": { "reach": [0.07, 0.07, 0.07], "contrast": 1.0 },
+                        "seed": 10
+                    },
+                    "shallowest": 0.02,
+                    "deepest": 0.5
+                },
+                {
+                    "base": "stones",
+                    "bodies": {
+                        "grading": {
+                            "sieves": [
+                                { "opening": 0.00158, "passing": 1.0 },
+                                { "opening": 0.000227, "passing": 0.0 }
+                            ]
+                        },
+                        "volume": 0.0006,
+                        "clustering": { "reach": [0.168, 0.168, 0.168], "contrast": 2.6 }
+                    },
+                    "matter": { "color": [0.2, 0.16, 0.11] },
+                    "shallowest": 0.02,
+                    "deepest": 0.4
+                }
             ],
             "faces": [{ "swell": { "base": "melt", "amplitude": 0.00165, "wavelength": 0.14 }, "roughness": 0.22 }, { "swell": { "base": "melt", "amplitude": 0.00248, "wavelength": 0.2 } }],
             "thickness": 0.35

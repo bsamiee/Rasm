@@ -27,6 +27,7 @@ extern "C" {
 typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
     print_role_picture MEANING("Linear color to print with coverage in alpha, over the whole printed size"),
     print_role_artwork MEANING("Channels drawn for plates of their own, four to a plane, over the same size"),
+    print_role_toner MEANING("Finished copy, as imaging_copy_role_picture holds it, over the same size. What is dark in it lies on the sheet as the toner of the first plate, and no plate prints"),
     print_role_bends MEANING("Shifts the rows of a screen follow, meters across in red and down in green, over the same size"),
     print_role_form MEANING("Directions the rows of a screen follow in place of those these pictures show, as imaging_structure_plan measures them, over the same size"),
     print_role_tooth MEANING("Height of the bare stock over the sheet, meters, or the prepared picture its tooth repeats"),
@@ -35,9 +36,10 @@ typedef enum __attribute__((enum_extensibility(closed))) print_role : uint32_t {
     print_role_films MEANING("Tones of every plate over all colors"),
     print_role_thresholds MEANING("Screens of all plates one below another"),
     print_role_separations MEANING("Gray separations, trapped, grown and curved, with no fault of the press, four plates to a plane"),
-    print_role_edges MEANING("Screened plates where each one landed on the sheet, as the distance to the edge of a mark, pixels, below 0 where they print"),
+    print_role_edges MEANING("Screened plates where each one landed on the sheet as it lies, with their slur, as the distance to the edge of a mark, pixels, below 0 where they print"),
     print_role_bits MEANING("Plates at the setter's dots, eight to a byte with the first in the highest bit, one plane a plate"),
-    print_role_impressions MEANING("Share of each pixel under each ink, then the mean film in full films"),
+    print_role_impressions
+    MEANING("Share of each pixel under each ink, then the mean film in full films. A caller that goes on from it hands in the picture or its separations too, for the ink around the view"),
     print_role_relief MEANING("Height of the print over the bare sheet, meters"),
     print_role_chart MEANING("Color of every combination of solids. The bits of a pixel's number say which plates print"),
     print_role_beneath MEANING("Reflectance of the sheet this one lies on, as print_role_reflectance holds it. None for a pile of the same stock"),
@@ -115,8 +117,7 @@ typedef enum __attribute__((enum_extensibility(closed))) Imaging_scan_role : uin
 typedef enum __attribute__((enum_extensibility(closed))) Imaging_copy_role : uint32_t {
     imaging_copy_role_original MEANING("Picture on the glass as reflectance with coverage in alpha, linear and premultiplied"),
     imaging_copy_role_charge MEANING("Darkness the drum holds before toner, of the last copy"),
-    imaging_copy_role_picture MEANING("The last copy as reflectance, linear"),
-    imaging_copy_role_toner MEANING("Toner of the last copy as print_role_impressions holds one plate, so the plan of a print goes on from it and the copy can be folded, torn and wetted")
+    imaging_copy_role_picture MEANING("The last copy as reflectance, linear. The plan of a print takes it as print_role_toner, so the copy can be folded, torn and wetted")
 } Imaging_copy_role;
 
 typedef struct Imaging_copy_run {

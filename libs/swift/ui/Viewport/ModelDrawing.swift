@@ -82,6 +82,21 @@ final class RetainedModel: Sendable {
     func hold(_ surfaces: Surfaces, in planes: SurfacePlanes) { state.withLock { held in held.drawn = (planes, surfaces) } }
 }
 
+final class ModelTurns: Sendable {
+    private final class Turn: Sendable {}
+
+    private let turns = Mutex<[Turn]>([])
+
+    func next(in graph: inout PassGraph) -> Int {
+        let known = turns.withLock(\.self)
+        let index = known.firstIndex { turn in !graph.isPrepared(turn) } ?? known.count
+        let turn = index < known.count ? known[index] : Turn()
+        turns.withLock { held in held = index < held.count ? held : held + [turn] }
+        graph.onSubmission(of: turn) {}
+        return index
+    }
+}
+
 struct ModelDrawing {
     private let camera: Camera
     private let record: viewport_section
@@ -238,7 +253,8 @@ struct ModelPicture {
 
     func seen(through pose: CameraPose, width: Int, height: Int, pixel: Float, graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, camera: Camera, isRefining: Bool) {
         let points = style.marks.map(\.record.outline_width).reduce(style.relief.map { relief in max(relief.near_radius, relief.far_radius) } ?? 0, max)
-        let faces = LensFaces(around: pose, width: width, height: height, neighbors: Double(points / pixel))
+        let neighbors = max(points / pixel, style.lines?.reach(across: pixel) ?? 0)
+        let faces = LensFaces(around: pose, width: width, height: height, neighbors: Double(neighbors))
         let picture = try graph.texture(SurfacePlanes.descriptor(.rgba16Float, width: width, height: height), label: "Viewport.Lens")
         switch Camera(pose, aspect: Double(width) / Double(height), from: bodies.origin) {
         case nil: throw .unmet(.parameters)
@@ -263,6 +279,13 @@ struct ModelPicture {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension ComputeEffectSession {
+    func turn(in graph: inout PassGraph) throws(RenderingError) -> ComputeEffectSession {
+        let turns = try resources(of: ModelTurns.self, for: device.registryID, in: graph) { _ in ModelTurns() }
+        return instance(turns.next(in: &graph))
+    }
+}
+
 extension Camera {
     init(_ pose: CameraPose, width: Int, height: Int, from bodies: ModelBodies, showing draws: ModelDraws) throws(RenderingError) {
         let drawn = bodies.scene.objects.lazy.filter { object in !object.isHidden && object.mesh.triangleCount == 0 }.map(\.bounds)
@@ -276,7 +299,7 @@ extension Camera {
 
 extension ModelScene {
     @discardableResult public func encode(_ style: ModelStyle, from pose: CameraPose, into textures: EffectTextures, in frame: EffectFrame, graph: inout PassGraph) throws(RenderingError) -> Bool {
-        let (target, session) = (textures.destination, textures.session)
+        let (target, session) = (textures.destination, try textures.session.turn(in: &graph))
         let (width, height, pixel) = (target.width, target.height, Float(frame.context.pixelLength))
         let retained = try session.resources(of: RetainedModel.self, for: session.device.registryID, in: graph) { _ in RetainedModel() }
         let bodies = try retained.bodies(of: self, from: pose, on: session.device)
@@ -292,7 +315,7 @@ extension ModelScene {
             }
         let mapping = ImagePresentation.ColorMapping(from: metal_pixel_encoding(space: .extendedLinearSRGB), to: metal_pixel_encoding(space: frame.context.destination))
         try graph.encode(ImagePresentation(blend: .disabled).passes(drawn.picture, into: target, color: mapping), label: "Viewport.Picture")
-        session.needsFrame = session.needsFrame || drawn.isRefining
+        drawn.isRefining ? session.requestFrame() : ()
         return drawn.isRefining
     }
 }

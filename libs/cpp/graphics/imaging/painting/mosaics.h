@@ -77,6 +77,7 @@ typedef struct imaging_mosaic_laying {
     imaging_mosaic_cuts cuts;
     imaging_mosaic_fitting fitting;
     imaging_mosaic_leading leading;
+    uint32_t numbers MEANING("Pieces the sums have room for. A greater number names none");
 } imaging_mosaic_laying;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_mosaic_summed : uint32_t {
@@ -165,7 +166,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_mosaic_role : u
 
 static_assert(
     sizeof(imaging_mosaic_cuts) == 24U && sizeof(imaging_mosaic_fitting) == 12U && sizeof(imaging_mosaic_leading) == 12U && sizeof(imaging_mosaic_rows) == 52U && sizeof(imaging_mosaic_sum) == 32U);
-static_assert(sizeof(imaging_mosaic_laying) == 100U && alignof(imaging_mosaic_laying) == 4U && __builtin_offsetof(imaging_mosaic_laying, cuts) == 52U);
+static_assert(sizeof(imaging_mosaic_laying) == 104U && alignof(imaging_mosaic_laying) == 4U && __builtin_offsetof(imaging_mosaic_laying, cuts) == 52U);
 static_assert(sizeof(imaging_mosaic_face) == 20U && sizeof(imaging_mosaic_setting) == 120U + sizeof(Sheet_light) && alignof(imaging_mosaic_setting) == 4U);
 static_assert(__builtin_offsetof(imaging_mosaic_setting, stone) == 52U && __builtin_offsetof(imaging_mosaic_setting, lamp) == 120U);
 

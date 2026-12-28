@@ -195,12 +195,12 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     constexpr float strewn = 0.75F;
     const Surface_location at = held.site;
     const float widest = 0.5F * largest;
-    const float cap = 1.0F / metal::tan(contact);
+    const Cap_shape cap = Cap_shape::meeting(contact);
     const auto left = [&](const float base) { return metal::saturate(1.0F - dried * (widest / base) * (widest / base)); };
     const auto limed = [&](const float base) { return (1.0F - left(base)) * metal::min(base / widest, 1.0F); };
     const auto resting = [&](const Dual<2> square, const Dual<2> base) {
         const Dual<2> inside = max(1.0F - square, 0.0F);
-        const Dual<2> full = inside * base / (sqrt(inside + cap * cap) + cap);
+        const Dual<2> full = cap(inside) * base;
         const Dual<2> area = shape_coverage(sqrt(square) - 1.0F);
         const float standing = left(base.value);
         return Drops{.rise = full * standing, .water = area * float(standing > 0.0F), .ring = exp(full * (-1.0F / tide)) * area * limed(base.value)};
@@ -237,7 +237,6 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     const Drops ran = metal::min3(runs, run_length, share) > 0.0F ? trailed() : Drops{};
 
     const metal::float2x2 pixels = inverted(metal::float2x2(at.dx.xy, at.dy.xy));
-    const float steepness = -metal::log(metal::cos(contact)) * (1.0F + cap * cap) - 0.5F;
     const Drops wet = fold(Steps<material_condensation_grades>(coverage > 0.0F ? grades : 0U), ran, [&](const uint grade, const Drops over) {
         const float size = metal::ldexp(largest * margin, -int(grade));
         const Dual<2> room = size < regrowth * largest * margin ? over.clear : min(over.clear, over.way);
@@ -267,15 +266,15 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
         return over.beside(
             {found.rise * seen,
                 found.water * seen + lost * float(standing > 0.0F),
-                found.ring * seen + lost * metal::min(2.0F * tide * cap / base, 1.0F) * limed(base),
+                found.ring * seen + lost * metal::min(2.0F * tide * cap.slant / base, 1.0F) * limed(base),
                 drawn.clear,
                 1.0F - coverage * (1.0F - seen),
-                covering * drawn.sieve.hidden() * steepness * standing});
+                covering * drawn.sieve.hidden() * cap.steepness() * standing});
     });
 
     const Dual<2> water = min(wet.water, 1.0F);
     const Dual<2> ring = min(wet.ring, 1.0F);
-    const Dual<2> beaded = at.hidden(2.0F * wet.hidden);
+    const Dual<2> beaded = at.hidden(wet.hidden);
     const Surface_state damp = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::moisture>(
         phase_mixed(held.surface, overlaid(held.surface, float3(1.0F), ior, 0.0F, wet.rise.value), water.value),
         held.height + beaded,

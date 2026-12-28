@@ -14,14 +14,18 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
+#include "graphics/effects/sky/air.h"
+#include "graphics/effects/sky/chains.hpp"
 #include "graphics/effects/sky/clouds.h"
 #include "graphics/effects/sky/picture.h"
 #include "graphics/effects/sky/soundings.h"
 #include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/fields/lowering.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/values.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/weather.h"
 #include "metal/operation.hpp"
 
 namespace effects {
@@ -85,44 +89,17 @@ auto covered(const std::vector<std::array<float, 4>>& drawn, std::uint32_t first
     return whole / ((last - first) * height);
 }
 
-auto shades(const effect_sky_scene& scene) -> std::flat_map<std::uint32_t, std::uint64_t> {
-    const scheduling_request request{.width = width, .height = height, .wanted = 1ULL << effect_sky_role_clouds};
+auto tables(const effect_sky_scene& scene) -> std::flat_map<std::uint32_t, std::uint64_t> {
+    const scheduling_request request{.width = width, .height = height};
     const auto size = effect_sky_plan(&scene, &request, nullptr, 0U, nullptr);
     REQUIRE(size > 0U);
     std::vector<std::max_align_t> storage((size + sizeof(std::max_align_t) - 1U) / sizeof(std::max_align_t));
     REQUIRE(effect_sky_plan(&scene, &request, storage.data(), size, nullptr) == size);
     const auto& plan = *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
-    return graphics::scheduling::listed(plan.resources, plan.resource_count)
-           | std::views::filter([](const scheduling_resource& kept) static { return kept.source == scheduling_source_prepared && kept.kind == scheduling_resource_kind_volume; })
+    return data::outcomes::borrowed(plan.resources, plan.resource_count)
+           | std::views::filter([](const scheduling_resource& kept) static { return kept.source == scheduling_source_prepared; })
            | std::views::transform([](const scheduling_resource& kept) static { return std::pair{kept.role, kept.identity}; })
            | std::ranges::to<std::flat_map<std::uint32_t, std::uint64_t>>();
-}
-
-auto valley(effect_cloud_deck& deck) -> std::vector<std::byte> {
-    const field_ramp across{.shape = field_ramp_shape_linear, .past = field_repeat_held, .basis = field_basis_site, .start = {.x = -500, .y = 0, .z = 0}, .end = {.x = 500, .y = 0, .z = 0}};
-    const field_node node{.type = field_kind_ramp, .control_count = 0U, .record = &across, .controls = nullptr};
-    constexpr std::array knots{field_knot{.at = 0, .value = {1, 1, 1, 1}}, field_knot{.at = 1, .value = {0, 0, 0, 0}}};
-    const field_control control{
-        .response = {.knots = {.first = knots.data(), .count = knots.size(), .offset = 0U}, .blend = field_blend_linear, .measure = field_measure_value},
-        .field = 1U,
-        .lane = field_lane_y,
-        .reach = field_reach_texel,
-        .offset = offsetof(effect_cloud_deck, coverage),
-        .lanes = 1U,
-        .scalar = parameter_scalar_float32,
-        .rows = 0U,
-        .row = 0U
-    };
-    const field_graph graph{.fields = &node, .field_count = 1U, .controls = &control, .control_count = 1U};
-    const auto lowered = [&](std::span<std::byte> room) {
-        const field_storage storage{.record = &deck, .bytes = room.empty() ? nullptr : room.data(), .capacity = room.size()};
-        const auto found = field_graph_lower(&graph, &storage);
-        REQUIRE(found.refusal == field_refusal_none);
-        return std::size_t{found.bytes};
-    };
-    std::vector<std::byte> chain(lowered({}));
-    lowered(chain);
-    return chain;
 }
 
 }
@@ -173,10 +150,12 @@ TEST_CASE("Wind carries clouds past a painted clearing and leaves the clearing o
         const effect_cloud_ink ink{.color = {.x = 1, .y = 1, .z = 1}};
         auto deck = painted(overcast(), ink);
         deck.wind = {10, 0};
-        const auto chain = valley(deck);
-        const effect_cloud_following following{.chain = chain.data(), .bytes = chain.size(), .cells = 512U};
+        const auto chain = following(deck,
+            offsetof(effect_cloud_deck, coverage),
+            {.shape = field_ramp_shape_linear, .past = field_repeat_held, .basis = field_basis_site, .start = {.x = 500, .y = 0, .z = 0}, .end = {.x = -500, .y = 0, .z = 0}});
+        const effect_cloud_following clearing{.chain = chain.data(), .bytes = chain.size(), .cells = 512U};
         auto drawing = drawing_of(deck);
-        drawing.following = &following;
+        drawing.following = &clearing;
         auto scene = from_above(drawing, 500);
         scene.time = GENERATE(0.0F, 700.0F);
         CAPTURE(scene.time);
@@ -186,49 +165,49 @@ TEST_CASE("Wind carries clouds past a painted clearing and leaves the clearing o
     }
 }
 
-TEST_CASE("Shade of a deck is kept while the eye moves less than a cloud and the clock runs", "[clouds]") {
+TEST_CASE("Tables of a sky and the shade of its clouds outlast an eye that turns and moves less than a cloud, and only those the sun lights change with it", "[clouds]") {
     auto deck = overcast();
     deck.wind = {10, 0};
     deck.edge.boiling = 4;
     const auto drawing = drawing_of(deck);
     auto scene = from_above(drawing, 500);
-    const auto held = shades(scene);
-    REQUIRE(held.size() == 1U);
+    scene.air = effect_sky_air_earth;
+    const auto held = tables(scene);
     scene.time = 2;
-    scene.view.camera.view_to_world.rows[3] = {100, 19950, -100, 1};
-    CHECK(shades(scene) == held);
+    scene.exposure = 1.0e-5F;
+    scene.view.camera.view_to_world = {.rows = {{0, 0, -1, 0}, {0, 1, 0, 0}, {1, 0, 0, 0}, {100, 20000, -100, 1}}};
+    CHECK(tables(scene) == held);
     scene.bodies[0].direction = {.x = 1, .y = 1, .z = 0};
-    CHECK(shades(scene) != held);
+    const auto lit = tables(scene);
+    const auto kept = std::ranges::count_if(held, [&](const auto& table) { return lit.at(std::get<0>(table)) == std::get<1>(table); });
+    CHECK(lit.at(effect_sky_role_air_depth) == held.at(effect_sky_role_air_depth));
+    CHECK(lit.at(effect_sky_role_light) != held.at(effect_sky_role_light));
+    CHECK(static_cast<std::size_t>(kept) + 2U == held.size());
 }
 
-TEST_CASE("A deck stands where a sounding lets air rise, and keeps every number the author holds", "[clouds]") {
-    constexpr std::array air{
+TEST_CASE("A deck stands where Bolton's formula saturates rising air, as high as that stays warmer than the air around it", "[clouds]") {
+    constexpr effect_cloud_deck stated{.body = effect_cloud_body_updrafts, .base_height = 700, .depth = 500};
+    const auto formed = [&](std::span<const shading_weather_level> air) {
+        return effect_cloud_formed(&stated, air.data(), air.size(), static_cast<effect_cloud_derived_flags>(effect_cloud_derived_flags_base | effect_cloud_derived_flags_depth));
+    };
+    constexpr std::array stormy{
         shading_weather_level{.height = 0, .temperature = 303.15F, .dew_point = 293.15F, .wind = {2, 0, 0}},
         shading_weather_level{.height = 11000, .temperature = 216.65F, .dew_point = 200.0F, .wind = {32, 0, 0}},
         shading_weather_level{.height = 20000, .temperature = 216.65F, .dew_point = 190.0F, .wind = {32, 0, 0}}
     };
-    constexpr auto placed = static_cast<effect_cloud_derived_flags>(effect_cloud_derived_flags_base | effect_cloud_derived_flags_depth);
-    auto stated = overcast();
-    stated.body = effect_cloud_body_updrafts;
-    stated.base_height = 700;
-    stated.depth = 500;
-    stated.updrafts = {.spacing = 4000, .radius = 900};
-    const double saturated = 56 + 1 / (1 / (293.15 - 56) + std::log(303.15 / 293.15) / 800);
-    const auto formed = effect_cloud_formed(&stated, air.data(), air.size(), placed);
-    CHECK_THAT(double{formed.base_height}, WithinRel((303.15 - saturated) * 1004.0 / 9.80665, 0.05));
-    CHECK_THAT(formed.base_height + formed.depth, WithinAbs(12000, 1500));
-    CHECK(formed.lean.x == stated.lean.x);
     constexpr std::array capped{
         shading_weather_level{.height = 0, .temperature = 295.15F, .dew_point = 287.15F, .wind = {}},
         shading_weather_level{.height = 2000, .temperature = 277.5F, .dew_point = 275.0F, .wind = {}},
         shading_weather_level{.height = 2300, .temperature = 281, .dew_point = 260, .wind = {}},
         shading_weather_level{.height = 11000, .temperature = 220, .dew_point = 200, .wind = {}}
     };
-    const auto fair = effect_cloud_formed(&stated, capped.data(), capped.size(), placed);
+    const double saturated = 56 + (1 / ((1 / (293.15 - 56)) + (std::log(303.15 / 293.15) / 800)));
+    const auto storm = formed(stormy);
+    CHECK_THAT(double{storm.base_height}, WithinRel((303.15 - saturated) * 1004.0 / 9.80665, 0.05));
+    CHECK_THAT(storm.base_height + storm.depth, WithinAbs(12000, 1500));
+    CHECK(storm.lean.x == stated.lean.x);
+    const auto fair = formed(capped);
     CHECK(fair.base_height + fair.depth <= 2400);
-    const auto kept = effect_cloud_formed(&stated, air.data(), air.size(), effect_cloud_derived_flags_none);
-    CHECK(kept.base_height == 700);
-    CHECK(kept.depth == 500);
 }
 
 }

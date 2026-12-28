@@ -68,9 +68,9 @@ internal struct PackedPictures: Sendable {
     let image: Image?
     let parts: [PicturePart]
 
-    init(_ pictures: [FieldPicture], in frame: EffectFrame) throws(InlinePass.Requirement) {
+    init(_ pictures: [FieldPicture], in frame: EffectFrame) throws(RenderingError) {
         let size = frame.bounds.size
-        let drawn = try pictures.map { picture throws(InlinePass.Requirement) -> DrawnPicture? in
+        let drawn = try pictures.map { picture throws(RenderingError) -> DrawnPicture? in
             switch (picture.source, picture.holds) {
             case (.made(let source as DrawnPicture), _): return source
             case (.made(is FieldReading), _) where frame.grids != nil: return nil
@@ -91,7 +91,7 @@ internal struct PackedPictures: Sendable {
             }
         let areas = cells.map { cell in shown.count == 1 ? SIMD4<Float>(0, 0, 1, 1) : SIMD4(Float(cell.minX / across), 0, Float(cell.width / across), 1) }
         var places = areas[...]
-        parts = try zip(pictures, drawn).map { picture, drawn throws(InlinePass.Requirement) in
+        parts = try zip(pictures, drawn).map { picture, drawn throws(RenderingError) in
             switch (drawn, try drawn == nil ? picture.numbers(in: frame) : nil) {
             case (.some, _): return PicturePart(area: places.popFirst() ?? SIMD4(0, 0, 1, 1))
             case (nil, let (texels, width, height)?) where texels.count <= Self.mostTexels: return PicturePart(texels: texels, width: width, height: height)
@@ -127,7 +127,7 @@ extension effect_placement {
 extension FieldPicture {
     public static func image(_ image: Image) -> Self { .made(DrawnPicture(image)) }
 
-    fileprivate func numbers(in frame: EffectFrame) throws(InlinePass.Requirement) -> (texels: Data, width: Int, height: Int)? {
+    fileprivate func numbers(in frame: EffectFrame) throws(RenderingError) -> (texels: Data, width: Int, height: Int)? {
         switch (source, frame.grids) {
         case (.made(let reading as FieldReading), let grids?):
             let grid = try grids.grid(of: reading, in: frame)
@@ -137,7 +137,7 @@ extension FieldPicture {
     }
 }
 
-extension Field { internal func image(in frame: EffectFrame) throws(InlinePass.Requirement) -> Image { try FieldPreview(Following(self)).draw(in: frame).image(in: frame) } }
+extension Field { internal func image(in frame: EffectFrame) throws(RenderingError) -> Image { try FieldPreview(Following(self)).draw(in: frame).image(in: frame) } }
 
 // --- [FIELDS]
 

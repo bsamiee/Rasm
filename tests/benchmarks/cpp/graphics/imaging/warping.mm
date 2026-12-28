@@ -167,7 +167,7 @@ auto sort_work(const benchmark::State& state, bool follows) -> Work {
                               }}};
     given.insert(given.end(), follows ? 1U : 0U, {.role = imaging_sort_role_motion, .texel = [](std::uint32_t, std::uint32_t) static { return texel_of(1.0F, 4.0F, 1.0F); }});
     return {
-        .planner = graphics::scheduling::planner_of(imaging_sort_plan),
+        .planner = graphics::scheduling::planner_of<imaging_sort_plan>,
         .record = std::make_shared<const imaging_sort>(imaging_sort{
             .spans =
                 {.measure = imaging_measure_light,

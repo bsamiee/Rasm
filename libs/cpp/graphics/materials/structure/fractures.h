@@ -522,7 +522,8 @@ static inline auto widest_margin(const material_fracture_filling& filling) -> fl
     const auto axes = fringed ? bordering() : set.attitude();
     const auto across = metal::transpose(axes);
     const auto strayed = Dual_vector<3, 3>::made([&](const int axis) { return set.walls.volume(sample, branch(branch(set.seed, walls), uint(axis))); });
-    const Dual<2> uneven_wall = set.walls.wavelength > 0.0F ? rough<4U>(sample, set.walls.wavelength, set.walls.hurst, branch(branch(set.seed, walls), 3U)).pulled_back(step) : Dual<2>();
+    const Dual<2> uneven_wall =
+        set.walls.wavelength > 0.0F ? rough<4U>(sample, patch_wavelength * set.walls.wavelength, set.walls.hurst, branch(branch(set.seed, walls), 3U)).pulled_back(step) : Dual<2>();
     const auto drawn_over = [&](const uint stream) { return rough<2U>(sample, float3(set.zone), brownian, branch(set.seed, stream)).pulled_back(step); };
     const auto bent = [&](const int axis) { return float3(int3(0, 1, 2) == axis) + float3(strayed[0].slope[axis], strayed[1].slope[axis], strayed[2].slope[axis]); };
     const auto strung = [&] {
@@ -1201,7 +1202,8 @@ static inline auto slotted(const material_fractures& set, const Fractured& found
         const auto along = found.stock.coordinates() * drawn_out;
         const auto side = [&](const int axis) { return float3(0.0F, found.stock.tile()[axis] * drawn_out); };
         const auto at = Surface_location::of(Dual_vector<3, 2>{{{found.edge * (1.0F / filling.band), along[0], along[1]}}}, 1.0F, {{side(0), side(1)}});
-        return Dual_vector<3, 2>::made([&](const int lane) { return rough<5U>(at, grouping, brownian, branch(branch(set.network.seed ^ found.name, laminae), uint(lane))) * contrast; });
+        return Dual_vector<3, 2>::made(
+            [&](const int lane) { return rough<5U>(at, patch_wavelength * grouping, brownian, branch(branch(set.network.seed ^ found.name, laminae), uint(lane))) * contrast; });
     };
     const bool banded = filling.band > 0.0F && (filling.banding > 0.0F || filling.feathering > 0.0F || filling.core_share > 0.0F);
     const auto layered = banded && (near || beyond.value > least_share) ? laminated() : Dual_vector<3, 2>{};

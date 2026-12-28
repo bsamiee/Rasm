@@ -1,4 +1,3 @@
-internal import Effects
 internal import Imaging
 @unsafe @preconcurrency public import Metal
 public import ReconstructionLayout
@@ -51,7 +50,7 @@ extension SurfacePicture {
         return [read, .plan(try occluded(occlusion, bouncing: light, writing: [.bounced: arriving])), .plan(gathered)].compactMap(\.self)
     }
 
-    private func depths(graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture, Pass?) {
+    func depths(graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture, Pass?) {
         switch points {
         case .depths(let texture): return (texture, nil)
         case .positions(let texture):

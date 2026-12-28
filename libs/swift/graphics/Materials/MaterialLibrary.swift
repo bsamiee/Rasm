@@ -107,7 +107,9 @@ public import ShadingLayout
 
     public var device: any MTLDevice { queue.device }
 
-    public convenience init(folder: URL, queue: any MTL4CommandQueue, archives: URL? = nil, memory: scheduling_memory = scheduling_memory()) throws(RenderingError) {
+    public convenience init(
+        folder: URL, queue: any MTL4CommandQueue, archives: URL? = nil, shipped: URL? = nil, script: URL? = nil, memory: scheduling_memory = scheduling_memory()
+    ) throws(RenderingError) {
         let adjacent = folder.appending(component: "lib\(Self.name).dylib")
         let (binary, resources) =
             switch FileManager.default.fileExists(atPath: adjacent.path(percentEncoded: false)) {
@@ -115,11 +117,14 @@ public import ShadingLayout
             case false: (folder.appending(path: "lib/\(adjacent.lastPathComponent)"), folder.appending(path: "share/\(Self.name)"))
             }
         let package = resources.appending(component: Self.name)
-        try self.init(binary: binary, shaders: [(package.appendingPathExtension("metallib"), package.appendingPathExtension("json"))], queue: queue, archives: archives, memory: memory)
+        try self.init(
+            binary: binary, shaders: [(package.appendingPathExtension("metallib"), package.appendingPathExtension("json"))], queue: queue, archives: archives, shipped: shipped, script: script,
+            memory: memory)
     }
 
     public init(
-        binary: URL, shaders: [(library: URL, listing: URL)], queue: any MTL4CommandQueue, archives: URL? = nil, memory: scheduling_memory = scheduling_memory()
+        binary: URL, shaders: [(library: URL, listing: URL)], queue: any MTL4CommandQueue, archives: URL? = nil, shipped: URL? = nil, script: URL? = nil,
+        memory: scheduling_memory = scheduling_memory()
     ) throws(RenderingError) {
         let (module, resolve) =
             switch unsafe NativeLibrary.resolve("material_interface_resolve", as: material_interface_resolver.self, in: binary.path(percentEncoded: false), keepLoaded: true) {
@@ -144,7 +149,8 @@ public import ShadingLayout
                 path: arena.copy(source.library.path(percentEncoded: false).utf8CString), bytes: nil, size: 0,
                 listing: UnsafeRawPointer(arena.copy(listing.text)).bindMemory(to: CChar.self, capacity: listing.text.count), listing_size: listing.text.count)
         }
-        let opening = unsafe scheduling_opening(archives: archives.map { folder in unsafe arena.copy(folder.path(percentEncoded: false).utf8CString) }, kept: 0, memory: memory)
+        let path = { (file: URL) in unsafe arena.copy(file.path(percentEncoded: false).utf8CString) }
+        let opening = unsafe scheduling_opening(archives: archives.map(path), shipped: shipped.map(path), script: script.map(path), kept: 0, memory: memory)
         pictures = try PictureCache(on: queue.device)
         let handle = try unsafe runtime.made { library, error in
             unsafe runtime.library_open(interfaceDigestForMaterialsLayout, Unmanaged.passUnretained(queue as AnyObject).toOpaque(), arena.copy(sources), sources.count, arena.copy([opening]), library, error)

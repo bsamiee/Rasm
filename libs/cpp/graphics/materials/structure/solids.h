@@ -2,6 +2,7 @@
 
 #include "constituents.h"
 #include "fractures.h"
+#include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/primitives.h"
@@ -10,7 +11,6 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/light/media.h"
@@ -83,20 +83,13 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(color) material_zoning {
 } material_zoning;
 
 typedef struct ROLE(finish, 0.1F) SUBJECT(light) material_inclusions {
-    packed_float3 color COLOR("Color of a solid, linear Rec.709");
-    float matter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it that is matter, 0 for gas");
-    float content PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Share of the volume they take") USUAL(0.0F, 0.02F);
-    float diameter PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Median breadth") USUAL(0.0001F, 0.01F);
-    float spread PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Octaves from the median breadth to the finest and coarsest") USUAL(0.0F, 2.0F);
-    float elongation PARAMETER(parameter_unit_one, 0.0F, 50.0F, "Further length over breadth, 0 for round ones");
-    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction they are drawn out in");
-    float disorder PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn from that direction");
+    material_packing bodies MEANING("Their sizes, shape, crowding and share of the volume. A deeper cut and another side of the piece show the same ones");
+    material_constituent matter MEANING("Substance of a solid one, gas where it states none");
+    float stretch PARAMETER(
+        parameter_unit_one, 0.0F, 50.0F, "Length of a body the way the melt was drawn over that of the packing, as packed up to 1. It turns bodies that lie any way toward that one") USUAL(1.0F, 8.0F);
+    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the melt was drawn in");
     float shallowest PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of the first over the thickness");
     float deepest PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of the last over the thickness");
-    float clustering PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Spread of the logarithm of the content between rich and poor places");
-    float cluster PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of a rich place");
-    float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of an outline over its radius");
-    uint32_t seed SEED("Draw of the melt");
     STAGE
 } material_inclusions;
 
@@ -189,7 +182,12 @@ inline auto material_figure::operator()(const Surface_location at, const uint fi
         });
         const float seen = frequency_clamp(metal::max(metal::length(across.slope), metal::length(along.slope)));
         const float power = depth * depth * 4.0F * crest * crest / (2.0F * crest - 1.0F);
-        return (met * metal::exp2(crest) + 1.0F) * (seen * depth) + hidden(across, power, seen) + hidden(along, power, seen);
+        const float steepness = metal::exp2(crest);
+        const float ways = 1.0F + ended;
+        const float strewn = metal::exp(0.05F * crest * (crest + 1.0F) * scatter * scatter);
+        const float fallen = strewn * ways / (crest + ways) * metal::powr(1.0F + ended / 3.0F, 0.5F * crest);
+        const float level = 1.0F - fallen + steepness * ways * (softness * softness + 0.045F * spread * spread);
+        return ((met * steepness + 1.0F - level) * seen + level) * depth + hidden(across, power, seen) + hidden(along, power, seen);
     };
     return depth != 0.0F && rate.x > 0.0F ? impressed() : Dual<2>();
 }
@@ -228,65 +226,42 @@ inline auto material_zoning::operator()(const Surface_state held) const -> Surfa
 }
 
 inline auto material_inclusions::operator()(const Surface_state held) const -> Surface_state {
-    constexpr uint grades = 3U;
-    constexpr float ripened_area = 2.0F / 3.0F;
-    constexpr float ripened_volume = 3.0F / 16.0F * M_PI_F;
-    constexpr float shadow_of_ball = 1.5F;
-
     struct Suspension {
         Embedded_body seen;
         float displaced MEANING("Meters of the body that gas stands in place of") = 0.0F;
-        float3 absorption = 0.0F;
-        float3 scattering = 0.0F;
     };
 
-    const Surface_location at = held.stock;
     const Clear_matter host = Clear_matter::of(held.surface);
-    const Gas_wall wall{host.medium.index()};
     const float body = host.thickness;
-    const float bounded = 1.0F + farthest_deviation * raggedness;
-    const float drawn_out = 1.0F + elongation;
     const auto suspended = [&] {
-        const float falloff = metal::exp2(spread);
-        const float largest = diameter * falloff;
-        const float filling = content / float(grades) * metal::max(deepest - shallowest, 0.0F) * uneven(at, cluster, clustering, branch(seed, 2U)).value;
-        const float share = shadow_of_ball * filling * body * drawn_out * bounded * bounded / (ripened_volume * largest) * (1.0F + falloff + falloff * falloff);
-        const auto stray = [&](const uint lane) { return raggedness > 0.0F ? raggedness * rough(at, patch_wavelength * diameter, brownian, branch(branch(seed, 3U), lane)).value : 0.0F; };
-        const float2 strayed(stray(0U), stray(1U));
-        const float3 shown = metal::mix(float3(1.0F), float3(color), matter);
-        const float stopping = metal::mix(wall.turned(), 1.0F, matter);
-        const auto swallowed = [&](const Suspension over, const Boolean_element<2> place) {
-            const auto lying = rotation(-direction - disorder * (2.0F * place.draw.y - 1.0F)) * place.local;
-            const float ripe = bounded * metal::rsqrt(metal::max(1.0F - place.draw.x * place.draw.x, FLT_EPSILON));
-            const Dual<2> rim = length(lying[0] * ripe + strayed.x, lying[1] * (ripe * drawn_out) + strayed.y);
-            const float covered = shape_coverage(rim - 1.0F).value;
-            const float turned = wall.turned(rim);
-            const float below = body * metal::mix(shallowest, deepest, place.draw.z);
-            const float chord = 2.0F * place.radius / (ripe * drawn_out) * metal::sqrt(metal::max(1.0F - rim.value * rim.value, 0.0F));
-            return with<&Suspension::seen, &Suspension::displaced>(
-                over, over.seen.behind(float3(color), matter * covered, below).behind(float3(1.0F), (1.0F - matter) * turned, below), over.displaced + (1.0F - matter) * (covered - turned) * chord);
+        const bool solid = matter.stated();
+        const Gas_wall wall{host.medium.index()};
+        const float3 color = solid ? float3(matter.solved().color) : float3(1.0F);
+        const float stopping = solid ? 1.0F : wall.turned();
+        const float3 inward = -held.stock.normal();
+        const auto drawn = lay_axes(direction, stretch);
+        const float rate = metal::length(drawn * inward);
+        const float above = shallowest * body;
+        const Packed packed = bodies.met(drawn * held.stock.shifted(inward * above), {.settings = {.recess = rate * (deepest * body - above)}});
+        const Aggregate_sample front = packed.front;
+        const auto entered = [&] {
+            const Dual<2> rim = max(1.0F + front.edge * (2.0F / front.breadth), 0.0F);
+            const float turned = solid ? front.share.value : wall.turned(rim) * front.visible.value;
+            const float chord = front.breadth * metal::sqrt(metal::max(1.0F - rim.value * rim.value, 0.0F));
+            return Suspension{Embedded_body{}.behind(color, turned, above - front.crown.value / rate), metal::max(front.share.value - turned, 0.0F) * chord};
         };
-        const auto sifted = [&](const Suspension over, const Suspension drawn_in, const Boolean_level sieve) -> Suspension {
-            const float met = (1.0F - sieve.seen) * sieve.share * ripened_area / (drawn_out * bounded * bounded);
-            const Embedded_body found = over.seen.over(drawn_in.seen, sieve.seen);
-            return {
-                host.laid ? found.behind(shown, -expm1(-met) * stopping, 0.5F * (shallowest + deepest) * body) : found,
-                over.displaced + sieve.seen * drawn_in.displaced,
-                over.absorption + met / body * matter * (1.0F - float3(color)),
-                over.scattering + met / body * stopping * shown
-            };
-        };
-        const Suspension found = boolean_fold<2>(
-            Boolean_model{.share = share, .size = largest * drawn_out * bounded, .ratio = 1.0F / falloff, .falloff = falloff, .levels = grades}, at, branch(seed, 4U), Suspension{}, swallowed, sifted);
+        const Suspension found = front.breadth < INFINITY ? entered() : Suspension{};
+        const float fines = packed.fines.value;
+        const float crossed = -metal::log(metal::max(1.0F - fines, FLT_EPSILON)) / body;
         const auto clouded = [&] {
             const material_constituent clean = host.medium.solved();
-            const auto mixture = clean.attenuating(float3(clean.absorption) + found.absorption, (1.0F - clean.asymmetry) * float3(clean.scattering) + found.scattering, 0.0F);
+            const auto mixture = clean.attenuating(float3(clean.absorption) + crossed * (1.0F - color), (1.0F - clean.asymmetry) * float3(clean.scattering) + crossed * stopping * color, 0.0F);
             return mixture.filling(held.surface, metal::max(body - found.displaced, 0.0F));
         };
-        const bool changes = !host.laid && (found.displaced > 0.0F || metal::any(found.absorption + found.scattering > 0.0F));
-        return found.seen.seen_in(changes ? held.with<&Surface_state::surface>(clouded()) : held, material_solid_constituent_inclusion);
+        const auto seen = host.laid ? found.seen.behind(color, fines * stopping, 0.5F * (shallowest + deepest) * body) : found.seen;
+        return seen.seen_in(!host.laid && crossed + found.displaced > 0.0F ? held.with<&Surface_state::surface>(clouded()) : held, material_solid_constituent_inclusion);
     };
-    return content > 0.0F && diameter > 0.0F && body > 0.0F ? suspended() : held;
+    return bodies.volume * bodies.grading.coarsest() * body > 0.0F && deepest > shallowest ? suspended() : held;
 }
 
 template <typename Older>

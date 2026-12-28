@@ -234,24 +234,25 @@ struct Layer_finish {
         const auto reach = [=](const float size, const float, const Scatter_lattice lattice) {
             return metal::min(metal::max(size, metal::max(size, M_SQRT2_F * pixel) * spread), 2.0F * lattice.cell);
         };
-        const float4 sent = scatter_fold(
-            record.flakes, at.site.centered() / side, reach, M_SQRT2_F * pixel, read, float4(0.0F), [&](const float4 held, const Scattered found, const float2 offset, const Scatter_lattice) {
-                const float2 lean = bearing(flake.tilt * metal::sqrt(found.draw.x));
-                const float3 facet = frame * float3(lean.y * bearing(math_tau * found.draw.y), lean.x);
-                const float disc = scatter_disc(found, offset, flake.softness, pixel);
-                const float2 local = metal::abs(spiked * (offset / found.size));
-                const float2 arms = spread > 0.0F ? metal::exp(-2.0F * (local + local.yx / spread)) : float2(0.0F);
-                const float flash = flake.glint * (disc + flake.spike * (arms.x + arms.y));
-                const float even = (1.0F - flake.glint) * disc * M_1_PI_F;
-                const auto answered = [&](const uint index, const float3 sum) {
-                    const Layer_ray ray = rays[index];
-                    const float match = metal::dot(facet, safe_normalize(ray.toward + float3(0.0F, 0.0F, 1.0F)));
-                    const auto facets = shading::Microfacets::rough(flake.roughness, float2(0.0F), 0.5F * ray.variance());
-                    const float spark = flash > 0.0F ? 0.25F * facets.distribution(float3(metal::sqrt(metal::max(1.0F - match * match, 0.0F)), 0.0F, match)) : 0.0F;
-                    return sum + (flash * spark + even) * ray.irradiance;
-                };
-                return flash + even > 0.0F ? held + found.share * float4(found.gain * fold(Steps<effect_layer_most_lamps>(count), float3(0.0F), answered), disc) : held;
-            });
+        const float4 sent =
+            Scatter(record.flakes)
+                .fold(at.site.centered() / side, reach, M_SQRT2_F * pixel, read, float4(0.0F), [&](const float4 held, const Scatter_element found, const float2 offset, const Scatter_lattice) {
+                    const float2 lean = bearing(flake.tilt * metal::sqrt(found.draw.x));
+                    const float3 facet = frame * float3(lean.y * bearing(math_tau * found.draw.y), lean.x);
+                    const float disc = found.disc(offset, flake.softness, pixel);
+                    const float2 local = metal::abs(spiked * (offset / found.size));
+                    const float2 arms = spread > 0.0F ? metal::exp(-2.0F * (local + local.yx / spread)) : float2(0.0F);
+                    const float flash = flake.glint * (disc + flake.spike * (arms.x + arms.y));
+                    const float even = (1.0F - flake.glint) * disc * M_1_PI_F;
+                    const auto answered = [&](const uint index, const float3 sum) {
+                        const Layer_ray ray = rays[index];
+                        const float match = metal::dot(facet, safe_normalize(ray.toward + float3(0.0F, 0.0F, 1.0F)));
+                        const auto facets = shading::Microfacets::rough(flake.roughness, float2(0.0F), 0.5F * ray.variance());
+                        const float spark = flash > 0.0F ? 0.25F * facets.distribution(float3(metal::sqrt(metal::max(1.0F - match * match, 0.0F)), 0.0F, match)) : 0.0F;
+                        return sum + (flash * spark + even) * ray.irradiance;
+                    };
+                    return flash + even > 0.0F ? held + found.share * float4(found.gain * fold(Steps<effect_layer_most_lamps>(count), float3(0.0F), answered), disc) : held;
+                });
         return float4(flake.strength * float3(flake.color) * sent.rgb, metal::saturate(flake.strength) * metal::saturate(sent.a));
     }
 

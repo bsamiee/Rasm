@@ -46,7 +46,9 @@ static inline float effect_layer_bleed_reach(const effect_layer_bleed bleed) {
     return bleed.spread < most ? bleed.spread : most;
 }
 #else
-[[gnu::always_inline]] static inline auto drawn(const thread effect_layer_bleed& bleed, const Site at) -> Lit_layer {
+template <typename Layer>
+[[gnu::always_inline]] static inline auto drawn(const thread effect_layer_bleed& bleed, const Layer_site<Layer> layer) -> Lit_layer {
+    const Site at = layer;
     const Shape_contour contour = outline_contour(at, bleed.source, bleed.flow, at.items<effect_layer_region>(), bleed.regions);
     const float width = metal::max(bleed.stroke, at.pixel);
     const float reach = metal::min(bleed.spread, width * bleed.share) * metal::sqrt(metal::saturate(bleed.age));

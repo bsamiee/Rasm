@@ -76,7 +76,7 @@ auto proceeds(std::optional<const std::uint32_t&> cancelled) -> std::expected<vo
 // --- [BINDING]
 
 auto bytes_of(const Range& range) -> std::span<std::byte> {
-    const auto whole = viewed(static_cast<std::byte*>(range.buffer.contents), range.buffer.length).subspan(range.offset);
+    const auto whole = borrowed(static_cast<std::byte*>(range.buffer.contents), range.buffer.length).subspan(range.offset);
     return whole.first(range.length > 0U ? range.length : whole.size());
 }
 
@@ -149,7 +149,7 @@ auto rows_of(const id<MTLTexture>& texture) -> Rows {
     const auto& texels = *texture.object();
     const auto held = texels.occupied();
     const auto& level = *texels.image().level;
-    return {.bytes = viewed(static_cast<std::byte*>(level.first), held.length), .row = held.row, .slice = level.slice, .width = held.width, .height = level.height, .depth = level.depth};
+    return {.bytes = borrowed(static_cast<std::byte*>(level.first), held.length), .row = held.row, .slice = level.slice, .width = held.width, .height = level.height, .depth = level.depth};
 }
 
 auto copied(const Rows& from, const Rows& into) -> void {

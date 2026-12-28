@@ -37,6 +37,8 @@ private let bodies = [
     EffectCase(LayerBody.organicLiquidGlass, ["variant": "organicLiquidGlass"], answer: changes(light: 0.6...1.8, touched: 0.3...1, balance: 0.4...1.8)),
     EffectCase(LayerBody.orbitingDrops, ["variant": "orbitingDrops"], answer: changes(light: 0.98...1.02, detail: 0.97...1.03, touched: 0.0004...0.02, balance: 0.97...1.03)),
     EffectCase(LayerBody.droplets, ["variant": "droplets"], answer: changes(light: 0.7...1.4, touched: 0.002...0.7)),
+    EffectCase(
+        LayerBody.styles(.shadow(radius: 4), outline: .figures([.beads(LayerBeads())], flow: 1.5)), ["variant": "beads"], answer: changes(light: 0.9...1, detail: 0.9...1.1, touched: 0.0005...0.2)),
     EffectCase(LayerBody.volumetricJelly, ["variant": "volumetricJelly"], answer: changes(light: 0.6...1.8, touched: 0.2...0.95, balance: 0.4...1.8)),
     EffectCase(Caustics(), answer: changes(light: 0.7...1.5, detail: 0.2...2, touched: 0.8...1))
 ]
@@ -57,6 +59,7 @@ private let lights = [
             Claim("share of the picture's texture under the wash", output.kept(of: source), in: (kept - 0.02)...(kept + 0.02))
         ]
     }, EffectCase(IndirectLight(), ["variant": "glowingSources"], answer: changes(light: 1.001...3, detail: 0.9...1.6, touched: 0.1...1)),
+    EffectCase(IndirectLight.neonLight, ["variant": "neonLight"], answer: changes(light: 1.001...4, detail: 0.5...2, touched: 0.1...1, balance: nil)),
     EffectCase(IndirectLight.bouncedLight, ["variant": "bouncedLight"], answer: changes(light: 0.5...1.6, detail: 0.5...1.6, touched: 0.1...1))
 ]
 
@@ -70,7 +73,7 @@ private let foils = reliefs.map { name, relief in
 
 private let finishes = [
     EffectCase(LayerBody.glitter, ["variant": "glitter"], answer: changes(light: 0.7...1.8, detail: 0.95...3, touched: 0.002...0.8)),
-    EffectCase(LayerBody.metallicCoat, ["variant": "metallicCoat"], answer: changes(light: 0.02...3, touched: 0.2...1, balance: nil)),
+    EffectCase(LayerBody.metallicCoat(), ["variant": "metallicCoat"], answer: changes(light: 0.02...3, touched: 0.2...1, balance: nil)),
     EffectCase(SpecularSweep(), answer: changes(light: 1.001...1.6, touched: 0.02...0.95, balance: nil)),
     EffectCase(NeonTube(width: 24), answer: changes(light: 1.0005...3, detail: 0.5...4, touched: 0.005...1, balance: nil)),
     EffectCase(BledInk(outline: .rounded(inset: .share(0.2)), stroke: 40), answer: changes(light: 0.05...0.95, detail: 0.2...2, touched: 0.2...0.8, balance: nil))
