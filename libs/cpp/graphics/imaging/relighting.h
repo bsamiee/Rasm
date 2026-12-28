@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/shading/camera.h"
+#include "graphics/shading/light/rigs.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -54,7 +55,14 @@ typedef struct SUBJECT(light) Present_light {
     uint32_t taps PARAMETER(parameter_unit_one, 0, relighting_most_taps, "Places compared for each pixel, 0 to leave the light unestimated") USUAL(32, 128);
 } Present_light;
 
-static_assert(sizeof(Relighting_lamp) == 120U && alignof(Relighting_lamp) == 8U && __builtin_offsetof(Relighting_lamp, range) == 104U);
+typedef struct Rig_glow {
+    packed_float2 center MEANING("Middle of the glow, from -1 at the left and lower edges to 1 at the right and upper");
+    float sharpness MEANING("How fast it falls away from there");
+    packed_float3 light;
+} Rig_glow;
+
+static_assert(sizeof(Rig_glow) == 24U && alignof(Rig_glow) == 4U);
+static_assert(sizeof(Relighting_lamp) == 128U && alignof(Relighting_lamp) == 8U && __builtin_offsetof(Relighting_lamp, range) == 112U);
 static_assert(sizeof(Relighting) == 224U && alignof(Relighting) == 4U && __builtin_offsetof(Relighting, level) == 160U);
 static_assert(sizeof(Present_light) == 12U && alignof(Present_light) == 4U);
 
@@ -79,6 +87,11 @@ typedef struct Relit_scene {
     const Relighting_lamp* _Nullable lamps;
 } Relit_scene;
 
+typedef struct imaging_rig_picture {
+    const light_rig* _Nonnull rig;
+    const light_daylight* _Nonnull daylight MEANING("Measured days, which a clear sky reads");
+} imaging_rig_picture;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __cplusplus
@@ -89,6 +102,9 @@ extern "C" {
 MEANING("Passes that light a scene again from its depth. It starts from the scene and its depth, with normals, albedo, present light, occlusion and bounced light where the caller holds them") RECORD(
     relighting_role) size_t
     imaging_relight_plan(const Relit_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Light of a rig as a picture without a subject: what a surface shows that faces the camera in the middle and turns away to a quarter turn at the edges") size_t
+imaging_rig_picture_plan(const imaging_rig_picture* _Nonnull picture, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

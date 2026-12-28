@@ -55,6 +55,10 @@ typedef struct SUBJECT(light) metal_light {
     packed_float3 radiance PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Light each point of the source sends into each direction");
     uint32_t emitter ENTRY("emitters", "Place of its spectrum in the list of lamp_source that follows the lamps, counted from 1. 0 for a lamp known by its color alone");
     float fade PARAMETER(parameter_unit_one, -1.0F, 1.0F, "How much the light rises toward the end across points to and falls toward the other, as a share of its mean, at the same power");
+    float beam PARAMETER(
+        parameter_unit_radian, 0.0F, 6.2831853F, "Whole angle of the cone a rectangle or an ellipse shines within, about its axis. 0 for none, as a sphere, a tube and a distant light have")
+        USUAL(0.1745329F, 3.1415927F);
+    float blend PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the cone, inward from its rim, over which its light fades out. The light on the axis stays");
     uint32_t reserved;
 } metal_light;
 
@@ -76,12 +80,17 @@ typedef struct SUBJECT(light) metal_studio {
     float softbox_side PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of its direction the strip stands to the right");
     float horizon_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Sine over which the glow falls to a third") USUAL(0.02F, 0.5F);
     float softbox_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of direction over which the strip falls to a third") USUAL(0.02F, 0.5F);
+    float gradation PARAMETER(parameter_unit_one,
+        0.0F,
+        100.0F,
+        "Radiance of the sky at the horizon over that overhead. At a height g it is h + (1 - h) exp(0.54 (1 - 1 / sin g)), and the ground lies even below. 0 for a room, whose sky fades into its "
+        "ground") USUAL(0.0F, 4.0F);
 } metal_studio;
 
-static_assert(sizeof(metal_studio) == 56U && alignof(metal_studio) == 4U);
+static_assert(sizeof(metal_studio) == 60U && alignof(metal_studio) == 4U);
 static_assert(sizeof(metal_filtered_texture) == 8U && alignof(metal_filtered_texture) == 8U);
 static_assert(sizeof(light_mask) == 48U && alignof(light_mask) == 8U && __builtin_offsetof(light_mask, across) == 24U);
-static_assert(sizeof(metal_light) == 104U && alignof(metal_light) == 8U);
+static_assert(sizeof(metal_light) == 112U && alignof(metal_light) == 8U);
 static_assert(__builtin_offsetof(metal_light, center) == 32U && __builtin_offsetof(metal_light, radiance) == 80U);
 static_assert(sizeof(metal_environment) == 48U && __builtin_offsetof(metal_environment, gain) == 32U);
 
@@ -188,7 +197,11 @@ struct Studio {
     auto radiance(const float3 direction, const float solid_angle = 0.0F) const -> float3 {
         const float3 facing = rotated(turn, direction);
         const float spread = metal::sqrt(M_1_PI_F * solid_angle);
-        const float sky = metal::mix(held.ground, 1.0F, metal::smoothstep(sky_rise.x - spread, sky_rise.y + spread, facing.z));
+        const auto graded = [&] {
+            const float sky = metal::mix(metal::exp(0.54F * (1.0F - 1.0F / metal::max(facing.z, FLT_EPSILON))), 1.0F, held.gradation);
+            return metal::mix(held.ground, sky, metal::saturate(0.5F + 0.5F * facing.z / metal::max(spread, FLT_EPSILON)));
+        };
+        const float sky = held.gradation > 0.0F ? graded() : metal::mix(held.ground, 1.0F, metal::smoothstep(sky_rise.x - spread, sky_rise.y + spread, facing.z));
         const float upright = metal::smoothstep(softbox_rise.x - spread, softbox_rise.y + spread, facing.z);
         const float2 away = metal::abs(facing.zx - float2(held.horizon_height, held.softbox_side));
         const float2 width(held.horizon_width, held.softbox_width);
@@ -202,15 +215,16 @@ struct Studio {
     auto irradiance(const float3 normal) const -> float3 {
         const float3 facing = rotated(turn, normal);
         const auto gathered = [](const float mean, const float along, const float squared) { return metal::max(mean + 2.0F * along + 0.625F * (3.0F * squared - mean), 0.0F); };
-        const auto sky = [&] {
-            constexpr float rise = 0.5F * (sky_rise.y - sky_rise.x);
-            return metal::mix(held.ground, 1.0F, metal::saturate(0.5F + (0.5F - 0.1F * rise * rise) * facing.z));
-        };
-        const auto horizon = [&] {
-            const float3 band = band_moments(held.horizon_height, held.horizon_width);
+        const auto level = [&](const float3 band) {
             const float squared = facing.z * facing.z;
             return gathered(band.x, band.y * facing.z, band.z * squared + 0.5F * (band.x - band.z) * (1.0F - squared));
         };
+        const auto sky = [&] {
+            constexpr float rise = 0.5F * (sky_rise.y - sky_rise.x);
+            return held.gradation > 0.0F ? level(metal::mix(overhead, above, held.gradation) + held.ground * above * float3(1.0F, -1.0F, 1.0F))
+                                         : metal::mix(held.ground, 1.0F, metal::saturate(0.5F + (0.5F - 0.1F * rise * rise) * facing.z));
+        };
+        const auto horizon = [&] { return level(band_moments(held.horizon_height, held.horizon_width)); };
         const auto softbox = [&] {
             constexpr float middle = 0.5F * (softbox_rise.x + softbox_rise.y);
             constexpr float square = middle * middle + (softbox_rise.y - softbox_rise.x) * (softbox_rise.y - softbox_rise.x) / 20.0F;
@@ -229,6 +243,8 @@ struct Studio {
 private:
     static constexpr constant float2 sky_rise = float2(-0.75F, 0.75F);
     static constexpr constant float2 softbox_rise = float2(-0.45F, 0.3F);
+    static constexpr constant float3 above = float3(0.5F, 0.25F, 1.0F / 6.0F);
+    static constexpr constant float3 overhead = float3(0.261851F, 0.1793F, 0.134393F);
 
     static auto band_moments(const float center, const float width) -> float3 {
         constexpr float farthest = 64.0F;
@@ -575,7 +591,12 @@ private:
             const float turn = metal::precise::atan2(metal::dot(toward, safe_normalize(face.up)), metal::dot(toward, safe_normalize(face.across))) / math_tau;
             return held.profile.sample(around, float2(metal::acos(metal::min(cosine, 1.0F)) * M_1_PI_F, turn), metal::level(0.0F)).rgb;
         };
-        return (held.focus > 0.0F ? metal::powr(cosine, held.focus) : 1.0F) * (metal::is_null_texture(held.profile) ? float3(1.0F) : measured());
+        const auto coned = [&] {
+            const float rim = metal::cos(0.5F * held.beam);
+            return metal::smoothstep(rim, metal::mix(rim, 1.0F, metal::max(held.blend, 1.0e-4F)), cosine);
+        };
+        const float kept = (held.focus > 0.0F ? metal::powr(cosine, held.focus) : 1.0F) * (held.beam > 0.0F && flat() ? coned() : 1.0F);
+        return kept * (metal::is_null_texture(held.profile) ? float3(1.0F) : measured());
     }
 
     auto masks() const -> Masks { return {held.masks, held.mask_count, distant()}; }

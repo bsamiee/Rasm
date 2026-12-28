@@ -301,7 +301,7 @@ auto lit(const Stand& stand, NSDictionary* light) -> std::expected<std::shared_p
     const auto toward = stored(direction(number(lamp, @"elevation"), number(lamp, @"azimuth")));
     const auto distant = metal_light_facing(metal_light_shape_distant, toward, 0.5F * degree * number(lamp, @"width"), {facing, facing, facing});
     return panorama(stand.device, stand.folder / "block" / text(light[@"panorama"])).and_then([&](id<MTLTexture> surroundings) {
-        const material_light_rig rig{
+        const material_light_sources rig{
             .lights = {.first = &distant, .count = lamp != nil ? 1U : 0U}, .panorama = (__bridge void*)surroundings, .gain = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .size = 1.0F, .side = surrounding_side
         };
         return made<material_lighting, material_lighting_destroy>([&](auto into, auto error) { return material_lighting_create(&stand.library.handle(), &rig, into, error); });

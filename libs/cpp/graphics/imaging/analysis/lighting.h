@@ -2,6 +2,7 @@
 
 #include "graphics/imaging/color/measures.h"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/light/rigs.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -93,7 +94,12 @@ typedef struct imaging_light {
     uint32_t found MEANING("1 where the picture held anything to read");
 } imaging_light;
 
-static_assert(sizeof(imaging_light) == 148U && alignof(imaging_light) == 4U);
+typedef struct imaging_light_accent {
+    packed_float2 place MEANING("Where the color lies in the picture, from its left and upper edges to 1 at the right and lower. 0.5 twice where nothing tells");
+    packed_float3 color;
+} imaging_light_accent;
+
+static_assert(sizeof(imaging_light) == 148U && alignof(imaging_light) == 4U && sizeof(imaging_light_accent) == 20U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -118,6 +124,18 @@ extern "C" {
 
 [[gnu::nothrow]] MEANING("Light the readings speak of. Facings are null where none were asked for") void imaging_light_read(
     const imaging_lighting* _Nonnull lighting, const float* _Nonnull readings, const float* _Nullable facings, imaging_light* _Nonnull light);
+
+[[gnu::nothrow]]
+MEANING("The rig with its lamps where the lights of a picture stood, in their colors and as bright beside each other. The rig says what no picture tells: which roles have a lamp, how wide "
+        "each is and how far away. Its key, fill and rim follow, and then a lamp for each accent, up to most, 3 as a rule. Colors are linear Rec.709. Lamps take room for most, and "
+        "cards for those of the rig, which turn with the key") light_rig
+imaging_rig_follow(const light_rig* _Nonnull rig,
+    const imaging_light* _Nonnull light,
+    const imaging_light_accent* _Nullable accents,
+    size_t accent_count,
+    uint32_t most,
+    light_rig_lamp* _Nullable lamps,
+    light_rig_card* _Nullable cards);
 
 #ifdef __cplusplus
 }

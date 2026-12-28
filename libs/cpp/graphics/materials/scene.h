@@ -61,7 +61,8 @@ ROWS(light_mask);
 
 ROWS(lamp_emitter);
 
-typedef struct SUBJECT(light) material_light_rig {
+typedef struct MEANING("What lights a scene: lamps as they stand in it, what stands before them and what surrounds them. shading_rig_place gives it for a rig stated by angles") SUBJECT(light)
+    material_light_sources {
     metal_light_rows lights
         MEANING("Lights with positions in units of size. The handles of their picture and profile hold MTLTextures. Their own masks stay empty, as the masks below stand before them all");
     light_mask_rows masks MEANING("Up to 8 windows, blinds, leaves and dark cards, with places in units of size and MTLTextures in the handles of their pictures. Each hides what lies behind it, "
@@ -83,7 +84,7 @@ typedef struct SUBJECT(light) material_light_rig {
     float size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Meters one unit of a light's position and size spans. 0 fits the rig to the scene it lights, around its middle");
     uint32_t side MEANING("Texels along each edge of the sampled map, a power of 2, 0 for 512");
     uint32_t filtered_side MEANING("Texels along each edge of its sharpest filtered level, a power of 2 of at least 32, 0 for 128");
-} material_light_rig;
+} material_light_sources;
 
 // --- [SHAPES]
 
@@ -221,15 +222,17 @@ PRESET material_sampling material_sampling_quick = {
     OPERATION(scene_supported, bool, (const material_library* library), MEANING("Whether this device draws every shape by every method. One shaded plane is drawn on all of them")) \
     OPERATION(lighting_create, \
         material_status, \
-        (material_library * library, const material_light_rig* _Nullable rig, material_lighting* _Nullable* _Nonnull lighting, const material_error* _Nullable* _Nullable error), \
-        MEANING("Null takes the usual rig, the first look the listing gives a rig, at the size of the scene. The lighting retains its textures and makes the levels of any that has one alone. A " \
+        (material_library * library, const material_light_sources* _Nullable sources, material_lighting* _Nullable* _Nonnull lighting, const material_error* _Nullable* _Nullable error), \
+        MEANING("Null takes the usual rig, the first look the listing gives a light_rig, at the size of the scene. The lighting retains its textures and makes the levels of any that has one alone. " \
+                "A " \
                 "refusal names its place, as lights[2].picture")) \
     OPERATION(lighting_edit, \
         material_status, \
-        (material_lighting * lighting, const material_light_rig* _Nullable rig, const material_error* _Nullable* _Nullable error), \
-        MEANING("Takes the rig as it is now. The map of the surroundings stays while the panorama, the backdrop and both sides do, and so do the levels of every texture it holds, so a moved lamp " \
-                "costs nothing on the GPU. A picture under way keeps the rig it began with, and a failure leaves the lighting as it was")) \
-    OPERATION(lighting_rig_read, material_light_rig, (const material_lighting* lighting), MEANING("Rig a lighting stands at, whose lists live until its next edit")) \
+        (material_lighting * lighting, const material_light_sources* _Nullable sources, const material_error* _Nullable* _Nullable error), \
+        MEANING("Takes the sources as they are now. The map of the surroundings stays while the panorama, the backdrop and both sides do, and so do the levels of every texture it holds, so a moved " \
+                "lamp " \
+                "costs nothing on the GPU. A picture under way keeps the light it began with, and a failure leaves the lighting as it was")) \
+    OPERATION(lighting_sources_read, material_light_sources, (const material_lighting* lighting), MEANING("Sources a lighting stands at, whose lists live until its next edit")) \
     OPERATION(lighting_environment_read, \
         metal_environment, \
         (const material_lighting* lighting, \

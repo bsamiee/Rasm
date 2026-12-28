@@ -62,4 +62,19 @@ extension imaging_lighting {
 
 extension imaging_light {
     public func lamp(seen view: shading_camera_view, albedo: Float = 0.18) -> metal_light { imaging_light_lamp(self, view.camera, albedo) }
+
+    public func followed<Result>(by rig: light_rig, accents: [imaging_light_accent] = [], most: Int = 3, _ body: (light_rig) -> Result) -> Result {
+        var (lamps, cards) = unsafe (Array(repeating: light_rig_lamp(), count: most), Array(repeating: light_rig_card(), count: Int(rig.cards.count)))
+        return lamps.withUnsafeMutableBufferPointer { lamps in
+            cards.withUnsafeMutableBufferPointer { cards in
+                unsafe withUnsafePointer(to: rig) { rig in
+                    withUnsafePointer(to: self) { light in
+                        accents.withUnsafeBufferPointer { accents in
+                            unsafe body(imaging_rig_follow(rig, light, accents.baseAddress, accents.count, UInt32(clamping: most), lamps.baseAddress, cards.baseAddress))
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
