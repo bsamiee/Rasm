@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import GenericAlias
 from typing import Final, final, Self
+from uuid import uuid4
 
 import bpy
 from expression import Error, Ok
@@ -26,8 +27,10 @@ from rasm.compositing.stacks.blocks import PackedBlock
 from rasm.compositing.stacks.layers import IMAGE_OUTPUT, LayerStack, NodeSource, RenderPass, StackLayer, stored
 from rasm.compositing.stacks.recombination import Recombined
 from rasm.compositing.stacks.store import SceneStacks
+from rasm.datablocks.animation import animated_paths
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.references import IdName
+from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import bpy_type, BpyStruct
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
@@ -38,6 +41,7 @@ from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, present, Reason, typed
 from rasm.records.fields import Name
+from rasm.records.hashes import content_hash
 from rasm.records.transactions import commit, unwrap
 from rasm.render.capture.color_origins import origin_space, output_origin
 from rasm.render.compositor_effects import Enabled, move_effect, render_effects
@@ -146,7 +150,11 @@ class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=T
                 if catalog.rank(held.effect) in alone:
                     return Ok(True)
                 alike = tuple(entry.record for effect, entry in stated if effect.kind == held.effect.kind)
-                return held.read().map(lambda found: any(stored(Entry(record)) == stored(Entry(found.record)) for record in alike)) if alike else Ok(False)
+                if not alike:
+                    return Ok(False)
+                return animated_paths(held.owner).bind(
+                    lambda paths: Ok(False) if paths else held.read().map(lambda found: any(stored(Entry(record)) == stored(Entry(found.record)) for record in alike))
+                )
 
             def ran(owner: bpy.types.SceneCompositorEffect) -> frozenset[Enabled]:
                 return Enabled.read(owner) or last.aside.get(owner.name, frozenset())
@@ -162,11 +170,18 @@ class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=T
 
     def seats(self, effects: SceneEffects, last: LastLook, /) -> tuple[Name, ...]:
         """Returns the name each effect of the look has in a scene after its last look: its own, or with a number where an effect of the artist holds that."""
-        taken = frozenset(effects.scene.compositor_effects.keys()).difference(last.brought)
+        owners = {held.owner.name: held.effect.record for held in effects.entries() if held.owner.name in last.brought}
+        taken = frozenset(effects.scene.compositor_effects.keys()).difference(owners)
+        limit = Descriptor.of(bpy.types.SceneCompositorEffect, "name", bpy.types.StringProperty).prop.length_max
 
         def seated(names: tuple[Name, ...], name: Name) -> tuple[Name, ...]:
-            numbers = chain((name,), (f"{name}.{number:03}" for number in count(1)))
-            return (*names, next(found for found in numbers if found not in taken and found not in names))
+            def numbered(number: int) -> str:
+                suffix = f".{number:03}"
+                stem = name.encode()[: limit - 1 - len(suffix)].decode(errors="ignore") if limit else name
+                return stem + suffix
+
+            numbers = chain((name,), map(numbered, count(1)))
+            return (*names, next(found for found in numbers if found not in taken and found not in names and (found not in owners or isinstance(self.effects[name].record, owners[found]))))
 
         return reduce(seated, self.effects, ())
 
@@ -212,7 +227,7 @@ class Look[T: Finish](msgspec.Struct, frozen=True, kw_only=True):
     """The finish of a scene, a stack, a layer or an effect with every value it holds, as a file or a preset keeps it.
 
     `working_space` is the interop ID of the colorspace its colors are in, linear Rec.709 unless stated. `pictures` are those of its layers that no file of their own holds,
-    and `blocks` the masks and movie clips its layers show, which `packed` reads from the open file and `opened` brings into another one.
+    and `blocks` the masks, movie clips and fonts its layers show, which `packed` reads from the open file and `opened` brings into another one.
     """
 
     content: T
@@ -299,30 +314,67 @@ class Look[T: Finish](msgspec.Struct, frozen=True, kw_only=True):
 
 
 def last_look(effects: SceneEffects, /) -> Outcome[LastLook]:
-    """Reads what the look a scene took last did to its effects, as far as they are there. One that has another name since then is the artist's own."""
-    names = effects.scene.compositor_effects.keys()
+    """Returns the effects a look brought that still have their names, and the artist's resting effects even after a rename."""
 
-    def present_ones(last: LastLook) -> LastLook:
-        return LastLook(brought=tuple(name for name in last.brought if name in names), aside={name: flags for name, flags in last.aside.items() if name in names})
+    def present_ones(last: LastLook, marks: dict[Name, bytes]) -> Outcome[LastLook]:
+        def found(groups: tuple[tuple[Name, bytes], ...]) -> LastLook:
+            current = dict(groups)
+            brought = tuple(name for name in last.brought if name in marks and current.get(name) == marks[name])
 
-    return _last_look(effects).read(effects.scene).map(lambda held: held.map(present_ones).default_with(LastLook))
+            def resting(name: Name) -> Name | None:
+                candidates = tuple(other for other, mark in groups if mark == marks.get(name))
+                return name if name in candidates else candidates[0] if len(candidates) == 1 else None
+
+            return LastLook(brought=brought, aside={owner: flags for name, flags in last.aside.items() if (owner := resting(name)) is not None})
+
+        return _groups(effects).map(found)
+
+    return _last_look(effects).read(effects.scene).bind(lambda held: held.map(lambda pair: present_ones(*pair)).default_with(lambda: Ok(LastLook())))
 
 
 def keep_look(effects: SceneEffects, last: LastLook, /, *, scope: ExitStack) -> Outcome[None]:
-    """Has a scene keep what its look did to its effects, until the scope takes it back."""
+    """Ties each name to the group it means in this scene, without adding a user to the group."""
     record, scene = _last_look(effects), effects.scene
 
-    def kept(before: LastLook) -> Outcome[None]:
-        if before == last:
-            return Ok(None)
-        scope.callback(record.write, scene, before)
-        return record.write(scene, last)
+    def kept(groups: tuple[tuple[Name, bytes], ...]) -> Outcome[None]:
+        value = last, dict(groups)
 
-    return last_look(effects).bind(kept)
+        def stored_before(before: tuple[LastLook, dict[Name, bytes]] | None) -> Outcome[None]:
+            if before == value or (before is None and last == LastLook()):
+                return Ok(None)
+            if before is None:
+                scope.callback(record.remove, scene)
+            else:
+                scope.callback(record.write, scene, before)
+            return record.write(scene, value)
+
+        return record.read(scene).bind(lambda held: stored_before(held.to_optional()))
+
+    return _groups(effects, last, scope).bind(kept)
 
 
-def _last_look(effects: SceneEffects, /) -> RecordProperty[LastLook]:
-    return RecordProperty.of(effects.namespace, "last_look", msgspec.msgpack.Decoder(LastLook))
+def _groups(effects: SceneEffects, last: LastLook | None = None, scope: ExitStack | None = None, /) -> Outcome[tuple[tuple[Name, bytes], ...]]:
+    """Reads group identities, assigning them only when a scene takes a look. A scene copy carries the same marks on its own groups."""
+    record = RecordProperty.of(effects.namespace, "look_effect", msgspec.msgpack.Decoder(bytes))
+    wanted = None if last is None else {*last.brought, *last.aside}
+
+    def marked(tree: bpy.types.NodeTree, name: Name) -> Outcome[tuple[Name, bytes]]:
+        def given() -> Outcome[bytes]:
+            if not tree.is_editable:
+                return Ok(content_hash(LastLook, IdName.of(tree)))
+            if scope is None:
+                return Ok(b"")
+            mark = uuid4().bytes
+            scope.callback(record.remove, tree)
+            return record.write(tree, mark).map(lambda _: mark)
+
+        return record.read(tree).bind(lambda held: held.map(Ok).default_with(given)).map(lambda mark: (name, mark))
+
+    return accumulated(held.group.bind(partial(marked, name=held.owner.name)) for held in effects.entries() if wanted is None or held.owner.name in wanted)
+
+
+def _last_look(effects: SceneEffects, /) -> RecordProperty[tuple[LastLook, dict[Name, bytes]]]:
+    return RecordProperty.of(effects.namespace, "last_look", msgspec.msgpack.Decoder(tuple[LastLook, dict[Name, bytes]]))
 
 
 def stack_of(content: Finish, /) -> LayerStack:
