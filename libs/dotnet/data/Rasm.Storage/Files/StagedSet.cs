@@ -56,6 +56,10 @@ public sealed record StagedSet(Guid StageId, string StagePrefix, Seq<StageEntry>
     public static Operation<Seq<StagedSet>> Recover(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when = default, Option<Guid> stage = default)
         => new StageRequest.Recover(prefix, staleAfter, when, stage).Every;
 
+    [Description("Finishes the set where a stop cut it off, and answers receipts of its files that hold what was written. Fewer than its entries means that some were never written, or have changed since")]
+    public IO<Seq<FileReceipt>> Settled(Store store, Option<Precondition> when = default)
+        => store.Run(Recover(when)).Bind(recovered => FileReceipt.Standing(store, recovered.IfNone(this).Receipts));
+
     // --- [PUBLICATION]
 
     [Description("Writes, seals and commits a set. The checkpoint gets it before the first file and again once it is sealed, for Recover after a stop")]
