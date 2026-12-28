@@ -100,10 +100,10 @@ public sealed record FormGuides : IDomains<FormGuides> {
 
     private static Fin<LiquifyStroke> Within(LiquifyStroke stroke, EffectContext context)
         => context.Window.Match<Fin<LiquifyStroke>>(
-            None: () => stroke,
             Some: window => ShortSideLength.Of(stroke.Radius.Pixels(window.Extent), context.Extent).Map(radius => stroke with {
                 Center = (window.Extent.Point(stroke.Center) - new Vector2(window.Origin.X, window.Origin.Y)) / new Vector2(context.Extent.Width, context.Extent.Height),
                 Travel = stroke.Travel * ((float)window.Extent.ShortSide / context.Extent.ShortSide),
                 Radius = radius,
-            }));
+            }),
+            None: () => stroke);
 }
