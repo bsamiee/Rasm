@@ -330,14 +330,21 @@ public sealed class PassEncoder : IDisposable {
             from completed in Completed(stream).Uninterrupted
             select completed).Bracket();
 
-    public IO<Unit> Capture(FilmProcess process, IMTLTexture radiantExposure, IMTLTexture layers)
-        => from film in IO.lift(process.Admitted())
-           from supported in IO.lift(() => Fault.Unless(radiantExposure.Supports(Device, MTLTextureUsage.ShaderRead, MTLTextureType.k2DArray)
-               && layers.Supports(Device, MTLTextureUsage.ShaderWrite) && !radiantExposure.SharesStorage(layers), ImagingReason.Unsupported, radiantExposure))
-           from aligned in IO.lift(() => Fault.Unless((radiantExposure.Width, radiantExposure.Height, radiantExposure.ArrayLength)
-               == (layers.Width, layers.Height, MediaTypes.film_illuminant_samples), MetalReason.Mismatch, radiantExposure))
-           let parameters = Parameters.Of(film.Parameters(Gamut.StandardRgb.Parameters()))
-           from captured in Dispatch(parameters.Called("film_spectral_capture", MediaTypes.film_illuminant_samples), [layers], [Some(radiantExposure)])
+    public IO<Unit> Capture(FilmProcess process, FilmCapture capture, IMTLTexture slices, IMTLTexture layers, Option<IMTLTexture> held = default)
+        => from table in IO.lift(process.Table(Gamut.StandardRgb))
+           from supported in IO.lift(() => Fault.Unless(slices.Supports(Device, MTLTextureUsage.ShaderRead, MTLTextureType.k2DArray)
+               && held.ForAll(prior => prior.Supports(Device, MTLTextureUsage.ShaderRead) && !prior.SharesStorage(layers))
+               && layers.Supports(Device, MTLTextureUsage.ShaderWrite) && !slices.SharesStorage(layers), ImagingReason.Unsupported, slices))
+           from aligned in IO.lift(() => Fault.Unless(Seq(slices).Concat(held).ForAll(read => (read.Width, read.Height) == (layers.Width, layers.Height)), MetalReason.Mismatch, slices))
+           let exposure = Parameters.Of(new Film_exposure {
+               light = capture.Holding.Map(reflectance: film_light_code.reflectance, radiance: film_light_code.radiance),
+               shortest = (float)capture.Shortest.Micrometers, interval = (float)capture.Interval.Micrometers, flicker = capture.Flicker,
+           }).Called("imaging_film_exposure", (long)slices.ArrayLength)
+           from captured in (from stream in use(Opened())
+                             from prepared in Encoded(stream, None, table, None, None, [])
+                             from issued in exposure.Encode(stream, layers, [None, Some(slices), held, Some(prepared)])
+                             from completed in Completed(stream).Uninterrupted
+                             select completed).Bracket()
            select captured;
 
     public IO<Unit> HeightNormals(IMTLTexture heights, Vector2 texelSizeInMeters, IMTLTexture destination, Option<(WrapMode Across, WrapMode Down)> edges = default)
@@ -404,7 +411,7 @@ public sealed class PassEncoder : IDisposable {
                 let found = Offsets(new Span<uint>((void*)ranks.Contents, threads))
                 from stored in CommandStream.Shared(Device, nuint.Max(1u, found) * (nuint)sizeof(population_element))
                 from draw in CommandStream.Shared(Device, (nuint)sizeof(population_draw))
-                from prepared in IO.lift(() => ignore(*(population_draw*)draw.Contents = new population_draw { capacity = found }))
+                from prepared in IO.lift(() => ignore(*(population_draw*)draw.Contents = new population_draw { count = found, capacity = found }))
                 from written in Run("population_emit", new MTLSize(tiles, tiles, strata), units, [(stored, 0u), (draw, 2u), (ranks, 3u)])
                 from parted in emission is { clearance: 0f, contact: 0f } || found is 0u
                     ? IO.pure(unit) : Run("population_part", new MTLSize((nint)found, 1, 1), neighbors, [(stored, 0u), (draw, 2u)])

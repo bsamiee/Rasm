@@ -50,6 +50,7 @@ public closed record ImageFilter {
     }
     public sealed record Film(PixelPass Table, Tone.FilmFrame Frame, PixelExtent Extent) : ImageFilter {
         public bool Printed { get; init; }
+        public float Enlargement { get; init; } = 1f;
         public Point Origin { get; init; }
         public Tone.FilmExposureSource Exposure { get; init; } = new Tone.FilmExposureSource.Scene();
         public ColorEncoding Output { get; init; } = ColorMetadata.LinearSrgb.Encoding;

@@ -18,38 +18,58 @@ namespace Rasm.Metal.Passes;
 internal static class Films {
     // --- [RECORDS]
 
-    internal static Fin<Work> Table(ProceduralField.FilmTable table) {
-        Parameters process = Parameters.Of(table.Process.Parameters(table.Working.Parameters()));
-        return table.Process.Laboratory.Match(
-            Some: lab => from scene in Spectrum(lab.SceneSpectrum)
-                         from printer in Spectrum(lab.PrinterSpectrum)
-                         from projector in Spectrum(lab.ProjectorSpectrum)
-                         let settings = new Film_lab { scene = scene, printer = printer, projector = projector, camera = Stage(lab.Camera), print = Stage(lab.Print) }
-                         select (Work)new Work.Kernel(process.Called("film_lab_tables", 1L << 14) with { Companion = Parameters.Of(settings).Bytes }),
-            None: () => new Work.Kernel(process.Called("film_tables", 1L << 14)));
-    }
+    internal static Fin<Work> Table(ProceduralField.FilmTable table)
+        => Tables(table.Process, table.Working.Parameters()).Map<Work>(static settings => new Work.Kernel(Parameters.Of(settings).Called("imaging_film_table", 1L << 14)));
 
-    private static Fin<Film_illuminant> Spectrum(Seq<float> samples)
-        => samples.IsEmpty ? default(Film_illuminant) :
-            Fault.Unless(samples.Count == (int)MediaTypes.film_illuminant_samples && samples.ForAll(static sample => float.IsFinite(sample) && sample >= 0f)
-                && samples.Exists(static sample => sample > 0f), ImagingReason.Range, samples.Count).Map(_ => {
-                    Film_illuminant spectrum = new() { measured = 1u };
-                    samples.AsSpan().CopyTo(spectrum.power);
-                    return spectrum;
-                });
+    private static Fin<Film_tables> Tables(FilmProcess process, metal_working_gamut working)
+        => from scene in Spectrum(process.SceneSpectrum)
+           from printer in Spectrum(process.PrinterSpectrum)
+           from projector in Spectrum(process.ProjectorSpectrum)
+           select new Film_tables {
+               camera = new Film_stage {
+                   stock = process.Camera.Code(), crystals = process.Crystals.Code(), halation = process.Halation.Code(), crystal_size = process.CrystalSize, halation_size = process.HalationSize,
+                   lamp = new Film_lamp { temperature = Kelvins(process.Illuminant), spectrum = scene }, stops = process.Exposure, seconds = Seconds(process.ExposureTime),
+                   flash = process.Flash, backing = process.Backing, process = Development(process.Negative),
+               },
+               print = new Film_stage {
+                   stock = process.Print.Code(), crystal_size = 1f, halation_size = 1f, lamp = new Film_lamp { spectrum = printer }, stops = process.PrintExposure,
+                   seconds = Seconds(process.PrintTime), flash = process.PrintFlash, backing = 1f, process = Development(process.Positive),
+               },
+               printing = new Film_printing { points = process.PrinterPoints, timing = process.Timing, tracking = process.Tracking, grade = process.Grade, enlargement = process.Enlargement },
+               projection = new Film_projection {
+                   lamp = new Film_lamp { temperature = Kelvins(process.Lamp), spectrum = projector }, adaptation = process.Adaptation, stops = process.Projection, flare = process.Flare,
+                   lens = (float)process.Lens.Micrometers,
+               },
+               working = working,
+           };
 
-    private static Film_lab_stage Stage(FilmLabStage stage) => new() {
-        exposure_seconds = (float)stage.Exposure.TotalSeconds, exposure_reference = (float)stage.ReferenceExposure.TotalSeconds, reciprocity = stage.Reciprocity,
-        development_seconds = (float)stage.Development.TotalSeconds, development_reference = (float)stage.ReferenceDevelopment.TotalSeconds,
-        temperature = (float)stage.Temperature.Kelvins, temperature_reference = (float)stage.ReferenceTemperature.Kelvins,
-        activation_over_gas_constant = stage.ActivationOverGasConstant, agitation = stage.Agitation,
+    private static Film_process Development(FilmDevelopment development) => new() {
+        image = development.Image.Map(static image => image.Map(exposed: film_image_code.exposed, unexposed: film_image_code.unexposed)).IfNone(film_image_code.published),
+        push = development.Push, seconds = Seconds(development.Time), temperature = Kelvins(development.Temperature), agitation = development.Agitation, inhibition = development.Inhibition,
+        retained_silver = development.RetainedSilver, tint = development.Tint, tone = development.Tone,
     };
+
+    private static float Seconds(Option<NodaTime.Duration> duration) => duration.Map(static held => (float)held.TotalSeconds).IfNone(0f);
+
+    private static float Kelvins(Option<UnitsNet.Temperature> temperature) => temperature.Map(static held => (float)held.Kelvins).IfNone(0f);
+
+    private static Fin<Film_spectrum> Spectrum(Option<FilmSpectrum> measured)
+        => measured.Match(None: static () => default(Film_spectrum), Some: static held =>
+            Fault.Unless(held.Values.Count is > 1 and <= (int)MediaTypes.film_spectrum_limit && held.Values.ForAll(static sample => float.IsFinite(sample) && sample >= 0f)
+                && held.Values.Exists(static sample => sample > 0f), ImagingReason.Range, held.Values.Count).Map(_ => {
+                    Film_spectrum spectrum = new() { shortest = (float)held.Shortest.Micrometers, interval = (float)held.Interval.Micrometers, count = (uint)held.Values.Count };
+                    held.Values.AsSpan().CopyTo(spectrum.values);
+                    return spectrum;
+                }));
 
     internal static Parameters Grained(PositionalOperation.PictureGrain grain)
         => Parameters.Of(bind => new Picture_grain {
             scan = grain.Scan.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), stock = grain.Stock.Code(), chroma = grain.Chroma,
             grain = new Film_grain {
-                format = new Film_format { pixel = (float)grain.Pixel.Micrometers, stage = film_stage_code.camera }, origin = grain.Origin.Parameters(), seed = grain.Seed.Parameters(), amount = grain.Amount,
+                frame = new Film_frame {
+                    stage = film_stage_code.camera, index = unchecked((int)grain.Seed.Draw), reel = unchecked((uint)grain.Seed.Seed), pixel = (float)grain.Pixel.Micrometers, origin = grain.Origin.Parameters(),
+                },
+                amount = grain.Amount,
             },
         });
 
@@ -98,93 +118,103 @@ internal static class Films {
 
         private film_stage_code Shown => Film.Printed ? film_stage_code.print : film_stage_code.camera;
 
+        private Film_frame Frame(film_stage_code stage) {
+            float enlargement = stage == film_stage_code.print ? Film.Enlargement : 1f;
+            return new() {
+                gauge = new Film_gauge { picture = enlargement * Size(Film.Frame, Film.Extent), pitch = enlargement * (float)Film.Frame.Pitch.Micrometers, rate = Film.Frame.Rate },
+                stage = stage, index = Film.Frame.Index, reel = unchecked((uint)Film.Frame.Seed), pixel = enlargement * Format(Film.Frame, Film.Extent, stage).pixel,
+                origin = Film.Origin.Parameters(),
+            };
+        }
+
         internal IO<Unit> Projected()
             => (from stops in IO.pure(Film.Frame.Flicker * HashSeed.Of<FilmFrame>(Film.Frame.Seed, (uint)Film.Frame.Index).Swing)
-                from light in Plane(stops > 0f ? MPSImageFeatureChannelFormat.Float32 : MPSImageFeatureChannelFormat.Float16)
+                from light in Plane()
                 from exposed in Exposed(stops, light)
                 from projected in (Stage(film_stage_code.camera, Film.Frame.CameraGrain, Film.Frame.CameraWear)
                         + (Film.Printed
-                            ? Seq<Func<MPSImage, MPSImage, IO<Unit>>>((dyes, paper) => Run(Parameters.NoArguments.Called("film_printing"), paper, dyes))
+                            ? Seq<Func<MPSImage, MPSImage, IO<Unit>>>((dyes, paper) => RunSlots(Parameters.NoArguments.Called("imaging_film_printing"), paper, [Some(dyes), None]))
                                 + Stage(film_stage_code.print, Film.Frame.PrintGrain, Film.Frame.PrintWear)
                             : [])
-                        + Seq<Func<MPSImage, MPSImage, IO<Unit>>>((dyes, screen) => Run(Formatted("film_projection", Shown), screen, dyes)))
+                        + Seq<Func<MPSImage, MPSImage, IO<Unit>>>(
+                            (dyes, passed) => Run(Placed("imaging_film_transmission", Shown), passed, dyes),
+                            (passed, screen) => Run(Placed("imaging_film_projection", Shown), screen, passed)))
                     .FoldM(light, (held, step) => Target.Scope.Chain(Target.Extent, held, (prior, next) => step(prior, next), MPSImageFeatureChannelFormat.Float16))
                 from focus in Plane()
                 from focused in Spread(projected, focus, film_spread_code.lens, Shown)
-                from covered in Target.Scope.Dispatch("film_coverage", Target.Destination, [focus, Target.Source])
-                select covered).Bracket();
+                from finished in Run(Parameters.Of(new Film_finish { color = Film.Frame.Color }).Called("imaging_film_finish"), Target.Destination, focus, Target.Source)
+                select finished).Bracket();
 
         private IO<Unit> Exposed(float stops, MPSImage output) {
-            Parameters exposure = Parameters.Of(new Film_exposure { flicker = stops });
             return Film.Exposure switch {
-                FilmExposureSource.Scene => Run(exposure.Called("film_exposure"), output, Target.Source),
-                FilmExposureSource.IntegratedLayers => Run(exposure.Called("film_layer_exposure"), output, Target.Source),
-                FilmExposureSource.SceneWithLeak leak => Target.Read(leak.IntegratedLayerLeak)
-                    .Bind(image => Run(exposure.Called("film_exposure_with_leak"), output, Target.Source, image)),
+                FilmExposureSource.Scene => Lit(film_light_code.color, None),
+                FilmExposureSource.IntegratedLayers => Lit(film_light_code.layers, None),
+                FilmExposureSource.SceneWithLeak leak => Target.Read(leak.IntegratedLayerLeak).Bind(image => Lit(film_light_code.color, Some(image))),
             };
+
+            IO<Unit> Lit(film_light_code light, Option<MPSImage> held)
+                => RunSlots(Parameters.Of(new Film_exposure { light = light, flicker = stops }).Called("imaging_film_exposure"), output, [Some(Target.Source), None, held]);
         }
 
         // --- [STAGES]
 
         private Seq<Func<MPSImage, MPSImage, IO<Unit>>> Stage(film_stage_code stage, Vector3 grain, Option<FilmWear> wear)
-            => Seq<Func<MPSImage, MPSImage, IO<Unit>>>((light, dyes) => Developed(light, dyes, stage))
-                + (grain == Vector3.Zero ? [] : Seq<Func<MPSImage, MPSImage, IO<Unit>>>((dyes, grained) => Grained(dyes, grained, grain, stage)))
+            => Seq<Func<MPSImage, MPSImage, IO<Unit>>>((light, image) => Developed(light, image, stage), (image, dyes) => Dyed(image, dyes, grain, stage))
                 + wear.ToSeq().Map<Func<MPSImage, MPSImage, IO<Unit>>>(held => (dyes, worn) => IO.lift(Worn(held)).Bind(units => Run(
                     Marked(Damage(held, Film.Frame, Film.Extent, Film.Origin, stage), held, Film.Frame, stage).Called(PixelKernel.DefaultEntry<Film_damage>(), units), worn, dyes)));
 
-        private IO<Unit> Developed(MPSImage light, MPSImage dyes, film_stage_code stage)
-            => (from soft in Plane(light.FeatureChannelFormat)
+        private IO<Unit> Developed(MPSImage light, MPSImage image, film_stage_code stage)
+            => (from soft in Plane()
                 from softened in Spread(light, soft, film_spread_code.light, stage)
                 from halo in Halo(light, stage)
                 from inhibitor in Plane()
                 from inhibited in (from formed in Plane()
-                                   from released in Run(Formatted("film_inhibition", stage), formed, soft)
+                                   from released in Run(Placed("imaging_film_inhibition", stage), formed, soft)
                                    from spread in Spread(formed, inhibitor, film_spread_code.inhibitor, stage)
                                    select spread).Bracket()
-                from developed in Run(Formatted("film_dyes", stage), dyes, soft, halo, inhibitor)
+                from developed in Run(Placed("imaging_film_development", stage), image, soft, halo, inhibitor)
                 select developed).Bracket();
 
-        private IO<Unit> Grained(MPSImage dyes, MPSImage grained, Vector3 amount, film_stage_code stage)
-            => (from crystals in Seq(0, 1, 2).MapM(_ => Plane())
-                from drawn in Run(KernelPrograms.Kernel(new Film_grain {
-                    format = Format(Film.Frame, Film.Extent, stage), origin = Film.Origin.Parameters(), amount = amount,
-                    seed = HashSeed.Of<FilmFrame>(Film.Frame.Seed, 2u * (uint)Film.Frame.Index + (uint)stage).Parameters(),
-                }, 16L), crystals, dyes)
-                from clouds in Seq(0, 1, 2).MapM(_ => Plane())
-                from spread in Run(Formatted("film_clouds", stage, 9L), clouds, [.. crystals])
-                from joined in Run(Formatted("film_image", stage, 9L), grained, [dyes, .. clouds])
-                select joined).Bracket();
+        private IO<Unit> Dyed(MPSImage image, MPSImage dyes, Vector3 amount, film_stage_code stage)
+            => amount == Vector3.Zero
+                ? RunSlots(Placed("imaging_film_dyes", stage), dyes, [Some(image), None, None, None])
+                : (from crystals in Seq(0, 1, 2).MapM(_ => Plane())
+                   from drawn in Run(Parameters.Of(new Film_grain { frame = Frame(stage), amount = amount }).Called("imaging_film_grain", 40L), crystals, image)
+                   from clouds in Seq(0, 1, 2).MapM(_ => Plane())
+                   from spread in Run(Placed("imaging_film_clouds", stage, 9L), clouds, [.. crystals])
+                   from joined in Run(Placed("imaging_film_dyes", stage, 9L), dyes, [image, .. clouds])
+                   select joined).Bracket();
 
         // --- [LIGHT]
 
         private IO<Unit> Spread(MPSImage light, MPSImage output, film_spread_code cause, film_stage_code stage) {
-            Film_spread across = new() { format = Format(Film.Frame, Film.Extent, stage), cause = cause };
-            return (from middle in Plane(light.FeatureChannelFormat)
-                    from first in Run(across, middle, light)
-                    from second in Run(across with { vertical = 1u }, output, middle)
+            Film_spread across = new() { frame = Frame(stage), cause = cause };
+            return (from middle in Plane()
+                    from first in Run(Parameters.Of(across).Called("imaging_film_spread"), middle, light)
+                    from second in Run(Parameters.Of(across with { vertical = 1u }).Called("imaging_film_spread"), output, middle)
                     select second).Bracket();
         }
 
         private IO<MPSImage> Halo(MPSImage light, film_stage_code stage) {
-            Film_format format = Format(Film.Frame, Film.Extent, stage);
-            int halvings = int.Max((int)float.Floor(float.Log2(LongestTexel / format.pixel)), 0);
+            Film_frame frame = Frame(stage);
+            int halvings = int.Max((int)float.Floor(float.Log2(LongestTexel / frame.pixel)), 0);
             return from pyramid in Resampling.Pyramid(Target.Extent, light, int.Min(halvings, int.Log2(Target.Extent.Width)), int.Min(halvings, int.Log2(Target.Extent.Height)), (image, size, _) =>
-                       from coarse in Target.Scope.Scratch(size, format: light.FeatureChannelFormat)
-                       from halved in Target.Scope.Dispatch("film_reduction", coarse, [image], 4L)
+                       from coarse in Target.Scope.Scratch(size, format: MPSImageFeatureChannelFormat.Float16)
+                       from halved in Target.Scope.Dispatch("imaging_film_reduction", coarse, [image], 4L)
                        select (MPSImage)coarse)
                    let smallest = pyramid[^1]
-                   from halo in Target.Scope.Scratch(smallest.Extent, format: light.FeatureChannelFormat)
-                   from spread in Run(Parameters.Of(format with { pixel = format.pixel * Target.Extent.Width / smallest.Extent.Width }).Called("film_halation", 128L), halo, smallest.Image)
+                   from halo in Target.Scope.Scratch(smallest.Extent, format: MPSImageFeatureChannelFormat.Float16)
+                   from spread in Run(Parameters.Of(frame with { pixel = frame.pixel * Target.Extent.Width / smallest.Extent.Width }).Called("imaging_film_halation", 128L), halo, smallest.Image)
                    select (MPSImage)halo;
         }
 
         // --- [DISPATCHES]
 
-        private IO<MPSTemporaryImage> Plane(MPSImageFeatureChannelFormat format = MPSImageFeatureChannelFormat.Float16) => Target.Scope.Scratch(Target.Extent, format: format);
+        private IO<MPSTemporaryImage> Plane() => Target.Scope.Scratch(Target.Extent, format: MPSImageFeatureChannelFormat.Float16);
 
-        private KernelDispatch Formatted(string entry, film_stage_code stage, long taps = 1L) => Parameters.Of(Format(Film.Frame, Film.Extent, stage)).Called(entry, taps);
+        private KernelDispatch Placed(string entry, film_stage_code stage, long taps = 1L) => Parameters.Of(Frame(stage)).Called(entry, taps);
 
-        private IO<Unit> Run<T>(T record, MPSImage output, MPSImage input) where T : unmanaged => Run(KernelPrograms.Kernel(record), output, input);
+        private IO<Unit> RunSlots(KernelDispatch dispatch, MPSImage output, Seq<Option<MPSImage>> inputs) => Target.Scope.DispatchSlots(dispatch, output, inputs.Add(Some(Table)));
 
         private IO<Unit> Run(KernelDispatch dispatch, MPSImage output, params Seq<MPSImage> inputs) => Target.Scope.Dispatch(dispatch, output, inputs.Add(Table));
 

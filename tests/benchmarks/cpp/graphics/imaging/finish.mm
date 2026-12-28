@@ -101,7 +101,7 @@ auto film_grain(const Compute_harness& harness, const benchmark::State& state) -
                     step("picture_grain",
                         Picture_grain{
                             .scan = table_handle(draws),
-                            .grain = {.format = {.pixel = 6.5F, .stage = film_stage_code_camera}, .origin = {}, .seed = default_seed(0U), .amount = {.x = 1.0F, .y = 1.0F, .z = 1.0F}},
+                            .grain = {.frame = {.gauge = film_gauge_super35, .stage = film_stage_code_camera, .index = 0, .reel = 0U, .pixel = 6.5F, .origin = {}}, .amount = {.x = 1.0F, .y = 1.0F, .z = 1.0F}},
                             .stock = film_stock_code_vision3_250d,
                             .chroma = 1.0F
                         },
