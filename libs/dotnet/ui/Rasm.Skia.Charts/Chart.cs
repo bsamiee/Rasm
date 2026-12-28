@@ -10,6 +10,7 @@ using Rasm.Skia.Figures;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
+using Rasm.Traversals;
 using SkiaSharp;
 
 namespace Rasm.Skia.Charts;
@@ -60,9 +61,9 @@ public sealed partial class Stacking {
     private static Seq<Figure> Placed(Seq<Layer> layers, bool normalized) {
         double[] levels = new double[layers.Head.Map(static layer => layer.Values.Items.Length).IfNone(0)];
         double[] shares = [.. levels.Select((_, at) => normalized && layers.Sum(layer => Math.Abs(Finite(layer.Values.Items[at]))) is > 0d and var total ? total : 1d)];
-        return layers.Zip(layers.Scan((Above: levels, Below: levels), static (held, layer) => (
+        return layers.Offsets((Above: levels, Below: levels), static (held, layer) => (
                 [.. held.Above.Zip(layer.Values.Items, static (level, value) => level + double.Max(0d, Finite(value)))],
-                [.. held.Below.Zip(layer.Values.Items, static (level, value) => level + double.Min(0d, Finite(value)))])), (layer, held) => {
+                [.. held.Below.Zip(layer.Values.Items, static (level, value) => level + double.Min(0d, Finite(value)))]), (layer, held) => {
                     double[] lower = [.. layer.Values.Items.Select((value, at) => (value < 0f ? held.Below : held.Above)[at])];
                     return layer.Rebuilt(Samples.Of(lower.Select((level, at) => level / shares[at])),
                         Samples.Of(lower.Select((level, at) => (level + layer.Values.Items[at]) / shares[at])));
@@ -150,7 +151,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
     public new Fin<PlotPlane> Fitted => Fit.Map(static fit => fit.Plane);
 
     public Fin<Seq<(Series Series, PlotFrame Frame, uint Ordinal, Option<ColorAxis> Color)>> Plots(QuantityFormat format, SKSize room)
-        => Fit.Map(fit => new ChartDrawing(this, format, fit.Plane, fit.Series, room).Plots(room));
+        => Fit.Map(fit => new ChartDrawing(this, format, fit.Plane, fit.Series, room).Plots);
 
     internal Selection Visible => Shown.Bind(static shown => shown.Value)
         .IfNone(() => new Selection.Many(Series.Filter(static held => held.Visible).Map(static held => held.Key).Distinct().Strict()));

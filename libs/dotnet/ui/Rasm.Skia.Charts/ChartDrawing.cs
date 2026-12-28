@@ -21,12 +21,12 @@ namespace Rasm.Skia.Charts;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class ChartDrawing {
-    private sealed record Layer(Series Series, uint Ordinal, bool Shown, PlotPlane Plane, Fin<Marks> Placed) {
+    private sealed record Layer(Series Series, uint Ordinal, bool Shown, PlotFrame Frame, Fin<Marks> Placed) {
         internal Marks Marks { get; } = Placed.IfFail(static _ => Seq<Observation>());
 
         internal Seq<Key> Keys => Marks.Traced.IsSome ? [Series.Key] : Marks.Observations.Map(static held => held.Key);
 
-        internal Figure Spoken => Marks.Traced.IfNone(() => new Figure.Points(Marks.Observations.Choose(static held => held.Center).Strict()));
+        internal Figure Spoken => field ??= Marks.Traced.IfNone(() => new Figure.Points(Marks.Observations.Choose(static held => held.Center).Strict()));
     }
 
     private readonly record struct Reading(Layer Layer, Option<Observation> Of, DataPoint Datum) {
@@ -62,14 +62,13 @@ internal sealed class ChartDrawing {
         HashMap<Key, uint> ordinals = toHashMap(toSeq(arranged.OrderBy(held => !Listed(held))).Map(static (held, index) => (held.Key, (uint)index)));
         _layers = _color.Fold(arranged, static (series, color) =>
             series.Map(held => held.Plotted.Map(figure => held.Replotted(figure.Colored(color.Axis))).IfNone(held))).Map(held => {
-                PlotPlane plane = held.Plane.Map(Following).IfNone(_plane);
-                return new Layer(held, ordinals[held.Key], chart.Shows(held, _visible), plane, held.In(Framed(plane, room)));
+                PlotFrame frame = Framed(held.Plane.Map(Following).IfNone(_plane), room);
+                return new Layer(held, ordinals[held.Key], chart.Shows(held, _visible), frame, held.In(frame));
             }).Strict();
         _shown = _layers.Filter(static layer => layer.Shown).Strict();
     }
 
-    internal Seq<(Series Series, PlotFrame Frame, uint Ordinal, Option<ColorAxis> Color)> Plots(SKSize room)
-        => _shown.Map(layer => (layer.Series, Framed(layer.Plane, room), layer.Ordinal, _color));
+    internal Seq<(Series Series, PlotFrame Frame, uint Ordinal, Option<ColorAxis> Color)> Plots => _shown.Map(layer => (layer.Series, layer.Frame, layer.Ordinal, _color));
 
     private PlotPlane Following(PlotPlane own)
         => own is PlotPlane.Cartesian ? own.Dimensions.Filter(held => _rest.Dimension(held.Along) == Some(held.Axis)).Fold(own, (plane, held) =>
@@ -99,7 +98,7 @@ internal sealed class ChartDrawing {
         Seq<AxisGuide> guides = _chart.Guides.IfNone(() => HasAxes ? _plane.Dimensions.Map(static held => new AxisGuide(held.Along)) : []);
         Seq<Positioned> interior = _chart.Backgrounds
             + Covering(Stacked().Cons(_shown.Choose(static layer => layer.Series.LabelAt.Map(at =>
-                new View.Plotted(layer.Plane, Labeled(at, new View.Text(layer.Series.Name) { Role = TypeRole.Label })).Grown()))))
+                new View.Plotted(layer.Frame.Plane, Labeled(at, new View.Text(layer.Series.Name) { Role = TypeRole.Label })).Grown()))))
             + _chart.Annotations
             + Covering(Scrubber.Needle(_chart.Playhead, _primary.Along))
             + _chart.Tools.Bind(tool => tool switch {
@@ -135,7 +134,7 @@ internal sealed class ChartDrawing {
             Bounds = _navigation.Bind(static held => held.Bounds).Bind(bounds => bounds.Dimension(_primary.Along)).Map(static bound => bound.Domain)
                 || _chart.Sequence.Bind(static held => held.DisplayRange) || Some(Primary(_rest).Axis.Domain),
         }.Stretched(_primary.Along)).ToSeq()
-            + Ruled.Filter(_ => _chart.Ruler).Map(track => new View.Plotted(track, new View.Mark(new Figure.Region()) { Inspect = false, Style = StyleRole.Track }) {
+            + Ruled.Map(track => new View.Plotted(track, new View.Mark(new Figure.Region()) { Inspect = false, Style = StyleRole.Track }) {
                 Style = StyleRole.Hud, Guides = [new AxisGuide(track.Along)],
             }.Stretched(track.Along)).ToSeq();
         Seq<View> panels = Panels(context, cursor);
@@ -165,18 +164,18 @@ internal sealed class ChartDrawing {
         View Members(Func<View, Key, View> member)
             => new View.Plotted(_plane, Covering(_layers.Filter(layer => Draws(layer.Shown, layer.Series.Key)).Map(layer => layer.Series.Placement.IsNone
                 ? Layered(layer, layer.Marks, member)
-                : new View.Adaptive(room => Layered(layer, layer.Series.In(Framed(layer.Plane, new SKSize(room.Width, room.Height))).IfFail(layer.Marks), member)).Grown()))).Grown();
+                : new View.Adaptive(room => Layered(layer, layer.Series.In(Framed(layer.Frame.Plane, new SKSize(room.Width, room.Height))).IfFail(layer.Marks), member)).Grown()))).Grown();
     }
 
     private View Layered(Layer layer, Marks marks, Func<View, Key, View> member) {
         Series series = layer.Series;
-        View plotted = new View.Plotted(layer.Plane, marks.Traced.Map(figure =>
+        View plotted = new View.Plotted(layer.Frame.Plane, marks.Traced.Map(figure =>
             States(layer, series.Key, series.Value).Map<Positioned>(states => member(Traced(layer, figure, states, series.Value) with {
                 Key = series.Key,
                 Inspect = layer.Shown,
                 Accessibility = new() { Label = series.Name },
             }, series.Key)).ToSeq()).IfNone(() => Seen(layer, marks.Observations).Bind(held => States(layer, held.Key, held.Value).ToSeq().Bind(states =>
-                new Positioned(held.Center.IfNone(layer.Plane.Center), member(Faced(layer, held, states), held.Key))
+                new Positioned(held.Center.IfNone(layer.Frame.Plane.Center), member(Faced(layer, held, states), held.Key))
                     .Cons((from label in series.Labels from at in held.Center select Labeled(at, label(held))).ToSeq()))))) {
             Style = ElementStyle.None with { Opacity = series.Opacity, States = series.Marks.States },
         }.Grown();
@@ -184,14 +183,14 @@ internal sealed class ChartDrawing {
     }
 
     private Seq<Observation> Seen(Layer layer, Seq<Observation> observations) {
-        Option<PhysicalAxis> along = layer.Plane is PlotPlane.Track track ? Some(track.Along) : None;
+        Option<PhysicalAxis> along = layer.Frame.Plane is PlotPlane.Track track ? Some(track.Along) : None;
         return layer.Series.Placement.IsSome ? observations : SpatialIndex.Cached(layer.Series, along, () => new KeyedIndex<Observation>(observations, static held => held.Key,
                 held => held.Box.Map(box => along.Map(axis => axis.Map(horizontal: new SKRect(box.Left, 0f, box.Right, 0f), vertical: new SKRect(box.Top, 0f, box.Bottom, 0f))).IfNone(box))))
             .Query(Window(), _chosen).Map(static entry => entry.Item);
 
         Option<SKRect> Window() {
-            Seq<(PhysicalAxis Along, Axis Axis)> dimensions = layer.Plane.Dimensions.Strict();
-            return layer.Plane is PlotPlane.Cartesian or PlotPlane.Track
+            Seq<(PhysicalAxis Along, Axis Axis)> dimensions = layer.Frame.Plane.Dimensions.Strict();
+            return layer.Frame.Plane is PlotPlane.Cartesian or PlotPlane.Track
                 && dimensions.ForAll(static held => !held.Axis.Periodic && held.Axis is not Axis.Continuous { Mapping.IsSome: true })
                 ? Some(dimensions.Fold(SKRect.Empty, (box, held) => {
                     (float low, float high) = held.Axis.Domain.Widened(_chart.Overscan);
@@ -273,10 +272,10 @@ internal sealed class ChartDrawing {
     private Seq<Reading> Readings(Nearest nearest)
         => _shown.Bind(layer => layer.Marks.Traced.IsSome
             ? nearest.Data.Find(layer.Series.Key).Map(datum => new Reading(layer, None, datum)).ToSeq()
-            : layer.Marks.Observations.Choose(held => nearest.Data.Find(held.Key).Map(datum => new Reading(layer, held, datum)))).Strict();
+            : layer.Marks.Observations.Choose(held => nearest.Data.Find(held.Key).Map(datum => new Reading(layer, held, datum))));
 
     private Vector2 OnPlane(Layer layer, Vector2 at, Option<Vector2> pointer)
-        => layer.Series.Plane.IsNone ? at : pointer.Filter(_ => layer.Plane.Aspect != _plane.Aspect).IfNone(() => _plane.Value(layer.Plane.ProjectedUnit(at)));
+        => layer.Series.Plane.IsNone ? at : pointer.Filter(_ => layer.Frame.Plane.Aspect != _plane.Aspect).IfNone(() => _plane.Value(layer.Frame.Plane.ProjectedUnit(at)));
 
     private View Read(Nearest nearest, bool linked)
         => _chart.Readout.Map(render => render(_plane, nearest)).IfNone(() => {
@@ -293,8 +292,8 @@ internal sealed class ChartDrawing {
         });
 
     private string Valued(Reading held)
-        => (held.Layer.Marks.Traced.Map(figure => figure.Spoken(held.Layer.Plane, held.Datum, _format)) || held.Of.Bind(static observation => observation.Value).Map(value => Written(value)))
-            .IfNone(() => held.Layer.Plane.Spoken(held.Datum.Value, _format));
+        => (held.Layer.Marks.Traced.Map(figure => figure.Spoken(held.Layer.Frame.Plane, held.Datum, _format)) || held.Of.Bind(static observation => observation.Value).Map(value => Written(value)))
+            .IfNone(() => held.Layer.Frame.Plane.Spoken(held.Datum.Value, _format));
 
     private string Written(double value) => _color.Map(color => color.Axis.Spoken((float)value, _format)).IfNone(() => _format.Write(new Notation.Number(), value));
 
@@ -318,6 +317,7 @@ internal sealed class ChartDrawing {
 
     private Option<PlotPlane.Track> Ruled {
         get {
+            if (!_chart.Ruler) return None;
             Vector2 middle = new(0.5f);
             (Vector2 start, Vector2 end) = _plane is PlotPlane.Polar
                 ? (middle, PhysicalAxis.Horizontal.With(middle, 1f)) : (_primary.Along.With(middle, 0f), _primary.Along.With(middle, 1f));
@@ -443,13 +443,13 @@ internal sealed class ChartDrawing {
     // --- [DESCRIPTION]
 
     internal Seq<(Series Series, string Summary, Option<Figure.Box> Distribution, Seq<(DataPoint Datum, Option<Key> Key, string Formatted)> Rows)> Table
-        => _shown.Map(layer => (layer.Series with { Unit = layer.Series.Unit || layer.Plane.Dimension(PhysicalAxis.Vertical).Bind(static axis => axis.Unit) },
-            layer.Spoken.Describe(layer.Series.Name, layer.Plane, _format),
+        => _shown.Map(layer => (layer.Series with { Unit = layer.Series.Unit || layer.Frame.Plane.Dimension(PhysicalAxis.Vertical).Bind(static axis => axis.Unit) },
+            layer.Spoken.Describe(layer.Series.Name, layer.Frame.Plane, _format),
             layer.Marks.Traced.IsSome ? layer.Spoken.Distribution
                 : Figure.Box.Of(0f, Samples.Of(layer.Marks.Observations.Choose(static held => held.Value))).ToOption(),
-            layer.Marks.Traced.Map(figure => figure.Tabular(layer.Plane, _format).Map(row => (row.Datum, layer.Series.Keys.At(row.Datum.Index), row.Formatted)))
+            layer.Marks.Traced.Map(figure => figure.Tabular(layer.Frame.Plane, _format).Map(row => (row.Datum, layer.Series.Keys.At(row.Datum.Index), row.Formatted)))
                 .IfNone(() => layer.Marks.Observations.Choose((index, held) => held.Center.Map(at => (new DataPoint(index, at) { Intensity = held.Value.Map(static value => (float)value) },
-                    Some(held.Key), held.Value.Map(value => Written(value)).IfNone(() => layer.Plane.Spoken(at, _format))))))
+                    Some(held.Key), held.Value.Map(value => Written(value)).IfNone(() => layer.Frame.Plane.Spoken(at, _format))))))
                 .Strict())).Strict();
 
     private ChartDescription Described(Seq<AxisGuide> guides, Option<Nearest> cursor) {
@@ -457,9 +457,9 @@ internal sealed class ChartDrawing {
             Title: guides.Filter(guide => guide.Along == held.Along && guide.Axis.IsNone).Choose(static guide => guide.Title).Head || held.Axis.Name))
             + guides.Choose(static guide => guide.Axis.Map(axis => (guide.Along, Axis: axis, Title: guide.Title || axis.Name)));
         Seq<string> notes = _shown.Map(layer => _format.Listed(
-                layer.Spoken.Describe(layer.Series.Name, layer.Plane, _format).Cons(layer.Series.Binned.Map(histogram => Counted(histogram)).IfNone([]))))
+                layer.Spoken.Describe(layer.Series.Name, layer.Frame.Plane, _format).Cons(layer.Series.Binned.Map(histogram => Counted(histogram)).IfNone([]))))
             + cursor.Bind(static held => held.Position).Map(at => s_messages.Write(_format.Culture, "Chart.Cursor", ("position", _plane.Spoken(at, _format)))).ToSeq();
-        return new(_title, axes, _shown.Map(static layer => (Label: layer.Series.Name, Figure: layer.Spoken, layer.Plane))) {
+        return new(_title, axes, _shown.Map(static layer => (Label: layer.Series.Name, Figure: layer.Spoken, layer.Frame.Plane))) {
             Summary = notes.IsEmpty ? None : string.Join("; ", notes),
         };
 

@@ -44,7 +44,7 @@ public sealed record Histogram {
         return from _ in Fault.Unless(weights.ForAll(mass => mass.Items.Length == values.Items.Length), ChartReason.Uneven, values.Items.Length)
                from cuts in edges.Match(Some: static stated => stated.Map(static edge => edge + 0f).Strict(), None: () => Cut(values, held))
                from ordered in Fault.Unless(cuts.Count > 1 && cuts.ForAll(float.IsFinite) && cuts.Zip(cuts.Tail).ForAll(static bin => bin.First < bin.Second), ChartReason.Order, cuts)
-               select new Histogram(held, cuts, Counted(values, weights, [.. cuts], held.Curve));
+               select new Histogram(held, cuts, Counted(values, weights, cuts.AsSpan(), held.Curve));
     }
 
     private static Fin<Seq<float>> Cut(Samples values, Scale scale) {
@@ -54,7 +54,7 @@ public sealed record Histogram {
             .Map(_ => DataExtent.Of(places).Breaks(1f / (float)(Math.Log2(places.Length) + 1d)).Map(place => (float)scale.Curve.Unwarped(place + start) + 0f).Strict());
     }
 
-    private static (double Weight, int Count)[] Counted(Samples values, Option<Samples> weights, float[] edges, ScaleCurve curve) {
+    private static (double Weight, int Count)[] Counted(Samples values, Option<Samples> weights, ReadOnlySpan<float> edges, ScaleCurve curve) {
         ReadOnlySpan<float> items = values.Items.AsSpan();
         ReadOnlySpan<float> mass = weights.Map(static held => held.Items).IfNone([]).AsSpan();
         (double Weight, int Count)[] totals = new (double Weight, int Count)[edges.Length + 2];
@@ -63,7 +63,7 @@ public sealed record Histogram {
             float weight = mass.IsEmpty ? 1f : mass[index];
             bool weighs = weight is >= 0f and < float.PositiveInfinity;
             int slot = weighs && double.IsFinite(curve.Warped(item))
-                ? edges.AsSpan().BinarySearch(item) switch { < 0 and var next => ~next, var exact => int.Max(1, exact) }
+                ? edges.BinarySearch(item) switch { < 0 and var next => ~next, var exact => int.Max(1, exact) }
                 : edges.Length + 1;
             totals[slot] = (totals[slot].Weight + (weighs ? weight : 0d), totals[slot].Count + 1);
         }
