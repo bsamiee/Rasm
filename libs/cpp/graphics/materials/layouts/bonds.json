@@ -40,6 +40,7 @@
         "half_bat": { "name": "half_bat" },
         "snapped_header": { "name": "snapped_header" },
         "queen_closer": { "name": "queen_closer" },
+        "king_closer": { "name": "king_closer" },
         "soldier": { "name": "soldier" },
         "sailor": { "name": "sailor" },
         "shiner": { "name": "shiner" },
@@ -76,6 +77,8 @@
         "three_quarter_bat": { "span": [0.75, 0, 0], "kind": "three_quarter_bat" },
         "quoin_header": { "base": "header", "around": [1, 0, 0] },
         "queen_closer": { "span": [0.25, 0, 0], "kind": "queen_closer" },
+        "king_closer": { "source": "Mitchell 1904, Brickwork and Masonry, p. 62 and p. 73, fig. 121, https://archive.org/details/brickworkmasonry00mitc", "span": [0.25, 0, 0], "back": [0.5, 0, 0], "kind": "king_closer" },
+        "splayed_header": { "source": "The brick beside a king closer, cut on the same splay: Mitchell 1904, Brickwork and Masonry, p. 73, fig. 121", "span": [0.5, 0, 0], "back": [0.25, 0, 0], "kind": "king_closer" },
         "squint_stretcher": { "source": "AN.1.1 to AN.1.3 for corners of 150, 135 and 120 degrees, https://bespokebrick.com/brick-education/special-shapes/", "span": [0.75, 0, 0], "around": [0.25, 0, 0], "kind": "squint" },
         "squint_header": { "source": "AN.1.1 to AN.1.3 for corners of 150, 135 and 120 degrees, https://bespokebrick.com/brick-education/special-shapes/", "span": [0.25, 0, 0], "around": [0.75, 0, 0], "kind": "squint" },
         "soldier": { "span": [0, 1, 0], "kind": "soldier" },
@@ -496,6 +499,32 @@
                 },
                 "hollow",
                 { "name": "tie", "axis": "through", "joint": "collar", "first": [{ "span": [1, 0, 0] }], "units": [{ "kind": "queen_closer" }] }
+            ]
+        },
+        "one_brick_english": {
+            "base": "english",
+            "source": "Mitchell 1904, Brickwork and Masonry, p. 73, figs 121 and 122, https://archive.org/details/brickworkmasonry00mitc, for the ending rebated: a reveal half a brick deep that stands half a brick before the jamb behind it",
+            "kinds": { "[6]": "cavity", "[7]": "king_closer" },
+            "divisions": [
+                { "base": "courses", "units": [{ "span": [0, 1, 0], "inside": "leaves" }, "heading_course"] },
+                { "base": "leaves", "units": ["stretching_leaf", { "span": [0, 0, 1], "inside": "set_back" }] },
+                "stretchers",
+                {
+                    "base": "stretchers",
+                    "name": "set_back",
+                    "endings": [
+                        { "name": "squint", "units": ["squint_stretcher"] },
+                        { "name": "rebated", "units": [{ "span": [0.5, 0, 0], "kind": "cavity" }, "stretcher", "half_bat"] }
+                    ]
+                },
+                {
+                    "base": "headers",
+                    "endings": [
+                        { "name": "squint", "units": ["squint_header", "queen_closer"] },
+                        { "name": "rebated", "units": [{ "base": "half_bat", "inside": "reveal" }, "king_closer", "splayed_header"] }
+                    ]
+                },
+                { "base": "leaves", "name": "reveal", "first": [{ "span": [0, 0, 1] }], "units": [{ "kind": "cavity" }] }
             ]
         },
         "english_one_and_half": {

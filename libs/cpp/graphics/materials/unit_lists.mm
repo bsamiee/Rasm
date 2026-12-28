@@ -373,15 +373,15 @@ auto counted(std::span<const material_set_unit> units, std::span<const material_
         };
         return summed(std::ranges::fold_left(rows | of_unit, none_yet, counted_in));
     };
-    const auto lengths = lengths_bought(
-        units | std::views::transform([](const material_set_unit& unit) static { return std::array{unit.size.x, unit.size.y, unit.depth}; }) | std::views::join | std::ranges::to<std::vector>());
+    const auto widest = [](const material_set_unit& unit) static { return std::array{unit.size.x + unit.splay.x, unit.size.y + unit.splay.y, unit.depth}; };
+    const auto lengths = lengths_bought(units | std::views::transform(widest) | std::views::join | std::ranges::to<std::vector>());
     const auto nominal = [&](float side) { return *std::ranges::prev(std::ranges::upper_bound(lengths, side, std::ranges::greater{})); };
     const auto bought = [&](auto&& faces) {
         const material_set_unit& unit = *std::ranges::begin(faces);
         const auto left = extent(unit);
         const bool parted = std::ranges::any_of(faces, [&](const material_set_unit& face) { return face.piece != unit.piece; });
-        const std::array whole{unit.size.x, unit.size.y, unit.depth};
-        const std::array sides{parted ? whole[0U] : left.length, parted ? whole[1U] : left.height, unit.piece_depth};
+        const auto whole = widest(unit);
+        const std::array sides{parted ? whole[0U] : left.length + unit.splay.x, parted ? whole[1U] : left.height + unit.splay.y, unit.piece_depth};
         const auto stock = longest_first({unit.stock.x, unit.stock.y, unit.stock.z});
         const auto own = longest_first({nominal(whole[0U]), nominal(whole[1U]), nominal(whole[2U])});
         const auto from_stock = stock[0U] > 0.0F ? sawn(whole, stock, saw).and_then([&](const Sawing&) { return sawn(sides, stock, saw); }) : std::nullopt;
