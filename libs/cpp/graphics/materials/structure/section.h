@@ -78,37 +78,6 @@ struct Outline_arc {
     }
 };
 
-struct Outline_run {
-    float2 span = float2(INFINITY, -INFINITY);
-    float2 level = 0.0F;
-    float2 steepness = 0.0F;
-    float seen = 0.0F;
-    Section_moments sum;
-
-    auto at(const float place) const -> float { return metal::mix(level.x, level.y, metal::saturate(safe_div(place - span.x, span.y - span.x))); }
-
-    auto over(const Outline_run other) const -> Outline_run {
-        const auto stacked = [&]() -> Outline_run {
-            const float2 shared(metal::max(span.x, other.span.x), metal::min(span.y, other.span.y));
-            const float middle = 0.5F * (shared.x + shared.y);
-            const bool above = other.at(middle) > at(middle);
-            const Outline_run upper = above ? other : *this;
-            const Outline_run lower = above ? *this : other;
-            const float left = 1.0F - metal::saturate((shared.y - shared.x) / lower.seen);
-            const bool2 beyond(lower.span.x<upper.span.x, lower.span.y> upper.span.y);
-            const float walls = (beyond.x ? upper.level.x - lower.at(upper.span.x) : 0.0F) + (beyond.y ? lower.at(upper.span.y) - upper.level.y : 0.0F);
-            return {
-                metal::select(upper.span, lower.span, beyond),
-                metal::select(upper.level, lower.level, beyond),
-                metal::select(upper.steepness, lower.steepness, beyond),
-                upper.seen + left * lower.seen,
-                upper.sum + lower.sum * left + Section_moments{.slope = walls}
-            };
-        };
-        return other.seen <= 0.0F ? *this : seen <= 0.0F ? other : stacked();
-    }
-};
-
 struct Listed_corners {
     const device material_corner* first;
 
@@ -162,6 +131,37 @@ struct Outline_section {
         float travelled = 0.0F;
         uint piece = 0U;
         uint passed = 0U;
+    };
+
+    struct Run {
+        float2 span = float2(INFINITY, -INFINITY);
+        float2 level = 0.0F;
+        float2 steepness = 0.0F;
+        float seen = 0.0F;
+        Section_moments sum;
+
+        auto at(const float place) const -> float { return metal::mix(level.x, level.y, metal::saturate(safe_div(place - span.x, span.y - span.x))); }
+
+        auto over(const Run other) const -> Run {
+            const auto stacked = [&]() -> Run {
+                const float2 shared(metal::max(span.x, other.span.x), metal::min(span.y, other.span.y));
+                const float middle = 0.5F * (shared.x + shared.y);
+                const bool above = other.at(middle) > at(middle);
+                const Run upper = above ? other : *this;
+                const Run lower = above ? *this : other;
+                const float left = 1.0F - metal::saturate((shared.y - shared.x) / lower.seen);
+                const bool2 beyond(lower.span.x<upper.span.x, lower.span.y> upper.span.y);
+                const float walls = (beyond.x ? upper.level.x - lower.at(upper.span.x) : 0.0F) + (beyond.y ? lower.at(upper.span.y) - upper.level.y : 0.0F);
+                return {
+                    metal::select(upper.span, lower.span, beyond),
+                    metal::select(upper.level, lower.level, beyond),
+                    metal::select(upper.steepness, lower.steepness, beyond),
+                    upper.seen + left * lower.seen,
+                    upper.sum + lower.sum * left + Section_moments{.slope = walls}
+                };
+            };
+            return other.seen <= 0.0F ? *this : seen <= 0.0F ? other : stacked();
+        }
     };
 
     static auto of(const uint count, const Corners listed, const bool doubled, const bool joined, const float period) -> Outline_section {
@@ -276,8 +276,8 @@ struct Outline_section {
 
     auto over(const float x, const float from, const float to) const -> Section_moments {
         struct Walk {
-            Outline_run run;
-            Outline_run top;
+            Run run;
+            Run top;
             float way = 0.0F;
             float wall = 0.0F;
         };
@@ -287,11 +287,11 @@ struct Outline_section {
             const auto passed = [&]() -> Walk {
                 const float way = piece.way();
                 const bool turned = held.way * way < 0.0F;
-                const Outline_run run = turned ? Outline_run{} : held.run;
+                const Run run = turned ? Run{} : held.run;
                 const Outline_arc arc = piece.arc();
                 const float near = metal::max(from, ahead);
                 const float far = metal::min(to, ahead + piece.width());
-                const auto entered = [&]() -> Outline_run {
+                const auto entered = [&]() -> Run {
                     const Section_moments first = arc.at(near - ahead);
                     const Section_moments last = arc.at(far - ahead);
                     const bool lower = near < run.span.x;
@@ -308,7 +308,7 @@ struct Outline_section {
             };
             return piece.width() > apart() ? passed() : with<&Walk::wall>(held, held.wall + (ahead > from && ahead < to ? piece.to.y - piece.from.y : 0.0F));
         });
-        const Outline_run top = walk.top.over(walk.run);
+        const Run top = walk.top.over(walk.run);
         return with<&Section_moments::bend>(top.sum, top.steepness.y - top.steepness.x) * safe_div(to - from, top.seen);
     }
 };
