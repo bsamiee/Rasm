@@ -491,11 +491,15 @@ private:
         return resource.step == stands_whole ? 1U : std::max(resource.step, 1U) << (std::max(level, 1U) - 1U);
     }
 
+    static constexpr auto framed(const scheduling_resource& resource) -> bool {
+        return (resource.kind == scheduling_resource_kind_plane || resource.kind == scheduling_resource_kind_planes) && resource.step != stands_whole;
+    }
+
     auto reads_picture(std::uint32_t made) const -> bool {
         const auto selection = selected();
         return std::ranges::any_of(std::views::zip(resources_, selection.places | std::views::drop(1)), [&](const auto& row) {
             const auto& [resource, place] = row;
-            return place != 0U && resource.source == scheduling_source_caller && resource.kind != scheduling_resource_kind_buffer && resource.role != made && resource.step != stands_whole;
+            return place != 0U && resource.source == scheduling_source_caller && resource.role != made && framed(resource);
         });
     }
 
@@ -510,7 +514,8 @@ private:
             std::ranges::for_each(
                 std::views::indices(steps_.size()) | std::views::reverse | std::views::filter([&](std::size_t index) { return selection.steps[index] != 0U; }), [&](std::size_t index) {
                     const auto& step = steps_[index];
-                    std::uint32_t decided = step.counted != 0U ? whole : 0U;
+                    const bool placed = std::ranges::any_of(arguments_of(step), [axis](const scheduling_argument& argument) { return std::span{argument.reach}[axis] != 0U; });
+                    std::uint32_t decided = step.counted != 0U && !placed ? whole : 0U;
                     touches(step, [&](std::uint32_t resource, scheduling_access access) { decided = access != scheduling_access_read ? std::max(decided, margins[resource]) : decided; });
                     std::ranges::for_each(arguments_of(step) | std::views::filter([&](const scheduling_argument& argument) {
                         return argument.resource != 0U && argument.access == scheduling_access_read && resources_[argument.resource - 1U].step != stands_whole;
@@ -523,7 +528,8 @@ private:
                             margins[argument.resource] = texels == 0U || decided == whole ? whole : std::max(margins[argument.resource], static_cast<std::uint32_t>(rounded));
                         });
                 });
-            const auto widest = std::ranges::max(margins);
+            const auto pictures = std::views::zip(resources_, margins | std::views::drop(1)) | std::views::filter([](const auto& row) static { return framed(std::get<0>(row)); });
+            const auto widest = std::ranges::fold_left(pictures | std::views::values, 0U, std::ranges::max);
             return widest == whole ? 0U : widest + 1U;
         };
         const auto aligned = std::ranges::fold_left(std::views::indices(resources_.size()) | std::views::filter(used), 1U, [&](std::uint32_t held, std::size_t index) {
@@ -708,6 +714,10 @@ auto texels(std::floating_point auto length) -> std::uint16_t {
     constexpr auto widest = std::numeric_limits<std::uint16_t>::max() - 1;
     return static_cast<std::uint16_t>(std::fmin(std::ceil(length), decltype(length){widest}));
 }
+
+constexpr auto around(std::uint16_t side) -> Reach { return {.across = side, .down = side}; }
+
+inline constexpr auto everywhere = around(std::numeric_limits<std::uint16_t>::max());
 
 // --- [REFUSALS]
 
