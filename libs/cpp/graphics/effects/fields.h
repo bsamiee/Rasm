@@ -68,8 +68,8 @@ struct Effect_fields {
     }
 
     template <uint Most>
-    [[gnu::always_inline]] auto answered(const device uchar* const chain, const float2 place, const uint first) const -> Field_answers<Most> {
-        return fields_answered<Most>(chain, effect_field_types, located(place), *this, first);
+    [[gnu::always_inline]] auto answered(const device uchar* const chain, const float2 place, const uint first, const uint size = ~0U) const -> Field_answers<Most> {
+        return fields_answered<Most>(chain, effect_field_types, located(place), *this, first, size);
     }
 };
 

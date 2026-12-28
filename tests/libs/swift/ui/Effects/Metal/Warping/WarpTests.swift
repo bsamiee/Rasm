@@ -2,6 +2,7 @@ internal import CoreGraphics
 internal import Fixtures
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
+internal import Rendering
 internal import ShadingLayout
 internal import SwiftUI
 internal import TestSupport
@@ -56,6 +57,21 @@ internal import simd
             return within - 8 * within / Float(Self.width) + 4
         }
         _ = [12, 32, 56].map { x in #expect(abs(places[x, 16].x - expected(x)) < 0.15) }
+    }
+
+    @Test func everyStepOfALongChainReadsItsOwnMask() async throws {
+        let step = Self.shift(2, share: Varying(1, follows: .linear(start: .leading, end: .trailing)))
+        let places = try await Self.places(Warp { [any WarpStep](repeating: step, count: 12) })
+        let expected = (0..<12).reduce(Float(40.5)) { place, _ in place - 2 * place / Float(Self.width) }
+        #expect(abs(places[40, 16].x - expected) < 0.2)
+    }
+
+    @Test func aNumberOfAMapFollowsAFieldAcrossThePicture() async throws {
+        var zoom = Warp_polar()
+        (zoom.center, zoom.zoom) = (SIMD2(0.5, 0.5), 1)
+        let ramp = Following(.ramp(from: .zero, to: SIMD3(1, 0, 0)), lane: .y)
+        let places = try await Self.places(Warp.Driven(zoom, following: [.varying(\.zoom, following: ramp)]))
+        #expect(abs(places[48, 16].x - (32 + 16.5 * exp2(-48.5 / Float(Self.width)))) < 0.15)
     }
 
     @Test func manyFieldsActInOneChain() async throws {

@@ -265,8 +265,8 @@ struct Effect_elements {
     [[gnu::always_inline]] auto operator()(const float2 at) const { return read(at); }
 
     template <uint Most>
-    [[gnu::always_inline]] auto rows(const float2 at) const -> Field_answers<Most> {
-        return read.template rows<Most>(at);
+    [[gnu::always_inline]] auto rows(const float2 at, const uint first = 0U, const uint size = ~0U) const -> Field_answers<Most> {
+        return read.template rows<Most>(at, first, size);
     }
 };
 
@@ -289,10 +289,10 @@ struct Followed_effect {
     }
 
     template <uint Most>
-    [[gnu::always_inline]] auto rows(const float2 place) const -> Field_answers<Most> {
+    [[gnu::always_inline]] auto rows(const float2 place, const uint first, const uint size) const -> Field_answers<Most> {
         constexpr uint row = sizeof(metal_step_header);
         if constexpr (Varied) {
-            return fields.template answered<Most>(chain, place, sizeof(effect_placement) + (sizeof(Effect) + row - 1U) / row * row);
+            return fields.template answered<Most>(chain, place, sizeof(effect_placement) + (sizeof(Effect) + row - 1U) / row * row + first, size);
         } else {
             return {};
         }

@@ -283,8 +283,8 @@ template <typename Record, typename Host, typename... Type>
 }
 
 template <uint Most, typename Host, typename... Type>
-[[gnu::always_inline]] static inline auto fields_answered(const device void* const chain, const Field_types<void, Type...> types, const Field_site at, const Host host, const uint first = 0U)
-    -> Field_answers<Most> {
+[[gnu::always_inline]] static inline auto fields_answered(
+    const device void* const chain, const Field_types<void, Type...> types, const Field_site at, const Host host, const uint first = 0U, const uint size = ~0U) -> Field_answers<Most> {
     return fields_read(chain, types, at, host, Field_answers<Most>{}, [&](const Field_answers<Most> held, const auto read, const Field_sample found) __attribute__((always_inline)) {
         const device field_follower* const following = read.followers() + read.step().own;
         return fold(Steps<field_controls_limit>(read.step().followers), held, [&](const uint index, Field_answers<Most> taken) __attribute__((always_inline)) {
@@ -293,7 +293,7 @@ template <uint Most, typename Host, typename... Type>
                 taken.rows[taken.count] = {row.answer(found), row.offset - first, row.lanes, row.scalar};
                 taken.count += 1U;
             };
-            (row.offset >= first && field_reach(row.reach) == field_reach_texel && taken.count < Most) ? kept() : void();
+            (row.offset >= first && row.offset - first < size && field_reach(row.reach) == field_reach_texel && taken.count < Most) ? kept() : void();
             return taken;
         });
     });
