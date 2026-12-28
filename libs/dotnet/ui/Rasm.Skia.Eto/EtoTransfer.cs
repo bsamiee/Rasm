@@ -9,7 +9,7 @@ using Rasm.Skia.Hosting;
 using Rasm.Skia.Interactions;
 using Wacton.Unicolour;
 
-namespace Rasm.Skia.Eto.Input;
+namespace Rasm.Skia.Eto;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
