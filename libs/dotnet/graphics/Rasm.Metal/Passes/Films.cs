@@ -186,7 +186,7 @@ internal static class Films {
         return new() {
             process = film.Process.Parameters(pass.Working), gauge = film.Gauge.Parameters(), print_gauge = film.PrintGauge.Map(static gauge => gauge.Parameters()).IfNone(default(Film_gauge)),
             exposure = exposure with { flicker = film.Flicker * FilmTypes.imaging_film_drift(negative, stream: 1u, float.Abs(negative.gauge.rate)) },
-            seconds = run.Time.TotalSeconds, first = film.First, starting = film.Starting, origin = run.Origin.Parameters(), width = (uint)run.Extent.Width, height = (uint)run.Extent.Height,
+            seconds = run.Time.TotalSeconds, first = film.First, starting = film.Starting, origin = run.Origin.Parameters(), whole = new metal_grid_origin { x = (uint)run.Extent.Width, y = (uint)run.Extent.Height },
             stop = Pinned(pins, film.Sticks.Map(static held => held.Parameters())), burn = Pinned(pins, film.Burn.Map(static held => held.Parameters())),
             finish = new Film_finish { color = film.Color }, straight = pass.Straight.Flag, camera = camera, print = print, taking = taking, showing = showing,
             leaks = pins.Of<Light_leak>(film.Leaks.Map(leak => leak.Parameters(default(Film_frame), pass.Working)).ToArray()), leak_count = (nuint)film.Leaks.Count,
