@@ -18,6 +18,7 @@
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
         <PackageReference Include="NodaTime" />
+        <PackageReference Include="PolyType" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
         <PackageReference Include="UnitsNet" />
