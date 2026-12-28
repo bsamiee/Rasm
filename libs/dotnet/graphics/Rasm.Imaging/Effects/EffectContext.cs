@@ -185,17 +185,21 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     internal int Numbered(NodaTime.Duration time) => Shot.Map(shot => PictureSequence.At(time, shot.Rate)).IfNone(0);
 
+    internal Option<Shot> Playback => Shot.Filter(shot => !shot.Unstated && Time.IsSome && shot.Contains(Number));
+
     [Description("Frame of the shot at a time, as the effect that asks finds it, with what is known of that frame")]
     public Fin<(Picture Input, EffectContext Context)> At(NodaTime.Duration time) => Ahead(Numbered(time), None).Map(static held => (held.Input, held.Context));
 
     [Description("Another frame of the shot as the effect that asks finds it, none past either end. One a shot of a stated length has and nobody rendered yet fails by its number, so no picture is finished without it")]
     internal Fin<Option<(IEffect State, Picture Input, EffectContext Context)>> Neighbor(int frame)
-        => Ahead(frame, None).Match<Fin<Option<(IEffect State, Picture Input, EffectContext Context)>>>(
-            Succ: static held => Some(held), Fail: error => frame >= 0 && Shot.Bind(static shot => shot.Frames).Exists(count => frame < count) ? error : Option<(IEffect, Picture, EffectContext)>.None);
+        => Shot.Filter(shot => shot.Contains(frame)).Match<Fin<Option<(IEffect, Picture, EffectContext)>>>(
+            Some: shot => Ahead(frame, None).Map(Some).BindFail(error => shot.Frames.IsSome ? error : Option<(IEffect, Picture, EffectContext)>.None),
+            None: static () => Option<(IEffect, Picture, EffectContext)>.None);
 
     [Description("Light of the frames before and after this one, each with the effect that asks as it is then and what is known of that frame. Fewer where the shot begins or ends, none for a still")]
     internal Fin<Seq<(IEffect State, Picture Light, EffectContext Context)>> Beside
-        => Seq(-1, 1).Filter(step => Shot.Exists(shot => shot.Key(Number + step) != shot.Key(Number))).Traverse(step => Neighbor(Number + step)).As()
+        => Playback.ToSeq().Bind(shot => Seq(Number - 1, Number + 1).Map(number => (Shot: shot, Number: number)))
+            .Traverse(at => Neighbor(at.Number).Map(found => found.Filter(_ => at.Shot.Key(at.Number) != at.Shot.Key(Number)))).As()
             .Map(static found => found.Somes().Map(static held => (held.State, held.Context.Decoded(held.Input), held.Context)).Strict());
 
     [Description("Vectors that lead from the light of this frame to that of another, with their trust")]
@@ -203,7 +207,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     [Description("Motion of a picture since the frame before, how its vectors read, and the seconds between both. None for a still")]
     internal Fin<Option<(Picture Vectors, shading_motion_field Field, float Seconds)>> Since(Picture seen, ColorEncoding encoding)
-        => Shot.Filter(_ => Time.IsSome).Traverse(shot => Neighbor(Number - 1).Map(found => {
+        => Playback.Traverse(shot => Neighbor(Number - 1).Map(found => {
             Picture before = found.Map(held => held.Input.Converted(held.Context.Encoding, encoding)).IfNone(seen);
             float seconds = (float)(1d / shot.Rate);
             return (Motion(seen, before), ShadingTypes.shading_motion_field_displacement(-seconds), seconds);
@@ -416,6 +420,8 @@ public sealed record Shot(
 
     [Description("Whether nobody stated a shot, so every frame is the picture in hand and none tells what its viewer saw before")]
     internal bool Unstated { get; init; }
+
+    internal bool Contains(int frame) => frame >= 0 && !Frames.Exists(count => frame >= count);
 }
 
 public sealed record SceneLights(Option<Vector4> Sun, HashMap<Guid, Vector4> Lights);

@@ -95,7 +95,7 @@ public sealed record Deflicker : IEffect<Deflicker> {
     public EffectNeeds Needs => new() { Time = true, Shot = true };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => context.Shot.Filter(shot => !shot.Unstated && context.Time.IsSome).Match(
+        => context.Playback.Match(
             Some: shot => Restored(input, context, shot), None: static () => Fin.Succ(Option<EffectResult>.None));
 
     private Fin<Option<EffectResult>> Restored(Picture input, EffectContext context, Shot shot) {
@@ -568,7 +568,7 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => from scene in Behind(context)
-           from shown in context.Shot.Filter(shot => Steady && context.Time.IsSome && !shot.Unstated && context.Number >= 0).Match(
+           from shown in context.Playback.Filter(_ => Steady).Match(
                Some: shot => Streamed(input, shot.Rate, context).Bind(found => found.Traverse(frame => Shown(input, frame.Settings, parts => context.Generated(frame with { Settings = parts }), scene, context)).As()),
                None: () => Parted(input, context).Bind(found => found.Traverse(settings => Shown(input, settings, parts => new Picture.Filtered(input, parts), scene, context)).As()))
            select shown.Map(static picture => (EffectResult)picture);
@@ -605,7 +605,7 @@ public sealed record Cutout : IEffect<Cutout>, IDomains<Cutout> {
     private Fin<Option<PartedFrame>> Framed(int number, (Picture Input, double Rate, Seq<UInt128> Keys, PixelExtent Passing) shot, EffectContext context)
         => from held in context.Ahead(number, None).BindFail(error => number == context.Number ? (State: (IEffect)this, shot.Input, Context: context) : error)
            from settings in ((Cutout)held.State).Parted(held.Input, held.Context)
-           let before = context.Ahead(number - 1, None).ToOption().Filter(_ => number > 0)
+           from before in context.Neighbor(number - 1)
            select settings.Map(parted => new PartedFrame(parted, held.Input) {
                Number = number,
                Key = shot.Keys[number],
