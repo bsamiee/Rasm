@@ -112,7 +112,7 @@ public sealed record FilmRun(
                Guide = guide,
            };
 
-    private static Picture Fitted(Picture drawing, PixelExtent held, PixelExtent wanted) => held == wanted ? drawing : new Picture.Filtered(drawing, new ImageFilter.Scale(wanted, Sampling.Linear));
+    private static Picture Fitted(Picture drawing, PixelExtent held, PixelExtent wanted) => held == wanted ? drawing : new Picture.Filtered(drawing, new ImageFilter.Scale(wanted, Resampling.Linear));
 }
 
 [Description("A finished picture as worn film shows it: the light that leaked in, then the age and marks of the strip, then the gate")]

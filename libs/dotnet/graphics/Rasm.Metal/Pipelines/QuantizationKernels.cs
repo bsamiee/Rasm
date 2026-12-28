@@ -56,9 +56,7 @@ internal static class QuantizationKernels {
            from entries in scope.Scratch(strip)
            from found in scope.Record(nameof(Planners.imaging_measurement_plan), pins => new imaging_measurement {
                rows = pins.Of<Imaging_measured>(new[] { Statistics.Colors(Statistics.Whole(extent), None, stored: true) with { coverage = 1u } }), row_count = 1,
-               palette = pins.Of<imaging_palette>(new[] {
-                   new imaging_palette { count = (uint)count, turns = 20u, samples = uint.CreateSaturating(count * SamplesPerColor) },
-               }),
+               palette = pins.Of<imaging_palette>(new[] { new imaging_palette { count = (uint)count, turns = 20u } }), samples = uint.CreateSaturating(count * SamplesPerColor),
            }, (imaging_measurement_role.entries, entries), [(imaging_measurement_role.picture, input)], size: extent)
            select (MPSImage)entries;
 

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using MetalPerformanceShaders;
@@ -40,13 +41,13 @@ internal static class Filtering {
     // --- [PLANNING]
 
     internal static Work Plan(Picture.Filtered pass) {
-        (Func<Target, IO<Unit>> encode, Func<PixelExtent, Fin<PixelExtent>> extent) = Program(pass.Filter);
-        return Work.Transform(pass.Input, pass.Filter, (scope, _, source, destination) => source.Colored.Bind(extent => encode(new Target(scope, source, destination, extent))),
+        (Func<Target, IO<Unit>> encode, Func<PixelExtent, Fin<PixelExtent>> extent) = Program(pass);
+        return Work.Transform(pass.Input, (pass.Input.Content, pass.Filter), (scope, _, source, destination) => source.Colored.Bind(extent => encode(new Target(scope, source, destination, extent))),
             (_, source) => extent(source), stable: pass.Filter is not (ImageFilter.Hatched { Lead.Motion.IsSome: true } or ImageFilter.Stippled { Lead.Motion.IsSome: true } or ImageFilter.Painted { Lead.Motion.IsSome: true }));
     }
 
-    private static (Func<Target, IO<Unit>> Encode, Func<PixelExtent, Fin<PixelExtent>> Extent) Program(ImageFilter filter)
-        => filter switch {
+    private static (Func<Target, IO<Unit>> Encode, Func<PixelExtent, Fin<PixelExtent>> Extent) Program(Picture.Filtered pass)
+        => pass.Filter switch {
             ImageFilter.Gaussian gaussian => Pass(target => Blur(target, gaussian)),
             ImageFilter.Correlation correlation => Pass(target => Correlate(target, [correlation], imaging_correlation_joining.sum)),
             ImageFilter.AdaptiveSharpen sharpen => Pass(target =>
@@ -64,7 +65,7 @@ internal static class Filtering {
                           from fit in Fault.Unless(region.Left >= 0 && region.Top >= 0 && region.Left <= source.Width - region.Width
                               && region.Top <= source.Height - region.Height, ImagingReason.Range, (region, source))
                           select extent),
-            ImageFilter.Scale scale => Pass(target => Resample(target, scale), _ => scale.Extent),
+            ImageFilter.Scale scale => Pass(target => Resize(target, scale, pass.Input.Content), _ => scale.Extent),
             ImageFilter.Transpose => Pass(static target => target.Scope.Encode(MPSImageEdgeMode.Zero, static device => new MPSImageTranspose(device), target.Source, target.Destination),
                 static source => source.Transposed),
             ImageFilter.CumulativeSum sum => Pass(target => IO.lift(Fault.Unless(sum.Axis is 0 or 1, ImagingReason.Range, sum.Axis)).Bind(_ =>
@@ -273,29 +274,29 @@ internal static class Filtering {
             sum = pins.Of(sum.Map(static lines => new ReadOnlyMemory<imaging_running_sum>([lines])).IfNone(default(ReadOnlyMemory<imaging_running_sum>))),
         }, (role, target.Destination), [(imaging_measurement_role.picture, target.Source)], size: target.Extent);
 
-    // --- [RESAMPLING]
+    // --- [RESIZING]
 
-    private static IO<Unit> Resample(Target target, ImageFilter.Scale scale)
-        => scale.Sampling.Switch((Target: target, scale.Extent),
-            nearest: static state => Resampled(state.Target, Sampling.Nearest),
-            linear: static state => Bilinear(state.Target.Scope, state.Target.Source, state.Target.Destination),
-            cubic: static state => Resampled(state.Target, Sampling.Cubic),
-            lanczos: static state => state.Extent.Width < state.Target.Extent.Width || state.Extent.Height < state.Target.Extent.Height
-                ? state.Target.Scope.Encode(MPSImageEdgeMode.Clamp, static d => new MPSImageLanczosScale(d), state.Target.Source, state.Target.Destination)
-                : Resampled(state.Target, Sampling.Lanczos));
+    private static IO<Unit> Resize(Target target, ImageFilter.Scale scale, PixelContent content)
+        => Resized(target.Scope, target.Source, target.Destination, new imaging_resizing {
+            region = scale.Region.Map(Statistics.Region).IfNone(default(Sample_region)), origin = scale.Window.Corner, whole = scale.Window.Size,
+            shrinking = scale.Shrinking.Parameters(), growing = scale.Growing.Parameters(), across = scale.Border.Across.Code, down = scale.Border.Down.Code,
+            pixels = new metal_pixel_encoding { encoding = content.Encoding.Map(static held => held.Stored).IfNone(default(shading_color_encoding)), alpha = content.Code() },
+            numbers = (scale.Apart || content is PixelContent.Values).Flag,
+        });
 
-    private static IO<Unit> Bilinear(CommandScope scope, MPSImage source, MPSImage destination)
-        => scope.Encode(MPSImageEdgeMode.Clamp, static device => new MPSImageBilinearScale(device), source, destination);
-
-    internal static IO<MPSImage> Bilinear(CommandScope scope, MPSImage source, PixelExtent extent)
+    [Description("Numbers a pass holds, at another size")]
+    internal static IO<MPSImage> Resized(CommandScope scope, MPSImage source, PixelExtent extent)
         => (source.Width, source.Height) == ((nuint)extent.Width, (nuint)extent.Height)
             ? IO.pure(source)
-            : from temporary in scope.Scratch(extent, (int)source.FeatureChannels)
-              from sampled in Bilinear(scope, source, temporary)
-              select (MPSImage)temporary;
+            : from held in scope.Scratch(extent, (int)source.FeatureChannels)
+              from resized in Resized(scope, source, held, new imaging_resizing {
+                  shrinking = Resampling.Linear.Parameters(), growing = Resampling.Linear.Parameters(), across = metal_wrap_mode_code.clamp, down = metal_wrap_mode_code.clamp, numbers = 1u,
+              })
+              select (MPSImage)held;
 
-    private static IO<Unit> Resampled(Target target, Sampling sampling)
-        => WarpMaps.Drawn(target.Scope, target.Source, target.Destination, new Warp { Sampler = new(sampling, WrapMode.Clamp, WrapMode.Clamp), Taps = 256 });
+    private static IO<Unit> Resized(CommandScope scope, MPSImage source, MPSImage destination, imaging_resizing stated)
+        => scope.Record(nameof(Planners.imaging_resizing_plan), _ => stated with { columns = (uint)source.Width, rows = (uint)source.Height },
+            (imaging_resizing_role.resized, destination), [(imaging_resizing_role.picture, source)]);
 
     // --- [EDGES]
 

@@ -54,7 +54,7 @@ internal static class Statistics {
 
     private static PixelExtent Strip(int width, int height) => PixelExtent.Validated(width, height).ThrowIfFail();
 
-    private static Sample_region Region(Rectangle region) => new() { left = region.Left, top = region.Top, right = region.Right, bottom = region.Bottom };
+    internal static Sample_region Region(Rectangle region) => new() { left = region.Left, top = region.Top, right = region.Right, bottom = region.Bottom };
 
     private static Fin<Rectangle> Window(UnitRect area, PixelExtent extent)
         => extent.Pixels(area) switch {
@@ -226,7 +226,7 @@ internal static class Statistics {
             from ranked in Rank(sample.Into(quantile), error, [(float)difference.Quantile], Some<MPSImage>(values))
             from table in target.Scope.Scratch(Strip(Columns, 2))
             from tabled in Tabulate(sample.Into(table), [error, error with { reading = imaging_reading.errors }], Some(reference))
-            from scaled in Filtering.Bilinear(target.Scope, values, analysis)
+            from scaled in Filtering.Resized(target.Scope, values, analysis)
             let taps = Enumerable.Repeat(1f / width, width).ToImmutableArray()
             from across in width is 1 ? IO.pure(scaled) : Weighed(target.Scope, analysis, new ImageFilter.Correlation(width, 1, taps, WrapMode.Clamp), scaled)
             from boxed in width is 1 ? IO.pure(across) : Weighed(target.Scope, analysis, new ImageFilter.Correlation(1, width, taps, WrapMode.Clamp), across)
@@ -311,7 +311,7 @@ internal static class Statistics {
         Target target = sample.Target;
         return (
             from seen in IO.lift(Fault.Unless(lighting.Depth.IsNone || lighting.Camera.IsSome, ImagingReason.Missing, nameof(lighting.Camera)))
-            from subject in sample.Within.Traverse(within => Filtering.Bilinear(target.Scope, within, target.Extent)).As()
+            from subject in sample.Within.Traverse(within => Filtering.Resized(target.Scope, within, target.Extent)).As()
             from tables in Tables(lighting).MapM(table =>
                 target.Scope.Scratch(Strip(table.Area.Width, table.Area.Height)).Map(image => (table.Role, table.Area, Image: (MPSImage)image)))
             from read in target.Scope.Record(nameof(NativeMethods.imaging_lighting_plan), _ => Parameters(lighting, sample.Working) with { region = Region(sample.Region) }, target.Extent,

@@ -83,7 +83,7 @@ public closed record Fog : IEffect<Fog> {
         => (this switch {
             { Clear: true } => Option<Picture>.None,
             Veil { Color: var color } => context.Associated([context.Working.Linear(color) with { W = Amount }])
-                .Map(texel => Some<Picture>(new Picture.Filtered(texel, new ImageFilter.Scale(context.Extent, Sampling.Nearest)))),
+                .Map(texel => Some<Picture>(new Picture.Filtered(texel, new ImageFilter.Scale(context.Extent, Resampling.Nearest)))),
             Depth depth =>
                 from valid in Fault.Unless(depth.Visibility > UnitsNet.Length.Zero && depth.Density.Value is >= 0f and <= 20f,
                     ImagingReason.Range, (depth.Visibility, depth.Density.Value))

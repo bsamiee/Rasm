@@ -54,6 +54,6 @@ public sealed record FilmGrain(
     private static Fin<(Picture Scores, PixelExtent Extent)> NormalScores(Picture scan, PixelExtent extent, double footprint)
         => PixelExtent.Validated(int.CreateSaturating(double.Ceiling(footprint)), int.CreateSaturating(double.Ceiling(extent.Height * footprint / extent.Width)))
             .Map(scaled => (Scores: (Picture)new Picture.Filtered(
-                scaled == extent ? scan : new Picture.Filtered(scan, new ImageFilter.Scale(scaled, footprint < extent.Width ? Sampling.Lanczos : Sampling.Linear)),
+                scaled == extent ? scan : new Picture.Filtered(scan, new ImageFilter.Scale(scaled, Resampling.Lanczos, Resampling.Linear)),
                 new ImageFilter.NormalScores()), Extent: scaled));
 }

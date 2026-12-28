@@ -61,7 +61,15 @@ public closed record ImageFilter {
     public sealed record AdaptiveSharpen(float Amount, float Radius, float Onset, float Ceiling, Gamut Working) : ImageFilter;
     public sealed record Dilate(int Width, int Height, ImmutableArray<float> Probe) : ImageFilter;
     public sealed record Crop(Rectangle Region) : ImageFilter;
-    public sealed record Scale(PixelExtent Extent, Sampling Sampling) : ImageFilter;
+    [Description("The picture at another size, averaged as light. An axis with fewer pixels than the picture has takes the first filter, one with more the second")]
+    public sealed record Scale(PixelExtent Extent, Resampling Shrinking, Resampling Growing) : ImageFilter {
+        public Scale(PixelExtent extent, Resampling filter) : this(extent, filter, filter) { }
+
+        [Description("Part of the picture the whole result shows. All of it when empty")] public Option<Rectangle> Region { get; init; }
+        [Description("Size of the whole result and the first pixel of this part in it, which holds the same pixels there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        [Description("What lies beyond the sides of that part")] public (WrapMode Across, WrapMode Down) Border { get; init; } = (WrapMode.Clamp, WrapMode.Clamp);
+        [Description("Averages the four lanes apart, as light that covers nothing needs. Pictures of numbers always are")] public bool Apart { get; init; }
+    }
     public sealed record Residual(Picture Reference, Picture Estimate) : ImageFilter;
     public sealed record Transpose : ImageFilter;
     public sealed record CumulativeSum(int Axis, bool Exclusive) : ImageFilter;

@@ -204,6 +204,7 @@ public closed class Picture : KernelResource {
             Filtered { Filter: ImageFilter.Photographed { Wanted: FilmRole.Transmitted or FilmRole.Projected or FilmRole.Picture, Working: var working } } =>
                 new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Linear(working))),
             Filtered { Filter: ImageFilter.Photographed } => s_values,
+            Filtered { Filter: ImageFilter.Scale or ImageFilter.Crop or ImageFilter.Transpose, Input.Content: PixelContent.Colors { Alpha: var alpha } content } when alpha == AlphaConvention.Straight => content,
             InputPass pass when pass is Filtered or Warped or Convolved or Reconstructed => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
             InputPass pass => pass.Input.Content,
         };
@@ -282,7 +283,7 @@ public sealed record PictureSequence(PixelExtent Extent, [property: Description(
         Picture cut = kept == new Size(Extent.Width, Extent.Height)
             ? whole
             : new Rasm.Imaging.Picture.Filtered(whole, new ImageFilter.Crop(new Rectangle(new Point((Extent.Width - kept.Width) / 2, (Extent.Height - kept.Height) / 2), kept)));
-        return kept == new Size(extent.Width, extent.Height) ? cut : new Rasm.Imaging.Picture.Filtered(cut, new ImageFilter.Scale(extent, Sampling.Lanczos));
+        return kept == new Size(extent.Width, extent.Height) ? cut : new Rasm.Imaging.Picture.Filtered(cut, new ImageFilter.Scale(extent, Resampling.Lanczos));
     }
 
     [Description("Names a picture without reading it")]

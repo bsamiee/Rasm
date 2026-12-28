@@ -130,7 +130,7 @@ public sealed partial record RigMatch {
     [Description("The rig of a photograph, for any renderer to measure")]
     public Reading<StudioRig> Arranged(PixelFrame photograph) {
         Picture picture = Picture.Of(photograph, ColorEncoding.LinearSrgb);
-        Picture small = new Picture.Filtered(picture, new ImageFilter.Scale(photograph.Size.Fitted(PixelExtent.Validated(256, 256).ThrowIfFail()), Sampling.Linear));
+        Picture small = new Picture.Filtered(picture, new ImageFilter.Scale(photograph.Size.Fitted(PixelExtent.Validated(256, 256).ThrowIfFail()), Resampling.Linear));
         return (picture.Read(new Measurement.Lighting()), small.Read(new Measurement.Palette(Count))).Apply((light, palette) => Arranged(light, palette)).As();
     }
 

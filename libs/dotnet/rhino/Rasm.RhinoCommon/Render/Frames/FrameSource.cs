@@ -198,11 +198,11 @@ public sealed class FrameSource : IRenderedFrame {
 
     public IO<FrameSource> Resized(PixelExtent size)
         => size == Light.Size ? IO.pure(this) :
-           from light in Scaled(Light, size, Sampling.Lanczos)
+           from light in Scaled(Light, size, Resampling.Lanczos)
            from guides in Guides.MapM(guide => Scaled(guide.Frame, size, StackRun.Sampled(guide.Role.Plane)).Map(frame => (guide.Role, frame)))
            select new FrameSource(light, guides, FrameArchive.Placed(Window, Light.Size, size), Owners);
 
-    internal static IO<PixelFrame> Scaled(PixelFrame frame, PixelExtent size, Sampling sampling)
+    internal static IO<PixelFrame> Scaled(PixelFrame frame, PixelExtent size, Resampling sampling)
         => frame.Size == size ? IO.pure(frame) : MetalRenderer.Default.Bind(renderer => renderer.Rendered(StackRun.Scaled(Picture.Of(frame), frame.Size, size, sampling), size))
             .Map(rendered => rendered.As(rendered.Content.Encoded(frame.Content.Encoding)));
 
