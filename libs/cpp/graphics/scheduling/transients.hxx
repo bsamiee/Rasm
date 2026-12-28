@@ -39,6 +39,7 @@ namespace graphics::scheduling {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Memory {
+private:
     struct Entry {
         void* _Nullable context;
         void (*release)(void*) noexcept;
@@ -51,6 +52,7 @@ struct Memory {
         }
     };
 
+public:
     id<MTLDevice> device;
     scheduling_memory host{};
 #ifdef __OBJC__

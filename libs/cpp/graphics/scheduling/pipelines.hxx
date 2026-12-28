@@ -36,8 +36,6 @@ inline constexpr auto texture_slots = 128UZ;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [COMPILED_PIPELINES]
-
 struct Slots {
     std::bitset<buffer_slots> buffers{};
     std::bitset<texture_slots> textures{};

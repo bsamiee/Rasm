@@ -777,7 +777,7 @@ auto timing_of(const Pipelines& pipelines, const Drawing& drawing) -> std::optio
 
 auto awaited(std::string_view kernel = {}) -> Work { return {.timing = std::make_shared<Timing>(), .tried = true, .kernel = kernel}; }
 
-// --- [LENDING]
+// --- [ENCODER_CAPABILITIES]
 
 template <typename... Kinds>
 constexpr auto takes = [](const Step& step) static { return step.visit<bool>([]<typename Kind>(const Kind&) static { return data::outcomes::One_of<Kind, Kinds...>; }); };
@@ -818,7 +818,7 @@ auto Workloads::learn(double elapsed, bool trial) const -> void {
     });
 }
 
-// --- [ACCESSES]
+// --- [RESOURCE_HAZARDS]
 
 auto History::follow(std::span<const Storage> accesses) -> Conflict {
     const auto strongest = [&](const Storage& later) {

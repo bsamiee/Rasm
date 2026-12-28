@@ -13,17 +13,10 @@
 
 #pragma clang assume_nonnull begin
 
-namespace {
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto record_of = [](const graphics_preset& held) static { return std::string_view{held.record}; };
-
-}
-
-// --- [INTERFACE]
-
 auto graphics_presets_read(const char* _Nullable record, const graphics_preset* _Nullable* _Nonnull presets) noexcept -> size_t {
+    static constexpr auto record_of = [](const graphics_preset& held) static { return std::string_view{held.record}; };
 #define GRAPHICS_PRESET(type, called, shown, evidence, constant) graphics_preset{.record = #type, .name = #called, .title = shown, .source = evidence, .value = &constant, .size = sizeof(constant)},
     [[clang::no_destroy]] static const auto shipped = [] static {
         std::array rows{GRAPHICS_EFFECTS_PRESETS(GRAPHICS_PRESET) GRAPHICS_IMAGING_PRESETS(GRAPHICS_PRESET) GRAPHICS_SHADING_PRESETS(GRAPHICS_PRESET) GRAPHICS_VECTOR_PRESETS(GRAPHICS_PRESET)};

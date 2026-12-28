@@ -8,20 +8,16 @@
 
 namespace graphics::scheduling {
 
-namespace {
-
-struct Walk {
-    std::uint64_t left;
-    std::uint64_t first;
-    std::uint64_t longest;
-    std::uint64_t carried;
-};
-
-}
-
-// --- [INTERFACE]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extern "C" auto scheduling_first_frame(std::uint64_t frame, std::uint64_t held, scheduling_frame_reader earlier, void* context) noexcept -> std::uint64_t {
+    struct Walk {
+        std::uint64_t left;
+        std::uint64_t first;
+        std::uint64_t longest;
+        std::uint64_t carried;
+    };
+
     const auto asked = [&](const Walk& walk) {
         const auto at = walk.left - 1U;
         std::uint64_t carried{};

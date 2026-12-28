@@ -8,7 +8,7 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 scheduling_clock* scheduling_clock_of(id<MTL4CommandQueue> queue) {
-    const SEL key = sel_registerName("schedulingUptime");
+    const SEL key = sel_registerName("schedulingClock");
     @synchronized(queue) {
         NSMutableData* const found = objc_getAssociatedObject(queue, key);
         NSMutableData* const held = found != nil ? found : [NSMutableData dataWithLength:sizeof(scheduling_clock)];
