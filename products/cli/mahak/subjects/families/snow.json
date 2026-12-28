@@ -1,9 +1,24 @@
 [
-    { "name": "dirty", "title": "Dirty Snow_12001_Poliigon", "width": 2.5, "formed": [{ "stage": "material_snow", "base": "melting" }] },
-    { "name": "footprints-cracked", "title": "Footprints On Cracked Snow_11994_Poliigon", "width": 2.5, "formed": [{ "stage": "material_snow", "base": "trodden" }] },
-    { "name": "fresh-scan", "title": "Fresh Snow_Textures", "width": 2.5, "formed": [{ "stage": "material_snow", "base": "drifted" }] },
+    {
+        "name": "dirty",
+        "title": "Dirty Snow_12001_Poliigon",
+        "width": 2.5,
+        "formed": [
+            { "stage": "material_snow", "base": "melting" },
+            { "stage": "material_thaw", "base": "mild_night" }
+        ]
+    },
+    { "name": "footprints-cracked", "title": "Footprints On Cracked Snow_11994_Poliigon", "width": 2.5, "formed": [{ "chain": "trodden_snow" }] },
+    { "name": "fresh-scan", "title": "Fresh Snow_Textures", "width": 2.5, "formed": [{ "chain": "wind_rippled_snow" }] },
     { "name": "fresh-thick", "title": "Fresh Thick Snow_11632_Poliigon", "width": 2.5, "formed": [{ "stage": "material_snow", "base": "fresh" }] },
-    { "name": "ambientcg-snow-006", "title": "Snow 006_ambientCG", "formed": [{ "stage": "material_snow", "base": "drifted" }] },
-    { "name": "polyhaven-snow-02", "title": "Snow 02_Poly Haven", "formed": [{ "stage": "material_snow", "base": "trodden", "terrain": { "tracks": { "walkers": { "lanes": { "share": 0.12 } } } } }] },
-    { "name": "tire-marks", "title": "Tire Marks On Single Lane Snow_11804_Poliigon", "width": 2.5, "formed": [{ "stage": "material_snow", "base": "driven" }] }
+    { "name": "ambientcg-snow-006", "title": "Snow 006_ambientCG", "formed": [{ "chain": "wind_rippled_snow" }] },
+    {
+        "name": "polyhaven-snow-02",
+        "title": "Snow 02_Poly Haven",
+        "formed": [
+            { "stage": "material_snow", "base": "fresh", "age": 0.006, "dirt": [0.12, 0.14, 0.19] },
+            { "stage": "material_tracks", "base": "walkers", "strength": { "base": "snow", "firm": 0.13 }, "traffic": { "lanes": { "share": 0.12 } } }
+        ]
+    },
+    { "name": "tire-marks", "title": "Tire Marks On Single Lane Snow_11804_Poliigon", "width": 2.5, "formed": [{ "chain": "driven_snow" }] }
 ]

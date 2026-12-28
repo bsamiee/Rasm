@@ -10,26 +10,8 @@
             { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.36, 0.27, 0.17] } } }, "joint": { "recess": 0.001 } }
         ]
     },
-    {
-        "name": "talavera-blue",
-        "title": "Talavera Ceramic Glossy Tile, Blue_13738_Poliigon",
-        "width": 2.5,
-        "formed": [
-            { "stage": "material_fired_clay", "base": "maiolica_tile" },
-            { "stage": "material_ceramic_glazing", "base": "interlace" },
-            { "stage": "material_pointing", "base": "tile_grout" }
-        ]
-    },
-    {
-        "name": "talavera-relief",
-        "title": "Talavera Relief Ceramic Tile_13529_Poliigon",
-        "width": 2.5,
-        "formed": [
-            { "stage": "material_fired_clay", "base": "talavera_tile" },
-            { "stage": "material_ceramic_glazing", "base": "marigold" },
-            { "stage": "material_pointing", "base": "tile_grout" }
-        ]
-    },
+    { "name": "talavera-blue", "title": "Talavera Ceramic Glossy Tile, Blue_13738_Poliigon", "width": 2.5, "formed": [{ "chain": "interlace_tile" }] },
+    { "name": "talavera-relief", "title": "Talavera Relief Ceramic Tile_13529_Poliigon", "width": 2.5, "formed": [{ "chain": "marigold_tile" }] },
     {
         "name": "fishscale-gloss",
         "title": "Fishscale Ceramic Glossy Tile_13886_Poliigon",

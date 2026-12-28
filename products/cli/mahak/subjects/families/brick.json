@@ -122,16 +122,7 @@
             { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.2, 0.18, 0.15] } } }, "joint": { "recess": 0.008 } }
         ]
     },
-    {
-        "name": "wirecut-against-arch",
-        "title": "Sandfaced Arch Pattern Brick, Yellow_12527_Poliigon",
-        "width": 2.5,
-        "missing": "Historical mismatch of wirecut brick against a sandfaced arch",
-        "formed": [
-            { "stage": "material_fired_clay", "base": "wirecut" },
-            { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.27, 0.255, 0.235] } } }, "joint": { "splay": 0.0045 } }
-        ]
-    },
+    { "name": "wirecut-against-arch", "title": "Sandfaced Arch Pattern Brick, Yellow_12527_Poliigon", "width": 2.5, "missing": "Historical mismatch of wirecut brick against a sandfaced arch", "formed": [{ "chain": "wirecut_brick" }] },
     {
         "name": "sandfaced-yellow",
         "title": "Sandfaced Arch Pattern Brick, Yellow_12527_Poliigon",
