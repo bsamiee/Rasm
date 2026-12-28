@@ -7,10 +7,6 @@
         <EmbeddedResource Include="$(NativeOutputRoot)xcode/$(InterfaceLibrary)/$(InterfaceLibrary).metallib" LogicalName="$(AssemblyName).metallib" WithCulture="false" />
     </ItemGroup>
 
-    <ItemGroup Label="Image Plans">
-        <ImagePlan Include="$(NativeSources)imaging/relief/measurement.h;$(NativeSources)imaging/relief/padding.h;$(NativeSources)imaging/relighting.h;$(NativeSources)reconstruction/frames.h" />
-    </ItemGroup>
-
     <ItemGroup Label="Image Records">
         <ImageRecord Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/motion_blur.h" MethodClassName="CameraTypes" />
         <ImageRecord Include="$(NativeSources)imaging/camera/diffraction.h" MethodClassName="StarTypes" />
@@ -19,7 +15,7 @@
         <ImageRecord Include="$(NativeSources)imaging/color/dither.h" MethodClassName="ProceduralTypes" />
         <ImageRecord Include="$(NativeSources)effects/water/surface.h" MethodClassName="WaterTypes" />
         <ImageRecord Include="$(NativeSources)imaging/color/measures.h" MethodClassName="MeasureTypes" />
-        <ImageRecord Include="$(NativeSources)imaging/relief/*.h" Exclude="@(ImagePlan)" MethodClassName="ReliefTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/relief/*.h" MethodClassName="ReliefTypes" />
         <ImageRecord Include="$(NativeSources)imaging/warping/poses.h" MethodClassName="WarpPoses" />
     </ItemGroup>
 
