@@ -17,7 +17,6 @@ from rasm.addons.operators.operator import Operator
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.scenes import use_cycles
-from rasm.datablocks.rna.structs import property_at
 from rasm.datablocks.rna.writes import write
 from rasm.materials.forming.menus import ProcessMenu
 from rasm.materials.forming.placement import control_socket, displace, place_processes, rain_on, SURFACE_CHAIN, update_processes, vary_by_object
@@ -190,7 +189,7 @@ def test_a_saved_material_keeps_its_processes_until_it_is_updated(
 
     assert settled(update_processes(material, {"studio": {"render": (after,)}})) == (node,)
     assert node.node_tree == newer.node_tree
-    assert property_at(settled(control_socket(node, "thickness")), "default_value") == pytest.approx(0.004)
+    assert settled(control_socket(node, "thickness")).path_resolve("default_value") == pytest.approx(0.004)
     assert settled(control_socket(node, "seed")).is_linked
     assert titles(material) == ["Stock", "Render"]
 
