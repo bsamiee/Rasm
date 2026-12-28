@@ -3,7 +3,6 @@ internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 internal import ReconstructionLayout
 public import Rendering
-internal import ShadingLayout
 public import simd
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

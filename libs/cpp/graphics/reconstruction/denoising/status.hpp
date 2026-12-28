@@ -7,7 +7,7 @@
 #include <string>
 #include <utility>
 
-#include "graphics/reconstruction/denoising/denoiser.h"
+#include "denoiser.h"
 #include "graphics/scheduling/outcome.hpp"
 
 namespace graphics::denoising {

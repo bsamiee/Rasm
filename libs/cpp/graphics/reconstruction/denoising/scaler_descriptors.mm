@@ -1,8 +1,8 @@
 #import <MetalFX/MTLFXSpatialScaler.h>
 #import <MetalFX/MTLFXTemporalScaler.h>
 
-#include "graphics/reconstruction/denoising/denoiser.h"
-#include "graphics/reconstruction/denoising/status.hpp"
+#include "denoiser.h"
+#include "status.hpp"
 
 using graphics::scheduling::target_of;
 
