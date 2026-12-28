@@ -67,6 +67,7 @@ internal static class EffectKernels {
                unit = surface.Paper.Unit,
                least = surface.Paper.Least,
                growth = surface.Paper.Growth,
+               steps = surface.Paper.Steps.Map(static steps => (float)steps).IfNone(float.PositiveInfinity),
                aspect = surface.Paper.Aspect,
                sharpness = surface.Paper.Sharpness,
                softness = surface.Paper.Softness,

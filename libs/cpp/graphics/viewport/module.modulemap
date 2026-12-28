@@ -4,5 +4,6 @@ module ViewportLayout {
     use ShadingLayout
     use VectorLayout
     umbrella "."
+    exclude header "view.hpp"
     export *
 }

@@ -4,17 +4,30 @@
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "view.h"
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/geometry.h"
-#include "view.h"
+#else
+#include <stddef.h>
+
+#include "graphics/scheduling/plan.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum viewport_reading : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) viewport_measure_role : uint32_t {
+    viewport_measure_role_scene MEANING("What can hide a part, as positions or as depths, whichever the part itself is given by") = viewport_surface_roles,
+    viewport_measure_role_picture MEANING("Number in red and coverage in green")
+} viewport_measure_role;
+
+typedef enum __attribute__((enum_extensibility(closed))) viewport_light_role : uint32_t {
+    viewport_light_role_picture MEANING("Light in red and coverage in green") = viewport_surface_roles
+} viewport_light_role;
+
+typedef enum __attribute__((enum_extensibility(closed))) viewport_reading : uint32_t {
     viewport_reading_angle MEANING("Radians between the normal and the axis. Without a picture of normals each flat face reads its own"),
     viewport_reading_heading MEANING("Radians the normal turns about the axis from north by the right hand, missing where it lies along the axis"),
     viewport_reading_reflection MEANING("Radians between the mirrored view and the axis"),
@@ -42,13 +55,34 @@ typedef struct viewport_light {
     uint32_t lamps PARAMETER(parameter_unit_one, 0U, metal_most_lamps, "Lamps bound");
 } viewport_light;
 
+#ifndef __METAL_VERSION__
+typedef struct viewport_lighting {
+    viewport_light light;
+    const metal_light* _Nullable lamps;
+} viewport_lighting;
+#endif
+
 static_assert(sizeof(viewport_measure) == 224U && alignof(viewport_measure) == 4U);
 static_assert(__builtin_offsetof(viewport_measure, axis) == 180U && __builtin_offsetof(viewport_measure, tolerance) == 216U);
 static_assert(sizeof(viewport_light) == 200U && alignof(viewport_light) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
+#ifndef __METAL_VERSION__
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+[[gnu::nothrow]] MEANING("Passes that read one number from each pixel of a surface, with its coverage") size_t
+    viewport_measure_plan(const viewport_measure* _Nonnull measure, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Passes that read the light a surface receives from lamps, with its coverage") size_t
+    viewport_light_plan(const viewport_lighting* _Nonnull lighting, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+#else
 namespace viewport {
 
 // --- [DIRECTIONS]

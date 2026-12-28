@@ -411,9 +411,15 @@ let layouts: [Target] = [
     .target(
         name: "VectorLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/vector",
         exclude: ["chains.metal", "compositing.metal", "contours.metal", "coverage.metal", "glyphs.metal", "media.json", "media.metal", "nearest.metal", "outlines.metal", "paints.metal", "picture.mm", "ribbons.metal", "tiles.metal"],
-        sources: ["contours.cpp", "drawings.cpp", "glyphs.cpp", "hatching.cpp", "nearest.cpp", "paths.cpp", "windows.cpp"], publicHeadersPath: ".",
+        sources: ["contours.cpp", "drawings.cpp", "fitting.cpp", "glyphs.cpp", "hands.cpp", "hatching.cpp", "nearest.cpp", "paths.cpp", "windows.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
-    .systemLibrary(name: "ViewportLayout", path: "libs/cpp/graphics/viewport")
+    .target(
+        name: "ViewportLayout", dependencies: ["ImagingLayout", "SchedulingLayout", "ShadingLayout", "VectorLayout"], path: "libs/cpp/graphics/viewport",
+        exclude: [
+            "exposure.metal", "layers.metal", "lines.metal", "marks.metal", "measures.metal", "normals.metal", "runs.metal", "sections.metal", "terrain.metal", "tones.metal", "view.metal",
+            "visibility.metal"
+        ], sources: ["lines.cpp", "marks.cpp", "measures.cpp", "normals.cpp", "terrain.cpp", "tones.cpp", "visibility.cpp"], publicHeadersPath: ".",
+        cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")])
 ]
 
 let plugins: [Target] = [

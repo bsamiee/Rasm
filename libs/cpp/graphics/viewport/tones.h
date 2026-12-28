@@ -3,8 +3,26 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "view.h"
+#ifndef __METAL_VERSION__
+#include <stddef.h>
+
+#include "graphics/scheduling/plan.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum __attribute__((enum_extensibility(closed))) viewport_tone_role : uint32_t {
+    viewport_tone_role_table MEANING("Colors the two axes pick from. Left out, the first axis runs from black to white") = viewport_surface_roles,
+    viewport_tone_role_color MEANING("Color of the object, which stands before that of its material"),
+    viewport_tone_role_measure MEANING("Number an axis reads, in red"),
+    viewport_tone_role_picture
+} viewport_tone_role;
+
+typedef enum __attribute__((enum_extensibility(closed))) viewport_relief_role : uint32_t {
+    viewport_relief_role_color MEANING("Picture the relief shades") = viewport_surface_roles,
+    viewport_relief_role_picture
+} viewport_relief_role;
 
 typedef enum __attribute__((enum_extensibility(closed))) viewport_tone : uint32_t {
     viewport_tone_right MEANING("Cosine between the normal and the right of the picture"),
@@ -46,7 +64,32 @@ typedef struct viewport_relief {
     float far_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight of the farther neighbors against the near ones");
 } viewport_relief;
 
+#ifndef __METAL_VERSION__
+typedef struct viewport_toning {
+    viewport_tone_table table;
+    const packed_float4* _Nullable colors MEANING("One for each material");
+} viewport_toning;
+#endif
+
 static_assert(sizeof(viewport_tone_axis) == 12U && alignof(viewport_tone_axis) == 4U);
 static_assert(sizeof(viewport_tone_table) == 232U && alignof(viewport_tone_table) == 4U);
 static_assert(__builtin_offsetof(viewport_tone_table, light) == 200U && __builtin_offsetof(viewport_tone_table, turn) == 212U);
 static_assert(sizeof(viewport_relief) == 204U && alignof(viewport_relief) == 4U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifndef __METAL_VERSION__
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+[[gnu::nothrow]] MEANING("Passes that shade a surface by a table of tones, or by the color of its material alone") size_t
+    viewport_tone_plan(const viewport_toning* _Nonnull toning, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Passes that lighten ridges, darken creases and part near from far over a picture") size_t
+    viewport_relief_plan(const viewport_relief* _Nonnull relief, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

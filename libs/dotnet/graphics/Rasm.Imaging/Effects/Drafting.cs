@@ -58,6 +58,10 @@ public sealed record MarkPaper(MarkProjection Projection) {
     public float Least { get; init; }
 
     [Range(2, int.MaxValue)] public int Growth { get; init; } = 2;
+
+    [Description("Most steps a unit grows by, with none growing as far as the view asks")]
+    public Option<uint> Steps { get; init; }
+
     [Range(0f, 1f)] public float Aspect { get; init; } = 0.2f;
 
     [Description("Sharpness with which one plane gives way to the next, with zero using only the strongest projection")]
