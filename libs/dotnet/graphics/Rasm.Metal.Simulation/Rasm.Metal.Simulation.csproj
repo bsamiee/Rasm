@@ -33,9 +33,8 @@
 
     <ItemGroup Label="Native Library">
         <NativeLibrary Include="$(_NativeLibrary)" />
-        <InterfaceHeader Include="$(NativeIncludeRoot)graphics/effects/simulation/simulation.h" />
         <BindingHeader
-            Include="$(NativeIncludeRoot)graphics/effects/environment/fire.h;$(NativeIncludeRoot)graphics/effects/simulation/*.h"
+            Include="$(NativeIncludeRoot)graphics/simulation/**/*.h"
             LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="Rasm.Imaging.Effects.Atmosphere;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
         <EmbeddedResource Include="$(NativeOutputRoot)xcode/$(_NativeLibrary)/$(_NativeLibrary).metallib" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
     </ItemGroup>

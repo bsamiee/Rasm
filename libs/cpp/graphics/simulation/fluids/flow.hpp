@@ -1,0 +1,94 @@
+#pragma once
+
+#include <MacTypes.h>
+#import <Metal/MTLTypes.h>
+#include <objc/objc.h>
+#include <simd/packed.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <vector>
+
+#include "combustion.h"
+#include "flow.h"
+#include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/schedule.hpp"
+#include "graphics/scheduling/transients.hpp"
+#include "graphics/simulation/domain.hpp"
+#include "graphics/simulation/library.h"
+#include "graphics/simulation/potentials/poisson.hpp"
+#include "graphics/simulation/timeline.hpp"
+
+#pragma clang assume_nonnull begin
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+namespace graphics::simulation {
+
+struct Line {
+    std::size_t axis;
+    std::size_t length;
+};
+
+struct Drive {
+    packed_float2 active;
+    float speed;
+};
+
+struct Scene {
+    fluid_parameters fluid;
+    simulation_air air;
+    std::optional<combustion_fuel> fuel;
+    id<MTLTexture> _Nullable force;
+    Shapes sources;
+    Shapes obstacles;
+    std::vector<Drive> drives;
+};
+
+struct Checkpoint {
+    float speed;
+    std::array<id<MTLTexture> _Nullable, 4> state;
+};
+
+}
+
+struct simulation_fluid {
+    simulation_library library;
+    simulation_domain domain;
+    float speed{};
+    simulation_resolution resolution;
+    graphics::simulation::Timeline<graphics::simulation::Scene, graphics::simulation::Checkpoint> timeline;
+    std::vector<graphics::simulation::Level> levels;
+    id<MTLTexture> velocity;
+    id<MTLTexture> acceleration;
+    id<MTLTexture> quantity;
+    id<MTLTexture> quantity_next;
+    id<MTLBuffer> fastest;
+    graphics::scheduling::Transients drafts;
+    id<MTLTexture> _Nullable vorticity{};
+    id<MTLTexture> _Nullable walls{};
+    id<MTLTexture> _Nullable reaction{};
+    std::shared_ptr<const graphics::simulation::Scene> scene{};
+
+    auto open(std::size_t level) const -> id<MTLTexture> _Nullable { return scene->obstacles.count > 0U ? levels[level].faces : nil; }
+
+    auto change(const simulation_scene& next) -> std::expected<void, graphics::scheduling::Failure>;
+    auto advance(double time) -> std::expected<void, graphics::scheduling::Failure>;
+
+private:
+    auto state() const -> std::array<id<MTLTexture> _Nullable, 4> { return {velocity, quantity, levels.front().pressure, reaction}; }
+
+    auto lines() const -> std::vector<graphics::simulation::Line>;
+    auto direct(const graphics::simulation::Shapes& obstacles) const -> bool;
+    auto transformed() const -> std::vector<graphics::scheduling::Pass>;
+    auto entered(graphics::scheduling::Schedule& schedule) -> std::expected<void, graphics::scheduling::Failure>;
+    auto stepped(graphics::scheduling::Schedule& schedule, double time, float interval) -> std::expected<void, graphics::scheduling::Failure>;
+    auto framed(graphics::scheduling::Schedule& schedule) -> std::expected<void, graphics::scheduling::Failure>;
+    auto driven(double start) const -> float;
+    auto spared() -> std::optional<std::array<id<MTLTexture> _Nullable, 4>>;
+    auto restored(graphics::scheduling::Schedule& schedule, const std::optional<graphics::simulation::Checkpoint>& kept) -> std::expected<void, graphics::scheduling::Failure>;
+};
+
+#pragma clang assume_nonnull end

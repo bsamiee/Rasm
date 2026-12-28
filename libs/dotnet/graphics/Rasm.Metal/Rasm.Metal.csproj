@@ -41,9 +41,8 @@
     </ItemGroup>
 
     <ItemGroup Label="Metal">
-        <MetalSource Include="$(NativeIncludeRoot)graphics/effects/**/*.metal;$(NativeIncludeRoot)graphics/imaging/**/*.metal;$(NativeIncludeRoot)graphics/reconstruction/*.metal" Exclude="$(NativeIncludeRoot)graphics/effects/simulation/**;$(NativeIncludeRoot)graphics/effects/environment/fire.metal" />
-        <MetalHeader Include="$(NativeIncludeRoot)graphics/effects/**/*.h;$(NativeIncludeRoot)graphics/imaging/**/*.h;$(NativeIncludeRoot)graphics/shading/**/*.h;$(NativeIncludeRoot)graphics/reconstruction/*.h"
-            Exclude="$(NativeIncludeRoot)graphics/effects/simulation/simulation.h" />
+        <MetalSource Include="$(NativeIncludeRoot)graphics/effects/**/*.metal;$(NativeIncludeRoot)graphics/imaging/**/*.metal;$(NativeIncludeRoot)graphics/reconstruction/*.metal" />
+        <MetalHeader Include="$(NativeIncludeRoot)graphics/effects/**/*.h;$(NativeIncludeRoot)graphics/imaging/**/*.h;$(NativeIncludeRoot)graphics/shading/**/*.h;$(NativeIncludeRoot)graphics/reconstruction/*.h" />
         <BindingHeader Include="$(NativeIncludeRoot)graphics/effects/particles/populations.h" MethodClassName="PopulationTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="Rasm.Imaging.Procedural;Rasm.Imaging.Shading" />
         <BindingHeader Include="$(NativeIncludeRoot)graphics/effects/coverage.h;$(NativeIncludeRoot)graphics/effects/transitions.h" MethodClassName="TransitionTypes" Layout="true" Namespace="$(RootNamespace)" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="Rasm.Imaging.Shading" />
         <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/**/*.h;$(NativeIncludeRoot)graphics/reconstruction/*.h;$(NativeIncludeRoot)graphics/effects/environment/stars.h"

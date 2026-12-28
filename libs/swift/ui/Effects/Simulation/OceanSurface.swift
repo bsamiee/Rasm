@@ -3,6 +3,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
+internal import SimulationLayout
 public import SwiftUI
 internal import Synchronization
 
@@ -66,8 +67,8 @@ internal import Synchronization
 
     private func field(session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> Field {
         let side = sea.resolution
-        let bands = ocean_sea.bandCount
-        let maps = ocean_motion.mapCount
+        let bands = shader_ocean_surface.bandCount
+        let maps = shader_ocean_surface.mapCount
         let field = try session.resources(of: Self.self, for: (sea, foamHalfLife > 0), in: graph) { allocator throws(RenderingError) in
             func layered(_ slices: Int, _ label: String, _ format: MTLPixelFormat = .rgba16Float) throws(RenderingError) -> any MTLTexture {
                 try allocator.texture(width: side, height: side, pixelFormat: format, label: label, slices: slices)

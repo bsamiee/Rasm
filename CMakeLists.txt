@@ -78,7 +78,7 @@ endif()
 
 if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     add_subdirectory(libs/cpp/graphics/denoising)
-    add_subdirectory(libs/cpp/graphics/effects/simulation)
+    add_subdirectory(libs/cpp/graphics/simulation)
     add_subdirectory(libs/cpp/graphics/materials)
     add_subdirectory(libs/cpp/rhino/values)
     add_subdirectory(libs/cpp/rhino/modeling)
