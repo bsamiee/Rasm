@@ -286,6 +286,8 @@ internal static class Filmstrip {
 
         Seq<Command<Option<Looks.Look.Stack>>> Actions(Looks.Look.Stack held) => [
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Apply"), _ => ChooseLook(workspace, held)),
+                    .. workspace.Chosen.Map(entry => Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.ThisView", ("view", entry.Label)),
+                        _ => ViewRows.Dressed(workspace, entry.Id, Some(held)))).ToSeq(),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.CompareSteps"), _ => TestStrip.Open(workspace, new StripSource.LookSettings(held.Id))),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.Compare"), _ => TestStrip.Open(workspace, new StripSource.Looks(), Some(held.Id))),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Strip.All"), _ => EffectGallery.ApplyLook(workspace, held)

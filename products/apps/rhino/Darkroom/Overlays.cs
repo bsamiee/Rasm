@@ -276,7 +276,8 @@ internal static class Overlays {
                 .Map(job => Wording.Write(culture, "Run.RowFrame", ("current", int.Min(job.Job.Saved + 1, current.Frames)), ("total", current.Frames))),
             _ when session.Tool == PanelInterface.Picture && workspace.ShowsModel(session) => Some(Wording.Write(culture, "Strip.Model")),
             _ when SceneLighting.HasOlderPicture(workspace) => Some(Wording.Write(culture, "SceneLight.RenderEarlier")),
-            _ => None,
+            _ => workspace.Chosen.Filter(_ => session.Tool == PanelInterface.Picture).Bind(entry => entry.Look.Bind(workspace.Looks.FindStack)
+                .Map(look => Wording.Write(culture, "Picture.OwnLook", ("view", entry.Label), ("look", look.DisplayName(culture))))),
         };
 
     private static View.Text GradeRefusal(Workspace workspace, Error error, CultureInfo culture)

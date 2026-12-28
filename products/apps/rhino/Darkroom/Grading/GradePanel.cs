@@ -39,7 +39,7 @@ internal static class GradePanel {
 
     internal static View Of(Workspace workspace, Form<Workspace> form, PhysicalAxis axis) {
         CultureInfo culture = form.State.Format.Culture;
-        Seq<Effect> listed = EffectRows.Visible(workspace.Stack).Strict();
+        Seq<Effect> listed = EffectRows.Visible(workspace).Strict();
         View line = PanelInterface.Rule(PhysicalAxis.Horizontal);
         View space = new View.Layers().Stretched(PhysicalAxis.Horizontal);
         View Section(string name, Seq<View> actions, Seq<View> content, Option<string> summary = default)
