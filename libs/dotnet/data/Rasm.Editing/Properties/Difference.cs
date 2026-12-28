@@ -148,8 +148,8 @@ internal sealed record Travel<T>(T From, T To, Option<Scale> Scale, Seq<Differen
         double Stopped(double number) => Scale.Map(scale => scale.Nearest(number).At).IfNone(number);
 
         Option<T> Between((Func<T, T, float, Option<T>> Toward, Func<T, T, float> Distance) held) {
-            (T start, T end) = by < 0d ? (To, From) : (From, To);
-            return from target in held.Toward(start, end, (float)double.Abs(by))
+            (T start, T end, float reach) = by < 0d ? (To, From, (float)-by) : (From, To, (float)by);
+            return from target in held.Toward(start, end, reach)
                    from middle in held.Toward(value, target, 0.5f)
                    from reached in held.Toward(start, middle, 2f)
                    from moved in held.Toward(value, reached, 1f)
