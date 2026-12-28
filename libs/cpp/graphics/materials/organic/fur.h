@@ -55,18 +55,10 @@ typedef struct ROLE(substance, 0.15F) SUBJECT(form) material_fur {
     float skinned PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that skin laid over what is beneath, 0 for hair on a hide formed before it");
     float wet PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the space between the hairs that holds water, which draws them into points and lays them flat");
     uint32_t seed SEED("Draw of the coat");
-#ifdef __METAL_VERSION__
-    [[gnu::always_inline]] auto worn(float left) const -> struct Worn_coat;
-#endif
     STAGE
 } material_fur;
 
 #ifdef __METAL_VERSION__
-
-struct Worn_coat {
-    material_tufts tufts;
-    material_nap nap;
-};
 
 struct Coat_frame {
     float2 point;
@@ -107,17 +99,6 @@ struct Coat_frame {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [CARE]
-
-inline auto material_fur::worn(const float left) const -> Worn_coat {
-    const float kept = metal::min(left, 1.0F);
-    const material_nap laid = nap.wetted(wet * kept);
-    const float slope = metal::tan(metal::min(laid.lean, material_nap::flattest)) / (1.0F + locks.droop * (1.0F - kept));
-    return {locks.shorn(left).wetted(wet * kept), with<&material_nap::lean>(laid, metal::atan(slope))};
-}
-
-// --- [COAT]
-
 inline auto material_fur::operator()(const Surface_state held) const -> Surface_state {
     constexpr float packed = 0.55F;
     constexpr float uniform = 0.57735027F;
@@ -129,8 +110,12 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
     const auto grown_length = [&](const float2 step) { return nap.length * metal::exp2(metal::dot(float2(lengthening.belly, lengthening.neck), body.region(step))); };
     const auto cut = [&](const float grown) { return clipped > 0.0F ? metal::min(safe_div(clipped, grown, 1.0F), 8.0F) : 8.0F; };
     const float whole = grown_length(0.0F);
-    const Worn_coat coat = worn(cut(whole));
-    const auto lying = [&](const float2 step) { return coat.nap.lying(at.shifted(float3(step, 0.0F)), body.ground(step, fall)); };
+    const float left = metal::min(cut(whole), 1.0F);
+    const material_tufts groomed = locks.shorn(cut(whole)).wetted(wet * left);
+    const material_nap drawn = nap.wetted(wet * left);
+    const float slant = metal::tan(metal::min(drawn.lean, material_nap::flattest)) / (1.0F + locks.droop * (1.0F - left));
+    const material_nap coat = with<&material_nap::lean>(drawn, metal::atan(slant));
+    const auto lying = [&](const float2 step) { return coat.lying(at.shifted(float3(step, 0.0F)), body.ground(step, fall)); };
     const Nap_lie lie = lying(0.0F);
 
     const Surface_state bare = held.replaced(dielectric_surface(float3(skin), 0.6F), skinned, held.constituent);
@@ -146,14 +131,14 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
     const auto covered = [&] {
         const Lattice_repeat grid = Lattice_repeat::fitted(held.period, float2(locks.pitch));
         const Tuft_yarn bundle{guard.diameter * metal::sqrt(hairs * grid.pitch.x * grid.pitch.y / packed), 1.0F - guard.clumping, guard.diameter};
-        const float reach = whole * metal::min(cut(whole), 1.0F);
+        const float reach = whole * left;
         const float slope = metal::length(lie.lean);
-        const Tuft_growth longest{lie.lean, nap.disorder + coat.nap.astray(lie, body.ground(0.0F, fall), reach, lying) / 3.0F, reach, coat.tufts.looped, nap.cover};
+        const Tuft_growth longest{lie.lean, nap.disorder + coat.astray(lie, body.ground(0.0F, fall), reach, lying) / 3.0F, reach, groomed.looped, nap.cover};
         const float astray = metal::length(float2(nap.disorder, slope * nap.turning * uniform * M_SQRT1_2_F));
-        const Tuft_growth mean{lie.lean * safe_div(metal::sin(nap.turning), nap.turning, 1.0F), astray, reach, coat.tufts.looped, nap.cover};
+        const Tuft_growth mean{lie.lean * safe_div(metal::sin(nap.turning), nap.turning, 1.0F), astray, reach, groomed.looped, nap.cover};
         const metal::float2x2 texel(at.dx.xy, at.dy.xy);
         const metal::float2x2 inverse = inverted(texel);
-        const Tuft_canopy canopy = coat.tufts.canopy(point, texel, grid, mean, reach * metal::rsqrt(1.0F + metal::length_squared(mean.lean)) * metal::mix(coat.tufts.trodden, 1.0F, nap.cover), bundle);
+        const Tuft_canopy canopy = groomed.canopy(point, texel, grid, mean, reach * metal::rsqrt(1.0F + metal::length_squared(mean.lean)) * metal::mix(groomed.trodden, 1.0F, nap.cover), bundle);
 
         const auto dyed = [&](const float2 root, const float place, const float stretch, const uint hair, const float seen) -> float3 {
             const float2 step = root - point;
@@ -191,11 +176,10 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
             const float inside = safe_div(1.0F, sum.cover);
             const float place = sum.place * inside;
             const float stretch = metal::sqrt(12.0F * metal::max(sum.spread * inside - place * place, 0.0F));
-            const float kept = metal::min(cut(whole), 1.0F);
-            const float3 shown = dyed(point - lie.leaning() * (place * reach), place * kept, stretch * kept, 0U, 0.0F);
-            const float flatness = 1.0F - coat.tufts.compression;
+            const float3 shown = dyed(point - lie.leaning() * (place * reach), place * left, stretch * left, 0U, 0.0F);
+            const float flatness = 1.0F - groomed.compression;
             const float2 heading = slope > 0.0F ? lie.lean / slope : float2(1.0F, 0.0F);
-            const float fan = metal::length(float3(guard.disorder, nap.turning * uniform, metal::length(float2(coat.tufts.disorder, nap.disorder)) / metal::max(slope, 1.0F)));
+            const float fan = metal::length(float3(guard.disorder, nap.turning * uniform, metal::length(float2(groomed.disorder, nap.disorder)) / metal::max(slope, 1.0F)));
             const Dual<2> stand = canopy.stand * (sum.height * inside) + hidden(Dual<2>(0.0F, float2(-heading.y, heading.x)), 4.0F / 3.0F * flatness * flatness) + hidden(float3(canopy.hidden, 0.0F));
             const Cloth_sample laid = Cloth_sample::lying(
                 with<&material_fiber::disorder>(guard, fan), shown, float3(heading * canopy.lay.x, canopy.lay.y), float3(0.0F, 0.0F, 1.0F), stand, 0.5F * guard.roundness * guard.roundness, 0U);
@@ -237,9 +221,9 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
         const auto stood = [&](const float2 center, const uint4 key) -> Tuft_growth {
             const float2 step = center - point;
             const float grown = grown_length(step);
-            return {coat.nap.rooted(at.shifted(float3(step, 0.0F)), body.ground(step, fall), key), 0.0F, clipped > 0.0F ? metal::min(grown, clipped) : grown, coat.tufts.looped, nap.cover};
+            return {coat.rooted(at.shifted(float3(step, 0.0F)), body.ground(step, fall), key), 0.0F, clipped > 0.0F ? metal::min(grown, clipped) : grown, groomed.looped, nap.cover};
         };
-        const Tuft_search search = coat.tufts.around(point, grid, longest, bundle, pixel, branch(seed, 3U));
+        const Tuft_search search = groomed.around(point, grid, longest, bundle, pixel, branch(seed, 3U));
         const float resolution = frequency_clamp(pixel / metal::min(grid.pitch.x, grid.pitch.y)) * (1.0F - metal::smoothstep(1.0F, 1.25F, search.breadth));
         const auto parted = [&]() -> Cloth_sample {
             const Tuft_layers<material_fur_depth> layers = search.highest<material_fur_depth>(point, stood);
