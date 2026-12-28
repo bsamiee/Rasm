@@ -79,7 +79,7 @@ public closed record ToneCurveShape {
         return curve.Validated().Map(ToneCurveShape (_) => curve);
     }
 
-    private static bool ValidWhite(WhiteLevel level) => level is not WhiteLevel.Fixed fixedWhite || Positive(fixedWhite.Value);
+    private static bool ValidWhite(WhiteLevel level) => level is not float white || Positive(white);
 
     private static bool Positive(float value) => value is > 0f and < float.PositiveInfinity;
 

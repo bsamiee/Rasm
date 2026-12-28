@@ -8,6 +8,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Tone;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Textures;
@@ -223,7 +224,7 @@ public sealed class MetalRendererTests(TestHost host) {
     public void CuttingWorkIntoTheShortestCommandsKeepsEveryPixel(MTLTextureUsage usage) {
         PixelExtent extent = PixelExtent.Validated(19, 7).ThrowIfFail();
         Picture pass = new Picture.Point(new Picture.Filtered(new Picture.Frame().Exposed(1f), new ImageFilter.Gaussian(1.5d, WrapMode.Clamp)),
-            new ColorTransform.Exponent(ExponentStyle.BasicFwd, new(1.25f), Vector3.Zero));
+            new ColorTransform.Exponent(ExponentStyle.Basic, new(1.25f)));
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, Samples(extent, 1f));
         MetalRenderer renderer = MetalRenderer.For(host.Device).Run();
 
@@ -303,6 +304,24 @@ public sealed class MetalRendererTests(TestHost host) {
         Assert.Equal(light.Encoding, exposed.Content.Encoding);
         Expect.Close(new Vector4(0.4956f, 0.4956f, 0.4956f, 1f), formed.View.Span[0, 0], 2e-3);
         Expect.Close(new Vector4(0.5f, 0.5f, 0.5f, 1f), exposed.View.Span[0, 0], 1e-3);
+    }
+
+    [Fact]
+    public void AMeasuredWhiteShowsTheSameLightAsThatWhiteStatedWhenTheCurveRunsInAnotherGamut() {
+        PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
+        ColorEncoding working = ColorEncoding.Linear(Gamut.StandardRgb);
+        Vector3 light = new(0.25f, 0.5f, 4f);
+        Picture source = TextureSamples.Pass([.. Enumerable.Repeat(new Vector4(light, 1f), extent.Width * extent.Height)], extent);
+
+        Vector4[] stated = Shown(Vector3.Dot(Gamut.StandardRgb.Luminance, light));
+        Vector4[] measured = Shown(FrameStatistic.Maximum);
+
+        Expect.Close(stated, measured, 2e-3f);
+
+        Vector4[] Shown(WhiteLevel white) {
+            ViewTransform view = ViewTransform.Curve(Gamut.Rec2020, new ToneCurveShape.ReinhardExtended(white)).ThrowIfFail();
+            return [.. TestHost.Renderer.Rendered(new Picture.Point(source, view.Formed(working, working)), extent).Run().View.Span];
+        }
     }
 }
 

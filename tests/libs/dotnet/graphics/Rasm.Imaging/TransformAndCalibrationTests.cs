@@ -3,6 +3,7 @@ using CsCheck;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Calibration;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Tone;
 using Rasm.Testing;
 using UnitsNet;
 using Xunit;
@@ -56,6 +57,10 @@ public sealed class TransformAndCalibrationTests {
 
         _ = Expect.FailedReason(new ColorTransform.ChannelCurve(table).Inverse(), ImagingReason.NoInverse);
     }
+
+    [Fact]
+    public void ACurveThatReadsItsWhiteFromThePictureItCompressesHasNoInverse()
+        => Expect.FailedReason(new ColorTransform.ToneCurve(new ToneCurveShape.ReinhardExtended(FrameStatistic.White), 0f, Gamut.StandardRgb).Inverse(), ImagingReason.NoInverse);
 
     [Fact]
     public void AnAffineSequenceInvertsTranslationAndScalingInReverseOrder() {

@@ -43,7 +43,7 @@ public sealed class PictureGraphTests {
             new(0.125f, 0.0625f, 0.25f, 0.25f),
             new(0.25f, 0.5f, 0.75f, 1f),
         ], extent);
-        Picture graded = new Picture.Point(source, new ColorTransform.Exponent(ExponentStyle.BasicFwd, new(2f), Vector3.Zero));
+        Picture graded = new Picture.Point(source, new ColorTransform.Exponent(ExponentStyle.Basic, new(2f)));
         Picture pass = new Picture.Positional(graded, new PositionalOperation.Unpremultiply());
 
         PixelFrame rendered = TestHost.Renderer.Rendered(pass, extent).Run();

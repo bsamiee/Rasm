@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Grade;
@@ -37,14 +38,18 @@ internal static class ColorKernels {
             ColorTransform.Range range => Call(Parameters.Of(range.Parameters())),
             ColorTransform.Log log => Call(Parameters.Of(new Log_parameters { curve = log.Curve.Parameters(), inverted = log.Inverted.Flag })),
             ColorTransform.Exponent exponent => Call(Parameters.Of(new Exponent_parameters {
-                mon_curve = exponent.Style.MonCurve.Flag, mirror = exponent.Style.Mirror.Flag, passthrough = exponent.Style.PassThru.Flag, forward = exponent.Style.Forward.Flag,
+                mon_curve = exponent.Style.HasToe.Flag, mirror = exponent.Style.Mirror.Flag, passthrough = exponent.Style.PassThru.Flag, forward = (!exponent.Inverted).Flag,
                 power = exponent.Power, offset = exponent.Offset,
             })),
             ColorTransform.Cdl cdl => Call(Parameters.Of(new Cdl_parameters {
-                forward = cdl.Style.Forward.Flag, clamps = cdl.Style.Clamps.Flag, slope = Directed(cdl.Style, cdl.Slope),
-                offset = cdl.Offset, power = Directed(cdl.Style, cdl.Power),
-                saturation = Directed(cdl.Style, new Vector3(cdl.Saturation)).X, luma = CdlStyle.Luma,
+                forward = (!cdl.Inverted).Flag, clamps = cdl.Clamps.Flag, slope = Directed(cdl.Inverted, cdl.Slope),
+                offset = cdl.Offset, power = Directed(cdl.Inverted, cdl.Power),
+                saturation = Directed(cdl.Inverted, new Vector3(cdl.Saturation)).X, luma = ColorTransform.Cdl.Luma,
             })),
+            ColorTransform.FixedFunction { Style: var style, Inverted: var inverted } => [
+                (style.HasInverse ? Parameters.Of(new Tone_curve_parameters { inverted = inverted.Flag }) : Parameters.NoArguments)
+                    .Called(JsonNamingPolicy.SnakeCaseLower.ConvertName(style.Key)),
+            ],
             ColorTransform.Transfer { Function: Transfer.Linear } => [],
             ColorTransform.Transfer transfer => [TransferRecord(transfer).Called(transfer, transfer.Function)],
             ColorTransform.GamutCompression compression => Call(Parameters.Of(new Gamut_compression_parameters {
@@ -95,9 +100,6 @@ internal static class ColorKernels {
             ColorTransform.Eetf eetf => Call(Parameters.Of(new Eetf_parameters {
                 source = (float)eetf.Source.Nits, peak = (float)eetf.Peak.Nits, black = eetf.Black, knee_offset = eetf.KneeOffset, signal = eetf.Signal.Range.Parameters(),
             })),
-            ColorTransform.PbrNeutral neutral => Call(Parameters.Of(new Tone_curve_parameters { inverted = neutral.Inverted.Flag })),
-            ColorTransform.AcesFitted fitted => Call(Parameters.Of(new Tone_curve_parameters { inverted = fitted.Inverted.Flag })),
-            ColorTransform.NegativeDesaturation or ColorTransform.GamutCheck => Call(Parameters.NoArguments),
             ColorTransform.Photoreceptor receptor => Call(Parameters.Of(bind => {
                 Seq<FrameStatistic> statistics = receptor.Statistics;
                 return new Photoreceptor_parameters {
@@ -163,8 +165,8 @@ internal static class ColorKernels {
         return PixelTable.Validated([.. rows.Bind(row => row + toSeq(Enumerable.Repeat(Vector4.Zero, width - row.Count)))], width);
     }
 
-    private static Monotonic_span_parameters Spanned(Option<CurveInversion> inversion, int channel)
-        => inversion.Map(held => held.Channels[channel]).Map(static span => new Monotonic_span_parameters {
+    private static Monotonic_span_parameters Spanned(Option<Seq<(bool Rising, int Start, int End)>> inversion, int channel)
+        => inversion.Map(runs => runs[channel]).Map(static span => new Monotonic_span_parameters {
             rising = span.Rising.Flag,
             start = span.Start, end = span.End,
         }).IfNone(new Monotonic_span_parameters());
@@ -176,7 +178,7 @@ internal static class ColorKernels {
         return PixelTable.Validated([.. ordered.Map(static hue => new Vector4(hue.Change.Ink, hue.Change.Black)), .. ordered.Map(static hue => new Vector4(hue.Center, 0f, 0f, 0f))], ordered.Count);
     }
 
-    private static Vector3 Directed(CdlStyle style, Vector3 factor) => style.Forward ? factor : Vector3.One / Vector3.MaxNumber(factor, new Vector3(0.01f));
+    private static Vector3 Directed(bool inverted, Vector3 factor) => inverted ? Vector3.One / Vector3.MaxNumber(factor, new Vector3(0.01f)) : factor;
 
     private static Hue_weight_parameters Qualified(HueRange range, GradingStyle style, Gamut working)
         => new() { center = range.Center, width = range.Width, softness = range.Softness, style = style.Parameters(), luminance = working.Luminance };
@@ -188,25 +190,25 @@ internal static class ColorKernels {
             (ToneCurveShape.Sigmoid sigmoid, var tone, _) => Parameters.Of(sigmoid.Parameters(tone, Metering.MiddleGray)),
             (ToneCurveShape.Segmented segmented, var tone, _) => Parameters.Of(segmented.Parameters(tone)),
             (ToneCurveShape.Drago drago, var tone, var pass) => Parameters.Of(bind => {
-                (metal_table_texture statistic, float white) = Leveled(drago.White, pass, bind);
+                (metal_table_texture statistic, float white) = Leveled(drago.White, curve.Working, pass, bind);
                 return new Tone_curve_drago_parameters { statistic = statistic, tone_curve = tone, white = white, bias = drago.Bias, scale = drago.Scale };
             }),
             (ToneCurveShape.Peak peak, var tone, _) => Parameters.Of(peak.Parameters(tone, Metering.MiddleGray)),
             (ToneCurveShape.Reinhard, var tone, _) => Parameters.Of(tone),
             (ToneCurveShape.ReinhardExtended extended, var tone, var pass) => Parameters.Of(bind => {
-                (metal_table_texture statistic, float white) = Leveled(extended.White, pass, bind);
+                (metal_table_texture statistic, float white) = Leveled(extended.White, curve.Working, pass, bind);
                 return new Tone_curve_reinhard_extended_parameters { statistic = statistic, tone_curve = tone, white = white };
             }),
             (ToneCurveShape.Hable hable, var tone, var pass) => Parameters.Of(bind => {
-                (metal_table_texture statistic, float white) = Leveled(hable.White, pass, bind);
+                (metal_table_texture statistic, float white) = Leveled(hable.White, curve.Working, pass, bind);
                 return hable.Parameters(statistic, tone, white);
             }),
         };
 
-    private static (metal_table_texture Statistic, float Value) Leveled(WhiteLevel level, Picture input, Func<TextureBinding, metal_table_texture> bind)
+    private static (metal_table_texture Statistic, float Value) Leveled(WhiteLevel level, Gamut working, Picture input, Func<TextureBinding, metal_table_texture> bind)
         => level switch {
-            WhiteLevel.Fixed held => (default, held.Value),
-            WhiteLevel.Measured measured => (bind(Statistic(input, measured.Statistic, measured.Working)), 0f),
+            float stated => (default, stated),
+            FrameStatistic statistic => (bind(Statistic(input, statistic, working)), 0f),
         };
 
     private static Picture.Measured Statistic(Picture input, FrameStatistic statistic, Gamut working) => new(input, new Measurement.Luminance(statistic, working));

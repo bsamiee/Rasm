@@ -55,7 +55,7 @@ public closed record MapDisplacement : IEffect<MapDisplacement> {
                 Picture height = new Picture.Point(plane, ColorTransform.Of([
                     new ColorTransform.Affine(Gamut.Columns(axis => new Vector3(Vector3.Dot(weights, axis)))),
                     new ColorTransform.Range(Some((0f, 0f)), None),
-                    new ColorTransform.ToneCurve(new ToneCurveShape.Reinhard(), 0f),
+                    new ColorTransform.ToneCurve(new ToneCurveShape.Reinhard(), 0f, context.Working),
                 ]));
                 return sigma is 0d ? height : new Picture.Filtered(height, new ImageFilter.Gaussian(sigma, WrapMode.Clamp));
             }

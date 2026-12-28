@@ -105,8 +105,7 @@ public sealed record ColorWheels(GradingWheels Wheels) : IEffect<ColorWheels>, I
 
 public sealed record ColorDecisionList(ColorTransform.Cdl Correction, LutInput Input) : IEffect<ColorDecisionList>, IDomains<ColorDecisionList> {
     public static ColorDecisionList Default { get; } = new(
-        new ColorTransform.Cdl(CdlStyle.FwdNoClamp,
-        Vector3.One, Vector3.Zero, Vector3.One, 1f), new LutInput.Log(GradingLog.AgXAllocation));
+        new ColorTransform.Cdl(Vector3.One, Vector3.Zero, Vector3.One, 1f), new LutInput.Log(GradingLog.AgXAllocation));
 
     public static Seq<DomainRule<ColorDecisionList>> Domains { get; } = [
         .. Seq<(Expression<Func<ColorDecisionList, Vector3>> Member, Scale Limit)>(
@@ -342,7 +341,7 @@ public sealed record ReferenceGamutCompression(Option<Gamut> Target, GamutCompre
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => EffectResult.Graded(input, LutSpace.Of(new ColorEncoding(Target.IfNone(context.Working), new Transfer.Linear())).Around(
-            context.Encoding, ShowOutOfGamut ? new ColorTransform.GamutCheck() : new ColorTransform.GamutCompression(Compression)));
+            context.Encoding, ShowOutOfGamut ? new ColorTransform.FixedFunction(FixedFunctionStyle.GamutCheck) : new ColorTransform.GamutCompression(Compression)));
 }
 
 public sealed record ColorLut(Option<string> Lut, LutInput Input) : IEffect<ColorLut>, IDomains<ColorLut> {

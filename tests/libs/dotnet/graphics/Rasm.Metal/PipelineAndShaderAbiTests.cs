@@ -27,7 +27,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
     public static TheoryData<ColorTransform, Vector4> StitchedColors { get; } = new() {
         { ColorTransform.Of([
             new ColorTransform.Affine(Matrix4x4.CreateScale(2f, 0.5f, 1f) with { Translation = new(0.125f, 0f, 0.25f) }),
-            new ColorTransform.Exponent(ExponentStyle.BasicFwd, new(2f), Vector3.Zero),
+            new ColorTransform.Exponent(ExponentStyle.Basic, new(2f)),
         ]), new(0.0791015625f, 0.015625f, 0.390625f, 1f) },
         { new ColorTransform.Range(Some((0f, 0.25f)), Some((0.25f, 0.75f)), Clamps: true), new(0.40625f, 0.75f, 0.75f, 1f) },
         { Transfer.Gamma.Srgb.Encode, new(0.30968254f, 0.53709873f, 0.64607662f, 1f) },
@@ -147,7 +147,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
             using IMTLTexture output = TextureSamples.Texture(host.Device, extent, new Vector4[source.Length]);
             ColorTransform transform = ColorTransform.Of([
                 new ColorTransform.Affine(Matrix4x4.CreateScale(coefficients)),
-                new ColorTransform.Exponent(ExponentStyle.BasicFwd, new(2f), Vector3.Zero),
+                new ColorTransform.Exponent(ExponentStyle.Basic, new(2f)),
             ]);
             Picture pass = new Picture.Point(new Picture.Frame(), transform);
             using MPSCommandBuffer command = await renderer.Encode(pass, new FrameTextures(input, output, [])).RunAsync(cancellation);
