@@ -80,8 +80,9 @@ class _Rig(msgspec.Struct, frozen=True, kw_only=True):
 class _Match(_Lit, frozen=True, kw_only=True):
     distance: float
     color_strength: float
-    softness: float
+    size: float
     tint: Rgb
+    rim_size: float = 17.0
     fill: float | None = None
     rim: float | None = None
 
@@ -101,7 +102,15 @@ RIGS: Final[Mapping[str, Rig | Matched]] = MappingProxyType(
         for name, row in _DOCUMENT.rigs.items()
     }
     | {
-        label(name): Matched(rig=Rig(distance=row.distance, color_strength=row.color_strength), key=row.emitter, softness=row.softness, fill=row.fill, rim=row.rim, tint=row.tint)
+        label(name): Matched(
+            rig=Rig(distance=row.distance, color_strength=row.color_strength),
+            key=row.emitter,
+            size=math.radians(row.size),
+            rim_size=math.radians(row.rim_size),
+            fill=row.fill,
+            rim=row.rim,
+            tint=row.tint,
+        )
         for name, row in _DOCUMENT.matches.items()
     }
 )

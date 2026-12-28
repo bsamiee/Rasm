@@ -82,7 +82,7 @@ def stated_rig(state: RigState, reference: bpy.types.Image | None) -> Outcome[Ri
             return Ok(stated)
         case Matched() as matched:
             measured = option.of_optional(reference).map(lambda image: measure_lighting(image, PyOpenColorIO.GetCurrentConfig())).default_value(Ok(NOTHING))
-            return measured.bind(lambda reading: reading.to_result_with(lambda: Fault.of(Reason.ABSENT, "Matched rig", member="reference image"))).bind(matched.arranged)
+            return measured.bind(lambda reading: reading.to_result_with(lambda: Fault.of(Reason.ABSENT, "Matched rig", member="reference image"))).bind(matched.arrange)
 
 
 def measure_lighting(image: bpy.types.Image, config: PyOpenColorIO.Config, /, *, working: WorkingSpace | str | None = None) -> Outcome[Option[LightingReading]]:

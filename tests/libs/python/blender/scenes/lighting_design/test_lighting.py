@@ -150,7 +150,7 @@ def test_flag_stands_between_the_lamps_and_the_target(ocio_config: PyOpenColorIO
 @pytest.mark.parametrize("hardness", [0.0, -0.5])
 def test_shadowless_picture_gives_a_sky_alone(hardness: float) -> None:
     """Zero or negative hardness gives no lamps and tints the normalized key into the sky."""
-    rig = settled(Matched(tint=(1.0, 0.5, 0.25)).arranged(_reading(key=(0.4, 0.2, 0.1), hardness=hardness)))
+    rig = settled(Matched(tint=(1.0, 0.5, 0.25)).arrange(_reading(key=(0.4, 0.2, 0.1), hardness=hardness)))
     assert not rig.lights
     assert rig.ambient == AmbientLight(color=(1.0, 0.25, 0.0625))
 
@@ -158,21 +158,23 @@ def test_shadowless_picture_gives_a_sky_alone(hardness: float) -> None:
 def test_matched_fill_keeps_the_contrast_of_the_picture_or_the_stops_given() -> None:
     """The fill stands across the camera axis at minus the picture's contrast unless stops are stated."""
     reading = _reading(contrast=2.75, direction=(0.6, 0.2))
-    followed, stated = (settled(Matched(count=2, fill=fill, rim=None, ambient=None).arranged(reading)).lights for fill in (None, -0.5))
+    followed, stated = (settled(Matched(count=2, fill=fill, rim=None, ambient=None).arrange(reading)).lights for fill in (None, -0.5))
     assert followed[1].azimuth == pytest.approx(-followed[0].azimuth, abs=1e-12)
     assert (followed[1].stops, stated[1].stops) == pytest.approx((-2.75, -0.5), abs=1e-12)
 
 
-def test_matched_key_softens_with_the_picture_and_never_shrinks_past_the_sun() -> None:
-    """The key's half width over its distance is softness by contrast over hardness, and a flat picture leaves a lamp that still emits."""
-    soft, flat = (settled(Matched(softness=1.5).arranged(_reading(contrast=contrast, hardness=2.0))).lights[0] for contrast in (1.0, 0.0))
-    assert soft.width(4.0) == pytest.approx(2.0 * 4.0 * 1.5 * 1.0 / 2.0)
-    assert math.degrees(flat.size) == pytest.approx(0.533)
+def test_matched_lamps_span_the_angle_the_rig_states_whatever_the_picture() -> None:
+    """A contrasty picture and a flat one give the key its stated size, and the rim and the accents theirs."""
+    palette = tuple(PaletteEntry(color=numpy.array([0.4, 0.4, 0.4]), position=(0.5, 0.5), share=0.5) for _ in range(2))
+    matched = Matched(count=4, size=math.radians(30.0), rim_size=math.radians(12.0), ambient=None)
+    for contrast, hardness in ((3.0, 0.5), (0.0, 4.0)):
+        key, _, rim, accent = settled(matched.arrange(_reading(contrast=contrast, hardness=hardness, rim=Some((0.9, 0.6, 0.3)), backlight=Some(0.0), palette=palette))).lights
+        assert [math.degrees(light.size) for light in (key, rim, accent)] == pytest.approx([30.0, 12.0, 12.0])
 
 
 def test_rim_stands_opposite_the_key_with_both_stops() -> None:
     """The rim adds its offset to the picture's backlight."""
-    (key, _, rim) = settled(Matched(rim=0.5, ambient=None).arranged(_reading(rim=Some((0.9, 0.6, 0.3)), backlight=Some(-0.25)))).lights
+    (key, _, rim) = settled(Matched(rim=0.5, ambient=None).arrange(_reading(rim=Some((0.9, 0.6, 0.3)), backlight=Some(-0.25)))).lights
     assert rim.role is LightRole.RIM
     assert (rim.direction[0], rim.direction[2]) == pytest.approx((-key.direction[0], -key.direction[2]), abs=1e-12)
     assert rim.stops == pytest.approx(0.25, abs=1e-12)
@@ -181,7 +183,7 @@ def test_rim_stands_opposite_the_key_with_both_stops() -> None:
 @pytest.mark.parametrize("rim_offset, reading_rim, reading_backlight", [(None, Some((0.9, 0.6, 0.3)), Some(-0.25)), (0.5, NOTHING, Some(-0.25)), (0.5, Some((0.9, 0.6, 0.3)), NOTHING)])
 def test_rim_is_left_out_when_any_of_its_inputs_is_absent(rim_offset: float | None, reading_rim: Option[tuple[float, float, float]], reading_backlight: Option[float]) -> None:
     """No offset, no rim color or no backlight alone removes it."""
-    rig = settled(Matched(count=4, rim=rim_offset, ambient=None).arranged(_reading(rim=reading_rim, backlight=reading_backlight)))
+    rig = settled(Matched(count=4, rim=rim_offset, ambient=None).arrange(_reading(rim=reading_rim, backlight=reading_backlight)))
     assert not any(light.role is LightRole.RIM for light in rig.lights)
 
 
@@ -193,7 +195,7 @@ def test_accents_follow_the_palette_past_the_key_up_to_the_lamp_count() -> None:
         PaletteEntry(color=numpy.array([0.1, 0.1, 0.2]), position=(0.0, 1.0), share=0.2),
     )
     reading = _reading(rim=Some((0.8, 0.8, 0.8)), backlight=Some(0.0), palette=palette)
-    full, cut = (settled(Matched(count=count, ambient=None).arranged(reading)).lights for count in (5, 3))
+    full, cut = (settled(Matched(count=count, ambient=None).arrange(reading)).lights for count in (5, 3))
     assert tuple(light.role for light in full) == (LightRole.KEY, LightRole.FILL, LightRole.RIM, LightRole.ACCENT, LightRole.ACCENT)
     assert cut == full[:3]
     assert [(accent.azimuth, accent.elevation, accent.stops) for accent in full[3:]] == [
@@ -209,7 +211,7 @@ def test_picture_lit_from_one_side_places_a_rig_two_stops_apart(ocio_config: PyO
     (reading,) = settled(Lighting().read(ocio_config, plane)).to_list()
     assert reading.contrast == pytest.approx(2.0)
     matched = Matched(rig=Rig(illuminance=8.0 * LUMENS_PER_WATT, distance=3.0), count=2, fill=-1.0, rim=None, ambient=2.0)
-    placed = settled(settled(matched.arranged(reading)).place(2.0, ocio_config))
+    placed = settled(settled(matched.arrange(reading)).place(2.0, ocio_config))
     assert [math.hypot(*light.location) for light in placed.lights] == pytest.approx([6.0, 6.0])
     assert [light.irradiance for light in placed.lights] == pytest.approx([8.0, 4.0])
     assert placed.background is not None
@@ -257,7 +259,7 @@ def test_light_past_float64_is_a_fault(ocio_config: PyOpenColorIO.Config, rig: R
 def test_every_catalog_rig_places_lamps_blender_can_hold(ocio_config: PyOpenColorIO.Config, name: str, rig: Rig | Matched) -> None:
     """Every rig survives storage and places lamps with finite power within the 32 stops of `Light.exposure`."""
     assert msgspec.msgpack.decode(msgspec.msgpack.encode(rig), type=Rig | Matched) == rig
-    stated = rig if isinstance(rig, Rig) else settled(rig.arranged(_reading(rim=Some((0.9, 0.85, 0.8)), backlight=Some(-0.5))))
+    stated = rig if isinstance(rig, Rig) else settled(rig.arrange(_reading(rim=Some((0.9, 0.85, 0.8)), backlight=Some(-0.5))))
     placed = settled(stated.place(1.5, ocio_config))
     assert placed.lights, name
     assert all(math.isfinite(settled(entry.power)) and abs(entry.light.stops) <= 32.0 and min(entry.light.color) >= 0.0 for entry in placed.lights), name
