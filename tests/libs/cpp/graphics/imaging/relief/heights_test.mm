@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <numbers>
 #include <ranges>
 #include <span>
+#include <vector>
 
 #include "metal/image.hpp"
 #include "metal/operation.hpp"
@@ -26,9 +28,9 @@ using test::metal::Supplied;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("A normal map gives back the heights it was made from, on a tile with odd sides and long texels", "[gpu][relief]") {
-    constexpr auto width = 61U;
-    constexpr auto height = 45U;
+TEST_CASE("A normal map gives back the heights it was made from, on a tile of any size with long texels", "[gpu][relief]") {
+    const auto [width, height] = GENERATE(table<std::uint32_t, std::uint32_t>({{64U, 64U}, {61U, 45U}}));
+    CAPTURE(width, height);
     constexpr double turn = 2.0 * std::numbers::pi;
     constexpr double amplitude = 0.003;
     constexpr std::array pitch{0.002, 0.003};
@@ -119,10 +121,32 @@ TEST_CASE("A missing height takes the coarser heights there are around it, and s
     });
 }
 
+TEST_CASE("Levels of an uneven field are the mean of the heights under them, a hole left out", "[gpu][relief]") {
+    constexpr auto width = 13U;
+    constexpr auto height = 7U;
+    constexpr auto count = width * height;
+    const auto hole = GENERATE(45U, count);
+    const auto signal = [](std::uint32_t at) static { return 1000.0 + 0.125 * (at * 37U % 91U); };
+    const test::metal::Operation_stage stage{width, height};
+    const auto field = stage.plane([&](std::uint32_t x, std::uint32_t y) {
+        const auto at = y * width + x;
+        return std::array{0.0F, at == hole ? std::numeric_limits<float>::quiet_NaN() : static_cast<float>(signal(at)), 0.0F, 1.0F};
+    });
+    const auto levels = stage.target(MTLPixelFormatR32Float, true);
+    stage.run(imaging_relief_plan,
+        imaging_relief{.domain = {.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp}, .channel = 1U},
+        {.role = imaging_relief_role_levels, .object = levels},
+        {{.role = imaging_relief_role_heights, .object = field}});
+    const auto held = std::views::indices(count) | std::views::filter([&](std::uint32_t at) { return at != hole; }) | std::views::transform(signal) | std::ranges::to<std::vector>();
+    CAPTURE(hole);
+    CHECK_THAT(
+        double{stage.texels<float>(levels, levels.mipmapLevelCount - 1U).front()}, Catch::Matchers::WithinAbs(std::ranges::fold_left(held, 0.0, std::plus{}) / static_cast<double>(held.size()), 2e-3));
+}
+
 TEST_CASE("Principal curvatures of a quadric come back in order and point along the most convex", "[gpu][relief]") {
     constexpr auto side = 17U;
-    constexpr double angle = 0.6;
-    const auto [most, least] = GENERATE(table<double, double>({{0.02, -0.01}, {0.0, -0.02}, {0.02, 0.02}}));
+    const double angle = GENERATE(0.0, 0.6);
+    const auto [most, least] = GENERATE(table<double, double>({{0.02, 0.0}, {0.02, 0.02}, {0.0, -0.02}, {-0.02, -0.02}, {0.02, -0.01}}));
     const test::metal::Operation_stage stage{side, side};
     const auto quadric = stage.plane([&](std::uint32_t x, std::uint32_t y) {
         const double u = x - 8.0;
@@ -133,7 +157,7 @@ TEST_CASE("Principal curvatures of a quadric come back in order and point along 
     });
     const imaging_relief relief{.domain = {.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp}, .curvature = {.radius = 1.0F}};
     const auto found = stage.picture(imaging_relief_plan, relief, imaging_relief_role_curvature, {{.role = imaging_relief_role_heights, .object = quadric}})[side * side / 2U];
-    CAPTURE(most, least, found);
+    CAPTURE(most, least, angle, found);
     CHECK_THAT(std::span{found}.first(2U), Catch::Matchers::RangeEquals(std::array{most, least}, test::Tolerance{1e-5}));
     CHECK((most <= least || std::abs(double{found[2]} * std::cos(angle) + double{found[3]} * std::sin(angle)) > 0.999));
 }
