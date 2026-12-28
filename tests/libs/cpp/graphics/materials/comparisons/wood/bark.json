@@ -111,10 +111,7 @@
                 "base": "lichen",
                 "years": { "age": 7.7 },
                 "cover": {
-                    "fronts": {
-                        "sites": { "delay": 225, "speed": 0.0017, "speed_spread": 1.2, "raggedness": 0.23, "sizes": { "least": 0.0006, "most": 0.068, "exponent": 0.93, "reach": 0.44, "contrast": 0.42, "bare": 0.16 } },
-                        "preference": { "seam": 0.67, "pit": 0.24, "facing": [0.48, 0.13, 0], "reach": 0.011 }
-                    },
+                    "fronts": { "sites": { "delay": 225, "speed": 0.0017, "speed_spread": 1.2, "raggedness": 0.23, "sizes": { "least": 0.0006, "most": 0.068, "exponent": 0.93, "reach": 0.44, "contrast": 0.42, "bare": 0.16 } }, "preference": { "seam": 0.67, "pit": 0.24, "facing": [0.48, 0.13, 0], "reach": 0.011 } },
                     "matter": { "fresh": { "color": [0.319, 0.293, 0.261] }, "aged": { "color": [0.37, 0.34, 0.31] }, "dried": { "color": [0.3, 0.276, 0.24] } },
                     "thickness": 0.00052,
                     "crust": { "relief": 0.13, "crumble": 0.1 }

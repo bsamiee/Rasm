@@ -63,16 +63,11 @@
             "base": "cured",
             "source": "studies/evidence/masonry/cement.md, Skin at the form. Bleed water gathered in patches and ran in narrower streaks. Scales and water gain estimated.",
             "dryness": {
-                "field": {
-                    "stage": "field_combination",
-                    "operation": "sum",
-                    "first": { "stage": "material_patches", "share": 0.44, "size": 0.19, "stretch": 1.2, "direction": 1.57, "hurst": 0.67, "border": 0.19, "finest": 0.0152, "seed": 23 },
-                    "second": { "stage": "material_patches", "share": 0.44, "size": 0.038, "stretch": 5.5, "direction": 1.57, "hurst": 0.51, "border": 0.038, "finest": 0.00304, "seed": 17 },
-                    "share": 0.83
-                },
+                "field": { "stage": "field_noise", "wavelength": [0.52, 1.3, 0], "octaves": { "detail": 4, "roughness": 0.73, "lacunarity": 2 }, "seed": 23 },
                 "knots": [
-                    [0, -0.115],
-                    [1.83, 0.14]
+                    [-2, -0.23],
+                    [0, 0],
+                    [2, 0.195]
                 ],
                 "blend": "linear"
             }
@@ -81,16 +76,11 @@
             "base": "cured",
             "source": "studies/evidence/masonry/cement.md, Skin at the form. Water drawn along the grain over the wider patches that dried first. Lengths and losses estimated.",
             "dryness": {
-                "field": {
-                    "stage": "field_combination",
-                    "operation": "sum",
-                    "first": { "stage": "material_patches", "share": 0.44, "size": 0.115, "stretch": 1.2, "direction": 0, "hurst": 0.67, "border": 0.115, "finest": 0.0092, "seed": 23 },
-                    "second": { "stage": "material_patches", "share": 0.44, "size": 0.028, "stretch": 4, "direction": 0, "hurst": 0.58, "border": 0.028, "finest": 0.00224, "seed": 17 },
-                    "share": 0.74
-                },
+                "field": { "stage": "field_noise", "wavelength": [1.15, 0.23, 0], "octaves": { "detail": 4, "roughness": 0.73, "lacunarity": 2 }, "seed": 17 },
                 "knots": [
-                    [0, -0.065],
-                    [1.74, 0.085]
+                    [-2, -0.23],
+                    [0, 0],
+                    [2, 0.2]
                 ],
                 "blend": "linear"
             }
@@ -100,10 +90,11 @@
             "water": 0.5,
             "hydration": 0.8,
             "dryness": {
-                "field": { "stage": "material_patches", "share": 0.4, "size": 1.63, "hurst": 0.5, "border": 0.12, "stretch": 1.4, "direction": 1.5708, "seed": 51 },
+                "field": { "stage": "field_noise", "wavelength": [0.64, 1.15, 0], "octaves": { "detail": 4, "roughness": 0.73, "lacunarity": 2 }, "seed": 51 },
                 "knots": [
-                    [0.0, -0.04],
-                    [1.0, 0.06]
+                    [-2, -0.085],
+                    [0, 0],
+                    [2, 0.07]
                 ],
                 "blend": "linear"
             }
@@ -114,10 +105,11 @@
             "water": 0.62,
             "hydration": 0.68,
             "dryness": {
-                "field": { "stage": "material_patches", "share": 0.3, "size": 0.929, "hurst": 0.45, "border": 0.06, "seed": 52 },
+                "field": { "stage": "field_noise", "wavelength": [1.1, 0.68, 0], "octaves": { "detail": 4, "roughness": 0.73, "lacunarity": 2 }, "seed": 52 },
                 "knots": [
-                    [0.0, 0.06],
-                    [1.0, -0.3]
+                    [-2, -0.27],
+                    [0, 0],
+                    [2, 0.09]
                 ],
                 "blend": "linear"
             }
@@ -219,12 +211,22 @@
         }
     },
     "material_fractures": { "slab_shrinkage": { "base": "hairlines", "source": "A slab that cracked as it dried. Estimates", "network": { "spacing": 0.9, "length": 0.9, "aperture": 0.0003, "share": 0.35 } } },
+    "material_tears": {
+        "stripped_paste": {
+            "share": 0.06,
+            "hurst": 0.65,
+            "border": 0.0016,
+            "sizes": { "least": 0.001, "most": 0.128, "exponent": 1.52, "reach": 0.42, "contrast": 0.6, "bare": 0.12 },
+            "seed": 71,
+            "source": "studies/evidence/masonry/cement.md, Skin at the form. Paste lost from a smooth lining upon stripping. Extent and size distribution estimated."
+        }
+    },
     "material_concrete": {
         "mottled_cast": {
             "base": "smooth_cast",
-            "matrix": { "body": { "color": [0.548, 0.531, 0.503] }, "skin": { "leveling": 0.15 }, "pitch": 0.018, "relief": 0.00039, "mottle": 0.025, "speckle": 0.05 },
+            "matrix": { "body": { "color": [0.548, 0.531, 0.503] }, "skin": { "leveling": 0.15 }, "pitch": 0.018, "relief": 0.00039, "mottle": 0.018, "speckle": 0.035 },
             "cement": { "base": "uneven_cure", "water": 0.4, "hydration": 0.75 },
-            "form": { "depth": 0.00062, "tears": { "share": 0.08 } },
+            "form": { "depth": 0.0012, "tears": "stripped_paste" },
             "source": "studies/evidence/masonry/cement.md, Skin at the form. A smooth face that cured unevenly. Color and tearing estimated."
         },
         "bleeding_form": {
@@ -232,15 +234,15 @@
             "ties": { "base": "plugged", "plugged": 1, "plug_rise": -0.002 },
             "matrix": { "body": { "color": [0.46, 0.45, 0.43] }, "relief": 0.00048 },
             "air": "air_on_timber",
-            "form": { "joint": { "recess": 0.00045 }, "leak": 0.023, "prying": 0.65, "tears": { "share": 0.019 } },
+            "form": { "joint": { "recess": 0.00045 }, "leak": 0.023, "prying": 0.65, "tears": { "share": 0.07 }, "depth": 0.0019 },
             "cement": "uneven_cure",
             "source": "studies/evidence/masonry/cement.md, Skin at the form. A thin board print under water streaks. Leakage and staining estimated."
         },
         "grooved_form": {
             "base": "tight_form",
             "source": "studies/evidence/masonry/cement.md, Joints, fins and steps. A groove up to 5 mm deep in class T2. Transfer, leakage and torn area estimated.",
-            "matrix": { "body": { "color": [0.32, 0.31, 0.29] }, "mottle": 0.087, "speckle": 0.084, "relief": 0.00087, "pitch": 0.014, "patch": 0.16 },
-            "form": { "joint": { "recess": 0.0048 }, "transfer": 0.78, "depth": 0.0022, "prying": 2.4, "opened": 0.98, "leak": 0.54 }
+            "matrix": { "body": { "color": [0.32, 0.31, 0.29] }, "mottle": 0.035, "speckle": 0.05, "relief": 0.00087, "pitch": 0.014, "patch": 0.64 },
+            "form": { "joint": { "recess": 0.0048 }, "transfer": 0.78, "depth": 0.0026, "prying": 2.4, "opened": 0.98, "leak": 0.54, "tears": { "share": 0.12 } }
         },
         "pried_boards": {
             "base": "torn_board_marked",
@@ -250,8 +252,8 @@
         "tight_form": {
             "base": "board_marked",
             "air": "air_at_joint",
-            "form": { "leakage": 0.007, "leak": 0.16, "variety": 0.21, "opened": 0.65, "washout": 4.5e-5, "depth": 0.00115, "prying": 1.7, "joint": { "base": "groove", "recess": 0.0012 }, "thirst": 0.025, "tears": { "share": 0.044, "stretch": 1.6 }, "transfer": 0.42, "stain": 0.02 },
-            "matrix": { "body": { "color": [0.21, 0.205, 0.197] }, "mottle": 0.045, "speckle": 0.03, "relief": 0.00029, "pitch": 0.014, "patch": 0.245 },
+            "form": { "leakage": 0.007, "leak": 0.16, "variety": 0.21, "opened": 0.65, "washout": 4.5e-5, "depth": 0.0016, "prying": 1.7, "joint": { "base": "groove", "recess": 0.0012 }, "thirst": 0.065, "tears": { "share": 0.065, "stretch": 3 }, "transfer": 0.42, "stain": 0.075 },
+            "matrix": { "body": { "color": [0.21, 0.205, 0.197] }, "mottle": 0.026, "speckle": 0.03, "relief": 0.00029, "pitch": 0.014, "patch": 0.63 },
             "cement": "board_cured",
             "source": "studies/evidence/masonry/cement.md, Skin at the form. A tight lining draws water, with little paste lost. Estimated depth of the groove and washout.",
             "lifts": { "height": 0 },
@@ -393,7 +395,7 @@
         "trowelled": {
             "base": "poured",
             "source": "studies/evidence/masonry/cement.md, Skin at the form: a dense layer of 0.1 to 0.2 mm. Fines that rose are an estimate",
-            "matrix": { "skin": "trowelled", "mottle": 0.07, "patch": 0.9 },
+            "matrix": { "skin": "trowelled", "mottle": 0.033, "patch": 0.9, "relief": 0.00012, "speckle": 0.028 },
             "aggregate": { "packing": { "placing": "vibrated", "effort": 10.0 } },
             "cement": { "base": "lean", "water": 0.55 },
             "air": { "volume": 0.0002 },
@@ -401,22 +403,114 @@
         }
     },
     "chains": {
+        "mossy_concrete": {
+            "source": "VicFlora, Grimmia pulvinata, for shoots as in the moss cover. Concrete, age of the runs, color and distribution of algae and moss estimated.",
+            "width": 2.5,
+            "stages": [
+                {
+                    "stage": "material_concrete",
+                    "base": "poured",
+                    "matrix": {
+                        "body": { "color": [0.105, 0.096, 0.044], "roughness": 0.95 },
+                        "relief": 0.00095,
+                        "pitch": 0.0064,
+                        "mottle": 0.12,
+                        "patch": 0.69,
+                        "speckle": 0.216,
+                        "skin": { "burnish": 0, "leveling": 0.36 },
+                        "spots": { "color": [0.199, 0.191, 0.129], "dark": [0.412, 0.394, 0.304], "opacity": 0.81, "roughness": 0.84, "marks": { "base": "specks", "share": 0.022, "size": 0.009, "raggedness": 0.27, "depth": 0.071, "halvings": 2, "clustering": { "reach": [0.21, 0.46, 0], "contrast": 1.14 } } }
+                    },
+                    "cement": "uneven_cure",
+                    "form": { "base": "steel", "depth": 0.0012, "tears": { "base": "stripped_paste", "share": 0.045 } }
+                },
+                { "stage": "material_leaks", "base": "wash_down", "matter": { "fresh": { "color": [0.156, 0.14, 0.061] }, "aged": { "color": [0.156, 0.14, 0.061] } }, "age": 4, "run": { "length": 1.3, "width": 0.04 }, "thickness": 1.8e-5 },
+                {
+                    "stage": "material_growth",
+                    "base": "algae",
+                    "cover": {
+                        "matter": { "fresh": { "color": [0.143, 0.152, 0.048] }, "aged": { "color": [0.098, 0.1, 0.033] } },
+                        "fronts": { "preference": { "least": 0.055, "runoff": 1.4, "seam": 4.3, "moisture": 0.33, "pit": 0.16 }, "sites": { "delay": 3, "sizes": { "least": 9.375e-5, "most": 0.063, "exponent": 1.36, "reach": 0.36, "contrast": 0.72, "bare": 0.33 } }, "drift": [0, 0.105], "wander": 0.003 },
+                        "building": 0.44,
+                        "thickness": 3.4e-5
+                    }
+                },
+                {
+                    "stage": "material_growth",
+                    "base": "moss",
+                    "cover": {
+                        "matter": { "fresh": { "color": [0.103, 0.107, 0.029] }, "aged": { "color": [0.079, 0.074, 0.019] } },
+                        "thickness": 0.00072,
+                        "fronts": { "preference": { "least": 0.25, "runoff": 0.74, "seam": 5.2, "moisture": 0.18, "pit": 0.41 }, "sites": { "delay": 16, "sizes": { "reach": 0.38, "contrast": 0.33, "bare": 0.06 } }, "drift": [0, 0.009], "wander": 0.003 }
+                    }
+                }
+            ]
+        },
+        "scaled_slab": {
+            "source": "studies/evidence/masonry/cement.md, Skin at the form. Precast concrete with a torn skin and pits. Damage, depth of the break and staining estimated.",
+            "width": 2,
+            "stages": [
+                {
+                    "stage": "material_concrete",
+                    "base": "smooth_cast",
+                    "matrix": { "body": { "color": [0.134, 0.11, 0.087] }, "skin": { "leveling": 0.15 }, "pitch": 0.022, "relief": 0.00049, "mottle": 0.018, "speckle": 0.11 },
+                    "air": { "volume": 0.017 },
+                    "cement": "cured",
+                    "form": { "base": "steel", "depth": 0.004, "tears": { "base": "stripped_paste", "share": 0.15, "border": 0.0022 } }
+                },
+                { "stage": "material_spots", "base": "ironstone", "color": [0.095, 0.085, 0.075], "dark": [0.045, 0.04, 0.03], "opacity": 0.42, "marks": { "share": 0.056, "size": 0.042, "depth": 0.21, "raggedness": 0.52, "grading": 0.6, "halvings": 3, "spread": 0.55 } }
+            ]
+        },
         "iron_stained_gravel": {
             "width": 1,
             "source": "Washed gravel with scattered iron oxide on the face. Aggregate exposure and oxide content estimated.",
             "stages": [
-                { "stage": "material_concrete", "base": "washed_gravel", "matrix": { "body": { "color": [0.19, 0.144, 0.113] }, "mottle": 0.12 }, "exposure": { "recess": 0.00095, "residue": 0.51 } },
-                { "stage": "material_spots", "base": "ironstone", "color": [0.25, 0.066, 0.02], "dark": [0.08, 0.025, 0.008], "marks": { "size": 0.0042, "share": 0.03 } }
+                {
+                    "stage": "material_concrete",
+                    "base": "washed_gravel",
+                    "matrix": { "body": { "color": [0.19, 0.144, 0.113] }, "mottle": 0.038, "patch": 0.59 },
+                    "exposure": {
+                        "recess": {
+                            "field": { "stage": "field_noise", "wavelength": [0.66, 0.48, 0], "octaves": { "detail": 4, "roughness": 0.73, "lacunarity": 2 }, "seed": 29 },
+                            "knots": [
+                                [-2, 0.00039],
+                                [0, 0.000995],
+                                [2, 0.0016]
+                            ],
+                            "blend": "linear"
+                        },
+                        "residue": 0.64
+                    }
+                },
+                { "stage": "material_spots", "base": "ironstone", "color": [0.25, 0.066, 0.02], "dark": [0.08, 0.025, 0.008], "marks": { "size": 0.007, "share": 0.02 } }
             ]
         },
         "scaled_concrete": {
             "width": 2.5,
             "source": "Rain and frost on exposed concrete. Voids and scaling in studies/evidence/masonry/cement.md. Exposure and iron staining estimated.",
             "stages": [
-                { "stage": "material_concrete", "base": "blowholed", "matrix": { "base": "white_paste", "body": { "color": [0.252, 0.228, 0.208] }, "mottle": 0.19, "pitch": 0.07, "relief": 0.00057, "patch": 0.24 }, "ties": { "radius": 0 }, "air": { "volume": 0.017 }, "exposure": { "recess": 0.00066 } },
+                {
+                    "stage": "material_concrete",
+                    "base": "blowholed",
+                    "matrix": { "base": "white_paste", "body": { "color": [0.252, 0.228, 0.208] }, "mottle": 0.135, "pitch": 0.022, "relief": 0.00084, "patch": 0.61 },
+                    "ties": { "radius": 0 },
+                    "air": { "volume": 0.017 },
+                    "exposure": {
+                        "recess": {
+                            "field": { "stage": "field_noise", "wavelength": [0.38, 1.1, 0], "octaves": { "detail": 4, "roughness": 0.73, "lacunarity": 2 }, "seed": 83 },
+                            "knots": [
+                                [-2, 1e-5],
+                                [0, 0.000465],
+                                [2, 0.00092]
+                            ],
+                            "blend": "linear"
+                        }
+                    },
+                    "cement": "uneven_cure",
+                    "form": { "tears": { "base": "stripped_paste", "share": 0.18 }, "depth": 0.0036 }
+                },
                 { "stage": "material_weathering", "base": "wall_rain" },
                 { "stage": "material_frost_damage", "base": "scaling_stone", "frosts": 6, "years": 45, "critical": 0.58, "breadth": 0.05, "thickness": 0.05, "face": 0.58 },
-                { "stage": "material_spots", "base": "ironstone", "color": [0.162, 0.134, 0.112], "dark": [0.079, 0.068, 0.054], "marks": { "size": 0.026, "share": 0.093, "depth": 0.04 } }
+                { "stage": "material_spots", "base": "ironstone", "color": [0.162, 0.134, 0.112], "dark": [0.079, 0.068, 0.054], "marks": { "size": 0.034, "share": 0.067, "depth": 0.096 } }
             ]
         },
         "sawn_board_form": {

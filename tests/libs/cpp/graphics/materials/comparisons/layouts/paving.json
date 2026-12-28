@@ -5,8 +5,8 @@
         "reference": "Hexagonal Concrete Paving_Poly Haven",
         "width": 1.6,
         "formed": [
-            { "stage": "material_units", "base": "hexagon_pavers", "size": [0.1713, 0.1471], "joint": [0.009, 0.009], "edge": { "width": 0.003, "depth": 0.0013 }, "tolerance": { "thickness": 0.00056, "lippage": [0.00036, 0.00023] } },
-            { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.44, 0.355, 0.255] }, "pitch": 0.0021, "speckle": 0.17, "mottle": 0.052, "patch": 0.051, "relief": 0.000078 }, "exposure": { "recess": 0.000071, "cut": 0.00012, "residue": 0.96 } },
+            { "stage": "material_units", "base": "hexagon_pavers", "size": [0.1713, 0.1471], "joint": [0.009, 0.009], "edge": { "width": 0.002, "depth": 0.00085 }, "tolerance": { "thickness": 0.00038, "lippage": [0.00019, 0.00014] } },
+            { "stage": "material_concrete", "base": "poured", "matrix": { "body": { "color": [0.44, 0.355, 0.255] }, "pitch": 0.0021, "speckle": 0.08, "mottle": 0.052, "patch": 0.051, "relief": 7.8e-5 }, "exposure": { "residue": 0.98 }, "air": { "volume": 0.0005 } },
             { "stage": "material_abrasion", "base": "trodden" },
             { "stage": "material_shade_variation", "base": "slight" },
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.112, 0.088, 0.062] }, "speckle": 0.42 } }, "joint": { "recess": 0.0011 } }

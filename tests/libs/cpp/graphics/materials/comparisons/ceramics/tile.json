@@ -223,9 +223,13 @@
         "reference": "Circular Glazed Terracotta Tile, White_13797_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_fired_clay", "base": "terracotta_tile", "units": { "base": "roundel_tile", "joint": [0.002, 0.002], "edge": { "width": 0.0017, "depth": 0.0013 } } },
+            {
+                "stage": "material_fired_clay",
+                "base": "terracotta_tile",
+                "units": { "base": "roundel_tile", "joint": [0.0028, 0.0028], "edge": { "width": 0.0017, "depth": 0.0013 }, "tolerance": { "thickness": 0.00036, "lippage": [0.00029, 0.00029] }, "crown": { "rise": [0.0014, 0.0014], "fullness": 2, "share": 1, "rolls": 1 } }
+            },
             { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "colorants": [{ "pigment": { "color": [0.73, 0.7, 0.6], "scattering": 35000 }, "share": 1 }] }, "film": { "roughness": 0.14 } }, "maturity": 1253 } }] },
-            { "stage": "material_pointing", "base": "tile_grout", "joint": { "recess": 0.0015 }, "mortar": { "matrix": { "body": { "color": [0.687, 0.652, 0.582] } } } }
+            { "stage": "material_pointing", "base": "tile_grout", "joint": { "recess": 0.0015 }, "mortar": { "matrix": { "body": { "color": [0.49, 0.386, 0.291] } } } }
         ]
     }
 ]

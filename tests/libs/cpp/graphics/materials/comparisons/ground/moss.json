@@ -158,43 +158,7 @@
             }
         ]
     },
-    {
-        "name": "concrete-wall",
-        "seed": 168,
-        "reference": "Mossy Concrete Wall_12393_Poliigon",
-        "width": 2.5,
-        "formed": [
-            {
-                "stage": "material_concrete",
-                "base": "poured",
-                "matrix": {
-                    "body": { "color": [0.105, 0.096, 0.044], "roughness": 0.95 },
-                    "relief": 0.00122,
-                    "pitch": 0.0064,
-                    "mottle": 0.27,
-                    "patch": 0.51,
-                    "speckle": 0.216,
-                    "skin": { "burnish": 0 },
-                    "spots": { "color": [0.199, 0.191, 0.129], "dark": [0.412, 0.394, 0.304], "opacity": 0.81, "roughness": 0.84, "marks": { "base": "specks", "share": 0.034, "size": 0.009, "raggedness": 0.27, "depth": 0.071, "halvings": 2, "clustering": { "reach": [0.21, 0.46, 0], "contrast": 1.14 } } }
-                }
-            },
-            {
-                "stage": "material_growth",
-                "base": "algae",
-                "cover": {
-                    "matter": { "fresh": { "color": [0.261, 0.282, 0.146], "roughness": 0.86 }, "aged": { "color": [0.201, 0.181, 0.117], "roughness": 0.88 } },
-                    "fronts": { "preference": { "least": 0, "runoff": 5.8, "seam": 4.3 }, "sites": { "delay": 0.26, "sizes": { "least": 0.00009375, "most": 0.063, "exponent": 1.36, "reach": 0.52, "contrast": 1.28, "bare": 0.42 } } },
-                    "building": 0.44,
-                    "thickness": 0.00024
-                }
-            },
-            {
-                "stage": "material_growth",
-                "base": "moss",
-                "cover": { "matter": { "fresh": { "color": [0.118, 0.11, 0.028] }, "aged": { "color": [0.086, 0.073, 0.021] } }, "thickness": 0.00059, "fronts": { "preference": { "least": 1.32, "runoff": 3.1, "seam": 5.2 }, "sites": { "delay": 11, "sizes": { "reach": 0.27, "contrast": 1.32, "bare": 0.31 } } } }
-            }
-        ]
-    },
+    { "name": "concrete-wall", "seed": 168, "reference": "Mossy Concrete Wall_12393_Poliigon", "width": 2.5, "formed": [{ "chain": "mossy_concrete" }] },
     {
         "name": "grassy-field",
         "seed": 169,

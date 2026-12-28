@@ -98,6 +98,23 @@
         }
     },
     "material_leaks": {
+        "wash_down": {
+            "base": "gutter",
+            "source": "Rain remobilizes fines on the wall. Duration, spread of the runs and the deposit left after drying estimated.",
+            "age": 3,
+            "run": { "length": 0.86, "width": 0.021, "spreading": 0.04 },
+            "sources": { "sites": { "sizes": { "least": 0.024, "most": 0.4, "contrast": 0.42, "bare": 0.09 } } },
+            "film": 0,
+            "thickness": {
+                "field": { "stage": "field_noise", "wavelength": [0.34, 1.3, 0], "octaves": { "detail": 4, "roughness": 0.73, "lacunarity": 2 }, "seed": 19 },
+                "knots": [
+                    [-2, 5e-7],
+                    [0, 3.25e-6],
+                    [2, 6e-6]
+                ],
+                "blend": "linear"
+            }
+        },
         "rust": {
             "matter": { "fresh": { "color": [0.4, 0.19, 0.05], "roughness": 0.75 }, "aged": { "color": [0.27, 0.105, 0.028], "roughness": 0.8 }, "turning": 8.0, "scattering": 60000.0, "porosity": 0.4, "ior": 1.9 },
             "sources": { "preference": { "seam": 2.0, "runoff": 1.0, "reach": 0.006 }, "sites": { "delay": 6.0, "speed": 0.004, "speed_spread": 1.0, "sizes": { "least": 0.001563, "most": 0.2, "exponent": 1.47, "reach": 0.3, "contrast": 1, "bare": 0.2 } }, "wander": 0.0008, "seed": 12 },

@@ -1,17 +1,5 @@
 [
-    {
-        "name": "polyhaven-beige-wall-001",
-        "seed": 316,
-        "reference": "Beige Wall 001_Poly Haven",
-        "width": 3.0,
-        "formed": [
-            {
-                "stage": "material_plaster",
-                "base": "gypsum_skim",
-                "coats": { "undercoat": { "mix": { "matrix": { "relief": 0.00035, "pitch": 0.007, "hurst": 0.7, "mottle": 0.004, "patch": 0.34, "skin": { "leveling": 0.18 }, "body": { "color": [0.346, 0.262, 0.196] }, "spots": { "opacity": 0.05 }, "speckle": 0.023 } } } }
-            }
-        ]
-    },
+    { "name": "polyhaven-beige-wall-001", "seed": 316, "reference": "Beige Wall 001_Poly Haven", "width": 3.0, "formed": [{ "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "matrix": { "mottle": 0.004, "body": { "color": [0.346, 0.262, 0.196] }, "speckle": 0.023 } } } } }] },
     {
         "name": "troweled-yellow",
         "seed": 317,
@@ -116,12 +104,13 @@
                     {
                         "name": "finish",
                         "base": "skimmed",
-                        "mix": { "matrix": { "body": { "color": [0.1318, 0.206, 0.2915], "roughness": 0.76 }, "mottle": 0.08, "patch": 0.34, "relief": 0.0004, "pitch": 0.035, "hurst": 0.7, "seed": 71, "skin": { "leveling": 0.18 }, "spots": { "marks": { "share": 0 } } } },
-                        "thickness": 0.0012,
-                        "tool": { "base": "trowel", "load": 0.17, "missed": 0, "seed": 72, "direction": 1.5708, "swing": 0.15, "feather": 0.09, "pass": [0.125, 0.1] }
+                        "mix": { "matrix": { "body": { "color": [0.1318, 0.206, 0.2915], "roughness": 0.76 }, "mottle": 0.037, "patch": 0.34, "relief": 0.00051, "pitch": 0.015, "hurst": 0.7, "seed": 71, "skin": { "leveling": 0.18 }, "spots": { "marks": { "share": 0 } } } },
+                        "thickness": 0.00066,
+                        "tool": { "base": "trowel", "load": 0.19, "missed": 0, "seed": 72, "direction": 1.5708, "swing": 0.095, "feather": 0.038, "pass": [0.125, 0.1], "bow": 0.24, "bead": 0.00017 }
                     }
                 ]
-            }
+            },
+            { "stage": "material_leaks", "base": "wash_down", "matter": { "fresh": { "color": [0.065, 0.125, 0.19] }, "aged": { "color": [0.065, 0.125, 0.19] } } }
         ]
     },
     {
@@ -225,18 +214,7 @@
         "seed": 331,
         "reference": "Fine Plaster_Flying Arch",
         "width": 2,
-        "formed": [
-            {
-                "stage": "material_plaster",
-                "base": "gypsum_skim",
-                "coats": {
-                    "undercoat": {
-                        "mix": { "matrix": { "body": { "color": [0.166, 0.162, 0.16], "roughness": 0.42 }, "relief": 0.00035, "pitch": 0.007, "hurst": 0.7, "mottle": 0.003, "patch": 0.34, "skin": { "leveling": 0.18 }, "spots": { "opacity": 0.05 }, "speckle": 0.023 } },
-                        "tool": { "stipple": [0.003, 0.003], "relief": 0.00012 }
-                    }
-                }
-            }
-        ]
+        "formed": [{ "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.166, 0.162, 0.16], "roughness": 0.42 }, "mottle": 0.003, "speckle": 0.023 } }, "tool": { "stipple": [0.003, 0.003], "relief": 0.00012 } } } }]
     },
     {
         "name": "stucco-1",
@@ -298,13 +276,7 @@
         "reference": "Plaste 09_Flying Arch/8K",
         "width": 2,
         "source": "Width estimated in the reference study",
-        "formed": [
-            {
-                "stage": "material_plaster",
-                "base": "gypsum_skim",
-                "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.326, 0.046, 0.02], "roughness": 0.61 }, "mottle": 0.007, "patch": 0.115, "relief": 0.00019, "pitch": 0.007, "hurst": 0.7, "skin": { "leveling": 0.18 }, "spots": { "opacity": 0.025 } } } } }
-            }
-        ]
+        "formed": [{ "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.326, 0.046, 0.02], "roughness": 0.61 }, "mottle": 0.007 } } } } }]
     },
     {
         "name": "painted-10",
@@ -312,13 +284,7 @@
         "reference": "Plaster 10_Flying Arch/8K",
         "width": 2,
         "source": "Width estimated in the reference study",
-        "formed": [
-            {
-                "stage": "material_plaster",
-                "base": "gypsum_skim",
-                "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.399, 0.349, 0.261], "roughness": 0.46 }, "mottle": 0.007, "patch": 0.115, "relief": 0.00019, "pitch": 0.007, "hurst": 0.7, "skin": { "leveling": 0.18 }, "spots": { "opacity": 0.025 } } } } }
-            }
-        ]
+        "formed": [{ "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.399, 0.349, 0.261], "roughness": 0.46 }, "mottle": 0.007 } } } } }]
     },
     {
         "name": "painted-11",
@@ -327,7 +293,7 @@
         "width": 2,
         "source": "Width estimated in the reference study",
         "formed": [
-            { "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.49, 0.483, 0.469], "roughness": 0.29 }, "mottle": 0.025, "patch": 0.34, "relief": 0.00019, "pitch": 0.007, "hurst": 0.7, "skin": { "leveling": 0.18 } } } } } },
+            { "stage": "material_plaster", "base": "gypsum_skim", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.49, 0.483, 0.469], "roughness": 0.29 }, "mottle": 0.009 } } } } },
             { "stage": "material_oiling", "base": "soap" }
         ]
     }

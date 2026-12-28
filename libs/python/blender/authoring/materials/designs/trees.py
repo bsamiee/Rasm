@@ -72,7 +72,11 @@ class DesignTree(StagedTree):
     bl_use_group_interface = False
     seed: Annotated[
         int,
-        bpy.props.IntProperty(name="Seed", description="Draw of the whole design. Zero keeps the stages’ own draws. Negative values hold the upper half of the unsigned range", update=lambda tree, _context: tree.update_tag()),
+        bpy.props.IntProperty(
+            name="Seed",
+            description="Draw of the whole design. Zero keeps the original stage seeds. Negative values hold the upper half of the unsigned range",
+            update=lambda tree, _context: tree.update_tag(),
+        ),
     ]
     notes: Annotated[str, bpy.props.StringProperty(description="What the design states beside its stages, fields and chains, as its source and its variants", options={"HIDDEN"}, default="{}")]
 

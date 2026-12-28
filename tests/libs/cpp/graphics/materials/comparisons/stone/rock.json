@@ -374,19 +374,7 @@
             {
                 "stage": "material_fractures",
                 "base": "joints",
-                "network": {
-                    "spacing": 0.38,
-                    "length": 0.64,
-                    "finest": 0.35,
-                    "division": 0,
-                    "depth": 0.0041,
-                    "aperture": 0.0061,
-                    "maturity": 1,
-                    "attitude": { "strike": 1.56 },
-                    "rounding": 0.11,
-                    "walls": { "amplitude": 0.006, "wavelength": 0.25, "hurst": 0.75, "finest": 0.022, "ductility": 0.52 },
-                    "turn": 0.82
-                },
+                "network": { "spacing": 0.38, "length": 0.64, "finest": 0.35, "division": 0, "depth": 0.0041, "aperture": 0.0061, "maturity": 1, "attitude": { "strike": 1.56 }, "rounding": 0.11, "walls": { "amplitude": 0.006, "wavelength": 0.25, "hurst": 0.75, "finest": 0.022, "ductility": 0.52 }, "turn": 0.82 },
                 "motion": { "rise": 0.0034, "tilt": 0.04, "curl": -0.0068, "curl_reach": 0.027 },
                 "chips": { "share": 0.021, "size": 0.006 },
                 "filling": { "body": { "color": [0.083, 0.039, 0.018] }, "open": 0.22, "alteration": [0.541, 0.472, 0.36], "alteration_reach": 0.014, "alteration_strength": 0.48 }

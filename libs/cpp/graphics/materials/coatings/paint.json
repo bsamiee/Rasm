@@ -269,9 +269,9 @@
                 {
                     "base": "limewash",
                     "name": "wash",
-                    "film": { "coats": 1, "thickness": 4.8e-5, "batch": 0.43, "gathering": 0.14, "cling": 0.17, "penetration": 6.5e-5 },
-                    "pigments": { "base": "aged_lime", "chalking": 0.24 },
-                    "strokes": { "missed": 0, "compliance": 0.018, "load": 0.43, "dry": 0.26 },
+                    "film": { "coats": 1, "thickness": 2.6e-5, "batch": 0.43, "gathering": 0.14, "cling": 0.12, "penetration": 6.5e-5 },
+                    "pigments": { "base": "aged_lime", "chalking": 0.085, "colorants": { "lime": { "share": 0.32 } } },
+                    "strokes": { "missed": 0, "compliance": 0.018, "load": 0.53, "dry": 0.4 },
                     "loss": { "base": "rubbed_off", "age": 24 }
                 }
             ]

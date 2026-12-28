@@ -195,7 +195,7 @@
             "struck": 0.85
         },
         "skimmed": {
-            "source": "studies/evidence/masonry/coats.md, Takenaka 80, section 2.3.2. The return stroke closes a strip of the skim. A 2 mm coat, pressure, slight lightening and gloss are estimates.",
+            "source": "studies/evidence/masonry/coats.md, Takenaka 80, section 2.3.2. The return stroke closes a broad strip of skim. Blade width, pressure, slight lightening and gloss estimated for a 2 mm coat.",
             "mix": {
                 "matrix": {
                     "body": { "color": [0.47, 0.464, 0.442], "roughness": 0.86, "ior": 1.5, "hardness": 0.2 },
@@ -203,14 +203,14 @@
                     "relief": 0.00025,
                     "pitch": 0.3,
                     "hurst": 0.74,
-                    "mottle": 0.03,
+                    "mottle": 0.015,
                     "patch": 0.25,
                     "mottle_hurst": 0.51,
                     "seed": 31,
                     "spots": { "color": [0.2, 0.19, 0.17], "dark": [0.1, 0.095, 0.085], "opacity": 0.7, "marks": { "base": "specks", "share": 0.004008, "size": 0.003, "depth": 0.25, "raggedness": 0.25, "halvings": 1, "seed": 32 }, "roughness": 0.9, "opening": 1.0 }
                 }
             },
-            "tool": { "base": "trowel", "bead": 4e-5, "load": 0.085, "burnish": 0.27, "darkening": 0.23, "seed": 33, "spending": 0.12, "stipple": [0.004, 0.004], "relief": 8e-5, "hurst": 0.8 },
+            "tool": { "base": "trowel", "bead": 4e-5, "load": 0.05, "burnish": 0.15, "darkening": 0.024, "seed": 33, "spending": 0.12, "stipple": [0.004, 0.004], "relief": 8e-5, "hurst": 0.8, "feather": 0.055, "bow": 1.2, "pass": [0.36, 0.28] },
             "thickness": 0.002,
             "leveling": 1.0,
             "struck": 1.6,
@@ -307,7 +307,7 @@
         },
         "sand_float": { "source": "The float coat alone, as many facades are left", "coats": [{ "name": "undercoat", "base": "floated" }] },
         "sponge_floated": { "coats": [{ "name": "undercoat", "base": "floated", "tool": "sponge_float", "struck": 0.0 }] },
-        "gypsum_skim": { "coats": [{ "name": "undercoat", "base": "skimmed" }] },
+        "gypsum_skim": { "coats": [{ "name": "undercoat", "base": "skimmed", "mix": { "matrix": { "pitch": 0.007, "relief": 0.00021, "hurst": 0.7, "skin": { "leveling": 0.18 }, "spots": { "opacity": 0.04 } } } }] },
         "gypsum": {
             "synonyms": ["gach", "gach-kari", "گچ‌کاری"],
             "source": "The two coats of Persian gypsum plaster, each as its preset",
@@ -605,8 +605,8 @@
             "source": "Rain staining on a damp plaster wall. Wet area, crowding and pigment load estimated.",
             "stages": [
                 { "stage": "material_plaster", "base": "smooth_gypsum", "coats": { "undercoat": { "mix": { "matrix": { "body": { "color": [0.364, 0.364, 0.353] }, "relief": 0.00042, "pitch": 0.043, "mottle": 0.052 } } } } },
-                { "stage": "material_stain", "base": "rained", "spacing": 0.16, "strength": 0.018, "tide": 0.08, "color": [0.133, 0.134, 0.128], "sizes": { "least": 0.0007, "most": 0.08, "exponent": 1.14, "reach": 0.24, "contrast": 0.46, "bare": 0.55 } },
-                { "stage": "material_rising_damp", "base": "damp_line", "bloom": 0, "salinity": 0, "fringe": 0.4, "unevenness": 0.16 }
+                { "stage": "material_leaks", "base": "wash_down", "matter": { "fresh": { "color": [0.133, 0.134, 0.128] }, "aged": { "color": [0.133, 0.134, 0.128] } } },
+                { "stage": "material_rising_damp", "base": "damp_line", "bloom": 0, "salinity": 0, "fringe": 0.21, "unevenness": 0.09 }
             ]
         },
         "peeling_wall": {
@@ -636,7 +636,7 @@
         },
         "ochre_limewash": {
             "width": 2.5,
-            "source": "studies/evidence/masonry/coats.md. Fresh ochre wash over warm plaster, applied with a crossed block brush. Pigment, overlap and film thickness estimated.",
+            "source": "studies/evidence/masonry/coats.md. Ochre wash over warm plaster, applied with a crossed block brush. Pigment, overlap, runs and film thickness estimated.",
             "stages": [
                 { "stage": "material_plaster", "base": "smooth_gypsum", "coats": { "undercoat": { "tool": { "load": 0.04, "bead": 3e-5 }, "mix": { "matrix": { "body": { "color": [0.53, 0.176, 0.069] }, "relief": 0.00012, "pitch": 0.021 } } } } },
                 {
@@ -646,12 +646,13 @@
                         "base": { "pigments": { "colorants": [{ "pigment": { "color": [0.48, 0.126, 0.041], "scattering": 38000 }, "share": 1 }], "chalking": 0 }, "film": { "coats": 1, "penetration": 1e-5, "filling": 0, "leveling": 0.0004 }, "strokes": { "missed": 0 }, "runs": { "rise": 0 } },
                         "top": {
                             "pigments": { "colorants": [{ "pigment": { "color": [0.616, 0.177, 0.057], "scattering": 24000 }, "share": 1 }], "chalking": 0.035 },
-                            "film": { "coats": 1, "thickness": 2.8e-5, "penetration": 1e-5, "filling": 0, "leveling": 0.0004 },
-                            "strokes": { "missed": 0, "load": 0.18, "feather": 0.004, "length": 0.21, "overlap": 0.29, "spending": 0.25, "build": 0.55, "dry": 0.16, "direction": 0, "swing": 0.44, "darkening": 0.075 },
+                            "film": { "coats": 1, "thickness": 3.4e-5, "penetration": 1e-5, "filling": 0, "leveling": 0.0004 },
+                            "strokes": { "missed": 0, "load": 0.36, "feather": 0.017, "length": 0.57, "overlap": 0.29, "spending": 0.41, "build": 0.72, "dry": 0.24, "direction": 1.5708, "swing": 0.16, "darkening": 0.075 },
                             "runs": { "rise": 0 }
                         }
                     }
-                }
+                },
+                { "stage": "material_leaks", "base": "wash_down", "matter": { "fresh": { "color": [0.68, 0.28, 0.11] }, "aged": { "color": [0.68, 0.28, 0.11] } } }
             ]
         },
         "aged_lime_finish": {
@@ -662,10 +663,26 @@
                     "stage": "material_plaster",
                     "coats": [
                         { "name": "undercoat", "base": "floated" },
-                        { "mix": { "matrix": { "body": { "color": [0.5562, 0.4439, 0.3708], "roughness": 0.83 }, "mottle": 0.08, "relief": 0.00021, "pitch": 0.02, "hurst": 0.7, "patch": 0.34, "skin": { "leveling": 0.18 }, "spots": { "marks": { "share": 0 } } } }, "base": "lime_finish", "name": "finish" }
+                        {
+                            "mix": {
+                                "matrix": {
+                                    "body": { "color": [0.5562, 0.4439, 0.3708], "roughness": 0.83 },
+                                    "mottle": 0.078,
+                                    "relief": 0.00021,
+                                    "pitch": 0.02,
+                                    "hurst": 0.7,
+                                    "patch": 0.54,
+                                    "skin": { "leveling": 0.18 },
+                                    "spots": { "base": "ironstone", "opacity": 0.43, "marks": { "share": 0.064, "size": 0.012, "depth": 0.14 } }
+                                }
+                            },
+                            "base": "lime_finish",
+                            "name": "finish"
+                        }
                     ]
                 },
-                { "stage": "material_fractures", "base": "lime_checks", "network": { "spacing": 0.095, "length": 0.21, "finest": 0.014, "division": 0.6, "maturity": 0.88, "curving": 0.55, "aperture": 0.00038, "depth": 0.0042 } }
+                { "stage": "material_fractures", "base": "lime_checks", "network": { "spacing": 0.16, "length": 0.21, "finest": 0.027, "division": 0.6, "maturity": 0.78, "curving": 0.55, "aperture": 0.00115, "depth": 0.008, "closing": 0.27, "share": 0.87 }, "motion": { "curl": 0.00043, "curl_reach": 0.009 } },
+                { "stage": "material_leaks", "base": "wash_down", "matter": { "fresh": { "color": [0.299, 0.205, 0.153] }, "aged": { "color": [0.299, 0.205, 0.153] } } }
             ]
         },
         "flaking_emulsion": {
