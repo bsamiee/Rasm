@@ -893,7 +893,7 @@ template <typename State, typename Rich, typename Sight, typename Step>
     const float gathered = behind + raised;
     const float lift = metal::clamp(gathered, 0.0F, behind < reach + farthest + grade.film ? reach + grade.film + raised : proud * farthest);
     const float highest = metal::min(gathered, lift + standing * farthest + strays);
-    const auto seen = [&](const thread State& held) { return metal::min(depth, sight(held)); };
+    const auto seen = [&](const auto& held) { return metal::min(depth, sight(held)); };
     const float deepest = seen(initial);
     const float lowest = metal::max(-deepest - under, stock.layer > 0.0F ? behind - stock.layer : -INFINITY);
 
