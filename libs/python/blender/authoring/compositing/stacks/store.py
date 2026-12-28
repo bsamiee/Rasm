@@ -209,7 +209,7 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
 
     @override
     def _planned(self, wanted: LayerStack, _prior: LayerStack, /) -> Outcome[tuple[LayerStack, Mapping[Identifier, Value | EditorSettings]]]:
-        return self._synced(wanted).bind(lambda synced: combined(structure(synced, self.catalog), values(synced, self.catalog)).map(lambda shape, stated: (shape, stated)))
+        return combined(structure(wanted, self.catalog), values(wanted, self.catalog)).map(lambda shape, stated: (shape, stated))
 
     @override
     def _shared(self, tree: bpy.types.NodeTree, /) -> bool:
@@ -223,7 +223,7 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
         """Gives the stack these layers with every value they state, and the scene the settings its effects need, answering whether anything changed."""
         entered = super().write
         with ExitStack() as rollback:
-            ready = self._nesting(wanted, rollback)
+            ready = self._nesting(wanted, rollback).bind(partial(self._synced, rollback))
             inner = None if scope is None else rollback.enter_context(ExitStack())
             wrote = commit(ready.bind(lambda held: entered(held, scope=inner)), rollback, scope)
         return wrote.bind(lambda changed: self.effects.settle(scope=scope).map(lambda held: changed or held))
@@ -232,12 +232,15 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
         """Finds the stack each nested one names, or adds one with its layers where that has others.
 
         One added before is found again under the number Blender gave its name, and by what its source nodes hold where a stated one leaves settings to Blender.
+
+        Returns:
+            The stack with the name of each one it shows, or the faults of one that could not be read or added.
         """
         stacks, stem = SceneStacks(self.effects), partial(re.compile(r"\.\d+$").sub, "")
 
         def shape(held: LayerStack, sourced: Callable[[NodeSource], Outcome[NodeSource]] = Ok) -> Outcome[object]:
             """What the group of a stack holds: its layers with every input at its default, and the values of a stack nested in it, as those lie on a node of the group."""
-            return self._synced(held, sourced).bind(lambda synced: structure(synced, self.catalog, inner=False)).map(partial(stored, keyed=True))
+            return self._synced(rollback, held, sourced).bind(lambda synced: structure(synced, self.catalog, inner=False)).map(partial(stored, keyed=True))
 
         def found(layer: StackLayer) -> Outcome[StackLayer]:
             source = layer.source
@@ -365,20 +368,19 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
             .bind(lambda _: combined(source.group, self.group, source.nested(), self.nested()).bind(sourced))
         )
 
-    def _synced(self, stack: LayerStack, sourced: Callable[[NodeSource], Outcome[NodeSource]] = Ok, /) -> Outcome[LayerStack]:
-        """Brings the light groups of each recombined layer up to date with its view layer, those of nested stacks as well, and each source node by `sourced`."""
+    def _synced(self, scope: ExitStack, stack: LayerStack, sourced: Callable[[NodeSource], Outcome[NodeSource]] = Ok, /) -> Outcome[LayerStack]:
+        """Brings the light groups of each recombined layer up to date with its view layer, those of nested stacks as well, and each source node by `sourced`. The scope takes back the groups a view layer got."""
 
         def synced(layer: StackLayer) -> Outcome[StackLayer]:
             match layer.source:
                 case Recombined(layer=name, recombination=LightGroups() as groups) as source:
                     found = present(self.scene.view_layers, name, self.scene.view_layers.get(name))
-
-                    names = found.bind(partial(add_used_lightgroups, self.scene))
+                    names = found.bind(partial(add_used_lightgroups, self.scene, scope=scope))
                     return names.map(lambda held: msgspec.structs.replace(layer, source=msgspec.structs.replace(source, recombination=groups.synced(held))))
                 case NodeSource() as source:
                     return sourced(source).map(lambda held: msgspec.structs.replace(layer, source=held))
                 case NestedStack(stack=inner) as source:
-                    return self._synced(inner, sourced).map(lambda held: msgspec.structs.replace(layer, source=msgspec.structs.replace(source, stack=held)))
+                    return self._synced(scope, inner, sourced).map(lambda held: msgspec.structs.replace(layer, source=msgspec.structs.replace(source, stack=held)))
                 case _:
                     return Ok(layer)
 
