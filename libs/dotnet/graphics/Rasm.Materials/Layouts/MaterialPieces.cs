@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Numerics;
 using System.Text;
 using Rasm.ClangSharp;
+using Rasm.Editing.Values;
 using Rasm.Geometry.Curves;
 using Rasm.Materials.Designs;
 
@@ -379,6 +380,27 @@ public sealed record BoughtUnits(Option<LayoutEntry> Lot,
 public sealed record MaterialOrder(Seq<LaidUnits> Laid, Seq<BoughtUnits> Bought,
     [property: Description("Kept or exchanged units whose place lies on none of the faces")] int Unplaced) {
     public static IO<MaterialOrder> Of(MaterialDesign design, LayoutRequest request) => IO.lift(() => LayoutReading.Units(design, request, LayoutRoom.Order).Map(static read => read.Order));
+
+    [Description("""
+        Shares to draw the lots of one wall by, so that it holds each as often as the mix says, where the mix itself comes near that on average. A lot that comes out too often is drawn less in the next round, and the best round is kept.
+        Off is the most units a lot is away from its count. A unit that keeps its lot counts toward it. A bond whose kinds name lots of their own cannot be weighed, as one list of lots then serves them all
+        """)]
+    public static IO<(Seq<LayoutLot> Lots, int Off)> Weighed(MaterialDesign design, Seq<LayoutRequest> faces, Seq<LayoutLot> mix, int rounds = 40) {
+        return IO.lift(() => Shares.Of(mix.Map(static lot => lot.Share).Strict()).Bind(shares => Drawn(shares, mix, None, rounds)));
+
+        Fin<(Seq<LayoutLot> Lots, int Off)> Drawn(Shares shares, Seq<LayoutLot> lots, Option<(Seq<LayoutLot> Lots, int Off)> best, int left)
+            => from found in Counted(lots)
+               from asked in shares.Apportioned(found.Sum(identity))
+               let off = found.Zip(asked).Fold(0, static (most, row) => int.Max(most, int.Abs(row.First - row.Second)))
+               let kept = best.Filter(held => held.Off <= off).IfNone((lots, off))
+               from settled in left <= 1 || kept.Off is 0 ? Fin.Succ(kept)
+                   : Drawn(shares, lots.Zip(found.Zip(asked)).Map(static row => row.First with { Share = row.First.Share * row.Second.Second / double.Max(row.Second.First, 0.5d) }).Strict(), Some(kept), left - 1)
+               select settled;
+
+        Fin<Seq<int>> Counted(Seq<LayoutLot> lots)
+            => faces.Traverse(face => LayoutReading.Units(design, face with { Instance = face.Instance with { Lots = lots } }, LayoutRoom.Order)).As().Map(read => lots.Map(lot => read
+                .Bind(static held => held.Order.Laid).Filter(laid => laid.Lot.Exists(entry => entry.Number == lot.Lot.Number)).Sum(static laid => laid.Whole + laid.Cut)).Strict());
+    }
 }
 
 [Description("Every piece of a layout on some faces, with the order for them. Both come from one reading, so a drawing and an order agree")]

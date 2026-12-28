@@ -118,6 +118,12 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
     private Fin<StudioState> Changed(StudioState state, Func<Shares, Fin<Shares>> change)
         => Read(state).ToFin(Fault.Of(RhinoReason.Missing, Lots.Step)).Bind(change).Bind(shares => Weighed(state, shares));
 
+    internal static Option<Seq<LayoutLot>> Mixed(MaterialDesign design)
+        => design.Controls<material_units>().Count is 1 && Of(design) is [var blend] && blend.Units.Rows(static (ref material_units units) => ref units.bond.kinds).In<material_unit_kind>(design).ForAll(static kind => kind.Row.lots.count is 0u)
+            ? Some(blend.Lots.In<material_lot>(design)).Filter(static lots => lots.Count > 1 && lots.ForAll(static lot => lot.Row.name > 0u))
+                .Map(static lots => lots.Map(static lot => new LayoutLot(new LayoutEntry(lot.Row.name, lot.Name), lot.Row.share) { Gathered = lot.Row.gathered }).Strict())
+            : None;
+
     // --- [COLORS]
 
     internal Option<Unicolour> Colored(StudioState state, string lot)
@@ -327,6 +333,7 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
             .IfNone(() => (Count(state), state.Bench.Order.Map(static held => held.Specials).IfNone([]), state.Bench.Order.Bind(static held => held.Found.ToOption()).Map(static found => found.Left).IfNone(0)) switch {
                 (0, [], 0) => "Select walls to see what to buy for them.",
                 (0, [], var left) => LaidSurface.Told(left, Unread).TrimStart(),
+                (0, var specials, var left) => LocalText.Write("Specials alone for the selected walls, bought by the piece: {kinds}.", ("kinds", Listed(specials))) + LaidSurface.Told(left, Unread),
                 var (count, specials, left) => LocalText.Write("{count, number} for the selected walls: {lots}.",
                         ("count", count), ("lots", Listed(Counts(state).Map(static lot => (lot.Lot.IfNone("of no lot"), lot.Count)))))
                     + (specials.IsEmpty ? "" : LocalText.Write(" Specials, bought by the piece: {kinds}.", ("kinds", Listed(specials)))) + LaidSurface.Told(left, Unread),

@@ -172,7 +172,7 @@ internal sealed record LaidObject {
            from onward in Written(atlas, finer, part.Area, points.Texels<Vector4>, charts.Texels<uint>)
            from supplies in known.MapM(plane => use(program.Library.Texture(plane.Values)).Map(texture => new MaterialSupply(texture, plane)))
            from raster in use(program.Raster(new MaterialDomain.Object(new MaterialAtlas(points, pitch) { Charts = Some(charts), Continuations = onward }) {
-               Instance = MaterialInstance.Of(Overrides.On(new LayoutWall())) with { Strokes = part.Strokes },
+               Instance = Overrides.On(new LayoutWall()) with { Strokes = part.Strokes },
                Surroundings = new() {
                    Supplies = supplies,
                    Outline = Conversions.Present(!part.Pieces.IsEmpty, part.Pieces).Map<GivenOutline>(pieces => GivenOutline.Drawing.Of(Finish.Design, pieces, Overrides.Seed.To())),

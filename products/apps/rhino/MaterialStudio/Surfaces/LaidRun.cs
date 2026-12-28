@@ -292,7 +292,7 @@ internal sealed record LaidSurface(Seq<LaidFace> Faces, Seq<LaidMesh> Meshes, in
     internal static LayoutRequest Request(MaterialFinish finish, Option<MaterialOverrides> own, params Seq<ArcPolygon> outlines) {
         LayoutWall wall = new() { Outlines = outlines };
         return own.Match(
-            Some: held => new LayoutRequest { Instance = MaterialInstance.Of(held.On(wall)) },
+            Some: held => new LayoutRequest { Instance = held.On(wall) },
             None: () => new LayoutRequest { Instance = MaterialInstance.Of(wall), Tile = Some((finish.Formed, finish.Formed)) });
     }
 

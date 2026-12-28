@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
@@ -156,6 +157,32 @@ internal sealed record Laying {
                 .Within(1d, Position(state).Of).Stepped(1d))).Styled(control: ControlKind.Stepper) with {
             Shown = static state => Position(state).Of > 1,
             Help = "Walls you have seen so far.",
+        },
+        Row.Run<StudioState>("Hold the Mix", static state => (
+            from finish in IO.lift(state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish))))
+            from mix in IO.lift(Blend.Mixed(finish.Design).ToFin(Fault.Of(RhinoReason.Missing, nameof(LayoutLot))))
+            from walls in state.Laid.MapM(held =>
+                from surface in LaidSurface.Worn(state.Document, state.Units, finish, new ReachedSurface(held.Placed, []))
+                from flat in IO.lift(Fault.Unless(!surface.Faces.IsEmpty, RhinoReason.Unsupported, nameof(WallFace)))
+                from run in LaidRun.Read(finish, surface)
+                from found in MaterialOrder.Weighed(finish.Design,
+                    run.Runs.Map(faces => LaidSurface.Request(finish, Some(held.Overrides), faces.Map(static face => face.Outline).Strict())).Strict(), mix).OffMainThread
+                select (held.Placed.Path, found.Lots, found.Off))
+            let lots = walls.ToFrozenDictionary(static wall => wall.Path, static wall => wall.Lots)
+            from written in StudioState.Source(state.Document).Write(new Commit<StudioState>("Hold the Mix",
+                now => now.With((placed, own) => own with { Lots = lots.GetValueOrDefault(placed.Path, own.Lots) })) { Selection = Some(HashSet(state.Identity)) })
+            from told in Notice.Tell(LocalText.Write("{count, plural, =0 {Every lot comes out at its count.} one {Each lot is within {count, number} brick of its count.} other {Each lot is within {count, number} bricks of its count.}}",
+                ("count", walls.Fold(0, static (most, wall) => int.Max(most, wall.Off)))))
+            select unit).Bracket()) with {
+            Shown = static state => state.Finish.Exists(static finish => Blend.Mixed(finish.Design).IsSome),
+            Help = "Draws the selected walls until each lot comes out at the count the mix promises, within a few bricks. Do it once the bricks are ordered, as bricks change places all over the wall. Those you keep stay, and count.",
+        },
+        StudioTools.Note("Held", static state => state.Finish.Bind(static finish => Blend.Mixed(finish.Design)).Map(mix => state.Laid.Count(wall
+            => toHashSet(wall.Overrides.Lots.Map(static lot => lot.Lot)) == toHashSet(mix.Map(static lot => lot.Lot)))).Filter(static held => held > 0).Map(static held
+            => LocalText.Write("{count, plural, one {This wall holds} other {{count, number} walls hold}} the counts of the mix they were weighed to. Weigh again after a change of the mix, the bond or the wall.", ("count", held)))),
+        Row.Change<StudioState>("Let the Mix Fall", static state => state.With(static (_, own) => own with { Lots = [] })) with {
+            Shown = static state => state.Laid.Exists(static wall => !wall.Overrides.Lots.IsEmpty),
+            Help = "The draw goes by the mix alone again, which keeps its counts on average.",
         },
         Row.Of<StudioState, bool>("Pick bricks", static state => Some(state.Bench.Laying.Picks), static (state, picks) => With(state, state.Bench.Laying.Rested() with { Picks = picks })) with {
             Shown = static state => DesignMaterial.Forming.IsSucc && state.Laid.Exists(held => IsFormed(state, held)),
