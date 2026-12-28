@@ -63,7 +63,7 @@ def test_listener_refuses_non_http_or_hostless_urls(url: str) -> None:
 def test_listener_refuses_nonpositive_durations(timeout: timedelta, deadline: timedelta) -> None:
     """Listener requires strictly positive timeout and retry deadline durations."""
     with pytest.raises(ValueError, match="timedelta"):
-        Listener(url="https://ntfy.sh", timeout=timeout, deadline=deadline)
+        Listener(timeout=timeout, deadline=deadline)
 
 
 # --- [FORMATTING]

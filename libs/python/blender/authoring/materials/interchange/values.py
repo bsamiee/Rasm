@@ -1,6 +1,7 @@
 """Write Blender shader values as MaterialX nodes, and read them back as Blender expressions."""
 
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from functools import cache, cached_property, partial, reduce
 from math import cos, pi, radians, sin
 from types import MappingProxyType
@@ -25,7 +26,7 @@ from MaterialX.PyMaterialXCore import (
     VDF_TYPE_STRING,
     VOLUME_SHADER_TYPE_STRING,
 )
-from msgspec import field, Struct
+from msgspec import Struct
 from msgspec.structs import replace
 import numpy
 from numpy.typing import NDArray
@@ -128,7 +129,8 @@ class Receiver(Struct, frozen=True, kw_only=True):
         return self.densities.get(self.primary, 1.0)
 
 
-class Exchange(Struct, frozen=True, kw_only=True):
+@dataclass(frozen=True, slots=True, kw_only=True, eq=False)
+class Exchange:
     """A Blender scene, what wears the material in it, and what the material lost on its way.
 
     Attributes:
@@ -142,7 +144,7 @@ class Exchange(Struct, frozen=True, kw_only=True):
     meters_per_unit: float
     scene_meters: float | None = None
     white_luminance: float = REFERENCE_WHITE
-    receiver: Receiver = Receiver()
+    receiver: Receiver = field(default_factory=Receiver)
     losses: list[Fault] = field(default_factory=list)
 
     @property
@@ -155,7 +157,8 @@ class Exchange(Struct, frozen=True, kw_only=True):
         self.losses.extend(Fault.of(reason, place, cause, member=member))
 
 
-class Frame(Exchange, frozen=True, kw_only=True):
+@dataclass(frozen=True, slots=True, kw_only=True, eq=False)
+class Frame(Exchange):
     """Scene and object a written material is read on.
 
     Attributes:
@@ -533,7 +536,8 @@ class PortValue(Struct, frozen=True):
                 raise MaterialXError("missing MaterialX component", index)
 
 
-class Scene(Exchange, frozen=True, kw_only=True):
+@dataclass(frozen=True, slots=True, kw_only=True, eq=False)
+class Scene(Exchange):
     """Blender scene and mesh a document is read into.
 
     Attributes:
@@ -916,7 +920,7 @@ def calculated(node: ReadNode, /) -> PortValue:
             return inputs["value"]
         case "dot" | "transformmatrix", _:
             return inputs["in"]
-        case "extract", {"index": int() as index}:
+        case "extract", {"index": int(index)}:
             return PortValue(inputs["in"].channel(index))
         case (("combine2" | "combine3" | "combine4"), _):
             return packed(tuple(held.channel(index) for name, held in inputs.items() for index in range(node.width(name))), color=node.is_colored)

@@ -44,7 +44,7 @@ def test_asset_library_loads_selected_types_and_unmarked_dependencies(tmp_path: 
     library = LibraryFile(path)
     assert scrap.name in settled(library.contents()).names(bpy.types.Material)
     contents = settled(library.contents(assets_only=True))
-    assert contents.names(bpy.types.Mesh) == ()
+    assert not contents.names(bpy.types.Mesh)
     assert contents.names(bpy.types.Material) == (oak.name,)
 
     selection: dict[type[bpy.types.ID], tuple[str, ...]] = {kind: contents.names(kind) for kind in (bpy.types.Object, bpy.types.Material)}

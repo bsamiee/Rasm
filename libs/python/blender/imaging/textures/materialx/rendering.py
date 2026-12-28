@@ -11,7 +11,7 @@ from pathlib import Path
 import sys
 from typing import Final, override, Protocol, runtime_checkable
 
-from expression import Error, Ok, option, Result
+from expression import Error, Ok, option
 from expression.collections import seq
 from MaterialX.PyMaterialXCore import (
     Color3,
@@ -185,7 +185,7 @@ def bake_outputs(
                 case Error(faults):
                     return Error(faults)
                 case Ok(registered):
-                    charts = {item: {CHART: name} for item, output in zip(outputs, registered, strict=True) for name in _map_read(output).to_option().to_list() if name}
+                    charts = {item: {CHART: name} for item, output in zip(outputs, registered, strict=True) for name in _map_read(item.layer, output).to_option().to_list() if name}
                     expand_graph(source, library, context, paths, tile, registered)
             loader = _Textures()
             nodes = reachable_nodes(registered)
@@ -267,8 +267,8 @@ def chart_outputs(document: Document, names: Collection[str] = (), /) -> Outcome
         return output
 
     outputs = {label: placed(label, port) for label, (held, port) in labels.items() if not names or not held.union((label,)).isdisjoint(names)}
-    laid = {label: _map_read(output) for label, output in outputs.items()}
-    left = tuple(fault for label, answer in laid.items() for cause in answer.swap().to_option().to_list() for fault in Fault.of(TextureReason.OMITTED, "A flat chart", cause, member=label))
+    laid = {label: _map_read(label, output) for label, output in outputs.items()}
+    left = tuple(fault for answer in laid.values() for fault in answer.swap().default_value(()))
     charts = grouped((name, (_pass(label, outputs[label]), outputs[label].getNamePath())) for label, answer in laid.items() for name in answer.to_option().to_list())
     match left:
         case (first, *rest) if not charts:
@@ -292,18 +292,19 @@ def _chart(node: Node, /) -> str | None:
     return "" if name in {"0", "st"} else name
 
 
-def _map_read(output: Output, /) -> Result[str, str]:
+def _map_read(label: str, output: Output, /) -> Outcome[str]:
     """Names the one UV map a value lies on, blank for the default one and where it reads none, or says why it lies on no such map."""
     read = dict.fromkeys(_read_of_mesh(output))
     match [name for name in read if name is not None]:
         case names if len(names) < len(read):
-            return Error("It follows the shape or a property of a mesh")
+            return Error(Fault.of(TextureReason.OMITTED, "A flat chart", "It follows the shape or a property of a mesh", member=label))
         case []:
             return Ok("")
         case [name]:
             return Ok(name)
         case names:
-            return Error(f"It lies on {len(names)} UV maps at once, {', '.join(name or 'the default one' for name in names)}")
+            maps = ", ".join(name or "the default one" for name in names)
+            return Error(Fault.of(TextureReason.OMITTED, "A flat chart", f"It lies on {len(names)} UV maps at once, {maps}", member=label))
 
 
 def _read_of_mesh(output: Output, /) -> Iterator[str | None]:

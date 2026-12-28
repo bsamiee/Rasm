@@ -253,7 +253,7 @@ def run_pytest(
 
 def _ended(status: int, ending: Path, /) -> Session:
     """Read how pytest ended where Blender itself ended well, which a file cut off as Blender ended leaves unsaid."""
-    match status, _ending(ending.read_bytes() if ending.exists() else b"").to_option().to_optional():
+    match status, _ending(catch(ending.read_bytes, exception=FileNotFoundError)().default_value(b"")).to_option().to_optional():
         case 0, None:
             return Session(exit_code=1, faults=("Blender ended before pytest did",))
         case 0, Ending(exit_code=code, faults=faults):

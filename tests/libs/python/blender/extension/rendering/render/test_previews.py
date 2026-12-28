@@ -78,7 +78,7 @@ def test_hot_fingerprint_and_backlog_cancellation_during_playback(registered: Re
     def ranked(place: str) -> PreviewPriority:
         return PreviewPriority.SHOWN if place == "last" else PreviewPriority.ACTIVE
 
-    edited = PictureFeed(wanted=lambda _addon, _context: Ok(dict(wanted)), make=make)
+    edited = PictureFeed(wanted=lambda _addon, _context: Ok(wanted.copy()), make=make)
     comparison = PictureFeed(wanted=lambda _addon, _context: Ok({place: place for place in ("left", "right", "last")}), make=make, rank=ranked)
     playing = PictureFeed(wanted=lambda _addon, _context: Ok({"tile": "reference"}), make=make, playback=True)
     addon = registered((PreferencesPage(), edited, comparison, playing))

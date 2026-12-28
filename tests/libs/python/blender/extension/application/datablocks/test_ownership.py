@@ -167,13 +167,13 @@ def test_replace_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(
     library = linked_holder.library
     assert library is not None
     assert worlds.tag("studio", linked_holder).is_some()
-    assert worlds.blocks("studio") == ()
+    assert not worlds.blocks("studio")
     assert worlds.find("studio") == NOTHING
     refused(worlds.replace("studio", {linked_holder: lambda: new_world("UniqueBuilt")}), BlenderReason.TAKEN)
     assert linked_holder.library == library
     assert local_blocker.name == original_name
     assert {world.name for world in bpy.data.worlds} == {original_name}
-    assert worlds.blocks("studio") == ()
+    assert not worlds.blocks("studio")
 
 
 def test_appended_scene_remaps_its_world_to_existing_singleton(registered: Registered, scene: bpy.types.Scene, detached_library: Callable[[], Path]) -> None:
@@ -213,7 +213,7 @@ def test_an_override_stays_owned_through_a_library_reload_a_rename_and_once_it_i
     """Blender rebuilds overrides from the library, without a property the library lacks and with every one it has, so a person's own override of a tagged character is never the tool's."""
     path = saved_cast(("Walker",), detached_library)
     own, other = character("Walker", path), character("Walker", path)
-    assert CHARACTERS.blocks("studio") == ()
+    assert not CHARACTERS.blocks("studio")
     settled(CHARACTERS.adopt("studio", own, slot=7))
     own.name, other.name = "Tool", "Person"
 

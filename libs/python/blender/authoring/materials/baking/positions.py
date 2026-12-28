@@ -19,7 +19,7 @@ from rasm.datablocks.rna.descriptors import member_values
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.materials.surfaces.fields import primaries
-from rasm.nodes.expressions.values import Component, Expr, Input, math, vector_math
+from rasm.nodes.expressions.values import Expr, Input, math, vector_math
 from rasm.nodes.geometry.evaluation import attach_modifier
 from rasm.nodes.geometry.fields import capture_attribute, EdgeFaces, POSITION
 from rasm.nodes.groups.definitions import node_group
@@ -34,15 +34,14 @@ from rasm.textures.materials.programs import Atlas, Raster, Supply
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _BAND: Final = 2**22
-_SIDES: Final[tuple[tuple[Component, float], ...]] = (("X", 1.0), ("Y", 0.99), ("Z", 0.98))
-"""Axes a face can turn to, each ahead of the next, so faces that stand between two agree."""
 _UNFOLDED: Final = "Unfolded"
 _EDGE: Final = 1e-3
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+@dataclass(frozen=True, slots=True, kw_only=True, eq=False)
+class SurfaceDomain:
     """Top-first planes of one UDIM tile of an object, which nothing writes to once they are read.
 
     - `uv_map`: Layer on the evaluated geometry
@@ -69,9 +68,9 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     sky: Supply | None = None
     curvature: Callable[[tuple[float, ...]], Generator[float, None, Outcome[tuple[Plane, ...]]]] | None = None
     painted: Callable[[str], Plane | None] = dict[str, Plane]().get
-    formed: dict[frozenset[int], tuple[object, Raster]] = msgspec.field(default_factory=dict)
-    _curved: dict[float, Supply] = msgspec.field(default_factory=dict)
-    _laid: dict[object, Atlas] = msgspec.field(default_factory=dict)
+    formed: dict[frozenset[int], tuple[object, Raster]] = field(default_factory=dict, init=False)
+    _curved: dict[float, Supply] = field(default_factory=dict, init=False)
+    _laid: dict[object, Atlas] = field(default_factory=dict, init=False)
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -495,12 +494,13 @@ def unfold(scope: ExitStack, context: bpy.types.Context, receiver: bpy.types.Obj
 
 @node_group(bpy.types.GeometryNodeTree, members={"is_modifier": True})
 def _unfolded(geometry: Annotated[Expr, bpy.types.NodeSocketGeometry]) -> Annotated[Expr, bpy.types.NodeSocketGeometry]:
-    """Cuts a surface where it turns from one of its six sides to another, and lays the pieces beside each other in the proportions the object gives them."""
+    """Cuts a surface where it turns from one of its six sides to another, and lays the pieces beside each other in the proportions the object gives them. X comes a little ahead of Y and Y of Z, so faces that stand between two agree."""
     scale = vector_math("ABSOLUTE", Expr.of(bpy.types.GeometryNodeObjectInfo, Expr.of(bpy.types.GeometryNodeSelfObject), socket="Scale"))
     normal = Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=bpy.types.NodeSocketVector)
     held, (place,) = capture_attribute(geometry, "POINT", (POSITION,))
     sized = Expr.of(bpy.types.GeometryNodeSetPosition, held, None, vector_math("MULTIPLY", POSITION, scale))
-    toward = tuple((normal[axis], abs(normal[axis]) * lead) for axis, lead in _SIDES)
+    ways = normal["X"], normal["Y"], normal["Z"]
+    toward = tuple((way, abs(way) * lead) for way, lead in zip(ways, (1.0, 0.99, 0.98), strict=True))
     most = reduce(partial(math, "MAXIMUM"), (reach for _, reach in toward))
     side = reduce(Expr.__add__, ((reach >= most) * (2.0 * order + (way < 0.0)) for order, (way, reach) in enumerate(toward, 1)))
     chart = Expr.of(bpy.types.GeometryNodeUVUnwrap, None, ~EdgeFaces.of(side).shared, 0.01, None, "Conformal")

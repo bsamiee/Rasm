@@ -65,9 +65,6 @@ _SIDE: Final = 6.0
 _PAGE: Final = 12
 """Pictures shown at a time."""
 
-_SMALL: Final = 128
-"""Pixels along a preview of unknown size."""
-
 _TEXTURE: Final = Comparison().texture / (Comparison().color + Comparison().texture)
 """Share of what counts that a photograph's pattern usually has."""
 
@@ -201,7 +198,7 @@ class MaterialGallery:
         match LIBRARY[self.addon]():
             case Error(faults):
                 self.found, self.message = (), faults[0].message
-                _redrawn()
+                self.addon.log.faults(_redrawn())
             case Ok(library):
                 yield from self._shown(library, question, unit, looks, photographs)
                 if question.color is not None or question.photograph is not None:
@@ -215,7 +212,7 @@ class MaterialGallery:
                     for number, source in enumerate(unread, 1):
                         self._own[source] = self.addon.log.to_option(bpy_call(source[0], _materials_of, library, source).bind(identity)).default_value(())
                         self.message = f"Reading your own materials, {number} of {len(unread)}"
-                        _redrawn()
+                        self.addon.log.faults(_redrawn())
                         yield 0.0
                     yield from self._shown(library, question, unit, looks, photographs)
 
@@ -228,7 +225,7 @@ class MaterialGallery:
         search = self._gathered(self.addon, library, tuple(chain.from_iterable(self._own.values())), looks)
         answer = combined(search, like).bind(lambda search, like: search.find(question.text, like=like, comparison=question.comparison, least=0.5))
         self.found, self.message = answer.default_value(()), answer.map(_missed).map_error(lambda faults: faults[0].message).merge()
-        _redrawn()
+        self.addon.log.faults(_redrawn())
         yield 0.0
         yield from self._pictured(question.page)
 
@@ -314,7 +311,7 @@ def _seen(library: MaterialLibrary, preview: bpy.types.ImagePreview, width: floa
     preview.image_pixels_float.foreach_get(pixels.ravel())
     plane = applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), pixels[::-1])
     look = Appearance.of(library, unassociated(plane), width=width).map(lambda seen: Look(seen, plane, (width, width * rows / columns)))
-    return look.bind(lambda held: Ok(held) if width else held.square(1.0, _SMALL).map(lambda small: msgspec.structs.replace(held, picture=small))).to_option().to_optional()
+    return look.bind(lambda held: Ok(held) if width else held.square(1.0, 128).map(lambda small: msgspec.structs.replace(held, picture=small))).to_option().to_optional()
 
 
 def _previewed(material: bpy.types.Material, /) -> bpy.types.Material:

@@ -9,7 +9,7 @@ from posixpath import join
 from typing import Final, Literal, override, Protocol
 
 import bpy
-from expression import Error
+from expression import Error, Ok
 from expression.collections import seq
 from MaterialX.PyMaterialXCore import createDocument, Document, Input, Node, NodeDef, NodeGraph, PortElement, SURFACE_SHADER_TYPE_STRING, ValueElement
 import msgspec
@@ -27,7 +27,7 @@ from rasm.materials.interchange.values import Frame, interchange_space, Receiver
 from rasm.materials.surfaces.fields import REFERENCE_WHITE
 from rasm.nodes.settings.images import FileImage
 from rasm.nodes.trees.editing import tree_of
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materialx.documents import data_library, read_document
 from rasm.textures.materialx.networks import Feed, Network, Stated
@@ -258,23 +258,21 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
         def outcome(path: object, /) -> Outcome[tuple[Fault, ...]]:
             if (held := installed.get(path)) is not None:
                 return held
-            skipped = planned(shade.Material(usd.Stage.GetPrimAtPath(stage, path)))
-            return skipped.bind(lambda _: Error(Fault.of(Reason.FAILED, str(path), "Blender kept its own reading of this material")))
+            read = planned(shade.Material(usd.Stage.GetPrimAtPath(stage, path)))
+            skipped: Outcome[tuple[Fault, ...]] = read.bind(lambda _: Error(Fault.of(Reason.FAILED, str(path), "Blender kept its own reading of this material")))
+            return combined(accumulated(relit(path, material) for material in created[path]), skipped).map(lambda _, kept: kept)
 
-        def relit(path: object, material: bpy.types.Material, /) -> None:
+        def relit(path: object, material: bpy.types.Material, /) -> Outcome[None]:
             """Restates the light of a Preview Surface Blender read itself, where the file states what 1 stands for."""
             surface, *_ = shade.Material(usd.Stage.GetPrimAtPath(stage, path)).ComputeSurfaceSource()
             light, strength = surface.GetInput("emissiveColor") if surface else None, 'inputs["Emission Strength"].default_value'
             match light.GetAttr().GetCustomDataByKey(CANDELA) if light else None, material.node_tree:
                 case (int() | float()) as candela, bpy.types.ShaderNodeTree() as tree:
-                    for node in tree.nodes:
-                        if isinstance(node, bpy.types.ShaderNodeBsdfPrincipled):
-                            (held,) = float_values(node.path_resolve(strength))
-                            write(node, {strength: held * candela / REFERENCE_WHITE})
+                    shaders = (node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeBsdfPrincipled))
+                    return accumulated(write(node, {strength: float_values(node.path_resolve(strength))[0] * candela / REFERENCE_WHITE}) for node in shaders).map(lambda _: None)
                 case _:
-                    pass
+                    return Ok(None)
 
-        seq.iter(lambda held: relit(*held))((path, material) for path, materials in created.items() if path not in installed for material in materials)
         seq.iter(lambda path: report(str(path), outcome(path)))(created.keys() | installed.keys())
         return True
 

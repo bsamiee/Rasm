@@ -64,7 +64,6 @@ from rasm.render.resolution.framing import render_rasters
 
 type Tiled = Entry | LayerStack | Look[LayerStack] | TileEdit | str | tuple[Entry, ...]
 type TilePlace = tuple[IdReference[bpy.types.Scene], PreviewPriority, Hashable]
-type FrameContext = tuple[Snapshot, DisplayView, tuple[object, ...]]
 
 
 class TileEdit(msgspec.Struct, frozen=True, kw_only=True):
@@ -321,7 +320,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         colors = config.getCacheID(config.getCurrentContext()), bpy.data.colorspace.working_space
 
         @cache
-        def context(source: IdReference[bpy.types.Scene]) -> Outcome[FrameContext]:
+        def context(source: IdReference[bpy.types.Scene]) -> Outcome[tuple[Snapshot, DisplayView, tuple[object, ...]]]:
             scene, proxy = live[source], state.proxies.get(source)
             fields = scene.frame_current_final if proxy is None else None, rate(scene), None if proxy is None else proxy.key, REVISIONS[addon].revision(scene)
             return self.preview.engine(scene).map(lambda engine: (engine, display_view(scene), fields))

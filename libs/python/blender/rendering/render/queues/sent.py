@@ -55,6 +55,11 @@ class PlanFolder(msgspec.Struct, frozen=True):
     path: Path
 
     @property
+    def key(self) -> str:
+        """Name its commands take."""
+        return self.path.name
+
+    @property
     def plan(self) -> RecordFile[Plan]:
         """What the queue renders."""
         return RecordFile(path=self.path / "plan.json", decoder=msgspec.json.Decoder(Plan))
@@ -109,11 +114,6 @@ class SentQueue(msgspec.Struct, frozen=True, kw_only=True):
     sent: Submission | None = None
     run: Watched | None = None
     refused: tuple[str, ...] = ()
-
-    @property
-    def key(self) -> str:
-        """Name its commands take."""
-        return self.folder.path.name
 
     @property
     def file(self) -> QueueFile | None:
@@ -212,7 +212,7 @@ class SentQueues:
                 rollback.callback(self.addon.log.logging_faults(remove_folder), folder.path)
                 saved = save_blend(capture, copy=True, compress=True).bind(lambda _: folder.plan.write(held))
                 child = commit(saved.bind(lambda _: self.host.launch(command, detached=True)), rollback)
-            return child.map(lambda process: self.preparing.update({folder.path.name: (folder, process)}))
+            return child.map(lambda process: self.preparing.update({folder.key: (folder, process)}))
 
         return present(bpy.data, "saved file", BlendFile.current().path).bind(launched)
 
@@ -225,7 +225,7 @@ class SentQueues:
             Status 0, or the faults of a plan that was refused, which keeps them in place of its jobs.
         """
         folder, log = PlanFolder(Path(arguments.folder)), self.addon.log
-        file = folder.queues.queue(folder.path.name)
+        file = folder.queues.queue(folder.key)
 
         def submitted(queue: RenderQueue) -> Outcome[Path]:
             sent = arguments.target.submit(queue, msgspec.structs.replace(self.host, files=folder.queues), key=file.key)
@@ -261,7 +261,7 @@ class SentQueues:
         def removed(kept: int) -> Outcome[None]:
             oldest = tuple(self.listed(str(folder.path.parent)).values())[kept:]
             ended = (held for held in oldest if held.refused or held.status(self.timeout) in {Status.SUCCEEDED, Status.CANCELLED})
-            return accumulated(held.folder.queues.clear(held.key) for held in ended).map(lambda _: None)
+            return accumulated(held.folder.queues.clear(held.folder.key) for held in ended).map(lambda _: None)
 
         return QUEUE_PREFERENCES.read(self.addon).bind(lambda preferences: removed(preferences.kept))
 
@@ -280,20 +280,20 @@ class SentQueues:
             return self._plans[folder]
 
         def known(queue: SentQueue) -> SentQueue:
-            earlier = self.queues.get(queue.key)
+            earlier = self.queues.get(queue.folder.key)
             if earlier is not None and not earlier.pending(self.timeout):
                 return earlier
             return self.read(earlier or queue).default_with(lambda faults: earlier or msgspec.structs.replace(queue, refused=tuple(fault.message for fault in faults)))
 
         folders = (PlanFolder(path.parent) for path in Path(filepath).absolute().parent.glob(f"{SNAPSHOTS}/*/plan.json")) if filepath else ()
         found = (SentQueue(folder=folder, plan=plan) for folder in folders if (plan := planned(folder)) is not None)
-        return {queue.key: known(queue) for queue in sorted(found, key=lambda queue: queue.plan.moment, reverse=True)}
+        return {queue.folder.key: known(queue) for queue in sorted(found, key=lambda queue: queue.plan.moment, reverse=True)}
 
     def read(self, queue: SentQueue, /) -> Outcome[SentQueue]:
         """Reads again where a queue went and how it runs."""
         folder = queue.folder
         locked = Ok(None) if queue.sent is not None else with_lock(folder.lease, lambda: Ok(None), timeout=datetime.timedelta())
-        prepares = queue.key in self.preparing or any(fault.reason is Reason.LOCKED for fault in locked.swap().default_value(()))
+        prepares = queue.folder.key in self.preparing or any(fault.reason is Reason.LOCKED for fault in locked.swap().default_value(()))
 
         def watched(sent: Option[Submission], refused: Option[tuple[str, ...]]) -> SentQueue:
             stopped = () if sent.is_some() or prepares else ("Preparation stopped",)

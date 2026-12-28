@@ -19,7 +19,7 @@ CASES, JOURNAL, LOG = "cases.json", "journal.jsonl", "blender.log"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Field = tuple[object, ...] | dict[str, object] | str | float | bool | None
+type _Field = tuple[object, ...] | Mapping[str, object] | str | float | bool | None
 
 
 class Started(msgspec.Struct, frozen=True, tag=True):

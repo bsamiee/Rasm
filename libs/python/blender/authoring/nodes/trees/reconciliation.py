@@ -248,11 +248,6 @@ class TreeEdit:
 
     # --- [BEFORE]
 
-    @property
-    def tree(self) -> bpy.types.NodeTree:
-        """Tree being edited."""
-        return self.keys.tree
-
     @cached_property
     def original(self) -> Mapping[Identifier, bpy.types.Node]:
         """Owned nodes by the keys they had, those handed over under their new ones."""
@@ -267,7 +262,7 @@ class TreeEdit:
     @cached_property
     def wires(self) -> Wires:
         """Links between the owned nodes before any write."""
-        return Wires.of(self.tree, self.keys.declared.links, self.original, self.adopt.keys())
+        return Wires.of(self.keys.tree, self.keys.declared.links, self.original, self.adopt.keys())
 
     @cached_property
     def before(self) -> Mapping[Identifier, DeclaredNode]:
@@ -283,14 +278,14 @@ class TreeEdit:
 
     def run(self) -> Outcome[bool]:
         """Makes every change, answering whether there was one."""
-        self.edit.watch(self.tree)
-        for node in self.tree.nodes:
+        self.edit.watch(self.keys.tree)
+        for node in self.keys.tree.nodes:
             if getattr(node, "is_active_output", False):
                 self.edit.rollback.callback(write, node, {"is_active_output": True})
         return applied_changes(self._changes())
 
     def _changes(self) -> Iterator[Outcome[bool]]:
-        edit, graph, tree, rollback = self.edit, self.graph, self.tree, self.edit.rollback
+        edit, graph, tree, rollback = self.edit, self.graph, self.keys.tree, self.edit.rollback
         steps, wires, said = self._steps(), self.wires, self.keys.declared.members
         yield from (self._tagged(node, OwnershipTag(key=key)) for key, node in self.adopt.items())
         renamed = ((key, self.original[old]) for key, old in steps.items() if key != old)
@@ -325,13 +320,13 @@ class TreeEdit:
 
     def _sockets(self, edited: InterfaceEdit | None, /) -> KeyedTree:
         given = None if edited is None else msgspec.structs.replace(self.keys.declared, items=edited.items)
-        return KeyedTree(tree=self.tree, namespace=self.edit.namespace, given=given, placed=self.placed, contents=self.graph.contents, excluded=self.edit.excluded)
+        return KeyedTree(tree=self.keys.tree, namespace=self.edit.namespace, given=given, placed=self.placed, contents=self.graph.contents, excluded=self.edit.excluded)
 
     @cached_property
     def _watch_users(self) -> Callable[[], None]:
         @cache
         def watch() -> None:
-            for owner in bpy.data.user_map(subset=(self.tree,)).get(self.tree, ()) if self.tree.users else ():
+            for owner in bpy.data.user_map(subset=(self.keys.tree,)).get(self.keys.tree, ()) if self.keys.tree.users else ():
                 for parent in tree_of(owner).to_option().to_list():
                     self.edit.watch(parent)
 
@@ -345,7 +340,7 @@ class TreeEdit:
             self.made.add(node)
             return OwnershipTag(key=key).write(self.edit.namespace, node).map(lambda _: True)
 
-        return remove_on_exit(self.edit.rollback, self.tree.nodes.remove, new_node(self.tree, self.graph.nodes[key].kind)).bind(include)
+        return remove_on_exit(self.edit.rollback, self.keys.tree.nodes.remove, new_node(self.keys.tree, self.graph.nodes[key].kind)).bind(include)
 
     def _tagged(self, node: bpy.types.Node, mark: OwnershipTag, /) -> Outcome[bool]:
         """Puts a live node under another tag, which a rollback takes back."""
@@ -371,7 +366,7 @@ class TreeEdit:
         dropped = tuple(path for path in withdrawn(node, said.members, spec.members) if path not in PLACEMENT)
         written = write(node, restated(node, said.members, spec.members), scope=self.scope(node)).map(bool)
         framed = node.parent in self.managed or said.parent != spec.parent
-        frame = Ok(None) if spec.parent is None else present(self.tree.nodes, spec.parent, self.placed.get(spec.parent))
+        frame = Ok(None) if spec.parent is None else present(self.keys.tree.nodes, spec.parent, self.placed.get(spec.parent))
         moved = frame.bind(lambda parent: write(node, {"parent": parent}, scope=self.scope(node)).map(bool)) if framed else Ok(False)
         return applied_changes((written, self._opened(node, spec, members=dropped), moved))
 
@@ -433,7 +428,7 @@ class TreeEdit:
                     lambda fresh: accumulated((write(fresh, spec.members), *(set_group_tree(fresh, tree).map(lambda _: True) for tree in attached))).map(lambda _: fresh)
                 )
 
-            return remove_on_exit(scratch, bpy.data.node_groups.remove, new_group(type(self.tree), ".defaults")).bind(reference).bind(restored)
+            return remove_on_exit(scratch, bpy.data.node_groups.remove, new_group(type(self.keys.tree), ".defaults")).bind(reference).bind(restored)
 
     # --- [STEPS]
 
@@ -457,7 +452,7 @@ class TreeEdit:
 
         @cache
         def feeds(key: Identifier, live: Identifier, /) -> tuple[tuple[str, Identifier], ...]:
-            sockets = KeyedTree(tree=self.tree, namespace=namespace, given=self.keys.declared, placed={key: original[live]}, contents=graph.contents)
+            sockets = KeyedTree(tree=self.keys.tree, namespace=namespace, given=self.keys.declared, placed={key: original[live]}, contents=graph.contents)
             links = ((socket.identifier, link.source.node) for link in feeding.get(key, ()) for socket in sockets.socket(key, link.target.socket, output=False).to_option().to_list())
             return (*links, *((PAIRED, entry) for entry in entries.get(key, ())))
 
@@ -479,7 +474,7 @@ class TreeEdit:
         Returns:
             Nodes a person's links reach, the links as declared, and whether any link changed.
         """
-        tree, adopted = self.tree, frozenset(self.adopt.values())
+        tree, adopted = self.keys.tree, frozenset(self.adopt.values())
         selected = {node: key for key, node in self.placed.items()}
         traced = rerouted(tree)
         ends = ((link, *traced(link), *endpoints(link)[2:]) for link in top_first(tree))
@@ -531,7 +526,7 @@ class TreeEdit:
 
     def _moved(self, artist: tuple[bpy.types.NodeLink, ...], stated: Mapping[SocketAddress, tuple[SocketAddress, ...]], /) -> Outcome[bool]:
         """Moves a person's links that leave retired nodes to what took the place of each, where Blender converts its value to the one they read and it reads nothing of theirs."""
-        original, wires, selected, onward = self.original, self.wires, frozenset(self.placed.values()), successors(self.tree)
+        original, wires, selected, onward = self.original, self.wires, frozenset(self.placed.values()), successors(self.keys.tree)
 
         def successor(key: Identifier, outlet: str, /) -> SocketAddress | None:
             """Output that now feeds what an output of a retired node fed, its namesake on the new node where another output did."""
@@ -563,13 +558,13 @@ class TreeEdit:
         def relinked(target: bpy.types.NodeSocket) -> Outcome[bool]:
             held = links_of(target)
             wanted = tuple((places.get(link) or endpoints(link)[1], target, link.is_muted) for link in held)
-            return reconcile_links(self.tree, wanted, held, lambda _: True, restore=True).map(lambda _: True)
+            return reconcile_links(self.keys.tree, wanted, held, lambda _: True, restore=True).map(lambda _: True)
 
         return applied_changes(map(relinked, dict.fromkeys(endpoints(link)[3] for link in places)))
 
     def _retire(self, artist: frozenset[bpy.types.Node], /) -> bool:
         """Has the nodes no step stands on removed once the edit commits, those a person's links or frames still use staying as theirs."""
-        tree, edit = self.tree, self.edit
+        tree, edit = self.keys.tree, self.edit
         retiring = self.managed.difference(self.placed.values())
         if not retiring:
             return False

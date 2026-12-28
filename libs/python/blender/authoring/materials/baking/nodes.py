@@ -47,7 +47,6 @@ from rasm.textures.materials.programs import Raster
 _WINDOW: Final = "bake_window"
 _FAINT: Final = 1e-5
 _CHUNK: Final = 2**17
-_DRAWS: Final = 32
 _TRACING: Final = (bpy.types.ShaderNodeAmbientOcclusion, bpy.types.ShaderNodeRaycast, bpy.types.ShaderNodeScript)
 _DRAWING: Final = (bpy.types.ShaderNodeAmbientOcclusion, bpy.types.ShaderNodeBevel, bpy.types.ShaderNodeScript)
 
@@ -150,7 +149,7 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 put_in_place(state, scene, receiver, self.copy)
             else:
                 lend_name(state, receiver, self.copy)
-            prepare_cycles(state, self.context, scene, seen if traces else _layer_of(state, scene, self.copy), self.copy, samples=max(min(reduction**2, 16), _DRAWS if draws else 1))
+            prepare_cycles(state, self.context, scene, seen if traces else _layer_of(state, scene, self.copy), self.copy, samples=max(min(reduction**2, 16), 32 if draws else 1))
             settings = {"type": "EMIT", "target": "IMAGE_TEXTURES", "save_mode": "INTERNAL", "margin": 0, "use_clear": True, "use_selected_to_active": False, "uv_layer": _WINDOW}
             return call_operator(bpy.ops.object.bake, settings, accept=frozenset({"FINISHED"}))
 

@@ -87,7 +87,7 @@ def resume_queue(call: Call[QueueChoice]) -> Outcome[Finished]:
             case Submission(target=target) as sent, QueueFile() as file, Watched(queue=queue, progress=progress) if progress.remaining(queue):
                 started = target.resume(file, queues.host) if isinstance(target, MachinePool) else file.resume().map(lambda _: sent)
                 done = started.map(lambda submission: Finished(reports=(("INFO", submission.file), *(("WARNING", message) for message in submission.away))))
-                return done.bind(lambda finished: queues.follow(again=held.key).map(lambda _: finished))
+                return done.bind(lambda finished: queues.follow(again=held.folder.key).map(lambda _: finished))
             case _:
                 return Error(Fault.of(Reason.ABSENT, held.plan.title, member="frames left to render"))
 
@@ -100,11 +100,11 @@ def stop_queue(call: Call[QueueChoice]) -> Outcome[Finished]:
     queues = QUEUES[call.addon]
 
     def stopped(held: SentQueue) -> Outcome[str]:
-        match held.file, held.key in queues.preparing:
+        match held.file, held.folder.key in queues.preparing:
             case QueueFile() as file, _:
                 return file.stop().map(lambda _: f"Stop requested for {held.plan.title}")
             case _, True:
-                return queues.cancel(held.key).map(lambda _: f"{held.plan.title} is not sent")
+                return queues.cancel(held.folder.key).map(lambda _: f"{held.plan.title} is not sent")
             case _:
                 return Error(Fault.of(Reason.ABSENT, held.plan.title, member="run or preparation of this session"))
 
@@ -249,7 +249,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         """Command that plans and sends a queue, its dialog counting what the choices render. An open Edit Mode writes to its data before the dialog compares it, and again before a call without one."""
 
         def seeded(call: Call[QueueScope], _event: bpy.types.Event) -> Mapping[str, str]:
-            call.addon.log.to_option(call_operator(bpy.ops.ed.flush_edits, {}))
+            call.addon.log.faults(call_operator(bpy.ops.ed.flush_edits, {}))
             return option.of_optional(call.context.scene).map(lambda scene: {"frames": usual_frames(scene).name}).default_value({})
 
         def summary(call: Call[QueueScope]) -> Outcome[str]:
@@ -374,13 +374,13 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
             row = layout.row(align=True)
             row.progress(text=text, translate=False, factor=done)
             for command in fitting:
-                Button(OperatorCall(command, {"queue": held.key}), text="").draw(row, context, addon)
+                Button(OperatorCall(command, {"queue": held.folder.key}), text="").draw(row, context, addon)
             for reason in held.failures(timeout):
                 layout.label_multiline(text=reason, translate=False, icon=ICONS[Status.FAILED])
         for held in finished:
             row = layout.row(align=True)
             row.label(text=f"{held.title} · {held.plan.moment.astimezone():%d %b %H:%M}", translate=False, icon=ICONS[Status.SUCCEEDED])
-            Button(OperatorCall(self.open_log, {"queue": held.key}), text="").draw(row, context, addon)
+            Button(OperatorCall(self.open_log, {"queue": held.folder.key}), text="").draw(row, context, addon)
 
     @property
     def panel(self) -> Panel:

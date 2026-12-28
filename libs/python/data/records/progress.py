@@ -1,6 +1,5 @@
 """Long work written as generators, which yield the share done and return their result, so a caller can show it and stop it by closing it."""
 
-from collections import deque
 from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import AbstractContextManager, closing, suppress
@@ -164,7 +163,8 @@ def threaded[T](steps: Generator[float, None, T], /, *, stopped: Callable[[T], o
 def run_steps[T](steps: Generator[float, None, T], /) -> T:
     """Runs an operation to its end without stopping between its steps."""
     answer = list[T]()
-    deque(_answering(steps, answer), maxlen=0)
+    for _ in _answering(steps, answer):
+        pass
     return answer[0]
 
 

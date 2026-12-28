@@ -27,9 +27,6 @@ from rasm.textures.synthesis.exemplars import all_hold, Exemplar, Placement, Sca
 
 _RELIEF: Final[Mapping[str, str]] = MappingProxyType({"slope": "height", "geometry_normal": "height", "coat_slope": "coat_height", "geometry_coat_normal": "coat_height"})
 
-_LIT: Final = 0.5
-"""Largest step in the logarithm of a color that is light falling off, and no other substance beside."""
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -201,7 +198,10 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
         return Ok(msgspec.structs.replace(reading, shifts=(yield from portion(reading.leveled(toned), start=0.4, share=0.6)) if toned else {}))
 
     def leveled(self, names: list[str], /) -> Generator[float, None, dict[str, Plane]]:
-        """Finds the shift of every part of a patch in each tone and height, yielding the share done."""
+        """Finds the shift of every part of a patch in each tone and height, yielding the share done.
+
+        A color that steps by more than 0.5 in its logarithm meets another substance there, not light falling off, and shifts nothing.
+        """
         yield 0.0
         cells, lanes, channels, reach = self.cells, self.lanes, self.scans[0].channels, self.plan.reach / self.plan.pitch
         rows, columns, patches = seams(self.plan)
@@ -235,7 +235,7 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
                 return numpy.zeros((count, 3 if channel.transform is Transform.HEIGHT else channel.lanes), numpy.float32)
             steps = numpy.nan_to_num(numpy.stack([median(values, within, numpy.arange(len(joints))) for values in apart.T], axis=1)) * meetings[:, None]
             if channel.color:
-                steps[(numpy.abs(steps[:, :3]) > _LIT * meetings[:, None]).any(axis=1)] = 0.0
+                steps[(numpy.abs(steps[:, :3]) > 0.5 * meetings[:, None]).any(axis=1)] = 0.0
             aims = numpy.zeros((count, channel.lanes))
             numpy.add.at(aims, joints % count, steps)
             numpy.subtract.at(aims, joints // count, steps)

@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
+from dataclasses import dataclass, field
 from functools import partial
 from itertools import count
 from pathlib import Path
@@ -13,7 +14,6 @@ from expression import Error, Ok
 from expression.collections import seq
 from MaterialX.PyMaterialXCore import createDocument, Document, MATERIAL_TYPE_STRING, Node, PortElement, SURFACE_MATERIAL_NODE_STRING, ValueElement
 from MaterialX.PyMaterialXFormat import writeToXmlString
-import msgspec
 from msgspec import Struct
 from msgspec.structs import replace
 import numpy
@@ -78,12 +78,13 @@ class ImportedMaterial(Struct, frozen=True):
     losses: tuple[Fault, ...] = ()
 
 
-class _Pictures(Struct):
+@dataclass(frozen=True, slots=True, eq=False)
+class _Pictures:
     """Images a document names in a folder beside it, each with the function that writes its files, and why any are missing."""
 
     folder: str
-    losses: list[Fault] = msgspec.field(default_factory=list)
-    files: dict[str, Callable[[Path], Outcome[object]]] = msgspec.field(default_factory=dict)
+    losses: list[Fault] = field(default_factory=list)
+    files: dict[str, Callable[[Path], Outcome[object]]] = field(default_factory=dict)
 
     def add(self, stem: str, suffix: str, writers: Mapping[str, Callable[[Path], Outcome[object]]], /) -> str:
         """Takes the writer of each tile under a name no other image has, and answers the path the document states."""

@@ -110,10 +110,9 @@ class RaySlot(Enum):
         return path * path.at("Is Reflection Ray") if self is RaySlot.GLOSSY else path
 
 
-SKY_TYPE: Final = Descriptor.of(bpy.types.ShaderNodeTexSky, "sky_type", bpy.types.EnumProperty).prop
 SUN_SIZE: Final = Descriptor.of(bpy.types.ShaderNodeTexSky, "sun_size", bpy.types.FloatProperty).prop
 
-MODES: Final = enum_items((*SKY_TYPE.enum_items, *((source.name, *source.value[:2]) for source in BackdropSource)))
+MODES: Final = enum_items((*Descriptor.of(bpy.types.ShaderNodeTexSky, "sky_type", bpy.types.EnumProperty).prop.enum_items, *((source.name, *source.value[:2]) for source in BackdropSource)))
 
 
 class Backdrop(bpy.types.PropertyGroup):

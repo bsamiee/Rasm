@@ -313,14 +313,14 @@ def remove_file(path: Path, /) -> Outcome[Path]:
 
 
 def remove_folder(path: Path, /) -> Outcome[Path]:
-    """Removes a folder with everything in it, an absent one already removed. It leaves its path at once, before its files go, and files an earlier removal beside it left when it was cut short go too."""
+    """Removes a folder with everything in it, an absent one already removed. It leaves its path at once, before its files go, and files an earlier removal beside it left when it was cut short go too, or stay for the next one."""
 
     def remove(path: Path) -> None:
         if path.is_dir():
             removed = path.with_name(f"{_REMOVED}{uuid4().hex}")
             _rename(path, removed)
             shutil.rmtree(removed)
-            seq.iter(lambda left: shutil.rmtree(left, ignore_errors=True))(path.parent.glob(f"{_REMOVED}*"))
+            seq.iter(catch(shutil.rmtree, exception=OSError))(path.parent.glob(f"{_REMOVED}*"))
         elif path.exists(follow_symlinks=False):
             raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), str(path))
 

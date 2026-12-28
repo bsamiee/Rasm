@@ -1,6 +1,7 @@
 """Stand a Preview Surface in for a MaterialX document, for programs that read no other shading of a USD stage."""
 
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from functools import cache, partial, reduce
 from importlib import import_module
 from itertools import count, starmap
@@ -253,7 +254,8 @@ def _resampled(values: NDArray[numpy.float32], uv: Samples, image: SampledImage,
 # --- [REDUCTION]
 
 
-class Reduction(Struct, eq=False):
+@dataclass(frozen=True, slots=True, eq=False)
+class Reduction:
     """Inputs of Preview Surface that `appearance` calculates from a document, made of constants and texture samples, `causes` naming what kept a value from being read."""
 
     prim: object
