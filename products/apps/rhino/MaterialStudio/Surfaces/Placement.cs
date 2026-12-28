@@ -349,7 +349,7 @@ internal static class Placement {
 
     internal static IO<Unit> Sampled(StudioState state) => MainLoop.Turn >> Prompt.Of("Pick a surface whose material you want", new PointRequest()
         .OnFaces(hit => hit.Object.Document?.RuntimeSerialNumber == state.Document.RuntimeSerialNumber), picked => IO.lift(picked.Face.ToFin(Fault.Of(RhinoReason.Missing, nameof(FaceHit))))
-        .Bind(hit => new SurfaceTarget(hit.Object.Id, hit.Face).Material(state.Document))
+        .Bind(hit => new SurfaceTarget(hit.Piece.Object.Id, hit.Face).Material(state.Document))
         .Bind(material => StudioState.Picked(state.Document, material))).Ask(state.Document);
 
     private static IO<Unit> Picked(StudioState state, bool face) {
@@ -359,7 +359,7 @@ internal static class Placement {
             _ => state.Bench.Shape,
         };
         bool Accept(FaceHit hit) => SurfaceTarget.Accepts(hit.Object) && hit.Object.Document?.RuntimeSerialNumber == state.Document.RuntimeSerialNumber
-            && (!face || SurfaceTarget.IsFace(hit.Face)) && (shape is TextureMappingType.None || (hit.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None);
+            && (!face || (hit.Piece.Within.IsEmpty && SurfaceTarget.IsFace(hit.Face))) && (shape is TextureMappingType.None || (hit.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None);
 
         MaterialTarget On(FaceHit hit) => new MaterialTarget.Surfaces(shape is TextureMappingType.MeshMappingPrimitive && state.Selected.Exists(row => row.Target.Object == hit.Object.Id)
             ? state.Selected.Map(static row => row.Target).Strict() : [new SurfaceTarget(hit.Object.Id, face ? hit.Face : ComponentIndex.Unset)]) {

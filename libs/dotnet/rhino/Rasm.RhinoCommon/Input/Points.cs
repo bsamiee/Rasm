@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -34,21 +35,38 @@ public sealed record ViewFrame(ViewportTarget Viewport, Plane ConstructionPlane)
 }
 
 public sealed record FaceHit(RhinoObject Object, ComponentIndex Face, Plane Frame) {
+    internal const ObjectType Faced = ObjectType.Brep | ObjectType.Extrusion | ObjectType.Surface | ObjectType.Mesh | ObjectType.SubD;
+
     public Option<Plane> Plane { get; init; }
+    public PlacedObject Piece { get => field ?? new(Object, Transform.Identity, []); init; }
 
     public Point3d At => Frame.Origin;
+    public (Seq<Guid> Path, ComponentIndex Face) Target => (Piece.Path, Face);
+    public Option<Layer> Layer => Optional(Object.Document).Bind(doc => Optional(doc.Layers.FindIndex(Piece.Object.Attributes.LayerIndex)));
 
     internal Option<FaceHit> Landed(Point3d point, double tolerance)
         => Conversions.Present(point).Filter(held => At.DistanceTo(held) <= tolerance)
             .Map(held => this with { Frame = Frame with { Origin = held }, Plane = Plane.Map(plane => plane with { Origin = held }) });
 
     internal static Option<FaceHit> Of(ObjRef reference, Point3d near, double tolerance)
-        => from found in Optional(reference.Object())
-           from face in Optional<GeometryBase>(reference.Face()) || Optional<GeometryBase>(reference.Trim()?.Face) || Optional<GeometryBase>(reference.Surface())
-               || Optional<GeometryBase>(reference.SubD()) || Optional(reference.Geometry())
-           let component = reference.GeometryComponentIndex
-           from hit in Sampled(face, near, tolerance, component)
-           select new FaceHit(found, hit.Component, hit.Frame) { Plane = hit.Plane };
+        => Optional(reference.Object()).Bind(found => found is InstanceObject block
+            ? toSeq(Instances.Placed(block, reference.GeometryComponentIndex).Filter(static piece => piece.Shows()).Choose(piece => Of(piece, near, tolerance))
+                .OrderBy(hit => hit.At.DistanceToSquared(near))).Head
+            : from face in Optional<GeometryBase>(reference.Face()) || Optional<GeometryBase>(reference.Trim()?.Face) || Optional<GeometryBase>(reference.Surface())
+                  || Optional<GeometryBase>(reference.SubD()) || Optional(reference.Geometry())
+              from hit in Sampled(face, near, tolerance, reference.GeometryComponentIndex)
+              select new FaceHit(found, hit.Component, hit.Frame) { Plane = hit.Plane });
+
+    private static Option<FaceHit> Of(PlacedObject piece, Point3d near, double tolerance) {
+        return (piece.Object.ObjectType & Faced) is ObjectType.None || !piece.Placement.TryGetInverse(out Transform local) ? None
+            : Optional(piece.Object.Geometry).Bind(shape => Sampled(shape, local * near, tolerance, ComponentIndex.Unset))
+                .Map(hit => new FaceHit(piece.Owner, hit.Component, Placed(hit.Frame)) { Plane = hit.Plane.Map(Placed), Piece = piece });
+
+        Plane Placed(Plane frame) {
+            (Point3d origin, Vector3d x, Vector3d y) = (piece.Placement * frame.Origin, piece.Placement * frame.XAxis, piece.Placement * frame.YAxis);
+            return piece.Placement.Determinant < 0d ? new Plane(origin, y, x) : new Plane(origin, x, y);
+        }
+    }
 
     internal static Option<Plane> Framed(GeometryBase geometry, Point3d at)
         => Sampled(geometry, at, None, ComponentIndex.Unset).Map(static hit => hit.Frame);

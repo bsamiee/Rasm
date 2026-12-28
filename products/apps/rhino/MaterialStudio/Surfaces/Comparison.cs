@@ -207,7 +207,7 @@ internal static class Comparison {
         SurfaceTarget Wall(FaceHit hit) => new(hit.Object.Id, faces ? hit.Face : ComponentIndex.Unset);
 
         bool Free(FaceHit hit) => SurfaceTarget.Accepts(hit.Object) && hit.Object.Document?.RuntimeSerialNumber == state.Document.RuntimeSerialNumber
-            && (!faces || SurfaceTarget.IsFace(hit.Face)) && !state.Selected.Exists(row => row.Target == Wall(hit));
+            && (!faces || (hit.Piece.Within.IsEmpty && SurfaceTarget.IsFace(hit.Face))) && !state.Selected.Exists(row => row.Target == Wall(hit));
 
         return (from turn in MainLoop.Turn
                 from picked in Prompt.Of("Pick the wall for the other candidate", new PointRequest().OnFaces(Free), IO.pure).Ask(state.Document)

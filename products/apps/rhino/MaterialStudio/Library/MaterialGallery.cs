@@ -213,7 +213,7 @@ internal static class MaterialGallery {
         => MainLoop.Turn >> Prompt.Of("Click a surface with the color you want", new PointRequest()
             .OnFaces(hit => hit.Object.Document?.RuntimeSerialNumber == state.Document.RuntimeSerialNumber), picked =>
                 from hit in IO.lift(picked.Face.ToFin(Fault.Of(RhinoReason.Missing, nameof(FaceHit))))
-                from material in new SurfaceTarget(hit.Object.Id, hit.Face).Material(state.Document)
+                from material in new SurfaceTarget(hit.Piece.Object.Id, hit.Face).Material(state.Document)
                 from look in new MaterialTile.Stored(MaterialEntry.Of(material)).Look(state.Document)
                 from asked in Coloring(state, look.Palette)
                 select unit).Ask(state.Document);

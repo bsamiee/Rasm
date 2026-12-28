@@ -78,6 +78,11 @@ public static partial class Instances {
     public static IO<Seq<PlacedObject>> Placed(Seq<RhinoObject> objects, Func<PlacedObject, BlockEntry>? enters = null)
         => IO.lift(() => objects.Bind(new Walk(enters ?? (static _ => BlockEntry.Open)).Of).Strict()).OnMainThread;
 
+    public static Seq<PlacedObject> Placed(InstanceObject block, ComponentIndex part) {
+        Walk walk = new(static _ => BlockEntry.Open);
+        return part.ComponentIndexType is ComponentIndexType.InstanceDefinitionPart ? walk.Of(block, part.Index) : walk.Of(block);
+    }
+
     private sealed class Walk {
         private readonly Func<PlacedObject, BlockEntry> _enters;
         private readonly Func<InstanceDefinition, (Seq<(Option<RhinoObject> Piece, int Index, int Inside)> Pieces, int Count)> _parts;
@@ -93,17 +98,26 @@ public static partial class Instances {
 
         internal Seq<PlacedObject> Of(RhinoObject item) => Entered(new PlacedObject(item, Transform.Identity, []), 0);
 
+        internal Seq<PlacedObject> Of(InstanceObject block, int part) => Part(new PlacedObject(block, Transform.Identity, []), block, 0, part);
+
+        private Seq<PlacedObject> Part(PlacedObject at, InstanceObject instance, int start, int part)
+            => Inside(at, instance, start)
+                .Find(child => child.Index == part || Defined(child.Piece.Object).Exists(nested => part >= child.Start && part < child.Start + _parts(nested).Count))
+                .ToSeq().Bind(child => child.Index != part && child.Piece.Object is InstanceObject nested
+                    ? Part(child.Piece, nested, child.Start, part) : Entered(child.Piece, child.Start));
+
         private Seq<PlacedObject> Entered(PlacedObject at, int start) => (_enters(at), at.Object) switch {
             (BlockEntry.Skip, _) => [],
-            (var entry, InstanceObject instance) => (entry.HasFlag(BlockEntry.Keep) ? Seq(at) : []) + (entry.HasFlag(BlockEntry.Open) ? Inside(at, instance, start) : []),
+            (var entry, InstanceObject instance) => (entry.HasFlag(BlockEntry.Keep) ? Seq(at) : []) + (entry.HasFlag(BlockEntry.Open) ? Inside(at, instance, start).Bind(child => Entered(child.Piece, child.Start)) : []),
             _ => Seq(at),
         };
 
-        private Seq<PlacedObject> Inside(PlacedObject at, InstanceObject instance, int start) {
+        private Seq<(PlacedObject Piece, int Index, int Start)> Inside(PlacedObject at, InstanceObject instance, int start) {
             Transform placement = at.Placement * instance.InstanceXform;
             Seq<InstanceObject> within = at.Within.Add(instance);
-            return Defined(instance).ToSeq().Bind(definition => _parts(definition).Pieces).Bind(row => row.Piece.ToSeq().Bind(piece => Entered(
-                new PlacedObject(piece, placement, within) { Part = Some(new ComponentIndex(ComponentIndexType.InstanceDefinitionPart, start + row.Index)) }, start + row.Inside)));
+            return Defined(instance).ToSeq().Bind(definition => _parts(definition).Pieces).Bind(row => row.Piece.ToSeq().Map(piece => (
+                new PlacedObject(piece, placement, within) { Part = Some(new ComponentIndex(ComponentIndexType.InstanceDefinitionPart, start + row.Index)) },
+                start + row.Index, start + row.Inside)));
         }
 
         private static Option<InstanceDefinition> Defined(RhinoObject item) => Optional((item as InstanceObject)?.InstanceDefinition);
