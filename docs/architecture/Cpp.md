@@ -262,12 +262,12 @@ Names derive from the path, `<library>` being the package folder's name, or the 
 |  [11]   | C record, enum, entry, MSL entry point | `<package word>_<name>`, never a mechanism (`metal_`, `shader_`)                      |
 
 - `<prefix>` is the owner's identity in CMake package and target names
-- Package words are singular nouns (`vector_resolve`, `material_light`). Unprefixed names meet a caller's own, in C and in one `.metallib`
+- Package words are singular nouns (`vector_contours`, `material_kiln`). Unprefixed names meet a caller's own, in C and in one `.metallib`
 - Packages publish one Clang module, named for the package whichever of its targets holds the map
 - Composing package folders name the concept they hold (the library's session and lifecycle), as a folder named for the category repeats it
 - Types a C reader sees are `snake_case` (`material_kiln`), and types C++ or shaders alone read are `Leading_upper` (`Surface_state`)
 - Template parameters are `PascalCase` and macros `UPPER_CASE`. Types take no `_t` suffix, as POSIX reserves it
-- C enumerators open with their enum's name (`rhino_status_done`), presets with their record's (`shading_conductor_gold`), and C functions that act end on a verb (`rhino_gumball_frame_read`)
+- C enumerators open with their enum's name (`rhino_status_done`), presets with their record's (`shading_conductor_gold`), and C functions that act end on a verb (`rhino_font_metrics_read`)
 - Flag enums end on `_flags` with `__attribute__((flag_enum))`, which binds as `[Flags]` in C# and an option set in Swift
 - Objective-C classes and protocols open with 3 or more capitals. SDK names and overrides keep their spelling
 - Use [Naming](../Naming.md) for the casing every language shares

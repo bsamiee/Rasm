@@ -95,7 +95,7 @@ C++ and MSL take the NL.10 form that capitalizes a project's own types, as varia
 - `UPPER_CASE`: macros alone (`BENCH_NOEXCEPT`)
 - Types a C reader sees in a header are `snake_case` (`material_kiln`), those behind `__cplusplus` or `__METAL_VERSION__` keep the C++ form
 - C interfaces open every exported type, enumerator, and function with their package's word, as C has no namespaces (`rhino_point`)
-- C interface enumerators open with their enum's name (`rhino_status_done`), presets with their record's (`shading_conductor_gold`), and functions that act end on a verb (`rhino_gumball_frame_read`)
+- C interface enumerators open with their enum's name (`rhino_status_done`), presets with their record's (`shading_conductor_gold`), and functions that act end on a verb (`rhino_font_metrics_read`)
 - C flag enums end on `_flags` and declare `__attribute__((flag_enum))` to bind as `[Flags]` in C# and an option set in Swift
 - Types take no `_t` suffix, as POSIX reserves it
 - Files take `snake_case` (`pixel_format.h`)

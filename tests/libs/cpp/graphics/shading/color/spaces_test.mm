@@ -85,12 +85,12 @@ TEST_CASE_METHOD(shading::Probes, "Perceptual mixing blends Oklab lightness and 
 
 TEST_CASE("A color moves from one white to another as CAT16 states, and stays where the eye takes no part of it", "[shading][color]") {
     constexpr packed_float3 illuminant_a{1.0985F, 1.0F, 0.35585F};
-    constexpr packed_float3 shading_spectrum_daylight_d65{0.95047F, 1.0F, 1.08883F};
+    constexpr packed_float3 illuminant_d65{0.95047F, 1.0F, 1.08883F};
     constexpr packed_float3 color{0.3F, 0.4F, 0.2F};
     const auto [from, adaptation, want] =
-        GENERATE_COPY(table<packed_float3, float, packed_float3>({{color, 1.0F, {0.262814F, 0.402911F, 0.59809F}}, {illuminant_a, 1.0F, shading_spectrum_daylight_d65}, {color, 0.0F, color}}));
+        GENERATE_COPY(table<packed_float3, float, packed_float3>({{color, 1.0F, {0.262814F, 0.402911F, 0.59809F}}, {illuminant_a, 1.0F, illuminant_d65}, {color, 0.0F, color}}));
     CAPTURE(adaptation);
-    const auto moved = std::bit_cast<std::array<float, 3>>(shading_white_converted(from, illuminant_a, shading_spectrum_daylight_d65, adaptation));
+    const auto moved = std::bit_cast<std::array<float, 3>>(shading_white_converted(from, illuminant_a, illuminant_d65, adaptation));
     CHECK_THAT(moved, Catch::Matchers::RangeEquals(std::bit_cast<std::array<float, 3>>(want), test::Tolerance{1e-4}));
 }
 

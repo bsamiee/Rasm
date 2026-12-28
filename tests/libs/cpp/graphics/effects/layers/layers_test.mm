@@ -140,7 +140,7 @@ TEST_CASE("A pane with a rough back is clear on the page and clouds as far as it
     constexpr float radius = 10;
     constexpr float lift = 40;
     auto drawing = pane();
-    drawing.layer.body.backing.roughness = effect_layer_roughness(radius, lift, drawing.layer.body.material.ior, 1);
+    drawing.layer.body.backing.roughness = std::sqrt(0.5F * radius / (effect_layer_face_spread * lift * (drawing.layer.body.material.ior - 1)));
     const auto lifted = [&](float distance) {
         drawing.layer.body.backing.distance = distance;
         return edge_width(drawing);
