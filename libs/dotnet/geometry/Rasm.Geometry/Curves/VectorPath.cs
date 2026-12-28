@@ -53,7 +53,10 @@ public closed record VectorSegment(Complex End) {
 
     public sealed record Line(Complex End) : VectorSegment(End);
 
-    public sealed record Quadratic(Complex Control, Complex End) : VectorSegment(End);
+    public sealed record Quadratic(Complex Control, Complex End) : VectorSegment(End) {
+        [Description("Positive weight of the control point relative to both ends, one for a polynomial")]
+        public double Weight { get; init; } = 1d;
+    }
 
     public sealed record Cubic(Complex StartControl, Complex EndControl, Complex End) : VectorSegment(End);
 
@@ -115,7 +118,7 @@ public closed record VectorSegment(Complex End) {
     internal VectorSegment Transformed(Func<Complex, Complex> place, Complex x, Complex y)
         => this switch {
             Line => new Line(place(End)),
-            Quadratic { Control: var control } => new Quadratic(place(control), place(End)),
+            Quadratic quadratic => quadratic with { Control = place(quadratic.Control), End = place(End) },
             Cubic { StartControl: var first, EndControl: var last } => new Cubic(place(first), place(last), place(End)),
             Arc arc => arc.Transformed(x, y, place(End)),
         };
@@ -133,7 +136,7 @@ public closed record VectorSegment(Complex End) {
     }
 
     private Trace Traced(Complex start) {
-        return (this is Arc arc ? arc.Centered(start) : None).Match(
+        return this is Quadratic quadratic ? Conic(quadratic.Control, quadratic.Weight) : (this is Arc arc ? arc.Centered(start) : None).Match(
             Some: static held => new Trace(held.At, held.Slope, held.Turns),
             None: () => {
                 Cubic curve = Elevated(start);
@@ -147,6 +150,16 @@ public closed record VectorSegment(Complex End) {
                     Turning(first.Real, middle.Real, last.Real) + Turning(first.Imaginary, middle.Imaginary, last.Imaginary));
             });
 
+        Trace Conic(Complex control, double weight) {
+            (Complex first, Complex middle, Complex last) = (weight * (control - start), (End - start) / 2d, weight * (End - control));
+            return new Trace(
+                t => ((1d - t) * (1d - t) * start + 2d * weight * t * (1d - t) * control + t * t * End) / Depth(t),
+                t => 2d * ((1d - t) * (1d - t) * first + 2d * t * (1d - t) * middle + t * t * last) / (Depth(t) * Depth(t)),
+                Turning(first.Real, middle.Real, last.Real) + Turning(first.Imaginary, middle.Imaginary, last.Imaginary));
+
+            double Depth(double t) => 1d + 2d * t * (1d - t) * (weight - 1d);
+        }
+
         static Seq<double> Turning(double first, double middle, double last) {
             (Complex one, Complex other) = FindRoots.Quadratic(first, 2d * (middle - first), first - 2d * middle + last);
             return Seq(one, other).Filter(static root => root is { Imaginary: 0d, Real: > 0d and < 1d }).Map(static root => root.Real);
@@ -158,13 +171,13 @@ public closed record VectorSegment(Complex End) {
     internal Fin<ParametricCurve> Curve(Complex start) {
         return this switch {
             Line => Bezier([End]),
-            Quadratic { Control: var control } => Bezier([control, End]),
+            Quadratic quadratic => Bezier([quadratic.Control, End], [1d, quadratic.Weight, 1d]),
             Cubic { StartControl: var first, EndControl: var last } => Bezier([first, last, End]),
             Arc arc => arc.Centered(start).Match(Some: Elliptical, None: () => Bezier([End])),
         };
 
-        Fin<ParametricCurve> Bezier(Seq<Complex> rest)
-            => ControlNet.Bezier([rest.Count], start.Cons(rest).Map(static at => at.Raised).Strict()).Bind(ParametricCurve.Spline.Validated).Map<ParametricCurve>(static spline => spline);
+        Fin<ParametricCurve> Bezier(Seq<Complex> rest, Seq<double> weights = default)
+            => ControlNet.Bezier([rest.Count], start.Cons(rest).Map(static at => at.Raised).Strict(), weights).Bind(ParametricCurve.Spline.Validated).Map<ParametricCurve>(static spline => spline);
 
         static Fin<ParametricCurve> Elliptical(EllipticalArc arc) {
             double way = double.Sign(arc.Sweep);
@@ -176,7 +189,8 @@ public closed record VectorSegment(Complex End) {
     internal Seq<VectorSegment> Cubics(Complex start, double tolerance)
         => this switch {
             Line or Cubic => [this],
-            Quadratic => [Elevated(start)],
+            Quadratic { Weight: 1d } => [Elevated(start)],
+            Quadratic => Curve(start).Match(Succ: curve => CurveSegments.Fitted(curve, 0d, 1d, tolerance), Fail: _ => [new Line(End)]),
             Arc arc => arc.Centered(start).Match(Some: held => held.Cubics(End, tolerance), None: () => [new Line(End)]),
         };
 
@@ -309,7 +323,13 @@ public sealed partial record VectorPath(params Seq<VectorSubpath> Subpaths) : Do
     }
 
     public string To() {
-        return string.Join(' ', Subpaths.Bind(static subpath => $"M {Point(subpath.Start)}".Cons(subpath.Segments.Map(Written)) + (subpath.Closed ? Seq("Z") : [])));
+        return string.Join(' ', Subpaths.Bind(static subpath => $"M {Point(subpath.Start)}".Cons(subpath.Segments.Map((segment, index) =>
+            segment is VectorSegment.Quadratic { Weight: not 1d } curve ? Conic(index == 0 ? subpath.Start : subpath.Segments[index - 1].End, curve) : Written(segment))) + (subpath.Closed ? Seq("Z") : [])));
+
+        static string Conic(Complex start, VectorSegment.Quadratic curve)
+            => CurveSegments.Conic(start, curve.Weight * curve.Control, curve.End, curve.Weight).Match(
+                Some: Written,
+                None: () => string.Join(' ', curve.Cubics(start, VectorSegment.Roundoff * double.Max(Complex.Abs(curve.Control - start), Complex.Abs(curve.End - start))).Map(Written)));
 
         static string Written(VectorSegment segment)
             => segment switch {
@@ -398,9 +418,10 @@ internal static class CurveSegments {
 
     private static Option<VectorSegment> Conic(Vector256<double> first, Vector256<double> middle, Vector256<double> last) {
         double scale = double.CopySign(double.Sqrt(first[3] * last[3]), first[3]);
-        double weight = middle[3] / scale;
-        (Complex start, Complex end) = (new(first[0] / first[3], first[1] / first[3]), new(last[0] / last[3], last[1] / last[3]));
-        Complex control = new(middle[0] / scale, middle[1] / scale);
+        return Conic(new(first[0] / first[3], first[1] / first[3]), new(middle[0] / scale, middle[1] / scale), new(last[0] / last[3], last[1] / last[3]), middle[3] / scale);
+    }
+
+    internal static Option<VectorSegment> Conic(Complex start, Complex control, Complex end, double weight) {
         double opening = (1d - weight) * (1d + weight);
         return double.Abs(weight - 1d) <= VectorSegment.Roundoff ? new VectorSegment.Quadratic(control / weight, end) : opening > 0d ? Elliptical() : None;
 
@@ -413,7 +434,7 @@ internal static class CurveSegments {
 
     // --- [FITS]
 
-    private static Seq<VectorSegment> Fitted(ParametricCurve curve, double from, double to, double tolerance) {
+    internal static Seq<VectorSegment> Fitted(ParametricCurve curve, double from, double to, double tolerance) {
         return Halved(Entered(from, double.Lerp(from, to, Beside)), Entered(to, double.Lerp(to, from, Beside)), Halvings);
 
         CurvePoint Entered(double at, double inside) => curve.Evaluate(inside) with { Parameter = at, Position = curve.At(at) };

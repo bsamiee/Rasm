@@ -208,7 +208,7 @@ public static class VectorStrokes {
 
         static Seq<VectorPath> Read(vector_paths result)
             => Joined(new ReadOnlySpan<vector_path>(result.paths, (int)result.path_count).ToArray(), new ReadOnlySpan<VectorVerb>(result.verbs, (int)result.verb_count).ToArray(),
-                new ReadOnlySpan<Vector2>(result.points, (int)result.point_count).ToArray());
+                new ReadOnlySpan<Vector2>(result.points, (int)result.point_count).ToArray(), new ReadOnlySpan<float>(result.weights, (int)result.weight_count).ToArray());
     }
 
     private static unsafe vector_paths Outlines(Seq<VectorPath> figures, PinnedMemory pins) {
@@ -219,26 +219,34 @@ public static class VectorStrokes {
         };
     }
 
-    internal static Seq<VectorPath> Joined(ReadOnlyMemory<vector_path> paths, ReadOnlyMemory<VectorVerb> verbs, ReadOnlyMemory<Vector2> points) {
+    internal static Seq<VectorPath> Joined(ReadOnlyMemory<vector_path> paths, ReadOnlyMemory<VectorVerb> verbs, ReadOnlyMemory<Vector2> points, ReadOnlyMemory<float> weights = default) {
         int[] firsts = [.. toSeq(paths.ToArray()).Scan(0, static (sum, path) => sum + (int)path.verb_count)];
-        int[] places = [.. toSeq(verbs.ToArray()).Scan(0, static (sum, verb) => sum + verb switch { VectorVerb.Close => 0, VectorVerb.Cubic => 3, VectorVerb.Quadratic or VectorVerb.Conic => 2, VectorVerb.Move or VectorVerb.Line => 1 })];
+        (int Point, int Weight)[] places = [.. toSeq(verbs.ToArray()).Scan((Point: 0, Weight: 0), static (at, verb) => verb switch {
+            VectorVerb.Move or VectorVerb.Line => (at.Point + 1, at.Weight),
+            VectorVerb.Quadratic => (at.Point + 2, at.Weight),
+            VectorVerb.Conic => (at.Point + 2, at.Weight + 1),
+            VectorVerb.Cubic => (at.Point + 3, at.Weight),
+            VectorVerb.Close => at,
+        })];
         int[] moves = [.. Enumerable.Range(0, verbs.Length).Where(step => verbs.Span[step] is VectorVerb.Move), verbs.Length];
         return toSeq(firsts.Zip(firsts.Skip(1))).Map(row => {
             int start = Array.BinarySearch(moves, row.First);
             int end = Array.BinarySearch(moves, row.Second);
-            return new VectorPath(toSeq(Enumerable.Range(start, end - start)).Map(index => new VectorSubpath(At(places[moves[index]]),
+            return new VectorPath(toSeq(Enumerable.Range(start, end - start)).Map(index => new VectorSubpath(At(places[moves[index]].Point),
                 toSeq(Enumerable.Range(moves[index] + 1, moves[index + 1] - moves[index] - 1)).Choose(Segment).Strict(), Closed: verbs.Span[moves[index + 1] - 1] is VectorVerb.Close)).Strict());
         }).Strict();
 
         Complex At(int place) => new(points.Span[place].X, points.Span[place].Y);
 
-        Option<VectorSegment> Segment(int step)
-            => verbs.Span[step] switch {
-                VectorVerb.Line => new VectorSegment.Line(At(places[step])),
-                VectorVerb.Quadratic => new VectorSegment.Quadratic(At(places[step]), At(places[step] + 1)),
-                VectorVerb.Cubic => new VectorSegment.Cubic(At(places[step]), At(places[step] + 1), At(places[step] + 2)),
-                VectorVerb.Move or VectorVerb.Conic or VectorVerb.Close => None,
+        Option<VectorSegment> Segment(int step) {
+            (int point, int weight) = places[step];
+            return verbs.Span[step] switch {
+                VectorVerb.Line => new VectorSegment.Line(At(point)),
+                VectorVerb.Quadratic or VectorVerb.Conic => new VectorSegment.Quadratic(At(point), At(point + 1)) { Weight = verbs.Span[step] is VectorVerb.Conic ? weights.Span[weight] : 1d },
+                VectorVerb.Cubic => new VectorSegment.Cubic(At(point), At(point + 1), At(point + 2)),
+                VectorVerb.Move or VectorVerb.Close => None,
             };
+        }
     }
 
     private static VectorTip Tip(vector_tip tip) => new() {

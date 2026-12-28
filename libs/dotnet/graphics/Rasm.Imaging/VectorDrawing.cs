@@ -160,20 +160,24 @@ public closed record VectorDrawing {
         Complex Passed(Complex start, VectorSegment segment) {
             ignore(segment switch {
                 VectorSegment.Line => Added(VectorVerb.Line, segment.End),
-                VectorSegment.Quadratic quadratic => Added(VectorVerb.Quadratic, quadratic.Control, segment.End),
+                VectorSegment.Quadratic { Weight: 1d } quadratic => Added(VectorVerb.Quadratic, quadratic.Control, segment.End),
+                VectorSegment.Quadratic conic => Conic(conic.Control, segment.End, conic.Weight),
                 VectorSegment.Cubic cubic => Added(VectorVerb.Cubic, cubic.StartControl, cubic.EndControl, segment.End),
                 VectorSegment.Arc arc => arc.Centered(start).Match(Some: held => Turned(held, segment.End), None: () => Added(VectorVerb.Line, segment.End)),
             });
             return segment.End;
         }
 
+        Unit Conic(Complex control, Complex end, double weight) {
+            weights.Add((float)weight);
+            return Added(VectorVerb.Conic, control, end);
+        }
+
         Unit Turned(EllipticalArc arc, Complex end) {
             int count = int.Max(1, (int)double.Ceiling(double.Abs(arc.Sweep) / (double.Pi / 2d) - 1e-9d));
             double weight = double.Cos(arc.Sweep / count / 2d);
-            return toSeq(Range(0, count)).Iter(index => {
-                weights.Add((float)weight);
-                ignore(Added(VectorVerb.Conic, arc.Center + (arc.At((index + 0.5d) / count) - arc.Center) / weight, index == count - 1 ? end : arc.At((index + 1d) / count)));
-            });
+            return toSeq(Range(0, count)).Iter(index => ignore(Conic(arc.Center + (arc.At((index + 0.5d) / count) - arc.Center) / weight,
+                index == count - 1 ? end : arc.At((index + 1d) / count), weight)));
         }
     }
 
