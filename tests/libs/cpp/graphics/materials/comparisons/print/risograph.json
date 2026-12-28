@@ -1,5 +1,45 @@
 [
     {
+        "name": "blue-over-yellow",
+        "medium": "print",
+        "reference": "risograph",
+        "families": ["riso", "stencil duplicator", "risograph poster"],
+        "source": "Stolen Prints of Lisbon printed the Kathy Acker poster in 2019. Three drums lay yellow, blue and black over our foliage on recycled stock. We take the sheet size from the scan at its stated 300 dpi",
+        "formed": [
+            { "stage": "picture", "file": "pictures/foliage-sheet.png", "width": 0.276776 },
+            { "stage": "picture", "file": "pictures/foliage-sheet.png", "width": 0.276776, "role": "artwork" },
+            {
+                "stage": "print",
+                "base": "risograph",
+                "plates": [
+                    { "name": "yellow", "tones": "sheet" },
+                    { "name": "blue", "tones": "artwork", "channel": 1, "run": 1 },
+                    { "name": "black", "ink": "risograph_black", "tones": "artwork", "channel": 0, "screen": "grain_touch", "press": "risograph", "run": 2 }
+                ],
+                "sheet": { "paper": { "size": [0.276776, 0.38608] } }
+            }
+        ]
+    },
+    {
+        "name": "vermilion-tint",
+        "medium": "print",
+        "reference": "01.Artistic Overlays/02.Scan Style Effects/00.Print Scanned Effects/Package 3/00.Textures/Color/seamless texture 02.jpg#render,sheet",
+        "families": ["riso", "two-color overprint", "printed tint"],
+        "source": "A second drum lays fluorescent pink over yellow. Compare the few holes that stay white with the larger ones where yellow shows through",
+        "missing": "The purchased tint has a regular screen and no named press. The Acker poster in blue-over-yellow is the direct Risograph reference",
+        "formed": [
+            {
+                "stage": "print",
+                "base": "risograph",
+                "plates": [
+                    { "name": "yellow", "tones": "sheet", "press": { "land": 0.16 } },
+                    { "name": "fluorescent_pink", "tones": "sheet", "press": { "land": 0.21 }, "run": 1 }
+                ],
+                "sheet": { "paper": { "size": [0.082, 0.082] } }
+            }
+        ]
+    },
+    {
         "name": "parrots",
         "medium": "print",
         "reference": "risograph",

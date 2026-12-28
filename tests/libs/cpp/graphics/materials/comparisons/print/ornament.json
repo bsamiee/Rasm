@@ -1,0 +1,45 @@
+[
+    {
+        "name": "split-leaf-roundel",
+        "medium": "pattern",
+        "reference": "Tileable Ornamental Patterns and Elements/PNG - Alpha/ATS_Ornamental_Element_69.png#render,sheet",
+        "families": ["ornament", "roundel", "arabesque", "medallion"],
+        "source": "Our split leaves turn around a single center. White ink prints the line and the gold drawing of the medallion together on black card",
+        "formed": [
+            { "stage": "picture", "file": "pictures/scrolls.png", "width": 0.172 },
+            { "stage": "picture", "file": "pictures/scrolls.png", "width": 0.172, "role": "artwork" },
+            {
+                "stage": "print",
+                "base": "screen_print",
+                "process": { "stock": "black_card" },
+                "plates": [
+                    { "name": "outline", "ink": "opaque_white", "tones": "artwork", "channel": 2, "screen": { "tool": 0.00004 }, "press": { "base": "screen_print", "misregistration": 0, "skew": 0, "raggedness": 0.000009 } },
+                    { "name": "leaves", "ink": "opaque_white", "tones": "artwork", "channel": 0, "screen": { "tool": 0.00004 }, "press": { "base": "screen_print", "misregistration": 0, "skew": 0, "raggedness": 0.000009 } }
+                ],
+                "sheet": { "paper": { "size": [0.122, 0.122] } }
+            }
+        ]
+    },
+    {
+        "name": "trailing-leaves",
+        "medium": "pattern",
+        "reference": "Ancient Patterns - Various Civilizations/Persian/ATS_Persian_3.png#render,sheet",
+        "families": ["floral repeat", "ornament", "foliage", "paisley"],
+        "source": "Our flowering stems cross a black square. White ink separates petals, leaves and veins at the size of the smallest buds",
+        "missing": "The purchased repeat nests flowers inside a curved boteh. Our repeating branches bear the flowers along the stem",
+        "formed": [
+            { "stage": "picture", "file": "pictures/foliage-sheet.png", "width": 0.274 },
+            { "stage": "picture", "file": "pictures/foliage-sheet.png", "width": 0.274, "role": "artwork" },
+            {
+                "stage": "print",
+                "base": "screen_print",
+                "process": { "stock": "black_card" },
+                "plates": [
+                    { "name": "leaves", "ink": "opaque_white", "tones": "artwork", "channel": 1, "screen": { "tool": 0.00004 }, "press": { "base": "screen_print", "misregistration": 0, "skew": 0, "raggedness": 0.000009 } },
+                    { "name": "petals", "ink": "opaque_white", "tones": "artwork", "channel": 2, "screen": { "tool": 0.00004 }, "press": { "base": "screen_print", "misregistration": 0, "skew": 0, "raggedness": 0.000009 } }
+                ],
+                "sheet": { "paper": { "size": [0.274, 0.274] } }
+            }
+        ]
+    }
+]

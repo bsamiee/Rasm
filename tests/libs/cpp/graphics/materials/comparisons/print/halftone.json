@@ -1,0 +1,50 @@
+[
+    {
+        "name": "rose-and-cyan",
+        "medium": "print",
+        "reference": "01.Artistic Overlays/03.Digital Style Effects/00.Halftone Effects/Package 1/00.Flat/19.jpg#render,sheet",
+        "families": ["halftone", "moiré", "dot screen"],
+        "source": "Two round screens leave half the sheet bare on each pass. At 30 lines per inch the 60 mm proof shows 71 dots across, with one ring about every 17 dots",
+        "formed": [
+            {
+                "stage": "print",
+                "base": "offset",
+                "plates": [
+                    { "name": "offset_cyan", "ink": "offset_cyan", "tones": "sheet", "screen": { "base": "offset", "ruling": 30, "angle": 0.261799, "mark": "round" }, "press": { "base": "offset", "land": 0.5 } },
+                    { "name": "pyrrole_red", "ink": "pyrrole_red", "tones": "sheet", "screen": { "base": "offset", "ruling": 30, "angle": 0.319395, "mark": "round" }, "press": { "base": "offset", "land": 0.5 } }
+                ],
+                "sheet": { "paper": { "size": [0.06, 0.06] } }
+            }
+        ]
+    },
+    {
+        "name": "blue-tint",
+        "medium": "print",
+        "reference": "01.Artistic Overlays/02.Scan Style Effects/00.Print Scanned Effects/Package 3/00.Textures/Color/seamless texture 04.jpg#render,sheet",
+        "families": ["halftone", "offset", "blue tint"],
+        "source": "A cyan field and a lighter magenta screen leave pinholes of bare paper. Our 80 mm swatch puts roughly nine pixels between dots at the scan resolution",
+        "formed": [
+            {
+                "stage": "print",
+                "base": "offset_on_card",
+                "plates": [
+                    { "name": "uncoated_cyan", "ink": "uncoated_cyan", "tones": "sheet", "screen": { "base": "offset", "ruling": 150, "angle": 0.261799, "mark": "round" }, "press": { "base": "offset_on_card", "land": 0.22 } },
+                    { "name": "uncoated_magenta", "ink": "uncoated_magenta", "tones": "sheet", "screen": { "base": "offset", "ruling": 150, "angle": 1.308997, "mark": "round" }, "press": { "base": "offset_on_card", "land": 0.64 } }
+                ],
+                "sheet": { "paper": { "size": [0.08, 0.08] } }
+            }
+        ]
+    },
+    {
+        "name": "bent-screen",
+        "medium": "print",
+        "reference": "01.Artistic Overlays/03.Digital Style Effects/00.Halftone Effects/Package 1/01.Curved/05.jpg#render,sheet",
+        "families": ["halftone", "bent dots", "warped screen"],
+        "source": "Round dots turn with the contours of a face and crowd together in shadow. Look where the rows turn back on themselves",
+        "missing": "The overlay stretches a screen along a drawn gesture. Our dots follow the form of a photograph",
+        "formed": [
+            { "stage": "picture", "file": "pictures/macaque.jpg", "width": 0.146 },
+            { "stage": "print", "base": "black_newsprint", "plates": { "black": { "screen": { "base": "dots_sliding_along_form", "ruling": 60, "angle": 0 } } }, "sheet": { "paper": { "size": [0.1, 0.1] } } }
+        ]
+    }
+]

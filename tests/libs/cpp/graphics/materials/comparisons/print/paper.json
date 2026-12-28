@@ -1,0 +1,159 @@
+[
+    {
+        "name": "charred-window",
+        "medium": "print",
+        "reference": "03.Paper Based Overlays/02.Damaged Paper/01.Burned Paper/Hole Edges/hole1 ver1.png#render,sheet",
+        "families": ["burned paper", "scorched paper"],
+        "source": "Char flakes lift around a hole in white stock over gray. The 15 cm square sets our working size",
+        "formed": [
+            {
+                "stage": "print",
+                "base": "offset",
+                "process": { "stock": "office" },
+                "plates": [{ "name": "face", "tones": "sheet", "ink": "clear_varnish", "screen": { "base": "offset" }, "press": { "base": "offset", "film": 0 } }],
+                "sheet": { "base": "burned", "paper": { "size": [0.15, 0.15], "age": { "yellowing": 0.04, "edge": 0 }, "burn": { "sides": [0, 0, 0, 0], "radius": 0.039, "wander": 0.025, "tar_reach": 0.0036, "flake": 0.008, "flake_lift": 0.00085 } } },
+                "on": [
+                    {
+                        "stage": "print",
+                        "base": "offset",
+                        "process": { "stock": { "base": "office", "dye": [0.68, 0.68, 0.68] } },
+                        "plates": [{ "name": "face", "tones": "sheet", "ink": "clear_varnish", "screen": { "base": "offset" }, "press": { "base": "offset", "film": 0 } }],
+                        "sheet": { "paper": { "size": [0.15, 0.15] } }
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "name": "split-crease",
+        "medium": "print",
+        "reference": "02.Paper Based Textures/01.Folded Paper/Package 1/00.Textures/11.jpg#render,sheet",
+        "families": ["folded paper", "creased paper", "torn paper"],
+        "source": "A long crease in a black sheet breaks through to pale fibers at the crossing and opens below it. We chose a 208 by 288 mm sheet to match the proportions",
+        "formed": [
+            {
+                "stage": "print",
+                "base": "offset",
+                "process": { "stock": "card" },
+                "plates": [{ "name": "face", "tones": "sheet", "ink": "carbon_black", "screen": { "base": "offset" }, "press": { "base": "screen_print", "film": 0.000014, "absorbed": 0.4, "starvation": 0.012 } }],
+                "sheet": {
+                    "folds": [
+                        { "from": [-0.032, -0.08], "to": [0.059, 0.158], "angle": 0.24, "radius": 0.00018, "wear": 0.85, "band": 0.0014, "crossing": "turning" },
+                        { "from": [-0.1, 0.022], "to": [0.08, -0.073], "angle": -0.14, "radius": 0.00018, "wear": 0.31, "band": 0.0009, "crossing": "turning" }
+                    ],
+                    "rips": [{ "base": "opened", "count": 3, "opening": 0.0028, "core": 0.0012, "straying": 0.00065 }],
+                    "points": [{ "place": [0.011, 0.032] }, { "place": [0.022, 0.06] }, { "place": [0.029, 0.08] }],
+                    "waves": ["cockle"],
+                    "paper": { "size": [0.208, 0.288] }
+                }
+            }
+        ]
+    },
+    {
+        "name": "torn-strip",
+        "medium": "print",
+        "reference": "03.Paper Based Overlays/02.Damaged Paper/00.Ripped Paper/p6.png#render,sheet",
+        "width": 0.03894667,
+        "families": ["ripped paper", "torn paper"],
+        "source": "The scan spans 460 by 3486 pixels at 300 dpi. Both long edges part along the grain over gray",
+        "formed": [
+            {
+                "stage": "print",
+                "base": "offset",
+                "process": { "stock": { "base": "office", "fiber": 0.00023 } },
+                "plates": [{ "name": "face", "tones": "sheet", "ink": "clear_varnish", "screen": { "base": "offset" }, "press": { "base": "offset", "film": 0 } }],
+                "sheet": { "paper": { "size": [0.03894667, 0.295148], "tear": { "sides": [0.012, 0.003, 0.01, 0.005], "wander": 0.043, "core": 0.0014 } }, "waves": [{ "base": "swells", "height": 0.00057, "width": 0.013, "length": 0.037 }] },
+                "on": [
+                    {
+                        "stage": "print",
+                        "base": "offset",
+                        "process": { "stock": { "base": "office", "dye": [0.68, 0.68, 0.68] } },
+                        "plates": [{ "name": "face", "tones": "sheet", "ink": "clear_varnish", "screen": { "base": "offset" }, "press": { "base": "offset", "film": 0 } }],
+                        "sheet": { "paper": { "size": [0.03894667, 0.295148] } }
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "name": "crossed-folds",
+        "medium": "print",
+        "reference": "02.Paper Based Textures/01.Folded Paper/Package 1/00.Textures/2.jpg#render,sheet",
+        "families": ["folded paper", "creased paper"],
+        "source": "A hard fold crosses a shallower one in a black layer over pale stock. Its worn crest exposes the paper at the crossing",
+        "formed": [
+            {
+                "stage": "print",
+                "base": "offset",
+                "process": { "stock": "card" },
+                "plates": [{ "name": "face", "tones": "sheet", "ink": "carbon_black", "screen": { "base": "offset" }, "press": { "base": "screen_print", "film": 0.000014, "absorbed": 0.4, "starvation": 0.012 } }],
+                "sheet": {
+                    "folds": [
+                        { "from": [-0.11, 0.001], "to": [0.11, 0], "angle": 0.26, "radius": 0.00018, "wear": 0.92, "band": 0.0016, "crossing": "turning" },
+                        { "from": [0, -0.15], "to": [0, 0.15], "angle": -0.13, "radius": 0.00018, "wear": 0.36, "band": 0.0008, "crossing": "turning" }
+                    ],
+                    "waves": ["swells"],
+                    "paper": { "size": [0.208, 0.288] }
+                }
+            }
+        ]
+    },
+    {
+        "name": "scorched-edge",
+        "medium": "print",
+        "reference": "03.Paper Based Overlays/02.Damaged Paper/01.Burned Paper/Linear Edges/linear10 ver1.png#render,sheet",
+        "families": ["burned paper", "scorched paper"],
+        "source": "One edge burns through. The gray ground shows between flakes while the amber band runs into the paper",
+        "formed": [
+            {
+                "stage": "print",
+                "base": "offset",
+                "process": { "stock": "office" },
+                "plates": [{ "name": "face", "tones": "sheet", "ink": "clear_varnish", "screen": { "base": "offset" }, "press": { "base": "offset", "film": 0 } }],
+                "sheet": { "base": "burned", "paper": { "size": [0.086, 0.2875], "age": { "yellowing": 0.06, "edge": 0 }, "burn": { "sides": [0.038, 0, 0, 0], "wander": 0.033, "plateau_reach": 0.0055, "flake": 0.009 } } },
+                "on": [
+                    {
+                        "stage": "print",
+                        "base": "offset",
+                        "process": { "stock": { "base": "office", "dye": [0.68, 0.68, 0.68] } },
+                        "plates": [{ "name": "face", "tones": "sheet", "ink": "clear_varnish", "screen": { "base": "offset" }, "press": { "base": "offset", "film": 0 } }],
+                        "sheet": { "paper": { "size": [0.086, 0.2875] } }
+                    }
+                ]
+            }
+        ]
+    },
+    {
+        "name": "wash-rims",
+        "medium": "print",
+        "reference": "03.Paper Based Overlays/00.Inked & Stained Paper/Package 3/01.Colored/25.jpg#render,sheet",
+        "families": ["stained paper", "ink wash", "tide marks"],
+        "source": "Three layers of ochre overlap on cotton paper. Check that a rim from the first wash stays visible through the next two",
+        "missing": "The stain has deep pools along connected rims. Our nearest process lays repeated ink washes on cotton",
+        "formed": [
+            {
+                "stage": "print",
+                "base": "offset",
+                "process": { "stock": "cotton" },
+                "plates": [{ "name": "face", "tones": "sheet", "ink": "yellow_ochre", "screen": { "base": "offset" }, "press": { "base": "offset", "film": 0.000003, "absorbed": 0.78, "wash": { "share": 0.38, "size": 0.064, "layers": 3, "pooling": 0.5, "tide": 2.8, "tide_width": 0.0012 } } }],
+                "sheet": { "waves": ["cockle"], "paper": { "size": [0.208, 0.288] } }
+            }
+        ]
+    },
+    {
+        "name": "inked-fibers",
+        "medium": "print",
+        "reference": "03.Paper Based Overlays/00.Inked & Stained Paper/Package 1/inked paper textures 10.jpg#render,sheet",
+        "families": ["ink wash", "paint", "inked paper"],
+        "source": "A black wash catches in the troughs of the sheet. Compare the bright flecks that survive inside the darkest band with the ones out in the open",
+        "formed": [
+            {
+                "stage": "print",
+                "base": "offset",
+                "process": { "stock": "cotton" },
+                "plates": [{ "name": "face", "tones": "sheet", "ink": "lampblack", "screen": { "base": "offset" }, "press": { "base": "offset", "film": 0.0000018, "absorbed": 0.68, "wash": { "share": 0.72, "size": 0.046, "layers": 4, "pooling": 0.66, "tide": 1.45, "tide_width": 0.00084 } } }],
+                "sheet": { "waves": ["cockle"], "paper": { "size": [0.18, 0.24] } }
+            }
+        ]
+    }
+]

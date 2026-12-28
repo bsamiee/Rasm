@@ -1,0 +1,44 @@
+[
+    {
+        "name": "twelve-point-stars",
+        "medium": "pattern",
+        "reference": "00.Islamic Patterns/Islamic Ornament Vector/Islamic Ornament Vector.jpg#render,hand",
+        "width": 0.24,
+        "families": ["Islamic geometric pattern", "star lattice", "strapwork"],
+        "source": "The 24 cm panel fits four twelve-point stars across. Interlaced bands must turn from each star into the smaller figures between them",
+        "missing": "The library panel changes the fill of each small polygon. This proof uses a single ground under the bands",
+        "fields": { "bands": { "stage": "field_ornament", "base": "dodecagon_hexagon_stars", "size": 0.01268, "strap": { "width": 0.11, "gap": 0.019 } } },
+        "formed": [
+            { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.105, 0.062, 0.085] } },
+            { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.9, 0.88, 0.82, 0], "share": { "field": "bands" } }
+        ]
+    },
+    {
+        "name": "octagon-and-square",
+        "medium": "pattern",
+        "reference": "Ancient Patterns - Various Civilizations/Arabic/ATS_Arabic_6.png#render,hand",
+        "width": 0.12,
+        "families": ["ornament", "interlace", "eight-point star"],
+        "source": "Broad ivory bands enclose an eight-point star on a 12 cm black panel. Four squares meet it at the corners",
+        "missing": "Scrolls fit each gap of the reference. The octagon net draws the crossings and leaves those gaps open",
+        "fields": { "bands": { "stage": "field_ornament", "base": "octagon_stars", "size": 0.05, "strap": { "width": 0.145, "gap": 0.024 } } },
+        "formed": [
+            { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.006, 0.005, 0.008] } },
+            { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.9, 0.88, 0.82, 0], "share": { "field": "bands" } }
+        ]
+    },
+    {
+        "name": "linked-petals",
+        "medium": "pattern",
+        "reference": "Seamless and Tileable Patterns/Seamless and Tileable Pattern - PNG/ATS_Pattern_268.png#render,hand",
+        "width": 0.12,
+        "families": ["geometric pattern", "overlapping circles", "petals"],
+        "source": "A 12 cm swatch carries close ranks of white petals. Look at the narrow black intervals between their points",
+        "missing": "The reference packs solid leaves in staggered rows. Intersecting circles give the nearest pointed gaps",
+        "fields": { "bands": { "stage": "field_ornament", "base": "seven_treasures", "size": 0.00205, "strap": { "width": 0.46 } } },
+        "formed": [
+            { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.006, 0.005, 0.008] } },
+            { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.9, 0.88, 0.82, 0], "share": { "field": "bands" } }
+        ]
+    }
+]
