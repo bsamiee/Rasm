@@ -198,8 +198,8 @@ internal sealed record PrintedPage(IO<ViewCaptureSettings> Settings, Func<string
             select drawn);
 
     private IO<Unit> Titled(ViewCaptureSettings settings, PageText text)
-        => from header in Format(text.Header)
-           from footer in Format(text.Footer)
-           from written in IO.lift(() => ignore((settings.HeaderText, settings.FooterText) = (header, footer)))
+        => from header in text.Header.Traverse(words => Format(words)).As()
+           from footer in text.Footer.Traverse(words => Format(words)).As()
+           from written in IO.lift(() => ignore((settings.HeaderText, settings.FooterText) = (Conversions.Unset(header), Conversions.Unset(footer))))
            select written;
 }

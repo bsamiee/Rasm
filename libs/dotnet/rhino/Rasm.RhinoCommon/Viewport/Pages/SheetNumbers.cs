@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
+using Rasm.Typography;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -118,7 +119,7 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
         => (from local in IO.lift(() => Fault.Unless(Conversions.Serial(page.Document) == Some(doc.RuntimeSerialNumber), RhinoReason.Mismatched, page.RuntimeSerialNumber))
             from block in IO.lift(TitleBlock.Validated(toSeq(Sources.Filter(static source => source.Key.IsSome).Keys), convention.Revisions, entries))
             from written in Stored(doc, page, toSeq(entries.Keys).Choose(field =>
-                Sources.Find(field).Map(source => (source, block.Values.Find(field).Map(static value => value.Text)))))
+                Sources.Find(field).Map(source => (source, block.Values.Find(field).Map(static value => VisualOrder.Of(value.Text, CultureInfo.InvariantCulture))))))
             select unit).OnMainThread;
 
     public IO<Seq<(TextFields.InstanceAttributeField Attribute, Option<TitleField> Field)>> Fields(InstanceDefinition block)
