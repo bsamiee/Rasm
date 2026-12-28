@@ -381,7 +381,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     const ulong at = ulong(position.y) * tile_side + position.x;
     const float4 total = waves[2U * tile_side * tile_side];
     const float4 passed = safe_div(waves[at], position.y < tile_side ? total.xxyy : total.zzww);
-    const float2 cycles = float2(int2(sample) - int2(tile_side) * int2(2U * sample > tile_side)) / float(tile_side);
+    const float2 cycles = float2(int2(sample) - int(tile_side) * int2(2U * sample > tile_side)) / float(tile_side);
     const float noise = record.noise * (1.0F + record.smoothness * metal::length_squared(cycles));
     const float2 power(metal::length_squared(passed.xy), metal::length_squared(passed.zw));
     waves[at] = passed * float4(1.0F, -1.0F, 1.0F, -1.0F) / (power + noise).xxyy;
