@@ -405,7 +405,7 @@ auto set_by_head(Plan& plan, const Shop& shop, const Print_head& head, const sch
             {.records = {Record{diffusion}}});
         auto marks = head.marks;
         marks.texel_size = shop.process.texel_size;
-        marks.corner = {.x = along(0U, shop.process.center.x - shop.process.place.x, size.x), .y = along(1U, shop.process.center.y - shop.process.place.y, size.y)};
+        marks.corner = {along(0U, shop.process.center.x - shop.process.place.x, size.x), along(1U, shop.process.center.y - shop.process.place.y, size.y)};
         marks.first_column = 0;
         marks.first_row = 0;
         plan.add({.function = "imaging_raster_marks", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all},
