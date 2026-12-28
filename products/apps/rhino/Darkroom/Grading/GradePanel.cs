@@ -20,10 +20,10 @@ using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 using Rhino;
@@ -37,28 +37,20 @@ internal static class GradePanel {
     internal static Property<Workspace, float> Contrast { get; } =
         LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade state) => state.Amount));
 
-    private static readonly Key s_tone = new Key.Named("Tone");
     private static readonly Limits s_graph = new(new StyleLength { Controls = 2f }, new StyleLength { Controls = 3f });
 
     private static IO<Unit> Saved(Workspace workspace, LookDraft draft)
         => EffectGallery.Updated(workspace, new LookEdit.Saved(new Looks.Look.Stack(draft.Id, draft.Name.Trim(), draft.Place, draft.Stack) { Basis = draft.Basis, Controls = draft.Controls }), LocalText.Culture)
             >> Workspace.Write(workspace.Document, view => view with { Naming = view.Naming.Filter(active => active.Id != draft.Id) });
 
-    internal static View Of(Workspace workspace, Form<Workspace> form, PhysicalAxis axis)
-        => new View.Adaptive(context => Of(workspace, form, axis, context.Layout.Map(static layout => layout.Unfolded(s_tone)))).Grown();
-
-    private static View Of(Workspace workspace, Form<Workspace> form, PhysicalAxis axis, Option<Bound<bool>> unfolded) {
+    internal static View Of(Workspace workspace, Form<Workspace> form, PhysicalAxis axis) {
         CultureInfo culture = form.State.Format.Culture;
         Seq<Effect> listed = EffectRows.Visible(workspace.Stack).Strict();
         View line = PanelInterface.Rule(PhysicalAxis.Horizontal);
         View space = new View.Layers().Stretched(PhysicalAxis.Horizontal);
-        bool advanced = unfolded.Bind(static held => held.Value).IfNone(noneValue: false);
-        View Section(string name, Seq<View> tail)
-            => new View.Flex(PhysicalAxis.Vertical, line,
-                new View.Flex(PhysicalAxis.Horizontal, Seq<View>(new View.Text(name) { Role = TypeRole.Heading, MaxLines = 1 }) + tail) {
-                    Align = UnitPoint.Center,
-                    Gap = Gap.Inset,
-                }.Stretched(PhysicalAxis.Horizontal)) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
+        View Section(string name, Seq<View> actions, Seq<View> content, Option<string> summary = default)
+            => new Disclosure(new Heading(name) { Role = TypeRole.Heading, Along = PhysicalAxis.Horizontal, Summary = summary, Actions = actions },
+                () => new View.Flex(PhysicalAxis.Vertical, content) { Gap = Gap.Inset }.Stretched(PhysicalAxis.Horizontal)) { Divided = true };
         View Tool<TTool>(string icon, string label, string empty, TTool tool) where TTool : PictureTool {
             View button = Row.Change<Workspace>(label, state => (state.Picture.Frame.IsSome, state.Walking) switch {
                 _ when state.View.Held<TTool>().IsSome => state.Tooled(None),
@@ -83,7 +75,6 @@ internal static class GradePanel {
                 view => Overlays.OpenTool(workspace with { View = view }, new PictureTool.Stops())))) with {
                 Behavior = Behavior.None with { Help = new View.Text(Wording.Write(culture, workspace.Walking ? "Picture.ReturnToCamera" : "Picture.Graph")) },
             }).IfNone(() => ToneScope.Status(workspace.Picture, culture))) with { BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content with { Limits = s_graph }) };
-        string toneSettings = Wording.Write(culture, "Picture.ToneSettings");
         Form<Workspace> toneFields = form with {
             Key = None,
             Arrangement = new Arrangement.List(),
@@ -93,7 +84,7 @@ internal static class GradePanel {
                 Tone(Contrast with { Name = Wording.Write(culture, "Picture.Contrast") }, static domain => Measured(domain, Scale.Percent) with {
                     Notation = Scale.Percent.Notation, Step = Scale.Percent.Step,
                 }, pictured: true),
-                .. advanced ? Seq<Row<Workspace>>(
+                new Group<Workspace>([
                     Tone(LightPoint.Base<ToneZones, float>(Effect.Setting(static (ToneZones grade) => grade.Zones.Highlights.Master))
                         with { Name = Wording.Write(culture, "Picture.Highlights") }),
                     Tone(LightPoint.Base<ToneZones, float>(Effect.Setting(static (ToneZones grade) => grade.Zones.Shadows.Master))
@@ -101,24 +92,14 @@ internal static class GradePanel {
                     Tone(LightPoint.Tint with { Name = Wording.Write(culture, "Picture.Tint") }),
                     Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Pivot))),
                     Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Vibrance))),
-                    Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Saturation)))) : [],
+                    Tone(LightPoint.Base<ContrastGrade, float>(Effect.Setting(static (ContrastGrade grade) => grade.Saturation))),
+                ]) { Key = new Key.Named("Tone"), Name = Wording.Write(culture, "Picture.ToneSettings"), Folded = true },
             ])],
         };
-        View tone = new View.Flex(PhysicalAxis.Vertical, [
-            Section(Wording.Write(culture, "Picture.Tone"), [
-                new View.Layers {
-                    Key = s_tone,
-                    Style = new(StyleRole.Chevron) { States = advanced ? [StyleState.Chosen] : [] },
-                    Spoken = Accessible.Derived with { Role = AccessRole.Disclosure, Expanded = advanced, Label = toneSettings },
-                    Behavior = Behavior.None with {
-                        Help = new View.Text(toneSettings),
-                        Interaction = unfolded.Map<Interaction>(held => new Interaction.Press(_ => held.Write(EditPhase.Commit, !advanced))),
-                    },
-                },
-                space,
-                Tool("Levels", Wording.Write(culture, "Rail.Stops"), "Levels.NoPicture", new PictureTool.Stops()),
-                Tool("Aim", Wording.Write(culture, "Rail.Light"), "Picture.EmptyHint", new PictureTool.Light()),
-            ]),
+        View tone = Section(Wording.Write(culture, "Picture.Tone"), [
+            Tool("Levels", Wording.Write(culture, "Rail.Stops"), "Levels.NoPicture", new PictureTool.Stops()),
+            Tool("Aim", Wording.Write(culture, "Rail.Light"), "Picture.EmptyHint", new PictureTool.Light()),
+        ], [
             histogram,
             .. workspace.Picture.Levels.IsSome && unmeasured.IsNone ? ToneScope.ClippingRows(workspace.Picture, culture, compact: true) : [],
             toneFields,
@@ -128,18 +109,13 @@ internal static class GradePanel {
                 Name = Wording.Write(culture, "Light.Actions"),
                 Folded = true,
             }.Button(form.State)).ToSeq(),
-        ]) { Gap = Gap.Inset }.Stretched(PhysicalAxis.Horizontal);
+        ]);
         string add = Wording.Write(culture, listed.IsEmpty ? "Picture.First" : "Picture.AddEffect");
-        View effects = new View.Flex(PhysicalAxis.Vertical, [
-            Section(Wording.Write(culture, "Picture.Effects"), [
-                new View.Text(listed.Count.ToString(culture)) { Role = TypeRole.Note },
-                space,
-                .. Some(workspace).Filter(_ => !listed.IsEmpty)
-                    .Map(_ => Tool("Layers", Wording.Write(culture, "Picture.Layers"), "Layers.NoPicture", new PictureTool.Layers())).ToSeq(),
-                (PanelInterface.Find.Styled(icon: Overlays.IconFor("Add")) with { Name = add }).Button(form.State, LabelPresentation.IconOnly),
-            ]),
-            .. listed.IsEmpty ? [] : Seq(EffectRows.Films(form.State, new Arrangement.List(), Some(Detail)).Button(form.State).Stretched(PhysicalAxis.Horizontal)),
-        ]) { Gap = Gap.Inset }.Stretched(PhysicalAxis.Horizontal);
+        View effects = Section(Wording.Write(culture, "Picture.Effects"), [
+            .. listed.IsEmpty ? [] : Seq(Tool("Layers", Wording.Write(culture, "Picture.Layers"), "Layers.NoPicture", new PictureTool.Layers())),
+            (PanelInterface.Find.Styled(icon: Overlays.IconFor("Add")) with { Name = add }).Button(form.State, LabelPresentation.IconOnly),
+        ], listed.IsEmpty ? [] : [EffectRows.Films(form.State, new Arrangement.List(), Some(Detail)).Button(form.State).Stretched(PhysicalAxis.Horizontal)],
+            summary: listed.Count.ToString(culture));
         View Detail(Effect effect) {
             Option<DifferenceReach> reach = workspace.Picture.Reaches.Find(effect.Id);
             Key film = EffectRows.FilmKey(effect);
