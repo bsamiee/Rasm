@@ -12,6 +12,7 @@ using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Textures;
