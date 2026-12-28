@@ -402,7 +402,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                   select (PictureFile)file
             : IO.fail<PictureFile>(Fault.Of(RhinoReason.Unsupported, path));
 
-        static DocumentLayer Raster(Option<string> name, PixelReader pixels, bool visible) => new DocumentLayer.Raster(name.IfNone(""), pixels, BlendingMode.Normal, 1f, visible);
+        static DocumentLayer Raster(Option<string> name, PixelReader pixels, bool visible) => new DocumentLayer.Raster(Conversions.Unset(name), pixels, BlendingMode.Normal, 1f, visible);
     }
 
     private IO<(Seq<PixelReader> Pictures, T Value)> Whole<T>(MetalRenderer renderer, IRenderedFrame frame, Option<Rectangle> part, PixelExtent output,

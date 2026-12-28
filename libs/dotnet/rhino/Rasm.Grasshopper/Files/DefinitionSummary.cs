@@ -81,7 +81,7 @@ public sealed record DefinitionSummary(PluginRequirements Requirements, Seq<(Gui
             objects.Bind(item => (toSeq(Recorded(item.Content))
                 + pathKeys.Find(item.Type).IfNone([]).Choose(key => CustomText(item.Content, key)).Filter(static path => path is not "default")
                     .Map(static path => (Absolute: Some(path), Relative: Option<string>.None)))
-                .Map(path => new ReferencedFile(item.Id, (path.Absolute || path.Relative).IfNone(""), References.Resolve(path.Absolute, path.Relative, host)))).Strict()) {
+                .Map(path => new ReferencedFile(item.Id, Conversions.Unset(path.Absolute || path.Relative), References.Resolve(path.Absolute, path.Relative, host)))).Strict()) {
             Notes = Entry(FileContents.None, archive.GetText),
             Canvas = Picture(FileContents.Canvas),
             Viewport = Picture(FileContents.Viewport),

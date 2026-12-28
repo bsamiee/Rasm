@@ -171,7 +171,7 @@ public static class ComputeCall {
 
     // --- [ROUTES]
 
-    internal static string Prefix(Type? operations, Option<string> stated) => stated.IfNone(() => operations?.FullName ?? "").Replace('.', '/').Trim('/');
+    internal static string Prefix(Type? operations, Option<string> stated) => Conversions.Unset(stated || Optional(operations?.FullName)).Replace('.', '/').Trim('/');
 
     private static string Route(MethodBase method, Option<string> prefix) {
         Seq<string> types = method is ConstructorInfo

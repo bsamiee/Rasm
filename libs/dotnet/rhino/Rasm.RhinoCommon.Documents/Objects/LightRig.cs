@@ -125,7 +125,7 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
                 Placed(emitter(away.Length), away, away.Length, side, Faded(light.AttenuationVector, away.Length * metersPerUnit)));
 
         Option<RigLight> Placed(RigEmitter emitter, Vector3d away, double reach, double side, double gain)
-            => Conversions.Present(away.Unitize() && gain > 0d, away).Map(way => new RigLight(light.Name.IfNone(""), light.Name.IfNone(""), emitter,
+            => Conversions.Present(away.Unitize() && gain > 0d, away).Map(way => new RigLight(Conversions.Unset(light.Name), Conversions.Unset(light.Name), emitter,
                 Angle.FromRadians(double.Atan2(way * basis.XAxis, way * basis.ZAxis)), Angle.FromRadians(double.Asin(double.Clamp(way * basis.YAxis, -1d, 1d))),
                 reach / target.Radius, Covered(side, reach), double.Log2(light.Intensity / gain), light.Color, light.AttenuationVector) { ShadowIntensity = light.ShadowIntensity, Power = light.Power });
 

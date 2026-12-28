@@ -176,7 +176,7 @@ public static class Links {
     private static IO<bool> Repaired(RhinoDoc doc, InstanceDefinition definition, bool find, HostSetting relative, bool reload)
         => from beside in IO.lift(() => relative.Apply(definition.HasRelativePath, static kept => kept))
            from pointed in IO.lift(() => beside != definition.HasRelativePath
-               || (find && !(Path.IsPathFullyQualified(definition.SourceArchive ?? "") && File.Exists(definition.SourceArchive))))
+               || (find && !Optional(definition.SourceArchive).Exists(static archive => Path.IsPathFullyQualified(archive) && File.Exists(archive))))
            from stored in when(pointed, IO.lift(() => References.Resolve(Conversions.Present(definition.SourceArchive), Conversions.Present(definition.SourceArchiveRelativePath),
                        doc.SavedFile, Conversions.Present<Func<string, string?>>(find, doc.FindFile)).ToFin(Fault.Of(RhinoReason.Missing, definition.Id)))
                .Bind(file => Relink(doc, definition, file, definition.UpdateType, definition.LayerStyle, beside))).As()
