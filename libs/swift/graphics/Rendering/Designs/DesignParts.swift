@@ -6,40 +6,40 @@ internal import Synchronization
 // --- [TYPES] ---------------------------------------------------------------------------
 
 package final class DesignParts: Sendable {
+    private struct Section {
+        var added: [String: JSONValue] = [:]
+        var names: [AnyHashable: String] = [:]
+        var read: [String: any SharedPart] = [:]
+    }
+
     private struct Shared {
         var catalog: DesignCatalog = .fields
-        var fields: [String: JSONValue] = [:]
-        var names: [Field: String] = [:]
-        var read: [String: Field] = [:]
+        var sections: [String: Section] = [:]
         var open: Set<String> = []
         var held: [String: FieldPicture] = [:]
     }
 
     private static let key = CodingUserInfoKey(rawValue: "design")
 
+    private let content: JSONValue
     private let directory: URL?
     private let isShared: Bool
     private let shared: Mutex<Shared>
 
-    init(knowing catalog: DesignCatalog, relativeTo directory: URL?, fields: [String: JSONValue], holding held: [String: FieldPicture]) {
-        (self.directory, isShared) = (directory, true)
-        shared = Mutex(Shared(catalog: catalog + .fields, fields: fields, held: held))
-        fields.keys.sorted().forEach { name in
-            switch Result(catching: { () throws(RenderingError) in try field(.string(name)) }) {
-            case .success(let field): shared.withLock { shared in shared.names[field] = shared.names[field] ?? name }
-            case .failure: ()
-            }
-        }
+    init(knowing catalog: DesignCatalog, relativeTo directory: URL?, within content: JSONValue, holding held: [String: FieldPicture]) {
+        (self.content, self.directory, isShared) = (content, directory, true)
+        shared = Mutex(Shared(catalog: catalog + .fields, sections: [Field.section: Section()], held: held))
+        (content[Field.section]?.entries ?? [:]).keys.sorted().forEach { name in _ = Result { () throws(RenderingError) in try field(.string(name)) } }
     }
 
     private init() {
-        (directory, isShared) = (nil, false)
+        (content, directory, isShared) = (.null, nil, false)
         shared = Mutex(Shared())
     }
 
     package static func of(_ info: [CodingUserInfoKey: Any]) -> DesignParts { key.flatMap { key in info[key] as? DesignParts } ?? DesignParts() }
 
-    var fields: [String: JSONValue] { shared.withLock { shared in shared.fields } }
+    var added: [String: [String: JSONValue]] { shared.withLock { shared in shared.sections.mapValues(\.added) } }
     var held: [String: FieldPicture] { shared.withLock { shared in shared.held } }
 
     private var info: [CodingUserInfoKey: any Sendable] {
@@ -87,75 +87,86 @@ package final class DesignParts: Sendable {
 
     package static func untagged(_ stated: [String: JSONValue], by key: String) -> JSONValue { stated["_0"] ?? .object(stated.filter { name, _ in name != key && name != "swift" }) }
 
-    // --- [FIELDS]
+    // --- [SHARED]
 
-    package func stated(_ field: Field) throws(RenderingError) -> JSONValue {
-        switch (shared.withLock { shared in shared.names[field] }, isShared) {
+    package func stated<Part: SharedPart>(_ part: Part) throws(RenderingError) -> JSONValue {
+        switch (shared.withLock { shared in shared.sections[Part.section]?.names[AnyHashable(part)] }, isShared) {
         case (let name?, _): return .string(name)
-        case (nil, false): return .object(try statement(of: field))
+        case (nil, false): return try part.statement(by: self)
         case (nil, true):
-            let statement = try statement(of: field)
-            return .string(
-                shared.withLock { shared in
-                    let name = Self.unused(field.stem, among: Set(shared.fields.keys))
-                    (shared.names[field], shared.fields[name]) = (name, .object(statement))
-                    return name
-                })
+            let statement = try part.statement(by: self)
+            return .string(shared.withLock { shared in name(statement, of: part, in: &shared) })
         }
+    }
+
+    private func name<Part: SharedPart>(_ statement: JSONValue, of part: Part, in shared: inout Shared) -> String {
+        var section = shared.sections[Part.section] ?? Section()
+        let entries = (content[Part.section]?.entries ?? [:]).merging(section.added) { _, added in added }
+        let same = entries.filter { _, held in held == statement }.keys.min()
+        let name = same ?? Self.unused(part.stem, among: content.mentions.union(entries.keys))
+        section.added[name] = same == nil ? statement : section.added[name]
+        section.names[AnyHashable(part)] = name
+        shared.sections[Part.section] = section
+        return name
+    }
+
+    package func part<Part: SharedPart>(_ stated: JSONValue) throws(RenderingError) -> Part {
+        switch stated {
+        case .string(let name): return try part(named: name)
+        case .null, .bool, .integer, .unsignedInteger, .number, .array, .object: return try Part(stating: stated, by: self)
+        }
+    }
+
+    private func part<Part: SharedPart>(named name: String) throws(RenderingError) -> Part {
+        let place = "\(Part.section).\(name)"
+        let (known, added, isOpen) = shared.withLock { shared in
+            (shared.sections[Part.section]?.read[name] as? Part, shared.sections[Part.section]?.added[name], !shared.open.insert(place).inserted)
+        }
+        defer { shared.withLock { shared in shared.open = isOpen ? shared.open : shared.open.subtracting([place]) } }
+        switch (known, added ?? content[Part.section]?[name], isOpen) {
+        case (let part?, _, _): return part
+        case (nil, _, true): throw .refused(.init(.circular, at: place, stating: "\(place) reads itself"))
+        case (nil, nil, _): throw .refused(.init(.unknown, at: place, stating: "The \(Part.section) of this design hold nothing named \(name)"))
+        case (nil, let statement?, false):
+            let part = try Part(stating: statement, by: self)
+            shared.withLock { shared in
+                var section = shared.sections[Part.section] ?? Section()
+                (section.read[name], section.names[AnyHashable(part)]) = (part, section.names[AnyHashable(part)] ?? name)
+                shared.sections[Part.section] = section
+            }
+            return part
+        }
+    }
+
+    func restated(_ name: String, in section: String) -> JSONValue? {
+        let part = shared.withLock { shared in shared.sections[section]?.read[name] }
+        return part.flatMap { part in try? part.statement(by: self) }
     }
 
     func releasing(_ stated: JSONValue) -> JSONValue {
         switch stated {
         case .string(let name):
+            let read = restated(name, in: Field.section)
             return shared.withLock { shared in
-                let statement = shared.fields[name] ?? stated
-                shared.fields[name] = nil
-                shared.names = shared.names.filter { _, known in known != name }
+                var section = shared.sections[Field.section] ?? Section()
+                let statement = section.added[name] ?? read ?? content[Field.section]?[name] ?? stated
+                section.added[name] = nil
+                section.names = section.names.filter { _, known in known != name }
+                shared.sections[Field.section] = section
                 return statement
             }
         case .null, .bool, .integer, .unsignedInteger, .number, .array, .object: return stated
         }
     }
 
-    private func statement(of field: Field) throws(RenderingError) -> [String: JSONValue] {
-        switch field.design {
-        case let design as any FieldDesign & Encodable: return try tagged(design, by: "stage")
-        case let design?: throw .refused(.init(.unfit, at: String(describing: type(of: design)), stating: "A design can state a field made for an extent once its type is Codable"))
-        case nil: return try field.record.stated(by: self).merging(["stage": .string(field.record.name)]) { _, stage in stage }
-        }
-    }
+    // --- [FIELDS]
 
-    package func field(_ stated: JSONValue) throws(RenderingError) -> Field {
-        switch stated {
-        case .object(let entries): return try field(entries)
-        case .string(let name):
-            let (known, statement, isOpen) = shared.withLock { shared in (shared.read[name], shared.fields[name]?.entries, !shared.open.insert(name).inserted) }
-            defer { shared.withLock { shared in shared.open = isOpen ? shared.open : shared.open.subtracting([name]) } }
-            switch (known, statement, isOpen) {
-            case (let field?, _, _): return field
-            case (nil, _, true): throw .refused(.init(.circular, at: "fields.\(name)", stating: "The field \(name) reads itself"))
-            case (nil, nil, _): throw .refused(.init(.unknown, at: "fields.\(name)", stating: "No field of this design is named \(name)"))
-            case (nil, let statement?, false):
-                let field = try field(statement)
-                shared.withLock { shared in shared.read[name] = field }
-                return field
-            }
-        case .null, .bool, .integer, .unsignedInteger, .number, .array: throw .refused(.init(.malformed, stating: "\(stated.text) is no field, which goes by its name or states its stage"))
-        }
-    }
+    package func field(_ stated: JSONValue) throws(RenderingError) -> Field { try part(stated) }
 
     package func record(_ stated: [String: JSONValue]) throws(RenderingError) -> AuthoredRecord {
         switch kind(of: stated, by: "stage") {
         case let record as any ListedRecord.Type: return try AuthoredRecord(stated.filter { name, _ in name != "stage" }, as: record, by: self)
         case .some, nil: throw .refused(.init(.unknown, at: stated["stage"]?.text, stating: "\(stated["stage"]?.text ?? "Nothing") names no record this build knows"))
-        }
-    }
-
-    private func field(_ stated: [String: JSONValue]) throws(RenderingError) -> Field {
-        func made<Design: FieldDesign & Decodable>(_: Design.Type) throws(RenderingError) -> Field { Field(try decoded(Design.self, from: Self.untagged(stated, by: "stage"), at: stated["stage"]?.text ?? "")) }
-        switch kind(of: stated, by: "stage") {
-        case let design as any (FieldDesign & Decodable).Type: return try made(design)
-        case .some, nil: return Field(try record(stated))
         }
     }
 
@@ -230,8 +241,10 @@ package final class DesignParts: Sendable {
 
 extension URL { internal init(naming path: String, relativeTo directory: URL?) { self = URL(filePath: path, directoryHint: .notDirectory, relativeTo: directory).standardizedFileURL } }
 
-extension Field {
-    fileprivate var stem: String {
+extension Field: SharedPart {
+    package static var section: String { "fields" }
+
+    package var stem: String {
         let files = record.pictures.lazy.compactMap { picture -> String? in
             switch picture.source {
             case .file(let url): url.deletingPathExtension().lastPathComponent
@@ -239,6 +252,25 @@ extension Field {
             }
         }
         return files.first?.replacing(/[.\[\]]/, with: "_") ?? record.name.split(separator: "_", maxSplits: 1).last.map { stem in String(stem) } ?? record.name
+    }
+
+    package init(stating stated: JSONValue, by parts: DesignParts) throws(RenderingError) {
+        func made<Design: FieldDesign & Decodable>(_: Design.Type, from entries: [String: JSONValue]) throws(RenderingError) -> Self {
+            Self(try parts.decoded(Design.self, from: DesignParts.untagged(entries, by: "stage"), at: entries["stage"]?.text ?? ""))
+        }
+        switch (stated.entries, parts.kind(of: stated.entries ?? [:], by: "stage")) {
+        case (nil, _): throw .refused(.init(.malformed, stating: "\(stated.text) is no field, which goes by its name or states its stage"))
+        case (let entries?, let design as any (FieldDesign & Decodable).Type): self = try made(design, from: entries)
+        case (let entries?, _): self = Self(try parts.record(entries))
+        }
+    }
+
+    package func statement(by parts: DesignParts) throws(RenderingError) -> JSONValue {
+        switch design {
+        case let design as any FieldDesign & Encodable: return .object(try parts.tagged(design, by: "stage"))
+        case let design?: throw .refused(.init(.unfit, at: String(describing: type(of: design)), stating: "A design can state a field made for an extent once its type is Codable"))
+        case nil: return .object(try record.stated(by: parts).merging(["stage": .string(record.name)]) { _, stage in stage })
+        }
     }
 }
 

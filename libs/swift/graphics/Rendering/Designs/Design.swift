@@ -64,19 +64,20 @@ public struct Design: Equatable, Sendable {
 // --- [VALUES]
 
 extension Design {
-    private func parts(knowing catalog: DesignCatalog) -> DesignParts { DesignParts(knowing: catalog, relativeTo: directory, fields: content["fields"]?.entries ?? [:], holding: held) }
+    private func parts(knowing catalog: DesignCatalog) -> DesignParts { DesignParts(knowing: catalog, relativeTo: directory, within: content, holding: held) }
 
     private func gathering(_ parts: DesignParts, _ write: (DesignParts) throws(RenderingError) -> JSONValue) throws(RenderingError) -> Self {
         let written = try write(parts)
-        let added = parts.fields.filter { name, _ in content["fields"]?[name] == nil }
-        let fields = (written["fields"]?.entries ?? [:]).merging(added) { written, _ in written }
-        return Self(fields.isEmpty ? written : written.stating("fields", fields), relativeTo: directory, holding: parts.held)
+        let whole = parts.added.reduce(written) { whole, added in whole.stating(added.key, (whole[added.key]?.entries ?? [:]).merging(added.value) { held, _ in held }) }
+        let settled = whole.settled(since: content, by: parts)
+        let named = settled.mentions
+        return Self(settled, relativeTo: directory, holding: parts.held.filter { name, _ in named.contains(name) })
     }
 
     private func encoded(_ value: some Encodable, at place: String, by parts: DesignParts) throws(RenderingError) -> JSONValue {
         let steps = DesignPlace(place).steps
         let stated = try parts.encoded(value)
-        return steps.count == 2 && steps.first == .name("fields") ? parts.releasing(stated) : stated
+        return steps.count == 2 && steps.first == .name(Field.section) ? parts.releasing(stated) : stated
     }
 
     public func value<Value: Decodable>(_ type: Value.Type = Value.self, at place: String = "", knowing catalog: DesignCatalog = [:]) throws(RenderingError) -> Value {
@@ -86,9 +87,9 @@ extension Design {
     public func setting<Value: Codable>(_ place: String = "", to value: Value, knowing catalog: DesignCatalog = [:]) throws(RenderingError) -> Self {
         try requireOpen(place)
         return try gathering(parts(knowing: catalog)) { parts throws(RenderingError) in
-            let made = try encoded(value, at: place, by: parts)
             let earlier = content.value(at: DesignPlace(place).steps[...])
             let read = earlier.flatMap { earlier in try? encoded(parts.decoded(Value.self, from: earlier, at: place), at: place, by: parts) }
+            let made = try encoded(value, at: place, by: parts)
             let kept = earlier.flatMap { earlier in read.map { read in made.keeping(earlier, readAs: read) } } ?? made
             return try writing(kept, at: place, in: content)
         }
@@ -205,8 +206,6 @@ extension Design {
 }
 
 extension JSONValue {
-    fileprivate func stating(_ name: String, _ entries: [String: Self]) -> Self { .object((self.entries ?? [:]).merging([name: .object(entries)]) { _, stated in stated }) }
-
     fileprivate func files(under key: String, at place: String = "") -> [(place: String, path: String)] {
         switch self {
         case .object(let entries):

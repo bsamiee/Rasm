@@ -23,6 +23,15 @@ internal struct DesignPlace {
         }
     }
 
+    var names: [String] {
+        steps.compactMap { step in
+            switch step {
+            case .name(let name): name
+            case .entry, .next: nil
+            }
+        }
+    }
+
     static func inner(_ name: String, of place: String) -> String { place.isEmpty ? name : "\(place).\(name)" }
 }
 
