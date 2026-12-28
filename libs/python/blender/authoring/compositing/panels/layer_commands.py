@@ -339,7 +339,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def stacks(_owner: BpyStruct, _context: bpy.types.Context | None, namespace: str) -> tuple[EnumItem, ...]:
             return enum_items((name, name, "") for name in self._every(namespace))
 
-        def layers(owner: LayerChoice, _context: bpy.types.Context | None, namespace: str) -> tuple[EnumItem, ...]:
+        def layers(owner: StackChoice, _context: bpy.types.Context | None, namespace: str) -> tuple[EnumItem, ...]:
             held = option.of_optional(self._every(namespace).get(owner.stack)).to_list()
             return enum_items((layer.key, layer.name, "") for stack in held for found in stack.structure().to_option().to_list() for layer in found.layers)
 

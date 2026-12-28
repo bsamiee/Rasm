@@ -168,10 +168,11 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
         effects = SceneEffects(scene, self.catalog, namespace)
 
         def direct(held: PlacedEffect) -> Outcome[tuple[Preparation, ...]]:
-            if not issubclass(held.effect.record, StagedEffect):
+            owner = held.owner
+            if not issubclass(held.effect.record, StagedEffect) or not isinstance(owner, bpy.types.SceneCompositorEffect):
                 return Ok(())
             return combined(held.structure(), held.read()).map(
-                lambda structure, now: (((held.owner, ((), held.effect, structure, {}))),) if effect_curves(scene, held.owner) or needs_preparation(now.record) else ()
+                lambda structure, now: ((owner, ((), held.effect, structure, {})),) if effect_curves(scene, owner) or needs_preparation(now.record) else ()
             )
 
         def stacked(held: PlacedStack) -> Outcome[tuple[Preparation, ...]]:

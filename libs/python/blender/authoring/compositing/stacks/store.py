@@ -180,8 +180,14 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
     def entries(self) -> Outcome[tuple[LayerEffect, ...]]:
         """Returns the effects of every layer in the order they run."""
 
+        whole: PlacedStack[bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeGroup] = PlacedStack(
+            scene=self.scene, owner=self.owner, namespace=self.namespace, catalog=self.catalog, files=self.files
+        )
+
         def placed(entry: Entry) -> Outcome[LayerEffect]:
-            return self.catalog.find(type(entry.record)).map(lambda effect: LayerEffect(effect=effect, scene=self.scene, owner=self.owner, namespace=self.namespace, key=entry.key, stack=self))
+            return self.catalog.find(type(entry.record)).map(
+                lambda effect: LayerEffect(effect=effect, scene=self.scene, owner=self.owner, namespace=self.namespace, key=entry.key, stack=whole)
+            )
 
         return self.structure().bind(lambda held: accumulated(placed(entry) for _, entry in held.effects.values()))
 

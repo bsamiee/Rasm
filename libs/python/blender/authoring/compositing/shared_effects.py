@@ -20,7 +20,9 @@ from rasm.compositing.effects.locks import ENTRY_LOCKS
 from rasm.compositing.panels.layer_stack import LayerStackEditor
 from rasm.compositing.stacks.layers import filled, LayerStack, NodeSource, structure, TITLE, values
 from rasm.compositing.stacks.store import copy_node, PlacedStack, SceneStacks
+from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.storage import RecordProperty
+from rasm.nodes.settings.contents import EditorSettings
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier, Name
 from rasm.records.transactions import commit
@@ -189,7 +191,7 @@ def joined_stack(catalog: EffectCatalog, taken: LayerStack | None, source: Layer
         return Ok(source if taken is None else None)
     states = (own if taken is None else taken, source, own)
 
-    def joined(shapes: tuple[LayerStack, ...], held: tuple[Mapping[Identifier, object], ...]) -> Outcome[LayerStack]:
+    def joined(shapes: tuple[LayerStack, ...], held: tuple[Mapping[Identifier, Value | EditorSettings], ...]) -> Outcome[LayerStack]:
         before, theirs, ours = shapes
         return filled(theirs if ours == before else ours, followed(*held), catalog)
 
