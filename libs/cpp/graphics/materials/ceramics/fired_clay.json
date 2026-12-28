@@ -442,12 +442,8 @@
         "waal_brick": { "base": "brick", "source": "The Dutch waalformaat, 210 by 50 mm. Joints are an estimate", "size": [0.21, 0.05], "joint": [0.012, 0.012] }
     },
     "material_fired_clay": {
-        "hand_clamp": {
-            "base": "reclaimed",
-            "source": "studies/evidence/masonry/clay.md, firing_pores and kiln_position. A hand moulded wall of mixed red and calcareous clay. Lot shares and wear are estimates.",
-            "units": { "bond": "wild", "lots": ["red", "salmon", "brown", "burnt"], "gathering": "packs" },
-            "kiln": { "temperature": 1273.0 }
-        },
+        "weathered_clamp": {"base": "hand_clamp", "source": "Clamp-fired stock after the softer arrises have worn away. Edge loss and distortion estimated.", "units": {"edge": {"width": 0.016, "depth": 0.01, "corner": 0.016, "chips": {"share": 0.53, "size": 0.066, "slope": 0.38}}, "tolerance": {"thickness": 0.0047}}, "clays": {"red": {"body": {"matrix": {"relief": 0.000215}}}}, "formings": {"handmade": {"swell": {"amplitude": 0.00087}}}, "kiln": {"lots": {"red": {"streak": 0.009}}}},
+        "hand_clamp": {"base": "reclaimed", "units": {"edge": {"base": "worn", "width": 0.009, "depth": 0.0045, "corner": 0.009, "chips": {"share": 0.42, "size": 0.044, "slope": 0.2, "halvings": 2, "jag": 0.32, "hurst": 0.68, "gathering": 0.009}, "fullness": 1.47}, "lots": {"red": {"share": 0.44}, "salmon": {"share": 0.29}, "brown": {"share": 0.19}, "burnt": {"share": 0.08}}, "tolerance": {"base": "salvaged", "thickness": 0.0022, "shift": [0.002, 0.001], "size": [0.004, 0.002], "end_rise": 0.0016, "bow": 0.0015, "lippage": [0.0018, 0.0012]}, "bond": "wild", "gathering": "packs"}, "clays": {"red": {"body": {"matrix": {"relief": 0.000185, "mottle": 0.34, "pitch": 0.005}}}}, "formings": {"handmade": {"swell": {"amplitude": 0.00048, "wavelength": 0.142, "hurst": 0.78}, "pores": {"marks": {"size": 0.003, "share": 0.004}}, "crack": {"share": 0}}}, "kiln": {"temperature": 1294, "drift": 24, "patch": 0.073, "lots": {"red": {"mixture": 0.11, "stray": 0.06, "streak": 0}, "salmon": {"mixture": 0.35, "stray": 0.19, "streak": 0}, "brown": {"mixture": 0.07, "stray": 0.04, "reduction": 0.045, "temperature": 56}, "burnt": {"temperature": 108, "reduction": 0.14}}, "rind": 0.003, "heart": 0.4}, "source": "studies/evidence/masonry/clay.md, firing_pores and kiln_position. A hand moulded wall of mixed red and calcareous clay. Lot shares and wear are estimates. Face loss, burn depth and dimensional scatter are estimated."},
         "handmade": { "units": { "base": "brick", "bond": "flemish" }, "clays": ["red"], "formings": ["handmade"], "kiln": "clamp" },
         "glazed_headers": {
             "base": "handmade",
@@ -570,70 +566,10 @@
         "pantile": { "base": "plain_tile", "units": "pantiles", "clays": { "red": { "body": { "matrix": { "skin": "die" } } } }, "formings": ["extruded"], "kiln": "even" }
     },
     "chains": {
-        "medieval_wall": {
-            "width": 2,
-            "synonyms": ["medieval brickwork"],
-            "source": "York Archaeological Trust p. 92, https://her.york.gov.uk/api/LibraryLink5WebServiceProxy/FetchResourceFromStub/6-9-8-7-2_7ce242f3fbe4c29-69872_2f518c5bd4a88f0.pdf#page=101. Midpoints of 250–283 mm length, 31–53 mm height and 117–137 mm breadth. Joint closes two headers to a stretcher. Time since pointing estimated.",
-            "fields": {
-                "size": { "stage": "field_value", "value": [0.267, 0.042, 0, 0], "unit": "meter" },
-                "joint": { "stage": "field_value", "value": 0.013, "unit": "meter" },
-                "clay": { "stage": "field_value", "value": [0.285, 0.103, 0.067, 1] },
-                "years": { "stage": "field_value", "value": 150, "unit": "year", "least": 0, "most": 1000 }
-            },
-            "stages": [
-                { "stage": "material_fired_clay", "base": "hand_clamp", "units": { "size": "size", "joint": "joint" }, "clays": { "red": { "body": { "matrix": { "body": { "color": "clay" } } } } } },
-                { "stage": "material_pointing", "base": "worn_lime" },
-                { "chain": "exposed_masonry", "fields": { "years": "years" } }
-            ]
-        },
-        "old_brick": {
-            "width": 2,
-            "synonyms": ["old brick wall"],
-            "source": "BS 3921 standard face and joint. Age is estimated time since the last pointing.",
-            "fields": {
-                "size": { "stage": "field_value", "value": [0.215, 0.065, 0, 0], "unit": "meter" },
-                "joint": { "stage": "field_value", "value": 0.01, "unit": "meter" },
-                "clay": { "stage": "field_value", "value": [0.285, 0.103, 0.067, 1] },
-                "years": { "stage": "field_value", "value": 65, "unit": "year", "least": 0, "most": 1000 }
-            },
-            "stages": [
-                { "stage": "material_fired_clay", "base": "soft_red", "units": { "size": "size", "joint": "joint" }, "clays": { "red": { "body": { "matrix": { "body": { "color": "clay" } } } } } },
-                { "stage": "material_pointing", "base": "worn_lime" },
-                { "chain": "exposed_masonry", "fields": { "years": "years" } }
-            ]
-        },
-        "eroded_brick": {
-            "width": 2,
-            "synonyms": ["eroded clay wall"],
-            "source": "BS 3921 face and joint. Mixed clay fired as cool as soft red stock. Firing and time since pointing are estimates.",
-            "fields": {
-                "size": { "stage": "field_value", "value": [0.215, 0.065, 0, 0], "unit": "meter" },
-                "joint": { "stage": "field_value", "value": 0.01, "unit": "meter" },
-                "clay": { "stage": "field_value", "value": [0.285, 0.103, 0.067, 1] },
-                "years": { "stage": "field_value", "value": 120, "unit": "year", "least": 0, "most": 1000 }
-            },
-            "stages": [
-                {
-                    "stage": "material_fired_clay",
-                    "base": "hand_clamp",
-                    "units": { "size": "size", "joint": "joint" },
-                    "kiln": { "temperature": 1253.0 },
-                    "clays": { "red": { "body": { "matrix": { "body": { "color": "clay" } } } } }
-                },
-                { "stage": "material_pointing", "base": "worn_lime" },
-                { "chain": "exposed_masonry", "fields": { "years": "years" } }
-            ]
-        },
-        "exposed_masonry": {
-            "width": 2,
-            "source": "NPS Preservation Brief 2 pp. 2–6 and NRC Canada DBR-PR-8, Frost durability of clay bricks, https://nrc-publications.canada.ca/eng/view/ft/?id=f6b6f073-c479-438d-b8b2-d6ab71cc4738#page=22. One driving storm and ten wet freezes a year are exposure assumptions. Wind and rain clear soot from exposed faces.",
-            "fields": { "years": { "stage": "field_value", "value": 80, "unit": "year", "least": 0, "most": 1000 } },
-            "stages": [
-                { "stage": "material_weathering", "base": "wall_rain", "weather": { "storm": { "storms": "years" } } },
-                { "stage": "material_frost_damage", "base": "soft_brick", "years": "years", "frosts": 10 },
-                { "stage": "material_dust", "base": "open_ledge", "matter": "lampblack", "fall": 3, "years": "years", "settling": 0.5, "preference": { "seam": 0.65, "pit": 1.2, "runoff": -1.0, "clustering": 0 } }
-            ]
-        },
+        "medieval_wall": {"width": 2, "synonyms": ["medieval brickwork"], "source": "York Archaeological Trust p. 92, https://her.york.gov.uk/api/LibraryLink5WebServiceProxy/FetchResourceFromStub/6-9-8-7-2_7ce242f3fbe4c29-69872_2f518c5bd4a88f0.pdf#page=101. Midpoints of 250–283 mm length, 31–53 mm height and 117–137 mm breadth. Joint closes two headers to a stretcher. Time since pointing estimated.", "fields": {"size": {"stage": "field_value", "value": [0.267, 0.042, 0, 0], "unit": "meter"}, "joint": {"stage": "field_value", "value": 0.013, "unit": "meter"}, "clay": {"stage": "field_value", "value": [0.285, 0.103, 0.067, 1]}, "years": {"stage": "field_value", "value": 140, "unit": "year", "least": 0, "most": 1000}}, "stages": [{"stage": "material_fired_clay", "base": "hand_clamp", "units": {"size": "size", "joint": "joint"}, "clays": {"red": {"body": {"matrix": {"body": {"color": "clay"}}}}}}, {"stage": "material_pointing", "base": "worn_lime"}, {"chain": "exposed_masonry", "fields": {"years": "years"}}]},
+        "old_brick": {"width": 2, "synonyms": ["old brick wall"], "source": "BS 3921 standard face and joint. Age is estimated time since the last pointing.", "fields": {"size": {"stage": "field_value", "value": [0.215, 0.065, 0, 0], "unit": "meter"}, "joint": {"stage": "field_value", "value": 0.01, "unit": "meter"}, "clay": {"stage": "field_value", "value": [0.285, 0.103, 0.067, 1]}, "years": {"stage": "field_value", "value": 60, "unit": "year", "least": 0, "most": 1000}}, "stages": [{"stage": "material_fired_clay", "base": "hand_clamp", "units": {"size": "size", "joint": "joint", "bond": "running"}, "clays": {"red": {"body": {"matrix": {"body": {"color": "clay"}}}}}}, {"stage": "material_pointing", "base": "worn_lime"}, {"chain": "exposed_masonry", "fields": {"years": "years"}}]},
+        "eroded_brick": {"width": 2, "synonyms": ["eroded clay wall"], "source": "BS 3921 face and joint. Projecting hand moulded stock and deeply worn lime. Exposure and time since pointing are estimates.", "fields": {"size": {"stage": "field_value", "value": [0.215, 0.065, 0, 0], "unit": "meter"}, "joint": {"stage": "field_value", "value": 0.01, "unit": "meter"}, "clay": {"stage": "field_value", "value": [0.285, 0.103, 0.067, 1]}, "years": {"stage": "field_value", "value": 140, "unit": "year", "least": 0, "most": 1000}}, "stages": [{"stage": "material_fired_clay", "base": "weathered_clamp", "units": {"size": "size", "joint": "joint"}, "clays": {"red": {"body": {"matrix": {"body": {"color": "clay"}}}}}}, {"stage": "material_pointing", "base": "receded_lime"}, {"chain": "exposed_masonry", "fields": {"years": "years"}}]},
+        "exposed_masonry": {"width": 2, "source": "NPS Preservation Brief 2 pp. 2–6 and NRC Canada DBR-PR-8, Frost durability of clay bricks, https://nrc-publications.canada.ca/eng/view/ft/?id=f6b6f073-c479-438d-b8b2-d6ab71cc4738#page=22. A driving storm and a wet freeze per year, and scale dimensions, are estimates. Wind and rain clear soot from exposed faces.", "fields": {"years": {"stage": "field_value", "value": 80, "unit": "year", "least": 0, "most": 1000}}, "stages": [{"stage": "material_weathering", "base": "wall_rain", "weather": {"storm": {"storms": "years"}}}, {"stage": "material_frost_damage", "base": "soft_brick", "years": "years", "frosts": 1, "breadth": 0.062, "thickness": 0.086, "least": 0.44, "raggedness": 0.16, "face": 0.52, "draining": 0.005, "critical": 0.775}, {"stage": "material_dust", "base": "open_ledge", "matter": "lampblack", "fall": 2, "years": "years", "settling": 0.5, "preference": {"seam": 1.2, "pit": 1.3, "runoff": -1, "clustering": 0.22, "cluster": 0.077, "reach": 0.006}}]},
         "handmade_brick": {
             "width": 2.0,
             "synonyms": ["hand-thrown brick", "clamp-fired brick"],
@@ -749,22 +685,7 @@
                 { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.32, 0.27, 0.207] } } }, "joint": { "recess": 0.0005, "hollow": 0.0004, "splay": 0.0004, "feather": 0.34 }, "missing": 0.045, "cavity": 0.004, "parting": 0.003, "smear": 0.32, "reach": 0.022, "tooling": 0.22 }
             ]
         },
-        "reclaimed_brick": {
-            "width": 2,
-            "synonyms": ["salvaged brick"],
-            "source": "BS 3921 standard face and joint. Age is estimated time since the last pointing.",
-            "fields": {
-                "size": { "stage": "field_value", "value": [0.215, 0.065, 0, 0], "unit": "meter" },
-                "joint": { "stage": "field_value", "value": 0.01, "unit": "meter" },
-                "clay": { "stage": "field_value", "value": [0.285, 0.103, 0.067, 1] },
-                "years": { "stage": "field_value", "value": 25, "unit": "year", "least": 0, "most": 1000 }
-            },
-            "stages": [
-                { "stage": "material_fired_clay", "base": "reclaimed", "units": { "size": "size", "joint": "joint" }, "clays": { "red": { "body": { "matrix": { "body": { "color": "clay" } } } } } },
-                { "stage": "material_pointing", "base": "by_hand" },
-                { "chain": "exposed_masonry", "fields": { "years": "years" } }
-            ]
-        },
+        "reclaimed_brick": {"width": 2, "synonyms": ["salvaged brick"], "source": "BS 3921 standard face and joint. Age is estimated time since the last pointing.", "fields": {"size": {"stage": "field_value", "value": [0.215, 0.065, 0, 0], "unit": "meter"}, "joint": {"stage": "field_value", "value": 0.01, "unit": "meter"}, "clay": {"stage": "field_value", "value": [0.285, 0.103, 0.067, 1]}, "years": {"stage": "field_value", "value": 25, "unit": "year", "least": 0, "most": 1000}}, "stages": [{"stage": "material_fired_clay", "base": "hand_clamp", "units": {"size": "size", "joint": "joint", "bond": "running", "gathering": {"pack": [0.0, 0.0]}}, "clays": {"red": {"body": {"matrix": {"body": {"color": "clay"}}}}}}, {"stage": "material_pointing", "base": "worn_lime", "smear": 0.59, "joint": {"recess": 0.004}, "mortar": {"matrix": {"body": {"color": [0.58, 0.474, 0.36]}}}}, {"chain": "exposed_masonry", "fields": {"years": "years"}}]},
         "tumbled_brick": {
             "width": 2.0,
             "synonyms": ["rustic brick", "antiqued brick"],
