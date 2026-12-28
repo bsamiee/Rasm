@@ -94,18 +94,6 @@ internal static class ProceduralKernels {
                 select work,
             ProceduralField.SkyProfile profile => Skies.Encode(profile, generated.Extent),
             ProceduralField.SkyKey sky => Skies.Encode(sky, generated.Extent),
-            ProceduralField.LevelKey level => Fault.Unless(level.Softness is >= 0f and < float.PositiveInfinity, ImagingReason.Range, level.Softness)
-                .Map(_ => level.Channel.Code() switch {
-                    var measure and (Selection_measure.hue or Selection_measure.saturation or Selection_measure.coverage) => new Selection_key {
-                        measure = measure, low = level.Levels.Low, high = level.Levels.High, softness = level.Softness * (measure is Selection_measure.hue ? 0.125f : 0.25f),
-                    },
-                    var light => new Selection_key {
-                        measure = light, low = Stops(level.Levels.Low), high = Stops(level.Levels.High), softness = level.Softness * 0.75f,
-                        axis = level.Channel == EdgeChannel.Luma ? level.Working.Luminance : Vector3.Zero,
-                    },
-                }).Map(key => Selected(level.Input, [KernelRecord.Of(new Selection_term { key = key, share = 1f })])),
-            ProceduralField.GeometryKey geometry => Fault.Unless(float.IsFinite(geometry.Low) && float.IsFinite(geometry.High), ImagingReason.Range, (geometry.Low, geometry.High))
-                .Map(_ => Selected(geometry.Guide, Ramp(geometry))),
             ProceduralField.Peaks peaks => new Work.Kernel(
                 KernelRecord.Of(new Peak_key { light = new Light_weights { rgb = peaks.Working.Luminance }, stops = peaks.Stops, within = peaks.Within }).Called(ShaderFunction.ImagingPeakKey),
                 [peaks.Input, peaks.Finest, peaks.Fine, peaks.Coarse, peaks.Coarsest, peaks.Brightest]),
@@ -268,28 +256,6 @@ internal static class ProceduralKernels {
             PlayedVideo video => Videos.Played(video, generated.Extent),
         })
         .Map(work => work is Work.Kernel kernel ? kernel with { Extent = Some(generated.Extent) } : work);
-
-    private static Work Selected(Picture input, Seq<KernelRecord> terms)
-        => new Work.Kernel(KernelRecord.Of(new Selection { terms = (uint)terms.Count }).Followed(terms).Called(ShaderFunction.ImagingSelection), [input]);
-
-    private static Seq<KernelRecord> Ramp(ProceduralField.GeometryKey key) {
-        float middle = (key.Low + key.High) * 0.5f;
-        Selection_key rising = new() {
-            measure = (key.Axis.IsSome, key.Depth.IsSome) switch {
-                (false, _) => Selection_measure.value,
-                (true, true) => Selection_measure.height,
-                (true, false) => Selection_measure.facing,
-            },
-            low = key.Low <= key.High ? middle : float.NegativeInfinity, high = key.Low <= key.High ? float.PositiveInfinity : middle,
-            softness = float.Abs(key.High - key.Low) * 0.5f, axis = key.Axis.IfNone(Vector3.Zero),
-        };
-        return KernelRecord.Of(new Selection_term { key = rising, share = 1f }).Cons(key.Depth.Filter(_ => key.Axis.IsSome).ToSeq().Map(static depth => KernelRecord.Of(bind => new Selection_term {
-            key = new Selection_key { picture = bind(depth), measure = Selection_measure.distance, low = float.NegativeInfinity, high = float.PositiveInfinity },
-            join = Selection_join.intersect, share = 1f,
-        })));
-    }
-
-    private static float Stops(float light) => float.IsFinite(light) ? float.Log2(float.Max(light, 1e-6f)) : light;
 
     internal static KernelRecord NormalDispatch(ProceduralField.Normals normals)
         => KernelRecord.Of(new metal_normals_parameters {

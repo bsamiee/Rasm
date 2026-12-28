@@ -97,7 +97,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
         })));
 
     internal IO<Lifetime<IMTLRenderPipelineState>> Drawing(KernelRecord record, MTLPixelFormat target)
-        => IO.lift(() => Cached(_draws, (record.Library, Entry: record.Steps.IsEmpty ? record.Function : $"{record.Function}_fragment", record.Constants, record.Steps, Target: target),
+        => IO.lift(() => Cached(_draws, (record.Library, Entry: record.Function, record.Constants, record.Steps, Target: target),
             key => Compiled(key.Library, key.Entry, key.Constants, key.Steps, (library, archive, function, linked) => {
                 return Described(library, "present_vertex").Bind(Linked);
 

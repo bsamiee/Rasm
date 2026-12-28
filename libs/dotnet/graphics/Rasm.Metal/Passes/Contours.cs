@@ -48,7 +48,7 @@ internal static class Contours {
                 return unit;
             })
             from composited in drawn.Match(
-                Some: layers => target.Scope.Layered([(PixelKernels.Composited(BlendingMode.Normal.Composite(outlines.Depth, outlines.Depth, 1f, [])), layers.Layer)], sheet, target.Destination),
+                Some: layers => Layers.Draw(target.Scope, [new LaidPicture<MPSImage>(Layers.Stated(BlendingSpace.Scene, BlendingMode.Normal), layers.Layer)], sheet, target.Destination),
                 None: () => target.Scope.Copy(sheet, target.Destination, target.Extent))
             select composited).Bracket();
 

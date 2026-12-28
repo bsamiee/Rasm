@@ -5,7 +5,6 @@ using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
-using Rasm.Imaging.Masks;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Painting;
 using Rasm.Imaging.Pixels;
@@ -284,13 +283,12 @@ internal static class Filtering {
     private static bool Remembers(SortOrder order) => order is SortOrder.Spans and ({ Margin: > 0f } or { Hold.IsSome: true });
 
     private static unsafe IO<Unit> Spanned(CommandScope scope, SortOrder.Spans spans, PixelExtent extent, MPSImage source, MPSImage destination)
-        => from runs in IO.lift(Runs(spans))
-           from mask in spans.Within.Traverse(scope.Image).As()
+        => from mask in spans.Within.Traverse(scope.Image).As()
            from share in spans.Weight.Traverse(scope.Image).As()
            from vectors in spans.Motion.Traverse(motion => scope.Image(motion.Vectors)).As()
            from stream in Remembers(spans) ? scope.Kept(typeof(SortOrder)).Map(Some) : IO.pure(Option<GraphicsStream>.None)
            from sorted in scope.Record(nameof(Planners.imaging_sort_plan), pins => new imaging_sort {
-               spans = runs,
+               spans = Runs(spans),
                motion = pins.Of(spans.Motion.Map(static motion => new ReadOnlyMemory<motion_field>([motion.Field])).IfNone(default(ReadOnlyMemory<motion_field>))),
                hold = spans.Hold.Map(static hold => (float)hold.Time.TotalSeconds).IfNone(0f), interval = spans.Hold.Map(static hold => (float)hold.Interval.TotalSeconds).IfNone(0f),
            }, extent, ((uint)imaging_sort_role.picture, destination), [
@@ -298,21 +296,12 @@ internal static class Filtering {
            ], stream)
            select sorted;
 
-    private static Fin<Spans_parameters> Runs(SortOrder.Spans spans)
-        => Read(spans.Measure).Map(read => new Spans_parameters {
-            measure = read.Measure, stops = read.Stops.Flag, encoding = Stored(spans.Encoding), light = new Light_weights { rgb = spans.Encoding.Gamut.Luminance },
+    private static Spans_parameters Runs(SortOrder.Spans spans)
+        => new() {
+            measure = spans.Measure, stops = spans.Stops.Flag, encoding = Stored(spans.Encoding), light = new Light_weights { rgb = spans.Encoding.Gamut.Luminance },
             low = spans.Low, high = spans.High, margin = spans.Margin, descending = spans.Descending.Flag, jitter = spans.Jitter, length = (uint)spans.Length,
             raggedness = spans.Raggedness, angle = (float)spans.Heading.Radians, share = spans.Share, seed = new metal_seed_parameters { seed = spans.Seed },
-        });
-
-    private static Fin<(imaging_measure Measure, bool Stops)> Read(MaskMeasure measure)
-        => measure.Map<Option<(imaging_measure Measure, bool Stops)>>(
-            coverage: (imaging_measure.coverage, false), value: (imaging_measure.red, false), level: (imaging_measure.light, false), coveringLevel: None,
-            light: (imaging_measure.light, true), meanLight: (imaging_measure.power, true), peakLight: (imaging_measure.peak, true), channels: None,
-            hue: (imaging_measure.hue, false), saturation: (imaging_measure.saturation, false), colorfulness: (imaging_measure.colorfulness, false),
-            relativeColorfulness: (imaging_measure.relative_colorfulness, false), perceivedHue: (imaging_measure.perceived_hue, false),
-            perceivedChroma: (imaging_measure.perceived_chroma, false), perceivedLightness: (imaging_measure.perceived_lightness, false),
-            distance: (imaging_measure.distance, false), height: None, facing: None).ToFin(Fault.Of(ImagingReason.Unsupported, measure));
+        };
 
     private static shading_color_encoding Stored(ColorEncoding encoding)
         => new() {

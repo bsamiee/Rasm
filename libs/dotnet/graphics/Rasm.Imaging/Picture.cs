@@ -71,21 +71,14 @@ public closed class Picture : KernelResource {
         public BlendingSpace Space { get; } = space;
         public Option<Picture> Transmission { get; init; }
         public uint Seed { get; init; }
-        public Option<Picture> Matte { get; } = Masked.Of(backdrop, masks);
     }
 
-    public sealed class Masked : InputPass {
-        private const int Most = 4;
+    [Description("What masks select over a picture, from 0 to 1 in gray and at its size. A mask without a picture of its own measures this one, and no masks select everything")]
+    public sealed class Masked(Picture input, Seq<Mask> masks) : InputPass(input) {
+        public Seq<Mask> Masks { get; } = masks;
 
-        public Seq<Mask> Masks { get; }
-        public Option<Picture> Before { get; private init; }
-
-        private Masked(Picture input, Seq<Mask> masks) : base(input) => Masks = masks;
-
-        public static Option<Picture> Of(Picture canvas, Seq<Mask> masks) {
-            Picture input = masks.Traverse(static mask => mask.Matte).As().Bind(static mattes => mattes.Head).IfNone(canvas);
-            return toSeq(masks.Chunk(Most)).Fold(Option<Picture>.None, (before, held) => new Masked(input, toSeq(held)) { Before = before });
-        }
+        [Description("Selection the first mask joins, from 0 to 1 in red")]
+        public Option<Picture> Before { get; init; }
     }
 
     public sealed class Measured(Picture input, Measurement measurement) : InputPass(input) {

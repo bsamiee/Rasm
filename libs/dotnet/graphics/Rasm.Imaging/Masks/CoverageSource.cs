@@ -9,6 +9,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using UnitsNet;
 
 namespace Rasm.Imaging.Masks;
@@ -160,31 +161,32 @@ public closed record CoverageSource {
             Light { Channel: var channel, Levels: var levels, Softness: var softness } =>
                 !float.IsFinite(levels.Low) && !float.IsFinite(levels.High)
                     ? Option<Picture>.None
-                    : Some(context.Field(new ProceduralField.LevelKey(context.Decoded(input), channel, context.Working, levels, softness))),
+                    : Some(Keyed(context.Decoded(input), Leveled(channel, context.Working, levels, softness))),
             Color { Range: var range, FromSource: var fromSource } =>
                 Some(KeyedColor((fromSource ? context.SourceColor : None).IfNone((input, context.Encoding)), range)),
             Peaks { Size: var size, Stops: var stops, Within: var within } =>
                 Some<Picture>(Peaked(input, size.Pixels(context.Canvas) / (4d * double.Sqrt(2d)), stops, within, context)),
             Sky { Beyond: var beyond } => context.Guide(PlaneRole.Depth)
                 .Match<Fin<Picture>>(
-                    Some: depth => context.Field(new ProceduralField.GeometryKey(depth, (float)beyond.Meters / 2f, (float)beyond.Meters)),
+                    Some: depth => Keyed(depth, MaskKey.Rising(imaging_measure.red, (float)beyond.Meters / 2f, (float)beyond.Meters)),
                     None: () => KeyedSky(input, context))
                 .Map(static plane => Some(plane)),
             Distance { Near: var near, Far: var far } => context.Required(PlaneRole.Depth)
-                .Map(depth => Some(context.Field(new ProceduralField.GeometryKey(depth, (float)near.Meters, (float)far.Meters)))),
+                .Map(depth => Some(Keyed(depth, MaskKey.Rising(imaging_measure.red, (float)near.Meters, (float)far.Meters)))),
             Elevation { Low: var low, High: var high } =>
                 from depth in context.Required(PlaneRole.Depth)
                 from camera in context.View
-                select Some(context.Field(new ProceduralField.GeometryKey(
-                    new Picture.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity)),
-                    (float)low.Meters, (float)high.Meters, Axis: Some(Vector3.UnitZ), Depth: Some(depth)))),
+                select Some<Picture>(new Picture.Masked(new Picture.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity)), [
+                    new Mask(MaskOperation.Multiply, MaskKey.Rising(imaging_measure.light, (float)low.Meters, (float)high.Meters) with { Axis = Vector3.UnitZ }, None, Inverted: false),
+                    new Mask(MaskOperation.Multiply, new MaskKey(imaging_measure.distance) { Levels = Some(new LevelRange(float.NegativeInfinity, float.PositiveInfinity)) }, Some(depth), Inverted: false),
+                ])),
             Facing { Toward: var toward, Within: var within } =>
                 from valid in Fault.Unless(
                     float.IsFinite(toward.X) && float.IsFinite(toward.Y) && float.IsFinite(toward.Z) && toward.LengthSquared() > 0f,
                     ImagingReason.Range, toward)
                 from normal in context.Required(PlaneRole.Normal)
                 let edge = float.Cos((float)within.Radians)
-                select Some(context.Field(new ProceduralField.GeometryKey(normal, edge, float.Lerp(edge, 1f, 0.5f), Axis: Some(Vector3.Normalize(toward))))),
+                select Some(Keyed(normal, MaskKey.Rising(imaging_measure.facing, edge, float.Lerp(edge, 1f, 0.5f)) with { Axis = Vector3.Normalize(toward) })),
             Objects { Ids: var ids } => Owned(PlaneRole.ObjectId, ids, context),
             Materials { Ids: var ids } => Owned(PlaneRole.MaterialId, ids, context),
             Subject => context.Subject.ToFin(Fault.Of(ImagingReason.Missing, nameof(context.Subject))).Map(static plane => Some(plane)),
@@ -209,6 +211,18 @@ public closed record CoverageSource {
         Vector2 start = DistanceField.Point(context.Canvas, along.From);
         Vector2 run = DistanceField.Point(context.Canvas, along.To) - start;
         return Regioned(DistanceField.HalfPlane(context.Canvas, start, Angle.FromRadians(double.Atan2(run.Y, run.X))), run.Length(), context);
+    }
+
+    private static Picture Keyed(Picture picture, MaskKey key) => new Picture.Masked(picture, [new Mask(MaskOperation.Multiply, key, None, Inverted: false)]);
+
+    private static MaskKey Leveled(EdgeChannel channel, Gamut working, LevelRange levels, float softness) {
+        return channel.Measure switch {
+            imaging_measure.hue => new MaskKey(imaging_measure.hue) { Levels = Some(levels), Softness = softness * 0.125f },
+            var share and (imaging_measure.saturation or imaging_measure.coverage) => new MaskKey(share) { Levels = Some(levels), Softness = softness * 0.25f },
+            var light => new MaskKey(light) { Axis = working.Luminance, Levels = Some(new LevelRange(Stops(levels.Low), Stops(levels.High))), Stops = true, Softness = softness * 0.75f },
+        };
+
+        static float Stops(float light) => float.IsFinite(light) ? float.Log2(float.Max(light, 1e-6f)) : light;
     }
 
     private static Picture Leveled(Picture plane, Vector3 weights, float low, float high)

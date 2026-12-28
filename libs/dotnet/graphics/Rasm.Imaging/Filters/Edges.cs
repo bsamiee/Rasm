@@ -4,6 +4,7 @@ using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.Processing;
 using SixLabors.ImageSharp.Processing.Processors.Convolution;
@@ -14,12 +15,14 @@ namespace Rasm.Imaging.Filters;
 
 [SmartEnum<string>]
 public sealed partial class EdgeChannel {
-    public static readonly EdgeChannel Luma = new("luma");
-    public static readonly EdgeChannel Color = new("color");
-    public static readonly EdgeChannel Hue = new("hue");
-    public static readonly EdgeChannel Saturation = new("saturation");
-    public static readonly EdgeChannel Value = new("value");
-    public static readonly EdgeChannel Alpha = new("alpha");
+    public static readonly EdgeChannel Luma = new("luma", imaging_measure.light);
+    public static readonly EdgeChannel Color = new("color", imaging_measure.power);
+    public static readonly EdgeChannel Hue = new("hue", imaging_measure.hue);
+    public static readonly EdgeChannel Saturation = new("saturation", imaging_measure.saturation);
+    public static readonly EdgeChannel Value = new("value", imaging_measure.peak);
+    public static readonly EdgeChannel Alpha = new("alpha", imaging_measure.coverage);
+
+    public imaging_measure Measure { get; }
 }
 
 public closed record ContourMarks {

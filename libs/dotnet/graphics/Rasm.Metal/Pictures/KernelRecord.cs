@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.ComponentModel;
 using System.IO.Hashing;
 using System.Numerics;
 using System.Reflection;
@@ -169,19 +170,18 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
                 .ToFin(Fault.Of(MetalReason.Refused, (Name, bound.Slot))))).Map(view => (bound.Slot, Held: view))
             : IO.pure(bound);
 
-    internal static IO<Unit> Draw(
-        CommandStream stream, IMTLTexture destination,
-        Seq<(KernelRecord Step, IMTLTexture Source, Seq<(int Buffer, int Offset, IMTLTexture Texture)> Handles)> draws, Option<MTLRegion> coverage = default) {
+    [Description("Draws the color program of this record over a texture that can only be rendered to")]
+    internal IO<Unit> Draw(
+        CommandStream stream, IMTLTexture destination, IMTLTexture source, Seq<(int Buffer, int Offset, IMTLTexture Texture)> handles = default, Option<MTLRegion> coverage = default) {
         MTLRegion covered = coverage.IfNone(new MTLRegion(default, destination.DispatchSize));
-        WorkKey work = new(draws[0].Step.Name, draws.Fold(new XxHash128(), static (digest, draw) => digest.Integer(draw.Step.Work([draw.Source]).Settings)).GetCurrentHashAsUInt128());
-        return (from pipeline in use(stream.Pipelines.Drawing(draws[0].Step, destination.PixelFormat))
-                let pieces = stream.Regions(work, (nuint)covered.Size.Width, (nuint)covered.Size.Height, new MTLSize(1, 1, 1))
-                from bound in draws.MapM(draw => Argument(destination.Device, draw.Step.Arguments([], draw.Handles)[0], 0)
-                    .Map(argument => (draw.Source, Handles: draw.Handles.Map(static handle => handle.Texture).Distinct().Strict(), Argument: argument)))
-                from drawn in pieces.IterM(piece => Drawn(piece, pipeline.Value, bound))
+        WorkKey work = Work([source]);
+        Seq<IMTLTexture> tables = handles.Map(static handle => handle.Texture).Distinct().Strict();
+        return (from pipeline in use(stream.Pipelines.Drawing(Called(ShaderFunction.ColorProgramFragment), destination.PixelFormat))
+                from argument in Argument(destination.Device, Arguments([], handles)[0], 0)
+                from drawn in stream.Regions(work, (nuint)covered.Size.Width, (nuint)covered.Size.Height, new MTLSize(1, 1, 1)).IterM(piece => Drawn(piece, pipeline.Value, argument))
                 select drawn).Bracket();
 
-        IO<Unit> Drawn(MTLRegion piece, IMTLRenderPipelineState pipeline, Seq<(IMTLTexture Source, Seq<IMTLTexture> Handles, Action<ArgumentSlots> Argument)> bound) {
+        IO<Unit> Drawn(MTLRegion piece, IMTLRenderPipelineState pipeline, Action<ArgumentSlots> argument) {
             MTLLoadAction load = (piece.Size.Width, piece.Size.Height) == ((nint)destination.Width, (nint)destination.Height) ? MTLLoadAction.DontCare : MTLLoadAction.Load;
             return CommandStream.Encoded(() => stream.Drawing(work, (double)piece.Size.Width * piece.Size.Height, destination, load), pass => {
                 ArgumentSlots slots = ArgumentSlots.Of(pass);
@@ -190,12 +190,10 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
                 slots.Inline([(uint)destination.Width, (uint)destination.Height], 1);
                 pass.SetScissorRect(new MTLScissorRect((nuint)(covered.Origin.X + piece.Origin.X), (nuint)(covered.Origin.Y + piece.Origin.Y),
                     (nuint)piece.Size.Width, (nuint)piece.Size.Height));
-                bound.Iter(draw => {
-                    draw.Argument(slots);
-                    pass.SetFragmentTexture(draw.Source, 1);
-                    draw.Handles.Iter(texture => pass.UseResource(texture, MTLResourceUsage.Read, MTLRenderStages.Fragment));
-                    pass.DrawPrimitives(MTLPrimitiveType.Triangle, 0, 3);
-                });
+                argument(slots);
+                pass.SetFragmentTexture(source, 1);
+                tables.Iter(texture => pass.UseResource(texture, MTLResourceUsage.Read, MTLRenderStages.Fragment));
+                pass.DrawPrimitives(MTLPrimitiveType.Triangle, 0, 3);
             }, work.Function);
         }
     }

@@ -103,10 +103,6 @@ public closed record ProceduralField {
 
     public sealed record SkyKey(Picture Input, Picture Profile, float ReachRetention = 0.8f, Option<Picture> Matte = default) : ProceduralField;
 
-    public sealed record LevelKey(Picture Input, EdgeChannel Channel, Gamut Working, LevelRange Levels, float Softness) : ProceduralField;
-
-    public sealed record GeometryKey(Picture Guide, float Low, float High, Option<Vector3> Axis = default, Option<Picture> Depth = default) : ProceduralField;
-
     public sealed record Peaks(
         Picture Input, Picture Finest, Picture Fine, Picture Coarse, Picture Coarsest, Picture Brightest, float Stops, float Within, Gamut Working) : ProceduralField;
 

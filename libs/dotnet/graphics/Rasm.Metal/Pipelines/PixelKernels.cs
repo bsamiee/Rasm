@@ -1,10 +1,8 @@
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
-using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Passes;
@@ -94,7 +92,7 @@ internal static class PixelKernels {
             PositionalOperation.Unpremultiply => Unpremultiply,
             PositionalOperation.Premultiply => Premultiply,
             PositionalOperation.EdgeSource edge => KernelRecord.Of(new imaging_edge_source {
-                measure = edge.Channel.Code(), light = edge.Channel == EdgeChannel.Luma ? new Light_weights { rgb = edge.Working.Luminance } : default,
+                measure = edge.Channel.Measure, light = edge.Channel == EdgeChannel.Luma ? new Light_weights { rgb = edge.Working.Luminance } : default,
             }),
             PositionalOperation.BokehDepth depth => KernelRecord.Of(bind => new Defocus_radius {
                 scale = depth.Scale.Parameters(plane => bind(plane)), limit = (float)depth.Cap,
@@ -103,38 +101,6 @@ internal static class PixelKernels {
             }),
             PositionalOperation.Reciprocal => new KernelRecord(ShaderFunction.Reciprocal),
         };
-
-    internal static int GroundOffset {
-        get {
-            Layer_parameters record = default;
-            return (int)Unsafe.ByteOffset(ref Unsafe.As<Layer_parameters, byte>(ref record), ref Unsafe.As<metal_table_texture, byte>(ref record.ground));
-        }
-    }
-
-    internal static KernelRecord Composited(Picture.Composited composited)
-        => KernelRecord.Of(bind => new Layer_parameters {
-            transmission = composited.Transmission.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), blending = composited.Space.Parameters(composited.Mode),
-            opacity = composited.Opacity, alpha = composited.Alpha.Code(), terms = (uint)composited.Masks.Count, seed = composited.Seed,
-        }).Followed(composited.Masks.Map(static mask => KernelRecord.Of(bind => new Selection_term {
-            key = mask.Key.Levels.Fold(new Selection_key {
-                picture = mask.Matte.Map(matte => bind(matte)).IfNone(default(metal_table_texture)),
-                measure = Measured(mask.Key.Measure), answer = Selection_answer.value, axis = mask.Key.Axis, softness = mask.Key.Softness,
-            }, (held, levels) => held with {
-                answer = mask.Key.Outside ? Selection_answer.outside : Selection_answer.window,
-                low = levels.Low,
-                high = levels.High,
-            }),
-            join = mask.Operation.Map(add: Selection_join.add, subtract: Selection_join.subtract, multiply: Selection_join.intersect),
-            inverted = mask.Inverted.Flag, share = 1f,
-        }))).Called(ShaderFunction.ImagingLayer);
-
-    private static Selection_measure Measured(MaskMeasure measure)
-        => measure.Map(
-            coverage: Selection_measure.coverage, value: Selection_measure.value, level: Selection_measure.level, coveringLevel: Selection_measure.covering_level,
-            light: Selection_measure.light, meanLight: Selection_measure.mean_light, peakLight: Selection_measure.peak_light, channels: Selection_measure.channels,
-            hue: Selection_measure.hue, saturation: Selection_measure.saturation, colorfulness: Selection_measure.colorfulness,
-            relativeColorfulness: Selection_measure.relative_colorfulness, perceivedHue: Selection_measure.perceived_hue, perceivedChroma: Selection_measure.perceived_chroma,
-            perceivedLightness: Selection_measure.perceived_lightness, distance: Selection_measure.distance, height: Selection_measure.height, facing: Selection_measure.facing);
 
     internal static metal_scatter_parameters Scattering(PointScatter scatter, Func<Picture, metal_table_texture> bind)
         => scatter.Parameters(bind);

@@ -243,8 +243,8 @@ internal sealed class CommandScope {
             Work.FusedChain chain => Image(chain.Source).Bind(source => Published(node, source).Match(
                 Some: target => Wrap(target).Bind(destination => Stitched(chain.Steps, source, destination, Deferred).Map(_ => destination)),
                 None: () => Transform(node, chain.Source, Fin.Succ, (read, destination) => Stitched(chain.Steps, read, destination, identity)))).Map(static image => new Made(image)),
-            Work.Layers layers => Transform(node, layers.Backdrop, Fin.Succ, (backdrop, destination) =>
-                layers.Drawn.MapM(step => Image(step.Layer).Map(image => (step.Blend, Layer: image))).Bind(drawn => Layered(drawn, backdrop, destination))).Map(static image => new Made(image)),
+            Work.Layers layers => Transform(node, layers.Backdrop, Fin.Succ, (ground, destination) =>
+                layers.Laid.MapM(layer => layer.Bound(Image)).Bind(laid => Passes.Layers.Draw(this, laid, ground, destination))).Map(static image => new Made(image)),
             Work.Kernel kernel =>
                 (from reads in kernel.Reads.MapM(Handle)
                  from extent in kernel.Extent.Match(Some: static stated => IO.pure(stated), None: () => Sized(reads.Head.Map(static read => read.Texture)))
@@ -506,17 +506,12 @@ internal sealed class CommandScope {
         KernelRecord record = KernelRecord.Stitched(steps);
         bool drawn = destination.Texture.Drawn;
         IO<Unit> compiled = drawn
-            ? use(Stream.Pipelines.Drawing(record, destination.PixelFormat)).Map(static _ => unit).Bracket()
+            ? use(Stream.Pipelines.Drawing(record.Called(ShaderFunction.ColorProgramFragment), destination.PixelFormat)).Map(static _ => unit).Bracket()
             : use(Stream.Pipelines.Kernel(record)).Map(static _ => unit).Bracket();
         return compiled.Bind(_ => Reading([record], [source], handles => issue(drawn
-            ? KernelRecord.Draw(Stream, destination.Texture, [(record, source.Texture, handles[0])])
+            ? record.Draw(Stream, destination.Texture, source.Texture, handles[0])
             : record.Encode(Stream, [Some(destination.Texture), Some(source.Texture)], handles[0]))));
     }
-
-    internal IO<Unit> Layered(Seq<(KernelRecord Blend, MPSImage Layer)> layers, MPSImage backdrop, MPSImage destination)
-        => Reading(layers.Map(static layer => layer.Blend), backdrop.Cons(layers.Map(static layer => layer.Layer)), handles =>
-            KernelRecord.Draw(Stream, destination.Texture, layers.Map((layer, index) =>
-                (layer.Blend, layer.Layer.Texture, index is 0 ? handles[index].Add((0, PixelKernels.GroundOffset, backdrop.Texture)) : handles[index]))));
 
     private IO<Seq<(int Buffer, int Offset, IMTLTexture Texture, Option<MPSImage> Image)>> Handles(KernelRecord record, Seq<KernelBuffer> rows)
         => record.Stated(rows).Map(static (buffer, index) => buffer is BoundRecord<KernelSource> held ? held.Handles.Map(handle => (Buffer: index, handle.Offset, handle.Source)) : []).Bind(identity)

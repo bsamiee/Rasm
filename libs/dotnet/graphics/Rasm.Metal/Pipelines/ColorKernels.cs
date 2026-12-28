@@ -6,6 +6,7 @@ using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
@@ -75,12 +76,12 @@ internal static class ColorKernels {
             ColorTransform.HueCurve curve => Call(KernelRecord.Of(bind => new Hue_curve_parameters {
                 style = curve.Style.Parameters(), luminance = curve.Working.Luminance, curves = bind(Knotted(s_hues.Map(kind => curve.Curves.Find(kind)))),
             })),
-            ColorTransform.HueRange range => [Selective(range.Qualifier, range.Style, range.Working, new Imaging_selective_grade {
+            ColorTransform.HueRange range => [Selective(input, range.Qualifier, range.Style, range.Working, new Imaging_selective_grade {
                 turn = range.Shift, chroma = range.Saturation, density = range.Density, stops = float.Log2(range.Gain), tint = range.Tint,
                 space = range.Perceived ? Imaging_hue_space.perceived : Imaging_hue_space.hexagonal,
                 shown = range.Isolated ? Imaging_selective_view.isolated : Imaging_selective_view.graded,
             })],
-            ColorTransform.HueWeight weight => [Selective(weight.Qualifier, weight.Style, weight.Working, new Imaging_selective_grade { chroma = 1f, shown = Imaging_selective_view.matte })],
+            ColorTransform.HueWeight weight => [Selective(input, weight.Qualifier, weight.Style, weight.Working, new Imaging_selective_grade { chroma = 1f, shown = Imaging_selective_view.matte })],
             ColorTransform.Moves moves => Carried(moves),
             ColorTransform.GamutFit fit => [KernelRecord.Of(new Imaging_gamut_fit {
                 source = fit.Source.Parameters(), target = fit.Target.Parameters(), onset = fit.Onset, peak = fit.Peak, inverted = fit.Inverted.Flag,
@@ -204,19 +205,23 @@ internal static class ColorKernels {
         });
     }
 
-    private static KernelRecord Selective(HueRange range, GradingStyle style, Gamut working, Imaging_selective_grade grade) {
+    private static KernelRecord Selective(Picture input, HueRange range, GradingStyle style, Gamut working, Imaging_selective_grade grade) {
         bool encoded = style.Encoding.IsSome;
-        Seq<KernelRecord> terms = Seq(
-            Window(Selection_measure.hue, range.Center.X, range.Width.X, range.Softness.X),
-            Window(encoded ? Selection_measure.relative_colorfulness : Selection_measure.colorfulness, range.Center.Y, range.Width.Y, range.Softness.Y, scale: 1f / style.SaturationScale),
-            Window(encoded ? Selection_measure.light : Selection_measure.level, range.Center.Z, range.Width.Z, range.Softness.Z, offset: encoded ? float.Log2(Metering.MiddleGray) : 0f))
-            .Somes().Map(key => KernelRecord.Of(new Selection_term { key = key with { axis = working.Luminance }, join = Selection_join.intersect, share = 1f })).Strict();
-        return KernelRecord.Of(grade with { terms = (uint)terms.Count, light = new Light_weights { rgb = working.Luminance }, style = style.Parameters() })
-            .Followed(terms).Called(ShaderFunction.ImagingSelectiveGrade);
+        Seq<Mask> windows = Seq(
+            Window(new MaskKey(imaging_measure.hue), range.Center.X, range.Width.X, range.Softness.X),
+            Window(new MaskKey(encoded ? imaging_measure.relative_colorfulness : imaging_measure.colorfulness), range.Center.Y, range.Width.Y, range.Softness.Y, scale: 1f / style.SaturationScale),
+            Window(new MaskKey(imaging_measure.light) { Stops = encoded }, range.Center.Z, range.Width.Z, range.Softness.Z, offset: encoded ? float.Log2(Metering.MiddleGray) : 0f))
+            .Somes().Map(key => new Mask(MaskOperation.Multiply, key with { Axis = working.Luminance }, None, Inverted: false)).Strict();
+        KernelRecord graded = KernelRecord.Of(grade with { fields = (!windows.IsEmpty).Flag, light = new Light_weights { rgb = working.Luminance }, style = style.Parameters() })
+            .Called(ShaderFunction.ImagingSelectiveGrade);
+        return graded with {
+            Record = Selections.Chain(input, windows, metal_pixel_alpha.premultiplied, record: graded.Record.Bytes).ThrowIfFail().Behind(graded.Record.Handles, static picture => (KernelSource)picture),
+        };
 
-        static Option<Selection_key> Window(Selection_measure measure, float center, float width, float softness, float scale = 1f, float offset = 0f)
-            => float.IsPositiveInfinity(width) ? None : new Selection_key {
-                measure = measure, low = (center - (width + softness) * 0.5f) * scale + offset, high = (center + (width + softness) * 0.5f) * scale + offset, softness = softness * 0.5f * scale,
+        static Option<MaskKey> Window(MaskKey key, float center, float width, float softness, float scale = 1f, float offset = 0f)
+            => float.IsPositiveInfinity(width) ? None : key with {
+                Levels = Some(new LevelRange((center - (width + softness) * 0.5f) * scale + offset, (center + (width + softness) * 0.5f) * scale + offset)),
+                Softness = softness * 0.5f * scale,
             };
     }
 

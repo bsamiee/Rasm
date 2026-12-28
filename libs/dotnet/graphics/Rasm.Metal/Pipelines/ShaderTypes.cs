@@ -71,10 +71,6 @@ public static partial class ShaderTypes {
             PixelContent.Values => metal_pixel_alpha.opaque,
         };
 
-    internal static imaging_measure Code(this EdgeChannel item)
-        => item.Map(luma: imaging_measure.light, color: imaging_measure.power, hue: imaging_measure.hue, saturation: imaging_measure.saturation,
-            value: imaging_measure.peak, alpha: imaging_measure.coverage);
-
     // --- [RECORDS]
 
     public static metal_iris_parameters Parameters(this Iris iris) => iris.Parameters(iris.Circumradius);
@@ -261,10 +257,6 @@ public static partial class ShaderTypes {
     internal static partial Flicker_removal Parameters(this ImageFilter.FlickerRemoval source);
 
     internal static partial Foreground_estimate Parameters(this ImageFilter.Foreground source, uint refined);
-
-    internal static partial Mosaic_finish Finish(this Tiling.MosaicCells source);
-
-    internal static partial Mosaic_finish Finish(this Tiling.MosaicSites source);
 
     internal static metal_distribution_parameters Parameters(this Distribution source, Func<Picture, metal_table_texture> bind)
         => source switch {

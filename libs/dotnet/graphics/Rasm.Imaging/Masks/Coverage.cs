@@ -69,7 +69,7 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
             [{ Inverted: false, Matte: var matte } only] when only.Operation != MaskOperation.Subtract => matte,
             _ => Picture.Table([Vector4.One])
                 .Map(texel => new Picture.Filtered(texel, new ImageFilter.Scale(extent, Sampling.Nearest)))
-                .Map(full => Some<Picture>(BlendingMode.Normal.Composite(full, full, 1f, masks, AlphaComposition.DestIn))),
+                .Map(full => Some<Picture>(new Picture.Masked(full, masks))),
         };
 }
 

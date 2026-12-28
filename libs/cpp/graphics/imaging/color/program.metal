@@ -46,6 +46,12 @@ INSTANTIATE("difference", stitchable, color_step, difference_applied, metal_pixe
     output.write(color_run(input.read(position), position, texture_extent(output), steps), position);
 }
 
+[[fragment]] auto color_program_fragment(
+    const float4 at [[position]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const device uchar* steps [[buffer(0)]], constant uint2& extent [[buffer(1)]]) -> float4 {
+    const uint2 position = uint2(at.xy);
+    return color_run(input.read(position), position, extent, steps);
+}
+
 [[kernel]] void image_first_channel(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]]) {
     const uint2 position = grid_position();
     output.write(float4(float3(input.read(position).r), 1.0F), position);
