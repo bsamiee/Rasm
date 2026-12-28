@@ -38,7 +38,7 @@ from rasm.render.files.routing import RoutingRow
 from rasm.render.formats.presets import FORMATS
 from rasm.render.paths.edits import output_replace, output_version
 from rasm.render.paths.templates import ScenePaths
-from rasm.render.resolution.overscan import camera_border, FrameSize, selection_border
+from rasm.render.resolution.controls import FrameSize
 from rasm.render.view_layers.controls import LayerControls
 from rasm.review.history import HISTORY
 
@@ -116,7 +116,7 @@ declarations: Final = (
     Append(target=RENDER_PT_output, items=(Button(FORMATS.menu()),)),
     Append(target=IMAGE_MT_image, items=(Button(exports.still, text="Export Still..."), *layered)),
     Append(target=NODE_MT_node, items=(Button(output_replace), Button(output_version))),
-    Append(target=VIEW3D_MT_object_context_menu, items=(Button(camera_border), Button(selection_border))),
+    Append(target=VIEW3D_MT_object_context_menu, items=(Button(FrameSize.camera_border), Button(FrameSize.selection_border))),
     Append(target=CYCLES_RENDER_PT_bake, items=(Button(RenderSlots.bake_presets),)),
     ScenePaths.panel.placed(Subpanel(RENDER_PT_output)),
     passes.panel().placed(Subpanel(VIEWLAYER_PT_layer_passes), Subpanel(CYCLES_RENDER_PT_passes)),

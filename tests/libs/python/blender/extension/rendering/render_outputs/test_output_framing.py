@@ -26,11 +26,11 @@ from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import Reason
 from rasm.render.errors import OutputReason
-from rasm.render.execution.preflight import preflight_scene
+from rasm.render.execution.preflight import preflight
 from rasm.render.formats.images import OutputFormat
 from rasm.render.paths.templates import OutputPath, ScenePaths
-from rasm.render.resolution.overscan import base_framing, FrameSize
-from rasm.render.resolution.regions import capacity, Framing, RenderRegion, Whole
+from rasm.render.resolution.overscan import add_overscan, base_framing, remove_overscan
+from rasm.render.resolution.regions import Framing, RenderRegion, Whole
 from rasm.render_jobs.outputs import Output
 from rasm.testing.outcomes import refused, settled
 
@@ -66,12 +66,9 @@ def test_framing_zero_axis_has_no_growth() -> None:
     assert zero_axis.growth(camera) == NOTHING
 
 
-def test_framing_bounds_overscan_grown_and_recovery(registered: Registered, camera_scene: bpy.types.Scene) -> None:
+def test_framing_bounds_overscan_grown_and_recovery(camera_scene: bpy.types.Scene) -> None:
     """Scale camera shifts with overscan and restore native framing."""
-    frame_size = FrameSize()
-    active = registered((frame_size,))
-    framed = settled(frame_size.bound(active))
-
+    namespace = "studio"
     scene = camera_scene
     assert scene.camera is not None
     cam_data = scene.camera.data
@@ -80,17 +77,16 @@ def test_framing_bounds_overscan_grown_and_recovery(registered: Registered, came
     cam_data.shift_x, cam_data.shift_y = 0.2, -0.15
 
     scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = 100, 50, 100
-    framed.attached.struct(scene).overscan = 0.1
 
-    bigger, covered = settled(framed.grown(scene))
-    assert covered == bigger.size == (scene.render.resolution_x, scene.render.resolution_y) == (120, 60)
+    bigger = settled(add_overscan(scene, 0.1, namespace))
+    assert bigger.picture_size == bigger.size == (scene.render.resolution_x, scene.render.resolution_y) == (120, 60)
     assert (cam_data.sensor_width, cam_data.shift_x, cam_data.shift_y) == pytest.approx((43.2, 1.0 / 6.0, -0.125), rel=1e-4)
-    assert settled(base_framing(scene, active.manifest.id)) is not None
+    assert settled(base_framing(scene, namespace)) is not None
 
-    assert settled(framed.recovery.revert(scene)) is not None
+    assert settled(remove_overscan(scene, namespace))
     assert (scene.render.resolution_x, scene.render.resolution_y) == (100, 50)
     assert (cam_data.sensor_width, cam_data.shift_x, cam_data.shift_y) == pytest.approx((36.0, 0.2, -0.15), rel=1e-4)
-    assert settled(base_framing(scene, active.manifest.id)) is None
+    assert settled(base_framing(scene, namespace)) is None
 
     bordered = Framing(
         resolution_x=200,
@@ -119,12 +115,15 @@ def test_compositor_capacity_enforces_device_limit(camera_scene: bpy.types.Scene
     region = Rectangle(right=0.5)
 
     def compare_limits(device_limit: int, final_limit: int) -> None:
-        settled(capacity(camera_scene, (device_limit, 32)))
-        refused(capacity(camera_scene, (device_limit + 1, 32)), Reason.OUTSIDE)
-        settled(capacity(camera_scene, (final_limit, 32), interactive=True))
-        cropped = Framing(resolution_x=final_limit + 1, resolution_y=32, resolution_percentage=100, pixel_aspect_x=1.0, pixel_aspect_y=1.0, density=1.0, extent=RenderRegion(region=region, crop=True))
-        settled(capacity(camera_scene, cropped.pixels()))
-        refused(capacity(camera_scene, cropped.bounds[0], interactive=True), Reason.OUTSIDE)
+        def framed(width: int, extent: RenderRegion | None = None) -> Framing:
+            return Framing(resolution_x=width, resolution_y=32, resolution_percentage=100, pixel_aspect_x=1.0, pixel_aspect_y=1.0, density=1.0, extent=extent or Whole())
+
+        settled(preflight(camera_scene, framing=framed(device_limit)))
+        refused(preflight(camera_scene, framing=framed(device_limit + 1)), Reason.OUTSIDE)
+        settled(preflight(camera_scene, framing=framed(final_limit), interactive=True))
+        cropped = framed(final_limit + 1, RenderRegion(region=region, crop=True))
+        settled(preflight(camera_scene, framing=cropped))
+        refused(preflight(camera_scene, framing=cropped, interactive=True), Reason.OUTSIDE)
 
     match device:
         case "GPU":
@@ -202,7 +201,7 @@ def test_output_format_refuses_preview_and_validates_hdr_video(scene: bpy.types.
     scene.render.image_settings.color_depth = "8"
     settled(write(scene.render.ffmpeg, {"format": "MPEG4", "codec": "H264", "encoder": "SOFTWARE"}))
     expected = Error(OutputReason.UNSUPPORTED_FORMAT) if scene.view_settings.is_hdr else Ok(None)
-    assert preflight_scene(scene).map_error(lambda faults: faults[0].reason) == expected
+    assert preflight(scene).map_error(lambda faults: faults[0].reason) == expected
 
 
 def test_output_format_held_restoration_and_proxies(scene: bpy.types.Scene, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
