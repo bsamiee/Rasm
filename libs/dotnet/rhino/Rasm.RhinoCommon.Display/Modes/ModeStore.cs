@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text;
 using Rasm.RhinoCommon.Bindings;
+using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino.Display;
@@ -9,11 +11,49 @@ using UUIDNext;
 
 namespace Rasm.RhinoCommon.Display.Modes;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal sealed record ModeAppearance(Guid Id, Preference<Option<ViewportStyle>> Edits, Option<Preference<Option<ViewportStyle>>> Definition) {
+    private static readonly Ref<HashMap<Guid, Owned<ModeAppearance>>> s_modes = Ref(HashMap<Guid, Owned<ModeAppearance>>());
+    private static readonly System.Threading.AsyncLocal<Guid> s_applying = new();
+
+    internal IO<ViewportStyle> Over(ViewportStyle stated)
+        => Edits.Read.Map(edits => edits.Map(change => change.Rebased(new ViewportStyle(), stated)).IfNone(stated));
+
+    internal IO<Unit> Follow(ViewportStyle stated)
+        => (from written in Definition.Traverse(entry => entry.Write(Some(stated))).As()
+            from subscribed in Scopes.Replace(s_modes, Id,
+                from scope in IO.env
+                from ended in Scopes.Released(s_modes.Exchange(modes => modes.Find(Id).Exists(held => ReferenceEquals(held.Scope, scope)) ? modes.Remove(Id) : modes).Map(unit))
+                from changed in (DisplayModes.Changed + ApplicationEvents.DisplayModeSettingsChanged)
+                    .Choose(id => Conversions.Present(id == Id && id != s_applying.Value, id))
+                    .Within(id => DisplayModes.Style(id).Map(style => ModeSettings.Unstored(style) - stated)
+                        .Bind(change => Edits.Write(Conversions.Present(!change.IsEmpty, change))))
+                select this)
+            select unit).Scoped();
+
+    internal IO<Option<Guid>> Reopen()
+        => Native.Available && !s_modes.Value.ContainsKey(Id)
+            ? Definition.Match(
+                Some: entry => entry.Read.Bind(held => held.Match(
+                    Some: stated => from style in Over(stated)
+                                    from changed in ModeStore.Reapply(Id, style)
+                                    from followed in Follow(stated)
+                                    select changed,
+                    None: static () => IO.pure(Option<Guid>.None))),
+                None: static () => IO.pure(Option<Guid>.None))
+            : IO.pure(Option<Guid>.None);
+
+    internal IO<Unit> Forget => Scopes.Clear(s_modes, Id) >> Edits.Write(None) >> Definition.Traverse(static entry => entry.Write(None)).As().Map(unit);
+
+    internal static IO<Unit> Reset(Guid id) => s_modes.Value.Find(id).Match(Some: static held => held.Value.Forget, None: static () => unitIO);
+
+    internal static IO<Option<Guid>> Apply(Guid id, IO<Option<Guid>> publish) => publish.Holding(s_applying, id);
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ModeStore {
-    private static readonly Atom<HashMap<Guid, Option<ViewportStyle>>> s_published = Atom(HashMap<Guid, Option<ViewportStyle>>());
-
     // --- [READS]
 
     internal static unsafe IO<Guid> Concept
@@ -145,19 +185,15 @@ internal static class ModeStore {
             from result in body(draft)
             select result);
 
-    // --- [PUBLISHED]
-
-    internal static IO<ViewportStyle> Unstored(Guid id, ViewportStyle stated, bool live)
-        => s_published.Value.Find(id).Filter(_ => live).Match(
-            Some: published => DisplayModes.With(id, draft => Style(draft).Map(ModeSettings.Unstored)).Map(shown => shown.Rebased(published.IfNone(stated), stated)),
-            None: () => IO.pure(stated with { Lighting = new ViewportLighting() }));
-
-    internal static IO<Unit> Stated(Guid id, ViewportStyle unstored)
-        => when(Native.Available, s_published.SwapIO(held => held.AddOrUpdate(id, Some(unstored))).Map(unit)).As();
-
     // --- [UPDATES]
 
-    internal static IO<Option<Guid>> Restore(Guid id) => With(id, builtIn: true, Publish);
+    internal static IO<Option<Guid>> Restore(Guid id)
+        => from changed in ModeAppearance.Apply(id, With(id, builtIn: true, Publish))
+           from reset in ModeAppearance.Reset(id)
+           select changed;
+
+    internal static IO<Option<Guid>> Reapply(Guid id, ViewportStyle style)
+        => DisplayModes.With(id, draft => Applied(draft, style).Bind(_ => Publish(draft)));
 
     internal static IO<Option<Guid>> Edit(Guid id, ViewportStyle style, HashMap<ModeKey, string> rows, Seq<Step<DisplayModeDescription>> steps) {
         return (style.IsEmpty && rows.IsEmpty && steps.IsEmpty, Native.Available) switch {
@@ -187,9 +223,9 @@ internal static class ModeStore {
 
     internal static IO<Option<Guid>> Apply(Guid id, DisplayModeDefinition mode, Option<ModeTable> live, ModePatch patch, ViewportStyle unstored)
         => Native.Available
-            ? Detached(mode, patch.Table, unstored, source => Installed(id, mode.Base, live.IsSome, persistent: true, target =>
+            ? ModeAppearance.Apply(id, Detached(mode, patch.Table, unstored, source => Installed(id, mode.Base, live.IsSome, persistent: true, target =>
                 IO.lift(() => Write(target, patch.Table.Registered, appearance: source)) >>
-                Rows(target).Bind(rows => IO.lift(() => patch.Verify(id, rows))) >> Publish(target)))
+                Rows(target).Bind(rows => IO.lift(() => patch.Verify(id, rows))) >> Publish(target))))
             : Imported(id, live, patch).Map(after => Conversions.Present(live != Some(after), id));
 
     internal static IO<Guid> Temporary(DisplayModeDefinition mode)
@@ -208,13 +244,11 @@ internal static class ModeStore {
                  Delete(id).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<T>(error))).OnMainThread.Uninterrupted;
 
     internal static IO<Unit> Delete(Guid id)
-        => IO.lift(() => Fault.Unless(DisplayModeDescription.DeleteDisplayMode(id), RhinoReason.Declined, id)).OnMainThread
-            >> s_published.SwapIO(held => held.Remove(id)).Map(unit);
+        => IO.lift(() => Fault.Unless(DisplayModeDescription.DeleteDisplayMode(id), RhinoReason.Declined, id)).OnMainThread;
 
     private static unsafe IO<Option<Guid>> Publish(DisplayModeDescription draft)
         => (from published in IO.lift(() => Native.Value<rhino_mode_publication>(draft.Id,
                 value => DisplayNative.rhino_display_mode_publish((DisplayAttrsMgrListDesc*)draft.NonConstPointer(), value), draft))
-            from noted in s_published.SwapIO(held => held.TryAdd(draft.Id, Option<ViewportStyle>.None))
             from signaled in when(published is rhino_mode_publication.payload, IO.lift(() => DisplayModes.Raise([draft.Id]))).As()
             select Conversions.Present(published is not rhino_mode_publication.unchanged, draft.Id)).OnMainThread.Uninterrupted;
 

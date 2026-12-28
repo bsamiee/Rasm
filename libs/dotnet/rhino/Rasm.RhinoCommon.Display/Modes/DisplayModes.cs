@@ -98,7 +98,7 @@ public static class DisplayModes {
     [Description("Registers one mode for a plug-in, or brings it to this version and leaves what a person changed in it")]
     public static IO<Guid> Ensure(Guid owner, DisplayModeDefinition mode) => Serialized(ModeRegistry.For(owner).Bind(registry => registry.Ensure(mode)));
 
-    public static IO<Seq<DisplayModeInfo>> Ensured(Guid owner) => ModeRegistry.For(owner).Bind(static registry => registry.Ensured).OnMainThread;
+    public static IO<Seq<DisplayModeInfo>> Ensured(Guid owner) => Serialized(ModeRegistry.For(owner).Bind(static registry => registry.Ensured));
 
     public static IO<Unit> Remove(Guid owner, Guid id)
         => Serialized(ModeRegistry.For(owner).Bind(registry => registry.Remove(id)));
