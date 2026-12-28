@@ -1,6 +1,6 @@
 using System.Numerics;
 using System.Text;
-using Rasm.Geometry.Paths;
+using Rasm.Geometry.Curves;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Vectors;

@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
 using Rasm.Editing.Values;
-using Rasm.Geometry.Paths;
+using Rasm.Geometry.Curves;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;

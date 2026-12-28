@@ -1,11 +1,10 @@
 using System.Runtime.Intrinsics;
-using Rasm.Geometry.Curves;
-using Rasm.Geometry.Splines;
 using CsCheck;
+using Rasm.Geometry.Curves;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.Geometry.Tests.Splines;
+namespace Rasm.Geometry.Tests.Curves;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

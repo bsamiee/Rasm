@@ -1,7 +1,6 @@
 using System.Numerics;
 using CsCheck;
 using Rasm.Geometry.Curves;
-using Rasm.Geometry.Paths;
 using Rasm.Testing;
 using Xunit;
 

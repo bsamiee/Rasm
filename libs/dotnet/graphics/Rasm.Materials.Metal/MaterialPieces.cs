@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Geometry.Curves;
-using Rasm.Geometry.Paths;
 
 namespace Rasm.Materials.Metal;
 

@@ -1,7 +1,7 @@
 using System.Runtime.Intrinsics;
 using CsCheck;
 using Rasm.Geometry;
-using Rasm.Geometry.Splines;
+using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Xunit;
 

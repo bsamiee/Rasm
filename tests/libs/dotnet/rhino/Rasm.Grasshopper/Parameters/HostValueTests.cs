@@ -4,7 +4,7 @@ using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Types.Shapes;
 using Rasm.Geometry;
-using Rasm.Geometry.Splines;
+using Rasm.Geometry.Curves;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Solutions;
 using Rasm.Grasshopper.Tests.Components;

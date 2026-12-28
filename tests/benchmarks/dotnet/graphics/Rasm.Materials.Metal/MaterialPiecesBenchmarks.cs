@@ -1,7 +1,7 @@
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
-using Rasm.Geometry.Paths;
+using Rasm.Geometry.Curves;
 
 namespace Rasm.Materials.Metal.Benchmarks;
 
