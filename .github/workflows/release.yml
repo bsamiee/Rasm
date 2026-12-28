@@ -98,9 +98,9 @@ jobs:
                   compilers="$(nix eval --json .#legacyPackages.aarch64-darwin.windows-toolchain.compilers)"
                   jq -r --argjson compilers "${compilers}" --rawfile deliveries "${RUNNER_TEMP}/deliveries" '
                       .graph.nodes as $nodes
-                      | def libraries($system): [.[].packs[] | $nodes[.].data | select(.targets.build.metadata | .configurations.release.platforms // .platforms // [] | index($system)).root] | unique;
+                      | def libraries($system): [.[] | select(.platforms // [$system] | index($system)) | .packs[] | $nodes[.].data | select(.targets.build.metadata | .configurations.release.platforms // .platforms // [] | index($system)).root] | unique;
                       $deliveries | ltrimstr("deliveries=") | fromjson
-                      | map(. as $delivery | .projects | split(",")[] | $nodes[.].data | {on: $delivery.system, packed: $delivery.packed, root, name, packs: (select(.targets.attach.metadata.systems == null) | .release.version.versionActionsOptions.packs) // []})
+                      | map(. as $delivery | .projects | split(",")[] | $nodes[.].data | {on: $delivery.system, packed: $delivery.packed, root, name, platforms: .metadata.platforms, packs: (select(.targets.attach.metadata.systems == null) | .release.version.versionActionsOptions.packs) // []})
                       | {linux: (map(select(.on == "aarch64-darwin")) | libraries("linux")), windows: libraries("win32"), packages: (map(select(.packed) | "\(.root):\(.name)") | unique)}
                       | select(any(. != []))
                       | "native=\($compilers + . | tojson)"' "${graph}" >> "${GITHUB_OUTPUT}"
