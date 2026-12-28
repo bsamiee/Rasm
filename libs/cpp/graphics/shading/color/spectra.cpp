@@ -70,10 +70,10 @@ auto primaries(float wavelength) -> simd_float3 {
 
 auto visible(const shading_lamp& lamp) -> float {
     const auto& samples = shading_spectrum_samples_visible;
-    const auto& observer = shading_spectrum_observer_cie_1931;
     const float step = (samples.longest - samples.shortest) / static_cast<float>(samples.count);
-    return std::ranges::fold_left(std::views::indices(samples.count), 0.0F, [&](float sum, std::uint32_t index) {
-        const float wavelength = samples.shortest + step * (static_cast<float>(index) + samples.offset);
+    return std::ranges::fold_left(std::views::indices(samples.count), 0.0F, [&lamp, step, shortest = samples.shortest, offset = samples.offset](float sum, std::uint32_t index) {
+        const auto& observer = shading_spectrum_observer_cie_1931;
+        const float wavelength = shortest + step * (static_cast<float>(index) + offset);
         const auto curves = std::span{observer.matching};
         const float place = shading_table_place(wavelength, observer.shortest, observer.interval, static_cast<float>(curves.size() - 1UZ));
         const auto row = std::min(static_cast<std::size_t>(place), curves.size() - 2UZ);
