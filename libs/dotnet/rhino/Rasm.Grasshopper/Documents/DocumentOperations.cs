@@ -152,7 +152,7 @@ public static class DocumentOperations {
         public HostEvent<Unit> Changed<T>(StoredValueKey<T> key) where T : notnull => Changes(owner.CustomValues, key);
 
         public Preference<T> Preference<T>(StoredValueKey<T> key, T fallback, Nomen nomen) where T : notnull
-            => RhinoCommon.Settings.Preference.Of(IO.lift(() => owner.Held(key, fallback)),
+            => RhinoCommon.Documents.Settings.Preference.Of(IO.lift(() => owner.Held(key, fallback)),
                 value => owner.Revise(key, fallback, _ => Fin.Succ(value), ("Set", nomen.Name)), Some(owner.Changed(key)));
 
         public Fin<StateSource<TState>> Source<TState>(Func<Port, Option<Site>>? focus = null) where TState : notnull => ObjectState.Of<TState>(owner, focus);

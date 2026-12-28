@@ -189,7 +189,7 @@ internal sealed class DockedPane(
         => Transition(current => Conversions.Present(current != next, next)).Bind(changed => changed.Match(
             Some: prior => Preference.Exchange(
                 panel.Match(Some: host => (prior == PanelState.Docked, next == PanelState.Docked) switch {
-                    (false, true) => host.Present(Panels.FloatPanelMode.Show, Some(doc)),
+                    (false, true) => host.Present(Rhino.UI.Panels.FloatPanelMode.Show, Some(doc)),
                     (true, false) => host.Close(doc),
                     _ => unitIO,
                 }, None: static () => unitIO),

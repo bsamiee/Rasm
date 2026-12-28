@@ -56,9 +56,9 @@ public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
 
     protected override IO<Unit> SaveCore(RhinoDoc doc)
         => Source.Match(
-            Some: target => Viewport.Viewports.With(doc, target, row =>
+            Some: target => Documents.Views.Viewports.With(doc, target, row =>
                 (from copy in use(() => new RhinoViewport(row.Viewport))
-                 from placed in Camera.Traverse(camera => IO.lift(() => Placed(copy, camera.In(Viewport.Viewports.Units(doc, Some(row.Viewport)))))).As()
+                 from placed in Camera.Traverse(camera => IO.lift(() => Placed(copy, camera.In(Documents.Views.Viewports.Units(doc, Some(row.Viewport)))))).As()
                  from saved in Staged(doc, IO.lift(() => new ViewInfo(copy)))
                  select saved).Bracket()),
             None: () => Staged(doc, Camera.Match(
@@ -76,7 +76,7 @@ public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
     protected override IO<Unit> RestoreCore(RhinoDoc doc)
         => (from index in Find(doc, Name, Id)
             from stored in use(Calls.Of(() => doc.NamedViews[index]))
-            from shown in Viewport.Viewports.Edit(doc, Viewports, row => Shown(doc, index, stored, row), new Redraw.Silent())
+            from shown in Documents.Views.Viewports.Edit(doc, Viewports, row => Shown(doc, index, stored, row), new Redraw.Silent())
             select unit).Bracket().OnMainThread;
 
     protected override IO<Unit> RenameCore(RhinoDoc doc, string from, string to) => Calls.Accepted(() => doc.NamedViews.Rename(from, to));
@@ -95,9 +95,9 @@ public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
 
     [Description("Finds the named view a viewport shows")]
     public static IO<Option<NamedViewState>> Current(RhinoDoc doc, ViewportTarget viewport)
-        => Viewport.Viewports.With(doc, viewport, row =>
+        => Documents.Views.Viewports.With(doc, viewport, row =>
             from shown in CameraView.Read(doc, row)
-            let space = Viewport.Viewports.SpaceIn(Some(row.Viewport))
+            let space = Documents.Views.Viewports.SpaceIn(Some(row.Viewport))
             from tolerances in Tolerances.Read(doc, space)
             from matched in IO.lift(() => Matched(doc, row.Viewport, shown, space, tolerances))
             select matched);
@@ -221,7 +221,7 @@ public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
                    })
                    select (Mode: mode, Clipping: clipping);
         }).Bind(settings => when(settings.Mode, Moded(row.Viewport, stored.DisplayModeId)).As()
-            >> when(settings.Clipping, Viewport.Viewports.SetSectionBehavior(row.Viewport, stored.SectionBehavior)).As());
+            >> when(settings.Clipping, Documents.Views.Viewports.SetSectionBehavior(row.Viewport, stored.SectionBehavior)).As());
 
     private static Fin<Unit> Proportioned(ViewInfo stored, ViewportRef row)
         => from whole in Fault.Unless(row.Detail.IsNone, RhinoReason.Unsupported, row.Target)
@@ -231,23 +231,23 @@ public sealed record NamedViewState(string Name) : NamedState(Table, Name) {
            let fitted = new Size(
                (int)double.Round(double.Min(port.Width, port.Height * aspect), MidpointRounding.AwayFromZero),
                (int)double.Round(double.Min(port.Height, port.Width / aspect), MidpointRounding.AwayFromZero))
-           from sized in fitted == port ? unit : Viewport.Viewports.Resize(row.View, fitted)
+           from sized in fitted == port ? unit : Documents.Views.Viewports.Resize(row.View, fitted)
            select sized;
 
     private static IO<DocumentHold> Held(RhinoDoc doc, ViewportSet set)
-        => Viewport.Viewports.Held(doc, set,
+        => Documents.Views.Viewports.Held(doc, set,
             row => use(() => new RhinoViewport(row.Viewport)).Map(copy => (
                 Copy: copy,
                 Size: Conversions.Present(row.Detail.IsNone, row.Viewport.Size),
-                Clipping: Viewport.Viewports.Clipping(doc, row))),
+                Clipping: Documents.Views.Viewports.Clipping(doc, row))),
             (row, state) => Returned(doc, row, state.Copy, state.Size, state.Clipping));
 
     private static unsafe IO<Unit> Returned(RhinoDoc doc, ViewportRef row, RhinoViewport copy, Option<Size> size, HashSet<Guid> planes)
         => Calls.Each(Seq(
-            size.Traverse(held => unless(row.Viewport.Size == held, IO.lift(() => Viewport.Viewports.Resize(row.View, held))).As()).As().Map(unit),
+            size.Traverse(held => unless(row.Viewport.Size == held, IO.lift(() => Documents.Views.Viewports.Resize(row.View, held))).As()).As().Map(unit),
             IO.lift(() => Native.Available
                 ? CameraView.Edited(row, new rhino_viewport_edit { state = (CRhinoViewport*)Interop.NativeNonConstPointer(copy) }, copy) : ReturnedManaged(row.Viewport, copy)),
-            Viewport.Viewports.Clip(doc, Seq(row), (_, _) => planes).Map(unit))).Map(unit);
+            Documents.Views.Viewports.Clip(doc, Seq(row), (_, _) => planes).Map(unit))).Map(unit);
 
     private static Fin<Unit> ReturnedManaged(RhinoViewport viewport, RhinoViewport copy) {
         using ViewInfo view = new(copy);

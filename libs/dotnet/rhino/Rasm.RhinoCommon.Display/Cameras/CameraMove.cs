@@ -48,7 +48,7 @@ public sealed record CameraMove(ViewportSet Viewports, Func<CameraView, Fin<Came
         => (from paced in IO.lift(Fault.Unless(double.IsFinite(Speed) && Speed is not 0d && FrameRate.ForAll(static rate => rate is > 0d and < double.PositiveInfinity),
                 RhinoReason.OutOfRange, (Speed, FrameRate)))
             from drawn in IO.lift(Fault.Unless(Frames.IsSome || !Drawing.Exists(static policy => policy is Redraw.Silent), RhinoReason.Unsupported, Drawing))
-            from rows in Viewport.Viewports.Resolve(document, Viewports)
+            from rows in Documents.Views.Viewports.Resolve(document, Viewports)
             from present in IO.lift(Fault.Unless(!rows.IsEmpty, RhinoReason.Missing, Viewports))
             from opened in rows.MapM(row => MotionHandle.Opened(document, this, row))
             from handle in Scopes.Acquired(IO.lift(() => new MotionHandle(document, this, opened)), static motion => motion.Stop())

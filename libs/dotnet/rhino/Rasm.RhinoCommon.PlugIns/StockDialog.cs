@@ -121,7 +121,7 @@ public static class StockDialog {
         => (from field in use(() => new PasswordBox { Text = initial })
             from caption in use(() => new Label { Text = Said(message), Visible = message.IsSome })
             from content in use(() => new StackLayout { Items = { caption, field } })
-            from accepted in Views.Windows.Commanded(owner, Local(title), IO.pure(new Mounted(content)), configure: dialog => IO.lift(() => {
+            from accepted in HostViews.Windows.Commanded(owner, Local(title), IO.pure(new Mounted(content)), configure: dialog => IO.lift(() => {
                 length.Iter(maximum => field.MaxLength = maximum);
                 dialog.FocusDefaultButtonOnLoad = false;
             }))
@@ -181,7 +181,7 @@ public static class StockDialog {
             let scope = new RowScope(typeof(T), owner)
             let previewing = Optional(preview).Traverse(show =>
                 HostEvent.Of(source.Changed).Within(_ => source.Read.Bind(held => held.Head.Traverse(show).As()).Map(static _ => unit))).As().Map(static _ => unit)
-            from accepted in Views.Windows.Commanded(owner, Local(title), HostedView.Stacked([groups.In(clock, _ => source)], scope)
+            from accepted in HostViews.Windows.Commanded(owner, Local(title), HostedView.Stacked([groups.In(clock, _ => source)], scope)
                 .Map(mounted => mounted with { Listen = mounted.Listen >> previewing }), box)
             from held in source.Read
             from result in IO.lift(held.Head.ToFin(Errors.Cancelled))
