@@ -308,9 +308,9 @@ def canonical(values: Mapping[Address, Held], /) -> dict[Address, Held]:
 
 
 def library_value(block: RnaOwner, path: str, /) -> Option[Held]:
-    """Reads what the library of an override holds at a path."""
+    """Reads what the library of an override holds at a path, Nothing while Blender finds no library and has an empty data-block stand in for it."""
     override = block.override_library if isinstance(block, bpy.types.ID) else None
-    return NOTHING if override is None or override.reference is None else held_at(override.reference, path)
+    return NOTHING if override is None or override.reference is None or override.reference.is_missing else held_at(override.reference, path)
 
 
 def animated(block: RnaOwner, path: str, /) -> frozenset[int]:
