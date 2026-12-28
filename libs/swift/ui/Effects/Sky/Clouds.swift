@@ -21,8 +21,6 @@ internal struct SkyTextures: Sendable {
     struct Followed: Sendable {
         let record: LoweredRecord
         let first: UInt32
-
-        var numbers: [UInt32] { record.pictures.indices.map { index in first + UInt32(index) } }
     }
 
     private(set) var bound: [any MTLTexture]
@@ -140,8 +138,7 @@ extension Clouds {
         let follows = unsafe zip(decks, rows).map { deck, row in
             unsafe row.map { row in
                 unsafe effect_cloud_following(
-                    chain: UnsafeRawPointer(arena.copy(row.record.chain)), bytes: UInt64(row.record.chain.count), pictures: arena.list(row.numbers).map { first in unsafe UnsafePointer(first) },
-                    picture_count: UInt32(row.numbers.count), moving: row.record.isMoving ? 1 : 0, cells: UInt32(clamping: deck.cells))
+                    fields: UnsafeRawPointer(arena.copy(row.record.chain)), pictures: row.first, moving: row.record.isMoving ? 1 : 0, cells: UInt32(clamping: deck.cells), reserved: 0)
             } ?? effect_cloud_following()
         }
         let steps = Int64(exactly: (240 * time).rounded()) ?? 0

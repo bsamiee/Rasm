@@ -2,7 +2,6 @@
 
 #include "air.h"
 #include "clouds.h"
-#include "data/outcomes/borrowed.hpp"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "picture.h"
@@ -17,15 +16,6 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "graphics/shading/weather.h"
-#else
-#include <cmath>
-#include <cstdint>
-#include <expected>
-#include <span>
-#include <vector>
-
-#include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -1042,73 +1032,6 @@ template <typename Depth>
         return found.weight > 0.01F ? found.sum / found.weight : metal::isfinite(own) ? found.thinnest : clouds.read(metal::min(uint2(at + 0.5F), extent - 1U));
     };
     return metal::all(extent == size) ? clouds.read(position) : laid();
-}
-
-#else
-
-namespace graphics::effects {
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Cloud_roles {
-    std::uint32_t picture;
-    std::uint32_t textures;
-    std::uint32_t moments;
-    std::uint32_t shades;
-    std::uint32_t droplets;
-    std::uint32_t crystals;
-    std::uint32_t places;
-    std::uint32_t rainbow;
-
-    static constexpr auto from(std::uint32_t first) -> Cloud_roles {
-        constexpr std::uint32_t decks{effect_cloud_most_decks};
-        constexpr std::uint32_t own{effect_cloud_most_textures + 2U};
-        return {
-            .picture = first,
-            .textures = first + 1U,
-            .moments = first + own - 1U,
-            .shades = first + own,
-            .droplets = first + own + decks,
-            .crystals = first + own + (2U * decks),
-            .places = first + own + (3U * decks),
-            .rainbow = first + own + (4U * decks)
-        };
-    }
-};
-
-struct Cloud_sky {
-    effect_cloud_drawing clouds;
-    effect_sky_lens lens;
-    packed_float2 eye;
-    float time;
-    effect_sky_medium medium;
-    effect_sky_sight sight;
-
-    auto spacing() const -> std::uint16_t { return clouds.share > 0.0F ? static_cast<std::uint16_t>(std::ceil(1.0F / clouds.share)) : std::uint16_t{1}; }
-
-    auto decks() const -> std::span<const effect_cloud_deck> { return data::outcomes::borrowed(clouds.decks, clouds.count); }
-};
-
-struct Cloud_air {
-    scheduling::Resource depths;
-    scheduling::Resource scattering;
-    scheduling::Resource surfaces;
-};
-
-struct Cloud_shadows {
-    std::vector<scheduling::Resource> volumes;
-    std::vector<scheduling::Record> records;
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto drawable(const Cloud_sky& sky, const Cloud_roles& roles, const scheduling_request& request) -> std::expected<void, scheduling_refusal>;
-
-auto shaded(scheduling::Plan& plan, const Cloud_sky& sky, const Cloud_roles& roles) -> Cloud_shadows;
-
-auto drawn(scheduling::Plan& plan, const Cloud_sky& sky, const Cloud_roles& roles, const Cloud_shadows& shadows, std::uint32_t pair, const Cloud_air& air, const scheduling_request& request)
-    -> scheduling::Resource;
-
 }
 
 #endif

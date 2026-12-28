@@ -20,10 +20,7 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void effect_cloud_placing(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const device uchar* const chain [[buffer(0)]],
-    const device Cloud_row& row [[buffer(1)]],
-    const device Texture_picture* const pictures [[buffer(2)]]) {
+[[kernel]] void effect_cloud_placing(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uchar* const chain [[buffer(0)]], const device Cloud_row& row [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const float cells = float(output.get_height());
     const Cloud_grid grid = Cloud_grid::of(row);
@@ -31,7 +28,7 @@
     const float2 pitch = metal::max(grid.pitch(beside, cells), 0.5F * row.spacing);
     const Field_site at(Surface_location{float3(beside + float2(row.placed), 0.0F), float3(pitch.x, 0.0F, 0.0F), float3(0.0F, pitch.y, 0.0F)}, row.time, 0.0F);
     const effect_cloud_deck stated = row.deck;
-    const effect_cloud_deck found = fields_followed(chain, shared_fields(), at, Field_textures{pictures, float2(2.0F * grid.place(float2(1.0F)))}, stated);
+    const effect_cloud_deck found = fields_followed(chain, shared_fields(), at, Field_textures::behind(chain, 2.0F * grid.place(float2(1.0F))), stated);
     output.write(float4(metal::saturate(found.coverage), metal::max(found.base_height, 0.0F), metal::max(found.depth, 1.0F), metal::max(found.matter.water, 0.0F)), pixel);
     output.write(float4(metal::max(found.edge.refinement, 0.0F)), pixel + uint2(output.get_height(), 0U));
 }
