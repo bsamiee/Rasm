@@ -231,7 +231,7 @@ struct Cloud_sample {
     auto seen(const shading::Medium<> medium) const -> shading::Medium<> {
         const auto shared = [&] {
             const float depth = shading::channel_mean(medium.extinction()) * chord;
-            return medium * safe_div(-log1p(-covered * shading::removed_share(depth)), depth, covered);
+            return medium * safe_div(-log1p(covered * expm1(-depth)), depth, covered);
         };
         return covered < 1.0F ? shared() : medium;
     }
@@ -727,7 +727,7 @@ static inline auto disc_share(const float widths) -> float {
         const float height = point.y - form.traits.base;
         const float ragged = height < 3.0F * form.traits.ragged ? 0.6F * form.traits.ragged * cloud_wave(row, point / (0.25F * row.spacing), Cloud_stream::moisture) : 0.0F;
         const float held = metal::clamp(matter.condensate * (height + ragged), 0.0F, form.traits.water);
-        const float share = shading::removed_share(buried / form.layer) * (1.0F - dry);
+        const float share = -expm1(-buried / form.layer) * (1.0F - dry);
         const float water = metal::max(metal::mix(-matter.deficit, held, share), 0.0F);
         const float chord = metal::min(form.traits.top - form.traits.base, 2.0F * metal::sqrt(edge.turbulence * pixel));
         return Cloud_sample{water, covered, chord, -inside - 0.5F * pixel, form.risen, height + ragged > 0.0F ? share : 0.0F, 0.0F};

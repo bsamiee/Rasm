@@ -174,7 +174,7 @@ auto answered(const Cloud_sky& sky, std::uint32_t row) -> std::expected<void, sc
     const auto& deck = sky.decks()[row - 1U];
     const auto base = range_of(sky, row - 1U, deck.base_height, offsetof(effect_cloud_deck, base_height));
     const auto depth = range_of(sky, row - 1U, deck.depth, offsetof(effect_cloud_deck, depth));
-    const auto cells = following_of(sky, row - 1U).transform(&effect_cloud_following::cells).value_or(16U);
+    const auto cells = following_of(sky, row - 1U).transform([](const effect_cloud_following& held) static { return held.cells; }).value_or(16U);
     return every(within("clouds.following.base_height", base.least, 0.0, greatest_finite, row),
         within("clouds.following.base_height", base.most, 0.0, greatest_finite, row),
         within("clouds.following.depth", depth.least, 0.0, greatest_finite, row),
