@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using AppKit;
 using Foundation;
 using ObjCRuntime;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Runtime.InProcess;
@@ -48,16 +49,12 @@ internal static partial class RhinoPlatform {
     internal static partial RhinoDoc? Untitled()
         => IO.lift(static () => NSDocumentController.SharedDocumentController.OpenUntitledDocument(displayDocument: false, out NSError? error) as NSDocument
                 ?? throw new InvalidOperationException($"AppKit could not open an untitled Rhino document. {error?.LocalizedDescription}"))
-            .Using(static window => IO.lift(() => Serial(window).Bind(serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)))
-                    .Filter(static doc => !doc.IsHeadless && !doc.IsClosing)
+            .Using(static window => IO.lift(() => Serial(window).Bind(static serial => RhinoDoc.Live(serial)).Filter(static doc => !doc.IsHeadless)
                     .IfNone(static () => throw new InvalidOperationException("The untitled AppKit document has no live viewed Rhino document."))),
                 static (window, outcome) => when(outcome.IsFail, IO.lift(window.Close)))
             .Run();
 
-    internal static partial void Close(uint serial)
-        => _ = Optional(RhinoDoc.FromRuntimeSerialNumber(serial))
-            .Filter(static live => !live.IsClosing)
-            .Iter(CloseViewed);
+    internal static partial void Close(uint serial) => _ = RhinoDoc.Live(serial).Iter(CloseViewed);
 
     private static void CloseViewed(RhinoDoc live) {
         uint serial = live.RuntimeSerialNumber;
@@ -67,12 +64,10 @@ internal static partial class RhinoPlatform {
         _ = IO.lift(() => {
             live.Modified = false;
             window.Close();
-            return RhinoDoc.FromRuntimeSerialNumber(serial) is { IsClosing: false }
+            return RhinoDoc.Live(serial).IsSome
                 ? throw new InvalidOperationException($"AppKit did not close the Rhino document {serial}.")
                 : unit;
-        }).IfFail(closing => IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))
-                .Filter(remaining => modified && !remaining.IsClosing)
-                .Iter(_ => window.UpdateChangeCount(NSDocumentChangeType.Done)))
+        }).IfFail(closing => IO.lift(() => RhinoDoc.Live(serial).Filter(_ => modified).Iter(_ => window.UpdateChangeCount(NSDocumentChangeType.Done)))
             .MapFail(restoring => closing + restoring)
             .Bind(_ => IO.fail<Unit>(closing))).Run();
     }

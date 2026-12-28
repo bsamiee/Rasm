@@ -133,7 +133,7 @@ internal sealed class OpenModel(EnvIO scope, Func<FilePath, DocumentSource> sour
 
     internal IO<RhinoDoc> At(FilePath path)
         => from held in _open.ValueIO
-           from live in IO.lift(() => held.Filter(open => open.Path == path && RhinoDoc.FromRuntimeSerialNumber(open.Serial) is { IsClosing: false })).OnMainThread
+           from live in IO.lift(() => held.Filter(open => open.Path == path && RhinoDoc.Live(open.Serial).IsSome)).OnMainThread
            from document in live.Match(
                Some: static open => IO.pure(open.Held.Value),
                None: () => from closed in Close
