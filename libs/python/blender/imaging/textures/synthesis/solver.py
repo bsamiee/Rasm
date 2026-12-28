@@ -33,8 +33,6 @@ _BARE: Final = 1e3
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Costs = NDArray[numpy.float32 | numpy.float64]
-
 
 class Guide(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Painted planes that steer what becomes of a target, each of any resolution and stretched over it.
@@ -105,11 +103,11 @@ class _Target:
         """What it costs that oriented texels are not what a guide asks there, a bare one nothing."""
         return self.candidates.strength * (self.painted[place] * numpy.square(self.wanted[place] - self.candidates.guides(index))).sum(axis=2) * (index >= 0)
 
-    def joints(self, place: tuple[NDArray[numpy.intp], ...], old: Plane, new: Plane, /) -> Costs:
+    def joints(self, place: tuple[NDArray[numpy.intp], ...], old: Plane, new: Plane, /) -> NDArray[numpy.floating]:
         """Cost between `neighbors` of a window, `(3, pairs)`: as they are, with the second one new, and with the first one new. A bare side costs nothing."""
         shown, raised, laid = self.shown[place], self.raised[place], self.plan.owners[place] >= 0
 
-        def along(first: tuple[slice, ...], second: tuple[slice, ...], step: int, /) -> Costs:
+        def along(first: tuple[slice, ...], second: tuple[slice, ...], step: int, /) -> NDArray[numpy.floating]:
             (beyond, goes), (before, came) = self.seen(shown[first] + step, raised[first]), self.seen(shown[second] - step, raised[second])
             kept = (distance(old[first], before, came) + distance(beyond, old[second], goes)) * (laid[first] & laid[second])
             entering = (distance(old[first], new[first]) + distance(beyond, new[second], goes)) * laid[first]
@@ -436,7 +434,9 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
 # --- [CUTS]
 
 
-def cut(new: NDArray[numpy.bool], old: NDArray[numpy.bool], begins: NDArray[numpy.intp], ends: NDArray[numpy.intp], costs: Costs, lean: Costs, /) -> NDArray[numpy.bool]:
+def cut(
+    new: NDArray[numpy.bool], old: NDArray[numpy.bool], begins: NDArray[numpy.intp], ends: NDArray[numpy.intp], costs: NDArray[numpy.floating], lean: NDArray[numpy.floating], /
+) -> NDArray[numpy.bool]:
     """Finds the texels a new patch takes so that everything it costs is least.
 
     Texels marked `new` are taken and those marked `old` are not. `lean` is what taking a texel adds
@@ -471,7 +471,7 @@ def cut(new: NDArray[numpy.bool], old: NDArray[numpy.bool], begins: NDArray[nump
     return chosen
 
 
-def cut_window(shape: tuple[int, int], new: NDArray[numpy.bool], old: NDArray[numpy.bool], costs: Costs, lean: Costs, /) -> NDArray[numpy.bool]:
+def cut_window(shape: tuple[int, int], new: NDArray[numpy.bool], old: NDArray[numpy.bool], costs: NDArray[numpy.floating], lean: NDArray[numpy.floating], /) -> NDArray[numpy.bool]:
     """Cuts a window whose pairs are its `neighbors`, a large one at half its size first and then within a few texels of that line."""
     begins, ends = neighbors(shape)
     if math.prod(shape) <= 48 * 48:

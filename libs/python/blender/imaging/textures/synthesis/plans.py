@@ -1,6 +1,6 @@
 """One choice of patches, read in windows of any property the exemplars hold."""
 
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from functools import cache
 from itertools import accumulate
 import math
@@ -73,14 +73,15 @@ class _Cells(msgspec.Struct, frozen=True, eq=False):
         row, column = numpy.divmod(self.keys >> 32, self.grid[1])
         return self.part(row + down, column + across, (self.keys & (2**32 - 1)).astype(numpy.int32))
 
-    def around(self, patches: NDArray[numpy.int32], rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], /) -> tuple[NDArray[numpy.intp], Plane]:
-        """The parts whose shifts a texel of a patch takes, `(4, texels)`, with the share of each, so shifts run smoothly over the cells the patch reaches."""
+    def around(self, patches: NDArray[numpy.int32], rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], /) -> Callable[[Plane], Plane]:
+        """Reads the shifts of parts at texels of patches, each from the four parts around it, so shifts run smoothly over the cells a patch reaches."""
         at = numpy.stack([(texels + 0.5) * count / size - 0.5 for texels, count, size in zip((rows, columns), self.grid, self.extent, strict=True)])
         low = numpy.floor(at).astype(numpy.int64)
         (below, right), corners = at - low, ((0, 0), (0, 1), (1, 0), (1, 1))
         parts = numpy.stack([self.part(low[0] + down, low[1] + across, patches) for down, across in corners])
         shares = (parts >= 0) * numpy.stack([(below if down else 1.0 - below) * (right if across else 1.0 - right) for down, across in corners])
-        return parts, (shares / shares.sum(axis=0)).astype(numpy.float32)
+        weights = (shares / shares.sum(axis=0)).astype(numpy.float32)
+        return lambda shifts: numpy.einsum("ct,ctl->tl", weights, shifts[parts])
 
 
 class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -216,8 +217,8 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
         if self.earlier is not None:
             before, mask = self.earlier
             stays = numpy.flatnonzero(stretched(mask, (self.plan.owners.shape[0], self.plan.owners.shape[1]))[cells.row, cells.column])
-            near = before.cells.around((cells.keys[stays] & (2**32 - 1)).astype(numpy.int32), cells.row[stays], cells.column[stays])
-            kept = {name: _taken(shift, *near) for name, shift in before.shifts.items()}
+            taken = before.cells.around((cells.keys[stays] & (2**32 - 1)).astype(numpy.int32), cells.row[stays], cells.column[stays])
+            kept = {name: taken(shift) for name, shift in before.shifts.items()}
 
         @cache
         def system(fading: float, /) -> SuperLU:
@@ -270,10 +271,10 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
             """What patches show at texels of the window, shifted as where each is met."""
             values, usable = read_patches(plan, self.scans, patches, *(texels + corner))
             if self.shifts:
-                near = self.cells.around(patches, *(met + corner))
+                taken = self.cells.around(patches, *(met + corner))
                 for name, lane in self.lanes.items():
                     if (source := name if name in self.shifts else _RELIEF.get(name, "")) in self.shifts:
-                        values[:, lane] = _shifted(values[:, lane], channels[name], _taken(self.shifts[source], *near))
+                        values[:, lane] = _shifted(values[:, lane], channels[name], taken(self.shifts[source]))
             return values, usable
 
         plane = numpy.concatenate([numpy.broadcast_to(numpy.asarray(channel.unformed, numpy.float32), (*shape, channel.lanes)) for channel in channels.values()], axis=2)
@@ -334,10 +335,6 @@ def _key(rows: NDArray[numpy.int64], columns: NDArray[numpy.int64], grid: tuple[
     """Cell of a grid under places of an extent, with a patch, as one number."""
     cells = rows % extent[0] * grid[0] // extent[0] * grid[1] + columns % extent[1] * grid[1] // extent[1]
     return numpy.asarray((cells << 32) + patches, numpy.int64)
-
-
-def _taken(shifts: Plane, parts: NDArray[numpy.intp], shares: Plane, /) -> Plane:
-    return numpy.einsum("ct,ctl->tl", shares, shifts[parts])
 
 
 def _mixture(
