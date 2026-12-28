@@ -384,13 +384,14 @@ template <typename Paths>
     const Sheet_cut parted = fold(Steps<paper_limit_rips>(rows.sheet->rips.count), trimmed, [&](const uint index, const Sheet_cut held) {
         const Paper_rip rip = rows.rips()[index];
         const Rip_place place = ripped(rip, index, paths, point, grain, 0.5F * fray, texel, branch(field, 8U + index));
-        const float kept = rip.action == rip_action_removed ? metal::max(place.inside, 2.0F * rip.core - fastened_by + fray) : place.inside;
+        const float pinned = rip.action == rip_action_removed ? 2.0F * rip.core - fastened_by + fray : -INFINITY;
+        const float loose = shape_coverage(pinned, texel);
         const float reach = metal::max(4.0F * rip.core, 8.0F * texel);
         const float lifted = place.inside > 0.0F ? place.lift * metal::exp(-place.inside / reach) : 0.0F;
         return with<&Sheet_cut::inside, &Sheet_cut::bare, &Sheet_cut::left, &Sheet_cut::lip>(held,
-            metal::min(held.inside, kept),
-            metal::max(held.bare, kept > place.inside ? 0.0F : place.bare),
-            metal::min(held.left, place.left),
+            metal::min(held.inside, metal::max(place.inside, pinned)),
+            metal::max(held.bare, loose * place.bare),
+            metal::min(held.left, metal::mix(1.0F, place.left, loose)),
             held.lip + lifted * float3(1.0F, -place.toward / reach));
     });
 
