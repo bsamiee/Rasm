@@ -123,4 +123,17 @@ private struct Sheet {
         #expect(hit?.row == row)
         #expect(abs(color.w - (row == 0 ? 1 : 0.5)) < 0.01)
     }
+
+    @Test(arguments: [(SIMD2<Float>(1, 0), Double.pi / 2), (SIMD2(0, -1), 0), (SIMD2(0, 1), .pi)]) func anArrowPointsWhereItsFieldRuns(vector: SIMD2<Float>, turn: Double) async throws {
+        let sheet = try Sheet()
+        let vectors = try sheet.device.texture(.rgba32, 8, 8) { _, _ in SIMD4(vector.x, vector.y, 0, 1) }
+        let field = FlowField(vectors, across: 0...1, up: 0...1)
+        let arrows = ArrowLayer(field, spacing: 32, lengths: 0...1, radius: 6, colors: ColorScale(0...1, colors: [Sheet.red]))
+        let ahead = SIMD2(sin(turn), cos(turn)) * 0.14
+        let seen = try await sheet.hit([arrows], at: 0.25, 0.25)
+        let (tip, tail) = (try await sheet.hit([arrows], at: 0.25 + ahead.x, 0.25 + ahead.y), try await sheet.hit([arrows], at: 0.25 - ahead.x, 0.25 - ahead.y))
+        #expect(seen != nil)
+        #expect(tip?.row == seen?.row)
+        #expect(tail == nil)
+    }
 }

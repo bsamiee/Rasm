@@ -203,4 +203,4 @@ Each case group names the production change that turns it red and the metric tha
 - `Visualization` `PictureLayer.passes`: `chart_scaled_colors` takes neighbor taps in place of the analytic corner (`gpu_ns`)
 - `Visualization` `RasterVisualization.hillshade`: `viewport_lit` works the slope out for each lamp (`gpu_ns`)
 - `Visualization` `PictureRing.appendAndDraw`: `PictureRing.appending` rewrites the ring per append (`gpu_ns`)
-- `Visualization` `RasterVisualization.lineConvolution`: `lineConvolution` integrates past its stated length (`gpu_ns`)
+- `Visualization` `StreakLayer.passes`: `chart_flow_streaks` steps past its stated length, or its noise is drawn again for each frame (`gpu_ns`)

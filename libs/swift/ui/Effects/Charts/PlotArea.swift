@@ -32,6 +32,8 @@ public struct ChartPage: Sendable {
 
     var isPicked: Bool { rows != nil }
 
+    func holding(_ frame: ChartFrame) -> Self { Self(frame: frame, area: area, target: target, session: session, record: record, rows: rows) }
+
     var geometry: chart_frame { frame.record(in: area) }
 }
 

@@ -377,16 +377,14 @@ internal enum VisualizationSuite {
             }
         }
 
-        [UInt8(8), UInt8(32)].forEach { steps in
-            registerMetalWorkload("RasterVisualization.lineConvolution", tags: ["steps": "\(steps)", "resolution": resolution.label]) { () async throws(RenderingError) in
-                let output = try resolution.output()
-                let ramp = try defaultVisualizationRamp()
-                let vectors = try resolution.textures(on: output.device, velocity2DTexture)
-                return WorkloadDescriptor(label: "Viz.lic", outputTexture: output, inputs: vectors) { frame, graph throws(RenderingError) in
-                    try graph.encode(
-                        try RasterVisualization.lineConvolution(
-                            vectors[frame], into: output, direction: .vectors, ramp: ramp, magnitude: 0...1, length: 18, noiseScale: 4, steps: steps, phase: Float(frame) * 0.2))
+        [8, 32].forEach { steps in
+            registerChart("StreakLayer.passes", tags: ["steps": "\(steps)"]) { device throws(RenderingError) in
+                let vectors = try Resolution.fullHD.textures(on: device, velocity2DTexture)
+                let colors = ColorScale(0...1, colors: try defaultVisualizationRamp().stops)
+                let layers = vectors.enumerated().map { index, vectors in
+                    StreakLayer(FlowField(vectors, across: 0...1, up: 0...1), colors: colors, length: 18, grain: 4, steps: steps, phase: Float(index) * 0.2)
                 }
+                return (unitFrame, layers, vectors)
             }
         }
     }
