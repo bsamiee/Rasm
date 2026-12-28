@@ -156,7 +156,7 @@ public closed class Picture {
                 PositionalOperation.Unpremultiply => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
             },
             Generated { Field: ProceduralField.Slice slice } => slice.Table.Content,
-            Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not Print.Printing.Stage { Wanted: Print.PrintStage.Proof })
+            Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints))
                 or ProceduralField.Normals or ProceduralField.Surface or ProceduralField.NoiseMask
                 or ProceduralField.FilmTable or ProceduralField.FlickerStops or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity ? s_values : s_colors,
             Placed => s_values,

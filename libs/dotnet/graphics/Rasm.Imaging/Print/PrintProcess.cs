@@ -4,7 +4,10 @@ using System.Numerics;
 using System.Reflection;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Media;
+using Rasm.Imaging.Patterns;
+using Rasm.Imaging.Pixels;
 using Wacton.Unicolour;
+using static Rasm.Imaging.Media.MediaTypes;
 
 namespace Rasm.Imaging.Print;
 
@@ -28,60 +31,97 @@ public sealed record SpotInk(string Name, Print_ink Ink) {
 
 public sealed record PrintPlate(
     [property: Description("Name of the ink, which the plate and its file carry")] string Name,
-    [property: Description("Ink, screen, register and tones of the plate")] Print_plate Settings);
+    [property: Description("Ink, screen, press unit, source, tones and register of the plate")] Print_plate Settings);
+
+public sealed record PrintDraws(
+    [property: Description("Fibers of the sheet")] HashSeed Paper,
+    [property: Description("Place where every plate lands")] HashSeed Registration,
+    [property: Description("Chance in the screens")] HashSeed Screen,
+    [property: Description("Clouds, streaks, starvation, washes and drops of the press")] HashSeed Press) {
+    public static PrintDraws Of(int seed)
+        => new(new HashSeed(seed, 0u, HashSeed.Named(nameof(Paper))), new HashSeed(seed, 0u, HashSeed.Named(nameof(Registration))),
+            new HashSeed(seed, 0u, HashSeed.Named(nameof(Screen))), new HashSeed(seed, 0u, HashSeed.Named(nameof(Press))));
+
+    public PrintDraws After(uint sheets) {
+        return new(Moved(Paper), Moved(Registration), Moved(Screen), Moved(Press));
+
+        HashSeed Moved(HashSeed held) => held with { Draw = unchecked(held.Draw + sheets) };
+    }
+}
 
 public sealed record PrintProcess(
     [property: Description("Plates in print order, first ink lowest")] Seq<PrintPlate> Plates,
-    [property: Description("Film the press lays, and its faults")] Print_press Press,
     [property: Description("Paper the inks meet")] Paper_stock Stock,
     [property: Description("How the colors of a picture divide among the plates")] Print_separation Separation) {
-    [Description("Draw of one sheet from the run")]
-    public uint Seed { get; init; }
+    private const int MostCharted = 20;
 
-    public static implicit operator PrintProcess(Print_process preset) {
-        Seq<Print_plate> plates = toSeq(((ReadOnlySpan<Print_plate>)preset.plates)[..(int)uint.Min(preset.count, (uint)Print_limit.plates)].ToArray());
-        return new(SpotInk.Named(plates.Map(static plate => plate.ink)).Zip(plates, static (ink, plate) => new PrintPlate(ink.Name, plate)).Strict(),
-            preset.press, preset.stock, preset.separation) { Seed = preset.seed };
+    // --- [PROCESSES]
+
+    public static PrintProcess Offset { get; } = Of(print_process_offset, print_plates_offset);
+    public static PrintProcess Newsprint { get; } = Of(print_process_newsprint, print_plates_newsprint);
+    public static PrintProcess BlackNewsprint { get; } = Newsprint with { Plates = Newsprint.Plates.Take(1).Strict() };
+    public static PrintProcess Risograph { get; } = Of(print_process_risograph, print_plates_risograph);
+    public static PrintProcess ScreenPrint { get; } = Of(print_process_screen_print, print_plates_screen_print);
+    public static PrintProcess ScreenPrintOnDark { get; } = Of(print_process_screen_print_on_dark, print_plates_screen_print_on_dark);
+    public static PrintProcess Letterpress { get; } = Of(print_process_letterpress, print_plates_letterpress);
+    public static PrintProcess Engraving { get; } = Of(print_process_engraving, print_plates_engraving);
+    public static PrintProcess Mezzotint { get; } = Of(print_process_mezzotint, print_plates_mezzotint);
+    public static PrintProcess Linocut { get; } = Of(print_process_linocut, print_plates_linocut);
+    public static PrintProcess Woodblock { get; } = Of(print_process_woodblock, print_plates_woodblock);
+    public static PrintProcess Thermal { get; } = Of(print_process_thermal, print_plates_thermal);
+    public static PrintProcess Photocopy { get; } = Of(print_process_photocopy, print_plates_photocopy);
+    public static PrintProcess DotMatrix { get; } = Of(print_process_dot_matrix, print_plates_dot_matrix);
+
+    private static PrintProcess Of(Print_process process, Print_plate[] plates) {
+        Seq<Print_plate> held = toSeq(plates);
+        return new(SpotInk.Named(held.Map(static plate => plate.ink)).Zip(held, static (ink, plate) => new PrintPlate(ink.Name, plate)).Strict(), process.stock, process.separation);
     }
+
+    [Description("Sheet of the run, for each part that differs from one to the next")]
+    public PrintDraws Draws { get; init; } = PrintDraws.Of(0);
 
     // --- [CHANGES]
 
-    public PrintProcess Screened(Func<Print_screen, Print_screen> change)
-        => this with { Plates = Plates.Map(plate => plate with { Settings = plate.Settings with { screen = change(plate.Settings.screen) } }).Strict() };
+    public PrintProcess EachPlate(Func<Print_plate, Print_plate> change) => this with { Plates = Plates.Map(plate => plate with { Settings = change(plate.Settings) }).Strict() };
 
     public PrintProcess Inked(params Seq<SpotInk> inks)
-        => Plates.IsEmpty ? this : Ordered(inks.Map((ink, index) => new PrintPlate(ink.Name, Plates[index % Plates.Count].Settings with { ink = ink.Ink })));
-
-    public PrintProcess Ordered(Seq<PrintPlate> plates) {
-        Seq<PrintPlate> held = plates.Strict();
-        Option<string> key = Plates.Map(static (plate, index) => (plate.Name, Index: (uint)index)).Find(row => row.Index == Separation.key).Map(static row => row.Name);
-        return this with {
-            Plates = held,
-            Separation = Separation with {
-                key = key.Bind(name => held.Map(static (plate, index) => (plate.Name, Index: (uint)index)).Find(row => string.Equals(row.Name, name, StringComparison.Ordinal)))
-                    .Map(static row => row.Index).IfNone(uint.MaxValue),
-            },
+        => Plates.IsEmpty ? this : this with {
+            Plates = inks.Map((ink, index) => new PrintPlate(ink.Name, Plates[index % Plates.Count].Settings with {
+                ink = ink.Ink,
+                neutral = Plates.Find(plate => string.Equals(plate.Name, ink.Name, StringComparison.Ordinal)).Map(static plate => plate.Settings.neutral).IfNone(0f),
+            })).Strict(),
         };
-    }
 
     public PrintProcess Colored(Seq<Unicolour> colors)
         => this with {
             Plates = Plates.Map((plate, index) => colors.At(index).Map(color => plate with {
                 Settings = plate.Settings with {
-                    ink = plate.Settings.ink with { printed = MediaTypes.reflectance_white_board, sheet = MediaTypes.reflectance_white_board, density = Density(color) },
+                    ink = new Print_ink {
+                        printed = reflectance_white_board, sheet = reflectance_white_board, density = Density(color),
+                        scattering = plate.Settings.ink.scattering, solubility = plate.Settings.ink.solubility,
+                    },
                 },
             }).IfNone(plate)).Strict(),
         };
 
-    public PrintProcess On(Unicolour paper) => this with { Stock = Stock with { reflectance = MediaTypes.reflectance_white_board, density = Density(paper) } };
+    public PrintProcess On(Unicolour paper) => this with { Stock = Stock with { reflectance = reflectance_white_board, density = Density(paper) } };
 
     private static Vector3 Density(Unicolour color)
         => -Vector3.Log(Vector3.Max(ColorMetadata.LinearSrgb.Encoding.Gamut.Linear(color).AsVector3(), new Vector3(1e-3f))) / float.Log(10f);
 
+    // --- [CHARTS]
+
+    [Description("Color of every combination of solids. The bits of a pixel's number, row by row, say which plates print")]
+    public Fin<Picture> Chart()
+        => from valid in Valid
+           from charted in Fault.Unless(Plates.Count <= MostCharted, ImagingReason.Range, Plates.Count)
+           from extent in PixelExtent.Validated(1 << ((Plates.Count + 1) / 2), 1 << (Plates.Count / 2))
+           select (Picture)new Picture.Generated(extent, new Printing.Overprints(this));
+
     // --- [LIMITS]
 
     internal Fin<Unit> Valid
-        => from counted in Fault.Unless(Plates.Count is >= 1 and <= (int)Print_limit.plates, ImagingReason.Range, Plates.Count)
+        => from counted in Fault.Unless(Plates.Count is >= 1 and <= (int)Plate_limit.count, ImagingReason.Range, Plates.Count)
            from named in Fault.Unless(Plates.Map(static plate => plate.Name).Distinct().Count == Plates.Count, ImagingReason.Repeated, Plates.Map(static plate => plate.Name))
            select named;
 }
