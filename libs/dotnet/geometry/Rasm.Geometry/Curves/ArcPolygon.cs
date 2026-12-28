@@ -159,6 +159,10 @@ public sealed record ArcPolygon(Seq<ArcVertex> Shell, Seq<Seq<ArcVertex>> Holes 
     [Description("Length along the vertices of an open path")]
     public static double Length(Seq<ArcVertex> path) => Sided(path).Init.Sum(static side => side.Length);
 
+    [Description("An open path as a line that leaves a circular side by no more than the tolerance")]
+    public static Seq<Complex> Flattened(Seq<ArcVertex> path, double tolerance)
+        => (Sided(path).Init.Bind(side => side.Steps(tolerance)) + path.Last.Map(static end => end.Position).ToSeq()).Strict();
+
     [Description("Shell and then each hole as a closed line that leaves a circular side by no more than the tolerance")]
     public Seq<Seq<Complex>> Flattened(double tolerance)
         => Edges.Map(ring => ring.Bind(side => side.Steps(tolerance)).Add(ring[0].From).Strict()).Strict();
