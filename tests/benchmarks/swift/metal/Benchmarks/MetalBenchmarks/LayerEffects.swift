@@ -11,7 +11,7 @@ internal import SwiftUI
 
 private let middle = CGPoint(x: 960, y: 540)
 private let rim = LayerStyle.stroke(RegionLine(thickness: 1.5), color: .white)
-private let joined = LayerOutline.joined([0.1, 0.3].map { origin in SurfaceRegion(CGRect(x: 1_920 * origin, y: 1_080 * origin, width: 576, height: 324), radius: 12) }, flow: 64)
+private let joined = LayerOutline.joined([0.1, 0.3].map { origin in effect_layer_region(CGRect(x: 1_920 * origin, y: 1_080 * origin, width: 576, height: 324), radius: 12) }, flow: 64)
 
 private func clearGlass(frost: EffectLength, lamps: [LayerLamp]) -> LayerBody {
     .clearGlass.with { body in
@@ -71,7 +71,7 @@ extension Workload {
             RegionSheet(
                 groups: (0..<64).map { index in
                     let card = CGRect(x: 240 * CGFloat(index % 8) + 60, y: 135 * CGFloat(index / 8) + 27, width: 120, height: 81)
-                    return RegionGroup(SurfaceRegion(card), style: RegionStyle(styles: [.fill(.white)]))
+                    return RegionGroup(effect_layer_region(card), layer: LayerBody(surface: nil, styles: [.fill(.white)]))
                 }), "64-groups"
         ).with { sheet in sheet.costs = [.timed, .instructions] }.shows(light: 1.25...1.4, detail: 0.6...0.8, changed: 0.299...0.301)
     }
@@ -110,7 +110,7 @@ extension Workload {
     @ListBuilder<Workload> static var interface: [Self] {
         Self(Limited<LayerBody>.pointerLight(at: .center), "pointer-light").shows(light: 1.00001...1.2, detail: 0.95...1.05, changed: 0.002...0.2)
         Self(Scrim(text: .white), "scrim").shows(light: 0.05...0.999, detail: 0.05...1.1, changed: 0.05...1)
-        Self(Spotlight(outline: .region(SurfaceRegion(CGRect(x: 576, y: 324, width: 768, height: 432), radius: 12))), "region").shows(light: 0.15...0.7, detail: 0.1...0.8, changed: 0.7...0.95)
+        Self(Spotlight(outline: .region(effect_layer_region(CGRect(x: 576, y: 324, width: 768, height: 432), radius: 12))), "region").shows(light: 0.15...0.7, detail: 0.1...0.8, changed: 0.7...0.95)
         Self(VoiceOrb(activity: VoiceActivity(state: .speaking, level: 0.6)), "speaking").shows(light: 0.5...2, detail: 0.3...1.1, changed: 0.05...0.98)
         Self(PixelLoupe(lenses: [.init(center: .at(middle), zoom: 8)]), "8-times").shows(light: 0.8...1.2, detail: 0.7...1.1, changed: 0.0005...0.5)
         Self(LiquidLevel(level: 0.55), "waves").shows(light: 0.4...1.6, detail: 0.3...1.1, changed: 0.4...0.75)

@@ -596,8 +596,6 @@ auto planned(const effect_layer_sheet& sheet, const scheduling_request& request)
 
 }
 
-extern "C" auto effect_layer_body_reach(const effect_layer_body* body) noexcept -> float { return body_reach(*body); }
-
 extern "C" auto effect_layer_reach_of(const effect_layer* layer, float width, float height) noexcept -> effect_layer_reach {
     const auto styles = styles_reach(*layer, Rows::of(*layer), width, height);
     return {.read = std::max(body_reach(layer->body), styles.read), .thrown = styles.thrown};

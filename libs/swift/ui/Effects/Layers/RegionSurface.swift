@@ -44,8 +44,13 @@ public struct RegionSurface: View {
     private func parts(of size: CGSize) -> [CGRect?] {
         let (whole, drawn) = (CGRect(origin: .zero, size: size), groups.filter(\.isDrawable))
         let splits = effects == nil && onPresentation == nil && !drawn.isEmpty
-        let hole = splits ? drawn.reduce(whole) { hole, group in hole.intersection(group.hole(in: context)) }.insetBy(dx: 2, dy: 2).integral : .null
+        let hole = splits ? drawn.reduce(whole) { hole, group in hole.intersection(self.hole(of: group)) }.insetBy(dx: 2, dy: 2).integral : .null
         return 2 * hole.width * hole.height > whole.width * whole.height ? whole.strips(around: hole) : [nil]
+    }
+
+    private func hole(of group: RegionGroup) -> CGRect {
+        let inset = CGFloat(group.opening(in: EffectFrame(bounds: group.frame, context: context)))
+        return inset < 0 ? .null : group.frame.insetBy(dx: inset, dy: inset)
     }
 
     private func surface(over part: CGRect?, of size: CGSize) -> some View {

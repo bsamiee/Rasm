@@ -14,7 +14,7 @@ import simd
     private static func drawing(_ look: effect_layer_line, colors: ColorGradient? = nil) -> RegionLineLayer.Drawing? {
         let bounds = CGRect(x: 0, y: 0, width: 80, height: 48)
         let line = LayerStyle.stroke(RegionLine(look, thickness: 2, colors: colors, cyclesPerSecond: 1), color: .white)
-        return RegionLineLayer.Drawing([line], in: bounds.size, around: bounds, context: .idle, frameRate: 30...60) { away in Path(bounds.insetBy(dx: -away, dy: -away)) }
+        return RegionLineLayer.Drawing([line], in: bounds.size, along: Rectangle(), over: bounds, context: .idle, frameRate: 30...60)
     }
 
     @Test(arguments: [(-0.35, 0), (-0.15, 0.5), (-0.05, 0.926), (0.05, 0.5), (0.2, 0)]) func theStretchesOfABeamAddUpToItsLight(turn: Double, light: Double) {

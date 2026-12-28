@@ -26,7 +26,7 @@ func look(painted: CGImage, clip: ClipDecoder) -> EffectChain {
         Starfield(stars: Scatter(spacing: 1.0 / 90, size: 0.0009, density: Varying(0.4, follows: light), levels: 6))
         LightShafts(position: .fixed(.top))
         EffectChain(LayerBody(outline: .rounded(), surface: glass), id: "title")
-        EffectChain(LayerBody(outline: .region(SurfaceRegion(CGRect(x: 40, y: 480, width: 120, height: 120), radius: 60)), surface: glass), id: "seal")
+        EffectChain(LayerBody(outline: .region(effect_layer_region(CGRect(x: 40, y: 480, width: 120, height: 120), radius: 60)), surface: glass), id: "seal")
         EffectChain(NeonTube(gas: .stated(.pink)), id: "sign")
         Halo()
         LensFlare()
