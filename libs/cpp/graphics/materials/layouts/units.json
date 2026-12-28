@@ -1,8 +1,8 @@
 {
     "material_crown": {
         "cobble": { "rise": [0.014, 0.012], "fullness": 2.6, "share": 1.0, "rolls": 1 },
-        "barrel": { "rise": [0.076, 0], "fullness": 2.0, "share": 1.0, "rolls": 1 },
-        "pantile": { "rise": [0.045, 0], "fullness": 1.8, "share": 0.75, "rolls": 1 },
+        "barrel": {"rise": [0, 0.076], "fullness": 2.0, "share": 1.0, "rolls": 1},
+        "pantile": {"rise": [0, 0.045], "fullness": 1.8, "share": 0.75, "rolls": 1},
         "ribbed": { "rise": [0.012, 0.0], "fullness": 2.5, "share": 0.2, "rolls": 4 },
         "combed": { "rise": [-0.0025, 0.0], "fullness": 2.0, "share": 0.3, "rolls": 20 }
     },
@@ -107,16 +107,7 @@
         "worn": { "chips": { "share": 0.4, "size": 0.034, "slope": 0.32, "jag": 0.22, "hurst": 0.74, "halvings": 3 }, "width": 0.011, "depth": 0.0075, "fullness": 2.0, "corner": 0.01 }
     },
     "material_units": {
-        "interlocking_tile": {
-            "base": "plain_tiles",
-            "source": "Concrete interlocking tile. Profile based on the double roll of a Roman tile. The dimensions, thickness and gauge are estimates.",
-            "bond": "stack",
-            "size": [0.33, 0.34],
-            "breadth": 0.018,
-            "depth": 0.018,
-            "lap": [0, 0.053],
-            "crown": { "base": "ribbed", "rise": [0.025, 0], "rolls": 2, "share": 0.5 }
-        },
+        "interlocking_tile": {"base": "plain_tiles", "source": "Concrete interlocking tile with one rounded roll per pan. Size, overlap, thickness and variation estimated.", "bond": "stack", "size": [0.33, 0.34], "breadth": 0.018, "depth": 0.013, "lap": [0, 0.043], "crown": {"rise": [0, 0.014], "share": 0.67, "rolls": 1, "fullness": 2}, "tolerance": {"thickness": 0.0022}},
         "staggered_floor": {
             "source": "Design in multiples of nine board widths. Each course advances three widths, keeping both preceding rows clear. One board in seven is short",
             "bond": {

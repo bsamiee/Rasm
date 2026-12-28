@@ -1,24 +1,5 @@
 [
-    {
-        "name": "polyhaven-clay-roof-tiles-02",
-        "reference": "Clay Roof Tiles 02_Poly Haven",
-        "width": 2.5,
-        "formed": [
-            { "stage": "material_fired_clay", "base": "barrel_tile" },
-            { "stage": "material_growth", "base": "soot", "years": { "age": 5, "fallout": 90 }, "cover": { "fronts": { "preference": { "pit": 1.5, "shade": 0.5, "reach": 0.03 } } } },
-            { "stage": "material_growth", "base": "moss", "years": { "age": 4 }, "cover": { "fronts": { "preference": { "pit": 1.5, "runoff": 0.5, "reach": 0.03 } } } }
-        ]
-    },
-    {
-        "name": "polyhaven-grey-roof-tiles",
-        "reference": "Grey Roof Tiles_Poly Haven",
-        "width": 3.0,
-        "formed": [
-            { "stage": "material_units", "base": "pantiles" },
-            { "stage": "material_concrete", "base": "washed_sand", "matrix": { "body": { "color": [0.148, 0.144, 0.129] }, "mottle": 0.085, "patch": 0.076 } },
-            { "stage": "material_growth", "base": "lichen", "years": { "age": 14 } },
-            { "stage": "material_growth", "base": "orange_lichen", "years": { "age": 10 } }
-        ]
-    },
+    {"name": "polyhaven-clay-roof-tiles-02", "reference": "Clay Roof Tiles 02_Poly Haven", "width": 2.5, "formed": [{"chain": "weathered_barrel_tiles"}]},
+    {"name": "polyhaven-grey-roof-tiles", "reference": "Grey Roof Tiles_Poly Haven", "width": 3.0, "formed": [{"chain": "lichen_pantiles"}]},
     { "name": "polyhaven-reed-roof-04", "reference": "Reed Roof 04_Poly Haven", "width": 2.5, "formed": [{ "chain": "reed_thatch" }] }
 ]

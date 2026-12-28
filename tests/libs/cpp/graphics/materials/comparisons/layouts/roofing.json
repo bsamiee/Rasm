@@ -1,14 +1,6 @@
 [
-    {
-        "name": "concrete-tile",
-        "reference": "Interlocking Concrete Roof Tile, Warm Gray_11991_Poliigon",
-        "width": 2.5,
-        "formed": [
-            { "stage": "material_units", "base": "interlocking_tile" },
-            { "stage": "material_concrete", "base": "washed_sand", "matrix": { "body": { "color": [0.175, 0.141, 0.112] }, "pitch": 0.005, "speckle": 0.23, "mottle": 0.018 } }
-        ]
-    },
-    { "name": "terracotta-tiles", "reference": "Roofing Terracotta 2_Textures", "width": 2.0, "formed": [{ "stage": "material_fired_clay", "base": "plain_tile" }] },
+    {"name": "concrete-tile", "reference": "Interlocking Concrete Roof Tile, Warm Gray_11991_Poliigon", "width": 2.5, "formed": [{"stage": "material_units", "base": "interlocking_tile"}, {"stage": "material_concrete", "base": "washed_sand", "matrix": {"body": {"color": [0.135, 0.115, 0.093]}, "pitch": 0.005, "speckle": 0.04, "mottle": 0.13, "relief": 0.00012}}]},
+    {"name": "terracotta-tiles", "reference": "Roofing Terracotta 2_Textures", "width": 2.0, "formed": [{"chain": "stacked_roof_tiles"}]},
     { "name": "polyhaven-bitumen", "reference": "Bitumen_Poly Haven", "width": 3, "source": "Width estimated from three laps of a meter each. The supplier lists 20 m", "formed": [{ "chain": "brushed_bitumen" }] },
     {
         "name": "ambientcg-solar-panel-003",
@@ -67,43 +59,9 @@
             { "stage": "material_abrasion", "base": "weathered_binder", "years": 6 }
         ]
     },
-    {
-        "name": "slate",
-        "reference": "Slate Roofing 1_Textures",
-        "width": 1.5,
-        "formed": [
-            { "stage": "material_units", "base": "fish_scale_slates", "angle": 3.14159 },
-            { "stage": "material_rock", "base": "slate" },
-            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.22, 0.22, 0.22] } } },
-            { "stage": "material_growth", "base": "verrucaria", "years": { "age": 4 }, "cover": { "thickness": 3e-5 } },
-            { "stage": "material_stain", "base": "rained" }
-        ]
-    },
+    {"name": "slate", "reference": "Slate Roofing 1_Textures", "width": 1.5, "formed": [{"chain": "lichen_slates"}]},
     { "name": "thatch-reed", "reference": "Norfolk Reed Thatched Roof_10910_Poliigon", "width": 2.5, "formed": [{ "chain": "reed_thatch" }] },
-    {
-        "name": "wood-shakes-mossy",
-        "reference": "Mossy Shakes Wood Roofing_10415_Poliigon",
-        "width": 2.5,
-        "formed": [
-            {
-                "stage": "material_units",
-                "base": "plank_floor",
-                "size": [0.1, 0.622],
-                "joint": [0.003, 0],
-                "depth": 0.012,
-                "bond": { "base": "stack", "divisions": { "courses": { "scatter": [0, 0.01, 0] }, "stretchers": { "scatter": [0.3, 0, 0] } } },
-                "lap": [0, 0.03],
-                "tolerance": { "shift": [0.001, 0.006], "end_rise": 0.00154, "bow": 0.00045 }
-            },
-            { "stage": "material_sawing", "base": "rift" },
-            { "stage": "material_log", "base": "cedar", "drying": 0.04 },
-            { "stage": "material_tooling", "base": "planed" },
-            { "stage": "material_greying", "base": "seasoned" },
-            { "stage": "material_oiling", "base": "hardwax" },
-            { "stage": "material_pointing", "base": "floor_dirt" },
-            { "stage": "material_growth", "base": "moss", "years": { "age": 1.5 }, "cover": { "fronts": { "preference": { "seam": 1.0, "reach": 0.01 } } } }
-        ]
-    },
+    {"name": "wood-shakes-mossy", "reference": "Mossy Shakes Wood Roofing_10415_Poliigon", "width": 2.5, "formed": [{"chain": "weathered_shakes"}]},
     {
         "name": "wood-shingle-riven",
         "reference": "Weathered Riven Wood Shingle Roofing, Silver Grey_9236_Poliigon",
