@@ -361,7 +361,7 @@ internal static class ViewportHandles {
             Option<KeyPlanSnapshot> plan = KeyPlanSnapshot.Held(workspace);
             return CameraGuides.RailHandles(state, entry, guides: plan.ForAll(static snapshot => snapshot.Tracks.IsEmpty)) + plan.Map(snapshot =>
                 CameraGuides.Traces(snapshot.Tracks) + CameraGuides.CueStations(workspace, entry, snapshot.Cues)
-                + snapshot.Displayed(workspace.View).Find(camera => camera.Entry == workspace.View.Entry)
+                + snapshot.Displayed(workspace.View).Find(camera => camera.Key == PanelInterface.KeyOf(entry.Id))
                     .Filter(camera => !workspace.Picture.LiveCamera.Exists(live => camera.Camera.SameProjection(live)))
                     .Map(static camera => CameraGuides.Frustum(camera.Camera)).IfNone(Widget.Empty)).IfNone(Widget.Empty);
         }).IfNone(Widget.Empty);

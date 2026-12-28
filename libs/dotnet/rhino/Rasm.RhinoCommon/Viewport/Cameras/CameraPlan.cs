@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
@@ -71,7 +72,7 @@ public sealed class PlanProjection {
         UnitPoint Within(Vector2 at) => UnitPoint.Clamped(new(size.X is > 0f ? (at.X - low.X) / size.X : 0.5f, size.Y is > 0f ? (at.Y - low.Y) / size.Y : 0.5f));
     }
 
-    public static Fin<PlanProjection> Fit(Plane orientation, BoundingBox bounds, Size pixels, LengthUnit units, double minimumSpan, double border)
+    public static Fin<PlanProjection> Fit(Plane orientation, BoundingBox bounds, Size pixels, LengthUnit units, double minimumSpan, double border = CameraPlan.Border)
         => from valid in Fault.Unless(orientation.IsValid && bounds.IsValid && pixels is { Width: > 0, Height: > 0 }
                 && minimumSpan is > 0d and < double.PositiveInfinity && border is >= 1d and < double.PositiveInfinity,
                 RhinoReason.Invalid, (orientation, bounds, pixels, minimumSpan, border))
@@ -95,6 +96,11 @@ public sealed record PlanTrace(Seq<Point3d> Points, bool Aim = false);
 public sealed record PlanMark(Key Key, Point3d At);
 
 public sealed record CameraPlan(PlanProjection Projection, Size Extent, params Seq<PlanCamera> Cameras) : View.Component {
+    private const float Directed = 1f / 8f;
+
+    [Description("Border of a projection that keeps the direction of every camera on the plan")]
+    public const double Border = 1d / (1d - 2d * Directed);
+
     private const float Reach = 8f;
 
     private static readonly StyleRole s_field = new();
@@ -194,7 +200,7 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
 
         Seq<View> Lines(Vector2 direction) {
             Vector2 across = new(-direction.Y, direction.X);
-            float reach = Extent.Height / 8f;
+            float reach = Extent.Height * Directed;
             Vector2 eye = camera.Position;
             Vector2 tip = eye + direction * reach;
             float alpha = Chosen.Contains(camera.Key) || IsHovered(camera.Key) ? 0.76f : 0.42f;

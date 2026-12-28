@@ -103,13 +103,6 @@ internal static class PanelLayout {
         });
     }
 
-    internal static View Number<T>(Key key, string name, T current, Scale scale, Option<Func<T, IO<Unit>>> update) where T : notnull
-        => Line(name, new Slider<T>(new Bound<T>(key, name, Some(current), edit => update
-            .Filter(_ => edit.Phase == EditPhase.Commit || edit.Phase == EditPhase.Step)
-            .Map(write => IO.lift(() => edit.Change(current)).Bind(write)).IfNone(unitIO)) {
-            Settable = update.IsSome, Domain = new Domain<T>.Measured(scale),
-        }) { Kind = ControlKind.Scrub });
-
     [Description("One line for each setting of a value, named by the words. Without a write they can only be read")]
     internal static Seq<View> Settings<T>(T held, Seq<Property<T>> settings, Key owner, Messages words, QuantityFormat format,
         Option<Func<string, Func<T, Fin<T>>, IO<Unit>>> write) where T : notnull {
@@ -119,7 +112,7 @@ internal static class PanelLayout {
         };
         return settings.Map(setting => {
             Field<T> field = Row.Of(setting with { Key = setting.Key.Under(owner) }).Under(StateScope.Localized<T>(words, format.Culture)).Styled(control: setting.Shape switch {
-                StateShape.Value { Notation.IsSome: true } => Some(ControlKind.Scrub),
+                StateShape.Value { Notation: var notation } when notation.IsSome || setting.Measure(held).Exists(static scale => !double.IsFinite(scale.High)) => Some(ControlKind.Scrub),
                 StateShape.Choice or StateShape.Cases or StateShape.Maybe => Some(ControlKind.Menu),
                 StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping => None,
             });
