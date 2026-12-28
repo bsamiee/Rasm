@@ -44,14 +44,21 @@ typedef struct material_strands {
     float repeat PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance along the guide after which the strands return, as marks of a roll do, 0 for ones that never do") USUAL(0.0F, 2.5F);
     float taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a strand over which its ends narrow and shallow, blunt at 0 and a spindle at 1");
     float blunt PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Which end stays whole, the far one at 1, as where a dragged stone tears out, and the near one at -1. Both narrow alike at 0");
+    float thinning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its width and depth a strand has lost by its far end, as a hair does toward its tip") USUAL(0.0F, 0.8F);
     float displaced PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the matter under the middle line that stands in 2 shoulders beside it, 1 moving matter and removing none");
     float asymmetry PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bias of displaced matter toward one shoulder, 0 splitting it evenly");
     float effaced PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a strand lost where a deeper or higher one crosses it, 0 piling both up and 1 leaving the deeper alone, as a later cut does");
+    float stiffness PARAMETER(
+        parameter_unit_one, 0.0F, 1.0F, "How far a strand bridges those it lies on, showing none of their shape at 1 as straw does, and following it at 0 as a cut or wet pulp does");
     uint32_t seed MEANING("Draw of the field");
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return metal::min3(density, width, length) > 0.0F; }
 
     auto narrowed() const -> float { return taper * (1.0F - 0.5F * metal::abs(blunt)); }
+
+    auto filling() const -> float { return (1.0F - 0.5F * narrowed()) * (1.0F - 0.5F * thinning); }
+
+    auto thinned(const Dual<2> travel) const -> Dual<2> { return 1.0F - (0.5F * thinning) * (1.0F + travel); }
 
     template <uint Visits = material_strand_visits>
     auto relief(const Strand_guide guide) const -> Dual<2>;
@@ -63,7 +70,7 @@ typedef struct material_strands {
     auto sampled(const Strand_guide guide, const Finish finish = {}) const -> struct Strand_sample;
 
     template <typename Finish = struct Smooth_strand>
-    auto placed(const Strand_guide middle, const uint key, const Finish finish = {}) const -> struct Strand_sample;
+    auto placed(const Strand_guide middle, const uint key, const Dual<2> breadth = 1.0F, const Finish finish = {}) const -> struct Strand_sample;
 
     template <typename Sample, typename Finish>
     auto met(const struct Strand_chord chord, const struct Strand_shape shape, const struct Strand_weight weight, const Sample sum, const Finish finish) const -> Sample;
@@ -222,6 +229,7 @@ struct Strand_chord {
     float bent;
     float size MEANING("Draw of its width and depth, from -1 to 1");
     uint key;
+    Dual<2> breadth MEANING("Width and depth here over those of the whole strand") = 1.0F;
 };
 
 struct Strand_weight {
@@ -310,6 +318,11 @@ static inline auto roughened(const metal_surface_properties surface, const float
 
 // --- [ONE_STRAND]
 
+static inline auto rested_on(const Dual<2> strand, const Dual<2> ground, const float clear, const float stiffness) -> Dual<2> {
+    const Dual<2> shown = strand + ground * metal::mix(1.0F, clear, stiffness);
+    return with<&Dual<2>::value>(shown, strand.value + ground.value);
+}
+
 template <typename Sample, typename Finish>
 [[gnu::always_inline]] inline auto material_strands::met(const Strand_chord chord, const Strand_shape shape, const Strand_weight weight, const Sample sum, const Finish finish) const -> Sample {
     constexpr float finest = 0x1p-6F;
@@ -323,7 +336,8 @@ template <typename Sample, typename Finish>
     const Dual<2> fullness = 1.0F - metal::abs(travel.value) >= closing.value ? Dual<2>(1.0F) : smoothstep(0.0F, 1.0F, (1.0F - abs(travel)) / closing);
     const Dual<2> beside = chord.across - 0.5F * chord.bent * squared(chord.along);
     const Dual<2> stretch = sqrt(1.0F + squared(chord.bent * chord.along));
-    const Dual<2> radius = half_width * max(fullness, finest) * stretch;
+    const Dual<2> breadth = half_width * chord.breadth * fullness;
+    const Dual<2> radius = max(breadth, half_width * finest) * stretch;
     const float side = metal::copysign(1.0F, beside.value);
     const float outside = 2.0F * (metal::abs(beside.value) - radius.value);
     const bool touches = outside < finest * radius.value || outside * outside < metal::length_squared(beside.slope - side * radius.slope);
@@ -351,7 +365,7 @@ template <typename Sample, typename Finish>
         const Section seen = 0.5F * span.value >= metal::abs(beside.value) + radius.value ? Section{shape.whole.x, 2.0F, float2(0.0F, shape.whole.y)} : partial();
         const Dual<2> whole_ends = closing.value == ending ? Dual<2>(1.0F) : (1.0F - 0.5F * ending) / (1.0F - 0.5F * closing);
         const float depth_scale = depth_spread == width_spread ? width_scale : metal::fast::exp2(depth_spread * chord.size);
-        const Dual<2> rise = depth * depth_scale * fullness;
+        const Dual<2> rise = depth * depth_scale * chord.breadth * fullness;
         const Dual<2> share = whole_ends * fraction;
         const float2 averages = seen.moments * fraction.value;
         const float lost = weight.shown * weight.seen.value * metal::max(averages.y / whole_ends.value - weight.seen.value * averages.x * averages.x, 0.0F);
@@ -366,7 +380,7 @@ template <typename Sample, typename Finish>
                     return {.height = height, .clear = 1.0F - area.value, .edge = area.slope};
                 } else {
                     const Dual<2> offset = beside / stretch;
-                    const Strand_texture texture = finish(offset, chord.half_length * travel, 2.0F * half_width * fullness, chord.key);
+                    const Strand_texture texture = finish(offset, chord.half_length * travel, 2.0F * breadth, chord.key);
                     return {
                         height,
                         0.0F,
@@ -388,22 +402,33 @@ template <typename Sample, typename Finish>
         const Sample own = formed();
         const Dual<2> lesser = (metal::abs(sum.height.value) < metal::abs(own.height.value) ? sum.height : own.height).without_unresolved_variance();
         const bool alike = effaced > 0.0F && sum.height.value * own.height.value > 0.0F;
-        const Sample piled = sum + own;
+        const auto stacked = [&]() -> Sample {
+            const Sample both = sum + own;
+            if constexpr (metal::is_same_v<Sample, Strand_sample>) {
+                const bool raised = own.order > sum.order;
+                const Dual<2> rested = raised ? rested_on(own.height, sum.height, own.clear, stiffness) : rested_on(sum.height, own.height, sum.clear, stiffness);
+                return with<&Sample::height>(both, rested);
+            } else {
+                return both;
+            }
+        };
+        const Sample piled = stacked();
         return alike ? with<&Sample::height>(piled, piled.height - lesser * effaced) : piled;
     };
     return fullness.value > 0.0F && touches ? cut() : sum;
 }
 
 template <typename Finish>
-[[gnu::always_inline]] inline auto material_strands::placed(const Strand_guide middle, const uint key, const Finish finish) const -> Strand_sample {
+[[gnu::always_inline]] inline auto material_strands::placed(const Strand_guide middle, const uint key, const Dual<2> breadth, const Finish finish) const -> Strand_sample {
     const auto draws = paired_draws(pcg(uint4(key, seed, 0U, 3U)));
     const float half_length = 0.5F * length * metal::exp2(length_spread * triangular_quantile(draws[0].z));
     const auto heading = rotation(orientation + orientation_spread * triangular_quantile(draws[1].y));
     const Dual<2> along = middle.along * heading[0].x + middle.across * heading[0].y;
     const Dual<2> across = middle.along * heading[1].x + middle.across * heading[1].y;
     const float bent = curvature + curvature_spread * triangular_quantile(draws[1].z);
-    const Strand_chord chord{along, across, along / half_length, half_length, bent, triangular_quantile(draws[0].w), key};
-    return active() && metal::abs(chord.travel.value) < 1.0F ? met(chord, Strand_shape::of(*this), Strand_weight{}, Strand_sample{}, finish) : Strand_sample{};
+    const Dual<2> travel = along / half_length;
+    const Strand_chord chord{along, across, travel, half_length, bent, triangular_quantile(draws[0].w), key, breadth * thinned(travel)};
+    return active() && metal::abs(travel.value) < 1.0F ? met(chord, Strand_shape::of(*this), Strand_weight{}, Strand_sample{}, finish) : Strand_sample{};
 }
 
 // --- [MANY_STRANDS]
@@ -416,9 +441,10 @@ inline auto material_strands::mean(const Strand_guide guide, const Strand_shape 
     const float alignment = safe_div(metal::sin(orientation_spread), orientation_spread, 1.0F);
     const float2 turned = bearing(2.0F * orientation) * (alignment * alignment * metal::cos(crossing));
     const float aspect = depth / width;
-    const float power = covering * shown * shape.whole.y * bounded_moment(2.0F * depth_spread - width_spread) / mean_width * (aspect * aspect);
+    const float fullness = (1.0F - (1.0F - squared_fullness) * narrowed()) * (1.0F - thinning * (1.0F - thinning / 3.0F)) / filling();
+    const float bared = metal::mix(1.0F, exprel(-covering), stiffness);
+    const float power = covering * shown * bared * shape.whole.y * bounded_moment(2.0F * depth_spread - width_spread) / mean_width * (aspect * aspect);
     const float3 lie = power * float3(1.0F - turned.x, 1.0F + turned.x, -turned.y);
-    const float fullness = (1.0F - (1.0F - squared_fullness) * narrowed()) / (1.0F - 0.5F * narrowed());
     return {
         lie.x * outer(metric[0], metric[0]) + lie.y * outer(metric[1], metric[1]) + lie.z * (outer(metric[0], metric[1]) + outer(metric[1], metric[0])),
         covering * metal::sqrt(shown) * depth * (0.5F * shape.whole.x) * bounded_moment(depth_spread + width_spread) / mean_width * fullness
@@ -465,7 +491,7 @@ template <typename Sample, typename Finish>
     const float fan = orientation_spread + (closed ? metal::abs(orientation) + 0.5F * crossing : 0.0F);
     const float swept = 0.5F * longest * metal::sin(metal::min(fan, M_PI_2_F)) + 0.25F * steepest * longest;
     const float reach = 0.5F * widest * metal::length(float2(1.0F, steepest)) + swept + 0.5F * (wander * pitch + pixel);
-    const float covering = share * float(ways) * width * bounded_moment(width_spread) * length * bounded_moment(length_spread) * (1.0F - 0.5F * narrowed()) / (pitch * least_stride);
+    const float covering = share * float(ways) * width * bounded_moment(width_spread) * length * bounded_moment(length_spread) * filling() / (pitch * least_stride);
     const Dual<2> seen = frequency_clamp(guide.footprint()[0] / (averaged * pitch));
     const Dual<2> left = 1.0F - seen;
     const Strand_mean blurred = mean(guide, shape, covering, 1.0F);
@@ -497,8 +523,9 @@ template <typename Sample, typename Finish>
             const Dual<2> along = path * heading[0].x + beside * heading[0].y;
             const Dual<2> across = path * heading[1].x + beside * heading[1].y;
             const float bent = curvature + curvature_spread * triangular_quantile(draws[1].z);
-            const Strand_chord chord{along, across, along / half_length, half_length, bent, triangular_quantile(draws[0].w), words.x};
-            const bool present = draws[1].x < share && (!closed || offset > 0.0F) && metal::abs(chord.travel.value) < 1.0F;
+            const Dual<2> travel = along / half_length;
+            const Strand_chord chord{along, across, travel, half_length, bent, triangular_quantile(draws[0].w), words.x, thinned(travel)};
+            const bool present = draws[1].x < share && (!closed || offset > 0.0F) && metal::abs(travel.value) < 1.0F;
             return present ? met(chord, shape, Strand_weight{.seen = seen, .order = draws[1].w * seen.value}, sum, finish) : sum;
         };
         return fold(Steps<material_strand_lines>(metal::floor((y.value + reach) / pitch) - first + 1.0F), held, met_on);
@@ -536,7 +563,7 @@ template <uint Visits, typename Sample, typename Finish>
     const auto reached_by = [&](const float deviation) { return close + 0.5F * longest * metal::sin(metal::min(deviation, M_PI_2_F)); };
     const float fan = orientation_spread + (looped ? metal::abs(orientation) + 0.5F * crossing : 0.0F);
     const float mean_width = bounded_moment(width_spread);
-    const float crowded = density * metal::exp2(length_spread + density_spread) / (bounded_moment(length_spread) * width * mean_width * (1.0F - 0.5F * narrowed()));
+    const float crowded = density * metal::exp2(length_spread + density_spread) / (bounded_moment(length_spread) * width * mean_width * filling());
     const float richest = 1.0F / bounded_moment(density_spread);
     const uint sides = crossing > 0.0F ? 2U : 1U;
     const uint directions = looped ? 1U : metal::clamp(Steps<most_families>(metal::ceil(2.0F * metal::sqrt(crowded * (reached_by(fan) - close)))).count, 1U, most_families / sides);
@@ -573,7 +600,7 @@ template <uint Visits, typename Sample, typename Finish>
     const float farthest = reached_by(looped ? fan : orientation_spread * metal::rsqrt(float(directions)));
     const float support = metal::max(longest, (density_spread > 0.0F ? bundle_span : 2.0F) * farthest);
     const Dual<2> visible = frequency_clamp(footprint[1] / support);
-    const float resolution = metal::min(support, metal::max(widest, width * mean_width * (1.0F - 0.5F * narrowed()) / density));
+    const float resolution = metal::min(support, metal::max(widest, width * mean_width * filling() / density));
     const float requested = float(families) / crowded;
     const float capacity = float(Visits - families) / float(families) - 2.0F;
     const float room = metal::max(2.0F * resolution, capacity * requested - 2.0F * farthest);
@@ -696,7 +723,7 @@ template <uint Visits, typename Sample, typename Finish>
                     const Dual<2> travel = wrapped ? Dual<2>(run, turning * linear.slope, turning * linear.curvature) : x / half_length;
                     const bool alternate = ((among.parity + row) & 1U) != 0U;
                     const Strand_weight weight{alternate ? fading : retained, shown, second.w * (alternate ? priority : visible.value)};
-                    return met(Strand_chord{x, y, travel, half_length, bent, size, words.x}, shape, weight, sum, finish);
+                    return met(Strand_chord{x, y, travel, half_length, bent, size, words.x, thinned(travel)}, shape, weight, sum, finish);
                 };
                 return metal::abs(run) < 1.0F && (looped || nearby()) ? within() : sum;
             };
