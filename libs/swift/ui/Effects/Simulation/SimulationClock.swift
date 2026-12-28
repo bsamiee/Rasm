@@ -89,6 +89,7 @@ internal struct SolverCourse: Sendable {
         let step: SimulationStep
         var start: Double
         var whole = Double.infinity
+        var frame = 0.0
 
         func serves(from first: Double) -> Bool { start <= first || whole <= step.time }
     }
@@ -117,6 +118,7 @@ internal struct SolverCourse: Sendable {
     private(set) var kept: [State?] = []
     var origin: (memory: [any MTLAllocation], extent: [Int])? = nil
     private(set) var aim = -Double.infinity
+    private var frame = 0.0
     private var stage = StageTime()
     private var time = 0.0
     private var owed = 0.0
@@ -140,21 +142,24 @@ internal struct SolverCourse: Sendable {
         let first: Double = seeks ? clock.time(of: search?.first ?? 0) : 0
         let isSettled: Bool = seeks && search?.isSettled == true
         return reached.map { state in
-            let isReached: Bool = clock.tick(of: state.step) >= clock.tick(reaching: time) && clock.spans(time, endingAt: state.step)
+            let isShown: Bool = frame >= state.frame || clock.spans(time, endingAt: state.step)
+            let isReached: Bool = isShown && clock.tick(of: state.step) >= clock.tick(reaching: time)
             return isReached && (isSettled || state.serves(from: first))
         } ?? false
     }
 
-    private func restarted(at step: SimulationStep) -> State { State(step: step, start: clock.time(of: clock.tick(of: step) + 1)) }
+    private func restarted(at step: SimulationStep, in frame: Double) -> State { State(step: step, start: clock.time(of: clock.tick(of: step) + 1), frame: frame) }
 
     // --- [WAYS]
 
-    mutating func begin(at time: Double, aiming aim: Double, by clock: SimulationClock, on stage: StageTime, again: Bool = false, needed: Bool = false) {
-        let (backlog, latest) = (behind, needed ? time : aim < self.aim ? max(time, aim) : .infinity)
-        reached = reached.flatMap { state in clock.spans(latest, endingAt: state.step) ? state : nil }
+    mutating func begin(at time: Double, of frame: Double, aiming aim: Double? = nil, by clock: SimulationClock, on stage: StageTime, again: Bool = false, needed: Bool = false) {
+        let backlog = behind
+        let sought: Double? = needed ? nil : aim
+        let latest: Double = sought ?? max(time, frame)
+        reached = reached.flatMap { state in sought ?? frame >= state.frame || clock.spans(latest, endingAt: state.step) ? state : nil }
         owed = again ? owed : reached == nil ? 0 : backlog
         (self.time, taken) = again ? (max(self.time, time), taken) : (time, 0)
-        (self.clock, self.stage, self.aim) = (clock, stage, aim)
+        (self.clock, self.stage, self.aim, self.frame) = (clock, stage, aim ?? frame, frame)
         search?.isTurn = again && search?.isTurn == true
     }
 
@@ -214,7 +219,10 @@ internal struct SolverCourse: Sendable {
 
     // --- [SEEKING]
 
-    private func search(for goal: Double) -> Search { search.flatMap { search in search.goal == goal ? search : nil } ?? Search(goal: goal) }
+    private func search(for goal: Double) -> Search {
+        let beginnings = search?.isSettled == true ? Search.mostBeginnings : 0
+        return search.flatMap { search in search.goal == goal ? search : nil } ?? Search(goal: goal, beginnings: beginnings)
+    }
 
     private func first(toward goal: Double, remembering past: @escaping @Sendable (SimulationStep) -> Pass.Plan.Past?) -> Double {
         let states: [State?] = [reached] + kept
@@ -228,7 +236,7 @@ internal struct SolverCourse: Sendable {
         let time = stage.time(at: screen)
         var search = search(for: clock.tick(reaching: time))
         var seen = self
-        seen.begin(at: time, aiming: time, by: clock, on: stage)
+        seen.begin(at: time, of: time, aiming: time, by: clock, on: stage)
         let way = seen.resumed(to: search.goal, from: search.first ?? 0, in: search)
         let isKnown = search.first != nil || !forgets || way?.begins != true
         let round: Double = seconds.map { seconds in (stage.shown(at: screen) / seconds).rounded(.down) } ?? 0
@@ -250,15 +258,15 @@ internal struct SolverCourse: Sendable {
 
     mutating func take(_ step: SimulationStep, along way: Way? = nil, isExact: Bool) {
         let earlier = reached.flatMap { state in step == state.step || step.follows(state.step) ? state : nil }
-        let next = State(step: step, start: earlier?.start ?? step.time, whole: earlier?.whole ?? way?.whole ?? .infinity)
-        reached = isExact ? next : restarted(at: step)
+        let next = State(step: step, start: earlier?.start ?? step.time, whole: earlier?.whole ?? way?.whole ?? .infinity, frame: frame)
+        reached = isExact ? next : restarted(at: step, in: frame)
         taken += step.index > 0 ? 1 : 0
     }
 
     func moved(from memory: [any MTLAllocation], over extent: [Int], keeping room: Int) -> Self {
         var course = self
         course.origin = reached.flatMap { _ in origin ?? (memory: memory, extent: extent) }
-        (course.reached, course.kept) = (reached.map { state in restarted(at: state.step) }, Array(repeating: nil, count: room))
+        (course.reached, course.kept) = (reached.map { state in restarted(at: state.step, in: state.frame) }, Array(repeating: nil, count: room))
         return course
     }
 

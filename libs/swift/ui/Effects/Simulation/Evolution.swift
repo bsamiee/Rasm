@@ -65,11 +65,11 @@ extension ComputeEffectSession {
         }
         graph.onSubmission(of: storage) { [storage] in withExtendedLifetime(storage) {} }
         graph.onSubmission(of: run) { run.courses.withLock { courses in courses.submitted = courses.recorded } }
-        let (seeks, aim) = (sought != nil, sought.map { screen in stage.time(at: screen) } ?? reader?.time ?? time)
+        let (seeks, aim, shown) = (sought != nil, sought.map { screen in stage.time(at: screen) }, reader?.time ?? time)
         var course = run.courses.withLock { courses in again ? courses.recorded : courses.submitted }
-        let isStill = !again && course.aim == aim
+        let isStill = !again && course.aim == aim ?? shown
         func passes(of next: SimulationStep, takes: Bool = true) throws(RenderingError) -> (passes: [Pass], isExact: Bool) {
-            let outer = storage.held.withLock { held in exchange(&held.reader, with: SolverReader(time: reader?.time ?? time, takes: takes)) }
+            let outer = storage.held.withLock { held in exchange(&held.reader, with: SolverReader(time: shown, takes: takes)) }
             defer { storage.held.withLock { held in held.reader = outer } }
             let passes = try step(state, next, &graph)
             return (passes, storage.held.withLock { held in held.reader?.isExact ?? true })
@@ -86,7 +86,7 @@ extension ComputeEffectSession {
             try Self.copy(origin.memory, to: run.memory, into: &graph)
         }
         course.origin = nil
-        course.begin(at: time, aiming: aim, by: clock, on: stage, again: again, needed: seeks && reader?.takes == true)
+        course.begin(at: time, of: shown, aiming: aim, by: clock, on: stage, again: again, needed: seeks && reader?.takes == true)
         let way = course.way(to: time, seeks: seeks, remembering: past)
         let steps = way.map { way in course.steps(along: way, until: time, reading: seeks && reader != nil) } ?? []
         switch (way?.begins, way?.slot) {
