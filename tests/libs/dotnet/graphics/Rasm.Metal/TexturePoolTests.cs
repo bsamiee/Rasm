@@ -146,6 +146,17 @@ public sealed class TexturePoolTests(TestHost host) {
         Assert.NotEqual(held.Texture.Handle, granted.Texture.Handle);
     }
 
+    [Fact]
+    public unsafe void ANativeLibraryIsToldHowMuchItMayAllocate() {
+        using TexturePool pool = new(host.Device);
+        (nint function, nint context) = pool.NativeRoom;
+        ulong Asked(ulong bytes) => ((delegate* unmanaged[Cdecl]<void*, ulong, ulong>)function)((void*)context, bytes);
+
+        Assert.InRange(Asked(1), 1ul, (ulong)pool.Budget);
+        pool.Budget = 0L;
+        Assert.Equal(0ul, Asked(1));
+    }
+
     // --- [ROWS]
 
     [Fact]

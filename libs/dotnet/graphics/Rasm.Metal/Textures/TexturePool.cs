@@ -37,6 +37,7 @@ public sealed class TexturePool : IDisposable {
 
     private readonly Lock _gate = new();
     private readonly List<Spare> _spares = [];
+    private GCHandle<TexturePool> _native;
     private LanguageExt.HashSet<NativeHandle> _lent;
     private long _turn;
     private bool _disposed;
@@ -65,6 +66,15 @@ public sealed class TexturePool : IDisposable {
         }
     }
 
+    [Description("Room as a native function and the context to call it with, for a library that allocates on this device. Good for as long as the renderer that lent the pool")]
+    public (nint Function, nint Context) NativeRoom {
+        get {
+            unsafe {
+                return ((nint)(delegate* unmanaged[Cdecl]<void*, ulong, ulong>)&Asked, GCHandle<TexturePool>.ToIntPtr(_native));
+            }
+        }
+    }
+
     internal TextureCache Contents { get; }
 
     private long Free => Budget - (long)Device.CurrentAllocatedSize;
@@ -72,8 +82,22 @@ public sealed class TexturePool : IDisposable {
     public TexturePool(IMTLDevice device, Option<long> budget = default) {
         Device = device;
         Contents = new TextureCache(this, _gate);
+        _native = new GCHandle<TexturePool>(this);
         Budget = budget.Filter(static limit => limit > 0L).IfNone(() => (long)device.RecommendedMaxWorkingSetSize);
     }
+
+    // --- [MEMORY]
+
+    [Description("Frees what is idle here until this many bytes fit, and answers how many can be allocated now. Ask it before taking memory the pool does not lease")]
+    public long Room(long bytes) {
+        lock (_gate) {
+            ignore(Shed(bytes));
+            return long.Max(Free, 0L);
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe ulong Asked(void* context, ulong bytes) => (ulong)GCHandle<TexturePool>.FromIntPtr((nint)context).Target.Room(long.CreateSaturating(bytes));
 
     // --- [TEXTURES]
 
@@ -182,7 +206,7 @@ public sealed class TexturePool : IDisposable {
         lock (_gate) {
             long turn = _turn;
             return _disposed ? Error.New(new ObjectDisposedException(nameof(TexturePool))) : Reused<T>(shape)
-                .Match(Some: Fin.Succ, None: () => Room((long)bytes()).Bind(_ => Optional(allocate()).ToFin(Fault.Of(MetalReason.Refused, shape))))
+                .Match(Some: Fin.Succ, None: () => Fits((long)bytes()).Bind(_ => Optional(allocate()).ToFin(Fault.Of(MetalReason.Refused, shape))))
                 .Map(resource => new ResourceHold<T>(resource, (ended, reusable) => Returned(shape, ended, reusable, turn)));
         }
     }
@@ -200,10 +224,9 @@ public sealed class TexturePool : IDisposable {
         return (T)resource;
     }
 
-    private Fin<Unit> Room(long bytes) {
-        ignore(Shed(bytes));
-        long free = Free;
-        return Fault.Unless(bytes <= free, MetalReason.OutOfMemory, (Needed: bytes, Free: free));
+    private Fin<Unit> Fits(long bytes) {
+        long room = Room(bytes);
+        return Fault.Unless(bytes <= room, MetalReason.OutOfMemory, (Needed: bytes, Room: room));
     }
 
     private Unit Returned(SpareShape shape, IMTLResource resource, bool reusable, long turn) {
@@ -346,6 +369,7 @@ public sealed class TexturePool : IDisposable {
             ignore(Contents.Close());
             _spares.AsIterable().Iter(spare => Discarded(spare.Resource));
             _spares.Clear();
+            _native.Dispose();
         }
     }
 }
