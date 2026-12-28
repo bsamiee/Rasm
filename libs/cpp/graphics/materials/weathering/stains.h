@@ -31,6 +31,7 @@ typedef struct ROLE(wear, 0.3F) material_stain {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/boolean_model.h"
@@ -69,7 +70,7 @@ inline auto material_stain::operator()(const Surface_state held) const -> Surfac
     constexpr float smallest = 0.3F;
     const Surface_location at = held.stock;
     const float pixel = at.footprint();
-    const float stray = raggedness > 0.0F ? raggedness * ruggedness(at, size, metal::exp2(-brownian), branch(seed, 1U)).value : 0.0F;
+    const float stray = raggedness > 0.0F ? raggedness * rough(at, size, brownian, branch(seed, 1U)).value : 0.0F;
     const Dried_matter spilled = boolean_fold<2>(
         Boolean_model{.size = 2.0F * size, .least = smallest, .spacing = spacing, .stray = raggedness},
         at,

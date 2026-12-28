@@ -67,14 +67,15 @@ typedef struct ROLE(wear, 0.3F) material_impact {
 
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/embedded.h"
-#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
 
 struct Glass_pane {
     Surface_location at;
