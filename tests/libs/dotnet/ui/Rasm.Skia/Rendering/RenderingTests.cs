@@ -219,7 +219,7 @@ public sealed class RenderingTests(RasterFixture raster) {
             Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(new ColorValue.Fixed(Css.Red)) }),
             Width = RasterFixture.Fixed(78f), Height = Sizing.Fill,
         };
-        using SKPicture recorded = raster.Still(new View.Layers(view) { Align = UnitPoint.Trailing, Style = RasterFixture.Styled(ViewStyle.Unpainted) }.Grown(), bounds).Picture(raster.Format).Run();
+        using SKPicture recorded = raster.Still(new View.Layers(View.Empty, view) { Align = UnitPoint.Trailing, Style = RasterFixture.Styled(ViewStyle.Unpainted) }.Grown(), bounds).Picture(raster.Format).Run();
         using SKData bytes = recorded.Serialize();
         using SKPicture reopened = SKPicture.Deserialize(bytes);
         using SKSurface target = Snapshots.Raster(raster.Format.WithSize(new SKSizeI(96, 50)));
