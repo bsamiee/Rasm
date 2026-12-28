@@ -77,7 +77,7 @@ internal static class StudioTools {
         },
         new Tool<StudioState>(nameof(Paint), RepairBrush.Groups) { Shown = static state => state.Stored.IsSome && state.Finish.IsSome },
         new Tool<StudioState>(nameof(Compare), Comparison.Groups) { Shown = static state => state.Appearance.IsSome },
-        new Tool<StudioState>(nameof(Place), Placement.Groups) { Shown = static state => state.Appearance.IsSome },
+        new Tool<StudioState>(nameof(Place), Placement.Groups) { Shown = static state => state.Appearance.IsSome || !state.Stretched.IsEmpty },
         new Tool<StudioState>("Send", MaterialFiles.Groups.Add(BrickSolids.Rows)),
     ];
 }

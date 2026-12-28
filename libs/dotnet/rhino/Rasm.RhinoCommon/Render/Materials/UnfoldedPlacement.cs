@@ -37,16 +37,19 @@ public sealed record UnfoldedPlacement() : MaterialPlacement(TextureMappingType.
         }
     }
 
+    private sealed record ChangedWall(UnfoldedPlacement Placement, Mesh Wall, Seq<WallFace> Faces, double Slack);
+
     public Unfolding Folds { get; init; } = new();
 
     public override bool JoinsShapes => true;
 
     public override IO<Seq<TexturePlacement>> Laid(RhinoDoc doc, Option<UnitsNet.Length> repeat, int channel, Seq<(GeometryBase Shape, Transform Motion)> shapes)
         => (from units in DocumentUnits.Read(doc)
+            from meshing in Meshing(doc)
             from locals in IO.lift(() => Locals(shapes))
             from walls in shapes.MapM(row => Surfaces(row.Shape, surface => (IsRound: surface.TryGetSphere(out Sphere _, units.Tolerances.Absolute), IsFlat: surface.IsPlanar(units.Tolerances.Absolute)))
                 .Bind(faces => faces.Exists(static face => face.IsRound) && faces.ForAll(static face => face.IsRound || face.IsFlat)
-                    ? IO.pure(Option<Mesh>.None) : Tessellated(doc, row.Shape, row.Motion).Map(static wall => Some(wall))))
+                    ? IO.pure(Option<Mesh>.None) : Tessellated(meshing, row.Shape, row.Motion).Map(static wall => Some(wall))))
             from sheet in walls.Somes().Strict() switch {
                 [] => IO.pure(Option<UnfoldedMesh>.None),
                 var standing => Unfolded(units.Tolerances, standing).Map(static unrolled => Some(unrolled)),
@@ -63,9 +66,10 @@ public sealed record UnfoldedPlacement() : MaterialPlacement(TextureMappingType.
                     .Laid(doc, repeat, channel, [row]).Map(static dome => dome[0]))).MapM(identity)
             select laid).OnMainThread;
 
-    private static IO<Mesh> Tessellated(RhinoDoc doc, GeometryBase shape, Transform motion)
-        => from meshing in use(Calls.Of(() => MeshingParameters.DocumentCurrentSetting(doc)))
-           from parts in MeshRequest.Tessellate(shape, MeshType.Render, Some(meshing))
+    private static IO<MeshingParameters> Meshing(RhinoDoc doc) => use(Calls.Of(() => MeshingParameters.DocumentCurrentSetting(doc)));
+
+    private static IO<Mesh> Tessellated(MeshingParameters meshing, GeometryBase shape, Transform motion)
+        => from parts in MeshRequest.Tessellate(shape, MeshType.Render, Some(meshing))
            from wall in use(static () => new Mesh())
            from joined in IO.lift(() => {
                wall.Append(parts);
@@ -87,46 +91,78 @@ public sealed record UnfoldedPlacement() : MaterialPlacement(TextureMappingType.
 
     // --- [RENEWAL]
 
-    [Description("Lays the faces an edit adds to a wall, as the last part of the undo step of that edit. A cut, a split and a union are heard alike")]
+    [Description("Lays the faces an edit adds to a wall, as the last part of the undo step of that edit. A cut, a split and a union are heard alike. Walls that changed before it began are listed by Stale")]
     public static IO<Unit> Follow(RhinoDoc doc, string label)
-        => Commits.Follow(doc, label, DocumentEvents.ObjectAdded.In(doc).Choose(static change => Optional(change.TheObject)
-                .Filter(static made => !made.IsInstanceDefinitionGeometry && made.HasTextureMapping()).Map(static made => made.Id)),
-            ids => Renew(doc, label, ids.Filter(id => doc.Objects.FindId(id) is not null).Strict()).Map(unit));
+        => from followed in Commits.Follow(doc, label, DocumentEvents.ObjectAdded.In(doc).Choose(static change => Optional(change.TheObject)
+                   .Filter(static made => !made.IsInstanceDefinitionGeometry && made.HasTextureMapping()).Map(static made => made.Id)),
+               ids => Renew(doc, label, ids.Filter(id => doc.Objects.FindId(id) is not null).Strict()).Map(unit))
+           from changed in (DocumentEvents.ObjectMappingChanged.In(doc).Signal() + DocumentEvents.ObjectAdded.In(doc).Signal() + DocumentEvents.ObjectDeleted.In(doc).Signal()
+               + DocumentEvents.UndoRedone.In(doc).Signal()).Within(_ => Held(doc).ValueIO.Bind(held => Checked(doc, held.Found)), Delivery.Latest)
+           from opened in Scopes.Forked(unless(doc.IsHeadless, IO.lift(() => toSeq(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, ReferenceObjects = false }))
+               .Filter(static found => found.HasTextureMapping()).Map(static found => found.Id).Strict()).OnMainThread.Bind(laid => Checked(doc, laid))).As())
+           select unit;
+
+    [Description("Walls whose faces changed since they were laid while nothing followed them, as by a cut in a Rhino without this library. Renew lays their new faces")]
+    public static StateReading<Seq<Guid>> Stale(RhinoDoc doc) => new(Held(doc).ValueIO.Map(static held => held.Now), HostEvent.Of(Held(doc)).Signal().Feed);
+
+    private static Ref<(Seq<Guid> Found, Seq<Guid> Now)> Held(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(UnfoldedPlacement), static _ => Ref((Found: Seq<Guid>(), Now: Seq<Guid>())));
+
+    private static IO<Unit> Checked(RhinoDoc doc, Seq<Guid> laid)
+        => unless(laid.IsEmpty, from now in laid.FilterM(id => Changed(doc, id))
+                                from kept in Held(doc).Exchange(held => (Found: held.Found.IsEmpty ? now : held.Found, Now: now))
+                                select unit).As();
+
+    private static IO<bool> Changed(RhinoDoc doc, Guid id)
+        => (from read in (from found in Calls.Maybe(() => doc.Objects.FindId(id))
+                          from units in DocumentUnits.Read(doc)
+                          from meshing in Meshing(doc)
+                          from wall in found.Traverse(owner => from held in Laid(owner)
+                                                               from shape in Scopes.Acquired(Calls.Of(owner.Geometry.Duplicate))
+                                                               select (Shape: shape, Held: held)).As()
+                          select (Units: units, Meshing: meshing, Wall: wall)).OnMainThread
+            from changed in read.Wall.Traverse(wall => wall.Held.MapM(row => Changed(read.Units.Tolerances, read.Meshing, wall.Shape, row))).As()
+            select changed.IfNone([]).Exists(static wall => wall.IsSome)).Bracket().OffMainThread;
+
+    private static IO<Seq<TexturePlacement>> Laid(RhinoObject owner)
+        => TexturePlacement.Read(owner).Map(static held => held.Filter(static row => row.Mapping.MappingType is TextureMappingType.MeshMappingPrimitive).Strict());
 
     [Description("Lays the faces these objects have gained since they were laid, in one undo step, and answers how many mappings changed. Faces that stand keep their courses, and a new one goes on from its neighbor")]
     public static IO<int> Renew(RhinoDoc doc, string label, Seq<Guid> objects)
         => (from units in DocumentUnits.Read(doc)
-            from rows in objects.Distinct().Strict().MapM(id => Calls.Of(() => doc.Objects.FindId(id)).Bind(found => TexturePlacement.Read(found)
-                .Bind(held => held.Filter(static row => row.Mapping.MappingType is TextureMappingType.MeshMappingPrimitive).Strict().ChooseM(row => Renewed(doc, units, found.Geometry, row)))
+            from meshing in Meshing(doc)
+            from rows in objects.Distinct().Strict().MapM(id => Calls.Of(() => doc.Objects.FindId(id)).Bind(found => Laid(found)
+                .Bind(held => held.ChooseM(row => Renewed(units.Tolerances, meshing, found.Geometry, row)))
                 .Map(renewed => renewed.Map(placed => (Owner: id, Placed: placed)).Strict())))
             let laid = rows.Flatten().Strict()
             from saved in unless(laid.IsEmpty, Commits.Commit(doc, label, laid.IterM(row => Calls.Of(() => doc.Objects.FindId(row.Owner)).Bind(row.Placed.Assign)))).As()
             select laid.Count).Bracket().OnMainThread;
 
-    private static IO<Option<TexturePlacement>> Renewed(RhinoDoc doc, DocumentUnits units, GeometryBase shape, TexturePlacement earlier) {
-        Transform repeated = earlier.Mapping.UvwTransform;
-        double width = 1d / double.Hypot(repeated.M00, repeated.M01);
-        double slack = 2d * units.Tolerances.Absolute + width / (1 << 16);
-        return earlier.Sheet.Bind(sheet => sheet.Filter(mesh => Textured(mesh).Map(static face => new WallFace(face, [])).MaxBy(static face => face.Area)?.Holds(slack) is true)
-            .Match(Some: Followed, None: static () => IO.pure(Option<TexturePlacement>.None)));
+    private static double Repeat(Transform repeated) => 1d / double.Hypot(repeated.M00, repeated.M01);
 
-        IO<Option<TexturePlacement>> Followed(Mesh sheet)
+    private static IO<Option<TexturePlacement>> Renewed(Tolerances tolerances, MeshingParameters meshing, GeometryBase shape, TexturePlacement earlier)
+        => Changed(tolerances, meshing, shape, earlier).Bind(changed => changed.Traverse(found => found.Placement.Continued(tolerances, found.Wall, found.Faces, found.Slack)
+            .Bind(laid => MeshMapping(found.Placement.Frame, earlier.Mapping.UvwTransform, Repeat(earlier.Mapping.UvwTransform), laid)).Map(mapping => new TexturePlacement(earlier.Channel, mapping))).As());
+
+    private static IO<Option<ChangedWall>> Changed(Tolerances tolerances, MeshingParameters meshing, GeometryBase shape, TexturePlacement earlier) {
+        double slack = 2d * tolerances.Absolute + Repeat(earlier.Mapping.UvwTransform) / (1 << 16);
+        return earlier.Sheet.Bind(sheet => sheet.Filter(mesh => Textured(mesh).Map(static face => new WallFace(face, [])).MaxBy(static face => face.Area)?.Holds(slack) is true)
+            .Match(Some: Followed, None: static () => IO.pure(Option<ChangedWall>.None)));
+
+        IO<Option<ChangedWall>> Followed(Mesh sheet)
             => from moved in IO.lift(Fin<Transform> () => earlier.Mapping.PrimitiveTransform.TryGetInverse(out Transform placed)
                    ? earlier.Local.IfNone(Transform.Identity) * placed : Fault.Of(RhinoReason.Invalid, earlier.Mapping.PrimitiveTransform))
                from standing in Calls.Accepted(() => sheet.Transform(moved))
-               from wall in Tessellated(doc, shape, Transform.Identity)
-               from faces in IO.lift(() => Held(sheet, wall))
-               from datum in IO.lift(() => {
+               from wall in Tessellated(meshing, shape, Transform.Identity)
+               from faces in IO.lift(() => Standing(sheet, wall))
+               from changed in IO.lift(() => {
                    Plane level = Plane.WorldXY;
                    bool stands = faces.ForAll(face => face.Rests(slack) && face.Holds(slack)) && wall.Vertices.ToPoint3dArray().All(at => sheet.ClosestPoint(at).DistanceTo(at) <= slack);
-                   return Conversions.Present(!stands && level.Transform(moved), new UnfoldedPlacement { Frame = level, Up = moved * Vector3d.ZAxis });
+                   return Conversions.Present(!stands && level.Transform(moved), new ChangedWall(new UnfoldedPlacement { Frame = level, Up = moved * Vector3d.ZAxis }, wall, faces, slack));
                })
-               from renewed in datum.Traverse(placement => placement.Continued(units.Tolerances, wall, faces, slack)
-                   .Bind(laid => MeshMapping(placement.Frame, repeated, width, laid)).Map(mapping => new TexturePlacement(earlier.Channel, mapping))).As()
-               select renewed;
+               select changed;
     }
 
-    private static Seq<WallFace> Held(Mesh sheet, Mesh wall) {
+    private static Seq<WallFace> Standing(Mesh sheet, Mesh wall) {
         const double Inset = 1d / 64d;
         const double Span = 1d - 3d * Inset;
         return Triangles(wall, static _ => Point2d.Origin).Map(face => {

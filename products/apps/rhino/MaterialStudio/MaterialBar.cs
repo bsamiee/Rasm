@@ -148,6 +148,7 @@ internal static class MaterialBar {
 
     private static Option<string> Hint(StudioState state) => state switch {
         { Bench.Original: true } => "The model as it is",
+        { Shown.Appearance.IsNone: true, Selected.IsEmpty: true, Stretched.IsEmpty: false } => "Place lays walls that were cut elsewhere",
         { Shown.Appearance.IsNone: true, Selected.IsEmpty: true } => "Click a surface to work on it",
         { Differs: true, IsPreviewed: false } => "Click a surface to see it there",
         { Differs: true, Selected.IsEmpty: false, Reached.IsEmpty: true } => "Nothing here would change",
