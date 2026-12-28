@@ -207,6 +207,6 @@ public sealed record Loupe(UnitRect Lens, Option<Filter.Magnify> Magnify = defau
         => ImageView.Projected(image, ImageRegistration.Bounds(Lens)).Map<View>(placed => new View.Layers(
             placed.Grown() with { Style = ElementStyle.Styled(s_lens, s_replacement with { Filters = Magnify.Map<Filter>(static held => held).ToSeq() }) },
             new View.Layers { Style = ElementStyle.Styled(StyleRole.Ring, ViewStyle.Empty with { Shape = Shape }) }.Grown()) {
-            Style = ElementStyle.Styled(s_shell, ViewStyle.Unpainted with { Clip = Clipping.Content, Shape = Shape }),
+            Style = ElementStyle.Styled(s_shell, ViewStyle.Unpainted with { Clips = true, Shape = Shape }),
         });
 }

@@ -65,10 +65,6 @@ public sealed record Phase(StyleState Tone, HashSet<StyleState> Marks) {
         => state.Tone ? this with { Tone = state } : this with { Marks = Marks.TryAdd(state) };
 }
 
-public enum Clipping { None, Content }
-
-public enum StackingOrder { Forward, Reverse }
-
 public sealed record ViewStyle : Monoid<ViewStyle> {
     public static ViewStyle Empty { get; } = new();
 
@@ -77,8 +73,8 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
     public static ViewStyle Contrasting(ColorValue fill)
         => new() { Fills = Seq<Paint>(new Paint.Solid(fill)), Text = new ColorValue.Contrasting(fill, [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]) };
 
-    public Option<Clipping> Clip { get; init; }
-    public Option<StackingOrder> Order { get; init; }
+    public Option<bool> Clips { get; init; }
+    public Option<bool> StacksReversed { get; init; }
     public Option<Seq<Paint>> Fills { get; init; }
     public Option<Seq<Stroke>> Strokes { get; init; }
     public Option<ColorValue> Text { get; init; }
@@ -114,8 +110,8 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
         => ReferenceEquals(rhs, Empty) ? this
             : ReferenceEquals(this, Empty) ? rhs
             : new() {
-                Clip = rhs.Clip | Clip,
-                Order = rhs.Order | Order,
+                Clips = rhs.Clips | Clips,
+                StacksReversed = rhs.StacksReversed | StacksReversed,
                 Fills = rhs.Fills | Fills,
                 Strokes = rhs.Strokes | Strokes,
                 Text = rhs.Text | Text,

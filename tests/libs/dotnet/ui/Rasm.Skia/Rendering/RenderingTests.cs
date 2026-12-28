@@ -91,7 +91,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         SKRect bounds = SKRect.Create(96f, 48f);
         using ImageSource.Still red = new(Snapshots.Draw(raster.Format.WithSize(SKRectI.Round(bounds).Size), static canvas => canvas.Clear(SKColors.Red)));
         View view = new View.Layers(new View.Image(red).Grown()) {
-            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Shape = Some<Shape>(new Shape.Capsule()), Clip = Clipping.Content }),
+            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Shape = Some<Shape>(new Shape.Capsule()), Clips = true }),
         }.Grown();
         using SKImage image = raster.Composed(view, bounds).Image(raster.Format, scale).Run();
         using SKPixmap pixels = image.PeekPixels();

@@ -21,7 +21,7 @@ public sealed record ImageRegistration {
     internal static SKRect Unit { get; } = SKRect.Create(1f, 1f);
     internal static Entrance Cut { get; } = new Entrance.Cut();
     internal static ViewStyle Viewport { get; } = ViewStyle.Unpainted with {
-        Clip = Clipping.Content,
+        Clips = true,
         Lengths = [(LengthProperty.Radius, new StyleLength(0f))],
     };
 
@@ -231,11 +231,11 @@ public static class ImageBacking {
 
     public static ElementStyle Well { get; } = new(StyleRole.Well);
 
-    public static ElementStyle Filled(params Seq<Paint> fills) => ElementStyle.Styled(s_surface, ImageRegistration.Viewport with { Clip = None, Fills = fills });
+    public static ElementStyle Filled(params Seq<Paint> fills) => ElementStyle.Styled(s_surface, ImageRegistration.Viewport with { Clips = None, Fills = fills });
 
     public static ElementStyle Checkerboard(Option<StyleLength> cell = default, Option<ColorValue> light = default, Option<ColorValue> dark = default)
         => ElementStyle.Styled(s_surface, ImageRegistration.Viewport with {
-            Clip = None,
+            Clips = None,
             Fills = s_checker,
             Text = light.IfNone(s_light),
             Lengths = ImageRegistration.Viewport.Lengths.Add(LengthProperty.Spacing, cell.IfNone(static () => new StyleLength(8f))),

@@ -320,7 +320,7 @@ internal sealed record FieldControls {
                     Behavior = Behavior.None with { Help = Some<View>(new View.Text(error.Message)) },
                 }).Grown())) {
                 Style = ElementStyle.Styled(StyleRole.Field, ViewStyle.Unpainted with {
-                    Clip = Clipping.Content,
+                    Clips = true,
                     Lengths = [(LengthProperty.Gap, new StyleLength(0f)), (LengthProperty.Inset, new StyleLength(0f))],
                 }),
             }.Grown()).ToSeq();

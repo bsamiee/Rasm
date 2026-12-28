@@ -313,7 +313,7 @@ internal static class Overlays {
         }.Grown()) {
             Style = new ElementStyle(StyleRole.Ring) {
                 Rules = new([(StyleRole.Ring, ViewStyle.Empty with {
-                Clip = Clipping.Content,
+                Clips = true,
                 Shape = new Shape.Capsule(),
                 Strokes = Seq(new Stroke(s_ink)),
                 Lengths = [(LengthProperty.Stroke, new StyleLength(1.5f))],

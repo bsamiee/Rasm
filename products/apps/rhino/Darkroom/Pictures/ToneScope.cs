@@ -83,7 +83,7 @@ internal static class ToneScope {
         .Map(static points => Seq<Figure>(new Figure.Path(toSeq(points).Strict()) { Closed = true })).IfFail([]));
     private static readonly StyleSheet s_styles = new([
         (s_plot, ViewStyle.Unpainted with {
-            Clip = Clipping.Content,
+            Clips = true,
             Within = [
                 (StyleRole.Grid, Line(0.16f, 0.75f)),
                 (StyleRole.GridFine, Line(0.08f, 0.65f)),

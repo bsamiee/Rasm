@@ -121,7 +121,7 @@ internal static class Filmstrip {
             }),
             (StyleRole.Card, ViewStyle.Unpainted with {
                 Transition = PanelInterface.Move,
-                Clip = Clipping.Content,
+                Clips = true,
                 Lengths = [(LengthProperty.Radius, new StyleLength(2f))],
                 States = [
                     (StyleState.Muted, new ViewStyle { Opacity = Fraction.Create(0.28f) }),

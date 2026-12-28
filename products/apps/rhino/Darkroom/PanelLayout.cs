@@ -52,7 +52,7 @@ internal static class PanelLayout {
                 Rules = new([
                 (s_band, clear with { Lengths = [(LengthProperty.Gap, new StyleLength(8f))] }),
                 (StyleRole.ListRow, clear with {
-                    Within = [(StyleRole.Well, ViewStyle.Unpainted with { Clip = Clipping.Content, Lengths = [(LengthProperty.Radius, new StyleLength(2f))] })],
+                    Within = [(StyleRole.Well, ViewStyle.Unpainted with { Clips = true, Lengths = [(LengthProperty.Radius, new StyleLength(2f))] })],
                     States = [
                         (StyleState.Chosen, clear with { Within = [(StyleRole.Well, linked)] }),
                         (StyleState.Highlighted, clear with { Within = [(StyleRole.Well, linked)] }),
