@@ -107,7 +107,7 @@ public sealed record Weather : IEffect<Weather> {
     private Fin<ProceduralField.Weather> Falling(Picture input, EffectContext context, Option<(Picture Input, EffectContext Context)> whole)
         => context.View.Map(camera => new ProceduralField.Weather(this, camera, (Start + Clock.At(context).Time).TotalSeconds) {
             Scene = Some(input.Converted(context.Encoding, s_light)), Depth = context.Guide(PlaneRole.Depth), Window = context.Window, Surroundings = context.Surroundings,
-            Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)), Shelter = context.Seen(Sights(context)).Head,
+            Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)), Shelter = Sights(context).Choose(sight => context.Sights.Find(sight)).Head,
         });
 }
 

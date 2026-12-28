@@ -71,6 +71,6 @@ public sealed record GroundWeather : IEffect<GroundWeather> {
            from cover in Cover.Traverse(held => held.Plane(input, context)).As()
            select new ProceduralField.GroundWeather(this, input.Converted(context.Encoding, s_light), camera, (Start + Clock.At(context).Time).TotalSeconds) {
                Depth = context.Guide(PlaneRole.Depth), Sunlight = context.Above.Map(sky => context.Sunlight(sky, Level)), Cover = cover.Flatten(), Surroundings = context.Surroundings, Window = context.Window,
-               Whole = whole.Light, WholeDepth = whole.Depth, Shelter = context.Seen(Sights(context)).Head,
+               Whole = whole.Light, WholeDepth = whole.Depth, Shelter = Sights(context).Choose(sight => context.Sights.Find(sight)).Head,
            };
 }

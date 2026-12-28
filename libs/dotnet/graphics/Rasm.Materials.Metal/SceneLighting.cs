@@ -30,16 +30,11 @@ public sealed record SceneLamp(EffectLamp Lamp) {
     public static implicit operator SceneLamp(EffectLamp lamp) => new(lamp);
 }
 
-[Description("A window, blind, leaves or card that hides what lies behind it, lamps and surroundings alike. It faces along across × up and is itself not in the picture")]
-public sealed record LampMask(Vector3 Center, [property: Description("Half its width")] Vector3 Across, [property: Description("Half its height")] Vector3 Up) {
+[Description("A mask of a scene, with the picture that says what it lets through")]
+public sealed record SceneMask(LampMask Mask) {
     [Description("Light each part lets pass, in color, and its rim goes on outside. None for a dark card, which passes nothing inside its rim")] public Option<Picture> Picture { get; init; }
-    [Description("Goes on over the whole plane in place of its rim")] public bool Repeats { get; init; }
 
-    [Description("A mask of a width and a height that stands at one place and faces another, upright under +z unless another direction is given")]
-    public static LampMask Aimed(Vector3 from, Vector3 at, Vector2 size, Vector3 up = default) {
-        EffectLamp.Face face = EffectLamp.Aimed(from, at, size, Vector3.Zero, up);
-        return new(face.Center, face.Across, face.Up);
-    }
+    public static implicit operator SceneMask(LampMask mask) => new(mask);
 }
 
 // --- [SURROUNDINGS]
@@ -91,7 +86,7 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
     [Description("Key and fill as a photographer sets them around a sample of any size")]
     public static SceneLighting Photographic => Presets[0].Value;
 
-    [Description("What stands before every lamp and the surroundings, up to 8. A bar behind a leaf hides nothing twice")] public Seq<LampMask> Masks { get; init; }
+    [Description("What stands before every lamp and the surroundings, up to 8. A bar behind a leaf hides nothing twice")] public Seq<SceneMask> Masks { get; init; }
     [Description("Factor on the light of the surroundings")] public Vector3 Gain { get; init; } = Vector3.One;
     [Description("Luminance the picture shows as 1, by which a screen or a flame glows beside the lamps")] public UnitsNet.Luminance White { get; init; } = UnitsNet.Luminance.FromCandelasPerSquareMeter(1);
     [Description("Length that each meter of its lamps and masks stands for, so a setup for a subject one meter across lights one of any size. Omit to fit it to the scene, around its middle")] public Option<UnitsNet.Length> Unit { get; init; }
@@ -106,13 +101,13 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
         Matrix4x4 frame = Matrix4x4.CreateFromQuaternion(turn);
         return this with {
             Lamps = Lamps.Map(lamp => lamp with { Lamp = lamp.Lamp.Placed(frame) }).Strict(),
-            Masks = Masks.Map(mask => mask with { Center = Vector3.Transform(mask.Center, frame), Across = Vector3.TransformNormal(mask.Across, frame), Up = Vector3.TransformNormal(mask.Up, frame) }).Strict(),
+            Masks = Masks.Map(mask => mask with { Mask = mask.Mask.Placed(frame) }).Strict(),
         };
     }
 
     private static unsafe SceneLighting Of(material_light_rig rig)
         => new(new SceneSurroundings.Backdrop(rig.backdrop), toSeq(new ReadOnlySpan<metal_light>(rig.lights.first, (int)rig.lights.count).ToArray()).Map(static light => (SceneLamp)EffectLamp.Of(light)).Strict()) {
-            Masks = toSeq(new ReadOnlySpan<light_mask>(rig.masks.first, (int)rig.masks.count).ToArray()).Map(static mask => new LampMask(mask.center, mask.across, mask.up) { Repeats = mask.repeats is not 0u }).Strict(),
+            Masks = toSeq(new ReadOnlySpan<light_mask>(rig.masks.first, (int)rig.masks.count).ToArray()).Map(static mask => (SceneMask)LampMask.Of(mask)).Strict(),
             Gain = rig.gain,
         };
 
@@ -121,7 +116,7 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
     [Description("A named studio setup around a subject one meter across, its front toward +z and its top toward +y, under the sky it states, which is even here, and in the dark without one. A white card that faces the key sends back a radiance of 1. Cards of the setup hold light back, and what a pale one returns is left out")]
     public static SceneLighting Of(StudioRig rig)
         => new(SceneSurroundings.Backdrop.Even(rig.Sky.Light), rig.Lamps.Map(lamp => Of(lamp, Radius * rig.Distance)).Strict()) {
-            Masks = rig.Cards.Map(static card => {
+            Masks = rig.Cards.Map(static SceneMask (card) => {
                 (float distance, float side) = (Radius * card.Distance, card.Distance * float.Tan(0.5f * (float)card.Size.Radians));
                 return LampMask.Aimed(distance * card.Toward, Vector3.Zero, new(side, side / card.Aspect), Vector3.UnitY);
             }).Strict(),
@@ -235,7 +230,7 @@ internal sealed unsafe class NativeLighting : IDisposable {
         Seq<LampEmitter> spectra = rig.Lamps.Choose(static lamp => lamp.Emitter).Distinct().Strict();
         HashMap<LampEmitter, uint> places = toHashMap(spectra.Map(static (spectrum, at) => (spectrum, (uint)at + 1u)));
         metal_light[] lamps = [.. rig.Lamps.Map(lamp => lamp.Lamp.Parameters() with { picture = Bound(lamp.Picture), profile = Bound(lamp.Profile), emitter = lamp.Emitter.Bind(places.Find).IfNone(0u) })];
-        light_mask[] masks = [.. rig.Masks.Map(mask => new light_mask { picture = Bound(mask.Picture), center = mask.Center, across = mask.Across, up = mask.Up, repeats = mask.Repeats ? 1u : 0u })];
+        light_mask[] masks = [.. rig.Masks.Map(mask => mask.Mask.Parameters() with { picture = Bound(mask.Picture) })];
         lamp_emitter[] emitters = [.. spectra.Map(static spectrum => spectrum.Parameters)];
         material_light_rig shared = new() {
             lights = new() { first = pins.Of<metal_light>(lamps), count = (uint)lamps.Length },

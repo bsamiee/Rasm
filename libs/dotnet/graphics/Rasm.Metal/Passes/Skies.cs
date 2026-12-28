@@ -106,6 +106,8 @@ internal static class Atmospheres {
     [Description("The lamp as a plan reads it in a world with y up")]
     internal static metal_light Upright(EffectLamp lamp) => lamp.Placed(s_upright).Parameters();
 
+    internal static light_mask Upright(LampMask mask) => mask.Placed(s_upright).Parameters();
+
     [Description("The same camera in a world with y up")]
     internal static shading_camera_view Upright(Camera camera) => (camera with { ViewToWorld = camera.ViewToWorld * s_upright }).Metric();
 

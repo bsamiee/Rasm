@@ -153,6 +153,8 @@ public closed record ProceduralField {
         public Option<Picture> Scene { get; init; }
         public Option<Picture> Depth { get; init; }
         public Seq<VolumeGrid> Grids { get; init; }
+        [Description("Light each mask lets pass, in the order of the masks. None for a dark card")] public Seq<Option<Picture>> Masks { get; init; }
+        [Description("Meters to the first thing a lamp sees every way, with the camera that stands there and the place of the lamp among the others")] public Seq<(int Lamp, Camera Camera, Picture Depth)> Shades { get; init; }
     }
 
     [Description("A flame in colors from its coolest to its hottest, before nothing")]

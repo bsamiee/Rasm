@@ -86,6 +86,7 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
             Option<Picture> picture => picture.Map(static held => (KernelResource)held),
             Picture picture => picture,
             KernelResource resource => resource,
+            PictureCopies { Pictures: [var only], Layer.IsNone: true } => only,
             PictureCopies or MPSImage or Option<IMTLTexture> or BufferRange or IMTLResource => None,
         };
 

@@ -83,10 +83,22 @@ public sealed partial record Volume {
     internal bool Moves => !Grids.IsEmpty || ((Wind != Vector3.Zero || Noise.Evolution is not 0f) && Variation > 0f) || (Form is VolumeForm.Flame && this is not { Rise: 0f, Turnover: 0f });
 }
 
+// --- [MASKS]
+
+[Description("What stands before the lamps of a volume and cuts shafts into their light")]
+public sealed record VolumeMask(LampMask Mask) : IDomains<VolumeMask> {
+    public static Seq<DomainRule<VolumeMask>> Domains { get; } = [DomainRule.Of(static (VolumeMask state) => state.Picture, static _ => EffectFiles.Picture)];
+
+    [Description("Picture of the light each part lets pass, in color, as of a window, a blind or leaves. Its rim goes on outside. None for a dark card, which passes nothing inside its rim")]
+    public Option<string> Picture { get; init; }
+}
+
 // --- [SCENE]
 
 [Description("Fog, smoke, steam, ink and fire in boxes around a scene in meters, with the shafts of the lamps that shine through them. Sizes run along x, y and z of a box, y up and z against the second axis of the world")]
 public sealed record VolumeScene : IEffect<VolumeScene> {
+    private const int MostShades = 8;
+
     private static readonly ColorEncoding s_light = ColorEncoding.Linear(Gamut.StandardRgb);
     private static readonly VolumeView s_daylit = VolumeView.Standard with { Sky = new DomeLight { Above = new Vector3(0.25f, 0.3f, 0.38f), Below = new Vector3(0.08f) } };
 
@@ -107,6 +119,12 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
     [Description("Lamps, screens and the sun"), MaxLength(64)]
     public Seq<EffectLamp> Lamps { get; init; }
 
+    [Description("Windows, blinds, leaves and cards that cut shafts into the light of every lamp behind them"), MaxLength(8)]
+    public Seq<VolumeMask> Masks { get; init; }
+
+    [Description("Lets the things of the scene, also those the picture does not show, cut shafts into the light of the first eight lamps. A host draws the scene from each of them")]
+    public bool Shadows { get; init; } = true;
+
     [Description("Light from above and below, and the care the volumes are drawn with")]
     public VolumeView View { get; init; } = s_daylit;
 
@@ -115,13 +133,16 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    public EffectNeeds Needs => (Volumes.Exists(static volume => volume.Moves) ? Clock.Needs : EffectNeeds.None) with { OptionalGuides = [PlaneRole.Depth] };
+    public EffectNeeds Needs => (Volumes.Exists(static volume => volume.Moves) ? Clock.Needs : EffectNeeds.None) with { OptionalGuides = [PlaneRole.Depth], Images = Masks.Choose(static mask => mask.Picture) };
+
+    public Seq<SceneSight> Sights(EffectContext context) => Shadows ? Lamps.Take(MostShades).Map(Sight).Distinct().Strict() : [];
 
     [Description("Light is gathered along the ray of each pixel, so a window reads its own pixels and those a coarser grid is laid back from. Hot air that bends what stands behind it reads all of the picture")]
     public Option<EffectReach> Reach(EffectContext context)
         => from reads in context.Reads
            from camera in context.View.ToOption()
-           from reach in reads(Lit(new Picture.Frame(), camera, context.Guide(PlaneRole.Depth), context)).ToOption()
+           from lit in Lit(new Picture.Frame(), camera, context.Guide(PlaneRole.Depth), context).ToOption()
+           from reach in reads(lit).ToOption()
            select reach;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
@@ -129,16 +150,25 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
 
     [Description("A picture seen through the scene by a camera")]
     internal Fin<Picture> Seen(Picture input, Camera camera, Option<Picture> depth, EffectContext context)
-        => Given(context.Volumes.Count).Map(_ => context.Field(Lit(input, camera, depth, context)).Converted(s_light, context.Encoding));
+        => Given(context.Volumes.Count).Bind(_ => Lit(input, camera, depth, context)).Map(lit => context.Field(lit).Converted(s_light, context.Encoding));
+
+    [Description("Picture of each mask, none for a dark card, by its file")]
+    public Fin<Seq<Option<Picture>>> Pictured(Func<string, Fin<Picture>> file) => Masks.Traverse(mask => mask.Picture.Traverse(file).As()).As();
+
+    [Description("Depths of the scene from its lamps, each by the place of the lamp among them")]
+    public Seq<(int Lamp, Camera Camera, Picture Depth)> Shaded(HashMap<SceneSight, (Camera Camera, Picture Depth)> sights)
+        => Shadows ? Lamps.Take(MostShades).Map((lamp, index) => sights.Find(Sight(lamp)).Map(seen => (Lamp: index, seen.Camera, seen.Depth))).Somes().Strict() : [];
+
+    private static SceneSight Sight(EffectLamp lamp) => new(lamp.Middle) { Clear = true };
 
     [Description("Refuses a volume that names one nobody gave with the picture, by its number")]
     public Fin<Unit> Given(int volumes)
         => Volumes.Bind(static volume => volume.Grids).Find(number => number < 1 || number > volumes).Match<Fin<Unit>>(Some: static number => Fault.Of(ImagingReason.Missing, (nameof(Volume), number)), None: static () => unit);
 
-    private ProceduralField.Volumes Lit(Picture input, Camera camera, Option<Picture> depth, EffectContext context)
-        => new(this, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
-            Scene = Some(input.Converted(context.Encoding, s_light)), Depth = depth, Grids = context.Volumes,
-        };
+    private Fin<ProceduralField.Volumes> Lit(Picture input, Camera camera, Option<Picture> depth, EffectContext context)
+        => Pictured(file => context.Image(file).Map(static frame => Picture.Of(frame, s_light))).Map(masks => new ProceduralField.Volumes(this, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
+            Scene = Some(input.Converted(context.Encoding, s_light)), Depth = depth, Grids = context.Volumes, Masks = masks, Shades = Shaded(context.Sights),
+        });
 
     private static VolumeScene Burning(Volume flame, double white) => new() { Volumes = [flame], White = UnitsNet.Luminance.FromCandelasPerSquareMeter(white) };
 
