@@ -250,7 +250,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
 
     [Description("Every type of material a design needs, for the definition of a plug-in. Designs form on the processor unless something faster is handed over")]
     public static Seq<Registration> Registered(TimeProvider clock, Option<DesignForming> forming = default) => [
-        Registrations.Content<DesignMaterial>(s_host.SwapIO(_ => Some((clock, forming))).Map(unit)
+        Registration.Content<DesignMaterial>(s_host.SwapIO(_ => Some((clock, forming))).Map(unit)
             >> Contents.BeforeRender<DesignMaterial>(static material => material.Prepare())
             >> Contents.Changes.Choose(static change => Conversions.Present(change.Kind is RenderContentKind.Material, change))
                 .PerTurn().Within(static changes => toSeq(changes.Distinct().GroupBy(static change => change.Document)).IterM(static alike => RhinoDoc.Live(alike.Key).Map(doc =>
@@ -258,7 +258,7 @@ public sealed class DesignMaterial : BakedMaterial<DesignMaterial, MaterialFinis
             >> RenderEvents.SettingsChanged
                 .Choose(static change => Conversions.Present(change.Setting is RenderSetting.GammaLinearWorkflow, change.Document.RuntimeSerialNumber))
                 .PerTurn().Within(static rows => rows.Distinct().Choose(RhinoDoc.Live).IterM(Recoded), Delivery.Started).Scoped()),
-        Registrations.Content<FormedMaterial>(Contents.BeforeRender<FormedMaterial>(static material => material.Prepare())),
+        Registration.Content<FormedMaterial>(Contents.BeforeRender<FormedMaterial>(static material => material.Prepare())),
     ];
 
     [Description("Forms again those that something in the model wears. Rhino counts the uses of a material some time after an assignment, so they are looked up")]

@@ -119,8 +119,7 @@ public sealed record ViewConduit(RhinoDoc Document) {
     private IO<Seq<rhino_handle>> Hosts(Attachment next) {
         bool acts = !next.Lists.IsEmpty || !next.Looks.IsEmpty || Lighting.IsSome || !ClippingPlanes.IsEmpty || DepthRange.IsSome;
         Seq<Guid> views = next.Views.Map(static held => toSeq(held.Keys)).IfNone([]).Strict();
-        return !acts || (next.Views.IsSome && views.IsEmpty) ? IO.pure(Seq<rhino_handle>())
-            : Native.Available ? Attached(next, views).Map(static host => Seq(host)) : IO.fail<Seq<rhino_handle>>(Native.Unavailable);
+        return !acts || (next.Views.IsSome && views.IsEmpty) ? IO.pure(Seq<rhino_handle>()) : Attached(next, views).Map(static host => Seq(host));
     }
 
     private unsafe IO<rhino_handle> Attached(Attachment next, Seq<Guid> views)

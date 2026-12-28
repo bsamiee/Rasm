@@ -58,7 +58,7 @@ public abstract class RecordTests {
             Seq<Position> batch = rows.Add(replacement);
             Position[] expected = [.. batch.AsEnumerable().GroupBy(static row => (row.Book, row.Lot)).Select(static group => group.Last())
                 .OrderBy(static row => row.Book).ThenByDescending(static row => row.Lot)];
-            _ = await store.Run(Tables.Delete(new Filter<Position>.All([]))).RunAsync(token);
+            _ = await store.Run(Tables.Delete(Filter.Of(static (Position _) => true))).RunAsync(token);
             _ = await store.Run(Tables.Write(WriteMode.Insert, Seq(rows[0]))).RunAsync(token);
             long affected = await store.Run(Tables.Write(WriteMode.Upsert, batch)).RunAsync(token);
             Seq<Position> actual = await store.Run(Tables.Select(new RowQuery<Position>(Order: [
@@ -79,7 +79,7 @@ public abstract class RecordTests {
         _ = await store.Run(Tables.Write<Position>(WriteMode.Merge, [new(1, 3, -3, None), new(1, 4, 8, 11)])).RunAsync(token);
         Seq<Position> top = await store.Run(Tables.Select(new RowQuery<Position>(Order: [RowSort.Desc(static (Position row) => row.Quantity, Sql.NullsPosition.None)], Limit: 2))).RunAsync(token);
         Assert.Equal(Seq(new Position(1, 4, 8, 11), new Position(2, 3, 2, 9)), top);
-        Assert.Equal(new Position(1, 3, -3, None), Assert.Single(await store.Run(Tables.Select(new RowQuery<Position>(Where: Filter.Compare(static (Position row) => row.Quantity, 0, CompareOp.Lt)))).RunAsync(token)));
+        Assert.Equal(new Position(1, 3, -3, None), Assert.Single(await store.Run(Tables.Select(new RowQuery<Position>(Where: Filter.Of(static (Position row) => row.Quantity < 0)))).RunAsync(token)));
     }
 
     [Fact]
@@ -104,9 +104,8 @@ public abstract class RecordTests {
         await using Store store = await address.Open(Now).RunAsync(token);
         Seq<Position> rows = [new(1, 1, 5, 10), new(1, 2, 3, 20), new(2, 1, 5, 30), new(2, 2, -1, None), new(3, 1, 7, 40), new(2, 3, 4, 50)];
         _ = await store.Run(Tables.Write(WriteMode.Insert, rows)).RunAsync(token);
-        Filter<Position> test = Filter.In<Position, int>(static row => row.Book, [1, 2])
-            & (Filter.Compare(static (Position row) => row.Quantity, 4, CompareOp.Gt) | Filter.IsNull(static (Position row) => row.Price))
-            & !Filter.Compare(static (Position row) => row.Book, 1);
+        int[] books = [1, 2];
+        Filter<Position> test = Filter.Of((Position row) => books.Contains(row.Book) && (4 < row.Quantity || row.Price.IsNone) && row.Book != 1);
         long affected = await store.Run(Tables.Update(test, [
             FieldUpdate.Clear(static (Position row) => row.Price), FieldUpdate.Set(static (Position row) => row.Quantity, 0),
         ])).RunAsync(token);
@@ -123,9 +122,10 @@ public abstract class RecordTests {
         StoreAddress address = await AddressAsync();
         await using Store store = await address.Open(Now).RunAsync(token);
         _ = await store.Run(Tables.Write<Position>(WriteMode.Insert, [new(1, 1, 5, None)])).RunAsync(token);
-        Filter<Position> none = new Filter<Position>.Any([]) | Filter.In<Position, int>(static row => row.Lot, []);
+        int[] lots = [];
+        Filter<Position> none = Filter.Of(static (Position _) => false) | Filter.Of((Position row) => lots.Contains(row.Lot));
         Assert.Equal(0L, await store.Run(Tables.Delete(none)).RunAsync(token));
-        Assert.Equal(1L, await store.Run(Tables.Delete(new Filter<Position>.All([]))).RunAsync(token));
+        Assert.Equal(1L, await store.Run(Tables.Delete(Filter.Of(static (Position _) => true))).RunAsync(token));
         Assert.Empty(await store.Run(Tables.Select<Position>()).RunAsync(token));
     }
 

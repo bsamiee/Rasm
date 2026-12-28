@@ -120,20 +120,20 @@ public sealed record RevisionIndex : IComparable<RevisionIndex> {
     public override string ToString() => Scheme.Format(Stage, Ordinal, Draft);
 }
 
-public sealed record Revision(RevisionIndex Index, LocalDate Date, string Description, Option<string> Approval = default, Option<string> Zone = default);
+public sealed record RevisionEntry(RevisionIndex Index, LocalDate Date, string Description, Option<string> Approval = default, Option<string> Zone = default);
 
 public sealed record RevisionTableForm {
-    private RevisionTableForm(string title, UnitsNet.Length rowHeight, Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<Revision, Option<string>> Text)> columns)
+    private RevisionTableForm(string title, UnitsNet.Length rowHeight, Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<RevisionEntry, Option<string>> Text)> columns)
         => (Title, RowHeight, Columns) = (title, rowHeight, columns);
 
     public string Title { get; }
     public UnitsNet.Length RowHeight { get; }
-    public Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<Revision, Option<string>> Text)> Columns { get; }
+    public Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<RevisionEntry, Option<string>> Text)> Columns { get; }
     public UnitsNet.Length Width => Columns.Fold(UnitsNet.Length.Zero, static (total, column) => total + column.Width);
     public Option<Clause> Source { get; private init; }
 
     public static Fin<RevisionTableForm> AsmeY14(UnitsNet.Length description, bool zoned = true) {
-        Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<Revision, Option<string>> Text)> columns = [
+        Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<RevisionEntry, Option<string>> Text)> columns = [
             ("ZONE", UnitsNet.Length.FromInches(0.6m), LabelAnchor.Center, static revision => revision.Zone),
             ("REV", UnitsNet.Length.FromInches(0.4m), LabelAnchor.Center, static revision => revision.Index.ToString()),
             ("DESCRIPTION", description, LabelAnchor.Left, static revision => revision.Description),
@@ -145,7 +145,7 @@ public sealed record RevisionTableForm {
     }
 
     [MethodShape]
-    public static Fin<RevisionTableForm> Validated(string title, UnitsNet.Length rowHeight, Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<Revision, Option<string>> Text)> columns)
+    public static Fin<RevisionTableForm> Validated(string title, UnitsNet.Length rowHeight, Seq<(string Heading, UnitsNet.Length Width, LabelAnchor Anchor, Func<RevisionEntry, Option<string>> Text)> columns)
         => (Fault.Unless(SheetBounds.Positive(rowHeight), DraftingReason.Range, rowHeight),
             Fault.Unless(!columns.IsEmpty, DraftingReason.Empty, nameof(Columns)),
             columns.Map(static (column, index) => Fault.Unless(SheetBounds.Positive(column.Width), DraftingReason.Range, column.Width, index)).Traverse(static held => held).As())
@@ -153,7 +153,7 @@ public sealed record RevisionTableForm {
 
     // --- [MARKS]
 
-    internal DrawingMarks Marks(Seq<Revision> revisions, StyleMetrics style) {
+    internal DrawingMarks Marks(Seq<RevisionEntry> revisions, StyleMetrics style) {
         StrokeStyle thin = style.Lines.Narrow;
         SheetBounds Cell(UnitsNet.Length left, UnitsNet.Length width, int row) => new(left, RowHeight * -(row + 1), left + width, RowHeight * -row);
         UnitsNet.Length height = UnitMath.Min(style.Height, RowHeight / 2);

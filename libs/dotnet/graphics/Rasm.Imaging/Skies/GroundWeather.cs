@@ -50,10 +50,22 @@ public sealed record GroundWeather : IEffect<GroundWeather> {
 
     public EffectNeeds Needs => Cover.Map(static cover => cover.Needs).IfNone(EffectNeeds.None) + (Clock.Needs with { OptionalGuides = [PlaneRole.Depth] });
 
+    [Description("Wet ground mirrors the scene of the whole picture, so a window reads its own pixels and those the slope of a face is told by")]
+    public Option<EffectReach> Reach(EffectContext context)
+        => from reads in context.Reads
+           from place in Cover.Traverse(held => held.Reach(context)).As()
+           from ground in Settled(new Picture.Frame(), context, Some((Input: (Picture)new Picture.Frame(), Context: context))).ToOption()
+           from reach in reads(ground).ToOption()
+           select reach | place.IfNone(new EffectReach(0));
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => context.Surveyed().Bind(whole => Settled(input, context, whole)).Map(ground => Some<EffectResult>(context.Field(ground).Converted(s_light, context.Encoding)));
+
+    private Fin<ProceduralField.GroundWeather> Settled(Picture input, EffectContext context, Option<(Picture Input, EffectContext Context)> whole)
         => from camera in context.View
            from cover in Cover.Traverse(held => held.Plane(input, context)).As()
-           select Some<EffectResult>(context.Field(new ProceduralField.GroundWeather(this, input.Converted(context.Encoding, s_light), camera, (Start + Clock.At(context).Time).TotalSeconds) {
-               Depth = context.Guide(PlaneRole.Depth), Cover = cover.Flatten(), Surroundings = context.Surroundings,
-           }).Converted(s_light, context.Encoding));
+           select new ProceduralField.GroundWeather(this, input.Converted(context.Encoding, s_light), camera, (Start + Clock.At(context).Time).TotalSeconds) {
+               Depth = context.Guide(PlaneRole.Depth), Cover = cover.Flatten(), Surroundings = context.Surroundings, Window = context.Window,
+               Whole = whole.Map(static held => held.Input.Converted(held.Context.Encoding, s_light)), WholeDepth = whole.Bind(static held => held.Context.Guide(PlaneRole.Depth)),
+           };
 }

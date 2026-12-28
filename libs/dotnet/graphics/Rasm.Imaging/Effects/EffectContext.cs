@@ -83,6 +83,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("A frame of the shot as the effect drawn finds it, at the size drawn or at one that stays whatever size is drawn")]
     internal Func<int, Option<PixelExtent>, Fin<(IEffect State, Picture Input, EffectContext Context)>> Ahead { get; init; } = static (frame, _) => Fault.Of(ImagingReason.Missing, (nameof(Shot), frame));
 
+    [Description("The effect drawn without any picture: a name of its settings at all times, and its settings at one time of the shot")]
+    internal (Func<UInt128> Key, Func<NodaTime.Duration, Fin<IEffect>> At) Alone { get; init; } = (static () => UInt128.Zero, static time => Fault.Of(ImagingReason.Missing, (nameof(Shot), time)));
+
     [Description("Names a frame of the shot as the effect drawn finds it, with the settings it is drawn by")]
     internal Func<int, UInt128> Key { get; init; } = static _ => UInt128.Zero;
 
@@ -113,11 +116,6 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("Turns a pixel of the drawn window into a point of the placement, measured in short sides of the whole picture")]
     public Matrix3x2 Frame(FieldPlacement placement)
         => Window.Fold(placement.Frame(Canvas), static (frame, held) => Matrix3x2.CreateTranslation(held.Origin.X, held.Origin.Y) * frame);
-
-    [Description("Turns a point of the placement into a share of the drawn window")]
-    public Matrix3x2 Shares(FieldPlacement placement)
-        => Window.Fold(placement.Shares(Canvas), (shares, held) => shares * Matrix3x2.CreateScale(held.Extent.Width, held.Extent.Height)
-            * Matrix3x2.CreateTranslation(-held.Origin.X, -held.Origin.Y) * Matrix3x2.CreateScale(1f / Extent.Width, 1f / Extent.Height));
 
     [Description("Camera that faces a picture nobody took a camera for. The origin of its world stands at the placement, z runs up the picture, y into it, and the short side spans a distance")]
     internal Fin<Camera> Flat(FieldPlacement placement, UnitsNet.Length side) {
@@ -277,9 +275,22 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     internal Picture Drawn(Field numbers, double seconds = 0d, Option<PixelExtent> extent = default)
         => new Picture.Pattern(extent.IfNone(Extent), numbers) { Whole = Some(Whole), Seconds = seconds, Stated = new PixelContent.Values() };
 
-    [Description("Colors of a field over this picture")]
-    internal Picture Painted(Field colors, double seconds = 0d)
-        => new Picture.Pattern(Extent, colors) { Whole = Some(Whole), Seconds = seconds }.Converted(ColorEncoding.LinearSrgb, Encoding);
+    [Description("Colors of a field over this picture, softened over a width in pixels. The softer they are, the smaller they are drawn before they are laid back")]
+    internal Picture Painted(Field colors, double seconds = 0d, double softness = 0d) {
+        const int Longest = (int)ShadingTypes.grid_longest_side;
+        (PixelExtent canvas, UnitRect part) = Whole;
+        return new Picture.Pattern(Extent, softness > 1d ? Softened() : colors) { Whole = Some((canvas, part)), Seconds = seconds }.Converted(ColorEncoding.LinearSrgb, Encoding);
+
+        Field Softened() {
+            double step = double.Max(1d, softness / 16d);
+            Vector2 whole = canvas.Point(Vector2.One);
+            Vector2 margin = new Vector2((float)(1.3d * softness + 2d)) / whole;
+            UnitRect around = new(UnitPoint.Clamped(part.Low.Vector - margin), UnitPoint.Clamped(part.High.Vector + margin));
+            Vector2 size = Vector2.Clamp((around.High.Vector - around.Low.Vector) * whole / (float)step, Vector2.One, new Vector2(Longest));
+            Picture drawn = new Picture.Pattern(PixelExtent.Validated((int)float.Ceiling(size.X), (int)float.Ceiling(size.Y)).ThrowIfFail(), colors) { Whole = Some((canvas, around)), Seconds = seconds };
+            return Patterns.Field.Of(new Picture.Filtered(drawn, new ImageFilter.Gaussian(double.Sqrt((softness * softness - step * step) / 12d) / step, WrapMode.Clamp)), Sampling.Cubic, area: around);
+        }
+    }
 
     [Description("A step done on this picture made so many times smaller each way, under the fine detail the picture had. The step is handed what makes any picture as small")]
     internal Fin<Picture> Smaller(Picture input, int times, Func<Func<Picture, Picture>, Picture> step)
@@ -309,6 +320,10 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Picture Diffused(Picture layer, Picture input, Option<ShortSideLength> radius)
         => radius.Fold(layer, (held, reach) => held.Times(new Picture.Filtered(input.Straight, new ImageFilter.Gaussian(reach.Pixels(Canvas) / 3d, WrapMode.Clamp))));
 
+    [Description("How far a layer gathers the light around it, 0 where it keeps its own")]
+    internal Option<EffectReach> Diffusing(Option<ShortSideLength> radius)
+        => radius.Match(Some: reach => Reads.Bind(reads => reads(new ImageFilter.Gaussian(reach.Pixels(Canvas) / 3d, WrapMode.Clamp)).ToOption()), None: static () => new EffectReach(0));
+
     // --- [COLORS]
 
     public EffectContext Shown(DisplayDevice display)
@@ -316,8 +331,13 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     public SignalLight Encoded(Unicolour color) => new(Working.Linear(color), Signal.Encode);
 
-    [Description("Transfer from light to the code values a codec or a damaged signal works on")]
-    public Transfer Codes => DisplayReferred ? new Transfer.Linear() : Display.Encoding.Transfer;
+    [Description("Transfer from light to the code values a codec or a damaged signal works on. Linear where the picture holds those already")]
+    public Transfer Codes
+        => (DisplayReferred, Signal, Display.Encoding.Transfer) switch {
+            (true, not Transfer.Linear, _) => new Transfer.Linear(),
+            (_, _, Transfer.Linear) => Transfer.Gamma.Srgb,
+            (_, _, var shown) => shown,
+        };
 
     [Description("A picture sent through a step that takes and gives light, or code values where the picture holds those")]
     internal Fin<Picture> Transmitted(Picture input, Func<Picture, Fin<Picture>> step) => DisplayReferred ? step(input) : step(Decoded(input)).Map(sent => Encoded(sent));

@@ -114,7 +114,7 @@ public sealed class CodecTests {
     [Fact]
     public void AnUnsignedChoiceAboveTheSignedRangeKeepsItsExactOrdinal()
         => Assert.Equal(9_223_372_036_854_775_808m, Assert.IsType<FilterValue.Choice>(
-            Assert.IsType<Filter<Flagged>.Compare>(Filter.Compare(static (Flagged row) => row.Mask, Wide.Top)).Value).Ordinal);
+            Assert.IsType<Filter<Flagged>.Compare>(Filter.Of(static (Flagged row) => row.Mask == Wide.Top)).Value.Value).Ordinal);
 
     [Fact]
     public void AnIndexCountedFromTheEndCannotTurnIntoAnAbsolutePosition()

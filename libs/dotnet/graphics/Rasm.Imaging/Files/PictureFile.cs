@@ -209,7 +209,7 @@ public closed record PictureFile {
         ImageReading asked = reading ?? new();
         return from content in Open(file, image => image.Pixels(asked).Map(static pixels => pixels.Content))
                from key in IO.lift(() => file.Digest(asked))
-               select (Picture)new Picture.Image(new ImageSource.Deferred(key, content,
+               select (Picture)new Picture.Image(new PixelSource.Deferred(key, content,
                    IO.lift(() => Fault.Unless(file.Digest(asked) == key, ImagingReason.Mismatch, file.Name)).Bind(_ => Streamed(file, asked))));
     }
 

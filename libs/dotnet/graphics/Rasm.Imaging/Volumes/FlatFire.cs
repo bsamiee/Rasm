@@ -67,8 +67,8 @@ public sealed record FlatFire : IEffect<FlatFire> {
            let frame = context.Frame(Placement)
            from within in new DistanceField.Inverted(Flames.Fold((DistanceField)new DistanceField.Empty(), (held, flame) => new DistanceField.Joined(held, Plume(flame), ShapeOperation.Union, 0f)))
                .Drawn(Placement, context.Canvas)
-           let heat = context.Drawn(within.Through(FieldAnswer.Curved(
-               static share => share * share, float.Max(0.32f * Flames.Map(flame => Share(flame.Flame.Width)).Fold(0f, float.Max), 1f / context.Canvas.ShortSide))))
+           let heat = context.Drawn(within.Through(
+               static share => share * share, float.Max(0.32f * Flames.Map(flame => Share(flame.Flame.Width)).Fold(0f, float.Max), 1f / context.Canvas.ShortSide)))
            let behind = Shimmer.Filter(static air => !air.Idle).Fold(input, (held, air) => held.Through(new Warp(new WarpMap.Drawn(
                air, context.Seeded(air.Seed), air.Noise.Animated ? air.Clock.At(context).Held.TotalSeconds : 0d) { Share = new VaryingNumber(1f, Coverage: Some(heat)) }) { Sampler = air.Sampler }))
            from colors in Colors.Traverse(context.Ramp).As()

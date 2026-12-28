@@ -479,13 +479,13 @@ public sealed class PixelFrame {
     }
 }
 
-public closed record ImageSource {
-    public sealed record Frame(PixelFrame Data) : ImageSource;
+public closed record PixelSource {
+    public sealed record Frame(PixelFrame Data) : PixelSource;
 
-    public sealed record Held(IGpuResource Resource, PixelContent Content) : ImageSource;
+    public sealed record Held(IGpuResource Resource, PixelContent Content) : PixelSource;
 
     [Description("Pixels known by a key, opened once a picture of them is drawn and read a band at a time. Equal keys hold equal pixels. What they are read from closes with the scope they are opened in")]
-    public sealed record Deferred(UInt128 Key, PixelContent Content, IO<PixelStream> Opened) : ImageSource;
+    public sealed record Deferred(UInt128 Key, PixelContent Content, IO<PixelStream> Opened) : PixelSource;
 }
 
 public sealed record LevelRange(float Low, float High);

@@ -150,7 +150,7 @@ internal closed record PointerCapture {
                    let trail = owner.Interaction.RecordsTrail
                    let press = Pressing(mount, pointer) with {
                        RecordsTrail = trail,
-                       Trail = trail ? [new StrokePoint(pointer.At, now) { Stylus = pointer.Stylus }] : [],
+                       Trail = trail ? [new PointerPoint(pointer.At, now) { Stylus = pointer.Stylus }] : [],
                    }
                    let aim = new HitTarget(tree, owner with { Interaction = mount.Keys.Editing(owner) }, over)
                    let held = owner.Interaction is Interaction.Press button ? button.Held : Option<Func<bool, IO<Unit>>>.None

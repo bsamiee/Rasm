@@ -76,26 +76,13 @@ internal static class ShellWriter {
             }
             """;
 
-    internal static (string? Mirror, string Argument) Input(IParameterSymbol parameter, ISymbol member, string name) {
-        string access = Spelling.Identifier(member.Name);
-        return member switch {
-            IMethodSymbol reader when parameter.Type.SpecialType is SpecialType.System_Delegate => (
-                $"    private delegate {Spelling.Name(reader.ReturnType)} {name}({string.Join(", ", reader.Parameters.Select(static input => input.ToDisplayString(Spelling.Signature)))});\n",
-                $"new {name}({access})"),
-            IPropertySymbol when parameter.Type.TypeKind is TypeKind.Delegate => (null, $"() => {access}"),
-            _ => (null, access),
-        };
-    }
-
-    internal static string Derived(
-        IMethodSymbol method, string context, string property, string field, ImmutableArray<string> overrides, IEnumerable<(string? Mirror, string Argument)> arguments) {
-        ImmutableArray<(string? Mirror, string Argument)> inputs = [.. arguments];
+    internal static string Derived(IMethodSymbol method, string context, string property, string field, ImmutableArray<string> overrides) {
         string className = Spelling.Identifier(method.Name);
         string result = Spelling.Name(method.ReturnType);
-        string bind = $"{context}.Bind<{Spelling.Delegate(method)}>({Literal(method.Name)})({string.Join(", ", inputs.Select(static input => input.Argument).Prepend("this"))})";
+        string bind = $"{context}.Bind<{Spelling.Delegate(method)}>({Literal(method.Name)})(this)";
         return $$"""
             public sealed class {{className}} : {{Spelling.Name(method.Parameters[0].Type)}} {
-            {{string.Concat(inputs.Select(static input => input.Mirror))}}    private System.Lazy<{{result}}>? {{field}};
+                private System.Lazy<{{result}}>? {{field}};
 
                 public {{className}}() => _ = {{property}};
 

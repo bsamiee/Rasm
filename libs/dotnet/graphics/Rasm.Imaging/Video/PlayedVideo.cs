@@ -147,16 +147,17 @@ public sealed record PlayedVideo : IEffect<PlayedVideo>, IDomains<PlayedVideo> {
         }
     }
 
-    [Description("One frame of the whole picture on its way, to be drawn in the window of another context")]
+    [Description("One frame of the whole picture on its way, to be drawn in the window of another context. What it hands on has the size of the whole view, so one on the way to another shows a single pixel")]
     private Fin<PlayedFrame> Frame(Picture input, EffectContext context, EffectContext drawn) {
         ColorEncoding light = ColorEncoding.LinearSrgb;
         (NodaTime.Duration time, NodaTime.Duration held, _) = Clock.At(context);
         return from drives in Drives.Traverse(Playing).As()
                from wall in Wall.Traverse(Opened).As()
                from tile in Tile.Traverse(Opened).As()
+               from least in PixelExtent.Validated(1, 1)
                select new PlayedFrame(this with { Display = Display.Map(display => Fitted ? Shaped(display) : display) }, input.Converted(context.Encoding, light)) {
                    Time = time, Held = held, Runs = Clock.Pace is not 0f && context.Time.IsSome,
-                   Later = Following(context, light), Drives = drives, Wall = wall, Tile = tile, Window = drawn.Window,
+                   Later = Following(context, light), Drives = drives, Wall = wall, Tile = tile, Window = drawn.Window || Some((drawn.Canvas, Point.Empty)), Passing = Some(least),
                };
 
         Display Shaped(Display display)

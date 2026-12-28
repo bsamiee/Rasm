@@ -12,8 +12,8 @@ public closed record HoldMode {
     public sealed record Committed(string Label) : HoldMode;
 }
 
-public sealed record HoldScope(Option<Seq<Guid>> Viewports = default, Option<HoldMode> Mode = default) {
-    public HoldMode EffectiveMode => Mode.IfNone(static () => new HoldMode.Transient());
+public sealed record HoldScope(Option<Seq<Guid>> Viewports = default) {
+    public HoldMode Mode { get; init; } = new HoldMode.Transient();
 }
 
 public sealed record DocumentHold(IO<Unit> Revert, IO<Unit> Release) : Monoid<DocumentHold> {
@@ -32,7 +32,7 @@ public sealed record DocumentHold(IO<Unit> Revert, IO<Unit> Release) : Monoid<Do
         => IO.env.Bind(scope => rows.FoldM(Empty, (held, row) => held.OrRevert(acquire(row).Scoped(Some(scope))).Map(held.Combine)).Uninterrupted);
 
     public static IO<T> Run<T>(RhinoDoc doc, HoldScope scope, IO<DocumentHold> acquire, IO<T> body)
-        => scope.EffectiveMode switch {
+        => scope.Mode switch {
             HoldMode.Transient transient => Histories.PauseRecording(doc, Histories.PauseReplay(Scoped(doc, acquire, body, (live, wasModified, _, hold) =>
                     Calls.Each(Seq(
                         hold.Revert,

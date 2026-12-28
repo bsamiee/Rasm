@@ -3,13 +3,14 @@ using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Shading;
 using UnitsNet;
 
 namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("A lamp that lights smoke, fog, rain and the surfaces of a picture. Its radiance is the light of its face in the values of the picture, linear Rec.709")]
+[Description("A lamp that lights a scene of materials, smoke, fog, rain and the surfaces of a picture. Its radiance is the light of its face in the values of the picture, linear Rec.709")]
 public closed record EffectLamp {
     [Description("So far away that its light comes from one direction, as the sun")]
     public sealed record Distant([property: Description("Direction toward it in the world")] Vector3 Direction, Vector3 Radiance) : EffectLamp {
@@ -23,6 +24,8 @@ public closed record EffectLamp {
         Vector3 Center, [property: Description("Half its width in meters, along the world")] Vector3 Across, [property: Description("Half its height")] Vector3 Up, Vector3 Radiance) : EffectLamp {
         [Description("Cuts its corners into an ellipse")] public bool Round { get; init; }
         [Description("Power of the cosine off its axis. 0 shines evenly, as a softbox does, more gathers the light into a beam"), Range(0d, 1024d), Usual(0d, 16d)] public float Focus { get; init; }
+        [Description("Light at its rim over that in its middle, less 1, at the same power: -0.6 as a softbox fades toward its rim, 0.3 as tubes around a frame"), Range(-1d, 0.5d)] public float Edge { get; init; }
+        [Description("How much its light rises toward the end across points to and falls toward the other, as a share of its mean, at the same power"), Range(-1d, 1d)] public float Fade { get; init; }
     }
 
     public sealed record Tube(Vector3 Start, Vector3 End, UnitsNet.Length Radius, Vector3 Radiance) : EffectLamp;
@@ -34,6 +37,51 @@ public closed record EffectLamp {
         Vector3 radiance = irradiance / (float.Pi * sine * sine);
         return place.W > 0f ? new Sphere(place.AsVector3(), UnitsNet.Length.FromMeters(sine), radiance) : new Distant(place.AsVector3(), radiance) { Radius = Angle.FromRadians(half) };
     }
+
+    [Description("A face of a width and a height that stands at one place and shines at another, upright under +z unless another direction is given")]
+    public static Face Aimed(Vector3 from, Vector3 at, Vector2 size, Vector3 radiance, Vector3 up = default) {
+        Vector3 facing = Vector3.Normalize(at - from);
+        Vector3 upright = Seq(up == default ? Vector3.UnitZ : Vector3.Normalize(up), Vector3.UnitY).Find(axis => float.Abs(Vector3.Dot(axis, facing)) < 0.999f).IfNone(Vector3.UnitX);
+        Vector3 right = Vector3.Normalize(Vector3.Cross(upright, facing));
+        return new(from, 0.5f * size.X * right, 0.5f * size.Y * Vector3.Cross(facing, right), radiance);
+    }
+
+    [Description("The lamp carried by a frame that turns and moves it and sizes it alike along every axis. One so far away only turns")]
+    public EffectLamp Placed(Matrix4x4 frame) {
+        return this switch {
+            Distant sun => sun with { Direction = Vector3.TransformNormal(sun.Direction, frame) },
+            Sphere globe => globe with { Center = Vector3.Transform(globe.Center, frame), Radius = Sized(globe.Radius) },
+            Face face => face with { Center = Vector3.Transform(face.Center, frame), Across = Vector3.TransformNormal(face.Across, frame), Up = Vector3.TransformNormal(face.Up, frame) },
+            Tube tube => tube with { Start = Vector3.Transform(tube.Start, frame), End = Vector3.Transform(tube.End, frame), Radius = Sized(tube.Radius) },
+        };
+
+        UnitsNet.Length Sized(UnitsNet.Length side) => UnitsNet.Length.FromMeters(Vector3.TransformNormal(Vector3.UnitX, frame).Length() * (float)side.Meters);
+    }
+
+    // --- [RECORD]
+
+    public static EffectLamp Of(metal_light light)
+        => light.shape switch {
+            metal_light_shape.distant => new Distant(light.center, light.radiance) { Radius = Angle.FromRadians(light.angular_radius) },
+            metal_light_shape.sphere => new Sphere(light.center, UnitsNet.Length.FromMeters(light.across.Length()), light.radiance),
+            metal_light_shape.tube => new Tube(light.center - light.across, light.center + light.across, UnitsNet.Length.FromMeters(light.up.Length()), light.radiance),
+            _ => new Face(light.center, light.across, light.up, light.radiance) { Round = light.shape is metal_light_shape.ellipse, Focus = light.focus, Edge = light.edge, Fade = light.fade },
+        };
+
+    [Description("The lamp as every shader of the library reads one")]
+    public metal_light Parameters()
+        => this switch {
+            Distant sun => new() { shape = metal_light_shape.distant, center = Vector3.Normalize(sun.Direction), angular_radius = (float)sun.Radius.Radians, radiance = sun.Radiance },
+            Sphere globe => new() { shape = metal_light_shape.sphere, center = globe.Center, across = (float)globe.Radius.Meters * Vector3.UnitX, radiance = globe.Radiance },
+            Face face => new() {
+                shape = face.Round ? metal_light_shape.ellipse : metal_light_shape.rectangle, center = face.Center, across = face.Across, up = face.Up,
+                focus = face.Focus, edge = face.Edge, fade = face.Fade, radiance = face.Radiance,
+            },
+            Tube { End: var end, Start: var start } tube => new() {
+                shape = metal_light_shape.tube, center = (start + end) / 2f, across = (end - start) / 2f, radiance = tube.Radiance,
+                up = (float)tube.Radius.Meters * Vector3.Normalize(Vector3.Cross(end - start, float.Abs(end.Y - start.Y) < 0.9f * Vector3.Distance(start, end) ? Vector3.UnitY : Vector3.UnitX)),
+            },
+        };
 
     [Description("Its middle in the world, or with a last number of 0 the direction toward it")]
     internal Vector4 Middle

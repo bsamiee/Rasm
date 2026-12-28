@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -120,9 +122,21 @@ public sealed class Preference<T> where T : notnull {
             None: () => layers);
 }
 
+[Description("A setting that stands for one member of a larger value")]
+public sealed record PreferenceMember<TState> {
+    internal PreferenceMember(Key key, Func<TState, IO<TState>> recall, Func<TState, IO<IO<Unit>>> keep, HostEvent<Unit> changed) => (Key, Recall, Keep, Changed) = (key, recall, keep, changed);
+
+    public Key Key { get; }
+    internal Func<TState, IO<TState>> Recall { get; }
+    internal Func<TState, IO<IO<Unit>>> Keep { get; }
+    internal HostEvent<Unit> Changed { get; }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Preference {
+    private const string Version = "$version";
+    private const string Contents = "$value";
 
     // --- [SOURCES]
 
@@ -162,17 +176,31 @@ public static class Preference {
     public static Preference<Option<T>> Stored<T>(PreferenceSource source, Key key) where T : notnull => Open<T>(source, key.Identifier, None, None);
 
     public static Preference<TState> Of<TState>(PreferenceSource source, Seq<Property<TState>> properties, TState fallback) where TState : notnull {
-        Seq<Member<TState>> members = properties
-            .Choose(property => property.Open(new Opener<TState>(source, property, fallback))).Strict();
-        return new(
-            members.FoldM(fallback, static (state, member) => member.Recall(state) | @catch(static error => !error.IsCancellation, _ => IO.pure(state))),
-            state => Swap(members.Map(member => member.Keep(state))).Map(unit),
-            Monoid.combine(members.Map(static member => member.Changed)),
-            fallback: Some(fallback),
-            refused: Some(Calls.Each(members.Map(member => member.Recall(fallback).Map(static _ => Seq<(Key Setting, Error Reason)>())
-                | @catch(static error => !error.IsCancellation, error => IO.pure(Seq((Setting: member.Key, Reason: error))))))
-                .Map(static refused => refused.Flatten().Strict())));
+        Preference<TState> joined = Joined(fallback, properties.Choose(property => property.Open(new Opener<TState>(source, property, fallback))).Strict());
+        return new(joined.Read, joined.Store, joined.Signal, fallback: Some(fallback), refused: Some(joined.Refused));
     }
+
+    [Description("One value of settings kept apart, each under a member of it. A setting that cannot be read leaves its member as it starts")]
+    public static Preference<TState> Joined<TState>(TState start, params Seq<PreferenceMember<TState>> members) where TState : notnull {
+        IO<(TState State, Seq<(Key Setting, Error Reason)> Refused)> recalled = members.FoldM((State: start, Refused: Seq<(Key Setting, Error Reason)>()), static (held, member) =>
+            member.Recall(held.State).Map(state => (state, held.Refused))
+                | @catch(static error => !error.IsCancellation, error => IO.pure((held.State, held.Refused.Add((member.Key, error))))));
+        return new(
+            recalled.Map(static held => held.State),
+            state => Swap(members.Map(member => member.Keep(state))).Map(unit),
+            Monoid.combine(members.Map(static member => member.Changed)).PerTurn().Signal(),
+            refused: Some(recalled.Map(static held => held.Refused)));
+    }
+
+    public static PreferenceMember<TState> Member<TState, T>(Expression<Func<TState, T>> member, Preference<T> stored) where TState : notnull where T : notnull
+        => Member(Property.Of(member), stored);
+
+    public static PreferenceMember<TState> Member<TState, T>(Property<TState, T> member, Preference<T> stored) where TState : notnull where T : notnull
+        => new(
+            member.Key,
+            state => stored.Read.Bind(value => IO.lift(member.Write.ToFin(Fault.Of(RhinoReason.Unwritable, member.Key)).Bind(write => write(state, value)))),
+            state => member.Read(state).Match(Some: stored.Swap, None: static () => IO.pure(unitIO)),
+            stored.Signal);
 
     public static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write, Option<HostEvent<Unit>> changed = default, Option<Func<T, T, bool>> same = default) where T : notnull
         => changed.Match(
@@ -216,13 +244,30 @@ public static class Preference {
                           select (read.State, read.Refused),
             None: () => RhinoJson.Decoded(name, () => node.Deserialize<T>(RhinoJson.Options)).Map(static held => (State: held, Refused: Seq<(Key Setting, Error Reason)>()))));
 
-    [Description("A value as text, beside the names of a newer version in the text it takes the place of")]
+    [Description("A value as text that states its version, beside the names of a newer version in the text it takes the place of")]
     internal static string Encoded<T>(string name, T held, Option<string> stored, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
-        => RhinoJson.Options.Stored(held, stored.Bind(text => Migrated(name, text, migrations).ToOption())
-            .Map(node => RhinoJson.Options.Restored(node, held).Unknown).IfNone(static () => []))?.ToJsonString(RhinoJson.Options) ?? "null";
+        => Versioned(RhinoJson.Options.Stored(held, stored.Bind(text => Migrated(name, text, migrations).ToOption())
+            .Map(node => RhinoJson.Options.Restored(node, held).Unknown).IfNone(static () => [])), migrations.Count + 1)?.ToJsonString(RhinoJson.Options) ?? "null";
 
+    private static JsonNode? Versioned(JsonNode? node, int version)
+        => version is 1 ? node : new JsonObject([
+            KeyValuePair.Create<string, JsonNode?>(Version, version),
+            .. node is JsonObject record ? record.Select(static entry => KeyValuePair.Create(entry.Key, entry.Value?.DeepClone())) : [KeyValuePair.Create(Contents, node)],
+        ]);
+
+    [Description("The text of an earlier version, taken through each step that followed it. Text that states no version comes from before the first step")]
     private static Fin<JsonNode> Migrated(string name, string text, Seq<Func<JsonNode, Fin<JsonNode>>> migrations)
-        => RhinoJson.Decoded(name, () => JsonNode.Parse(text)).Bind(node => migrations.FoldM(node, static (current, step) => step(current)).As());
+        => RhinoJson.Decoded(name, () => JsonNode.Parse(text)).BindFail(Fin<JsonNode> (error) => migrations.IsEmpty ? error : JsonValue.Create(text))
+            .Bind(node => RhinoJson.Decoded(name, () => Opened(node)))
+            .Bind(stated => Raised(stated.Node, stated.Version, migrations));
+
+    internal static Fin<JsonNode> Raised(JsonNode node, int version, Seq<Func<JsonNode, Fin<JsonNode>>> migrations)
+        => migrations.Skip(version - 1).FoldM(node, static (current, step) => step(current)).As();
+
+    private static (JsonNode Node, int Version) Opened(JsonNode node) {
+        int version = (node as JsonObject)?[Version]?.GetValue<int>() ?? 1;
+        return (node is JsonObject stated && stated.Remove(Version) && stated[Contents] is { } inner && stated.Remove(Contents) ? inner : node, version);
+    }
 
     // --- [STORES]
 
@@ -230,6 +275,7 @@ public static class Preference {
         PreferenceSource source, string name, Option<T> fallback, Option<Func<T, bool>> rule, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull {
         return source switch {
             SettingsNode node => node.Stored(name, fallback, rule, migrations),
+            DictionaryOwner owner when !migrations.IsEmpty => Decoding(Open<string>(owner, name, None, None)),
             DictionaryOwner owner => Of(
                 owner.Read.Bind(dictionary => IO.lift(dictionary.Find<T>(name))),
                 value => owner.Edit(dictionary => value.Match(
@@ -247,24 +293,22 @@ public static class Preference {
                 value => text.Read.Bind(stored => text.Store(
                     from held in value
                     let kept = Encoded(name, held, stored, migrations)
-                    where !fallback.Exists(rest => Same(rest, held)) || !string.Equals(kept, Encoded(name, held, None), StringComparison.Ordinal)
+                    where !fallback.Exists(rest => Same(rest, held)) || !string.Equals(kept, Encoded(name, held, None, migrations), StringComparison.Ordinal)
                     select kept)),
                 text.Signal,
                 refused: Some(read.Map(static held => held.Map(static found => found.Refused).IfNone([]))));
         }
     }
 
-    private sealed record Member<TState>(Key Key, Func<TState, IO<TState>> Recall, Func<TState, IO<IO<Unit>>> Keep, HostEvent<Unit> Changed);
-
-    private sealed record Opener<TState>(PreferenceSource Source, Property<TState> Property, TState Fallback) : IShapeReader<Option<Member<TState>>> where TState : notnull {
-        public Option<Member<TState>> Read<T>() where T : notnull
+    private sealed record Opener<TState>(PreferenceSource Source, Property<TState> Property, TState Fallback) : IShapeReader<Option<PreferenceMember<TState>>> where TState : notnull {
+        public Option<PreferenceMember<TState>> Read<T>() where T : notnull
             => from typed in Conversions.Cast<Property<TState, T>>(Property).ToOption()
-               from write in typed.Write
+               where typed.Settable
                from rest in typed.Read(Fallback)
                let stored = Of(Source, typed.Key, rest)
-               select new Member<TState>(
+               select new PreferenceMember<TState>(
                    typed.Key,
-                   state => stored.Read.Bind(value => IO.lift(write(state, value))),
+                   state => stored.Read.Bind(value => IO.lift(typed.Written(state, value))),
                    state => typed.Read(state).Match(
                        Some: value => (stored.Read.Map(static _ => true) | @catch(static error => !error.IsCancellation, static _ => IO.pure(false)))
                            .Bind(readable => readable ? stored.Swap(value) : Exchange(stored.Store(value), unitIO)),

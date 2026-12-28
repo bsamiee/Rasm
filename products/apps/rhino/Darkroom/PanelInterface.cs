@@ -85,8 +85,8 @@ internal static class PanelInterface {
     internal static Fin<Guid> IdOf(Key key) => key is Key.Named { Name: var name } && Guid.TryParseExact(name, "D", out Guid id) ? id : Fault.Of(FinishingReason.Missing, key);
 
     private static IO<Unit> OpenMaterials(RhinoDoc document, CultureInfo culture)
-        => IO.lift(static () => InstalledPlugIns.Identity(Materials).ToOption()).OnMainThread.Bind(plugIn => plugIn.Match(
-            Some: id => InstalledPlugIns.Load(id)
+        => InstalledPlugIns.Find(Materials).Bind(plugIn => plugIn.Match(
+            Some: info => InstalledPlugIns.Load(info.Id)
                 .Bind(_ => new Macro(Materials, []).Completed(document)),
             None: () => Contents.ShowMaterials(document)
                 >> Notify(document, Wording.Write(culture, "Picture.InstallMaterials", ("package", Materials)))));

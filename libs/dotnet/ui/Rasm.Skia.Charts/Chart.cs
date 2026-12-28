@@ -72,9 +72,9 @@ public sealed partial class Stacking {
     }
 }
 
-public readonly union ChartTool(Interaction, Brush, Measurement, ImageMark, Bound<Vector2>);
+public readonly union ChartTool(Interaction, Brush, MeasuredPath, ImageMark, Bound<Vector2>);
 
-public sealed record Measurement(Bound<Seq<Vector2>> Points) {
+public sealed record MeasuredPath(Bound<Seq<Vector2>> Points) {
     public bool Closed { get; init; }
 }
 
@@ -130,7 +130,6 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
     // --- [TOOLS]
 
     public Seq<ChartTool> Tools { get; init; }
-    public Option<Factor> Fine { get; init; }
     public Option<PlotChannel> Channel { get; init; }
     public Option<Bound<Option<LinkedCursor>>> Cursor { get; init; }
     public Option<Bound<Option<(AxisRange Range, PlotChannel Channel)>>> Range { get; init; }

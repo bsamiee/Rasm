@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
@@ -59,23 +60,11 @@ public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem D
 
     // --- [STORAGE]
 
-    public static IO<(bool Earth, bool Model)> Located(RhinoDoc doc)
-        => use(() => doc.EarthAnchorPoint).Map(static anchor => (anchor.EarthLocationIsSet(), anchor.ModelLocationIsSet())).Bracket().OnMainThread;
+    public static IO<Option<EarthAnchor>> Read(RhinoDoc doc) => Read(doc, Held);
 
-    public static IO<Option<EarthAnchor>> Read(RhinoDoc doc) => EarthAnchors.Read(doc, Of);
-
-    public static IO<Option<(Plane Frame, Vector3d North)>> ReadPlane(RhinoDoc doc)
-        => EarthAnchors.Read(doc, static placed => {
-            Plane frame = placed.GetEarthAnchorPlane(out Vector3d north);
-            return Fault.Unless(frame.IsValid && north.IsValid, RhinoReason.Invalid, (frame, north)).Map(_ => (frame, north));
-        });
-
-    public static IO<Option<(Angle Heading, Angle Tilt, Angle Roll)>> ReadKmlOrientation(RhinoDoc doc)
-        => EarthAnchors.Read(doc, static placed => (
-            Quantities.TryExact(placed.KMLOrientationHeadingAngleRadians).Map(Angle.FromRadians),
-            Quantities.TryExact(placed.KMLOrientationTiltAngleRadians).Map(Angle.FromRadians),
-            Quantities.TryExact(placed.KMLOrientationRollAngleRadians).Map(Angle.FromRadians))
-            .Apply(static (heading, tilt, roll) => (heading, tilt, roll)).As());
+    [Description("Reads Rhino's own anchor of a model that has its place on the earth, for the plane, the orientation in KML or whatever else it answers")]
+    public static IO<Option<T>> Read<T>(RhinoDoc doc, Func<EarthAnchorPoint, Fin<T>> read)
+        => use(() => doc.EarthAnchorPoint).Bind(anchor => IO.lift(() => Placed(anchor, read))).Bracket().OnMainThread;
 
     public IO<Unit> Write(RhinoDoc doc)
         => (from anchor in use(() => doc.EarthAnchorPoint)
@@ -89,7 +78,12 @@ public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem D
                 UndoRecords.Write(doc, "Change Earth Anchor Point", IO.pure(held), value => value.Write(doc), wanted)).As()
             select written).Bracket().OnMainThread;
 
-    internal static Fin<EarthAnchor> Of(EarthAnchorPoint anchor)
+    public static Fin<Option<EarthAnchor>> Of(EarthAnchorPoint anchor) => Placed(anchor, Held);
+
+    internal static Fin<Option<T>> Placed<T>(EarthAnchorPoint anchor, Func<EarthAnchorPoint, Fin<T>> read)
+        => Conversions.Present(anchor.EarthLocationIsSet() && anchor.ModelLocationIsSet(), anchor).Traverse(read).As();
+
+    private static Fin<EarthAnchor> Held(EarthAnchorPoint anchor)
         => EarthLocation.From(anchor.EarthBasepointLatitude, anchor.EarthBasepointLongitude, anchor.EarthBasepointElevation)
             .Map(location => new EarthAnchor(location, anchor.EarthBasepointElevationCoordinateSystem, anchor.GetModelCompass()) {
                 Name = anchor.Name, Description = anchor.Description,
@@ -118,9 +112,9 @@ public sealed record Georeference {
     private Georeference(Transform modelToEarth, Transform earthToModel, EarthCoordinateSystem datum)
         => (ModelToEarth, EarthToModel, Datum) = (modelToEarth, earthToModel, datum);
 
-    public static IO<Option<Georeference>> Read(RhinoDoc doc) => EarthAnchors.Read(doc, placed => Projected(placed, doc.ModelUnits));
+    public static IO<Option<Georeference>> Read(RhinoDoc doc) => EarthAnchor.Read(doc, placed => Projected(placed, doc.ModelUnits));
 
-    public static Fin<Option<Georeference>> Of(EarthAnchorPoint anchor, LengthUnit unit) => anchor.Placed.Traverse(placed => Projected(placed, unit)).As();
+    public static Fin<Option<Georeference>> Of(EarthAnchorPoint anchor, LengthUnit unit) => EarthAnchor.Placed(anchor, placed => Projected(placed, unit));
 
     private static Fin<Georeference> Projected(EarthAnchorPoint placed, LengthUnit unit) {
         Transform projection = placed.GetModelToEarthTransform(unit) with { M30 = 0d, M31 = 0d, M32 = 0d, M33 = 1d };
@@ -143,15 +137,4 @@ public sealed record Georeference {
     }
 
     public Point3d ToModel(EarthLocation location) => EarthToModel * location.Point;
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class EarthAnchors {
-    internal static IO<Option<T>> Read<T>(RhinoDoc doc, Func<EarthAnchorPoint, Fin<T>> read)
-        => use(() => doc.EarthAnchorPoint).Bind(anchor => IO.lift(() => anchor.Placed.Traverse(read).As())).Bracket().OnMainThread;
-
-    extension(EarthAnchorPoint anchor) {
-        public Option<EarthAnchorPoint> Placed => Conversions.Present(anchor.EarthLocationIsSet() && anchor.ModelLocationIsSet(), anchor);
-    }
 }

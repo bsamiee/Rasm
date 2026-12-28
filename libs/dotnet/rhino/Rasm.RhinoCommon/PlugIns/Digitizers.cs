@@ -8,11 +8,21 @@ namespace Rasm.RhinoCommon.PlugIns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record DigitizerDefinition : IPlugInDefinition {
-    public required PlugInDefinition PlugIn { get; init; }
+public sealed record DigitizerDefinition : PlugInDefinition {
     public required UnitSystem Units { get; init; }
     public required double PointTolerance { get; init; }
     public required Func<Func<DigitizerSample, IO<Unit>>, IO<IO<Unit>>> Enable { get; init; }
+
+    internal Func<bool, bool> Enabling(DigitizerPlugIn host, HostSession owner) {
+        Ref<Option<Owned<Unit>>> device = Ref(Option<Owned<Unit>>.None);
+        IO<Unit> opened = IO.lift((
+                Fault.Unless(PointTolerance is > 0 and < double.PositiveInfinity, RhinoReason.OutOfRange, PointTolerance),
+                Conversions.Known(Units).Bind(static units => Fault.Unless(units is not UnitSystem.Unset, RhinoReason.Invalid, units)))
+            .Apply(static (_, _) => unit).As())
+            >> Scopes.Clear(device)
+            >> Scopes.Replace(device, Scopes.Acquired(Enable(sample => sample.Send(host)), static disable => disable).Map(unit));
+        return enable => owner.Run((enable ? opened : Scopes.Clear(device)).Scoped().OnMainThread, $"{nameof(DigitizerPlugIn)}.{nameof(Enable)}").IsSucc;
+    }
 }
 
 public sealed record DigitizerSample(Either<Point3d, Ray3d> At, MouseButton Button, bool Shift, bool Control) {
@@ -22,28 +32,4 @@ public sealed record DigitizerSample(Either<Point3d, Ray3d> At, MouseButton Butt
                 >> IO.lift(() => host.SendPoint(point, Button, Shift, Control)).OnMainThread,
             Right: ray => IO.lift(Fault.Unless(ray.Position.IsValid && ray.Direction.IsValid && !ray.Direction.IsZero, RhinoReason.Invalid, ray))
                 >> IO.lift(() => host.SendRay(ray, Button, Shift, Control)).OnMainThread);
-}
-
-public sealed class DigitizerBody {
-    private readonly Ref<Option<Owned<Unit>>> _device = Ref(Option<Owned<Unit>>.None);
-    private readonly DigitizerDefinition _definition;
-    private readonly DigitizerPlugIn _host;
-    private readonly HostSession _owner;
-
-    internal DigitizerBody(DigitizerDefinition definition, DigitizerPlugIn host, HostSession owner) => (_definition, _host, _owner) = (definition, host, owner);
-
-    public UnitSystem DigitizerUnitSystem => _definition.Units;
-
-    public double PointTolerance => _definition.PointTolerance;
-
-    public bool EnableDigitizer(bool enable)
-        => _owner.Run((enable
-            ? IO.lift((
-                    Fault.Unless(PointTolerance is > 0 and < double.PositiveInfinity, RhinoReason.OutOfRange, PointTolerance),
-                    Conversions.Known(DigitizerUnitSystem).Bind(static units => Fault.Unless(units is not UnitSystem.Unset, RhinoReason.Invalid, units)))
-                .Apply(static (_, _) => unit).As())
-              >> Scopes.Clear(_device)
-              >> Scopes.Replace(_device, Scopes.Acquired(_definition.Enable(sample => sample.Send(_host)), static disable => disable).Map(unit))
-            : Scopes.Clear(_device)).Scoped().OnMainThread,
-            $"{nameof(DigitizerPlugIn)}.{nameof(EnableDigitizer)}").IsSucc;
 }

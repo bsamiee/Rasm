@@ -29,7 +29,7 @@ public closed record Printing : ProceduralField {
 
     [Description("Directions rows run along, averaged over so many pixels: those of strokes, then of a surface, then of a normal map, and of the picture where none of them leads. None crosses an outline")]
     public sealed record Form(Picture Picture, float Smoothing) : Printing {
-        public Seq<BrushStroke> Strokes { get; init; }
+        public Seq<LiquifyStroke> Strokes { get; init; }
         public Option<Picture> Positions { get; init; }
         public Option<Picture> Normals { get; init; }
         public Option<Picture> Outlines { get; init; }

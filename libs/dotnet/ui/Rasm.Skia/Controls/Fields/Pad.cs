@@ -19,8 +19,6 @@ namespace Rasm.Skia.Controls.Fields;
 public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
     public ControlKind Kind { get; init; } = ControlKind.Pad;
     public Seq<View> Behind { get; init; }
-    public Option<Factor> Fine { get; init; }
-    public bool Snaps { get; init; }
     public Option<double> Neutral { get; init; }
     [Description("Places a point catches on. Unstated, the middle of the pad")]
     public Option<Seq<Vector2>> Detents { get; init; }
@@ -35,7 +33,7 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
             Bound<UnitPoint> point => Draw(point, Grips.Point.OnLattice(), PlotPlane.Cartesian.Unit, [UnitPoint.Center.Vector]),
             Bound<UnitLine> line => Draw(line, Grips.Line.OnLattice(), PlotPlane.Cartesian.Unit, []),
             Bound<UnitRect> rect => Draw(rect, Grips.Rect(None).OnLattice(), PlotPlane.Cartesian.Unit, []),
-            _ => Value.Measured(context.Format).Match(Some: held => Numeric(held with { Fine = Fine, Neutral = Neutral }), None: () => new Readout<T>(Value).Build(context)),
+            _ => Value.Measured(context.Format).Match(Some: held => Numeric(held with { Fine = context.Style<DragStyle>().Fine, Neutral = Neutral }), None: () => new Readout<T>(Value).Build(context)),
         };
         return (shown with {
             Width = Sizing.Fill,
@@ -46,7 +44,7 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
         }).Showing(Value);
 
         View Draw<TValue>(Bound<TValue> bound, Grips<TValue> grips, PlotPlane plane, Seq<Vector2> detents) where TValue : notnull {
-            Interaction.Drag<TValue> drag = new(bound, grips) { Fine = Fine, Snaps = Snaps, Detents = Detents.IfNone(detents) };
+            Interaction.Drag<TValue> drag = new(bound, grips) { Detents = Detents.IfNone(detents) };
             return (SpokenValue.IsSome ? drag.Speaking(_ => SpokenValue) : drag).Drawn(plane, ground) with {
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit },
             };
@@ -54,8 +52,6 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
 
         View Numeric(Measurement<T> measured) {
             View face = Kind == ControlKind.Sphere ? new Interaction.Drag<T>(Value, Directed(measured.Numbers).OnLattice(24f, 10f)) {
-                Fine = Fine,
-                Snaps = Snaps,
                 Detents = Detents.IfNone(() => Vector2.Zero.Cons(Fraction.Partition(5).Init.Map(static turn => new Vector2(turn, 1f)))),
             }.Speaking(_ => measured.Text).Drawn(PlotPlane.Polar.Unit, ground) : Planar(measured, ground);
             return new Flex(PhysicalAxis.Vertical, measured.Values.ForAll(static numbers => numbers.Count >= 2)
@@ -76,8 +72,6 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
                 return Grips.Numbered(toSeq(Range(0, numbers.Count / 2)).Map(pair => new Vector2(scale.Share(numbers[2 * pair]), scale.Share(numbers[2 * pair + 1]))));
             }, Place);
         return new Interaction.Drag<T>(Value, grips) {
-            Fine = Fine,
-            Snaps = Snaps,
             Detents = Detents.IfNone(() => (from x in marked from y in marked select new Vector2(x.Share, y.Share)).Distinct().Strict()),
             Face = (key, _) => new Layers {
                 Accessibility = (from numbers in measured.Values

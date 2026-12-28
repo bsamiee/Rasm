@@ -233,7 +233,7 @@ public sealed class FrameSource : IRenderedFrame {
         Vector2 half = (new Vector2(size.Width, size.Height) - Vector2.One) / (2f * size.ShortSide);
         return new DistanceField.Inverted(DistanceField.Shape.Box(half)).Drawn(FieldPlacement.Default, size).Map(inside => new Mask(
             MaskOperation.Multiply, MaskKey.Value,
-            Some<Picture>(inside.Through(FieldAnswer.Curved(static share => (1f - float.CosPi(share)) / 2f, (float)feather / size.ShortSide)).Measured(size)), Inverted: false));
+            Some<Picture>(inside.Through(static share => (1f - float.CosPi(share)) / 2f, (float)feather / size.ShortSide).Measured(size)), Inverted: false));
     }
 
     private static IO<PixelFrame> Spliced(PixelFrame prior, PixelFrame patch, Rectangle area, Option<Mask> mask)

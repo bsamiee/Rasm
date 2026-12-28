@@ -79,26 +79,40 @@ public closed record Fog : IEffect<Fog> {
             ? depth.Density.Needs + new EffectNeeds { Guides = [PlaneRole.Depth], Time = depth.Variation is not 0f && depth.Noise.Animated && depth.Clock.Needs.Time }
             : EffectNeeds.None;
 
+    [Description("Fog lies along the ray of each pixel, so a window reads its own pixels, those its density follows and those whose light it gathers")]
+    public Option<EffectReach> Reach(EffectContext context)
+        => from gathered in context.Diffusing(Diffusion)
+           from reach in this is Depth depth && !Clear
+               ? from reads in context.Reads
+                 from place in depth.Density.Follows.Traverse(held => held.Reach(context)).As()
+                 from fog in Lying(depth, new Picture.Frame(), context).ToOption()
+                 from along in reads(fog).ToOption()
+                 select along | place.IfNone(new EffectReach(0))
+               : Some(new EffectReach(0))
+           select reach | gathered;
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => (this switch {
             { Clear: true } => Option<Picture>.None,
             Veil { Color: var color } => context.Associated([context.Working.Linear(color) with { W = Amount }])
                 .Map(texel => Some<Picture>(new Picture.Filtered(texel, new ImageFilter.Scale(context.Extent, Resampling.Nearest)))),
-            Depth depth =>
-                from valid in Fault.Unless(depth.Visibility > UnitsNet.Length.Zero && depth.Density.Value is >= 0f and <= 20f,
-                    ImagingReason.Range, (depth.Visibility, depth.Density.Value))
-                from height in Fault.Unless(depth.ScaleHeight.ForAll(static value => value > UnitsNet.Length.Zero), ImagingReason.Range, depth.ScaleHeight)
-                from sky in Fault.Unless(depth.SunGlow >= 0f && depth.Forward is > -1f and < 1f && (depth.SunGlow is 0f || depth.Sun.LengthSquared() > 0f),
-                    ImagingReason.Range, (depth.SunGlow, depth.Forward, depth.Sun))
-                from camera in context.View
-                from guide in context.Required(PlaneRole.Depth)
-                from density in context.Varied(input, depth.Density)
-                from ramp in context.Ramp(depth.Colors)
-                from colors in Amount is 1f ? ramp : RampTable.From([.. ramp.Samples.Select(sample => sample with { W = sample.W * Amount })], ramp.Offset)
-                let extinction = new Extinction((float)depth.Start.Meters, (float)depth.AttenuationLength, depth.Cutoff.Map(static cutoff => (float)cutoff.Meters))
-                select Some(context.Field(new ProceduralField.Fog(
-                    camera, guide, colors, context.Encoding, depth.Noise, (float)depth.Width.Meters, depth.Variation, depth.Clock.At(context).Held.TotalSeconds, context.Seeded(depth.Seed),
-                    extinction, density, depth.ScaleHeight.Map(static value => (float)value.Meters),
-                    depth.SunGlow is 0f ? Vector3.Zero : Vector3.Normalize(depth.Sun), depth.SunGlow, depth.Forward, depth.Samples))),
+            Depth depth => Lying(depth, input, context).Map(fog => Some(context.Field(fog))),
         }).Map(layer => layer.Map(EffectResult (held) => new EffectResult.Layer(context.Diffused(held, input, Diffusion))));
+
+    private Fin<ProceduralField.Fog> Lying(Depth depth, Picture input, EffectContext context)
+        => from valid in Fault.Unless(depth.Visibility > UnitsNet.Length.Zero && depth.Density.Value is >= 0f and <= 20f,
+               ImagingReason.Range, (depth.Visibility, depth.Density.Value))
+           from height in Fault.Unless(depth.ScaleHeight.ForAll(static value => value > UnitsNet.Length.Zero), ImagingReason.Range, depth.ScaleHeight)
+           from sky in Fault.Unless(depth.SunGlow >= 0f && depth.Forward is > -1f and < 1f && (depth.SunGlow is 0f || depth.Sun.LengthSquared() > 0f),
+               ImagingReason.Range, (depth.SunGlow, depth.Forward, depth.Sun))
+           from camera in context.View
+           from guide in context.Required(PlaneRole.Depth)
+           from density in context.Varied(input, depth.Density)
+           from ramp in context.Ramp(depth.Colors)
+           from colors in Amount is 1f ? ramp : RampTable.From([.. ramp.Samples.Select(sample => sample with { W = sample.W * Amount })], ramp.Offset)
+           let extinction = new Extinction((float)depth.Start.Meters, (float)depth.AttenuationLength, depth.Cutoff.Map(static cutoff => (float)cutoff.Meters))
+           select new ProceduralField.Fog(
+               camera, guide, colors, context.Encoding, depth.Noise, (float)depth.Width.Meters, depth.Variation, depth.Clock.At(context).Held.TotalSeconds, context.Seeded(depth.Seed),
+               extinction, density, depth.ScaleHeight.Map(static value => (float)value.Meters),
+               depth.SunGlow is 0f ? Vector3.Zero : Vector3.Normalize(depth.Sun), depth.SunGlow, depth.Forward, depth.Samples);
 }

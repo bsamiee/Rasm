@@ -124,7 +124,7 @@ internal static class ViewCheck {
 
     private static IO<Unit> Rendered(StudioState state)
         => from rendered in new RenderJob().Run(state.Document, static _ => unitIO)
-           from darkroom in InstalledPlugIns.Exists(s_darkroom)
+           from darkroom in InstalledPlugIns.Find(s_darkroom)
            from shown in when(darkroom.IsSome, new HostPanel(s_finishing).Show(state.Document)).As()
            select shown;
 }

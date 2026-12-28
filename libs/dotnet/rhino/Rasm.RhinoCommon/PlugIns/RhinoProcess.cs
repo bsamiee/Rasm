@@ -10,6 +10,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Storage.Files;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.PlugIns;
 using Rhino.Runtime;
@@ -19,7 +20,7 @@ namespace Rasm.RhinoCommon.PlugIns;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record RhinoStart {
-    public Option<FilePath> Model { get; init; }
+    public Seq<FilePath> Models { get; init; }
     public Option<Macro> Script { get; init; }
     public HashMap<string, string> Environment { get; init; }
     public Option<Scheme> Scheme { get; init; }
@@ -37,6 +38,8 @@ file sealed class ProcessEnd(Action<Unit> ended) : IDisposable {
 
 public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersion, bool IsHeadless, bool IsBatchMode, bool IsUnattended) {
     private const string PackageDirectoriesVariable = "RHINO_PACKAGE_DIRS";
+    private static readonly Seq<string> s_complianceFiles = ["RhinoPluginExclude.txt", "RhinoPluginInclude.txt"];
+    private static readonly FileExtension s_plugInExtension = FileExtension.Create(".rhp");
     private static readonly Atom<bool> s_initialized = Atom(value: false);
 
     public static IO<Option<RhinoProcess>> Current
@@ -69,8 +72,43 @@ public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersio
     public static IO<Unit> Quit
         => (IO.lift(PlugIn.FlushSettingsSavedQueue) >> IO.lift(static () => RhinoApp.Exit(allowCancel: false))).OnMainThread;
 
-    public static IO<int> Restart(RhinoStart start)
-        => Open(start).Bind(static pid => Quit.Map(_ => pid));
+    [Description("Quits Rhino, which asks about unsaved changes, and opens it again with the changed packages once this process has let go of its files. The files open now open again unless others are stated")]
+    public static IO<Unit> Restart(RhinoStart start)
+        => (from evicted in start.PackageDirectories.MapM(static folder => folder.Files([s_plugInExtension], SearchOption.AllDirectories))
+                .Bind(static found => toSeq(found.Flatten().Distinct()).IterM(EvictGrasshopperComplianceCache))
+            from open in IO.lift(() => start.Models.IsEmpty
+                ? Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: false)).Choose(static doc => FilePath.From(doc.Path ?? "").ToOption()).Strict()
+                : start.Models)
+            from launch in Relaunch(start with { Models = open })
+            from armed in IO.lift(() => HostUtils.RegisterStaticIDisposable(new ProcessEnd(_ => ignore(Try.lift(() => Process.Start(launch)).Run()))))
+            from told in IO.lift(() => Session.Current.Iter(owner => SessionLogger.Told(owner, $"Restarting Rhino with {string.Join(", ", open)}")))
+            from quit in Quit
+            select unit).OnMainThread;
+
+    private static IO<ProcessStartInfo> Relaunch(RhinoStart start)
+        => OperatingSystem.IsWindows()
+            ? Executable(start)
+            : from supported in IO.lift(Fault.Unless(OperatingSystem.IsMacOS(), RhinoReason.Unsupported, Environment.OSVersion.Platform))
+              from prepared in Prepared(start)
+              select new ProcessStartInfo("/usr/bin/open", [
+                  "-n", .. Conversions.Present(start.Hidden, "-gj").ToSeq(), "-a", prepared.Bundle,
+                  .. prepared.Variables.SelectMany(static IEnumerable<string> (pair) => ["--env", $"{pair.Key}={pair.Value}"]),
+                  .. start.Models.Map(static model => model.To()), "--args", .. prepared.Arguments,
+              ]);
+
+    private static IO<Unit> EvictGrasshopperComplianceCache(FilePath rhpPath)
+        => IO.lift(() => {
+            string profile = OperatingSystem.IsMacOS()
+                ? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support")
+                : Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string target = rhpPath.To();
+            return s_complianceFiles.Map(name => Path.Join(profile, "Grasshopper2", "Settings", name)).Filter(File.Exists)
+                .IterM(path => IO.lift(() => File.ReadAllLines(path)).Bind(lines => {
+                    string[] kept = [.. lines.Where(line => !line.StartsWith($"{target} (", StringComparison.OrdinalIgnoreCase))];
+                    return when(kept.Length != lines.Length, IO.lift(() => File.WriteAllLines(path, kept))).As();
+                }))
+                >> when(File.Exists(target), IO.lift(() => File.SetLastWriteTimeUtc(target, File.GetLastWriteTimeUtc(target).AddSeconds(1)))).As();
+        }).Flatten();
 
     private static Fin<Seq<string>> Arguments(RhinoStart start, char prefix)
         => start.Script.Traverse(static script => script.Text).As().Map(script =>
@@ -110,38 +148,43 @@ public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersio
 
     // --- [PLATFORMS]
 
+    private static IO<(string Bundle, Seq<string> Arguments, KeyValuePair<string, string?>[] Variables)> Prepared(RhinoStart start)
+        => from supported in IO.lift(Fault.Unless(start.Scheme.IsNone, RhinoReason.Unsupported, start.Scheme))
+           from arguments in IO.lift(Arguments(start, '-'))
+           from variables in IO.lift(static () => new Dictionary<string, string?>(StringComparer.Ordinal))
+           from traced in ConfigureEnvironment(start, variables)
+           from bundle in IO.lift(() => start.AppBundle.Map(static folder => folder.To()).IfNone(static () => RhinoApp.GetInstallDirectory().FullName))
+           from available in IO.lift(() => Fault.Unless(Directory.Exists(bundle), RhinoReason.Missing, bundle))
+           select (bundle, arguments, variables.Where(static pair => pair.Value is not null).ToArray());
+
     [SupportedOSPlatform("macos")]
     private static IO<int> Launched(RhinoStart start)
-        => (from supported in IO.lift(Fault.Unless(start.Scheme.IsNone, RhinoReason.Unsupported, start.Scheme))
-            from arguments in IO.lift(Arguments(start, '-'))
-            from variables in IO.lift(static () => new Dictionary<string, string?>(StringComparer.Ordinal))
-            from traced in ConfigureEnvironment(start, variables)
-            let present = variables.Where(static pair => pair.Value is not null).ToArray()
+        => (from prepared in Prepared(start)
             from environment in use(() => NSDictionary<NSString, NSString>.FromObjectsAndKeys(
-                [.. present.Select(static pair => pair.Value)], [.. present.Select(static pair => pair.Key)]))
+                [.. prepared.Variables.Select(static pair => pair.Value)], [.. prepared.Variables.Select(static pair => pair.Key)]))
             from configuration in use(static () => NSWorkspaceOpenConfiguration.Create())
             from configured in IO.lift(() => ignore((configuration.CreatesNewApplicationInstance, configuration.Activates, configuration.Hides, configuration.Arguments, configuration.Environment)
-                = (true, false, start.Hidden, [.. arguments], environment)))
-            from bundlePath in IO.lift(() => start.AppBundle.Map(static folder => folder.To()).IfNone(static () => RhinoApp.GetInstallDirectory().FullName))
-            from available in IO.lift(() => Fault.Unless(Directory.Exists(bundlePath), RhinoReason.Missing, bundlePath))
-            from bundle in use(Calls.Of(() => NSUrl.FromFilename(bundlePath)))
-            from model in start.Model.Traverse(static path => use(() => NSUrl.FromFilename(path.To()))).As()
-            from application in use(IO.liftAsync(() => model.Match(
-                Some: url => NSWorkspace.SharedWorkspace.OpenUrlsAsync([url], bundle, configuration),
-                None: () => NSWorkspace.SharedWorkspace.OpenApplicationAsync(bundle, configuration))))
+                = (true, false, start.Hidden, [.. prepared.Arguments], environment)))
+            from bundle in use(Calls.Of(() => NSUrl.FromFilename(prepared.Bundle)))
+            from models in start.Models.MapM(static path => use(() => NSUrl.FromFilename(path.To())))
+            from application in use(IO.liftAsync(() => models.IsEmpty
+                ? NSWorkspace.SharedWorkspace.OpenApplicationAsync(bundle, configuration)
+                : NSWorkspace.SharedWorkspace.OpenUrlsAsync([.. models], bundle, configuration)))
             select application.ProcessIdentifier).Bracket();
 
     [SupportedOSPlatform("windows")]
     private static IO<int> Started(RhinoStart start)
-        => (from arguments in IO.lift(Arguments(start, '/'))
-            from executable in IO.lift(() => Path.Join(start.AppBundle.Map(static folder => folder.To()).IfNone(static () => RhinoApp.GetExecutableDirectory().FullName), "Rhino.exe"))
-            from available in IO.lift(() => Fault.Unless(File.Exists(executable), RhinoReason.Missing, executable))
-            from information in IO.lift(() => new ProcessStartInfo(executable,
-                [.. arguments, .. start.Model.Map(static model => model.To()).ToSeq()]) {
-                UseShellExecute = false,
-                WindowStyle = start.Hidden ? ProcessWindowStyle.Minimized : ProcessWindowStyle.Normal,
-            })
-            from traced in ConfigureEnvironment(start, information.Environment)
-            from process in use(Calls.Of(() => Process.Start(information)))
-            select process.Id).Bracket();
+        => Executable(start).Bind(static information => use(Calls.Of(() => Process.Start(information))).Map(static process => process.Id).Bracket());
+
+    [SupportedOSPlatform("windows")]
+    private static IO<ProcessStartInfo> Executable(RhinoStart start)
+        => from arguments in IO.lift(Arguments(start, '/'))
+           from executable in IO.lift(() => Path.Join(start.AppBundle.Map(static folder => folder.To()).IfNone(static () => RhinoApp.GetExecutableDirectory().FullName), "Rhino.exe"))
+           from available in IO.lift(() => Fault.Unless(File.Exists(executable), RhinoReason.Missing, executable))
+           from information in IO.lift(() => new ProcessStartInfo(executable, [.. arguments, .. start.Models.Map(static model => model.To())]) {
+               UseShellExecute = false,
+               WindowStyle = start.Hidden ? ProcessWindowStyle.Minimized : ProcessWindowStyle.Normal,
+           })
+           from traced in ConfigureEnvironment(start, information.Environment)
+           select information;
 }

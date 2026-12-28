@@ -52,7 +52,7 @@ internal static class Panes {
                 },
                 regions = pins.Of<effect_layer_region>(shaped
                     ? new[] { new effect_layer_region { rectangle = Vector128.Create(0f, 0f, size.X, size.Y), radii = Vector128.Create(corner), smoothness = 1f } } : []),
-                lamps = pins.Of<metal_light>(pane.Lamps.Map(lamp => Placed(lamp, canvas.ShortSide)).ToArray()),
+                lamps = pins.Of<metal_light>(pane.Lamps.Map(lamp => Atmospheres.Upright(lamp.Placed(Matrix4x4.CreateScale(canvas.ShortSide)))).ToArray()),
             },
             margin = new Vector4(-glazed.Origin.X, -glazed.Origin.Y, glazed.Origin.X + extent.Width - size.X, glazed.Origin.Y + extent.Height - size.Y),
             pixel = 1f, encoding = ColorEncoding.Linear(glazed.Working).Stored, reads = 64u, across = pane.Across.Code, down = pane.Down.Code,
@@ -74,10 +74,4 @@ internal static class Panes {
             }).IfNone(default(effect_layer_brushing)),
         };
     }
-
-    private static metal_light Placed(EffectLamp lamp, float meter)
-        => LampRecords.Parameters(lamp) switch {
-            { shape: metal_light_shape.distant } far => far,
-            var near => near with { center = meter * near.center, across = meter * near.across, up = meter * near.up },
-        };
 }

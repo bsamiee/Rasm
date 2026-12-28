@@ -107,6 +107,7 @@ public sealed record NoiseSource(
             stated.basis switch {
                 metal_noise_basis_code.voronoi => new Voronoi {
                     Feature = (VoronoiFeature)stated.voronoi.feature, Exponent = stated.voronoi.exponent, Randomness = stated.voronoi.randomness, Smoothness = stated.voronoi.smoothness,
+                    Sizes = stated.voronoi.sizes, Wall = stated.voronoi.wall, WallSpread = stated.voronoi.wall_spread, Corner = stated.voronoi.corner,
                 },
                 metal_noise_basis_code.gabor => new Gabor { Frequency = stated.gabor.frequency, Anisotropy = stated.gabor.anisotropy, Orientation = Angle.FromRadians(stated.gabor.orientation) },
                 metal_noise_basis_code.magic => new Magic { Depth = (int)stated.magic.depth },
@@ -141,7 +142,10 @@ public sealed record NoiseSource(
             },
             Voronoi held => shared with {
                 basis = metal_noise_basis_code.voronoi,
-                voronoi = new metal_voronoi_parameters { feature = (metal_voronoi_feature_code)held.Feature, exponent = held.Exponent, randomness = held.Randomness, smoothness = held.Smoothness },
+                voronoi = new metal_voronoi_parameters {
+                    feature = (metal_voronoi_feature_code)held.Feature, exponent = held.Exponent, randomness = held.Randomness, smoothness = held.Smoothness,
+                    sizes = held.Sizes, wall = held.Wall, wall_spread = held.WallSpread, corner = held.Corner,
+                },
             },
             Gabor held => shared with {
                 basis = metal_noise_basis_code.gabor,
@@ -163,10 +167,16 @@ public sealed record NoiseSource(
         return noise with { wavelength = width * noise.wavelength, drift = width * noise.drift, seed = (seed with { Seed = unchecked(seed.Seed + Seed) }).Hashed };
     }
 
-    [Description("The noise from 0 to 1 about one half, its scales in the lengths of a place")]
-    public Field Share(HashSeed seed, field_placement place) {
-        Field level = Patterns.Field.Of(Field(1f, seed) with { place = place });
-        return Swing is > 0f and var swing ? level.Through(FieldAnswer.Straight((-0.5f / swing, 0f), (0.5f / swing, 1f))) : level;
+    [Description("The noise at a place of a picture. X is its level, in standard deviations about 0 for Perlin, shard and Gabor noise and from 0 to 1 for the others")]
+    public Field Drawn(HashSeed seed, FieldPlacement placement, PixelExtent extent) {
+        field_noise noise = Field(1f, seed);
+        return Patterns.Field.Of(noise with { place = placement.Laid(extent), drift = noise.drift * new Vector3(1f, -1f, 1f) });
+    }
+
+    [Description("The level of that noise from 0 to 1 about one half")]
+    public Field Share(HashSeed seed, FieldPlacement placement, PixelExtent extent) {
+        Field level = Drawn(seed, placement, extent);
+        return Swing is > 0f and var swing ? level.Through((-0.5f / swing, 0f), (0.5f / swing, 1f)) : level;
     }
 
     [Description("The noise as it stands at a moment, for a record that reads no time")]
@@ -208,12 +218,12 @@ public sealed record Patches(
                     detail = float.Clamp(float.Log2(Reach / Finest), 0f, (float)metal_octaves_limit.count - 1f), roughness = float.Exp2(1f - Exponent / 2f), lacunarity = 2f,
                 },
             });
-            Field even = noise.Combined(field_operation.above, 1f - Share, field_lane.y);
-            Field height = (noise.Combined(field_operation.greatest, -lift, field_lane.x) + lift) / (Crest + float.Max(lift, 0.5f - Crest));
+            Field even = Field.Above(noise.Y, 1f - Share);
+            Field height = (Field.Max(noise, -lift) + lift) / (Crest + float.Max(lift, 0.5f - Crest));
             return Rise switch {
                 <= 0f => even,
                 >= 1f => height,
-                var rise => even.Combined(field_operation.over, height, share: rise),
+                var rise => Field.Lerp(even, height, rise),
             };
         }
     }

@@ -42,7 +42,7 @@ public sealed record LayerState(string Name) : NamedState(Table, Name) {
     protected override IO<Unit> SaveCore(RhinoDoc doc) {
         IO<Unit> save = Written(doc, Seq(Name), Calls.Accepted(() => doc.NamedLayerStates.Save(Name, Conversions.Unset(Viewport)) >= 0));
         return Style.Match(
-            Some: style => style.Within(doc, save, new HoldScope(Viewport.Map(static id => Seq(id)), Some<HoldMode>(new HoldMode.Transient(PreserveModified: false)))),
+            Some: style => style.Within(doc, save, new HoldScope(Viewport.Map(static id => Seq(id))) { Mode = new HoldMode.Transient(PreserveModified: false) }),
             None: () => save);
     }
 

@@ -54,7 +54,7 @@ public sealed record RenderQueue(StoreAddress Address, FolderPath Folder, IO<Ins
 
     internal IO<Seq<QueuedJob>> Submitted(RhinoDoc doc, Seq<QueuedJob> jobs, bool copied)
         => from author in WorkerId.Current
-           from source in IO.lift(() => Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption())).OnMainThread
+           from source in IO.lift(() => doc.SavedFile).OnMainThread
            let submission = Guid.CreateVersion7()
            let stated = jobs.Map(job => new QueuedJob(job.Program, job.Version, job.Title, job.Frames, job.Work) {
                Weight = job.Weight, Key = job.Key, Priority = job.Priority, Delay = job.Delay,

@@ -282,6 +282,9 @@ public abstract record Effect(Guid Id) {
 
     public abstract EffectKind Kind { get; }
 
+    [Description("Names what the effect draws at all times, whatever share of it is mixed in and where")]
+    internal UInt128 Named => EffectChainJson.Digest(this with { Mix = 1f, Exposure = 0f, Blend = BlendingMode.Normal, Where = Coverage.Whole });
+
     public abstract EffectNeeds Needs { get; }
 
     public abstract TResult Read<TResult>(EffectReader<TResult> reader);
@@ -357,6 +360,7 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
         => held with {
             Stream = Of.Stream,
             Key = key,
+            Alone = (() => Named, time => Motions.FoldM(State, (state, motion) => motion.Moved(state, held with { Time = Some(time) })).As().Map(IEffect (moved) => moved)),
             Ahead = (frame, size) =>
                 from found in ahead(frame, size)
                 from moved in Motions.FoldM(State, (state, motion) => motion.Moved(state, found.Context)).As()

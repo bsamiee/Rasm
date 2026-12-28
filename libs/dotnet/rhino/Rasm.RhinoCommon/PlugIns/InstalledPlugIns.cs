@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Reflection;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -26,7 +27,7 @@ public static class InstalledPlugIns {
             .Map(rows => rows.Filter(info => (kinds & info.PlugInType) is not PlugInType.None && loaded.ForAll(wanted => wanted == info.IsLoaded)).Strict())
             .OnMainThread;
 
-    public static Fin<Guid> Identity(PlugInReference plugIn)
+    internal static Fin<Guid> Identity(PlugInReference plugIn)
         => (plugIn switch {
             Guid id => id,
             Assembly assembly => Conversions.Identified(assembly),
@@ -35,26 +36,14 @@ public static class InstalledPlugIns {
             string name => PlugIn.IdFromName(name),
         }).Bind(id => Conversions.Present(id).ToFin(Fault.Of(RhinoReason.Missing, plugIn)));
 
-    public static IO<Guid> Resolve(PlugInReference plugIn) => IO.lift(() => Identity(plugIn)).OnMainThread;
-
-    public static IO<Option<(bool Loaded, bool LoadProtected)>> Exists(Guid plugIn)
-        => IO.lift(() => Conversions.Present(plugIn)
-                .Bind(static id => PlugIn.PlugInExists(id, out bool loaded, out bool loadProtected)
-                    ? Some((Loaded: loaded, LoadProtected: loadProtected))
-                    : None))
-            .OnMainThread;
+    [Description("Rhino's record of one plug-in, loaded or not: its file, version, English commands and file types, and whether it is protected from loading")]
+    public static IO<Option<PlugInInfo>> Find(PlugInReference plugIn) => IO.lift(() => Identity(plugIn).Bind(Info).ToOption()).OnMainThread;
 
     public static IO<Seq<FolderPath>> InstalledFolders
         => IO.lift(static () => Conversions.Rows(PlugIn.GetInstalledPlugInFolders()).Choose(static path => FolderPath.From(path).ToOption()).Strict()).OnMainThread;
 
     public static IO<FolderPath> AutoInstallFolder(bool currentUser = true)
         => IO.lift(() => Conversions.Present(HostUtils.AutoInstallPlugInFolder(currentUser)).ToFin(Fault.Of(RhinoReason.Missing, currentUser)).Bind(FolderPath.From)).OnMainThread;
-
-    public static IO<Option<FilePath>> PathOf(Guid plugIn)
-        => IO.lift(() => Conversions.Present(plugIn).Bind(static id => Conversions.Present(PlugIn.PathFromId(id))).Bind(static path => FilePath.From(path).ToOption())).OnMainThread;
-
-    public static IO<Seq<string>> EnglishCommands(Guid plugIn)
-        => IO.lift(() => Conversions.Present(plugIn).Map(static id => Conversions.Rows(PlugIn.GetEnglishCommandNames(id))).IfNone([])).OnMainThread;
 
     public static IO<Option<T>> ObjectOf<T>(Guid plugIn) where T : class
         => IO.lift(() => Conversions.Present(plugIn)

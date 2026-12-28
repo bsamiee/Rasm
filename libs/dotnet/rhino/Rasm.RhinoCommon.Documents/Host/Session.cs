@@ -1,16 +1,22 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.Tracing;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
 using Eto.Forms;
+using Foundation;
 using Microsoft.VisualStudio.Threading;
 using Rasm.ClangSharp;
+using Rasm.Editing;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.PlugIns;
 using Rhino.Runtime;
+using Rhino.Runtime.InteropWrappers;
+using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Documents.Host;
 
@@ -38,6 +44,8 @@ public sealed class HostSession {
     public Option<Either<Skin, PlugIn>> Host { get; }
 
     public Assembly Assembly { get; }
+
+    internal CultureInfo Language => field ??= Session.Spoken(Assembly);
 
     public ActivitySource Activities { get; }
 
@@ -200,6 +208,30 @@ public static class Session {
     private static readonly AsyncSemaphore s_headlessGate = new(1);
     private static readonly System.Threading.AsyncLocal<TaskCompletionSource?> s_headlessTurn = new();
 
+    // --- [LANGUAGE]
+
+    [Description("The language a plug-in speaks with a person. It is Rhino's, or the one their machine is set to where Rhino lacks that language and the plug-in brings it")]
+    public static CultureInfo Language => Current.Map(static bound => bound.Language).IfFail(static _ => OfRhino);
+
+    private static CultureInfo OfRhino => Try.lift(static () => CultureInfo.GetCultureInfo(Localization.CurrentLanguageId)).Run().IfFail(static _ => CultureInfo.CurrentUICulture);
+
+    internal static CultureInfo Spoken(Assembly plugIn)
+        => Try.lift(static () => OperatingSystem.IsMacOS() ? OfMac() : CultureInfo.CurrentUICulture).Run().ToOption()
+            .Filter(machine => Messages.Languages(plugIn).Exists(held => SharesLanguage(held, machine)) && HostUtils.RunningInRhino && Lacks(machine))
+            .IfNone(static () => OfRhino);
+
+    [SupportedOSPlatform("macos")]
+    private static CultureInfo OfMac() => CultureInfo.GetCultureInfo(NSLocale.PreferredLanguages[0]);
+
+    private static bool Lacks(CultureInfo machine) {
+        bool listed = Localization.GetLanguages(out SimpleArrayInt ids, out ClassArrayString names);
+        using (ids)
+        using (names)
+            return listed && !toSeq(ids.ToArray()).Exists(id => SharesLanguage(CultureInfo.GetCultureInfo(id), machine));
+    }
+
+    private static bool SharesLanguage(CultureInfo first, CultureInfo second) => string.Equals(first.TwoLetterISOLanguageName, second.TwoLetterISOLanguageName, StringComparison.Ordinal);
+
     // --- [ACCESS]
 
     private static Option<HostSession> ResolvePrimary() {
@@ -223,8 +255,6 @@ public static class Session {
     public static Fin<Assembly> Assembly => Current.Map(static bound => bound.Assembly);
 
     public static Fin<Guid> Product => Current.Bind(static bound => bound.Product);
-
-    public static CultureInfo Language => Try.lift(static () => CultureInfo.GetCultureInfo(Rhino.UI.Localization.CurrentLanguageId)).Run().IfFail(static _ => CultureInfo.CurrentUICulture);
 
     public static Fin<ActivitySource> Activities => Current.Map(static bound => bound.Activities);
 
@@ -530,6 +560,11 @@ public static class Session {
             true => work.RunAsync(environment),
             false when Application.Instance is null && RhinoApp.IsRunningHeadless => HeadlessAsync(work, environment),
             false => SwitchedAsync(work, environment),
+        });
+
+        public IO<T> OffMainThread => IO.liftVAsync(environment => RhinoApp.IsOnMainThread switch {
+            true => new ValueTask<T>(Task.Run(() => work.RunAsync(environment).AsTask(), environment.Token)),
+            false => work.RunAsync(environment),
         });
 
         public IO<T> Scoped(Option<EnvIO> scope = default) => IO.liftVAsync(environment => work.RunAsync((scope || ResolvePrimary().Map(static bound => bound.Scope)).IfNone(environment)));

@@ -112,8 +112,10 @@ internal interface IDeclaredParameter : IDragAware {
 
 public static class ParameterValue {
     extension(IParameter parameter) {
-        public bool IsDriven()
-            => parameter.Inputs.Count > 0 || !parameter.Modifiers.IsEmpty
+        public bool IsDriven() => parameter.Inputs.Count > 0 || parameter.IsModified;
+
+        internal bool IsModified
+            => !parameter.Modifiers.IsEmpty
                 || (parameter is AbstractParameter { ExpressionEnabled: true, ExpressionText: var expression } && !string.IsNullOrWhiteSpace(expression))
                 || parameter is IDeclaredParameter { HasActiveModifiers: true };
     }

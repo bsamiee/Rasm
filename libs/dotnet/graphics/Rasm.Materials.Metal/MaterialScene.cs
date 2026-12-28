@@ -12,7 +12,6 @@ using Rasm.Materials.Forming;
 using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
 using Rasm.Metal;
-using Rasm.Metal.Pipelines;
 
 namespace Rasm.Materials.Metal;
 
@@ -201,65 +200,48 @@ public sealed record DepthRange(UnitsNet.Length Zero, UnitsNet.Length One) {
             _ => new(Meters(1d / coding.offset), Meters(1d / (coding.offset + coding.scale))),
         };
 
-    internal shading_camera_depth Parameters(bool parallel) {
+    internal static DepthRange Around(Camera camera, (Vector3 Least, Vector3 Most) bounds) {
+        double reach = Vector3.Distance(camera.ViewToWorld.Translation, Vector3.Lerp(bounds.Least, bounds.Most, 0.5f)) + 0.5d * Vector3.Distance(bounds.Least, bounds.Most);
+        return camera.Lens is Projection.Orthographic ? new(Meters(reach), UnitsNet.Length.Zero) : new(Meters(double.PositiveInfinity), Meters(reach / 1000d));
+    }
+
+    internal shading_camera_depth Parameters(Projection lens) {
+        bool even = Linear || lens is Projection.Orthographic;
         (double zero, double one) = ((double)Zero.Meters, (double)One.Meters);
-        (double first, double last) = parallel || Linear ? (zero, one) : (1d / zero, 1d / one);
-        return new() { scale = (float)(last - first), offset = (float)first, empty = zero > one ? 0f : 1f, reciprocal = parallel || Linear ? 0u : 1u };
+        (double first, double last) = even ? (zero, one) : (1d / zero, 1d / one);
+        return new() { scale = (float)(last - first), offset = (float)first, empty = zero > one ? 0f : 1f, reciprocal = even ? 0u : 1u };
     }
 
     private static UnitsNet.Length Meters(double distance) => UnitsNet.Length.FromMeters(distance);
 }
 
-public closed record SceneCamera {
-    [Description("Frames the scene from a direction, which runs from its middle to the camera and can have any length")]
-    public sealed record Framed(Vector3 Toward) : SceneCamera {
-        [Description("Straight on from +z, without perspective")] public static Framed Face { get; } = Of(NativeMethods.material_view_face);
-        [Description("Low from the front, where relief and shine show")] public static Framed Grazing { get; } = Of(NativeMethods.material_view_grazing);
-        [Description("The middle of the face at about a fifth of its width")] public static Framed Close { get; } = Of(NativeMethods.material_view_close);
-        [Description("From above a front corner")] public static Framed Corner { get; } = Of(NativeMethods.material_view_corner);
+[Description("Frames a scene from a direction, which runs from its middle to the camera and can have any length")]
+public sealed record SceneFraming(Vector3 Toward) {
+    [Description("Straight on from +z, without perspective")] public static SceneFraming Face { get; } = Of(NativeMethods.material_view_face);
+    [Description("Low from the front, where relief and shine show")] public static SceneFraming Grazing { get; } = Of(NativeMethods.material_view_grazing);
+    [Description("The middle of the face at about a fifth of its width")] public static SceneFraming Close { get; } = Of(NativeMethods.material_view_close);
+    [Description("From above a front corner")] public static SceneFraming Corner { get; } = Of(NativeMethods.material_view_corner);
 
-        [Description("Points up in the picture. Omit for +z, or for +y where the camera looks along z")] public Option<Vector3> Up { get; init; }
-        [Description("Radii of the scene from its middle to the camera, which stays outside them. 0 for a picture without perspective")] public float Distance { get; init; }
-        [Description("Part of what frames the whole scene that the picture shows, around its middle")] public float Share { get; init; } = 1f;
+    [Description("Points up in the picture. Omit for +z, or for +y where the camera looks along z")] public Option<Vector3> Up { get; init; }
+    [Description("Radii of the scene from its middle to the camera, which stays outside them. 0 for a picture without perspective")] public float Distance { get; init; }
+    [Description("Part of what frames the whole scene that the picture shows, around its middle")] public float Share { get; init; } = 1f;
 
-        private static Framed Of(material_view view) => new(view.toward) { Distance = view.distance, Share = view.share };
+    private static SceneFraming Of(material_view view) => new(view.toward) { Distance = view.distance, Share = view.share };
 
-        internal material_view Parameters => new() { toward = Toward, up = Up.IfNone(Vector3.Zero), distance = Distance, share = Share };
-    }
-
-    [Description("Stands where the caller puts it, in meters from the origin of the scene. The lens keeps its window at any size of the picture")]
-    public sealed record Placed(Camera Camera) : SceneCamera {
-        [Description("What a depth plane stores. Omit for one that holds the whole scene")] public Option<DepthRange> Depth { get; init; }
-
-        [Description("Where a camera stood, a placed one with the lens it was given")]
-        internal static Fin<Placed> Of(SceneCamera camera, shading_camera_view view, PixelExtent extent)
-            => (camera switch {
-                Placed placed => Fin.Succ(placed),
-                Framed => ViewWindow.Validated(view.camera.lens.center, view.camera.lens.size).Map(window => new Placed(new Camera(view.camera.view_to_world,
-                    view.camera.lens.kind is shading_camera_projection.orthographic ? new Projection.Orthographic(extent, window) : new Projection.Rectilinear(extent, window), None))),
-            }).Map(stood => stood with { Depth = Some(DepthRange.Of(view.depth)) });
-
-        internal shading_camera_view Parameters((Vector3 Least, Vector3 Most) bounds) {
-            bool parallel = Camera.Lens is Projection.Orthographic;
-            return Camera.Metric() with { depth = Depth.IfNone(() => Around(parallel, bounds)).Parameters(parallel) };
-        }
-
-        private DepthRange Around(bool parallel, (Vector3 Least, Vector3 Most) bounds) {
-            double reach = Vector3.Distance(Camera.ViewToWorld.Translation, Vector3.Lerp(bounds.Least, bounds.Most, 0.5f)) + 0.5d * Vector3.Distance(bounds.Least, bounds.Most);
-            return parallel ? new(UnitsNet.Length.FromMeters(reach), UnitsNet.Length.Zero)
-                : new(UnitsNet.Length.FromMeters(double.PositiveInfinity), UnitsNet.Length.FromMeters(reach / 1000d));
-        }
-    }
+    internal material_view Parameters => new() { toward = Toward, up = Up.IfNone(Vector3.Zero), distance = Distance, share = Share };
 }
+
+[Description("A framing of the scene, or a camera in meters from its origin, whose lens keeps its window at any size of the picture")]
+public readonly union SceneCamera(SceneFraming, Camera);
 
 // --- [SAMPLING]
 
 public closed record SceneMethod {
     [Description("First surface alone under filtered light, which casts no shadows. One plane needs no ray tracing")]
-    public sealed record Shaded : SceneMethod;
-
-    [Description("As shaded, with every design formed at the pixels of the picture, so it stays sharp however near the camera comes. Rain, wash and regions stay as coarse as one look over the whole surface finds them, and strands, baked rows and drawn units show their maps")]
-    public sealed record Formed : SceneMethod;
+    public sealed record Shaded : SceneMethod {
+        [Description("Forms every design at the pixels of the picture, so it stays sharp however near the camera comes. Rain, wash and regions stay as coarse as one look over the whole surface finds them, and strands, baked rows and drawn units show their maps")]
+        public bool Sharp { get; init; }
+    }
 
     [Description("Paths gathered over passes, which end at the true light")]
     public sealed record Traced : SceneMethod;
@@ -267,53 +249,46 @@ public closed record SceneMethod {
     [Description("A few paths a frame, cleaned and enlarged to the size of the picture, for a scene that moves. While nothing changes its frames gather and lead over to the true light")]
     public sealed record Denoised : SceneMethod {
         [Description("Side of the traced picture over the side shown")] public float Scale { get; init; } = 1f;
-        [Description("Samples of every pixel with which a picture at rest is finished")] public uint Settled { get; init; } = 256u;
+        [Description("Paths through each pixel of the traced picture in a frame")] public uint Paths { get; init; } = 2u;
     }
 
     [Description("What a denoiser reads beside a traced picture, seen through clear panes: the color of the surfaces as the light of a picture, and their normals from -1 to 1 as its reflected part. Both gather over the samples, 32 for a still")]
     public sealed record Surfaces : SceneMethod;
-
-    internal material_method Code
-        => this switch {
-            Shaded => material_method.shaded,
-            Formed => material_method.formed,
-            Traced => material_method.traced,
-            Denoised => material_method.denoised,
-            Surfaces => material_method.surfaces,
-        };
 }
 
-[Description("How light is followed to the camera, as for a quick picture until stated otherwise")]
+[Description("How light is followed to the camera, as for a quick still until stated otherwise")]
 public sealed record SceneSampling {
-    private static readonly material_sampling s_quick = NativeMethods.material_sampling_quick;
+    private readonly material_sampling _held = NativeMethods.material_sampling_quick;
+
+    [Description("For a picture that is turned and edited, which moves at once and at rest leads over to the finished one without a jump")]
+    public static SceneSampling Moving { get; } = new() { Method = new SceneMethod.Denoised(), Samples = 256u };
 
     public SceneMethod Method { get; init; } = new SceneMethod.Traced();
-    [Description("Samples of every pixel a finished picture holds. A denoised picture draws as many in each frame")] public uint Samples { get; init; } = s_quick.samples;
+    [Description("Samples of every pixel a finished picture holds")] public uint Samples { get => _held.samples; init => _held.samples = value; }
     [Description("Most samples drawn between two pictures shown on the way")] public uint Step { get; init; } = 8u;
-    [Description("Surfaces a path meets after the first")] public uint Bounces { get; init; } = s_quick.bounces;
-    [Description("Scattering events along a path before diffusion takes over")] public uint Scatterings { get; init; } = s_quick.scatterings;
-    [Description("Most light one bounced path may add, in W/(m² sr)")] public float Brightest { get; init; } = s_quick.brightest;
-    [Description("Luminance of a radiance of 1")] public UnitsNet.Luminance WhiteLuminance { get; init; } = UnitsNet.Luminance.FromCandelasPerSquareMeter(s_quick.white_luminance);
-    [Description("Refractive index around the shapes")] public float ExteriorIor { get; init; } = s_quick.exterior_ior;
-    [Description("Another number draws other grain")] public uint Seed { get; init; }
+    [Description("Surfaces a path meets after the first")] public uint Bounces { get => _held.bounces; init => _held.bounces = value; }
+    [Description("Scattering events along a path before diffusion takes over")] public uint Scatterings { get => _held.scatterings; init => _held.scatterings = value; }
+    [Description("Most light one bounced path may add, in W/(m² sr)")] public float Brightest { get => _held.brightest; init => _held.brightest = value; }
+    [Description("Refractive index around the shapes")] public float ExteriorIor { get => _held.exterior_ior; init => _held.exterior_ior = value; }
+    [Description("Another number draws other grain")] public uint Seed { get => _held.seed; init => _held.seed = value; }
     [Description("Pixels the whole picture is moved right and down, every ray through the middle of its pixel, as a temporal scaler of the caller asks")] public Option<Vector2> Jitter { get; init; }
 
-    internal material_shot Shot(shading_camera_view view) => new() {
-        view = view with { jitter = Jitter.IfNone(Vector2.Zero) },
-        centered = Jitter.IsSome ? 1u : 0u,
-        sampling = new() {
-            method = Method.Code,
-            scale = Method is SceneMethod.Denoised rebuilt ? rebuilt.Scale : 0f,
-            settled = Method is SceneMethod.Denoised rested ? rested.Settled : 0u,
-            samples = Samples,
-            bounces = Bounces,
-            scatterings = Scatterings,
-            seed = Seed,
-            brightest = Brightest,
-            white_luminance = (float)WhiteLuminance.CandelasPerSquareMeter,
-            exterior_ior = ExteriorIor,
-        },
-    };
+    [Description("What decides the light of a picture, whose samples gather for as long as it stays")]
+    internal SceneSampling Gathering => this with { Samples = 0u, Step = 0u };
+
+    internal material_shot Shot(shading_camera_view view, UnitsNet.Luminance white) {
+        material_sampling sampling = _held with { white_luminance = (float)white.CandelasPerSquareMeter };
+        return new() {
+            view = view with { jitter = Jitter.IfNone(Vector2.Zero) },
+            centered = Jitter.IsSome ? 1u : 0u,
+            sampling = Method switch {
+                SceneMethod.Shaded { Sharp: var sharp } => sampling with { method = sharp ? material_method.formed : material_method.shaded },
+                SceneMethod.Traced => sampling with { method = material_method.traced },
+                SceneMethod.Denoised { Scale: var scale, Paths: var paths } => sampling with { method = material_method.denoised, scale = scale, settled = Samples, samples = paths },
+                SceneMethod.Surfaces => sampling with { method = material_method.surfaces },
+            },
+        };
+    }
 }
 
 // --- [SCENES]
@@ -323,8 +298,7 @@ public sealed record MaterialScene(params Seq<SceneShape> Shapes) {
     private const uint SwatchCells = 2048u;
 
     public SceneLighting Light { get; init; } = SceneLighting.Photographic;
-    public Seq<SceneCamera> Cameras { get; init; } = [SceneCamera.Framed.Face];
-    public SceneSampling Sampling { get; init; } = new();
+    public Seq<SceneCamera> Cameras { get; init; } = [SceneFraming.Face];
     [Description("Place in the model the scene is measured from. Omit for the origin of the first mesh")] public Option<(double X, double Y, double Z)> Origin { get; init; }
 
     [Description("A flat sample seen straight on, which fills a picture of this width and is formed with a texel for each pixel. A margin is the share of the picture the surface goes on past each edge, so that light and shadow there are those of a larger wall")]
@@ -336,7 +310,7 @@ public sealed record MaterialScene(params Seq<SceneShape> Shapes) {
             Extent = Some((width * whole, height * whole)), CornerMeters = -margin * new Vector2((float)width.Meters, (float)height.Meters), Texels = Some(texels),
         }) { Cells = Some(uint.Min(texels, SwatchCells)) }) {
             Light = SceneLighting.Photographic with { Unit = Some(UnitsNet.UnitMath.Max(width, height)) },
-            Cameras = [SceneCamera.Framed.Face with { Share = 1f / whole }],
+            Cameras = [SceneFraming.Face with { Share = 1f / whole }],
         };
     }
 
@@ -367,11 +341,5 @@ public sealed record MaterialScene(params Seq<SceneShape> Shapes) {
             ? new((float)(origin.X - place.X), (float)(origin.Y - place.Y), (float)(origin.Z - place.Z))
             : Vector3.Zero;
 
-    // --- [COMPARISON]
-
     internal bool StandsAs(MaterialScene other) => Shapes == other.Shapes && Place == other.Place;
-
-    internal bool GathersWith(MaterialScene other) => Unlimited == other.Unlimited;
-
-    private MaterialScene Unlimited => this with { Sampling = Sampling with { Samples = 0u, Step = 0u } };
 }

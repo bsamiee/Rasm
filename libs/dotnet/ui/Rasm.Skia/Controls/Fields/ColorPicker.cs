@@ -123,8 +123,6 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
     public Option<Seq<Unicolour>> Swatches { get; init; }
     public Option<Configuration> Gamut { get; init; }
     public ColourSpace Space { get; init; } = ColourSpace.Hsb;
-    public Option<Factor> Fine { get; init; }
-    public bool Snaps { get; init; }
     public GamutMap GamutMapping { get; init; } = GamutMap.OklchChromaReduction;
 
     public static View Patch(Unicolour color)
@@ -217,8 +215,6 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
         }) with { Key = new Key.Named(nameof(Plane)).Under(Value.Key) }) {
             Kind = kind,
             Behind = [Patched(ground)],
-            Fine = Fine,
-            Snaps = Snaps,
             Detents = Some<Seq<Vector2>>(kind == ControlKind.Sphere ? [Vector2.Zero] : []),
             SpokenValue = Value.Value.Map(held => ColorText.Written(held, model.Space)),
         };
@@ -231,11 +227,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
 
     private Pad<UnitPoint> Wheel(Unicolour color) {
         ColourSpace active = ActiveSpace(color);
-        ColourSpace space = active switch {
-            ColourSpace.Hsl or ColourSpace.Okhsv or ColourSpace.Okhsl or ColourSpace.Oklch or ColourSpace.Oklrch or ColourSpace.Lchab or ColourSpace.Lchuv => active,
-            _ => ColourSpace.Hsb,
-        };
-        ColorChannels model = new(space, color);
+        ColorChannels model = new(active is not ColourSpace.Hwb && color.GetRepresentation(active).Triplet.HueIndex is not null ? active : ColourSpace.Hsb, color);
         (double, double, double) coord = model.Read(color);
         Unicolour neutral = model.Make(ColorChannels.With(coord, 1, 0d), 1d);
         return Plane(model, ControlKind.Sphere, (model.Hue, 1, false), [
@@ -264,19 +256,15 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
             Key = new Key.Named(key).Under(Value.Key),
             Name = name,
         }) {
-            Fine = Fine,
-            Snaps = Snaps,
             Behind = [Patched(ground)],
             Style = ElementStyle.None with { Rules = s_channel },
         };
 
     private ColourSpace ActiveSpace(Unicolour color)
-        => Space switch {
-            ColourSpace.Hsb or ColourSpace.Hsl or ColourSpace.Okhsv or ColourSpace.Okhsl or ColourSpace.Hwb or ColourSpace.Rgb or ColourSpace.Rgb255
-                when !color.IsInRgbGamut => ColourSpace.Oklch,
-            ColourSpace.Hsb or ColourSpace.Hsl or ColourSpace.Okhsv or ColourSpace.Okhsl or ColourSpace.Hwb or ColourSpace.Rgb or ColourSpace.Rgb255 or ColourSpace.RgbLinear
-                or ColourSpace.Oklch or ColourSpace.Oklrch or ColourSpace.Lchab or ColourSpace.Lchuv or ColourSpace.Oklab or ColourSpace.Lab => Space,
-            _ => color.IsInRgbGamut ? ColourSpace.Hsb : ColourSpace.Oklch,
+        => (Space, color.IsInRgbGamut) switch {
+            (ColourSpace.RgbLinear or ColourSpace.Oklch or ColourSpace.Oklrch or ColourSpace.Lchab or ColourSpace.Lchuv or ColourSpace.Oklab or ColourSpace.Lab, _)
+                or (ColourSpace.Hsb or ColourSpace.Hsl or ColourSpace.Okhsv or ColourSpace.Okhsl or ColourSpace.Hwb or ColourSpace.Rgb or ColourSpace.Rgb255, true) => Space,
+            (_, var held) => held ? ColourSpace.Hsb : ColourSpace.Oklch,
         };
 
     internal static Unicolour In(Unicolour color, Configuration gamut)
