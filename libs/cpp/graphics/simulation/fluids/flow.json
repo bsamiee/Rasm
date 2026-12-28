@@ -7,7 +7,7 @@
     "simulation_mixture": {
         "single": { "source": "The ambient fluid alone" },
         "dense_ink": {
-            "source": "Studio estimate for an ink 3% denser than fresh water, with the viscosity of water and a low interfacial tension of 0.2 mN/m. Neutral wetting in a 0.3 mm gap. Plate drag follows Nagel and Gallaire, equation 3, https://arxiv.org/pdf/1303.5621",
+            "source": "Estimated ink properties. Brinkman drag 12ν/h² from Nagel and Gallaire, eqs. 1–3, https://arxiv.org/pdf/1303.5621",
             "density": 1028.0,
             "viscosity": 1e-6,
             "tension": 0.0002,
@@ -27,7 +27,7 @@
             "active": [0.0, 1000000000.0]
         },
         "drop": { "base": "plain", "source": "A drop of the second liquid laid down at the start", "fraction": 1, "replacement": 2000, "active": [0, 0.01] },
-        "injection": { "base": "drop", "source": "Studio estimate for a circular port of 4 mm radius. At 8 cm/s at the rim its area turns over 40 times per second. Feed for a quarter second", "shape": { "radius": 0.004, "extent": [0.004, 0.004, 0.004] }, "expansion": 40.0, "active": [0.0, 0.25] },
+        "injection": { "base": "drop", "source": "Estimated radial speed 8 cm/s at the port rim, expansion twice speed over radius", "shape": { "radius": 0.004, "extent": [0.004, 0.004, 0.004] }, "expansion": 40.0, "active": [0.0, 0.25] },
         "candle": {
             "base": "plain",
             "synonyms": ["taper", "wick"],
@@ -146,7 +146,7 @@
     },
     "simulation_fluid_scene": {
         "still_air": { "source": "Air at rest, with no sources and no second fluid", "fluid": "air", "air": "air", "mixture": "single" },
-        "injected_ink": { "source": "Studio estimate for a thickened bath with 12 times the kinematic viscosity of water. Both liquids have the same temperature", "air": "water", "fluid": { "base": "water", "viscosity": 1.2e-5 }, "mixture": "dense_ink", "sources": [{ "base": "injection" }] },
+        "injected_ink": { "source": "Estimated bath viscosity 12 times that of water", "air": "water", "fluid": { "base": "water", "viscosity": 1.2e-5 }, "mixture": "dense_ink", "sources": [{ "base": "injection" }] },
         "oil_in_water": { "source": "Oil rising through still water", "fluid": "water", "air": "water", "mixture": "oil", "sources": [{ "base": "drop" }] },
         "kettle": { "source": "Estimated lift of the kettle source in air at half saturation, with its steam marked at one gram per cubic meter", "fluid": "air", "air": "air", "sources": [{ "base": "kettle" }], "vapor": { "temperature": 373.15, "water": 1.0, "humidity": 0.5, "undiluted": 0.001 } },
         "restless_fire": {

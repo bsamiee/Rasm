@@ -14,5 +14,5 @@ typedef struct SUBJECT(motion) simulation_mixture {
     float thinning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Power by which its viscosity falls above that rate");
     float second_shear PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "Shear rate at which the second fluid starts to thin");
     float second_thinning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Power by which the second viscosity falls");
-    float gap PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Separation of parallel plates in a depth-averaged flow. Zero leaves the fluid unconfined") USUAL(0.0F, 0.01F);
+    float gap PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Plate separation in a Hele-Shaw cell, zero for unconfined flow") USUAL(0.0F, 0.01F);
 } simulation_mixture;
