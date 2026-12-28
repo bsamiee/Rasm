@@ -1,9 +1,9 @@
-#include "graphics/effects/simulation/particles.hpp"
+#include "particles.hpp"
 
 #include <span>
 #include <vector>
 
-#include "graphics/effects/simulation/fluids.hpp"
+#include "fluids.hpp"
 
 using graphics::scheduling::buffer;
 using graphics::scheduling::bytes;

@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/color/blue_noise.h"
+#include "blue_noise.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/numerics/reduction.h"

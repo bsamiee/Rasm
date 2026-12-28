@@ -1,7 +1,7 @@
-#include "graphics/materials/organic/fur.h"
-#include "graphics/materials/organic/leaf.h"
-#include "graphics/materials/organic/translucent.h"
+#include "fur.h"
 #include "graphics/materials/program.h"
+#include "leaf.h"
+#include "translucent.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

@@ -1,15 +1,15 @@
 #pragma once
 
-#include "../coatings/films.h"
-#include "../stage.h"
-#include "../structure/strands.h"
-#include "../textiles/weave.h"
-#include "../textiles/yarn.h"
+#include "graphics/materials/coatings/films.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/strands.h"
+#include "graphics/materials/textiles/weave.h"
+#include "graphics/materials/textiles/yarn.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../structure/layering.h"
+#include "graphics/materials/structure/layering.h"
 #include "graphics/shading/strewing.h"
 #endif
 

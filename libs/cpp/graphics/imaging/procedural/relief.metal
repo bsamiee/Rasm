@@ -1,12 +1,12 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/procedural/relief.h"
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/sampling.h"
+#include "relief.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

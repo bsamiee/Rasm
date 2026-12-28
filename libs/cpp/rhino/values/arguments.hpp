@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/values/errors.hpp"
+#include "errors.hpp"
 
 namespace rhino::values {
 

@@ -1,6 +1,4 @@
-#include "graphics/effects/environment/clouds.h"
-#include "graphics/effects/environment/sky.h"
-#include "graphics/effects/environment/water.h"
+#include "clouds.h"
 #include "graphics/shading/cells.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
@@ -11,6 +9,8 @@
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surface_layers.h"
 #include "graphics/shading/transport.h"
+#include "sky.h"
+#include "water.h"
 
 namespace {
 

@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/interactive/hosts/attachments.h"
+#include "attachments.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/model.hpp"

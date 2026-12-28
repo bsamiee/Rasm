@@ -1,8 +1,8 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/grid.h"
-#include "graphics/vector/paints.h"
-#include "graphics/vector/paths.h"
+#include "paints.h"
+#include "paths.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

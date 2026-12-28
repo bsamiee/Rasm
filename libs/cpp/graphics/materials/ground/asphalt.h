@@ -1,14 +1,14 @@
 #pragma once
 
-#include "../stage.h"
-#include "../structure/fractures.h"
 #include "granular.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../aggregates/packing.h"
-#include "../structure/relief.h"
+#include "graphics/materials/aggregates/packing.h"
+#include "graphics/materials/structure/relief.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

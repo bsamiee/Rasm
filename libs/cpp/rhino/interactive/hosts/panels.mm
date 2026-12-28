@@ -1,4 +1,4 @@
-#include "rhino/interactive/hosts/panels.h"
+#include "panels.h"
 
 #include <RhinoSdkUiDockbarTab.h>
 

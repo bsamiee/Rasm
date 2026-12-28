@@ -1,8 +1,8 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/relief/profiles.h"
 #include "graphics/shading/distance_transform.h"
 #include "graphics/shading/grid.h"
+#include "profiles.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

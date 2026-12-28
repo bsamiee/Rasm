@@ -1,4 +1,4 @@
-#include "graphics/imaging/relief/domain.h"
+#include "domain.h"
 #include "graphics/shading/distance_transform.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"

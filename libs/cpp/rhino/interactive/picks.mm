@@ -1,4 +1,4 @@
-#include "rhino/interactive/picks.hpp"
+#include "picks.hpp"
 
 #include <ankerl/unordered_dense.h>
 
@@ -19,7 +19,7 @@
 #include <vector>
 
 #include "data/handles/slot_map.hpp"
-#include "rhino/interactive/picks.h"
+#include "picks.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/callbacks.hpp"

@@ -1,4 +1,4 @@
-#include "graphics/scheduling/transients.hpp"
+#include "transients.hpp"
 
 #pragma clang assume_nonnull begin
 

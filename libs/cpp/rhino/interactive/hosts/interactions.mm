@@ -1,4 +1,4 @@
-#include "rhino/interactive/hosts/interactions.hpp"
+#include "interactions.hpp"
 
 #import <AppKit/NSAccessibility.h>
 #import <AppKit/NSApplication.h>
@@ -26,10 +26,10 @@
 #include <variant>
 #include <vector>
 
+#include "attachments.hpp"
+#include "overlay.hpp"
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
-#include "rhino/interactive/hosts/attachments.hpp"
-#include "rhino/interactive/hosts/overlay.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/formats.hpp"

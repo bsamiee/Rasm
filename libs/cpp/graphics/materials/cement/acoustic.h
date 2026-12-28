@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../aggregates/matrix.h"
-#include "../layouts/units.h"
-#include "../stage.h"
-#include "../structure/fractures.h"
+#include "graphics/materials/aggregates/matrix.h"
+#include "graphics/materials/layouts/units.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/parameter.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,7 +22,7 @@ typedef struct ROLE(substance, 1.0F) material_acoustic_tile {
 
 #ifdef __METAL_VERSION__
 
-#include "../composition.h"
+#include "graphics/materials/composition.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/primitives.h"
 

@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/procedural/particles.h"
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/grid.h"
@@ -9,6 +8,7 @@
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/scatter.h"
 #include "graphics/shading/varying.h"
+#include "particles.h"
 
 namespace {
 

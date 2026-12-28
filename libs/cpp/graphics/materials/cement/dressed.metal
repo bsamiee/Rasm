@@ -1,4 +1,4 @@
-#include "graphics/materials/cement/concrete.h"
+#include "concrete.h"
 #include "graphics/materials/program.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

@@ -1,4 +1,4 @@
-#include "rhino/render/contents.h"
+#include "contents.h"
 
 #include <RhRdkContentUndo.h>
 
@@ -15,7 +15,7 @@
 #include <string_view>
 #include <utility>
 
-#include "rhino/render/holds.hpp"
+#include "holds.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"

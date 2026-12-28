@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/lens/point_spread.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/sampling.h"
+#include "point_spread.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

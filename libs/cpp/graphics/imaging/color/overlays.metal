@@ -1,8 +1,8 @@
-#include "graphics/imaging/color/overlays.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/lines.h"
+#include "overlays.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../simulation/domain.h"
+#include "graphics/effects/simulation/domain.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/medium.h"
 #include "graphics/shading/parameter.h"
@@ -8,7 +8,7 @@
 #include "graphics/shading/projections.h"
 #include "graphics/shading/transport.h"
 #ifdef __METAL_VERSION__
-#include "../simulation/combustion.h"
+#include "graphics/effects/simulation/combustion.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

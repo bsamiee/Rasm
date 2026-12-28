@@ -1,7 +1,7 @@
-#include "graphics/imaging/filters/morphology.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/sampling.h"
+#include "morphology.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

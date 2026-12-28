@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/lens/flares.h"
+#include "flares.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/sampling.h"
 

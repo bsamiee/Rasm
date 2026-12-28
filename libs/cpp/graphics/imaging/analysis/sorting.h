@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../color/grading.h"
+#include "graphics/imaging/color/grading.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"

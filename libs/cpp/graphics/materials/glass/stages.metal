@@ -1,9 +1,9 @@
-#include "graphics/materials/glass/glazing.h"
-#include "graphics/materials/glass/ice.h"
-#include "graphics/materials/glass/impact.h"
-#include "graphics/materials/glass/photovoltaic.h"
-#include "graphics/materials/glass/sheet.h"
+#include "glazing.h"
 #include "graphics/materials/program.h"
+#include "ice.h"
+#include "impact.h"
+#include "photovoltaic.h"
+#include "sheet.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

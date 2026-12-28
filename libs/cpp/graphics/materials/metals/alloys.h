@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../stage.h"
-#include "../structure/crystals.h"
-#include "../weathering/growth.h"
-#include "../weathering/handling.h"
 #include "finishes.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/crystals.h"
+#include "graphics/materials/weathering/growth.h"
+#include "graphics/materials/weathering/handling.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/spectra.h"
 

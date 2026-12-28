@@ -1,4 +1,4 @@
-#include "rhino/document/files.h"
+#include "files.h"
 
 #include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
@@ -13,7 +13,7 @@
 #include <string_view>
 #include <utility>
 
-#include "rhino/document/documents.hpp"
+#include "documents.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"

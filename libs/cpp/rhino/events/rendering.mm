@@ -21,7 +21,6 @@
 #include <variant>
 #include <vector>
 
-#include "rhino/events/watchers.hpp"
 #include "rhino/render/holds.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
@@ -31,6 +30,7 @@
 #include "rhino/values/events.h"
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
+#include "watchers.hpp"
 
 namespace rhino::events {
 

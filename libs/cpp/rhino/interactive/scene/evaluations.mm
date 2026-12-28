@@ -1,4 +1,4 @@
-#include "rhino/interactive/scene/evaluations.hpp"
+#include "evaluations.hpp"
 
 #include <boost/scope/scope_fail.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
@@ -22,11 +22,11 @@
 #include <utility>
 #include <vector>
 
+#include "formats.hpp"
+#include "model.hpp"
+#include "projections.hpp"
 #include "rhino/interactive/hosts/overlay.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/formats.hpp"
-#include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/scene/projections.hpp"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/viewport/captures.hpp"

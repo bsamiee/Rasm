@@ -1,16 +1,16 @@
 #pragma once
 
-#include "../coatings/dye.h"
-#include "../stage.h"
-#include "../structure/fractures.h"
-#include "../structure/nap.h"
-#include "../structure/strands.h"
+#include "graphics/materials/coatings/dye.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/fractures.h"
+#include "graphics/materials/structure/nap.h"
+#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../aggregates/matrix.h"
-#include "../structure/relief.h"
+#include "graphics/materials/aggregates/matrix.h"
+#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/discs.h"
 #endif
 

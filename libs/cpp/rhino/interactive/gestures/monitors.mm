@@ -1,4 +1,4 @@
-#include "rhino/interactive/gestures/monitors.hpp"
+#include "monitors.hpp"
 
 #import <AppKit/NSEvent.h>
 #import <Foundation/NSProcessInfo.h>
@@ -19,8 +19,6 @@
 #include <span>
 #include <utility>
 
-#include "rhino/interactive/gestures/solvers.hpp"
-#include "rhino/interactive/gestures/transforms.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
@@ -28,6 +26,8 @@
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/callbacks.hpp"
 #include "rhino/values/errors.hpp"
+#include "solvers.hpp"
+#include "transforms.hpp"
 
 namespace rhino::interactive::gestures {
 

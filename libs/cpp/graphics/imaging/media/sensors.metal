@@ -1,4 +1,4 @@
-#include "graphics/imaging/media/sensors.h"
+#include "sensors.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

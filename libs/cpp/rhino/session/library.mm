@@ -1,4 +1,4 @@
-#include "rhino/session/library.h"
+#include "library.h"
 
 #include <ankerl/unordered_dense.h>
 #include <rhinoSdkPlugInDeclare.h>
@@ -20,6 +20,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "interface.h"
 #include "rhino/document/history.h"
 #include "rhino/document/leases.hpp"
 #include "rhino/document/snapshots.h"
@@ -36,9 +37,7 @@
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/render/contents.h"
 #include "rhino/render/holds.hpp"
-#include "rhino/session/interface.h"
 #include "rhino/session/interface_digest.h"
-#include "rhino/session/session.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
@@ -54,6 +53,7 @@
 #include "rhino/viewport/drawings.h"
 #include "rhino/viewport/pipelines.h"
 #include "rhino/viewport/realtime.h"
+#include "session.hpp"
 
 namespace rhino::session {
 

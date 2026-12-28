@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../coatings/films.h"
-#include "../stage.h"
-#include "../structure/strands.h"
 #include "alloys.h"
+#include "graphics/materials/coatings/films.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

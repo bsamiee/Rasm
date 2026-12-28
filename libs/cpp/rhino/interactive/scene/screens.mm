@@ -1,4 +1,4 @@
-#include "rhino/interactive/scene/screens.hpp"
+#include "screens.hpp"
 
 #include <os/log.h>
 
@@ -14,9 +14,9 @@
 #include <utility>
 #include <vector>
 
+#include "model.hpp"
+#include "projections.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/scene/projections.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"

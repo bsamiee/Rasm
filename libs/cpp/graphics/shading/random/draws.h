@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../parameter.h"
-#include "../primitives.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "../dual.h"
-#include "../hash.h"
+#include "graphics/shading/dual.h"
+#include "graphics/shading/hash.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

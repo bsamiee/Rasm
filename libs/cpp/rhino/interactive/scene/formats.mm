@@ -1,4 +1,4 @@
-#include "rhino/interactive/scene/formats.hpp"
+#include "formats.hpp"
 
 #include <magic_enum/magic_enum.hpp>
 
@@ -20,8 +20,8 @@
 #include <string_view>
 #include <vector>
 
+#include "model.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/identities.h"
 
 namespace rhino::interactive::scene {

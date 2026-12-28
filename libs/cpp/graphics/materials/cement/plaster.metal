@@ -1,9 +1,9 @@
-#include "graphics/materials/cement/acoustic.h"
-#include "graphics/materials/cement/drywall.h"
-#include "graphics/materials/cement/plaster.h"
-#include "graphics/materials/cement/printed.h"
-#include "graphics/materials/cement/rammed_earth.h"
+#include "acoustic.h"
+#include "drywall.h"
 #include "graphics/materials/program.h"
+#include "plaster.h"
+#include "printed.h"
+#include "rammed_earth.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

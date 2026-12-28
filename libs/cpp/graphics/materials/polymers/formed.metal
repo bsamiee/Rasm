@@ -1,5 +1,5 @@
-#include "graphics/materials/polymers/molded.h"
 #include "graphics/materials/program.h"
+#include "molded.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

@@ -1,10 +1,10 @@
-#include "rhino/document/documents.h"
+#include "documents.h"
 
 #include <cstdint>
 #include <expected>
 #include <functional>
 
-#include "rhino/document/documents.hpp"
+#include "documents.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/errors.h"

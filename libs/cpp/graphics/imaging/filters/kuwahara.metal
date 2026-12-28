@@ -1,7 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/filters/kuwahara.h"
-#include "graphics/imaging/filters/structure_tensor.h"
 #include "graphics/imaging/painting/region_mask.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/gradient_noise.h"
@@ -9,6 +7,8 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/varying.h"
+#include "kuwahara.h"
+#include "structure_tensor.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

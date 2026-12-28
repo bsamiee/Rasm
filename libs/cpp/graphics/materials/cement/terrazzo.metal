@@ -1,5 +1,5 @@
-#include "graphics/materials/cement/terrazzo.h"
 #include "graphics/materials/program.h"
+#include "terrazzo.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

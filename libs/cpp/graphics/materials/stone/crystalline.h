@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../stage.h"
-#include "../structure/crystals.h"
-#include "../structure/layering.h"
 #include "finish.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/crystals.h"
+#include "graphics/materials/structure/layering.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

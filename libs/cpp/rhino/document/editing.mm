@@ -1,4 +1,4 @@
-#include "rhino/document/editing.h"
+#include "editing.h"
 
 #include <algorithm>
 #include <array>
@@ -18,8 +18,8 @@
 #include <utility>
 #include <variant>
 
-#include "rhino/document/documents.hpp"
-#include "rhino/document/editing.hpp"
+#include "documents.hpp"
+#include "editing.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/errors.h"
