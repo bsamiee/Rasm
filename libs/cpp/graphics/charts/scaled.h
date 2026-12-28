@@ -108,6 +108,39 @@ static_assert(__builtin_offsetof(chart_scaled, hatch) == 360U && __builtin_offse
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [CELLS]
+
+MEANING("Column and row of the cell nearest a place, where a cell is 1 across and 1 up")
+
+static inline packed_float2 chart_lattice_cell(const chart_lattice lattice, const float across, const float up) {
+    const float squeezed = 0.75F;
+    const float below = SCALAR(floor)(up - 0.5F);
+    const float above = below + 1.0F;
+    const float below_shift = 0.5F * (below - 2.0F * SCALAR(floor)(0.5F * below));
+    const float above_shift = 0.5F - below_shift;
+    const packed_float2 lower = {SCALAR(floor)(across - below_shift), below};
+    const packed_float2 upper = {SCALAR(floor)(across - above_shift), above};
+    const float lower_across = across - lower.x - 0.5F - below_shift;
+    const float upper_across = across - upper.x - 0.5F - above_shift;
+    const float lower_up = up - below - 0.5F;
+    const float upper_up = up - above - 0.5F;
+    const bool lower_nearer = lower_across * lower_across + squeezed * lower_up * lower_up <= upper_across * upper_across + squeezed * upper_up * upper_up;
+    const packed_float2 square = {SCALAR(floor)(across), SCALAR(floor)(up)};
+    return lattice.cell == chart_cell_rectangular ? square : lower_nearer ? lower : upper;
+}
+
+MEANING("Number of the cell a pair of values falls into, counted row after row. 0xFFFFFFFF beside all cells")
+
+static inline uint32_t chart_lattice_index(const chart_lattice lattice, const float across, const float up) {
+    const float columns = lattice.columns;
+    const float rows = lattice.rows;
+    const packed_float2 cell = chart_lattice_cell(lattice, columns * value_scale_share(lattice.across, across), rows * value_scale_share(lattice.up, up));
+    const bool inside = cell.x >= 0.0F && cell.x < columns && cell.y >= 0.0F && cell.y < rows;
+    const uint32_t column = inside ? cell.x : 0.0F;
+    const uint32_t row = inside ? cell.y : 0.0F;
+    return inside ? row * lattice.columns + column : 0xFFFFFFFFU;
+}
+
 #ifndef __METAL_VERSION__
 
 // --- [LATTICES]
@@ -199,14 +232,7 @@ struct Lattice {
         return float2(value_scale_share_from(frame.across, held.across, share.x), value_scale_share_from(frame.up, held.up, share.y));
     }
 
-    auto cell(const float2 place) const thread -> int2 {
-        const auto hexagon = [&] {
-            const float2 offset = place - 0.5F;
-            const int2 axial = int2(hexagon_rounded(float2(offset.x - 0.5F * offset.y, offset.y)));
-            return int2(axial.x + (axial.y - (axial.y & 1)) / 2, axial.y);
-        };
-        return held.cell == chart_cell_hexagonal ? hexagon() : int2(metal::floor(place));
-    }
+    auto cell(const float2 place) const thread -> int2 { return int2(float2(chart_lattice_cell(held, place.x, place.y))); }
 
     auto center(const int2 cell) const thread -> float2 { return float2(cell) + 0.5F + float2(held.cell == chart_cell_hexagonal ? 0.5F * float(cell.y & 1) : 0.0F, 0.0F); }
 

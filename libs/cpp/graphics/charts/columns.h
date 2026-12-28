@@ -37,7 +37,7 @@ typedef struct chart_column {
     uint32_t first MEANING("Place of row 0 in the memory. Rows run on from its end to its start");
     uint32_t capacity MEANING("Numbers the memory holds, 0 where rows never run on");
     chart_scalar scalar;
-    uint32_t reserved;
+    uint32_t count MEANING("Rows it states. Any past them is missing, so two states of a chart can differ in length. 0 for no limit");
 } chart_column;
 
 typedef struct chart_channel {
@@ -125,8 +125,9 @@ static inline auto column_value(const chart_column column, const uint row) -> fl
             return difference(long(*reinterpret_cast<const device ulong*>(place)), origin);
         }
     };
-    const bool stored = column.scalar > chart_scalar_row;
-    return !stored || column.present == nullptr || ((column.present[at >> 3U] >> (at & 7U)) & 1U) != 0U ? read() : NAN;
+    const bool stated = column.count == 0U || row < column.count;
+    const bool held = column.scalar <= chart_scalar_row || column.present == nullptr || ((column.present[at >> 3U] >> (at & 7U)) & 1U) != 0U;
+    return stated && held ? read() : NAN;
 }
 
 [[gnu::always_inline]] static inline auto channel_colors(const chart_channel channel) -> Value_colors { return {channel.scale, channel.ranks, channel.response}; }
