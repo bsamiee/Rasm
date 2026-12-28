@@ -276,9 +276,12 @@ async def compare(
     given = record or own
     if not candidates and study is None:
         none = Fault.of(Reason.ABSENT, own, "Compare with `mahak CANDIDATE --reference REFERENCE`", member="grade")
-        listed = recorded(own, given).filter_with(bool, lambda _: none).map(lambda held: tuple(map(Ok, (*standing(held), *scales(held)))))
-        for line in listed.default_with(lambda faults: (Error(faults),)):
-            yield line
+        match recorded(own, given).filter_with(bool, lambda _: none):
+            case Error() as empty:
+                yield empty
+            case Ok(held):
+                for line in (*standing(held), *scales(held)):
+                    yield Ok(line)
         return
     home, call = _called(folders.state / "studies", study, candidates, settings.reference)
     typed, beside = Study(name=home.name, candidates=candidates, settings=settings, sources=sources or Sources()), home / "grades.jsonl"

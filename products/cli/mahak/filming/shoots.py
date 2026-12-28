@@ -237,7 +237,7 @@ class Take(Stated, frozen=True, kw_only=True):
     def behind(self, camera: Camera, piece: int, /) -> Mapping[str, Ground]:
         """What stands behind a camera in one run, counted from 1, by key."""
         held = {**self.grounds, **camera.grounds}
-        return {name: ground[(piece - 1) % len(ground)] if isinstance(ground, tuple) else ground for name, ground in held.items()}
+        return {name: ground if isinstance(ground, float | int | str | Footage) else ground[(piece - 1) % len(ground)] for name, ground in held.items()}
 
     def running(self, ground: Ground, /) -> Mapping[str, Reel]:
         """The reels of a clip by the names a scene takes them by."""

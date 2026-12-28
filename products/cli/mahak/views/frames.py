@@ -322,7 +322,8 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
         across, down = (0.5 * length for length in self.extent)
         match self.form, self.distance:
             case Form.OBJECT, _:
-                return (2.0 * max(across, down),) * 4
+                every = 2.0 * max(across, down)
+                return every, every, every, every
             case _, float(distance) if self.slanted:
                 turn = math.radians(self.elevation)
                 height, back = distance * math.sin(turn), distance * math.cos(turn)

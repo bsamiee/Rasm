@@ -189,7 +189,7 @@ def settled(maps: MaterialMaps, /) -> MaterialMaps:
     return msgspec.structs.replace(maps, values=middle, shape=None)
 
 
-def crossed(maps: MaterialMaps, /) -> tuple[Plane, Plane, Plane]:
+def crossed(maps: MaterialMaps, /) -> tuple[NDArray[numpy.bool], Plane, Plane]:
     """Tells which texels have a body to cross, which a thin wall has not, and what it absorbs and scatters per meter and band."""
     depth = maps["transmission_depth"] * (maps["geometry_thin_walled"] < 0.5)
     lost = numpy.where(depth > 0.0, -numpy.log(numpy.clip(maps["transmission_color"][..., :3], DARKEST, 1.0)) / numpy.maximum(depth, numpy.finfo(numpy.float32).tiny), 0.0)

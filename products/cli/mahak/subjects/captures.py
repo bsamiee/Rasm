@@ -117,7 +117,7 @@ def shots(medium: Medium, /, *, thickness: PositiveFloat | None = None) -> tuple
         silent = {*frame.unknown, "index", "time", "slope", "slowdown"}
         held = {name: value for name in Capture.__struct_fields__ if name not in silent and (value := getattr(frame, name, None)) is not None}
         file = f"{copy.replace(frame, rate=0.0).match}.{'mov' if frame.moving else 'png'}"
-        return ListedShot(capture=Capture(**{**held, "file": file, "rig": frame.rig if frame.light else None}), pixels=(frame.columns, frame.rows), seconds=frame.shot.seconds or None)
+        return ListedShot(capture=msgspec.convert({**held, "file": file, "rig": frame.rig if frame.light else None}, Capture), pixels=(frame.columns, frame.rows), seconds=frame.shot.seconds or None)
 
     return tuple(listed(frame) for frame in requested(Side.CANDIDATE, medium.views, thickness=thickness) if frame.index == 0)
 
@@ -274,14 +274,14 @@ def headed(held: Capture, file: Photograph | Clip, /) -> Capture:
         origin = Provenance(route=Route.PHOTOGRAPH if camera else Route.PICTURE, producer=camera, output_transform=file.profile or "untagged, shown as sRGB")
         return layered(Capture(rate=file.rate), held, Capture(provenance=origin))
     said = next((route for told, route in ((file.exposure_time, Route.PHOTOGRAPH), (file.scanned, Route.SCAN)) if told is not None and camera), Route.PICTURE)
-    raw = Path(Path(held.file).stem).suffix.lower()
-    notes = {"resolution": file.scanned and f"{UNITS['in'] * (file.density or 0.0):.0f} dpi spans {file.scanned:.3g} m", "developed from": raw if raw in SUFFIXES else ""}
+    resolution = {"resolution": f"{UNITS['in'] * (file.density or 0.0):.0f} dpi spans {across:.3g} m" for across in (file.scanned,) if across is not None}
+    raw = {"developed from": suffix for suffix in (Path(Path(held.file).stem).suffix.lower(),) if suffix in SUFFIXES}
     origin = Provenance(
         route=said,
         producer=camera or file.software,
         renderer=file.software,
         output_transform=file.profile or f"untagged, shown as {'linear Rec.709' if file.linear else 'sRGB'}",
-        settings={**file.settings, **{name: text for name, text in notes.items() if text}},
+        settings={**file.settings, **resolution, **raw},
     )
     scanned = file.scanned if layered(held.provenance, origin).route is Route.SCAN else None
     header = Capture(width=scanned, distance=file.focus, bias=file.bias if file.bracketed else None, standpoint=Standpoint.of(file), provenance=origin)

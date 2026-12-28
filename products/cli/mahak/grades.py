@@ -208,7 +208,7 @@ class Grade(Compared, frozen=True, kw_only=True, omit_defaults=True):
                 parts = f"{overall:.1f} over {len(self.attributes)} of {len(Attribute)}", f"{absent} not shown" if absent else "", surest, "passed" if self.passed else ""
             case _:
                 parts = ("no grade" if self.judges else "not judged",)
-        return f"{self.subject}: {', '.join(filter(None, (*parts, *(state for state in (State.CAPPED, State.PROVISIONAL) if self.reasons.get(state)))))}"
+        return f"{self.subject}: {', '.join(filter(None, (*parts, *(state for state in (State.CAPPED, State.PROVISIONAL) if self.reasons.get(state, ())))))}"
 
     @override
     def __str__(self) -> str:
@@ -216,7 +216,7 @@ class Grade(Compared, frozen=True, kw_only=True, omit_defaults=True):
         ranked = sorted(self.measures.items(), key=lambda held: held[1], reverse=True)
         apart = ", ".join(f"{self.readings.get(name, name)} ({value:.1f})" for name, value in ranked if value > 1.0)
         within = ", ".join(name for name, value in ranked if value <= 1.0)
-        unjudged = not self.attributes and not self.reasons.get(State.UNUSABLE)
+        unjudged = not self.attributes and not self.reasons.get(State.UNUSABLE, ())
         numbers = (
             (apart, f"stands apart: {apart}, where two parts of the reference differ by 1"),
             (within, f"no further than the reference from itself: {within}"),
@@ -533,7 +533,7 @@ def scales(grades: Iterable[Grade], /) -> tuple[Calibration, ...]:
     sittings = grouped(
         ((grade.medium, judge, judgment.model), (grade.anchor, judgment.candidate, judgment.original))
         for grade in grades
-        if grade.anchor is not None and not grade.reasons.get(State.UNUSABLE) and grade.rubric == rubric(grade.medium)
+        if grade.anchor is not None and not grade.reasons.get(State.UNUSABLE, ()) and grade.rubric == rubric(grade.medium)
         for judge, judgment in grade.judges.items()
         if judgment.candidate and judgment.original is not None and not (judgment.aside or judgment.lacking)
     )
