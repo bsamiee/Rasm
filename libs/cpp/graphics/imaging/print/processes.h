@@ -487,9 +487,15 @@ static inline auto plate_place(const device imaging_print_process& process, cons
 }
 
 template <typename Fields>
-[[gnu::always_inline]] static inline auto followed_bend(
-    const imaging_print_screen screen, const Screen_bend bend, const Fields stripes, const Fields waves, const Fields swells, const Fields swell_waves, const float2 size, const float2 point)
-    -> Screen_bend {
+[[gnu::always_inline]] static inline auto followed_bend(const imaging_print_screen screen,
+    const Screen_bend bend,
+    const Fields stripes,
+    const Fields waves,
+    const Fields swells,
+    const Fields swell_waves,
+    const float2 size,
+    const float2 point,
+    const float2 turn) -> Screen_bend {
     const uint field = metal::min(screen.field, uint(imaging_screen_tile_fields) - 1U);
     const float2 uv = point / size + 0.5F;
     const float2 pixel = 1.0F / size;
@@ -497,7 +503,7 @@ template <typename Fields>
     const bool swings = follows && screen.wave.amplitude > 0.0F && !metal::is_null_texture(swells[field]);
     const Solved_rows rows = follows ? solved_rows(stripes[field], waves[field], uv, pixel, screen.lattice.stagger) : Solved_rows{};
     const Ruled_place swell = swings ? solved_rows(swells[field], swell_waves[field], uv, pixel, 0.0F).place : Ruled_place{};
-    return {bend.shift, bend.rates, rows, {stripes[field], waves[field], rows.place, float2(0.0F), uv, pixel, screen.lattice.stagger}, swell};
+    return {bend.shift, bend.rates, rows, {stripes[field], waves[field], rows.place, float2(0.0F), uv, pixel, screen.lattice.stagger}, swell, turn};
 }
 
 template <typename Table, typename Tone>
@@ -541,7 +547,8 @@ static inline auto exposed_edge(const device imaging_print_plate& plate,
         return uneven && names.followed() && names.parted() ? named_order(thresholds, index, screen, place.cell, {screen.mark, mark}, names) : tile_order(thresholds, index, screen, place);
     };
     const auto screened = [&] {
-        return screened_edge(screen, order, point, held, texel, field, {bend.shift * screen.bend, bend.rates * screen.bend, bend.rows, bend.numbers, bend.swell}, compensation * plate.press.spread);
+        return screened_edge(
+            screen, order, point, held, texel, field, {bend.shift * screen.bend, bend.rates * screen.bend, bend.rows, bend.numbers, bend.swell, bend.turn}, compensation * plate.press.spread);
     };
     const auto spattered = [&] {
         constexpr float solid = 0.995F;
@@ -549,7 +556,10 @@ static inline auto exposed_edge(const device imaging_print_plate& plate,
         const float resolved = screen_resolved(screen.ruling / meters_per_inch * texel);
         const auto nearest = [&] {
             const uint own = branch(field, drops.seed);
-            return held.level < solid ? thrown({drops.size, drops.size_spread}, {drops.clear, drops.burst}, drops.roughness, point, texel, own, laid) / texel : -depth_of_solid;
+            const metal::float2x2 frame = rotation(screen.angle);
+            const float2 local = (point - float2(screen.center)) * frame;
+            const auto at_drop = [&](const float2 at) { return laid(float2(screen.center) + frame * at); };
+            return held.level < solid ? thrown({drops.size, drops.size_spread}, {drops.clear, drops.burst}, drops.roughness, local, texel, own, at_drop) / texel : -depth_of_solid;
         };
         const float mean = 0.5F - held.level;
         return resolved > 0.0F ? metal::mix(mean, nearest(), resolved) : mean;

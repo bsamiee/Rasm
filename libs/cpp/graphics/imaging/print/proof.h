@@ -104,8 +104,8 @@ typedef struct imaging_print_proof {
         USUAL(0.3F, 0.6F);
     float interval SUPPLIED("Seconds since the frame before");
     shading_motion_field motion SUPPLIED("What the picture of motion holds");
-    const void* _Nullable fields
-        MEANING("Chain lowered for the contiguous array of plates. A control starts at the plate index times the plate size plus its member offset. The frame covers the picture in meters");
+    const void* _Nullable fields MEANING("Chain lowered for the contiguous array of plates. A control starts at the plate index times the plate size plus its member offset. Screen center in meters "
+                                         "and angle in radians apply after choice. The frame covers the picture in meters. Solved rows and waves are read whole wherever the anchor moves them");
     float time SUPPLIED("Seconds at which the plate fields are read");
 } imaging_print_proof;
 

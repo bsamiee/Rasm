@@ -397,23 +397,15 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
     constexpr uint patches = 11U;
     const uint3 position = grid_index();
     const uint index = position.z;
-    const device imaging_print_plate& plate = print_plates(process)[metal::min(index, uint(imaging_plate_limit_count) - 1U)];
     const imaging_plate_marks marks = setter.marks;
-    const float2 size(process.size);
     const float2 half_trim = 0.5F * float2(setter.trim);
     const float pitch = meters_per_inch / setter.resolution;
     const uint columns = imaging_plate_setter_extent(setter).columns;
-    const uint chance = branch(seeded(process.screen), index);
     const bool mirrored = (uint(setter.flags) & uint(imaging_setter_flags_mirrored)) != 0U;
     const bool reversed = (uint(setter.flags) & uint(imaging_setter_flags_reversed)) != 0U;
 
     const auto screened = [&](const float2 point, const auto tone) {
-        const float2 within = point - float2(process.place);
-        const Plate_setting setting = Plate_fields{process, fields}.at(index, point, pitch);
-        const uint which = screen_index(process, index, setting.choice);
-        const imaging_print_screen screen = screen_at(process, which);
-        const Screen_bend bend = followed_bend(screen, screen_bend(bends, size, within), stripes, waves, swells, swell_waves, size, within);
-        return exposed_edge(plate, screen, thresholds, mark, which, tone, point, pitch, chance, bend, process.separation.gain_compensation) < 0.0F;
+        return Plate_fields{process, fields}.edge(index, point, pitch, tone, thresholds, mark, bends, stripes, waves, swells, swell_waves) < 0.0F;
     };
     const auto pictured = [&](const float2 point) {
         const float2 uv = picture_place(process, point);

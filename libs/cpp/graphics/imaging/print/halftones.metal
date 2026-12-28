@@ -173,14 +173,8 @@ inline auto share_under(const metal::texture2d<float, metal::access::read> sorte
     const float texel = process.texel_size;
     const float2 sheet = printed_place(process, places, position.xy, texture_extent(output));
     const auto edge = [&](const uint index, const uint lane, const float2 point) {
-        const device imaging_print_plate& plate = print_plates(process)[index];
-        const Plate_setting setting = Plate_fields{process, fields}.at(index, point, texel);
-        const uint which = screen_index(process, index, setting.choice);
-        const imaging_print_screen screen = screen_at(process, which);
-        const float2 pictured = point - float2(process.place);
-        const Screen_bend followed = followed_bend(screen, screen_bend(bends, float2(process.size), pictured), stripes, waves, swells, swell_waves, float2(process.size), pictured);
         const auto toned = [&](const float2 at) { return separations.sample(smooth, picture_place(process, at), position.z)[lane]; };
-        return exposed_edge(plate, screen, thresholds, mark, which, toned, point, texel, branch(seeded(process.screen), index), followed, process.separation.gain_compensation);
+        return Plate_fields{process, fields}.edge(index, point, texel, toned, thresholds, mark, bends, stripes, waves, swells, swell_waves);
     };
     const auto exposed = [&](const uint index, const uint lane) { return smeared(process, index, sheet, [&](const float2 point) { return edge(index, lane, point); }); };
     output.write(plate_lanes(process, position.z, 0.5F, exposed), position.xy, position.z);

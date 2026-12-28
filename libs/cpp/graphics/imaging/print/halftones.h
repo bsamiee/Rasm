@@ -59,6 +59,7 @@ struct Screen_bend {
     Solved_rows rows{};
     Stripe_numbers numbers{};
     Ruled_place swell MEANING("Waves counted along the rows, which start anew nowhere"){};
+    float2 turn = float2(1.0F, 0.0F);
 };
 
 struct Screen_place {
@@ -205,7 +206,7 @@ typedef struct SUBJECT(pattern) imaging_print_screen {
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the rows of marks, from the form where they follow it") USUAL(-3.1415927F, 3.1415927F);
     packed_float2 phase PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Shift of the screen in marks") USUAL(-0.5F, 0.5F);
     imaging_screen_layout layout MEANING("Straight rows, rings around the center, rays from it, or rows along the form");
-    packed_float2 center PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Place on the sheet rings and rays start from") USUAL(-0.2F, 0.2F);
+    packed_float2 center PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Origin of the screen on the sheet, including the center of rings and rays") USUAL(-0.2F, 0.2F);
     uint32_t arms PARAMETER(parameter_unit_one, 0.0F, 720.0F, "Rays around the center, or arms of the spiral rings wind into, 0 for closed rings");
     float least_dot PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Smallest dot and hole the plate holds as a share of a cell. Lighter tones keep the size and drop whole dots");
     float relief PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Shift of a row from the darkest tone to the lightest, which engraves form into lines");
@@ -363,13 +364,14 @@ inline auto imaging_print_screen::place(const float2 point, const Plate_tone ton
         return float3(swung.x, swung.y * (counted ? sense * bent.swell.along : axes.right / wave.length));
     };
     const auto wandered = [&] {
-        const float4 noise = gradient_noise<float4>(float2((followed ? point : axes.local) / wander.size), draw) * wander.amplitude;
+        const float2 site = followed ? (point - float2(center)) * rotation(bent.turn) : axes.local;
+        const float4 noise = gradient_noise<float4>(site / wander.size, draw) * wander.amplitude;
         const float2 slope = noise.xy / wander.size;
         return float3(noise.w, followed ? slope : slope.x * axes.right + slope.y * axes.up);
     };
     const float3 swinging = wave.amplitude > 0.0F ? waved() : float3(0.0F);
     const float3 straying = wander.amplitude > 0.0F ? wandered() : float3(0.0F);
-    const float2 swung = axes.up + swinging.yz + straying.yz - relief * tone.slope;
+    const float2 swung = axes.up + swinging.yz + straying.yz - relief * (followed ? tone.slope * rotation(bent.turn) : tone.slope);
     const float2 plane(axes.local.x, axes.local.y + swinging.x + straying.x + relief * (0.5F - tone.level));
     const auto wound = [&] {
         const float radius = metal::length(plane);
