@@ -3,7 +3,7 @@
 #include "gamuts.h"
 #include "grading.h"
 #include "graphics/imaging/masks/keying.h"
-#include "graphics/imaging/print/spot_colors.h"
+#include "graphics/imaging/print/separations.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"

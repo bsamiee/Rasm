@@ -6,7 +6,6 @@
 #include "graphics/imaging/film/damage.h"
 #include "graphics/imaging/film/grain.h"
 #include "graphics/imaging/painting/mosaics.h"
-#include "graphics/imaging/print/spot_colors.h"
 #include "graphics/imaging/video/glitch.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
@@ -239,6 +238,5 @@ INSTANTIATE_NAMED_VIEW("phosphor", Phosphor);
 INSTANTIATE_NAMED_VIEW("tape_static", Tape_static);
 INSTANTIATE_NAMED_VIEW("glitch", Glitched);
 INSTANTIATE_NAMED_VIEW("dither", Dither);
-INSTANTIATE_NAMED_VIEW("halftone", Layer_view<halftone_from<Table_texels>>);
 INSTANTIATE_NAMED_VIEW("mosaic", Mosaic);
 INSTANTIATE_NAMED_VIEW("glyph_mosaic", Glyph_mosaic);

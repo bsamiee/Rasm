@@ -2,7 +2,7 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "spot_colors.h"
+#include "variation.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
