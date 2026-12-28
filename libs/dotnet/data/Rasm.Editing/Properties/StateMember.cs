@@ -66,15 +66,15 @@ public abstract record StateMember {
             .Map(scale => Step.Map(step => scale with { Step = step }).IfNone(scale) with { Usual = Usual || scale.Usual });
 }
 
-public abstract record StateMember<TOwner> : StateMember where TOwner : notnull {
-    private protected StateMember(Key key, string name, ITypeShape shape) : base(key, name, shape) { }
-
-    public sealed override Type Owner => typeof(TOwner);
-
-    public abstract TResult Read<TResult>(IMemberReader<TOwner, TResult> reader);
+internal interface IMemberReader<TOwner, TResult> where TOwner : notnull {
+    public TResult Read<T>(StateMember<TOwner, T> member) where T : notnull;
 }
 
-public sealed record StateMember<TOwner, T> : StateMember<TOwner> where TOwner : notnull where T : notnull {
+internal interface IMember<TOwner> where TOwner : notnull {
+    public TResult Read<TResult>(IMemberReader<TOwner, TResult> reader);
+}
+
+public sealed record StateMember<TOwner, T> : StateMember, IMember<TOwner> where TOwner : notnull where T : notnull {
     private readonly Lazy<Option<T>> _fallback;
 
     public Func<TOwner, Option<T>> Get { get; init; } = static _ => None;
@@ -102,13 +102,15 @@ public sealed record StateMember<TOwner, T> : StateMember<TOwner> where TOwner :
 
     public override bool Settable => Set.IsSome;
 
+    public override Type Owner => typeof(TOwner);
+
     public override Option<object> Fallback => Default.Map(static object (held) => held);
 
     public override Option<object> Held(object owner) => owner is TOwner typed ? Get(typed).Map(static object (held) => held) : None;
 
     public Fin<TOwner> Write(TOwner owner, T value) => Set.ToFin(Fault.Of(EditingReason.ReadOnly, Key)).Bind(set => set(owner, value));
 
-    public override TResult Read<TResult>(IMemberReader<TOwner, TResult> reader) => reader.Read(this);
+    TResult IMember<TOwner>.Read<TResult>(IMemberReader<TOwner, TResult> reader) => reader.Read(this);
 
     internal override Fin<TState> Written<TState>(TState owner, object value)
         => owner is TOwner target && value is T held

@@ -334,7 +334,7 @@ public sealed class MaterialRows {
 [Description("What the figure of a bond and the draft of a weave say beside their squares")]
 public static class MaterialDrawings {
     extension(MaterialControl<material_bond_drawing> drawing) {
-        [Description("Places each repeat below stands further to the right, as CellRepeat counts them")]
+        [Description("Places each repeat below stands further to the right, as CellPen counts them")]
         public Property<MaterialDesign, int> Shift {
             get {
                 MaterialControl<uint> step = drawing.Control(static (ref material_bond_drawing held) => ref held.step);

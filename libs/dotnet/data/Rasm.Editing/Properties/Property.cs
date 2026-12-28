@@ -89,6 +89,7 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
         Option<T> value = values.Head.Bind(static current => current);
         bool mixed = values.Tail.Exists(current => current != value);
         bool settable = Write.IsSome && !state.Locked.Exists(Key.Within);
+        Domain<T> domain = first.Map(Domain).IfNone(static () => new Domain<T>.Any());
         Option<T> sharedDefault = state.Default.Bind(Read);
         Option<T> DefaultAt(TState target) => sharedDefault || Default.Bind(read => read(target));
         Edit<TState> Lifted(Edit<T> edit) => edit.In(Read, (target, next) => Written(target, next, state.Targets, edit.Phase));
@@ -106,9 +107,9 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
             Settable = settable,
             Mixed = mixed,
             Observed = mixed ? values : [],
-            Refused = state.Refused.Find(Key),
+            Refused = state.Refused.Find(Key).Map(refusal => domain.Refused(refusal, state.Format)),
             Format = state.Format,
-            Domain = first.Map(Domain).IfNone(static () => new Domain<T>.Any()),
+            Domain = domain,
             Default = sharedDefault || first.Bind(DefaultAt),
             Restored = Write.Map(_ => IO.lift(() => state.Edited(this, new Edit<TState>(EditPhase.Commit,
                 target => DefaultAt(target).Match(Some: rest => Written(target, rest), None: () => target)))).Flatten()),
@@ -237,7 +238,7 @@ public static class Property {
 
         internal Property<TState> Property
             => Rest.Head.Match(
-                Some: next => Shape.Member(next).Bind(static member => member is StateMember<TOwner> owned ? Some(owned) : None)
+                Some: next => Shape.Member(next).Bind(static member => member is IMember<TOwner> owned ? Some(owned) : None)
                     .Map(member => member.Read(this))
                     .IfNone(() => Fault.Of(EditingReason.Missing, (Shape.Type, next)).Throw<Property<TState>>()),
                 None: () => {

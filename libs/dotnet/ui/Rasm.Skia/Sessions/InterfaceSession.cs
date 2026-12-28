@@ -134,7 +134,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     // --- [LIFECYCLE]
 
     internal static IO<InterfaceSession<TState>> Opened(IPaneHost host, StateSource<TState> state, StateSource<SessionLayout> layout, Interface<TState> declared, TimeProvider clock)
-        => host.Invoke(host.Appearance).Bind(appearance => Store.Open(state, appearance.Format)).Transferring(
+        => host.Invoke(host.Appearance).Bind(appearance => state.Open(appearance.Format)).Transferring(
             store => Opened(host, store, layout, declared, clock).Bind(session => IO.lift(() => {
                 session._store = store;
                 return session;
@@ -198,7 +198,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     public IO<Option<TAnswer>> Ask<TAnswer>(Question<TAnswer> question) where TAnswer : notnull
         => (from shown in Observed
-            from store in use(Store.Open(StateSource.Held(question.Initial), shown.Theme.Host.Format)).Uninterrupted
+            from store in use(StateSource.Held(question.Initial).Open(shown.Theme.Host.Format)).Uninterrupted
             from first in store.Now
             let answered = new TaskCompletionSource<Option<TAnswer>>(TaskCreationOptions.RunContinuationsAsynchronously)
             from dialog in use(Stepped(held => Reshown(held with {

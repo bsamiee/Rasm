@@ -1,6 +1,8 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using LanguageExt.ClassInstances;
+using Rasm.Editing.Quantities;
 using Rasm.Traversals;
 
 namespace Rasm.Editing;
@@ -36,20 +38,22 @@ public sealed record Target<T>(Key Identity, T Value) where T : notnull;
 public sealed record StateSource<T>(IO<Seq<Target<T>>> Targets, Source<Unit> Changed, Func<Commit<T>, IO<Unit>> Write) where T : notnull {
     internal bool Positional { get; init; }
     public bool Atomic { get; init; }
-    public Settlement Settlement { get; init; } = Settlement.Empty;
+
+    [Description("Writes what a deferred source holds back, and ends what a revertible one could still restore")]
+    public IO<Unit> Accept { get; init; } = unitIO;
+
+    [Description("Drops what a deferred source holds back, and restores what a revertible one has written")]
+    public IO<Unit> Discard { get; init; } = unitIO;
+
     public IO<HashSet<Key>> Locked { get; init; } = IO.pure(HashSet<Key>());
+
+    [Description("Opens an editor over this state, with its drafts, previews and refusals")]
+    public IO<Store<T>> Open(QuantityFormat format) => Store<T>.Opened(this, format);
 
     public IO<Seq<T>> Read => Targets.Map(static targets => targets.Map(static target => target.Value).Strict());
 
     public StateSource<T> Displayed(Func<T, IO<T>> present)
         => this with { Targets = Targets.Bind(targets => targets.MapM(target => present(target.Value).Map(value => target with { Value = value }))) };
-}
-
-public sealed record Settlement(IO<Unit> Accept, IO<Unit> Discard) : Monoid<Settlement> {
-    public static Settlement Empty { get; } = new(unitIO, unitIO);
-
-    public Settlement Combine(Settlement rhs)
-        => new(Accept >> rhs.Accept, rhs.Discard.Ensuring(Discard));
 }
 
 public sealed record StateReading<T>(IO<T> Read, Source<Unit> Changed) where T : notnull;
@@ -138,19 +142,18 @@ internal sealed class SerialGate {
         });
 }
 
+[Description("Sources a dialog has open, accepted or discarded together")]
 public sealed class Settlements {
-    private readonly Atom<Seq<(Guid Id, Settlement Value)>> _open = Atom(Seq<(Guid Id, Settlement Value)>());
+    private readonly Atom<Seq<(Guid Id, IO<Unit> Accept, IO<Unit> Discard)>> _open = Atom(Seq<(Guid Id, IO<Unit> Accept, IO<Unit> Discard)>());
 
-    public IO<Unit> Accept => Joined.Bind(static joined => joined.Accept);
+    public IO<Unit> Accept => _open.ValueIO.Bind(static open => open.IterM(static held => held.Accept));
 
-    public IO<Unit> Discard => Joined.Bind(static joined => joined.Discard);
-
-    private IO<Settlement> Joined => _open.ValueIO.Map(static open => Monoid.combine(open.Map(static held => held.Value)));
+    public IO<Unit> Discard => _open.ValueIO.Bind(static open => open.Fold(unitIO, static (rest, held) => held.Discard.Ensuring(rest)));
 
     public IO<StateSource<T>> Opened<T>(StateSource<T> source) where T : notnull
         => use(
                 from id in IO.lift(Guid.NewGuid)
-                from opened in _open.SwapIO(open => open.Add((id, source.Settlement)))
+                from opened in _open.SwapIO(open => open.Add((id, source.Accept, source.Discard)))
                 select id,
                 id => _open.SwapIO(open => open.Filter(held => held.Id != id)).Map(static _ => unit))
             .Map(_ => source);
@@ -216,9 +219,8 @@ public static class StateSource {
                 select unit)) {
             Atomic = source.Atomic,
             Locked = source.Locked,
-            Settlement = new(
-                gate.Run(accept >> source.Settlement.Accept),
-                gate.Run((pending.SwapIO(static _ => Seq<Commit<T>>()).Bind(_ => drafted.Publish(unit)) >> source.Settlement.Discard).Uninterrupted)),
+            Accept = gate.Run(accept >> source.Accept),
+            Discard = gate.Run((pending.SwapIO(static _ => Seq<Commit<T>>()).Bind(_ => drafted.Publish(unit)) >> source.Discard).Uninterrupted),
         };
     }
 
@@ -263,11 +265,10 @@ public static class StateSource {
                 select unit)) {
             Atomic = source.Atomic,
             Locked = source.Locked,
-            Settlement = new(
-                gate.Run((source.Settlement.Accept >> Remember([])).Uninterrupted),
-                gate.Run(journal.ValueIO.Bind(held => held.IsEmpty ? source.Settlement.Discard
-                    : source.Targets.Bind(now => IO.lift(Pending(now, held))).Bind(pending =>
-                        (when(pending, Replacing(source, nameof(Revertible), held).Revert).As() >> Remember([]) >> source.Settlement.Discard).Uninterrupted)))),
+            Accept = gate.Run((source.Accept >> Remember([])).Uninterrupted),
+            Discard = gate.Run(journal.ValueIO.Bind(held => held.IsEmpty ? source.Discard
+                : source.Targets.Bind(now => IO.lift(Pending(now, held))).Bind(pending =>
+                    (when(pending, Replacing(source, nameof(Revertible), held).Revert).As() >> Remember([]) >> source.Discard).Uninterrupted))),
         };
     }
 
@@ -291,7 +292,8 @@ public static class StateSource {
                     (id, value) => commit.Change(id.Under(part.Prefix), value))).As())
                 from written in AppliedTogether(prepared)
                 select unit)) {
-            Settlement = Monoid.combine(sources.Map(static source => source.Settlement)),
+            Accept = sources.IterM(static source => source.Accept),
+            Discard = sources.Fold(unitIO, static (rest, source) => source.Discard.Ensuring(rest)),
             Locked = sources.MapM(static source => source.Locked).Map(static held => held.Fold(HashSet<Key>(), static (all, next) => all.Union(next))),
         };
     }
@@ -320,7 +322,8 @@ public static class StateSource {
                         .Apply(static (left, right) => Seq(left, right)).As()))
                 from written in AppliedTogether(prepared)
                 select written)) {
-            Settlement = first.Settlement.Combine(second.Settlement),
+            Accept = first.Accept >> second.Accept,
+            Discard = second.Discard.Ensuring(first.Discard),
             Locked = from left in first.Locked from right in second.Locked select left.Union(right),
         };
     }
@@ -340,7 +343,8 @@ public static class StateSource {
                 from written in AppliedTogether([staged])
                 select written) {
             Atomic = source.Atomic,
-            Settlement = source.Settlement,
+            Accept = source.Accept,
+            Discard = source.Discard,
             Locked = source.Locked,
         };
 
@@ -351,32 +355,6 @@ public static class StateSource {
             Join(first, second, static (one, two) => (one, two), static pair => pair), third,
             (pair, three) => combine(pair.Item1, pair.Item2, three),
             compose(split, static parts => ((parts.Item1, parts.Item2), parts.Item3)));
-
-    public static StateSource<TState> Join<T1, T2, T3, T4, TState>(
-        StateSource<T1> first, StateSource<T2> second, StateSource<T3> third, StateSource<T4> fourth, Func<T1, T2, T3, T4, TState> combine, Func<TState, (T1, T2, T3, T4)> split)
-        where T1 : notnull where T2 : notnull where T3 : notnull where T4 : notnull where TState : notnull
-        => Join(
-            Join(first, second, third, static (one, two, three) => (one, two, three), static parts => parts), fourth,
-            (parts, four) => combine(parts.Item1, parts.Item2, parts.Item3, four),
-            compose(split, static parts => ((parts.Item1, parts.Item2, parts.Item3), parts.Item4)));
-
-    public static StateSource<TState> Join<T1, T2, T3, T4, T5, TState>(
-        StateSource<T1> first, StateSource<T2> second, StateSource<T3> third, StateSource<T4> fourth, StateSource<T5> fifth,
-        Func<T1, T2, T3, T4, T5, TState> combine, Func<TState, (T1, T2, T3, T4, T5)> split)
-        where T1 : notnull where T2 : notnull where T3 : notnull where T4 : notnull where T5 : notnull where TState : notnull
-        => Join(
-            Join(first, second, third, fourth, static (one, two, three, four) => (one, two, three, four), static parts => parts), fifth,
-            (parts, five) => combine(parts.Item1, parts.Item2, parts.Item3, parts.Item4, five),
-            compose(split, static parts => ((parts.Item1, parts.Item2, parts.Item3, parts.Item4), parts.Item5)));
-
-    public static StateSource<TState> Join<T1, T2, T3, T4, T5, T6, TState>(
-        StateSource<T1> first, StateSource<T2> second, StateSource<T3> third, StateSource<T4> fourth, StateSource<T5> fifth, StateSource<T6> sixth,
-        Func<T1, T2, T3, T4, T5, T6, TState> combine, Func<TState, (T1, T2, T3, T4, T5, T6)> split)
-        where T1 : notnull where T2 : notnull where T3 : notnull where T4 : notnull where T5 : notnull where T6 : notnull where TState : notnull
-        => Join(
-            Join(first, second, third, fourth, fifth, static (one, two, three, four, five) => (one, two, three, four, five), static parts => parts), sixth,
-            (parts, six) => combine(parts.Item1, parts.Item2, parts.Item3, parts.Item4, parts.Item5, six),
-            compose(split, static parts => ((parts.Item1, parts.Item2, parts.Item3, parts.Item4, parts.Item5), parts.Item6)));
 
     // --- [COMMITS]
 

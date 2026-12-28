@@ -315,9 +315,3 @@ public sealed class Store<T> : IDisposable where T : notnull {
                 })),
         };
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Store {
-    public static IO<Store<T>> Open<T>(StateSource<T> source, QuantityFormat format) where T : notnull => Store<T>.Opened(source, format);
-}
