@@ -3,7 +3,7 @@ use core::ops::RangeInclusive;
 use std::collections::{BTreeMap, HashSet};
 
 use hayro_syntax::object::dict::keys::{
-    ACRO_FORM, AF, ANNOTS, CROP_BOX, DESTS, ENCRYPT, LANG, MEDIA_BOX, NAMES, OCPROPERTIES, OUTLINES, PAGE, PAGE_LABELS, PAGES, PARENT, PREV, RESOURCES, ROOT, ROTATE, STRUCT_PARENTS, STRUCT_TREE_ROOT, TYPE, VERSION,
+    ACRO_FORM, AF, ANNOTS, COLLECTION, CROP_BOX, DESTS, ENCRYPT, EXTENSIONS, LANG, MEDIA_BOX, NAMES, OCPROPERTIES, OUTLINES, PAGE, PAGE_LABELS, PAGES, PARENT, PREV, RESOURCES, ROOT, ROTATE, STRUCT_PARENTS, STRUCT_TREE_ROOT, TYPE, VERSION,
     XREF_STM,
 };
 use itertools::Itertools as _;
@@ -11,9 +11,8 @@ use lopdf::{Dictionary, Object, ObjectId};
 
 use super::Source;
 use crate::PdfError;
-use crate::layers::Group;
 use crate::objects::graph::{Relocation, reachable};
-use crate::objects::{entry, inherited, version};
+use crate::objects::{PDF_2_0, entry, inherited, version};
 use crate::prepress::parts::{DPART, DPART_ROOT, Parts};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,7 +21,7 @@ pub(super) struct Placement {
     pub(super) trailer: Dictionary,
     pub(super) pages: Vec<ObjectId>,
     pub(super) originals: Vec<ObjectId>,
-    pub(super) groups: Vec<(ObjectId, Group)>,
+    pub(super) groups: Vec<(ObjectId, ObjectId)>,
     pub(super) objects: RangeInclusive<ObjectId>,
 }
 
@@ -43,11 +42,9 @@ pub(super) fn append(source: &Source<'_>, merged: &mut lopdf::Document, chosen: 
     let primary = merged.objects.is_empty();
     let root = structure.trailer.get(ROOT)?.as_reference()?;
     let catalog = structure.get_dictionary(root)?;
-    let version = version(structure)?;
-    (merged.version.as_str() < version).then(|| version.clone_into(&mut merged.version));
     let catalog = catalog.iter().filter(|(key, _)| match key.as_slice() {
         DPART_ROOT | PAGE_LABELS | OCPROPERTIES | PAGES | VERSION => false,
-        AF | DESTS | LANG | NAMES | OUTLINES | ACRO_FORM | STRUCT_TREE_ROOT => true,
+        AF | COLLECTION | DESTS | EXTENSIONS | LANG | NAMES | OUTLINES | ACRO_FORM | STRUCT_TREE_ROOT => true,
         _ => primary,
     });
     let trailer = structure.trailer.iter().filter(|(key, _)| match key.as_slice() {
@@ -103,11 +100,13 @@ pub(super) fn append(source: &Source<'_>, merged: &mut lopdf::Document, chosen: 
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let objects = (offset + 1, 0)..=(merged.max_id, u16::MAX);
+    (merged.version.as_str() >= PDF_2_0 && version(structure)? < PDF_2_0).then(|| crate::measurement::promote(merged, objects.clone())).transpose()?;
     Ok(Placement {
         trailer: moved.dictionary(trailer.map(clone_entry)),
         pages,
         originals,
-        groups: source.groups.iter().filter_map(|&(id, ref group)| moved.target(id).map(|destination| (destination, group.clone()))).collect(),
-        objects: (offset + 1, 0)..=(merged.max_id, u16::MAX),
+        groups: source.groups.iter().filter_map(|&id| moved.target(id).map(|destination| (id, destination))).collect(),
+        objects,
     })
 }

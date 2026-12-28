@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use hayro_syntax::object::dict::keys::{ALL_OFF, ALL_ON, ANY_OFF, ANY_ON, OCGS, OCMD, P, TYPE, VE};
 use itertools::Itertools as _;
-use lopdf::{Dictionary, Object, ObjectId, Stream};
+use lopdf::{Dictionary, Object, ObjectId};
 use rasm_drawing::Visibility;
 
 use crate::objects::{entry, resolved};
@@ -22,39 +22,12 @@ impl<'document, F: Fn(ObjectId) -> Option<Visibility>> Membership<'document, F> 
         Self { document, visibility, anchor, expressions: HashMap::new() }
     }
 
-    #[stacksafe::stacksafe]
-    pub(super) fn changed(&mut self, object: &Object) -> Result<Option<Object>, PdfError> {
-        match object {
-            Object::Dictionary(dictionary) => self.dictionary(dictionary).map(|patched| patched.map(Object::Dictionary)),
-            Object::Stream(stream) => self.dictionary(&stream.dict).map(|changed| changed.map(|dict| Object::Stream(Stream { dict, ..stream.clone() }))),
-            Object::Array(items) => {
-                let changed = items.iter().enumerate().map(|(index, value)| self.changed(value).map(|replacement| replacement.map(|value| (index, value))))
-                    .filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
-                Ok((!changed.is_empty()).then(|| {
-                    let mut patched = items.clone();
-                    changed.into_iter().for_each(|(index, value)| patched[index] = value);
-                    Object::Array(patched)
-                }))
-            }
-            _ => Ok(None),
-        }
-    }
-
-    fn dictionary(&mut self, dictionary: &Dictionary) -> Result<Option<Dictionary>, PdfError> {
+    pub(super) fn resolve(&mut self, dictionary: &Dictionary) -> Result<Option<Dictionary>, PdfError> {
         let policy = dictionary.get(P).and_then(Object::as_name).is_ok_and(|policy| [ALL_OFF, ALL_ON, ANY_OFF, ANY_ON].contains(&policy));
         let implied = !dictionary.has(TYPE) && (dictionary.has(VE) || (dictionary.has(OCGS) && policy));
-        let membership = dictionary.has_type(OCMD) || implied;
-        match membership {
+        match dictionary.has_type(OCMD) || implied {
             true => self.scope(dictionary),
-            false => {
-                let changed = dictionary.iter().map(|(key, value)| self.changed(value).map(|replacement| replacement.map(|value| (key.clone(), value))))
-                    .filter_map(Result::transpose).collect::<Result<Vec<_>, _>>()?;
-                Ok((!changed.is_empty()).then(|| {
-                    let mut patched = dictionary.clone();
-                    patched.as_hashmap_mut().extend(changed);
-                    patched
-                }))
-            }
+            false => Ok(None),
         }
     }
 

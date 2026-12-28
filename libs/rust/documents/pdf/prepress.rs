@@ -3,7 +3,7 @@ use core::ops::Range;
 use core::{array, iter};
 
 use hayro_syntax::object::dict::keys::{
-    ARTIFACT, BLEED_BOX, C0, C1, CATALOG, COLORSPACE, CONTENTS, COUNT, DEVICE_CMYK, DOMAIN, FUNCTION_TYPE, KIDS, MEDIA_BOX, N, PAGE, PAGES, PARENT, RESOURCES, ROOT, SEPARATION, TRIM_BOX, TYPE, XOBJECT,
+    ARTIFACT, BLEED_BOX, C0, C1, CATALOG, COLORSPACE, CONTENTS, COUNT, DEVICE_CMYK, DOMAIN, EXTENSIONS, FUNCTION_TYPE, KIDS, MEDIA_BOX, N, OCPROPERTIES, PAGE, PAGES, PARENT, RESOURCES, ROOT, SEPARATION, TRIM_BOX, TYPE, XOBJECT,
 };
 use itertools::Itertools as _;
 use kurbo::{Affine, Axis, Line, Point, Rect, Size, Vec2};
@@ -15,7 +15,7 @@ use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
 use crate::conformance::OutputIntent;
 use crate::objects::place;
 use crate::placement::{Boundary, Fit, Imported, Placement, area, import_pages, register};
-use crate::{Document, PdfError, layers};
+use crate::{Document, PdfError};
 
 // --- [MODULES] --------------------------------------------------------------------------
 
@@ -239,11 +239,13 @@ pub(crate) fn imposed(sheets: &NEVec<Sheet<'_>>) -> Result<(lopdf::Document, Vec
     let kids = sheets.iter().map(|sheet| write_sheet(&mut output, sheet, parent, &artwork)).collect::<Result<Vec<_>, _>>()?;
     let count = i64::try_from(kids.len()).map_err(lopdf::Error::from)?;
     output.set_object(parent, dictionary! { TYPE => Object::Name(PAGES.to_vec()), KIDS => kids.iter().copied().map(Object::Reference).collect::<Vec<_>>(), COUNT => count });
-    let root = output.try_add_object(dictionary! { TYPE => Object::Name(CATALOG.to_vec()), PAGES => parent })?;
+    let mut catalog = dictionary! { TYPE => Object::Name(CATALOG.to_vec()), PAGES => parent };
+    place(&mut catalog, EXTENSIONS, artwork.extensions);
+    place(&mut catalog, OCPROPERTIES, artwork.properties.map(Object::Dictionary));
+    let root = output.try_add_object(catalog)?;
     output.trailer.set(ROOT, root);
     intent::write(&mut output, sheets, &kids)?;
     drop(output.prune_objects());
-    (!artwork.groups.is_empty()).then(|| layers::apply(&mut output, &artwork.groups, None)).transpose()?;
     Ok((output, kids))
 }
 

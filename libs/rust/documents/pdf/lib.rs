@@ -15,6 +15,8 @@ pub mod measurement;
 pub mod metadata;
 pub mod navigation;
 mod objects;
+#[cfg(feature = "office")]
+mod office;
 pub mod placement;
 pub mod prepress;
 pub mod proofs;

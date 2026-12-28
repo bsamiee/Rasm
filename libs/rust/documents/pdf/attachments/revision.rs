@@ -1,14 +1,15 @@
+use core::cell::{LazyCell, OnceCell};
 use core::ptr;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use hayro_syntax::object::dict::keys::{CHECK_SUM, DESC, EF, F, MOD_DATE, PARAMS, SIZE, SUBTYPE, UF};
-use itertools::Itertools as _;
+use hayro_syntax::object::dict::keys::{ANNOTS, CHECK_SUM, DESC, EF, F, FS, MOD_DATE, PARAMS, SIZE, SUBTYPE, UF};
+use itertools::{Either, Itertools as _};
 use jiff::Timestamp;
-use lopdf::{Dictionary, Object, Stream, decode_text_string, text_string};
+use lopdf::{Dictionary, Object, ObjectId, Stream, text_string};
 
-use super::{Attachment, directory, read, remove_orphans};
-use crate::objects::{nested, place, resolved};
-use crate::objects::trees::Leaf;
+use super::{Attachment, Location, array, association, directory_root_mut, names, read, remove_orphans, set_array};
+use crate::objects::trees::Kind;
+use crate::objects::{nested, page_id, place, resolved};
 use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -18,7 +19,14 @@ pub struct Revision<'data> {
     pub filename: Option<&'data str> = None,
     pub description: Option<Option<&'data str>> = None,
     pub aliases: &'data [(&'data str, Option<&'data str>)] = &[],
+    pub bindings: Vec<(Location<'data>, Binding)> = Vec::new(),
     pub payload: Option<Replacement<'data>> = None,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Binding {
+    Revised,
+    Existing(ObjectId),
 }
 
 #[derive(Clone, Debug)]
@@ -31,47 +39,61 @@ pub struct Replacement<'data> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn revise<'data>(document: &Document, mut change: impl FnMut(&Attachment<'_>) -> Option<Revision<'data>>) -> Result<Document, PdfError> {
-    let mut revisions = read(document)?.into_iter().filter_map(|file| change(&file).map(|revision| (file, revision))).peekable();
+pub fn revise<'document>(document: &'document Document, mut change: impl FnMut(&Attachment<'document>) -> Option<Revision<'document>>) -> Result<Document, PdfError> {
+    let files = read(document)?;
+    let mut revisions = files.iter().filter_map(|file| change(file).map(|revision| (file, revision))).peekable();
     match revisions.peek() {
         None => Ok(document.clone()),
-        Some(_) => document.rewrite(|structure| Ok(apply(document.structure()?, structure, revisions)?)).map(|(document, ())| document),
+        Some(_) => document.rewrite(|structure| apply(document, structure, &files, revisions)).map(|(document, ())| document),
     }
 }
 
-fn apply<'document, 'data>(
-    prior: &'document lopdf::Document,
+fn apply<'document: 'files, 'files>(
+    document: &'document Document,
     structure: &mut lopdf::Document,
-    mut revisions: impl Iterator<Item = (Attachment<'document>, Revision<'data>)>,
-) -> Result<(), lopdf::Error> {
+    files: &[Attachment<'document>],
+    mut revisions: impl Iterator<Item = (&'files Attachment<'document>, Revision<'document>)>,
+) -> Result<(), PdfError> {
+    let prior = document.structure()?;
     let previous = structure.traverse_objects(|_| {});
-    let mut names = BTreeMap::new();
+    let index = OnceCell::new();
+    let member = |name: &str, file: &Object| index.get_or_try_init(|| names::index(prior))?.member(name, Some(file));
+    let retained = LazyCell::new(|| files.iter().filter_map(|file| file.id).collect::<HashSet<_>>());
+    let mut renamed = BTreeMap::new();
+    let mut bindings = Vec::new();
     let mut inline = HashMap::new();
-    let aliases = directory(prior)?.map(|leaf| {
-        let Leaf { key, value, .. } = leaf?;
-        Ok::<_, lopdf::Error>((ptr::from_ref(resolved(prior, value)?), (decode_text_string(key)?, key.as_str()?)))
-    }).process_results(|entries| entries.into_group_map())?;
     revisions.try_for_each(|(file, revision)| {
-        let identity = ptr::from_ref(file.specification);
-        let original = aliases.get(&identity).map(Vec::as_slice).unwrap_or_default();
-        revision.aliases.iter().try_for_each(|(name, changed)| {
-            let mut matching = original.iter().filter_map(|(alias, raw)| (alias == name).then_some(*raw));
-            let unique = matching.next().filter(|_| matching.next().is_none()).ok_or_else(|| lopdf::Error::DictKey(format!("unique alias {name}")))?;
-            names.insert(unique.to_vec(), changed.map(str::to_owned));
+        let Revision { filename, description, aliases, bindings: selected, payload } = revision;
+        aliases.iter().try_for_each(|(name, changed)| {
+            let key = member(name, file.specification)?.key.as_str()?;
+            renamed.insert(key.to_vec(), changed.map(str::to_owned));
             Ok::<_, lopdf::Error>(())
         })?;
-        let changed = revision.filename.is_some() || revision.description.is_some() || revision.payload.is_some();
+        let mut available = file.locations.iter().collect::<HashSet<_>>();
+        let (private, existing): (Vec<_>, Vec<_>) = selected.into_iter().map(|(location, target)| {
+            available.remove(&location).ok_or(lopdf::Error::ObjectIdMismatch)?;
+            match target {
+                Binding::Revised => Ok(Either::Left(location)),
+                Binding::Existing(id) => retained.contains(&id).then_some(Either::Right((file.specification, location, id))).ok_or(lopdf::Error::ObjectNotFound(id)),
+            }
+        }).process_results(|entries| entries.partition_map(core::convert::identity))?;
+        bindings.extend(existing);
+        let changed = !private.is_empty() || filename.is_some() || description.is_some() || payload.is_some();
         changed.then(|| {
             let mut specification = file.specification.as_dict()?.clone();
-            revision.filename.map(text_string).into_iter().for_each(|filename| {
+            filename.map(text_string).into_iter().for_each(|filename| {
                 specification.set(UF, filename.clone());
                 specification.set(F, filename);
             });
-            revision.description.into_iter().for_each(|description| place(&mut specification, DESC, description.map(text_string)));
-            revision.payload.map(|replacement| replace(prior, structure, &mut specification, &file, replacement)).transpose()?;
-            match file.id {
-                Some(id) => structure.set_object(id, specification),
-                None => { inline.insert(identity, Object::Dictionary(specification)); }
+            description.into_iter().for_each(|description| place(&mut specification, DESC, description.map(text_string)));
+            payload.map(|replacement| replace(prior, structure, &mut specification, file, replacement)).transpose()?;
+            match (private.as_slice(), file.id) {
+                ([], Some(id)) => structure.set_object(id, specification),
+                ([], None) => { inline.insert(ptr::from_ref(file.specification), Object::Dictionary(specification)); }
+                (_, _) => {
+                    let id = structure.try_add_object(specification)?;
+                    bindings.extend(private.into_iter().map(|location| (file.specification, location, id)));
+                }
             }
             Ok::<_, lopdf::Error>(())
         }).transpose().map(|_| ())
@@ -80,7 +102,39 @@ fn apply<'document, 'data>(
         structure.objects.iter_mut().filter_map(|(id, object)| prior.objects.get(id).map(|source| (source, object)))
             .for_each(|(source, object)| rewrite_inline(source, object, &inline));
     });
-    super::names::change(structure, names)?;
+    let mut owners = BTreeMap::<_, HashMap<_, _>>::new();
+    let mut markers = BTreeMap::<_, BTreeMap<_, _>>::new();
+    bindings.into_iter().try_for_each(|(file, location, id)| {
+        match location {
+            Location::Name(name) => {
+                let leaf = member(&name, file)?;
+                renamed.get(leaf.key.as_str()?).is_none_or(Option::is_some).ok_or(lopdf::Error::DictKey(name))?;
+                leaf.slot.edit(structure, Kind::Names, directory_root_mut, |entry| Ok(*entry = Object::Reference(id)))?;
+            }
+            Location::Associated { object, path, property } => {
+                owners.entry((object, path, property)).or_default().insert(ptr::from_ref(file), id);
+            }
+            Location::Annotation { page, index } => { markers.entry(page).or_default().insert(index, id); }
+        }
+        Ok::<_, lopdf::Error>(())
+    })?;
+    association::edit(prior, structure, owners, |targets, file, entry| {
+        Some(targets.get(&ptr::from_ref(file)).copied().map_or_else(|| entry.clone(), Object::Reference))
+    })?;
+    markers.into_iter().try_for_each(|(page, edits)| {
+        let page = page_id(document.page(page)?)?;
+        let mut entries = array(structure, structure.get_dictionary(page)?, ANNOTS)?.to_vec();
+        edits.into_iter().try_for_each(|(index, id)| {
+            let entry = entries.get_mut(index).ok_or(lopdf::Error::InvalidOffset(index))?;
+            match entry {
+                Object::Reference(annotation) => structure.get_dictionary_mut(*annotation)?,
+                _ => entry.as_dict_mut()?,
+            }.set(FS, id);
+            Ok::<_, lopdf::Error>(())
+        })?;
+        Ok::<_, PdfError>(set_array(structure, page, ANNOTS, entries)?)
+    })?;
+    names::change(structure, renamed)?;
     remove_orphans(structure, previous);
     Ok(())
 }
