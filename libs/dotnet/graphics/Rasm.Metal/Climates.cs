@@ -36,8 +36,8 @@ public sealed record ClimateYear(Climate Climate, Angle North = default) {
     [Description("Midsummer over the mean of the water the air takes from an upright face, as a share of it")]
     public float DryingSeason => _year.drying_season;
 
-    [Description("Light of the sun, the sky and the ground on a face, in J/m²")]
-    public float Light(Vector3 normal) => ShadingTypes.shading_climate_light_on(_year.light, Facing(normal));
+    [Description("Light of the sun, sky and ground on a face in J/m² over a year at the rate of midsummer (1), midwinter (-1) or their mean (0)")]
+    public float Light(Vector3 normal, float season = 0f) => ShadingTypes.shading_climate_light_on(ShadingTypes.shading_climate_light_in(_year, season), Facing(normal));
 
     [Description("Water the air takes from a face that stays wet")]
     public UnitsNet.Length Drying(Vector3 normal) => UnitsNet.Length.FromMeters(ShadingTypes.shading_climate_drying_on(_year, Facing(normal)));
