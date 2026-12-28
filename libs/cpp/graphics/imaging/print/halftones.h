@@ -615,7 +615,7 @@ static inline auto marks_edge(const imaging_print_raster raster, const float2 po
     const int2 reach = int2(metal::select(float2(0.0F), metal::min(needed, float(imaging_print_limit_reach)), needed > 0.0F));
     const int2 home = int2(metal::floor(point / pitch));
     const int2 side = 2 * reach + 1;
-    const int2 first(uint2(raster.origin.x, raster.origin.y));
+    const int2 first(int(raster.origin.x), int(raster.origin.y));
     const auto nearer = [&](const uint index, const float4 held) {
         const int2 at = home + int2(int(index) % side.x, int(index) / side.x) - reach;
         const auto marked = [&] {
