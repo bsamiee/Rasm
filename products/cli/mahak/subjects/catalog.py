@@ -78,7 +78,7 @@ class Subject(msgspec.Struct, frozen=True, kw_only=True):
         """What its word was read as."""
         match self.source:
             case Design(document=document):
-                return f"design of {' + '.join('/'.join(str(stage[key]) for key in ('stage', 'base') if key in stage) for stage in document.stages)}"
+                return f"design of {' + '.join('/'.join(str(stage[key]) for key in ('stage', 'base', 'chain') if key in stage) for stage in document.stages)}"
             case Maps(width=width, textures=textures, provenance=origin):
                 extent = origin.settings.get("width") or ("of unknown width" if width is None else f"{width:g} m across")
                 unread = f"without {', '.join(file.name for file in textures.unmatched)}, which names no map" if textures.unmatched else ""
@@ -111,7 +111,7 @@ class Catalog(msgspec.Struct, frozen=True, kw_only=True):
     """Where words are looked up, with what a caller states of pictures and map sets that say nothing themselves.
 
     `cache` keeps camera raw and HEIC photographs developed. `folder` is where relative paths start, `library` the
-    folders holding references by title, and `presets` tells whether a material library can read presets joined by
+    folders holding references by title, and `presets` tells whether a material library can read materials joined by
     `+` as a design. `width` is the meters a thing spans or a ruler in its picture, which wins over its supplier, a
     scanner and a camera. Numbered pictures of a folder are the frames of a clip where a `rate` plays them, and
     stills without one.
@@ -129,10 +129,10 @@ class Catalog(msgspec.Struct, frozen=True, kw_only=True):
         """Decodes one word into the subjects it names, each with its own faults so that a list keeps the rows that read.
 
         A word is a picture or clip, a folder holding the pictures or the maps of one thing, a comparison list, a
-        manifest or a design in JSON, a title of the reference library or, for a material library,
-        `stage/preset+stage/preset`. Behind a `#` stands one row of a list, `list.json#name`, or the size of a picture:
-        `wall.jpg#0.8` is 0.8 m across, `print.tif#600dpi` a scan, and `wall.jpg#812,1040,3120,1052=0.3` holds 0.3 m
-        between two pixels.
+        manifest or a design in JSON, a title of the reference library or, for a material library, finished materials
+        and stages with a preset, `satin_copper+material_scratches/ticks`. Behind a `#` stands one row of a list,
+        `list.json#name`, or the size of a picture: `wall.jpg#0.8` is 0.8 m across, `print.tif#600dpi` a scan, and
+        `wall.jpg#812,1040,3120,1052=0.3` holds 0.3 m between two pixels.
 
         Every picture of a folder is taken for one thing, so several things are several words, `folder/*`.
 
@@ -144,7 +144,8 @@ class Catalog(msgspec.Struct, frozen=True, kw_only=True):
         place, _, said = (word, "", "") if (self.folder / Path(word).expanduser()).exists() else word.partition("#")
         match self._placed(place), Document.chain(word) if self.presets else None:
             case Error((Fault(reason=Reason.ABSENT),)), Document() as document:
-                return (Ok(Subject(name=word, word=word, source=Design(document=document, folder=self.folder), medium=Medium.MATERIAL)),)
+                called = frozenset(str(stage["chain"]).replace("_", " ") for stage in document.stages if "chain" in stage)
+                return (Ok(Subject(name=word, word=word, source=Design(document=document, folder=self.folder), medium=Medium.MATERIAL, families=called)),)
             case Error() as refused, _:
                 return (refused,)
             case Ok(path), _ if path.is_file() and path.suffix.lower() not in PICTURES:
@@ -186,7 +187,7 @@ class Catalog(msgspec.Struct, frozen=True, kw_only=True):
                 near = nearest_folder(path.parent)
                 close = get_close_matches(path.relative_to(near).parts[0], dict.fromkeys(chain((entry.name for entry in near.iterdir()), shelved(self.library))))
                 needs = (
-                    *(("a preset needs --source, the material library",) if not self.presets and Document.chain(place) is not None else ()),
+                    *(("a material needs --source, the library that forms it",) if not self.presets and Document.chain(place) is not None else ()),
                     *(("a title needs the --library that holds it",) if not self.library and not path.suffix else ()),
                 )
                 return Error(Fault.of(Reason.ABSENT, near, f"Close: {', '.join(close)}" if close else ", and ".join(needs).capitalize() or None, member=place))
@@ -238,6 +239,8 @@ def _stated(catalog: Catalog, raw: bytes, path: Path, word: str, chosen: str, /)
         match msgspec.json.decode(raw):
             case list() as listed:
                 rows = msgspec.convert(listed, tuple[Row, ...])
+            case _ if chosen:
+                return (Error(Fault.of(Reason.ABSENT, path, "It states one thing", member=f"row {chosen}")),)
             case ({"formed": _} | {"candidate": _}) as single:
                 row = msgspec.convert(single, Row)
                 return (_row(near, row, row.name or path.stem, word),)
@@ -256,7 +259,7 @@ def _stated(catalog: Catalog, raw: bytes, path: Path, word: str, chosen: str, /)
 
 def _row(catalog: Catalog, row: Row, name: str, word: str, /) -> Outcome[Subject]:
     """Forms the subject of a row, its paths starting at the folder of its list."""
-    document = Document(formed=row.formed, weathered=row.weathered, fields=row.fields, source=row.source)
+    document = msgspec.convert({name: getattr(row, name) for name in Document.__struct_fields__}, Document)
     match row.stages, row.candidate:
         case (_, *_), "":
             subject: Outcome[Subject] = Ok(Subject(name=name, word=word, source=Design(document=document, folder=catalog.folder), medium=row.medium or Medium.MATERIAL))
