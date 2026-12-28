@@ -118,7 +118,7 @@ struct Dye_clouds {
     float density;
     float spread;
 
-    static auto of(const thread imaging_film_granularity& grain) -> Dye_clouds {
+    static auto of(const imaging_film_granularity& grain) -> Dye_clouds {
         const auto layer = [&](const int index) { return float3(imaging_film_cloud_masses(grain.layers[index], grain.cloud_spread)); };
         return {metal::transpose(metal::float4x3(layer(0), layer(1), layer(2), layer(3))), grain.cloud_density, grain.cloud_spread};
     }
