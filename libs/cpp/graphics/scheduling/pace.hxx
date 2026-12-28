@@ -45,6 +45,8 @@ public:
     auto left() const -> double;
 
 private:
+    auto acquire(bool committing) -> std::expected<void, Failure>;
+
     std::shared_ptr<scheduling_clock> clock_;
     scheduling_pace pace_;
     std::optional<const std::uint32_t&> cancelled_;
@@ -60,7 +62,7 @@ public:
     Timing() = default;
     explicit Timing(const scheduling_cost& neighbor);
 
-    auto read() const -> scheduling_cost;
+    auto read(bool direct = false) const -> scheduling_cost;
 
     auto measured() const -> scheduling_cost {
         const std::unique_lock held{lock_};

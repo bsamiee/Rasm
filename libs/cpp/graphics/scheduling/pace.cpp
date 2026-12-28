@@ -117,8 +117,13 @@ auto dearness(const scheduling_cost& cost) -> double { return known(cost) ? cost
 
 Turn::~Turn() { scheduling_clock_land(clock_.get(), pace_, committed_, claim_, 0.0); }
 
-auto Turn::enter() -> std::expected<void, Failure> {
+auto Turn::enter() -> std::expected<void, Failure> { return acquire(false); }
+
+auto Turn::commit() -> std::expected<void, Failure> { return acquire(true); }
+
+auto Turn::acquire(bool committing) -> std::expected<void, Failure> {
     const auto entered = stamp(now_());
+    const auto until = entered + lasting(pace_.timeout);
     const auto longest = lasting(std::max(pace_.command, scheduling_pace_shared.command));
     return data::outcomes::iterate(false, [&](bool taken) -> std::expected<std::optional<bool>, Failure> {
         const auto current = now_();
@@ -128,25 +133,23 @@ auto Turn::enter() -> std::expected<void, Failure> {
         const auto since = rests(pace_) ? std::max(entered, committed) : committed;
         const bool stuck = committed > read(clock_->completed) && now - since > lasting(pace_.timeout);
         const auto attempt = [&] {
-            const auto left = scheduling_clock_enter(clock_.get(), pace_, now, &claim_);
+            const auto left = claim_ == 0 ? scheduling_clock_enter(clock_.get(), pace_, now, &claim_) : 0.0;
             const auto rest = [&] {
-                wait(clock_->next, next, current, std::min(static_cast<std::int64_t>(left * nanoseconds), longest));
+                wait(clock_->next, next, current, std::min({static_cast<std::int64_t>(left * nanoseconds), longest, until - now}));
                 return false;
             };
-            return left > 0.0 ? rest() : true;
+            const auto send = [&] {
+                const bool holds = scheduling_clock_commit(clock_.get(), pace_, now, &claim_) != 0U;
+                committed_ = holds ? now : 0;
+                return holds;
+            };
+            return left > 0.0 ? rest() : !committing || send();
         };
-        return taken                 ? std::expected<std::optional<bool>, Failure>{std::nullopt}
-               : stopped(cancelled_) ? failure(Cause::cancelled, "the caller stopped the work")
-               : stuck               ? failure(Cause::interrupted, std::format("a command of other work has held the queue for {} s", pace_.timeout))
-                                     : std::expected<std::optional<bool>, Failure>{attempt()};
+        return taken                   ? std::expected<std::optional<bool>, Failure>{std::nullopt}
+               : stopped(cancelled_)   ? failure(Cause::cancelled, "the caller stopped the work")
+               : stuck || now >= until ? failure(Cause::interrupted, std::format("other work has held the queue for {} s", pace_.timeout))
+                                       : std::expected<std::optional<bool>, Failure>{attempt()};
     }).transform([](bool) static {});
-}
-
-auto Turn::commit() -> std::expected<void, Failure> {
-    const auto now = stamp(now_());
-    const bool holds = scheduling_clock_commit(clock_.get(), pace_, now, &claim_) != 0U;
-    committed_ = holds ? now : 0;
-    return holds ? std::expected<void, Failure>{} : enter().and_then([&] { return commit(); });
 }
 
 auto Turn::land(std::chrono::steady_clock::time_point ended, double measured) -> Taken {
@@ -157,19 +160,19 @@ auto Turn::land(std::chrono::steady_clock::time_point ended, double measured) ->
     return {.occupied = occupied, .measured = plausible ? std::optional{measured} : std::nullopt};
 }
 
-auto Turn::left() const -> double { return static_cast<double>(std::max(committed_, read(clock_->completed)) + lasting(pace_.timeout) - stamp(now_())) / nanoseconds; }
+auto Turn::left() const -> double { return static_cast<double>(committed_ + lasting(pace_.timeout) - stamp(now_())) / nanoseconds; }
 
 // --- [TIMINGS]
 
 Timing::Timing(const scheduling_cost& neighbor)
     : neighbor_{.work = neighbor.work, .seconds = neighbor.seconds, .rate = dearness(neighbor), .largest = neighbor.largest, .proven = neighbor.largest * unproven_share} {}
 
-auto Timing::read() const -> scheduling_cost {
+auto Timing::read(bool direct) const -> scheduling_cost {
     const std::unique_lock held{lock_};
     const auto spared = scheduling_cost_scale(trial_, trial_spare, trial_.largest);
     auto guessed = dearness(neighbor_) > dearness(spared) ? neighbor_ : spared;
     guessed.proven = std::fmax(guessed.proven, trial_.proven);
-    return known(cost_) ? cost_ : guessed;
+    return direct ? (cost_.proven >= trial_.proven ? cost_ : spared) : known(cost_) ? cost_ : guessed;
 }
 
 auto Timings::begun() const -> std::shared_ptr<Timing> {
