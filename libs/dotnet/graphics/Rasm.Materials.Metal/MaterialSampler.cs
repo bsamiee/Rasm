@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Metal;
 using Rasm.ClangSharp;
 using Rasm.Materials.Designs;
+using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
 using Rasm.Metal.Commands;
 

@@ -3,10 +3,11 @@ using System.Runtime.InteropServices;
 using Rasm.ClangSharp;
 using Rasm.Geometry;
 using Rasm.Geometry.Curves;
+using Rasm.Materials.Layouts;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.Materials.Metal.Tests;
+namespace Rasm.Materials.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

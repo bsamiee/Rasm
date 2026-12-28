@@ -8,6 +8,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Interchange;
+using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Metal;
 using Rasm.Metal;

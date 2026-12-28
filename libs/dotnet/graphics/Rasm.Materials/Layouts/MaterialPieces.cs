@@ -4,7 +4,7 @@ using Rasm.ClangSharp;
 using Rasm.Geometry.Curves;
 using Rasm.Materials.Designs;
 
-namespace Rasm.Materials.Metal;
+namespace Rasm.Materials.Layouts;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

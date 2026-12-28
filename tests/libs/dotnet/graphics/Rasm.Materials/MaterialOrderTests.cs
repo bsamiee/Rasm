@@ -1,16 +1,16 @@
 using System.Numerics;
-using Metal;
 using Rasm.Geometry.Curves;
 using Rasm.Materials.Designs;
+using Rasm.Materials.Layouts;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.Materials.Metal.Tests;
+namespace Rasm.Materials.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MaterialOrderTests : IDisposable {
-    private readonly MetalMaterials _library = MetalMaterials.Open(Some(Assert.IsType<IMTLDevice>(MTLDevice.SystemDefault, exactMatch: false))).Run();
+    private readonly MaterialLibrary _library = MaterialLibrary.Open().Run();
 
     public void Dispose() => _library.Dispose();
 
