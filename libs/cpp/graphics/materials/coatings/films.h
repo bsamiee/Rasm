@@ -408,7 +408,7 @@ template <typename Body>
     const Dual<2> least = film.cling * total * min(share, 1.0F);
     const Dual<2> full = smooth_maximum(fill + built - sunk + hand.rise + sagged, least, metal::min(least.value, total - least.value));
 
-    const Layer_loss own = loss.lost(bare, split, crack, {.thickness = full * (1.0F / total), .broken = laying.broken}).joined(blisters(crack.stock, metal::float3x3(0.0F), branch(seed, 4U)));
+    const Layer_loss own = loss.lost(bare, split, crack, {.thickness = full * (1.0F / total), .broken = laying.broken}).joined(blisters(crack.stock, branch(seed, 4U)));
     const Layer_loss gone = own.joined(torn);
     const bool sheeted = metal::isfinite(own.removed.value);
     const Dual<2> rolled = loss.profile(with<&Layer_loss::inside>(gone, min(min(gone.inside, crack.edge), laying.margin)), full);
