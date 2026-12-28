@@ -7,11 +7,9 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record EdgeConnection : IOperation<(BoundaryCurve First, BoundaryCurve Second), Shapes<Brep>> {
-    public static EdgeConnection Join { get; } = new Plain(nameof(Join));
+    public static EdgeConnection Join { get; } = new Plain();
 
-    private sealed record Plain(string Name) : EdgeConnection {
-        public override string ToString() => Name;
-    }
+    private sealed record Plain : EdgeConnection { public override string ToString() => nameof(Join); }
 
     public sealed record Blend : EdgeConnection {
         public bool SameHeight { get; init; }

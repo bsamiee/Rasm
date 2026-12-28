@@ -16,7 +16,7 @@ public sealed record SurfaceAtlas([property: Range(double.Epsilon, double.MaxVal
 
     public Vector3d Up { get; init; } = Vector3d.ZAxis;
 
-    [Range(0d, double.Pi)] public double Crease { get; init; } = double.Pi / 6d;
+    [Range(0d, double.Pi, MaximumIsExclusive = true)] public double Crease { get; init; } = double.Pi / 6d;
 
     [Range(0, int.MaxValue)] public int Gutter { get; init; } = 4;
 

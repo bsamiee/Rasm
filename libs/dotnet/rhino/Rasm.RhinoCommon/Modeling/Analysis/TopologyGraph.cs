@@ -31,7 +31,7 @@ public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<in
             [Surface surface] => BrepConversion.Scoped(surface).Bind(whole => Of(conditions, [whole], dual)).Bracket(),
             [Brep brep] => Calls.OnGeometry([brep], IO.lift(() => dual
                 ? Build(Enumerable.Range(0, brep.Faces.Count), brep.Edges.SelectMany(static edge => Across(edge.EdgeIndex, edge.AdjacentFaces())),
-                    Through(face => Centroid(brep.Faces[face]), edge => brep.Edges[edge].PointAt(brep.Edges[edge].Domain.Mid)))
+                    Through(face => Centroid(brep.Faces[face]), edge => brep.Edges[edge].PointAtMid))
                 : Build(Enumerable.Range(0, brep.Vertices.Count), brep.Edges.Select(static edge => Edge(edge.StartVertex.VertexIndex, edge.EndVertex.VertexIndex, edge.EdgeIndex)),
                     edge => Passable(brep.Edges[edge.Tag].GetLength())))),
             [Mesh mesh] => Calls.OnGeometry([mesh], IO.lift(() => dual

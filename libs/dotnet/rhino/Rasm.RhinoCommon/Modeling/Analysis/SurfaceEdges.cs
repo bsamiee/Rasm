@@ -23,7 +23,7 @@ public sealed record SurfaceEdges : IOperation<GeometryBase, EdgeLines> {
 
     public Vector3d Up { get; init; } = Vector3d.ZAxis;
 
-    [Range(0d, double.Pi)]
+    [Range(0d, double.Pi, MaximumIsExclusive = true)]
     public double Crease { get; init; } = double.Pi / 6d;
 
     public bool Join { get; init; } = true;

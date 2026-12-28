@@ -240,9 +240,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
             => At.Match(
                 Some: side => side switch {
                     IsoStatus stated => Seq(stated),
-                    Point3d near => surface.Parameter(near).Map(at => (U: surface.Domain(0).NormalizedParameterAt(at.X), V: surface.Domain(1).NormalizedParameterAt(at.Y)))
-                        .Map(static at => Seq(Seq((Side: IsoStatus.West, Away: at.U), (Side: IsoStatus.East, Away: 1d - at.U), (Side: IsoStatus.South, Away: at.V), (Side: IsoStatus.North, Away: 1d - at.V))
-                            .MinBy(static row => row.Away).Side)),
+                    Point3d near => surface.Parameter(near).Map(at => Seq(surface.ClosestSide(at.X, at.Y))),
                     CurveEnd or null => Fault.Of(RhinoReason.Mismatched, (side, surface.ObjectType)),
                 },
                 None: () => Seq((Axis: 0, Side: IsoStatus.West), (Axis: 0, Side: IsoStatus.East), (Axis: 1, Side: IsoStatus.South), (Axis: 1, Side: IsoStatus.North))

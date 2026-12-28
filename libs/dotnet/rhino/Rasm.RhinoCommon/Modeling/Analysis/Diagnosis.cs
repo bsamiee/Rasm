@@ -86,10 +86,10 @@ public sealed record Diagnosis(Option<string> Log, Seq<Defect> Defects) {
                 _ => IO.pure((Logs: Seq<string>(), Rows: Seq<(DefectKind Kind, int Count, Seq<ComponentIndex> At)>())),
             }
             let rows = validity.Valid ? family.Rows : (Kind: DefectKind.Invalid, Count: 1, At: Seq<ComponentIndex>()).Cons(family.Rows)
-            from gap in IO.lift(() => validity.Valid && held[0] is Brep solid ? Gap(solid) : None)
             select new Diagnosis(Conversions.Present(string.Join(Environment.NewLine, validity.Log.ToSeq() + family.Logs)),
                 rows.Filter(static row => row.Count > 0).Map(row => new Defect(row.Kind, row.Count, row.At, Mended(held[0], row.Kind, conditions.Tolerances.Absolute)) {
-                    Gap = gap.Filter(_ => row.Kind == DefectKind.NakedEdges),
+                    Gap = row.Kind == DefectKind.NakedEdges && row.Count > 1 && held[0] is Brep solid
+                        ? Gap(row.At.Map(at => solid.Edges[at.Index]).Strict()) : None,
                 }).Strict()));
 
     private static (Seq<string> Logs, Seq<(DefectKind Kind, int Count, Seq<ComponentIndex> At)> Rows) Meshed(Mesh mesh) {
@@ -132,20 +132,20 @@ public sealed record Diagnosis(Option<string> Log, Seq<Defect> Defects) {
                 : (DefectKind.OpenCurve, curve.IsClosable(tolerances.Absolute) ? 1 : 0, []),
         ];
 
-    private static Option<double> Gap(Brep brep) {
-        Seq<BrepEdge> open = toSeq(brep.Edges).Filter(static edge => edge.Valence is EdgeAdjacency.Naked).Strict();
-        return Conversions.Present(open.Count > 1, open.Map(Across).Max(0d));
+    private static Option<double> Gap(Seq<BrepEdge> open) {
+        return open.Traverse(Across).As().Map(static distances => distances.Max(0d));
 
-        double Across(BrepEdge edge) {
-            Point3d middle = edge.PointAt(edge.Domain.Mid);
-            return open.Filter(other => other.EdgeIndex != edge.EdgeIndex)
-                .Choose(other => Conversions.Present(other.ClosestPoint(middle, out double at), other.PointAt(at).DistanceTo(middle))).Min(double.PositiveInfinity);
+        Option<double> Across(BrepEdge edge) {
+            Point3d middle = edge.PointAtMid;
+            return open.Fold(Option<double>.None, (best, other) =>
+                !ReferenceEquals(other, edge) && best != Some(0d) && other.ClosestPoint(middle, out double at, best.IfNone(0d))
+                    ? Some(other.PointAt(at).DistanceTo(middle)) : best);
         }
     }
 
     internal static Seq<Finding> Located(double tolerance, Seq<Brep> breps, params Seq<DefectKind> kinds)
         => Finding.Locations(kinds.Map(kind =>
-            (kind, breps.Bind(brep => Edges(tolerance, brep, kind)).Map(static edge => edge.PointAt(edge.Domain.Mid)).Strict())).Strict());
+            (kind, breps.Bind(brep => Edges(tolerance, brep, kind)).Map(static edge => edge.PointAtMid).Strict())).Strict());
 
     private static Seq<BrepEdge> Edges(double tolerance, Brep brep, DefectKind kind)
         => toSeq(brep.Edges).Filter(edge => kind.SwitchPartially<(BrepEdge Edge, double Tolerance), bool>((edge, tolerance),

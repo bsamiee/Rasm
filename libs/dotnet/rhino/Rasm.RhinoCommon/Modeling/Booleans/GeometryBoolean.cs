@@ -321,7 +321,7 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
         bool On(Brep brep, Point3d point) => Planar.IsSome ? brep.Edges.Any(edge => edge.ClosestPoint(point, out double _, tolerance)) : Touches(tolerance, brep, point);
         Seq<Point3d> points = (cutters.IsEmpty, Planar.IsSome) switch {
             (true, _) => [],
-            (_, true) => toSeq(piece.Edges).Map(static edge => edge.PointAt(edge.Domain.Mid)),
+            (_, true) => toSeq(piece.Edges).Map(static edge => edge.PointAtMid),
             (_, false) => toSeq(piece.Faces).Choose(static face => face.InteriorPoint().ToOption()),
         };
         return toSeq(points.Bind(point => cutters.Filter(cutter => On(cutter.Brep, point)).Strict() is { IsEmpty: false } found && !On(solid, point) ? found.Map(static cutter => cutter.At) : [])

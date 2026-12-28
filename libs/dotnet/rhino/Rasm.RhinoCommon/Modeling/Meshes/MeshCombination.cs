@@ -17,9 +17,9 @@ public closed record MeshCombination : IOperation<Seq<Mesh>, Shapes<Mesh>> {
         public bool Join { get; init; }
     }
 
-    public static MeshCombination Cleaned { get; } = new Plain(nameof(Cleaned));
+    public static MeshCombination Cleaned { get; } = new Plain();
 
-    private sealed record Plain(string Name) : MeshCombination { public override string ToString() => Name; }
+    private sealed record Plain : MeshCombination { public override string ToString() => nameof(Cleaned); }
 
     public sealed record Unwrapped(MeshUnwrapMethod Method) : MeshCombination { public Option<Plane> Symmetry { get; init; } }
 

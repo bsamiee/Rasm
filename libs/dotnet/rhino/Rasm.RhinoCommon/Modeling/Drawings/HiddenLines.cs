@@ -399,7 +399,7 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
             }).Strict();
             return front.Curve.Spans(rivals.Bind(static rival => Seq(rival.Along.T0, rival.Along.T1)), tolerance, at => rivals.Find(rival => rival.Along.IncludesParameter(at)))
                 .Bind(part => part.Held.ToSeq().Bind(won => {
-                    Interval own = new(won.Own.ParameterAt(won.Along.NormalizedParameterAt(part.Span.T0)), won.Own.ParameterAt(won.Along.NormalizedParameterAt(part.Span.T1)));
+                    Interval own = won.Own.ParameterIntervalAt(won.Along.NormalizedIntervalAt(part.Span));
                     return Seq((front with { Visibility = HiddenLineDrawingSegment.Visibility.Duplicate }, part.Span), (won.Line with {
                         Visibility = front.Visibility,
                         SceneSilhouette = front.SceneSilhouette,

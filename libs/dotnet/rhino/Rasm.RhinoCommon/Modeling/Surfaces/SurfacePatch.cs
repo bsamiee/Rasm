@@ -16,11 +16,9 @@ public enum NetworkFailure {
 }
 
 public closed record SurfacePatch : IOperation<Seq<BoundaryCurve>, Shapes<Brep>> {
-    public static SurfacePatch Edges { get; } = new Plain(nameof(Edges));
+    public static SurfacePatch Edges { get; } = new Plain();
 
-    private sealed record Plain(string Name) : SurfacePatch {
-        public override string ToString() => Name;
-    }
+    private sealed record Plain : SurfacePatch { public override string ToString() => nameof(Edges); }
 
     public sealed record Planar : SurfacePatch {
         public Option<Plane> Frame { get; init; }

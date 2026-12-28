@@ -81,7 +81,7 @@ public sealed record RigidBlocks([property: Range(0d, double.MaxValue)] double D
             .Bind(section => IO.lift(section.Values is [{ IsClosed: true } only] ? Fin.Succ(only) : Fault.Of(RhinoReason.Mismatched, section.Values.Count, index)));
 
     private static Fin<(Point3d First, Point3d Second)> Shared(double tolerance, CrossingShapes found, int index)
-        => from longest in toSeq(found.Contacts.Filter(static contact => contact.Curve.IsSome).OrderByDescending(static contact => contact.Start.DistanceToSquared(contact.End))).Head
+        => from longest in Optional(found.Contacts.Filter(static contact => contact.Curve.IsSome).MaxBy(static contact => contact.Start.DistanceToSquared(contact.End)))
                .ToFin(Fault.Of(RhinoReason.Missing, found.Contacts.Count, index))
            let axis = new Line(longest.Start, longest.End)
            from span in Fault.Unless(axis.IsValid, RhinoReason.Missing, axis, index)
@@ -107,7 +107,7 @@ public sealed record RigidBlocks([property: Range(0d, double.MaxValue)] double D
            from face in IO.lift(Optional(segments
                    .Filter(segment => segment.IsLinear(conditions.Tolerances.Absolute)
                        && segment.PointAtStart.DistanceTo(segment.PointAtEnd) > conditions.Tolerances.Absolute
-                       && new Line(joint.First, joint.Second).DistanceTo(segment.PointAt(segment.Domain.Mid), limitToFiniteSegment: true) > conditions.Tolerances.Absolute)
+                       && new Line(joint.First, joint.Second).DistanceTo(segment.PointAtMid, limitToFiniteSegment: true) > conditions.Tolerances.Absolute)
                    .MaxBy(segment => double.Abs((segment.PointAtEnd - segment.PointAtStart) * along) / (segment.PointAtStart.DistanceTo(segment.PointAtEnd) * along.Length)))
                .ToFin(Fault.Of(RhinoReason.Missing, segments.Count, index)))
            select (face.PointAtStart, face.PointAtEnd);

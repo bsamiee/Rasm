@@ -6,9 +6,9 @@ namespace Rasm.RhinoCommon.Modeling.Meshes;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record MeshPatch : IOperation<Seq<Curve>, Shapes<Mesh>> {
-    public static MeshPatch Polygon { get; } = new Plain(nameof(Polygon));
+    public static MeshPatch Polygon { get; } = new Plain();
 
-    private sealed record Plain(string Name) : MeshPatch { public override string ToString() => Name; }
+    private sealed record Plain : MeshPatch { public override string ToString() => nameof(Polygon); }
 
     public sealed record Boundary : MeshPatch { public Option<MeshingParameters> Meshing { get; init; } }
 

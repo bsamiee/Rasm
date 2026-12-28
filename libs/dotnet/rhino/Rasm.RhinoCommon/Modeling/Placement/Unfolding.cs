@@ -81,7 +81,7 @@ public sealed record Unfolding : IOperation<Mesh, UnfoldedMesh> {
 
     public Option<Point3d> Origin { get; init; }
 
-    [Range(0d, double.Pi)]
+    [Range(0d, double.Pi, MaximumIsExclusive = true)]
     public double Crease { get; init; } = double.Pi / 6d;
 
     public bool RoundCorners { get; init; } = true;

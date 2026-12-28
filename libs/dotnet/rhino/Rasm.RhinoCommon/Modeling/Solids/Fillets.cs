@@ -122,7 +122,7 @@ public sealed record EdgeFillet(Map<int, Law> Radii) : IOperation<Brep, Shapes<B
            from stations in Calls.Each(sampled, (station, _) => station.Value is >= 0d and < double.PositiveInfinity
                ? Fin.Succ(new BrepEdgeFilletDistance(station.Parameter, station.Value))
                : Fault.Of(RhinoReason.OutOfRange, station, index))
-           select new Arris(index, edge.PointAt(edge.Domain.Mid), Seq(edge.StartVertex.Location, edge.EndVertex.Location), length, stations);
+           select new Arris(index, edge.PointAtMid, Seq(edge.StartVertex.Location, edge.EndVertex.Location), length, stations);
 
     private static Seq<double> Followed(double tolerance, double length, Law radius) {
         Seq<double> keys = radius is Response<double> response ? [0d, .. response.Knots.Map(static knot => knot.At).Filter(static at => at is > 0d and < 1d), 1d] : [0d, 1d];

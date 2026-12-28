@@ -65,7 +65,7 @@ public readonly union CurveShape(
     private static CurveShape Swept(Curve curve, Ellipse ellipse) {
         double start = Angle(curve.PointAtStart);
         double sweep = Turned(curve.PointAtEnd);
-        return Turned(curve.PointAt(curve.Domain.Mid)) < sweep
+        return Turned(curve.PointAtMid) < sweep
             ? new EllipticArc(ellipse, new Interval(start, start + sweep))
             : new EllipticArc(new Ellipse(new Plane(ellipse.Center, ellipse.Plane.XAxis, -ellipse.Plane.YAxis), ellipse.Radius1, ellipse.Radius2),
                 new Interval(-start, double.Tau - start - sweep));
