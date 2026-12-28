@@ -146,14 +146,13 @@ auto specimens() {
                 0x1p-11F,
                 {},
                 "material_hide/calf"),
-            observe(@{@"stage" : @"material_granules", @"base" : @"sports_floor", @"bed" : @"crushed"}, 0x1p-11F),
             observe(
                 @{@"stage" : @"material_embossing",
                     @"base" : @"grained",
                     @"with" : @[ @{@"stage" : @"material_hide", @"base" : @"haircell", @"folds" : @"crushed"} ]},
                 0x1p-11F,
                 {},
-                "material_granules/sports_floor"),
+                "material_mix/sports_floor"),
             observe(@{@"stage" : @"material_acoustic_tile", @"base" : @"fissured", @"body" : body, @"pinholes" : pinholes}, 0x1p-12F, {0.15F, 0.15F}),
             observe(
                 @{@"stage" : @"material_ceramic_glazing",
