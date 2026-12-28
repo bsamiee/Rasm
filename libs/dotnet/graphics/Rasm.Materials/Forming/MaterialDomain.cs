@@ -275,8 +275,8 @@ public sealed record MaterialSurroundings {
     [Description("Size of the finest convexity measured. Omit for the usual one, a 1,024th of the shorter side")]
     public Option<UnitsNet.Length> Finest { get; init; }
 
-    [Description("Passes over the heights found from a map of normals. Omit for the usual 8")]
-    public Option<ReliefSource.Normals> Relaxation { get; init; }
+    [Description("Cycles that settle the heights found from a map of normals, up to 32, and 0 for what its slopes add up to. Omit for the usual 2")]
+    public Option<int> HeightCycles { get; init; }
 
     [Description("Areas that become regions: a property of the surface, and what makes one region of it. The channel is a lane of that property")]
     public Option<(MaterialProperty Property, RegionRule Rule)> Grouping { get; init; }
@@ -293,7 +293,7 @@ public sealed record MaterialSurroundings {
             supplies = pins.Of<material_supply>(Supplies.Map(supply => supply.Parameters(library, pins)).ToArray()),
             supply_count = (nuint)Supplies.Count,
             passes = new() {
-                relaxation = Pinned(Relaxation.Map(static passes => passes.Parameters())),
+                cycles = Pinned(HeightCycles.Map(static count => (uint)count)),
                 exposure = Pinned(SkyView.Map(static sky => sky.Parameters())),
                 weathering = Pinned(Erosion.Map(static storms => storms.Parameters())),
                 wash = Pinned(Wash.Map(static wash => wash.Parameters)),
