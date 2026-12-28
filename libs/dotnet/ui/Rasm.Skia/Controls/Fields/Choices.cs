@@ -53,7 +53,7 @@ internal sealed record Choices<T>(Bound Owner, Seq<(Key Key, T Item)> Rows, Func
         => Rows.Map(static row => row.Item).Find(item => Culture.CompareInfo.Compare(Face(item).Name, typed, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) is 0);
 
     internal Fin<T> Resolved(string typed)
-        => (Named(typed) || Found(Search.Of(typed)).Head).ToFin(Fault.Of(SkiaReason.Missing, typed));
+        => (Named(typed) || Some(Search.Of(typed)).Filter(static find => !find.Terms.IsEmpty).Bind(find => Found(find).Head)).ToFin(Fault.Of(SkiaReason.Missing, typed));
 
     private Seq<T> Found(Search find) => Rows.Map(static row => row.Item).Filter(item => find.Matches(Face(item), Culture));
 

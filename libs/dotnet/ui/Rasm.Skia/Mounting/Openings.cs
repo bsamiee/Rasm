@@ -4,6 +4,7 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Parts;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 using SkiaSharp;
@@ -80,7 +81,7 @@ internal sealed record Openings {
     }
 
     internal Seq<OpenedView> Picked(HitMap map, Seq<Key> owner)
-        => Layers(map).Filter(held => held.Holds(owner) && (map.PartAt(owner).Exists(static held => held.Part is Part.Choose { Picks: true }) || owner.Inits.Exists(prefix =>
+        => Layers(map).Filter(held => held.Holds(owner) && (map.PartAt(owner).Exists(static target => target.Part is Part.Choose { Picks: true }) || owner.Inits.Exists(prefix =>
             map.Node(prefix).Exists(static layout => layout.View.Spoken.Role.Exists(static role => role.Picks)))));
 
     // --- [TRANSITIONS]
