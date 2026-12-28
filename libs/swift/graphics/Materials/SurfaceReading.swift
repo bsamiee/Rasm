@@ -177,10 +177,10 @@ struct SurfaceReading {
                 Self.lanes(held(.color, 0.8).holding(held(.opacity, 1)), at: \.color), Self.lanes(held(.specular, 1).holding(held(.strength, 1)), at: \.specular),
                 Self.lanes(held(.light, 1).holding(held(.luminance, 0)), at: \.emission), Self.lanes(held(.fuzz, 1).holding(held(.nap, 0)), at: \.fuzz),
                 Self.number(held(.metalness, 0), at: \.metalness), Self.number(held(.roughness, 0.5), at: \.roughness), Self.number(held(.ior, 1.5), at: \.ior),
-                Self.number(held(.transmission, 0), at: \.transmission), Self.number(held(.depth, 0), at: \.depth), Self.number(held(.clear, 1), at: \.clear),
+                Self.number(held(.transmission, 0), at: \.transmission), Self.number(held(.depth, 0), at: \.depth), Self.vector(held(.clear, 1), at: \.clear),
                 Self.number(held(.coat, 0), at: \.coat), Self.number(held(.varnish, 0), at: \.coat_roughness), Self.number(held(.fibers, 0.5), at: \.fuzz_roughness),
                 Self.number(held(.film, 0), at: \.film), Self.number(held(.bending, 1.4), at: \.film_ior), Self.number(held(.occlusion, 1), at: \.occlusion)
-            ] + [terms.signals[.normal].map { normal in Self.facing(normal.joined(.product, .even(SIMD4(1, -1, 1, 1))), at: \.normal) }, height.map { height in Self.number(height, at: \.height) }].compactMap(\.self)
+            ] + [terms.signals[.normal].map { normal in Self.vector(normal.joined(.product, .even(SIMD4(1, -1, 1, 1))), at: \.normal) }, height.map { height in Self.number(height, at: \.height) }].compactMap(\.self)
         let first = images.first { node in shown[node.name] != nil }
         let spaces = images.compactMap { node in file(of: node)?.space }.filter { space in !Self.encoded.contains(space) && !Self.plain.contains(space) }
         let strange = nodes.map(\.category).filter { name in ![Self.pictured, Self.applied, Self.shaded].contains { known in known.contains(name) } }
@@ -206,7 +206,7 @@ struct SurfaceReading {
         }
     }
 
-    private static func facing(_ signal: Signal, at place: KeyPath<material_texture, packed_float3>) -> MaterialMember<material_texture> {
+    private static func vector(_ signal: Signal, at place: KeyPath<material_texture, packed_float3>) -> MaterialMember<material_texture> {
         switch signal {
         case .even(let value): .set(packed_float3(SIMD3(value.x, value.y, value.z)), at: place)
         case .varying(let field, let lane): .varying(place, following: Following(field, lane: lane))
