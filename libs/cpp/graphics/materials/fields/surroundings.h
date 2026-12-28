@@ -9,7 +9,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(field, 1.0F) material_shelter {
+typedef struct ROLE(field, 1.0F) SUBJECT(relief) material_shelter {
     metal_table_texture map SUPPLIED("Open sky measured over the relief of the surface");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Farthest relief that can stand before the sky") USUAL(0.001F, 1.0F);
     uint32_t surface SURFACE("Surface whose relief shelters");
@@ -19,7 +19,7 @@ typedef struct ROLE(field, 1.0F) material_shelter {
 #endif
 } material_shelter;
 
-typedef struct ROLE(field, 1.0F) material_curvature {
+typedef struct ROLE(field, 1.0F) SUBJECT(relief) material_curvature {
     metal_table_texture map SUPPLIED("Convexity measured over the relief of the surface");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Size of the features told apart") USUAL(0.0005F, 0.1F);
     uint32_t surface SURFACE("Surface whose relief is measured");
@@ -29,7 +29,7 @@ typedef struct ROLE(field, 1.0F) material_curvature {
 #endif
 } material_curvature;
 
-typedef struct ROLE(field, 1.0F) material_facing {
+typedef struct ROLE(field, 1.0F) SUBJECT(relief) material_facing {
     float lean PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Angle of the direction away from straight up, as of driving rain") USUAL(0.0F, 1.2F);
     float heading PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Way it leans, turned around up from the right of the picture");
     uint32_t surface SURFACE("Surface whose face is measured");

@@ -16,7 +16,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_fiber {
+typedef struct SUBJECT(form) material_fiber {
     float diameter PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Diameter of a fiber, 0 for a solid strand, which keeps the surface it is laid on") USUAL(0.00001F, 0.00005F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness along a fiber: filament silk low, scaled wool high") USUAL(0.2F, 0.6F);
     float ior PARAMETER(parameter_unit_one, 1.0F, 2.5F, "Refractive index") USUAL(1.46F, 1.64F);

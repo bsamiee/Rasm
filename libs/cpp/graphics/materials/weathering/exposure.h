@@ -6,7 +6,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(wear, 0.3F) material_weathering {
+typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_weathering {
     Relief_sky_view sky MEANING("Horizon of the surface at this point in its history");
     Relief_erosion weather MEANING("Storms of this exposure and how the ground answers them. No storms leave the surface intact");
     float finest PARAMETER(

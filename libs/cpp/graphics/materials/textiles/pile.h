@@ -12,7 +12,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_swaths {
+typedef struct SUBJECT(pattern) material_swaths {
     float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of the bands a cleaner, shears or a hand laid the pile in, 0 for none") USUAL(0.02F, 0.4F);
     float lean PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Slope each band adds along its run, turned about in the next") USUAL(0.1F, 1.0F);
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the bands run in");
@@ -22,7 +22,7 @@ typedef struct material_swaths {
 #endif
 } material_swaths;
 
-typedef struct material_carving {
+typedef struct SUBJECT(relief) material_carving {
     material_guide figure PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Distance from the edge of the drawing worked into the pile, below 0 inside. None where it follows no field");
     float length PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Length of the pile inside the drawing over the length around it") USUAL(0.2F, 1.0F);
     float looped PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of closed loops inside the drawing");
@@ -31,7 +31,7 @@ typedef struct material_carving {
     float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its length the pile loses in the middle of that groove") USUAL(0.2F, 0.7F);
 } material_carving;
 
-typedef struct ROLE(substance, 0.1F) material_pile {
+typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_pile {
     material_yarn yarn MEANING("Yarn a tuft or a loop is made of");
     material_tufts tufts;
     material_nap nap MEANING("Length and lie of the pile, tufts within a clump leaning together");

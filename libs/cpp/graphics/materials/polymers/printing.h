@@ -17,13 +17,13 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_ringing {
+typedef struct SUBJECT(relief) material_ringing {
     float height PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Rise of the first ripple after a corner, 0 for none") USUAL(0.0F, 0.00004F);
     float wavelength PARAMETER(parameter_unit_meter, 0.0001F, 0.1F, "Distance the nozzle travels while the frame swings once") USUAL(0.001F, 0.004F);
     float decay PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance over which the ripples shrink to 0.37") USUAL(0.002F, 0.01F);
 } material_ringing;
 
-typedef struct ROLE(finish, 0.02F) material_printing {
+typedef struct ROLE(finish, 0.02F) SUBJECT(pattern) material_printing {
     float layer PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height of a layer, 0 for none") USUAL(0.00002F, 0.0008F);
     float incline PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Angle of the face from the bed, 0 showing the last layer alone and a right angle the sides of all") USUAL(0.1F, 1.5708F);
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction layers, and the beads of a last layer, run in");

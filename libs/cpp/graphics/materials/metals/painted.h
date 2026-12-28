@@ -7,7 +7,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.2F) material_painted_metal {
+typedef struct ROLE(finish, 0.2F) SUBJECT(color) material_painted_metal {
     material_paint paint MEANING("Coats over it. Where their loss starts, paint lifts, breaks after a while, and from then on bares metal that rusts and feeds a run");
     material_corrosion corrosion MEANING("Rust of the metal, its age that of the rust painted over, 0 for clean metal");
     material_leaks leaks MEANING("What water carried down, from old sources and from each place that broke");

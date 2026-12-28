@@ -14,7 +14,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_clay_mark {
+typedef struct SUBJECT(relief) material_clay_mark {
     material_strands strands MEANING("Lines of a wire, a die, a comb or a drawn grain of grit, or the folds of a thrown clot");
     uint32_t sides PARAMETER(parameter_unit_one, 0, 7, "Sides of the piece it was made on, 1 the long face, 2 the ends and 4 the beds added together, 0 for all");
     float wander PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Standard deviation of a line from its path as the clay tears") USUAL(0.0F, 0.004F);
@@ -24,7 +24,7 @@ typedef struct material_clay_mark {
 
 ROWS(material_clay_mark);
 
-typedef struct material_clay_crack {
+typedef struct SUBJECT(relief) material_clay_crack {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of pieces that cracked as they dried") USUAL(0.0F, 0.05F);
     float gape PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of a crack at the edge it starts from") USUAL(0.0002F, 0.001F);
     float run PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance it runs in from that edge, 0 to cross the whole piece") USUAL(0.01F, 0.1F);
@@ -35,7 +35,7 @@ typedef struct material_clay_crack {
 #endif
 } material_clay_crack;
 
-typedef struct material_forming {
+typedef struct SUBJECT(form) material_forming {
     uint32_t name WORD("Name a lot finds it by");
     material_clay_mark_rows marks MEANING("Marks of the tools and the hand, in any number");
     material_spots sand MEANING("Sand of the mold or the table bonded to the face");

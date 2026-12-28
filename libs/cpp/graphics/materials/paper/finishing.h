@@ -6,7 +6,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.05F) material_calendering {
+typedef struct ROLE(finish, 0.05F) SUBJECT(light) material_calendering {
     field_pressing engraving MEANING("Figure standing out of the roll, its lengths in meters, none for a plain one");
     float plane PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Height over the middle of the sheet the roll comes down to, below every hollow for a sheet pressed all over") USUAL(-0.0001F, 0.0002F);
     float give PARAMETER(parameter_unit_meter, 0.0000001F, 0.005F, "Height over which fibers yield before they lie against the roll") USUAL(0.000001F, 0.00005F);

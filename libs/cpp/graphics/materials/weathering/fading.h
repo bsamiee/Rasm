@@ -7,7 +7,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(wear, 0.3F) material_fading {
+typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_fading {
     packed_float3 undyed COLOR("Color left once light took all it can, linear Rec.709");
     float years PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time the face stood in the light, a face opened later having had less") USUAL(0.0F, 50.0F);
     float brightness PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Light that reaches the place over open daylight: 1 outdoors, 0.17 beside a window, 0.0017 in a gallery") USUAL(0.001F, 1.0F);

@@ -6,7 +6,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(wear, 0.3F) material_stain {
+typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_stain {
     packed_float3 color COLOR("Color the liquid leaves on white cloth, linear Rec.709");
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between spills, 0 for none") USUAL(0.05F, 1.0F);
     float size PARAMETER(parameter_unit_meter, 0.001F, 2.0F, "Radius of the largest spill, and depth a drawn front is felt to") USUAL(0.01F, 0.1F);

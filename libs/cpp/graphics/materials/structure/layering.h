@@ -26,7 +26,7 @@ enum { material_fold_octaves = 12, material_rhythm_doublings = 16 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_fold {
+typedef struct SUBJECT(relief) material_fold {
     float amplitude PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Rise of a crest above its undisturbed layer") USUAL(0.0F, 0.1F);
     float wavelength PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Distance between crests across their hinges") USUAL(0.01F, 1.0F);
     float hinge PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Distance a crest runs along its hinge") USUAL(0.05F, 3.0F);
@@ -45,7 +45,7 @@ typedef struct material_fold {
 
 ROWS(material_fold);
 
-typedef struct material_shear {
+typedef struct SUBJECT(relief) material_shear {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between bands of shear, 0 for none") USUAL(0.05F, 1.0F);
     float width PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Mean width of a band") USUAL(0.01F, 0.3F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of the width");
@@ -71,12 +71,12 @@ typedef struct ROLE(finish, 1.0F) material_flow {
 
 ROWS(material_flow);
 
-typedef struct material_variation {
+typedef struct SUBJECT(variation) material_variation {
     float contrast PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Coefficient of variation of a constituent's concentration between layers");
     float coherence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that variation each thicker group takes, layers of a group being alike at 1");
 } material_variation;
 
-typedef struct material_rhythm {
+typedef struct SUBJECT(pattern) material_rhythm {
     float thickness PARAMETER(parameter_unit_meter, 0.000001F, 10.0F, "Mean thickness of a layer");
     float variation PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Coefficient of variation of the thickness") USUAL(0.3F, 1.0F);
     float correlation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the thickness variation each thicker group takes, neighbors being alike at 1") USUAL(0.1F, 0.5F);
@@ -88,7 +88,7 @@ typedef struct material_rhythm {
     uint32_t seed SEED("Draw of the sequence");
 } material_rhythm;
 
-typedef struct material_accretion {
+typedef struct SUBJECT(pattern) material_accretion {
     packed_float2 nuclei PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between the places growth started from, along the floor and across it, 0 for growth from a level floor")
         USUAL(0.0F, 0.4F);
     float relief PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Fall of the first bands from such a place to the hollow beside it, half the distance between them growing round domes")
@@ -103,7 +103,7 @@ typedef struct material_accretion {
 
 typedef enum material_contact : uint32_t { material_contact_lamina, material_contact_bed } material_contact;
 
-typedef struct material_seam {
+typedef struct SUBJECT(pattern) material_seam {
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Mean thickness of the seam on a contact") USUAL(0.0F, 0.02F);
     float occupancy PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the contacts that hold one");
     float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance along a contact over which its seam swells and dies, or length of the lenses it broke into, 0 for a seam alike everywhere")
@@ -119,7 +119,7 @@ typedef struct material_seam {
 #endif
 } material_seam;
 
-typedef struct material_terraces {
+typedef struct SUBJECT(relief) material_terraces {
     float steepness PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Slope of the broken edge of a layer, 0 for layers worn into one slope") USUAL(0.5F, 4.0F);
     float curl PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height the free edge of a layer lifts") USUAL(0.0F, 0.004F);
     float curl_reach PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance from its edge over which it lifts") USUAL(0.001F, 0.01F);
@@ -128,7 +128,7 @@ typedef struct material_terraces {
 #endif
 } material_terraces;
 
-typedef struct material_splitting {
+typedef struct SUBJECT(pattern) material_splitting {
     material_roughness walls MEANING("Shape of the break across the layers, of no amplitude where the body is sawn");
     float riser PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a layer its broken edge slopes over, 0 for steps cut square") USUAL(0.03F, 0.8F);
     material_contact contact MEANING("Contacts it parts along");
@@ -140,7 +140,7 @@ typedef struct material_splitting {
 #endif
 } material_splitting;
 
-typedef struct material_rings {
+typedef struct SUBJECT(pattern) material_rings {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from the joint that let the water in to the first ring, 0 for none") USUAL(0.002F, 0.05F);
     float growth PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Share each ring is wider by than the one before it") USUAL(0.0F, 0.5F);
     float gathering PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Power by which the mineral rises towards the outer rim of a ring, 0 staining it evenly") USUAL(0.0F, 8.0F);
@@ -149,7 +149,7 @@ typedef struct material_rings {
 #endif
 } material_rings;
 
-typedef struct material_layering {
+typedef struct SUBJECT(pattern) material_layering {
     material_fold_rows folds MEANING("Folds of the layers, youngest first");
     material_rhythm beds;
     material_rhythm laminae;
@@ -168,7 +168,7 @@ typedef struct material_layering {
 #endif
 } material_layering;
 
-typedef struct material_cloud {
+typedef struct SUBJECT(color) material_cloud {
     float size PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness of the largest cloud across the layers, 0 for none") USUAL(0.002F, 0.5F);
     float stretch PARAMETER(parameter_unit_one, 0.05F, 100.0F, "Length of a cloud along the layers over its thickness, below 1 for columns through them") USUAL(1.0F, 12.0F);
     float contrast PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of the content between clouds");
@@ -180,7 +180,7 @@ typedef struct material_cloud {
 #endif
 } material_cloud;
 
-typedef struct material_dispersion {
+typedef struct SUBJECT(variation) material_dispersion {
     material_variation grading MEANING("Change of the content from layer to layer");
     material_cloud clouds MEANING("Broad clouds that drift through the layers");
     material_cloud veils MEANING("Fine veils within them");

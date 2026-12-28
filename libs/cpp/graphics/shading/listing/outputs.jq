@@ -22,7 +22,7 @@ def member($book; $record): .key as $name | .value as $member | $member.scalar a
         input: ($member.input | if . == null then null else {unit, code: $book.codes[.unit], least: (.least | measured("float32")), most: (.most | measured("float32"))} | present end),
         when: $member.when, enumeration: $member.enumeration, flags: $member.flags, cases: ($member.cases | if . == null then null else stated_cases end),
         counts: $member.counts, share: $member.share, seed: $member.seed, per_piece: $member.per_piece, supplied: $member.supplied,
-        subject: $member.subject, meaning: (if $member.meaning == "" then null else $member.meaning end)
+        subject: ($member.subject // (if $member.kind == "color" then "color" elif $member.seed then "variation" else null end)), meaning: (if $member.meaning == "" then null else $member.meaning end)
     } | present;
 
 def facts($read): ($read | .digest = $ARGS.named.interface | .claims = (reduce ($ARGS.named.documents[] | .path as $path | .content | to_entries[] | select(.key | IN(claimed[])) | {key, path: $path, value}) as $claim ({}; .[$claim.key] += [$claim]))) as $book

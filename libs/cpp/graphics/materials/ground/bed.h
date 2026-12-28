@@ -19,7 +19,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_stones {
+typedef struct SUBJECT(pattern) material_stones {
     material_aggregate aggregate;
     material_exposure exposure MEANING("Depth of open gaps down to what holds or bears the stones, and which fell out of it");
     material_roughness face MEANING("Relief of a stone's own broken or worn face");
@@ -36,7 +36,7 @@ typedef struct material_stones {
 #endif
 } material_stones;
 
-typedef struct ROLE(substance, 1.0F) material_bed {
+typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bed {
     material_matrix fines MEANING("Sand, silt and clay, or the mastic of asphalt, its skin the film of binder that is black until weather and wheels take it");
     material_roughness swell MEANING("Rise and fall of the ground as it was laid");
     material_stones stones MEANING("Gravel, crumbs or crushed rock in the fines, none for a bed of sand");

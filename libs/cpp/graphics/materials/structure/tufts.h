@@ -18,7 +18,7 @@ enum { material_tuft_strands = 1024, material_tuft_window = 24, material_tuft_vi
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_tufts {
+typedef struct SUBJECT(form) material_tufts {
     simd_float2 pitch PARAMETER(parameter_unit_meter, 0.00002F, 0.1F, "Distance between tufts across and along the rows") USUAL(0.0004F, 0.02F);
     float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of every second row, in tufts");
     float scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest a tuft strays from its place, in tufts") USUAL(0.0F, 0.6F);

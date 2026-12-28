@@ -14,7 +14,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_marking_pattern {
+typedef struct SUBJECT(pattern) material_marking_pattern {
     material_fracture_network lines MEANING("Lines the marking follows, narrowing to a point where one ends");
     float band PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Total width the marking extends beyond both sides of a line opening, 0 for no lines");
     packed_float2 patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between patches along the body and across it, 0 for none") USUAL(0.01F, 0.6F);
@@ -35,7 +35,7 @@ typedef struct material_marking_pattern {
 #endif
 } material_marking_pattern;
 
-typedef struct material_marking {
+typedef struct SUBJECT(color) material_marking {
     material_marking_pattern pattern;
     packed_float3 color COLOR("Color of the marked scales, linear Rec.709");
     float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength of the marking");

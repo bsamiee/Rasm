@@ -13,7 +13,7 @@ enum { material_yarn_plies = 24 };
 
 // --- [SPINNING]
 
-typedef struct material_melange {
+typedef struct SUBJECT(color) material_melange {
     packed_float3 color COLOR("Color of these fibers, linear Rec.709");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the yarn spun from them");
     uint32_t plies PARAMETER(parameter_unit_one, 0, material_yarn_plies, "Whole plies spun from them, 0 where they mix through every ply");
@@ -21,7 +21,7 @@ typedef struct material_melange {
 
 ROWS(material_melange);
 
-typedef struct material_slub {
+typedef struct SUBJECT(variation) material_slub {
     packed_float3 color COLOR("Color of the fibers it is spun from, linear Rec.709");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those fibers in its middle, 0 for a thick place of the yarn's own color and near 1 for a fleck");
     float frequency PARAMETER(parameter_unit_per_meter, 0.0F, 1000.0F, "Places per meter of yarn") USUAL(0.0F, 30.0F);
@@ -33,7 +33,7 @@ ROWS(material_slub);
 
 // --- [DYEING]
 
-typedef struct material_dye_stretch {
+typedef struct SUBJECT(color) material_dye_stretch {
     packed_float3 color COLOR("Color of the stretch, linear Rec.709");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength of that color over the yarn's own, 0 where the yarn was tied off");
     float length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of yarn it covers") USUAL(0.005F, 0.5F);
@@ -41,7 +41,7 @@ typedef struct material_dye_stretch {
 
 ROWS(material_dye_stretch);
 
-typedef struct material_dyeing {
+typedef struct SUBJECT(color) material_dyeing {
     material_dye_stretch_rows stretches MEANING("Colors along the yarn in order, laid before it is woven or knitted, as ikat and space dye are. None leaves one color");
     uint32_t mirrored PARAMETER(parameter_unit_one, 0, 1, "1 where the stretches turn back at their ends");
     uint32_t bundle PARAMETER(parameter_unit_one, 0, 4096, "Yarns tied and dyed as one, each for itself below 2");
@@ -53,7 +53,7 @@ typedef struct material_dyeing {
 
 // --- [YARN]
 
-typedef struct material_yarn {
+typedef struct SUBJECT(form) material_yarn {
     packed_float3 color COLOR("Color of a mass of the fibers, linear Rec.709");
     material_melange_rows melange MEANING("Fibers of other colors spun among them");
     float streaks PARAMETER(parameter_unit_one, 0.0F, 0.95F, "How far one color keeps together where the fibers were mixed poorly, an even melange at 0") USUAL(0.0F, 0.7F);

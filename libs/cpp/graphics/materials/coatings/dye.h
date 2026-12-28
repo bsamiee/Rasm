@@ -5,7 +5,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.3F) material_dye {
+typedef struct ROLE(finish, 0.3F) SUBJECT(color) material_dye {
     packed_float3 color COLOR("Color the surface comes out in after a full bath, linear Rec.709");
     packed_float3 ground COLOR("Color of the undyed surface the recipe was matched on, which the bath makes up for. White where 0, as a bath stated on white cloth");
     float depth PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Dye taken up against a full bath") USUAL(0.1F, 2.0F);

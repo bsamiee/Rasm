@@ -6,7 +6,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.1F) material_impression {
+typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_impression {
     Print_ink ink;
     float cover PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Area the ink takes. A picture or stroke prints a figure");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.0001F, "Thickness of one full film, 0 for a blind impression without ink") USUAL(0.0000005F, 0.00002F);

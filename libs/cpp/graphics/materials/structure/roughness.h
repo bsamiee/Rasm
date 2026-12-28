@@ -14,7 +14,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_roughness {
+typedef struct SUBJECT(relief) material_roughness {
     float amplitude PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Standard deviation of the height") SUBJECT(relief);
     float wavelength PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Longest distance between rises, 0 for a flat face") SUBJECT(pattern) PER_PIECE;
     float finest PARAMETER(
@@ -35,7 +35,7 @@ typedef struct material_roughness {
 #endif
 } material_roughness;
 
-typedef struct ROLE(field, 1.0F) material_patches {
+typedef struct ROLE(field, 1.0F) SUBJECT(variation) material_patches {
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face they cover") SUBJECT(pattern);
     float size PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Longest distance from one patch to the next, across their direction") USUAL(0.005F, 2.0F) SUBJECT(pattern) PER_PIECE;
     float finest PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Shortest distance between two bays of an outline, the longest for round patches of one size and 0 for a border frayed down to 0.1 mm")

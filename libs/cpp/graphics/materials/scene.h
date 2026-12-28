@@ -34,7 +34,7 @@ ROWS(light_mask);
 
 ROWS(lamp_emitter);
 
-typedef struct material_light_rig {
+typedef struct SUBJECT(light) material_light_rig {
     metal_light_rows lights
         MEANING("Lights with positions in units of size. The handles of their picture and profile hold MTLTextures. Their own masks stay empty, as the masks below stand before them all");
     light_mask_rows masks MEANING("Up to 8 windows, blinds, leaves and dark cards, with places in units of size and MTLTextures in the handles of their pictures. Each hides what lies behind it, "
@@ -57,7 +57,7 @@ typedef struct material_light_rig {
 
 // --- [SHAPES]
 
-typedef struct material_surface {
+typedef struct SUBJECT(light) material_surface {
     material_texel texel MEANING("Rows an array of baked rows leaves out, or the whole of an even surface");
     material_program* _Nullable program MEANING("Material the scene bakes over the extent, in place of given rows");
     const material_instance* _Nullable instance MEANING("Pictures and fields of this surface alone, null for those of the program");
@@ -70,7 +70,7 @@ typedef struct material_surface {
     uint32_t identity PARAMETER(parameter_unit_one, 0U, 0xFFFFFFFU, "Number the caller gives this material, which the identity plane shows");
 } material_surface;
 
-typedef struct material_shape {
+typedef struct SUBJECT(form) material_shape {
     const material_surface* surfaces MEANING("Material of each slot of a mesh, the last one for any slot past them. Every other form takes the first");
     size_t surface_count;
     material_form form;
@@ -102,7 +102,7 @@ typedef struct material_bounds {
 
 // --- [SHOTS]
 
-typedef struct material_view {
+typedef struct SUBJECT(form) material_view {
     packed_float3 toward PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Direction from the middle of the scene to the camera, of any length");
     packed_float3 up PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Direction that points up in the picture, all 0 for +z, or for +y where the camera looks along z");
     float distance PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Radii of the scene from its middle to the camera, which stays outside them. 0 for a picture without perspective") USUAL(1.5F, 10.0F);

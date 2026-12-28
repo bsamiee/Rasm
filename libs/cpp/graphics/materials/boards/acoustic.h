@@ -16,7 +16,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(substance, 1.0F) material_acoustic_tile {
+typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_acoustic_tile {
     material_units tiles MEANING("Tiles in their frame, a joint as wide as its rail and as deep as a tile hangs below it, their crown the sag of a tile below 0");
     material_matrix body MEANING("Pressed mineral fiber, gypsum or metal with its coat");
     material_embedded_fibers wool MEANING("Strands of wood wool bound with cement or magnesite");

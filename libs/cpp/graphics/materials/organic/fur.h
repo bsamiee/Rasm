@@ -29,7 +29,7 @@ enum { material_fur_depth = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_whorl {
+typedef struct SUBJECT(pattern) material_whorl {
     packed_float2 center PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Its middle along the body and across it, from the origin and the spine");
     float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from its middle over which it turns the hair") USUAL(0.01F, 0.1F);
     float winding PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Angle the hair leaves its middle at, 0 straight out, 1.57 around it and 3.14 straight in");
@@ -37,7 +37,7 @@ typedef struct material_whorl {
 
 ROWS(material_whorl);
 
-typedef struct material_hair_lie {
+typedef struct SUBJECT(pattern) material_hair_lie {
     float lean PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Angle of the hair from upright") USUAL(0.6F, 1.4F);
     float fall PARAMETER(parameter_unit_radian, -1.5708F, 1.5708F, "Turn of the hair out of the line of the spine toward the ground, reached at the belly") USUAL(0.0F, 0.9F);
     float flow PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of a place the hair runs alike in") USUAL(0.03F, 0.5F);
@@ -51,7 +51,7 @@ typedef struct material_hair_lie {
 #endif
 } material_hair_lie;
 
-typedef struct material_coat_marking {
+typedef struct SUBJECT(color) material_coat_marking {
     material_marking_pattern pattern MEANING("Where the marked hairs grow, by their roots");
     material_guide area PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hairs there that take the marking, every one where it follows no field");
     material_hair_color marked MEANING("Colors along a marked hair");
@@ -61,7 +61,7 @@ typedef struct material_coat_marking {
 
 ROWS(material_coat_marking);
 
-typedef struct ROLE(substance, 0.15F) material_fur {
+typedef struct ROLE(substance, 0.15F) SUBJECT(form) material_fur {
     material_anatomy anatomy MEANING("Body the hair grew on");
     material_hair_lie lie MEANING("How the hair lies over it");
     material_hairs wool MEANING("Undercoat next to the skin");

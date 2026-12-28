@@ -48,7 +48,7 @@ typedef enum material_glass_constituent : uint32_t {
 
 // --- [MELT]
 
-typedef struct material_glass_lines {
+typedef struct SUBJECT(relief) material_glass_lines {
     float height PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Rise of a line over the glass beside it, 0 for none") USUAL(0.0F, 0.0003F);
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Mean distance to the next line") USUAL(0.0005F, 0.03F);
     float run PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length over which a line comes and goes, 0 for lines without an end") USUAL(0.0F, 1.0F);
@@ -58,7 +58,7 @@ typedef struct material_glass_lines {
 #endif
 } material_glass_lines;
 
-typedef struct material_glass_forming {
+typedef struct SUBJECT(form) material_glass_forming {
     material_glass_lines lines MEANING("Lines the melt kept as it was stretched, broad ones and fine ones between them")[material_glass_line_kinds];
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction a sheet was drawn or its cylinder blown in, which seeds follow too");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Radius a disc was spun out to, whose lines run round it, 0 for a sheet drawn or blown") USUAL(0.05F, 0.7F);
@@ -77,7 +77,7 @@ typedef struct material_glass_forming {
 #endif
 } material_glass_forming;
 
-typedef struct material_glass_roller {
+typedef struct SUBJECT(relief) material_glass_roller {
     field_pressing figure MEANING("Figure engraved in the roller, its lengths in meters");
     float scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Irregularity of dishes hammered into the roller by hand, 0 for an engraved figure in ranks");
     float chill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the figure the melt left unfilled as it set, which lowers it and blunts its seams") USUAL(0.0F, 0.4F);
@@ -89,7 +89,7 @@ typedef struct material_glass_roller {
 #endif
 } material_glass_roller;
 
-typedef struct material_glass_trails {
+typedef struct SUBJECT(light) material_glass_trails {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between threads of glass that run down the face, 0 for none") USUAL(0.01F, 0.1F);
     float width PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Half the width of a thread at a third of its height") USUAL(0.0005F, 0.004F);
     float height PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Rise of a thread above the face, a groove below 0") USUAL(0.0002F, 0.002F);
@@ -105,19 +105,19 @@ typedef struct material_glass_trails {
 #endif
 } material_glass_trails;
 
-typedef struct material_glass_ply {
+typedef struct SUBJECT(form) material_glass_ply {
     material_constituent medium MEANING("Glass, interlayer or color of the ply");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Thickness of the ply, 0 for none") USUAL(0.0002F, 0.012F);
 } material_glass_ply;
 
-typedef struct material_glass_color {
+typedef struct SUBJECT(color) material_glass_color {
     material_constituent medium MEANING("Glass the pieces are cut from");
     float share PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Pieces of that glass, over the sum of all shares");
 } material_glass_color;
 
 ROWS(material_glass_color);
 
-typedef struct ROLE(substance, 0.5F) material_glass {
+typedef struct ROLE(substance, 0.5F) SUBJECT(form) material_glass {
     material_solid sheet MEANING("Near ply: its melt, what hangs in it, its cracks and both faces of the pane");
     material_glass_ply plies
         MEANING("Plies behind it in turn, as an interlayer and a second pane, or clear glass under a flash of color. Clear plies in front of a cloudy one color what it sends back")
@@ -145,7 +145,7 @@ typedef struct ROLE(substance, 0.5F) material_glass {
 
 // --- [IN_THE_SHEET]
 
-typedef struct ROLE(finish, 0.2F) material_wires {
+typedef struct ROLE(finish, 0.2F) SUBJECT(pattern) material_wires {
     material_interlacing net MEANING("Wires rolled into the sheet, as a square net, a welded one or the hexagons of chicken wire");
     packed_float3 color REFLECTANCE("Reflectance of the metal head-on, linear Rec.709");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the metal");
@@ -158,7 +158,7 @@ typedef struct ROLE(finish, 0.2F) material_wires {
     STAGE
 } material_wires;
 
-typedef struct ROLE(finish, 0.2F) material_fluorescence {
+typedef struct ROLE(finish, 0.2F) SUBJECT(light) material_fluorescence {
     packed_float3 color TINT("Light given off over white light of the same energy, linear Rec.709");
     float yield PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Photons given off over photons absorbed") USUAL(0.05F, 0.6F);
     float emission PARAMETER(parameter_unit_micrometer, 0.3F, 1.0F, "Mean wavelength of the light given off") USUAL(0.42F, 0.65F);
@@ -168,7 +168,7 @@ typedef struct ROLE(finish, 0.2F) material_fluorescence {
     STAGE
 } material_fluorescence;
 
-typedef struct ROLE(finish, 0.3F) material_temper {
+typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_temper {
     float wave PARAMETER(parameter_unit_meter, 0.0F, 0.005F, "Height of the wave the rollers left in the hot sheet, crest to trough") USUAL(0.0F, 0.00013F);
     float wavelength PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Travel of the sheet over one turn of a roller") USUAL(0.15F, 0.4F);
     float travel PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the sheet travelled through the furnace");
@@ -191,7 +191,7 @@ typedef struct ROLE(finish, 0.3F) material_temper {
 
 // --- [LAID_OVER]
 
-typedef struct ROLE(finish, 0.5F) material_cover_glass {
+typedef struct ROLE(finish, 0.5F) SUBJECT(light) material_cover_glass {
     material_constituent glass MEANING("Glass, and what holds it down");
     material_face face MEANING("Its near face");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Thickness of the sheet, 0 for none") USUAL(0.002F, 0.01F);

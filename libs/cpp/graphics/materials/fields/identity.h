@@ -22,7 +22,7 @@ typedef enum material_identity_source : uint32_t {
     material_identity_source_kind MEANING("Kind of the unit, as a stretcher, a header or a plug")
 } material_identity_source;
 
-typedef struct ROLE(field, 1.0F) material_identity {
+typedef struct ROLE(field, 1.0F) SUBJECT(variation) material_identity {
     material_identity_source source;
     uint32_t named WORD("Lot, kind or other key that gives 1 and every other 0, none to draw a number for each");
     uint32_t seed SEED("Draw of the whole population");

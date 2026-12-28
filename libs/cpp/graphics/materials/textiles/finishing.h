@@ -6,7 +6,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(wear, 0.05F) material_pilling {
+typedef struct ROLE(wear, 0.05F) SUBJECT(age) material_pilling {
     material_marks pills MEANING("Lumps rubbed fibers wound themselves into, their depth below 0, crowded where the cloth is rubbed most");
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Departure of a pill from a round lump over its radius") USUAL(0.1F, 0.5F);
     float fiber PARAMETER(parameter_unit_meter, 0.000001F, 0.001F, "Diameter of the fibers wound into it");

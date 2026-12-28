@@ -7,7 +7,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(wear, 0.3F) material_foxing {
+typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_foxing {
     packed_float3 core COLOR("Color white paper takes at the middle of a mark after one unit, red-brown over rusted iron, linear Rec.709");
     packed_float3 halo COLOR("Color it takes around that, linear Rec.709");
     float rusting PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Mean units at that middle, 0 for the soft marks of mold alone") USUAL(0.0F, 4.0F);
@@ -23,7 +23,7 @@ typedef struct ROLE(wear, 0.3F) material_foxing {
     STAGE
 } material_foxing;
 
-typedef struct ROLE(wear, 0.3F) material_cockling {
+typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_cockling {
     material_roughness waves MEANING("Height the sheet dried or swelled to, its crests along the grain of a machine-made sheet");
     float fluting PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Further height at an edge, which takes up damp first, over the height in the middle") USUAL(0.0F, 4.0F);
     float reach PARAMETER(parameter_unit_meter, 0.001F, 1.0F, "Distance from the edge over which that fades") USUAL(0.01F, 0.1F);

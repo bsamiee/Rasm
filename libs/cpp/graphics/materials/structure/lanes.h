@@ -20,7 +20,7 @@ enum { material_track_lanes = 128 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_lanes {
+typedef struct SUBJECT(pattern) material_lanes {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between ways a wheel or a walker could take, 0 for ground nobody crossed") USUAL(0.03F, 4.0F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those ways that were taken");
     float gauge PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between the two wheels of an axle or the two feet of a walk, 0 for a single line") USUAL(0.0F, 1.9F);
@@ -38,7 +38,7 @@ typedef struct material_lanes {
 #endif
 } material_lanes;
 
-typedef struct ROLE(field, 1.0F) material_wheel_paths {
+typedef struct ROLE(field, 1.0F) SUBJECT(pattern) material_wheel_paths {
     material_lanes lanes;
     float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Breadth of a wheel") USUAL(0.15F, 0.7F);
     uint32_t surface SURFACE("Surface they run over, whose tile they come round with");

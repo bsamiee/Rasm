@@ -13,7 +13,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(wear, 0.5F) material_stress_whitening {
+typedef struct ROLE(wear, 0.5F) SUBJECT(age) material_stress_whitening {
     material_marks marks MEANING("Places something pressed in, none at a share of 0");
     float wall PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Thickness of the wall that bends") USUAL(0.001F, 0.004F);
     float yield_strain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Bending strain at which voids open in the plastic") USUAL(0.01F, 0.05F);
@@ -21,7 +21,7 @@ typedef struct ROLE(wear, 0.5F) material_stress_whitening {
     STAGE
 } material_stress_whitening;
 
-typedef struct ROLE(wear, 0.2F) material_bloom {
+typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
     packed_float3 color COLOR("Color of the wax, sulfur or plasticizer that rose to the face, linear Rec.709");
     float hiding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the body it hides, 0 changing the shine alone");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the bloomed face");

@@ -17,7 +17,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.05F) material_foaming {
+typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_foaming {
     material_marks cells
         MEANING("Cells a blade opened, walls standing where one meets the next. Smaller ones that nest in them are the openings into the cells behind, and a full spread of their depth "
                 "leaves some closed by a film");

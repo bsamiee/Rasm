@@ -27,7 +27,7 @@ enum { material_heap_blades = 32, material_heap_layers = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_piece {
+typedef struct SUBJECT(form) material_piece {
     float length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of the longest piece") USUAL(0.005F, 0.5F);
     float width PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Greatest width over the length, 0 where the outline below takes the place of the four values here") USUAL(0.02F, 0.9F);
     float widest PARAMETER(parameter_unit_one, 0.05F, 0.95F, "Place of that width over the length") USUAL(0.2F, 0.6F);
@@ -47,7 +47,7 @@ typedef struct material_piece {
 #endif
 } material_piece;
 
-typedef struct material_heap {
+typedef struct SUBJECT(pattern) material_heap {
     float share PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Area the pieces would take side by side over that of the ground, those that overlap leaving some of it bare") USUAL(0.05F, 6.0F);
     float least PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Length of the shortest over that of the longest") USUAL(0.3F, 0.8F);
     float depth PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Depth of the heap they lie in, those that came last on top") USUAL(0.001F, 0.06F);

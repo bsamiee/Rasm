@@ -18,7 +18,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 1.0F) material_nailing {
+typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_nailing {
     material_constituent head MEANING("Metal or rust of a head");
     material_fixings fixings MEANING("Where they were driven, over the studs, battens or joists behind the boards");
     float radius PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Radius of a head") USUAL(0.001F, 0.006F);
