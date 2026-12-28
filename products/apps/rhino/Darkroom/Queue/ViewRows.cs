@@ -168,7 +168,7 @@ internal static class ViewRows {
            from asked in FinishingPanel.Interface.Ask(workspace.Document,
                new Question<Formats>(Wording.Write(LocalText.Culture, "Views.Formats"), new Formats([], subjects[0]), new Group<Formats>([
                    .. FrameRatio.Formats.Map<Row<Formats>>(static ratio => Row.Of<Formats, bool>(ratio.Title(LocalText.Culture), held => Some(held.Ratios.Exists(kept => kept == ratio)),
-                       (held, on) => held with { Ratios = on ? held.Ratios.Add(ratio) : held.Ratios.Filter(kept => kept != ratio).Strict() })),
+                       (held, taken) => held with { Ratios = taken ? held.Ratios.Add(ratio) : held.Ratios.Filter(kept => kept != ratio).Strict() })),
                    PanelLayout.ChoiceField<Formats, Option<UnitRect>>("Views.Subject", static held => held.Subject, static (held, area) => held with { Subject = area }, subjects,
                        area => Subject(entry, area)),
                ])) { Accept = Some(Wording.Write(LocalText.Culture, "Views.Apply")) },
