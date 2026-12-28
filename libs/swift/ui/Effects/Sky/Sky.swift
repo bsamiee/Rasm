@@ -85,7 +85,7 @@ internal import simd
 
     public init(over place: effect_sky_place, at night: Night? = Night(), in scene: EffectScene = EffectScene()) {
         var turned = night ?? Night()
-        let stated = withUnsafePointer(to: place) { place in unsafe withUnsafeMutablePointer(to: &turned.form) { form in unsafe effect_sky_scene_read(place, night.map { _ in unsafe form }) } }
+        let stated = withUnsafePointer(to: place) { place in withUnsafeMutablePointer(to: &turned.form) { form in unsafe effect_sky_scene_read(place, night.map { _ in unsafe form }) } }
         let bodies = withUnsafeBytes(of: stated.bodies) { rows in unsafe rows.bindMemory(to: effect_sky_body.self).prefix(Int(stated.count)).map { Body($0) } }
         self.init(through: stated.air, bodies: bodies, night: night.map { _ in turned }, samples: Int(stated.samples), exposure: stated.exposure, in: scene)
     }
@@ -146,10 +146,10 @@ internal import simd
         seen view: shading_camera_view, at time: Double, after interval: Double, under above: [SkyTextures.Followed?]?, through veils: [Fog.Bound], encoding: shading_color_encoding, most: Float,
         _ read: (UnsafePointer<effect_sky_scene>) -> Answer
     ) -> Answer {
-        var scene = effect_sky_scene()
-        (scene.air, scene.view, scene.encoding, scene.time) = (air, view, encoding, Float(time))
-        (scene.count, scene.town_count) = (Self.lay(bodies.map(\.form), in: &scene.bodies), Self.lay(towns, in: &scene.towns))
-        (scene.discs, scene.samples, scene.exposure, scene.most) = (showsBodies ? 1 : 0, UInt32(clamping: samples), exposure, most)
+        var scene = unsafe effect_sky_scene()
+        unsafe (scene.air, scene.view, scene.encoding, scene.time) = (air, view, encoding, Float(time))
+        unsafe (scene.count, scene.town_count) = (Self.lay(bodies.map(\.form), in: &scene.bodies), Self.lay(towns, in: &scene.towns))
+        unsafe (scene.discs, scene.samples, scene.exposure, scene.most) = (showsBodies ? 1 : 0, UInt32(clamping: samples), exposure, most)
         var stars = night?.form ?? effect_sky_night()
         (stars.count, stars.time) = (UInt32(clamping: (night?.stars?.length ?? 0) / MemoryLayout<effect_sky_star>.stride), Float(time))
         let arena = RecordArena()

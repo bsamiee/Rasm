@@ -39,10 +39,10 @@ public import SwiftUI
         let affordable = UInt32(max(1, (Double(frame.reads()).squareRoot() - 1) / 2))
         let reach = min(UInt32(clamping: match.reach), affordable, UInt32(imaging_difference_most_reach))
         let knots = colors.knots(in: frame.context)
-        let record = effect_scaled(
+        let record = unsafe effect_scaled(
             colors: field_response(of: knots, blend: colors.blend), scale: colors.scale, lines: colors.isolines(in: frame.context) ?? chart_isolines(),
             alignment: metal_packed_float3x2(match.alignment), measure: measure, lane: lane, reach: reach, reserved: 0)
-        return EffectDraw(
+        return unsafe EffectDraw(
             record, payload: RecordRows(knots), picture: picture.map { picture in FieldPicture.image(picture) }, reach: .square(Float(reach + 1) * Float(frame.context.pixelLength)), spread: .zero,
             refusal: colors.scale.transfer == .ranked ? .textureInputs : nil)
     }
