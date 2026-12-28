@@ -460,7 +460,7 @@ let layouts: [Target] = [
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(
         name: "ViewportLayout", dependencies: ["ImagingLayout", "SchedulingLayout", "ShadingLayout", "VectorLayout"], path: "libs/cpp/graphics/viewport",
-        exclude: ["lines.metal", "marks.metal", "measures.metal", "model.metal", "terrain.metal", "tones.metal", "visibility.metal"], sources: ["lines.cpp", "model.cpp", "surfaces.cpp", "terrain.cpp"],
+        exclude: ["lines.metal", "marks.metal", "measures.metal", "model.metal", "terrain.metal", "textures.metal", "tones.metal", "visibility.metal"], sources: ["lines.cpp", "model.cpp", "surfaces.cpp", "terrain.cpp"],
         publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")])
 ]

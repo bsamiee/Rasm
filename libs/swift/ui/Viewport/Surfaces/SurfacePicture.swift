@@ -187,7 +187,7 @@ extension SurfacePicture {
         return surface.merging(own) { _, own in own }.mapValues { texture in texture.map { texture in .texture(texture) } }
     }
 
-    private func plane(_ format: MTLPixelFormat, _ label: String, graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+    func plane(_ format: MTLPixelFormat, _ label: String, graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
         try graph.texture(SurfacePlanes.descriptor(format, width: points.texture.width, height: points.texture.height, usage: [.shaderRead, .shaderWrite]), label: label)
     }
 }

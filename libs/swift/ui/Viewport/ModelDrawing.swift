@@ -207,6 +207,7 @@ struct ModelPicture {
             colors: scene.materials.map(\.color), cuts: style.section.planes)
         picture.number = { material in scene.number(of: material) }
         let isRefining = try lit(&picture, as: surfaces, face: face, graph: &graph)
+        picture = try picture.textured(style.textures, graph: &graph)
         try picture.encode(rays == nil && style.surface.exposure != nil ? .plain : style.surface, relief: style.relief, marks: style.marks, into: held.picture, graph: &graph)
         switch style.layers.isEmpty {
         case true: ()

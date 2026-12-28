@@ -40,6 +40,7 @@ public enum SectionRemoval: Equatable, Sendable {
 @MemberwiseInit(.public) public struct ModelStyle: Equatable, Sendable {
     public var surface: SurfaceAppearance = .headlit()
     public var isFaceted: Bool = false
+    public var textures: [SurfaceTexture] = []
     public var relief: viewport_relief? = nil
     public var marks: [SurfaceMarks] = []
     public var section: ModelSection = ModelSection()

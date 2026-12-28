@@ -257,7 +257,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Viewport` `SurfacePicture.toned`: `viewport_toned` evaluates highlights at 0 (`gpu_ns`)
 - `Viewport` `SurfacePicture.measured`: `Value_colors` averages every knot of its colors in place of those a pixel spans (`gpu_ns`)
 - `Viewport` `SurfaceTerrain.surface`: `viewport_measured` works the slope out for each lamp (`gpu_ns`)
-- `Viewport` `WorldTexture.encode`: `WorldTexture` samples every projection where weights are 0 (`gpu_ns`)
+- `Viewport` `SurfacePicture.textured`: `viewport_textured` samples planes whose weight is 0, or the levels of a kept picture are made again (`gpu_ns`)
 - `Viewport` `CurveTubeScene.encode`: curve geometry turns non-opaque (`gpu_ns`)
 - `Viewport` `PlatformImagePass.imagePyramid`: `imagePyramid` reduces each level from level 0 (`gpu_ns`)
 - `Viewport` `PlatformImagePass.bounceLight`: `bounceLight` drops its cached history (`alloc_count`)

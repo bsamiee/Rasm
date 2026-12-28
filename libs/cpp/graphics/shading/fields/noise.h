@@ -814,9 +814,14 @@ static inline auto shard_noise(const float sharpness, const uint seed, const uin
 
 // --- [LATTICE_TILING]
 
+struct Tiling_start {
+    float2 ahead = float2(0.0F);
+    int2 cell = int2(0);
+};
+
 template <typename Sample, typename Value>
-static inline auto stochastic_tiling(const float2 point, const float sharpness, const uint seed, const Value mean, const Sample sample) -> Value {
-    const float2 skewed = float2(point.x, 0.0F) + point.y * metal::rsqrt(3.0F) * float2(-1.0F, 2.0F);
+static inline auto stochastic_tiling(const float2 point, const Tiling_start start, const float sharpness, const uint seed, const Value mean, const Sample sample) -> Value {
+    const float2 skewed = float2(point.x, 0.0F) + point.y * metal::rsqrt(3.0F) * float2(-1.0F, 2.0F) + start.ahead;
     const float2 local = metal::fract(skewed);
     const int2 cell = int2(metal::floor(skewed));
     const bool upper = local.x + local.y > 1.0F;
@@ -824,14 +829,17 @@ static inline auto stochastic_tiling(const float2 point, const float sharpness, 
     const float3 share = metal::powr(metal::max(float3(1.0F - near.x - near.y, near), 0.0F), metal::max(sharpness, 1.0F));
     const Value sum = unrolled<0, 3>(Value(0.0F), [&](const int corner, const Value held) {
         const int2 site = cell + metal::select(int2(corner == 1, corner == 2), int2(upper), corner == 0);
-        return held + share[corner] * (sample(unit_draws(site, seed)) - mean);
+        const int2 numbered = as_type<int2>(as_type<uint2>(site) + as_type<uint2>(start.cell));
+        const float2 away = float2(site) - start.ahead;
+        return held + share[corner] * (sample(unit_draws(numbered, seed), float2(away.x + 0.5F * away.y, 0.5F * metal::sqrt(3.0F) * away.y)) - mean);
     });
     return mean + sum * metal::rsqrt(metal::length_squared(share));
 }
 
 template <typename Sample>
-static inline auto stochastic_tiling(const float2 point, const float sharpness, const uint seed, const Normal_scores histogram, const Sample scored, const float4 hidden = 0.0F) -> float4 {
-    return histogram.restored(stochastic_tiling(point, sharpness, seed, float4(0.0F), scored), hidden);
+static inline auto stochastic_tiling(
+    const float2 point, const Tiling_start start, const float sharpness, const uint seed, const Normal_scores histogram, const Sample scored, const float4 hidden = 0.0F) -> float4 {
+    return histogram.restored(stochastic_tiling(point, start, sharpness, seed, float4(0.0F), scored), hidden);
 }
 
 // --- [CELLULAR_NOISE]

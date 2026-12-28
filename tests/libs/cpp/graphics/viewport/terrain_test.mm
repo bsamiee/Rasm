@@ -78,7 +78,8 @@ struct Ground {
                     .lift = 0.001F,
                     .reach = 100,
                     .mask = 0,
-                    .sequence = 0},
+                    .sequence = 0,
+                    .whole = 0},
             .columns = cells,
             .rows = cells,
             .mapped = mapped ? 1U : 0U

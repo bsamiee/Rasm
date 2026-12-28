@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
@@ -93,7 +94,8 @@ template <typename Place, typename Bent>
     const auto colored = [&](const float2 place) {
         const uint row = surface.identity.material;
         const float4 tone = metal::is_null_texture(table) ? float4(float3(place.x), 1.0F) : unpremultiply(table_sample(table, place));
-        const float4 material = !metal::is_null_texture(object) ? unpremultiply(object.read(pixel)) : row < tones.colors ? float4(colors[row]) : float4(1.0F);
+        const float4 own = row < tones.colors ? float4(colors[row]) : float4(float(metal::is_null_texture(object)));
+        const float4 material = unpremultiply(source_over(premultiply(own), read_or(object, pixel, float4(0.0F))));
         const float flare =
             tones.highlight > 0.0F ? tones.highlight * metal::powr(metal::saturate(metal::dot(surface.normal, safe_normalize(light + surface.eye))), metal::max(tones.shininess, 1.0F)) : 0.0F;
         return with_coverage(float4(metal::mix(tone.rgb, tone.rgb * material.rgb, tones.material) + flare, tone.a * material.a), surface.coverage);

@@ -16,7 +16,7 @@ internal import simd
 
 private let terrainLights: [(toward: SIMD3<Double>, weight: Float)] = [(SIMD3(0.6, 0.5, 0.9), 0.6), (SIMD3(-0.5, 0.4, 0.8), 0.25), (SIMD3(0.1, -0.7, 0.7), 0.15)]
 
-private let worldMaps: KeyValuePairs<String, WorldTexture.Map> = ["color": .color, "tangentNormal": .tangentNormal]
+private let textureMaps: KeyValuePairs<String, viewport_texture_map> = ["color": .color, "normal": .normal]
 
 private let pyramidLevels = 5
 
@@ -425,22 +425,21 @@ private func registerRelief() {
         }
     }
 
-    worldMaps.forEach { name, map in
-        registerMetalWorkload("WorldTexture.encode", tags: ["map": name]) { resolution async throws(RenderingError) in
+    textureMaps.forEach { name, map in
+        registerMetalWorkload("SurfacePicture.textured", tags: ["map": name]) { resolution async throws(RenderingError) in
             let output = try resolution.output()
             let positions = try resolution.textures(on: output.device, worldPositionTexture)
             let normals = try resolution.textures(on: output.device, worldNormalTexture)
-            let ids = try objectIDTexture(device: output.device, width: resolution.width, height: resolution.height, frame: 0)
             let tile = try naturalTexture(device: output.device, width: 256, height: 256, frame: 0)
-            let texture = WorldTexture(tileSize: 0.5, rotation: .degrees(15), variation: 0.8)
+            let texture = SurfaceTexture(tile, version: UInt64(workloadSeed), map: map, tile: 0.5, turn: .pi / 12, shifting: 0.8)
+            let camera = try defaultViewportCamera(width: resolution.width, height: resolution.height)
             return Workload(into: output) { step, graph throws(RenderingError) in
-                try texture.encode(image: tile, as: map, positions: positions[cycling: step], normals: normals[cycling: step], objectIDs: ids, to: output, into: &graph)
+                let surface = SurfacePicture(points: .positions(positions[cycling: step]), normals: normals[cycling: step], camera: camera)
+                try surface.textured([texture], graph: &graph).encode(map == .color ? .plain : .headlit(), into: output, graph: &graph)
             } answer: { _, picture in
-                let tileLight = try Picture(tile).light
-                let length = { (texel: SIMD4<Float>) in simd_length(SIMD3(texel.x, texel.y, texel.z)) }
-                return switch map {
-                case .tangentNormal: [Claim("share of texels holding a vector no longer than its range", picture.share { texel in 0.1...1.74 ~= length(texel) }, in: 0.99...1)]
-                default: [Claim("light against the tile's", picture.light / tileLight, in: 0.75...1.25)]
+                switch map {
+                case .color, .opaque: [Claim("light against the picture's", picture.light / (try Picture(tile).light), in: 0.75...1.25)]
+                case .normal, .signed_normal: [Claim("light of the relief", picture.light, in: 0.35...1), Claim("detail of the relief", picture.detail, in: 1e-3...1)]
                 }
             }
         }
