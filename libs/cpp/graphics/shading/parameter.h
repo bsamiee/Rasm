@@ -15,32 +15,34 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-#define ANNOTATED(name, ...)
+#define DESCRIBED(meaning, ...)
 #define PRESET constant
 #else
-#define ANNOTATED(name, ...) [[clang::annotate(name, name, __VA_ARGS__)]]
+#define DESCRIBED(meaning, ...) [[clang::annotate(meaning, __VA_ARGS__)]]
 #define PRESET static const
 #endif
 
-#define PARAMETER(unit, least, most, meaning) ANNOTATED("parameter", unit, least, most, meaning)
+#define ANNOTATED(name, ...) DESCRIBED("", name, __VA_ARGS__)
+#define PARAMETER(unit, least, most, meaning) DESCRIBED(meaning, "parameter", unit, least, most, meaning)
 #define USUAL(least, most) ANNOTATED("usual", least, most)
 #define FOLLOWS(unit, least, most) ANNOTATED("follows", unit, least, most)
-#define COLOR(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 1.0F, meaning)
-#define REFLECTANCE(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 1.1F, meaning)
-#define TINT(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 16.0F, meaning)
-#define MEANING(text) ANNOTATED("meaning", text)
+#define COLOR(meaning) DESCRIBED(meaning, "color", parameter_unit_one, 0.0F, 1.0F, meaning)
+#define REFLECTANCE(meaning) DESCRIBED(meaning, "color", parameter_unit_one, 0.0F, 1.1F, meaning)
+#define TINT(meaning) DESCRIBED(meaning, "color", parameter_unit_one, 0.0F, 16.0F, meaning)
+#define MEANING(text) DESCRIBED(text, "meaning", text)
 #define SOURCE(text) ANNOTATED("source", text)
 #define TITLED(text) ANNOTATED("title", text)
 #define LANES(...) ANNOTATED("lanes", __VA_ARGS__)
 #define SUBJECT(subject) ANNOTATED("subject", parameter_subject_##subject)
 #define PER_PIECE ANNOTATED("per_piece", 1)
-#define SHARE(meaning) ANNOTATED("share", meaning)
-#define SEED(meaning) ANNOTATED("seed", meaning)
-#define ENTRY(list, meaning) ANNOTATED("entry", list, meaning)
-#define FIELD(meaning) ANNOTATED("field", meaning)
-#define SURFACE(meaning) ANNOTATED("surface", meaning)
-#define WORD(meaning) ANNOTATED("word", meaning)
-#define SUPPLIED(meaning) ANNOTATED("supplied", meaning)
+#define SHARE(meaning) DESCRIBED(meaning, "share", meaning)
+#define SEED(meaning) DESCRIBED(meaning, "seed", meaning)
+#define ENTRY(list, meaning) DESCRIBED(meaning, "entry", list, meaning)
+#define FIELD(meaning) DESCRIBED(meaning, "field", meaning)
+#define SURFACE(meaning) DESCRIBED(meaning, "surface", meaning)
+#define WORD(meaning) DESCRIBED(meaning, "word", meaning)
+#define COUNTS(list) ANNOTATED("counts", list)
+#define SUPPLIED(meaning) DESCRIBED(meaning, "supplied", meaning)
 #define SLOT(kind) ANNOTATED("slot", #kind)
 #define UCUM(code) ANNOTATED("ucum", code)
 
@@ -101,6 +103,7 @@ typedef enum parameter_unit : uint32_t {
     parameter_unit_pascal UCUM("Pa"),
     parameter_unit_pascal_second UCUM("Pa.s"),
     parameter_unit_kelvin UCUM("K"),
+    parameter_unit_kelvin_difference UCUM("K{difference}") MEANING("Warmer or colder by so much, apart from any temperature"),
     parameter_unit_per_kelvin UCUM("K-1"),
     parameter_unit_joule UCUM("J"),
     parameter_unit_joule_per_square_meter UCUM("J.m-2"),
@@ -128,13 +131,9 @@ static_assert(sizeof(metal_step_header) == 16U && alignof(metal_step_header) == 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline uint32_t parameter_scalar_size(const parameter_scalar scalar) {
-    switch (scalar) {
-#define PARAMETER_SIZE(name, type) \
-    case parameter_scalar_##name: \
-        return sizeof(type);
-        PARAMETER_SCALARS(PARAMETER_SIZE)
+#define PARAMETER_SIZE(name, type) scalar == parameter_scalar_##name ? (uint32_t)sizeof(type):
+    return PARAMETER_SCALARS(PARAMETER_SIZE) 0U;
 #undef PARAMETER_SIZE
-    }
 }
 
 #ifdef __METAL_VERSION__

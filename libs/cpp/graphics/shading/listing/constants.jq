@@ -4,7 +4,7 @@ include "listing";
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-def literal: if type == "object" then .constant elif length == 1 then .[0] | tojson else "{\(map(tojson) | join(", "))}" end;
+def literal: if type == "object" then .constant // "{\(.counted | map(tojson) | join(", "))}" elif length == 1 then .[0] | tojson else "{\(map(tojson) | join(", "))}" end;
 
 def lists($symbol): .rows // {} | to_entries | map({path: .key, name: "\($symbol)_\(.key | gsub("\\W+"; "_"))", value});
 
@@ -15,5 +15,5 @@ def declared($book; $type; $symbol): . as $look | lists($symbol) as $lists
         | . + [$rows[].before[]] + ["PRESET \($part) \($list.name)[] = {\($rows | map(.text) | join(", "))};"])) as $before
     | {$before, text: "{\(([$look.values | to_entries[] | ".\(.key) = \(.value | literal)"] + [$lists[] | ".\(.path) = {\(.name), \(.value | length)}"]) | join(", "))}"};
 
-(book($documents; $homes; $packages; $calls) | .symbolic = true) as $book
-| resolved($book) | .record as $record | "\(.record)_\(.name)" as $symbol | preset($book) | declared($book; $record; $symbol) | .before[], "PRESET \($record) \($symbol) = \(.text);"
+(book($ARGS.named; joined) | .symbolic = true) as $book
+| looks($book; $book.fields | map_values(true); .record as $record | "\($record)_\(.name)" as $symbol | preset | declared($book; $record; $symbol) + {$record, $symbol}) | .before[], "PRESET \(.record) \(.symbol) = \(.text);"
