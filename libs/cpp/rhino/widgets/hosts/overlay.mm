@@ -319,8 +319,8 @@ auto hover_over(Overlay& overlay, Hover_state& hovered, const std::optional<Poin
     std::ranges::for_each(overlay.lists(), [&](const std::shared_ptr<List>& list) {
         const auto part = hit && hit->part().list == list->handle ? hit->target.index_in(*list) : std::nullopt;
         const auto resumed = part.and_then([&](std::uint32_t index) {
-            const bool readopted = former && former->target.at.list == list->handle && former->target.defined != list->defined && former->target.index_in(*list) == index
-                                   && list->interaction.hovered == index && magic_enum::enum_flags_test(list->rows->presence, rhino_presence_flags_observe);
+            const bool readopted =
+                former && former->target.at.list == list->handle && former->target.defined != list->defined && former->target.index_in(*list) == index && list->interaction.hovered == index;
             return readopted ? std::optional{Event::in(rhino_display_event_kind_hovered, viewport::viewport_of(active_serial))} : std::nullopt;
         });
         const auto station = part.and_then([&](std::uint32_t index) {
@@ -478,23 +478,16 @@ auto solve(Pointer_drag& dragging, const CRhinoViewport& viewport, const CRhinoM
         const auto observed = pointer_of(mouse, mouse.MousePosition3d(), now);
         auto observation = pointer_contact(viewport, observed);
         const auto& origin = held.authority->contact.origin;
-        const auto local = [&](const rhino_display_pointer& reading) -> std::optional<ON_2dPoint> {
-            return (reading.flags & rhino_display_pointer_flags_device) != 0U ? std::optional{ON_2dPoint{reading.device.x, reading.device.y}} : std::nullopt;
-        };
-        const bool scaled = (origin.flags & rhino_display_pointer_flags_dpi) != 0U && (observation.flags & rhino_display_pointer_flags_dpi) != 0U;
-        const double scale = scaled ? origin.dpi / observation.dpi : 1.0;
-        const auto captured = local(observation).transform([&](ON_2dPoint device) { return ON_2dPoint{device.x * scale, device.y * scale}; });
+        const double scale = origin.dpi > 0.0 && observation.dpi > 0.0 ? origin.dpi / observation.dpi : 1.0;
+        const auto captured = known(observation.device).transform([&](ON_2dPoint device) { return ON_2dPoint{device.x * scale, device.y * scale}; });
         const auto scrub = [&](Pointer pointer) {
-            const auto delta = captured.and_then([&](ON_2dPoint device) { return local(origin).transform([&](ON_2dPoint initial) { return device - initial; }); });
+            const auto delta = captured.and_then([&](ON_2dPoint device) { return known(origin.device).transform([&](ON_2dPoint initial) { return device - initial; }); });
             pointer.screen = delta.transform([&](ON_2dVector movement) { return drag.screen + movement; }).value_or(observed.screen);
             return pointer;
         };
         const auto source =
             position.viewport == dragging.down.viewport ? dragging.pictured.and_then([&](const ON_Xform& picture) { return screen_point(picture, ON_3dPoint{position.device}); }) : std::nullopt;
-        std::ranges::for_each(source, [&](ON_2dPoint uv) {
-            observation.source = {.x = uv.x, .y = uv.y};
-            observation.flags = static_cast<rhino_display_pointer_flags>(observation.flags | rhino_display_pointer_flags_source);
-        });
+        observation.source = source.transform([](ON_2dPoint at) { return std::bit_cast<rhino_vector2d>(at); }).value_or(observation.source);
         const auto remap = [&](const ON_3dPoint& grabbed) -> std::optional<ON_2dVector> {
             ON_Xform screen;
             const auto projected = [&](const ON_Xform& transform) -> std::optional<ON_2dVector> {
@@ -614,8 +607,7 @@ auto enter_at(Overlay& overlay, Part target, const CRhinoMouseEventArgs& mouse, 
 auto click(Overlay& overlay, const CRhinoMouseEventArgs& mouse, const Held_part& held, Activation action, Clock::time_point now, std::optional<rhino_display_contact> contact = {})
     -> std::expected<void, values::Rhino_error> {
     const rhino_range stated = held.row().click;
-    const auto at =
-        contact && magic_enum::enum_flags_test(contact->sampled.flags, rhino_display_pointer_flags_source) ? ON_3dPoint{contact->sampled.source.x, contact->sampled.source.y, 0.0} : ON_3dPoint::Origin;
+    const ON_2dPoint at = contact.and_then([](const rhino_display_contact& pressed) { return known(pressed.sampled.source); }).value_or(ON_2dPoint::Origin);
     return action == Activation::invoke && stated.count != 0U ? run(overlay, held, borrowed<const CRhinoViewport>(mouse.Viewport()), stated.first, at, now, contact)
                                                               : enter_at(overlay, held.part(), mouse, now);
 }
@@ -858,9 +850,7 @@ auto handle_mouse_down(
             const auto authority = acquire();
             return start_dragging(held.list, target.part, viewport, down, pointer, authority).transform([&](Dragging dragging) {
                 dragging.state->pictured = hit->pictured;
-                dragging.state->grabbed = !dragging.state->held->drag->pull && !hit->source && (observed.flags & rhino_display_pointer_flags_world) != 0U
-                                              ? std::optional{std::bit_cast<ON_3dPoint>(observed.world)}
-                                              : std::nullopt;
+                dragging.state->grabbed = !dragging.state->held->drag->pull && !hit->source ? known(observed.world) : std::nullopt;
                 overlay.gesture = std::move(dragging);
                 capture(NSCursor.closedHandCursor);
                 authority->announce();
@@ -1023,7 +1013,7 @@ auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, const 
         };
         const auto numeric = [&] {
             const auto& sample = dragging.held->accepted;
-            return sample && sample->contact && sample->contact->sampled.viewport_serial == pointer.viewport && (sample->contact->sampled.flags & rhino_display_pointer_flags_device) == 0U;
+            return sample && sample->contact && sample->contact->sampled.viewport_serial == pointer.viewport && !known(sample->contact->sampled.device);
         };
         const auto relinquish = [&] -> std::expected<void, values::Rhino_error> {
             abandon(overlay, now, overlay.gesture.authority() == authority);
@@ -1461,7 +1451,6 @@ auto navigating(Overlay& overlay) -> std::optional<Overlay&> { return borrowed(!
 
 auto point_in(const Overlay& owner, const CRhinoViewport& viewport, std::optional<ON_2dPoint> at, std::optional<double> dpi = {}) -> void {
     const auto sampled = pointer_contact(viewport, std::nullopt, at, dpi);
-    const auto observed = [](const std::shared_ptr<List>& list) static { return magic_enum::enum_flags_test(list->rows->presence, rhino_presence_flags_observe); };
     const auto report = [&](const std::shared_ptr<List>& list) {
         const auto part = list->interaction.hover_viewport == viewport.RuntimeSerialNumber() ? list->interaction.hovered : std::nullopt;
         auto event = Event::in(rhino_display_event_kind_hovered, viewport);
@@ -1469,7 +1458,7 @@ auto point_in(const Overlay& owner, const CRhinoViewport& viewport, std::optiona
             rhino_display_contact{.hold = 0U, .definition = list->defined, .origin = sampled, .sampled = sampled, .part = part.value_or(std::numeric_limits<std::uint32_t>::max()), .reserved = 0U};
         notify(*list, event);
     };
-    std::ranges::for_each(owner.lists() | std::views::filter(observed), report);
+    std::ranges::for_each(owner.lists(), report);
 }
 
 }

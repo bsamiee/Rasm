@@ -8,11 +8,16 @@
 #include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/color/records.h"
+#include "graphics/imaging/color/step_arguments.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/location.h"
+#else
+#include <stddef.h>
+
+#include "graphics/imaging/masks/selection.h"
+#include "graphics/scheduling/plan.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -46,7 +51,7 @@ typedef struct SUBJECT(form) imaging_noise_density {
     float vortex_turns PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Turns it has made");
     uint32_t vortex_arms;
     packed_float3 envelope PARAMETER(parameter_unit_one, 0.0F, INFINITY, "One over the half width, height and depth at which the matter ends, 0 for none");
-    float contrast PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Swing of the noise around its mean");
+    float contrast PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Swing of the noise around its mean");
     float threshold_offset PARAMETER(parameter_unit_one, -0.5F, 0.5F, "Level of the noise that takes half density, over its mean");
     float bank PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Height at which the matter has thinned to nothing, 0 to leave it whole");
 #ifdef __METAL_VERSION__
@@ -64,11 +69,40 @@ typedef struct imaging_density_picture {
 } imaging_density_picture;
 
 static_assert(sizeof(imaging_density_transfer) == 72U && alignof(imaging_density_transfer) == 8U && __builtin_offsetof(imaging_density_transfer, toward) == 32U);
-static_assert(sizeof(imaging_noise_density) == 416U && alignof(imaging_noise_density) == 4U && __builtin_offsetof(imaging_noise_density, envelope) == 392U);
-static_assert(sizeof(imaging_density_picture) == 528U && alignof(imaging_density_picture) == 8U && __builtin_offsetof(imaging_density_picture, matter) == 76U
-              && __builtin_offsetof(imaging_density_picture, frame) == 492U && __builtin_offsetof(imaging_density_picture, sun) == 516U);
+static_assert(
+    sizeof(imaging_noise_density) == 2U * sizeof(field_noise) + 56U && alignof(imaging_noise_density) == 4U && __builtin_offsetof(imaging_noise_density, envelope) == 2U * sizeof(field_noise) + 32U);
+static_assert(alignof(imaging_density_picture) == 8U && __builtin_offsetof(imaging_density_picture, matter) == 76U
+              && __builtin_offsetof(imaging_density_picture, frame) == 76U + sizeof(imaging_noise_density) && __builtin_offsetof(imaging_density_picture, sun) == 100U + sizeof(imaging_noise_density));
 
-#ifdef __METAL_VERSION__
+#ifndef __METAL_VERSION__
+
+typedef enum __attribute__((enum_extensibility(open))) imaging_density_role : uint32_t {
+    imaging_density_role_colors MEANING("Color and opacity along a row, straight, from the lowest tone to the highest"),
+    imaging_density_role_glow MEANING("Light by opacity in place of the color"),
+    imaging_density_role_shown MEANING("The finished picture, premultiplied"),
+    imaging_density_role_followed MEANING("First picture its fields read. The others take the roles after it, by their number in the chain")
+} imaging_density_role;
+
+typedef struct imaging_density {
+    imaging_density_picture picture MEANING("Its two textures stay empty, as their roles bind them");
+    imaging_canvas canvas MEANING("Lengths and time the fields are read in");
+    const void* _Nullable fields MEANING("Chain field_graph_lower wrote for controls of the picture, null where nothing follows");
+} imaging_density;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+[[gnu::nothrow]] MEANING("Pass that paints matter a noise forms") size_t imaging_density_plan(
+    const imaging_density* _Nonnull density, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+
+#else
 
 struct Density_sample {
     float density;

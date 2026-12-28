@@ -346,7 +346,6 @@ struct Lens_reflections {
     constant imaging_lamp* lamps [[buffer(1)]],
     constant uint& place [[buffer(2)]],
     constant imaging_flare_element* elements [[buffer(3)]],
-    const device float4* colors [[buffer(4)]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]],
     const uint lane [[thread_index_in_threadgroup]]) {
@@ -374,9 +373,7 @@ struct Lens_reflections {
     };
     const auto drawn = [&] {
         const Flare_view view = Flare_view::of(flare, lamp.radius, source.xy, shown.a, at, extent);
-        const auto element = [&](const uint index) { return imaging_flare_element(elements[index]); };
-        const auto color = [&](const imaging_flare_ramp ramp, const float share) { return ramp.count > 0U ? ramp_sample(colors, ramp.first, ramp.count, ramp.offset, share) : float4(1.0F); };
-        return flare_elements(view, flare.elements, glass, element, color);
+        return flare_elements(view, flare.elements, glass, elements);
     };
     const float3 traced = lit && flare.reflected > 0.0F && lamp.radius > 0.0F && !metal::is_null_texture(table) ? reflected() : float3(0.0F);
     output.write(read_or(before, position, float4(0.0F)) + float4(lit ? shown.rgb * (traced + drawn()) : float3(0.0F), 0.0F), position);

@@ -66,7 +66,7 @@ private let chartPasses = ["chart_scaled_colors": "scale", "viewport_terrain_map
 internal func registerPipelines() {
     registerMetalWorkload("Pipeline.passTimings", passes: chartPasses) { resolution async throws(RenderingError) in
         let (scaled, relief) = (try resolution.output(), try resolution.output())
-        let colors = try defaultVisualizationRamp().stops
+        let colors = visualizationColors
         let (scale, slopes) = (ColorScale(0...1, colors: colors).contoured(every: 0.1), ColorScale(0...(.pi / 2), colors: colors))
         let shade = SurfaceShade.hill([(toward: SIMD3(0.5, 0.5, 1), weight: 1)])
         let terrains = try resolution.textures(on: scaled.device, scalarR16Texture)

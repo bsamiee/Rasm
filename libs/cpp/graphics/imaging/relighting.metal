@@ -20,12 +20,6 @@
 namespace {
 
 constexpr constant float relative_depth_gap = 0.1F;
-constexpr constant float relative_shadow_bias = 0.0025F;
-constexpr constant float depth_fade_start = 0.65F;
-constexpr constant float estimated_normal_roughness = 0.14F;
-constexpr constant float minimum_roughness = 0.05F;
-constexpr constant float shadow_clearance = 1.5F;
-constexpr constant float shadow_growth = 2.0F;
 constexpr constant uint shadow_steps = 8U;
 constexpr constant float darkest_share = 0.04F;
 
@@ -53,23 +47,25 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
 [[kernel]] void imaging_present_light(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     metal::texture2d<float> depth [[texture(2)]],
-    const constant Present_light& record [[buffer(0)]]) {
+    const constant Relighting& record [[buffer(0)]],
+    const constant Present_light& settings [[buffer(1)]],
+    const constant uint& spacing [[buffer(2)]]) {
     const uint2 id = grid_position();
     const uint2 extent = texture_extent(input);
-    const Depth_picture read_depth{depth, record.depth};
+    const Depth_picture read_depth{depth, record.view.depth};
     const float center = read_depth(shading::sample_position(id));
     const float4 own = input.read(id);
     const auto beside = [&](const float2 offset) { return uint2(metal::clamp(float2(id) + metal::rint(offset), float2(0.0F), float2(extent) - 1.0F)); };
     const auto compared = [&] {
         const auto measured = [](const float4 color) { return substance(unpremultiply(color).rgb); };
         const float3 mine = measured(own);
-        const float reach = record.reach * float(metal::min(extent.x, extent.y));
+        const float reach = settings.reach * float(metal::min(extent.x, extent.y));
         const auto turn = rotation(math_tau * unit_draws(int2(id), 0U).x);
-        const Steps<uint(relighting_most_taps)> taps(record.taps);
+        const Steps<uint(relighting_most_taps)> taps(settings.taps);
         const float2 sum = fold(taps, float2(metal::powr(mine.x, 12.0F), 1.0F), [&](const uint tap, const float2 held) {
             const float4 color = input.read(beside(turn * (reach * fibonacci_point(tap, taps.count).disc())));
             const float3 other = measured(color);
-            const float weight = metal::saturate(color.a) * same_substance(mine, other, record.likeness);
+            const float weight = metal::saturate(color.a) * same_substance(mine, other, settings.likeness);
             return held + weight * float2(metal::powr(other.x, 12.0F), 1.0F);
         });
         const float brightest = metal::max(metal::powr(sum.x / sum.y, 1.0F / 12.0F), mine.x);
@@ -83,7 +79,7 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
         const float gap = metal::max(record.discontinuity, relative_depth_gap * center);
         const float2 sum = fold(Steps<side * side>(), float2(0.0F), [&](const uint index, const float2 held) {
             const float2 step = float2(index % side, index / side) - 2.0F;
-            const uint2 at = beside(step * float(record.spacing));
+            const uint2 at = beside(step * float(spacing));
             const float other = metal::log2(metal::max(input.read(at).r, darkest_share));
             const bool joined = metal::abs(read_depth(shading::sample_position(at)) - center) < gap;
             const float difference = (other - level) / span;
@@ -92,7 +88,7 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
         return metal::exp2(safe_div(sum.x, sum.y, level));
     };
     const bool surface = metal::isfinite(center) && own.a > 0.0F;
-    const float share = !surface ? 1.0F : record.spacing == 0U ? compared() : smoothed();
+    const float share = !surface ? 1.0F : spacing == 0U ? compared() : smoothed();
     output.write(float4(float3(metal::clamp(share, darkest_share, 1.0F)), 1.0F), id);
 }
 
@@ -114,7 +110,7 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
     const Depth_picture read_depth{depth, view.depth};
     const auto relit = [&](const float center) {
         const float3 share = present_share(light, id);
-        const float3 kept = original.rgb * metal::mix(record.ambient / share, 1.0F, record.retained);
+        const float3 kept = original.rgb * metal::mix(float3(record.ambient) / share, 1.0F, record.retained);
         const float limit = metal::max(record.discontinuity, relative_depth_gap * center);
         const auto beside = [&](const float2 step) { return shading::inside_extent(at + step, size) ? read_depth(at + step) : INFINITY; };
         const float2 right(1.0F, 0.0F);
@@ -133,17 +129,11 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
             const float4 base = read_or(albedo, id, float4(0.0F));
             const float3 measured = unpremultiply(original).rgb;
             const float3 color = metal::saturate(base.a > 0.0F ? unpremultiply(base).rgb : safe_div(measured, float3(record.level) * share, measured));
-            const float roughness = metal::max(record.roughness, derived ? estimated_normal_roughness : minimum_roughness);
+            const float roughness = metal::max(record.roughness, derived ? 0.14F : 0.05F);
             const auto reflectance = shading::viewed(shading::Base{dielectric_surface(color, roughness), shading::basis(normal)}, {facing});
             const float grazing = 1.0F - metal::saturate(metal::dot(normal, facing));
             const metal_contact_parameters contact{
-                .bias = metal::max(record.shadow_bias, relative_shadow_bias * center),
-                .thickness = limit,
-                .growth = shadow_growth,
-                .soft = float2(0.0F),
-                .clearance = shadow_clearance,
-                .fade = 0.0F,
-                .steps = shadow_steps
+                .bias = metal::max(record.shadow_bias, 0.0025F * center), .thickness = limit, .growth = 2.0F, .soft = float2(0.0F), .clearance = 1.5F, .fade = 0.0F, .steps = shadow_steps
             };
             const auto is_occluded = [&](const float3 offset, const float trail) {
                 const auto blocker = [&](const uint2 texel) {
@@ -166,7 +156,7 @@ inline auto present_share(const metal::texture2d<float, metal::access::read> lig
             const float3 added = fold(Steps<uint(relighting_most_lamps)>(record.lamps), float3(0.0F), [&](const uint index, const float3 sum) {
                 return metal::any(float3(lamps[index].radiance) > 0.0F) ? sum + lamp_light(lamps[index]) : sum;
             });
-            return (1.0F - metal::smoothstep(depth_fade_start * limit, limit, gap)) * original.a * added;
+            return (1.0F - metal::smoothstep(0.65F * limit, limit, gap)) * original.a * added;
         };
         return float4(kept + (record.lamps != 0U && gap < limit ? lit() : float3(0.0F)), original.a);
     };

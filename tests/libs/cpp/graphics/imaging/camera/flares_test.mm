@@ -45,18 +45,13 @@ auto flare_of(float f_number) -> imaging_flare {
 
 auto lamp_at(float x, float y) -> imaging_lamp { return {.anchor = {.position = {x, y}}, .light = {1.0F, 1.0F, 1.0F}, .radius = 0.02F}; }
 
-auto drawn(const Operation_stage& stage,
-    float f_number,
-    std::span<const imaging_lamp> lamps,
-    std::span<const imaging_flare_element> elements,
-    std::span<const imaging_flare_color> colors,
-    const Lens_prescription* glass) -> std::vector<std::array<float, 4>> {
+auto drawn(const Operation_stage& stage, float f_number, std::span<const imaging_lamp> lamps, std::span<const imaging_flare_element> elements, const Lens_prescription* glass)
+    -> std::vector<std::array<float, 4>> {
     const imaging_flare_scene scene{
         .flare = flare_of(f_number),
         .lamps = {.first = lamps.data(), .count = static_cast<std::uint32_t>(lamps.size())},
         .elements = {.first = elements.data(), .count = static_cast<std::uint32_t>(elements.size())},
-        .colors = {.first = colors.data(), .count = static_cast<std::uint32_t>(colors.size())},
-        .glass = glass
+        .glass = glass != nullptr ? *glass : Lens_prescription{}
     };
     return stage.picture(imaging_flare_plan, scene, imaging_flare_role_light);
 }
@@ -69,17 +64,13 @@ auto green_of(const std::vector<std::array<float, 4>>& picture) -> double {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("An element reads its own colors at the place its ramp states", "[gpu][camera]") {
+TEST_CASE("An element reads its colors at the place its ramp states", "[gpu][camera]") {
     @autoreleasepool {
         const auto [offset, green, blue] = GENERATE(table<float, float, float>({{0.0F, 0.75F, 0.25F}, {0.5F, 1.0F, 0.0F}}));
         CAPTURE(offset);
-        constexpr std::array colors{
-            imaging_flare_color{{1.0F, 0.0F, 0.0F, 1.0F}}, imaging_flare_color{{0.0F, 1.0F, 0.0F, 1.0F}}, imaging_flare_color{{0.0F, 0.0F, 1.0F, 1.0F}}, imaging_flare_color{{1.0F, 0.0F, 0.0F, 1.0F}}
-        };
         const std::array streak{imaging_flare_element{
             .shape = imaging_flare_shape_streak,
             .copies = 1U,
-            .colors = {.first = 1U, .count = 2U, .offset = offset},
             .light = {1.0F, 1.0F, 1.0F},
             .first = 1.0F,
             .last = 1.0F,
@@ -87,9 +78,12 @@ TEST_CASE("An element reads its own colors at the place its ramp states", "[gpu]
             .size = 1.0F,
             .width = 2.0F,
             .falloff = 2.0F,
-            .turn = 0.5F * std::numbers::pi_v<float>
+            .turn = 0.5F * std::numbers::pi_v<float>,
+            .colors = {{0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 1.0F}},
+            .color_count = 2U,
+            .color_offset = offset
         }};
-        const auto picture = drawn(Operation_stage{1U, 1U}, 5.0F, std::array{lamp_at(0.5F, 0.75F)}, streak, colors, nullptr);
+        const auto picture = drawn(Operation_stage{1U, 1U}, 5.0F, std::array{lamp_at(0.5F, 0.75F)}, streak, nullptr);
         constexpr float gain = 0.75F * 0.75F;
         CHECK_THAT(picture.front(), Catch::Matchers::RangeEquals(std::array{0.0F, gain * green, gain * blue, 0.0F}, test::Tolerance{1e-3}));
     }
@@ -99,27 +93,27 @@ TEST_CASE("Elements placed by hand and traced reflections share one picture, lam
     @autoreleasepool {
         const Operation_stage stage{96U, 64U};
         const std::array lamps{lamp_at(20.0F, 24.0F), lamp_at(70.0F, 30.0F)};
-        constexpr std::array colors{imaging_flare_color{{1.0F, 0.9F, 0.8F, 1.0F}}, imaging_flare_color{{0.4F, 0.6F, 1.0F, 1.0F}}};
         constexpr std::array placed{
             imaging_flare_element{.shape = imaging_flare_shape_glow, .copies = 1U, .light = {1.0F, 1.0F, 1.0F}, .first = 1.0F, .last = 1.0F, .spacing = 1.0F, .size = 0.05F, .softness = 0.02F},
             imaging_flare_element{
                 .shape = imaging_flare_shape_opening,
                 .copies = 5U,
-                .colors = {.first = 0U, .count = 2U},
                 .light = {0.2F, 0.2F, 0.2F},
                 .first = 0.6F,
                 .last = -1.4F,
                 .spacing = 1.0F,
                 .size = 0.1F,
-                .softness = 0.05F
+                .softness = 0.05F,
+                .colors = {{1.0F, 0.9F, 0.8F}, {0.4F, 0.6F, 1.0F}},
+                .color_count = 2U
             }
         };
-        const auto together = drawn(stage, 5.6F, lamps, placed, colors, &bare_glass);
+        const auto together = drawn(stage, 5.6F, lamps, placed, &bare_glass);
         const std::array parts{
-            drawn(stage, 5.6F, std::span{lamps}.first(1U), placed, colors, nullptr),
-            drawn(stage, 5.6F, std::span{lamps}.last(1U), placed, colors, nullptr),
-            drawn(stage, 5.6F, std::span{lamps}.first(1U), {}, {}, &bare_glass),
-            drawn(stage, 5.6F, std::span{lamps}.last(1U), {}, {}, &bare_glass)
+            drawn(stage, 5.6F, std::span{lamps}.first(1U), placed, nullptr),
+            drawn(stage, 5.6F, std::span{lamps}.last(1U), placed, nullptr),
+            drawn(stage, 5.6F, std::span{lamps}.first(1U), {}, &bare_glass),
+            drawn(stage, 5.6F, std::span{lamps}.last(1U), {}, &bare_glass)
         };
         CHECK(std::ranges::all_of(parts, [](const std::vector<std::array<float, 4>>& part) static { return green_of(part) > 0.0; }));
         std::ranges::for_each(std::views::indices(together.size()), [&](std::size_t at) {
@@ -136,7 +130,7 @@ TEST_CASE("Bare glass returns the light its two faces reflect, however far the b
         CAPTURE(f_number);
         constexpr std::uint32_t side = 128U;
         const auto lamp = lamp_at(70.0F, 64.0F);
-        const auto light = green_of(drawn(Operation_stage{side, side}, f_number, std::array{lamp}, {}, {}, &bare_glass));
+        const auto light = green_of(drawn(Operation_stage{side, side}, f_number, std::array{lamp}, {}, &bare_glass));
         const auto reflected = std::pow(0.5168 / 2.5168, 2.0);
         const auto disc = std::numbers::pi * std::pow(double{lamp.radius} * side, 2.0);
         CHECK_THAT(light / disc, Catch::Matchers::WithinRel(std::pow(reflected * (1.0 - reflected), 2.0), 0.03));
@@ -153,7 +147,7 @@ TEST_CASE("Images of a picture take the color of each pair of faces and fade tow
         const Operation_stage stage{width, height};
         const auto source = [](std::uint32_t x, std::uint32_t y) static { return std::array{0.125F * static_cast<float>(1U + x), 0.25F * static_cast<float>(y), 0.875F, 1.0F}; };
         const imaging_ghost_copies ghosts{.count = count, .sizes = {1.0F, 1.0F}, .softness = {}, .modulation = colored ? 1.0F : 0.0F, .shift = 0.0F};
-        const auto picture = stage.picture(imaging_flare_plan, imaging_flare_scene{.ghosts = &ghosts}, imaging_flare_role_light, {{.role = imaging_flare_role_source, .object = stage.plane(source)}});
+        const auto picture = stage.picture(imaging_flare_plan, imaging_flare_scene{.ghosts = ghosts}, imaging_flare_role_light, {{.role = imaging_flare_role_source, .object = stage.plane(source)}});
         std::ranges::for_each(std::views::cartesian_product(std::views::indices(width), std::views::indices(height)), [&](const auto& place) {
             const auto [x, y] = place;
             CAPTURE(x, y);

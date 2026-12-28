@@ -27,12 +27,10 @@ internal import ShadingLayout
         with { video in
             video.changes = { [changes] video, time in
                 changes?(&video, time)
-                video.view = video.seen.steady
+                video.view?.shutter = 0
             }
         }
     }
-
-    private var seen: Display_view { view ?? imaging_display_view(display) }
 
     private var frames: SimulationClock {
         let raster = path.standard.raster
@@ -52,7 +50,7 @@ internal import ShadingLayout
         try RenderingError.require(drives.count <= Self.driving.count, .capacity(drives.count, limit: Self.driving.count))
         var played = imaging_video()
         (played.path, played.display) = (path, imaging_display_fitted(display, Float(light.width), Float(light.height)))
-        (played.view, played.seconds, played.interval, played.wear) = (seen, time, Float(step.seconds), yearsPerPicture)
+        (played.view, played.seconds, played.interval, played.wear) = (view ?? Display_view(), time, Float(step.seconds), yearsPerPicture)
         let own: [imaging_video_role: (any MTLTexture)?] = [path.standard.raster.lines > 0 ? .picture : .shown: light, .later: later, .tile: tile, .wall: wall]
         let given = own.compactMapValues(\.self).merging(zip(Self.driving, drives)) { own, _ in own }
         return Pass.Plan(

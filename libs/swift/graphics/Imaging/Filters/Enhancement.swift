@@ -14,26 +14,18 @@ extension Edge_matte: SingleImageKernel {
 
 // --- [TONES] ---------------------------------------------------------------------------
 
-extension Gain_encode: ImageKernel {
-    public static let function = "gain_encode"
+extension imaging_gain_map: ImageKernel {
+    public static let function = "imaging_gain_mapped"
 
-    public func passes(standard: any MTLTexture, alternate: any MTLTexture, into gain: any MTLTexture) throws(RenderingError) -> [Pass] {
-        [try ImageGPU.pass(self, into: gain, sampling: [standard, alternate])]
-    }
-}
-
-extension Gain_decode: ImageKernel {
-    public static let function = "gain_decode"
-
-    public func passes(standard: any MTLTexture, gain: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        [try ImageGPU.pass(self, into: target, sampling: [standard, gain])]
+    public func passes(standard: any MTLTexture, other: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        [try ImageGPU.pass(self, into: target, sampling: [standard, other])]
     }
 }
 
 // --- [PLANES] --------------------------------------------------------------------------
 
 extension Color_planes: ImageKernel {
-    public static let function = "color_planes_joined"
+    public static let function = "imaging_color_planes_joined"
 
     public func passes(luma: any MTLTexture, chroma: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         [try ImageGPU.pass(self, into: target, matching: [luma], sampling: [chroma])]
@@ -44,6 +36,6 @@ extension Color_planes: ImageKernel {
         try RenderingError.requireDisjoint([source, luma], from: chroma)
         let limit = Int(Color_planes_limit.color_planes_limit_ratio.rawValue)
         try RenderingError.require([(source.width, chroma.width), (source.height, chroma.height)].allSatisfy { full, coarse in (1...limit).contains((full - 1) / coarse + 1) }, .matchingExtent)
-        return [ImageGPU.kernel("color_planes_split", into: luma, alsoWriting: [chroma], reading: [source], buffers: [.value(self)])]
+        return [ImageGPU.kernel("imaging_color_planes_split", into: luma, alsoWriting: [chroma], reading: [source], buffers: [.value(self)])]
     }
 }

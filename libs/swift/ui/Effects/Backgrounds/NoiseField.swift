@@ -60,7 +60,7 @@ internal import simd
     public var seed: UInt32 = 0
 
     public var drivers: EffectDriver {
-        let moves = [noise, bend?.noise].lazy.compactMap(\.self).contains { noise in noise.drift != .zero || noise.evolution != 0 }
+        let moves = [noise, bend?.noise].lazy.compactMap(\.self).contains(where: \.isMoving)
         return moves || (vortex?.turnsPerSecond ?? 0) != 0 ? .clock : []
     }
     public var authoredColors: Set<Color> { (colors + glow).reduce([]) { held, color in held.union(color.authored) } }
@@ -100,31 +100,29 @@ internal import simd
 extension BinaryFloatingPoint { internal var unit: Self { Swift.min(Swift.max(self, 0), 1) } }
 
 extension SurfaceEffect where Self == NoiseField {
-    public static var noiseField: Self { Self() }
-
     public static var plasma: Self {
         Self(
-            noise: Noise(basis: .magic(depth: 3), distortion: 1, evolution: 1.4), cell: CGSize(width: 1.0 / 6, height: 1.0 / 6), opacity: 0.65, colors: [.theme(\.selection), .theme(\.accent)],
+            noise: Noise(basis: .magic(depth: 3), distortion: 1, changesPerSecond: 1.4), cell: CGSize(width: 1.0 / 6, height: 1.0 / 6), opacity: 0.65, colors: [.theme(\.selection), .theme(\.accent)],
             matter: Matter(absorption: 0))
     }
 
     public static var plasmaBands: Self {
         Self(
-            noise: Noise(basis: .wave(), distortion: 0.1208, evolution: 0.064), cell: CGSize(width: 1 / 5.5, height: 1 / 5.5), opacity: 0.75, colors: [.theme(\.canvas), .theme(\.accent)],
+            noise: Noise(basis: .wave(), distortion: 0.1208, changesPerSecond: 0.064), cell: CGSize(width: 1 / 5.5, height: 1 / 5.5), opacity: 0.75, colors: [.theme(\.canvas), .theme(\.accent)],
             contrast: 3.3, threshold: 0.521, angle: .degrees(45), seed: 15)
     }
 
     public static var mist: Self {
         let tint = Color(.sRGBLinear, red: 0.88, green: 0.92, blue: 0.97)
-        let noise = Noise(octaves: Octaves(detail: 4, roughness: 0.52, lacunarity: 2.05), distortion: 0.042, drift: CGSize(width: 0.044, height: 0), evolution: 0.12)
+        let noise = Noise(octaves: Octaves(detail: 4, roughness: 0.52, lacunarity: 2.05), distortion: 0.042, drift: CGSize(width: 0.044, height: 0), changesPerSecond: 0.12)
         return Self(
             noise: noise, cell: CGSize(width: 1.07, height: 0.34), opacity: 1, colors: [.stated(tint.opacity(0)), .stated(tint)], contrast: 1.2, center: UnitPoint(x: 0.5, y: 1),
-            bend: Bend(noise: Noise(evolution: 0.12), reach: 0.05), matter: Matter(extinction: SIMD3(repeating: 0.68), shadow: 0.32, bank: 0.62))
+            bend: Bend(noise: Noise(changesPerSecond: 0.12), reach: 0.05), matter: Matter(extinction: SIMD3(repeating: 0.68), shadow: 0.32, bank: 0.62))
     }
 
     public static var themeBackdrop: Self {
         Self(
-            noise: Noise(evolution: 0.35), cell: CGSize(width: 0.43, height: 0.43), opacity: 0.65, colors: [.theme(\.canvas), .mixed(.theme(\.canvas), .theme(\.accent), share: 0.45)],
+            noise: Noise(changesPerSecond: 0.35), cell: CGSize(width: 0.43, height: 0.43), opacity: 0.65, colors: [.theme(\.canvas), .mixed(.theme(\.canvas), .theme(\.accent), share: 0.45)],
             center: UnitPoint(x: 0.5, y: 0.35), envelope: CGSize(width: 0.9, height: 0.9), seed: 1)
     }
 }

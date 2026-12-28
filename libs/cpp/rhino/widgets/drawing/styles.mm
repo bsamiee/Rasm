@@ -299,7 +299,7 @@ auto show(const Reader& reader, const View& view, Clock::time_point now) -> void
     const List_snapshot& list = reader.list();
     Evaluation& evaluation = reader.evaluation();
     Placement& placement = evaluation.placements[reader.part()];
-    const bool authored = belongs_to(part, view.id) && (!evaluation.complete || outputs(reader.rows(), part));
+    const bool authored = belongs_to(part, view.id) && (!evaluation.complete || outputs(part));
     const double revealed = !authored || evaluation.placements[part.group].crowded ? 0.0 : revealed_of(reader, row);
     const double target = revealed > 0.0 ? revealed * std::fmin(std::fmax(evaluate(reader, part.shown), 0.0), 1.0) : 0.0;
     const double seconds = spans_of(reader.rows(), row).states[placement.state];

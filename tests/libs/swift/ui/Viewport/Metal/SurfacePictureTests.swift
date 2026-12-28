@@ -53,6 +53,43 @@ internal import simd
         #expect(abs(values.reduce(0, +) / Float(values.count) - 0.125) < 0.06)
     }
 
+    @Test(arguments: [(-1, 1), (1, 0)] as [(Double, Float)]) func aSplatFarFromTheOriginStandsInItsPlaceAndHidesBehindAWall(wall: Double, light: Float) async throws {
+        let (device, side, site) = (try GPU.current.device, 64, SIMD3<Double>(4e6, 5e6, 0))
+        let pose = try #require(CameraPose(eye: site + SIMD3(0, 0, 10), target: site, up: SIMD3(0, 1, 0), lens: .parallel(height: 8)))
+        let camera = try #require(Camera(pose, aspect: 1, from: site, holding: [BoundingBox([site - 4, site + 4])]))
+        let positions = try device.texture(.rgba32, side, side) { x, y in SIMD4((Float(x) + 0.5) / 8 - 4, 4 - (Float(y) + 0.5) / 8, Float(wall), 1) }
+        let red = SplatCloud.Harmonic(SIMD3(1, -1, -1) * Float.pi.squareRoot())
+        let splat = SplatCloud.Splat(center: SIMD3(1, 0, 0), opacity: 1, axes: simd_float3x3(diagonal: SIMD3(repeating: 0.3)))
+        let cloud = try SplatCloud([splat], harmonics: [red], degree: .constant, from: site, on: device)
+        let target = try device.output(.rgba32, side, side)
+        _ = try await Renderer.shared(for: device).offscreen.submit { graph throws(RenderingError) in
+            let passes = try SurfacePicture(points: .positions(positions), camera: camera).splatted(cloud, into: target, graph: &graph)
+            try graph.encode(passes)
+        }.completion()
+        let shown = try target.raster(.rgba32)
+        #expect(abs(shown[40, 32].x - light) < 0.15)
+        #expect(abs(shown[40, 32].y) < 0.02)
+        #expect(shown[24, 32].w < 0.01)
+    }
+
+    @Test(arguments: [(4.8, true), (5.2, false)] as [(Double, Bool)]) func aSplatBesideTheEyeOfAWideLensHidesOnlyBehindTheWall(distance: Double, isShown: Bool) async throws {
+        let (device, side) = (try GPU.current.device, 128)
+        let pose = try #require(CameraPose(eye: .zero, target: SIMD3(0, 0, -1), up: SIMD3(0, 1, 0), lens: .fisheye(height: 1.3 * .pi)))
+        let camera = try #require(Camera(pose, aspect: 1))
+        let way = SIMD3<Double>(sin(.pi / 3), 0, -cos(.pi / 3))
+        let positions = try device.texture(.rgba32, side, side) { _, _ in SIMD4(SIMD3<Float>(5 * way), 1) }
+        let splat = SplatCloud.Splat(center: SIMD3<Float>(distance * way), opacity: 1, axes: simd_float3x3(diagonal: SIMD3(repeating: 0.3)))
+        let cloud = try SplatCloud([splat], harmonics: [SplatCloud.Harmonic(.zero)], degree: .constant, on: device)
+        let target = try device.output(.rgba32, side, side)
+        _ = try await Renderer.shared(for: device).offscreen.submit { graph throws(RenderingError) in
+            let passes = try SurfacePicture(points: .positions(positions), camera: camera).splatted(cloud, into: target, graph: &graph)
+            try graph.encode(passes)
+        }.completion()
+        let place = try #require(camera.place(of: distance * way))
+        let cover = try target.raster(.rgba32)[Int(Double(side) * place.x), Int(Double(side) * place.y)].w
+        #expect(isShown ? cover > 0.6 : cover < 0.05)
+    }
+
     @Test(arguments: [(1, 1), (9, 2), (24, 9)]) func roundsSpendEachSunOfEachRepeatOnce(suns: Int, repeats: Int) throws {
         let path = (0..<suns).map { index in SurfaceExposure.Sun(toward: SIMD3(Double(index), 0, 1), light: 2) } + [.init(toward: SIMD3(0, 0, -1), light: 5)]
         let exposure = SurfaceExposure(.suns(path), repeats: repeats)

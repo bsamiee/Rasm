@@ -1,4 +1,5 @@
 public import Foundation
+internal import Imaging
 public import MaterialsLayout
 public import OrderedCollections
 public import Rendering
@@ -42,6 +43,16 @@ public struct MaterialXNode: Equatable, Sendable {
 
     public init(_ name: String, _ category: String, _ type: String, _ inputs: OrderedDictionary<String, Value>) {
         (self.name, self.category, self.type, self.inputs) = (name, category, type, inputs)
+    }
+
+    public var definition: String {
+        switch category {
+        case "surfacematerial": "ND_surfacematerial"
+        case "displacement", "normalmap": "ND_\(category)_float"
+        case "extract", "magnitude": "ND_\(category)_\(inputs["in"]?.type ?? type)"
+        case "add", "subtract", "multiply", "divide", "clamp", "remap", "invert": "ND_\(category)_\(type)\(type != "float" && inputs.values.contains { value in value.type == "float" } ? "FA" : "")"
+        default: "ND_\(category)_\(type)"
+        }
     }
 }
 
@@ -124,29 +135,27 @@ private struct OpenPbrMap: Sendable {
         }
     }
 
-    var storing: @Sendable (material_texel) -> [UInt16] {
-        let (input, range) = (input, range)
-        let span = range.upperBound - range.lowerBound
-        return { texel in
-            let value = input.read(texel)
-            return (0..<input.lanes).map { lane in
-                let share = min(max((value[lane] - range.lowerBound) / span, 0), 1)
-                return UInt16(((input.kind == .color ? share.encodedSRGB : share) * Float(UInt16.max)).rounded())
-            }
-        }
+    var storing: @Sendable (material_texel) -> SIMD4<Float> {
+        let (read, least, span) = (input.read, range.lowerBound, range.upperBound - range.lowerBound)
+        return { texel in (read(texel) - least) / span }
     }
+
+    func file(of stem: String) -> PictureFile { PictureFile(name: "\(stem)_\(input.name).png", lanes: input.lanes, isDeep: true, isColor: input.kind == .color) }
 }
 
 // --- [TEXT] ----------------------------------------------------------------------------
 
 extension MaterialXDocument {
     public var text: String {
+        let stated = statement.isEmpty ? [] : [("statement", statement.json)]
+        let kinds = stated.map { name, _ in
+            Self.element("attributedef", [("name", "AD_\(name)"), ("attrname", name), ("type", "string"), ("value", ""), ("elements", material.category)])
+        }
         let rows = nodes.map { node in
             let inputs = node.inputs.map { name, value in Self.element("input", [("name", name), ("type", value.type)] + value.attributes) }
-            return Self.element(node.category, [("name", node.name), ("type", node.type)], inputs)
+            return Self.element(node.category, [("name", node.name), ("type", node.type)] + (node == material ? stated : []), inputs)
         }
-        let stated = statement.isEmpty ? [] : [("statement", statement.json)]
-        let document = XMLDocument(rootElement: Self.element("materialx", [("version", "1.39"), ("colorspace", "lin_rec709")] + stated, rows))
+        let document = XMLDocument(rootElement: Self.element("materialx", [("version", "1.39"), ("colorspace", "lin_rec709")], kinds + rows))
         (document.version, document.characterEncoding) = ("1.0", "UTF-8")
         return document.xmlString(options: [.nodePrettyPrint, .nodeCompactEmptyElement])
     }
@@ -160,7 +169,7 @@ extension MaterialXDocument {
 }
 
 extension MaterialXNode.Value {
-    fileprivate var source: MaterialXNode? {
+    var source: MaterialXNode? {
         switch self {
         case .node(let node): node
         case .number, .integer, .flag, .color, .vector, .pair, .length, .size, .text, .file: nil
@@ -185,7 +194,7 @@ extension MaterialXNode.Value {
 }
 
 extension OrderedDictionary<String, String> {
-    fileprivate var json: String {
+    var json: String {
         func quoted(_ text: String) -> String { "\"\(text.replacing("\\", with: "\\\\").replacing("\"", with: "\\\""))\"" }
         return "{\(sorted { one, other in one.key < other.key }.map { key, value in "\(quoted(key)):\(quoted(value))" }.joined(separator: ","))}"
     }
@@ -253,6 +262,7 @@ private struct OpenPbr {
     let domain: MaterialProgram.Domain
     let stem: String
     let isSplit: Bool
+    let isSized: Bool
 
     // --- [SIGNALS]
 
@@ -265,9 +275,9 @@ private struct OpenPbr {
             case .moment: ("vector2", nil)
             case .normal: ("vector3", nil)
             }
-        let file = MaterialXNode.Value.file("\(stem)_\(map.input.name).png", colorSpace: types.space)
+        let file = MaterialXNode.Value.file(map.file(of: stem).name, colorSpace: types.space)
         let size = SIMD2(Float(domain.width), Float(domain.height)) * domain.placement.texel
-        let isTile = domain.positions == nil && domain.across == .periodic && domain.down == .periodic && domain.placement.texel > 0
+        let isTile = isSized && domain.positions == nil && domain.across == .periodic && domain.down == .periodic && domain.placement.texel > 0
         return isTile
             ? MaterialXNode("\(map.input.name)_map", "tiledimage", types.type, ["file": file, "realworldimagesize": .size(size), "realworldtilesize": .size(size)])
             : MaterialXNode("\(map.input.name)_map", "image", types.type, ["file": file, "uaddressmode": .text(domain.across.materialX), "vaddressmode": .text(domain.down.materialX)])
@@ -404,48 +414,33 @@ extension metal_wrap_mode_code {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MaterialBake {
-    @concurrent public func materialX(named stem: String, progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) -> (document: MaterialXDocument, images: [String: Data]) {
+    @concurrent public func materialX(named stem: String) async throws(RenderingError) -> MaterialXDocument { try await openPbr(named: stem, from: try await findings()).document }
+
+    @concurrent public func writeMaterialX(to url: URL, progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) -> [URL] {
         let found = try await findings()
+        let (document, pictures, lower) = try await openPbr(named: url.deletingPathExtension().lastPathComponent, from: found)
+        return try await deliver(to: url.deletingLastPathComponent()) { staging async throws(RenderingError) in
+            try await write(pictures, to: staging, within: found.measure, progress: progress, lower)
+            try RenderingError.bridging(as: RenderingError.unwritten) { try Data(document.text.utf8).write(to: staging.appending(component: url.lastPathComponent)) }
+            return [url.lastPathComponent] + pictures.map(\.file.name)
+        }
+    }
+
+    func openPbr(named stem: String, from found: MaterialFindings, isSized: Bool = true) async throws(RenderingError) -> (
+        document: MaterialXDocument, pictures: [(file: PictureFile, store: @Sendable (material_texel) -> SIMD4<Float>)], lower: @Sendable (material_texel) -> material_texel
+    ) {
         let isMetallic = found.range(.conductor, lane: 3).upperBound > 0
         let isHazy = found.range(.haze, lane: 3).upperBound > 0 && found.meets(.tinted, .haze)
         let isSplit = found.meets(.mixed, .conductor) || isMetallic && isHazy
         let inputs = OpenPbrInput.listed(isSplit: isSplit)
-        let parts = try await texels(within: found.measure) { texels in
-            texels.reduce(into: inputs.map { _ in MeasuredPicture.Bounds() }) { held, texel in
-                let surface = material_open_pbr(texel.texel, isSplit)
-                (texel.isCovered ? inputs.indices : 0..<0).forEach { index in held[index].take(inputs[index].read(surface)) }
-            }
-        }
-        let bounds = parts.reduce(inputs.map { _ in MeasuredPicture.Bounds() }) { held, part in zip(held, part).map { one, other in one.joined(other) } }
+        let lower: @Sendable (material_texel) -> material_texel = { texel in material_open_pbr(texel, isSplit) }
+        let bounds = try await bounds(of: inputs.map(\.read), within: found.measure, lower)
         let measured = Dictionary(uniqueKeysWithValues: zip(inputs, bounds).map { input, bounds in (input.name, OpenPbrMap(input: input, bounds: bounds)) })
         let maps = measured.filter { _, map in !map.isFlat && map.input.weight.map { weight in (measured[weight]?.most.x ?? 0) > 0 } ?? true }
-        let graph = OpenPbr(maps: maps, domain: domain, stem: stem, isSplit: isSplit)
+        let graph = OpenPbr(maps: maps, domain: domain, stem: stem, isSplit: isSplit, isSized: isSized)
         let kept = Set(library.deliveries["open_pbr"]?.properties ?? [])
         let stated = found.fields(over: domain, white: nil) { property in !kept.contains(property) }
-        let images = try await pictures(of: maps.values.filter(\.isMap), within: found.measure, isSplit: isSplit, progress: progress)
-        return (MaterialXDocument(graph.material, stating: OrderedDictionary(uniqueKeysWithValues: stated)), images)
-    }
-
-    @concurrent public func writeMaterialX(to url: URL, progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) -> [URL] {
-        let stem = url.deletingPathExtension().lastPathComponent
-        let (document, images) = try await materialX(named: stem, progress: progress)
-        let beside = images.sorted { one, other in one.key < other.key }.map { name, data in (url: url.deletingLastPathComponent().appending(component: "\(stem)_\(name).png"), data: data) }
-        return try ([(url: url, data: Data(document.text.utf8))] + beside).map { file throws(RenderingError) in try file.data.written(to: file.url) }
-    }
-
-    private func pictures(
-        of maps: [OpenPbrMap], within measure: material_measure, isSplit: Bool, progress: (@Sendable (Double) async -> Void)?
-    ) async throws(RenderingError) -> [String: Data] {
-        let stores = maps.map(\.storing)
-        let parts = try await texels(within: measure, progress: progress) { texels in
-            let surfaces = texels.map { texel in material_open_pbr(texel.texel, isSplit) }
-            return stores.map { store in surfaces.flatMap(store).withUnsafeBytes { bytes in unsafe Data(bytes) } }
-        }
-        let files = try maps.enumerated().map { index, map throws(RenderingError) in
-            let pixels = parts.reduce(into: Data()) { held, part in held.append(part[index]) }
-            let raster = PackedRaster(pixels: pixels, width: domain.width, height: domain.height, channels: map.input.lanes, bits: 16, isColor: map.input.kind == .color)
-            return (map.input.name, try raster.png(stating: [], texel: domain.placement.texel))
-        }
-        return Dictionary(uniqueKeysWithValues: files)
+        let pictures = maps.values.filter(\.isMap).sorted { one, other in one.input.name < other.input.name }.map { map in (file: map.file(of: stem), store: map.storing) }
+        return (MaterialXDocument(graph.material, stating: OrderedDictionary(uniqueKeysWithValues: stated)), pictures, lower)
     }
 }

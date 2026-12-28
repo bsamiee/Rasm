@@ -17,7 +17,7 @@
                 "division": 1.0,
                 "seed": 4,
                 "shortest": 0.7,
-                "bands": { "share": 0.33, "size": 0.032, "finest": 0.016, "hurst": 0.5, "border": 0.00133, "stretch": 3.75 },
+                "bands": { "share": 0.33, "size": 0.0453, "finest": 0.0226, "hurst": 0.5, "border": 0.00188, "stretch": 3.75 },
                 "finest": 0.0019,
                 "taper": 0.5
             },
@@ -56,7 +56,7 @@
             "fullness": 1.0,
             "strain": 0.2
         },
-        "crushed": { "base": "crossed", "lines": { "spacing": 0.008, "length": 0.026, "rounding": 0.06, "branches": 2, "branch_angle": 0.55, "branch_length": 0.36, "seed": 7, "bands": { "share": 0.62, "size": 0.018, "finest": 0.009, "hurst": 0.5, "border": 0.00148, "stretch": 3.61 }, "finest": 0.0018 } },
+        "crushed": { "base": "crossed", "lines": { "spacing": 0.008, "length": 0.026, "rounding": 0.06, "branches": 2, "branch_angle": 0.55, "branch_length": 0.36, "seed": 7, "bands": { "share": 0.62, "size": 0.0255, "finest": 0.0127, "hurst": 0.5, "border": 0.00209, "stretch": 3.61 }, "finest": 0.0018 } },
         "horn": {
             "lines": { "walls": "grain", "spacing": 0.003, "length": 0.012, "turn": 0.2, "spread": 0.8, "bend": 0.5, "share": 0.4, "aperture": 0.0002, "aperture_spread": 0.5, "scaling": 0.4, "zone": 0.01, "zoning": 1.0, "division": 0.8, "seed": 5, "shortest": 0.7, "finest": 0.0015, "taper": 0.5 },
             "steepness": 0.12,
@@ -85,7 +85,7 @@
                 "sheets": 1,
                 "taper": 0.5,
                 "seed": 12,
-                "bands": { "share": 0.4, "size": 0.05, "finest": 0.025, "hurst": 0.5, "border": 0.00334, "stretch": 2.4 }
+                "bands": { "share": 0.4, "size": 0.0707, "finest": 0.0354, "hurst": 0.5, "border": 0.00472, "stretch": 2.4 }
             },
             "steepness": 0.08,
             "fullness": 2.0,

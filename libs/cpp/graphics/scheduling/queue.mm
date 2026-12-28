@@ -1,12 +1,10 @@
 #include "queue.hpp"
 
 #include <dispatch/dispatch.h>
-#import <objc/runtime.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -456,15 +454,15 @@ private:
 
 }
 
-// --- [SCHEDULES] -----------------------------------------------------------------------
+// --- [SCHEDULES]
 
 Schedule::~Schedule() = default;
 
-// --- [OPENING] -------------------------------------------------------------------------
+// --- [OPENING]
 
 auto Queue::open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure> {
     const id<MTLDevice> device = queue.device;
-    return Pipelines::open(device, opening.archives, opening.layout).and_then([&](std::unique_ptr<Pipelines> pipelines) {
+    return Pipelines::open(device, opening).and_then([&](std::unique_ptr<Pipelines> pipelines) {
         const auto add = [&](id<MTLLibrary> library) { return pipelines->add(library); };
         return each(opening.shaders, [&](const scheduling_shaders& shaders) {
             return library_of(device, shaders).and_then(add);
@@ -495,7 +493,7 @@ auto Queue::usage() const -> scheduling_usage {
 
 auto Queue::library(const std::string& function) const -> id<MTLLibrary> _Nullable { return state_->pipelines->library(function); }
 
-// --- [PIPELINES] -----------------------------------------------------------------------
+// --- [PIPELINES]
 
 auto Queue::begin(std::span<const Kernel> kernels) const -> void { state_->pipelines->begin(kernels); }
 
@@ -527,14 +525,14 @@ auto Queue::prepare(std::span<const Step> steps, const Submission& submission) c
     return prepare(kernels_of(steps), borrowed(submission.cancelled)).and_then([&] { return demand(steps); }).and_then(tried);
 }
 
-// --- [SUBMISSION] ----------------------------------------------------------------------
+// --- [SUBMISSION]
 
 auto Queue::perform(const std::function<std::expected<void, Failure>(Schedule&)>& record, const Submission& submission) const -> std::expected<void, Failure> {
     Recorder recorder{state_, submission};
     return recorder.finish(contain([&] { return std::invoke(record, recorder); }));
 }
 
-// --- [LENT_COMMANDS] -------------------------------------------------------------------
+// --- [LENT_COMMANDS]
 
 auto Queue::encode(std::span<const Step> steps, scheduling_commands& commands, std::shared_ptr<const void> backing) const -> Lent {
     const auto most = static_cast<double>(scheduling_pace_most.command);
@@ -644,18 +642,6 @@ auto Queue::encode(std::span<const Operation> operations, scheduling_commands& c
     return made;
 }
 
-}
-
-// --- [CLOCK] ---------------------------------------------------------------------------
-
-auto scheduling_clock_of(id<MTL4CommandQueue> queue) noexcept -> scheduling_clock* {
-    const SEL key = sel_registerName("schedulingClock");
-    @synchronized(queue) {
-        NSMutableData* const found = objc_getAssociatedObject(queue, key);
-        NSMutableData* const held = found != nil ? found : [NSMutableData dataWithLength:sizeof(scheduling_clock)];
-        objc_setAssociatedObject(queue, key, held, OBJC_ASSOCIATION_RETAIN);
-        return static_cast<scheduling_clock*>(held.mutableBytes);
-    }
 }
 
 #pragma clang assume_nonnull end

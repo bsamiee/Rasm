@@ -33,6 +33,8 @@ typedef enum __attribute__((enum_extensibility(open))) effect_transition_limit :
     effect_transition_limit_folds = 64U,
     effect_transition_limit_prisms = 512U,
     effect_transition_limit_shards = 1024U,
+    effect_transition_limit_sites = 682U,
+    effect_transition_limit_parts = 3U,
     effect_transition_limit_corners = 8U,
     effect_transition_limit_visits = 32768U,
     effect_transition_limit_meetings = 67108864U,
@@ -54,7 +56,9 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_role 
     effect_transition_role_picture MEANING("The finished picture"),
     effect_transition_role_arrival
     MEANING("Share of the transition at which each place starts to change, how fast that share rises to the right and down in one meter, and the number of the piece the "
-            "place belongs to, 0 for none, for whatever follows the change")
+            "place belongs to, 0 for none, for whatever follows the change"),
+    effect_transition_role_density
+    MEANING("Share of its sites a crazed pane keeps at each place, in red: small shards where it is 1, large ones where it is near 0. A field writes it once, as it stands when the pane breaks")
 } effect_transition_role;
 
 // --- [PICTURES]
@@ -282,6 +286,7 @@ typedef struct SUBJECT(motion) effect_transition_genie {
     packed_float2 near PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Start and end of the side by the edge moving and narrowing, in shares of the transition");
     packed_float2 far PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Start and end of the opposite side following it");
     effect_transition_edge edge MEANING("Edge the picture leaves through");
+    float kept PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that rectangle's depth the picture still fills at the end. 0 draws it into the edge, 1 lands it there whole");
     COSTS(1U, 2U)
 } effect_transition_genie;
 
@@ -306,6 +311,11 @@ typedef struct SUBJECT(motion) effect_transition_morph {
 typedef struct SUBJECT(motion) effect_transition_shatter {
     field_star_crack cracks
         MEANING("How the pane cracks about the place it is struck, from the middle of the frame. Every crack runs to the edge. With no number of them stated, the energy decides it");
+    uint32_t sites PARAMETER(
+        parameter_unit_one, 0U, effect_transition_limit_sites, "Shards the pane crazes into all over, each around a site of its own, as toughened glass does. 0 for the cracks around the blow")
+        USUAL(16U, 400U);
+    float evenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How evenly those sites lie, from chance to a grid");
+    float concentration PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far they draw in to the place struck, which leaves small shards there and large ones far away");
     float energy PARAMETER(parameter_unit_joule, 0.0F, 1000.0F, "Energy of the blow that goes into cracks. More of it makes more and smaller pieces") USUAL(0.2F, 5.0F);
     float toughness PARAMETER(parameter_unit_joule_per_square_meter, 0.1F, 10000.0F, "Energy a square meter of crack takes. 8 for glass, 100 for acrylic") USUAL(4.0F, 200.0F);
     float rupture PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Share of the transition the cracks take to reach the farthest corner");
@@ -357,11 +367,11 @@ static_assert(sizeof(effect_transition_panels) == 16U && alignof(effect_transiti
 static_assert(sizeof(effect_transition_page) == 16U && alignof(effect_transition_page) == 8U);
 static_assert(sizeof(effect_transition_curtain) == 24U && alignof(effect_transition_curtain) == 4U);
 static_assert(sizeof(effect_transition_melt) == 12U && alignof(effect_transition_melt) == 4U);
-static_assert(sizeof(effect_transition_genie) == 36U && alignof(effect_transition_genie) == 4U);
+static_assert(sizeof(effect_transition_genie) == 40U && alignof(effect_transition_genie) == 4U);
 static_assert(sizeof(effect_transition_container) == 64U && alignof(effect_transition_container) == 16U);
 static_assert(sizeof(effect_transition_morph) == 12U && alignof(effect_transition_morph) == 4U);
-static_assert(sizeof(effect_transition_shatter) == 120U && alignof(effect_transition_shatter) == 4U);
-static_assert(sizeof(effect_transition) == 1040U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 912U);
+static_assert(sizeof(effect_transition_shatter) == 132U && alignof(effect_transition_shatter) == 4U);
+static_assert(sizeof(effect_transition) == 1056U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 912U);
 
 #undef COSTS
 
@@ -383,7 +393,7 @@ static inline simd_float2 effect_transition_counted(const simd_float2 count, con
 
 #ifndef __METAL_VERSION__
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 #define LAMP(around, depth) .light = {.direction = {-0.42F, -0.5F, 0.75F, 0.1F}, .color = {1.0F, 1.0F, 1.0F, 1.0F}, .ambient = around, .shadow = depth}
 #define SHEET(...) .stock = {__VA_ARGS__, .roughness = 0.3F, .ior = 1.5F}, LAMP(0.4F, 0.75F)
@@ -609,6 +619,11 @@ PRESET effect_transition effect_transition_blast = {
     .geometry = effect_transition_geometry_shatter,
     .shatter = {.cracks = {.center = {0.0F, 0.3F}, GLASS_STAR}, .energy = 1.6F, GLASS_FALL, .speed = 4.0F, .push = -0.3F, .bounce = 0.4F, .steps = 48U}
 };
+PRESET effect_transition effect_transition_crazed_pane = {
+    GLASS_PANE(0.0F),
+    .geometry = effect_transition_geometry_shatter,
+    .shatter = {.cracks = {GLASS_STAR}, .sites = 420U, .evenness = 0.4F, .energy = 1.6F, GLASS_FALL, .speed = 0.6F, .push = 0.2F, .steps = 1U}
+};
 
 #undef CENTERED
 #undef CROSSING
@@ -655,11 +670,15 @@ effect_transition_footprint(const effect_transition* _Nonnull transition, const 
     const float zoomed = __builtin_exp2f(__builtin_fmaxf(-camera->zoom * progress, camera->zoom * (1.0F - progress)));
     const float across = transition->container.from_rect.z + (transition->container.to_rect.z - transition->container.from_rect.z) * progress;
     const float down = transition->container.from_rect.w + (transition->container.to_rect.w - transition->container.from_rect.w) * progress;
+    const effect_transition_genie* const genie = &transition->genie;
+    const bool sideways = genie->edge == effect_transition_edge_left || genie->edge == effect_transition_edge_right;
+    const float narrowed = 1.0F + ((sideways ? genie->into.w : genie->into.z) - 1.0F) * progress;
+    const float shortened = genie->kept > 0.0F ? 1.0F + (genie->kept * (sideways ? genie->into.z : genie->into.w) - 1.0F) * progress : 1.0F;
     switch (transition->geometry) {
     case effect_transition_geometry_flat:
         return __builtin_fmaxf(blurred, 1.0F) * zoomed;
     case effect_transition_geometry_genie:
-        return 1.0F / __builtin_fmaxf(1.0F + (transition->genie.into.z - 1.0F) * progress, 1.0F / __builtin_fmaxf(extent.x, extent.y));
+        return 1.0F / __builtin_fmaxf(__builtin_fminf(narrowed, shortened), 1.0F / __builtin_fmaxf(extent.x, extent.y));
     case effect_transition_geometry_container:
         return 1.0F / __builtin_fmaxf(__builtin_fmaxf(across, down), 1.0F / __builtin_fmaxf(extent.x, extent.y));
     case effect_transition_geometry_prisms:

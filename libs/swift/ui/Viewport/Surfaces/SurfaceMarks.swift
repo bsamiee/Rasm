@@ -1,7 +1,7 @@
 internal import Effects
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
-internal import Rendering
+public import Rendering
 public import ShadingLayout
 public import ViewportLayout
 
@@ -48,7 +48,7 @@ public import ViewportLayout
     public var tone: Tone = .picture
 }
 
-extension viewport_marks: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension viewport_marks: NativeRecord {}
 
 // --- [PRESETS] -------------------------------------------------------------------------
 

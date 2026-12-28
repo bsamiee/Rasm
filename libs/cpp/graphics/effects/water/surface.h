@@ -14,11 +14,9 @@
 #include "graphics/scheduling/plan.h"
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 enum { effect_water_most_bands = 6, effect_water_band_planes = 2, effect_water_most_rings = 8, effect_water_most_lamps = 4 };
-
-// --- [TYPES] ---------------------------------------------------------------------------
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
@@ -89,7 +87,7 @@ static_assert(sizeof(effect_water_bands) == 136U && alignof(effect_water_bands) 
 static_assert(__builtin_offsetof(effect_water_bands, slopes) == 48U && __builtin_offsetof(effect_water_bands, finer) == 120U);
 static_assert(sizeof(effect_water_look) == 88U && alignof(effect_water_look) == 4U && __builtin_offsetof(effect_water_look, bed) == 36U);
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 PRESET effect_water_look effect_water_look_sea = {
     .color = {0.008F, 0.065F, 0.085F},

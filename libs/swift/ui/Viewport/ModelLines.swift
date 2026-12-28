@@ -1,5 +1,6 @@
 internal import Algorithms
 public import Effects
+internal import IdentifiedCollections
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -38,7 +39,9 @@ internal import simd
         public var halo: Halo? = nil
 
         fileprivate func reach(across pixel: Float) -> Float {
-            let own = width / 2 + (halo?.width ?? 0) + abs(style.offset) + [style.start, style.end].map { end in end.reach + 2 * end.arrow.sum() }.reduce(0, max) + (sketch.map { sketch in sketch.overshoot + 4 * sketch.wobble } ?? 0)
+            let own =
+                width / 2 + (halo?.width ?? 0) + abs(style.offset) + [style.start, style.end].map { end in end.reach + 2 * end.arrow.sum() }.reduce(0, max)
+                + (sketch.map { sketch in sketch.overshoot + 4 * sketch.wobble } ?? 0)
             return style.space == .pixels ? own / pixel : 0
         }
     }
@@ -117,7 +120,9 @@ extension ModelLines {
         return cuts + contours + levels.map { level in level.record(over: scene.bounds, from: camera) }
     }
 
-    fileprivate func reach(across pixel: Float) -> Float { pens.flatMap(\.strokes).compactMap { stroke in stroke?.reach(across: pixel) }.reduce(0, max) + 2 }
+    var drawsLoose: Bool { pens.contains { pen in pen.visible != nil && !pen.kinds.isDisjoint(with: [.boundary, .mark]) } }
+
+    func reach(across pixel: Float) -> Float { pens.flatMap(\.strokes).compactMap { stroke in stroke?.reach(across: pixel) }.reduce(0, max) + 2 }
 
     fileprivate var stations: UInt32 { pens.flatMap(\.strokes).contains { stroke in (stroke?.sketch?.fading ?? 0) > 0 } ? 8 : 0 }
 }
@@ -155,6 +160,36 @@ private struct PenRows {
         strokes = stated.map { stroke in drawn(stroke, widened: 0) } + stated.map { stroke in drawn(stroke, widened: stroke.halo?.width ?? 0) }
         paints = colors.flatMap(\.self) + stated.map { stroke in stroke.halo?.color ?? .zero }
         gathers = lines.medium != nil || stated.contains { stroke in stroke.halo != nil } || paints.contains { color in color.w < 1 }
+    }
+}
+
+private struct ModelOutline: Sendable {
+    let bodies: ModelBodies
+    let members: [Int]
+    let rows: [viewport_body]
+    let totals: SIMD3<Int>
+    let placed: any MTLBuffer
+    let topologies: any MTLBuffer
+
+    static func holding(_ bodies: ModelBodies, after held: Self?, on device: any MTLDevice) throws(RenderingError) -> Self {
+        switch held.flatMap({ held in bodies.moved(since: held.bodies).map { moved in (held: held, moved: Set(moved)) } }) {
+        case let known? where known.moved.isEmpty: return known.held
+        case let known?:
+            let rows = zip(known.held.members, known.held.rows).map { index, row in known.moved.contains(index) ? bodies.outline(of: index) : row }
+            return Self(
+                bodies: bodies, members: known.held.members, rows: rows, totals: known.held.totals, placed: try device.buffer(copying: rows.span, label: "Viewport.OutlinedBodies"),
+                topologies: known.held.topologies)
+        case nil:
+            let objects = bodies.scene.objects
+            let members = objects.indices.filter { index in !objects[index].isHidden && objects[index].mesh.edgeCount > 0 }
+            let sizes = members.map { index in SIMD3(objects[index].mesh.edgeCount, objects[index].mesh.triangleCount, objects[index].mesh.vertexCount) }
+            let starts = sizes.reductions(SIMD3<Int>.zero) { start, own in start &+ own }
+            let rows = members.map { index in bodies.outline(of: index) }
+            let topologies = zip(members, starts).map { index, start in objects[index].mesh.topology(after: start) }
+            return Self(
+                bodies: bodies, members: members, rows: rows, totals: starts[members.count], placed: try device.buffer(copying: rows.span, label: "Viewport.OutlinedBodies"),
+                topologies: try device.buffer(copying: topologies.span, label: "Viewport.Topologies"))
+        }
     }
 }
 
@@ -230,6 +265,7 @@ final class ModelInk: Sendable {
 
     private struct Held: Sendable {
         var bodies: ModelBodies?
+        var outline: ModelOutline?
         var rows: LineRows?
         var drawing: Drawing?
     }
@@ -245,6 +281,14 @@ final class ModelInk: Sendable {
                 }
             held.bodies = bodies
             return bodies
+        }
+    }
+
+    private func outline(of bodies: ModelBodies, on device: any MTLDevice) throws(RenderingError) -> ModelOutline {
+        try state.withLock { held throws(RenderingError) in
+            let outline = try ModelOutline.holding(bodies, after: held.outline, on: device)
+            held.outline = outline
+            return outline
         }
     }
 
@@ -274,7 +318,7 @@ final class ModelInk: Sendable {
         switch isKnown {
         case true: ()
         case false:
-            let plan = try plan(lines, as: stated.pens, of: bodies, over: surface, cut: section, into: rows, size: SIMD2(picture.width, picture.height), graph: &graph)
+            let plan = try plan(lines, as: stated.pens, of: bodies, over: surface, cut: section, into: rows, size: SIMD2(picture.width, picture.height))
             try graph.encode([.plan(plan), rows.finishing], label: "Viewport.Lines")
             graph.onSubmission(of: self) { [self] in state.withLock { held in (held.rows, held.drawing) = (rows, drawing) } }
         }
@@ -284,9 +328,9 @@ final class ModelInk: Sendable {
     }
 
     private func plan(
-        _ lines: ModelLines, as pens: [viewport_pen], of bodies: ModelBodies, over surface: SurfacePicture, cut section: ModelSection, into rows: LineRows, size: SIMD2<Int>, graph: inout PassGraph
+        _ lines: ModelLines, as pens: [viewport_pen], of bodies: ModelBodies, over surface: SurfacePicture, cut section: ModelSection, into rows: LineRows, size: SIMD2<Int>
     ) throws(RenderingError) -> Pass.Plan {
-        let outlined = bodies.outlined()
+        let outlined = try outline(of: bodies, on: rows.joints.device)
         let levels = lines.levels(of: bodies.scene, cut: section, from: surface.camera)
         let reach = lines.reach(across: surface.pixel)
         let settings = viewport_lines(
@@ -296,13 +340,11 @@ final class ModelInk: Sendable {
             stations: lines.stations)
         let record = try section.record(in: surface.camera, width: size.x, height: size.y)
         let reached = bodies.numbering.materials.map { materials in [PassResourceUsage(resource: materials, access: .read(stages: [.dispatch]))] } ?? []
-        let (placed, joined) = (try graph.scratch.allocate(outlined.rows.span), try graph.scratch.allocate(outlined.topologies.span))
         let seen: [SurfaceRole: Pass.Plan.Resource?] = [
             SurfaceRole(surface.points.role): .texture(surface.points.texture), SurfaceRole(viewport_surface_role.identities): surface.identities.map { texture in .texture(texture) },
-            SurfaceRole(viewport_drawing_role.bodies): .buffer(placed.buffer, offset: placed.offset, accesses: reached),
-            SurfaceRole(viewport_drawing_role.topologies): .buffer(joined.buffer, offset: joined.offset, accesses: [])
+            SurfaceRole(viewport_drawing_role.bodies): .buffer(outlined.placed, accesses: reached), SurfaceRole(viewport_drawing_role.topologies): .buffer(outlined.topologies, accesses: [])
         ]
-        let written: [SurfaceRole: Pass.Plan.Resource?] = [
+        let written: [SurfaceRole: Pass.Plan.Resource] = [
             SurfaceRole(viewport_drawing_role.joints): .buffer(rows.joints), SurfaceRole(viewport_drawing_role.distances): .buffer(rows.distances),
             SurfaceRole(viewport_drawing_role.paths): .buffer(rows.paths), SurfaceRole(viewport_drawing_role.ribbons): .buffer(rows.ribbons), SurfaceRole(viewport_drawing_role.counts): rows.written
         ]
@@ -340,6 +382,7 @@ extension SurfacePicture {
     @discardableResult public func encode(
         _ lines: ModelLines, of scene: ModelScene, cut section: ModelSection = ModelSection(), into picture: any MTLTexture, session: ComputeEffectSession, graph: inout PassGraph
     ) throws(RenderingError) -> Bool {
+        let session = try session.turn(in: &graph)
         let ink = try session.resources(of: ModelInk.self, for: session.device.registryID, in: graph) { _ in ModelInk() }
         let bodies = try ink.bodies(of: scene, from: camera.origin, on: session.device)
         bodies.numbering.reside(in: &graph)

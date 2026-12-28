@@ -54,6 +54,11 @@ struct Window {
     }
 };
 
+struct Shard_count {
+    std::uint32_t asked;
+    std::uint32_t held;
+};
+
 struct Breakage {
     effect_transition_scene still;
     effect_transition_shatter settings;
@@ -144,7 +149,7 @@ auto broken(const effect_transition& transition, const scheduling_request& reque
         });
         return static_cast<std::uint32_t>(static_cast<float>(radials) * std::ranges::fold_left(forks, (2.0F * bands) + 1.0F, std::plus{}));
     };
-    const auto counted = [&] {
+    const auto counted = [&]() -> std::expected<Shard_count, scheduling_refusal> {
         const auto fewest = std::ceil(opening / widest);
         const auto most = std::ranges::fold_left(std::views::iota(1U, std::uint32_t{field_star_crack_radials} + 1U), 0U, [&](std::uint32_t held, std::uint32_t radials) {
             return parts(radials) <= effect_transition_limit_shards ? radials : held;
@@ -152,11 +157,25 @@ auto broken(const effect_transition& transition, const scheduling_request& reque
         const auto length = settings.energy / (settings.toughness * std::max(scene.stock.thickness, 0x1p-10F * side));
         const auto made = std::max(std::min(std::round(length / ((1.0F + ring_length) * reach)), static_cast<float>(most)), fewest);
         cracks.radials = cracks.radials > 0U ? cracks.radials : static_cast<std::uint32_t>(made);
-        return within("shatter.cracks.radials", cracks.radials, fewest, most);
+        return within("shatter.cracks.radials", cracks.radials, fewest, most).transform([&] { return Shard_count{.asked = field_star_crack_pieces(&cracks, reach), .held = parts(cracks.radials)}; });
     };
-    const auto planned = [&]() -> std::expected<Breakage, scheduling_refusal> {
-        const auto count = parts(cracks.radials);
-        const auto meetings = std::uint32_t{effect_transition_limit_meetings} / (count * count);
+    const auto around_blow = [&] {
+        return every(within("shatter.cracks.length", cracks.length, 0.0F, 0.0F),
+            within("shatter.cracks.unevenness", cracks.unevenness, 0.0F, 1.0F),
+            within("shatter.cracks.forks", cracks.forks, 0.0F, field_star_crack_forks),
+            within("shatter.cracks.first", cracks.first, 0.0001F, 10.0F),
+            within("shatter.cracks.growth", cracks.growth, 1.05F, 10.0F),
+            within("shatter.toughness", settings.toughness, 0.1F, 10000.0F))
+            .and_then(counted);
+    };
+    const auto around_sites = [&] {
+        return every(within("shatter.sites", settings.sites, 1.0F, effect_transition_limit_sites),
+            within("shatter.evenness", settings.evenness, 0.0F, 1.0F),
+            within("shatter.concentration", settings.concentration, 0.0F, 1.0F))
+            .transform([&] { return Shard_count{.asked = settings.sites * effect_transition_limit_parts, .held = settings.sites + (settings.sites / 2U)}; });
+    };
+    const auto planned = [&](const Shard_count& shards) -> std::expected<Breakage, scheduling_refusal> {
+        const auto meetings = std::uint32_t{effect_transition_limit_meetings} / (shards.held * shards.held);
         const auto most = settings.bounce > 0.0F ? std::min(meetings, std::uint32_t{effect_transition_limit_steps}) : std::uint32_t{effect_transition_limit_steps};
         return within("shatter.steps", settings.steps, 1.0F, most).transform([&] {
             Breakage breakage{
@@ -165,8 +184,8 @@ auto broken(const effect_transition& transition, const scheduling_request& reque
                 .grid =
                     {.extent = extent,
                         .origin = origin,
-                        .pieces = field_star_crack_pieces(&cracks, reach),
-                        .count = count,
+                        .pieces = shards.asked,
+                        .count = shards.held,
                         .across = (request.width + effect_transition_limit_tile - 1U) / effect_transition_limit_tile,
                         .stand = 0.0F},
                 .struck = settings.bounce > 0.0F ? static_cast<std::uint32_t>(scene.timing.progress * static_cast<float>(settings.steps)) : 0U
@@ -177,14 +196,7 @@ auto broken(const effect_transition& transition, const scheduling_request& reque
             return breakage;
         });
     };
-    return every(within("shatter.cracks.length", cracks.length, 0.0F, 0.0F),
-        within("shatter.cracks.unevenness", cracks.unevenness, 0.0F, 1.0F),
-        within("shatter.cracks.forks", cracks.forks, 0.0F, field_star_crack_forks),
-        within("shatter.cracks.first", cracks.first, 0.0001F, 10.0F),
-        within("shatter.cracks.growth", cracks.growth, 1.05F, 10.0F),
-        within("shatter.toughness", settings.toughness, 0.1F, 10000.0F))
-        .and_then(counted)
-        .and_then(planned);
+    return (settings.sites > 0U ? around_sites() : around_blow()).and_then(planned);
 }
 
 auto stand_at(const Breakage& breakage, std::uint32_t strikes) -> effect_transition_shard_grid {
@@ -201,9 +213,11 @@ auto shattered(Plan& plan, const Breakage& breakage, scheduling_pass pass, Reads
     const auto poses = buffer(std::uint64_t{grid.count} * sizeof(effect_transition_shard_pose));
     const std::vector records{Record{still}, Record{settings}, Record{grid}};
     const auto fallen = [&](Plan& made) {
-        const auto counts = made.run({.function = "effect_shatter_counts", .grid = {grid.pieces, 1U, 1U}, .cut = scheduling_axis_flags_x}, scheduling::counts(grid.pieces), {.records = records});
+        const auto density = settings.sites > 0U ? made.supplied(effect_transition_role_density) : Resource::none;
+        const auto counts = made.run(
+            {.function = "effect_shatter_counts", .grid = {grid.pieces, 1U, 1U}, .cut = scheduling_axis_flags_x}, scheduling::counts(grid.pieces), {.resources = {density}, .records = records});
         const auto sums = scheduling::summed(made, counts, grid.pieces);
-        return made.run(over_shards("effect_shatter_pieces", breakage), std::array{shards, poses}, {.resources = {scheduling::kept(made, sums, grid.pieces), sums}, .records = records});
+        return made.run(over_shards("effect_shatter_pieces", breakage), std::array{shards, poses}, {.resources = {scheduling::kept(made, sums, grid.pieces), sums, density}, .records = records});
     };
     const auto pieces = plan.prepared(effect_transition_role_shards, shards, [&](Plan& made) { return made.delivered(effect_transition_role_shards, fallen(made)[0]); });
     const auto standing = plan.prepared(effect_transition_role_poses, poses, [&](Plan& made) {

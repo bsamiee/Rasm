@@ -27,7 +27,6 @@
 using data::outcomes::borrowed;
 using data::outcomes::each;
 using graphics::scheduling::contain;
-using graphics::scheduling::viewed;
 
 namespace graphics::materials {
 namespace {
@@ -609,8 +608,8 @@ struct Builder {
 // --- [IMPORTING]
 
 auto document_of(const Catalog& catalog, const material_graph& graph) -> std::expected<Document, Refusal> {
-    const auto nodes = viewed(graph.nodes, graph.count);
-    const auto fields = viewed(graph.fields, graph.field_count);
+    const auto nodes = borrowed(graph.nodes, graph.count);
+    const auto fields = borrowed(graph.fields, graph.field_count);
     const auto formed = graph.formed > 0U ? graph.formed : nodes.size();
     std::vector<std::string> names = nodes | std::views::transform(name_in) | std::ranges::to<std::vector>();
     const auto name = [&](std::uint32_t number) {
@@ -816,7 +815,7 @@ struct Editor {
     // --- [VALUES]
 
     auto text(const material_edit& edit, const std::string& place) -> std::expected<void, Refusal> {
-        const auto held = viewed(static_cast<const char*>(edit.value), edit.count);
+        const auto held = borrowed(static_cast<const char*>(edit.value), edit.count);
         const std::string_view stated{held.data(), held.size()};
         return (is_weaving_file(stated) ? weave_of(stated, standing(document, tokens(place))) : parsed(stated))
             .transform_error([&](Refusal refusal) {
@@ -827,7 +826,7 @@ struct Editor {
     }
 
     auto lanes(const material_edit& edit, const std::string& place) -> std::expected<void, Refusal> {
-        const auto numbers = viewed(static_cast<const double*>(edit.value), edit.count);
+        const auto numbers = borrowed(static_cast<const double*>(edit.value), edit.count);
         glz::generic::object_t held{};
         held["value"] = numbers.size() == 1U ? glz::generic(numbers.front())
                                              : glz::generic(numbers | std::views::transform([](double number) static { return glz::generic(number); }) | std::ranges::to<glz::generic::array_t>());
@@ -858,12 +857,12 @@ struct Editor {
     }
 
     auto surface_names() const -> std::function<std::string(std::uint32_t)> {
-        return
-            [stages = viewed(graph.get().graph.nodes, graph.get().graph.count)](std::uint32_t number) { return number > 0U && number <= stages.size() ? name_in(stages[number - 1U]) : std::string{}; };
+        return [stages = borrowed(graph.get().graph.nodes, graph.get().graph.count)](
+                   std::uint32_t number) { return number > 0U && number <= stages.size() ? name_in(stages[number - 1U]) : std::string{}; };
     }
 
     auto importer(std::function<std::string(std::uint32_t)> surface) const -> Importer {
-        return {.catalog = catalog, .fields = viewed(graph.get().graph.fields, graph.get().graph.field_count), .surface = std::move(surface), .added = added};
+        return {.catalog = catalog, .fields = borrowed(graph.get().graph.fields, graph.get().graph.field_count), .surface = std::move(surface), .added = added};
     }
 
     // --- [STAGES]
@@ -1193,7 +1192,7 @@ auto composed(const Catalog& catalog, const Graph& graph, std::span<const materi
         });
         const auto stride = catalog.record(node.stage).transform([](const Definition& part) static { return part.size; }).value_or(1UZ);
         const auto fill = [&] {
-            const auto bytes = viewed(static_cast<const std::byte*>(node.record), node.size);
+            const auto bytes = borrowed(static_cast<const std::byte*>(node.record), node.size);
             return data::outcomes::traverse(std::views::indices(bytes.size() / stride), [&](std::size_t index) {
                 return reader.step({.stage = node.stage, .record = bytes.subspan(index * stride).data(), .size = stride}, indexed(place, index)).transform([](Step step) static {
                     return std::move(step.record);
@@ -1242,7 +1241,7 @@ auto material_design_read(const material_library* library, const char* text, siz
     -> material_status {
     const auto catalog = catalog_of(*library);
     return opened(catalog, host_of(*library), design, error, [&] {
-        const auto held = viewed(text, size);
+        const auto held = borrowed(text, size);
         const std::string_view stated{held.data(), held.size()};
         const auto woven = [&] {
             return graphics::materials::weave_of(stated, std::nullopt).transform([](glz::generic stage) static {
@@ -1269,7 +1268,7 @@ auto material_design_edit(
     -> material_status {
     return opened(design->catalog, design->host, changed, error, [&] {
         graphics::materials::Editor editor{.catalog = *design->catalog, .graph = design->graph, .document = design->document};
-        return each(viewed(edits, count), [&](const material_edit& edit) { return editor.apply(edit); }).transform([&] { return std::move(editor.document); });
+        return each(borrowed(edits, count), [&](const material_edit& edit) { return editor.apply(edit); }).transform([&] { return std::move(editor.document); });
     });
 }
 
@@ -1296,7 +1295,7 @@ auto material_design_weave_read(const material_design* design, const char* place
 auto material_design_changes_read(const material_design* design, const material_design* other, const char* _Nullable* _Nullable places, size_t capacity) noexcept -> size_t {
     std::vector<std::string> made{};
     graphics::materials::differences(graphics::materials::document_json(design->document), graphics::materials::document_json(other->document), {}, made);
-    std::ranges::transform(made | std::views::take(capacity), viewed(places, std::min(capacity, made.size())).begin(), [&](const std::string& place) { return design->catalog->kept(place); });
+    std::ranges::transform(made | std::views::take(capacity), borrowed(places, std::min(capacity, made.size())).begin(), [&](const std::string& place) { return design->catalog->kept(place); });
     return made.size();
 }
 

@@ -56,7 +56,7 @@
         };
         const Dual<2> reach = surface.reader != 0U ? depth() : Dual<2>();
         worn[index * texels + texel] = reach;
-        const float formed = sunk[index];
+        const float formed = sunk[surface.node];
         const bool strays = metal::any(metal::abs(float3(reach.value - formed, reach.slope)) > formed / float(material_evenness));
         return any || (formed > 0.0F ? strays : (surface.flags & material_reading_fresh) != 0U && reach.value > 0.0F);
     });

@@ -6,16 +6,15 @@
 #import <Foundation/NSGeometry.h>
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <optional>
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
 #include "rhino/arguments.hpp"
-#include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/geometry.h"
 #include "rhino/viewport/displays.hpp"
@@ -155,37 +154,23 @@ auto pointer_contact(
                    ? std::optional{ON_2dPoint{device->x - static_cast<double>(std::min(port.left, port.right)), device->y - static_cast<double>(std::min(port.top, port.bottom))}}
                    : std::nullopt;
     });
-    const auto scale = dpi.or_else([&] { return pipeline.transform(dpi_of); });
-    const auto world = pointer.transform(&Pointer::point);
-    const auto ray = pointer.transform(&Pointer::ray);
+    const auto scale = dpi.or_else([&] { return pipeline.transform(dpi_of); }).value_or(0.0);
     const auto snap = pointer.and_then(&Pointer::snap);
-    const auto pressure = pointer.and_then(&Pointer::pressure);
-    const bool known_scale = scale && ON_IsValidPositiveNumber(*scale);
-    const bool known_world = world && world->IsValid();
-    const bool known_ray = ray && ray->IsValid();
-    const bool known_source = source && source->IsValid();
-    const bool known_pressure = pressure && ON_IsValid(*pressure);
+    const ON_3dPoint world = pointer.transform(&Pointer::point).and_then(valid<ON_3dPoint>).value_or(ON_3dPoint::NanPoint);
+    const ON_Line ray = pointer.transform(&Pointer::ray).and_then(valid<ON_Line>).value_or(ON_Line::NanLine);
     return {
         .viewport = std::bit_cast<rhino_uuid>(viewport.transform(&CRhinoViewport::ViewportId).value_or(ON_nil_uuid)),
-        .device = local.transform([](ON_2dPoint point) { return rhino_vector2d{.x = point.x, .y = point.y}; }).value_or(rhino_vector2d{}),
-        .dpi = known_scale ? *scale : 0.0,
-        .world = known_world ? std::bit_cast<rhino_point>(*world) : rhino_point{},
-        .ray = known_ray ? rhino_line{.from = std::bit_cast<rhino_point>(ray->from), .to = std::bit_cast<rhino_point>(ray->to)} : rhino_line{},
-        .source = known_source ? rhino_vector2d{.x = source->x, .y = source->y} : rhino_vector2d{},
-        .snap = snap ? std::bit_cast<rhino_point>(snap->point) : rhino_point{},
-        .pressure = known_pressure ? *pressure : 0.0,
+        .device = std::bit_cast<rhino_vector2d>(local.value_or(ON_2dPoint::NanPoint)),
+        .dpi = ON_IsValidPositiveNumber(scale) ? scale : 0.0,
+        .world = std::bit_cast<rhino_point>(world),
+        .ray = {.from = std::bit_cast<rhino_point>(ray.from), .to = std::bit_cast<rhino_point>(ray.to)},
+        .source = std::bit_cast<rhino_vector2d>(source.and_then(valid<ON_2dPoint>).value_or(ON_2dPoint::NanPoint)),
+        .snap = std::bit_cast<rhino_point>(snap.transform(&Snap_mark::point).value_or(ON_3dPoint::NanPoint)),
+        .pressure = pointer.and_then(&Pointer::pressure).value_or(std::numeric_limits<double>::quiet_NaN()),
         .viewport_serial = viewport ? viewport->RuntimeSerialNumber() : 0U,
         .snap_mode = snap ? static_cast<std::uint32_t>(snap->mode) : 0U,
         .snap_source = snap ? snap->source : rhino_display_snap_source_geometry,
-        .flags = values::held_flags(std::array{
-            values::Row{.encoded = rhino_display_pointer_flags_device, .decoded = local.has_value()},
-            values::Row{.encoded = rhino_display_pointer_flags_dpi, .decoded = known_scale},
-            values::Row{.encoded = rhino_display_pointer_flags_world, .decoded = known_world},
-            values::Row{.encoded = rhino_display_pointer_flags_ray, .decoded = known_ray},
-            values::Row{.encoded = rhino_display_pointer_flags_source, .decoded = known_source},
-            values::Row{.encoded = rhino_display_pointer_flags_snap, .decoded = snap.has_value()},
-            values::Row{.encoded = rhino_display_pointer_flags_pressure, .decoded = known_pressure}
-        })
+        .reserved = 0U
     };
 }
 

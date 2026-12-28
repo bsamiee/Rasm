@@ -29,10 +29,6 @@ public import SwiftUI
             population: metal_population_parameters(elements: motes.record(at: time, travel: travel, stream: "particle-field"), clusters: .init(), cluster: .init()),
             sprite: population_sprite(
                 wind: population_wind(strength: Float(min(max(turbulence, 0), motes.spacing)), eddy: Float(max(0.001, eddy)), evolution: Float(time * speed / max(0.001, eddy))), softness: 1,
-                additivity: 1, colors: 2))
+                additivity: 1, colors: 2), turn: 0, reserved: 0)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == FluidDust { public static var fluidDust: Self { Self() } }

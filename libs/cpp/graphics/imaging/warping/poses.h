@@ -16,7 +16,8 @@ typedef struct SUBJECT(motion) Warp_shake {
     float tremble PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the motion at the fast rate");
     float coupling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the turn that follows the slow motion to the side, as a body leaning");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height of an octave over the one below it") USUAL(0.3F, 0.7F);
-    uint32_t octaves PARAMETER(parameter_unit_one, 1, drift_most_layers, "Layers of motion, each twice as fast as the one before");
+    float lacunarity PARAMETER(parameter_unit_one, 1.0F, 8.0F, "Rate of an octave over the one below it, rounded to 2^-16. 2 trembles evenly, more in bursts") USUAL(1.5F, 4.0F);
+    uint32_t octaves PARAMETER(parameter_unit_one, 1, drift_most_layers, "Layers of motion");
     uint32_t seed;
 } Warp_shake;
 
@@ -29,7 +30,7 @@ typedef struct Warp_pinned {
     uint32_t fits MEANING("1 where both outlines are convex, and 0 where no such view exists. Outlines that go round opposite ways show the picture from behind");
 } Warp_pinned;
 
-static_assert(sizeof(Warp_shake) == 44U && alignof(Warp_shake) == 4U);
+static_assert(sizeof(Warp_shake) == 48U && alignof(Warp_shake) == 4U);
 static_assert(sizeof(Warp_corners) == 32U && sizeof(Warp_pinned) == 68U && alignof(Warp_pinned) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -45,34 +46,28 @@ static inline float warp_blended(const float first, const float second, const fl
 }
 
 static inline float warp_shaken(const Warp_shake shake, const uint32_t lane, const float rate, const double seconds) {
-    return drift_layered(mixed_word(mixed_word(shake.seed) ^ lane), drift_place(seconds, rate), shake.octaves, shake.roughness);
+    return drift_layered(mixed_word(mixed_word(shake.seed) ^ lane), drift_place(seconds, rate), shake.octaves, shake.roughness, shake.lacunarity);
 }
 
 static inline float warp_trembled(const Warp_shake shake, const uint32_t lane, const double seconds) {
     return warp_blended(warp_shaken(shake, lane, shake.sway, seconds), warp_shaken(shake, lane + 4U, shake.tremor, seconds), shake.tremble);
 }
 
-MEANING("Way the picture moves at a time, right and down in short sides, then the cosine and sine of its turn over its size") static inline packed_float4 warp_shake_pose(
-    const Warp_shake shake, const double seconds) {
+MEANING("Takes a pixel of the shaken picture to the still one, so many seconds in") static inline metal_packed_float4x4 warp_shake_at(
+    const Warp_shake shake, const double seconds, const packed_float2 extent) {
+    const float side = __builtin_fminf(extent.x, extent.y);
+    const float right = 0.5F * extent.x + side * shake.amplitude.x * warp_trembled(shake, 0U, seconds);
+    const float down = 0.5F * extent.y + side * shake.amplitude.y * warp_trembled(shake, 1U, seconds);
     const float angle = shake.rotation * warp_blended(warp_trembled(shake, 2U, seconds), warp_shaken(shake, 0U, shake.sway, seconds), shake.coupling);
     const float scale = __builtin_exp2f(-shake.zoom * warp_trembled(shake, 3U, seconds));
-    const packed_float4 pose = {
-        shake.amplitude.x * warp_trembled(shake, 0U, seconds), shake.amplitude.y * warp_trembled(shake, 1U, seconds), scale * __builtin_cosf(angle), scale * __builtin_sinf(angle)
-    };
-    return pose;
-}
-
-static inline metal_packed_float4x4 warp_shake_at(const Warp_shake shake, const double seconds, const packed_float2 extent) {
-    const packed_float4 pose = warp_shake_pose(shake, seconds);
-    const float side = __builtin_fminf(extent.x, extent.y);
-    const packed_float2 middle = {0.5F * extent.x, 0.5F * extent.y};
-    const packed_float2 moved = {middle.x + side * pose.x, middle.y + side * pose.y};
+    const float cosine = scale * __builtin_cosf(angle);
+    const float sine = scale * __builtin_sinf(angle);
     const metal_packed_float4x4 matrix = {
         .rows = {
-            {pose.z, pose.w, 0.0F, 0.0F},
-            {-pose.w, pose.z, 0.0F, 0.0F},
+            {cosine, sine, 0.0F, 0.0F},
+            {-sine, cosine, 0.0F, 0.0F},
             {0.0F, 0.0F, 1.0F, 0.0F},
-            {middle.x - pose.z * moved.x + pose.w * moved.y, middle.y - pose.w * moved.x - pose.z * moved.y, 0.0F, 1.0F}
+            {0.5F * extent.x - cosine * right + sine * down, 0.5F * extent.y - sine * right - cosine * down, 0.0F, 1.0F}
         }
     };
     return matrix;
@@ -87,16 +82,11 @@ typedef struct Warp_row {
 } Warp_row;
 
 typedef struct Warp_outline {
-    Warp_row across MEANING("Images of the unit square's axes and origin, for row vectors");
-    Warp_row down;
-    Warp_row origin;
-    double turn MEANING("1 where the corners go around to the right, -1 to the left, 0 where they fold or meet");
+    double first MEANING("Turn at each corner, above 0 to the right. Together they are the shape of the outline as any lens sees it");
+    double second;
+    double third;
+    double fourth;
 } Warp_outline;
-
-static inline Warp_row warp_crossed(const Warp_row first, const Warp_row second) {
-    const Warp_row crossed = {first.y * second.w - first.w * second.y, first.w * second.x - first.x * second.w, first.x * second.y - first.y * second.x};
-    return crossed;
-}
 
 static inline double warp_corner_turn(const packed_float2 before, const packed_float2 at, const packed_float2 after) {
     return ((double)at.x - (double)before.x) * ((double)after.y - (double)at.y) - ((double)at.y - (double)before.y) * ((double)after.x - (double)at.x);
@@ -107,59 +97,42 @@ static inline Warp_outline warp_outline(const Warp_corners corners) {
     const packed_float2 second = corners.places[1];
     const packed_float2 third = corners.places[2];
     const packed_float2 fourth = corners.places[3];
-    const double top = warp_corner_turn(fourth, first, second);
-    const double right = warp_corner_turn(first, second, third);
-    const double bottom = warp_corner_turn(second, third, fourth);
-    const double left = warp_corner_turn(third, fourth, first);
-    const double across_x = (double)second.x - (double)third.x;
-    const double across_y = (double)second.y - (double)third.y;
-    const double down_x = (double)fourth.x - (double)third.x;
-    const double down_y = (double)fourth.y - (double)third.y;
-    const double rest_x = (double)first.x - (double)fourth.x - across_x;
-    const double rest_y = (double)first.y - (double)fourth.y - across_y;
-    const double area = across_x * down_y - down_x * across_y;
-    const double near_across = (rest_x * down_y - down_x * rest_y) / area;
-    const double near_down = (across_x * rest_y - rest_x * across_y) / area;
-    const Warp_outline outline = {
-        .across = {(double)second.x * (1.0 + near_across) - (double)first.x, (double)second.y * (1.0 + near_across) - (double)first.y, near_across},
-        .down = {(double)fourth.x * (1.0 + near_down) - (double)first.x, (double)fourth.y * (1.0 + near_down) - (double)first.y, near_down},
-        .origin = {(double)first.x, (double)first.y, 1.0},
-        .turn = top > 0.0 && right > 0.0 && bottom > 0.0 && left > 0.0   ? 1.0
-                : top < 0.0 && right < 0.0 && bottom < 0.0 && left < 0.0 ? -1.0
-                                                                         : 0.0
-    };
+    const Warp_outline outline = {warp_corner_turn(fourth, first, second), warp_corner_turn(first, second, third), warp_corner_turn(second, third, fourth), warp_corner_turn(third, fourth, first)};
     return outline;
 }
 
-static inline Warp_row warp_joined(const Warp_outline outline, const double across, const double down, const double origin) {
-    const Warp_row joined = {
-        across * outline.across.x + down * outline.down.x + origin * outline.origin.x,
-        across * outline.across.y + down * outline.down.y + origin * outline.origin.y,
-        across * outline.across.w + down * outline.down.w + origin * outline.origin.w
+static inline bool warp_convex(const Warp_outline outline) {
+    return (outline.first > 0.0 && outline.second > 0.0 && outline.third > 0.0 && outline.fourth > 0.0) || (outline.first < 0.0 && outline.second < 0.0 && outline.third < 0.0 && outline.fourth < 0.0);
+}
+
+static inline Warp_row warp_edge_line(const packed_float2 from, const packed_float2 to, const double weight) {
+    const Warp_row line = {weight * ((double)from.y - (double)to.y), weight * ((double)to.x - (double)from.x), weight * ((double)from.x * (double)to.y - (double)from.y * (double)to.x)};
+    return line;
+}
+
+static inline packed_float4 warp_corner_sum(const double first, const double second, const double third, const Warp_corners to) {
+    const packed_float2 a = to.places[0];
+    const packed_float2 b = to.places[1];
+    const packed_float2 c = to.places[2];
+    const packed_float4 sum = {
+        (float)(first * (double)a.x + second * (double)b.x + third * (double)c.x), (float)(first * (double)a.y + second * (double)b.y + third * (double)c.y), 0.0F, (float)(first + second + third)
     };
-    return joined;
+    return sum;
 }
 
 static inline Warp_pinned warp_pinned(const Warp_corners from, const Warp_corners to) {
-    const Warp_outline first = warp_outline(from);
-    const Warp_outline second = warp_outline(to);
-    const Warp_row across = warp_crossed(first.down, first.origin);
-    const Warp_row down = warp_crossed(first.origin, first.across);
-    const Warp_row origin = warp_crossed(first.across, first.down);
-    const Warp_row x = warp_joined(second, across.x, down.x, origin.x);
-    const Warp_row y = warp_joined(second, across.y, down.y, origin.y);
-    const Warp_row w = warp_joined(second, across.w, down.w, origin.w);
-    const packed_float2 corner = from.places[0];
-    const double depth = (double)corner.x * x.w + (double)corner.y * y.w + w.w;
-    const double scale = depth != 0.0 ? 1.0 / depth : 0.0;
+    const Warp_outline held = warp_outline(from);
+    const Warp_outline shown = warp_outline(to);
+    const double nearest = held.third / (shown.third * held.second);
+    const packed_float2 first = from.places[0];
+    const packed_float2 second = from.places[1];
+    const packed_float2 third = from.places[2];
+    const Warp_row a = warp_edge_line(second, third, 1.0 / held.second);
+    const Warp_row b = warp_edge_line(third, first, nearest * shown.fourth / held.fourth);
+    const Warp_row c = warp_edge_line(first, second, nearest * shown.first / held.first);
     const Warp_pinned pinned = {
-        .matrix =
-            {.rows =
-                    {{(float)(scale * x.x), (float)(scale * x.y), 0.0F, (float)(scale * x.w)},
-                        {(float)(scale * y.x), (float)(scale * y.y), 0.0F, (float)(scale * y.w)},
-                        {0.0F, 0.0F, 1.0F, 0.0F},
-                        {(float)(scale * w.x), (float)(scale * w.y), 0.0F, (float)(scale * w.w)}}},
-        .fits = first.turn * second.turn != 0.0 ? 1U : 0U
+        .matrix = {.rows = {warp_corner_sum(a.x, b.x, c.x, to), warp_corner_sum(a.y, b.y, c.y, to), {0.0F, 0.0F, 1.0F, 0.0F}, warp_corner_sum(a.w, b.w, c.w, to)}},
+        .fits = warp_convex(held) && warp_convex(shown) ? 1U : 0U
     };
     return pinned;
 }

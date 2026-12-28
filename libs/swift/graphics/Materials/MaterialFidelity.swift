@@ -60,14 +60,14 @@ public struct MaterialDelivery: Sendable {
 struct MaterialFindings: Sendable {
     private static let weights: [material_property: (weight: material_property, lane: Int, isAlways: Bool)] = [
         .conductor: (.conductor, 3, true), .edge_tint: (.conductor, 3, false), .conductor_weight: (.conductor, 3, false), .haze: (.haze, 3, true), .haze_roughness: (.haze, 3, true),
-        .haze_anisotropy: (.haze, 3, false), .transmission: (.transmission, 3, true), .transmission_depth: (.transmission, 3, false), .scattering: (.transmission, 3, false),
+        .haze_anisotropy: (.haze, 3, false), .haze_within: (.haze, 3, false), .transmission: (.transmission, 3, true), .transmission_depth: (.transmission, 3, false), .scattering: (.transmission, 3, false),
         .transmission_scatter_anisotropy: (.transmission, 3, false), .dispersion: (.transmission, 3, false), .thickness: (.transmission, 3, true), .subsurface: (.subsurface, 3, true),
         .subsurface_radius: (.subsurface, 3, false), .subsurface_scatter_anisotropy: (.subsurface, 3, false), .coat: (.coat, 3, true), .coat_roughness: (.coat, 3, true), .coat_ior: (.coat, 3, true),
         .coat_darkening: (.coat, 3, true), .coat_anisotropy: (.coat, 3, false), .coat_thickness: (.coat, 3, false), .coat_slope: (.coat, 3, false), .coat_slope_variance: (.coat, 3, false),
         .coat_slope_covariance: (.coat, 3, false), .fuzz: (.fuzz, 3, true), .fuzz_roughness: (.fuzz, 3, true), .fuzz_lean: (.fuzz, 3, false),
         .thin_film_thickness: (.thin_film_weight, 0, true), .thin_film_ior: (.thin_film_weight, 0, true), .emission: (.emission, 3, true), .glint_roughness: (.glint_density, 0, false),
         .coarse_glint_density: (.glint_density, 0, false), .coarse_glint_roughness: (.coarse_glint_density, 0, false), .coarse_glint_share: (.coarse_glint_density, 0, false),
-        .fluorescence: (.fluorescence, 3, true), .fluorescence_band: (.fluorescence, 3, true)
+        .fluorescence: (.fluorescence, 3, true), .fluorescence_band: (.fluorescence, 3, true), .wall: (.wall_depth, 0, false), .wall_share: (.wall_depth, 0, false)
     ]
 
     let channels: [material_property: MaterialLibrary.Channel]

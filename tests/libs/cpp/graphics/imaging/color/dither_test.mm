@@ -15,7 +15,6 @@
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/imaging/color/blue_noise.h"
 #include "graphics/imaging/color/dither.h"
 }
 

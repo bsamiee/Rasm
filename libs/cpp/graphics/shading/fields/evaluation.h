@@ -335,7 +335,7 @@ struct Scatter_fields {
 
     auto at(const float2 place) const -> Field_site { return with<&Field_site::point>(middle, middle.point + axes * place); }
 
-    [[gnu::always_inline]] auto operator()(const thread metal_scatter_parameters& scatter, const float2 place) const -> Scatter_numbers {
+    [[gnu::always_inline]] auto operator()(const metal_scatter_parameters& scatter, const float2 place) const -> Scatter_numbers {
         static_assert(__builtin_offsetof(metal_scatter_parameters, attractor) == 3U * sizeof(float));
         const float4 plain(scatter.density, scatter.size, scatter.gain, scatter.attractor);
         const float4 found = fields_followed(chain, types, at(place), host, plain, field_reach_element, first);

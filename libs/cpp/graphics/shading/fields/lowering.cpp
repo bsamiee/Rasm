@@ -126,7 +126,7 @@ constexpr auto member(field_member_kind kind, std::size_t offset, std::size_t si
 }
 
 constexpr std::array time_members{member(field_member_kind_field, offsetof(field_time, clock))};
-constexpr std::array ramp_members{member(field_member_kind_basis, offsetof(field_ramp, basis))};
+constexpr std::array ramp_members{member(field_member_kind_field, offsetof(field_ramp, along)), member(field_member_kind_basis, offsetof(field_ramp, basis))};
 constexpr std::array combination_members{
     member(field_member_kind_field, offsetof(field_combination, first)),
     member(field_member_kind_field, offsetof(field_combination, second)),

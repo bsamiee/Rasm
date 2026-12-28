@@ -19,6 +19,7 @@ struct Listed_unit {
     float projection;
     float depth;
     float piece_depth;
+    float standing MEANING("Place within its batch from 0 to 1");
 };
 
 struct Unit_rows {
@@ -46,6 +47,7 @@ struct Unit_rows {
                 .projection = unit.projection,
                 .depth = unit.depth,
                 .piece_depth = unit.piece_depth,
+                .standing = unit.standing - 0.5F,
                 .stock = stock
             };
             each(Steps<material_cell_corners>(count), [&](const uint index) { corners[first + index] = corner(index); });
@@ -87,8 +89,7 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
     const constant material_unit_search& search,
     const Search_frame frame,
     const Unit_rows rows) -> void {
-    const Unit_module grid = laid.module(period);
-    const Set_out_wall set = laid.set_out(wall, grid.bond);
+    const Set_out_wall set = laid.set_out(wall, laid.bond.module(laid.sides(), laid.joint, period));
     const float3 start(laid.start(wall), 0.0F);
     const auto seen = [&](const float3 held) { return float2(held[frame.lanes.x], held[frame.lanes.y]); };
     const auto cornered = [&](const float2 squares) {
@@ -106,19 +107,20 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
             const uint inward = 3U - search.across - search.up;
             const float2 face = whole.zw - whole.xy;
             const bool level = face.x >= face.y;
-            const Unit_draw drawn = laid.drawn(unit, set.choices, object, grid.tile);
+            const Unit_draw drawn = laid.drawn(unit, set.choices, object, 0U, metal::select(float2(0.0F), set.module.period, set.module.closed > 0.0F));
             rows.write(search,
                 laid.sides(unit.size),
                 {0.5F * (whole.xy + whole.zw),
                     level ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F),
                     level ? face : face.yx,
                     drawn.element,
-                    unit.kind,
+                    row_at(laid.bond.kinds, unit.kind).name,
                     drawn.lot,
                     int3(unit.address),
                     unit.projection,
                     unit.whole.high[inward] - unit.whole.low[inward],
-                    unit.piece.high[inward] - unit.piece.low[inward]},
+                    unit.piece.high[inward] - unit.piece.low[inward],
+                    drawn.standing},
                 piece,
                 whole,
                 uint4(unit.low_joints[frame.lanes.x], unit.low_joints[frame.lanes.y], unit.high_joints[frame.lanes.x], unit.high_joints[frame.lanes.y]));
@@ -144,7 +146,7 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
     const Unit_module grid = laid.module(period);
     const float2 middle = grid.tile.stated * (frame.low + (float2(frame.square) + 0.5F) * frame.cell - start);
     const float margin = 0.5F * metal::max(frame.cell.x, frame.cell.y) * metal::max(metal::length(grid.tile.stated[0]), metal::length(grid.tile.stated[1]));
-    const Unit_layout<Unit_distortion> layout{laid, grid, {float3(middle, 0.0F), float3(0.0F), float3(0.0F)}, margin, {}, {}, object, start};
+    const Unit_layout<Unit_distortion> layout{laid, grid, {float3(middle, 0.0F), float3(0.0F), float3(0.0F)}, margin, {}, {}, object, 0U, start};
     const float2 scale(metal::length(grid.tile.laid[0]), metal::length(grid.tile.laid[1]));
     const auto set = [&](const float2 place) { return start + grid.tile.laid * place; };
 
@@ -173,12 +175,13 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
                             place.axis,
                             2.0F * (level ? half_extent * scale : (half_extent * scale).yx),
                             own.element,
-                            layout.numbered(place.kind) + 1U,
+                            own.kind,
                             own.lot,
                             int3(int2(metal::floor(place.middle / layout.grid.pitch)), 0),
                             place.rise,
                             laid.sides().z,
-                            laid.sides().z},
+                            laid.sides().z,
+                            own.standing},
                         4U,
                         corner);
                 };
@@ -222,12 +225,13 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
                             place.axis,
                             layout.spanned(metal::transpose(rotation(place.axis)), (2.0F * place.half_extent - float2(laid.joint)) * scale),
                             own.element,
-                            layout.numbered(place.kind) + 1U,
+                            own.kind,
                             own.lot,
                             int3(int2(metal::floor(place.middle / layout.grid.pitch)), 0),
                             place.rise,
                             laid.sides().z,
-                            laid.sides().z},
+                            laid.sides().z,
+                            own.standing},
                         part.count,
                         finished);
                 };
@@ -299,9 +303,6 @@ MATERIAL_STAGE(material_shade_variation);
     };
     const float2 cell = fold(Steps<material_cell_corners>(), float2(side), reached);
     const float3 largest = laid.bonded() ? float3(side) : float3(2.0F * metal::max(cell.x, cell.y));
-    const auto wider = [&](const uint index, const float held) { return metal::max3(held, laid.joints.first[index].width, laid.joints.first[index].most); };
-    const float plain = metal::max(laid.joint.x, laid.joint.y) * (1.0F + site.stretch);
-    const float widest = laid.bonded() ? fold(Steps<field_rows_limit>(laid.joints.count), 0.0F, wider) : plain;
     measure = material_unit_measure{
         listing_of(laid, wall),
         float3(laid.pitch(), laid.sides().z),
@@ -309,7 +310,7 @@ MATERIAL_STAGE(material_shade_variation);
         metal::select(float3(-INFINITY, -INFINITY, 0.0F), float3(wall.low), ended),
         metal::select(float3(INFINITY), float3(wall.high), ended),
         metal::select(repeat_of(laid), float2(site.tile), float2(site.tile) > 0.0F),
-        widest
+        laid.widest() * (1.0F + site.stretch)
     };
 }
 

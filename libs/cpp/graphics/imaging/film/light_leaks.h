@@ -36,7 +36,7 @@ typedef struct SUBJECT(light) Light_leak {
 #endif
 } Light_leak;
 
-static_assert(sizeof(Light_leak) == 136U && alignof(Light_leak) == 4U);
+static_assert(sizeof(Light_leak) == 148U && alignof(Light_leak) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

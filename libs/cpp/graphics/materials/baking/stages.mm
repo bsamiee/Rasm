@@ -24,7 +24,6 @@ using graphics::scheduling::Digest;
 using graphics::scheduling::filled;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
-using graphics::scheduling::viewed;
 
 namespace graphics::materials {
 
@@ -46,7 +45,7 @@ auto rounded(double value) -> double {
 auto workload_of(const Catalog& catalog, const Node& node, float texel) -> std::uint64_t {
     const auto add = [](Digest held, double value) static { return held.add(std::bit_cast<std::uint64_t>(value)); };
     const auto answered_by = [&](Digest held, const field_response& response) {
-        return std::ranges::fold_left(viewed(response.knots.first, response.knots.count), add(held, response.knots.count), [&](Digest sum, const field_knot& knot) {
+        return std::ranges::fold_left(data::outcomes::borrowed(response.knots.first, response.knots.count), add(held, response.knots.count), [&](Digest sum, const field_knot& knot) {
             return std::ranges::fold_left(
                 std::array{knot.value.x, knot.value.y, knot.value.z, knot.value.w}, sum, [&](Digest total, float lane) { return add(total, rounded(static_cast<double>(lane))); });
         });
@@ -71,7 +70,7 @@ auto workload_of(const Catalog& catalog, const Node& node, float texel) -> std::
             const auto rows = [&] {
                 const auto list = got<field_knot_rows>(own);
                 const void* const first = list.first;
-                return entries(add(sum, list.count), viewed(static_cast<const std::byte*>(first), list.count * part->size), list.count);
+                return entries(add(sum, list.count), data::outcomes::borrowed(static_cast<const std::byte*>(first), list.count * part->size), list.count);
             };
             switch (parameter.kind) {
             case material_parameter_kind_number:
@@ -183,6 +182,8 @@ struct Stages::Tile_run {
         });
     }
 
+    auto sunk(const Forming_step& step) const -> float { return step.worn == 0U && plan.shown != 0U ? stages.sunk_[step.node] : 0.0F; }
+
     auto below(const Forming_step& step) const -> Material_history {
         return {
             .kept = 0U,
@@ -195,7 +196,7 @@ struct Stages::Tile_run {
             .risen = 0U,
             .level = 0U,
             .second_level = 0U,
-            .sunk = step.worn == 0U ? stages.sunk_[step.node] : 0.0F,
+            .sunk = sunk(step),
             .spanned = 0.0F
         };
     }
@@ -245,8 +246,7 @@ struct Stages::Tile_run {
         const auto before = std::size_t{stages.program->surfaces.nodes[step.node].before};
         const auto value = [&](std::size_t surface) { return surface == before ? step.met() : step.named[static_cast<std::size_t>(std::ranges::find(named, surface) - named.begin())]; };
         const bool follows = stated.before == before;
-        const bool sinks = step.worn == 0U && stages.sunk_[step.node] > 0.0F;
-        std::vector wanted{value(stated.before), follows ? step.worn : 0U, follows && (sinks || exposes(step)) ? step.node + 1U : 0U};
+        std::vector wanted{value(stated.before), follows ? step.worn : 0U, follows && (sunk(step) > 0.0F || exposes(step)) ? step.node + 1U : 0U};
         wanted.append_range(stated.surfaces | std::views::transform(value));
         const auto run = [&](std::size_t) {
             const auto survey = stages.surveys.behind(evaluation);
@@ -321,19 +321,11 @@ struct Stages::Tile_run {
         surround(step, surveyed(&Stage_surveys::output, step.node + 1U), nil, after);
     }
 
-    auto sunk_in(const Forming_step& depths) const -> std::vector<float> {
-        std::vector<float> sunk(depths.count);
-        std::ranges::for_each(
-            plan.steps | std::views::filter([](const Forming_step& step) static { return step.worn != 0U; }), [&](const Forming_step& step) { sunk[step.worn - 1U] = stages.sunk_[step.node]; });
-        return sunk;
-    }
-
     auto read_depths(const Forming_step& step) const -> void {
         auto reading = Recorder::pass({.name = "material_depths"}, tile, {}, {{3U, depths()}, {4U, worn()}, {5U, reached()}, {6U, losses()}}, region());
         bind(reading, 0U, filled(stages.readings_[count]).transform([&](id<MTLBuffer> found) { return Range{.buffer = found, .offset = step.first * sizeof(Material_reading)}; }));
-        const auto sunk = sunk_in(step);
         reading.arguments.push_back({.slot = 1U, .value = bytes(static_cast<std::uint32_t>(step.count))});
-        reading.arguments.push_back({.slot = 7U, .value = std::as_bytes(std::span{sunk}) | std::ranges::to<std::vector>()});
+        reading.arguments.push_back({.slot = 7U, .value = std::as_bytes(std::span{stages.sunk_}) | std::ranges::to<std::vector>()});
         recorder.enqueue(reading);
     }
 
@@ -501,7 +493,7 @@ auto Stages::keep_before(std::size_t unchanged) -> void {
 }
 
 auto Stages::inherit(std::vector<float> depths, std::size_t unchanged) -> void {
-    const bool lost = !plans_.back().shows_once() && std::ranges::any_of(depths, [](float depth) static { return depth > 0.0F; });
+    const bool lost = plans_.back().shown == 0U && std::ranges::any_of(depths, [](float depth) static { return depth > 0.0F; });
     std::ranges::for_each(kept_ | std::views::filter([=](const Surface_cut&) { return lost; }), [](Surface_cut& cut) static { cut.tiles.clear(); });
     std::ranges::fill(sunk_, 0.0F);
     std::ranges::copy(depths | std::views::take(lost ? 0U : std::min({unchanged, depths.size(), sunk_.size()})), sunk_.begin());
@@ -519,32 +511,31 @@ auto Stages::follow(const Stages& first, std::size_t unchanged) -> void {
 
 auto Stages::samples() const -> bool {
     constexpr auto worth = 16.0;
-    return !sampled_ && !points && plans_.back().shows_once() && recorder.domain.all().texels() >= worth * Window{.size = sample_size}.texels();
+    return !sampled_ && !points && plans_.back().shown != 0U && recorder.domain.all().texels() >= worth * Window{.size = sample_size}.texels();
 }
 
 auto Stages::sample() -> void {
-    const auto& plan = plans_.back();
+    const auto shown = plans_.back().shown;
     const auto& extent = recorder.domain.extent;
     const auto across = static_cast<std::uint32_t>(std::min({sample_size.x, std::int64_t{side}, extent.x, extent.y}));
     const Tile middle{.first = {.x = (static_cast<std::uint32_t>(extent.x) - across) / 2U, .y = (static_cast<std::uint32_t>(extent.y) - across) / 2U}, .width = across, .height = across};
     std::ranges::fill(sunk_, 0.0F);
-    const id<MTLBuffer> found = recorder.storing.copy(std::vector(plan.rows, Sampled_depth{.least = std::numeric_limits<float>::infinity()}));
+    const id<MTLBuffer> found = recorder.storing.copy(std::vector(plans_[shown].rows, Sampled_depth{.least = std::numeric_limits<float>::infinity()}));
     depths_ = found;
-    form(middle, {}, plans_.size() - 1U);
-    Tile_run{.stages = *this, .tile = middle, .continued = {}, .count = plans_.size() - 1U}.read_sample(found);
+    form(middle, {}, shown);
+    Tile_run{.stages = *this, .tile = middle, .continued = {}, .count = shown}.read_sample(found);
 }
 
 auto Stages::learn() -> void {
-    const auto& plan = plans_.back();
-    const auto shown = plan.steps | std::views::filter([](const Forming_step& step) static { return step.worn != 0U; }) | std::ranges::to<std::vector>();
-    const std::span found{static_cast<const Sampled_depth*>(depths_.contents), plan.rows};
-    const auto strays = [&](const Forming_step& step) {
-        const auto& own = found[step.worn - 1U];
-        const auto differs = [&](const Forming_step& other) { return other.node == step.node && std::is_neq(found[other.worn - 1U].least <=> own.least); };
-        return own.least > 0.0F && (own.risen > own.least / static_cast<float>(material_evenness) || std::ranges::any_of(shown, differs));
+    const auto& readings = plans_[plans_.back().shown].readings;
+    const auto found = std::views::zip(readings, std::span{static_cast<const Sampled_depth*>(depths_.contents), readings.size()});
+    const auto strays = [&](const auto& row) {
+        const auto& [surface, own] = row;
+        const auto differs = [&](const auto& other) { return std::get<0>(other).node == surface.node && std::is_neq(std::get<1>(other).least <=> own.least); };
+        return own.least > 0.0F && (own.risen > own.least / static_cast<float>(material_evenness) || std::ranges::any_of(found, differs));
     };
-    const bool even = std::ranges::none_of(shown, strays);
-    std::ranges::for_each(shown | std::views::take(even ? shown.size() : 0U), [&](const Forming_step& step) { sunk_[step.node] = found[step.worn - 1U].least; });
+    const bool even = std::ranges::none_of(found, strays);
+    std::ranges::for_each(found | std::views::take(even ? readings.size() : 0U), [this](const auto& row) { sunk_[std::get<0>(row).node] = std::get<1>(row).least; });
     scratch_.erase("risen");
     depths_ = nil;
     sampled_ = true;

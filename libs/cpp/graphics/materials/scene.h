@@ -77,7 +77,9 @@ typedef struct SUBJECT(form) material_shape {
     uint32_t cells MEANING("Cells along the longer side of the relief, 0 for one on each texel up to 1,024");
     packed_float2 origin PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Corner of the form on the maps");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Part of the surface the form shows, running right and down as seen from outside. 0 for the extent of the maps");
-    float thickness PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Depth of the body behind a plane, 0 for a sheet. Spheres and cubes are full, given positions a sheet") USUAL(0.0F, 0.1F);
+    float thickness PARAMETER(
+        parameter_unit_meter, 0.0F, INFINITY, "Depth of the body behind a plane, 0 for a sheet, whose glass is as thick as its material states. Spheres and cubes are full, given positions a sheet")
+        USUAL(0.0F, 0.1F);
     float rounding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of a cube's edges as a share of half its side, 0 for 0.1") USUAL(0.02F, 0.3F);
     packed_float3 center MEANING("Where the middle of a form, or the origin of a mesh, stands in the scene, in meters");
     metal_packed_quaternion turn MEANING("Rotation about that place, all 0 for none");

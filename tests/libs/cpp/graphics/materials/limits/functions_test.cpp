@@ -15,9 +15,11 @@
 #include <numeric>
 #include <random>
 #include <ranges>
+#include <span>
 #include <string_view>
 
 #include "functions.hpp"
+#include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -38,7 +40,7 @@ auto surface(const std::uint32_t seed) -> functions::Surface {
     std::minstd_rand draws{seed};
     const auto drawn = [&](const float least, const float most) { return std::uniform_real_distribution<float>{least, most}(draws); };
     functions::Surface held{};
-    std::ranges::generate(held.lanes, [&] { return drawn(0.05F, 1.0F); });
+    std::ranges::generate(std::span{held.lanes}.first(offsetof(metal_surface_properties, reserved) / sizeof(float)), [&] { return drawn(0.05F, 1.0F); });
     std::ranges::for_each(indices_of_refraction, [&](const std::size_t lane) { held.lanes[lane] = drawn(1.2F, 2.5F); });
     std::ranges::for_each(moments, [&](const std::size_t lane) { held.lanes[lane] = drawn(-0.6F, 0.6F); });
     held.lanes[roughness] = drawn(0.05F, 0.7F);
@@ -273,7 +275,7 @@ TEST_CASE("a fold draws the sheet in by the length its slopes take up", "[foldin
     constexpr std::array fold{functions::Crease{.from = {0.0F, 0.0F}, .to = {0.0F, 1.0F}, .angle = 0.4F}};
     const auto at = [&](const float across) { return functions::folded(fold, 0.01F, {across, 0.3F}, texel); };
     const auto taken = std::ranges::fold_left(std::views::iota(-10000, 10000), 0.0, [&](const double sum, const int step) {
-        const double slope = at((static_cast<float>(step) + 0.5F) * texel).slope[0];
+        const auto slope = static_cast<double>(at((static_cast<float>(step) + 0.5F) * texel).slope[0]);
         return sum + 0.5 * slope * slope * static_cast<double>(texel);
     });
     CHECK_THAT(taken, Catch::Matchers::WithinRel(2.0e-4, 0.02));

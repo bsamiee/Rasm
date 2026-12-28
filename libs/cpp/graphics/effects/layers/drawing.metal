@@ -8,6 +8,7 @@
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/textures.h"
 #include "ink.h"
 #include "interface.h"
 #include "tube.h"
@@ -24,10 +25,20 @@ struct Placed_layer {
     metal::texture2d<float> picture;
     float4 rectangle;
     float share;
+    float pixel;
 
     auto sample(const float2 at) const -> float4 {
-        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        return share > 0.0F ? share * picture.sample(linear, (at - rectangle.xy) / rectangle.zw) : float4(0.0F);
+        const auto shown = [&] {
+            constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+            const float2 place = (at - rectangle.xy) / rectangle.zw;
+            const float2 size = float2(texture_extent(picture));
+            const float2 texels = pixel * size / rectangle.zw;
+            const auto gathered = [&] {
+                return anisotropic(picture, place * size, metal::float2x2(float2(texels.x, 0.0F), float2(0.0F, texels.y)), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
+            };
+            return metal::all(texels <= 1.0F) ? picture.sample(linear, place) : gathered();
+        };
+        return share > 0.0F ? share * shown() : float4(0.0F);
     }
 };
 
@@ -50,7 +61,6 @@ INSTANTIATE_EFFECT(effect_layer_bleed);
 INSTANTIATE_EFFECT(effect_background_points);
 INSTANTIATE_EFFECT(effect_background_ornament);
 INSTANTIATE_EFFECT(imaging_density_picture);
-INSTANTIATE_EFFECT(imaging_ornament_picture);
 INSTANTIATE_EFFECT(effect_background_studio);
 INSTANTIATE_EFFECT(effect_background_curtains);
 INSTANTIATE_EFFECT(effect_background_silk);
@@ -92,6 +102,6 @@ INSTANTIATE_EFFECT(effect_spotlight);
     const effect_layer_body body = *record;
     const Site site{group.rectangle, in.point, canvas.pixel, canvas.encoding, image, float4(0.0F), colors + group.first_color, step_after<effect_layer_body>(record)};
     const auto held = [&] { return edge_of(body.outline, site, site.items<effect_layer_region>(), body.regions).contour.area(float2(site.pixel)); };
-    const Placed_layer layer{picture, group.rectangle, metal::is_null_texture(picture) ? 0.0F : held()};
+    const Placed_layer layer{picture, group.rectangle, metal::is_null_texture(picture) ? 0.0F : held(), canvas.pixel};
     return group.opacity * stored(site, drawn(body, layered(site, layer)));
 }

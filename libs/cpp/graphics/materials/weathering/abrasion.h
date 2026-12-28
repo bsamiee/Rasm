@@ -116,7 +116,8 @@ struct Splintered_border {
 
     const material_tool_marks tool = pass.tool;
     const Tool_contact met = with<&Tool_contact::relief>(contact, relief);
-    const Tool_reach reach = tool.reached(met, tool.path(held.site, field, held.period), load, held.site);
+    const Tool_path path = tool.path(held, held.site, held.period, field);
+    const Tool_reach reach = tool.reached(met, path, load, held.site);
     const Dual<2> cut = (relief.height - reach.face()).without_unresolved_variance();
     const float depth = safe_div(cut.value, reach.plane.reached);
     const float scoring = -tool.grit.scored().depth;
@@ -133,7 +134,7 @@ struct Splintered_border {
     const float2 torn(metal::max(splinter.x - cut.value * tool.share, 0.0F), splinter.y);
     const float2 tearing(0.5F * grain_width(tool.grit.mesh), pass.tearing);
     return {
-        .relief = tool.left(met, reach, reach.face() + reach.burr),
+        .relief = tool.left(met, path, reach, reach.face() + reach.burr),
         .loss = loss + cut * tool.share,
         .renewed = metal::mix(renewed, 1.0F, made),
         .scattered = matte,
@@ -186,7 +187,8 @@ struct Splintered_border {
         const float lobe = variance_roughness(safe_div(matte * skin_variance + mirror * crossed * roughness_variance(core), broad, skin_variance));
         const float pale = crushed / renewed;
         const float bare = 1.0F - surface.coat.a;
-        const bool dull = broad > mirrorless;
+        const bool flashing = surface.haze.a * surface.haze_within > 0.0F;
+        const bool dull = flashing || broad > mirrorless;
         const auto scratched = [&](const float4 color) { return float4(metal::mix(color.rgb, reflectance_scaled(color.rgb, float3(1.0F), float3(1.0F + pale)), bare), color.a); };
         const auto skin = with<&metal_surface_properties::base,
             &metal_surface_properties::subsurface,
@@ -203,9 +205,9 @@ struct Splintered_border {
             surface.subsurface_radius / float4(float3(1.0F + pale * bare), 1.0F),
             metal::mix(surface.roughness, dull ? lobe : core, bare),
             surface.anisotropy * (1.0F - bare),
-            metal::mix(surface.haze, float4(float3(1.0F), dull ? 0.0F : broad), bare),
-            metal::mix(surface.haze_roughness, lobe, bare),
-            surface.haze_anisotropy * (1.0F - bare),
+            metal::mix(surface.haze, float4(float3(1.0F), dull ? 0.0F : broad), flashing ? 0.0F : bare),
+            metal::mix(surface.haze_roughness, lobe, flashing ? 0.0F : bare),
+            surface.haze_anisotropy * (flashing ? 1.0F : 1.0F - bare),
             mixed_roughness(metal::min(surface.coat_roughness, roughness), roughness, matte),
             float2(0.0F));
         const auto grooved = [&] {
@@ -231,7 +233,7 @@ struct Splintered_border {
         const material_tool_marks tool = passes.first[own.scratcher].tool;
         const material_strands stated = tool.grit.scored();
         const float sinking = safe_div(own.scratch, -stated.depth);
-        const Tool_path path = tool.path(held.site, branch(seed, own.scratcher), held.period);
+        const Tool_path path = tool.path(held, held.site, held.period, branch(seed, own.scratcher));
         const Scratched_face marks = tool.scratched<material_strand_visits>(path, 0.0F, path.weight, sinking);
         return {with<&Scratched_face::relief>(marks, path.gathered(marks.relief, held.site)), stated.width * metal::sqrt(sinking)};
     };
@@ -295,7 +297,8 @@ struct Splintered_border {
 
 inline auto material_scratches::cut(const Surface_state held) const -> Strand_sample {
     constexpr float sinking = 0.85F;
-    const Tool_path path = tool_path(lay, held.site, strokes.seed, held.period);
+    const material_tool_marks tool{.grit = {.grooves = strokes, .grades = 1U}, .lay = lay};
+    const Tool_path path = tool.path(held, held.site, held.period, strokes.seed);
     const Strand_sample marks = strokes.sampled(path.guide);
     return with<&Strand_sample::height>(marks, path.gathered(marks.height, held.site) * path.weight * yielding(held.hardness.without_unresolved_variance(), reference, sinking));
 }

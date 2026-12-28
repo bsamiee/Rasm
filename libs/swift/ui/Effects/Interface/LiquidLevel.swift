@@ -28,8 +28,8 @@ internal import simd
     public var wavelength: EffectLength = .share(0.6)
     public var ripple: EffectLength = .share(0.36)
     public var gravity: Double = 900
-    public var waveRate: SIMD2<Double>? = nil
-    public var backWaveRate: SIMD2<Double>? = nil
+    public var wavesPerSecond: SIMD2<Double>? = nil
+    public var backWavesPerSecond: SIMD2<Double>? = nil
     public var backWave: SIMD2<Float> = SIMD2(0.85, 0.42)
     public var phase: Double? = nil
     public var meniscus: EffectLength = 2
@@ -37,7 +37,7 @@ internal import simd
     public var crest: CGFloat = 0.4
     public var seed: UInt32 = 0
 
-    private var stirs: Bool { phase == nil && level > 0 && level < 1 && amplitude != .zero && (waveRate != .zero || (backWaveRate ?? .zero) != .zero) }
+    private var stirs: Bool { phase == nil && level > 0 && level < 1 && amplitude != .zero && (wavesPerSecond != .zero || (backWavesPerSecond ?? .zero) != .zero) }
 
     public var drivers: EffectDriver { outline.drivers.union(stirs ? .clock : []) }
     public var authoredColors: Set<Color> { Set(colors).union([rim]) }
@@ -51,7 +51,7 @@ internal import simd
         let (pixel, lean) = (Double(context.pixelLength), tilt.radians + (isStill ? 0 : sway.radians))
         let lengths = SIMD2(max(frame.points(wavelength), pixel), max(frame.points(ripple), pixel))
         let falling = (max(gravity, 0) / (2 * Double.pi * lengths)).squareRoot()
-        let rates = waveRate ?? SIMD2(falling.x, -falling.y)
+        let rates = wavesPerSecond ?? SIMD2(falling.x, -falling.y)
         let turned = { (rate: SIMD2<Double>) in
             let turns = rate * (phase ?? context.time)
             return SIMD2<Float>(turns - turns.rounded(.down))
@@ -66,7 +66,7 @@ internal import simd
         record.rim = isIncreased && line.w > 0 ? SIMD4(line.x, line.y, line.z, 1) : line
         record.width = Float(max(frame.points(rimWidth), (isIncreased ? 2 : 1) * pixel))
         (record.lengths, record.phase) = (SIMD2<Float>(lengths), turned(rates))
-        (record.back_phase, record.back) = (turned(backWaveRate ?? -0.72 * rates), backWave)
+        (record.back_phase, record.back) = (turned(backWavesPerSecond ?? -0.72 * rates), backWave)
         (record.amplitude, record.meniscus) = (isStill ? 0 : Float(max(0, frame.points(amplitude))), Float(max(0, frame.points(meniscus))))
         (record.noise, record.crest, record.seed, record.colors) = (noise.nonnegative, crest.unitShare, seed, UInt32(palette.count))
         (record.source, record.flow, record.regions) = (edge.source, Float(edge.flow), UInt32(edge.regions.count))

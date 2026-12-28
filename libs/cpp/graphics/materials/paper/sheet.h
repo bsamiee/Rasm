@@ -203,19 +203,21 @@ inline auto material_paper_coating::operator()(const Surface_state held) const -
         const float share = 1.0F / (1.0F + metal::exp(metal::clamp(2.0F * leveling * standing.value / depth, -farthest, farthest)));
         const float taken = 4.0F * leveling * share * (1.0F - share);
         const float laid = 2.0F * depth * share;
-        const Dual<2> face = added(held.height, standing.mapped(laid, -taken, 2.0F * leveling * taken * (1.0F - 2.0F * share) / depth), -1.0F);
-        const float covered = metal::saturate(2.0F * laid / depth);
-        const shading::Sheet layer = shading::layer_light(Pigment::from(float3(color), scattering) * (density * laid));
+        const Dual<2> left = max(standing.mapped(laid, -taken, 2.0F * leveling * taken * (1.0F - 2.0F * share) / depth) - held.surroundings.worn, 0.0F);
+        const Dual<2> face = added(held.height, left, -1.0F);
+        const float covered = metal::saturate(2.0F * left.value / depth);
+        const auto lit = [&](const float thick) { return shading::layer_light(Pigment::from(float3(color), scattering) * (density * thick)); };
+        const shading::Sheet layer = lit(left.value);
         const shading::Sheet front = laid_over(layer, shading::sheet_light(held.surface));
         const float4 beneath = held.surface.fluorescence;
         const float2 given(brightener * covered, beneath.a * layer.transmitted.b * layer.transmitted.b);
         const float glow = given.x + given.y;
         const auto finished = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::fluorescence, &metal_surface_properties::thickness>(
-            shading::lit_through(held.surface, sides > 1U ? laid_over(front, layer) : front),
+            shading::lit_through(held.surface, sides > 1U ? laid_over(front, lit(laid)) : front),
             metal::mix(held.surface.roughness, roughness, covered),
             held.surface.anisotropy * (1.0F - covered),
             float4(safe_div(shading::brightener_light * given.x + beneath.rgb * given.y, float3(glow), beneath.rgb), metal::min(glow, 1.0F)),
-            held.surface.thickness + laid * float(sides));
+            held.surface.thickness + left.value + laid * float(sides > 1U));
         return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::pores>(finished, face, face, held.pores * (1.0F - covered));
     };
     return weight > 0.0F ? coated() : held;

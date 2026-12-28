@@ -56,9 +56,7 @@ constexpr auto rising(float start) -> field_ramp {
         .basis = field_basis_site,
         .start = {.x = start, .y = 0, .z = 0},
         .end = {.x = start + 1, .y = 0, .z = 0},
-        .clock = 0U,
-        .begin = 0,
-        .duration = 0
+        .along = 0U
     };
 }
 

@@ -81,7 +81,6 @@ using graphics::scheduling::Storing;
 using graphics::scheduling::texture;
 using graphics::scheduling::Transient;
 using graphics::scheduling::Transients;
-using graphics::scheduling::viewed;
 
 namespace {
 
@@ -439,7 +438,7 @@ auto repeats(const material_shape& shape, packed_float2 extent) -> bool {
     const auto size = unset(shape.size) ? extent : shape.size;
     const auto charted = [&](const mesh_body& mesh) {
         const auto inside = [](packed_float2 at) static { return at.x >= 0.0F && at.x <= 1.0F && at.y >= 0.0F && at.y <= 1.0F; };
-        return mesh.coordinates != nullptr && std::ranges::all_of(viewed(mesh.coordinates, triangle_corners * mesh.triangle_count), inside);
+        return mesh.coordinates != nullptr && std::ranges::all_of(data::outcomes::borrowed(mesh.coordinates, triangle_corners * mesh.triangle_count), inside);
     };
     return shape.form == material_form_mesh ? shape.mesh != nullptr && !charted(*shape.mesh)
                                             : shape.form != material_form_strands && !(covers(shape.origin.x, size.x, extent.x) && covers(shape.origin.y, size.y, extent.y));
@@ -465,13 +464,13 @@ auto surrounded(const material_shape& shape, const material_environment& around,
 
 auto particular(const material_instance& instance) -> std::vector<std::byte> {
     auto key = facts(instance.object, instance.instance, instance.face, instance.texture_count, instance.given_count);
-    key.append_range(std::as_bytes(viewed(instance.textures, instance.texture_count)));
-    std::ranges::for_each(viewed(instance.given, instance.given_count), [&](const material_node& node) {
+    key.append_range(std::as_bytes(data::outcomes::borrowed(instance.textures, instance.texture_count)));
+    std::ranges::for_each(data::outcomes::borrowed(instance.given, instance.given_count), [&](const material_node& node) {
         key.append_range(facts(node.size, node.control_count));
         key.append_range(std::as_bytes(std::span{std::string_view{node.stage}}));
         key.append_range(std::as_bytes(std::span{std::string_view{node.place != nullptr ? node.place : ""}}));
-        key.append_range(viewed(static_cast<const std::byte*>(node.record), node.size));
-        key.append_range(std::as_bytes(viewed(node.controls, node.control_count)));
+        key.append_range(data::outcomes::borrowed(static_cast<const std::byte*>(node.record), node.size));
+        key.append_range(std::as_bytes(data::outcomes::borrowed(node.controls, node.control_count)));
     });
     return key;
 }
@@ -592,8 +591,9 @@ auto form_surface(const Library& library,
                                   ? std::nullopt
                                   : std::optional{Sampled_surface{.program = bake->stages.program, .owner = bake->domain.owner, .domain = finest_of(domain), .environment = bake->environment}};
                 std::ranges::for_each(data::outcomes::borrowed(surface.instance), [&](const material_instance& instance) {
-                    rows.inputs.append_range(
-                        viewed(instance.textures, instance.texture_count) | std::views::filter([](const void* image) static { return image != nullptr; }) | std::views::transform(borrowed));
+                    rows.inputs.append_range(data::outcomes::borrowed(instance.textures, instance.texture_count) | std::views::filter([](const void* image) static {
+                        return image != nullptr;
+                    }) | std::views::transform(borrowed));
                 });
                 return kept(std::move(rows));
             });
@@ -770,8 +770,8 @@ auto pend_relief(const Library& library, const material_shape& shape, const Plac
 auto pend_mesh(const Library& library, const material_shape& shape, const Placed_shape& placed) -> std::expected<Pending_form, Failure> {
     const auto& mesh = *shape.mesh;
     const auto corner_count = triangle_corners * mesh.triangle_count;
-    const auto slots = viewed(mesh.slots, mesh.triangle_count);
-    const auto parts = viewed(mesh.parts, mesh.triangle_count);
+    const auto slots = data::outcomes::borrowed(mesh.slots, mesh.triangle_count);
+    const auto parts = data::outcomes::borrowed(mesh.parts, mesh.triangle_count);
     const auto last = placed.surfaces.size() - 1U;
     const auto slot_of = [&](std::uint32_t triangle) { return slots.empty() ? 0UZ : std::min(std::size_t{slots[triangle]}, last); };
     std::vector<std::vector<std::uint32_t>> groups(placed.surfaces.size());
@@ -779,7 +779,7 @@ auto pend_mesh(const Library& library, const material_shape& shape, const Placed
     const auto order = groups | std::views::join | std::ranges::to<std::vector>();
     const auto named = parts.empty() ? std::vector<std::uint32_t>{} : order | std::views::transform([&](std::uint32_t triangle) { return parts[triangle]; }) | std::ranges::to<std::vector>();
     graphics::scheduling::Storing storing{.memory = library.queue->memory()};
-    const auto supply = [&](const auto* _Nullable first, std::size_t count) { return first != nullptr ? storing.copy(viewed(first, count)) : nil; };
+    const auto supply = [&](const auto* _Nullable first, std::size_t count) { return first != nullptr ? storing.copy(data::outcomes::borrowed(first, count)) : nil; };
     const id<MTLBuffer> positions = supply(mesh.positions, mesh.vertex_count);
     const id<MTLBuffer> triangles = supply(mesh.triangles, corner_count);
     const id<MTLBuffer> normals = supply(mesh.normals, corner_count);
@@ -828,8 +828,8 @@ auto pend_mesh(const Library& library, const material_shape& shape, const Placed
 
 auto pend_strands(const Library& library, const material_shape& shape, const Placed_shape& placed) -> std::expected<Pending_form, Failure> {
     graphics::scheduling::Storing storing{.memory = library.queue->memory()};
-    const auto controls = viewed(shape.points, shape.point_count);
-    const auto starts = viewed(shape.segments, shape.segment_count);
+    const auto controls = data::outcomes::borrowed(shape.points, shape.point_count);
+    const auto starts = data::outcomes::borrowed(shape.segments, shape.segment_count);
     const id<MTLBuffer> points = storing.copy(controls);
     const id<MTLBuffer> segments = storing.copy(starts);
     const auto arranged = [&] {
@@ -911,7 +911,7 @@ auto build_forms(const Library& library, std::vector<Pending_form>& pending) -> 
     };
     const auto outlined = [&](Pending_form& held) {
         std::ranges::for_each(filled(held.outline), [&](id<MTLBuffer> outline) {
-            const auto vertices = viewed(static_cast<const material_vertex*>(outline.contents), outline.length / sizeof(material_vertex));
+            const auto vertices = data::outcomes::borrowed(static_cast<const material_vertex*>(outline.contents), outline.length / sizeof(material_vertex));
             held.form.bounds = std::ranges::fold_left(vertices | std::views::transform([](const material_vertex& at) static { return around(at.position, 0.0F); }), nowhere, joined);
         });
     };
@@ -1033,14 +1033,14 @@ auto accepted(const Library& library, const material_shape& shape, std::string p
                    : std::expected<void, Failure>{};
     };
     const auto triangulated = [&](const mesh_body& mesh) -> std::expected<void, Failure> {
-        const auto corners = viewed(mesh.triangles, std::saturating_mul(triangle_corners, mesh.triangle_count));
+        const auto corners = data::outcomes::borrowed(mesh.triangles, std::saturating_mul(triangle_corners, mesh.triangle_count));
         return mesh.positions == nullptr || mesh.triangle_count == 0U || corners.empty() || corners.size() > UINT32_MAX
                    ? refused(place, "is a mesh and needs positions and 1 to 1,431,655,765 triangles")
                : !std::ranges::all_of(corners, [&](std::uint32_t corner) { return corner < mesh.vertex_count; }) ? refused(place, "has a triangle past its positions")
                                                                                                                  : std::expected<void, Failure>{};
     };
     const auto grown = [&] -> std::expected<void, Failure> {
-        const auto starts = viewed(shape.segments, shape.segment_count);
+        const auto starts = data::outcomes::borrowed(shape.segments, shape.segment_count);
         const bool holds =
             shape.points != nullptr && shape.point_count >= strand_controls && std::in_range<std::uint32_t>(shape.point_count) && !starts.empty() && std::in_range<std::uint32_t>(starts.size());
         return !holds ? refused(place, "is made of strands and needs four or more points and a segment")
@@ -1055,7 +1055,7 @@ auto accepted(const Library& library, const material_shape& shape, std::string p
     };
     const auto volume = simd_determinant(frame.axes);
     return shape.form > material_form_strands                                                                          ? refused(place, "names no form")
-           : viewed(shape.surfaces, shape.surface_count).empty()                                                       ? refused(place, "needs a surface")
+           : data::outcomes::borrowed(shape.surfaces, shape.surface_count).empty()                                     ? refused(place, "needs a surface")
            : !(std::abs(volume) > 0.0F) || !std::isfinite(volume) || !std::isfinite(simd_length_squared(frame.origin)) ? refused(place, "stands at no finite place")
                                                                                                                        : formed();
 }
@@ -1130,7 +1130,7 @@ auto formed_shapes(const Library& library, std::span<const material_shape> state
     const auto placed = [&](const auto& entry) {
         const auto& [position, shape] = entry;
         const auto index = static_cast<std::size_t>(position);
-        const auto surfaces = viewed(shape.surfaces, shape.surface_count);
+        const auto surfaces = data::outcomes::borrowed(shape.surfaces, shape.surface_count);
         const auto standing_at = [&](std::vector<std::shared_ptr<const Surface_rows>> formed) {
             const auto frame = frame_of(shape);
             const auto relief = relief_of(shape, *formed.front());
@@ -1235,7 +1235,7 @@ auto leveled(const Library& library, Schedule& schedule, id<MTLTexture> image) -
     return image.mipmapLevelCount > 1U || longest == 1U ? std::expected<id<MTLTexture>, Failure>{image} : texture(library.queue->memory(), shape).and_then(copied);
 }
 
-auto rows_of(const auto& list) { return viewed(list.first, list.count); }
+auto rows_of(const auto& list) { return data::outcomes::borrowed(list.first, list.count); }
 
 auto usual_rig(const Library& library) -> material_light_rig {
     return library.catalog->record("material_light_rig")
@@ -1316,7 +1316,7 @@ auto sun_in(std::span<const material_sky_cell> cells, std::span<const material_s
         const auto sky = std::ranges::fold_left(
             cells | std::views::filter(open), simd_float2(0.0F), [](simd_float2 sum, const material_sky_cell& at) static { return simd_float2{sum + simd_float2{at.level, at.share}}; });
         const auto air = 1.0F / (toward.z + 0.50572F * std::pow(height * 180.0F / std::numbers::pi_v<float> + 6.07995F, -1.6364F));
-        const auto beam = 127.5F * simd_float3{0.961F * std::exp(-0.177F * air), std::exp(-0.21F * air), 1.21F * std::exp(-0.353F * air)};
+        const auto beam = 127.5F * simd_float3{1.093F * std::exp(-0.174F * air), 0.994F * std::exp(-0.219F * air), 0.958F * std::exp(-0.336F * air)};
         return simd_float3{beam * (sky.x / std::max(sky.y, std::numeric_limits<float>::min()) / (0.8F + 15.5F * std::sqrt(toward.z)))};
     };
     const auto found = [&] {
@@ -1376,7 +1376,11 @@ auto sun_of(const Library& library, id<MTLTexture> panorama) -> std::expected<st
             });
         };
         return library.queue->submit(encoded).transform([&] {
-            return std::pair{ready, sun_in(viewed(static_cast<const material_sky_cell*>(cells.contents), count), viewed(static_cast<const material_sun_ring*>(rings.contents), material_sun_rings))};
+            return std::pair{
+                ready,
+                sun_in(data::outcomes::borrowed(static_cast<const material_sky_cell*>(cells.contents), count),
+                    data::outcomes::borrowed(static_cast<const material_sun_ring*>(rings.contents), material_sun_rings))
+            };
         });
     };
     return std::move(storing.outcome).and_then(read);
@@ -2188,7 +2192,7 @@ auto material_scene_create(material_library* library,
     return answered(data::outcomes::borrowed(error), contain([&] {
         std::vector<Held_bake> bakes{};
         return graphics::materials::on_device(*library)
-            .and_then([&](const Library& opened) { return formed_shapes(opened, viewed(shapes, count), std::nullopt, bakes, cancelled); })
+            .and_then([&](const Library& opened) { return formed_shapes(opened, data::outcomes::borrowed(shapes, count), std::nullopt, bakes, cancelled); })
             .transform([&](std::shared_ptr<const Shapes> formed) { *scene = std::make_unique<material_scene>(library->state, std::move(formed)).release(); });
     }));
 }
@@ -2198,7 +2202,7 @@ auto material_scene_edit(material_scene* scene, const material_shape* shapes, si
     return answered(data::outcomes::borrowed(error), contain([&] {
         const std::unique_lock editing{scene->editing};
         const auto former = scene->standing();
-        return formed_shapes(*scene->library, viewed(shapes, count), *former, scene->bakes, cancelled).transform([&](std::shared_ptr<const Shapes> formed) {
+        return formed_shapes(*scene->library, data::outcomes::borrowed(shapes, count), *former, scene->bakes, cancelled).transform([&](std::shared_ptr<const Shapes> formed) {
             const std::unique_lock turn{scene->turn};
             scene->shapes = std::move(formed);
         });
@@ -2221,7 +2225,7 @@ auto material_scene_render(material_scene* scene,
     const material_error* _Nullable* _Nullable error) noexcept -> material_status {
     return answered(data::outcomes::borrowed(error), contain([&] -> std::expected<void, Failure> {
         const auto& library = *scene->library;
-        const auto stated = viewed(shots, count);
+        const auto stated = data::outcomes::borrowed(shots, count);
         const auto planes = planes_of(*picture);
         const auto usual = [&] {
             const std::unique_lock held{scene->lighting};

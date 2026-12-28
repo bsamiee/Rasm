@@ -15,6 +15,7 @@ public import SwiftUI
     private static let stream = "shapes"
 
     public var shapes: Scatter = Scatter(spacing: 0.16, size: 0.06, density: 0.6, evenness: 0.5, levels: 2, growth: 0.6)
+    public var turn: Angle = .zero
     public var sides: CGSize = CGSize(width: 0.7, height: 0.7)
     public var cornerRadius: CGFloat = 0.045
     public var cornerSmoothness: CGFloat = 0
@@ -43,7 +44,8 @@ public import SwiftUI
             roughness: Float(max(0, edgeRoughness)), inverted: 0)
         let layer = effect_population_layer(
             population: metal_population_parameters(elements: shapes.record(at: frame.context.time, stream: Self.stream), clusters: .init(), cluster: .init()),
-            sprite: population_sprite(program: metal_field_program_parameters(count: 1, depth: 1), style: style, radius: hypot(half.x, half.y), colors: 2))
+            sprite: population_sprite(program: metal_field_program_parameters(count: 1, depth: 1), style: style, radius: hypot(half.x, half.y), colors: 2),
+            turn: Float(remainder(turn.radians, 2 * .pi)), reserved: 0)
         let colors = [
             frame.context.resolveColor(primaryColor, fallback: \.accent, opacity: fillOpacity.unit), frame.context.resolveColor(secondaryColor, fallback: \.selection, opacity: fillOpacity.unit),
             frame.context.resolveColor(rimColor ?? primaryColor, fallback: \.accent)
@@ -53,8 +55,6 @@ public import SwiftUI
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == ScatteredShapes { public static var scatteredShapes: Self { Self() } }
 
 // --- [SPRITES]
 

@@ -54,8 +54,8 @@ TEST_CASE("The viewport intersects four crop edges with a directed half plane be
             return std::array{static_cast<float>(pixel % side) * step, static_cast<float>(row) * step, 0.25F, 1.0F};
         }) | std::ranges::to<std::vector>();
         const auto actual = presented(image,
-            {.vertex_entry = "present_vertex",
-                .fragment_entry = "present_fragment",
+            {.vertex_entry = "imaging_present_vertex",
+                .fragment_entry = "imaging_present_fragment",
                 .vertex_buffers = {{.buffer = uniforms}},
                 .fragment_buffers = {{.buffer = uniforms}},
                 .fragment_textures = {{.texture = image.plane(input, side)}}});
@@ -80,8 +80,8 @@ TEST_CASE("A picture shown smaller keeps the light of a line between two samples
         const auto uniforms = image.uniform(settings);
         const auto source = image.plane(side * scale, side * scale, [](NSUInteger x, NSUInteger) static { return std::array{x % scale == 0 ? 1.0F : 0.0F, 0.0F, 0.0F, 1.0F}; });
         const auto actual = presented(image,
-            {.vertex_entry = "present_vertex",
-                .fragment_entry = "present_fragment",
+            {.vertex_entry = "imaging_present_vertex",
+                .fragment_entry = "imaging_present_fragment",
                 .vertex_buffers = {{.buffer = uniforms}},
                 .fragment_buffers = {{.buffer = uniforms}},
                 .fragment_textures = {{.texture = source}}});
@@ -145,8 +145,8 @@ TEST_CASE("Projected sheets obey source clipping and scene depth while discardin
         };
         const auto parameters = image.uniform(uniforms);
         const auto actual = presented(image,
-            {.vertex_entry = "present_projected_vertex",
-                .fragment_entry = "present_fragment",
+            {.vertex_entry = "imaging_present_projected_vertex",
+                .fragment_entry = "imaging_present_fragment",
                 .vertex_buffers = {{.buffer = parameters}},
                 .fragment_buffers = {{.buffer = image.uniform(uniforms.presentation)}},
                 .fragment_textures = {{.texture = source}},

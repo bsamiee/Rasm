@@ -33,7 +33,7 @@ private let scenes = [
 ]
 
 private let ornaments = [
-    EffectCase([Float(0), 0.2].map { turn in Ornament(strap: .girih.with { strap in strap.contact += turn }) }, ["preset": "girih"], answer: shows(detail: 1e-3...1)),
+    EffectCase([Float(0.52), 0.72].map { contact in unsafe Ornament(pattern: .init(.fineStars).setting(\.strap.contact, to: contact)) }, ["preset": "fineStars"], answer: shows(detail: 1e-3...1)),
     EffectCase(Ornament.truchet, ["preset": "truchet"], answer: shows(detail: 1e-3...1)),
     EffectCase(
         Ornament.hexPulse.with { ornament in ornament.pulses = [.init(origin: SIMD2(0.5, 0.5), time: 0), .init(origin: SIMD2(0.3, 0.7), time: 0.2, strength: 0.8)] }, ["preset": "hexPulse"],
@@ -48,9 +48,16 @@ private let patterns = [
     EffectCase(LayerBody.meltingShapes, ["variant": "meltingShapes"], answer: changes(light: 0.9...1.1, detail: 0.95...1.1, touched: 0.0003...0.1))
 ]
 
-private let gridPatterns: KeyValuePairs<String, PatternGrid.Pattern> = ["grid": .grid, "dots": .dots, "checker": .checker, "brick": .brick, "hexagon": .hexagon, "triangle": .triangle]
+private let gridPatterns: KeyValuePairs<String, Ornament.Pattern> = unsafe [
+    "grid": .init(.grid), "dots": .init(.dots), "checker": .init(.checker), "running_bond": .init(.runningBond), "hexagon": .init(.hexagon), "triangle": .init(.triangle)
+]
 
-private let grids = gridPatterns.map { name, pattern in EffectCase(PatternGrid(pattern: pattern), ["pattern": name], answer: changes(light: 0.7...1.3, detail: 0.7...1.1, touched: 0.0002...1)) }
+private let grids = gridPatterns.map { name, pattern in
+    EffectCase(
+        Ornament(
+            pattern: pattern, size: .share(0.125), ground: .stated(.clear), active: .stated(.white.opacity(0.2)), upper: .stated(.white.opacity(0.48)), lower: .stated(.white.opacity(0.48)), behind: 1,
+            kinds: 1), ["pattern": name], answer: changes(light: 0.7...1.3, detail: 0.7...1.1, touched: 0.0002...1))
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

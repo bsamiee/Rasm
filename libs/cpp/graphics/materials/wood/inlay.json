@@ -225,13 +225,13 @@
             "stages": [
                 { "stage": "material_units", "base": "tumbling_blocks", "name": "laid" },
                 { "stage": "material_sawing", "base": "quarter" },
-                { "stage": "material_log", "wood": "maple", "stem": "broadleaf", "grain": "straight", "trees": 12 },
+                { "stage": "material_log", "base": "maple" },
                 {
                     "stage": "material_mixture",
                     "share": { "field": { "stage": "material_identity", "source": "kind", "named": "left" } },
                     "with": [
                         { "stage": "material_sawing", "base": "quarter", "on": "laid" },
-                        { "stage": "material_log", "wood": "mahogany", "stem": "tropical", "grain": "straight", "trees": 12 }
+                        { "stage": "material_log", "base": "mahogany" }
                     ]
                 },
                 {
@@ -239,7 +239,7 @@
                     "share": { "field": { "stage": "material_identity", "source": "kind", "named": "right" } },
                     "with": [
                         { "stage": "material_sawing", "base": "quarter", "on": "laid" },
-                        { "stage": "material_log", "wood": "wenge", "stem": "tropical", "grain": "straight", "trees": 12 }
+                        { "stage": "material_log", "base": "wenge" }
                     ]
                 },
                 { "stage": "material_adjustment", "base": "hide_glue" },
@@ -255,13 +255,13 @@
             "stages": [
                 { "stage": "material_units", "base": "fan_inlay", "name": "laid" },
                 { "stage": "material_sawing", "base": "quarter" },
-                { "stage": "material_log", "wood": "mahogany", "stem": "tropical", "grain": "straight", "trees": 12 },
+                { "stage": "material_log", "base": "mahogany" },
                 {
                     "stage": "material_mixture",
                     "share": { "field": { "stage": "material_identity", "source": "kind", "named": "ray" } },
                     "with": [
                         { "stage": "material_sawing", "base": "quarter", "on": "laid" },
-                        { "stage": "material_log", "wood": "satinwood", "stem": "tropical", "grain": "straight", "trees": 12 },
+                        { "stage": "material_log", "base": "satinwood" },
                         { "stage": "material_charring", "base": "hot_sand", "degree": { "field": "dipped" } }
                     ]
                 },
@@ -317,7 +317,7 @@
             },
             "stages": [
                 { "stage": "material_sawing", "base": "quarter" },
-                { "stage": "material_log", "wood": "rosewood", "stem": "tropical", "grain": "straight", "trees": 12 },
+                { "stage": "material_log", "base": "rosewood" },
                 {
                     "stage": "material_mixture",
                     "share": {
@@ -339,7 +339,7 @@
                                 ]
                             }
                         },
-                        { "stage": "material_log", "wood": "maple", "stem": "broadleaf", "grain": "straight", "trees": 12 },
+                        { "stage": "material_log", "base": "maple" },
                         { "stage": "material_dye", "base": "copper_green" },
                         {
                             "stage": "material_charring",
@@ -390,7 +390,7 @@
                                 ]
                             }
                         },
-                        { "stage": "material_log", "wood": "satinwood", "stem": "tropical", "grain": "straight", "trees": 12 },
+                        { "stage": "material_log", "base": "satinwood" },
                         {
                             "stage": "material_charring",
                             "base": "hot_sand",
@@ -418,7 +418,7 @@
                     },
                     "with": [
                         { "stage": "material_sawing", "base": "end" },
-                        { "stage": "material_log", "wood": "purpleheart", "stem": "tropical", "grain": "straight", "trees": 12 }
+                        { "stage": "material_log", "base": "purpleheart" }
                     ]
                 },
                 { "stage": "material_adjustment", "base": "hide_glue", "share": { "field": "joints" } },
@@ -465,7 +465,7 @@
             },
             "stages": [
                 { "stage": "material_sawing", "base": "quarter" },
-                { "stage": "material_log", "wood": "mahogany", "stem": "tropical", "grain": "straight", "trees": 12 },
+                { "stage": "material_log", "base": "mahogany" },
                 {
                     "stage": "material_mixture",
                     "share": {
@@ -487,7 +487,7 @@
                                 ]
                             }
                         },
-                        { "stage": "material_log", "wood": "maple", "stem": "broadleaf", "grain": "straight", "trees": 12 }
+                        { "stage": "material_log", "base": "maple" }
                     ]
                 },
                 {
@@ -511,7 +511,7 @@
                                 ]
                             }
                         },
-                        { "stage": "material_log", "wood": "ebony", "stem": "tropical", "grain": "straight", "trees": 12 }
+                        { "stage": "material_log", "base": "ebony" }
                     ]
                 },
                 { "stage": "material_adjustment", "base": "hide_glue", "share": { "field": "joints" } },
@@ -547,7 +547,7 @@
             "stages": [
                 { "stage": "material_units", "base": "khatam_strips", "name": "laid" },
                 { "stage": "material_sawing", "base": "end" },
-                { "stage": "material_log", "wood": "ebony", "stem": "tropical", "grain": "straight", "trees": 12 },
+                { "stage": "material_log", "base": "ebony" },
                 {
                     "stage": "material_mixture",
                     "share": {
@@ -572,7 +572,7 @@
                     },
                     "with": [
                         { "stage": "material_sawing", "base": "end", "on": "laid" },
-                        { "stage": "material_log", "wood": "mahogany", "stem": "tropical", "grain": "straight", "trees": 12 }
+                        { "stage": "material_log", "base": "mahogany" }
                     ]
                 },
                 {
@@ -637,13 +637,13 @@
             "stages": [
                 { "stage": "material_units", "name": "laid", "size": [0.0, 0.0] },
                 { "stage": "material_sawing", "base": "plain" },
-                { "stage": "material_log", "wood": "rosewood", "stem": "tropical", "grain": "straight", "trees": 12 },
+                { "stage": "material_log", "base": "rosewood" },
                 {
                     "stage": "material_mixture",
                     "share": { "field": { "stage": "material_identity", "source": "lot", "named": "satinwood" } },
                     "with": [
                         { "stage": "material_sawing", "base": "quarter", "on": "laid" },
-                        { "stage": "material_log", "wood": "satinwood", "stem": "tropical", "grain": "straight", "trees": 12 }
+                        { "stage": "material_log", "base": "satinwood" }
                     ]
                 },
                 {
@@ -651,7 +651,7 @@
                     "share": { "field": { "stage": "material_identity", "source": "lot", "named": "sycamore" } },
                     "with": [
                         { "stage": "material_sawing", "base": "quarter", "on": "laid" },
-                        { "stage": "material_log", "wood": "maple", "stem": "broadleaf", "grain": "fiddleback", "trees": 12 }
+                        { "stage": "material_log", "base": "fiddleback_maple" }
                     ]
                 },
                 {
@@ -659,7 +659,7 @@
                     "share": { "field": { "stage": "material_identity", "source": "lot", "named": "purpleheart" } },
                     "with": [
                         { "stage": "material_sawing", "base": "quarter", "on": "laid" },
-                        { "stage": "material_log", "wood": "purpleheart", "stem": "tropical", "grain": "straight", "trees": 12 }
+                        { "stage": "material_log", "base": "purpleheart" }
                     ]
                 },
                 {
@@ -667,7 +667,7 @@
                     "share": { "field": { "stage": "material_identity", "source": "lot", "named": "mahogany" } },
                     "with": [
                         { "stage": "material_sawing", "base": "quarter", "on": "laid" },
-                        { "stage": "material_log", "wood": "mahogany", "stem": "tropical", "grain": "straight", "trees": 12 }
+                        { "stage": "material_log", "base": "mahogany" }
                     ]
                 },
                 {
@@ -675,7 +675,7 @@
                     "share": { "field": { "stage": "material_identity", "source": "lot", "named": "ebony" } },
                     "with": [
                         { "stage": "material_sawing", "base": "plain", "on": "laid" },
-                        { "stage": "material_log", "wood": "ebony", "stem": "tropical", "grain": "straight", "trees": 12 }
+                        { "stage": "material_log", "base": "ebony" }
                     ]
                 },
                 {
@@ -683,7 +683,7 @@
                     "share": { "field": { "stage": "material_identity", "source": "lot", "named": "burl" } },
                     "with": [
                         { "stage": "material_sawing", "base": "burl", "on": "laid" },
-                        { "stage": "material_log", "wood": "walnut", "stem": "burl", "grain": "burl", "trees": 12 }
+                        { "stage": "material_log", "base": "walnut_burl" }
                     ]
                 },
                 {
@@ -691,7 +691,7 @@
                     "share": { "field": { "stage": "material_identity", "source": "lot", "named": "green" } },
                     "with": [
                         { "stage": "material_sawing", "base": "quarter", "on": "laid" },
-                        { "stage": "material_log", "wood": "maple", "stem": "broadleaf", "grain": "straight", "trees": 12 },
+                        { "stage": "material_log", "base": "maple" },
                         { "stage": "material_dye", "base": "copper_green" }
                     ]
                 },

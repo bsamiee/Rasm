@@ -9,7 +9,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { overlay_standard_glow_extent = 3, overlay_minimum_segments = 3, overlay_most_taps = 64 };
+enum { overlay_standard_glow_extent = 3, overlay_most_taps = 64 };
 
 enum { overlay_proxy_mode_index, overlay_proxy_texture_index };
 
@@ -26,14 +26,8 @@ typedef enum __attribute__((flag_enum)) overlay_flags : uint32_t {
     overlay_flags_continuous_corners = 1U << 2U,
     overlay_flags_hovered = 1U << 3U,
     overlay_flags_selected = 1U << 4U,
-    overlay_flags_active = 1U << 5U,
-    overlay_flags_highlighted = 1U << 6U,
-    overlay_flags_spanned = 1U << 7U,
-    overlay_flags_tabbed_rail = 1U << 8U,
-    overlay_flags_stacked_rail = 1U << 9U,
-    overlay_flags_has_selection = 1U << 10U,
-    overlay_flags_center_selected = 1U << 11U,
-    overlay_flags_fill_ring = 1U << 12U
+    overlay_flags_tabbed_rail = 1U << 5U,
+    overlay_flags_stacked_rail = 1U << 6U
 } overlay_flags;
 
 typedef struct overlay_frame {
@@ -107,99 +101,6 @@ typedef struct overlay_focus_border_instance {
 static_assert(sizeof(overlay_border_look) == 116U && alignof(overlay_border_look) == 4U);
 static_assert(sizeof(overlay_focus_border_uniforms) == 320U && alignof(overlay_focus_border_uniforms) == 16U);
 static_assert(sizeof(overlay_focus_border_instance) == 112U && alignof(overlay_focus_border_instance) == 16U);
-
-// --- [RADIAL_MENUS]
-
-typedef struct overlay_radial_menu_uniforms {
-    overlay_frame frame;
-    simd_float4 primary_color;
-    simd_float4 secondary_color;
-    simd_float4 border_color;
-    simd_float4 glow_color;
-    simd_float2 center;
-    simd_float2 pointer;
-    simd_float2 sector_axis;
-    float sector_cosine;
-    float commit_radius;
-    float time;
-    float progress;
-    float inner_radius;
-    float outer_radius;
-    float corner_radius;
-    float border_width;
-    float deadzone_radius;
-    float ring_origin;
-    float ring_step_width;
-    float rim_intensity;
-    float entry_scale;
-    uint32_t ring_index;
-    uint32_t max_visited_ring;
-    uint32_t segment_count PARAMETER(parameter_unit_one, overlay_minimum_segments, UINT32_MAX, "Segments around the menu");
-    float ripple_amplitude;
-    float ripple_width PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Share of a step a ripple covers to each side");
-    float tick_strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Glow of the line between two steps");
-    float step_strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Glow of the step in use");
-    float pointer_strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Glow of the dot under the pointer");
-    float pointer_radius;
-} overlay_radial_menu_uniforms;
-
-static_assert(sizeof(overlay_radial_menu_uniforms) == 352U && alignof(overlay_radial_menu_uniforms) == 16U);
-
-// --- [ZONES]
-
-typedef struct overlay_zone_pass_uniforms {
-    overlay_frame frame;
-    simd_float4 glow_color;
-    float morph_k;
-    float accent PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the accent color a zone at rest shows, 0 to show it only in active ones");
-    float halo_strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of the line around an active zone");
-    uint32_t zone_offset;
-    uint32_t zone_count MEANING("Zones in the bound slice starting at zone_offset, drawn separately or merged into one field");
-} overlay_zone_pass_uniforms;
-
-typedef struct overlay_zone_instance {
-    simd_float4 bounds;
-    simd_float4 corner_radii;
-    simd_float4 fill_color;
-    simd_float4 accent_color;
-    simd_float4 border_color;
-    float border_width;
-    float glow_radius;
-    float sensitivity_halo;
-    float halo_width;
-    float progress;
-    overlay_flags flags;
-    simd_float2 shadow_offset;
-} overlay_zone_instance;
-
-static_assert(sizeof(overlay_zone_pass_uniforms) == 224U && alignof(overlay_zone_pass_uniforms) == 16U);
-static_assert(sizeof(overlay_zone_instance) == 112U && alignof(overlay_zone_instance) == 16U);
-
-// --- [GUIDES]
-
-typedef enum overlay_guide_kind : uint32_t {
-    overlay_guide_kind_drop_zone = 0U,
-    overlay_guide_kind_dwindle_split = 1U,
-    overlay_guide_kind_snap_strip = 2U,
-    overlay_guide_kind_resize_seam = 3U,
-    overlay_guide_kind_zone_divider = 4U
-} overlay_guide_kind;
-
-typedef struct overlay_tiling_guide_instance {
-    simd_float4 bounds;
-    simd_float4 primary_color MEANING("Lines and grips");
-    simd_float4 secondary_color MEANING("Region a drop or a snap would fill");
-    simd_float2 pointer;
-    float line_width;
-    float center_ratio;
-    float corner_radius;
-    float grip MEANING("Half the side of the handle on a seam in points");
-    float progress;
-    overlay_guide_kind kind;
-    uint32_t active_sector;
-} overlay_tiling_guide_instance;
-
-static_assert(sizeof(overlay_tiling_guide_instance) == 96U && alignof(overlay_tiling_guide_instance) == 16U);
 
 // --- [WINDOW_PROXIES]
 

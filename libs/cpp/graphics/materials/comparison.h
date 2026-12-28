@@ -33,7 +33,7 @@ typedef struct material_difference {
 
 static_assert(sizeof(material_threshold) == 20U && sizeof(material_difference) == 28U);
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 PRESET material_threshold material_threshold_seen = {.color = 0.02F, .gloss = 0.05F, .slope = 0.02F, .share = 0.02F, .gain = 1.0F};
 

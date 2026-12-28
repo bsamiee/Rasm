@@ -39,14 +39,13 @@ struct Attract_probe {
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[[gnu::aligned(128)]] auto attract(benchmark::State& state, Drag_coupling coupling) -> void {
+[[gnu::aligned(128)]] auto attract(benchmark::State& state) -> void {
     constexpr std::size_t samples = 64UZ;
     constexpr std::uint32_t part = 0U;
     constexpr std::uint32_t component = 0U;
     constexpr double pixels_per_unit = 2.0;
     const auto count = static_cast<std::uint32_t>(state.range(0));
-    const bool coupled = coupling == Drag_coupling::coupled;
-    const std::uint32_t component_count = coupled ? 2U : 1U;
+    constexpr std::uint32_t component_count = 2U;
     std::mt19937 engine{widget_seed ^ count};
     auto fixture = display_list_of(1U, component_count, engine, [](std::uint32_t) static { return marker_of(); });
 
@@ -92,14 +91,14 @@ struct Attract_probe {
             const bool snaps = (index / 2U) % 2U != 0U;
             const double away = target % 2U == 0U ? -1.0 : 1.0;
             const double offset = away * (snaps ? -radius / 4.0 : gap / 2.0);
-            const double cross = coupled ? radius * (1.0 + static_cast<double>(index) / static_cast<double>(samples)) * (index % 2U == 0U ? -1.0 : 1.0) : 0.0;
+            const double cross = radius * (1.0 + static_cast<double>(index) / static_cast<double>(samples)) * (index % 2U == 0U ? -1.0 : 1.0);
             const std::array trial{fixture.landmarks[target].at + offset, cross};
             probes[index] = {.trial = trial, .pointer = anchor + ON_3dVector{trial[0], trial[1], 0.0}, .landmark = snaps ? target : count};
         });
         const auto snap = [&](const Attract_probe& probe) {
             auto trial = probe.trial;
             drag.sampled = probe.pointer;
-            return rhino::widgets::attract(reader, base, drag, component, std::span{trial}.first(component_count), limit).and_then(&rhino::widgets::Magnet::landmark).value_or(count);
+            return rhino::widgets::attract(reader, base, drag, component, trial, limit).and_then(&rhino::widgets::Magnet::landmark).value_or(count);
         };
         const auto& warm = probes.back();
         verify(state, warm.landmark, snap(warm));
@@ -113,7 +112,6 @@ struct Attract_probe {
         std::ranges::transform(probes, expected.begin(), &Attract_probe::landmark);
         record_digest(state, digest(expected));
         verify(state, std::ranges::equal(expected, measured), "magnet attraction disagreed with landmark snap radius");
-        processed(state, count, count * sizeof(rhino_landmark));
     });
 }
 

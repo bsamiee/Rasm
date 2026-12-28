@@ -78,7 +78,15 @@ struct Distribution {
     Distribution(const metal_distribution_parameters given)
         : law(given), tails(beyond(given, given.most), beyond(given, given.least)) {}
 
-    [[gnu::noinline]] static auto table_interpolated(const metal_table_texture table, const float at, const bool swapped) -> float {
+    auto operator()(const float rank) const -> float { return drawn(law, metal::mix(tails.x, tails.y, rank)); }
+
+    template <typename Value>
+    auto mean(const Value value) const {
+        return tail_mean(float2(0.0F, 1.0F), [&](const float rank) { return value((*this)(rank)); });
+    }
+
+private:
+    [[gnu::noinline]] static auto interpolated(const metal_table_texture table, const float at, const bool swapped) -> float {
         constexpr uint doublings = 20U;
         const auto row = [&](const uint index) {
             const float2 held = table_entry(table, index).xy;
@@ -92,7 +100,7 @@ struct Distribution {
     }
 
     template <typename Use>
-    static auto apply_law(const metal_distribution_parameters law, const Use use) -> float {
+    static auto applied(const metal_distribution_parameters law, const Use use) -> float {
         switch (law.law) {
         case metal_distribution_code_fixed:
             return 1.0F;
@@ -125,57 +133,17 @@ struct Distribution {
             return use([&](const float x) { return metal::exp(-metal::powr(metal::max(x, 0.0F) / law.location, law.spread)); },
                 [&](const float tail) { return law.location * metal::powr(-metal::log(tail), 1.0F / law.spread); });
         case metal_distribution_code_tabulated:
-            return use([&](const float x) { return 1.0F - table_interpolated(law.table, x, false); }, [&](const float tail) { return table_interpolated(law.table, 1.0F - tail, true); });
+            return use([&](const float x) { return 1.0F - interpolated(law.table, x, false); }, [&](const float tail) { return interpolated(law.table, 1.0F - tail, true); });
         }
     }
 
-    static auto beyond(const metal_distribution_parameters law, const float end) -> float {
+    [[gnu::noinline]] static auto beyond(const metal_distribution_parameters law, const float end) -> float {
         constexpr float rarest = 0x1p-64F;
-        return metal::max(apply_law(law, [&](const auto survival, const auto) { return survival(end); }), rarest);
+        return metal::max(applied(law, [&](const auto survival, const auto) { return survival(end); }), rarest);
     }
 
-    static auto drawn(const metal_distribution_parameters law, const float tail) -> float {
-        return apply_law(law, [&](const auto, const auto quantile) { return metal::clamp(quantile(tail), law.least, law.most); });
-    }
-
-    template <typename Value>
-    auto mean(const Value value) const {
-        return tail_mean(float2(0.0F, 1.0F), [&](const float rank) { return value((*this)(rank)); });
-    }
-
-    auto operator()(const float rank) const -> float { return drawn(law, metal::mix(tails.x, tails.y, rank)); }
-};
-
-struct Number_distribution {
-    static constexpr constant uint classes = 16U;
-    float most;
-    float step;
-    metal::array<float, classes> pieces;
-
-    static auto of(const metal_distribution_parameters mass, const float dimensions) -> Number_distribution {
-        struct Graded {
-            Number_distribution counted;
-            float retained;
-            float total;
-        };
-
-        const float step = metal::log(mass.most / mass.least) / float(classes);
-        const Graded start{{mass.most, step, {}}, Distribution::beyond(mass, mass.most), 0.0F};
-        const auto sieved = [&](const uint index, const Graded held) {
-            const float retained = Distribution::beyond(mass, mass.most * metal::exp(-step * float(index + 1U)));
-            const float total = held.total + metal::max(retained - held.retained, 0.0F) * metal::exp(dimensions * step * (float(index) + 0.5F));
-            Graded next{held.counted, retained, total};
-            next.counted.pieces[index] = total;
-            return next;
-        };
-        return fold(Steps<classes>(), start, sieved).counted;
-    }
-
-    auto operator()(const float rank) const -> float {
-        const float sought = rank * pieces[classes - 1U];
-        const uint at = partition_point<5U>(0U, classes - 1U, [&](const uint index) { return pieces[index] <= sought; });
-        const float larger = at > 0U ? pieces[at - 1U] : 0.0F;
-        return most * metal::exp(-step * (float(at) + safe_div(sought - larger, pieces[at] - larger)));
+    [[gnu::noinline]] static auto drawn(const metal_distribution_parameters law, const float tail) -> float {
+        return applied(law, [&](const auto, const auto quantile) { return metal::clamp(quantile(tail), law.least, law.most); });
     }
 };
 

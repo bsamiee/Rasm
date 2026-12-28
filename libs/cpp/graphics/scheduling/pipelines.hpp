@@ -16,7 +16,6 @@
 #include <set>
 #include <span>
 #include <string>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -86,7 +85,7 @@ private:
 
 class Pipelines {
 public:
-    static auto open(id<MTLDevice> device, std::filesystem::path archives, std::optional<std::uint64_t> layout) -> std::expected<std::unique_ptr<Pipelines>, Failure>;
+    static auto open(id<MTLDevice> device, const Opening& opening) -> std::expected<std::unique_ptr<Pipelines>, Failure>;
 
     auto add(id<MTLLibrary> library) -> std::expected<void, Failure>;
     auto library(const std::string& name) const -> id<MTLLibrary> _Nullable;
@@ -100,12 +99,12 @@ public:
 private:
     struct Archive {
         id<MTL4Archive> stored;
-        std::filesystem::path path;
+        std::optional<std::filesystem::path> owned;
     };
 
     struct Compilation;
 
-    Pipelines(id<MTL4Compiler> compiler, std::filesystem::path folder, std::vector<Archive> archives, std::optional<std::uint64_t> layout);
+    Pipelines(id<MTL4Compiler> compiler, const Opening& opening, std::vector<Archive> archives);
 
     auto holder(const Kernel& kernel, const std::string& name) const -> std::expected<id<MTLLibrary>, Failure>;
     auto function(const Kernel& kernel, const Function& wanted, NSString* _Nullable specialized = nil) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
@@ -116,9 +115,12 @@ private:
         -> std::expected<MTL4PipelineDescriptor*, Failure>;
     auto describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4PipelineDescriptor*, Failure>;
     auto archived(const Kernel& kernel, MTL4PipelineDescriptor* descriptor) -> std::optional<Pipeline_state>;
+    auto store_archive() const -> std::expected<void, Failure>;
+    auto store_script() const -> std::expected<void, Failure>;
 
     id<MTL4Compiler> compiler_;
     std::filesystem::path folder_;
+    std::filesystem::path script_;
     std::vector<Archive> archives_;
     std::optional<std::uint64_t> layout_;
     std::vector<id<MTLLibrary>> libraries_{};

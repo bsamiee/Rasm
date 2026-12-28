@@ -8,6 +8,7 @@
 #include <span>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/filters/downsampling.h"
 #include "graphics/imaging/filters/downsampling.hpp"
 #include "graphics/scheduling/plan.h"
@@ -17,6 +18,7 @@ namespace graphics::imaging {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::each_row;
 using scheduling::every;
@@ -33,24 +35,42 @@ auto lobes(const imaging_glare& glare) -> std::span<const imaging_glare_lobe> { 
 
 auto scatters_in_air(const imaging_glare& glare) -> bool { return std::max({glare.air.extinction.x, glare.air.extinction.y, glare.air.extinction.z}) > 0.0F; }
 
-// --- [REFUSALS]
+auto side_of(const scheduling_request& request) -> float { return static_cast<float>(std::min(request.width, request.height)); }
 
-auto carried(const imaging_glare_lobe& lobe, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
-    return every(within("spread.lobes.core", lobe.core, least_normal, greatest_finite, row), within("spread.lobes.reach", lobe.reach, lobe.slope > 2.0F ? 0.0 : least_normal, greatest_finite, row));
+auto spread_by(const imaging_glare_scene& scene, float side) -> imaging_glare {
+    auto glare = scene.glare;
+    glare.spread =
+        std::ranges::fold_left(borrowed(scene.causes.first, scene.causes.count), imaging_glare_spread{}, [side, radian = glare.radian](imaging_glare_spread held, const imaging_glare_cause& cause) {
+            const auto own = imaging_glare_caused(cause, side, radian);
+            std::ranges::copy(std::span{own.lobes}.first(own.count), std::span{held.lobes}.subspan(held.count).begin());
+            held.count += own.count;
+            return held;
+        });
+    return glare;
 }
 
-auto carried(const imaging_glare& glare) -> std::expected<void, scheduling_refusal> {
-    return every(within("spread.count", glare.spread.count, scatters_in_air(glare) ? 0.0 : 1.0, imaging_glare_lobe_limit),
-        within("spread.scale", glare.spread.scale, glare.spread.count > 0U ? least_normal : 0.0, greatest_finite))
-        .and_then([&] { return within("air.scale", glare.air.scale, scatters_in_air(glare) ? least_normal : 0.0, greatest_finite); })
-        .and_then([&] { return each_row(lobes(glare), [](const imaging_glare_lobe& lobe, std::uint32_t row) static { return carried(lobe, row); }); });
+// --- [REFUSALS]
+
+auto accepted(const imaging_glare_scene& scene, float side, bool spreads) -> std::expected<void, scheduling_refusal> {
+    const auto causes = borrowed(scene.causes.first, scene.causes.count);
+    const auto scattered = [&](const imaging_glare_cause& cause, std::uint32_t row) {
+        const auto own = imaging_glare_caused(cause, side, scene.glare.radian);
+        return each_row(std::span{own.lobes}.first(own.count), [row](const imaging_glare_lobe& lobe, std::uint32_t) {
+            return every(within("causes.core", lobe.core, least_normal, greatest_finite, row), within("causes.reach", lobe.reach, lobe.slope > 2.0F ? 0.0 : least_normal, greatest_finite, row));
+        });
+    };
+    const auto turned = scatters_in_air(scene.glare) || std::ranges::contains(causes, imaging_glare_kind_eye, &imaging_glare_cause::kind);
+    const auto held = std::ranges::fold_left(causes, 0U, [&](std::uint32_t count, const imaging_glare_cause& cause) { return count + imaging_glare_caused(cause, side, scene.glare.radian).count; });
+    return every(within("causes.count", causes.size(), !spreads || scatters_in_air(scene.glare) ? 0.0 : 1.0, imaging_glare_cause_limit), within("causes.lobes", held, 0.0, imaging_glare_lobe_limit))
+        .and_then([&] { return within("glare.radian", scene.glare.radian, turned ? least_normal : 0.0, greatest_finite); })
+        .and_then([&] { return each_row(causes, scattered); });
 }
 
 // --- [SPREADING]
 
 auto farthest(const imaging_glare& glare) -> double {
-    return std::ranges::fold_left(lobes(glare), scatters_in_air(glare) ? greatest_finite : 0.0, [&](double held, const imaging_glare_lobe& lobe) {
-        return std::max(held, lobe.reach > 0.0F ? double{lobe.reach} * double{glare.spread.scale} : greatest_finite);
+    return std::ranges::fold_left(lobes(glare), scatters_in_air(glare) ? greatest_finite : 0.0, [](double held, const imaging_glare_lobe& lobe) {
+        return std::max(held, lobe.reach > 0.0F ? double{lobe.reach} : greatest_finite);
     });
 }
 
@@ -69,10 +89,12 @@ auto gathered(Plan& plan, const imaging_glare& glare, Resource finer, const sche
         {.resources = {level == 0U ? Resource::none : finer, wider}, .records = {Record{glare}, Record{step}}});
 }
 
-auto planned(const imaging_glare& glare, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+auto planned(const imaging_glare_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     Plan plan{request, imaging_glare_role_picture};
     const auto spreads = !plan.holds(imaging_glare_role_spread) && (plan.wants(imaging_glare_role_spread) || plan.wants(imaging_glare_role_picture));
-    return (spreads ? carried(glare) : within("spread.count", glare.spread.count, 0.0, imaging_glare_lobe_limit)).transform([&] {
+    const auto side = side_of(request);
+    return accepted(scene, side, spreads).transform([&] {
+        const auto glare = spread_by(scene, side);
         const auto light = plan.picture(scheduling_format_rgba16_float);
         const auto scene = plan.supplied(imaging_glare_role_scene);
         const auto distance = plan.supplied(imaging_glare_role_distance);
@@ -95,6 +117,6 @@ auto planned(const imaging_glare& glare, const scheduling_request& request) -> s
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto imaging_glare_plan(const imaging_glare* glare, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*glare, *request); }, storage, size, refusal);
+extern "C" auto imaging_glare_plan(const imaging_glare_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*scene, *request); }, storage, size, refusal);
 }

@@ -183,6 +183,19 @@ public struct SurfaceMesh: Sendable {
             first_triangle: UInt32(clamping: start.y), first_vertex: UInt32(clamping: start.z), reserved: 0)
     }
 
+    var segments: [(start: SIMD3<Double>, end: SIMD3<Double>)] {
+        let edges: UnsafePointer<viewport_edge>? = unsafe column(at: columns.edges)
+        let places: UnsafePointer<packed_float3>? = unsafe column(at: 0)
+        func place(_ vertex: UInt32, in places: UnsafePointer<packed_float3>) -> SIMD3<Double> {
+            let stored = unsafe places[Int(vertex)]
+            return origin + SIMD3(Double(stored.x), Double(stored.y), Double(stored.z))
+        }
+        return switch unsafe (edges, places) {
+        case (let edges?, let places?): (0..<edgeCount).map { index in unsafe (place(edges[index].ends.0, in: places), place(edges[index].ends.1, in: places)) }
+        case (nil, _), (_, nil): []
+        }
+    }
+
     @unsafe public var body: mesh_body {
         unsafe mesh_body(
             positions: column(at: 0), vertex_count: vertexCount, triangles: column(at: columns.triangles), triangle_count: triangleCount, normals: column(at: columns.normals),

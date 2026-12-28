@@ -39,6 +39,6 @@ extension BackgroundEffect {
     }
 }
 
-extension effect_background_grain { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension effect_background_grain: NativeRecord {}
 
 extension Float { internal var positive: Self { Swift.max(self, 0.0001) } }

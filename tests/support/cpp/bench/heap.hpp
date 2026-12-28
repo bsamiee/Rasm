@@ -53,17 +53,11 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [RECORDING]
-
 auto open_interval() noexcept -> std::optional<std::uint64_t>;
 
 auto record(std::uint64_t interval, Heap_change change, const Call_stack& stack) noexcept -> void;
 
-// --- [HOOKS]
-
 auto attach() noexcept -> void;
-
-auto events() noexcept -> Counters;
 
 }
 

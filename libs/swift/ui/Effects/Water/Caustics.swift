@@ -50,7 +50,3 @@ internal import simd
         return EffectDraw(record, colors: [frame.context.resolveRGBA(tint ?? .white)], reach: .square(distance))
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == Caustics { public static var waterCaustics: Self { Self() } }

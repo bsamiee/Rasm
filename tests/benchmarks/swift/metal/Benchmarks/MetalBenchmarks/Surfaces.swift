@@ -353,16 +353,14 @@ internal func makeLineScene(count: Int, device: any MTLDevice) async throws(Rend
     return ModelScene([ModelObject(id: 1, mesh: try await SurfaceMesh(positions: .single(ends), triangles: [], lines: lines, on: device))])
 }
 
-internal func makeGaussians(
-    count: Int, degree: ViewportGaussian.Harmonics.Degree, device: any MTLDevice
-) throws(RenderingError) -> (splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<ViewportGaussian.Harmonic>) {
+internal func makeSplats(count: Int, degree: SplatCloud.Degree, device: any MTLDevice) throws(RenderingError) -> SplatCloud {
     var lcg = DeterministicLCG(seed: workloadSeed ^ 0x3333 ^ UInt32(count))
     let axes = simd_float3x3(diagonal: SIMD3(repeating: 0.08))
-    let splats = (0..<count).map { _ in ViewportGaussian(center: SIMD3(lcg.nextSigned() * 1.8, lcg.nextSigned() * 1.2, -3.5 - lcg.nextUnit() * 2), opacity: 0.75, covarianceAxes: axes) }
-    let coefficients = (0..<(count * degree.coefficients)).map { index in
-        ViewportGaussian.Harmonic(index.isMultiple(of: degree.coefficients) ? SIMD3(0.5 + 0.4 * lcg.nextUnit(), 0.4 + 0.4 * lcg.nextUnit(), 0.3 + 0.5 * lcg.nextUnit()) : SIMD3(0.05, -0.04, 0.03))
+    let splats = (0..<count).map { _ in SplatCloud.Splat(center: SIMD3(lcg.nextSigned() * 1.8, lcg.nextSigned() * 1.2, -3.5 - lcg.nextUnit() * 2), opacity: 0.75, axes: axes) }
+    let harmonics = (0..<(count * degree.coefficients)).map { index in
+        SplatCloud.Harmonic(index.isMultiple(of: degree.coefficients) ? SIMD3(0.5 + 0.4 * lcg.nextUnit(), 0.4 + 0.4 * lcg.nextUnit(), 0.3 + 0.5 * lcg.nextUnit()) : SIMD3(0.05, -0.04, 0.03))
     }
-    return (try ViewportGeometryBuffer(splats, device: device), try ViewportGeometryBuffer(coefficients, device: device))
+    return try SplatCloud(splats, harmonics: harmonics, degree: degree, on: device)
 }
 
 // --- [COLOR_RAMPS]
@@ -374,9 +372,7 @@ internal func makeRampTexture(device: any MTLDevice, count: Int = 64) throws(Ren
     }
 }
 
-internal func defaultVisualizationRamp() throws(RenderingError) -> VisualizationRamp {
-    try VisualizationRamp([SIMD4(0.08, 0.14, 0.36, 1), SIMD4(0.18, 0.62, 0.72, 1), SIMD4(0.95, 0.84, 0.32, 1), SIMD4(0.94, 0.26, 0.18, 1)])
-}
+internal let visualizationColors: [SIMD4<Float>] = [SIMD4(0.08, 0.14, 0.36, 1), SIMD4(0.18, 0.62, 0.72, 1), SIMD4(0.95, 0.84, 0.32, 1), SIMD4(0.94, 0.26, 0.18, 1)]
 
 // --- [VECTOR_NODES]
 

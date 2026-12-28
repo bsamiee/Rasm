@@ -35,7 +35,7 @@ typedef struct vector_results {
     METAL_OBJECT(MTLTexture) _Nullable distance MEANING("Pixels to the nearest edge, negative inside, then the unit direction out of the shape, then coverage");
     METAL_OBJECT(MTLTexture) _Nullable multichannel_distance MEANING("Distance in three channels, for a map read larger than it was drawn");
     METAL_OBJECT(MTLTexture) _Nullable stroke MEANING("Distance along the path, half width, pressure, side");
-    METAL_OBJECT(MTLTexture) _Nullable identity MEANING("Name of the topmost node, in a format of 32-bit unsigned integers");
+    METAL_OBJECT(MTLTexture) _Nullable identity MEANING("Name of the node on top over most of a pixel, vector_none where none is, in a format of 32-bit unsigned integers");
 } vector_results;
 
 static_assert(sizeof(vector_preparation) == 40U && sizeof(vector_results) == (vector_picture_role_identity + 1U) * sizeof(void*));
@@ -59,6 +59,17 @@ vector_picture_prepare(const vector_preparation* _Nullable pictures, size_t coun
                          "no depth test and no background, and the encoder keeps the pipeline, bindings, viewport, depth state and culling of the picture. retained receives one object to release "
                          "once the last buffer has ended, after a failure too, or null for Metal 3 command buffers, which release it themselves") scheduling_status
 vector_picture_draw(vector_picture* picture, const vector_results* _Nullable results, scheduling_commands* _Nullable commands, void* _Nullable* _Nullable retained, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]]
+MEANING("Answers which nodes lie at points, in a view last prepared. points holds a packed_float2 for each, in the drawing, and hits receives the rows of the query for each, from the "
+        "topmost node down. It waits or records as vector_picture_draw does") scheduling_status
+vector_picture_query(vector_picture* picture,
+    const vector_query* query,
+    METAL_OBJECT(MTLBuffer) points,
+    METAL_OBJECT(MTLBuffer) hits,
+    scheduling_commands* _Nullable commands,
+    void* _Nullable* _Nullable retained,
+    void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void vector_picture_destroy(vector_picture* _Nullable picture);
 

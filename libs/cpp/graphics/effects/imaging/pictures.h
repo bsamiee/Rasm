@@ -133,10 +133,10 @@ template <typename Read>
     return imaging_color_run(at.color, {at.texel(), at.extent() / at.pixel}, at.encoding, at.payload, record.count, elements.template rows<effect_grade_most_answers>(at.position));
 }
 
-static inline auto drawn(const Gain_decode record, const Site at) -> float4 {
+static inline auto drawn(const imaging_gain_map record, const Site at) -> float4 {
     const auto boosted = [&] {
         const shading_color_encoding light{at.encoding.primaries, shading_color_transfer_linear};
-        const float4 lit = gain_decoded(convert_display_encoding(at.color, at.encoding, light), at.image.sample(at.uv()), record);
+        const float4 lit = record.shown(convert_display_encoding(at.color, at.encoding, light), at.image.sample(at.uv()));
         return convert_display_encoding(lit, light, at.encoding);
     };
     return record.weight > 0.0F ? boosted() : at.color;

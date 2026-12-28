@@ -1,10 +1,10 @@
 public import EffectsLayout
-internal import Rendering
+public import Rendering
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol BackdropRecord: BitwiseCopyable, Sendable { func shown(after cycles: Double, colors: Int) -> Self }
+public protocol BackdropRecord: NativeRecord, Sendable { func shown(after cycles: Double, colors: Int) -> Self }
 
 @dynamicMemberLookup public struct Backdrop<Record: BackdropRecord>: BackgroundEffect {
     public var record: Record
@@ -26,8 +26,6 @@ public protocol BackdropRecord: BitwiseCopyable, Sendable { func shown(after cyc
         let cycles = cyclesPerSecond.isFinite ? frame.context.time * cyclesPerSecond : 0
         return EffectDraw(record.shown(after: cycles, colors: max(palette.count, 1)), colors: palette + repeatElement(.zero, count: max(3 - palette.count, 0)))
     }
-
-    public static func == (left: Self, right: Self) -> Bool { left.colors == right.colors && left.cyclesPerSecond == right.cyclesPerSecond && identical(left.record, right.record) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

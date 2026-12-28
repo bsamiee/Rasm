@@ -69,7 +69,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_parting_line {
 inline auto material_metal_finish::lost(const Surface_state held) const -> Dual<2> {
     const auto cut = [&] {
         const Worked_relief met = Worked_relief::found(held);
-        const Dual<2> left = tool.over(Tool_contact(met).grained(held), held.stock, seed, 0.0F, held.period).relief.height;
+        const Dual<2> left = tool.over(Tool_contact(met).grained(held), tool.path(held, held.stock, held.period, seed), held.stock).relief.height;
         const Dual<2> gone = max(met.height - left, 0.0F);
         return Dual<2>(gone.value, gone.slope, gone.curvature, metal::fdim(left.variance, met.height.variance));
     };
@@ -93,7 +93,7 @@ inline auto material_metal_finish::lost(const Surface_state held) const -> Dual<
         const float metallic = surface.conductor.a;
         const float film = micrometer * surface.film_thickness;
         const Worked_relief met = Worked_relief::found(held);
-        const Worked_face contact = tool.over(Tool_contact(met).grained(held), at, seed, film, held.period);
+        const Worked_face contact = tool.over(Tool_contact(met).grained(held), tool.path(held, at, held.period, seed), at, film);
 
         const Striking blows = fold(Steps<field_rows_limit>(dents.count), Striking{}, [&](const uint index, const Striking before) -> Striking {
             const device material_marks& cause = dents.first[index];

@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstddef>
 #include <cstdint>
 #include <ranges>
 
@@ -50,14 +49,13 @@ TEST_CASE("The motions of a clip, a fluid in one corner and a stroke join in pix
                 {.role = imaging_motion_role_layer + 1U, .object = flat(8U, {15.0F, 30.0F, 0.0F, 0.0F})},
                 {.role = imaging_motion_role_layer + 2U,
                     .object = stage.plane([](std::uint32_t x, std::uint32_t) static { return std::array{7.0F, -3.0F, x >= side * 3U / 4U ? 1.0F : 0.0F, 0.0F}; })}});
-        std::ranges::for_each(std::views::cartesian_product(std::array{8U, 48U}, std::array{8U, 40U, 60U}), [&](const auto& place) {
-            const auto [y, x] = place;
-            CAPTURE(x, y);
-            const bool stroke = x == 60U;
-            const bool fluid = x == 8U && y == 8U;
+        std::ranges::for_each(std::views::indices(side * side) | std::views::filter([](std::uint32_t at) static { return at % side % 16U == 8U && at / side % 32U == 8U; }), [&](std::uint32_t at) {
+            CAPTURE(at % side, at / side);
+            const bool stroke = at % side == 56U;
+            const bool fluid = at % side < 32U && at / side < 32U;
             const auto panned = cut ? 0.0F : 4.0F;
             const auto expected = stroke ? std::array{7.0F, -3.0F, 1.0F, 0.0F} : fluid ? std::array{panned - 2.0F, 4.0F, 1.0F, 0.0F} : std::array{panned, 0.0F, cut ? -1.0F : 1.0F, 0.0F};
-            CHECK_THAT(joined[(std::size_t{y} * side) + x], Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-4}));
+            CHECK_THAT(joined[at], Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-4}));
         });
     }
 }

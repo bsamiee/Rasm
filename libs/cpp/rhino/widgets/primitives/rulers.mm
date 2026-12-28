@@ -405,7 +405,7 @@ auto rule_ticks(const Ruler_context& context, const Ranking& ranking, Marks& mar
     std::ranges::for_each(ticks, [&](const Tick& tick) {
         std::ranges::for_each(tick.across, [&](const Ruler_frame& crossing) {
             const double along = along_drawn(tick.value);
-            const bool grid = magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_grid);
+            const bool grid = ruler.across.t0 < ruler.across.t1;
             const auto sides = std::array{1.0, -1.0};
             const auto clipped = [&](const ON_Line& line) {
                 return viewport_span(context.view, line, context.clipping).and_then([&](const ON_Interval& span) { return valid(ON_Line{line.PointAt(span.Min()), line.PointAt(span.Max())}); });

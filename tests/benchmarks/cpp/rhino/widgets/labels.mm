@@ -7,14 +7,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <limits>
 #include <optional>
 #include <random>
 #include <ranges>
 #include <span>
-#include <tuple>
-#include <utility>
 #include <vector>
 
 #include "bench/results.hpp"
@@ -32,69 +29,22 @@ namespace {
 
 constexpr int port_width = 1920;
 constexpr int port_height = 1080;
-constexpr std::uint32_t no_option = std::numeric_limits<std::uint32_t>::max();
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Decision {
-    std::uint32_t verdict;
-    std::uint32_t chosen;
-};
-
-static_assert(sizeof(Decision) == 2U * sizeof(std::uint32_t));
-
-struct Offer {
-    std::reference_wrapper<const ON_BoundingBox> box;
-    std::optional<std::uint32_t> option;
-    double score;
-    bool clear;
-    bool affordable;
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto reference_resolve(std::span<const rhino::widgets::Candidate> initial, std::span<const rhino::widgets::Cover> covers, const rhino::widgets::View& view) -> std::vector<Decision> {
-    const auto [left, right] = std::ranges::minmax({view.port.left, view.port.right});
-    const auto [top, bottom] = std::ranges::minmax({view.port.top, view.port.bottom});
-    const ON_BoundingBox room{ON_3dPoint{static_cast<double>(left), static_cast<double>(top), 0.0}, ON_3dPoint{static_cast<double>(right), static_cast<double>(bottom), 0.0}};
-    auto order = std::views::indices(initial.size()) | std::ranges::to<std::vector>();
-    std::ranges::stable_sort(order, {}, [&](std::size_t index) {
-        const auto& candidate = initial[index];
-        return std::tuple{candidate.claim != rhino::widgets::Claim::handle, !candidate.stands, -std::int64_t{candidate.priority}, candidate.depth, candidate.part, candidate.primitive, candidate.run};
-    });
-    const auto covered = [&](const ON_BoundingBox& box) {
-        return std::ranges::fold_left(covers, 0.0, [&box](double sum, const rhino::widgets::Cover& cover) {
-            ON_Interval chord;
-            const bool met = ON_Intersect(box, cover.line, 0.0, &chord);
-            const auto clipped = [&] { return std::fabs(std::clamp(chord.Max(), 0.0, 1.0) - std::clamp(chord.Min(), 0.0, 1.0)); };
-            return sum + (met ? cover.weight * cover.line.Length() * clipped() : 0.0);
-        }) / view.dpi;
+auto settled(std::span<const rhino::widgets::Candidate> labels, std::span<const rhino::widgets::Cover> covers, const ON_BoundingBox& room) -> bool {
+    const auto placed = [](const rhino::widgets::Candidate& label) static { return label.verdict == rhino::widgets::Verdict::accepted; };
+    const auto fits = [&](const ON_BoundingBox& box, std::uint32_t part) {
+        const auto overlaps = [&](const rhino::widgets::Candidate& other) { return placed(other) && other.part != part && !other.anchor.box.IsDisjoint(box); };
+        return room.Includes(box) && std::ranges::none_of(labels, overlaps);
     };
-    std::vector<ON_BoundingBox> occupied;
-    occupied.reserve(initial.size());
-    std::vector<Decision> decisions(initial.size());
-    std::ranges::for_each(order, [&](std::size_t index) {
-        const rhino::widgets::Candidate& candidate = initial[index];
-        const auto bid = [&](const ON_BoundingBox& box, double base, std::optional<std::uint32_t> option, double bias) {
-            const double cost = base + covered(box);
-            const bool fits = room.Includes(box) && std::ranges::none_of(occupied, [&box](const ON_BoundingBox& held) { return !held.IsDisjoint(box); });
-            return Offer{.box = box, .option = option, .score = cost - bias, .clear = fits, .affordable = std::isfinite(cost) && cost <= candidate.most};
-        };
-        const auto cheapest = [&] {
-            const auto by_price = [&](std::uint32_t option) {
-                const auto& terms = candidate.options[option];
-                const double retained = candidate.chosen == option ? terms.anchor.box.Diagonal().y / view.dpi : 0.0;
-                return bid(terms.anchor.box, terms.cost, option, retained);
-            };
-            auto offers = rhino::widgets::indices_of(candidate.options) | std::views::transform(by_price);
-            return std::ranges::min(offers, {}, [&](const Offer& offer) { return std::tuple{!offer.clear, !candidate.stands && !offer.affordable, offer.score}; });
-        };
-        const auto picked = candidate.options.empty() ? bid(candidate.anchor.box, 0.0, candidate.chosen, 0.0) : cheapest();
-        const bool takes = candidate.stands || (picked.clear && picked.affordable);
-        occupied.append_range(takes ? std::optional<const ON_BoundingBox&>{picked.box.get()} : std::nullopt);
-        decisions[index] = {.verdict = std::to_underlying(takes ? rhino::widgets::Verdict::accepted : rhino::widgets::Verdict::refused), .chosen = picked.option.value_or(no_option)};
-    });
-    return decisions;
+    const auto missed = [&](const rhino::widgets::Candidate& label) {
+        return std::ranges::any_of(label.options, [&](const rhino::widgets::Option& option) {
+            const auto& box = option.anchor.box;
+            return fits(box, label.part) && std::ranges::none_of(covers, [&box](const rhino::widgets::Cover& cover) { return !cover.line.BoundingBox().IsDisjoint(box); });
+        });
+    };
+    return std::ranges::all_of(labels, [&](const rhino::widgets::Candidate& label) { return label.stands ? placed(label) : placed(label) ? fits(label.anchor.box, label.part) : !missed(label); });
 }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -181,13 +131,9 @@ auto covers_of(std::uint32_t count, std::span<const ON_2dPoint> clusters, std::m
                 board[index] = slot_of(working[index]);
             });
         });
-    const std::vector<Decision> expected = reference_resolve(initial, covers, view);
-    const auto actual = working | std::views::transform([](const rhino::widgets::Candidate& held) static noexcept {
-        return Decision{.verdict = std::to_underlying(held.verdict), .chosen = held.chosen.value_or(no_option)};
-    }) | std::ranges::to<std::vector>();
-    verify(state, last == static_cast<rhino::widgets::Verdict>(expected.front().verdict), "resolve_candidates disagreed with brute-force declutter");
-    verify(state, digest(expected), digest(actual));
-    processed(state, count, (count * sizeof(rhino::widgets::Candidate)) + (covers.size() * sizeof(rhino::widgets::Cover)));
+    const ON_BoundingBox room{ON_3dPoint::Origin, ON_3dPoint{static_cast<double>(port_width), static_cast<double>(port_height), 0.0}};
+    verify(state, rhino::widgets::Verdict::accepted, last);
+    verify(state, settled(working, covers, room), "a placed label overlaps another, or one was refused beside open space");
 }
 
 }

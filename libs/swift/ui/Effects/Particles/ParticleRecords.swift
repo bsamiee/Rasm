@@ -7,7 +7,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol ParticleRecord: BitwiseCopyable {
+public protocol ParticleRecord: NativeRecord {
     associatedtype Kind: RawRepresentable<UInt32>
 
     static var kind: Kind { get }
@@ -100,6 +100,8 @@ public struct ParticleLook: Equatable, Sendable {
         (self.colors, self.covers, self.fadeStart, strength) = (colors, covers, fadeStart, look.opacity)
         record = AuthoredRecord(look, members)
     }
+
+    internal var drivers: EffectDriver { record.drivers }
 
     internal func drawn(in context: EffectContext, as space: PixelColorSpace) -> AuthoredRecord {
         colors.map { ramps in
@@ -211,4 +213,4 @@ extension simulation_particle_birth {
     internal var longest: Double { life.isFinite ? Double(life) * exp2(2 * Double(life_spread)) : 0 }
 }
 
-extension simulation_medium { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension simulation_medium: NativeRecord {}

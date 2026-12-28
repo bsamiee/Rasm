@@ -20,7 +20,7 @@ private let focus = [
 
 private let motion = [
     EffectCase(MotionBlur(travel: 12), ["path": "line"], answer: changes(detail: 0.06...0.3)), EffectCase(MotionBlur.zoomBlur(20), ["path": "zoom"], answer: changes(detail: 0.08...0.4)),
-    EffectCase(MotionBlur.spinBlur(20), ["path": "spin"], answer: changes(detail: 0.08...0.4)),
+    EffectCase(MotionBlur(spin: 20), ["path": "spin"], answer: changes(detail: 0.08...0.4)),
     EffectCase(MotionBlur.spectralRainbow(12), ["path": "line", "light": "spectrum"], answer: changes(detail: 0.06...0.8)),
     EffectCase(MotionBlur.chromaticFringe(), ["path": "zoom", "light": "spectrum"], answer: changes(detail: 0.2...1.05)),
     EffectCase(

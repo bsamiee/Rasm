@@ -3,6 +3,7 @@ project(rasm-simulation VERSION 0.1.0 DESCRIPTION "Solve and draw fluids, fire, 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 include(metallib)
+include("${CMAKE_CURRENT_LIST_DIR}/../shading/listing/listing.cmake")
 
 # --- [PATHS] ----------------------------------------------------------------------------
 
@@ -21,3 +22,7 @@ target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
 get_target_property(kernels ${PROJECT_NAME} SOURCE_SET_kernels)
 get_target_property(ordering rasm-scheduling-abi SOURCE_SET_kernels)
 target_metallib(${PROJECT_NAME} SOURCES ${kernels} ${ordering} INCLUDE_TARGETS ${PROJECT_NAME} rasm-effects)
+
+# --- [LISTING]
+
+target_listing(${PROJECT_NAME} EXPORTS simulation_ PACKAGES ${PROJECT_NAME} FROM graphics/effects graphics/shading)

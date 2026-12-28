@@ -1,6 +1,7 @@
 public import CoreGraphics
 public import EffectsLayout
 internal import MemberwiseInit
+public import Rendering
 public import ShadingLayout
 public import SwiftUI
 internal import simd
@@ -19,8 +20,6 @@ internal import simd
 // --- [SUBSTANCES]
 
 extension LayerMaterial {
-    public static func == (left: Self, right: Self) -> Bool { left.color == right.color && left.colorShare == right.colorShare && left.glints == right.glints && identical(left.surface, right.surface) }
-
     public static func library(_ surface: metal_surface_properties, pointsPerMeter: CGFloat) -> Self { Self(surface: effect_layer_material(surface, Float(pointsPerMeter))) }
 
     public static func glass(
@@ -74,6 +73,7 @@ extension LayerMaterial {
     public static let roseGold = metal(SIMD3(0.92, 0.57, 0.51), roughness: 0.22).brushed(0.22)
     public static let gunmetal = metal(SIMD3(0.24, 0.26, 0.31), roughness: 0.38).brushed(0.3)
     public static let anodizedBlue = metal(conductor_aluminium, roughness: 0.3).brushed(0.42).colored(.stated(Color(.sRGBLinear, red: 0.12, green: 0.47, blue: 0.82)))
+    public static let soapFilm = dielectric(index: 1, roughness: 0) { surface in surface.transmission = .one }.filmed(0.3)
     public static let obsidian = opaque(.stated(Color(.sRGBLinear, red: 0.01, green: 0.011, blue: 0.014)), roughness: 0.14)
 }
 
@@ -91,6 +91,12 @@ extension LayerMaterial {
         coated.surface.coat = SIMD4(simd_clamp(color, .zero, .one), min(max(share, 0), 1))
         (coated.surface.coat_roughness, coated.surface.coat_ior) = (min(max(roughness, 0), 1), max(index, 1))
         return coated
+    }
+
+    public func filmed(_ micrometers: Float, share: Float = 1, index: Float = 1.333) -> Self {
+        var filmed = self
+        (filmed.surface.film_weight, filmed.surface.film_thickness, filmed.surface.film_ior) = (min(max(share, 0), 1), max(micrometers, 0), max(index, 1))
+        return filmed
     }
 
     public func brushed(_ share: Float, turned angle: Angle = .zero) -> Self {
@@ -128,3 +134,5 @@ extension metal_refractive_index {
         return (yellow, yellow > 1 ? (blue - red) / (yellow - 1) : 0)
     }
 }
+
+extension metal_surface_properties: NativeRecord {}

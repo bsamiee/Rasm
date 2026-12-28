@@ -23,6 +23,7 @@ namespace graphics::imaging {
 namespace {
 
 using data::outcomes::borrowed;
+using scheduling::chain_of;
 using scheduling::constant;
 using scheduling::each_row;
 using scheduling::Field_chain;
@@ -59,7 +60,7 @@ struct Chains {
     std::vector<std::byte> bytes{};
 
     explicit Chains(std::span<const void* const> fields)
-        : chains{std::from_range, fields | std::views::transform([](const void* chain) static { return Field_chain::of(chain); })} {
+        : chains{std::from_range, fields | std::views::transform(chain_of)} {
         std::ranges::for_each(chains, [this](const Field_chain& chain) {
             constexpr auto alignment = 16UZ;
             starts.push_back(static_cast<std::uint32_t>(bytes.size()));

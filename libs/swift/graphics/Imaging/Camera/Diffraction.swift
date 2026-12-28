@@ -4,7 +4,7 @@ public import Rendering
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension imaging_diffraction {
+extension imaging_diffraction: NativeRecord {
     public var version: UInt64 {
         var hasher = Hasher()
         withUnsafeBytes(of: self) { bytes in unsafe hasher.combine(bytes: bytes) }

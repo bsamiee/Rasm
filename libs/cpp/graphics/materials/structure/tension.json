@@ -1,6 +1,16 @@
 {
     "material_tension": {
-        "wound_film": { "source": "Film of 11.7 um pre-stretched by 200 %, udpackaging.com. Yield, gathering and banding assumed", "thickness": 1.17e-5, "strain": 2.0, "span": 0.8, "gathering": 0.003, "banding": 0.03, "yielding": 1.6, "whitening": 9000.0, "seed": 71 },
+        "wound_film": {
+            "source": "Film of 11.7 um pre-stretched by 200 %, udpackaging.com. Low density polyethylene opened no voids as it was drawn, Polymers 17, 2025, so only places stretched to twice that pale. The linear kind was not measured. Gathering, banding and strength of whitening assumed",
+            "thickness": 1.17e-5,
+            "strain": 2.0,
+            "span": 0.8,
+            "gathering": 0.003,
+            "banding": 0.03,
+            "yielding": 4.0,
+            "whitening": 9000.0,
+            "seed": 71
+        },
         "shrunk_box": {
             "source": "Film of 19 um over a box of 0.25 by 0.18 m. Pull and radius of a sealed corner assumed",
             "ties": [
@@ -32,7 +42,7 @@
         },
         "hooks": { "source": "Cloth of 0.4 mm on hooks 0.12 m apart. Pull and sag assumed", "ties": [{ "place": [0.03, 0.02], "pitch": [0.12, 0.0], "radius": 0.004, "pull": 0.05 }], "thickness": 0.0004, "span": 0.12, "gathering": 1.0, "joining": 1.0, "stagger": 0.8, "sag": 0.006, "seed": 74 },
         "loose_film": {
-            "source": "Film of 11.7 um, held at one corner and left slack. Its folds never join, as in a scan of film at 600 dpi where 3 folds run 110 mm. Places and pull assumed",
+            "source": "Film of 11.7 um, held at one corner and left slack. One fan leaves that corner and none of its folds join. Places, pull and slack estimated",
             "ties": [{ "place": [0.11, 0.01], "radius": 0.002, "pull": 0.04 }],
             "slacks": [
                 {
@@ -58,6 +68,13 @@
         }
     },
     "material_slack": {
-        "hung_film": { "source": "Folds 1.5 to 3 mm apart and highlights of 0.17 to 0.38 mm in clear film scanned at 600 dpi, gauge not stated. Excess, stretch along a fold and height of a taut line fitted by eye to one scan", "excess": 0.02, "carried": 0.03, "fullness": 0.5, "broken": 0.6, "ridge": 0.00015 }
+        "hung_film": {
+            "source": "Spacing of the folds from the wrinkle law of Cerda and Mahadevan 2003. Slack, stretch left along a fold, how full folds are and where they end estimated, a taut line standing ten thicknesses of the film",
+            "excess": 0.015,
+            "carried": 0.025,
+            "fullness": 0.5,
+            "broken": 0.6,
+            "ridge": 0.000117
+        }
     }
 }

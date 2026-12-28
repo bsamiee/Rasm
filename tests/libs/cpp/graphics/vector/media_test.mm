@@ -26,7 +26,6 @@ using Catch::Matchers::WithinRel;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr vector_page copy_paper{
-    .origin = {.x = 0, .y = 0, .z = 0},
     .across = {.x = 1, .y = 0, .z = 0},
     .down = {.x = 0, .y = 1, .z = 0},
     .unit = 1,
@@ -34,26 +33,7 @@ constexpr vector_page copy_paper{
     .tooth = {.height = 3.0e-6F, .size = {4.0e-4F, 4.0e-4F}, .detail = 5, .roughness = 0.71F}
 };
 
-constexpr vector_medium graphite{
-    .compliance = 0.0484F,
-    .response = 1,
-    .softness = 2.0e-7F,
-    .tilt_loss = 0,
-    .tilt_reach = 0,
-    .grain = 0,
-    .grain_size = {1, 1},
-    .grain_detail = 0,
-    .pigment = 0.3F,
-    .hiding = 0,
-    .water = 0,
-    .spending = 0,
-    .speed = 0,
-    .pooling = {0, 0},
-    .pool_reach = 0,
-    .rim = 0,
-    .rim_reach = 1,
-    .seed = 0
-};
+constexpr vector_medium graphite{.compliance = 0.0484F, .response = 1, .softness = 2.0e-7F, .grain_size = {1, 1}, .pigment = 0.3F, .rim_reach = 1};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

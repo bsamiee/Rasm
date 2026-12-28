@@ -169,18 +169,10 @@ typedef struct Whole_sheet {
     Paper_marks_rows marks MEANING("Stains, drops, runs, pleats, ridges, bubbles and specks, in the order they came to the sheet");
 } Whole_sheet;
 
-typedef struct SUBJECT(relief) Imaging_sheet_light {
-    Sheet_light light;
-    float texel_size PARAMETER(parameter_unit_meter, 1.0e-7F, 0.1F, "Width of sheet one pixel shows");
-    float highest PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Height of the tallest flap or fold over the sheet around it, for which shadows are sought. 0 for none");
-} Imaging_sheet_light;
-
-typedef enum Sheet_scatter_constant { sheet_scatter_constant_down MEANING("1 to average down the sheet, 0 across it") } Sheet_scatter_constant;
-
 static_assert(sizeof(Paper_marks) == 88U && sizeof(Paper_stock) == 268U && alignof(Paper_stock) == 4U);
 static_assert(sizeof(Paper_curl) == 28U && sizeof(Paper_waves) == 20U && sizeof(Paper_plate_mark) == 36U && sizeof(Paper_rubbing) == 16U);
 static_assert(sizeof(Paper_burn) == 68U && sizeof(Paper_age) == 32U && sizeof(Paper_punches) == 16U);
-static_assert(sizeof(Paper_sheet) == 312U && alignof(Paper_sheet) == 4U && sizeof(Imaging_sheet_light) == 36U);
+static_assert(sizeof(Paper_sheet) == 312U && alignof(Paper_sheet) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -294,6 +286,16 @@ static inline auto tooth_of(const Paper_stock stock, const metal::texture2d<floa
     const auto own = with<&paper_tooth::seed>(stock.tooth, stock.tooth.seed + as_type<uint>(draw.seed) + draw.draw + draw.stream);
     const Paper_relief laid = own(along * point, along * texel, heights);
     return {laid.seen.pulled_back(along), laid.whole.pulled_back(along)};
+}
+
+// --- [PLACES]
+
+static inline auto printed_place(const metal::texture2d<float, metal::access::read> places, const uint2 position, const float2 pixel) -> float2 {
+    const auto moved = [&] {
+        const float4 place = places.read(position);
+        return (pixel + place.xy) * float2(metal::copysign(1.0F, place.w), 1.0F);
+    };
+    return metal::is_null_texture(places) ? pixel : moved();
 }
 
 // --- [WAVES]

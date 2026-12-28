@@ -10,7 +10,7 @@ extension CGFloat {
 }
 
 extension [Image?] {
-    internal var shared: (picture: FieldPicture?, refusal: InlinePass.Requirement?) {
+    internal var shared: (picture: FieldPicture?, refusal: RenderingError?) {
         let shown = compactMap(\.self)
         return (shown.first.map(FieldPicture.image), shown.allSatisfy { image in image == shown.first } ? nil : .distinctImages)
     }

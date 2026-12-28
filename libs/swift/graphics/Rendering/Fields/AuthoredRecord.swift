@@ -87,6 +87,11 @@ public struct AuthoredRecord: Equatable, Sendable {
     }
 }
 
+public protocol FieldFollower: Editable {
+    associatedtype Record: BitwiseCopyable
+    var members: [FieldMember<Record>] { get set }
+}
+
 public struct FieldMember<Record: BitwiseCopyable>: Sendable {
     fileprivate enum Part: Sendable {
         case member(AuthoredRecord.Member)
@@ -108,6 +113,15 @@ public struct FieldMember<Record: BitwiseCopyable>: Sendable {
     }
 
     fileprivate let part: Part
+
+    package var isMoving: Bool {
+        switch (part.member?.content, part.control) {
+        case (.field(let field)?, _): field.isMoving
+        case (.picture(let picture)?, _): picture.isMoving
+        case (.rows?, _), (nil, nil): false
+        case (nil, let control?): control.following.field.isMoving
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -128,6 +142,10 @@ extension FieldMember {
     public static func varying(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Self { control(FieldControl(member, following: following)) }
 }
 
+extension FieldFollower {
+    public func varying(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Self { with { holder in holder.members.append(.varying(member, following: following)) } }
+}
+
 extension MemoryLayout where T: BitwiseCopyable {
     internal static func place(of member: PartialKeyPath<T>) -> Int {
         switch offset(of: member) {
@@ -142,3 +160,8 @@ extension field_knot_rows: @unsafe FieldRows {}
 extension field_section_corner_rows: @unsafe FieldRows {}
 extension field_touch_rows: @unsafe FieldRows {}
 extension field_waypoint_rows: @unsafe FieldRows {}
+extension shading_ornament_arc_rows: @unsafe FieldRows {}
+extension shading_ornament_choice_rows: @unsafe FieldRows {}
+extension shading_ornament_corner_rows: @unsafe FieldRows {}
+extension shading_ornament_join_rows: @unsafe FieldRows {}
+extension shading_ornament_tile_rows: @unsafe FieldRows {}

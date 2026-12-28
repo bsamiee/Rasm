@@ -26,16 +26,13 @@ using test::metal::Operation_stage;
 constexpr std::uint32_t width = 330U;
 constexpr std::uint32_t height = 255U;
 
-auto halo(float share, float reach) -> imaging_glare {
-    return {
-        .spread = imaging_glare_halo({share, share, share}, {reach, reach, reach}, 0.01F, 0.4F, static_cast<float>(height)),
-        .air = {.distance = 1.0F, .asymmetry = 0.9F, .scale = 1.0F},
-        .tint = {1.0F, 1.0F, 1.0F}
-    };
+auto halo(float share, float reach) -> imaging_glare_cause {
+    return {.kind = imaging_glare_kind_halo, .halo = {.share = {share, share, share}, .reach = {reach, reach, reach}, .core = 0.01F, .falloff = 0.4F}};
 }
 
-auto spread(const imaging_glare& glare, auto scene) -> std::vector<std::array<float, 4>> {
+auto spread(const imaging_glare_cause& cause, auto scene) -> std::vector<std::array<float, 4>> {
     const Operation_stage stage{width, height};
+    const imaging_glare_scene glare{.glare = {.tint = {1.0F, 1.0F, 1.0F}}, .causes = {.first = &cause, .count = 1U}};
     return stage.picture(imaging_glare_plan, glare, imaging_glare_role_picture, {{.role = imaging_glare_role_scene, .object = stage.plane(std::move(scene))}});
 }
 

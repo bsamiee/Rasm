@@ -126,18 +126,18 @@ auto planned(const Antialias& edges, const scheduling_request& request) -> std::
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_noise_plan(const imaging_noise* noise, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*noise, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*noise, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_defects_plan(const imaging_defects* defects, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*defects, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*defects, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_antialiasing_plan(const Antialias* edges, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*edges, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*edges, *request); }, storage, size, refusal);
+}
+
 }

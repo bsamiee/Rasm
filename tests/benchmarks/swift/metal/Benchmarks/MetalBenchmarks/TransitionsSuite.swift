@@ -89,4 +89,5 @@ internal func registerTransitions() {
     }
 
     register(PictureTransition<effect_transition_shatter>.blast, ["preset": "blast"])
+    register(PictureTransition<effect_transition_shatter>.crazedPane, ["preset": "crazedPane"])
 }

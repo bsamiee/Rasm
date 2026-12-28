@@ -1,6 +1,5 @@
 #pragma once
 
-#include "blue_noise.h"
 #include "graphics/shading/color/transfers.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -21,10 +20,45 @@ extern "C" {
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
+#include "step_arguments.h"
 #include "tone.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [MASKS]
+
+typedef enum __attribute__((enum_extensibility(closed))) Noise_mask_domain_code : uint32_t {
+    noise_mask_domain_code_uniform,
+    noise_mask_domain_code_triangular,
+    noise_mask_domain_code_normal,
+    noise_mask_domain_code_disc,
+    noise_mask_domain_code_hemisphere,
+    noise_mask_domain_code_sphere
+} Noise_mask_domain_code;
+
+typedef enum __attribute__((enum_extensibility(closed))) Noise_mask_limit : uint32_t {
+    noise_mask_limit_texels = 1U << 16U,
+    noise_mask_limit_visits = 1U << 20U,
+    noise_mask_limit_steps = 64U,
+    noise_mask_limit_threads = 256U
+} Noise_mask_limit;
+
+typedef struct imaging_noise_mask {
+    Noise_mask_domain_code domain MEANING("Spread of the values, or the shape their directions fill");
+    uint32_t frames PARAMETER(parameter_unit_one, 1U, 256U, "Masks stacked down the picture, even from frame to frame as well") USUAL(1U, 64U);
+    uint32_t seed SEED("Order of the texels");
+    float spread PARAMETER(parameter_unit_one, 0.1F, 64.0F, "Deviation in texels of the space a value keeps free around it") USUAL(1.0F, 3.0F);
+    float persistence PARAMETER(parameter_unit_one, 0.1F, 64.0F, "Deviation in frames of the time it keeps free") USUAL(1.0F, 3.0F);
+} imaging_noise_mask;
+
+typedef struct imaging_noise_mask_pass {
+    imaging_noise_mask mask;
+    uint32_t first MEANING("Texels ranked before this command");
+    uint32_t steps MEANING("Texels this command ranks");
+} imaging_noise_mask_pass;
+
+// --- [ROUNDING]
 
 typedef enum __attribute__((enum_extensibility(closed))) Dither_tile : uint32_t {
     dither_tile_width = 48U,
@@ -37,7 +71,6 @@ typedef enum __attribute__((enum_extensibility(closed))) Dither_tile : uint32_t 
 
 typedef enum __attribute__((enum_extensibility(closed))) Palette_limit {
     palette_limit_mixture = 8U,
-    palette_limit_cluster_samples = 64U,
     palette_limit_weights = 64U,
     palette_limit_cached = 256U,
     palette_limit_entries = 1U << 16U
@@ -53,7 +86,8 @@ typedef enum __attribute__((enum_extensibility(closed))) Threshold_code : uint32
 } Threshold_code;
 
 typedef struct SUBJECT(pattern) Dither_parameters {
-    metal_table_texture thresholds MEANING("One screen of offsets around 0, or noise masks of 4 channels stacked by frame");
+    metal_table_texture thresholds MEANING("One screen of offsets around 0, or noise masks of 4 channels stacked by frame. Without it a step of a color program reads them in the first table behind "
+                                           "its record, and the light of the colors it paints in, if any, in the second");
     int32_t offset MEANING("Column of the pixel itself among the weights that pass its error on");
     uint32_t period MEANING("Frame of a noise, or draw of the place a screen starts at. 0 keeps a screen in its corner");
     uint32_t frames MEANING("Masks stacked down the thresholds");
@@ -123,18 +157,11 @@ typedef struct imaging_diffusion {
     float weights[palette_limit_weights];
 } imaging_diffusion;
 
+static_assert(sizeof(imaging_noise_mask) == 20U && alignof(imaging_noise_mask) == 4U && sizeof(imaging_noise_mask_pass) == 28U && alignof(imaging_noise_mask_pass) == 4U);
 static_assert(sizeof(imaging_diffusion) == 552U && alignof(imaging_diffusion) == 8U);
 static_assert(sizeof(Dither_tile) == 4U && alignof(Dither_tile) == 4U && sizeof(Palette_limit) == 4U && sizeof(Threshold_code) == 4U);
 static_assert(sizeof(Dither_parameters) == 32U && alignof(Dither_parameters) == 8U);
 static_assert(sizeof(Quantized) == 288U && alignof(Quantized) == 8U && __builtin_offsetof(Quantized, dither) == 256U);
-
-#ifdef __METAL_VERSION__
-
-struct Identity_entry {
-    auto operator()(const float4 entry) const -> float4 { return entry; }
-};
-
-#endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -160,6 +187,14 @@ typedef struct SUBJECT(pattern) imaging_dither {
 [[gnu::nothrow]] MEANING("Rounds a picture to few levels or the colors of a palette and hides the steps in noise, a screen or passed-on errors") size_t imaging_dither_plan(
     const imaging_dither* _Nonnull dither, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_mask_role : uint32_t {
+    imaging_noise_mask_role_mask MEANING("Four independent masks in the channels, or directions, with the frames one below the other. It repeats at its edges and over its frames"),
+    imaging_noise_mask_role_ranks MEANING("Order of the texels, which masks of any domain are made from")
+} imaging_noise_mask_role;
+
+[[gnu::nothrow]] MEANING("Makes noise whose neighbors differ as much as they can, so the eye finds no grain or pattern in it") size_t imaging_noise_mask_plan(
+    const imaging_noise_mask* _Nonnull mask, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
 #ifdef __cplusplus
 }
 #endif
@@ -167,20 +202,11 @@ typedef struct SUBJECT(pattern) imaging_dither {
 
 #ifdef __METAL_VERSION__
 
-// --- [CHANNEL_QUANTIZATION]
-
-template <typename Screen>
-static inline auto quantized_from(const float4 color, const float2 point, const Quantized settings, const Screen screen) -> float4 {
-    return float4(settings(color.rgb, settings.amount != 0.0F ? settings.dither.threshold(uint2(point), screen) : float3(0.0F)), color.a);
-}
-
-static inline auto quantized_applied(const float4 color, const float2 point, const Quantized settings) -> float4 { return quantized_from(color, point, settings, settings.dither.thresholds); }
-
 // --- [PALETTES]
 
-template <uint Capacity, typename Transform = Identity_entry>
-[[gnu::always_inline]] inline auto cached_table(threadgroup float4 (&held)[Capacity], const metal_table_texture table, const Worker worker, const Transform transform_entry = {}) {
-    each_share<Capacity>(metal::min(table_size(table), Capacity), worker, [&](const uint at) { held[at] = transform_entry(table_entry(table, at)); });
+template <uint Capacity, typename Transform>
+[[gnu::always_inline]] inline auto cached_table(threadgroup float4 (&held)[Capacity], const metal_table_texture table, const Worker worker, const Transform transform_entry) {
+    each_share<Capacity>(metal::is_null_texture(table) ? 0U : metal::min(table_size(table), Capacity), worker, [&](const uint at) { held[at] = transform_entry(table_entry(table, at)); });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     return [table, transform_entry, cached = &held[0]](const uint at) { return at < Capacity ? cached[at] : transform_entry(table_entry(table, at)); };
 }
@@ -191,5 +217,53 @@ template <uint Most = palette_limit_entries, typename Distance>
         const float separation = distance(index);
         return separation < held.y ? float2(float(index), separation) : held;
     }).x);
+}
+
+template <typename Light, typename Seen>
+[[gnu::always_inline]] inline auto palette_entry(const Quantized settings, const float3 color, const uint colors, const float3 offset, const Light light, const Seen seen) -> uint {
+    const auto nearest = [&]() __attribute__((always_inline)) {
+        const float levels = metal::max(metal::powr(float(colors), 1.0F / 3.0F) - 1.0F, 1.0F);
+        const float3 sought = rgb_to_oklab(settings.light(color + settings.lifted(color, levels, offset) / levels));
+        return nearest_entry(colors, [&](const uint at) { return metal::distance_squared(sought, seen(at)); });
+    };
+    const auto mixed = [&]() __attribute__((always_inline)) {
+        constexpr uint most = palette_limit_mixture;
+        struct Part {
+            uint entry;
+            float luma;
+        };
+        metal::array<Part, most> parts;
+        const uint count = metal::min(settings.mixture, most);
+        const float3 goal = settings.light(color);
+        fold(Steps<most>(count), float3(0.0F), [&](const uint part, const float3 owed) {
+            const float3 sought = rgb_to_oklab(goal + settings.amount * owed);
+            const uint found = nearest_entry<palette_limit_cached>(metal::min(colors, uint(palette_limit_cached)), [&](const uint at) { return metal::distance_squared(sought, seen(at)); });
+            const float3 taken = light(found);
+            parts[part] = {found, luminance(taken)};
+            return owed + goal - taken;
+        });
+        const uint wanted = metal::min(uint((offset.x + 0.5F) * float(count)), count - 1U);
+        return fold(Steps<most>(count), parts[0].entry, [&](const uint part, const uint held) {
+            const Part own = parts[part];
+            const uint darker =
+                fold(Steps<most>(count), 0U, [&](const uint other, const uint sum) { return sum + uint(parts[other].luma < own.luma || (parts[other].luma == own.luma && other < part)); });
+            return darker == wanted ? own.entry : held;
+        });
+    };
+    return settings.mixture > 1U ? mixed() : nearest();
+}
+
+// --- [STEPS]
+
+[[gnu::always_inline]] static inline auto quantized_applied(const float4 color, const float2 point, const Quantized settings, const Step_payload payload) -> float4 {
+    const Table_texels palette = payload.table(1);
+    const uint colors = palette.extent.x * palette.extent.y;
+    const bool shifted = settings.amount != 0.0F || (colors > 0U && settings.mixture > 1U);
+    const float3 offset = shifted ? settings.dither.threshold(uint2(point), payload.texels(settings.dither.thresholds)) : float3(0.0F);
+    const auto light = [&](const uint at) { return float4(palette.texels[at]).rgb; };
+    const auto painted = [&]() __attribute__((always_inline)) {
+        return transfer_encoded(light(palette_entry(settings, color.rgb, colors, offset, light, [&](const uint at) { return rgb_to_oklab(light(at)); })), settings.curve);
+    };
+    return float4(colors > 0U ? painted() : settings(color.rgb, offset), color.a);
 }
 #endif

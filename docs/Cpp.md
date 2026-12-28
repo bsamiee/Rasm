@@ -462,7 +462,9 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 - The materials project supplies its stage declarations and public headers in `INTERFACE`. Their contents pair the shader library with its listing
 - The precompiled textures module records the SDK modules it imports in its dependency file. Their signatures can change when the system rebuilds the module cache
 - `EMBEDDED_IN` names the sources that use `#embed "<target>.metallib"`, and adds its folder to where they look
-- Release builds move the sources and line tables of a Metal library to `<target>.metallibsym` beside it, which Xcode opens to show the source of a capture
+- Release builds move the sources of a Metal library to `<target>.metallibsym` beside it, which Xcode opens to show the source of a capture
+- Libraries keep their line tables, as `metal-strip` leaves every pipeline of an archive unfound
+- `target_metal_archive(<target> <program> …)` adds target `<target>_archive`, which compiles pipelines ahead for every GPU into `<target>.mtl4archive`. The program is a target or a path, opens the built library, builds its pipelines and writes their script to the path in its last argument
 - `LINK_OPTIONS` reaches the link alone. `LINK_LIBRARIES` names targets whose Metal libraries this one links against
 - Use `docs/Swift.md` for Metal compiler flags in `.config/metal.cfg`
 

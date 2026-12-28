@@ -55,6 +55,14 @@ static_assert(sizeof(effect_layer_tube) == 160U && alignof(effect_layer_tube) ==
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+MEANING("Share of its light a tube sheds at a distance in points, for a radius in points and the radii over which it ends") static inline float effect_layer_tube_glow(
+    const float away, const simd_float2 reach) {
+    const float squared = (away / reach.x) * (away / reach.x);
+    const float end = squared / (reach.y * reach.y);
+    const float open = end < 1.0F ? 1.0F - end * end : 0.0F;
+    return reach.x > 0.0F && reach.y > 0.0F ? open * open / (1.0F + squared) : 0.0F;
+}
+
 #ifndef __METAL_VERSION__
 static inline float effect_layer_tube_spread(const effect_layer_tube tube) {
     const float bloom = tube.bloom_reach.x * tube.bloom_reach.y;
@@ -73,20 +81,15 @@ static inline auto tube_path(const float distance, const float width, const floa
     return width > 0.0F ? 0.5F * (ends.y - ends.x) * width / band * metal::dot(depths, weights) : 0.0F;
 }
 
-static inline auto tube_glow(const float away, const float2 reach) -> float {
-    const float squared = (away / reach.x) * (away / reach.x);
-    const float end = squared / (reach.y * reach.y);
-    const float window = metal::saturate(1.0F - end * end);
-    return reach.x > 0.0F && reach.y > 0.0F ? window * window / (1.0F + squared) : 0.0F;
-}
-
 static inline auto tube_flicker(const thread effect_layer_tube& tube) -> float {
     const int tick = int(metal::floor(tube.flickers));
     const auto draw = [&](const int index) { return unit_draws(int2(index, 0), tube.seed).x; };
     return metal::mix(1.0F, metal::mix(draw(tick), draw(tick + 1), smootherstep(metal::fract(tube.flickers))), tube.flicker);
 }
 
-[[gnu::always_inline]] static inline auto drawn(const thread effect_layer_tube& tube, const Site at) -> Lit_layer {
+template <typename Layer>
+[[gnu::always_inline]] static inline auto drawn(const thread effect_layer_tube& tube, const Layer_site<Layer> layer) -> Lit_layer {
+    const Site at = layer;
     const device effect_layer_region* const regions = at.items<effect_layer_region>();
     const auto breaks = reinterpret_cast<const device effect_layer_tube_break*>(regions + tube.regions);
     const auto outline = [&](const Site from) { return outline_contour(from, tube.source, tube.flow, regions, tube.regions); };
@@ -102,9 +105,9 @@ static inline auto tube_flicker(const thread effect_layer_tube& tube) -> float {
     const float gas = open * tube_path(distance, tube.width, band, tube.falloff);
     const float core = open * outline_coverage(distance, tube.width * tube.core_width, band);
     const float rim = outline_coverage(distance, tube.width, band) - tube_path(distance, tube.width, band, 1.0F);
-    const auto returned = [&] { return tube_glow(metal::abs(outline(with<&Site::position>(at, at.position - float2(tube.wall_offset))).distance - tube.place), float2(tube.wall_reach)); };
+    const auto returned = [&] { return effect_layer_tube_glow(metal::abs(outline(with<&Site::position>(at, at.position - float2(tube.wall_offset))).distance - tube.place), float2(tube.wall_reach)); };
     const float wall = tube.wall_reach.x > 0.0F ? returned() : 0.0F;
-    const float bloom = metal::mix(tube.left, 1.0F, open) * tube_glow(metal::max(distance - 0.5F * tube.width, 0.0F), float2(tube.bloom_reach));
+    const float bloom = metal::mix(tube.left, 1.0F, open) * effect_layer_tube_glow(metal::max(distance - 0.5F * tube.width, 0.0F), float2(tube.bloom_reach));
     const float power = tube.power * (tube.flicker > 0.0F ? tube_flicker(tube) : 1.0F);
     const float3 light = power * (wall * float3(tube.wall) + bloom * float3(tube.bloom) + gas * float4(tube.gas).rgb + core * float4(tube.core).rgb);
     const float hidden = metal::saturate((gas * tube.gas.a + core * tube.core.a) * metal::saturate(power));

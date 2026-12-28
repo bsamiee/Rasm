@@ -57,7 +57,7 @@ TEST_CASE("Differences in straight light take the whole gain of target over floo
             .pad = 0
         };
         const auto source = shifts | std::views::transform(shifted) | std::ranges::to<std::vector>();
-        image.each_pixel(image.color_program("difference", parameters, source, {reference, reach}), [&](NSUInteger x, NSUInteger, const auto& pixel) {
+        image.each_pixel(image.color_program("imaging_difference_shown", parameters, source, {reference, reach}), [&](NSUInteger x, NSUInteger, const auto& pixel) {
             const float delta = shifts[x] * gain;
             const float opacity = std::min(parameters.alpha_limit, parameters.alpha_base + std::abs(delta));
             const float center = opacity * parameters.midpoint;
@@ -93,7 +93,7 @@ TEST_CASE("Channel routes select from the input or a second image, and each late
             .reversed = route(reverse)
         };
         auto reads = source ? std::vector<id<MTLAllocation>>{*source} : std::vector<id<MTLAllocation>>{};
-        const auto actual = image.color_program(std::vector<std::string>{"channels", "opaque", "channels"}, image.uniform(program), input, std::move(reads));
+        const auto actual = image.color_program(std::vector<std::string>{"imaging_channels", "imaging_opaque", "imaging_channels"}, image.uniform(program), input, std::move(reads));
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger, const auto& pixel) {
             constexpr std::array<float, 4> absent{};
             const auto channels = std::views::concat(input[x], attached ? second[x] : absent);
@@ -110,7 +110,7 @@ TEST_CASE("A matte shows the table entry of each whole index and clears every ot
     with_image(indices.size(), 1, [&](const Image& image) {
         const auto entries = image.plane(table, table.size());
         const auto input = indices | std::views::transform([](float index) static { return std::array{index, 1.0F, 1.0F, 1.0F}; }) | std::ranges::to<std::vector>();
-        const auto actual = image.color_program("matte", Matte_parameters{.table = std::bit_cast<metal_table_texture>(entries.gpuResourceID)}, input, {entries});
+        const auto actual = image.color_program("imaging_matte", Matte_parameters{.table = std::bit_cast<metal_table_texture>(entries.gpuResourceID)}, input, {entries});
         CHECK_THAT(actual, Catch::Matchers::RangeEquals(expected));
     });
 }

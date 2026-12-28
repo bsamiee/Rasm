@@ -91,7 +91,7 @@ inline auto material_hairs::brushed(const Surface_state held, const Dual<2> opac
         const material_strands cut = with<&material_strands::length>(strands, strands.length * kept);
         const Strand_sample sample = cut.sampled<Visits>(straight_guide(held.stock, 0.0F, held.period), fiber);
         const float seen = sample.order > 0.0F ? frequency_clamp(held.stock.footprint() / cut.width) : 0.0F;
-        const float3 tint = metal::mix(ground, color((0.5F + 0.5F * sample.place.x) * kept, (1.0F - seen) * kept, sample.element, seen), paling);
+        const float3 tint = metal::mix(ground, color((0.5F + 0.5F * sample.run.value) * kept, (1.0F - seen) * kept, sample.element, seen), paling);
         const Dual<2> rise = lift * (1.0F - lie) * sample.loft;
         const auto laid = laid_fibers(held, with<&Strand_sample::height>(sample, sample.height + rise), fiber, tint, sample.direction(held.stock), 1.0F - fiber_horizon(rise.value, cut.length));
         return {laid, mix(opacity, 1.0F, sample.area())};

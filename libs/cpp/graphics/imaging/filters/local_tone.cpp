@@ -42,7 +42,7 @@ using scheduling::within;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Bounded {
-    const char* control;
+    scheduling::Control_name control;
     float value;
     double least;
     double most;
@@ -95,7 +95,7 @@ auto bounded(std::initializer_list<Bounded> controls) -> std::expected<void, sch
 }
 
 auto toned(const Local_tone& tone) -> std::expected<void, scheduling_refusal> {
-    const auto finite = [](const char* control, float value) static { return Bounded{.control = control, .value = value, .least = -greatest_finite, .most = greatest_finite}; };
+    const auto finite = [](scheduling::Control_name control, float value) static { return Bounded{.control = control, .value = value, .least = -greatest_finite, .most = greatest_finite}; };
     return bounded(
         {finite("tone.pivot", tone.pivot),
             finite("tone.contrast.x", tone.contrast.x),
@@ -272,10 +272,10 @@ auto planned(const Tone_by_area& settings, const scheduling_request& request) ->
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_local_tone_plan(const Tone_by_area* tone, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*tone, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*tone, *request); }, storage, size, refusal);
+}
+
 }

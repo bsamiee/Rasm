@@ -1,0 +1,370 @@
+{
+    "material_protective_paint": {
+        "weathered_steel": {
+            "source": "studies/evidence/masonry/coats.md 5: rust creeps 6 mm a year from a scribe under epoxy by the sea, and 0.2 mm inland under heavy paints (Corros. Mater. Degrad. 2024, 5:485, table 5). Thin alkyd in town is taken at 2 mm. Runs follow the CC0 map green_metal_rust, Poly Haven. Waits are estimates",
+            "paint": {
+                "coats": [
+                    { "name": "primer", "base": "red_oxide", "loss": { "age": 0.0 } },
+                    { "name": "color", "base": "enamel", "blisters": { "share": 0.0 }, "loss": { "age": 0.0 } }
+                ],
+                "loss": {
+                    "fronts": {
+                        "preference": { "edge": 1.0, "seam": 2.5, "pit": 0.6, "moisture": 1.0, "runoff": 1.0, "reach": 0.015, "clustering": 0.8, "cluster": 0.3 },
+                        "sites": { "spacing": 0.16, "delay": 18.0, "speed": 0.002, "speed_spread": 1.5, "raggedness": 0.35, "generations": 4 },
+                        "wander": 0.002,
+                        "seed": 61
+                    },
+                    "age": 14.0,
+                    "border_delay": 3.0,
+                    "holding": 4.0,
+                    "holding_spread": 0.5,
+                    "crazing": 0.012,
+                    "edge": 1.0,
+                    "seed": 62
+                },
+                "undercoat": 0.93
+            },
+            "corrosion": { "system": "steel", "climate": "urban", "age": 14.0 },
+            "leaks": { "base": "rust", "age": 0.0, "retention": 0.0025 },
+            "supply": 0.4
+        },
+        "peeling_steel": {
+            "base": "weathered_steel",
+            "source": "Paint under a roof: the color curls off its primer, and rust stays dry with no run. Rates and waits are estimates",
+            "paint": {
+                "coats": {
+                    "primer": {},
+                    "color": {
+                        "base": "chipped_red",
+                        "film": { "leveling": 0.0011 },
+                        "pigments": { "hunger": 0.08 },
+                        "strokes": { "stipple": [0.0032, 0.0026], "relief": 5e-6, "hurst": 1.06 },
+                        "cracks": { "pattern": { "network": { "share": 0.55, "aperture_spread": 0.6 } }, "spacing": 0.233, "loss": 0.0038, "curl": 0.6, "loosened": 5.8 },
+                        "loss": {
+                            "fronts": { "preference": { "seam": 1.0, "reach": 0.01, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.24, "delay": 9.0, "speed": 0.014, "speed_spread": 1.5, "raggedness": 0.5, "generations": 5 }, "seed": 63 },
+                            "breakage": 0.85,
+                            "scatter": 0.0012,
+                            "crazing": 0.01,
+                            "age": 4.0
+                        }
+                    }
+                },
+                "loss": { "fronts": { "preference": { "runoff": 0.0, "reach": 0.006, "clustering": 0.8, "cluster": 0.14 }, "sites": { "spacing": 0.11, "delay": 30.0, "speed": 0.0014 }, "drift": [0.0009, 0.0005], "scoring": 0.3, "grain": 0.038, "wander": 0.00038 }, "age": 16.0, "holding": 2.0, "crazing": 0.01 },
+                "undercoat": 0.85
+            },
+            "corrosion": { "climate": "sheltered", "age": 16.0 },
+            "supply": 0.1
+        },
+        "scored_enamel": {
+            "base": "weathered_steel",
+            "source": "Cuts through a chalked enamel that rust from the day they were made. Their number and the creep beside them are estimates",
+            "paint": {
+                "coats": { "color": { "film": { "roughness": 0.72 }, "pigments": { "chalking": 0.085 }, "cracks": { "curl": 0.3 }, "loss": { "crazing": 0.004 } } },
+                "loss": {
+                    "fronts": {
+                        "preference": { "edge": 0.0, "seam": 1.95, "pit": 1.5, "moisture": 1.4, "runoff": 1.7, "reach": 0.007, "clustering": 0.73, "cluster": 0.54 },
+                        "sites": { "spacing": 0.2, "delay": 40.0, "speed": 0.0011, "speed_spread": 1.2, "raggedness": 0.15, "generations": 3 },
+                        "drift": [0.0009, 0.0001],
+                        "scoring": 0.45,
+                        "grain": 0.075,
+                        "wander": 0.0023
+                    },
+                    "age": 9.0,
+                    "border_delay": 6.0,
+                    "holding": 0.0,
+                    "crazing": 0.004,
+                    "edge": 0.5
+                },
+                "undercoat": 0.97
+            },
+            "corrosion": { "system": "underfilm_steel" },
+            "leaks": { "matter": { "fresh": { "color": [0.34, 0.11, 0.024] }, "aged": { "color": [0.21, 0.054, 0.009] }, "turning": 4.0 }, "run": { "length": 0.2, "width": 0.0028, "spreading": 0.018, "filling": 2.0 }, "retention": 0.0008, "thickness": 7e-6 }
+        },
+        "chipped_enamel": {
+            "source": "Glass over a black ground coat, as on a street sign. It holds tight up to each chip, so nothing lifts before it breaks. Rates and waits are estimates",
+            "paint": {
+                "coats": [
+                    { "name": "primer", "base": "ground_enamel" },
+                    { "name": "color", "base": "white_enamel" }
+                ],
+                "loss": {
+                    "fronts": { "preference": { "edge": 3.0, "seam": 2.0, "reach": 0.006, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.25, "delay": 60.0, "speed": 0.0012, "speed_spread": 1.5, "raggedness": 0.5, "generations": 4 }, "grain": 0.012, "seed": 67 },
+                    "age": 12.0,
+                    "edge": 0.3,
+                    "seed": 68
+                },
+                "undercoat": 0.8
+            },
+            "corrosion": { "system": "steel", "climate": "urban", "age": 12.0 },
+            "leaks": { "base": "rust", "age": 0.0, "run": { "length": 0.18, "width": 0.003 }, "retention": 0.0015 }
+        },
+        "distressed_black": {
+            "source": "A handled piece in a heated room, worn through at its edges, where the rubbing keeps rust off the steel. Rates are estimates",
+            "paint": {
+                "coats": [
+                    {
+                        "name": "primer",
+                        "film": { "thickness": 4e-5, "leveling": 0.001, "cling": 0.4, "roughness": 0.65, "ior": 1.5 },
+                        "pigments": {
+                            "colorants": [
+                                { "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.193 },
+                                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.03 }
+                            ]
+                        },
+                        "seed": 71
+                    },
+                    {
+                        "name": "color",
+                        "film": { "thickness": 6e-5, "leveling": 0.0012, "cling": 0.3, "roughness": 0.4, "ior": 1.5 },
+                        "pigments": {
+                            "colorants": [
+                                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.12 },
+                                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.004 }
+                            ],
+                            "chalking": 0.05
+                        },
+                        "strokes": "spray",
+                        "seed": 72
+                    }
+                ],
+                "loss": {
+                    "fronts": { "preference": { "edge": 4.0, "seam": 3.0, "reach": 0.004, "clustering": 0.9, "cluster": 0.25 }, "sites": { "spacing": 0.03, "delay": 90.0, "speed": 0.0003, "speed_spread": 2.0, "raggedness": 0.6, "generations": 5 }, "grain": 0.01, "seed": 73 },
+                    "age": 10.0,
+                    "edge": 2.0,
+                    "seed": 74
+                },
+                "undercoat": 0.7
+            },
+            "corrosion": { "system": "steel", "climate": "indoor", "age": 10.0, "rubbing": 4e-5, "hollow": 0.0004 },
+            "supply": 0.05
+        },
+        "removed_sign": {
+            "base": "weathered_steel",
+            "source": "Outline and four holes of a plate of 0.4 by 0.26 m, taken down after water had stood behind its upper edge. Its size, the waits and the rates are estimates",
+            "paint": {
+                "coats": {
+                    "color": {
+                        "pigments": {
+                            "colorants": [
+                                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.12 },
+                                { "name": "phthalo_blue", "pigment": "pigment_phthalo_blue", "share": 0.025 }
+                            ]
+                        }
+                    }
+                },
+                "loss": {
+                    "fronts": {
+                        "sites": { "spacing": 0.2, "delay": 45.0, "speed": 0.0009, "raggedness": 0.12, "generations": 3 },
+                        "line": {
+                            "distance": {
+                                "field": {
+                                    "stage": "field_shape",
+                                    "figures": [
+                                        { "shape": { "operation": "box", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } }, "first": [0.2, 0.13, 0.03, 0.0] } },
+                                        { "shape": { "operation": "banded", "first": [0.0008, 0.0, 0.0, 0.0] } },
+                                        { "shape": { "operation": "ellipse", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [0.18, 0.11] } }, "first": [0.003, 0.003, 2.0, 0.0] } },
+                                        { "shape": { "operation": "union" } },
+                                        { "shape": { "operation": "ellipse", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.18, 0.11] } }, "first": [0.003, 0.003, 2.0, 0.0] } },
+                                        { "shape": { "operation": "union" } },
+                                        { "shape": { "operation": "ellipse", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [0.18, -0.11] } }, "first": [0.003, 0.003, 2.0, 0.0] } },
+                                        { "shape": { "operation": "union" } },
+                                        { "shape": { "operation": "ellipse", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0], "[2]": [-0.18, -0.11] } }, "first": [0.003, 0.003, 2.0, 0.0] } },
+                                        { "shape": { "operation": "union" } }
+                                    ],
+                                    "place": { "origin": [0.35, 0.28, 0.0] },
+                                    "depth": 2
+                                }
+                            },
+                            "arrival": {
+                                "field": { "stage": "field_ramp", "start": [0.0, 0.15, 0.0], "end": [0.0, 0.41, 0.0] },
+                                "knots": [
+                                    [0.0, 1.0],
+                                    [0.26, 6.0]
+                                ],
+                                "blend": "linear"
+                            }
+                        }
+                    },
+                    "holding": 2.0
+                }
+            },
+            "leaks": {
+                "base": "fixings",
+                "age": 8.0,
+                "springs": [
+                    { "place": [0.17, 0.17], "size": 0.6, "load": 0.8 },
+                    { "place": [0.53, 0.17], "size": 0.5, "load": 0.6 },
+                    { "place": [0.17, 0.39], "size": 0.9, "load": 1.0 },
+                    { "place": [0.53, 0.39], "size": 0.8, "load": 0.9 }
+                ]
+            }
+        },
+        "salt_blistered": {
+            "base": "weathered_steel",
+            "source": "Blisters of 1 to 5 mm that stand closed in crowds, as read on the CC0 map green_metal_rust, Poly Haven. Their growth, their wait and the rust fed through the paint are estimates",
+            "paint": {
+                "coats": {
+                    "color": {
+                        "film": { "roughness": 0.5 },
+                        "pigments": {
+                            "colorants": [
+                                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.18 },
+                                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.002 }
+                            ]
+                        }
+                    }
+                },
+                "loss": {
+                    "fronts": { "preference": { "edge": 0.8, "seam": 2.0, "pit": 0.8, "clustering": 1.3, "cluster": 0.15 }, "sites": { "spacing": 0.02, "delay": 7.0, "speed": 0.0004, "speed_spread": 1.0, "raggedness": 0.12, "generations": 2 }, "drift": [0.0, 0.0002], "wander": 0.0006 },
+                    "age": 8.0,
+                    "holding": 5.0,
+                    "holding_spread": 1.0,
+                    "crazing": 0.003
+                },
+                "undercoat": 1.0
+            },
+            "corrosion": { "system": "marine_steel", "climate": "marine" },
+            "leaks": { "run": { "length": 0.14, "width": 0.0025 }, "retention": 0.0008 },
+            "supply": 0.45
+        },
+        "stone_chipped": {
+            "base": "weathered_steel",
+            "source": "Glossy paint of a vehicle hit by grit on salted roads. Some chips stop in the primer. Creep of 0.25 mm a year lies within the 0.06 to 1.2 mm measured in a splash zone over 5 years (Corros. Mater. Degrad. 2024, 5:485, table 5). Salt, number and size of chips are estimates",
+            "paint": {
+                "coats": {
+                    "primer": {
+                        "film": { "thickness": 2.5e-5, "roughness": 0.5 },
+                        "pigments": {
+                            "colorants": [
+                                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.12 },
+                                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.03 }
+                            ]
+                        }
+                    },
+                    "color": {
+                        "film": { "leveling": 0.004, "roughness": 0.08 },
+                        "pigments": {
+                            "colorants": [
+                                { "name": "phthalo_blue", "pigment": "pigment_phthalo_blue", "share": 0.12 },
+                                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.01 }
+                            ],
+                            "chalking": 0.0
+                        },
+                        "cracks": { "loss": 0.0 },
+                        "loss": { "fronts": { "preference": { "edge": 1.5, "clustering": 1.0, "cluster": 0.25 }, "sites": { "spacing": 0.02, "delay": 30.0, "speed": 0.0004, "speed_spread": 2.0, "raggedness": 0.3, "generations": 3 }, "seed": 64 }, "breakage": 0.0, "age": 6.0 }
+                    }
+                },
+                "loss": {
+                    "fronts": { "preference": { "edge": 2.0, "seam": 1.0, "reach": 0.008, "clustering": 1.2, "cluster": 0.25 }, "sites": { "spacing": 0.035, "delay": 25.0, "speed": 0.00025, "speed_spread": 2.0, "raggedness": 0.25, "generations": 3 }, "scoring": 0.05, "wander": 0.0003 },
+                    "age": 6.0,
+                    "border_delay": 5.0,
+                    "holding": 0.0,
+                    "crazing": 0.0,
+                    "edge": 0.3
+                },
+                "undercoat": 0.9
+            },
+            "corrosion": { "climate": { "base": "urban", "chloride": 60.0 } },
+            "leaks": { "run": { "length": 0.06, "width": 0.001 }, "retention": 0.0004, "thickness": 5e-6 },
+            "supply": 0.3
+        },
+        "peeling_galvanized": {
+            "source": "Alkyd that lost its hold on zinc and leaves in sheets, with white rust below and no red. Every number is an estimate",
+            "paint": {
+                "coats": [
+                    {
+                        "name": "color",
+                        "base": "enamel",
+                        "film": { "roughness": 0.5 },
+                        "pigments": {
+                            "colorants": [
+                                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.1 },
+                                { "name": "chrome_oxide_green", "pigment": "pigment_chrome_oxide_green", "share": 0.12 }
+                            ]
+                        },
+                        "blisters": { "share": 0.0 },
+                        "loss": { "age": 0.0, "crazing": 0.03 }
+                    }
+                ],
+                "loss": {
+                    "fronts": { "preference": { "edge": 1.5, "seam": 2.0, "reach": 0.01, "clustering": 0.9, "cluster": 0.4 }, "sites": { "spacing": 0.22, "delay": 9.0, "speed": 0.007, "speed_spread": 1.2, "raggedness": 0.8, "generations": 4 }, "grain": 0.06, "seed": 77 },
+                    "age": 9.0,
+                    "border_delay": 1.0,
+                    "holding": 0.5,
+                    "crazing": 0.03,
+                    "edge": 0.5,
+                    "seed": 78
+                },
+                "undercoat": 1.0
+            },
+            "corrosion": { "system": "zinc", "climate": "rural", "age": 9.0 },
+            "supply": 0.3
+        },
+        "overpainted_rust": {
+            "source": "One coat brushed over old rust, a stage a design lays before it, whose crust shows through. It gives way first over the pits. Rates and waits are estimates",
+            "paint": {
+                "coats": [
+                    {
+                        "name": "color",
+                        "film": { "thickness": 0.00014, "leveling": 0.0008, "cling": 0.25, "roughness": 0.45, "ior": 1.5 },
+                        "pigments": {
+                            "colorants": [
+                                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.06 },
+                                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.05 }
+                            ],
+                            "chalking": 0.1
+                        },
+                        "strokes": "brush",
+                        "seed": 81
+                    }
+                ],
+                "loss": {
+                    "fronts": { "preference": { "edge": 0.5, "pit": 2.0, "moisture": 1.5, "runoff": 0.8, "reach": 0.003, "clustering": 1.0, "cluster": 0.12 }, "sites": { "spacing": 0.05, "delay": 8.0, "speed": 0.0025, "speed_spread": 1.5, "raggedness": 0.3, "generations": 4 }, "wander": 0.0008, "seed": 82 },
+                    "age": 4.0,
+                    "holding": 1.0,
+                    "holding_spread": 0.5,
+                    "edge": 1.5,
+                    "seed": 83
+                },
+                "undercoat": 1.0
+            },
+            "corrosion": { "system": "steel", "climate": "urban", "age": 4.0 },
+            "leaks": { "base": "rust", "age": 0.0, "retention": 0.0015 },
+            "supply": 0.5
+        },
+        "salt_fogged_gray": {
+            "source": "FHWA-HRT-11-046, eight gray paints on blasted steel after 2,160 hours of frost, ultraviolet light and salt fog. Films of 0.14 to 0.55 mm (table 9), and 0.7 to 15.9 mm of creep from a cut after 4,320 to 6,840 hours (table 16). Blisters of 5 to 6 mm stay closed (figure 44). Chloride follows from 0.05% brine at 1.5 ml an hour on 80 cm2, the rate a fog cabinet is set to. Sulfur, waits and the rust fed through closed paint are estimates",
+            "paint": {
+                "coats": [
+                    {
+                        "name": "color",
+                        "base": "enamel",
+                        "film": { "thickness": 0.00025, "coats": 1, "roughness": 0.35 },
+                        "pigments": {
+                            "colorants": [
+                                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.15 },
+                                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.019 },
+                                { "name": "ultramarine", "pigment": "pigment_ultramarine", "share": 0.0006 }
+                            ],
+                            "chalking": 0.05
+                        },
+                        "cracks": { "loss": 0.0 },
+                        "blisters": { "share": 0.0 },
+                        "loss": { "age": 0.0 }
+                    }
+                ],
+                "loss": { "fronts": { "sites": { "spacing": 0.01, "delay": 0.3, "speed": 0.025, "speed_spread": 0.6, "raggedness": 0.03, "generations": 1 }, "seed": 91 }, "age": 0.2464, "holding": 1.0, "holding_spread": 1.0, "edge": 0.5, "seed": 92 },
+                "undercoat": 1.0
+            },
+            "corrosion": { "system": "underfilm_steel", "climate": { "base": "marine", "temperature": 309.0, "humidity": 0.8, "sulfur": 150.0, "chloride": 320.0, "rain": 0.38 }, "age": 0.2464 },
+            "leaks": { "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 0.2464, "run": { "length": 0.03, "width": 0.0015, "filling": 0.1, "drip": 0.0006, "gathering": 0.3 }, "thickness": 3e-5, "hanging": 0.0 },
+            "supply": 0.4
+        },
+        "weathered_in_place": {
+            "base": "weathered_steel",
+            "source": "Painted in 2012. Its air and years are those of the place a design states, a town wall in London where it states none",
+            "paint": { "loss": { "age": { "field": { "stage": "material_setting", "base": "years", "span": [2012.0, 0.0] }, "lane": "x" } } },
+            "corrosion": { "climate": "of_its_place", "age": { "field": { "stage": "material_setting", "base": "years", "span": [2012.0, 0.0] }, "lane": "x" } }
+        }
+    }
+}

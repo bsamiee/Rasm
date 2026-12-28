@@ -46,14 +46,8 @@ public import SwiftUI
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
-    public var drivers: EffectDriver { .clock }
+    public var drivers: EffectDriver { EffectDriver([raised, quieted, rates, pace, grain, walls].compactMap { field in field?.drivers }).union([.clock, spots.drivers]) }
     public var authoredColors: Set<Color> { Set([primaryColor, secondaryColor].compactMap(\.self)) }
-
-    public static func == (left: Self, right: Self) -> Bool {
-        identical(left.parameters, right.parameters) && (left.spots, left.raised, left.quieted, left.starts) == (right.spots, right.raised, right.quieted, right.starts)
-            && (left.rates, left.pace, left.grain, left.walls) == (right.rates, right.pace, right.grain, right.walls)
-            && (left.space, left.opacity, left.primaryColor, left.secondaryColor, left.clock, left.id) == (right.space, right.opacity, right.primaryColor, right.secondaryColor, right.clock, right.id)
-    }
 
     public func hash(into hasher: inout Hasher) {
         withUnsafeBytes(of: parameters) { bytes in unsafe hasher.combine(bytes: bytes) }
@@ -195,4 +189,4 @@ public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SurfaceEffect where Self == Reaction { public static var reaction: Self { Self() } }
+extension simulation_reaction_parameters: NativeRecord {}

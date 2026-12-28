@@ -24,28 +24,25 @@ public import SwiftUI
     public var share: Float = 1
     public var threshold: Float = 0
 
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        (lhs.size, lhs.reach, lhs.share, lhs.threshold) == (rhs.size, rhs.reach, rhs.share, rhs.threshold) && identical(lhs.look, rhs.look) && identical(lhs.closing, rhs.closing)
-    }
-
     private var spreading: Float { min(max(share, 0), 1) }
 
-    private func star(over height: Double, in frame: EffectFrame) -> imaging_diffraction {
+    private func star(over picture: CGSize, in frame: EffectFrame) -> imaging_diffraction {
         let pixel = Double(frame.context.pixelLength)
+        let side = max(Double(min(picture.width, picture.height)), pixel)
         let (radius, stop) =
             switch size {
-            case .ring(let length): (Float(max(frame.points(length), 0) / pixel), Float(1))
-            case .lens(let focus): (imaging_diffraction_radius(focus, Float(height / pixel)), focus.f_number)
+            case .ring(let length): (Float(max(frame.points(length), 0) / side), Float(1))
+            case .lens(let focus): (imaging_diffraction_radius(focus, Float(Double(picture.height) / side)), focus.f_number)
             }
         var star = look
-        (star.radius, star.iris) = (radius, imaging_iris_closed(look.iris, closing, stop))
+        (star.radius, star.scale, star.iris) = (radius, Float(side / pixel), imaging_iris_closed(look.iris, closing, stop))
         return star
     }
 
     // --- [VIEWS]
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let star = star(over: Double(frame.bounds.height), in: frame)
+        let star = star(over: frame.bounds.size, in: frame)
         let (iris, pixel) = (star.iris, Double(frame.context.pixelLength))
         let rays = iris.rays(most: Int(imaging_diffraction_ray_limit), sharing: spreading)
         let reach = max(frame.points(reach), 0)
@@ -54,7 +51,7 @@ public import SwiftUI
         let step = reach / Double(max(1, count))
         let spectrum = SIMD3(656.28, 546.07, 486.13)
         let scale = SIMD3<Double>.one + (spectrum / spectrum.y - 1) * Double(min(max(star.dispersion, 0), 1))
-        let frequency = SIMD3(repeating: Double(airy_zero) / (max(Double(star.radius), 1) * pixel)) / scale
+        let frequency = SIMD3(repeating: Double(airy_zero) / (max(Double(star.radius * star.scale), 1) * pixel)) / scale
         let edges = iris.projectedEdges(phase: reach * frequency.max())
         let obstruction = Double(iris.obstruction)
         func amplitude(_ frequency: Double) -> SIMD2<Double> {
@@ -85,7 +82,7 @@ public import SwiftUI
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let side = 2 * Int(min((max(frame.points(reach), 0) / Double(frame.context.pixelLength)).rounded(.up), 4096)) + 1
-        var star = star(over: Double(frame.context.size(of: source).height), in: frame)
+        var star = star(over: frame.context.size(of: source), in: frame)
         star.gamut = frame.context.destination.stored(in: source.pixelFormat).linear.displayEncoding.gamut
         let version = star.version
         let spread = try textures.session.resources(of: Self.self, for: (version, side), in: graph) { allocator throws(RenderingError) in
@@ -101,8 +98,6 @@ public import SwiftUI
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == Diffraction { public static var diffraction: Self { Self() } }
 
 extension metal_iris_parameters {
     fileprivate func rays(most: Int, sharing share: Float) -> [SIMD4<Float>] {

@@ -2,7 +2,7 @@ public import CoreGraphics
 internal import EffectsLayout
 internal import Interface
 internal import MemberwiseInit
-internal import Rendering
+public import Rendering
 public import ShadingLayout
 public import SwiftUI
 internal import simd
@@ -46,7 +46,7 @@ internal import simd
     public var flight: Double = 0
     public var shutter: Double = 0
     public var twinkle: Double = 0
-    public var rate: Double = 3
+    public var twinklesPerSecond: Double = 3
     public var twinkleColor: Double = 0.3
     public var halo: Double = 0.02
     public var haloRadius: Double = 0.0018
@@ -76,7 +76,7 @@ internal import simd
     public var extinction: SIMD3<Float> = SIMD3(0.8, 1, 1.3)
     public var dimming: Double = 0
 
-    public var drivers: EffectDriver { stars.drivers.union(clusters?.places.drivers ?? []).union(drift != .zero || flight != 0 || (twinkle != 0 && rate != 0) ? .clock : []) }
+    public var drivers: EffectDriver { stars.drivers.union(clusters?.places.drivers ?? []).union(drift != .zero || flight != 0 || (twinkle != 0 && twinklesPerSecond != 0) ? .clock : []) }
 
     public var authoredColors: Set<Color> { Set(palette + [nebulaColor].compactMap(\.self)) }
 
@@ -114,7 +114,7 @@ internal import simd
         (field.streak, field.flight, field.shutter, field.crowding) = (drifted(exposure), finite(flight * exposure), Float(exposure), bounded(crowding))
         field.zenith = .init(x: 0, y: finite(view.radians), z: finite(zenith.radians))
         field.extinction = .init(x: bounded(Double(airOpacity.x)), y: bounded(Double(airOpacity.y)), z: bounded(Double(airOpacity.z)))
-        (field.twinkle, field.twinkle_rate, field.twinkle_color) = (abs(finite(twinkle)), abs(finite(rate)), bounded(twinkleColor, 0...1))
+        (field.twinkle, field.twinkle_rate, field.twinkle_color) = (abs(finite(twinkle)), abs(finite(twinklesPerSecond)), bounded(twinkleColor, 0...1))
         (field.colors, field.gas_colors, field.gas) = (UInt32(colors - 1), 1, nebula.map { stops in finite(exp2(stops)) } ?? 0)
         (field.dust, field.dimming) = (bounded(dust), bounded(dimming, 0...1))
         field.reddening = .init(x: bounded(Double(extinction.x)), y: bounded(Double(extinction.y)), z: bounded(Double(extinction.z)))
@@ -187,10 +187,9 @@ extension metal_cluster_parameters {
     public static let open = Self(core: 0.4, falloff: 1, flattening: 0.4, segregation: 0, knots: 0.35, knot_radius: 0.22, edge: 0.5, knot_count: 4)
 }
 
-extension metal_cluster_parameters { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension metal_cluster_parameters: NativeRecord {}
 
 extension SurfaceEffect where Self == Starfield {
-    public static var starfield: Self { Self() }
     public static var starCluster: Self {
         Self(stars: Scatter(spacing: 1.0 / 165, size: 0.001, density: Varying(1, follows: .clusters(), least: 0.05), brightness: -5.5, levels: 7, growth: 0.12, rise: 1.3))
     }

@@ -16,7 +16,6 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constant uint sprite_order [[function_constant(effect_sprites_constant_order)]];
-constant bool orders_pixels = sprite_order == effect_sprite_order_pixel;
 constant bool resumes [[function_constant(effect_sprites_constant_resumes)]];
 
 constexpr constant uint tile_threads = effect_sprite_tile * effect_sprite_tile;
@@ -289,11 +288,11 @@ struct Stack {
             waiting = kept + 1U;
         };
         const bool shows = layer.opacity > 0.0F || metal::any(layer.light != 0.0F);
-        (shows && orders_pixels) ? held() : void(seen = shows ? seen.passing(layer) : seen);
+        (shows && sprite_order == uint(effect_sprite_order_pixel)) ? held() : void(seen = shows ? seen.passing(layer) : seen);
     }
 
     [[gnu::always_inline]] auto finish() -> void {
-        each(Steps<waiting_layers>(orders_pixels ? waiting : 0U), [&](const uint index) { seen = seen.passing(layers[index]); });
+        each(Steps<waiting_layers>(sprite_order == uint(effect_sprite_order_pixel) ? waiting : 0U), [&](const uint index) { seen = seen.passing(layers[index]); });
         waiting = 0U;
     }
 };

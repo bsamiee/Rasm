@@ -10,6 +10,16 @@
                 { "name": "yellow", "base": "offset", "ink": "offset_yellow" }
             ]
         },
+        "stochastic_offset": {
+            "process": "offset",
+            "sheet": "flat",
+            "plates": [
+                { "name": "black", "base": "stochastic_offset", "ink": "offset_black", "neutral": 0.6 },
+                { "name": "cyan", "base": "stochastic_offset", "ink": "offset_cyan" },
+                { "name": "magenta", "base": "stochastic_offset", "ink": "offset_magenta" },
+                { "name": "yellow", "base": "stochastic_offset", "ink": "offset_yellow" }
+            ]
+        },
         "offset_two_inks": {
             "source": "Angles of a job in cyan and magenta scanned at 1,200 dpi. With no black, the strongest ink takes 45 degrees",
             "process": "offset",
@@ -40,6 +50,7 @@
                 { "name": "yellow", "base": "newsprint", "ink": "newsprint_yellow" }
             ]
         },
+        "black_newsprint": { "base": "newsprint", "plates": [{ "name": "black", "base": "newsprint", "ink": "newsprint_black", "screen": { "angle": 0.785398 }, "neutral": 0.7 }] },
         "risograph": {
             "process": "risograph",
             "sheet": "flat",
@@ -47,7 +58,8 @@
                 { "name": "yellow", "base": "risograph", "ink": "risograph_yellow" },
                 { "name": "fluorescent_pink", "base": "risograph", "ink": "risograph_fluorescent_pink" },
                 { "name": "blue", "base": "risograph", "ink": "risograph_blue" }
-            ]
+            ],
+            "head": { "marks": "risograph", "diffusion": "stencil" }
         },
         "screen_print": {
             "process": "screen_print",
@@ -88,9 +100,10 @@
                 { "name": "black", "base": "woodblock", "ink": "lampblack", "screen": { "tool": 0.00025 }, "neutral": 0.9 }
             ]
         },
-        "thermal": { "process": "thermal", "sheet": "flat", "plates": [{ "name": "black", "base": "thermal", "ink": "thermal_black", "neutral": 1.0 }] },
+        "thermal": { "process": "thermal", "sheet": "flat", "plates": [{ "name": "black", "base": "thermal", "ink": "thermal_black", "neutral": 1.0 }], "head": { "marks": "thermal", "diffusion": "single_dots" } },
+        "facsimile": { "base": "thermal", "head": { "marks": "facsimile", "diffusion": "single_dots" } },
         "photocopy": { "process": "photocopy", "sheet": "flat", "plates": [{ "name": "black", "base": "photocopy", "ink": "toner_black", "neutral": 1.0 }] },
-        "dot_matrix": { "process": "dot_matrix", "sheet": "flat", "plates": [{ "name": "black", "base": "dot_matrix", "ink": "ribbon_black", "neutral": 1.0 }] },
+        "dot_matrix": { "process": "dot_matrix", "sheet": "flat", "plates": [{ "name": "black", "base": "dot_matrix", "ink": "ribbon_black", "neutral": 1.0 }], "head": { "marks": "dot_matrix", "diffusion": "single_dots" } },
         "screen_print_on_dark": {
             "process": "screen_print_on_dark",
             "sheet": "flat",
@@ -113,7 +126,8 @@
                 { "name": "yellow", "base": "inkjet", "ink": "inkjet_yellow" }
             ],
             "head": { "marks": "inkjet", "diffusion": "inkjet" }
-        }
+        },
+        "spattered_lithograph": { "process": "spattered_lithograph", "sheet": "flat", "plates": [{ "name": "black", "base": "spattered_lithograph", "ink": "offset_black", "neutral": 1.0 }] }
     },
     "Scanned_picture": {
         "moved_by_hand": {
@@ -130,5 +144,6 @@
                 { "travel": 0.06, "slip": [-0.025, 0.045], "turn": -0.03 }
             ]
         }
-    }
+    },
+    "Imaging_copy_run": { "office": { "machine": "office", "copies": 1 }, "worn": { "source": "Chosen by eye", "machine": "worn", "copies": 3 } }
 }

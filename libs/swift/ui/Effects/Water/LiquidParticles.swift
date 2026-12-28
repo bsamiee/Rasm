@@ -33,7 +33,7 @@ public import SwiftUI
     public var clock: SimulationClock = .init()
     public var id: Int = 0
 
-    public var drivers: EffectDriver { body.drivers.union(.clock) }
+    public var drivers: EffectDriver { body.drivers.union([.clock, container?.drivers ?? []]) }
     public var authoredColors: Set<Color> { body.authoredColors }
     public var withoutTransparency: Self { with { liquid in liquid.body = body.withoutTransparency } }
 

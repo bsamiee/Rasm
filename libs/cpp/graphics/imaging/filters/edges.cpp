@@ -26,9 +26,9 @@ namespace {
 
 using data::outcomes::borrowed;
 using scheduling::as_role;
+using scheduling::chain_of;
 using scheduling::each_row;
 using scheduling::every;
-using scheduling::Field_chain;
 using scheduling::greatest_finite;
 using scheduling::includes;
 using scheduling::least_normal;
@@ -125,7 +125,7 @@ auto carried(const imaging_contours& contours, const scheduling_request& request
     const auto strokes = borrowed(contours.strokes, contours.stroke_count);
     const auto marks = borrowed(contours.marks, contours.mark_count);
     const auto marked = std::ranges::fold_left(strokes | std::views::transform(&imaging_contour_stroke::marks), 0UZ, std::plus{});
-    const auto followed = std::ranges::fold_left(strokes | std::views::transform([](const auto& stroke) static { return Field_chain::of(stroke.fields).pictures; }), 0UZ, std::plus{});
+    const auto followed = std::ranges::fold_left(strokes | std::views::transform([](const auto& stroke) static { return chain_of(stroke.fields).pictures; }), 0UZ, std::plus{});
     const auto drawable = [&](const imaging_contour_stroke& stroke, std::uint32_t row) {
         const auto& line = stroke.line;
         const bool spaced = line.wobble > 0.0F || line.breaks > 0.0F;
@@ -193,7 +193,7 @@ auto drawn(const imaging_contours& contours, const scheduling_request& request) 
             .threshold = 0.0F, .first = 0b0001U, .second = sided ? 0b0010U : 0U, .complement = 0U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}
         };
         const auto labels = Nearest_sites::of(plan, sought, marks, request.width, request.height).labels(plan, plan.picture(scheduling_format_rgba16_unorm));
-        const auto chain = Field_chain::of(stroke.fields);
+        const auto chain = chain_of(stroke.fields);
         const imaging_contour_sheet sheet{.lens = contours.sheet.lens, .canvas = contours.sheet.canvas, .paper = last ? contours.sheet.paper : packed_float4{}, .kept = contours.sheet.kept};
         const auto layer = plan.run({.function = "imaging_contour_drawn", .cut = scheduling_axis_flags_all},
             last ? as_role(imaging_contour_role_drawing, plan.picture(scheduling_format_any)) : plan.picture(scheduling_format_rgba16_float),
@@ -209,20 +209,19 @@ auto drawn(const imaging_contours& contours, const scheduling_request& request) 
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto imaging_edge_trace_plan(const imaging_edge_trace* trace, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*trace, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*trace, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_coherent_lines_plan(const imaging_coherent_lines* lines, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
     -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*lines, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*lines, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_contours_plan(const imaging_contours* contours, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated(
-        [&] { return graphics::imaging::carried(*contours, *request).transform([&] { return graphics::imaging::drawn(*contours, *request); }); }, storage, size, refusal);
+    return scheduling::stated([&] { return carried(*contours, *request).transform([&] { return drawn(*contours, *request); }); }, storage, size, refusal);
+}
+
 }

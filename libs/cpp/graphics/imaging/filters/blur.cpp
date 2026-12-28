@@ -111,7 +111,7 @@ auto last(const Pictures& held) -> Ending {
     return {.pass = pass, .output = held.finished, .layer = held.layer};
 }
 
-auto carried(const imaging_blur_frame& frame, float softness, const char* control, double reach) -> std::expected<void, scheduling_refusal> {
+auto carried(const imaging_blur_frame& frame, float softness, scheduling::Control_name control, double reach) -> std::expected<void, scheduling_refusal> {
     return every(within("frame.pixel", frame.pixel, least_normal, greatest_finite), within("blur.softness", softness, least_normal, greatest_finite)).and_then([&] {
         return within(control, reach, 0.0, greatest_finite);
     });
@@ -282,16 +282,14 @@ auto planned(const imaging_path_blur_work& work, const scheduling_request& reque
 
 }
 
-}
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-extern "C" auto imaging_blur_deviation(float softness) noexcept -> float { return static_cast<float>(graphics::imaging::deviation(softness)); }
+extern "C" auto imaging_blur_deviation(float softness) noexcept -> float { return static_cast<float>(deviation(softness)); }
 
 extern "C" auto imaging_blur_plan(const imaging_blur_work* work, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*work, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*work, *request); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_path_blur_plan(const imaging_path_blur_work* work, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*work, *request); }, storage, size, refusal);
+    return scheduling::stated([&] { return planned(*work, *request); }, storage, size, refusal);
+}
+
 }

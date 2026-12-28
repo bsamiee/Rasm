@@ -106,6 +106,12 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_matrix {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+MEANING("Opened to liquids over a share of the solid face, by pits as deep as the mean over the texel says") [[gnu::always_inline]] static inline auto hollowed(
+    const Surface_state held, const Dual<2> share, const Dual<2> sunk) -> Surface_state {
+    const Dual<2> pores = mix(held.pores, 1.0F, share);
+    return held.with<&Surface_state::pores, &Surface_state::pore_depth>(pores, safe_div(held.pore_depth * held.pores * (1.0F - share) + sunk, pores));
+}
+
 // --- [SPOTS]
 
 [[gnu::always_inline]] inline auto material_spots::settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude) const -> Surface_state {
@@ -153,17 +159,11 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_matrix {
         const Spot_sample found = scattered();
         const Dual<2> area = found.cover * retained;
         const Dual<2> rise = found.rise * retained * amplitude;
-        const Dual<2> opened = area * opening;
-        const Dual<2> pores = mix(held.pores, 1.0F, opened);
-        const auto pitted = [&] { return safe_div(held.pore_depth * held.pores * (1.0F - opened) + max(-rise, 0.0F) * opening, pores); };
         const float hidden = area.value * opacity;
         const float3 tint = metal::mix(float3(dark), float3(color), safe_div(found.tone, found.cover.value));
         const auto spot = with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(
             held.surface, float4(tint, 1.0F), float4(tint, metalness), float3(1.0F), roughness);
-        return held
-            .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::pore_depth>(
-                hidden > 0.0F ? phase_mixed(held.surface, spot, hidden) : held.surface, pores, relief < 0.0F ? pitted() : held.pore_depth)
-            .raised(rise);
+        return hollowed(held, area * opening, max(-rise, 0.0F) * opening).with<&Surface_state::surface>(hidden > 0.0F ? phase_mixed(held.surface, spot, hidden) : held.surface).raised(rise);
     };
     return share * size * retained.value > 0.0F ? spotted() : held;
 }

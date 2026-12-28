@@ -16,6 +16,7 @@
 #include <span>
 #include <vector>
 
+#include "graphics/scheduling/plan.hpp"
 #include "metal/operation.hpp"
 
 extern "C" {
@@ -77,7 +78,7 @@ struct Shot {
             asked.before = asked.seconds;
             asked.seconds = seconds;
             const graphics_operation operation{
-                .planner = reinterpret_cast<scheduling_planner>(imaging_film_burn_plan),
+                .planner = graphics::scheduling::planner_of<imaging_film_burn_plan>,
                 .record = &asked,
                 .request = {.width = width, .height = height, .held = 1ULL << imaging_film_burn_role_picture},
                 .resources = resources.data(),

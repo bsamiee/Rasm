@@ -1,24 +1,6 @@
 {
-    "effect_background_grain": {
-        "hidden": { "title": "Hides banding", "strength": 0.002, "color": 1.0 },
-        "paper": { "title": "Paper", "strength": 0.06, "size": 1.0, "color": 0.2 }
-    },
-    "effect_background_studio": {
-        "sweep": {
-            "title": "Studio sweep",
-            "synonyms": ["cyclorama", "infinity cove"],
-            "grain": { "strength": 0.002, "color": 1.0 },
-            "mixing": "oklch",
-            "pool": [0.52, 0.66],
-            "horizon": 0.55,
-            "curve": 0.16,
-            "radius": 0.48,
-            "contact": 0.23,
-            "flattening": 3.2,
-            "spread": 0.12,
-            "blend": 0.35
-        }
-    },
+    "effect_background_grain": { "hidden": { "title": "Hides banding", "strength": 0.002, "color": 1.0 }, "paper": { "title": "Paper", "strength": 0.06, "size": 1.0, "color": 0.2 }, "spray": { "title": "Spray", "synonyms": ["airbrush", "speckle"], "size": 1.0, "scatter": 12.0 } },
+    "effect_background_studio": { "sweep": { "title": "Studio sweep", "synonyms": ["cyclorama", "infinity cove"], "grain": { "strength": 0.002, "color": 1.0 }, "mixing": "oklch", "pool": [0.52, 0.66], "horizon": 0.55, "curve": 0.16, "radius": 0.48, "contact": 0.23, "flattening": 3.2, "spread": 0.12, "blend": 0.35 } },
     "effect_background_curtains": {
         "aurora": {
             "title": "Aurora",
@@ -65,42 +47,8 @@
         },
         "folded_color": { "title": "Folded color", "base": "satin", "mixing": "encoded", "folds": 0.0, "sheen": 0.0, "highlight": 0.0, "ambient": 1.0, "contrast": 1.0 }
     },
-    "effect_background_strands": {
-        "threads": {
-            "title": "Threads of light",
-            "spread": 0.44,
-            "amplitude": 0.12,
-            "width": 0.0018,
-            "center": 0.53,
-            "intensity": 0.66,
-            "strands": 24,
-            "sway": 0.18,
-            "ripple": 7.0,
-            "stagger": 0.73,
-            "core": 0.72,
-            "halo": 0.17,
-            "halo_width": 4.0,
-            "first": [2.6, 0.33],
-            "last": [3.1, 0.29]
-        }
-    },
+    "effect_background_strands": { "threads": { "title": "Threads of light", "spread": 0.44, "amplitude": 0.12, "width": 0.0018, "center": 0.53, "intensity": 0.66, "strands": 24, "sway": 0.18, "ripple": 7.0, "stagger": 0.73, "core": 0.72, "halo": 0.17, "halo_width": 4.0, "first": [2.6, 0.33], "last": [3.1, 0.29] } },
     "effect_background_ridges": {
-        "mountains": {
-            "title": "Ridges in haze",
-            "synonyms": ["mountains", "hills"],
-            "roughness": 0.52,
-            "haze": 1.368,
-            "frequency": 1.65,
-            "sun": 0.55,
-            "layers": 7,
-            "horizon": 0.83,
-            "rise": 0.39,
-            "relief": 0.22,
-            "parallax": 2.7,
-            "shade": 0.48,
-            "crest_width": 0.012,
-            "crest_gain": 0.22,
-            "mixing": "oklch"
-        }
+        "mountains": { "title": "Ridges in haze", "synonyms": ["mountains", "hills"], "roughness": 0.52, "haze": 1.368, "frequency": 1.65, "sun": 0.55, "layers": 7, "horizon": 0.83, "rise": 0.39, "relief": 0.22, "parallax": 2.7, "shade": 0.48, "crest_width": 0.012, "crest_gain": 0.22, "mixing": "oklch" }
     }
 }

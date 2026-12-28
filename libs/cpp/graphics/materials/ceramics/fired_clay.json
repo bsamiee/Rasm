@@ -392,7 +392,8 @@
         "brick": {
             "source": "BS 3921, a face of 215 by 65 mm in joints of 10 mm",
             "bond": "running",
-            "joints": ["perpend", "bed", "collar", "tight"],
+            "joint": [0.01, 0.01],
+            "depth": 0.02,
             "tolerance": "molded",
             "edge": "handled",
             "size": [0.215, 0.065],
@@ -403,8 +404,8 @@
             "seed": 5
         },
         "machined_brick": { "base": "brick", "source": "The same size cut from a stiff column", "tolerance": "machined", "edge": "crisp", "lots": ["run"] },
-        "modular_brick": { "base": "machined_brick", "source": "https://www.gobrick.com, Technical Note 10: 7 5/8 by 2 1/4 in with joints of 3/8 in", "size": [0.194, 0.057], "joints": { "perpend": { "width": 0.0095 }, "bed": { "width": 0.0095 } } },
-        "waal_brick": { "base": "brick", "source": "The Dutch waalformaat, 210 by 50 mm. Joints are an estimate", "size": [0.21, 0.05], "joints": { "perpend": { "width": 0.012 }, "bed": { "width": 0.012 } } }
+        "modular_brick": { "base": "machined_brick", "source": "https://www.gobrick.com, Technical Note 10: 7 5/8 by 2 1/4 in with joints of 3/8 in", "size": [0.194, 0.057], "joint": [0.0095, 0.0095] },
+        "waal_brick": { "base": "brick", "source": "The Dutch waalformaat, 210 by 50 mm. Joints are an estimate", "size": [0.21, 0.05], "joint": [0.012, 0.012] }
     },
     "material_fired_clay": {
         "handmade": { "units": { "base": "brick", "bond": "flemish" }, "clays": ["red"], "formings": ["handmade"], "kiln": "clamp" },
@@ -423,7 +424,7 @@
         },
         "molded": { "base": "handmade", "units": "brick", "formings": ["sandfaced"], "kiln": { "base": "even", "lots": { "run": { "spread": 14.0, "stray": 0.05 } }, "drift": 8.0 } },
         "sandfaced": { "base": "molded", "units": { "bond": "flemish" }, "clays": ["limy"], "formings": { "sandfaced": { "sand": { "color": [0.63, 0.46, 0.29], "dark": [0.25, 0.16, 0.08], "size": 0.0009 } } }, "kiln": "hot_clamp" },
-        "hazarbaf": { "base": "sandfaced", "source": "https://next.archnet.org/sites/3827", "units": { "bond": "raised_cross", "joints": { "perpend": { "width": 0.006, "least": 0.004, "most": 0.008 }, "bed": { "width": 0.006, "least": 0.004, "most": 0.008 } }, "size": [0.116, 0.04], "turns": 1 } },
+        "hazarbaf": { "base": "sandfaced", "source": "https://next.archnet.org/sites/3827", "units": { "bond": "raised_cross", "joint": [0.006, 0.006], "size": [0.116, 0.04], "turns": 1 } },
         "stock": {
             "base": "handmade",
             "source": "Lime and town ash worked into the clay, which burned inside the brick. Shares are estimates",
@@ -462,16 +463,16 @@
         },
         "split": { "base": "dragged", "source": "Bricks split by hammer, so the break shows the steps of the auger and a heart starved of air. Estimates", "units": { "edge": "split" }, "kiln": "quick" },
         "pressed": {
-            "units": { "base": "modular_brick", "joints": { "perpend": { "width": 0.006, "least": 0.004 }, "bed": { "width": 0.006, "least": 0.004 } }, "tolerance": { "tilt": [0.005, 0.011], "thickness": 0.00065 } },
+            "units": { "base": "modular_brick", "joint": [0.006, 0.006], "tolerance": { "tilt": [0.005, 0.011], "thickness": 0.00065 } },
             "clays": [{ "base": "red", "body": { "base": "clay_shale", "matrix": { "skin": "pressed" } } }],
             "formings": ["pressed"],
             "kiln": { "base": "even", "temperature": 1343.0 }
         },
-        "salt_glazed": { "base": "pressed", "units": { "joints": { "perpend": { "width": 0.0095 }, "bed": { "width": 0.0095 } } }, "clays": [{ "base": "iron_rich", "body": { "matrix": { "skin": "pressed" } } }], "kiln": "salted" },
+        "salt_glazed": { "base": "pressed", "units": { "joint": [0.0095, 0.0095] }, "clays": [{ "base": "iron_rich", "body": { "matrix": { "skin": "pressed" } } }], "kiln": "salted" },
         "encaustic": {
             "base": "pressed",
             "source": "Winchester College about 1300, nine tiles measured: white clay 2.5 mm deep in a body of 127 mm, Norton 1976, https://www.hantsfieldclub.org.uk/publications/hampshirestudies/digital/1970s/vol31/Norton.pdf. A tile of Queen's College, Oxford, reaches 5.5 mm, https://eprints.oxfordarchaeology.com/5768/1/Queens_College_specialist_reports.pdf. The gap is an estimate",
-            "units": { "base": "machined_brick", "bond": "stack", "joints": { "perpend": { "width": 0.003, "least": 0.002, "most": 0.005, "depth": 0.004 }, "bed": { "width": 0.003, "least": 0.002, "most": 0.005, "depth": 0.004 } }, "size": [0.127, 0.127], "turns": 1 },
+            "units": { "base": "machined_brick", "bond": "stack", "joint": [0.003, 0.003], "depth": 0.004, "size": [0.127, 0.127], "turns": 1 },
             "clays": [{ "name": "red" }, "pipe"],
             "figures": [{ "name": "white", "motif": "marigold_petals", "clay": "pipe", "depth": 0.0025, "gape": 0.0002 }]
         },

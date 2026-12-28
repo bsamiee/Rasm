@@ -29,7 +29,7 @@ internal import SimulationLayout
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
-    public var drivers: EffectDriver { .clock }
+    public var drivers: EffectDriver { EffectDriver([raised, pushed, speedShare, walls].compactMap { field in field?.drivers }).union(.clock) }
 
     // --- [READING]
 

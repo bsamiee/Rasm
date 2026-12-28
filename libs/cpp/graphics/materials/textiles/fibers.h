@@ -247,15 +247,17 @@ struct Cloth_sample {
 
     auto raised(const float level, const float beneath, const float2 slope) const -> Dual<2> { return {level, slope, metal::float2x2(0.0F), metal::max(relief + beneath - level * level, 0.0F)}; }
 
-    auto over(const Surface_state held, const float depth, const metal_surface_properties surface) const -> Surface_state {
+    MEANING("Lays the cloth down with its back at a depth below the plane its heights are taken from. Its caliper is one number everywhere, so a hole, a fold and a moth find the same sheet") auto
+    over(const Surface_state held, const float depth, const float caliper, const metal_surface_properties surface) const -> Surface_state {
         const Cloth_sample layer = cover > 1.0F ? resolved() : *this;
         const float open_share = 1.0F - layer.cover;
         const Dual<2> rise = layer.raised(layer.height - depth * open_share, depth * depth * open_share, held.stock.differential(float3(layer.grade + depth * layer.edge, 0.0F)));
         const float visible = held.local_visibility * metal::saturate(safe_div(open, cover, 1.0F));
-        return held.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility>(surface, element, visible);
+        const auto sheet = with<&metal_surface_properties::thickness>(surface, metal::max(surface.thickness, caliper));
+        return held.raised(rise).with<&Surface_state::surface, &Surface_state::element, &Surface_state::local_visibility>(sheet, element, visible);
     }
 
-    auto over(const Surface_state held, const float depth) const -> Surface_state { return over(held, depth, lit(held.surface)); }
+    auto over(const Surface_state held, const float depth) const -> Surface_state { return over(held, depth, depth, lit(held.surface)); }
 
     auto bedded(const Surface_state ground) const -> Surface_state;
 };
@@ -268,14 +270,15 @@ struct Crossed_sample {
 
     friend auto operator*(const Crossed_sample a, const Dual<2> weight) -> Crossed_sample { return {a.first * weight, a.second * weight}; }
 
-    auto over(const Surface_state held, const float depth, const bool supported) const -> Surface_state {
+    MEANING("As one system lies down. A caliper of 0 is a cloth bound in resin, which has no openings") auto over(const Surface_state held, const float depth, const float caliper) const
+        -> Surface_state {
         const Cloth_sample whole = first + second;
         const auto optics = whole.lit(held.surface);
         const auto crossed = [&] {
             const auto one = [&](const Cloth_sample system) { return with<&metal_surface_properties::opacity>(system.lit(held.surface, whole.lean()), 1.0F); };
             return with<&metal_surface_properties::opacity>(phase_mixed(one(first), one(second), second.cover / whole.cover), optics.opacity);
         };
-        return (supported ? whole.resolved() : whole).over(held, depth, metal::min(first.cover, second.cover) > 0.0F ? crossed() : optics);
+        return (caliper > 0.0F ? whole : whole.resolved()).over(held, depth, caliper, metal::min(first.cover, second.cover) > 0.0F ? crossed() : optics);
     }
 };
 

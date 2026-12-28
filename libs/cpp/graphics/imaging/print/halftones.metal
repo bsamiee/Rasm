@@ -8,6 +8,7 @@
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #include "halftones.h"
+#include "paper.h"
 #include "processes.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -40,6 +41,15 @@ inline auto exposed_place(const device Print_process& process, const uint index,
     const device Print_press& press = print_plates(process)[index].press;
     const float2 away = exposure == uint(plate_exposure_ghost) ? float2(press.ghost_offset) : exposure == uint(plate_exposure_track) ? float2(0.0F, press.feed.circumference) : float2(0.0F);
     return plate_place(process, index, sheet + away);
+}
+
+template <typename Edge>
+inline auto smeared(const device Print_process& process, const uint index, const float2 sheet, const Edge edge) -> float {
+    constexpr uint most = 8U;
+    const float2 slur(print_plates(process)[index].press.slur);
+    const Steps<most> taps(exposure == uint(plate_exposure_own) ? 1.0F + metal::ceil(metal::length(slur) / process.texel_size) : 1.0F);
+    const float2 step = slur / float(metal::max(taps.count, 2U) - 1U);
+    return fold(taps, INFINITY, [&](const uint tap, const float held) { return metal::min(held, edge(exposed_place(process, index, sheet - float(tap) * step))); });
 }
 
 template <typename Source>
@@ -121,22 +131,23 @@ inline auto wrapped(const Source source, const int2 at) -> float4 {
     metal::texture2d_array<float, metal::access::sample> separations [[texture(1)]],
     metal::texture2d<float, metal::access::read> thresholds [[texture(2)]],
     metal::texture2d<float, metal::access::sample> bends [[texture(3)]],
-    metal::array<metal::texture2d<float, metal::access::read>, screen_tile_fields> stripes [[texture(4)]],
-    metal::array<metal::texture2d<float, metal::access::read>, screen_tile_fields> waves [[texture(12)]],
+    metal::texture2d<float, metal::access::read> places [[texture(4)]],
+    metal::array<metal::texture2d<float, metal::access::read>, screen_tile_fields> stripes [[texture(5)]],
+    metal::array<metal::texture2d<float, metal::access::read>, screen_tile_fields> waves [[texture(13)]],
     const device Print_process& process [[buffer(0)]]) {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
     const uint3 position = grid_index();
     const float texel = process.texel_size;
-    const float2 sheet = Sheet_window{float2(process.center), float2(texture_extent(output)) * texel}.place(position.xy, texel);
-    const auto exposed = [&](const uint index, const uint lane) {
+    const float2 sheet = printed_place(places, position.xy, Sheet_window{float2(process.center), float2(texture_extent(output)) * texel}.place(position.xy, texel));
+    const auto edge = [&](const uint index, const uint lane, const float2 point) {
         const device Print_plate& plate = print_plates(process)[index];
-        const float2 point = exposed_place(process, index, sheet);
         const float2 pictured = point - float2(process.place);
         const Screen_bend bend = screen_bend(bends, float2(process.size), pictured);
         const Screen_bend followed{bend.shift, bend.rates, screen_rows(plate.screen, stripes, waves, float2(process.size), pictured)};
         const auto toned = [&](const float2 at) { return separations.sample(smooth, picture_place(process, at), position.z)[lane]; };
         return exposed_edge(plate, thresholds, index, toned, point, texel, branch(seeded(process.screen), index), followed, process.separation.gain_compensation);
     };
+    const auto exposed = [&](const uint index, const uint lane) { return smeared(process, index, sheet, [&](const float2 point) { return edge(index, lane, point); }); };
     output.write(plate_lanes(process, position.z, 0.5F, exposed), position.xy, position.z);
 }
 
@@ -183,20 +194,23 @@ inline auto wrapped(const Source source, const int2 at) -> float4 {
 
 [[kernel]] void imaging_raster_marks(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> raster [[texture(1)]],
+    metal::texture2d<float, metal::access::read> places [[texture(2)]],
     constant Print_raster& settings [[buffer(0)]],
     const device Print_process& process [[buffer(1)]],
     constant uint& group [[buffer(2)]]) {
     const uint2 position = grid_position();
     const float texel = process.texel_size;
-    const float2 sheet = Sheet_window{float2(process.center), float2(texture_extent(output)) * texel}.place(position, texel);
+    const float2 sheet = printed_place(places, position, Sheet_window{float2(process.center), float2(texture_extent(output)) * texel}.place(position, texel));
     const float2 pitch = raster_pitch(settings);
     const float2 span = texel / pitch;
     const float resolved = screen_resolved(metal::min(span.x, span.y));
     const auto edges = [&](const float2 point) { return marks_edge(settings, point, texture_extent(raster), [&](const uint2 at) { return raster.read(at); }) / texel; };
     const auto mean = [&](const float2 point) { return 0.5F - area_average(raster, point / pitch, metal::select(float2(1.0F), metal::min(span, float(print_limit_footprint)), span > 1.0F)); };
     const auto marked = [&](const uint index, const uint lane) {
-        const float2 point = exposed_place(process, index, sheet) - float2(process.place) + 0.5F * float2(process.size);
-        return metal::mix(resolved < 1.0F ? mean(point) : float4(0.0F), resolved > 0.0F ? edges(point) : float4(0.0F), resolved)[lane];
+        return smeared(process, index, sheet, [&](const float2 place) {
+            const float2 point = place - float2(process.place) + 0.5F * float2(process.size);
+            return metal::mix(resolved < 1.0F ? mean(point) : float4(0.0F), resolved > 0.0F ? edges(point) : float4(0.0F), resolved)[lane];
+        });
     };
     output.write(plate_lanes(process, group, 0.5F, marked), position);
 }

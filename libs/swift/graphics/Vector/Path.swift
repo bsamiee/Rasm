@@ -1,7 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import MemberwiseInit
-internal import Rendering
+public import Rendering
 public import VectorLayout
 internal import simd
 
@@ -58,17 +58,15 @@ public struct VectorPath: Hashable, Sendable {
     }
 }
 
-extension vector_nib: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension vector_nib: NativeRecord {}
 
-extension vector_end: Equatable {
+extension vector_end: NativeRecord {
     public static let round = Self(cap: .round)
     public static let butt = Self(cap: .butt)
 
     public init(cap: vector_cap, taper: Float = 0, reach: Float = 0, stray: Float = 0, arrow: SIMD2<Float> = .zero, arrowLean: Float = 0) {
         self.init(cap: cap, taper: taper, reach: reach, stray: stray, arrow: arrow, arrow_lean: arrowLean)
     }
-
-    public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) }
 
     func scaled(by factor: Float) -> Self { Self(cap: cap, taper: taper * factor, reach: reach * factor, stray: stray, arrow: arrow * factor, arrowLean: arrow_lean) }
 }

@@ -46,8 +46,7 @@ typedef struct ROLE(substance, 1.5F) SUBJECT(form) material_concrete {
     material_aggregate aggregate MEANING("Stone and sand in the mix");
     material_exposure exposure MEANING("Paste missing from between the stones, as deep as water washed it out over a retarder or as it never reached where nobody vibrated the pour, what fell out "
                                        "with it, and the stones a tear ran around");
-    material_packing air MEANING("Voids the placing trapped against the form, before any vibration");
-    float vibration PARAMETER(parameter_unit_second, 0.0F, 3600.0F, "Time a vibrator worked each place, half the air the placing trapped leaving every 12 seconds") USUAL(0.0F, 30.0F);
+    material_packing air MEANING("Voids the placing trapped against the form. Half of those that can leave rise out in each 12 seconds of the effort of the aggregate");
     material_lifts lifts;
     material_formwork form MEANING("Contact with the form, which is the surface beneath");
     material_ties ties;
@@ -110,21 +109,19 @@ inline auto material_cement::set(const material_matrix matrix, const float gaine
     const material_mix poured{
         .matrix = cement.set(closed, skin.value * (risen - face.drawn.value - cement.dryness), batches.count > 0U ? drawn() : float3(1.0F)),
         .aggregate = aggregate,
-        .exposure = with<&material_exposure::debonding>(exposure, exposure.debonding * face.state.unit.broken.value)
+        .exposure = with<&material_exposure::debonding>(exposure, face.state.unit.sawn == 0U ? exposure.debonding * face.state.unit.broken.value : 0.0F)
     };
     const Surface_state wall = form.marked(poured.cast(face.state), held, skin) >> with<&material_lifts::tone, &material_lifts::bleed>(lifts, 0.0F, 0.0F);
 
     // --- [VOIDS]
 
     const auto pitted = [&] {
-        const float left = metal::mix(1.0F, metal::exp2(-vibration / halving), 1.0F - held_air);
+        const float left = metal::mix(1.0F, metal::exp2(-aggregate.packing.effort / halving), 1.0F - held_air);
         const float trapped = metal::min(air.volume * left * lognormal(form.variety, face.draw != 0U ? face.standard : lift.standard), 0.9F);
         const Packed hole = with<&material_packing::volume, &material_packing::seed>(air, trapped, branch(air.seed, face.draw)).pores(face.state.stock);
         const Dual<2> near = saturate(1.0F - worn / (0.5F * air.grading.coarsest()));
-        const Dual<2> area = hole.occupied_share() * near;
-        const Dual<2> pores = mix(wall.pores, 1.0F, area);
-        const Dual<2> deep = safe_div(wall.pore_depth * wall.pores * (1.0F - area) + hole.front.hollow * area, pores);
-        return wall.with<&Surface_state::pores, &Surface_state::pore_depth>(pores, deep).raised(hole.front.relief * near);
+        const Dual<2> relief = hole.front.relief * near;
+        return hollowed(wall, hole.occupied_share() * near, max(-relief, 0.0F)).raised(relief);
     };
     return pierced((air.volume > 0.0F ? pitted() : wall) >> ties);
 }

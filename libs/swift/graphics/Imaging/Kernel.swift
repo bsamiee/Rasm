@@ -30,8 +30,9 @@ extension ImageKernel { public static var library: Pass.Library { .imaging } }
 
 extension RawRepresentable<UInt32> where Self: Hashable {
     package func numbering<Value>(_ values: [Value], limit: Int) throws(RenderingError) -> [Self: Value] {
-        try RenderingError.require(values.count <= limit, .capacity(values.count, limit: limit))
-        return Dictionary(uniqueKeysWithValues: zip(rawValue..., values).compactMap { number, value in Self(rawValue: number).map { role in (role, value) } })
+        let roles = (rawValue...).prefix(values.count).compactMap { number in Self(rawValue: number) }
+        try RenderingError.require(values.count <= limit && roles.count == values.count, .capacity(values.count, limit: min(limit, roles.count)))
+        return Dictionary(uniqueKeysWithValues: zip(roles, values))
     }
 }
 

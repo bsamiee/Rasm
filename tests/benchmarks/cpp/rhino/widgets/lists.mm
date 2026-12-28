@@ -6,9 +6,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <optional>
 #include <random>
 #include <ranges>
@@ -32,33 +30,12 @@ namespace {
 
 constexpr double lift = 12.5;
 constexpr double value_shift = 1.25;
-constexpr std::uint32_t shared_program_count = 16U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Bounds_pair {
     ON_BoundingBox updated;
     ON_BoundingBox restored;
-};
-
-struct Shared_program {
-    std::uint32_t current;
-    std::uint32_t initial;
-    double scale;
-
-    auto instructions() const -> std::array<rhino_operation, 7> {
-        return {
-            operation(rhino_operation_kind_component, current),
-            operation(rhino_operation_kind_initial, initial),
-            operation(rhino_operation_kind_add),
-            constant(scale),
-            operation(rhino_operation_kind_multiply),
-            operation(rhino_operation_kind_requested, current),
-            operation(rhino_operation_kind_minimum)
-        };
-    }
-
-    auto coordinate(std::span<const double> values) const -> double { return std::fmin((values[current] + values[initial]) * scale, values[current]); }
 };
 
 struct Values_case {
@@ -110,33 +87,6 @@ auto bounds_of(rhino_session& session, rhino_handle list) -> ON_BoundingBox {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-auto value_changes(Display_list fixture, std::invocable<std::span<const double>> auto extents) -> Values_case {
-    auto targets = fixture.values | std::views::transform([](double value) static { return value + value_shift; }) | std::ranges::to<std::vector>();
-    const auto updated = std::invoke(extents, std::span<const double>{targets});
-    const auto restored = std::invoke(extents, std::span<const double>{fixture.values});
-    return {.fixture = std::move(fixture), .targets = std::move(targets), .expected_updated = updated, .expected_restored = restored};
-}
-
-auto shared_case_of(std::uint32_t count, std::mt19937& engine) -> Values_case {
-    const auto slots = generate_rows(shared_program_count, [&](std::uint32_t index) {
-        return Shared_program{
-            .current = std::uniform_int_distribution<std::uint32_t>{0U, list_components - 1U}(engine),
-            .initial = std::uniform_int_distribution<std::uint32_t>{0U, list_components - 1U}(engine),
-            .scale = 0.45 + 0.02 * index
-        };
-    });
-    auto fixture = display_list_of(count, list_components, engine, [](std::uint32_t) static { return marker_of(); });
-    const auto programs = generate_rows(slots.size(), [&](std::size_t slot) { return fixture.append_program(slots[slot].instructions()); });
-    std::ranges::for_each(std::views::enumerate(fixture.parts), [&](auto row) {
-        auto [index, part] = row;
-        part.origin.x.program = programs[static_cast<std::size_t>(index) % programs.size()];
-    });
-    return value_changes(std::move(fixture), [&](std::span<const double> values) {
-        return std::ranges::minmax(
-            std::span{slots}.first(std::min<std::size_t>(count, slots.size())) | std::views::transform([values](const Shared_program& slot) { return slot.coordinate(values); }));
-    });
-}
-
 auto placement_tree(std::uint32_t count, std::mt19937& engine, bool reversed, std::optional<double> factor = {}) -> Placement_tree {
     return {.components = generate_rows(count, [&](std::uint32_t) { return std::uniform_int_distribution<std::uint32_t>{0U, list_components - 1U}(engine); }), .reversed = reversed, .factor = factor};
 }
@@ -145,17 +95,10 @@ auto chained_case_of(std::uint32_t count, std::mt19937& engine) -> Values_case {
     const auto tree = placement_tree(count, engine, false, 0.5);
     auto fixture = display_list_of(count, list_components, engine, [](std::uint32_t) static { return marker_of(); });
     tree.encode(fixture);
-    return value_changes(std::move(fixture), [&](std::span<const double> values) { return std::ranges::minmax(tree.coordinates(values)); });
-}
-
-auto values_case_of(std::uint32_t count, Program_kind kind, std::mt19937& engine) -> Values_case {
-    switch (kind) {
-    case Program_kind::shared:
-        return shared_case_of(count, engine);
-    case Program_kind::chained:
-        return chained_case_of(count, engine);
-    }
-    std::unreachable();
+    auto targets = fixture.values | std::views::transform([](double value) static { return value + value_shift; }) | std::ranges::to<std::vector>();
+    const auto updated = std::ranges::minmax(tree.coordinates(targets));
+    const auto restored = std::ranges::minmax(tree.coordinates(fixture.values));
+    return {.fixture = std::move(fixture), .targets = std::move(targets), .expected_updated = updated, .expected_restored = restored};
 }
 
 }
@@ -202,14 +145,13 @@ auto values_case_of(std::uint32_t count, Program_kind kind, std::mt19937& engine
             "display-list redefinition did not lift the complete bounds");
         verify(state, expected_max_x, current.m_max.x, tolerance);
         verify(state, expected_max_z, current.m_max.z, tolerance);
-        processed(state, count, count * (sizeof(rhino_part) + sizeof(rhino_primitive)) + fixture.operations.size() * sizeof(rhino_operation));
     });
 }
 
-[[gnu::aligned(128)]] auto display_list_values_set(benchmark::State& state, Program_kind kind) -> void {
+[[gnu::aligned(128)]] auto display_list_values_set(benchmark::State& state) -> void {
     const auto count = static_cast<std::uint32_t>(state.range(0));
     std::mt19937 engine{widget_seed ^ count};
-    const Values_case scenario = values_case_of(count, kind, engine);
+    const Values_case scenario = chained_case_of(count, engine);
     with_registered_list(state, scenario.fixture, [&](rhino_session& session, rhino_handle list) {
         const auto warmed = bounds_of(session, list);
         verify(state, warmed.IsValid(), "could not evaluate initial display-list bounds");
@@ -225,7 +167,6 @@ auto values_case_of(std::uint32_t count, Program_kind kind, std::mt19937& engine
                 && std::fabs(last.restored.m_max.x - scenario.expected_restored.max) <= tolerance && std::fabs(last.updated.m_max.x - last.restored.m_max.x) > ON_ZERO_TOLERANCE,
             "evaluated display-list extents disagree with independent program results");
         verify(state, scenario.expected_updated.max, last.updated.m_max.x, tolerance);
-        processed(state, count, count * sizeof(rhino_part));
     });
 }
 

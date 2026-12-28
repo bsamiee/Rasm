@@ -1,6 +1,7 @@
 public import CoreGraphics
 public import EffectsLayout
 internal import MemberwiseInit
+public import Rendering
 public import ShadingLayout
 public import SwiftUI
 
@@ -37,8 +38,10 @@ public import SwiftUI
     public var swell: effect_layer_swell = effect_layer_swell()
     public var brushing: effect_layer_brushing = effect_layer_brushing()
     public var relief: effect_layer_relief = effect_layer_relief()
+    public var beading: effect_layer_beading = effect_layer_beading()
     public var foldsPerSecond: SIMD2<Double> = .zero
     public var changesPerSecond: Double = 0
+    public var livesPerSecond: Double = 0
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -65,25 +68,49 @@ extension LayerFace {
         Self(relief: effect_layer_relief(source: source, depth: Float(depth), softness: Float(max(softness, 0))))
     }
 
-    public static func == (left: Self, right: Self) -> Bool {
-        left.ribs == right.ribs && left.foldsPerSecond == right.foldsPerSecond && left.changesPerSecond == right.changesPerSecond && identical(left.swell, right.swell)
-            && identical(left.brushing, right.brushing) && identical(left.relief, right.relief)
+    public static func beaded(
+        _ size: CGFloat, share: Float = 0.3, grades: Int = 3, contact: Angle = .degrees(70), evenness: Float = 0.25, flow: CGFloat = 0, bare: Float = 0, life: Double = 0,
+        passing: SIMD2<Float> = SIMD2(0.25, 0.1), seed: UInt32 = 0
+    ) -> Self {
+        let beading = effect_layer_beading(
+            size: Float(max(size, 0)), share: min(max(share, 0), 1), grades: UInt32(min(max(grades, 1), 10)), contact: min(max(Float(contact.radians), 0.05), 1.5), evenness: min(max(evenness, 0), 1),
+            flow: Float(max(flow, 0)), bare: min(max(bare, 0), 1), passing: life > 0 ? passing : .zero, age: 0, lives: 0, round: 0, seed: seed)
+        return Self(beading: beading, livesPerSecond: life > 0 ? 1 / life : 0)
     }
 }
 
-extension field_section_corner: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension field_section_corner: NativeRecord {}
+
+extension effect_layer_swell: NativeRecord {}
+
+extension effect_layer_brushing: NativeRecord {}
+
+extension effect_layer_relief: NativeRecord {}
+
+extension effect_layer_beading: NativeRecord {}
 
 // --- [RECORDS]
 
 extension LayerFace {
-    internal var drivers: EffectDriver { foldsPerSecond != .zero || changesPerSecond != 0 ? .clock : [] }
+    internal var drivers: EffectDriver { foldsPerSecond != .zero || changesPerSecond != 0 || livesPerSecond != 0 ? .clock : [] }
 
     internal func record(in context: EffectContext, corners offset: Int) -> effect_layer_face {
         var moved = swell
         moved.phase = swell.phase + SIMD2(Float(context.cycle(foldsPerSecond.x)), Float(context.cycle(foldsPerSecond.y)))
         let change = Float(context.cycle(changesPerSecond))
         (moved.wide.turn, moved.narrow.turn) = (swell.wide.turn + change, swell.narrow.turn + change)
-        return unsafe effect_layer_face(pressing: ribs.record(corners: offset), swell: moved, brushing: brushing, relief: relief)
+        return unsafe effect_layer_face(pressing: ribs.record(corners: offset), swell: moved, brushing: brushing, relief: relief, beading: lived(in: context))
+    }
+
+    private func lived(in context: EffectContext) -> effect_layer_beading {
+        let rate = context.paced(livesPerSecond)
+        let lives = context.time * rate
+        let whole = lives.rounded(.down)
+        var beading = beading
+        beading.age += Float(lives - whole)
+        beading.lives &+= UInt32(truncatingIfNeeded: Int64(exactly: whole) ?? 0)
+        beading.round = context.round(of: rate) ?? beading.round
+        return beading
     }
 }
 

@@ -206,6 +206,19 @@ struct Shape_contour {
     }
 };
 
+struct Cap_shape {
+    float slant MEANING("Cotangent of the angle its rim meets the face at");
+
+    static auto meeting(const float angle) -> Cap_shape { return {1.0F / metal::tan(angle)}; }
+
+    MEANING("Height of a drop at rest over half its width, where inside is 1 less the square of the way from its middle to its rim") [[gnu::always_inline]] auto operator()(const Dual<2>& inside) const
+        -> Dual<2> {
+        return inside / (sqrt(inside + slant * slant) + slant);
+    }
+
+    MEANING("Mean of its squared slope over that width") auto steepness() const -> float { return metal::log(1.0F + 1.0F / (slant * slant)) * (1.0F + slant * slant) - 1.0F; }
+};
+
 struct Outline_place {
     float along;
     float2 slope;

@@ -63,12 +63,3 @@ public import Rendering
 
     private static func role(_ first: imaging_match_role, _ index: Int) -> imaging_match_role? { imaging_match_role(rawValue: first.rawValue + UInt32(index)) }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension imaging_match_fit { public static let standard = Self(rounds: 12, side: 25, smoothing: 2, seed: 0, adaptation: 0.75, span: 1.25, clipping: 0.98, peak: 1) }
-
-extension Color_match {
-    public static let standard = Self(
-        strength: 0.65, tone: 1, color: 1, limit: 0.25, neutral_protection: 0.75, neutral_reach: 0.03, protected_color: .init(x: 0.7, y: 0.05, z: 0.06), protected_reach: 0.1, protection: 0.75)
-}

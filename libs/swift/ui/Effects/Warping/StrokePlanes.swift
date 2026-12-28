@@ -37,10 +37,6 @@ internal final class StrokePlanes: Sendable {
                 )
             }
         }
-
-        static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.place == rhs.place && lhs.settled.elementsEqual(rhs.settled, by: identical) && lhs.shown.elementsEqual(rhs.shown, by: identical)
-        }
     }
 
     private let planes: [(offsets: any MTLTexture, frozen: any MTLTexture)]

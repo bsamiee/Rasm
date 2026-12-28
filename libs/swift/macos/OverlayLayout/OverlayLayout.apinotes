@@ -1,7 +1,6 @@
 ---
 Name: OverlayLayout
 Tags:
-    - { Name: overlay_guide_kind, EnumKind: CFClosedEnum }
     - { Name: overlay_border_alignment, EnumKind: CFClosedEnum }
     - { Name: overlay_window_proxy_mode, EnumKind: CFClosedEnum }
     - { Name: overlay_edge_direction, EnumKind: CFClosedEnum }

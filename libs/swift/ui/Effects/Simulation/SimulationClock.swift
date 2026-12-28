@@ -11,7 +11,7 @@ public struct SimulationStep: Hashable, Sendable {
     public func states<State>(in pair: [State]) -> (before: State, after: State) { (pair[index == 0 ? 0 : (index + 1) % 2], pair[index % 2]) }
 }
 
-@MemberwiseInit(.public) public struct SimulationClock: Hashable, Sendable {
+@MemberwiseInit(.public) public struct SimulationClock: Codable, Hashable, Sendable {
     public var stepsPerSecond: Double = 60
     public var mostSteps: Int = 4
     public var mostLag: Double = 2

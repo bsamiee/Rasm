@@ -96,10 +96,6 @@ internal import Synchronization
 
     public var authoredColors: Set<Color> { Set(colors) }
 
-    public static func == (left: Self, right: Self) -> Bool {
-        identical(left.page, right.page) && (left.glyphs, left.cell, left.text, left.paper) == (right.glyphs, right.cell, right.text, right.paper)
-    }
-
     private func size(over frame: EffectFrame) -> Float { max(frame.share(of: cell) ?? page.size, frame.pixelShare) }
 
     private func sheet(over frame: EffectFrame) -> Sheet {
@@ -149,9 +145,6 @@ internal import Synchronization
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == Mosaic { public static var mosaic: Self { Self() } }
-extension SurfaceEffect where Self == GlyphMosaic { public static var glyphMosaic: Self { Self() } }
 
 extension GlyphMosaic.Glyphs {
     public static func characters(_ characters: String, font: String? = nil) -> Self { .text(characters.map { character in String(character) }, font: font) }
@@ -238,3 +231,5 @@ extension GlyphMosaic.Sheet {
             bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big))
     }
 }
+
+extension imaging_glyph_page: NativeRecord {}

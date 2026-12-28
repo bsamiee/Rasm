@@ -1,34 +1,25 @@
 #include "runner.hpp"
 
-#include <CoreFoundation/CoreFoundation.h>
-#include <IOKit/IOKitLib.h>
 #import <Metal/Metal.h>
 #include <benchmark/benchmark_api.h>
 #include <benchmark/counter.h>
 #include <benchmark/state.h>
-#include <benchmark/types.h>
 
 #include <algorithm>
-#include <array>
-#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <filesystem>
-#include <format>
 #include <functional>
-#include <iterator>
-#include <map>
 #include <memory>
 #include <numeric>
 #include <optional>
 #include <ranges>
-#include <set>
+#include <ratio>
 #include <span>
 #include <string>
-#include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -36,265 +27,156 @@
 #include "bench/metric.hpp"
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
-#include "compute.hpp"
+#include "buffer.hpp"
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "graphics/imaging/pixel_format.h"
-#include "pipeline_metrics.hpp"
+#include "graphics/scheduling/queue.h"
+#include "graphics/session/session.h"
 
 namespace bench {
 
 namespace {
 
-using data::outcomes::each;
 using data::outcomes::Overloaded;
-using data::outcomes::traverse;
-using test::metal::Commit_mode;
-using test::metal::Commit_timing;
-using test::metal::Compiled_command;
-using test::metal::Compute_error;
-using test::metal::Compute_failure;
-using test::metal::Compute_harness;
-using test::metal::Pass_timing;
-using test::metal::Pipeline_metrics;
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr double timed_ticks = 1000.0;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-class Gpu_session {
-public:
-    Gpu_session(const Compute_harness& harness [[clang::lifetimebound]],
-        const std::vector<std::vector<Compiled_command>>& frames,
-        std::span<const std::uint64_t> expected [[clang::lifetimebound]],
-        test::metal::Residency_scope residency,
-        const Gpu_workload& workload [[clang::lifetimebound]])
-        : harness_{harness}, expected_{expected}, residency_{std::move(residency)}, workload_{workload}, commands_{frames | std::views::join | std::ranges::to<std::vector>()} {
-        std::transform_exclusive_scan(frames.begin(), frames.end(), std::back_inserter(offsets_), 0UZ, std::plus{}, std::ranges::size);
-    }
-
-    Gpu_session(Gpu_session&&) = delete;
-    auto operator=(Gpu_session&&) -> Gpu_session& = delete;
-
-    auto measure(benchmark::State& state, test::metal::Pipeline_inspector& inspector) -> std::expected<void, std::string>;
-
-private:
-    struct Submission {
-        test::metal::Gpu_commit commit;
-        std::size_t first;
-    };
-
-    struct Totals {
-        double encode_ns{};
-        double cpu_wait_ns{};
-        double gpu_stall_ns{};
-        std::size_t submissions{};
-        std::map<std::string, double, std::less<>> spans{};
-    };
-
-    auto commands_before(std::size_t frame) const -> std::size_t { return frame / expected_.size() * commands_.size() + offsets_[frame % expected_.size()]; }
-
-    auto submit() -> std::expected<Submission, std::string> {
-        const auto start = commands_before(next_);
-        return harness_.commit(commands_, start, commands_before(next_ + repeats_) - start, residency_, workload_.mode)
-            .transform_error([this](const Compute_error& error) { return std::format("Could not submit the GPU batch starting at frame {}. {}", next_, error.detail); })
-            .transform([this](test::metal::Gpu_commit made) { return Submission{.commit = std::move(made), .first = std::exchange(next_, (next_ + repeats_) % expected_.size())}; });
-    }
-
-    auto finish(const Submission& submission) -> std::expected<double, std::string> {
-        return submission.commit.wait()
-            .and_then([this](const Commit_timing& timing) {
-                return test::metal::require(timing.gpu.start >= previous_end_, Compute_failure::timestamp, "It overlapped the submission before it").transform([&] {
-                    const auto previous = std::exchange(previous_end_, timing.gpu.end);
-                    totals_.encode_ns += timing.encode_ns;
-                    totals_.cpu_wait_ns += timing.cpu_wait_ns;
-                    totals_.gpu_stall_ns += previous > 0.0 ? (timing.gpu.start - previous) * 1.0e9 : 0.0;
-                    totals_.submissions += 1U;
-                    std::ranges::for_each(timing.spans, [this](const Pass_timing& span) { totals_.spans[span.label] += span.ns; });
-                    return timing.gpu.seconds();
-                });
-            })
-            .transform_error([&](const Compute_error& error) { return std::format("The GPU batch starting at frame {} did not complete. {}", submission.first, error.detail); });
-    }
-
-    auto step() -> std::expected<double, std::string> {
-        const auto primed = pending_ ? std::expected<void, std::string>{} : submit().transform([this](Submission made) { pending_.emplace(std::move(made)); });
-        return primed.and_then([this] { return submit(); }).and_then([this](Submission fresh) { return finish(*std::exchange(pending_, std::move(fresh))); });
-    }
-
-    auto drain() -> std::expected<void, std::string> {
-        return each(std::exchange(pending_, std::nullopt), [this](const Submission& last) { return finish(last).transform([](double) static {}); });
-    }
-
-    auto lengthen(double seconds) -> std::expected<void, std::string> {
-        const auto ticks = seconds * static_cast<double>([harness_.device() queryTimestampFrequency]);
-        const auto resize = [&] {
-            const auto counts = std::views::iota(static_cast<std::size_t>(std::ceil(timed_ticks / ticks)));
-            repeats_ = *std::ranges::find_if(counts, [this](std::size_t count) { return std::gcd(count, expected_.size()) == 1U; });
-            return settle([this] { return step(); }).transform([](double) static {});
-        };
-        return ticks >= timed_ticks ? std::expected<void, std::string>{}
-               : ticks < 0.5        ? std::unexpected{std::string{"GPU timestamp interval is too short to size timed submissions"}}
-                                    : drain().and_then(resize);
-    }
-
-    auto check_output() const -> std::expected<void, std::string>;
-
-    auto record_counters(benchmark::State& state, const Totals& totals, const Pipeline_metrics& pipeline, NSUInteger allocated_bytes) const -> void {
-        const auto submissions = static_cast<double>(totals.submissions);
-        const auto frames = submissions * static_cast<double>(repeats_);
-        state.counters["encode_ns"] = benchmark::Counter{totals.encode_ns / frames};
-        state.counters["cpu_wait_ns"] = benchmark::Counter{totals.cpu_wait_ns / frames};
-        state.counters["gpu_stall_ns"] = benchmark::Counter{totals.gpu_stall_ns / submissions};
-        state.counters["gpu_allocated_bytes"] = benchmark::Counter{static_cast<double>(allocated_bytes)};
-        state.counters["gpu_passes"] = benchmark::Counter{static_cast<double>(commands_.size()) / static_cast<double>(expected_.size())};
-        state.counters["threads_per_threadgroup"] = benchmark::Counter{static_cast<double>(pipeline.threads_per_threadgroup)};
-        state.counters["threadgroup_bytes"] = benchmark::Counter{static_cast<double>(pipeline.threadgroup_bytes)};
-        state.counters["render_imageblock_sample_bytes"] = benchmark::Counter{static_cast<double>(pipeline.render_imageblock_sample_bytes)};
-        state.counters["pipeline_archive_bytes"] = benchmark::Counter{static_cast<double>(pipeline.archive_bytes)};
-        std::ranges::for_each(totals.spans, [&, kind = workload_.mode == Commit_mode::pass_timestamps ? "pass" : "stage"](const auto& span) {
-            const auto label = span.first
-                               | std::views::transform([](unsigned char letter) static { return std::isalnum(letter) != 0 ? static_cast<char>(std::tolower(letter)) : '_'; })
-                               | std::ranges::to<std::string>();
-            state.counters[std::format("{}_{}_ns", kind, label)].value += span.second / frames;
-        });
-    }
-
-    const Compute_harness& harness_;
-    std::span<const std::uint64_t> expected_;
-    test::metal::Residency_scope residency_;
-    const Gpu_workload& workload_;
-    const std::vector<Compiled_command> commands_;
-    std::vector<std::size_t> offsets_{};
-    std::optional<Submission> pending_{};
-    std::size_t repeats_{1U};
-    std::size_t next_{};
-    double previous_end_{};
-    Totals totals_{};
-};
-
-auto Gpu_session::measure(benchmark::State& state, test::metal::Pipeline_inspector& inspector) -> std::expected<void, std::string> {
-    const auto sample = [this] { return step(); };
-    NSUInteger allocated{};
-    const auto measured = settle(sample).and_then([this](double seconds) { return lengthen(seconds); }).and_then([&] {
-        totals_ = {};
-        allocated = harness_.device().currentAllocatedSize;
-        return measure_gpu(state, static_cast<benchmark::IterationCount>(repeats_), sample, [this] { return harness_.now(); });
-    });
-    const auto totals = totals_;
-    const auto drained = drain();
-    const auto growth = harness_.device().currentAllocatedSize - std::min(allocated, harness_.device().currentAllocatedSize);
-    const auto replay = [this](std::size_t) { return submit().and_then([this](const Submission& made) { return finish(made); }).and_then([this](double) { return check_output(); }); };
-    return measured.and_then([&] { return drained; })
-        .and_then([this] { return check_output(); })
-        .and_then([&] { return each(std::views::indices(expected_.size() - 1U), replay); })
-        .and_then([&] { return inspector.inspect(commands_).transform_error(described); })
-        .transform([&](const Pipeline_metrics& pipeline) {
-            record_digest(state, digest(expected_));
-            record_counters(state, totals, pipeline, growth);
-        });
-}
-
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-namespace {
+auto settled(const std::function<std::expected<double, std::string>()>& submit) -> std::expected<void, std::string> {
+    constexpr auto window = 8UZ;
+    constexpr auto most_windows = 64UZ;
+    constexpr auto agreement = 0.05;
+    const auto typical = [&] {
+        return data::outcomes::traverse(std::views::indices(window), [&](std::size_t) { return submit(); }).transform([](std::vector<double> times) static {
+            const auto middle = times.begin() + static_cast<std::ptrdiff_t>(times.size() / 2U);
+            std::ranges::nth_element(times, middle);
+            return std::midpoint(*std::ranges::max_element(times.begin(), middle), *middle);
+        });
+    };
+    const auto from = [&typical](this const auto& self, std::optional<double> before, std::size_t left) -> std::expected<void, std::string> {
+        return left == 0U ? std::expected<void, std::string>{std::unexpect, "GPU time never settled"}
+                          : typical().and_then([&](double now) { return before && std::abs(now - *before) <= agreement * *before ? std::expected<void, std::string>{} : self(now, left - 1U); });
+    };
+    return from(std::nullopt, most_windows);
+}
 
-auto core_count(id<MTLDevice> _Nonnull gpu) -> std::string {
-    const auto service = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(gpu.registryID));
-    NSNumber* const cores = CFBridgingRelease(IORegistryEntryCreateCFProperty(service, CFSTR("gpu-core-count"), kCFAllocatorDefault, 0U));
-    IOObjectRelease(service);
-    return cores == nil ? std::string{} : std::format(" {}-core", cores.intValue);
+auto resource_of(id<MTLDevice> device, Extent extent, const Given& given) -> id<MTLResource> _Nullable {
+    return given.content.visit(Overloaded{
+        [&](const std::function<Texel(std::uint32_t, std::uint32_t)>& texel) -> id<MTLResource> { return picture_of(device, extent, texel); },
+        [&](const std::vector<std::uint32_t>& words) -> id<MTLResource> {
+            return [device newBufferWithBytes:words.data() length:words.size() * sizeof(std::uint32_t) options:MTLResourceStorageModeShared];
+        }
+    });
+}
+
+auto room_for(id<MTLDevice> device, Extent extent, const Work& work) -> id<MTLResource> _Nullable {
+    return work.expected.visit(Overloaded{
+        [&](const std::function<bool(std::span<const Texel>)>&) -> id<MTLResource> { return picture_of(device, extent); },
+        [&](const std::vector<std::uint32_t>& words) -> id<MTLResource> {
+            const auto most = std::ranges::fold_left(work.given, words.size(), [](std::size_t held, const Given& given) static {
+                const auto* const items = std::get_if<std::vector<std::uint32_t>>(&given.content);
+                return std::max(held, items != nullptr ? items->size() : 0UZ);
+            });
+            return [device newBufferWithLength:most * sizeof(std::uint32_t) options:MTLResourceStorageModeShared];
+        }
+    });
+}
+
+auto holds(const Work& work, id<MTLResource> made) -> bool {
+    return work.expected.visit(Overloaded{
+        [&](const std::function<bool(std::span<const Texel>)>& accepts) { return accepts(texels_of(static_cast<id<MTLTexture>>(made))); },
+        [&](const std::vector<std::uint32_t>& words) { return std::ranges::equal(test::metal::buffer_span<const std::uint32_t>(static_cast<id<MTLBuffer>>(made)).first(words.size()), words); }
+    });
 }
 
 }
 
 auto record_gpu_context() -> void {
-    describe("gpu",
-        {{"*_ns", {.unit = Unit::nanoseconds}},
-            {"gpu_allocated_bytes", {.budget = Budget::zero_tolerance, .sampling = Sampling::exact, .unit = Unit::bytes}},
-            {"gpu_passes", {.budget = Budget::ceiling, .sampling = Sampling::exact}},
-            {"pipeline_archive_bytes", {.budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes}},
-            {"threadgroup_bytes", {.budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes}},
-            {"render_imageblock_sample_bytes", {.budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes}},
-            {"threads_per_threadgroup", {.budget = Budget::ceiling, .polarity = Polarity::higher, .sampling = Sampling::exact}}});
-    std::ranges::for_each(test::metal::default_device()
-                              .transform([](id<MTLDevice> _Nonnull gpu) static {
-                                  return std::map<std::string, std::string>{
-                                      {"gpu", std::format("{}{}", gpu.name.UTF8String, core_count(gpu))},
-                                      {"gpu_arch", gpu.architecture.name.UTF8String},
-                                      {"gpu_max_working_set_bytes", std::to_string(gpu.recommendedMaxWorkingSetSize)},
-                                      {"gpu_max_threadgroup_bytes", std::to_string(gpu.maxThreadgroupMemoryLength)},
-                                      {"gpu_timestamp_hz", std::to_string([gpu queryTimestampFrequency])}
-                                  };
-                              })
-                              .value_or({}),
-        [](const auto& row) static { benchmark::AddCustomContext(row.first, row.second); });
+    describe("gpu", {{"gpu_peak_bytes", {.budget = Budget::ceiling, .unit = Unit::bytes}}});
+    benchmark::AddCustomContext("gpu", MTLCreateSystemDefaultDevice().name.UTF8String);
 }
 
-auto open_context(std::function<std::chrono::steady_clock::time_point()> clock, std::filesystem::path (*scratch)(), const std::filesystem::path& metallib)
-    -> std::expected<std::shared_ptr<Bench_context>, std::string> {
-    return Compute_harness::open(metallib, nil, std::move(clock)).transform_error(described).transform([scratch](Compute_harness harness) {
-        return std::make_shared<Bench_context>(Bench_context{.harness = std::move(harness), .inspector = test::metal::Pipeline_inspector{scratch()}});
-    });
-}
+// --- [PICTURES]
 
 auto extent_of(const benchmark::State& state) -> Extent { return {.width = static_cast<std::uint32_t>(state.range(0)), .height = static_cast<std::uint32_t>(state.range(1))}; }
 
-namespace {
-
-template <typename Scalar>
-auto finite(std::span<const std::byte> texels) -> bool {
-    std::vector<Scalar> values(texels.size() / sizeof(Scalar));
-    std::ranges::copy(texels, std::as_writable_bytes(std::span{values}).begin());
-    return std::ranges::all_of(values, [](Scalar value) static { return std::isfinite(static_cast<float>(value)); });
+auto picture_of(id<MTLDevice> device, Extent extent) -> id<MTLTexture> _Nullable {
+    MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:extent.width height:extent.height mipmapped:NO];
+    descriptor.storageMode = MTLStorageModeShared;
+    descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget;
+    return [device newTextureWithDescriptor:descriptor];
 }
 
-auto output_bytes(const Compute_harness& harness, const Gpu_workload& workload) -> std::expected<std::vector<std::byte>, Compute_error> {
-    return workload.output.visit(Overloaded{[&](id<MTLBuffer> buffer) { return harness.read<std::byte>(buffer); }, [&](id<MTLTexture> texture) { return harness.read_texture<std::byte>(texture); }});
+auto picture_of(id<MTLDevice> device, Extent extent, const std::function<Texel(std::uint32_t, std::uint32_t)>& texel) -> id<MTLTexture> _Nullable {
+    const id<MTLTexture> picture = picture_of(device, extent);
+    const auto texels = std::views::indices(extent.pixels())
+                        | std::views::transform([&](std::size_t at) { return texel(static_cast<std::uint32_t>(at % extent.width), static_cast<std::uint32_t>(at / extent.width)); })
+                        | std::ranges::to<std::vector>();
+    [picture replaceRegion:MTLRegionMake2D(0U, 0U, extent.width, extent.height) mipmapLevel:0U withBytes:texels.data() bytesPerRow:extent.width * sizeof(Texel)];
+    return picture;
 }
 
-auto reference_digest(const Compute_harness& harness, const Gpu_workload& workload) -> std::expected<std::uint64_t, Compute_error> {
-    const auto component = workload.output.visit(
-        Overloaded{[](id<MTLBuffer>) static { return MTLDataTypeNone; }, [](id<MTLTexture> texture) static { return pixel_format_layout(texture.pixelFormat, MTLBlitOptionNone).component; }});
-    return output_bytes(harness, workload).and_then([component](const std::vector<std::byte>& bytes) {
-        return test::metal::require((component != MTLDataTypeFloat || finite<float>(bytes)) && (component != MTLDataTypeHalf || finite<_Float16>(bytes)),
-            Compute_failure::readback,
-            "GPU output texture contains non-finite values")
-            .transform([&bytes] { return digest(bytes); });
-    });
+auto texels_of(id<MTLTexture> picture) -> std::vector<Texel> {
+    std::vector<Texel> texels(picture.width * picture.height);
+    [picture getBytes:texels.data() bytesPerRow:picture.width * sizeof(Texel) fromRegion:MTLRegionMake2D(0U, 0U, picture.width, picture.height) mipmapLevel:0U];
+    return texels;
 }
 
-auto Gpu_session::check_output() const -> std::expected<void, std::string> {
-    const auto frame = (next_ + expected_.size() - 1U) % expected_.size();
-    return output_bytes(harness_, workload_).transform_error(described).and_then([this, frame](const std::vector<std::byte>& bytes) -> std::expected<void, std::string> {
-        const auto actual = digest(bytes);
-        return actual == expected_[frame] ? std::expected<void, std::string>{} : std::unexpected{std::format("Expected GPU frame {} digest {:016x}, read {:016x}", frame, expected_[frame], actual)};
-    });
-}
+// --- [MEASUREMENT]
 
-}
-
-auto measure_frames(benchmark::State& state, Bench_context& context, const Gpu_workload& workload) -> std::expected<void, std::string> {
-    const auto& harness = context.harness;
-    return test::metal::require(
-        workload.frames.size() >= 2U && std::ranges::none_of(workload.frames, std::ranges::empty), Compute_failure::command, "Expected at least two nonempty alternating GPU frames")
-        .and_then([&] { return traverse(workload.frames, [&](const auto& steps) { return harness.compile(steps); }); })
-        .and_then([&](const std::vector<std::vector<Compiled_command>>& frames) {
-            return harness.residency_scope(frames).and_then([&](const test::metal::Residency_scope& residency) {
-                return traverse(frames, [&](const auto& frame) {
-                    return harness.run(frame, residency).and_then([&](const Commit_timing&) { return reference_digest(harness, workload); });
-                }).and_then([&](const std::vector<std::uint64_t>& expected) {
-                    return test::metal::require(std::set(std::from_range, expected).size() == expected.size(), Compute_failure::readback, "Alternating frames must produce distinct output digests")
-                        .transform([&] { return Gpu_session{harness, frames, expected, residency, workload}.measure(state, context.inspector); });
+auto measure_gpu(benchmark::State& state, const std::function<std::expected<double, std::string>()>& submit) -> std::expected<void, std::string> {
+    const auto timed = [&submit] {
+        return submit().and_then([](double seconds) static {
+            return std::isfinite(seconds) && seconds > 0.0 ? std::expected<double, std::string>{seconds} : std::expected<double, std::string>{std::unexpect, "The GPU reported no time"};
+        });
+    };
+    std::chrono::duration<double, std::nano> wall{};
+    return settled(timed)
+        .and_then([&] {
+            return measure(state, [&] {
+                const auto started = std::chrono::steady_clock::now();
+                const auto submitted = timed();
+                wall += std::chrono::steady_clock::now() - started;
+                return submitted.transform([&](double seconds) { state.SetIterationTime(seconds); }).transform_error([&](const std::string& failure) {
+                    state.SkipWithError(failure);
+                    return failure;
                 });
             });
         })
-        .transform_error(described)
-        .and_then(std::identity{});
+        .transform([&] { state.counters["wall_ns"] = benchmark::Counter{wall.count(), benchmark::Counter::kAvgIterations}; });
+}
+
+auto run_plan(benchmark::State& state, Extent extent, const Work& work) -> void {
+    @autoreleasepool {
+        const id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_close>> session{};
+        const auto measured = call<graphics_session_open>([device newMTL4CommandQueue], nullptr, std::out_ptr(session)).and_then([&] {
+            const auto held = work.given | std::views::transform([&](const Given& given) { return resource_of(device, extent, given); }) | std::ranges::to<std::vector>();
+            const id<MTLResource> made = room_for(device, extent, work);
+            std::vector<graphics_resource> resources(std::ranges::fold_left(work.given | std::views::transform(&Given::role), work.wanted, std::ranges::max) + 1UZ);
+            std::ranges::for_each(std::views::zip(work.given, held), [&](const auto& row) { resources[std::get<0>(row).role].object = std::get<1>(row); });
+            resources[work.wanted].object = made;
+            const auto bits = std::ranges::fold_left(work.given, std::uint64_t{}, [](std::uint64_t among, const Given& given) static { return among | (1ULL << given.role); });
+            const graphics_operation operation{
+                .planner =
+                    [](const void* plan, const scheduling_request* request, void* storage, std::size_t room, scheduling_refusal* refusal) static {
+                        return static_cast<const Plan*>(plan)->states(request, storage, room, refusal);
+                    },
+                .record = &work.plan,
+                .request = {.width = extent.width, .height = extent.height, .held = bits, .wanted = 1ULL << work.wanted},
+                .resources = resources.data(),
+                .resource_count = resources.size()
+            };
+            const auto submit = [&] {
+                const auto before = graphics_session_usage_read(session.get()).seconds;
+                return call<graphics_session_run>(session.get(), &operation, 1UZ, nullptr).transform([&] { return graphics_session_usage_read(session.get()).seconds - before; });
+            };
+            return measure_gpu(state, submit).transform([&] {
+                state.counters["gpu_peak_bytes"] = benchmark::Counter{static_cast<double>(graphics_session_usage_read(session.get()).peak)};
+                return holds(work, made);
+            });
+        });
+        verify(state, measured.value_or(false), measured.error_or("The operation made another result than its record states"));
+    }
 }
 
 }

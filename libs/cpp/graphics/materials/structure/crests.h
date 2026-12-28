@@ -51,9 +51,11 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(relief) material_crests {
         SUBJECT(color);
     uint32_t seed SEED("Draw of the crests");
 #ifdef __METAL_VERSION__
-    auto active() const -> bool { return wavelength * steepness > 0.0F; }
-
     auto height() const -> float { return wavelength * steepness; }
+
+    auto active() const -> bool { return height() > 0.0F; }
+
+    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{way.field != 0U ? Pattern_steps{} : grid_steps(float2(wavelength, 0.0F), direction)}}; }
 
     auto operator()(const Surface_location at, const Pattern_period period = {}) const -> Dual<2>;
 
@@ -134,10 +136,8 @@ inline auto material_crests::coherence() const -> float {
 
 inline auto material_crests::traveled(const Surface_location at, const Pattern_period period, const float2 pitch) const -> Dual<2> {
     const auto straight = [&] {
-        const float2 wave = bearing(direction) / wavelength;
-        const float2 whole = metal::select(wave, metal::rint(wave * period.length) / metal::max(period.length, FLT_MIN), period.length > 0.0F);
-        const float2 held = metal::length(whole - wave) * wavelength <= period.stretch + 0x1p-20F ? whole : wave;
-        return Dual<2>(metal::dot(held, at.point.xy), held * pitch);
+        const float2 wave = metal::transpose(repeating(spacings()[0], period).stated)[0] / wavelength;
+        return Dual<2>(metal::dot(wave, at.point.xy), wave * pitch);
     };
     const auto drawn = [&] {
         const float span = metal::max(at.footprint(), finest_relief);
@@ -162,8 +162,7 @@ inline auto material_crests::reached(const float supply) const -> float {
 [[gnu::always_inline]] inline auto material_crests::formed(const Surface_location at, const Pattern_period period, const Dual<2> supply) const -> Crest_sample {
     constexpr uint impulses = 3U;
     const Lattice_repeat cell = Lattice_repeat::fitted(period, float2(wavelength * coherence()));
-    const Dual_vector<2, 2> plane{{{plane_axis(at, float2(1.0F, 0.0F)), plane_axis(at, float2(0.0F, 1.0F))}}};
-    const Place<2, 2, true, true> place{plane * (1.0F / cell.pitch), metal::float2x2(1.0F), int2(cell.count), seed, 0U};
+    const Place<2, 2, true, true> place{in_plane(at) * (1.0F / cell.pitch), metal::float2x2(1.0F), int2(cell.count), seed, 0U};
     const auto local = place.local_place();
     const float2 unit = wavelength / cell.pitch;
     const Dual<2> passed = traveled(at, period, cell.pitch);

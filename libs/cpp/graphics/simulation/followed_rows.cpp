@@ -4,6 +4,7 @@
 #include <functional>
 #include <string_view>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/shading/fields/field.h"
 
 #pragma clang assume_nonnull begin
@@ -12,11 +13,11 @@ namespace graphics::simulation {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::Cause;
 using scheduling::Failure;
 using scheduling::failure;
 using scheduling::valid;
-using scheduling::viewed;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -52,22 +53,22 @@ auto reason_of(field_refusal refusal) -> std::string_view {
 // --- [FIELDS] --------------------------------------------------------------------------
 
 Kept_fields::Kept_fields(const simulation_fields& stated)
-    : nodes_{held_.fields(viewed(stated.fields, stated.field_count))} {
+    : nodes_{held_.fields(borrowed(stated.fields, stated.field_count))} {
     const std::array own{field_node{.type = field_kind_none, .control_count = static_cast<std::uint32_t>(stated.control_count), .record = nullptr, .controls = stated.controls}};
     const auto& node = held_.hold(own, [](const field_node&) static { return 0UZ; }).front();
-    controls_ = viewed(node.controls, node.control_count);
+    controls_ = borrowed(node.controls, node.control_count);
 }
 
 auto Kept_fields::of(const simulation_fields& stated) -> std::expected<std::shared_ptr<const Kept_fields>, Failure> {
-    const auto fields = viewed(stated.fields, stated.field_count);
+    const auto fields = borrowed(stated.fields, stated.field_count);
     const auto known = [](const field_node& node) static { return node.type != field_kind_none && node.type < field_kind_added; };
     const auto pictures = [](const field_node& node) static {
         const auto& type = *field_kind_type(static_cast<field_kind>(node.type));
-        return static_cast<std::size_t>(std::ranges::count(viewed(type.members, type.member_count), field_member_kind_picture, &field_member::kind));
+        return static_cast<std::size_t>(std::ranges::count(borrowed(type.members, type.member_count), field_member_kind_picture, &field_member::kind));
     };
     return valid({
                      {.holds = std::ranges::all_of(fields, known), .reason = "name kinds field_kind lists", .control = "follows.fields"},
-                     {.holds = std::ranges::all_of(viewed(stated.controls, stated.control_count), [&](const field_control& control) { return control.field - 1U < fields.size(); }),
+                     {.holds = std::ranges::all_of(borrowed(stated.controls, stated.control_count), [&](const field_control& control) { return control.field - 1U < fields.size(); }),
                          .reason = "name fields of the scene, counted from 1",
                          .control = "follows.controls"},
                  })

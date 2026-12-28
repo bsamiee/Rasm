@@ -77,12 +77,12 @@ ROWS(material_unit_size);
 
 typedef struct SUBJECT(joints) material_joint_width {
     uint32_t name WORD("Name a pointing finds the joint by");
-    float width PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of the gap between two units") USUAL(0.0F, 0.02F);
-    float least PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Narrowest it may become where a row has to end on a line") USUAL(0.0F, 0.02F);
-    float most PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Widest it may become there") USUAL(0.0F, 0.02F);
-    float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of the gap where nothing fills it") USUAL(0.002F, 0.05F);
+    float width PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of the gap between two units, 0 for that of the wall as far as its range allows, so a range of 0 stays closed") USUAL(0.0F, 0.02F);
+    float least PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Narrowest it may become over that width where a row has to end on a line");
+    float most PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Widest it may become there, over that width") USUAL(0.0F, 2.0F);
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of the gap where nothing fills it, 0 for that of the wall") USUAL(0.002F, 0.05F);
 #ifdef __METAL_VERSION__
-    auto give() const -> float2 { return float2(metal::min(least - width, 0.0F), metal::max(most - width, 0.0F)); }
+    auto give() const -> float2 { return width * float2(metal::min(least - 1.0F, 0.0F), metal::max(most - 1.0F, 0.0F)); }
 #endif
 } material_joint_width;
 
@@ -173,17 +173,25 @@ ROWS(material_bond_drawing);
 typedef struct material_bond {
     material_unit_kind_rows kinds MEANING("Kinds of unit the bond lays");
     material_unit_size_rows sizes MEANING("Sizes laid beside those of the wall, as Roman brick beside standard");
+    material_joint_width_rows joints MEANING("Joints its rows and drawings name, as perpend and bed. Lengths, heights and depths count the first");
     material_bond_drawing_rows drawings MEANING("Drawings on squared paper, as hazarbaf, mu'aqqali or herringbone");
     material_division_rows divisions MEANING("The first divides the whole wall, and units name the ones inside them. None leaves one undivided piece");
     uint32_t diaper ENTRY("drawings", "Drawing laid over the bond, which picks the kind of each unit whose middle it covers, as burnt headers in lozenges");
     uint32_t reserved;
 #ifdef __METAL_VERSION__
-    auto module(const float3 size, const material_joint_width_rows joints, const Pattern_period period) const -> struct Bond_module;
+    auto module(const float3 size, const float2 joint, const Pattern_period period) const -> struct Bond_module;
+
+    auto between(const uint entry, const float2 joint, const int lane = 0) const -> material_joint_width {
+        const float own = joint[lane & 1];
+        const material_joint_width stated = row_at(joints, entry);
+        const float width = stated.width > 0.0F ? stated.width : metal::clamp(own, stated.least * own, stated.most * own);
+        return entry - 1U < joints.count ? with<&material_joint_width::width>(stated, width) : material_joint_width{.width = own, .least = 1.0F, .most = 1.0F};
+    }
 #endif
 } material_bond;
 
 static_assert(sizeof(material_unit_kind) == 32U && sizeof(material_joint_width) == 20U && sizeof(material_division_unit) == 44U && sizeof(material_row_ending) == 24U);
-static_assert(sizeof(material_division) == 136U && sizeof(material_bond_letter) == 24U && sizeof(material_bond_drawing) == 80U && sizeof(material_bond) == 72U);
+static_assert(sizeof(material_division) == 136U && sizeof(material_bond_letter) == 24U && sizeof(material_bond_drawing) == 80U && sizeof(material_bond) == 88U);
 
 #ifdef __METAL_VERSION__
 
@@ -299,11 +307,13 @@ struct Drawn_places {
 
 struct Bond_module {
     material_bond bond;
-    material_joint_width_rows joints MEANING("Joints of the wall. Lengths, heights and depths count the first");
+    float2 usual MEANING("Joints of the wall between units beside and above each other");
     float3 pitch MEANING("Length, height and depth of a unit, each with the first joint");
-    float joint;
+    float joint MEANING("Width of that one");
     float2 period;
     float2 closed MEANING("Length and height of whole repeats the period stands for, 0 where the bond runs on");
+
+    auto between(const uint entry, const int lane) const -> material_joint_width { return bond.between(entry, usual, lane); }
 
     // --- [ROWS]
 
@@ -328,9 +338,9 @@ struct Bond_module {
 
     auto spanned(const material_division_unit unit) const -> float { return spanned(float3(unit.span), unit.size); }
 
-    auto squared(const material_bond_drawing drawing) const -> float2 {
-        return float2(spanned(float3(drawing.across)), spanned(float3(drawing.rise))) + float2(row_at(joints, drawing.perpend).width, row_at(joints, drawing.bed).width) - joint;
-    }
+    auto gaps(const material_bond_drawing drawing) const -> float2 { return float2(between(drawing.perpend, 0).width, between(drawing.bed, drawing.plan != 0U ? 2 : 1).width); }
+
+    auto squared(const material_bond_drawing drawing) const -> float2 { return float2(spanned(float3(drawing.across)), spanned(float3(drawing.rise))) + gaps(drawing) - joint; }
 
     auto summed(const material_division_unit_rows row) const -> Row_sum {
         return fold(Steps<field_rows_limit>(row.count), Row_sum{}, [&](const uint index, const Row_sum held) {
@@ -375,7 +385,7 @@ struct Bond_module {
                 const material_division row = bond.divisions.first[index];
                 const auto rowed = [&] {
                     const Row_sum units = summed(row.units);
-                    const float pace = units.laid(row_at(joints, row.joint).width - joint);
+                    const float pace = units.laid(between(row.joint, lane).width - joint);
                     const auto advanced = [&](const uint entry, const float found) {
                         const material_division next = row_at(bond.divisions, row.units.first[entry].inside);
                         const float turns = metal::abs(float(units.count) * safe_div(metal::dot(float3(next.advance), pitch), summed(next.units).length));
@@ -404,9 +414,9 @@ struct Bond_module {
         const bool mirrors = row.cut == material_row_cut_middle;
         const bool back = ends.y && (!ends.x || row.cut == material_row_cut_first);
         const float halves = both && mirrors ? 2.0F : 1.0F;
-        const material_joint_width between = row_at(joints, row.joint);
-        const float stated = between.width - joint;
-        const float2 give = between.give() + float2(-bond_slack, bond_slack);
+        const material_joint_width parting = between(row.joint, lane);
+        const float stated = parting.width - joint;
+        const float2 give = parting.give() + float2(-bond_slack, bond_slack);
         const float least = spanned(float3(row.least));
 
         const auto ended = [&](const bool stands, const Bond_corner corner, const material_division by, const material_division_unit_rows usual, const bool inward) -> Row_end {
@@ -430,7 +440,7 @@ struct Bond_module {
         const Row_end near = ended(ends.x, corners.low, row, row.first, true);
         const Row_end far = ended(ends.y, corners.high, other, mirrors ? other.first : other.last, mirrors);
         const Row_sum again = summed(row.units);
-        const float left = high - low + between.width - near.sum.laid(stated) - far.sum.laid(stated);
+        const float left = high - low + parting.width - near.sum.laid(stated) - far.sum.laid(stated);
         const float closers = metal::max(float(near.sum.count + far.sum.count) - 1.0F, 1.0F);
         const bool quoined = !both || left >= least || (left >= closers * give.x && left <= closers * give.y);
         const Row_sum begun = quoined ? near.sum : Row_sum{};
@@ -476,7 +486,7 @@ struct Bond_module {
             const float grown = fits ? growth : 0.0F;
             const float spread = stated + grown;
             const float opened = lead + grown * float(led);
-            const float gap = between.width + grown;
+            const float gap = parting.width + grown;
 
             const auto parted = [&]() -> Row_setting {
                 const float open_side = room(spread) / halves - opened;
@@ -500,14 +510,14 @@ struct Bond_module {
 
         const auto comes_round = [&]() -> Row_setting {
             const float turns = metal::max(metal::rint(closed[lane] / pace), 1.0F);
-            const float grown = metal::clamp((period[lane] / turns - pace) / float(again.count), between.give().x, between.give().y);
+            const float grown = metal::clamp((period[lane] / turns - pace) / float(again.count), parting.give().x, parting.give().y);
             const float laid = pace + float(again.count) * grown;
-            return {stated + grown, between.width + grown, share * laid, int(again.count), period[lane] / (turns * laid), int(turns)};
+            return {stated + grown, parting.width + grown, share * laid, int(again.count), period[lane] / (turns * laid), int(turns)};
         };
 
         const bool endless = again.length <= 0.0F;
         const bool closes = !metal::any(ends) && lane < 2 && closed[lane & 1] > 0.0F;
-        const auto stood = [&]() -> Row_setting { return {stated, between.width, endless ? 0.0F : share * pace, endless ? 0 : int(again.count)}; };
+        const auto stood = [&]() -> Row_setting { return {stated, parting.width, endless ? 0.0F : share * pace, endless ? 0 : int(again.count)}; };
         const Row_setting set = endless ? stood() : both ? bounded() : closes ? comes_round() : stood();
 
         const float half = 0.5F * set.gap;
@@ -579,18 +589,18 @@ struct Bond_module {
             const float high = held.piece.high[lane];
             const bool2 ends(metal::isfinite(low), metal::isfinite(high));
             const bool both = metal::all(ends);
-            const material_joint_width between = row_at(joints, entry);
-            const float2 give = between.give() * float(!rigid);
+            const material_joint_width parting = between(entry, lane);
+            const float2 give = parting.give() * float(!rigid);
             const float stated = squares[side];
-            const float room = both ? high - low + between.width : stated;
+            const float room = both ? high - low + parting.width : stated;
             const float count = metal::max(metal::rint(room / stated), 1.0F);
             const float growth = (room - count * stated) / metal::max(count - 1.0F, 1.0F);
             const bool whole = both && shift == 0.0F && growth >= give.x - bond_slack && growth <= give.y + bond_slack;
             const float turns = !metal::any(ends) && lane < 2 && closed[lane & 1] > 0.0F ? metal::max(metal::rint(closed[lane & 1] / stated), 1.0F) : 0.0F;
             const float pitch = whole ? stated + growth : turns > 0.0F ? period[lane & 1] / turns : stated;
-            const float gap = between.width + (whole ? growth : metal::clamp(pitch - stated, give.x, give.y));
+            const float gap = parting.width + (whole ? growth : metal::clamp(pitch - stated, give.x, give.y));
             const float spare = whole || row.cut == material_row_cut_last ? 0.0F : (row.cut == material_row_cut_first ? 1.0F : 0.5F) * (room - metal::floor(room / stated) * stated);
-            const float base = (ends.x ? low + spare : ends.y ? high + between.width : 0.0F) + shift;
+            const float base = (ends.x ? low + spare : ends.y ? high + parting.width : 0.0F) + shift;
             return {int(metal::floor((metal::clamp(point[lane], low, high) - base + 0.5F * gap) / pitch)), pitch, gap, base, whole ? int(count) : 0, int(turns)};
         };
         const Drawn_places grids[2] = {placed(0, drawing.perpend, spanned(float3(row.shift) + float3(row.advance) * float(held.course))), placed(1, drawing.bed, 0.0F)};
@@ -629,10 +639,9 @@ struct Bond_module {
         const Unit_place found = fold(Steps<material_bond_depth>(), Unit_place{wall, wall, wall}, divided, [&](const Unit_place held) { return held.inside - 1U < bond.divisions.count; });
         const auto patterned = [&] {
             const material_bond_drawing drawing = bond.drawings.first[bond.diaper - 1U];
-            const float2 widths(row_at(joints, drawing.perpend).width, row_at(joints, drawing.bed).width);
             const float2 squares = squared(drawing) * metal::select(float2(1.0F), safe_div(period, closed), closed > 0.0F);
             const float2 middle = 0.5F * (float3(found.whole.low).xy + float3(found.whole.high).xy);
-            const material_bond_letter letter = row_at(drawing.letters, drawing.letter(int2(metal::floor((middle + 0.5F * widths) / squares))));
+            const material_bond_letter letter = row_at(drawing.letters, drawing.letter(int2(metal::floor((middle + 0.5F * gaps(drawing)) / squares))));
             const bool changes = letter.kind != 0U && (letter.instead == 0U || letter.instead == found.kind);
             const float projection = found.projection + row_at(bond.kinds, letter.kind).projection - row_at(bond.kinds, found.kind).projection;
             return changes ? with<&Unit_place::kind, &Unit_place::projection>(found, letter.kind, projection) : found;
@@ -663,9 +672,9 @@ inline auto material_bond_drawing::letter(const int2 place) const -> uint {
 
 // --- [BONDS]
 
-inline auto material_bond::module(const float3 size, const material_joint_width_rows joints, const Pattern_period period) const -> Bond_module {
-    const float first = row_at(joints, 1U).width;
-    const Bond_module stated{*this, joints, size + first, first, period.length, 0.0F};
+inline auto material_bond::module(const float3 size, const float2 joint, const Pattern_period period) const -> Bond_module {
+    const float first = between(1U, joint).width;
+    const Bond_module stated{*this, joint, size + first, first, period.length, 0.0F};
     const float2 lengths = stated.repeats(1.5F * period.length);
     return with<&Bond_module::closed>(stated, Lattice_repeat::fitted(period, lengths).count * lengths);
 }

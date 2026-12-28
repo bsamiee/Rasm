@@ -23,9 +23,9 @@ namespace {
 using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::buffer;
+using scheduling::chain_of;
 using scheduling::each_row;
 using scheduling::every;
-using scheduling::Field_chain;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reads;
@@ -62,7 +62,7 @@ struct Saved {
 // --- [FIELDS]
 
 auto followed(Plan& plan, const imaging_codec& clip) -> Reads {
-    const auto chain = Field_chain::of(clip.fields);
+    const auto chain = chain_of(clip.fields);
     return {.records = {Record{clip.stream}, Record{chain.bytes}}, .handles = chain.handles(plan, imaging_codec_role_followed, 1U)};
 }
 
@@ -73,11 +73,11 @@ auto accepted(const imaging_codec& clip, const scheduling_request& request) -> s
     constexpr double most_pictures = std::numeric_limits<std::uint64_t>::digits - imaging_codec_role_followed;
     constexpr double widest = std::numeric_limits<std::uint16_t>::max();
     constexpr double cell = imaging_codec_limit_cell;
-    const auto divided = [](const char* control, std::uint32_t side, double most) {
+    const auto divided = [](scheduling::Control_name control, std::uint32_t side, double most) {
         return within(control, side, cell, most).and_then([&] { return within(control, side, std::bit_floor(side), std::bit_floor(side)); });
     };
     return sized(request, widest)
-        .and_then([&] { return within("fields", Field_chain::of(clip.fields).pictures, 0.0, most_pictures); })
+        .and_then([&] { return within("fields", chain_of(clip.fields).pictures, 0.0, most_pictures); })
         .and_then([&] { return divided("stream.partition.largest", stream.partition.largest, imaging_codec_limit_block); })
         .and_then([&] { return divided("stream.partition.smallest", stream.partition.smallest, stream.partition.largest); });
 }

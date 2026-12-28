@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/simulation/domain.hpp"
 #include "graphics/simulation/world.hpp"
 
@@ -72,12 +73,12 @@ struct simulation_reaction {
 
 namespace {
 
+using data::outcomes::borrowed;
 using graphics::scheduling::Cause;
 using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
 using graphics::scheduling::reported;
 using graphics::scheduling::required;
-using graphics::scheduling::viewed;
 using graphics::simulation::Bodies;
 using graphics::simulation::Kept_fields;
 using graphics::simulation::Reaction;
@@ -97,7 +98,7 @@ auto Reaction::open(const simulation_domain& domain, float cell) -> std::expecte
 auto Reaction::scene(const simulation_reaction_scene& stated, double frame) const -> std::expected<Scene, Failure> {
     constexpr auto list = offsetof(simulation_reaction_scene, bodies) + 1U;
     return Kept_fields::of(stated.follows)
-        .and_then([&](std::shared_ptr<const Kept_fields> follows) { return Bodies::of(viewed(stated.bodies, stated.body_count), std::move(follows), list); })
+        .and_then([&](std::shared_ptr<const Kept_fields> follows) { return Bodies::of(borrowed(stated.bodies, stated.body_count), std::move(follows), list); })
         .and_then([&](Bodies bodies) {
             Scene made{.parameters = stated.parameters, .bodies = std::move(bodies), .pictures = {stated.raised, stated.rates, stated.pace, stated.grain}};
             made.needs = {.named = named(*made.bodies.follows), .passing = stated.passing != 0U};

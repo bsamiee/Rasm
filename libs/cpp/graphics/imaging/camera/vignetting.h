@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/imaging/color/records.h"
+#include "graphics/imaging/color/step_arguments.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -34,10 +34,15 @@ static_assert(__builtin_offsetof(Shape_vignette, program) == 8U && __builtin_off
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-inline auto vignetted(const float4 color, const float3 toward, const float amount, const float highlights) -> float4 {
-    const float peak = metal::max3(color.r, color.g, color.b);
-    const float kept = highlights > 0.0F && color.a > 0.0F ? highlights * metal::smoothstep(0.0F, color.a, peak) : 0.0F;
-    return float4(metal::mix(color.rgb, toward * color.a, metal::saturate(amount * (1.0F - kept))), color.a);
+template <typename Vignette, typename Light>
+[[gnu::always_inline]] inline auto vignetted(const float4 color, const Vignette vignette, const Step_payload payload, const Light light) -> float4 {
+    const auto darkened = [&] {
+        const float peak = metal::max3(color.r, color.g, color.b);
+        const float kept = vignette.highlights > 0.0F && color.a > 0.0F ? vignette.highlights * metal::smoothstep(0.0F, color.a, peak) : 0.0F;
+        const float3 toward = payload.texels(vignette.color).read(uint2(0U)).rgb;
+        return float4(metal::mix(color.rgb, toward * color.a, metal::saturate(vignette.opacity * (1.0F - light()) * (1.0F - kept))), color.a);
+    };
+    return vignette.opacity > 0.0F ? darkened() : color;
 }
 
 static inline auto lens_over(const Lens lens, const float2 extent) -> Lens {
@@ -53,12 +58,11 @@ static inline auto lens_over(const Lens lens, const float2 extent) -> Lens {
     return lens.projection.width == 0U ? fitted() : lens;
 }
 
-template <typename Table>
-inline auto lens_vignette_from(const float4 color, const Step_site site, const Lens_vignette vignette, const Table toward) -> float4 {
-    const auto darkened = [&] {
-        const float light = lens_illumination(lens_over(vignette.lens, site.extent), site.point, vignette.strength);
-        return vignetted(color, toward.read(uint2(0U)).rgb, vignette.opacity * (1.0F - light), vignette.highlights);
-    };
-    return vignette.opacity > 0.0F ? darkened() : color;
+[[gnu::always_inline]] inline auto lens_vignette_applied(const float4 color, const Step_site site, const Lens_vignette vignette, const Step_payload payload) -> float4 {
+    return vignetted(color, vignette, payload, [&] { return lens_illumination(lens_over(vignette.lens, site.extent), site.point, vignette.strength); });
+}
+
+inline auto shape_vignette_applied(const float4 color, const float2 point, const Shape_vignette vignette, const Step_payload payload) -> float4 {
+    return vignetted(color, vignette, payload, [&] { return shape_coverage(shape_sample(Shape_program{payload.first, vignette.program}, point), 0.0F, vignette.falloff); });
 }
 #endif

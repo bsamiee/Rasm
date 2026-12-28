@@ -12,7 +12,6 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
@@ -25,7 +24,6 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
-#include "graphics/shading/surfaces/sheets.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -82,6 +80,15 @@ typedef struct SUBJECT(relief) material_follicles {
     material_regions regions MEANING("Size of a mouth and the skin around it on the belly and the neck");
 } material_follicles;
 
+typedef struct SUBJECT(color) material_corium {
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of the grain layer that lies over it, 0 for a hide no wear bares") USUAL(0.0001F, 0.0005F);
+    float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of that thickness between places, over it, which frays the border of a worn one") USUAL(0.1F, 0.4F);
+    float reach PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance between places where it is thick and where it is thin") USUAL(0.002F, 0.03F);
+    packed_float3 color COLOR("Color of its fiber before any dye, linear Rec.709");
+    float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the bared fiber that stands in a fine fuzz") USUAL(0.0F, 0.6F);
+    material_strands fibers MEANING("Bundles of fiber thick enough to see one by one");
+} material_corium;
+
 typedef struct ROLE(substance, 0.1F) SUBJECT(relief) material_hide {
     material_constituent body MEANING("Tanned fiber before any dye");
     material_anatomy anatomy MEANING("Cut of the animal the piece came from");
@@ -92,6 +99,7 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(relief) material_hide {
     material_regions veining MEANING("How far they show on the belly and the neck");
     material_follicles follicles MEANING("Coarse hairs, then fine ones")[material_follicle_kinds];
     material_strands scars MEANING("Healed cuts, where no grain grew back");
+    material_corium corium MEANING("Fiber under the grain, which any wear past it shows");
     float plating PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a hair mouth that staking and plating pressed shut on top of a cell, leaving pores in the creases alone at 1") USUAL(0.0F, 0.9F);
     float uptake PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Porosity of open creases and follicles above that of the domes");
     float matting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Gloss creases and follicles lose against the domes");
@@ -108,30 +116,6 @@ typedef struct ROLE(finish, 0.05F) SUBJECT(light) material_buffing {
     float sanding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the grain ground away before the fibers rise, all of it on a split");
     STAGE
 } material_buffing;
-
-typedef struct ROLE(finish, 0.1F) SUBJECT(light) material_currying {
-    float load PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores between fibers that wax or oil fills, which deepens the color");
-    float ior PARAMETER(parameter_unit_one, 1.0F, 2.0F, "Index of refraction of the wax or oil");
-    float pull PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it bending drives out of strained creases, which pales them");
-    float burnish PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness polishing took from the domes");
-    float haze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the reflection a wider lobe takes, as fibers stand in the wax") USUAL(0.0F, 0.6F);
-    float haze_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of that lobe between the roughness and 1");
-    STAGE
-} material_currying;
-
-typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_scuffing {
-    float share PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Share of the face worn through the grain, 0 for sound leather") USUAL(0.0F, 0.3F);
-    float patch PARAMETER(parameter_unit_meter, 0.001F, 1.0F, "Size of a worn place") USUAL(0.005F, 0.1F);
-    float fraying PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Border over which the grain thins out, over the deviation between places") USUAL(0.05F, 0.6F);
-    float bending PARAMETER(parameter_unit_one, 0.0F, 8.0F, "How much sooner a strained crease wears through, in deviations between places") USUAL(0.0F, 3.0F);
-    float crests PARAMETER(parameter_unit_one, 0.0F, 8.0F, "How much sooner a dome does") USUAL(0.0F, 2.0F);
-    float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.002F, "Thickness of the grain lost") USUAL(0.00005F, 0.0004F);
-    packed_float3 corium COLOR("Color of the fiber below, linear Rec.709");
-    float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the bared fiber that stands in a fine fuzz") USUAL(0.0F, 0.6F);
-    material_strands fibers MEANING("Bundles of fiber thick enough to see one by one where the grain is gone");
-    uint32_t seed MEANING("Draw of the worn places");
-    STAGE
-} material_scuffing;
 
 typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_leather_wear {
     float bending PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the dye that opened creases lost, which pales them") USUAL(0.0F, 0.8F);
@@ -316,10 +300,10 @@ static inline auto sample_follicles(const material_follicles& set, const Skin_pl
     const float2 seen(visibility(living * (radii.x * stretch.x)).value, visibility(living * (radii.y * stretch.y)).value);
     const float area = M_PI_F * metal::exp(set.radius_spread * set.radius_spread);
     const Dual<2> crowd = count * (1.0F - set.closed) * area * squared(living) / (pitch * width);
-    const float2 unresolved = metal::min(crowd.value * radii * radii * stretch, 1.0F) * (1.0F - seen * seen);
+    const float2 steep = metal::min(crowd.value * radii * radii * stretch, 1.0F) * (1.0F - seen * seen) * (1.0F + 1.0F / (stretch * stretch)) * float2(set.depth * set.depth, set.rise * set.rise);
     const Dual<2> mouths = min(crowd * (radii.x * radii.x * stretch.x), 1.0F) * ((1.0F - set.lid) * (1.0F - groups));
-    return with<&Follicle_relief::height, &Follicle_relief::openness>(
-        found, found.height + skin.at.hidden(metal::dot(unresolved, float2(set.depth * set.depth, set.rise * set.rise))), mix(found.openness, 1.0F, mouths));
+    return with<&Follicle_relief::height, &Follicle_relief::sunk, &Follicle_relief::openness>(
+        found, found.height + skin.at.hidden(steep.y), found.sunk + skin.at.hidden(steep.x), mix(found.openness, 1.0F, mouths));
 }
 
 // --- [HIDE]
@@ -343,13 +327,27 @@ inline auto material_hide::operator()(const Surface_state held) const -> Surface
     const Dual<2> sunk = hairs.sunk * mouths + (bent.depth * deepened + cells.depth) * (1.0F - hairs.raised);
     const auto surface =
         with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(body.surface(held.surface), metal::mix(body.roughness, 1.0F, matting * open.value), diffuse_roughness);
-    return held.raised((hairs.height - sunk - vessels.depth * veining(skin)) * clear + healed.height)
-        .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::wear, &Surface_state::edge, &Surface_state::local_visibility>(surface,
-            mix(1.0F - uptake, 1.0F, open),
-            safe_div(sunk, open),
-            (max(folds.strain * folded, grain.strain * cells.openness) * clear).value,
-            max(cells.edge, bent.edge),
-            held.local_visibility * (1.0F - hairs.raised.value * clear.value));
+    const Surface_state grown =
+        held.raised((hairs.height - sunk - vessels.depth * veining(skin)) * clear + healed.height)
+            .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::wear, &Surface_state::edge, &Surface_state::local_visibility>(surface,
+                mix(1.0F - uptake, 1.0F, open),
+                safe_div(sunk, open),
+                (max(folds.strain * folded, grain.strain * cells.openness) * clear).value,
+                max(cells.edge, bent.edge),
+                held.local_visibility * (1.0F - hairs.raised.value * clear.value));
+    const Dual<2> worn = held.surroundings.worn;
+    const auto bared = [&] {
+        const Dual<2> layer = (1.0F + rough(held.stock, corium.reach, brownian, branch(seed, 3U)) * corium.spread) * corium.depth;
+        const Dual<2> gone = positive_share(worn - layer);
+        const Strand_sample bundles = corium.fibers.sampled<4U * material_strand_visits>(straight_guide(held.stock, 0.0F, held.period));
+        const float3 color(corium.color);
+        const auto fiber = with<&metal_surface_properties::diffuse_roughness, &metal_surface_properties::fuzz>(dielectric_surface(color, 1.0F), 1.0F, float4(metal::sqrt(color), corium.fuzz));
+        return grown.replaced(fiber, gone, grown.constituent)
+            .raised(bundles.height * gone)
+            .with<&Surface_state::pores, &Surface_state::wear, &Surface_state::local_visibility>(
+                mix(grown.pores, 1.0F, gone), grown.wear * (1.0F - gone.value), grown.local_visibility * metal::mix(1.0F, 0.5F + 0.5F * bundles.coverage(), gone.value));
+    };
+    return corium.depth > 0.0F && worn.value > 0.0F ? bared() : grown;
 }
 
 // --- [FINISHING]
@@ -361,7 +359,7 @@ inline auto material_buffing::operator()(const Surface_state held) const -> Surf
     const auto raised = [&] {
         constexpr float returning = 1.0F;
         const Strand_guide laid = straight_guide(held.stock, nap.direction, held.period);
-        const float2 toward = nap.closing(held.period).lying(held.stock, Nap_ground::flat(held.stock)).lean * rotation(nap.direction);
+        const float2 toward = nap.closing(held.period).lying({held.stock}).lean * rotation(nap.direction);
         const auto swung = with<&material_strands::orientation, &material_strands::repeat>(
             fibers, fibers.orientation + (metal::any(toward != 0.0F) ? metal::precise::atan2(toward.y, toward.x) : 0.0F), fibers.repeat > 0.0F ? fibers.repeat : returning);
         const Strand_sample found =
@@ -372,34 +370,7 @@ inline auto material_buffing::operator()(const Surface_state held) const -> Surf
     return fibers.density > 0.0F ? raised() : napped;
 }
 
-inline auto material_currying::operator()(const Surface_state held) const -> Surface_state {
-    const float dome = 1.0F - held.pores.value;
-    const auto filled = load > 0.0F ? shading::imbibed(held.surface, load * (1.0F - pull * held.wear), ior) : held.surface;
-    const auto polished = with<&metal_surface_properties::roughness>(filled, held.surface.roughness * (1.0F - burnish * dome));
-    return held.with<&Surface_state::surface>(hazed(polished, haze, haze_spread));
-}
-
 // --- [WEAR]
-
-inline auto material_scuffing::operator()(const Surface_state held) const -> Surface_state {
-    const auto torn = [&] {
-        const Surface_location at = held.stock;
-        const Dual<2> loaded = rough(at, patch_wavelength * patch, brownian, branch(seed, 0U)) + bending * held.wear + crests * (1.0F - held.pores.without_unresolved_variance());
-        const Dual<2> gone = patches(loaded, share, fraying);
-        const auto frayed = [&] {
-            const Strand_sample bundles = fibers.sampled<4U * material_strand_visits>(straight_guide(at, 0.0F, held.period));
-            const float3 color(corium);
-            const auto fiber = with<&metal_surface_properties::diffuse_roughness, &metal_surface_properties::fuzz, &metal_surface_properties::fuzz_lean>(
-                dielectric_surface(color, 1.0F), 1.0F, float4(metal::sqrt(color), fuzz), held.surface.fuzz_lean);
-            const float lit = metal::mix(1.0F, 0.5F + 0.5F * bundles.coverage(), gone.value);
-            return held.replaced(fiber, gone, held.constituent)
-                .raised((bundles.height - thickness) * gone)
-                .with<&Surface_state::pores, &Surface_state::local_visibility>(mix(held.pores, 1.0F, gone), held.local_visibility * lit);
-        };
-        return gone.value > 0.0F ? frayed() : held;
-    };
-    return share > 0.0F ? torn() : held;
-}
 
 inline auto material_leather_wear::lost(const Surface_state held) const -> Dual<2> { return abrasion > 0.0F ? min(held.wear + dome(held), 1.0F) * abrasion : Dual<2>(); }
 

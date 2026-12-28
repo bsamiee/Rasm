@@ -82,7 +82,7 @@ auto dearness(const scheduling_cost& cost) -> double { return known(cost) ? cost
 
 }
 
-// --- [TURNS] ---------------------------------------------------------------------------
+// --- [TURNS]
 
 Turn::~Turn() { scheduling_clock_land(clock_.get(), pace_, committed_, claim_, 0.0); }
 
@@ -127,7 +127,7 @@ auto Turn::land(std::chrono::steady_clock::time_point ended, double measured) ->
 
 auto Turn::left() const -> double { return static_cast<double>(std::max(committed_, read(clock_->completed)) + lasting(pace_.timeout) - stamp(now_())) / nanoseconds; }
 
-// --- [COSTS] ---------------------------------------------------------------------------
+// --- [TIMINGS]
 
 Timing::Timing(const scheduling_cost& neighbor)
     : neighbor_{.work = neighbor.work, .seconds = neighbor.seconds, .rate = dearness(neighbor), .largest = neighbor.largest, .proven = neighbor.largest * unproven_share} {}
@@ -163,7 +163,7 @@ auto Timings::timing(std::uint64_t workload) -> std::shared_ptr<Timing> {
 
 }
 
-// --- [EXPORTS] -------------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto scheduling_pace_resolve(scheduling_pace pace) noexcept -> scheduling_pace {
     const auto chosen = [&](float scheduling_pace::* field) {
@@ -211,10 +211,11 @@ extern "C" auto scheduling_cost_permits(scheduling_cost cost, double work, doubl
 extern "C" auto scheduling_cost_observe(scheduling_cost cost, double work, double seconds) noexcept -> scheduling_cost {
     const auto revised = [&] {
         const auto expected = graphics::scheduling::fixed(cost) + cost.rate * work;
-        const auto duration = seconds < expected ? std::midpoint(seconds, expected) : seconds;
         const auto distance = std::abs(work - cost.work) / std::fmax(work, cost.work);
+        const bool second = cost.rate <= 0.0 && distance > 0.0;
+        const auto duration = seconds < expected && !second ? std::midpoint(seconds, expected) : seconds;
         const auto slope = distance > 0.0 ? (duration - cost.seconds) / (work - cost.work) : 0.0;
-        const auto combined = std::lerp(cost.rate * (duration / expected), slope, cost.rate > 0.0 ? distance : 1.0);
+        const auto combined = std::lerp(cost.rate * (duration / expected), slope, second ? 1.0 : distance);
         return scheduling_cost{.work = work, .seconds = duration, .rate = std::clamp(combined, 0.0, duration / work), .largest = std::fmax(cost.largest, work), .proven = std::fmax(cost.proven, work)};
     };
     return graphics::scheduling::known(cost) ? revised() : scheduling_cost{.work = work, .seconds = seconds, .rate = 0.0, .largest = work, .proven = work};

@@ -41,6 +41,7 @@
 #include "rhino/callbacks.hpp"
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
+#include "rhino/events/changes.hpp"
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
 #include "rhino/identities.hpp"
@@ -69,39 +70,6 @@ constexpr auto usual_white = 100.0F;
 constexpr rhino_shading_bound unseen{.left = std::numeric_limits<std::uint32_t>::max(), .top = std::numeric_limits<std::uint32_t>::max(), .right = 0U, .bottom = 0U, .pixels = 0U};
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-class Document_changes final : public CRhinoEventWatcher {
-public:
-    Document_changes() {
-        Register();
-        Enable(TRUE);
-    }
-
-    ~Document_changes() override { UnRegister(); }
-
-    auto count() const -> std::uint64_t { return count_.load(std::memory_order_relaxed); }
-
-    auto OnAddObject(CRhinoDoc&, CRhinoObject&) -> void override { add(); }
-
-    auto OnDeleteObject(CRhinoDoc&, CRhinoObject&) -> void override { add(); }
-
-    auto OnUnDeleteObject(CRhinoDoc&, CRhinoObject&) -> void override { add(); }
-
-    auto OnModifyObjectAttributes(CRhinoDoc&, CRhinoObject&, const CRhinoObjectAttributes&) -> void override { add(); }
-
-    auto OnUpdateObjectMesh(CRhinoDoc&, CRhinoObject&, ON::mesh_type) -> void override { add(); }
-
-    auto OnDocumentPropertiesChanged(CRhinoDoc&) -> void override { add(); }
-
-    auto LayerTableEvent(layer_event, const CRhinoLayerTable&, int, const ON_Layer*) -> void override { add(); }
-
-    auto InstanceDefinitionTableEvent(idef_event, const CRhinoInstanceDefinitionTable&, int, const ON_InstanceDefinition*) -> void override { add(); }
-
-private:
-    auto add() -> void { count_.fetch_add(1U, std::memory_order_relaxed); }
-
-    std::atomic<std::uint64_t> count_{};
-};
 
 struct Environment {
     std::array<id<MTLResource>, 2> maps;
@@ -249,7 +217,7 @@ struct Shading final : CRhinoDisplayConduit, values::Live_registration, std::ena
     std::shared_ptr<const std::vector<Surface>> surfaces{std::make_shared<const std::vector<Surface>>()};
     std::flat_set<std::uint32_t> slots{};
     std::optional<Environment> environment{};
-    Document_changes changes{};
+    std::shared_ptr<const events::Document_changes> changes{events::watch_documents()};
     Mesh_cache meshes{};
     std::shared_ptr<const Scene> scene{};
     std::map<ON_UUID, Viewport, std::remove_cv_t<decltype(values::uuid_less)>> viewports{};
@@ -580,7 +548,7 @@ auto Shading::update(CRhinoDisplayPipeline& pipeline, const viewport::Pass& pass
         return engine != nullptr && engine->device() == device ? std::expected<void, values::Rhino_error>{} : Engine::open(device).transform(keep);
     };
     const auto resolved = [&](const CRhinoDoc& shown) {
-        Scene::Source source{.surfaces = surfaces, .motions = motions_of(pipeline), .changes = changes.count(), .device = device};
+        Scene::Source source{.surfaces = surfaces, .motions = motions_of(pipeline), .changes = changes->shapes.load(std::memory_order_relaxed), .device = device};
         const auto keep = [&](std::shared_ptr<const Scene> made) { scene = std::move(made); };
         return scene != nullptr && scene->source == source ? std::expected<void, values::Rhino_error>{} : Scene::of(shown, std::move(source), meshes).transform(keep);
     };

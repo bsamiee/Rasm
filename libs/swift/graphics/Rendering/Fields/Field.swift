@@ -3,7 +3,7 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol FieldRecord: BitwiseCopyable {}
+public protocol FieldRecord: BitwiseCopyable, Editable {}
 
 public protocol FieldDesign: Hashable, Sendable { func field(over extent: SIMD2<Float>) -> Field }
 
@@ -78,7 +78,7 @@ extension Field {
     public static func value(_ value: Float, unit: parameter_unit = parameter_unit_one) -> Self { self.value(SIMD4(repeating: value), unit: unit) }
 
     public static func ramp(_ shape: field_ramp_shape = .linear, from start: SIMD3<Float>, to end: SIMD3<Float>, past: field_repeat = .held, basis: field_basis = .frame) -> Self {
-        Self(field_ramp(shape: shape, past: past, basis: basis, start: .init(x: start.x, y: start.y, z: start.z), end: .init(x: end.x, y: end.y, z: end.z)))
+        Self(field_ramp(shape: shape, past: past, basis: basis, start: .init(x: start.x, y: start.y, z: start.z), end: .init(x: end.x, y: end.y, z: end.z), along: 0))
     }
 
     public static func picture(
@@ -111,6 +111,10 @@ extension Field {
     }
 
     public var inverted: Self { .value(1).combined(.difference, with: self) }
+
+    public func repeated(every length: Float, past: field_repeat = .repeated) -> Self {
+        Self(field_ramp(shape: .linear, past: past, basis: .site, start: .init(), end: .init(x: length, y: 0, z: 0), along: 0), .field(self, at: \.along))
+    }
 
     public func moved(by offset: Double = 0, pace: Double = 1, hold: Double = 0, period: Double = 0, returning: Bool = false) -> Self {
         Self(field_time(clock: 0, offset: Float(offset), pace: Float(pace), hold: Float(max(0, hold)), period: Float(max(0, period)), returning: returning ? 1 : 0), .field(self, at: \.clock))

@@ -33,7 +33,7 @@
         },
         "crazed_hull": {
             "synonyms": ["cracked gelcoat", "fiberglass boat", "spider cracks"],
-            "source": "Gelcoat cracked through where the hull flexed, over chopped mat. Spacing of the cracks assumed",
+            "source": "Gelcoat cracked through where the hull flexed, over chopped mat. A gelcoat breaks at a stretch of 2.2 to 3.8 %, data sheets. Spacing and width of the cracks assumed",
             "width": 0.3,
             "stages": [
                 { "stage": "material_composite", "base": "boat_hull" },
@@ -209,7 +209,7 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "polypropylene" },
-                { "stage": "material_embossing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell" }] },
+                { "stage": "material_pressing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell" }] },
                 { "stage": "material_marks", "base": "vdi_18" }
             ]
         },
@@ -229,7 +229,7 @@
             "width": 0.1,
             "stages": [
                 { "stage": "material_compound", "base": "vinyl" },
-                { "stage": "material_embossing", "base": "grained", "flattening": 0.0, "with": [{ "stage": "material_hide", "base": "haircell", "grain": "pebble" }] },
+                { "stage": "material_pressing", "base": "even", "with": [{ "stage": "material_hide", "base": "haircell", "grain": "pebble" }] },
                 { "stage": "material_marks", "base": "vdi_18" }
             ]
         },
@@ -384,9 +384,9 @@
         },
         "worn_sole": {
             "synonyms": ["worn heel", "shoe sole"],
-            "source": "Outsole of 6 mm rubbed through to its foam at the back of the heel. Thickness and place of the wear assumed",
+            "source": "Outsole of 4.1 mm on a daily shoe, RunRepeat, rubbed through to its foam. The middle of the patch lies 31 mm ahead of the heel's edge and 13 mm to the outer side, Footwear Science 2023: the left sole from beneath, its heel at the foot of the picture. Depth of the grooves and size of the patch assumed",
             "width": 0.12,
-            "fields": { "heel": { "stage": "field_ramp", "shape": "radial", "start": [0.085, 0.09, 0.0], "end": [0.085, 0.02, 0.0] } },
+            "fields": { "heel": { "stage": "field_ramp", "shape": "radial", "start": [0.073, 0.089, 0.0], "end": [0.073, 0.029, 0.0] } },
             "stages": [
                 { "stage": "material_compound", "base": "polyethylene", "body": { "color": [0.72, 0.71, 0.67], "roughness": 0.7 } },
                 { "stage": "material_foaming", "base": "closed_cell_rubber", "name": "midsole" },
@@ -394,17 +394,17 @@
                     "stage": "material_layer",
                     "name": "outsole",
                     "share": 1.0,
-                    "thickness": 0.006,
+                    "thickness": 0.0041,
                     "leveling": 1.0,
                     "with": [
                         { "stage": "material_compound", "base": "styrene_butadiene" },
                         { "stage": "material_marks", "base": "vdi_30" },
-                        { "stage": "material_tread_face", "tread": "sole_bars" }
+                        { "stage": "material_tread_face", "tread": { "base": "sole_bars", "depth": 0.003 } }
                     ]
                 },
                 {
                     "stage": "material_abrasion",
-                    "passes": [{ "tool": { "share": 1.0, "removal": 0.0075, "bridging": 0.03 }, "roughness": 0.6 }],
+                    "passes": [{ "tool": { "share": 1.0, "removal": 0.0055, "bridging": 0.03 }, "roughness": 0.6 }],
                     "load": {
                         "field": "heel",
                         "knots": [
@@ -510,7 +510,7 @@
             "width": 0.25,
             "stages": [
                 { "stage": "material_compound", "base": "abs_silver" },
-                { "stage": "material_embossing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell" }] },
+                { "stage": "material_pressing", "base": "grained", "with": [{ "stage": "material_hide", "base": "haircell" }] },
                 { "stage": "material_marks", "base": "vdi_24" },
                 { "stage": "material_molding", "base": "housing" },
                 { "stage": "material_parting_line", "base": "insert" }

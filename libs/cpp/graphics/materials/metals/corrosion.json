@@ -270,9 +270,10 @@
             "base": "steel",
             "attack": { "preference": { "clustering": 1.0, "cluster": 0.08 }, "sites": { "spacing": 0.03, "delay": 0.1, "speed": 0.25, "generations": 5 }, "drift": [0.0, 0.09], "grain": 0.02, "seed": 13 },
             "crust": { "relief": 0.004, "crumble": 0.04, "variation": 0.5, "patch": 0.04 },
-            "pitting": { "sites": { "spacing": 0.007, "delay": 1.2, "speed": 0.0012, "speed_spread": 1.0, "raggedness": 0.4, "generations": 2 }, "depth": 0.08, "rim": 0.1, "width": 0.5, "largest": 0.0016, "cleared": 0.6, "chloride": 300.0 },
+            "pitting": { "sites": { "spacing": 0.007, "delay": 0.3, "speed": 0.0055, "speed_spread": 1.0, "raggedness": 0.4, "generations": 2 }, "depth": 0.15, "rim": 0.1, "width": 0.5, "largest": 0.0012, "cleared": 0.6, "chloride": 300.0 },
             "bleed": 0.01,
-            "scaling": { "shedding": { "age": 3.0, "sheet": 0.00012, "fronts": { "sites": { "delay": 90.0 } } } }
+            "scaling": { "shedding": { "age": 3.0, "sheet": 0.00012, "fronts": { "sites": { "delay": 90.0 } } } },
+            "source": "The five deepest pits of a panel reach 83, 135 and 171 µm after 6, 12 and 24 months in 81 mg/(m² d) of chloride, against 85, 142 and 170 measured above the East China Sea, Materials 2026, 19:1189. Their number and width are estimates"
         },
         "lapped_steel": {
             "base": "steel",

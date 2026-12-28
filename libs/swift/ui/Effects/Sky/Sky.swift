@@ -31,7 +31,7 @@ internal import simd
 
         public var colors: any MTLTexture
         public var glow: (any MTLTexture)?
-        public var follows: [FieldMember<effect_sky_fog>] = []
+        public var follows: Following? = nil
 
         @safe public var form: effect_sky_fog {
             get { unsafe held.record }
@@ -52,15 +52,9 @@ internal import simd
             unsafe self.init(fog, in: colors)
         }
 
-        public func following(_ following: Following) -> Self {
-            var fog = self
-            fog.follows = [.varying(\.extinction, following: following)]
-            return fog
-        }
-
         fileprivate func bound(at time: Double, on device: (any MTLDevice)?, among textures: inout SkyTextures) throws(RenderingError) -> Bound {
             let named = (colors: try textures.number(of: colors), glow: try glow.map { glow throws(RenderingError) in try textures.number(of: glow) } ?? 0)
-            return Bound(colors: named.colors, glow: named.glow, followed: try textures.followed(form, follows, at: time, on: device))
+            return Bound(colors: named.colors, glow: named.glow, followed: try textures.followed(form, follows.map { following in [.varying(\.extinction, following: following)] } ?? [], at: time, on: device))
         }
 
         @unsafe fileprivate func record(_ bound: Bound, in arena: RecordArena) -> effect_sky_fog {
@@ -85,7 +79,7 @@ internal import simd
     @Init(label: "in") public var scene: EffectScene = EffectScene()
 
     public var drivers: EffectDriver {
-        (night?.form.twinkle ?? 0) > 0 || clouds?.isMoving == true || aurora?.isMoving == true || fogs.contains { fog in !fog.follows.isEmpty } ? .clock : []
+        (night?.form.twinkle ?? 0) > 0 || clouds?.isMoving == true || aurora?.isMoving == true || fogs.contains { fog in fog.follows?.field.isMoving == true } ? .clock : []
     }
 
     public init(over place: effect_sky_place, at night: Night? = Night(), in scene: EffectScene = EffectScene()) {

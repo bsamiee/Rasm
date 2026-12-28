@@ -82,12 +82,11 @@
                                     { "opening": 0.0427, "passing": 0.0 }
                                 ]
                             },
-                            "shape": { "flatness": 0.53 },
-                            "volume": 0.022,
+                            "shape": { "flatness": 0.53, "raggedness": 0.133 },
+                            "volume": 0.0117,
                             "film": 0.09,
                             "clustering": { "reach": [3.4, 3.4, 3.4] }
-                        },
-                        "outline": { "amplitude": 0.018, "wavelength": 0.18 }
+                        }
                     }
                 }
             },

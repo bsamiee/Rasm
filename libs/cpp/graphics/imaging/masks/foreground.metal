@@ -5,23 +5,24 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void imaging_foreground_estimate(metal::texture2d<float, metal::access::write> foreground [[texture(0)]],
-    metal::texture2d<float, metal::access::write> background [[texture(1)]],
-    metal::texture2d<float, metal::access::sample> source [[texture(2)]],
-    metal::texture2d<float, metal::access::sample> matte [[texture(3)]],
-    metal::texture2d<float, metal::access::sample> front [[texture(4)]],
-    metal::texture2d<float, metal::access::sample> back [[texture(5)]],
-    constant Foreground_estimate& parameters [[buffer(0)]]) {
+[[kernel]] void imaging_foreground_estimate(metal::texture2d<float, metal::access::write> subject [[texture(0)]],
+    metal::texture2d<float, metal::access::write> backdrop [[texture(1)]],
+    metal::texture2d<float, metal::access::write> cutout [[texture(2)]],
+    metal::texture2d<float> picture [[texture(3)]],
+    metal::texture2d<float> matte [[texture(4)]],
+    metal::texture2d<float> front [[texture(5)]],
+    metal::texture2d<float> back [[texture(6)]],
+    constant imaging_foreground& settings [[buffer(0)]]) {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 position = grid_position();
-    const float2 texel = 1.0F / float2(texture_extent(foreground));
+    const float2 texel = 1.0F / float2(texture_extent(subject));
     const float2 uv = shading::sample_position(position) * texel;
-    const float3 color = unpremultiply(source.sample(smooth, uv)).rgb;
+    const float3 color = unpremultiply(picture.sample(smooth, uv)).rgb;
     const float alpha = metal::saturate(matte.sample(smooth, uv).r);
     const auto solved = [&] {
         const auto beside = [&](const float2 step) {
             const float2 at = uv + step * texel;
-            const float weight = metal::fma(parameters.edge_weight, metal::abs(matte.sample(smooth, at).r - alpha), parameters.smoothness);
+            const float weight = metal::fma(settings.edge_weight, metal::abs(matte.sample(smooth, at).r - alpha), settings.smoothness);
             return weight * metal::float2x4(float4(front.sample(smooth, at).rgb, 1.0F), back.sample(smooth, at));
         };
         const metal::float2x4 around = beside(float2(-1.0F, 0.0F)) + beside(float2(1.0F, 0.0F)) + beside(float2(0.0F, -1.0F)) + beside(float2(0.0F, 1.0F));
@@ -31,16 +32,10 @@
         const float3 step = (color - mean * share) / (weight + metal::length_squared(share));
         return mean + metal::float2x3(share.x * step, share.y * step);
     };
-    const metal::float2x3 found = parameters.refined != 0U ? solved() : metal::float2x3(color, color);
+    const metal::float2x3 found = metal::is_null_texture(front) ? metal::float2x3(color, color) : solved();
     const float3 least = metal::min(color, 0.0F);
-    foreground.write(float4(metal::max(found[0], least), 1.0F), position);
-    background.write(float4(metal::max(found[1], least), 1.0F), position);
-}
-
-[[kernel]] void imaging_foreground_matted(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> foreground [[texture(1)]],
-    metal::texture2d<float, metal::access::read> matte [[texture(2)]]) {
-    const uint2 position = grid_position();
-    const float alpha = metal::saturate(matte.read(position).r);
-    output.write(float4(foreground.read(position).rgb * alpha, alpha), position);
+    const float4 shown(metal::max(found[0], least), 1.0F);
+    subject.write(shown, position);
+    backdrop.write(float4(metal::max(found[1], least), 1.0F), position);
+    write_bound(cutout, shown * alpha, position);
 }

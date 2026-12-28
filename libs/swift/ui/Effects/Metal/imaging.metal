@@ -15,7 +15,7 @@ INSTANTIATE_VIEW(effect_display);
 INSTANTIATE_VIEW(imaging_mosaic);
 INSTANTIATE_VIEW(imaging_glyph_page);
 INSTANTIATE_VIEW(Glitch);
-INSTANTIATE_VIEW(Gain_decode);
+INSTANTIATE_VIEW(imaging_gain_map);
 INSTANTIATE_VIEW(Edge_matte);
 INSTANTIATE_VIEW(Deband);
 INSTANTIATE_VIEW(Antialias);

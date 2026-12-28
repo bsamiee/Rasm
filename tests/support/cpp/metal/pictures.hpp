@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hpp"
 #include "graphics/scheduling/queue.h"
 #include "graphics/session/session.h"
 #include "graphics/vector/drawings.h"
@@ -121,7 +122,7 @@ private:
         resources_[vector_picture_role_counts].object = read;
         const auto supplied = resources_;
         const graphics_operation operation{
-            .planner = reinterpret_cast<scheduling_planner>(vector_picture_plan), .record = &viewing, .request = request, .resources = resources_.data(), .resource_count = resources_.size()
+            .planner = graphics::scheduling::planner_of<vector_picture_plan>, .record = &viewing, .request = request, .resources = resources_.data(), .resource_count = resources_.size()
         };
         const auto status = graphics_session_run(session_, &operation, 1U, nullptr, nullptr);
         std::ranges::for_each(std::views::indices(resources_.size()) | std::views::filter([&](std::size_t at) { return resources_[at].object != supplied[at].object; }),

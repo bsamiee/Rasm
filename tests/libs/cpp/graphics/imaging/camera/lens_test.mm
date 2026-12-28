@@ -94,7 +94,7 @@ TEST_CASE("Corners darken about the axis of the glass, which shift and tilt move
         lens.focus.tilt = {0.0F, turn};
         lens.pupil.barrel = 0.5F;
         const Lens_vignette vignette{.color = std::bit_cast<metal_table_texture>(black.gpuResourceID), .lens = lens, .opacity = 1.0F, .strength = 0.0F, .highlights = 0.0F};
-        const auto actual = image.color_program("lens_vignette", vignette, image.solid({1.0F, 1.0F, 1.0F, 1.0F}, view_width, view_height), {black});
+        const auto actual = image.color_program("imaging_lens_vignette", vignette, image.solid({1.0F, 1.0F, 1.0F, 1.0F}, view_width, view_height), {black});
         const auto corner = 0.5 * std::hypot(1.0, 0.8);
         image.each_pixel(actual, [&](std::size_t x, std::size_t y, const auto& texel) {
             const auto [across, up] = slope_at(lens, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));

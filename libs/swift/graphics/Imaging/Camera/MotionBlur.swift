@@ -9,7 +9,7 @@ internal import simd
 
 // --- [SHUTTER]
 
-extension imaging_shutter {
+extension imaging_shutter: NativeRecord {
     public static func rotary(degrees angle: Double = 180, framesPerSecond rate: Double = 24) -> Self {
         var shutter = Self.cine
         shutter.seconds = Float(angle / 360 / rate)

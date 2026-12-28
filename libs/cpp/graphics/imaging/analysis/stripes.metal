@@ -136,6 +136,11 @@ struct Stripe_solution {
             bool open;
         };
 
+        struct Way {
+            Stripe_wave wave;
+            bool open;
+        };
+
         const bool ending = axis.y != 0;
         const Stripe_wave own = wave(cell);
         const float deviation = 0.6F / metal::max(metal::length(own.across), FLT_MIN);
@@ -150,12 +155,15 @@ struct Stripe_solution {
                 const float distance = gap * float(index + 1U);
                 const int2 at = cell + toward * int(distance) * axis;
                 const bool inside = last.open && metal::all(at >= 0 && at < int2(texture_extent(waves)));
-                const Stripe_wave next = inside ? wave(at) : last.wave;
-                const bool open = inside && !last.wave.parted(next, at - last.cell);
-                const float4 found = open ? held.read(uint2(at)) : float4(last.phase + last.wave.rise(float2(at - last.cell)).x);
-                const float shown = open ? value(found) : damping * metal::cospi(2.0F * found.x);
+                const auto beside = [&](const uint step, const Way passed) {
+                    const Stripe_wave next = wave(last.cell + toward * int(step + 1U) * axis);
+                    return Way{next, !passed.wave.parted(next, toward * axis)};
+                };
+                const Way way = fold(Steps<uint(stripes_most_texels)>(inside ? gap : 0.0F), Way{last.wave, inside}, beside, [](const Way passed) { return passed.open; });
+                const float4 found = way.open ? held.read(uint2(at)) : float4(last.phase + last.wave.rise(float2(at - last.cell)).x);
+                const float shown = way.open ? value(found) : damping * metal::cospi(2.0F * found.x);
                 const float2 sum = last.sum + gaussian_weight(distance * distance, deviation) * float2(shown, 1.0F);
-                return open ? Reached{next, at, found.x, sum, true} : Reached{last.wave, last.cell, last.phase, sum, false};
+                return way.open ? Reached{way.wave, at, found.x, sum, true} : Reached{last.wave, last.cell, last.phase, sum, false};
             }).sum;
         };
         const float2 sum = float2(value(held.read(uint2(cell))), 1.0F) + side(1) + side(-1);

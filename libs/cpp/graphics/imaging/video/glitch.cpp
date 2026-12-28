@@ -14,8 +14,8 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::any_size;
+using scheduling::chain_of;
 using scheduling::every;
-using scheduling::Field_chain;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
@@ -27,7 +27,7 @@ using scheduling::within;
 auto accepted(const imaging_glitch& asked) -> std::expected<void, scheduling_refusal> {
     constexpr double most_pictures = std::numeric_limits<std::uint64_t>::digits - imaging_glitch_role_followed;
     const auto& glitch = asked.glitch;
-    return every(within("fields", Field_chain::of(asked.fields).pictures, 0.0, most_pictures),
+    return every(within("fields", chain_of(asked.fields).pictures, 0.0, most_pictures),
         within("aspect", glitch.aspect, 0.001F, 1000.0F),
         within("blocks.levels", glitch.blocks.levels, 0U, metal_scatter_levels),
         within("stops", glitch.stops, 0.0F, 16.0F),
@@ -39,7 +39,7 @@ auto planned(const imaging_glitch& asked, const scheduling_request& request) -> 
         Plan plan{request, imaging_glitch_role_torn};
         const auto any = plan.picture(scheduling_format_any);
         const auto moves = plan.wants(imaging_glitch_role_moves) ? plan.result(imaging_glitch_role_moves, plan.picture(scheduling_format_rgba32_float)) : Resource::none;
-        const auto chain = Field_chain::of(asked.fields);
+        const auto chain = chain_of(asked.fields);
         plan.add({.function = "imaging_glitch", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
             {texture(0U, plan.result(imaging_glitch_role_torn, any), scheduling_access_written),
                 texture(1U, plan.required(imaging_glitch_role_picture, any)),

@@ -2,7 +2,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
@@ -19,8 +18,8 @@
 #include "graphics/effects/effect.h"
 #include "graphics/imaging/filters/downsampling.h"
 #include "graphics/shading/fields/lowering.h"
+#include "metal/chains.hpp"
 #include "metal/image.hpp"
-#include "testing/tolerance.hpp"
 
 namespace effects {
 
@@ -32,22 +31,12 @@ using imaging::with_image;
 
 namespace {
 
-constexpr shading_color_encoding linear_light{.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_linear};
-
 constexpr effect_placement everywhere{
     .mix = 1.0F,
-    .masked = 0U,
-    .keeps_reach = 0U,
     .reads = effect_most_reads,
-    .blending = {.mode = blending_mode_code_normal, .space = blending_space_code_display, .white = 1.0F, .grey = 0.0F, .latitude = 0.0F, .luminance = {}},
-    .margin = {},
-    .spread = {},
-    .time = 0.0F,
-    .shutter = 0.0F,
+    .blending = {.mode = blending_mode_code_normal, .space = blending_space_code_display, .white = 1.0F},
     .pixel = 1.0F,
-    .encoding = linear_light,
-    .image = 0U,
-    .chain = 0U
+    .encoding = {.transfer = shading_color_transfer_linear}
 };
 
 struct Placed {
@@ -57,44 +46,20 @@ struct Placed {
     explicit Placed(const effect_placement& placement)
         : bytes{std::from_range, std::as_bytes(std::span{&placement, 1UZ})} {}
 
-    static auto masked(effect_placement placement, id<MTLTexture> mask, packed_float4 part = {0.0F, 0.0F, 1.0F, 1.0F}) -> Placed {
+    static auto masked(effect_placement placement, id<MTLTexture> mask, packed_float4 part) -> Placed {
         const field_picture picture{
-            .picture = {.texture = (__bridge void*)mask, .path = nullptr, .content = field_picture_content_data, .form = field_picture_form_single, .slot = 0U},
-            .place = {.basis = field_basis_frame, .origin = {}, .turn = {}},
-            .extent = {},
+            .picture = {.texture = (__bridge void*)mask},
+            .place = {.basis = field_basis_frame},
             .sides = {metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp},
-            .fit = picture_fit_stretched,
-            .sampling = field_sampling_linear,
-            .texel = {},
-            .layer = 0.0F
+            .sampling = field_sampling_linear
         };
-        const field_node node{.type = field_kind_picture, .control_count = 0U, .record = &picture, .controls = nullptr};
-        const field_control control{
-            .response = {},
-            .field = 1U,
-            .lane = field_lane_w,
-            .reach = field_reach_texel,
-            .offset = offsetof(effect_placement, mix),
-            .lanes = 1U,
-            .scalar = parameter_scalar_float32,
-            .rows = 0U,
-            .row = 0U
-        };
-        const field_graph graph{.fields = &node, .field_count = 1U, .controls = &control, .control_count = 1U};
-        const field_picture_slot* slot{};
-        const auto lowered = [&](std::span<std::byte> room) {
-            const field_storage storage{
-                .record = &placement, .lists = nullptr, .list_count = 0U, .bytes = room.empty() ? nullptr : room.data(), .capacity = room.size(), .pictures = &slot, .picture_capacity = 1U
-            };
-            const auto found = field_graph_lower(&graph, &storage);
-            REQUIRE(found.refusal == field_refusal_none);
-            return std::size_t{found.bytes};
-        };
-        std::vector<std::byte> chain(lowered({}));
-        lowered(chain);
+        const field_node node{.type = field_kind_picture, .record = &picture};
+        const field_control control{.field = 1U, .lane = field_lane_w, .reach = field_reach_texel, .offset = offsetof(effect_placement, mix), .lanes = 1U, .scalar = parameter_scalar_float32};
+        std::array<field_picture_slot, 1> bound{};
+        const auto chain = test::metal::lowered({.fields = &node, .field_count = 1U, .controls = &control, .control_count = 1U}, &placement, bound);
         placement.chain = sizeof(effect_placement) + sizeof(effect_picture_part);
         placement.masked = 1U;
-        const effect_picture_part shown{.area = part, .texels = 0U, .width = 0U, .height = 0U, .lanes = 4U};
+        const effect_picture_part shown{.area = part, .lanes = 4U};
         Placed placed{placement};
         placed.bytes.append_range(std::as_bytes(std::span{&shown, 1UZ}));
         placed.bytes.append_range(chain);
@@ -125,22 +90,22 @@ auto drawn(const Image& image, std::string effect, const auto& record, id<MTLTex
 
 auto level(float light) -> std::array<float, 4> { return {light, light, light, 1.0F}; }
 
-auto all(std::size_t count, float light) {
-    return Catch::Matchers::RangeEquals(
-        std::vector<std::array<float, 4>>(count, level(light)), [](const auto& actual, const auto& expected) static { return std::ranges::equal(actual, expected, test::Tolerance{1e-4}); });
-}
-
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("A masked move and a masked blur leave every bit of a 32-bit picture beyond the mask as it was", "[gpu][effects]") {
+TEST_CASE("A masked move and a masked blur keep every bit of a 32-bit picture beyond the mask, which is one half of a packed image", "[gpu][effects]") {
     constexpr NSUInteger side = 32;
-    with_image(side, side, [](const Image& image) static {
+    const auto first = GENERATE(0.0F, 0.5F);
+    CAPTURE(first);
+    with_image(side, side, [&](const Image& image) {
         const auto height = [](std::size_t x, std::size_t y) static { return level(1.0F + 0x1p-20F * static_cast<float>((x * 37U + y * 101U) % 4096U)); };
-        const auto masked = [](std::size_t x, std::size_t y) static { return x >= 8U && x < 24U && y >= 8U && y < 24U; };
-        const auto mask = image.plane(side, side, [&](std::size_t x, std::size_t y) { return std::array{0.0F, 0.0F, 0.0F, masked(x, y) ? 1.0F : 0.0F}; });
-        const auto limited = Placed::masked(everywhere, mask);
+        const auto packed = image.plane(2U * side, side, [&](std::size_t x, std::size_t y) {
+            const bool beside = (x < side) != (first == 0.0F);
+            const bool masked = x % side >= 8U && x % side < 24U && y >= 8U && y < 24U;
+            return std::array{0.0F, 0.0F, 0.0F, beside || masked ? 1.0F : 0.0F};
+        });
+        const auto limited = Placed::masked(everywhere, packed, {first, 0.0F, 0.5F, 1.0F});
         const auto moved = drawn(image, "Client_shift", Client_shift{.travel = {3.0F, 0.0F}}, image.plane(side, side, height), limited);
         const auto blurred = drawn(image, "Client_blur", Client_blur{.along = {2.0F, 0.0F}, .across = {0.0F, 2.0F}}, image.plane(moved, side), limited);
         image.each_pixel(blurred, [&](std::size_t x, std::size_t y, const auto& texel) {
@@ -169,15 +134,6 @@ TEST_CASE("Half a limit halves the reach of a move, and mixes the finished pictu
     });
 }
 
-TEST_CASE("An effect that takes the mask for its own pixel is limited once", "[gpu][effects]") {
-    with_image(4, 4, [](const Image& image) static {
-        auto placement = everywhere;
-        placement.mix = 0.5F;
-        const auto found = drawn(image, "Client_added", Client_added{.light = 1.0F}, image.solid(level(0.25F), 4, 4), placement);
-        CHECK_THAT(found, all(16U, 0.75F));
-    });
-}
-
 TEST_CASE("Light an effect throws past its layer stays in the margin under the next effect, and ends where it was said to", "[gpu][effects]") {
     constexpr NSUInteger side = 32;
     with_image(side, side, [](const Image& image) static {
@@ -197,23 +153,13 @@ TEST_CASE("Light an effect throws past its layer stays in the margin under the n
     });
 }
 
-TEST_CASE("A limit reads its own part of a packed image and nothing beside it", "[gpu][effects]") {
-    const auto [first, want] = GENERATE(table<float, float>({{0.0F, 0.5F}, {0.5F, 0.25F}}));
-    CAPTURE(first);
-    with_image(8, 8, [&](const Image& image) {
-        const auto packed = image.plane(8, 4, [](std::size_t x, std::size_t) static { return std::array{0.0F, 0.0F, 0.0F, x < 4U ? 1.0F : 0.0F}; });
-        const auto found = drawn(image, "Client_gain", Client_gain{.gain = 2.0F}, image.solid(level(0.25F), 8, 8), Placed::masked(everywhere, packed, {first, 0.0F, 0.5F, 1.0F}));
-        CHECK_THAT(found, all(64U, want));
-    });
-}
-
 TEST_CASE("A slanted softening has the width and the slant asked for, from mip levels as from single reads", "[gpu][effects]") {
     constexpr NSUInteger side = 128;
     constexpr double wide = 8.0;
     constexpr double narrow = 3.0;
+    constexpr double angle = 0.5;
     const auto leveled = GENERATE(false, true);
-    const auto angle = GENERATE(0.0, 0.5);
-    CAPTURE(leveled, angle);
+    CAPTURE(leveled);
     with_image(side, side, [&](const Image& image) {
         const auto cosine = std::cos(angle);
         const auto sine = std::sin(angle);

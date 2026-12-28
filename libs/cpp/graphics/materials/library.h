@@ -185,7 +185,7 @@ typedef struct material_shaders {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] uint64_t material_interface_digest();
+[[gnu::nothrow]] MEANING("Done where the digest is that of the headers this library was built from") material_status material_interface_verify(uint64_t digest);
 
 #define MATERIAL_LIBRARY_OPERATIONS(OPERATION) \
     OPERATION(error_destroy, void, (const material_error* _Nullable error)) \

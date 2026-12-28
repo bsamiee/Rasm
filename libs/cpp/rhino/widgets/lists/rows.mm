@@ -171,7 +171,7 @@ auto check(const Rows& rows, const rhino_format& format) -> std::expected<void, 
         values::enumerator_of(format.kind),
         from_unsigned<&ON_DimStyle::AngleFormatFromUnsigned>(format.angle),
         values::require(format.dimension >= 0 && std::cmp_less_equal(format.dimension, coordinates), values::Rhino_error::invalid),
-        values::require(std::isnormal(format.factor), values::Rhino_error::invalid));
+        values::require(format.kind != rhino_format_kind_number || std::isnormal(format.factor), values::Rhino_error::invalid));
 }
 
 auto check(const Rows& rows, const rhino_graduation& graduation) -> std::expected<void, values::Rhino_error> {
@@ -329,9 +329,9 @@ auto check(const Rows& rows, const rhino_path& path) -> std::expected<void, valu
 auto check(const Rows& rows, const rhino_ruler& ruler) -> std::expected<void, values::Rhino_error> {
     return values::all(magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_faces_plane) ? values::all(values::plane_of(ruler.plane)) : values::all(),
         either(rows.components.size(), ruler.component, 1U),
-        values::require(!magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_grid)
-                            || (magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_faces_plane) && ON_Interval{ruler.across.t0, ruler.across.t1}.IsIncreasing()
-                                && finite_positive(ruler.minor_width) && finite_positive(ruler.major_reach) && finite_positive(ruler.minor_reach)),
+        values::require(!(ruler.across.t0 < ruler.across.t1)
+                            || (magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_faces_plane) && finite_positive(ruler.minor_width) && finite_positive(ruler.major_reach)
+                                && finite_positive(ruler.minor_reach)),
             values::Rhino_error::invalid),
         within(rows.graduations.size(), ruler.graduations),
         within(rows.rails.size(), ruler.rail),
@@ -398,17 +398,30 @@ auto check(const Rows&, const rhino_burst& burst) -> std::expected<void, values:
     return values::require(burst.count != 0U && burst.count <= rhino_burst_most_points && finite_positive(burst.span), values::Rhino_error::invalid);
 }
 
+auto check(const Rows& rows, const rhino_inset_model& model) -> std::expected<void, values::Rhino_error> {
+    return values::all(within(rows.objects.size(), model.objects),
+        within(rows.inset_geometry.size(), model.geometry),
+        within(rows.inset_layers.size(), model.layers),
+        either(rows.scalars.size(), model.edge, coordinates),
+        either(rows.scalars.size(), model.camera_axes, pair * coordinates),
+        values::require(model.camera_axes.count == 0U || model.edge.count == 0U, values::Rhino_error::mismatched),
+        within(rows.scalars.size(), model.section, pair * coordinates));
+}
+
+auto check(const Rows&, const values::One_of<rhino_inset_drawing, rhino_inset_texture> auto& picture) -> std::expected<void, values::Rhino_error> {
+    constexpr Overloaded readable{
+        [](const rhino_inset_drawing&) static { return true; },
+        [](const rhino_inset_texture& held) static {
+            const auto texture = (__bridge id<MTLTexture>)held.texture;
+            return texture != nil && texture.textureType == MTLTextureType2D && !texture.framebufferOnly && texture.storageMode != MTLStorageModeMemoryless
+                   && (texture.usage == MTLTextureUsageUnknown || (texture.usage & MTLTextureUsageShaderRead) != 0U);
+        }
+    };
+    return values::all(values::require(readable(picture), values::Rhino_error::mismatched),
+        values::require(ON_Interval::ZeroToOne.Includes(picture.sample.x) && ON_Interval::ZeroToOne.Includes(picture.sample.y), values::Rhino_error::out_of_range));
+}
+
 auto check(const Rows& rows, const rhino_inset& inset) -> std::expected<void, values::Rhino_error> {
-    const auto surface = (__bridge id<MTLTexture>)inset.texture;
-    const bool bitmap = inset.image != rhino_handle{};
-    const bool annotations = magic_enum::enum_flags_test(inset.flags, rhino_inset_flags_annotations);
-    const bool picture = surface != nil || (bitmap && !annotations);
-    const bool readable = surface == nil
-                          || (surface.textureType == MTLTextureType2D && !surface.framebufferOnly && surface.storageMode != MTLStorageModeMemoryless
-                              && (surface.usage == MTLTextureUsageUnknown || (surface.usage & MTLTextureUsageShaderRead) != 0U));
-    const bool model = inset.objects.count != 0U || inset.layers.count != 0U || inset.geometry.count != 0U || inset.section.count != 0U || inset.edge.count != 0U || inset.camera_axes.count != 0U
-                       || magic_enum::enum_flags_test(inset.flags, rhino_inset_flags_selection) || !ON_UuidIsNil(std::bit_cast<ON_UUID>(inset.mode))
-                       || !ON_UuidIsNil(std::bit_cast<ON_UUID>(inset.viewport));
     const auto outline = [&] {
         return within(rows.geometries.size(), inset.clip - 1U).and_then([&] {
             const auto curve = inset_clip(rows, inset);
@@ -419,19 +432,11 @@ auto check(const Rows& rows, const rhino_inset& inset) -> std::expected<void, va
         });
     };
     return values::all(within(rows.label_places.size(), inset.places),
-        within(rows.objects.size(), inset.objects),
-        within(rows.inset_geometry.size(), inset.geometry),
-        within(rows.inset_layers.size(), inset.layers),
         either(rows.scalars.size(), inset.anchor, coordinates),
-        either(rows.scalars.size(), inset.edge, coordinates),
-        either(rows.scalars.size(), inset.camera_axes, pair * coordinates),
-        values::require(inset.camera_axes.count == 0U || inset.edge.count == 0U, values::Rhino_error::mismatched),
-        within(rows.scalars.size(), inset.section, pair * coordinates),
         inset.clip == 0U ? values::all() : outline(),
-        values::require(readable && (surface == nil || !bitmap) && (!annotations || bitmap) && !(picture && model), values::Rhino_error::mismatched),
         values::enumerator_of(inset.filter),
-        values::flag_set_of(inset.flags),
-        values::require(ON_Interval::ZeroToOne.Includes(inset.sample.x) && ON_Interval::ZeroToOne.Includes(inset.sample.y), values::Rhino_error::out_of_range));
+        values::enumerator_of(inset.source))
+        .and_then([&] { return visit_source(inset, [&rows](const auto& source) { return check(rows, source); }); });
 }
 
 auto check(const Rows& rows, const rhino_part& part) -> std::expected<void, values::Rhino_error> {
@@ -465,23 +470,23 @@ auto check(const Rows& rows) -> std::expected<void, Refusal> {
 
 // --- [PREPARATION]
 
-auto retain_drawing(Rows& rows, const decltype(viewport::Displays::drawings)& drawings, const values::One_of<rhino_image, rhino_shadow, rhino_inset> auto& source)
-    -> std::expected<void, values::Rhino_error> {
-    constexpr bool image = values::One_of<decltype(source), rhino_image>;
-    const auto accept = [](const viewport::Drawing& drawing) static { return values::require(image || drawing.bitmap(), values::Rhino_error::mismatched); };
-    const auto retain = [&] {
-        const auto held = rows.drawing(source.image);
-        return held ? accept(*held) : drawings.find(source.image).and_then([&](const std::shared_ptr<viewport::Drawing>& drawing) {
-            return accept(*drawing).transform([&] { rows.drawings.try_emplace(Rows::drawing_key(source.image), drawing); });
-        });
-    };
-    return source.image == rhino_handle{} ? values::require(!image, values::Rhino_error::missing) : retain();
+auto retain_drawing(Rows& rows, const decltype(viewport::Displays::drawings)& drawings, rhino_handle drawing, bool bitmap) -> std::expected<void, values::Rhino_error> {
+    const auto accept = [bitmap](const viewport::Drawing& held) { return values::require(!bitmap || held.bitmap(), values::Rhino_error::mismatched); };
+    const auto held = rows.drawing(drawing);
+    return held ? accept(*held) : drawings.find(drawing).and_then([&](const std::shared_ptr<viewport::Drawing>& found) {
+        return accept(*found).transform([&] { rows.drawings.try_emplace(Rows::drawing_key(drawing), found); });
+    });
 }
 
 auto prepare(Rows& rows, const decltype(viewport::Displays::drawings)& drawings, const Primitive& primitive) -> std::expected<void, values::Rhino_error> {
+    const Overloaded retain{
+        [&](const rhino_inset_model& model) { return model.annotations == rhino_handle{} ? values::all() : retain_drawing(rows, drawings, model.annotations, true); },
+        [&](const rhino_inset_drawing& picture) { return retain_drawing(rows, drawings, picture.drawing, true); },
+        [](const rhino_inset_texture&) static { return values::all(); }
+    };
     const Overloaded shape{
-        [&](const rhino_image& image) { return retain_drawing(rows, drawings, image); },
-        [&](const rhino_inset& inset) { return check(rows, inset).and_then([&] { return retain_drawing(rows, drawings, inset); }); },
+        [&](const rhino_image& image) { return retain_drawing(rows, drawings, image.image, false); },
+        [&](const rhino_inset& inset) { return check(rows, inset).and_then([&] { return visit_source(inset, retain); }); },
         [&](const auto& value) { return check(rows, value); }
     };
     return values::all(either(rows.gradients.size(), primitive.fill, 1U),
@@ -499,7 +504,8 @@ auto prepare(Rows& rows, const decltype(viewport::Displays::drawings)& drawings)
         [&](const rhino_part& value, std::uint32_t row) { return index(rows.part_ids, value, row); },
         [&](const rhino_component& value, std::uint32_t row) { return index(rows.component_ids, value, row); },
         [&](const rhino_style& style, std::uint32_t) {
-            return check(rows, style).and_then([&] { return retain_drawing(rows, drawings, style.shadow); }).transform([&] {
+            const rhino_handle shadow = style.shadow.image;
+            return check(rows, style).and_then([&] { return shadow == rhino_handle{} ? values::all() : retain_drawing(rows, drawings, shadow, true); }).transform([&] {
                 Style_spans spans{.states = {}, .leave = span_of(style.leave)};
                 std::ranges::transform(style.states, spans.states.begin(), [](const rhino_state_style& surface) static { return span_of(surface.transition); });
                 rows.longest_transition = std::max(rows.longest_transition, std::ranges::max(spans.states));
@@ -542,7 +548,7 @@ auto decode(const rhino_primitive& raw) -> std::expected<Primitive, values::Rhin
             [&](magic_enum::enum_constant<rhino_primitive_kind_object>) { return make(data.object); },
             [&](magic_enum::enum_constant<rhino_primitive_kind_field>) { return make(data.field, data.field.program); },
             [&](magic_enum::enum_constant<rhino_primitive_kind_burst>) { return make(data.burst); },
-            [&](magic_enum::enum_constant<rhino_primitive_kind_inset>) { return make(data.inset, data.inset.texture); },
+            [&](magic_enum::enum_constant<rhino_primitive_kind_inset>) { return make(data.inset, data.inset.source == rhino_inset_source_texture ? data.inset.data.texture.texture : nullptr); },
             [&](magic_enum::enum_constant<rhino_primitive_kind_picture>) { return make(data.picture); }
         });
 }
@@ -889,17 +895,23 @@ auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part
         },
         [&](const rhino_burst& shape) { add(shape.seed, shape.span, shape.count); },
         [&](const rhino_inset& shape) {
-            add(shape.flags, shape.filter, shape.sample.x, shape.sample.y, std::bit_cast<std::uintptr_t>(shape.texture), shape.image.pool, shape.image.index, shape.image.generation);
-            form(shape.viewport);
-            form(shape.mode);
+            add(shape.source, shape.filter, shape.clip != 0U, shape.clip == 0U ? 0U : rows.geometries[shape.clip - 1U].content());
             placements(shape.places);
-            add(shape.clip != 0U, shape.clip == 0U ? 0U : rows.geometries[shape.clip - 1U].content());
-            sources(shape.objects, shape.geometry);
-            std::ranges::for_each(slice(rows.inset_layers, shape.layers), [&](const rhino_inset_layer& layer) {
-                form(layer.mode);
-                add(layer.ink.argb);
-                sources(layer.objects, layer.geometry);
-            });
+            visit_source(shape,
+                Overloaded{
+                    [&](const rhino_inset_model& model) {
+                        add(model.selection, model.annotations.pool, model.annotations.index, model.annotations.generation);
+                        form(model.viewport);
+                        form(model.mode);
+                        sources(model.objects, model.geometry);
+                        std::ranges::for_each(slice(rows.inset_layers, model.layers), [&](const rhino_inset_layer& layer) {
+                            form(layer.mode);
+                            add(layer.ink.argb);
+                            sources(layer.objects, layer.geometry);
+                        });
+                    },
+                    form
+                });
         }
     };
     form(part.frame);

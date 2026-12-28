@@ -89,6 +89,7 @@ auto planned(imaging_diffraction diffraction, const scheduling_request& request)
     beside.vanes = 0U;
     return every(sized(request),
         within("radius", diffraction.radius, least_normal, greatest_finite),
+        within("scale", diffraction.scale, least_normal, greatest_finite),
         within("dispersion", diffraction.dispersion, 0.0, 1.0),
         within("bands", std::min({bands.x, bands.y, bands.z}), std::max({bands.x, bands.y, bands.z}) > 0.0F ? least_normal : 0.0, greatest_finite),
         within("iris.squeeze", diffraction.iris.squeeze, least_normal, greatest_finite))

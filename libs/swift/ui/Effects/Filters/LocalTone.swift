@@ -76,7 +76,6 @@ internal import SwiftUI
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == LocalTone {
-    public static var clarity: Self { .clarity() }
     public static func clarity(_ gain: Float = 0.4, radius: EffectLength = 8) -> Self {
         Self(details: [.init(width: radius.scaled(by: 0.5), gain: gain), .init(width: radius, gain: 0)])
     }

@@ -78,7 +78,7 @@ internal import SwiftUI
 
     private var followed: [Field] { [density, size, brightness].compactMap { number in number.follows?.field } + [attractor?.field].compactMap(\.self) }
 
-    public var drivers: EffectDriver { life > 0 || motion.wander > 0 || attitude.rate != .zero || followed.contains(where: \.isMoving) ? .clock : [] }
+    public var drivers: EffectDriver { EffectDriver(followed.map(\.drivers)).union(life > 0 || motion.wander > 0 || attitude.rate != .zero ? .clock : []) }
 
     var effectiveLevels: Int { min(max(levels, 1), Int(metal_scatter_levels)) }
     var effectiveSpacing: Double {

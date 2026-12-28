@@ -52,7 +52,7 @@ auto planned(const scheduling_sum& sum, const scheduling_request& request) -> st
 
 }
 
-// --- [EXPORTS] -------------------------------------------------------------------------
+// --- [INTERFACE]
 
 extern "C" auto scheduling_index_plan(const scheduling_index* index, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::scheduling::planned(*index, *request); }, storage, size, refusal);

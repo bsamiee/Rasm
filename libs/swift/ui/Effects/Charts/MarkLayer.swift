@@ -64,9 +64,9 @@ internal import simd
     public var outlineWidth: Float = 0
 }
 
-extension chart_glow: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension chart_glow: NativeRecord {}
 
-extension chart_shape: Equatable {
+extension chart_shape: NativeRecord {
     public static let disk = polygon(0)
     public static let square = polygon(4, turn: .pi / 4)
     public static let diamond = polygon(4)
@@ -77,11 +77,9 @@ extension chart_shape: Equatable {
     public static func polygon(_ corners: Int, inset: Float = 0, roundness: Float = 0, turn: Float = 0) -> Self {
         Self(corners: Float(corners), inset: inset, roundness: roundness, arm: 0, aspect: 1, turn: turn)
     }
-
-    public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) }
 }
 
-extension chart_cushion: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension chart_cushion: NativeRecord {}
 
 // --- [MARKS] ---------------------------------------------------------------------------
 

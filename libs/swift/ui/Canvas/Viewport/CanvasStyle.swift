@@ -3,19 +3,19 @@ public import Effects
 public import Imaging
 internal import MemberwiseInit
 internal import Rendering
+public import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct CanvasGridPolicy: Equatable, Sendable {
     public static let standard = Self()
-    public static let pixelGrid = Self(pattern: .grid, opacity: 0.315)
+    public static let pixelGrid = Self(pattern: unsafe .init(.grid), width: 1, opacity: 0.315)
 
-    public var pattern: PatternGrid.Pattern = .dots
+    public var pattern: Ornament.Pattern = unsafe .init(.dots)
     public var spacing: CGFloat = 24
     public var minimumSpacing: CGFloat = 12
-    public var diameter: CGFloat = 2
-    public var strokeWidth: CGFloat = 1
+    public var width: CGFloat = 2
     public var color: Color? = nil
     public var opacity: CGFloat = 0.45
     public var maximumVisibleIntervals: Int = 512

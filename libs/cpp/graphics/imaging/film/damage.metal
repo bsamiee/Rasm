@@ -59,7 +59,8 @@ template <typename Record, film_place_code Place>
     const Film_frame frame = record.marking.frame;
     const Film_marked marked{record.marking, Place, Film_rows::after(&settings + 1, record.marking), {drawings, guide}};
     const float2 half_box = 0.5F * float2(group);
-    const auto marks = listed_marks(marked, frame.gate(float2(at - within) + half_box), half_box * frame.pixel, {lane, group.x * group.y}, count, found);
+    const float2 middle = float2(at - within) + half_box;
+    const auto marks = listed_marks(marked, Place == film_place_code_gate ? frame.passing(middle) : frame.point(middle), half_box * frame.pixel, {lane, group.x * group.y}, count, found);
     output.write(drawn_film(record, shading::sample_position(at), film, marks), at);
 }
 

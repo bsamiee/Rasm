@@ -15,6 +15,7 @@
 #include <string>
 #include <utility>
 
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/materials/fields/reading.h"
 #include "graphics/materials/forming.h"
@@ -27,14 +28,13 @@ using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
 using graphics::scheduling::Range;
-using graphics::scheduling::viewed;
 
 namespace graphics::materials {
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto contents_of(id<MTLBuffer> held) -> std::span<std::byte> { return viewed(static_cast<std::byte*>(held.contents), held.length); }
+auto contents_of(id<MTLBuffer> held) -> std::span<std::byte> { return data::outcomes::borrowed(static_cast<std::byte*>(held.contents), held.length); }
 
 auto guides_of(const Part& part, const Record_bytes& record) -> std::vector<Address> {
     return part.definition->parameters
@@ -249,7 +249,7 @@ auto Evaluations::open(std::shared_ptr<const Program> stated) -> void {
     const auto& surfaces = program_->surfaces;
     auto& storing = recorder.storing;
     sample_size_ = program_->library->stride("material_fields", 4U);
-    nodes_ = field_nodes(viewed(surfaces.graph.fields, surfaces.graph.field_count));
+    nodes_ = field_nodes(data::outcomes::borrowed(surfaces.graph.fields, surfaces.graph.field_count));
     prepared_ = false;
     plan = {.stages = std::vector<Followed_stage>(surfaces.nodes.size())};
     evaluations_.clear();
@@ -269,7 +269,7 @@ auto Evaluations::open(std::shared_ptr<const Program> stated) -> void {
                    : std::expected<void, Failure>{};
     };
     storing.outcome = storing.outcome.and_then([&] {
-        return plan_fields(nodes_, viewed(surfaces.graph.nodes, surfaces.graph.count))
+        return plan_fields(nodes_, data::outcomes::borrowed(surfaces.graph.nodes, surfaces.graph.count))
             .transform_error([&](const field_lowered& answer) { return refused(answer); })
             .and_then([&](Field_plan made) {
                 plan = std::move(made);
@@ -290,7 +290,7 @@ auto Evaluations::count(std::size_t share) -> void {
     const auto plane = plane_over({0.0F, 0.0F}, false);
     recorder.storing.outcome = recorder.storing.outcome.and_then([&] { return plane.transform([](const Plane&) static {}); });
     held.counted = recorder.storing.copy(std::array{field_distribution{}});
-    std::ranges::for_each(viewed(plane ? &*plane : nullptr, 1UZ), [&](const Plane& drawn) {
+    std::ranges::for_each(data::outcomes::borrowed(plane ? &*plane : nullptr, 1UZ), [&](const Plane& drawn) {
         draw(drawn, field, field_lane_x);
         std::ranges::for_each(std::array{"shading_area_reached", "shading_area_counted"}, [&](const char* kernel) {
             recorder.enqueue(

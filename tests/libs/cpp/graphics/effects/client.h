@@ -16,10 +16,6 @@ typedef struct Client_flood {
     packed_float4 light;
 } Client_flood;
 
-typedef struct Client_added {
-    float light;
-} Client_added;
-
 typedef struct Client_shift {
     packed_float2 travel;
 } Client_shift;

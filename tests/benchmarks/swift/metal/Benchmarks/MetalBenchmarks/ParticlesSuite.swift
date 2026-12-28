@@ -137,22 +137,4 @@ private func registerPopulations() {
             }
         }
     }
-
-    [4_096, 32_768].forEach { count in
-        registerMetalWorkload("FlowTrails.advance", tags: ["particles": "\(count)"]) { resolution async throws(RenderingError) in
-            let device = try Renderer.shared.device
-            let ramp = try defaultVisualizationRamp()
-            let velocities = try [UInt32(0), 1].map { frame throws(RenderingError) in try velocity2DTexture(device: device, width: 256, height: 256, frame: frame) }
-            let started = try FlowTrails.start(device: device, size: SIMD2(UInt16(resolution.width), UInt16(resolution.height)), count: count, lifetime: 0.5...2.5, seed: 11)
-            try await prepareOnGPU(on: device, label: "FlowTrailsSetup") { graph throws(RenderingError) in try graph.encode(started.passes, bundle: EffectLibrary.bundle) }
-            return Workload { step, last, graph throws(RenderingError) -> FlowTrails in
-                let (next, passes) = try (last ?? started.state).advance(
-                    with: velocities[cycling: step], deltaTime: 1 / 60, speed: 120, fadeHalfLife: 0.11, colorReferenceSpeed: 180, ramp: ramp, radius: 1.5)
-                try graph.encode(passes)
-                return next
-            } answer: { _, trails, read in
-                [try await read(trails.texture).drawn(on: 1e-3...0.98)]
-            }
-        }
-    }
 }

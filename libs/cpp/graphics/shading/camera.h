@@ -107,7 +107,6 @@ static_assert(__builtin_offsetof(shading_camera_view, depth) == 136U && __builti
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wfloat-equal"
 #pragma clang diagnostic ignored "-Wold-style-cast"
 
 // --- [DISTORTION]
@@ -457,13 +456,16 @@ MEANING("Matrices of a view for a system that takes no other camera") static inl
 }
 #endif
 
-// --- [SHADER_OPERATIONS] ---------------------------------------------------------------
-
 #ifdef __METAL_VERSION__
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 struct Projected {
     float2 point;
     float depth;
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace shading {
 

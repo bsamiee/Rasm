@@ -55,7 +55,7 @@ struct LensTests {
         (look.flare.lens.pupil, look.elements) = (Lens_pupil(blades: 9), [imaging_flare_element(.streak, size: 1)])
         let draw = LensFlare(lamps: [.init(position: .fixed(.center)), .init(position: .at(.zero), look: look), .init(position: .fixed(.top))]).draw(in: Self.frame)
         let head = Self.rows(effect_flare.self, count: 1, from: 0, of: draw)[0]
-        let lamps = Self.rows(effect_flare_lamp.self, count: Int(head.lamps), from: 16 + 16 * Int(head.colors), of: draw)
+        let lamps = Self.rows(effect_flare_lamp.self, count: Int(head.lamps), from: 16, of: draw)
         let shared = UInt32(ImageFlare.classic.elements.count)
         expectNoDifference(lamps.map(\.first), [0, shared, 0])
         expectNoDifference(lamps.map(\.flare.elements), [shared, 1, shared])

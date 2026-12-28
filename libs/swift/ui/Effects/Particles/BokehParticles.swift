@@ -43,10 +43,6 @@ public import SwiftUI
         let travel = SIMD2<Float>(Float(cos(direction.radians)), Float(sin(direction.radians))) * Float(time * speed)
         return effect_population_layer(
             population: metal_population_parameters(elements: placed.record(at: time, travel: travel, stream: "particle-field"), clusters: .init(), cluster: .init()),
-            sprite: population_sprite(lens: lens, softness: Float(min(max(0, softness), 1)), additivity: layers == 1 ? 1 : 0, colors: 2))
+            sprite: population_sprite(lens: lens, softness: Float(min(max(0, softness), 1)), additivity: layers == 1 ? 1 : 0, colors: 2), turn: 0, reserved: 0)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == BokehParticles { public static var bokehParticles: Self { Self() } }

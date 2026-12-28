@@ -24,13 +24,14 @@ typedef struct SUBJECT(pattern) material_set_unit {
     uint32_t corner_count MEANING("Corners of its outline and then of each hole in it. 0 where a drawing gives the outline");
     uint32_t element MEANING("Identity shared by every piece and every face of one unit");
     uint32_t piece MEANING("Number of the piece where a cut parted the unit, 0 for the first");
-    uint32_t kind ENTRY("kinds", "Kind of unit it is, as stretcher, header or voussoir");
+    uint32_t kind WORD("Name of its kind, as stretcher, header or voussoir, 0 for none");
     uint32_t lot WORD("Name of the lot it came from, 0 for none");
     uint32_t region MEANING("Region it was found in, counted from 0");
     int32_t address MEANING("Place along its course, course from the bed datum up, and leaf into the wall")[3];
     float projection PARAMETER(parameter_unit_meter, -0.5F, 0.5F, "Distance its face stands proud of the wall line");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance that unit reaches in from its face, 0 where nothing states it");
     float piece_depth PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance this piece of it reaches in, less where it was split behind its face");
+    float standing PARAMETER(parameter_unit_one, -0.5F, 0.5F, "Place within its batch, as from the bottom of a kiln to its top, 0 in the middle");
     packed_float3 stock PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Sides of the unit it is sawn from, as the yard sells it, 0 for one bought in its own size");
 } material_set_unit;
 
@@ -39,8 +40,7 @@ ROWS(material_set_unit);
 typedef struct material_unit_choice {
     int32_t address MEANING("Place the unit lies in: along its course, course, and leaf into the wall")[3];
     int32_t drawn MEANING("Place whose draw it takes, its own where the unit is kept and another where two change places")[3];
-    uint32_t object MEANING("Object that draw was made for");
-    packed_float2 middle MEANING("Middle of the face of the unit in that place, y up on its wall, which tells the pack it came from. Read where the draw comes from another place or object");
+    uint32_t object MEANING("Object that draw was made for, by the instance the wall is. The object of the wall itself leaves a unit in its place its own draw");
     uint32_t lot WORD("Name of the lot it takes, 0 where the draw decides");
 } material_unit_choice;
 
@@ -112,6 +112,6 @@ typedef struct material_unit_measure {
 } material_unit_measure;
 
 static_assert(sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 8U && sizeof(material_unit_measure) == 64U && sizeof(material_unit_site) == 16U);
-static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 40U);
-static_assert(sizeof(material_set_unit) == 88U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
+static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 32U);
+static_assert(sizeof(material_set_unit) == 92U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
 static_assert(sizeof(material_unit_object) == 80U && alignof(material_unit_object) == 8U);

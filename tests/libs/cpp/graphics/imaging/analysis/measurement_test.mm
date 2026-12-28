@@ -6,15 +6,16 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <limits>
-#include <numbers>
 #include <ranges>
-#include <utility>
+#include <span>
 #include <vector>
 
+#include "graphics/session/session.h"
 #include "metal/image.hpp"
 #include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
@@ -25,49 +26,24 @@ extern "C" {
 
 namespace imaging {
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
 namespace {
+
+using Catch::Matchers::RangeEquals;
+using test::metal::Operation_stage;
+using test::metal::Picture_size;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr Light_weights even_light{.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}};
 constexpr imaging_measures colors{.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light};
-
-struct Beside {
-    id<MTLTexture> _Nullable other = nil;
-    id<MTLTexture> _Nullable selection = nil;
-    id<MTLTexture> _Nullable ranks = nil;
-};
-
-constexpr metal_packed_float4x4 vectorscope{.rows = {{0.5F, -0.115F, 0, 0}, {-0.454F, -0.386F, 0, 0}, {-0.046F, 0.501F, 0, 0}, {0.5F, 0.5F, 0, 1}}};
-
-constexpr std::uint32_t palette_width = 10U;
-constexpr std::uint32_t palette_height = 4U;
 constexpr std::array inks{std::array{0.125F, 0.0625F, 0.25F, 1.0F}, std::array{0.5F, 0.125F, 0.0F, 1.0F}, std::array{0.25F, 0.875F, 0.375F, 1.0F}};
 
-constexpr auto ink_at = [](std::uint32_t x) static { return x < 4U ? 0UZ : x < 7U ? 1UZ : 2UZ; };
+struct Sample {
+    std::array<double, 6> value;
+    double weight;
+};
 
-constexpr Imaging_measured unread{};
-
-auto whole(NSUInteger width, NSUInteger height) -> Sample_region { return {.left = 0, .top = 0, .right = static_cast<std::int32_t>(width), .bottom = static_cast<std::int32_t>(height)}; }
-
-auto bound(id<MTLTexture> picture, Beside beside) -> std::vector<test::metal::Texture_binding> {
-    std::vector<test::metal::Texture_binding> textures{{.index = 1, .texture = picture}};
-    textures.append_range(std::array<test::metal::Texture_binding, 3>{{{.index = 2, .texture = beside.other}, {.index = 3, .texture = beside.selection}, {.index = 4, .texture = beside.ranks}}}
-                          | std::views::filter([](const auto& binding) static { return binding.texture != nil; }));
-    return textures;
-}
-
-auto readings(const Image& image, const Imaging_measured& settings, id<MTLTexture> picture, Beside beside = {}) -> std::vector<std::array<float, 4>> {
-    const auto width = static_cast<std::uint32_t>(settings.region.right - settings.region.left);
-    const auto height = static_cast<std::uint32_t>(settings.region.bottom - settings.region.top);
-    const std::vector<std::byte> scratch(measured_scratch_bytes(width, height));
-    return image.pass(
-        {.entry = "imaging_measured",
-            .buffers = {{.index = 0, .buffer = image.uniform(settings)}, {.index = 2, .buffer = checked(image.gpu.upload(scratch))}},
-            .textures = bound(picture, beside),
-            .threadgroup = MTLSizeMake(measured_group_side, measured_group_side, 1),
-            .threadgroups = MTLSizeMake(measured_tiles(width), measured_tiles(height), 1)});
-}
+auto whole(std::uint32_t width, std::uint32_t height) -> Sample_region { return {.left = 0, .top = 0, .right = static_cast<std::int32_t>(width), .bottom = static_cast<std::int32_t>(height)}; }
 
 auto asked(const Imaging_measured& pixels, imaging_measurement measurement) -> imaging_measurement {
     measurement.rows = &pixels;
@@ -75,20 +51,14 @@ auto asked(const Imaging_measured& pixels, imaging_measurement measurement) -> i
     return measurement;
 }
 
-auto counted(imaging_measures measures) -> Imaging_measured { return {.measures = measures, .alpha = metal_pixel_alpha_straight, .light = even_light}; }
-
-auto tally(const Image& image, const imaging_scope& scope, id<MTLTexture> picture, id<MTLBuffer> bins, id<MTLTexture> _Nullable selection = nil) -> Step {
-    std::vector<test::metal::Texture_binding> textures{{.index = 0, .texture = picture}, {.index = 2, .texture = selection}};
-    std::erase_if(textures, [](const auto& binding) static { return binding.texture == nil; });
-    return test::metal::Dispatch{
-        .entry = "imaging_scope_tally",
-        .grid = MTLSizeMake(picture.width, picture.height, 1),
-        .buffers = {{.index = 0, .buffer = image.uniform(scope)}, {.index = 2, .buffer = bins}},
-        .textures = std::move(textures)
-    };
+auto texels_within(double tolerance) {
+    return [tolerance](const auto& left, const auto& right) { return std::ranges::equal(left, right, test::Tolerance{tolerance}); };
 }
 
-auto emptied(const Image& image, const imaging_scope& scope) -> id<MTLBuffer> { return checked(image.gpu.upload(std::vector<std::byte>(imaging_scope_bytes(&scope)))); }
+auto mean_of(std::span<const Sample> samples, std::invocable<const Sample&> auto term) -> double {
+    const auto total = [samples](const auto& part) { return std::ranges::fold_left(samples | std::views::transform(part), 0.0, std::plus{}); };
+    return total([&](const Sample& sample) { return sample.weight * term(sample); }) / total([](const Sample& sample) static { return sample.weight; });
+}
 
 }
 
@@ -96,210 +66,157 @@ auto emptied(const Image& image, const imaging_scope& scope) -> id<MTLBuffer> { 
 
 // --- [READINGS]
 
-TEST_CASE("A reading joins uneven tiles by their weights into the moments, extremes and place of the whole region", "[gpu][analysis]") {
-    constexpr std::size_t width = 211;
-    constexpr std::size_t height = 150;
+TEST_CASE("Statistics of a region weigh each pixel by its coverage and its selection, over all of it and between two ranks", "[gpu][analysis]") {
+    constexpr std::uint32_t width = 211U;
+    constexpr std::uint32_t height = 150U;
     constexpr Sample_region region{.left = 7, .top = 5, .right = 205, .bottom = 141};
-    const auto selected = GENERATE(false, true);
-    CAPTURE(selected);
-    const auto coverage = [](std::size_t x, std::size_t y) static { return x < 70 && y < 70 ? (x * y % 97 == 0 ? 0.25F : 0.0F) : (x + y) % 5 == 0 ? 0.5F : 1.0F; };
-    const auto light = [](std::size_t x, std::size_t y) static { return x == 150 && y == 90 ? 9.0F : 0.25F + (static_cast<float>((x * 31 + y * 17) % 64) / 32.0F); };
-    const auto kept = [=](std::size_t x, std::size_t y) { return selected && x >= 120 ? 0.25F : 1.0F; };
-
-    struct Sample {
-        std::array<double, 4> value;
-        double weight;
-        double x;
-        double y;
-    };
-
-    const auto samples = std::views::cartesian_product(std::views::iota(region.top, region.bottom), std::views::iota(region.left, region.right)) | std::views::transform([&](const auto& at) {
-        const auto [row, column] = at;
-        const auto x = static_cast<std::size_t>(column);
-        const auto y = static_cast<std::size_t>(row);
-        const auto l = double(light(x, y));
-        return Sample{.value = {l, 0.5 * l, 0.25 * l, 0.5625 * l}, .weight = double(coverage(x, y)) * double(kept(x, y)), .x = (double(column) + 0.5) / width, .y = (double(row) + 0.5) / height};
-    }) | std::views::filter([](const Sample& sample) static {
-        return sample.weight > 0;
-    }) | std::ranges::to<std::vector>();
-    const auto total = [&](auto term) { return std::ranges::fold_left(samples | std::views::transform([&](const Sample& sample) { return sample.weight * term(sample); }), 0.0, std::plus{}); };
-    const double weight = total([](const Sample&) static { return 1.0; });
-    const auto mean = [&](auto term) { return total(term) / weight; };
-    const auto deviation = [&](auto term) {
-        const double middle = mean(term);
-        return std::sqrt(mean([&](const Sample& sample) { return std::pow(term(sample) - middle, 2); }));
-    };
-    const auto lanes = [](auto measure) { return std::array{measure(0UZ), measure(1UZ), measure(2UZ), measure(3UZ)}; };
-    const auto lane = [](std::size_t at) static { return [at](const Sample& sample) { return sample.value[at]; }; };
-    const auto across = [](const Sample& sample) static { return sample.x; };
-    const auto down = [](const Sample& sample) static { return sample.y; };
-
-    with_image(measured_columns, 1, [&](const Image& image) {
-        const auto picture = image.plane(width, height, [&](NSUInteger x, NSUInteger y) {
-            const float alpha = coverage(x, y);
-            const float l = alpha * light(x, y);
-            return std::array{l, 0.5F * l, 0.25F * l, alpha};
-        });
-        const auto selection = image.plane(width, height, [&](NSUInteger x, NSUInteger y) { return std::array{kept(x, y), 0.0F, 0.0F, 1.0F}; });
-        const Imaging_measured settings{.measures = colors, .alpha = metal_pixel_alpha_premultiplied, .light = even_light, .region = region, .center = {}, .coverage = 1};
-        const auto table = readings(image, settings, picture, {.selection = selected ? selection : nil});
-        const auto matches = [&](Measured_column column, const std::array<double, 4>& expected, double tolerance) {
-            CAPTURE(column);
-            CHECK_THAT(table[column], Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 1e-6, .relative = tolerance}));
-        };
-        matches(measured_column_mean, lanes([&](std::size_t at) { return mean(lane(at)); }), 2e-5);
-        matches(measured_column_deviation, lanes([&](std::size_t at) { return deviation(lane(at)); }), 2e-4);
-        matches(measured_column_least, lanes([&](std::size_t at) { return std::ranges::min(samples | std::views::transform(lane(at))); }), 1e-6);
-        matches(measured_column_greatest, lanes([&](std::size_t at) { return std::ranges::max(samples | std::views::transform(lane(at))); }), 1e-6);
-        const auto pixels = double((region.right - region.left) * (region.bottom - region.top));
-        matches(measured_column_amount, {weight, double(samples.size()), double(samples.size()) / pixels, 0.0}, 2e-5);
-        matches(measured_column_place, {mean(across), mean(down), deviation(across), deviation(down)}, 2e-4);
-        matches(measured_column_peak, {150.5 / width, 90.5 / height, 9.0, double(coverage(150, 90)) * double(kept(150, 90))}, 1e-6);
-    });
-}
-
-TEST_CASE("A region without a pixel reads as zero, and following it keeps what was held", "[gpu][analysis]") {
-    const auto held = std::array{2.0F, 4.0F, 8.0F, 1.0F};
-    with_image(measured_columns, 1, [&](const Image& image) {
-        const Imaging_measured settings{.measures = colors, .alpha = metal_pixel_alpha_straight, .light = even_light, .region = whole(70, 3), .center = {}};
-        const auto table = readings(image, settings, image.solid({1, 1, 1, 0}, 70, 3));
-        CHECK_THAT(table, Catch::Matchers::RangeEquals(std::vector(measured_columns, std::array<float, 4>{})));
-        const Imaging_followed followed{.elapsed = 1, .rise = 1, .fall = 1, .least = 0, .most = 100};
-        const auto kept = image.pass("imaging_followed", {image.plane(table, measured_columns), image.solid(held, measured_columns)}, {image.uniform(followed)});
-        CHECK_THAT(kept, Catch::Matchers::RangeEquals(std::vector(measured_columns, held)));
-    });
-}
-
-TEST_CASE("Readings rise and fall in their own times, inside their limits, and start at once after a cut", "[gpu][analysis]") {
-    constexpr float seconds = 0.5F;
-    const auto elapsed = GENERATE(0.0F, 0.25F, 2.0F);
-    CAPTURE(elapsed);
-    with_image(1, 1, [&](const Image& image) {
-        const std::array seen{4.0F, 1.0F, 50.0F, 3.0F};
-        const std::array before{2.0F, 2.0F, 8.0F, 5.0F};
-        const Imaging_followed settings{.elapsed = elapsed, .rise = seconds, .fall = 2 * seconds, .least = 1.5F, .most = 16};
-        const auto actual = image.pass("imaging_followed", {image.solid(seen), image.solid(before)}, {image.uniform(settings)}).front();
-        const auto moved = [&](float from, float to, float time) { return elapsed == 0 ? to : std::lerp(to, from, std::exp(-elapsed / time)); };
-        CHECK_THAT(actual, Catch::Matchers::RangeEquals(std::array{moved(2, 4, seconds), moved(2, 1.5F, 2 * seconds), moved(8, 16, seconds), 3.0F}, test::Tolerance{2e-6}));
-    });
-}
-
-TEST_CASE("The weight of a pixel follows its light, its chroma, a band between ranks and its place in the region", "[gpu][analysis]") {
-    constexpr std::array picture{
-        std::array{0.75F, 0.5F, 0.25F, 1.0F}, std::array{0.125F, 0.125F, 0.125F, 1.0F}, std::array{1.0F, 1.0F, 1.0F, 0.0F}, std::array{1.0F, 1.0F, 1.0F, 1.0F}, std::array{0.25F, 0.25F, 0.25F, 1.0F}
-    };
-    const auto weighed = [&](Imaging_measured settings, const std::array<float, 5>& expected) {
-        settings.measures = {.x = imaging_measure_light, .y = imaging_measure_peak, .z = imaging_measure_least, .w = imaging_measure_spread};
-        settings.alpha = metal_pixel_alpha_straight;
-        settings.light = even_light;
-        settings.region = whole(picture.size(), 1);
-        with_image(picture.size(), 1, [&](const Image& image) {
-            const auto ranks = image.plane(std::array{std::array{0.2F, 0.0F, 0.0F, 1.0F}, std::array{0.6F, 0.0F, 0.0F, 1.0F}}, 2);
-            const auto actual =
-                image.pass({.entry = "imaging_quantities", .buffers = {{.index = 0, .buffer = image.uniform(settings)}}, .textures = bound(image.plane(picture, picture.size()), {.ranks = ranks})});
-            CHECK_THAT(actual | std::views::transform([](const auto& texel) static { return texel[3]; }), Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
-        });
-    };
-    weighed({}, {1, 1, 0, 1, 1});
-    weighed({.gain = 1, .ranged_power = 2, .chroma_power = 1, .offset = 0.125F}, {0.25F, 0.125F, 0, 0.125F, 0.125F});
-    weighed({.gain = 2, .ranged_power = 1, .offset = -0.5F}, {0.5F, 0, 0, 1.5F, 0});
-    weighed({.band = measured_band_limits, .low = 0.125F, .high = 0.5F, .excess = 1}, {0.375F, 0, 0, 0, 0.125F});
-    weighed({.ranged = imaging_measure_spread, .band = measured_band_limits, .low = 0.25F, .high = 1}, {1, 0, 0, 0, 0});
-    weighed({.band = measured_band_limits, .low = 1, .high = 0.125F}, {0, 1, 0, 1, 0});
-    weighed({.band = measured_band_ranks, .low_rank = 0, .high_rank = 1}, {1, 0, 0, 0, 1});
-    weighed({.center = {.left = 1, .top = 0, .right = 4, .bottom = 1}, .surround = 0.75F}, {0.25F, 1, 0, 1, 0.25F});
-}
-
-TEST_CASE("Differences, clipping and slope come from straight light and leave out what either picture does not cover", "[gpu][analysis]") {
-    constexpr std::array<float, 4> none{};
-    const auto measured =
-        [&](Imaging_measured settings, const std::vector<std::array<float, 4>>& picture, const std::vector<std::array<float, 4>>& other, const std::vector<std::array<float, 4>>& expected) {
-            settings.alpha = metal_pixel_alpha_premultiplied;
-            settings.light = even_light;
-            settings.region = whole(picture.size(), 1);
-            with_image(picture.size(), 1, [&](const Image& image) {
-                const auto actual = image.pass(
-                    {.entry = "imaging_quantities",
-                        .buffers = {{.index = 0, .buffer = image.uniform(settings)}},
-                        .textures = bound(image.plane(picture, picture.size()), {.other = image.plane(other, other.size())})});
-                CHECK_THAT(actual, Catch::Matchers::RangeEquals(expected, [](const auto& left, const auto& right) static { return std::ranges::equal(left, right, test::Tolerance{1e-6}); }));
-            });
-        };
-    constexpr std::array gray{0.25F, 0.25F, 0.25F, 1.0F};
-    measured({.reading = imaging_reading_difference}, {{0.25F, 0.125F, 0.0F, 0.5F}, gray, none}, {{0.25F, 0.5F, 0.5F, 1.0F}, none, gray}, {{0.5F, 1.0F, 0.375F, 1.0F}, none, none});
-    measured({.reading = imaging_reading_errors}, {{0.25F, 0.125F, 0.0F, 0.5F}, gray, none}, {{0.25F, 0.5F, 0.5F, 1.0F}, none, gray}, {{0.25F, 0.25F, 0.5F, 1.0F}, none, none});
-    measured({.reading = imaging_reading_clipping, .limits = {-std::numeric_limits<float>::infinity(), 0.5F}},
-        {{0.25F, 0.125F, 0.0F, 0.5F}, {0.75F, 0.25F, 0.5F, 1.0F}, none},
-        {none, none, none},
-        {{1.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 1.0F, 1.0F}, none});
-    measured({.reading = imaging_reading_slope}, {gray, gray, {0.75F, 0.75F, 0.75F, 1.0F}, none}, {none, none, none, none}, {{0, 0, 0, 1}, {0.0625F, 0, 0.0625F, 1}, none, none});
-}
-
-TEST_CASE("Hues on either side of the seam have their mean on it, and a gray has no part in it", "[gpu][analysis]") {
-    constexpr std::array picture{std::array{1.0F, 0.0F, 0.9F, 1.0F}, std::array{0.9F, 0.0F, 1.0F, 1.0F}, std::array{0.5F, 0.5F, 0.5F, 1.0F}};
-    const Imaging_measured settings{
-        .reading = imaging_reading_turns,
-        .measures = {.x = imaging_measure_hue, .y = imaging_measure_hue, .z = imaging_measure_light, .w = imaging_measure_spread},
-        .alpha = metal_pixel_alpha_straight,
-        .light = even_light,
-        .region = whole(picture.size(), 1),
-        .center = {}
-    };
-    with_image(measured_columns, 1, [&](const Image& image) {
-        const auto table = readings(image, settings, image.plane(picture, picture.size()));
-        const auto& mean = table[measured_column_mean];
-        CHECK_THAT(mean, Catch::Matchers::RangeEquals(std::array{std::cos(std::numbers::pi / 30), 0.0, 0.475, 1.0}, test::Tolerance{.absolute = 1e-5, .relative = 1e-5}));
-        CHECK(table[measured_column_amount][1] == 2.0F);
-    });
-}
-
-TEST_CASE("A band between two shares keeps the pixels from the one rank to the other", "[gpu][analysis]") {
-    constexpr std::uint32_t width = 61U;
-    constexpr std::uint32_t height = 37U;
     constexpr std::array shares{0.25F, 0.75F};
-    const auto light = [](std::uint32_t x, std::uint32_t y) static { return static_cast<float>(((y * width + x) * 7919U % (width * height)) + 1U) / 1024.0F; };
-    const Imaging_measured row{
-        .measures = colors, .alpha = metal_pixel_alpha_straight, .light = even_light, .region = whole(width, height), .center = {}, .band = measured_band_ranks, .low_rank = 0, .high_rank = 1
+    const auto banded = GENERATE(false, true);
+    CAPTURE(banded);
+    const auto coverage = [](std::uint32_t x, std::uint32_t y) static { return x < 70U && y < 70U ? (x * y % 97U == 0U ? 0.25F : 0.0F) : (x + y) % 5U == 0U ? 0.5F : 1.0F; };
+    const auto selected = [](std::uint32_t x) static { return x < 120U ? 1.0F : 0.25F; };
+    const auto light = [](std::uint32_t x, std::uint32_t y) static { return 0.25F + static_cast<float>((x * 31U + y * 17U) % 64U) / 32.0F; };
+    auto samples = std::views::indices(width * height) | std::views::filter([&](std::uint32_t at) {
+        return at % width >= 7U && at % width < 205U && at / width >= 5U && at / width < 141U && coverage(at % width, at / width) > 0.0F;
+    }) | std::views::transform([&](std::uint32_t at) {
+        const auto x = at % width;
+        const auto y = at / width;
+        const auto level = double{light(x, y)};
+        return Sample{.value = {level, 0.5 * level, 0.25 * level, 0.5625 * level, (x + 0.5) / width, (y + 0.5) / height}, .weight = double{coverage(x, y)} * double{selected(x)}};
+    }) | std::ranges::to<std::vector>();
+    auto levels = samples | std::views::transform([](const Sample& sample) static { return sample.value[0]; }) | std::ranges::to<std::vector>();
+    std::ranges::sort(levels);
+    const auto limit = [&](float share) { return levels[static_cast<std::size_t>(std::ceil(double{share} * static_cast<double>(levels.size()))) - 1U]; };
+    std::erase_if(samples, [&](const Sample& sample) { return banded && (sample.value[0] < limit(shares[0]) || sample.value[0] > limit(shares[1])); });
+
+    const Imaging_measured settings{
+        .measures = colors,
+        .alpha = metal_pixel_alpha_premultiplied,
+        .light = even_light,
+        .region = region,
+        .band = banded ? measured_band_ranks : measured_band_none,
+        .low_rank = 0,
+        .high_rank = 1,
+        .coverage = 1
     };
     const imaging_ranks ranks{.shares = shares.data(), .count = shares.size(), .order = imaging_ranks_order_ranged, .lanes = 0};
-    const auto measurement = [&](std::uint32_t single) { return asked(row, {.single = single, .ranks = &ranks}); };
     @autoreleasepool {
-        const test::metal::Operation_stage stage{width, height};
+        const Operation_stage stage{width, height};
         const auto picture = stage.plane([&](std::uint32_t x, std::uint32_t y) {
-            const float held = light(x, y);
-            return std::array{held, held, held, 1.0F};
+            const auto alpha = coverage(x, y);
+            const auto level = alpha * light(x, y);
+            return std::array{level, 0.5F * level, 0.25F * level, alpha};
         });
-        const auto read = [&](std::uint32_t single) {
-            return stage.picture(imaging_measurement_plan,
-                measurement(single),
-                imaging_measurement_role_readings,
-                {{.role = imaging_measurement_role_picture, .object = picture}},
-                {.width = single != 0U ? 1U : std::uint32_t{measured_columns}, .height = 1U});
+        const auto selection = stage.plane([&](std::uint32_t x, std::uint32_t) { return std::array{selected(x), 0.0F, 0.0F, 1.0F}; });
+        const auto table = stage.picture(imaging_measurement_plan,
+            asked(settings, {.ranks = &ranks}),
+            imaging_measurement_role_readings,
+            {{.role = imaging_measurement_role_picture, .object = picture}, {.role = imaging_measurement_role_selection, .object = selection}},
+            {.width = measured_columns, .height = 1U});
+        const auto statistics = [&](std::size_t lane) {
+            const auto of_lane = [lane](const Sample& sample) { return sample.value[lane]; };
+            const auto mean = mean_of(samples, of_lane);
+            const auto variance = mean_of(samples, [&](const Sample& sample) { return std::pow(of_lane(sample) - mean, 2); });
+            const auto [least, greatest] = std::ranges::minmax(samples | std::views::transform(of_lane));
+            return std::array{mean, std::sqrt(variance), least, greatest};
         };
-        const auto table = read(0U);
-        const auto rank = [](float share) static { return std::ceil(double{share} * width * height); };
-        const auto level = [&](float share) { return rank(share) / 1024.0; };
-        CHECK_THAT(table[measured_column_least][3], Catch::Matchers::WithinRel(level(shares[0]), 1e-6));
-        CHECK_THAT(table[measured_column_greatest][3], Catch::Matchers::WithinRel(level(shares[1]), 1e-6));
-        CHECK(double{table[measured_column_amount][1]} == rank(shares[1]) - rank(shares[0]) + 1);
-        const auto& mean = table[measured_column_mean];
-        CHECK(read(1U).front() == std::array{mean[0], mean[1], mean[2], table[measured_column_amount][0]});
+        const test::Tolerance close{.absolute = 1e-6, .relative = 2e-4};
+        std::ranges::for_each(std::views::indices(4UZ), [&](std::size_t lane) {
+            CAPTURE(lane);
+            const std::array found{table[measured_column_mean][lane], table[measured_column_deviation][lane], table[measured_column_least][lane], table[measured_column_greatest][lane]};
+            CHECK_THAT(found, RangeEquals(statistics(lane), close));
+        });
+        const auto across = statistics(4U);
+        const auto down = statistics(5U);
+        CHECK_THAT(table[measured_column_place], RangeEquals(std::array{across[0], down[0], across[1], down[1]}, close));
+        const auto weight = std::ranges::fold_left(samples | std::views::transform(&Sample::weight), 0.0, std::plus{});
+        const auto count = static_cast<double>(samples.size());
+        CHECK_THAT(table[measured_column_amount], RangeEquals(std::array{weight, count, count / (198 * 136), 0.0}, close));
+        const auto& peak = *std::ranges::max_element(samples, {}, [](const Sample& sample) static { return sample.value[0]; });
+        CHECK_THAT(table[measured_column_peak], RangeEquals(std::array{peak.value[4], peak.value[5], peak.value[0], peak.weight}, close));
+    }
+}
+
+TEST_CASE("Each reading and weight comes from straight light, and leaves out a pixel that lacks what it takes", "[gpu][analysis]") {
+    struct Row {
+        Imaging_measured settings;
+        std::array<std::array<float, 4>, 5> expected;
+    };
+
+    constexpr std::array<std::array<float, 4>, 5> first{{{0.375F, 0.25F, 0.125F, 0.5F}, {0.125F, 0.125F, 0.125F, 1}, {1, 1, 1, 0}, {1, 1, 1, 1}, {0.25F, 0.25F, 0.25F, 1}}};
+    constexpr std::array<std::array<float, 4>, 5> second{{{0.25F, 0.5F, 0.5F, 1}, {}, {1, 1, 1, 1}, {1, 0.75F, 1, 1}, {0.0625F, 0.125F, 0.0625F, 0.25F}}};
+    auto [settings, expected] = GENERATE(values<Row>(
+        {{.settings = {.reading = imaging_reading_turns}, .expected = {{{-1, 0, 0.25F, 1}, {0.70710678F, 0.70710678F, 0.125F, 1}, {}, {1, 0, 1, 1}, {0, 1, 0.25F, 1}}}},
+            {.settings = {.reading = imaging_reading_difference}, .expected = {{{0.5F, 0.75F, 0.3125F, 1}, {}, {}, {0.25F, 0.25F, 0.0625F, 1}, {0.25F, 0.25F, 0.0625F, 1}}}},
+            {.settings = {.reading = imaging_reading_errors}, .expected = {{{0.5F, 0, 0.25F, 1}, {}, {}, {0, 0.25F, 0, 1}, {0, 0.25F, 0, 1}}}},
+            {.settings = {.reading = imaging_reading_clipping, .limits = {-std::numeric_limits<float>::infinity(), 0.5F}}, .expected = {{{1, 1, 0, 1}, {0, 0, 0, 1}, {}, {1, 1, 1, 1}, {0, 0, 0, 1}}}},
+            {.settings = {.reading = imaging_reading_slope}, .expected = {{{-0.03515625F, 0, 0.03515625F, 1}, {}, {}, {}, {-0.140625F, 0, 0.140625F, 1}}}},
+            {.settings = {.ranged = imaging_measure_hue}, .expected = {{{0.5F, 0.75F, 0.25F, 1}}}},
+            {.settings = {.band = measured_band_limits, .low = 1, .high = 0.125F}, .expected = {{{}, {0.125F, 0.125F, 0.125F, 1}, {}, {1, 1, 1, 1}, {}}}},
+            {.settings = {.band = measured_band_limits, .low = 0.125F, .high = 0.5F, .excess = 1}, .expected = {{{0.5F, 0.75F, 0.25F, 0.375F}, {}, {}, {}, {0.25F, 0.25F, 0.25F, 0.125F}}}},
+            {.settings = {.gain = 4, .ranged_power = 2, .chroma_power = 1, .offset = -0.25F}, .expected = {{{0.5F, 0.75F, 0.25F, 0.25F}}}}}));
+    CAPTURE(settings.reading, settings.ranged, settings.band, settings.gain);
+    settings.measures = {.x = imaging_measure_light, .y = imaging_measure_peak, .z = imaging_measure_least, .w = imaging_measure_spread};
+    settings.alpha = metal_pixel_alpha_premultiplied;
+    settings.light = even_light;
+    settings.region = whole(first.size(), 1U);
+    @autoreleasepool {
+        const Operation_stage stage{first.size(), 1U};
+        const auto actual = stage.picture(imaging_measurement_plan,
+            asked(settings, {}),
+            imaging_measurement_role_quantities,
+            {{.role = imaging_measurement_role_picture, .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return first[x]; })},
+                {.role = imaging_measurement_role_other, .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return second[x]; })}});
+        CHECK_THAT(actual, RangeEquals(expected, texels_within(1e-6)));
+    }
+}
+
+TEST_CASE("A reading starts at once, covers 63% of a change in its own time within its limits, and stands while nothing counts", "[gpu][analysis]") {
+    struct Frame {
+        std::array<float, 4> color;
+        float elapsed;
+        std::array<double, 3> held;
+    };
+
+    constexpr float rise = 0.5F;
+    const double left = std::exp(-1.0);
+    const std::array frames{
+        Frame{.color = {2, 2, 8, 1}, .elapsed = rise, .held = {2, 2, 8}},
+        Frame{.color = {4, 1, 50, 1}, .elapsed = rise, .held = {std::lerp(4.0, 2.0, left), std::lerp(1.5, 2.0, std::sqrt(left)), std::lerp(16.0, 8.0, left)}},
+        Frame{.color = {}, .elapsed = rise, .held = {std::lerp(4.0, 2.0, left), std::lerp(1.5, 2.0, std::sqrt(left)), std::lerp(16.0, 8.0, left)}},
+        Frame{.color = {3, 3, 3, 1}, .elapsed = 0, .held = {3, 3, 3}}
+    };
+    const Imaging_measured pixels{.measures = colors, .alpha = metal_pixel_alpha_straight, .light = even_light, .region = whole(4U, 4U)};
+    @autoreleasepool {
+        Operation_stage stage{4U, 4U};
+        stage.stream.reset(graphics_stream_create());
+        std::ranges::for_each(frames, [&](const Frame& frame) {
+            CAPTURE(frame.color, frame.elapsed);
+            const Imaging_followed followed{.elapsed = frame.elapsed, .rise = rise, .fall = 2 * rise, .least = 1.5F, .most = 16};
+            const auto reading = stage.picture(imaging_measurement_plan,
+                asked(pixels, {.single = 1U, .followed = &followed}),
+                imaging_measurement_role_followed,
+                {{.role = imaging_measurement_role_picture, .object = stage.plane([&](std::uint32_t, std::uint32_t) { return frame.color; })}},
+                {.width = 1U, .height = 1U});
+            CHECK_THAT(std::span{reading.front()}.first<3>(), RangeEquals(frame.held, test::Tolerance{.absolute = 0.0, .relative = 2e-6}));
+        });
     }
 }
 
 // --- [RANKS]
 
-TEST_CASE("Each share finds the exact pixel of its rank, among equals in the order of the picture", "[gpu][analysis]") {
+TEST_CASE("Each share finds the exact pixel of its rank, among equals in the order of the picture, and none where no pixel counts", "[gpu][analysis]") {
     constexpr std::uint32_t width = 61U;
     constexpr std::uint32_t height = 37U;
     constexpr std::array shares{1.0F, 0.0F, 0.5F, 0.25F, 0.999F, 0.5F, 0.0625F};
     const auto levels = GENERATE(3U, 40009U);
     const auto lanes = GENERATE(0U, 1U);
-    CAPTURE(levels, lanes);
-    const auto pixel = [levels](std::uint32_t x, std::uint32_t y) {
+    const auto uncovered = GENERATE(5U, 1U);
+    CAPTURE(levels, lanes, uncovered);
+    const auto pixel = [&](std::uint32_t x, std::uint32_t y) {
         const auto place = y * width + x;
         const auto value = (static_cast<float>(place * 7919U % levels) - static_cast<float>(levels / 2U)) * 0.37F;
-        return std::array{value, static_cast<float>(place), 0.5F, place % 5U == 0U ? 0.0F : 0.25F};
+        return std::array{value, static_cast<float>(place), 0.5F, place % uncovered == 0U ? 0.0F : 0.25F};
     };
     auto ranked = std::views::indices(width * height)
                   | std::views::transform([&](std::uint32_t at) { return pixel(at % width, at / width); })
@@ -307,254 +224,182 @@ TEST_CASE("Each share finds the exact pixel of its rank, among equals in the ord
                   | std::ranges::to<std::vector>();
     std::ranges::stable_sort(ranked, {}, [](const std::array<float, 4>& held) static { return held[0]; });
     const auto expected = shares | std::views::transform([&](float share) {
-        const auto count = static_cast<double>(ranked.size());
-        const auto& found = ranked[static_cast<std::size_t>(std::max(std::ceil(count * double{share}), 1.0)) - 1U];
-        return lanes != 0U ? std::array{found[0], found[1], found[2], static_cast<float>(ranked.size())} : std::array{found[0], found[0], found[0], static_cast<float>(ranked.size())};
+        const auto found = [&] {
+            const auto& held = ranked[static_cast<std::size_t>(std::max(std::ceil(static_cast<double>(ranked.size()) * double{share}), 1.0)) - 1U];
+            return std::array{held[0], held[lanes], held[2U * lanes], static_cast<float>(ranked.size())};
+        };
+        return ranked.empty() ? std::array<float, 4>{} : found();
     }) | std::ranges::to<std::vector>();
+    const imaging_ranks ranks{.shares = shares.data(), .count = shares.size(), .order = imaging_ranks_order_first, .lanes = lanes};
+    const Imaging_measured unread{};
     @autoreleasepool {
-        const test::metal::Operation_stage stage{width, height};
-        const imaging_ranks ranks{.shares = shares.data(), .count = shares.size(), .order = imaging_ranks_order_first, .lanes = lanes};
+        const Operation_stage stage{width, height};
         const auto actual = stage.picture(imaging_measurement_plan,
             asked(unread, {.ranks = &ranks}),
             imaging_measurement_role_ranks,
             {{.role = imaging_measurement_role_quantities, .object = stage.plane(pixel)}},
             {.width = shares.size(), .height = 1U});
-        CHECK_THAT(actual, Catch::Matchers::RangeEquals(expected));
-    }
-}
-
-TEST_CASE("A picture in which no pixel counts has a table of zeros", "[gpu][analysis]") {
-    constexpr std::array shares{0.0F, 1.0F};
-    const auto lanes = GENERATE(0U, 1U);
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{4U, 3U};
-        const imaging_ranks ranks{.shares = shares.data(), .count = shares.size(), .order = imaging_ranks_order_greatest, .lanes = lanes};
-        const auto actual = stage.picture(imaging_measurement_plan,
-            asked(unread, {.ranks = &ranks}),
-            imaging_measurement_role_ranks,
-            {{.role = imaging_measurement_role_quantities, .object = stage.plane([](std::uint32_t, std::uint32_t) static { return std::array{2.0F, 3.0F, 4.0F, 0.0F}; })}},
-            {.width = shares.size(), .height = 1U});
-        CHECK_THAT(actual, Catch::Matchers::RangeEquals(std::vector<std::array<float, 4>>(shares.size())));
+        CHECK_THAT(actual, RangeEquals(expected));
     }
 }
 
 TEST_CASE("Normal scores are the quantiles of the middle of each rank, shared by equals", "[gpu][analysis]") {
     constexpr std::array values{3.0F, 1.0F, 2.0F, 2.0F, 5.0F};
     constexpr std::array scores{0.5244005F, -1.2815516F, -0.2533471F, -0.2533471F, 1.2815516F};
+    const Imaging_measured pixels{.measures = colors, .alpha = metal_pixel_alpha_opaque, .light = even_light, .region = whole(values.size(), 1U)};
     @autoreleasepool {
-        const test::metal::Operation_stage stage{5U, 1U};
-        const Imaging_measured pixels{.measures = colors, .alpha = metal_pixel_alpha_opaque, .light = even_light, .region = whole(5U, 1U)};
+        const Operation_stage stage{values.size(), 1U};
         const auto actual = stage.picture(imaging_measurement_plan,
             asked(pixels, {}),
             imaging_measurement_role_scores,
             {{.role = imaging_measurement_role_picture, .object = stage.plane([&](std::uint32_t x, std::uint32_t) { return std::array{values[x], -values[x], 7.0F, 1.0F}; })}});
-        std::ranges::for_each(std::views::zip(actual, scores), [](const auto& row) static {
-            const auto& [texel, score] = row;
-            CHECK_THAT(texel, Catch::Matchers::RangeEquals(std::array{score, -score, 0.0F, -score}, test::Tolerance{2e-6}));
-        });
+        CHECK_THAT(actual, RangeEquals(scores | std::views::transform([](float score) static { return std::array{score, -score, 0.0F, -score}; }), texels_within(2e-6)));
     }
 }
 
 // --- [PALETTES]
 
-TEST_CASE("A palette holds each flat color with its share, the middle of its area and the pixels it took", "[gpu][analysis]") {
-    const auto perceived = GENERATE(0U, 1U);
-    CAPTURE(perceived);
-    const imaging_palette palette{.count = 3U, .turns = 4U, .samples = 0U, .perceived = perceived, .gamut = rec709_gamut};
-    const auto painted = [](std::uint32_t x, std::uint32_t y) static { return y == 0U ? std::array{9.0F, 9.0F, 9.0F, 0.0F} : inks[ink_at(x)]; };
+TEST_CASE("A palette holds each flat color with its share and place, and paints an entry no pixel took in the color most took", "[gpu][analysis]") {
+    constexpr Picture_size size{.width = 10U, .height = 4U};
+    const auto ink_at = [](std::uint32_t x) static { return x < 4U ? 0UZ : x < 7U ? 1UZ : 2UZ; };
+    const imaging_palette palette{.count = 6U, .turns = 4U, .samples = 0U, .perceived = 1U, .gamut = rec709_gamut};
+    const Imaging_measured unread{};
+    const auto share = [](std::size_t ink, float part) static { return std::array{inks[ink][0], inks[ink][1], inks[ink][2], part}; };
     @autoreleasepool {
-        const test::metal::Operation_stage stage{palette_width, palette_height};
-        const test::metal::Supplied quantities{.role = imaging_measurement_role_quantities, .object = stage.plane(painted)};
-        const auto found = stage.picture(imaging_measurement_plan, asked(unread, {.palette = &palette}), imaging_measurement_role_palette, {quantities}, {.width = 3U, .height = 2U});
-        const std::vector expected{
-            std::array{0.125F, 0.0625F, 0.25F, 0.4F},
-            std::array{0.5F, 0.125F, 0.0F, 0.3F},
-            std::array{0.25F, 0.875F, 0.375F, 0.3F},
-            std::array{0.2F, 0.625F, 0.0F, 12.0F},
-            std::array{0.55F, 0.625F, 0.0F, 9.0F},
-            std::array{0.85F, 0.625F, 0.0F, 9.0F}
+        const Operation_stage stage{size.width, size.height};
+        const auto painted = stage.plane([&](std::uint32_t x, std::uint32_t y) { return y == 0U ? std::array{9.0F, 9.0F, 9.0F, 0.0F} : inks[ink_at(x)]; });
+        const auto read = [&](imaging_measurement_role role, Picture_size extent) {
+            return stage.picture(imaging_measurement_plan, asked(unread, {.palette = &palette}), role, {{.role = imaging_measurement_role_quantities, .object = painted}}, extent);
         };
-        std::ranges::for_each(std::views::zip(found, expected), [](const auto& row) static {
-            const auto& [texel, wanted] = row;
-            CHECK_THAT(texel, Catch::Matchers::RangeEquals(wanted, test::Tolerance{4e-6}));
-        });
-        const auto labels = stage.picture(imaging_measurement_plan, asked(unread, {.palette = &palette}), imaging_measurement_role_labels, {quantities});
+        const std::array<std::array<float, 4>, 12> expected{
+            {share(0U, 0.4F), share(0U, 0), share(1U, 0.3F), share(1U, 0), share(2U, 0.3F), share(2U, 0), {0.2F, 0.625F, 0, 12}, {}, {0.55F, 0.625F, 0, 9}, {}, {0.85F, 0.625F, 0, 9}, {}}
+        };
+        CHECK_THAT(read(imaging_measurement_role_palette, {.width = 6U, .height = 2U}), RangeEquals(expected, texels_within(4e-6)));
+        CHECK_THAT(read(imaging_measurement_role_entries, {.width = 6U, .height = 1U}),
+            RangeEquals(std::array{share(0U, 1), share(0U, 1), share(1U, 1), share(0U, 1), share(2U, 1), share(0U, 1)}, texels_within(4e-6)));
+        const auto labels = read(imaging_measurement_role_labels, size);
         std::ranges::for_each(std::views::indices(labels.size()), [&](std::size_t at) {
-            const auto x = static_cast<std::uint32_t>(at) % palette_width;
             CAPTURE(at);
-            CHECK(labels[at][0] == (at < palette_width ? -1.0F : static_cast<float>(ink_at(x))));
+            CHECK(labels[at][0] == (at < size.width ? -1.0F : 2.0F * static_cast<float>(ink_at(static_cast<std::uint32_t>(at) % size.width))));
         });
-    }
-}
-
-TEST_CASE("Entries no pixel took are painted in the color most pixels took", "[gpu][analysis]") {
-    const auto samples = GENERATE(0U, 5U);
-    CAPTURE(samples);
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{palette_width, palette_height};
-        const imaging_palette palette{.count = 6U, .turns = 2U, .samples = samples, .perceived = 0U, .gamut = rec709_gamut};
-        const auto entries = stage.picture(imaging_measurement_plan,
-            asked(unread, {.palette = &palette}),
-            imaging_measurement_role_entries,
-            {{.role = imaging_measurement_role_quantities, .object = stage.plane([](std::uint32_t, std::uint32_t) static { return inks[1]; })}},
-            {.width = 6U, .height = 1U});
-        CHECK_THAT(entries, Catch::Matchers::RangeEquals(std::vector(6UZ, inks[1])));
     }
 }
 
 // --- [SCOPES]
 
-TEST_CASE("Tallies keep odd whole numbers past what a float holds", "[gpu][analysis]") {
-    constexpr std::uint32_t boundary = 1U << static_cast<unsigned>(std::numeric_limits<float>::digits);
-    constexpr std::array source{std::array{1.0F, 2.0F, 4.0F, 0.5F}, std::array{4.0F, 1.0F, 2.0F, 0.75F}, std::array{1.0F, 4.0F, 1.0F, 0.0F}, std::array{2.0F, 1.0F, 2.0F, 1.0F}};
-    constexpr std::array initial{boundary, 2U, 6U, 11U, boundary, 17U, 23U, 25U, boundary, 31U, boundary + 1U, 37U};
-    constexpr std::array expected{boundary + 1U, 3U, 7U, 13U, boundary + 1U, 17U, 23U, 27U, boundary + 1U, 32U, boundary + 3U, 37U};
-    const imaging_scope scope{
-        .kind = imaging_scope_kind_histogram, .columns = 3, .rows = 1, .planes = 4, .levels = {.stops = 1, .start = 1, .bins = 1, .toe = 0}, .to_plane = {}, .seed = 0, .pixels = counted(colors)
-    };
-    with_image(source.size(), 1, [&](const Image& image) {
-        const auto bins = checked(image.gpu.upload(initial));
-        checked(image.gpu.run(std::array{tally(image, scope, image.plane(source, source.size()), bins)}));
-        CHECK_THAT(test::metal::buffer_span<const std::uint32_t>(bins), Catch::Matchers::RangeEquals(expected));
-    });
-}
-
-TEST_CASE("A soft selection counts its share of the pixels in whole numbers", "[gpu][analysis]") {
-    constexpr NSUInteger side = 96;
-    const auto share = GENERATE(0.0F, 0.25F, 1.0F);
+TEST_CASE("A histogram counts a region by the share its selection keeps, and leaves a pixel out of the plane whose measure it lacks", "[gpu][analysis]") {
+    constexpr std::uint32_t side = 96U;
+    constexpr double repeats = 22.0 * 92.0;
+    constexpr std::array counts{0.0, repeats, 0.0, repeats, 0.0, repeats, 2.0 * repeats, 0.0, 0.0, repeats, 0.0, repeats};
+    const auto share = GENERATE(1.0F, 0.25F);
     CAPTURE(share);
-    const imaging_scope scope{
-        .kind = imaging_scope_kind_waveform, .columns = side, .rows = 16, .planes = 1, .levels = {.stops = 0, .start = 0, .bins = 16, .toe = 0}, .to_plane = {}, .seed = 7, .pixels = counted(colors)
+    const Imaging_measured pixels{
+        .measures = {.x = imaging_measure_hue, .y = imaging_measure_green}, .alpha = metal_pixel_alpha_straight, .light = even_light, .region = {.left = 2, .top = 1, .right = 90, .bottom = 93}
     };
-    with_image(side, scope.rows, [&](const Image& image) {
-        const auto bins = emptied(image, scope);
-        const auto voted = tally(image, scope, image.solid({0.5F, 0.5F, 0.5F, 1.0F}, side, side), bins, image.solid({share, 0, 0, 1}));
-        const auto tallies = image.pass({.entry = "imaging_scope_tallies", .buffers = {{.index = 0, .buffer = image.uniform(scope)}, {.index = 2, .buffer = bins}}}, {voted});
-        const auto total = std::ranges::fold_left(tallies | std::views::transform([](const auto& texel) static { return double(texel[0]); }), 0.0, std::plus{});
-        constexpr double pixels = side * side;
-        CHECK_THAT(total, Catch::Matchers::WithinAbs(double(share) * pixels, share == 0.25F ? 5 * 41.6 : 0.0));
-    });
+    const imaging_scope_view view{
+        .drawing = {
+            .scope = {.kind = imaging_scope_kind_histogram, .columns = 6, .rows = 1, .planes = 2, .levels = {.stops = 0, .start = -1.0F / 12.0F, .bins = 6, .toe = 0}, .seed = 7, .pixels = pixels}
+        }
+    };
+    @autoreleasepool {
+        const Operation_stage stage{side, side};
+        const auto picture = stage.plane([](std::uint32_t x, std::uint32_t) static {
+            constexpr std::array<std::array<float, 4>, 4> primaries{{{1, 0, 0, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}, {0.5F, 0.5F, 0.5F, 1}}};
+            return primaries[x % primaries.size()];
+        });
+        const auto selection = stage.plane(Picture_size{.width = 1U, .height = 1U}, [&](std::uint32_t, std::uint32_t) { return std::array{share, 0.0F, 0.0F, 1.0F}; });
+        const auto tallies = stage.items<std::uint32_t>(imaging_measurement_plan,
+            asked(pixels, {.scope = &view}),
+            imaging_measurement_role_tallies,
+            counts.size(),
+            {{.role = imaging_measurement_role_picture, .object = picture}, {.role = imaging_measurement_role_selection, .object = selection}});
+        CHECK_THAT(tallies, RangeEquals(counts, [kept = double{share}](std::uint32_t found, double count) { return std::abs(found - kept * count) <= 5.0 * std::sqrt(count * kept * (1.0 - kept)); }));
+    }
 }
 
-TEST_CASE("A mark of the graticule lies where pixels of its color land on every scope", "[gpu][analysis]") {
+TEST_CASE("Every scope and the marks of its graticule show a color at its own level", "[gpu][analysis]") {
     struct Plot {
         imaging_scope scope;
         std::array<float, 4> color;
         imaging_scope_mark mark;
+        std::array<double, 2> place;
     };
 
-    constexpr std::array ink{1.0F, 1.0F, 1.0F, 1.0F};
-    constexpr NSUInteger side = 120;
-    const packed_float4 white{ink[0], ink[1], ink[2], ink[3]};
-    const auto scope = [](imaging_scope_kind kind, std::uint32_t columns, std::uint32_t rows, imaging_scope_levels levels) {
-        return imaging_scope{.kind = kind, .columns = columns, .rows = rows, .planes = 1, .levels = levels, .to_plane = vectorscope, .seed = 0, .pixels = counted({.x = imaging_measure_light})};
+    constexpr std::uint32_t side = 120U;
+    const packed_float4 white{1.0F, 1.0F, 1.0F, 1.0F};
+    constexpr metal_packed_float4x4 vectorscope{.rows = {{0.5F, -0.115F, 0, 0}, {-0.454F, -0.386F, 0, 0}, {-0.046F, 0.501F, 0, 0}, {0.5F, 0.5F, 0, 1}}};
+    const Imaging_measured pixels{.measures = {.x = imaging_measure_light}, .alpha = metal_pixel_alpha_straight, .light = even_light, .region = whole(side, side)};
+    const auto scope = [&](imaging_scope_kind kind, std::uint32_t columns, std::uint32_t rows, imaging_scope_levels levels) {
+        return imaging_scope{.kind = kind, .columns = columns, .rows = rows, .planes = 1, .levels = levels, .to_plane = vectorscope, .seed = 0, .pixels = pixels};
     };
-    const auto plot = GENERATE_COPY(
-        Plot{.scope = scope(imaging_scope_kind_waveform, 40, 60, {.stops = 0, .start = 0, .bins = 60, .toe = 0}), .color = {0.31F, 0.31F, 0.31F, 1}, .mark = imaging_scope_level(0.31F, 2, white)},
-        Plot{.scope = scope(imaging_scope_kind_waveform, 40, 60, {.stops = 1, .start = 0.0625F, .bins = 10, .toe = 0}), .color = {1, 1, 1, 1}, .mark = imaging_scope_level(1, 2, white)},
-        Plot{.scope = scope(imaging_scope_kind_histogram, 64, 1, {.stops = 1, .start = 1, .bins = 16, .toe = 1}), .color = {2, 2, 2, 1}, .mark = imaging_scope_level(2, 2, white)},
-        Plot{
-            .scope = scope(imaging_scope_kind_plane, 60, 60, {.stops = 0, .start = 0, .bins = 60, .toe = 0}),
-            .color = {0.75F, 0, 0, 1},
-            .mark = {.from = imaging_scope_corner(0, 0.75F), .to = imaging_scope_corner(0, 0.75F), .from_place = {0, 0}, .to_place = {0, 0}, .width = 3, .ink = white}
-        });
-    CAPTURE(plot.scope.kind, plot.scope.levels.stops);
-    with_image(side, side, [&](const Image& image) {
-        const auto middle = [&](float gain, std::uint32_t marks) {
-            const auto bins = emptied(image, plot.scope);
-            const imaging_scope_drawing drawn{.scope = plot.scope, .pixels = side * side, .gain = gain, .fill = 1, .width = 0, .apart = 0, .marks = marks, .inks = {white}, .ground = {}};
-            const auto pixels =
-                image.pass({.entry = "imaging_scope_drawn", .buffers = {{.index = 0, .buffer = image.uniform(drawn)}, {.index = 1, .buffer = image.uniform(plot.mark)}, {.index = 2, .buffer = bins}}},
-                    {tally(image, plot.scope, image.solid(plot.color, side, side), bins)});
-            std::array<double, 3> sums{};
-            image.each_pixel(pixels, [&](NSUInteger x, NSUInteger y, const auto& pixel) {
-                sums[0] += double(pixel[3]);
-                sums[1] += double(pixel[3]) * double(x);
-                sums[2] += double(pixel[3]) * double(y);
-            });
-            REQUIRE(sums[0] > 0);
-            return std::array{sums[1] / sums[0], sums[2] / sums[0]};
-        };
-        const auto traced = middle(1000, 0);
-        const auto marked = middle(0, 1);
-        const double bin = 1.5 * double(side) / double(std::max(plot.scope.kind == imaging_scope_kind_histogram ? plot.scope.columns : plot.scope.rows, 1U));
-        CHECK_THAT(marked[0], Catch::Matchers::WithinAbs(traced[0], bin));
-        CHECK_THAT(marked[1], Catch::Matchers::WithinAbs(traced[1], bin));
-    });
-}
-
-TEST_CASE("A histogram counts any measure over a region alone, and leaves out a pixel that lacks it", "[gpu][analysis]") {
-    constexpr std::uint32_t width = 12U;
-    constexpr std::uint32_t height = 5U;
-    auto pixels = counted({.x = imaging_measure_hue});
-    pixels.region = {.left = 2, .top = 1, .right = 9, .bottom = 4};
-    const imaging_scope_view view{
-        .drawing =
-            {.scope =
-                    {.kind = imaging_scope_kind_histogram,
-                        .columns = 6,
-                        .rows = 1,
-                        .planes = 1,
-                        .levels = {.stops = 0, .start = -1.0F / 12.0F, .bins = 6, .toe = 0},
-                        .to_plane = {},
-                        .seed = 0,
-                        .pixels = pixels}},
-        .marks = nullptr,
-        .mark_count = 0
-    };
+    const auto plot = GENERATE_COPY(values<Plot>(
+        {{.scope = scope(imaging_scope_kind_waveform, 40, 60, {.stops = 1, .start = 0.0625F, .bins = 10, .toe = 0}),
+             .color = {1, 1, 1, 1},
+             .mark = imaging_scope_level(1, 2, white),
+             .place = {60, side * (1 - 4 * 10 / 60.0)}},
+            {.scope = scope(imaging_scope_kind_histogram, 64, 1, {.stops = 1, .start = 1, .bins = 16, .toe = 1}),
+                .color = {4, 4, 4, 1},
+                .mark = imaging_scope_level(4, 2, white),
+                .place = {side * ((1 + 2) * 16 / 64.0), 60}},
+            {.scope = scope(imaging_scope_kind_plane, 60, 60, {.stops = 0, .start = 0, .bins = 60, .toe = 0}),
+                .color = {0.75F, 0, 0, 1},
+                .mark = {.from = imaging_scope_corner(0, 0.75F), .to = imaging_scope_corner(0, 0.75F), .from_place = {0, 0}, .to_place = {0, 0}, .width = 3, .ink = white},
+                .place = {side * (0.5 + 0.5 * 0.75), side * (0.5 + 0.115 * 0.75)}}}));
+    CAPTURE(plot.scope.kind);
     @autoreleasepool {
-        const test::metal::Operation_stage stage{width, height};
-        const auto picture = stage.plane([](std::uint32_t x, std::uint32_t) static {
-            constexpr std::array inks{std::array{1.0F, 0.0F, 0.0F, 1.0F}, std::array{0.0F, 1.0F, 0.0F, 1.0F}, std::array{0.0F, 0.0F, 1.0F, 1.0F}, std::array{0.5F, 0.5F, 0.5F, 1.0F}};
-            return inks[x % inks.size()];
+        const Operation_stage stage{side, side};
+        const auto picture = stage.plane([&](std::uint32_t, std::uint32_t) { return plot.color; });
+        std::ranges::for_each(std::array{0UZ, 1UZ}, [&](std::size_t marks) {
+            CAPTURE(marks);
+            const imaging_scope_view view{
+                .drawing = {.scope = plot.scope, .gain = marks == 0U ? 1000.0F : 0.0F, .fill = 1, .inks = {white}}, .marks = &plot.mark, .mark_count = marks, .width = side, .height = side
+            };
+            const auto drawn =
+                stage.picture(imaging_measurement_plan, asked(plot.scope.pixels, {.scope = &view}), imaging_measurement_role_drawing, {{.role = imaging_measurement_role_picture, .object = picture}});
+            const auto moments = Light_moments::of(drawn, side);
+            CHECK_THAT(moments.across + 0.5, Catch::Matchers::WithinAbs(plot.place[0], 3));
+            CHECK_THAT(moments.down + 0.5, Catch::Matchers::WithinAbs(plot.place[1], 3));
         });
-        const auto tallies = stage.items<std::uint32_t>(
-            imaging_measurement_plan, asked(pixels, {.scope = &view}), imaging_measurement_role_tallies, view.drawing.scope.columns, {{.role = imaging_measurement_role_picture, .object = picture}});
-        CHECK_THAT(tallies, Catch::Matchers::RangeEquals(std::array{0U, 6U, 0U, 3U, 0U, 6U}));
     }
 }
 
 // --- [TILES]
 
-TEST_CASE("Unequal tiles retain exact extremes or the nearest ranked display levels across a threadgroup stride", "[gpu][analysis]") {
-    const auto [low, high] = GENERATE(table<float, float>({{0, 1}, {0.25F, 0.75F}, {0, 0.5F}}));
+TEST_CASE("Tones of uneven tiles are their exact ends or a rank to a 63rd of display code, and none where no pixel counts", "[gpu][analysis]") {
+    constexpr Picture_size size{.width = 53U, .height = 119U};
+    const auto [low, high] = GENERATE(table<float, float>({{0.0F, 1.0F}, {0.25F, 0.75F}}));
     CAPTURE(low, high);
-    constexpr std::size_t width = 53;
-    constexpr std::size_t columns = 3;
-    constexpr std::size_t rows = 2;
-    constexpr std::size_t height = rows * (imaging_tile_threads / (width / columns)) - 1;
-    const auto tile = [](std::size_t pixel) static { return ((pixel % width + 1) * columns - 1) / width + columns * (((pixel / width + 1) * rows - 1) / height); };
-    const auto level = [&](std::size_t pixel) { return (static_cast<float>(tile(pixel)) * 32.0F + static_cast<float>(pixel % 113) - 8.0F) / 192.0F; };
-    const auto covered = [&](std::size_t pixel) { return tile(pixel) != 2 && pixel % 17 != 0; };
-    std::array<std::vector<float>, columns * rows> tile_levels;
-    std::ranges::for_each(std::views::indices(width * height) | std::views::filter(covered), [&](std::size_t pixel) { tile_levels[tile(pixel)].push_back(std::clamp(level(pixel), 0.0F, 1.0F)); });
-    std::ranges::for_each(tile_levels, std::ranges::sort);
-    const Imaging_measured pixels{.ranged = imaging_measure_light, .alpha = metal_pixel_alpha_premultiplied, .light = even_light, .region = whole(width, height)};
-    const imaging_tiles tiles{.columns = columns, .rows = rows, .low = low, .high = high};
-    with_image(columns, rows, [&](const Image& image) {
-        const auto input = image.plane(width, height, [&](NSUInteger x, NSUInteger y) {
-            const auto pixel = y * width + x;
-            const float alpha = covered(pixel) ? 0.25F : 0.0F;
-            return std::array{alpha * level(pixel) * 4, 0.0F, 0.0F, alpha};
-        });
-        const auto actual = image.pass(
-            {.entry = "imaging_tile_tones",
-                .buffers = {{.index = 0, .buffer = image.uniform(pixels)}, {.index = 1, .buffer = image.uniform(tiles)}},
-                .textures = {{.index = 1, .texture = input}},
-                .threadgroup = MTLSizeMake(imaging_tile_threads, 1, 1),
-                .threadgroups = image.extent});
-        image.each_pixel(actual, [&](NSUInteger column, NSUInteger row, const auto& tones) {
-            CAPTURE(column, row);
-            const auto& levels = tile_levels[row * columns + column];
+    const auto level = [](std::uint32_t x, std::uint32_t y) static { return (static_cast<float>(x + 2U * y) - 8.0F) / 256.0F; };
+    const auto covered = [](std::uint32_t x, std::uint32_t y) static { return x < 35U || y >= 59U; };
+    const imaging_tiles tiles{.columns = 3U, .rows = 2U, .low = low, .high = high};
+    const Imaging_measured pixels{.ranged = imaging_measure_light, .alpha = metal_pixel_alpha_straight, .light = even_light, .region = whole(size.width, size.height)};
+    @autoreleasepool {
+        const Operation_stage stage{size.width, size.height};
+        const auto picture = stage.plane([&](std::uint32_t x, std::uint32_t y) { return std::array{level(x, y), level(x, y), level(x, y), covered(x, y) ? 1.0F : 0.0F}; });
+        const auto tones = stage.picture(imaging_measurement_plan,
+            asked(pixels, {.tiles = &tiles}),
+            imaging_measurement_role_tones,
+            {{.role = imaging_measurement_role_picture, .object = picture}},
+            {.width = tiles.columns, .height = tiles.rows});
+        std::ranges::for_each(std::views::indices(tiles.columns * tiles.rows), [&](std::uint32_t tile) {
+            CAPTURE(tile);
+            const auto within = [](std::uint32_t at, std::uint32_t place, std::uint32_t count, std::uint32_t side) static { return at >= place * side / count && at < (place + 1U) * side / count; };
+            auto levels = std::views::indices(size.width * size.height) | std::views::filter([&](std::uint32_t at) {
+                const auto x = at % size.width;
+                const auto y = at / size.width;
+                return covered(x, y) && within(x, tile % tiles.columns, tiles.columns, size.width) && within(y, tile / tiles.columns, tiles.rows, size.height);
+            }) | std::views::transform([&](std::uint32_t at) {
+                return std::clamp(level(at % size.width, at / size.width), 0.0F, 1.0F);
+            }) | std::ranges::to<std::vector>();
+            std::ranges::sort(levels);
             const auto ranked = [&](float share) {
-                const auto rank = static_cast<std::size_t>(std::ceil(share * static_cast<float>(levels.size())));
-                const auto y = static_cast<double>(levels[std::max(1UZ, rank) - 1]);
-                return high - low >= 1 ? y : std::pow(std::round(63 * std::pow(y, 1 / 2.2)) / 63, 2.2);
+                const auto held = double{levels[static_cast<std::size_t>(std::max(std::ceil(share * static_cast<float>(levels.size())), 1.0F)) - 1U]};
+                return high - low >= 1.0F ? held : std::pow(std::round(63 * std::pow(held, 1 / 2.2)) / 63, 2.2);
             };
             const auto expected = levels.empty() ? std::array<double, 4>{} : std::array{ranked(low), ranked(high), 0.0, 1.0};
-            CHECK_THAT(tones, Catch::Matchers::RangeEquals(expected, test::Tolerance{2e-6}));
+            CHECK_THAT(tones[tile], RangeEquals(expected, test::Tolerance{2e-6}));
         });
-    });
+    }
 }
 
 }

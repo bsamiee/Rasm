@@ -22,7 +22,6 @@ Tags:
     - { Name: Pyramid_reading, EnumKind: CFClosedEnum }
     - { Name: Channel_source_code, EnumKind: CFClosedEnum }
     - { Name: Lut_interpolation_code, EnumKind: CFClosedEnum }
-    - { Name: Color_planes_limit, EnumKind: CFClosedEnum }
     - { Name: Dither_tile, EnumKind: CFClosedEnum }
     - { Name: Palette_limit, EnumKind: CFClosedEnum }
     - { Name: Threshold_code, EnumKind: CFClosedEnum }
@@ -30,7 +29,6 @@ Tags:
     - { Name: film_stage_code, EnumKind: CFClosedEnum }
     - { Name: film_image_code, EnumKind: CFClosedEnum }
     - { Name: film_light_code, EnumKind: CFClosedEnum }
-    - { Name: film_evidence_code, EnumKind: CFClosedEnum }
     - { Name: Film_damage_limit, EnumKind: CFClosedEnum }
     - { Name: film_mark_code, EnumKind: CFClosedEnum }
     - { Name: film_place_code, EnumKind: CFClosedEnum }
@@ -40,7 +38,6 @@ Tags:
     - { Name: Video_scan_mode, EnumKind: CFClosedEnum }
     - { Name: Video_drive, EnumKind: CFClosedEnum }
     - { Name: Gradient_kind_code, EnumKind: CFClosedEnum }
-    - { Name: imaging_ornament_color, EnumKind: CFClosedEnum }
     - { Name: Noise_mask_domain_code, EnumKind: CFClosedEnum }
     - { Name: Noise_mask_limit, EnumKind: CFClosedEnum }
     - { Name: Transport_code, EnumKind: CFClosedEnum }

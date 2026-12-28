@@ -68,7 +68,7 @@ static_assert(sizeof(material_preference) == 56U && sizeof(material_line_source)
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/noise.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/location.h"
 
@@ -98,8 +98,7 @@ struct Front_ground {
     Dual<2> rate;
     material_guide starts;
     Surface_location at;
-    float2 waves;
-    float2 period;
+    float3 waves;
     float span;
 
     auto started() const -> float { return starts.stated() ? metal::saturate(starts(at).value) : 1.0F; }
@@ -123,25 +122,9 @@ static inline auto height_over(const Surface_state held, const float foot) -> Du
     return {around.contact_height < FLT_MAX ? around.contact_height : foot - metal::dot(held.site.point, gravity), -held.site.differential(gravity)};
 }
 
-[[gnu::always_inline]] static inline auto ground_noise(const Surface_location at, const float2 period, const float2 wavelength, const float hurst, const uint seed, const float octaves = 12.0F)
-    -> Dual<2> {
-    const float2 longest = metal::max(wavelength, finest_relief);
-    const float shortest = metal::max(metal::min(longest.x, longest.y) * metal::exp2(1.0F - octaves), finest_relief);
-    const auto level = [&] {
-        const float keep = metal::exp2(-hurst);
-        const float detail = metal::log2(metal::min(longest.x, longest.y) / shortest);
-        const metal::float2x2 pixel(at.dx.xy, at.dy.xy);
-        const Lattice_repeat grid = Lattice_repeat::fitted(period, longest);
-        const auto wave = fbm(seed, metal_octaves_parameters{.detail = detail, .roughness = keep, .lacunarity = 2.0F}).tiled(int2(grid.count)).scaled(1.0F / grid.pitch);
-        return wave(at.point.xy, pixel).pulled_back(pixel);
-    };
-    const auto solid = [&] { return self_affine(at, float3(metal::sqrt(longest.x * longest.y)), hurst, seed, shortest).height; };
-    return lies_flat(at) ? level() : solid();
-}
-
 inline auto Front_ground::strayed(const int size) const -> Dual<2> {
     const float scale = metal::ldexp(1.0F, -size);
-    const auto noise = [&] { return ground_noise(at, period, waves * scale, growth_hurst, branch(field.seed, 18U + uint(size))).without_unresolved_variance(); };
+    const auto noise = [&] { return rough(at, waves * scale, growth_hurst, branch(field.seed, 18U + uint(size))).without_unresolved_variance(); };
     return field.sites.raggedness > 0.0F ? noise() * (field.sites.raggedness * span * scale) : Dual<2>();
 }
 
@@ -183,7 +166,7 @@ static inline auto slope_field(const Surface_location at, const Dual<2> relief) 
                          + (metal::any(float3(preference.facing) != 0.0F) ? facing() : Dual<2>());
     const Dual<2> thriving = exp(max(min(pull, strongest), -strongest)) * vigor;
     const Dual<2> rate = preference.least > 0.0F ? max(thriving - preference.least, thriving * FLT_EPSILON) : thriving;
-    const auto clustered = [&] { return exp(ground_noise(held.site, held.period.length, preference.cluster, growth_hurst, seed).without_unresolved_variance() * preference.clustering); };
+    const auto clustered = [&] { return exp(rough(held.site, patch_wavelength * preference.cluster, growth_hurst, seed).without_unresolved_variance() * preference.clustering); };
     return preference.clustering * preference.cluster > 0.0F ? rate * clustered() : rate;
 }
 
@@ -194,17 +177,16 @@ inline auto material_fronts::within(const nucleation_sites others, const uint in
 }
 
 [[gnu::always_inline]] inline auto material_fronts::drawn(const Surface_state held, const Dual<2> vigor) const -> Front_ground {
-    const float2 period = held.period.length;
     const Ground_frame frame = Ground_frame::of(held);
-    const Nucleation field = Nucleation::laid(sites, seed, along_gravity(frame.gravity, drift), scoring, period, frame.flat);
+    const Nucleation field = Nucleation::laid(sites, seed, along_gravity(frame.gravity, drift), scoring, held.period.length, frame.flat);
     const float stretch = metal::sqrt(1.0F + field.carry);
     const metal::float2x2 turned = rotation(field.axis);
     const float longest = grain > 0.0F ? grain : sites.spacing;
-    const float2 waves = longest * metal::sqrt(turned[0] * turned[0] * (stretch * stretch) + turned[1] * turned[1] / (stretch * stretch));
+    const float2 stretched = longest * metal::sqrt(turned[0] * turned[0] * (stretch * stretch) + turned[1] * turned[1] / (stretch * stretch));
+    const float even = metal::sqrt(stretched.x * stretched.y);
+    const float3 waves = patch_wavelength * (frame.flat ? float3(stretched, even) : float3(even));
     const metal::float3x3 axes(frame.axes * float3(turned[0], 0.0F), frame.axes * float3(turned[1], 0.0F), frame.axes[2]);
-    const auto bent = [&](const uint lane) {
-        return wander > 0.0F ? ground_noise(held.site, period, waves, growth_hurst, branch(seed, 16U + lane)).without_unresolved_variance() * wander : Dual<2>();
-    };
+    const auto bent = [&](const uint lane) { return wander > 0.0F ? rough(held.site, waves, growth_hurst, branch(seed, 16U + lane)).without_unresolved_variance() * wander : Dual<2>(); };
     const Dual<2> along = bent(0U);
     const Dual<2> across = bent(1U);
     return {
@@ -214,7 +196,6 @@ inline auto material_fronts::within(const nucleation_sites others, const uint in
         starts,
         held.site,
         waves,
-        period,
         sites.spacing > 0.0F ? sites.spacing : longest
     };
 }

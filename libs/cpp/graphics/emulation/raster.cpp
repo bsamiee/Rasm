@@ -15,9 +15,7 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto covered(std::uint32_t at, std::uint32_t wide, std::uint32_t narrow) {
-    return std::views::iota(std::uint64_t{at} * wide / narrow, (std::uint64_t{at + 1U} * wide + narrow - 1U) / narrow);
-}
+auto covered(std::uint32_t at, std::uint32_t wide, std::uint32_t narrow) { return std::views::iota(std::uint64_t{at} * wide / narrow, (std::uint64_t{at + 1U} * wide + narrow - 1U) / narrow); }
 
 template <typename Stored>
 auto texel(const Image_level& level, std::uint32_t lanes, std::uint64_t x, std::uint64_t y, std::uint64_t z) -> std::span<Stored> {
@@ -79,7 +77,7 @@ auto reduce(Image_scalar scalar, const Image_level& finer, const Image_level& co
 
 }
 
-// --- [SHAPES] --------------------------------------------------------------------------
+// --- [SHAPES]
 
 auto Raster_shape::level(std::uint32_t at) const -> Image_level {
     const auto halved = [at](std::uint32_t length) { return std::max(length >> at, 1U); };
@@ -95,7 +93,7 @@ auto Raster_shape::bytes() const -> std::size_t {
     });
 }
 
-// --- [PIXELS] --------------------------------------------------------------------------
+// --- [PIXELS]
 
 Raster::Raster(const Raster_shape& shape)
     : pixels_{shape.bytes()}, image_{.levels = shape.levels, .lanes = shape.lanes, .scalar = shape.scalar} {

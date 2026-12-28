@@ -1,12 +1,19 @@
 #pragma once
 
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/iteration.h"
+#include "step_arguments.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
+enum { imaging_aces_table_width = 361, imaging_aces_table_rows = 2 };
 
-#include "graphics/shading/numerics/iteration.h"
+#ifdef __METAL_VERSION__
 
 constexpr constant float aces_hue_turn = 360.0F;
 constexpr constant float aces_reference_luminance = 100.0F;
@@ -52,9 +59,9 @@ typedef struct Aces_rendering {
 } Aces_rendering;
 
 typedef struct Aces_parameters {
-    metal_table_texture tables;
+    metal_table_texture tables MEANING("Reach of chroma and cusps of the display by hue, as imaging_aces_table writes them, imaging_aces_table_width texels wide. None reads them behind the record");
     Aces_rendering rendering;
-    uint32_t inverted;
+    uint32_t inverted MEANING("1 returns the light a display shows to the scene");
 } Aces_parameters;
 
 static_assert(sizeof(Aces_rendering) == 380U && alignof(Aces_rendering) == 4U);
@@ -62,7 +69,20 @@ static_assert(sizeof(Aces_parameters) == 392U && alignof(Aces_parameters) == 8U)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
+#ifndef __METAL_VERSION__
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+[[gnu::nothrow]]
+MEANING("Rendering for a display whose brightest light is peak in cd/m2 and whose primaries are those of limit under D65. The light it takes is ACEScg. The light it gives has the primaries of "
+        "limit, 1 for 100 cd/m2") Aces_rendering imaging_aces_rendering_for(float peak, metal_working_gamut limit);
+
+#ifdef __cplusplus
+}
+#endif
+
+#else
 template <typename T>
 inline auto aces_compressed(const T value) -> T {
     const T response = metal::fast::powr(metal::abs(value), aces_cone_exponent);
@@ -113,7 +133,7 @@ inline auto aces_direction(const float hue) -> float2 {
     return float2(metal::cospi(turn), metal::sinpi(turn));
 }
 
-static inline auto aces_table_sample(const metal_table_texture tables, const float hue, const uint row) -> float4 {
+static inline auto aces_table_sample(const Step_texels tables, const float hue, const uint row) -> float4 {
     const uint last = tables.get_width() - 1U;
     const float sample = metal::clamp(hue, 0.0F, aces_hue_turn) * (float(last) / aces_hue_turn);
     const uint lower = metal::min(uint(sample), last);
@@ -227,7 +247,7 @@ template <bool Inverse>
 }
 
 template <bool Inverse>
-[[gnu::always_inline]] inline auto aces_gamut_compressed(const Aces_rendering parameters, const metal_table_texture tables, const float hue, const float2 jm, const float reach) -> float2 {
+[[gnu::always_inline]] inline auto aces_gamut_compressed(const Aces_rendering parameters, const Step_texels tables, const float hue, const float2 jm, const float reach) -> float2 {
     const auto compressed = [&] {
         const float4 hull = float4(aces_table_sample(tables, aces_knotted<0U>(parameters, hue), 1U).xyz, reach);
         const float2 mapped = aces_mapped<Inverse>(parameters, jm, jm.x, hull);
@@ -237,7 +257,7 @@ template <bool Inverse>
 }
 
 template <bool Inverse>
-[[gnu::always_inline, gnu::flatten]] inline auto aces_output(const Aces_rendering parameters, const metal_table_texture tables, const float3 color) -> float3 {
+[[gnu::always_inline, gnu::flatten]] inline auto aces_output(const Aces_rendering parameters, const Step_texels tables, const float3 color) -> float3 {
     const float3 jmh = Inverse ? aces_jmh(parameters, parameters.limit_to_cone, color) : aces_jmh(parameters, parameters.reach_to_cone, metal::clamp(color, 0.0F, parameters.forward_limit));
     const float2 direction = aces_direction(jmh.z);
     const auto chromatic = [&] {
@@ -253,8 +273,9 @@ template <bool Inverse>
     return Inverse ? aces_rgb_from_aab(parameters, parameters.reach_from_cone, aab) : metal::clamp(aces_rgb_from_aab(parameters, parameters.limit_from_cone, aab), 0.0F, parameters.ceiling);
 }
 
-[[gnu::always_inline]] inline auto aces_applied(const float3 color, const Aces_parameters parameters) -> float3 {
-    return parameters.inverted != 0U ? aces_output<true>(parameters.rendering, parameters.tables, color) : aces_output<false>(parameters.rendering, parameters.tables, color);
+[[gnu::always_inline]] inline auto aces_applied(const float3 color, const Aces_parameters parameters, const Step_payload payload) -> float3 {
+    const Step_texels tables = payload.texels(parameters.tables);
+    return parameters.inverted != 0U ? aces_output<true>(parameters.rendering, tables, color) : aces_output<false>(parameters.rendering, tables, color);
 }
 
 template <typename Margin>

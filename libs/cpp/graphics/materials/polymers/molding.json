@@ -9,11 +9,20 @@
     },
     "material_section": { "pit": { "corners": [{ "place": -1.1, "height": -1.0, "radius": 1.2 }, { "radius": 0.2 }] }, "dome": { "corners": [{ "place": -0.55, "height": 1.0, "radius": 0.6 }, { "radius": 0.08 }] }, "hair": { "corners": [{ "place": -0.14, "height": 1.0, "radius": 0.08 }, { "radius": 0.03 }] } },
     "material_stamping": {
-        "dimples": { "rows": { "spacing": [0.0025, 0.0022], "stagger": 0.5, "seed": 1 }, "section": "pit", "gauge": 0.00035, "extent": [0.001, 0.001], "corner": 0.0005, "traffic": 1.0, "sides": 4, "bars": 1 },
-        "studs": { "rows": { "spacing": [0.097, 0.056], "stray": 0.00052, "stagger": 0.5, "seed": 2 }, "section": "lug", "gauge": 0.0022, "extent": [0.044, 0.044], "corner": 0.022, "worn": 0.0002, "traffic": 1.2, "sides": 4, "bars": 1, "failing": 0.05, "slump": 0.9 },
-        "bubbles": { "rows": { "spacing": [0.0112, 0.0091], "stagger": 0.5, "seed": 3 }, "section": "dome", "gauge": 0.0035, "extent": [0.01, 0.01], "corner": 0.005, "traffic": 1.0, "sides": 4, "bars": 1, "failing": 1.0, "slump": 0.6, "facets": 8 },
-        "steam_vents": { "rows": { "spacing": [0.05, 0.05], "seed": 4 }, "section": "lug", "gauge": 0.0004, "extent": [0.0085, 0.0007], "corner": 0.0002, "gap": 0.0016, "traffic": 1.0, "sides": 4, "bars": 5 },
-        "vent_hairs": { "source": "Rubber that ran into the air holes of a tire mold, assumed", "rows": { "spacing": [0.036, 0.036], "seed": 5 }, "section": "hair", "gauge": 0.0022, "extent": [0.001, 0.001], "corner": 0.0005, "sides": 4, "bars": 1 }
+        "dimples": { "shapes": { "rows": { "spacing": [0.0025, 0.0022], "stagger": 0.5, "seed": 1 }, "extent": [0.001, 0.001], "corner": 0.0005, "sides": 4, "bars": 1 }, "section": "pit", "gauge": 0.00035, "traffic": 1.0 },
+        "studs": { "shapes": { "rows": { "spacing": [0.097, 0.056], "stray": 0.00052, "stagger": 0.5, "seed": 2 }, "extent": [0.044, 0.044], "corner": 0.022, "sides": 4, "bars": 1 }, "section": "lug", "gauge": 0.0022, "worn": 0.0002, "traffic": 1.2, "failing": 0.05, "slump": 0.9 },
+        "bubbles": {
+            "source": "Bubbles of 10 by 4 mm, suppliers read as a summary. Land of 2 mm between them in a hexagonal array, estimated",
+            "shapes": { "rows": { "spacing": [0.012, 0.0103923], "stagger": 0.5, "seed": 3 }, "extent": [0.01, 0.01], "corner": 0.005, "sides": 4, "bars": 1 },
+            "section": "dome",
+            "gauge": 0.004,
+            "traffic": 1.0,
+            "failing": 1.0,
+            "slump": 0.6,
+            "facets": 8
+        },
+        "steam_vents": { "shapes": { "rows": { "spacing": [0.05, 0.05], "seed": 4 }, "extent": [0.0085, 0.0007], "corner": 0.0002, "gap": 0.0016, "sides": 4, "bars": 5 }, "section": "lug", "gauge": 0.0004, "traffic": 1.0 },
+        "vent_hairs": { "source": "Rubber that ran into the air holes of a tire mold, assumed", "shapes": { "rows": { "spacing": [0.036, 0.036], "seed": 5 }, "extent": [0.001, 0.001], "corner": 0.0005, "sides": 4, "bars": 1 }, "section": "hair", "gauge": 0.0022 }
     },
     "material_strands": { "silver_streaks": { "length": 0.012, "length_spread": 1.6, "width": 0.0002, "width_spread": 1.2, "depth": 1.5e-6, "depth_spread": 1.0, "curvature_spread": 12.0, "orientation": 1.5708, "orientation_spread": 0.12, "density": 0.22, "density_spread": 2.0, "taper": 1.0, "seed": 44 } },
     "material_mold_component": {
@@ -89,12 +98,6 @@
     "material_parting_line": {
         "molded_halves": { "source": "Flash of a rubber mold, assumed", "waver": { "wavelength": 0.0016 }, "center": [0.0, 0.06], "pitch": 0.12, "width": 0.0004, "height": 0.00025, "torn": 0.5, "mismatch": 6e-5, "seed": 2 },
         "insert": { "source": "Edge of a slide in a tool, assumed", "waver": { "wavelength": 0.0014 }, "center": [0.102, 0.13], "direction": 0.07, "length": 0.18, "width": 0.00036, "height": 2.4e-5, "torn": 0.6, "mismatch": 1.8e-5, "seed": 1 }
-    },
-    "material_embossing": {
-        "even": { "share": 1.0, "depth": 1.0, "flattening": 1.0 },
-        "shallow": { "share": 1.0, "depth": 0.4, "flattening": 0.5 },
-        "grained": { "share": 1.0, "depth": 1.0, "flattening": 0.6 },
-        "blind_tooled": { "share": 1.0, "impression": 0.0006, "bite": 0.0002, "flattening": 0.9, "darkening": 0.7, "glazing": 0.4 }
     },
     "material_register": { "off_press": { "source": "Drift of an emboss roll against its print, assumed", "offset": [0.0021, -0.0009], "stretch": 0.0015, "skew": 0.002 } },
     "material_particle_shape": {

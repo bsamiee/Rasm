@@ -230,8 +230,9 @@ BEGIN {
     if (size) {
         release()
     }
-    system_header = / 3( 4)?$/
 }
+
+/^# [0-9]/ { system_header = / 3( 4)?$/ }
 
 /^#/ || system_header { print }
 

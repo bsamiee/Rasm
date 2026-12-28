@@ -4,7 +4,7 @@
 #import <Metal/Metal.h>
 
 #include <algorithm>
-#include <expected>
+#include <concepts>
 #include <functional>
 #include <iterator>
 #include <memory>
@@ -33,7 +33,6 @@ using graphics::scheduling::Operation;
 using graphics::scheduling::Queue;
 using graphics::scheduling::reported;
 using graphics::scheduling::valid;
-using graphics::scheduling::viewed;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -71,14 +70,14 @@ auto performed(std::span<const graphics_operation> stated, Work work) -> std::in
             .request = operation.request,
             .library = operation.shaders != nullptr ? operation.shaders->library : nil,
             .resources = resources,
-            .reached = viewed(operation.reached, operation.reached_count) | std::ranges::to<std::vector<id<MTLAllocation>>>(),
+            .reached = borrowed(operation.reached, operation.reached_count) | std::ranges::to<std::vector<id<MTLAllocation>>>(),
             .stream = operation.stream != nullptr ? &operation.stream->frames : nullptr
         };
     };
     constexpr auto handed = [](graphics_resource& given, const Bound& made) static {
         given.object = given.object == nil && made.resource != nil ? (__bridge id<MTLResource>)(__bridge_retained void*)made.resource : given.object;
     };
-    constexpr auto resources_of = [](const graphics_operation& operation) static { return viewed(operation.resources, operation.resource_count); };
+    constexpr auto resources_of = [](const graphics_operation& operation) static { return borrowed(operation.resources, operation.resource_count); };
     auto resources = stated
                      | std::views::transform([&](const graphics_operation& operation) { return resources_of(operation) | std::views::transform(bound) | std::ranges::to<std::vector>(); })
                      | std::ranges::to<std::vector>();
@@ -125,8 +124,8 @@ auto graphics_session_open(METAL_OBJECT(MTL4CommandQueue) queue, const schedulin
 auto graphics_session_prepare(graphics_session* session, const graphics_operation* operations, size_t count, double* _Nullable seconds, void* _Nullable* _Nullable error) noexcept
     -> scheduling_status {
     return reported(error, [&] {
-        return performed(viewed(operations, count), [&](std::span<const Operation> stated) { return session->queue->prepare(stated); }).transform([&](double predicted) {
-            std::ranges::for_each(viewed(seconds, 1U), [predicted](double& into) { into = predicted; });
+        return performed(borrowed(operations, count), [&](std::span<const Operation> stated) { return session->queue->prepare(stated); }).transform([&](double predicted) {
+            std::ranges::for_each(borrowed(seconds, 1U), [predicted](double& into) { into = predicted; });
         });
     });
 }
@@ -136,7 +135,7 @@ auto graphics_session_run(graphics_session* session, const graphics_operation* o
     return reported(error, [&] {
         const auto given = submission != nullptr ? *submission : graphics_submission{};
         return performed(
-            viewed(operations, count), [&](std::span<const Operation> stated) { return session->queue->run(stated, {.pace = given.pace, .cancelled = given.cancelled, .share = given.share}); });
+            borrowed(operations, count), [&](std::span<const Operation> stated) { return session->queue->run(stated, {.pace = given.pace, .cancelled = given.cancelled, .share = given.share}); });
     });
 }
 
@@ -152,8 +151,8 @@ auto graphics_session_record(
         };
         const auto outcome = valid({{.holds = retained != nullptr || [commands->current conformsToProtocol:@protocol(MTLCommandBuffer)],
                                        .reason = "commands other than a Metal 3 command buffer need a place for what they retain"}})
-                                 .and_then([&] { return performed(viewed(operations, count), record); });
-        std::ranges::for_each(viewed(retained, 1U), [&](void* _Nullable& into) { into = (__bridge_retained void*)held; });
+                                 .and_then([&] { return performed(borrowed(operations, count), record); });
+        std::ranges::for_each(borrowed(retained, 1U), [&](void* _Nullable& into) { into = (__bridge_retained void*)held; });
         return outcome;
     });
 }

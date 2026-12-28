@@ -3,7 +3,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct EffectLength: Hashable, Sendable {
+@MemberwiseInit(.public) public struct EffectLength: Codable, Hashable, Sendable {
     public var points: Double = 0
     public var share: Double = 0
 }

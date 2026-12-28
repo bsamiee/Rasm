@@ -66,7 +66,7 @@ typedef struct graphics_fault {
 // --- [PRESETS]
 
 typedef struct graphics_preset {
-    const char* record MEANING("Type of the record, as shading_ornament_design");
+    const char* record MEANING("Type of the record, as field_ornament");
     const char* name;
     const char* title MEANING("What a person reads");
     const char* _Nullable source MEANING("Where its values come from");

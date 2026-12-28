@@ -29,13 +29,6 @@ typedef struct SUBJECT(quality) imaging_foreground {
     uint32_t sweeps PARAMETER(parameter_unit_one, 1, 64, "Rounds at each size, three times as many at the coarse ones") USUAL(1, 4);
 } imaging_foreground;
 
-typedef struct Foreground_estimate {
-    float smoothness MEANING("Weight that keeps colors even where the matte is flat");
-    float edge_weight MEANING("Added weight for each unit the matte changes between neighbors");
-    uint32_t refined MEANING("0 on the coarsest level, which has no estimate to start from");
-} Foreground_estimate;
-
-static_assert(sizeof(Foreground_estimate) == 12U && alignof(Foreground_estimate) == 4U);
 static_assert(sizeof(imaging_foreground) == 12U && alignof(imaging_foreground) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

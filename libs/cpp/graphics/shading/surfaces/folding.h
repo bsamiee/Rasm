@@ -81,6 +81,8 @@ struct Creased_sheet {
     Dual<2> run MEANING("Distance along it. That of a crushed ridge jumps where the ridge turns") = 0.0F;
     float sharpness MEANING("How sharp it is, 1 for a fold along its whole length") = 0.0F;
     uint nearest MEANING("Name of it, each repeat and each crushing drawn apart, 0 for none") = 0U;
+    Dual<2> second MEANING("Distance to the fold nearest after that one, which crosses it where both are near") = INFINITY;
+    uint second_nearest MEANING("Name of that fold, 0 for none") = 0U;
     uint count MEANING("Creases folded so far") = 0U;
 
     [[gnu::always_inline]] static auto laid(const Dual_vector<2, 2> place) -> Creased_sheet { return {.flat = place, .folded = place}; }
@@ -157,7 +159,12 @@ struct Creased_sheet {
     const uint own = sheet.count + 1U;
     const Creased_sheet raised =
         with<&Creased_sheet::height, &Creased_sheet::drawn, &Creased_sheet::count>(folds_over ? turned_over() : pressed, sheet.height + rise, sheet.drawn + safe_normalize(beside.slope) * drawn, own);
-    return kept.value > 0.0F && distance < metal::abs(sheet.away.value) ? raised.led(beside, run, kept.value, branch(own, as_type<uint>(int(order)))) : raised;
+    const uint name = branch(own, as_type<uint>(int(order)));
+    const bool closest = kept.value > 0.0F && distance < metal::abs(sheet.away.value);
+    const bool closer = kept.value > 0.0F && distance < metal::abs(sheet.second.value);
+    const auto followed = [&] { return with<&Creased_sheet::second, &Creased_sheet::second_nearest>(raised, select(beside, sheet.away, closest), closest ? sheet.nearest : name); };
+    const Creased_sheet ordered = closest || closer ? followed() : raised;
+    return closest ? ordered.led(beside, run, kept.value, name) : ordered;
 }
 
 // --- [CRUSHING]

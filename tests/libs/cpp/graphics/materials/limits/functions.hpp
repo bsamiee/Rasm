@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <span>
 
+#include "graphics/shading/surfaces/properties.h"
+
 namespace functions {
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -14,7 +16,7 @@ inline constexpr std::uint32_t most_rounds = 12;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Surface {
-    std::array<float, 80> lanes;
+    std::array<float, sizeof(metal_surface_properties) / sizeof(float)> lanes;
 };
 
 struct Octaves {

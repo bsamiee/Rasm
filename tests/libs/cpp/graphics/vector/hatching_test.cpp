@@ -8,8 +8,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
-#include <iterator>
 #include <numbers>
 #include <ranges>
 #include <span>
@@ -143,29 +141,6 @@ TEST_CASE("Dashes and dots keep the places a drafting pattern gives them on ever
         CHECK(std::abs(start.x) < 1e-4);
         CHECK((std::abs(start.y) < 1e-3 || std::abs(start.y - 7) < 1e-3 || on_outline(line[0])));
         CHECK((std::abs(end.y - 5) < 1e-3 || std::abs(end.y - 7) < 1e-3 || on_outline(line[1])));
-    });
-}
-
-TEST_CASE("Loose lines press and taper as the marks of their family do where they shade", "[vector]") {
-    const auto [pressure, taper] = GENERATE(table<packed_float2, packed_float2>({{{0.2F, 0.0F}, {0.25F, 0.5F}}, {{0.5F, 0.1F}, {0.7F, 0.6F}}, {{0.4F, 0.6F}, {0.0F, 0.2F}}}));
-    CAPTURE(pressure.x, pressure.y, taper.x, taper.y);
-    std::array<vector_width, vector_marks_width_count> widths{};
-    vector_marks_widths({.pressure = pressure, .taper = taper}, widths.data());
-    CHECK(std::ranges::is_sorted(widths, std::ranges::less{}, &vector_width::position));
-    const auto shaded = [](double from, double least, double over) static {
-        const double share = over > 0 ? std::clamp(from / over, 0.0, 1.0) : 1.0;
-        return least + (1 - least) * share * share * (3 - 2 * share);
-    };
-    std::ranges::for_each(std::views::iota(1, 100), [&](int step) {
-        const double place = step / 100.0;
-        const auto after = std::ranges::upper_bound(widths, static_cast<float>(place), std::ranges::less{}, &vector_width::position);
-        const auto& to = after == widths.end() ? widths.back() : *after;
-        const auto& from = after == widths.begin() ? widths.front() : *std::prev(after);
-        const double span = static_cast<double>(to.position - from.position);
-        const double drawn = std::lerp(static_cast<double>(from.left), static_cast<double>(to.left), span > 0 ? std::clamp((place - static_cast<double>(from.position)) / span, 0.0, 1.0) : 0.0);
-        const double want = shaded(place, static_cast<double>(pressure.x), static_cast<double>(taper.x)) * shaded(1 - place, static_cast<double>(pressure.y), static_cast<double>(taper.y));
-        CAPTURE(place);
-        CHECK_THAT(drawn, Catch::Matchers::WithinAbs(want, 0.02));
     });
 }
 

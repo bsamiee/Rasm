@@ -53,19 +53,18 @@ struct Border_place;
 typedef struct SUBJECT(pattern) shading_border {
     packed_float2 half_extent PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Half the width and height of the outer edge. An outline with equal sides takes the first, from the middle to a side")
         SUBJECT(pattern);
-    float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Breadth of the border, inward from its outer edge") SUBJECT(pattern);
-    float period PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance after which its figure repeats, fitted so that every side holds whole repeats") SUBJECT(pattern);
+    float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Breadth of the border, inward from its outer edge, 0 for none") SUBJECT(pattern);
     float radius PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Radius of the outer edge at a round corner") SUBJECT(pattern);
     uint32_t sides PARAMETER(parameter_unit_one, 0, shading_border_sides, "Sides of the outline: 4 for a rectangle, 3 or 5 and up for equal sides, fewer for a ring") SUBJECT(pattern);
     shading_border_corner corner SUBJECT(pattern);
 #ifdef __METAL_VERSION__
     template <int N>
-    auto operator()(const Dual_vector<2, N> at) const -> Border_place<N>;
+    auto operator()(Dual_vector<2, N> at, float period) const -> Border_place<N>;
 #endif
 } shading_border;
 
 static_assert(sizeof(shading_symmetry) == 24U && alignof(shading_symmetry) == 4U);
-static_assert(sizeof(shading_border) == 28U && alignof(shading_border) == 4U);
+static_assert(sizeof(shading_border) == 24U && alignof(shading_border) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -467,7 +466,7 @@ static inline auto shortest_steps(const metal::float2x2 cell) -> metal::float2x2
 // --- [BORDERS]
 
 template <int N>
-[[gnu::always_inline]] inline auto shading_border::operator()(const Dual_vector<2, N> at) const -> Border_place<N> {
+[[gnu::always_inline]] inline auto shading_border::operator()(const Dual_vector<2, N> at, const float period) const -> Border_place<N> {
     struct Side {
         Dual<N> depth;
         Dual<N> tangent;

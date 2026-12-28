@@ -234,6 +234,18 @@ func replaceFile(at url: URL, _ write: (URL) throws(RenderingError) -> Void) thr
     try place(file, at: url)
 }
 
+package func deliver(to folder: URL, _ write: (URL) async throws(RenderingError) -> [String]) async throws(RenderingError) -> [URL] {
+    let manager = FileManager.default
+    try RenderingError.checkCancellation()
+    let staging = try RenderingError.bridging(as: RenderingError.unwritten) { try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: folder, create: true) }
+    defer { _ = Result { try manager.removeItem(at: staging) } }
+    return try await write(staging).map { name throws(RenderingError) in
+        let url = folder.appending(component: name)
+        try place(staging.appending(component: name), at: url)
+        return url
+    }
+}
+
 func place(_ file: URL, at url: URL) throws(RenderingError) {
     try RenderingError.checkCancellation()
     let paths = (FilePath(file), FilePath(url))

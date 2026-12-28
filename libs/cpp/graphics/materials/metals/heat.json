@@ -1,31 +1,44 @@
 {
-    "material_heat": { "torch": { "temperature": 600.0, "ambient": 450.0, "origin": 0.02, "reach": 0.09, "unevenness": 0.02, "patch": 0.03, "seed": 94 }, "oven": { "temperature": 568.0, "ambient": 568.0, "unevenness": 0.012, "patch": 0.05, "seed": 95 } },
     "material_glow": {
-        "forging": { "heat": { "temperature": 1330.0, "ambient": 700.0, "origin": 0.12, "reach": 0.18, "unevenness": 0.05, "patch": 0.05, "seed": 91 }, "chill": 170.0 },
-        "pouring": { "heat": { "temperature": 1830.0, "ambient": 1200.0, "unevenness": 0.04, "patch": 0.03, "seed": 93 }, "chill": 380.0 },
-        "cherry": { "heat": { "temperature": 1050.0, "ambient": 293.0, "origin": 0.1, "reach": 0.25, "unevenness": 0.04, "patch": 0.08, "seed": 92 }, "chill": 60.0 }
+        "forging": {
+            "fields": { "cooled": { "stage": "field_combination", "operation": "sum", "first": { "stage": "field_ramp", "start": [0.12, 0.0, 0.0], "end": [1.12, 0.0, 0.0] }, "second": { "stage": "field_noise", "wavelength": [0.07, 0.07, 0.0], "seed": 91 }, "share": 0.01 } },
+            "heat": { "temperature": 1330.0, "ambient": 700.0, "reach": 0.18, "beyond": { "field": "cooled" } },
+            "chill": 170.0
+        },
+        "pouring": { "heat": { "temperature": 1830.0 }, "chill": 380.0 },
+        "cherry": { "heat": { "temperature": 1050.0, "ambient": 293.0, "reach": 0.25, "beyond": { "field": { "stage": "field_ramp", "start": [0.1, 0.0, 0.0], "end": [1.1, 0.0, 0.0] } } }, "chill": 60.0 }
     },
     "material_heat_tint": {
         "temper": {
             "source": "Fujimura, J. Japan Soc. Precision Eng. 38 (1972) 902: straw 26 nm, purple 38 nm, blue 54 nm. Shop colors at 493, 538 and 568 K. Time law of McAdam and Geil, NBS RP1221 (1939)",
-            "heat": "torch",
-            "film": { "matter": { "fresh": { "color": [0.07, 0.07, 0.075], "roughness": 0.4 }, "aged": { "color": [0.07, 0.07, 0.075], "roughness": 0.4 }, "scattering": 200000.0, "ior": 2.42 }, "thickness": 0.054, "spread": 0.05, "size": 0.05, "seed": 96 },
+            "heat": { "temperature": 600.0, "ambient": 450.0, "reach": 0.09, "beyond": { "field": { "stage": "field_ramp", "start": [0.02, 0.0, 0.0], "end": [1.02, 0.0, 0.0] } } },
+            "film": { "matter": "magnetite", "thickness": 0.054, "spread": 0.07, "size": 0.05, "seed": 96 },
             "hold": 2400.0,
             "period": 2400.0,
             "reference": 568.0,
             "order": 0.16,
             "activation": 2730.0
         },
-        "blued": { "base": "temper", "heat": "oven" },
-        "stainless_weld": {
+        "blued": { "base": "temper", "heat": { "temperature": 568.0, "beyond": 0.0 } },
+        "stainless": {
             "source": "BSSA, Heat tint colours on 1.4301 after an hour in air: pale yellow 563 K, dark purple 723 K, blue 813 K, dark blue 873 K",
-            "heat": { "temperature": 900.0, "ambient": 420.0, "origin": 0.008, "reach": 0.05, "unevenness": 0.02, "patch": 0.02, "seed": 97 },
-            "film": { "matter": { "fresh": { "color": [0.08, 0.1, 0.07], "roughness": 0.4 }, "aged": { "color": [0.08, 0.1, 0.07], "roughness": 0.4 }, "scattering": 150000.0, "ior": 2.5 }, "thickness": 0.054, "spread": 0.05, "size": 0.03, "seed": 98 },
+            "heat": { "temperature": 900.0, "ambient": 420.0, "reach": 0.05, "beyond": { "field": { "stage": "field_ramp", "start": [0.008, 0.0, 0.0], "end": [1.008, 0.0, 0.0] } } },
+            "film": { "matter": "chromium_spinel", "thickness": 0.054, "spread": 0.05, "size": 0.03, "seed": 98 },
             "hold": 3600.0,
             "period": 3600.0,
             "reference": 813.0,
             "order": 0.16,
             "activation": 1330.0
+        },
+        "titanium": {
+            "source": "Grade 2 in still air, PMC7730219: 1.26 um after 24 h at 873 K, growth by the root of time, 205 kJ/mol between 873 and 973 K. Held for the seconds an arc takes to pass, straw comes near 900 K and blue near 950 K",
+            "heat": { "temperature": 1000.0, "ambient": 293.0, "reach": 0.05, "beyond": { "field": { "stage": "field_ramp", "start": [0.008, 0.0, 0.0], "end": [1.008, 0.0, 0.0] } } },
+            "film": { "matter": "titania", "thickness": 1.26, "spread": 0.08, "size": 0.03, "seed": 99 },
+            "hold": 10.0,
+            "period": 86400.0,
+            "reference": 873.0,
+            "order": 0.5,
+            "activation": 12350.0
         }
     }
 }

@@ -217,7 +217,7 @@
             ],
             "skin": [0.55, 0.38, 0.32],
             "seed": 12,
-            "source": "Mackerel tabby. Stripes 2 to 3 cm apart and coat lengths of a domestic shorthair are estimates to fit against a photograph. Index and roughness of cat, Yan et al. 2017, table 4. Hair count, lock size and lie are estimates"
+            "source": "Mackerel tabby of a domestic shorthair. Stripes 2 to 3 cm apart, coat lengths, hair count, lock size and lie are estimates, read off no picture. Index and roughness of cat, Yan et al. 2017, table 4"
         },
         "wet_tabby_cat": { "base": "tabby_cat", "wet": 0.9 },
         "clipped_tabby_cat": { "base": "tabby_cat", "clipped": 0.003 }

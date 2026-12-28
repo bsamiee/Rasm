@@ -88,8 +88,8 @@ inline auto evaluated(const thread imaging_neural_pass& pass, device half* const
     stored[row < width ? row * padded + index % columns : (padded - columns) * width + index] = half(source[index]);
 }
 
-[[kernel, required_threads_per_threadgroup(neural_group_width, neural_group_height, 1)]] void imaging_neural_pass(metal::array<metal::texture2d<float, metal::access::write>, neural_pictures> targets
-    [[texture(0)]],
+[[kernel, host_name("imaging_neural_pass"), required_threads_per_threadgroup(neural_group_width, neural_group_height, 1)]] void neural_pass(
+    metal::array<metal::texture2d<float, metal::access::write>, neural_pictures> targets [[texture(0)]],
     metal::array<metal::texture2d<float, metal::access::sample>, neural_pictures> pictures [[texture(neural_pictures)]],
     constant imaging_neural_pass& stated [[buffer(0)]],
     device half* weights [[buffer(1)]],
