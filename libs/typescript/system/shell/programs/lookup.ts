@@ -210,7 +210,7 @@ const load = Effect.map(
             { name: 'strftime', ...options({ '-s': variable }, '-n -q -r'), operands: [words] },
             { name: 'zparseopts', ...options({ '-a': variable, '-A': variable }, '-D -E -F -K -M'), operands: [words] },
             { name: 'sleep', operands: [words] },
-            { name: 'eval', operands: [scripts] },
+            { name: 'eval', operands: [scripts], interspersed: 0 },
             { name: 'trap', flags: '-l -p -P', operands: [unless(script, '-l', '-p', '-P'), words], interspersed: 0 },
             { name: 'source', aliases: ['.'], operands: [executable, words], interspersed: 0 },
             {

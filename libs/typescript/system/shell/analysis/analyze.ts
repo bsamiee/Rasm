@@ -1,4 +1,4 @@
-import { Array, Chunk, Effect, Function, Match, Number, Option, Predicate, Record, String, Struct, UndefinedOr } from 'effect';
+import { Array, Chunk, Effect, Function, Match, Number, Option, Predicate, Record, Ref, String, Struct, UndefinedOr } from 'effect';
 import { BinCmdOperator, BinTestOperator, type BinaryCmd, type CallExpr, CaseOperator, type Command, type Node, type Stmt, type TestExpr, UnTestOperator, type Word } from 'sh-syntax';
 import { CommandWord } from '#/analysis/command-word';
 import { AnalysisContext } from '#/analysis/context';
@@ -18,6 +18,7 @@ import { Tree } from '#/syntax/tree';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const errexitCommands: ReadonlySet<Command['type'] | undefined> = new Set(['CallExpr', 'DeclClause', 'TestClause', 'ArithmCmd', 'LetClause', 'Subshell']);
+const returning = ['zero', 'nonzero', 'returns'] as const;
 const pipes: ReadonlySet<BinCmdOperator> = new Set([BinCmdOperator.Pipe, BinCmdOperator.PipeAll]);
 const special: ReadonlySet<string> = new Set([':', '.', 'break', 'continue', 'eval', 'exec', 'exit', 'export', 'readonly', 'return', 'set', 'shift', 'times', 'trap', 'unset']);
 const remoteShell = Dialect.of('sh');
@@ -31,8 +32,9 @@ type Step<Args extends readonly unknown[] = []> = (context: AnalysisContext, ...
 
 const analyze = Effect.fnUntraced(function* (script: Script, services: AnalysisContext['services'], state: AnalysisContext['state']): Effect.fn.Return<{ readonly invocations: readonly Invocation[]; readonly after: Option.Option<AnalysisContext['state']> }, ShellError> {
     const started = yield* AnalysisContext.start(script, services, substitute, state);
-    const [flow, invocations] = yield* started.capture(run(script.tree.syntax.stmts));
-    return { invocations: flatten(invocations), after: Option.map(flow.reach('zero', 'nonzero', 'returns'), Struct.get('state')) };
+    const flow = yield* run(script.tree.syntax.stmts)(started);
+    const invocations = Array.dedupe(yield* Ref.get(started.invocations));
+    return { invocations: flatten(invocations), after: Option.map(flow.reach(...returning), Struct.get('state')) };
 });
 
 // --- [STEPS]
@@ -89,12 +91,15 @@ const substitute: AnalysisContext['substitute'] = Effect.fnUntraced(function* (c
     const [flow, invocations] = yield* child.capture(run(body.stmts));
     yield* context.emit(...invocations);
     const labels = Array.dedupe(flatten(invocations).flatMap(({ inner, label }) => (inner.length === 0 ? [label] : [])));
-    const after = Option.getOrElse(flow.reach(), () => child);
-    const lastSubstitution = body.type === 'CmdSubst' ? after.scope.status : context.lastSubstitution;
-    const next = current ? scope.errors.reduce((value, { origin, certain }) => value.fail(origin, certain), after.scope.return(scope).withStatus(scope.status)) : scope;
-    const resumed = current ? context.restore(after, reply ? [] : ['1']) : context.inherit(after);
-    const text = reply ? Option.map(after.scope.get('REPLY').items, ([value = '']) => value) : Option.none<string>();
-    return { context: context.with({ ...resumed.state, scope: next, lastSubstitution }), scope: next, labels, text };
+    const text = reply ? Option.flatMap(flow.reach(...returning), (after) => Option.map(after.scope.get('REPLY').items, ([value = '']) => value)) : Option.none<string>();
+    const restored = current ? flow.map((after) => context.with({ ...context.restore(after, reply ? [] : ['1']).state, scope: after.scope.return(scope) })) : flow;
+    const interrupted = current ? restored.without(...returning) : ControlFlow.none;
+    const returned = Option.map(current ? restored.reach(...returning) : flow.reach(), (after) => {
+        const outer = current ? after : context.inherit(after);
+        const next = current ? scope.errors.reduce((value, { origin, certain }) => value.fail(origin, certain), outer.scope.withStatus(scope.status)) : scope;
+        return outer.with({ scope: next, lastSubstitution: body.type === 'CmdSubst' ? after.scope.status : context.lastSubstitution });
+    });
+    return { returned: body.type === 'ProcSubst' ? Option.orElse(returned, () => Option.some(context)) : returned, labels, text, interrupted };
 });
 const concretize =
     (nodes: readonly (Node | null)[], step: Step, read: readonly string[] = []): Step =>
@@ -102,7 +107,10 @@ const concretize =
         const names = ['HOME', 'IFS', ...read, ...nodes.flatMap(Array.fromNullishOr).flatMap(context.script.tree.reads)];
         return context.alternatives(names).pipe(Effect.flatMap(Effect.forEach(step)), Effect.map(ControlFlow.join));
     };
-const decides = (node: Parameters<Script['calculate']>[0], clause: Node): Step => concretize([clause], (context) => Effect.map(context.calculate(node), (verdict) => ControlFlow.decide(verdict.expansion.truth, verdict.context)));
+const decides = (node: Parameters<Script['calculate']>[0], clause?: Node): Step => {
+    const decide: Step = (context) => Effect.flatMap(context.calculate(node), (result) => result.context.resume((after) => Effect.succeed(ControlFlow.decide(result.expansion.truth, after))));
+    return clause === undefined ? decide : concretize([clause], decide);
+};
 const test = (expression: TestExpr | null): Step =>
     Match.value(expression).pipe(
         Match.withReturnType<Step>(),
@@ -114,7 +122,8 @@ const test = (expression: TestExpr | null): Step =>
         Match.orElse((leaf) => decides(leaf, leaf)),
     );
 const still = (step: Step): Step => alter(step, (flow, { scope }) => flow.map((after, end) => (end === 'zero' || end === 'nonzero' ? after.with({ scope: after.scope.withStatus(scope.status) }) : after)));
-const matches = (word: Word, holds: (expansion: Expansion) => Option.Option<boolean>): Step => concretize([word], (context) => Effect.flatMap(context.expand(word), ({ context: after, expansion }) => (Option.isSome(expansion.failed) ? abort(after) : Effect.succeed(ControlFlow.decide(holds(expansion), after)))));
+const matches = (word: Word, holds: (expansion: Expansion) => Option.Option<boolean>): Step =>
+    concretize([word], (context) => Effect.flatMap(context.expand(word), (result) => result.context.resume(Option.isSome(result.expansion.failed) ? abort : (after) => Effect.succeed(ControlFlow.decide(holds(result.expansion), after)))));
 
 // --- [LOOPS]
 
@@ -130,25 +139,25 @@ const loop =
         const continuesTest = !(clause.type === 'WhileClause' && clause.until && (scope.dialect.isBash || scope.dialect.isZsh));
         const body = run(clause.do);
         const thresholds = Function.memoize((initial: Scope) => new Set([...initial.texts, ...context.script.texts(clause)]));
-        const runRound = Effect.fnUntraced(function* (head: AnalysisContext, round: Option.Option<number>, last: Option.Option<AnalysisContext>, left: ControlFlow): Effect.fn.Return<ControlFlow, ShellError> {
+        const runRound = Effect.fnUntraced(function* (head: AnalysisContext, round: Option.Option<number>, last: Option.Option<AnalysisContext>): Effect.fn.Return<ControlFlow, ShellError> {
             const tested = yield* condition(round)(testing.with(head.state));
             const entered = tested.reach('zero');
             const stopped = continuesTest ? tested.reach('nonzero', breaks) : tested.reach('nonzero', breaks, continues);
-            const isKnown = Option.exists(round, (index) => index < context.services.maxLoopedCommands) && Option.isSome(entered) && Option.isNone(stopped) && !(yield* inside.isSpent);
+            const isKnown = Option.exists(round, (index) => index < context.services.maxLoopedCommands) && Option.isSome(entered) && Option.isNone(stopped) && !(yield* inside.loopLimitReached);
             const stop = (ended: AnalysisContext) => (Option.contains(round, 0) ? ControlFlow.succeed(ended) : ControlFlow.fromStatus(ended.with({ scope: ended.scope.withStatus(head.scope.status) })));
             const isCovered = !(counts && Option.isSome(round)) && Option.exists(Option.all([last, entered]), ([before, met]) => before.join(met) === before);
             const bodyFlow = isCovered || Option.isNone(entered) ? ControlFlow.none : yield* body(inside.with(entered.value.state));
-            const exits = ControlFlow.join([left, tested.without('zero', 'nonzero', breaks, continues), Option.match(stopped, { onNone: () => ControlFlow.none, onSome: stop }), bodyFlow.without('zero', 'nonzero', continues).settleStatus(breaks)]);
+            const exits = ControlFlow.join([tested.without('zero', 'nonzero', breaks, continues), Option.match(stopped, { onNone: () => ControlFlow.none, onSome: stop }), bodyFlow.without('zero', 'nonzero', continues).settleStatus(breaks)]);
             const repeats = continuesTest ? ControlFlow.join([bodyFlow, tested.without('zero', 'nonzero')]) : bodyFlow;
             const again = repeats.reach('zero', 'nonzero', continues);
-            const resume = (next: AnalysisContext) =>
-                Effect.flatMap(after(inside.with(next.state)), (ready) => {
-                    const nextHead = isKnown ? ready : head.join(ready, thresholds(scope));
-                    return nextHead === head && Option.isNone(round) && Option.isNone(entered) ? Effect.succeed(exits) : runRound(nextHead, isKnown ? Option.map(round, Number.increment) : Option.none(), entered, exits);
-                });
-            return isCovered ? exits : yield* Option.match(again, { onNone: () => Effect.succeed(exits), onSome: resume });
+            const advance: Step = (ready) => {
+                const nextHead = isKnown ? ready : head.join(ready, thresholds(scope));
+                return nextHead === head && Option.isNone(round) && Option.isNone(entered) ? Effect.succeed(ControlFlow.none) : runRound(nextHead, isKnown ? Option.map(round, Number.increment) : Option.none(), entered);
+            };
+            const resume = (next: AnalysisContext) => Effect.flatMap(after(inside.with(next.state)), (updated) => updated.resume(advance));
+            return isCovered || Option.isNone(again) ? exits : ControlFlow.join([exits, yield* resume(again.value)]);
         });
-        return runRound(context, Option.some(0), Option.none(), ControlFlow.none);
+        return runRound(context, Option.some(0), Option.none());
     };
 const rounds =
     (count: Option.Option<number>, bind: (scope: Scope, round: Option.Option<number>) => Scope = Function.identity) =>
@@ -178,14 +187,14 @@ const perform = (stmt: Stmt): Step => {
         ? alter(
               job,
               (_, context) => ControlFlow.succeed(context),
-              (context) => context.detach().set({ background: true, stdin: { _tag: 'Closed' } }),
+              (context) => context.detach().withPlacement({ background: true, stdin: { _tag: 'Closed' } }),
           )
         : job;
 };
 const redirect = Effect.fnUntraced(function* (stmt: Stmt, context: AnalysisContext, invoke: Step<[command: Parameters<AnalysisContext['invoke']>[0]]>, words: Invocation['words'] = []) {
     const { context: opened, redirections, isFailed, restore } = yield* context.redirect(stmt.redirs);
     yield* (isFailed || words.length === 0) && redirections.length > 0 ? opened.emit(opened.invoke({ stmt, words: [], redirections }, { _tag: 'Shell' })) : Effect.void;
-    const flow = isFailed ? ControlFlow.decide(Option.some(false), opened) : yield* invoke(opened, { stmt, words, redirections });
+    const flow = yield* opened.resume((after) => (isFailed ? Effect.succeed(ControlFlow.decide(Option.some(false), after)) : invoke(after, { stmt, words, redirections })));
     return flow.map(restore);
 });
 const pipe = (binary: BinaryCmd): Step => {
@@ -219,7 +228,7 @@ const pipe = (binary: BinaryCmd): Step => {
 // --- [NESTING]
 
 const flatten = (invocations: readonly Invocation[]): readonly Invocation[] => invocations.flatMap((invocation) => [invocation, ...flatten(invocation.inner)]);
-const nest = Effect.fnUntraced(function* (invocation: Invocation, context: AnalysisContext): Effect.fn.Return<{ readonly invocation: Invocation; readonly context: AnalysisContext }, ShellError> {
+const nest = Effect.fnUntraced(function* (invocation: Invocation, context: AnalysisContext, sources: Invocation['arguments']['sources'] = invocation.arguments.sources): Effect.fn.Return<{ readonly invocation: Invocation; readonly context: AnalysisContext }, ShellError> {
     const { scope } = context;
     const { words } = invocation;
     const name = Option.getOrElse(invocation.name, () => '');
@@ -228,24 +237,25 @@ const nest = Effect.fnUntraced(function* (invocation: Invocation, context: Analy
     const entered = isMoved || Option.isSome(invocation.arguments.host) ? cleared.set('PWD', isMoved ? Parameter.from(invocation.arguments.folder.text) : Parameter.unknown()) : cleared;
     const environment = invocation.arguments.environment.reduce((from, [key, value]) => from.set(key, value, true), entered);
     const remote = Option.orElse(Option.map(invocation.arguments.host, Struct.get('field')), () => context.remote);
-    const inside = context.with({ remote, scope: environment, saved: context.positions }).enter({ _tag: 'Wrapper', name }).set({ stage: Option.none(), background: false });
+    const inside = context.with({ remote, scope: environment, saved: context.positions }).enter({ _tag: 'Wrapper', name }).withPlacement({ stage: Option.none(), background: false });
     const isFed = Option.exists(invocation.arguments.input, ({ roles }) => roles.includes('command'));
-    const wrapped = isFed ? inside.set({ stdin: { _tag: 'Closed' } }) : inside;
+    const wrapped = isFed ? inside.withPlacement({ stdin: { _tag: 'Closed' } }) : inside;
     const commands = yield* Effect.reduce(
         invocation.arguments.commands,
         () => ({ context: wrapped, inner: Chunk.empty<Invocation>(), opaque: invocation.opaque }),
         Effect.fnUntraced(function* (state, command) {
-            const parts = { stmt: invocation.stmt, words: command, redirections: invocation.redirections };
+            const parts = { stmt: invocation.stmt, words: command, redirections: [] };
             const result = yield* Option.match(Option.flatMap(Array.head(command), Struct.get('program')), {
                 onNone: () => Effect.succeed({ context: state.context, invocation: state.context.invoke(parts, unknownProgram) }),
                 onSome: (program) => Effect.flatMap(context.services.findUsage(program), (usage) => nest(state.context.invoke(parts, { _tag: 'External', name: program }, usage), state.context)),
             });
-            return { ...state, context: result.context, inner: Chunk.append(state.inner, result.invocation) };
+            const record = yield* result.context.record(result.invocation);
+            return { ...state, context: record(result.context), inner: Chunk.append(state.inner, result.invocation) };
         }),
     );
     const shell = Option.getOrElse(Option.flatMap(Array.head(words), Struct.get('text')), () => name);
     const result = yield* Effect.reduce(
-        invocation.arguments.sources,
+        sources,
         () => ({ ...commands, context: inside.inherit(commands.context) }),
         Effect.fnUntraced(function* (state, { from, isShell, commandName, operands }) {
             const dialect = Option.isSome(remote) ? Option.some(remoteShell) : yield* context.services.probe(isShell ? shell : 'sh', context.script.dialect.environment);
@@ -263,7 +273,7 @@ const nest = Effect.fnUntraced(function* (invocation: Invocation, context: Analy
                     const innerContext = body
                         .with({ scope: innerScope, expandedAliases: new Set(), isErrexitIgnored: false, loops: 0, isReturnAllowed: false })
                         .enter(...read.frames)
-                        .set(from._tag === 'Input' ? { stdin: { _tag: 'Closed' } } : {});
+                        .withPlacement(from._tag === 'Input' ? { stdin: { _tag: 'Closed' } } : {});
                     const [flow, invocations] = yield* innerContext.capture(run(tree.syntax.stmts));
                     return { ...state, context: current.inherit(Option.getOrElse(flow.reach(), () => current)), inner: Chunk.appendAll(state.inner, Chunk.fromIterable(invocations)) };
                 }),
@@ -278,12 +288,12 @@ const framesOf = ({ text }: Field): Invocation['contexts'] => Option.toArray(tex
 
 const spawn: Step<[Invocation, Parameters<typeof runBuiltin>[3]?]> = Effect.fnUntraced(function* (context, invocation, assignments) {
     const { program } = invocation;
-    const nested = invocation.arguments.commands.length + invocation.arguments.sources.length === 0 ? { invocation, context } : yield* nest(invocation, context);
-    const scope = program._tag === 'Unknown' ? nested.context.scope.havoc() : nested.context.scope;
+    const { commands, sources } = invocation.arguments;
+    const nested = commands.length + sources.length === 0 ? { invocation, context } : yield* nest(invocation, context, sources);
+    const scope = program._tag === 'Unknown' ? nested.context.scope.invalidateBindings() : nested.context.scope;
     const { printed, flow } = program._tag === 'Builtin' ? yield* runBuiltin(program.name, invocation, nested.context, assignments) : { printed: Option.none<string>(), flow: ControlFlow.unknownStatus(nested.context, scope) };
-    const stdout = !nested.invocation.opaque && nested.invocation.arguments.sources.length > 0 ? Option.orElse(printed, () => Option.some('')) : printed;
     yield* context.emit(nested.invocation);
-    return flow.map(yield* nested.context.record(invocation, stdout));
+    return flow.map(yield* nested.context.record(nested.invocation, printed));
 });
 const chdir: Step<[Invocation]> = Effect.fnUntraced(function* (context, invocation) {
     const { scope } = context;
@@ -304,7 +314,7 @@ const include: Step<[Invocation]> = Effect.fnUntraced(function* (context, invoca
     const operands = file?.operands ?? [];
     const passed = scope.dialect.isPosix ? Option.none() : CommandWord.positional(operands);
     const enter = (body: AnalysisContext) => run(body.script.tree.syntax.stmts)(body.with({ scope: operands.length === 0 ? scope : scope.withPositional(passed), loops: scope.dialect.isZsh ? 0 : context.loops, isReturnAllowed: true }).enter(...(file === undefined ? [] : framesOf(file.path))));
-    const flow = yield* Option.match(opened, { onNone: () => Effect.succeed(ControlFlow.unknownStatus(context, scope.havoc())), onSome: enter });
+    const flow = yield* Option.match(opened, { onNone: () => Effect.succeed(ControlFlow.unknownStatus(context, scope.invalidateBindings())), onSome: enter });
     return flow.settleStatus('returns').map((after) => (operands.length === 0 || Option.isNone(opened) ? after : after.with({ scope: after.scope.withPositional(scope.positional) })));
 });
 const evaluate = (enter: (scope: Scope) => Scope, leave: (flow: ControlFlow, context: AnalysisContext) => ControlFlow): Step<[Invocation]> =>
@@ -312,15 +322,15 @@ const evaluate = (enter: (scope: Scope) => Scope, leave: (flow: ControlFlow, con
         const { scope } = context;
         const source = Array.match(invocation.arguments.sources, { onEmpty: () => Option.some(''), onNonEmpty: ([{ from }]) => (from._tag === 'Text' ? from.text : Option.none()) });
         const opened = yield* context.open(source, Option.some(context.script.dialect));
-        const unread = context.invoke({ ...invocation, words: [], assigns: [] }, { _tag: 'Unknown', origin: Origin.Script() });
+        const unread = context.invoke({ stmt: invocation.stmt, words: [], redirections: [] }, { _tag: 'Unknown', origin: Origin.Script() });
         yield* context.emit(invocation, ...(Option.isNone(opened) ? [unread] : []));
-        const flow = yield* Option.match(opened, { onNone: () => Effect.succeed(ControlFlow.unknownStatus(context, scope.havoc())), onSome: (body) => run(body.script.tree.syntax.stmts)(body.with({ scope: enter(scope) }).enter({ _tag: 'Eval' })) });
+        const flow = yield* Option.match(opened, { onNone: () => Effect.succeed(ControlFlow.unknownStatus(context, scope.invalidateBindings())), onSome: (body) => run(body.script.tree.syntax.stmts)(body.with({ scope: enter(scope) }).enter({ _tag: 'Eval' })) });
         return leave(flow, context);
     });
 const runNamedBuiltin: Step<[Invocation]> = Effect.fnUntraced(function* (context, invocation) {
     const [words = []] = invocation.arguments.commands;
     const name = Option.getOrElse(Option.flatMap(Array.head(words), Struct.get('text')), () => '');
-    const captured = context.capture((inside) => Effect.flatMap(context.services.findUsage(name), (usage) => callBuiltin(name)(inside, inside.invoke({ ...invocation, words }, { _tag: 'Builtin', name }, usage))));
+    const captured = context.capture((inside) => Effect.flatMap(context.services.findUsage(name), (usage) => callBuiltin(name)(inside, inside.invoke({ stmt: invocation.stmt, redirections: [], words }, { _tag: 'Builtin', name }, usage))));
     return yield* context.script.dialect.builtins.has(name) ? Effect.flatMap(captured, ([flow, inner]) => Effect.as(context.emit(new Invocation({ ...invocation, inner })), flow)) : spawn(context, invocation);
 });
 const calls: Record.ReadonlyRecord<string, Step<[Invocation]>> = {
@@ -333,7 +343,7 @@ const calls: Record.ReadonlyRecord<string, Step<[Invocation]>> = {
     '.': include,
     eval: evaluate(Function.identity, Function.identity),
     trap: evaluate(
-        (scope) => scope.havoc(),
+        (scope) => scope.invalidateBindings(),
         (_, context) => ControlFlow.succeed(context),
     ),
 };
@@ -355,7 +365,7 @@ const call = Effect.fnUntraced(function* (name: string, command: Parameters<Anal
                 const inside = context.with({ script, calls: new Set([...context.calls, body]), loops: dialect.isZsh ? context.loops : 0, isReturnAllowed: true }).enter({ _tag: 'Function', name });
                 const called = Effect.map(perform(body)(inside.with({ scope: scope.call(CommandWord.positional(command.words.slice(1)), lent) })), (flow) => flow.settleStatus('returns').map((after) => after.with({ scope: after.scope.return(scope) })));
                 const kind: Invocation['program'] = isRecursive ? { _tag: 'Unknown', origin: Origin.Recursion() } : { _tag: 'Function', name };
-                return Effect.andThen(context.emit(context.invoke(command, kind)), isRecursive ? Effect.succeed(ControlFlow.unknownStatus(context, scope.havoc())) : called);
+                return Effect.andThen(context.emit(context.invoke(command, kind)), isRecursive ? Effect.succeed(ControlFlow.unknownStatus(context, scope.invalidateBindings())) : called);
             },
         }),
     );
@@ -372,20 +382,16 @@ const execute = (expr: CallExpr, stmt: Stmt): Step =>
             const { words } = expanded;
             const assign = (start: AnalysisContext, next: (after: AnalysisContext, assignments: Invocation['assigns']) => ReturnType<Step>) =>
                 Effect.flatMap(
-                    Effect.reduce(
-                        expr.assigns,
-                        () => ({ context: start, assigns: Chunk.empty<Invocation['assigns'][number]>(), isFailed: false }),
-                        (state, node) =>
-                            state.isFailed
-                                ? Effect.succeed(state)
-                                : Effect.map(state.context.assign(node), ({ context, name, word, apply, isFailed }) => {
-                                      const { scope } = context;
-                                      const refused = (words.length === 0 || !scope.dialect.isBash) && Option.contains(scope.attributes(name).readonly, true);
-                                      const after = scope.set(name, apply(scope.get(name)), words.length > 0 || undefined);
-                                      return { context: context.with({ scope: after }), assigns: Chunk.append(state.assigns, { name, value: word }), isFailed: isFailed || refused };
-                                  }),
+                    AnalysisContext.expandAll(expr.assigns, { context: start, assigns: Chunk.empty<Invocation['assigns'][number]>() }, (state, node) =>
+                        Effect.map(state.context.assign(node), ({ context, name, word, apply, isFailed }) => {
+                            const { scope } = context;
+                            const { readonly, integer } = scope.attributes(name);
+                            const refused = (words.length === 0 || !scope.dialect.isBash) && Option.contains(readonly, true);
+                            const after = isFailed || refused ? scope : scope.set(name, apply(scope.get(name), integer), words.length > 0 || undefined);
+                            return { context: context.with({ scope: after }), assigns: Chunk.append(state.assigns, { name, value: word }), isFailed: isFailed || refused };
+                        }),
                     ),
-                    ({ context, assigns, isFailed }) => (isFailed ? abort(context) : next(context, Chunk.toReadonlyArray(assigns))),
+                    ({ context, assigns, isFailed }) => context.resume(isFailed ? abort : (after) => next(after, Chunk.toReadonlyArray(assigns))),
                 );
             const invoke: Parameters<typeof redirect>[2] = (context, parts) =>
                 assign(context, (after, assigns) => {
@@ -396,8 +402,8 @@ const execute = (expr: CallExpr, stmt: Stmt): Step =>
                     const execution = Option.match(name, { onNone: () => spawn(after, after.invoke(command, unknownProgram)), onSome: (text) => call(text, command, after) });
                     return kept || assigns.length === 0 ? execution : Effect.map(execution, (flow) => flow.map((end) => end.with({ scope: end.scope.restore(assigns.map(Struct.get('name')), context.scope) })));
                 });
-            const proceed = () => (words.length === 0 ? assign(expanded.context, (after) => redirect(stmt, after, (end) => Effect.succeed(ControlFlow.fromStatus(end.with({ scope: end.scope.withStatus(end.lastSubstitution) }))))) : redirect(stmt, expanded.context, invoke, words));
-            return yield* expanded.isFailed ? abort(expanded.context) : proceed();
+            const proceed: Step = (context) => (words.length === 0 ? assign(context, (after) => redirect(stmt, after, (end) => Effect.succeed(ControlFlow.fromStatus(end.with({ scope: end.scope.withStatus(end.lastSubstitution) }))))) : redirect(stmt, context, invoke, words));
+            return yield* expanded.context.resume(expanded.isFailed ? abort : proceed);
         }),
         ['PWD', 'OLDPWD'],
     );
@@ -425,24 +431,20 @@ const declare = ({ variant, args }: Extract<Command, { readonly type: 'DeclClaus
     return concretize(
         [...args, ...stmt.redirs],
         Effect.fnUntraced(function* (inside) {
-            const declared = yield* Effect.reduce(
-                args,
-                () => ({ context: inside, words: Chunk.of(CommandWord.of(name)), assignments: Chunk.empty<readonly [CommandWord, Effect.Success<ReturnType<AnalysisContext['assign']>>]>(), isFailed: false }),
-                (state, arg) => {
-                    const named = () =>
-                        Effect.map(state.context.assign(arg), (assignment) => {
-                            const word = assignment.word.withPrefix(assignment.naked ? assignment.name : `${assignment.name}=`);
-                            return { context: assignment.context, words: Chunk.append(state.words, word), assignments: Chunk.append(state.assignments, [word, assignment] as const), isFailed: assignment.isFailed };
-                        });
-                    const unnamed = () => Effect.map(state.context.words(Array.fromNullishOr(arg.value)), ({ context, words, isFailed }) => ({ ...state, context, words: Chunk.appendAll(state.words, Chunk.fromIterable(words)), isFailed }));
-                    return state.isFailed ? Effect.succeed(state) : (arg.name === null ? unnamed : named)();
-                },
-            );
+            const declared = yield* AnalysisContext.expandAll(args, { context: inside, words: Chunk.of(CommandWord.of(name)), assignments: Chunk.empty<readonly [CommandWord, Effect.Success<ReturnType<AnalysisContext['assign']>>]>() }, (state, arg) => {
+                const named = () =>
+                    Effect.map(state.context.assign(arg), (assignment) => {
+                        const word = assignment.word.withPrefix(assignment.naked ? assignment.name : `${assignment.name}=`);
+                        return { context: assignment.context, words: Chunk.append(state.words, word), assignments: Chunk.append(state.assignments, [word, assignment] as const), isFailed: assignment.isFailed };
+                    });
+                const unnamed = () => Effect.map(state.context.words(Array.fromNullishOr(arg.value)), ({ context, words, isFailed }) => ({ ...state, context, words: Chunk.appendAll(state.words, Chunk.fromIterable(words)), isFailed }));
+                return (arg.name === null ? unnamed : named)();
+            });
             const invoke: Parameters<typeof redirect>[2] = Effect.fnUntraced(function* (context, command) {
                 const invocation = context.invoke(command, { _tag: 'Builtin', name }, yield* context.services.findUsage(name));
                 return yield* spawn(context, invocation, new Map(declared.assignments));
             });
-            return yield* declared.isFailed ? abort(declared.context) : redirect(stmt, declared.context, invoke, Chunk.toReadonlyArray(declared.words));
+            return yield* declared.context.resume(declared.isFailed ? abort : (context) => redirect(stmt, context, invoke, Chunk.toReadonlyArray(declared.words)));
         }),
         ['PWD'],
     );
@@ -466,7 +468,7 @@ const choose = ({ word, items }: Extract<Command, { readonly type: 'CaseClause' 
                             return prior === CaseOperator.Fallthrough ? take(current) : branch(tested, take, visit(index + 1, prior))(current);
                         },
                     });
-            return yield* Option.isSome(subject?.expansion.failed ?? Option.none()) ? abort(after) : visit(0)(after);
+            return yield* after.resume(Option.isSome(subject?.expansion.failed ?? Option.none()) ? abort : visit(0));
         }),
     );
 const iterate = (clause: Extract<Command, { readonly type: 'ForClause' }>): Step => {
@@ -486,20 +488,19 @@ const iterate = (clause: Extract<Command, { readonly type: 'ForClause' }>): Step
                     const group = Option.zipWith(groups, round, (all, index) => all[index] ?? []);
                     return variables.reduce((bound, variable, index) => bound.set(variable, Option.match(group, { onNone: () => Parameter.unknown(origins), onSome: (parameters) => parameters[index] ?? Parameter.of('') })), scope);
                 };
-                return yield* isFailed ? abort(context) : loop(clause, rounds(Option.map(groups, Array.length), bind))(context);
+                return yield* context.resume(isFailed ? abort : loop(clause, rounds(Option.map(groups, Array.length), bind)));
             }),
         );
     };
-    const counted = ({ init, cond, post }: Extract<typeof iteration, { readonly type: 'CStyleLoop' }>) =>
-        concretize([iteration], (context) =>
-            Effect.flatMap(context.calculate(init), (start) =>
-                loop(
-                    clause,
-                    () => still((head) => Effect.map(head.calculate(cond), (verdict) => ControlFlow.decide(cond === null ? Option.some(true) : verdict.expansion.truth, verdict.context))),
-                    (next) => Effect.map(next.calculate(post), Struct.get('context')),
-                )(start.context),
-            ),
+    const counted = ({ init, cond, post }: Extract<typeof iteration, { readonly type: 'CStyleLoop' }>) => {
+        const condition = still(cond === null ? pass : decides(cond));
+        const body = loop(
+            clause,
+            () => condition,
+            (next) => Effect.map(next.calculate(post), Struct.get('context')),
         );
+        return concretize([iteration], (context) => Effect.flatMap(context.calculate(init), (start) => start.context.resume(body)));
+    };
     return Match.value(iteration).pipe(
         Match.withReturnType<Step>(),
         Match.when({ type: 'WordIter' }, each),
@@ -525,7 +526,7 @@ const dispatch: (command: Command, stmt: Stmt) => Step = Match.fn((...[command]:
             return loop(clause, () => tested);
         },
         ForClause: iterate,
-        RepeatClause: (clause) => concretize([clause.count], (context) => Effect.flatMap(context.calculate(clause.count), (count) => loop(clause, rounds(Option.map(count.expansion.text, Number.Number)))(count.context))),
+        RepeatClause: (clause) => concretize([clause.count], (context) => Effect.flatMap(context.calculate(clause.count), (count) => count.context.resume(loop(clause, rounds(Option.map(count.expansion.text, Number.Number)))))),
         CaseClause: choose,
         FuncDecl:
             ({ name, names, body }, _, stmt) =>
@@ -542,7 +543,7 @@ const dispatch: (command: Command, stmt: Stmt) => Step = Match.fn((...[command]:
             alter(
                 run([stmt]),
                 (_, context) => ControlFlow.succeed(context),
-                (context) => context.detach().set({ background: true }),
+                (context) => context.detach().withPlacement({ background: true }),
             ),
         TryClause:
             ({ try: tried, always }) =>

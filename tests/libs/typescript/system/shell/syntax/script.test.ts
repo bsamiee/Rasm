@@ -1,15 +1,41 @@
 import { inspect } from 'node:util';
-import { assert, layer } from '@effect/vitest';
+import { assert, it, layer } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
+import { Dialect } from '@rasm/shell/syntax/dialect';
+import { Script } from '@rasm/shell/syntax/script';
 import { Array, Effect, Formatter, Option, Redactable, Redacted, Schema, Struct } from 'effect';
+import { processor } from 'sh-syntax/sync';
 import { InstalledDialects } from '#/installed-dialects';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(InstalledDialects.layer, { excludeTestServices: true })('script', (it) => {
+it('keeps quoted tildes literal and declines home expansion even with a known home', () => {
+    const parse = Script.parseCommand(processor, Dialect.of('bash', { environment: { HOME: '/home/artist' } }));
+    assert.deepStrictEqual(parse('cc "~/file"'), Option.some(['cc', '~/file']));
+    assert.deepStrictEqual(parse('cc ~/file'), Option.none());
+    assert.deepStrictEqual(parse('cc path=~/file'), Option.none());
+});
+
+it('keeps empty arguments, escaped paths and quoted operators in one literal command', () => {
+    const parse = Script.parseCommand(processor, Dialect.of('bash'));
+    assert.deepStrictEqual(parse(String.raw`cc -I "" -DNAME=\"ink\" @build\ flags.rsp '&&' \&\& "\$file" \{a,b\}`), Option.some(['cc', '-I', '', '-DNAME="ink"', '@build flags.rsp', '&&', '&&', '$file', '{a,b}']));
+});
+
+it('selects a unique command only when every command in the foreground chain is literal', () => {
+    const parse = Script.parseCommand(processor, Dialect.of('bash'));
+    const source = 'cd out && cc "a && b" && touch done';
+    const compiler = ([program]: readonly string[]) => program === 'cc';
+    assert.deepStrictEqual(parse(source), Option.none());
+    assert.deepStrictEqual(parse(source, compiler), Option.some(['cc', 'a && b']));
+    assert.deepStrictEqual(parse(`${source} && cc other`, compiler), Option.none());
+    assert.deepStrictEqual(parse(`${source} && touch "$name"`, compiler), Option.none());
+    assert.deepStrictEqual(parse(`${source} >log`, compiler), Option.none());
+});
+
+layer(InstalledDialects.layer, { excludeTestServices: true })('script', (suite) => {
     // --- [EXECUTION]
 
-    it.effect(
+    suite.effect(
         'executes redacted expressions with their secrets while every display, serialization, and argv view hides them',
         Effect.fnUntraced(function* () {
             const { shell, installedShell, standard } = yield* InstalledDialects;
@@ -24,7 +50,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('script', (it) => 
         }),
     );
 
-    it.effect(
+    suite.effect(
         'forwards the script name and each trailing operand to the real shell',
         Effect.fnUntraced(function* () {
             const { shell, installedShell, standard } = yield* InstalledDialects;
@@ -38,7 +64,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('script', (it) => 
 
     // --- [ANALYSIS]
 
-    it.effect.each([{ source: 'rec 𝄞 >out', command: Option.some('rec 𝄞 >out') }, ...['>out', 'x=1 rec 𝄞', '! rec 𝄞', 'rec 𝄞 &', 'rec 𝄞 | rec next', 'rec 𝄞; rec next'].map((source) => ({ source, command: Option.none<string>() }))])(
+    suite.effect.each([{ source: 'rec 𝄞 >out', command: Option.some('rec 𝄞 >out') }, ...['>out', 'x=1 rec 𝄞', '! rec 𝄞', 'rec 𝄞 &', 'rec 𝄞 | rec next', 'rec 𝄞; rec next'].map((source) => ({ source, command: Option.none<string>() }))])(
         'identifies the simple command in $source',
         Effect.fnUntraced(function* ({ source, command }) {
             const { shell, standard } = yield* InstalledDialects;
@@ -50,7 +76,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('script', (it) => 
         }),
     );
 
-    it.effect(
+    suite.effect(
         'returns known text only for exact unredacted words',
         Effect.fnUntraced(function* () {
             const { shell, standard } = yield* InstalledDialects;
@@ -60,7 +86,7 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('script', (it) => 
         }),
     );
 
-    it.effect.each([
+    suite.effect.each([
         { source: 'x="a b"; y() { x="$x c"; }; y; cd /; set -- p q; false', runs: true },
         { source: 'x=1; shift 5; (x=2; cd /; exit 4)', runs: true },
         { source: 'x=1; [ "$x" ] && exit 3', runs: false },

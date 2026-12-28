@@ -107,7 +107,7 @@ class InstalledShell extends Context.Service<InstalledShell>()('@rasm/test-shell
             [
                 startup(folder, 'zsh', '', bin),
                 startup(folder, 'bash', '', bin),
-                ...['cat', 'find'].map((name) => Effect.flatMap(locate(name), (file) => fs.symlink(file, path.join(bin, name)))),
+                ...['cat', 'find', 'rm'].map((name) => Effect.flatMap(locate(name), (file) => fs.symlink(file, path.join(bin, name)))),
                 fs.writeFileString(path.join(bin, 'rec'), `#!${bash} -p\nIFS= read -rd '' input\nprintf '%s\\0' "$#" "$PWD" "\${0##*/}" "$@" "$input" >> "$RECORD"\n`, { mode: 0o755 }),
             ],
             { concurrency: 'unbounded' },

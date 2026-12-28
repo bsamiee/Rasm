@@ -1,7 +1,8 @@
-import { Array, Cache, type Cause, Chunk, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, MutableRef, Number, Option, Predicate, type Record, Ref, String, Struct } from 'effect';
+import { Array, Cache, type Cause, Chunk, Data, Effect, Equal, Function, HashMap, HashSet, Iterable, Match, MutableRef, Number, Option, Predicate, type Record, Ref, String, Struct, UndefinedOr } from 'effect';
 import { type Assign, BinCmdOperator, type Node, ProcOperator, type Redirect, RedirOperator, type Stmt, type Word } from 'sh-syntax';
 import { Arguments } from '#/analysis/arguments';
 import { CommandWord } from '#/analysis/command-word';
+import { ControlFlow } from '#/analysis/control-flow';
 import { Invocation } from '#/analysis/invocation';
 import type { ShellError } from '#/errors';
 import type { Expansion } from '#/evaluation/expansion';
@@ -59,7 +60,8 @@ class AnalysisContext extends Data.Class<{
     readonly files: HashMap.HashMap<string, Option.Option<string>>;
     readonly positions: HashMap.HashMap<symbol, Option.Option<number>>;
     readonly saved: AnalysisContext['positions'];
-    readonly substitute: (context: AnalysisContext, body: Parameters<Programs>[0]) => Effect.Effect<ReturnType<Programs> & { readonly context: AnalysisContext }, ShellError>;
+    readonly substitute: (context: AnalysisContext, body: Parameters<Programs>[0]) => Effect.Effect<Omit<ReturnType<Programs>, 'scope'> & { readonly returned: Option.Option<AnalysisContext>; readonly interrupted: ControlFlow }, ShellError>;
+    readonly pending: { readonly flow: ControlFlow; readonly stopped: boolean } | undefined;
     readonly lastSubstitution: Parameter;
     readonly persistent: boolean;
     readonly invocations: Ref.Ref<Chunk.Chunk<Invocation>>;
@@ -87,6 +89,7 @@ class AnalysisContext extends Data.Class<{
             ...state,
             saved: HashMap.empty(),
             substitute,
+            pending: undefined,
             lastSubstitution: Parameter.of('0'),
             persistent: false,
             invocations,
@@ -111,7 +114,7 @@ class AnalysisContext extends Data.Class<{
     }
 
     with(change: Partial<ConstructorParameters<typeof AnalysisContext>[0]>): AnalysisContext {
-        return new AnalysisContext({ ...this, ...change });
+        return Struct.keys(change).every((key) => this[key] === change[key]) ? this : new AnalysisContext({ ...this, ...change });
     }
 
     inherit({ files, positions }: AnalysisContext): AnalysisContext {
@@ -120,7 +123,13 @@ class AnalysisContext extends Data.Class<{
 
     join(that: AnalysisContext, thresholds?: ReadonlySet<string>): AnalysisContext {
         const scope = this.scope.join(that.scope, thresholds);
-        const positions = this.positions === that.positions ? this.positions : HashMap.compact(HashMap.map(this.positions, (prior, id) => Option.map(HashMap.get(that.positions, id), (next) => (Equal.equals(prior, next) ? prior : Option.none<number>()))));
+        const positions =
+            this.positions === that.positions
+                ? this.positions
+                : HashMap.reduce(this.positions, this.positions, (all, prior, id) => {
+                      const next = HashMap.get(that.positions, id);
+                      return Option.match(next, { onNone: () => HashMap.remove(all, id), onSome: (value) => (Equal.equals(prior, value) ? all : HashMap.set(all, id, Option.none<number>())) });
+                  });
         const descriptors = merge(this.descriptors, that.descriptors, (left = inherited, right = inherited): Descriptor => {
             const channels = [left, right];
             const aliases = Array.dedupe(channels.flatMap(handles)).filter((id) => HashMap.has(positions, id));
@@ -128,16 +137,16 @@ class AnalysisContext extends Data.Class<{
             return { stdin: inherited.stdin, outputs, aliases };
         });
         const files = merge(this.files, that.files, Option.none<string>);
-        return scope === this.scope && Equal.equals(this.descriptors, descriptors) && Equal.equals(this.positions, positions) && Equal.equals(this.files, files) ? this : this.with({ scope, descriptors, positions, files });
+        return this.with({ scope, descriptors, positions, files });
     }
 
-    set({ stdin, ...placement }: Partial<AnalysisContext['placement'] & Pick<Invocation, 'stdin'>>): AnalysisContext {
+    withPlacement({ stdin, ...placement }: Partial<AnalysisContext['placement'] & Pick<Invocation, 'stdin'>>): AnalysisContext {
         const descriptors = stdin === undefined || Equal.equals(stdin, this.stdinAt()) ? this.descriptors : HashMap.set(this.descriptors, '0', { ...closed, stdin });
         return this.with({ descriptors, placement: { ...this.placement, ...placement } });
     }
 
     enter(...frames: Invocation['contexts']): AnalysisContext {
-        return this.set({ contexts: [...frames, ...this.placement.contexts] });
+        return this.withPlacement({ contexts: [...frames, ...this.placement.contexts] });
     }
 
     substitution(body: Parameters<Programs>[0]): AnalysisContext {
@@ -156,7 +165,7 @@ class AnalysisContext extends Data.Class<{
     }
 
     loop(clause: Node, condition: boolean): AnalysisContext {
-        return this.with({ loops: this.loops + 1, isErrexitIgnored: this.isErrexitIgnored || condition }).set({ loop: Option.some({ script: this.script, clause: Equal.byReferenceUnsafe(clause), condition }) });
+        return this.with({ loops: this.loops + 1, isErrexitIgnored: this.isErrexitIgnored || condition }).withPlacement({ loop: Option.some({ script: this.script, clause: Equal.byReferenceUnsafe(clause), condition }) });
     }
 
     detach(): AnalysisContext {
@@ -205,7 +214,7 @@ class AnalysisContext extends Data.Class<{
 
     // --- [LOOPS]
 
-    get isSpent(): Effect.Effect<boolean> {
+    get loopLimitReached(): Effect.Effect<boolean> {
         return Effect.map(Ref.get(this.loopedCommands), (count) => count >= this.services.maxLoopedCommands);
     }
 
@@ -219,6 +228,10 @@ class AnalysisContext extends Data.Class<{
 
     // --- [WORDS]
 
+    resume(step: (context: AnalysisContext) => Effect.Effect<ControlFlow, ShellError>): Effect.Effect<ControlFlow, ShellError> {
+        return UndefinedOr.match(this.pending, { onUndefined: () => step(this), onDefined: ({ flow, stopped }) => (stopped ? Effect.succeed(flow) : Effect.map(step(this.with({ pending: undefined })), (next) => ControlFlow.join([flow, next]))) });
+    }
+
     #resolve(read: (programs: Programs) => Expansion) {
         const evaluate = Effect.fnUntraced(function* (context: AnalysisContext, known: readonly ReturnType<Programs>[]): Effect.fn.Return<{ readonly context: AnalysisContext; readonly expansion: Expansion }, ShellError> {
             const request = MutableRef.make<Parameters<Programs> | undefined>(undefined);
@@ -228,11 +241,17 @@ class AnalysisContext extends Data.Class<{
                 return { scope: args[1].fail(Origin.Substitution({ programs: [] }), true), labels: [] };
             };
             const expansion = read((...args) => answers.next().value ?? ask(...args));
-            const pending = MutableRef.get(request);
+            const pending = context.pending?.stopped === true ? undefined : MutableRef.get(request);
             const resume = Effect.fnUntraced(function* ([body, scope, conditional = false]: Parameters<Programs>) {
-                const { context: after, ...answer } = yield* context.substitute(context.with({ scope }), body);
+                const { returned, interrupted, ...answer } = yield* context.substitute(context.with({ scope, pending: undefined }), body);
+                const after = Option.getOrElse(returned, () => context);
                 const lastSubstitution = conditional && !Equal.equals(after.lastSubstitution, context.lastSubstitution) ? Parameter.unknown() : after.lastSubstitution;
-                return yield* evaluate(conditional ? context.join(after).with({ lastSubstitution }) : after, [...known, answer]);
+                const next = conditional ? context.join(after).with({ lastSubstitution }) : after;
+                const stopped = !conditional && Option.isNone(returned);
+                const flow = ControlFlow.join([context.pending?.flow ?? ControlFlow.none, interrupted]);
+                const current = stopped || !HashMap.isEmpty(flow.ends) ? next.with({ pending: { flow, stopped } }) : next;
+                const result = Option.isSome(returned) ? after.scope : scope.fail(Origin.Substitution({ programs: answer.labels }), true);
+                return yield* evaluate(current, [...known, { ...answer, scope: result }]);
             });
             return pending === undefined ? { context: context.with({ scope: expansion.scope }), expansion } : yield* resume(pending);
         });
@@ -247,19 +266,27 @@ class AnalysisContext extends Data.Class<{
         return this.#resolve((programs) => this.script.expand(word, { scope: this.scope, programs }));
     }
 
+    static expandAll<A, S>(items: readonly A[], initial: S, expand: (state: S, item: A) => Effect.Effect<S & { readonly isFailed: boolean }, ShellError>) {
+        const start = { ...initial, isFailed: false };
+        const advance = (state: typeof start, index: number): Effect.Effect<typeof start, ShellError> => {
+            const item = items[index];
+            return state.isFailed || item === undefined ? Effect.succeed(state) : Effect.flatMap(expand(state, item), (next) => advance(next, index + 1));
+        };
+        return advance(start, 0);
+    }
+
     words(this: AnalysisContext, words: readonly Word[]) {
-        return Effect.reduce(
-            words,
-            () => ({ context: this, words: Chunk.empty<CommandWord>(), isFailed: false }),
-            (state, word) => (state.isFailed ? Effect.succeed(state) : Effect.map(state.context.expand(word), ({ context, expansion }) => ({ context, words: Chunk.appendAll(state.words, Chunk.fromIterable(CommandWord.fromExpansion(expansion, word))), isFailed: Option.isSome(expansion.failed) }))),
-        ).pipe(Effect.map((state) => ({ ...state, words: Chunk.toReadonlyArray(state.words) })));
+        const expanded = AnalysisContext.expandAll(words, { context: this, words: Chunk.empty<CommandWord>() }, (state, word) =>
+            Effect.map(state.context.expand(word), ({ context, expansion }) => ({ context, words: Chunk.appendAll(state.words, Chunk.fromIterable(CommandWord.fromExpansion(expansion, word))), isFailed: Option.isSome(expansion.failed) })),
+        );
+        return Effect.map(expanded, (state) => ({ ...state, words: Chunk.toReadonlyArray(state.words) }));
     }
 
     assign(this: AnalysisContext, assignment: Assign) {
         const { name, array, index, append, naked } = assignment;
         const { dialect } = this.scope;
         const elements: readonly Pick<Assign, 'value' | 'index'>[] = array?.elems ?? [assignment];
-        const initial = { context: this, entries: Chunk.empty<readonly [Option.Option<bigint> | undefined, CommandWord]>(), isFailed: false };
+        const initial = { context: this, entries: Chunk.empty<readonly [Option.Option<bigint> | undefined, CommandWord]>() };
         const element = Effect.fnUntraced(function* (state: typeof initial, item: (typeof elements)[number]) {
             const { context, words, isFailed } = yield* state.context.words(Array.fromNullishOr(item.value));
             const subscript = isFailed || item.index === null ? undefined : yield* context.calculate(item.index);
@@ -268,31 +295,32 @@ class AnalysisContext extends Data.Class<{
             const entries = Chunk.appendAll(state.entries, Chunk.fromIterable(values.map((word, offset) => [offset === 0 ? position : undefined, word] as const)));
             return { context: subscript?.context ?? context, entries, isFailed: isFailed || Option.isSome(subscript?.expansion.failed ?? Option.none()) };
         });
-        return Effect.map(
-            Effect.reduce(
-                elements,
-                () => initial,
-                (state, item) => (state.isFailed ? Effect.succeed(state) : element(state, item)),
-            ),
-            ({ context, entries, isFailed }) => {
-                const values = Chunk.toReadonlyArray(entries);
-                const [place = Option.some(0n), word] = values[0] ?? [undefined, CommandWord.of('')];
-                const items = values.map(([slot, value]) => [slot, value.parameter] as const);
-                const compound = (current: Parameter) => (append || (current.list && Option.isNone(current.slots)) ? current : Parameter.unset).assign(items, dialect);
-                const assign = (current: Parameter) => {
-                    const whole = append ? current.append(word.parameter) : word.parameter;
-                    return index !== null || (current.list && !dialect.isZsh) ? current.put(place, word.parameter, append, dialect) : whole;
-                };
-                const apply = array === null ? assign : compound;
-                return { context, name: name?.value ?? '', naked, isFailed, word: array === null ? word : CommandWord.inexact(Field.unknown(...items.flatMap(([, value]) => Array.fromIterable(value.origins)))), apply: naked ? Function.identity<Parameter> : apply };
-            },
-        );
+        return Effect.map(AnalysisContext.expandAll(elements, initial, element), ({ context, entries, isFailed }) => {
+            const values = Chunk.toReadonlyArray(entries);
+            const [place = Option.some(0n), word] = values[0] ?? [undefined, CommandWord.of('')];
+            const items = values.map(([slot, value]) => [slot, value.parameter] as const);
+            const compound = (current: Parameter) => (append || (current.list && Option.isNone(current.slots)) ? current : Parameter.unset).assign(items, dialect);
+            const assign = (current: Parameter, integer: Option.Option<boolean>) => {
+                const indexed = index !== null || (current.list && !dialect.isZsh);
+                const existing = indexed ? current.index(place, dialect) : current;
+                const sum = () =>
+                    Parameter.from(
+                        Option.zipWith(existing.items, word.text, ([base = ''], addition) => `(${base || '0'})+(${addition || '0'})`),
+                        word.field.origins,
+                    );
+                const extend = () => Option.match(integer, { onNone: () => existing.append(word.parameter).toUnknown(), onSome: (numeric) => (numeric ? sum() : existing.append(word.parameter)) });
+                const value = append ? extend() : word.parameter;
+                return indexed ? current.put(place, value, false, dialect) : value;
+            };
+            const apply = array === null ? assign : compound;
+            return { context, name: name?.value ?? '', naked, isFailed, word: array === null ? word : CommandWord.inexact(Field.unknown(...items.flatMap(([, value]) => Array.fromIterable(value.origins)))), apply: naked ? Function.identity<Parameter> : apply };
+        });
     }
 
     // --- [REDIRECTIONS]
 
     redirect(redirs: readonly Redirect[]) {
-        const initial = { context: this.with({ saved: this.positions }), opened: HashSet.empty<string>(), redirections: Chunk.empty<Redirection>(), isFailed: false };
+        const initial = { context: this.with({ saved: this.positions }), opened: HashSet.empty<string>(), redirections: Chunk.empty<Redirection>() };
         const multios = this.scope.isEnabled('multios');
         const apply = Effect.fnUntraced(function* (state: typeof initial, { op, n }: Redirect, field: Field) {
             const { opened, redirections, context } = state;
@@ -342,19 +370,11 @@ class AnalysisContext extends Data.Class<{
             const body = op === RedirOperator.Hdoc || op === RedirOperator.DashHdoc;
             const subject = body ? hdoc : word;
             const result = subject === null ? undefined : yield* state.context.expand(subject);
-            const after = { ...state, context: result?.context ?? state.context, isFailed: Option.isSome(result?.expansion.failed ?? Option.none()) };
+            const after = { ...state, context: result?.context ?? state.context };
             const fields = result?.expansion.fields ?? [body ? Field.known('') : Field.unknown(Origin.Unsupported())];
-            return yield* Effect.reduce(
-                fields,
-                () => after,
-                (current, field) => (current.isFailed ? Effect.succeed(current) : apply(current, redirect, field)),
-            );
+            return Option.isSome(result?.expansion.failed ?? Option.none()) ? { ...after, isFailed: true } : yield* AnalysisContext.expandAll(fields, after, (current, field) => apply(current, redirect, field));
         });
-        const run = Effect.reduce(
-            redirs,
-            () => initial,
-            (state, redirect) => (state.isFailed ? Effect.succeed(state) : expand(state, redirect)),
-        );
+        const run = AnalysisContext.expandAll(redirs, initial, expand);
         return Effect.map(run, ({ context, opened, redirections, isFailed }) => {
             const pipe = this.pipeStderr && !isFailed;
             const descriptors = pipe ? HashMap.set(context.descriptors, '2', context.#descriptor('1')) : context.descriptors;
@@ -408,10 +428,13 @@ class AnalysisContext extends Data.Class<{
         return Effect.map(contents, (text) => this.#remaining(text, cursor));
     }
 
-    consume(fd: string, characters: number | undefined): AnalysisContext {
-        const { cursor, aliases = [] } = this.#descriptor(fd);
-        const positions = aliases.reduce((all, id) => HashMap.set(all, id, Option.none<number>()), this.positions);
-        return characters === 0 ? this : this.with({ positions: cursor === undefined ? positions : HashMap.set(positions, cursor, Option.zipWith(this.#position(cursor), Option.fromUndefinedOr(characters), Number.sum)) });
+    consume(fd: string | undefined, characters: number | undefined): AnalysisContext {
+        const channels = fd === undefined ? Iterable.filter(HashMap.values(this.descriptors), ({ stdin }) => stdin._tag !== 'Closed') : [this.#descriptor(fd)];
+        const positions = Iterable.reduce(channels, this.positions, (prior, { cursor, aliases = [] }) => {
+            const shared = aliases.reduce((all, id) => HashMap.set(all, id, Option.none<number>()), prior);
+            return cursor === undefined ? shared : HashMap.set(shared, cursor, Option.zipWith(this.#position(cursor), Option.fromUndefinedOr(characters), Number.sum));
+        });
+        return characters === 0 ? this : this.with({ positions });
     }
 
     // --- [FILES]
@@ -432,21 +455,25 @@ class AnalysisContext extends Data.Class<{
         return this.with({ files: HashMap.set(this.files, file, next), positions: cursor === undefined ? this.positions : HashMap.set(this.positions, cursor, end) });
     }
 
-    record({ arguments: args }: Invocation, printed: Option.Option<string>): Effect.Effect<(context: AnalysisContext) => AnalysisContext> {
-        const writes = args.writes.flatMap(({ text }) => Option.toArray(text));
-        const copy = args.flags.length === 0 && Option.exists(args.input, ({ roles }) => roles.includes('copy'));
+    record({ arguments: args, inner, opaque }: Invocation, printed = Option.none<string>()): Effect.Effect<(context: AnalysisContext) => AnalysisContext> {
+        const paths = (fields: readonly Field[]) => fields.flatMap((field) => (field.isPattern ? Array.filter(HashMap.keys(this.files), (path) => Option.contains(field.matches(path), true)) : Option.toArray(field.text)));
+        const writes = paths(args.writes);
+        const deletes = paths(args.deletes);
+        const copy = Option.exists(args.input, ({ roles }) => roles.includes('copy'));
+        const consumes = copy || Option.exists(args.input, ({ roles }) => roles.includes('command'));
         const outputs = (fd: string) => this.#descriptor(fd).outputs.filter((target) => 'file' in target);
         const stdout = outputs('1');
         const stderr = outputs('2');
-        const captured = writes.length + stdout.length + stderr.length > 0;
-        return Option.isSome(this.remote) || (!copy && !captured)
+        const captured = writes.length + deletes.length + stdout.length + stderr.length > 0;
+        return Option.isSome(this.remote) || (!consumes && !captured)
             ? Effect.succeed(Function.identity)
-            : Effect.map(copy ? this.read() : Effect.succeedNone, (contents) => {
-                  const text = Option.orElse(printed, () => contents);
+            : Effect.map(consumes ? this.read() : Effect.succeedNone, (inputText) => {
+                  const contents = copy && args.flags.length === 0 ? inputText : Option.none<string>();
+                  const text = Option.orElse(printed, () => (inner.length > 0 || (!opaque && args.sources.length > 0) ? Option.some('') : contents));
                   const destinations = Option.isNone(text) ? [...stdout, ...stderr] : stdout;
                   return (context: AnalysisContext) => {
-                      const files = writes.reduce((prior, file) => HashMap.set(prior, file, contents), context.files);
-                      const written = (copy ? context.consume('0', Option.getOrUndefined(contents)?.length) : context).with({ files });
+                      const files = HashMap.setMany(context.files, [...Array.cartesian(writes, [contents]), ...Array.cartesian(deletes, [Option.none<string>()])]);
+                      const written = (consumes ? context.consume('0', Option.getOrUndefined(inputText)?.length) : context).with({ files });
                       const possible = stdoutAndStderr.reduce((after, fd) => (after.#descriptor(fd).aliases === undefined || (fd === '2' && Option.isSome(text)) ? after : after.consume(fd, undefined)), written);
                       return Option.contains(text, '') ? written : destinations.reduce((current, target) => current.#write(text, target), possible);
                   };
@@ -461,11 +488,12 @@ const handles = ({ cursor, aliases = [], outputs }: Descriptor) => [...aliases, 
 const merge = <K, V>(left: HashMap.HashMap<K, V>, right: HashMap.HashMap<K, V>, differ: (a: V | undefined, b: V | undefined) => V) =>
     left === right
         ? left
-        : HashMap.map(HashMap.union(left, right), (value, key) => {
+        : new Set([...HashMap.keys(left), ...HashMap.keys(right)]).values().reduce((all, key) => {
               const first = Option.getOrUndefined(HashMap.get(left, key));
               const second = Option.getOrUndefined(HashMap.get(right, key));
-              return Equal.equals(first, second) ? value : differ(first, second);
-          });
+              const joined = Equal.equals(first, second) ? first : differ(first, second);
+              return joined === undefined || Equal.equals(first, joined) ? all : HashMap.set(all, key, joined);
+          }, left);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

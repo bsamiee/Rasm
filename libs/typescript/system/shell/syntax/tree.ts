@@ -27,8 +27,8 @@ class Tree extends Data.Class<{ readonly syntax: File; readonly sourceIndex: Ret
         return background || disown;
     }
 
-    static literal({ parts: [part, ...others] }: Word): Option.Option<string> {
-        return part?.type === 'Lit' && others.length === 0 ? Option.some(part.value) : Option.none();
+    static literal({ parts }: Word): Option.Option<string> {
+        return parts.length === 1 && parts[0]?.type === 'Lit' ? Option.some(parts[0].value) : Option.none();
     }
 
     static unquoted({ parts }: Word): readonly WordPart[] {
@@ -60,7 +60,7 @@ class Tree extends Data.Class<{ readonly syntax: File; readonly sourceIndex: Ret
         return Array.fromIterable(Iterable.flatMap(Array.fromNullishOr(this.link(node)), visit));
     }
 
-    readonly reads = Function.memoize((node: Node) => this.reach(node).flatMap(readNames));
+    readonly reads = Function.memoize((node: Node) => Object.freeze(this.reach(node).flatMap(readNames)));
 
     siblings(stmt: Stmt): Option.Option<readonly Stmt[]> {
         return Option.map(
