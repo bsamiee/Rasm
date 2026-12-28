@@ -5,7 +5,6 @@ __lazy_modules__ = ("portalocker",)
 from collections.abc import Callable
 from contextlib import ExitStack
 from datetime import timedelta
-import math
 import os
 from pathlib import Path
 import threading
@@ -28,22 +27,24 @@ _THREAD_LOCKS_GUARD: Final = threading.Lock()
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def with_lock[T](path: Path, operation: Callable[[], Outcome[T]], /, *, timeout: timedelta | None = None) -> Outcome[T]:
+def with_lock[T](path: Path, operation: Callable[[], Outcome[T]], /, *, timeout: timedelta = timedelta(seconds=30)) -> Outcome[T]:
     """Runs an operation while no other process or thread runs one under the same path.
 
     The lock file is created with its folder, open to everyone who can write there, and stays when the operation ends:
     removing it would let a machine whose view of the folder is older lock a file that is gone. The system frees the
-    lock when its holder exits. An operation that takes the same path again waits for itself.
+    lock when its holder exits, and a network drive once it has heard nothing from the holder's machine for a while. A
+    machine cut off that long loses its lock with the operation still running, which `RecordFile.update` makes up for.
+    An operation that takes the same path again waits for itself.
 
     Args:
         path: Lock file.
         operation: Work done under the lock.
-        timeout: Longest wait for another holder. Zero tries once and `None` waits without a limit.
+        timeout: Longest wait for another holder. Zero tries once, `timedelta.max` waits without a limit.
 
     Returns:
         What the operation answers, a `LOCKED` fault when the wait ends first, or an `UNWRITABLE` fault where the drive takes no lock.
     """
-    limit, started = math.inf if timeout is None else timeout.total_seconds(), time.monotonic()
+    limit, started = timeout.total_seconds(), time.monotonic()
     with _THREAD_LOCKS_GUARD:
         thread_lock = _THREAD_LOCKS.setdefault(os.path.abspath(path), threading.Lock())
     if not thread_lock.acquire(timeout=min(limit, threading.TIMEOUT_MAX)):
@@ -55,18 +56,19 @@ def with_lock[T](path: Path, operation: Callable[[], Outcome[T]], /, *, timeout:
             scope.enter_context(portalocker.Lock(path, "ab", timeout=max(0.0, limit - (time.monotonic() - started)), check_interval=_POLL_SECONDS, opener=_opened))
         except portalocker.AlreadyLocked:
             return Error(Fault.of(Reason.LOCKED, path))
-        except (OSError, portalocker.LockException) as error:
+        except portalocker.LockException as error:
+            return Error(Fault.of(Reason.UNWRITABLE, path, error.__cause__ or error))
+        except OSError as error:
             return Error(Fault.of(Reason.UNWRITABLE, path, error))
         return operation()
 
 
 def _opened(name: str, flags: int, /) -> int:
-    """Opens a lock file, a new one with the read and write permissions of its folder, as a lock on a network drive needs a file its holder can write."""
-    try:
-        descriptor = os.open(name, flags | os.O_EXCL, 0o666)
-    except FileExistsError:
-        return os.open(name, flags, 0o666)
-    catch(Path.chmod, exception=OSError)(Path(name), Path(name).parent.stat().st_mode & 0o666)
+    """Opens a lock file with the read and write permissions of its folder, as a lock on a network drive needs a file its holder can write."""
+    shared = Path(name).parent.stat().st_mode & 0o666
+    descriptor = os.open(name, flags, 0o666)
+    if os.fstat(descriptor).st_mode & 0o777 != shared:
+        catch(Path.chmod, exception=OSError)(Path(name), shared)
     return descriptor
 
 

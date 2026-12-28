@@ -58,18 +58,21 @@ def test_with_lock_leaves_the_operation_unrun_where_the_drive_takes_no_lock(tmp_
     """A drive without locks answers a fault at once, as work run without exclusion could lose a change."""
 
     def lockless(*_: object) -> None:
-        raise portalocker.LockException(OSError(errno.ENOLCK, "No locks available"))
+        raise OSError(errno.ENOLCK, "No locks available")
 
-    monkeypatch.setattr("portalocker.portalocker.LOCKER", (lockless, lambda *_: None))
-    refused(with_lock(tmp_path / "held", lambda: pytest.fail("A lockless drive must leave the operation unrun")), Reason.UNWRITABLE, cause=portalocker.LockException)
+    monkeypatch.setattr("portalocker.portalocker.LOCKER", lockless)
+    (fault,) = refused(with_lock(tmp_path / "held", lambda: pytest.fail("A lockless drive must leave the operation unrun")), Reason.UNWRITABLE, cause=OSError)
+    assert fault.message.endswith("No locks available")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows folders carry no permission bits")
 @pytest.mark.parametrize("folder,file", [(0o775, 0o664), (0o755, 0o644), (0o700, 0o600)])
 def test_with_lock_opens_its_file_to_everyone_who_can_write_in_the_folder(tmp_path: Path, folder: int, file: int) -> None:
-    """A lock on a network drive needs a writable file, so a colleague's umask must not keep the rest of a group out."""
+    """A lock on a network drive needs a writable file, so neither a colleague's umask nor a first use cut short must keep the rest of a group out."""
     shared = tmp_path / "shared"
     shared.mkdir()
     shared.chmod(folder)
-    settled(with_lock(shared / "held", lambda: Ok(None)))
-    assert (shared / "held").stat().st_mode & 0o777 == file
+    (shared / "narrow").touch(0o600)
+    for name in ("held", "narrow"):
+        settled(with_lock(shared / name, lambda: Ok(None)))
+        assert (shared / name).stat().st_mode & 0o777 == file
