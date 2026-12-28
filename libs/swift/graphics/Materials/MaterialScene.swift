@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import Concurrency
+internal import Denoising
 public import MaterialsLayout
 internal import MemberwiseInit
 public import Meshes
@@ -290,21 +291,12 @@ extension MaterialSurface: Equatable {
             let records = try unsafe surfaces.enumerated().map { entry throws(RenderingError) in
                 try unsafe entry.element.record(in: library, identity: identities.indices.contains(entry.offset) ? identities[entry.offset] : 0, arena: arena)
             }
-            var shape = unsafe material_shape()
-            unsafe shape.surfaces = arena.buffer(records)
-            unsafe shape.surface_count = records.count
-            unsafe shape.cells = cells
-            unsafe shape.origin = origin
-            unsafe shape.size = size
-            unsafe shape.thickness = thickness
-            unsafe shape.rounding = rounding
-            unsafe shape.center = packed_float3(center)
-            unsafe shape.turn = turn
-            unsafe shape.object = object
-            unsafe shape.cut = cut
-            unsafe shape.contents = contents
+            var shape = unsafe material_shape(
+                surfaces: arena.copy(records), surface_count: records.count, form: .plane, cells: cells, origin: origin, size: size, thickness: thickness, rounding: rounding,
+                center: packed_float3(center), turn: turn, positions: nil, mesh: nil, points: nil, point_count: 0, segments: nil, segment_count: 0, contents: contents, fiber: .init(), object: object,
+                cut: cut)
             switch form {
-            case .plane: unsafe shape.form = .plane
+            case .plane: ()
             case .sphere: unsafe shape.form = .sphere
             case .cube: unsafe shape.form = .cube
             case .positions(let positions):

@@ -176,7 +176,7 @@ public import VectorLayout
     // --- [BAKING]
 
     public func domain(spanning width: Float = 0, texels: SIMD2<Int>) -> Domain {
-        let usual = withExtendedLifetime(self) { unsafe library.runtime.program_domain_read(handle, width, UInt32(clamping: texels.x), UInt32(clamping: texels.y)) }
+        let usual = unsafe withExtendedLifetime(self) { unsafe library.runtime.program_domain_read(handle, width, UInt32(clamping: texels.x), UInt32(clamping: texels.y)) }
         return unsafe Domain(
             placement: usual.placement, width: texels.x, height: texels.y, across: usual.across, down: usual.down, overlap: usual.overlap, feather: usual.feather, stretch: usual.stretch)
     }

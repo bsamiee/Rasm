@@ -1,5 +1,6 @@
 internal import Encoding
 internal import MaterialsLayout
+internal import OrderedCollections
 internal import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------

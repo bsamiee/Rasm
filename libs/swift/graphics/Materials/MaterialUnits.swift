@@ -1,3 +1,4 @@
+internal import Concurrency
 public import CoreGraphics
 public import MaterialsLayout
 internal import MemberwiseInit

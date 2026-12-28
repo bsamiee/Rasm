@@ -32,16 +32,16 @@ extension MaterialLibrary {
         case .texture(let texture): return MaterialProgram.ImageBinding(texture)
         case .file, .image, .content, .made:
             let key = MaterialPicture(picture, isMipmapped: isMipmapped)
-            return MaterialProgram.ImageBinding(
-                try await pictures.prepare(key) { [self] () async throws(RenderingError) in
-                    switch used.withLock({ held in held[key]?.texture }) {
-                    case let texture?: return texture
-                    case nil:
-                        let texture = try await imaging.texture(of: picture, isMipmapped: isMipmapped)
-                        used.withLock { held in held = held.filter { _, other in other.texture != nil }.merging([key: UsedPicture(texture: texture)]) { _, latest in latest } }
-                        return texture
-                    }
-                })
+            @Sendable func make() async throws(RenderingError) -> any MTLTexture {
+                switch used.withLock({ held in held[key]?.texture }) {
+                case let texture?: return texture
+                case nil:
+                    let texture = try await imaging.texture(of: picture, isMipmapped: isMipmapped)
+                    used.withLock { held in held = held.filter { _, other in other.texture != nil }.merging([key: UsedPicture(texture: texture)]) { _, latest in latest } }
+                    return texture
+                }
+            }
+            return try await MaterialProgram.ImageBinding(pictures.prepare(key, make))
         }
     }
 }

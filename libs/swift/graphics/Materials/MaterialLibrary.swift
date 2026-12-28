@@ -259,7 +259,7 @@ extension MaterialLibrary.Channel {
 // --- [NATIVE]
 
 protocol LibraryRecord {
-    associatedtype Record: BitwiseCopyable
+    associatedtype Record
 
     @unsafe func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> Record
 }
@@ -298,21 +298,14 @@ extension RecordArena {
         try unsafe stored(value.map { value throws(RenderingError) in try unsafe value.record(in: library, arena: self) })
     }
 
-    @unsafe func lowered<Value: LibraryRecord>(_ values: [Value], in library: MaterialLibrary) throws(RenderingError) -> (first: UnsafePointer<Value.Record>?, count: Int) {
+    @unsafe func lowered<Value: LibraryRecord>(_ values: [Value], in library: MaterialLibrary) throws(RenderingError) -> (first: UnsafePointer<Value.Record>, count: Int) {
         let records = try values.map { value throws(RenderingError) in try unsafe value.record(in: library, arena: self) }
-        return unsafe (buffer(records), records.count)
+        return unsafe (copy(records), records.count)
     }
 
-    @unsafe func copy<Value: BitwiseCopyable>(_ elements: some Collection<Value>) -> UnsafePointer<Value> {
-        let count = elements.count
-        let first = unsafe room(count * MemoryLayout<Value>.stride).bindMemory(to: Value.self, capacity: count)
-        _ = unsafe UnsafeMutableBufferPointer(start: first, count: count).initialize(fromContentsOf: elements)
-        return unsafe UnsafePointer(first)
-    }
+    @unsafe func buffer<Value>(_ elements: some Collection<Value>) -> UnsafePointer<Value>? { unsafe elements.isEmpty ? nil : copy(elements) }
 
-    @unsafe func buffer<Value: BitwiseCopyable>(_ elements: some Collection<Value>) -> UnsafePointer<Value>? { unsafe elements.isEmpty ? nil : copy(elements) }
-
-    @unsafe func stored<Value: BitwiseCopyable>(_ value: Value?) -> UnsafePointer<Value>? { unsafe value.map { held in unsafe copy(CollectionOfOne(held)) } }
+    @unsafe func stored<Value>(_ value: Value?) -> UnsafePointer<Value>? { unsafe value.map { held in unsafe copy(CollectionOfOne(held)) } }
 
     @unsafe func text(_ text: String) -> UnsafePointer<CChar> { unsafe copy(text.utf8CString) }
 }

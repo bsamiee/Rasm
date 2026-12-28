@@ -6,6 +6,7 @@ package import Foundation
     package static let alignment = 16
 
     private var held = unsafe [UnsafeMutableRawBufferPointer]()
+    private var releases: [() -> Void] = []
     private var objects: [AnyObject] = []
 
     package init() {}
@@ -26,6 +27,17 @@ package import Foundation
         return unsafe first
     }
 
+    @unsafe package func copy<Element>(_ elements: some Collection<Element>) -> UnsafePointer<Element> {
+        let count = elements.count
+        let first = UnsafeMutablePointer<Element>.allocate(capacity: count)
+        _ = unsafe UnsafeMutableBufferPointer(start: first, count: count).initialize(fromContentsOf: elements)
+        releases.append {
+            unsafe first.deinitialize(count: count)
+            unsafe first.deallocate()
+        }
+        return unsafe UnsafePointer(first)
+    }
+
     @unsafe package func list<Element: BitwiseCopyable>(_ elements: [Element]) -> UnsafeMutablePointer<Element>? {
         let first = unsafe elements.isEmpty ? nil : room(elements.count * MemoryLayout<Element>.stride)
         return unsafe first.map { first in
@@ -34,5 +46,8 @@ package import Foundation
         }
     }
 
-    deinit { unsafe held.forEach { block in unsafe block.deallocate() } }
+    deinit {
+        releases.reversed().forEach { release in release() }
+        unsafe held.forEach { block in unsafe block.deallocate() }
+    }
 }

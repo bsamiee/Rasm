@@ -202,7 +202,9 @@ extension MaterialBake {
         let (network, pictures, lower) = try await openPbr(named: stem, from: found, isSized: false)
         let maps = shown.values.filter(\.isMap)
         let isPacked = url.pathExtension.lowercased() == "usdz"
-        func half(from start: Double) -> (@Sendable (Double) async -> Void)? { progress.map { report in { share in await report(start + share / 2) } } }
+        func half(from start: Double) -> (@Sendable (Double) async -> Void)? {
+            progress.map { report in { @Sendable (share: Double) async in await report(start + share / 2) } }
+        }
         return try await deliver(to: url.deletingLastPathComponent()) { staging async throws(RenderingError) in
             try await write(maps.map { map in (map.file(of: stem), map.picture.pack) }, to: staging, within: found.measure, progress: half(from: 0), library.exchanged)
             try await write(pictures, to: staging, within: found.measure, progress: half(from: 0.5), lower)
