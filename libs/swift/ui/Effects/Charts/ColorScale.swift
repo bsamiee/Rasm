@@ -53,6 +53,11 @@ extension ColorScale {
     public func pass(
         _ values: any MTLTexture, in lane: field_lane = .x, covering coverage: field_lane = .w, toned tones: (any MTLTexture)? = nil, around labels: (any MTLTexture)? = nil,
         into target: any MTLTexture
+    ) throws(RenderingError) -> Pass { try unsafe pass(values, in: lane, covering: coverage, toned: tones, around: labels, into: target) { _ in } }
+
+    @unsafe func pass(
+        _ values: any MTLTexture, in lane: field_lane, covering coverage: field_lane, toned tones: (any MTLTexture)? = nil, around labels: (any MTLTexture)? = nil, into target: any MTLTexture,
+        placing place: (inout ScaledPicture) -> Void
     ) throws(RenderingError) -> Pass {
         let isRising = zip(stops, stops.dropFirst()).allSatisfy { former, latter in former.share <= latter.share }
         let isDrawable = scale.transfer != .ranked && scale.lowest.isFinite && scale.highest.isFinite && (lines?.interval ?? 0) >= 0
@@ -63,6 +68,7 @@ extension ColorScale {
             unsafe (picture.record.value, picture.record.coverage, picture.record.smoothing) = (lane, coverage, held(smoothing, in: 0...1))
             unsafe picture.record.lines = lines ?? picture.record.lines
             unsafe (picture.tones, picture.labels) = (tones, labels)
+            unsafe place(&picture)
         }.pass(knots, blend: blend)
     }
 }
