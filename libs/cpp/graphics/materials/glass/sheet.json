@@ -11,7 +11,21 @@
         "emerald_glass": { "source": "refractiveindex.info specs/isuzu/filter/IVG550", "absorption": [826.9, 294.5, 1854.7], "ior": 1.5208, "dispersion": 0.016 },
         "opal_glass": { "source": "Scattering set so half a millimeter passes a quarter of the light, no measurement found", "absorption": [3.1, 1.0, 1.2], "scattering": [8000.0, 8000.0, 8000.0], "ior": 1.5234, "dispersion": 0.0156 }
     },
-    "material_wires": { "georgian": { "color": [0.56, 0.54, 0.52], "roughness": 0.32, "spacing": [0.0127, 0.0127], "diameter": 0.00048, "anisotropy": 0.6, "depth": 0.5, "stray": 0.0005 } },
+    "material_wires": {
+        "georgian": {
+            "net": {
+                "ways": [
+                    { "name": "level", "width": 0.00048, "thickness": 0.00048, "pitch": 0.0127 },
+                    { "name": "upright", "width": 0.00048, "thickness": 0.00048, "pitch": 0.0127, "direction": 1.5708 }
+                ]
+            },
+            "color": [0.56, 0.54, 0.52],
+            "roughness": 0.32,
+            "anisotropy": 0.6,
+            "depth": 0.5,
+            "stray": 0.0005
+        }
+    },
     "material_glass": {
         "float": { "sheet": { "matrix": "clear_glass", "faces": [{ "base": "floated" }, { "base": "floated" }], "thickness": 0.006 } },
         "low_iron": { "sheet": { "matrix": "low_iron_glass", "faces": [{ "base": "floated" }, { "base": "floated" }], "thickness": 0.01 } },

@@ -11,6 +11,7 @@
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 MATERIAL_STAGE(material_wires);
+MATERIAL_SPACINGS(material_wires);
 MATERIAL_STAGE(material_fluorescence);
 MATERIAL_STAGE(material_glass_edge);
 MATERIAL_STAGE(material_temper);

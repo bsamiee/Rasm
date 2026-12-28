@@ -6,6 +6,7 @@
 #include "forming.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/interlacing.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/solids.h"
 #include "graphics/shading/parameter.h"
@@ -26,15 +27,15 @@ enum { material_glass_plies = 3 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 0.2F) material_wires {
+    material_interlacing net MEANING("Wires rolled into the sheet, as a square net, a welded one or the hexagons of chicken wire");
     packed_float3 color REFLECTANCE("Reflectance of the metal head-on, linear Rec.709");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the metal");
-    packed_float2 spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between wires across and down, 0 for none") USUAL(0.0F, 0.025F);
-    float diameter PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Diameter of a wire") USUAL(0.0004F, 0.001F);
-    float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the mesh in the sheet");
     float anisotropy PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Stretch of a highlight across the round of a wire");
-    float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of the mesh over the thickness");
-    float stray PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Standard deviation of the distance the rollers dragged a wire from its line");
-    uint32_t seed MEANING("Draw of the mesh");
+    float depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of the net over the thickness");
+    float stray PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Standard deviation of the distance the rollers dragged the net from its place");
+#ifdef __METAL_VERSION__
+    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{net.step()}}; }
+#endif
     STAGE
 } material_wires;
 
@@ -45,8 +46,9 @@ typedef struct material_glass_ply {
 
 typedef struct ROLE(substance, 0.5F) material_glass {
     material_solid sheet MEANING("Near ply: its melt, what hangs in it, its cracks and both faces of the pane");
-    material_glass_ply plies MEANING(
-        "Plies behind it in turn, as an interlayer and a second pane, or clear glass under a flash of color. Clear plies in front of a cloudy one color what it sends back")[material_glass_plies];
+    material_glass_ply plies
+        MEANING("Plies behind it in turn, as an interlayer and a second pane, or clear glass under a flash of color. Clear plies in front of a cloudy one color what it sends back")
+        [material_glass_plies];
     material_glass_spin spin;
     material_glass_draw draw;
     material_glass_roller roller;
@@ -98,17 +100,13 @@ struct Glass_stack {
 
 [[gnu::always_inline]] inline auto material_wires::operator()(const Surface_state held) const -> Surface_state {
     const auto meshed = [&] {
-        const float2 mesh(spacing);
-        const Dual<2> bent = material_roughness{.amplitude = stray, .wavelength = 4.0F * metal::max(mesh.x, mesh.y), .hurst = 2.0F, .ductility = 1.0F}(held.stock, seed);
-        const Strand_guide axes = straight_guide(held.stock, turn);
-        const Dual<2> upright = mesh.x > 0.0F ? periodic_coverage(axes.along + bent, mesh.x, diameter) : Dual<2>();
-        const Dual<2> level = mesh.y > 0.0F ? periodic_coverage(axes.across + bent, mesh.y, diameter) : Dual<2>();
-        const Dual<2> covered = upright + level - upright * level;
-        const float2 stretched = slope_moment(anisotropy, turn) * safe_div(upright.value - level.value, covered.value);
-        const auto wire = with<&metal_surface_properties::anisotropy>(metallic_beneath(held.surface, float3(color), roughness, depth), stretched);
-        return held.replaced(wire, covered, material_glass_constituent_wire);
+        const float reach = 4.0F * net.ways.first[0].pitch;
+        const Dual<2> dragged = material_roughness{.amplitude = stray, .wavelength = reach, .hurst = 2.0F, .ductility = 1.0F}(held.stock, net.seed);
+        const Interlacing_sample seen = net(held.stock.moved(float3(1.0F, 1.0F, 0.0F), dragged), held.period);
+        const auto wire = with<&metal_surface_properties::anisotropy>(metallic_beneath(held.surface, float3(color), roughness, depth), seen.heading * -anisotropy);
+        return held.replaced(wire, seen.area, material_glass_constituent_wire);
     };
-    return diameter > 0.0F && metal::any(float2(spacing) > 0.0F) ? meshed() : held;
+    return net.ways.count > 0U ? meshed() : held;
 }
 
 // --- [MELT]
