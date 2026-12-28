@@ -88,9 +88,8 @@ static_assert(sizeof(graphics_resource) == 32U && sizeof(graphics_submission) ==
 
 // --- [SESSION]
 
-[[gnu::nothrow]]
-MEANING("Opens the library on a queue the caller owns. Libraries opened on one queue share its order and its clock. It usually keeps an eighth of the working set the device recommends")
-scheduling_status
+[[gnu::nothrow]] MEANING("Opens the library on a queue the caller owns. Libraries opened on one queue share its order and its clock. It usually keeps an eighth of the memory the caller allows as it "
+                         "opens, and no more than that share of the working set the device recommends") scheduling_status
 graphics_session_open(METAL_OBJECT(MTL4CommandQueue) queue, const scheduling_opening* _Nullable opening, graphics_session* _Nullable* _Nonnull session, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]]
