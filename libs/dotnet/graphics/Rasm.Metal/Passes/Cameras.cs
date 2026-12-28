@@ -21,8 +21,11 @@ internal static class Lenses {
            let radius = (float)(pass.Radius / target.Extent.Height)
            from blurred in target.Scope.Record(nameof(Planners.imaging_defocus_plan), _ => new imaging_defocus_shot {
                defocus = new imaging_defocus {
-                   lens = pass.Lens.Map(static held => new Lens { projection = held.View.Parameters(), focus = held.Focus.Parameters() }).IfNone(default(Lens)) with { pupil = pass.Pupil.Parameters() },
-                   glass = pass.Glass.Parameters(), zone = new Vector2((float)pass.Zone.Before.Meters, (float)pass.Zone.Behind.Meters), strength = pass.Strength,
+                   lens = pass.Lens.Map(static held => new Lens { projection = held.View.Parameters(), focus = held.Focus.Parameters() }).IfNone(default(Lens)) with {
+                       pupil = pass.Pupil.Parameters(),
+                       glass = pass.Glass.Parameters(),
+                   },
+                   zone = new Vector2((float)pass.Zone.Before.Meters, (float)pass.Zone.Behind.Meters), strength = pass.Strength,
                    channel_scale = pass.ChannelScale, radius = radius, limit = float.Min(float.Abs(radius), 1f), highlights = pass.Highlights,
                    detail = pass.Detail, highlight_detail = pass.HighlightDetail, border = pass.Border.Code,
                },
@@ -45,10 +48,12 @@ internal static class Lenses {
             PointSpread.Diffraction star => scope.Record(nameof(Planners.imaging_diffraction_plan), _ => new imaging_diffraction {
                 iris = star.Pupil.Parameters(), glass = star.Glass.Parameters(), radius = (float)star.Airy, dispersion = star.SpectralSpread, gamut = star.Working.Parameters(),
             }, drawn.Extent, ((uint)imaging_diffraction_role.picture, destination), []),
-            PointSpread.Bokeh bokeh => scope.Record(nameof(Planners.imaging_defocus_shapes_plan), _ => new imaging_defocus_shapes {
-                pupil = bokeh.Pupil.Parameters(), glass = bokeh.Glass.Parameters(), channel_scale = bokeh.Widest is 0f ? Vector4.Zero : bokeh.Radii / bokeh.Widest,
-                radii = new Vector2(bokeh.Widest), columns = 1, rows = 1,
-            }, drawn.Extent, ((uint)imaging_defocus_role.picture, destination), []),
+            PointSpread.Bokeh bokeh => scope.Record(nameof(Planners.imaging_defocus_plan), _ => new imaging_defocus_shot {
+                defocus = new imaging_defocus {
+                    lens = new Lens { pupil = bokeh.Pupil.Parameters(), glass = bokeh.Glass.Parameters() }, channel_scale = bokeh.Widest is 0f ? Vector4.Zero : bokeh.Radii / bokeh.Widest,
+                },
+                shapes = new imaging_defocus_shapes { radii = new Vector2(bokeh.Widest), columns = 1, rows = 1 },
+            }, drawn.Extent, ((uint)imaging_defocus_role.shapes, destination), []),
         };
 }
 

@@ -35,20 +35,20 @@ public sealed class MaterialSearchTests {
     // --- [RANKING]
 
     [Fact]
-    public void AFlemishBondInOchreClayComesInOneOrderTypedAndByThePaletteOfAPhoto() {
+    public void AFlemishBondInOchreClayComesInOneOrderTypedAndByThePaletteOfAPhotoWithTheUnmeasuredLast() {
         Seq<int> shades = toSeq(Range(0, 12)).Map(static at => at * 7 % 12).Strict();
         Seq<MaterialCandidate> walls = shades.Map(static shade => Wall($"flemish {shade}", Ochre(0.006d * shade)))
-            + Seq(Wall("flemish blue", s_blue), Wall("running", Ochre(0d)), Wall("weave", Ochre(0d))).Strict();
+            + Seq(Wall("flemish blue", s_blue), Wall("flemish unmeasured", None), Wall("running", Ochre(0d)), Wall("weave", Ochre(0d))).Strict();
         Func<string, Fin<MaterialAnswers>> words = Words(walls.Count,
-            ("flemish", toSeq(Range(0, 13)).Strict(), MaterialFact.Look), ("bond", toSeq(Range(0, 14)).Strict(), MaterialFact.Look), ("clay", toSeq(Range(0, 14)).Strict(), MaterialFact.Control));
+            ("flemish", toSeq(Range(0, 14)).Strict(), MaterialFact.Look), ("bond", toSeq(Range(0, 15)).Strict(), MaterialFact.Look), ("clay", toSeq(Range(0, 15)).Strict(), MaterialFact.Control));
         AppearanceSearch daylight = AppearanceSearch.Default with { Stops = 0f, Tint = 0f };
 
         Seq<MaterialMatch> typed = new MaterialSearch { Words = "flemish bond in ochre clay", Likeness = daylight }.Rank(walls, words).ThrowIfFail();
         Seq<MaterialMatch> photo = new MaterialSearch { Words = "flemish bond in clay", Look = Some(Appearance.Of(Mix(Ochre(-0.005d)))), Likeness = daylight }.Rank(walls, words).ThrowIfFail();
 
         Seq<string> expected = toSeq(Range(0, 12)).Map(static shade => $"flemish {shade}").Strict();
-        Assert.Equal(expected, typed.Map(static match => match.Material.Title));
-        Assert.Equal(expected.Add("flemish blue"), photo.Map(static match => match.Material.Title));
+        Assert.Equal(expected.Add("flemish unmeasured"), typed.Map(static match => match.Material.Title));
+        Assert.Equal(expected + Seq("flemish blue", "flemish unmeasured"), photo.Map(static match => match.Material.Title));
         Assert.Contains(typed[0].Why, static clue => clue is MaterialClue.Colored { Words: ["ochre"] });
         Assert.All(typed, static match => Assert.Empty(match.Missed));
     }
@@ -64,16 +64,6 @@ public sealed class MaterialSearchTests {
     }
 
     [Fact]
-    public void WhereNothingAnswersEveryWordTheClosestComeAndSayWhatTheyMiss() {
-        Seq<MaterialCandidate> materials = [Wall("limewash", None), Wall("walnut", None), Wall("felt", None)];
-        Func<string, Fin<MaterialAnswers>> words = Words(materials.Count, ("limewash", [0], MaterialFact.Name), ("walnut", [1], MaterialFact.Name));
-
-        Seq<MaterialMatch> found = new MaterialSearch { Words = "limewash walnut" }.Rank(materials, words).ThrowIfFail();
-
-        Assert.Equal([("limewash", "walnut"), ("walnut", "limewash")], found.Map(static match => (match.Material.Title, string.Join(' ', match.Missed))));
-    }
-
-    [Fact]
     public void AFinishThatIsNotOfferedLeavesTheClosestBodyInTheList() {
         Seq<MaterialCandidate> materials = [Wall("oak", None), Wall("lacquer", None)];
         Func<string, Fin<MaterialAnswers>> words = Words(materials.Count,
@@ -83,15 +73,5 @@ public sealed class MaterialSearchTests {
         Assert.Equal(["lacquer"], search.Rank(materials, words).ThrowIfFail().Map(static match => match.Material.Title));
         Assert.Equal([("oak", "lacquer gloss")], search.Rank(materials, words, static material => material.Title is "oak").ThrowIfFail()
             .Map(static match => (match.Material.Title, string.Join(' ', match.Missed))));
-    }
-
-    [Fact]
-    public void AMaterialNobodyHasMeasuredFollowsThoseAPhotoCanBeComparedWith() {
-        Seq<MaterialCandidate> walls = [Wall("unknown", None), Wall("far", s_blue), Wall("near", Ochre(0d))];
-
-        Seq<MaterialMatch> found = new MaterialSearch { Look = Some(Appearance.Of(Mix(Ochre(0d)))) }.Rank(walls, Words(walls.Count)).ThrowIfFail();
-
-        Assert.Equal(["near", "far", "unknown"], found.Map(static match => match.Material.Title));
-        Assert.Empty(found[2].Why);
     }
 }

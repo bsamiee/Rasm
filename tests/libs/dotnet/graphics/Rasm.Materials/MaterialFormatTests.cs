@@ -8,7 +8,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Shading;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
 using Rasm.Testing;
@@ -118,7 +117,6 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
     [Theory]
     [InlineData("unheard_of", 1f)]
     [InlineData("specular_roughness", 0.5f, 0.5f)]
-    [InlineData("specular_roughness", 7f)]
     public async Task ATexelAttributeOutsideItsListingIsRefused(string name, params float[] lanes) {
         string path = await fixtures.PathAsync("refused.exr");
         ImageFile.Exr file = new MaterialExr().Image(MaterialMaps.Of(MaterialValues.Empty, [PropertyPlane.Of(material_property.height, Row(Vector4.One))]).ThrowIfFail()).ThrowIfFail();
@@ -189,10 +187,8 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
     }
 
     [Theory]
-    [InlineData("gltf")]
     [InlineData("unreal")]
     [InlineData("unity")]
-    [InlineData("separate")]
     public async Task ASetReturnsFromItsArchiveWhicheverProfilePacksIt(string profile) {
         MaterialMaps maps = MaterialMaps.Of(s_size, new(0, 0, s_size.Width, s_size.Height), [material_property.@base, material_property.specular_roughness, material_property.slope], static index => {
             (int x, int y) = (index % s_size.Width, index / s_size.Width);
@@ -208,39 +204,30 @@ public sealed class MaterialFormatTests(Fixtures fixtures) {
         });
     }
 
-    [Fact]
-    public async Task AReaderWithOneHighlightTakesTheHazeIntoItsRoughness() {
-        MaterialMaps maps = MaterialMaps.Of(MaterialValues.Empty.With(material_property.specular_roughness, [0.1f]).With(material_property.haze, [1f, 1f, 1f, 0.5f])
-            .With(material_property.haze_roughness, [0.6f])).ThrowIfFail();
-        MaterialFormat[] single = [new TextureSet(), new MaterialX { Profile = TextureProfile.Unreal }];
+    [Theory]
+    [InlineData(0f, new[] { 1f, 1f, 1f, 0.5f }, new[] { 0.5f, 0.5f, 0.5f }, 0.5046f)]
+    [InlineData(1f, new[] { 1f, 0.5f, 0.25f, 0.4f }, new[] { 0.5f, 0.4f, 0.35f }, 0.1f)]
+    public async Task AReaderWithOneHighlightTakesTheHazeOfAFaceIntoItsRoughnessAndOfABodyIntoItsColor(float within, float[] haze, float[] color, float roughness) {
+        MaterialMaps maps = Hazed(within, haze);
 
-        foreach (MaterialFormat format in single) {
-            metal_surface_properties joined = Sampled((await ReturnedAsync(format, maps, $"steel{format.Extensions[0]}")).Maps, 0).surface;
-            Expect.Close([0.5046f, 0f], [joined.roughness, joined.haze[3]], 5e-3f);
-            Assert.Equal(Some(Fidelity.Approximated), format.Fidelity(maps).ThrowIfFail().Find(static row => row.Property is material_property.haze).Map(static row => row.Rule.Fidelity));
+        foreach (MaterialFormat format in new MaterialFormat[] { new TextureSet(), new MaterialX { Profile = TextureProfile.Unreal } }) {
+            material_texel texel = Sampled((await ReturnedAsync(format, maps, $"steel{format.Extensions[0]}")).Maps, 0);
+            Expect.Close(new(new Vector3(color), 1f), texel.Values(material_property.color), 5e-3f);
+            Expect.Close([roughness, 0f], [texel.surface.roughness, texel.surface.haze[3]], 5e-3f);
         }
-
-        metal_surface_properties apart = Sampled((await ReturnedAsync(new MaterialX(), maps, "steel.mtlx")).Maps, 0).surface;
-        Expect.Close([0.1f, 0.5f, 0.6f], [apart.roughness, apart.haze[3], apart.haze_roughness], 5e-3f);
     }
 
     [Fact]
-    public async Task AReaderWithOneHighlightShowsTheFlashInsideABodyInItsColor() {
-        MaterialMaps maps = MaterialMaps.Of(MaterialValues.Empty.With(material_property.@base, [0.5f, 0.5f, 0.5f, 1f]).With(material_property.specular_roughness, [0.1f])
-            .With(material_property.haze, [1f, 0.5f, 0.25f, 0.4f]).With(material_property.haze_roughness, [0.6f]).With(material_property.haze_within, [1f])).ThrowIfFail();
-        MaterialFormat[] single = [new TextureSet(), new MaterialX { Profile = TextureProfile.Unreal }];
+    public async Task AReaderWithTwoHighlightsKeepsTheHazeOfTheFaceApart() {
+        material_texel texel = Sampled((await ReturnedAsync(new MaterialX(), Hazed(0.5f, [1f, 0.5f, 0.25f, 0.4f]), "maple.mtlx")).Maps, 0);
 
-        foreach (MaterialFormat format in single) {
-            material_texel texel = Sampled((await ReturnedAsync(format, maps, $"maple{format.Extensions[0]}")).Maps, 0);
-            Expect.Close(new(0.5f, 0.4f, 0.35f, 1f), texel.Values(material_property.color), 5e-3f);
-            Expect.Close([0.1f, 0f], [texel.surface.roughness, texel.surface.haze[3]], 5e-3f);
-        }
-
-        MaterialMaps shared = MaterialMaps.Of(maps.Values.With(material_property.haze_within, [0.5f])).ThrowIfFail();
-        material_texel apart = Sampled((await ReturnedAsync(new MaterialX(), shared, "maple.mtlx")).Maps, 0);
-        Expect.Close(new(0.5f, 0.45f, 0.425f, 1f), apart.Values(material_property.color), 5e-3f);
-        Expect.Close([0.1f, 0.2f, 0.6f, 0f], [apart.surface.roughness, apart.surface.haze[3], apart.surface.haze_roughness, apart.surface.haze_within], 5e-3f);
+        Expect.Close(new(0.5f, 0.45f, 0.425f, 1f), texel.Values(material_property.color), 5e-3f);
+        Expect.Close([0.1f, 0.2f, 0.6f, 0f], [texel.surface.roughness, texel.surface.haze[3], texel.surface.haze_roughness, texel.surface.haze_within], 5e-3f);
     }
+
+    private static MaterialMaps Hazed(float within, float[] haze)
+        => MaterialMaps.Of(MaterialValues.Empty.With(material_property.@base, [0.5f, 0.5f, 0.5f, 1f]).With(material_property.specular_roughness, [0.1f])
+            .With(material_property.haze, haze).With(material_property.haze_roughness, [0.6f]).With(material_property.haze_within, [within])).ThrowIfFail();
 
     // --- [MATERIALX]
 

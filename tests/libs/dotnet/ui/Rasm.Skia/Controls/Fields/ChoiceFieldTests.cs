@@ -71,20 +71,18 @@ public sealed class ChoiceFieldTests(RasterFixture ui) {
         Assert.Equal(["oak", "ash", "elm"], Assert.Single(edits.Value).Change(names.Add("elm")).ThrowIfFail(), StringComparer.Ordinal);
     }
 
-    [Theory]
-    [InlineData("fine", "Fine")]
-    [InlineData("coa", "Coarse")]
-    public void AnOfferedTokenIsAddedByItsNameOrItsFirstLettersOnlyOnceConfirmed(string typed, string added) {
+    [Fact]
+    public void AnOfferedTokenIsAddedByItsFirstLettersOnlyOnceConfirmed() {
         Atom<Seq<Edit<Seq<StepSize>>>> edits = Atom(Seq<Edit<Seq<StepSize>>>());
         Seq<StepSize> held = [StepSize.Normal];
         ChoiceField<StepSize> tokens = new(new Bound<Seq<StepSize>>(Pane, "Steps", Some(held), Observe(edits)) { Settable = true });
         Interaction.Enter entry = Assert.Single(Flattened(tokens, ui.Context).Choose(static view => view.Behavior.Interaction).OfType<Interaction.Enter>());
 
-        _ = entry.Text.Write(EditPhase.Preview, typed).Run();
+        _ = entry.Text.Write(EditPhase.Preview, "coa").Run();
         Assert.Empty(edits.Value);
 
-        _ = entry.Text.Write(EditPhase.Commit, entry.Validate(typed).ThrowIfFail()).Run();
-        Assert.Equal(["Normal", added], Assert.Single(edits.Value).Change(held).ThrowIfFail().Map(static item => Item.Of(item).Name), StringComparer.Ordinal);
+        _ = entry.Text.Write(EditPhase.Commit, entry.Validate("coa").ThrowIfFail()).Run();
+        Assert.Equal<StepSize>([StepSize.Normal, StepSize.Coarse], Assert.Single(edits.Value).Change(held).ThrowIfFail());
         Assert.True(entry.Validate("steep").IsFail);
     }
 }

@@ -8,7 +8,7 @@ using Rasm.Skia.Panels;
 using Rasm.Skia.Sessions;
 using Xunit;
 
-namespace Rasm.Skia.Eto.Tests.Accessibility;
+namespace Rasm.Skia.Eto.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

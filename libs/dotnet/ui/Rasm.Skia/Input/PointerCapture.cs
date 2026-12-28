@@ -25,7 +25,9 @@ internal closed record PointerCapture {
         internal bool Owns(HitMap map, Option<TextSession> entering)
             => Current(entering) && Flow.Match(
                 Some: flow => Owner.Head.Bind(map.Presented).Exists(flow.HasVisibleSlice),
-                None: () => map.EnabledInteractionAt(Owner).Exists(owner => Track.Entering.IsNone || owner.Interaction is Interaction.Enter));
+                None: () => map.EnabledInteractionAt(Owner).Match(
+                    Some: owner => Track.Entering.IsNone || owner.Interaction is Interaction.Enter,
+                    None: () => Track.Entering.IsNone && map.Lifting(Owner).Exists(lifting => lifting.Layout.Path == Owner)));
 
         internal Mount Tracked(Mount mount) {
             Reply reply = Track.Moved(Press with { Tree = Owner.Head.Bind(mount.Laid.Map.Presented) });
@@ -101,11 +103,26 @@ internal closed record PointerCapture {
         HitMap map = mount.Laid.Map;
         SKPoint at = pointer.At;
         Seq<Seq<Key>> hits = map.Hit(pane, at);
-        Option<(PaneFrame Frame, PaneTree Tree)> movable = mount.Laid.Movable(pane).Filter(_ => pointer.Button == PointerButton.Primary);
+        bool primary = pointer.Button == PointerButton.Primary;
+        Option<(PaneFrame Frame, PaneTree Tree)> movable = mount.Laid.Movable(pane).Filter(_ => primary);
+        Option<(Mount Next, bool Opens)> lifted = from over in hits.Head.Filter(_ => primary)
+                                                  from lifting in map.Lifting(over)
+                                                  let press = Pressing(mount, pointer)
+                                                  let keys = lifting.Layout.Path.Last.ToSeq()
+                                                  from reply in new Tracking<Unit>(unit, [], CursorShape.Default) {
+                                                      Step = static (held, _, _) => Some(held),
+                                                      Lifted = _ => Some((Keys: keys, Transfer: lifting.Lift.Payload(keys))),
+                                                  }.Began(press)
+                                                  select (Next: (mount with {
+                                                      Pointers = mount.Pointers with {
+                                                          Capture = reply.Track.Map<PointerCapture>(live => new Tracking(lifting.Layout.Path, over, press, live)),
+                                                      },
+                                                  }).Handled, Opens: lifting.Opens.IsSome);
         return (movable.Bind(held => Pointers.Edge(held.Frame, held.Tree, at).Map(edge => Grabbed(held.Frame, Some(edge))))
             || (from top in hits.Head
                 from scroller in Pointers.Thumb(map, top)
                 select (mount with { Pointers = mount.Pointers with { Capture = new Handle(top, at, scroller.Value) } }).Handled)
+            || lifted.Filter(static held => held.Opens).Map(static held => held.Next)
             || mount.Chained(map, map.Chain(hits), hits.Head, InputAction.Press, Pointers.Staged(map, pane, at), (owner, over) => Pressed(mount, owner, over, pointer, now))
             || (from over in hits.Head
                 from field in map.Node(over).Filter(static layout => layout.View.Style.Role.Exists(static role => role.Is(StyleRole.Field)))
@@ -113,10 +130,14 @@ internal closed record PointerCapture {
                     .Find(static owner => owner.Interaction is Interaction.Enter or Interaction.Select)
                 from pressed in Pressed(mount, entry, entry.Path, pointer, now)
                 select pressed)
+            || lifted.Map(static held => held.Next)
             || movable.Map(held => Grabbed(held.Frame, None))).IfNone(mount);
 
         Mount Grabbed(PaneFrame frame, Option<UnitPoint> edge) => (mount with { Pointers = mount.Pointers with { Capture = new Pane(Seq(pane), frame.Frame.Location + at, frame, edge) } }).Handled;
     }
+
+    private static Gesture.Press Pressing(Mount mount, InputEvent.Pointer pointer)
+        => new(pointer.At, None, pointer.Button, pointer.Clicks) { Convention = mount.Theme.Host.Modifiers, Modifiers = pointer.Modifiers, RecordsTrail = false };
 
     private static Option<Mount> Pressed(Mount mount, InteractionOwner owner, Seq<Key> over, InputEvent.Pointer pointer, NodaTime.Duration now) {
         HitMap map = mount.Laid.Map;
@@ -128,9 +149,7 @@ internal closed record PointerCapture {
                 or Interaction.Trace or Interaction.Select or Interaction.Enter or Interaction.Chord
                 => from tree in owner.Path.Head.Bind(map.Presented)
                    let trail = owner.Interaction.RecordsTrail
-                   let press = new Gesture.Press(pointer.At, None, pointer.Button, pointer.Clicks) {
-                       Convention = mount.Theme.Host.Modifiers,
-                       Modifiers = pointer.Modifiers,
+                   let press = Pressing(mount, pointer) with {
                        RecordsTrail = trail,
                        Trail = trail ? [new StrokePoint(pointer.At, now) { Stylus = pointer.Stylus }] : [],
                    }
@@ -204,7 +223,10 @@ internal closed record PointerCapture {
             Seq<IO<Unit>> released = tracking.Opened ? tracking.Track.Cancelled() : ended.Track.Map(live => live.Released(last)).IfNone([]);
             Mount done = moved.Ran(Some(tracking.Owner), tracking.Released + released
                 + ended.Track.Bind(static live => live.Lifted).Bind(lifted => Pointers.Received(map, pane, press.At, lifted, tracking.Owner)).ToSeq());
-            return press.Dragged.IsSome ? done : done.Picked(map, tracking.Owner);
+            return press.Dragged.IsSome ? done : (from lifting in map.Lifting(tracking.Hit)
+                                                  where !tracking.Opened && lifting.Layout.Path == tracking.Owner
+                                                  from view in lifting.Opens
+                                                  select done.Toggled(map, view, None)).IfNone(() => done.Picked(map, tracking.Owner));
         }
 
         Mount Exited(Mount next)

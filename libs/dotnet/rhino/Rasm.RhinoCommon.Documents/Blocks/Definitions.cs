@@ -466,8 +466,6 @@ public static class Definitions {
                 _ => Calls.Accepted(() => state.Doc.InstanceDefinitions.Undelete(state.Index))),
             purge: static state => Calls.Accepted(() => state.Doc.InstanceDefinitions.Purge(state.Index)));
 
-    public static IO<int> PurgeUnused(RhinoDoc doc) => Commits.Write(doc, IO.lift(doc.InstanceDefinitions.PurgeUnused));
-
     public static unsafe IO<int> PurgeCyclic(RhinoDoc doc)
         => Native.Available
             ? Commits.Write(doc, IO.lift(() => Native.Value<int>(doc.RuntimeSerialNumber, purged => DocumentNative.rhino_block_cyclic_purge(doc.RuntimeSerialNumber, purged))))

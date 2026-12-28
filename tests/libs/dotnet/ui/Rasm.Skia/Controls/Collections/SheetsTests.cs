@@ -7,6 +7,7 @@ using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using SkiaSharp;
@@ -21,10 +22,6 @@ namespace Rasm.Skia.Tests.Controls.Collections;
 public sealed class SheetsTests(RasterFixture ui) {
     internal sealed record Tagged(string Name, string Code);
 
-    private static bool Shows(AccessibilityNode node, Key key)
-        => node.Key is Key.Path { Segments: var path }
-            && path.Last == Some(key) && !path.Init.Exists(segment => segment == key);
-
     [Fact]
     public void OpenSheetBodiesFollowTheirOwnersEvenWhenTheyWereChosenInReverse() {
         Seq<Tagged> rows = [new("First", "north"), new("Middle", "east"), new("Last", "south")];
@@ -35,15 +32,14 @@ public sealed class SheetsTests(RasterFixture ui) {
             Arrangement = new Arrangement.Sheets(SKMatrix.Identity, new StyleLength(120f), Factor.Unit, Limits.Open),
             Chosen = Some(new Bound<Selection>(new Key.Named(nameof(selection)), "Open", Some<Selection>(selection), static _ => unitIO) { Settable = true }),
         };
-        Seq<AccessibilityNode> nodes = ui.Open(sheets, new SKSize(440f, 860f)).Accessibility[RasterFixture.Pane].Flattened;
-        SKRect first = Assert.Single(nodes, node => Shows(node, new Key.Named(rows[0].Code))).Frame;
-        SKRect middle = Assert.Single(nodes, node => Shows(node, new Key.Named(rows[1].Code))).Frame;
-        SKRect last = Assert.Single(nodes, node => Shows(node, new Key.Named(rows[2].Code))).Frame;
+        Mount shown = ui.Open(sheets, new SKSize(440f, 860f));
+        Seq<AccessibilityNode> nodes = shown.Accessibility[Pane].Flattened;
+        Seq<SKRect> sheet = rows.Map(row => Framed(shown, new Key.Named(row.Code))).Strict();
         SKRect north = Assert.Single(nodes, node => node.Properties.Label == Some(rows[0].Code)).Frame;
         SKRect south = Assert.Single(nodes, node => node.Properties.Label == Some(rows[2].Code)).Frame;
 
-        Assert.True(first.Top < north.Top && north.Bottom <= middle.Top);
-        Assert.True(last.Top < south.Top);
+        Assert.True(sheet[0].Top < north.Top && north.Bottom <= sheet[1].Top);
+        Assert.True(sheet[2].Top < south.Top);
         Assert.DoesNotContain(nodes, node => node.Properties.Label == Some(rows[1].Code));
     }
 }

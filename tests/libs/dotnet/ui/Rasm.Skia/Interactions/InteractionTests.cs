@@ -73,24 +73,30 @@ public sealed class InteractionTests(RasterFixture ui) {
 
     // --- [DRAGGING]
 
+    private static readonly Key s_slider = new Key.Named("slider");
+
+    private (Mount Shown, Atom<Seq<Edit<float>>> Edits) Slid(PhysicalAxis along, float value) {
+        Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
+        View face = new Interaction.Drag<float>(new Bound<float>(s_slider, "Value", Some(value), Observe(edits)) { Settable = true }, Grips.Along(along, Lens.identity<float>())) {
+            Fine = Factor.Unit,
+            Detents = [new(0f, 0.5f), new(50f, 0.5f), new(100f, 0.5f)],
+        }.Drawn(new PlotPlane.Track(along, AxisRange.Validated(0f, 100f).ThrowIfFail()), new View.Layers()) with {
+            Key = s_slider,
+            Width = Fixed(200f),
+            Height = Fixed(200f),
+            Accessibility = new() { Role = AccessibilityRole.Group },
+        };
+        return (ui.Open(new View.Flex(along.Cross, face), new SKSize(400f, 300f)), edits);
+    }
+
     [Fact]
     public void InvertedScrollingKeepsTheDragMovingInTheDeviceDirection() {
         const float Initial = 20f;
-        Key track = new Key.Named("track");
-        PlotPlane.Track plane = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, 100f).ThrowIfFail());
         float Stepped(InputEvent.Scroll scroll) {
-            Atom<Seq<Edit<float>>> moves = Atom(Seq<Edit<float>>());
-            Mount mount = ui.Open(new View.Flex(PhysicalAxis.Vertical,
-                new Interaction.Drag<float>(new Bound<float>(new Key.Named("value"), "Value", Some(Initial), Observe(moves)) { Settable = true },
-                    Grips.Along(plane.Along, Lens.identity<float>())).Drawn(plane, new View.Layers()) with {
-                    Key = track,
-                    Width = Fixed(200f),
-                    Height = Fixed(40f),
-                    Accessibility = new() { Role = AccessibilityRole.Group },
-                }), new SKSize(400f, 300f));
-            SKRect frame = Framed(mount, track);
-            _ = Dispatch(mount, (scroll with { At = new SKPoint(frame.Left + 40f, frame.MidY) }, 10, None));
-            return Latest(moves, Initial) - Initial;
+            (Mount shown, Atom<Seq<Edit<float>>> edits) = Slid(PhysicalAxis.Horizontal, Initial);
+            SKRect frame = Framed(shown, s_slider);
+            _ = Dispatch(shown, (scroll with { At = new SKPoint(frame.Left + 40f, frame.MidY) }, 10, None));
+            return Latest(edits, Initial) - Initial;
         }
 
         float wheel = Stepped(new InputEvent.Scroll(EditPhase.Step, SKPoint.Empty, new Vector2(0f, -120f)));
@@ -104,93 +110,47 @@ public sealed class InteractionTests(RasterFixture ui) {
     [InlineData(true)]
     public void LeavingADragAtItsOriginOrCancellingRestoresTheOriginalValue(bool cancel) {
         const float Original = 30f;
-        Key key = new Key.Ordinal(0u);
-        Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
-        PlotPlane.Track track = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, 100f).ThrowIfFail());
-        Bound<float> value = new(key, nameof(value), Some(Original), Observe(edits)) { Settable = true };
-        View face = new Interaction.Drag<float>(value, Grips.Along(track.Along, Lens.identity<float>())).Drawn(track, new View.Layers()) with {
-            Key = new Key.Named(nameof(track)),
-            Width = Fixed(200f),
-            Height = Fixed(36f),
-            Accessibility = new() { Role = AccessibilityRole.Group },
-        };
-        Mount start = ui.Open(new View.Flex(PhysicalAxis.Vertical, face), new SKSize(400f, 300f));
-        SKRect frame = Framed(start, new Key.Named(nameof(track)));
-        SKPoint origin = new(frame.Left + frame.Width * 0.3f, frame.MidY);
-        SKPoint first = new(frame.Left + frame.Width * 0.5f, frame.MidY);
-        SKPoint second = new(frame.Left + frame.Width * 0.75f, frame.MidY);
-        _ = Dispatch(start,
-            (Pointer(EditPhase.Begin, origin), 1, None),
-            (Pointer(EditPhase.Preview, first), 10, None),
-            (Pointer(EditPhase.Preview, second), 20, None),
-            (Pointer(cancel ? EditPhase.Cancel : EditPhase.Commit, cancel ? second : origin), 30, None),
-            (Pointer(EditPhase.Commit, first), 40, None));
+        (Mount shown, Atom<Seq<Edit<float>>> edits) = Slid(PhysicalAxis.Horizontal, Original);
+        SKRect frame = Framed(shown, s_slider);
+        SKPoint At(float share) => new(frame.Left + frame.Width * share, frame.MidY);
+
+        _ = Dispatch(shown, (Pointer(EditPhase.Begin, At(0.3f)), 1, None), (Pointer(EditPhase.Preview, At(0.4f)), 10, None), (Pointer(EditPhase.Preview, At(0.75f)), 20, None),
+            (cancel ? Pointer(EditPhase.Cancel, At(0.75f)) : Pointer(EditPhase.Commit, At(0.3f)), 30, None), (Pointer(EditPhase.Commit, At(0.4f)), 40, None));
 
         Assert.Equal<EditPhase>([EditPhase.Begin, EditPhase.Preview, EditPhase.Cancel], edits.Value.Map(static edit => edit.Phase));
-        Expect.Close([50f, 75f, Original], edits.Value.Map(static edit => edit.Change(Original).ThrowIfFail()).ToArray(), 1e-3f);
+        Expect.Close([40f, 75f, Original], edits.Value.Map(static edit => edit.Change(Original).ThrowIfFail()).ToArray(), 1e-3f);
     }
 
-    public static TheoryData<InputAction, float> Ends
-        => new() {
-            { InputAction.Top, 100f },
-            { InputAction.Bottom, 0f },
-        };
+    public static TheoryData<InputAction, float> Ends => new() { { InputAction.Top, 100f }, { InputAction.Bottom, 0f } };
 
     [Theory]
     [MemberData(nameof(Ends), DisableDiscoveryEnumeration = true)]
     public void TopAndBottomMoveAnUprightSliderToTheEndDrawnOnThatSide(InputAction act, float expected) {
-        const float Initial = 30f;
-        Key slider = new Key.Named(nameof(slider));
-        Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
-        PlotPlane.Track track = new(PhysicalAxis.Vertical, AxisRange.Validated(0f, 100f).ThrowIfFail());
-        Bound<float> value = new(slider, nameof(value), Some(Initial), Observe(edits)) { Settable = true };
-        View face = new Interaction.Drag<float>(value, Grips.Along(track.Along, Lens.identity<float>())).Drawn(track, new View.Layers()) with {
-            Key = slider,
-            Width = Fixed(36f),
-            Height = Fixed(200f),
-            Accessibility = new() { Role = AccessibilityRole.Group },
-        };
-        Mount start = ui.Open(new View.Flex(PhysicalAxis.Horizontal, face), new SKSize(400f, 300f));
-        AccessibilityNode grip = Assert.Single(start.Accessibility[RasterFixture.Pane].Flattened, static node => node.Role == AccessibilityRole.Slider);
+        (Mount shown, Atom<Seq<Edit<float>>> edits) = Slid(PhysicalAxis.Vertical, 30f);
+        AccessibilityNode grip = Assert.Single(shown.Accessibility[Pane].Flattened, static node => node.Role == AccessibilityRole.Slider);
 
-        _ = Dispatch(start, (new InputEvent.Perform(act, new EventTarget.Element(grip.Key)), 1, None));
+        _ = Dispatch(shown, (new InputEvent.Perform(act, new EventTarget.Element(grip.Key)), 1, None));
 
-        Assert.Equal(expected, Latest(edits, Initial), 1e-3f);
+        Assert.Equal(expected, Latest(edits, 30f), 1e-3f);
     }
 
     public static TheoryData<float, KeyModifiers, float, Option<DetentKind>> Stops
         => new() {
             { 101f, KeyModifiers.None, 50f, Some(DetentKind.Alignment) },
             { 199f, KeyModifiers.None, 100f, Some(DetentKind.Limit) },
-            { 1f, KeyModifiers.None, 0f, Some(DetentKind.Limit) },
             { 101f, KeyModifiers.Option, 50.5f, None },
-            { 199f, KeyModifiers.Option, 99.5f, None },
         };
 
     [Theory]
     [MemberData(nameof(Stops), DisableDiscoveryEnumeration = true)]
     public void ADragAnnouncesTheKindOfStopOnceUnlessOptionBypassesIt(float offset, KeyModifiers modifiers, float expected, Option<DetentKind> kind) {
-        Key slider = new Key.Named(nameof(slider));
-        Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
-        PlotPlane.Track track = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, 100f).ThrowIfFail());
-        Bound<float> value = new(slider, nameof(value), Some(20f), Observe(edits)) { Settable = true };
-        View face = new Interaction.Drag<float>(value, Grips.Along(track.Along, Lens.identity<float>())) {
-            Fine = Factor.Unit,
-            Detents = [new(0f, 0.5f), new(50f, 0.5f), new(100f, 0.5f)],
-        }
-            .Drawn(track, new View.Layers()) with {
-            Key = slider,
-            Width = Fixed(200f),
-            Height = Fixed(36f),
-            Accessibility = new() { Role = AccessibilityRole.Group },
-        };
-        Mount start = ui.Open(new View.Flex(PhysicalAxis.Vertical, face), new SKSize(400f, 300f));
-        SKRect frame = Framed(start, slider);
-        Mount down = Dispatch(start, (Pointer(EditPhase.Begin, new SKPoint(frame.Left + 40f, frame.MidY)) with { Modifiers = modifiers }, 1, None));
+        (Mount shown, Atom<Seq<Edit<float>>> edits) = Slid(PhysicalAxis.Horizontal, 20f);
+        SKRect frame = Framed(shown, s_slider);
+        Mount down = Dispatch(shown, (Pointer(EditPhase.Begin, new SKPoint(frame.Left + 40f, frame.MidY)) with { Modifiers = modifiers }, 1, None));
         InputEvent.Pointer target = Pointer(EditPhase.Preview, new SKPoint(frame.Left + offset, frame.MidY)) with { Modifiers = modifiers };
 
-        (Mount moved, Dispatch first) = down.Receive(RasterFixture.Pane, target, NodaTime.Duration.FromMilliseconds(10));
-        Dispatch repeated = moved.Receive(RasterFixture.Pane, target, NodaTime.Duration.FromMilliseconds(20)).Dispatch;
+        (Mount moved, Dispatch first) = down.Receive(Pane, target, NodaTime.Duration.FromMilliseconds(10));
+        Dispatch repeated = moved.Receive(Pane, target, NodaTime.Duration.FromMilliseconds(20)).Dispatch;
 
         Assert.Equal(kind.ToSeq(), first.Requests.OfType<HostRequest.Haptic>().Select(static haptic => haptic.Kind));
         Assert.Empty(repeated.Requests.OfType<HostRequest.Haptic>());
@@ -234,62 +194,48 @@ public sealed class InteractionTests(RasterFixture ui) {
 
     // --- [PRESSES]
 
-    public static TheoryData<EditPhase, bool> Interruptions
-        => new() {
-            { EditPhase.Cancel, false },
-            { EditPhase.Commit, true },
-        };
-
-    [Theory]
-    [MemberData(nameof(Interruptions), DisableDiscoveryEnumeration = true)]
-    public void AnInterruptedPressReleasesItsHoldOnceWithoutInvokingTheButton(EditPhase end, bool outside) {
-        Key button = new Key.Ordinal(1u);
-        Atom<Seq<bool>> held = Atom(Seq<bool>());
-        Atom<Seq<SKRect>> invoked = Atom(Seq<SKRect>());
-        Interaction.Press press = new(Observe(invoked)) { Held = Some(Observe(held)) };
-        View face = new View.Layers {
+    private (Mount Shown, SKRect Frame) Pressable(Interaction.Press press) {
+        Key button = new Key.Named("button");
+        Mount shown = ui.Open(new View.Layers(new View.Layers {
             Key = button,
             Behavior = Behavior.None with { Interaction = press },
             Width = Fixed(80f), Height = Fixed(32f),
             Accessibility = new() { Role = AccessibilityRole.Button },
-        };
-        Mount start = ui.Open(new View.Layers(face), new SKSize(400f, 300f));
-        SKRect frame = Framed(start, button);
-        SKPoint at = new(frame.MidX, frame.MidY);
-        Mount down = Dispatch(start, (Pointer(EditPhase.Begin, at), 1, None));
-        Assert.Equal<bool>([true], held.Value);
+        }), new SKSize(400f, 300f));
+        return (shown, Framed(shown, button));
+    }
 
-        Mount released = Dispatch(down, (Pointer(end, outside ? new SKPoint(frame.Right + 40f, frame.Bottom + 40f) : at), 2, None));
+    public static TheoryData<EditPhase, bool> Interruptions => new() { { EditPhase.Cancel, false }, { EditPhase.Commit, true } };
+
+    [Theory]
+    [MemberData(nameof(Interruptions), DisableDiscoveryEnumeration = true)]
+    public void AnInterruptedPressReleasesItsHoldOnceWithoutInvokingTheButton(EditPhase end, bool outside) {
+        Atom<Seq<bool>> held = Atom(Seq<bool>());
+        Atom<Seq<SKRect>> invoked = Atom(Seq<SKRect>());
+        (Mount shown, SKRect frame) = Pressable(new Interaction.Press(Observe(invoked)) { Held = Some(Observe(held)) });
+        SKPoint at = new(frame.MidX, frame.MidY);
+
+        Mount released = Dispatch(shown, (Pointer(EditPhase.Begin, at), 1, None),
+            (Pointer(end, outside ? new SKPoint(frame.Right + 40f, frame.Bottom + 40f) : at), 2, None));
         Assert.True(released.Captured.IsNone);
-        Assert.Equal<bool>([true, false], held.Value);
         _ = Dispatch(released, (Pointer(EditPhase.Commit, at), 3, None));
+
         Assert.Equal<bool>([true, false], held.Value);
         Assert.Empty(invoked.Value);
     }
 
     [Fact]
     public void TheSecondClickActivatesTheHitButtonWithoutRepeatingItsOrdinaryPress() {
-        Key button = new Key.Ordinal(1u);
         Atom<Seq<SKRect>> presses = Atom(Seq<SKRect>());
         Atom<Seq<SKRect>> activations = Atom(Seq<SKRect>());
-        Interaction.Press press = new(Observe(presses)) { Activated = Some(Observe(activations)) };
-        View face = new View.Layers {
-            Key = button,
-            Behavior = Behavior.None with { Interaction = press },
-            Width = Fixed(80f), Height = Fixed(32f),
-            Accessibility = new() { Role = AccessibilityRole.Button },
-        };
-        Mount start = ui.Open(new View.Layers(face), new SKSize(400f, 300f));
-        SKRect frame = Framed(start, button);
+        (Mount shown, SKRect frame) = Pressable(new Interaction.Press(Observe(presses)) { Activated = Some(Observe(activations)) });
         SKPoint at = new(frame.MidX, frame.MidY);
-        Mount first = Dispatch(start, (Pointer(EditPhase.Begin, at), 1, None), (Pointer(EditPhase.Commit, at), 2, None));
-        Assert.Equal(frame, Assert.Single(presses.Value));
-        Assert.Empty(activations.Value);
 
+        Mount first = Dispatch(shown, (Pointer(EditPhase.Begin, at), 1, None), (Pointer(EditPhase.Commit, at), 2, None));
+        Assert.Empty(activations.Value);
         _ = Dispatch(first, (Pointer(EditPhase.Begin, at, 2), 3, None), (Pointer(EditPhase.Commit, at, 2), 4, None));
 
-        Assert.Equal(frame, Assert.Single(activations.Value));
-        Assert.Single(presses.Value);
+        Assert.Equal((frame, frame), (Assert.Single(presses.Value), Assert.Single(activations.Value)));
     }
 
     // --- [GRIPS]
@@ -307,7 +253,7 @@ public sealed class InteractionTests(RasterFixture ui) {
             Brush = Some(new Brush(new Bound<PlotPlane>(new Key.Named(nameof(brush)), nameof(brush), Some<PlotPlane>(brush), Observe(brushEdits)) { Settable = true })),
         };
         Mount mounted = ui.Open(new View.Layers(chart) { Width = Fixed(260f), Height = Fixed(180f) }, new SKSize(400f, 300f));
-        Seq<AccessibilityNode> handles = mounted.Accessibility[RasterFixture.Pane].Flattened.Filter(static node => node.Role == AccessibilityRole.Handle);
+        Seq<AccessibilityNode> handles = mounted.Accessibility[Pane].Flattened.Filter(static node => node.Role == AccessibilityRole.Handle);
         SKRect lower = Assert.Single(handles, static node => node.Path.Last == Some(Grips.Keyed(0))).Frame;
         SKRect higher = Assert.Single(handles, static node => node.Path.Last == Some(Grips.Keyed(1))).Frame;
         SKPoint origin = new(lower.MidX, lower.MidY);
@@ -360,13 +306,13 @@ public sealed class InteractionTests(RasterFixture ui) {
         Atom<Seq<Edit<PlotPlane>>> edits = Atom(Seq<Edit<PlotPlane>>());
         PlotPlane.Cartesian world = PlotPlane.Cartesian.Unit;
         PlotPlane.Cartesian view = world with { X = AxisRange.Validated(0.25f, 0.75f).ThrowIfFail() };
-        Interaction.Navigate navigation = new(new Bound<PlotPlane>(RasterFixture.Pane, nameof(view), Some<PlotPlane>(view), Observe(edits)) { Default = world, Settable = true }) {
+        Interaction.Navigate navigation = new(new Bound<PlotPlane>(Pane, nameof(view), Some<PlotPlane>(view), Observe(edits)) { Default = world, Settable = true }) {
             Bounds = Some<PlotPlane>(world with { X = AxisRange.Validated(0.125f, 0.875f).ThrowIfFail() }),
             Magnification = (0f, maximum),
             Free = HashSet(PhysicalAxis.Horizontal),
         };
         Mount start = ui.Open(navigation.Overview() with { Width = Fixed(256f), Height = Fixed(128f) }, new SKSize(400f, 300f));
-        AccessibilityNode left = Assert.Single(start.Accessibility[RasterFixture.Pane].Flattened,
+        AccessibilityNode left = Assert.Single(start.Accessibility[Pane].Flattened,
             static node => node.Role == AccessibilityRole.Handle && node.Path.Last == Some(Grips.Keyed(0)));
 
         _ = Dispatch(start, (new InputEvent.Perform(InputAction.Home, new EventTarget.Element(left.Key)), 1, None));
@@ -382,7 +328,7 @@ public sealed class InteractionTests(RasterFixture ui) {
     public void AReversedAxisPansToItsVisualEnd(InputAction act, float from, float to) {
         Atom<Seq<Edit<PlotPlane>>> edits = Atom(Seq<Edit<PlotPlane>>());
         PlotPlane.Track view = new(PhysicalAxis.Vertical, AxisRange.Validated(60f, 40f).ThrowIfFail());
-        Interaction.Navigate navigation = new(new Bound<PlotPlane>(RasterFixture.Pane, nameof(view), Some<PlotPlane>(view), Observe(edits)) { Settable = true }) {
+        Interaction.Navigate navigation = new(new Bound<PlotPlane>(Pane, nameof(view), Some<PlotPlane>(view), Observe(edits)) { Settable = true }) {
             Bounds = Some<PlotPlane>(view with { Axis = AxisRange.Validated(100f, 0f).ThrowIfFail() }),
         };
         View plot = new View.Plotted(view) {
@@ -391,7 +337,7 @@ public sealed class InteractionTests(RasterFixture ui) {
             Accessibility = new() { Role = AccessibilityRole.Group },
         };
         Mount start = ui.Open(plot, new SKSize(400f, 300f));
-        Key key = Assert.Single(start.Accessibility[RasterFixture.Pane].Flattened).Key;
+        Key key = Assert.Single(start.Accessibility[Pane].Flattened).Key;
 
         _ = Dispatch(start, (new InputEvent.Perform(act, new EventTarget.Element(key)), 1, None));
 

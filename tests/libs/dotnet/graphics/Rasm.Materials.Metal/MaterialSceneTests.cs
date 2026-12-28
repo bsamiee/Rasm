@@ -2,8 +2,6 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.Intrinsics;
 using Metal;
-using Rasm.Imaging.Analysis;
-using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials.Maps;
 using Rasm.Testing;
@@ -48,20 +46,6 @@ public sealed class MaterialSceneTests : IDisposable {
         Assert.All(pictures, static picture => Expect.Close(Vector4.One, picture.View.Span[16, 16], 0.02));
     }
 
-    [Fact]
-    public async Task TheKeyOfANamedRigLightsACardThatFacesItToItsFullWhite() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        Seq<SceneLamp> keys = StudioRig.Items.Filter(static rig => rig.Lamps[0].Size < UnitsNet.Angle.FromDegrees(40)).Map(static rig => SceneLighting.Of(rig).Lamps[0]).Strict();
-
-        PixelFrame[] pictures = await Task.WhenAll(keys.Select(key => Drawn(
-            new MaterialScene(Sheet(Surface(albedo: 0.5f, luminance: 0f), meters: 0.01)) {
-                Light = Even(0f) with { Lamps = [(key with { Position = key.Position.Length() * Vector3.Normalize(new(1f, 0f, 1f)) }).Aimed(Vector3.Zero)], Unit = UnitsNet.Length.FromMeters(1) },
-            }, samples: 64u).RunAsync(token).AsTask()));
-
-        Assert.NotEmpty(pictures);
-        Assert.All(pictures, static picture => Assert.Equal(0.5f * float.Sqrt(0.5f), Vector3.Dot(Gamut.StandardRgb.Luminance, picture.View.Span[16, 16].AsVector3()), 0.01f));
-    }
-
     // --- [PICTURES]
 
     [Fact]
@@ -75,31 +59,21 @@ public sealed class MaterialSceneTests : IDisposable {
     }
 
     [Fact]
-    public async Task SamplesGatherWhileMoreAreAskedForAndStartAnewWithAnotherMaterial() {
+    public async Task APictureLeftHalfWayGathersOnFromItsSamplesAndStartsAnewWithAnotherMaterial() {
         CancellationToken token = TestContext.Current.CancellationToken;
         List<uint> seen = [];
+        using CancellationTokenSource left = CancellationTokenSource.CreateLinkedTokenSource(token);
 
+        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await Followed(Glowing(1f), samples: 4u, samples => {
+            seen.Add(samples);
+            left.Cancel();
+        }).RunAsync(left.Token));
         _ = await Followed(Glowing(1f), samples: 4u, seen.Add).RunAsync(token);
         _ = await Followed(Glowing(1f), samples: 8u, seen.Add).RunAsync(token);
         PixelFrame edited = await Followed(Glowing(2f), samples: 8u, seen.Add).RunAsync(token);
 
         Assert.Equal([1u, 2u, 4u, 8u, 1u, 2u, 4u, 8u], seen);
         Expect.Close(new Vector4(2f, 2f, 2f, 1f), edited.View.Span[16, 16], 1e-3);
-    }
-
-    [Fact]
-    public async Task APictureLeftHalfWayGoesOnFromItsSamples() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        List<uint> seen = [];
-        using CancellationTokenSource left = CancellationTokenSource.CreateLinkedTokenSource(token);
-
-        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await Followed(Glowing(1f), samples: 8u, samples => {
-            seen.Add(samples);
-            left.Cancel();
-        }).RunAsync(left.Token));
-        _ = await Followed(Glowing(1f), samples: 8u, seen.Add).RunAsync(token);
-
-        Assert.Equal([1u, 2u, 4u, 8u], seen);
     }
 
     // --- [FIXTURES]

@@ -72,7 +72,7 @@ internal sealed record Timers {
                                      select (tracking.Owner, every)),
             Held = Armed(Held, from tracking in pressed
                                where !tracking.Opened
-                               from view in tracking.Owner.Inits.Rev().Choose(prefix => map.Triggers.Find(held => held.Anchor == prefix && held.Opening.Trigger is Trigger.Held)).Head
+                               from view in map.OpeningAround(tracking.Owner, static held => held.Opening.Trigger is Trigger.Held)
                                select (view.Anchor, mount.Waits.Held)),
             Holding = Armed(Holding, from tracking in pressed
                                      where !tracking.Rested && mount.Laid.FadesWhileHeld

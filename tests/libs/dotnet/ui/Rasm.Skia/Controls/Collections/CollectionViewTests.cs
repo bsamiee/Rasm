@@ -31,7 +31,7 @@ public sealed class CollectionViewTests(RasterFixture ui) {
         Catalogued full = new([new Tagged("First", "a")]);
         Atom<Seq<Catalogued>> added = Atom(Seq<Catalogued>());
         Items<Catalogued, Tagged> items = new(Property.Of(static (Catalogued state) => state.Rows)) {
-            Added = Some<Command<Catalogued>>(new Command<Catalogued>.Run(state => state.Rows.IsEmpty ? Fin.Succ(Observe(added)(state)) : Fault.Of(SkiaReason.Missing, RasterFixture.Pane))),
+            Added = Some<Command<Catalogued>>(new Command<Catalogued>.Run(state => state.Rows.IsEmpty ? Fin.Succ(Observe(added)(state)) : Fault.Of(SkiaReason.Missing, Pane))),
         };
         Snapshot<Catalogued> selected = new([empty, full], static (_, _) => unitIO);
 
@@ -41,47 +41,40 @@ public sealed class CollectionViewTests(RasterFixture ui) {
         Assert.Equal<Catalogued>([empty], added.Value);
     }
 
-    [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public void TabbedItemsOfferReorderingAndDismissalEachOnlyWhereAllowed(bool ordered, bool removable) {
+    [Fact]
+    public void DismissingATabKeepsLaterAdditionsAndAPinnedOneCannotBeDismissed() {
         Seq<Key> keys = [new Key.Named("a"), new Key.Named("b")];
         Atom<Seq<Edit<Seq<Key>>>> edits = Atom(Seq<Edit<Seq<Key>>>());
-        CollectionView<Key> tabs = new(new Bound<Seq<Key>>(RasterFixture.Pane, "Tabs", Some(keys), Observe(edits)) { Settable = true },
+        CollectionView<Key> tabs = new(new Bound<Seq<Key>>(Pane, "Tabs", Some(keys), Observe(edits)) { Settable = true },
             key => new Item<Key>(key.Identifier) { Pinned = key == keys[0] }, identity) {
             Arrangement = new Arrangement.Tabs(),
-            Chosen = new Bound<Selection>(new Key.Named("chosen"), "Chosen", Some<Selection>(new Selection.One(keys.Head)), static _ => unitIO) { Settable = true },
-            Ordered = ordered,
-            Removable = removable,
+            Chosen = Bound.ReadOnly<Selection>(new Key.Named("chosen"), "Chosen", new Selection.One(keys.Head)),
         };
 
-        Seq<View> drawn = Flattened(tabs, ui.Context);
-        Interaction.Choose choose = Assert.Single(drawn.Choose(static view => view.Behavior.Interaction).OfType<Interaction.Choose>());
-        drawn.Filter(static view => view.Style.Role == Some(StyleRole.Dismiss))
-            .Iter(view => Assert.IsType<Interaction.Press>(Assert.Single(view.Behavior.Interaction.ToSeq())).Run(SKRect.Empty).Run());
+        View dismiss = Assert.Single(Flattened(tabs, ui.Context), static view => view.Style.Role == Some(StyleRole.Dismiss));
+        _ = Assert.IsType<Interaction.Press>(Assert.Single(dismiss.Behavior.Interaction.ToSeq())).Run(SKRect.Empty).Run();
+
         Key later = new Key.Named("c");
-        Assert.Equal<Seq<Key>>(removable ? [[keys[0], later]] : [], edits.Value.Map(edit => edit.Change(keys.Add(later)).ThrowIfFail()));
-        Assert.Equal((ordered, removable), (choose.Ordered, choose.Removable));
-        Assert.True(choose.Order.Exists(static order => order.Settable));
+        Assert.Equal<Key>([keys[0], later], Assert.Single(edits.Value).Change(keys.Add(later)).ThrowIfFail());
     }
 
     [Fact]
-    public void MatchedItemsComeFirstByScoreAndTheOthersStillAnswerTheWords() {
-        Seq<Key> keys = [new Key.Named("glass"), new Key.Named("mossy wall"), new Key.Named("brick"), new Key.Named("slate")];
+    public void MatchedItemsComeFirstByScoreAndTheOthersStillAnswerTheWordsByNameOrTerm() {
+        Seq<Key> keys = [new Key.Named("glass"), new Key.Named("mossy wall"), new Key.Named("brick"), new Key.Named("slate"), new Key.Named("rock")];
         HashMap<Key, SearchMatch> matches = [
             (keys[2], new SearchMatch(Fraction.Create(0.4f)) { Facts = [new SearchFact("moss in the joints")] }),
             (keys[3], new SearchMatch(Fraction.Create(0.9f))),
         ];
-        CollectionView<Key> list = new(new Bound<Seq<Key>>(RasterFixture.Pane, "Materials", Some(keys), static _ => unitIO) { Settable = true },
-            static key => new Item<Key>(key.Identifier) { Section = key.Identifier }, identity) {
-            Find = Search.Of("mossy"),
+        CollectionView<Key> list = new(new Bound<Seq<Key>>(Pane, "Materials", Some(keys), static _ => unitIO) { Settable = true },
+            key => new Item<Key>(key.Identifier) { Section = key.Identifier, Terms = key == keys[4] ? ["mossy"] : [] }, identity) {
+            Find = Search.Of("MOSSY"),
             Matched = Some<Func<Key, Option<SearchMatch>>>(key => matches.Find(key)),
         };
 
         Seq<View> drawn = Flattened(list, ui.Context);
         Interaction.Choose choose = Assert.Single(drawn.Choose(static view => view.Behavior.Interaction).OfType<Interaction.Choose>());
 
-        Assert.Equal<Key>([keys[3], keys[2], keys[1]], choose.Keys);
+        Assert.Equal<Key>([keys[3], keys[2], keys[1], keys[4]], choose.Keys);
         Assert.False(choose.Ordered);
         Assert.DoesNotContain(drawn, static view => view.Style.Role == Some(StyleRole.Header));
         Assert.Contains("moss in the joints", Texts(drawn), StringComparer.Ordinal);
@@ -91,7 +84,7 @@ public sealed class CollectionViewTests(RasterFixture ui) {
     public void ReturnInTheSearchFieldOpensTheBestMatch() {
         Seq<Key> keys = [new Key.Named("glass"), new Key.Named("brick"), new Key.Named("brick slip")];
         Atom<Seq<Key>> opened = Atom(Seq<Key>());
-        CollectionView<Key> list = new(new Bound<Seq<Key>>(RasterFixture.Pane, "Materials", Some(keys), static _ => unitIO), static key => new Item<Key>(key.Identifier), identity) {
+        CollectionView<Key> list = new(new Bound<Seq<Key>>(Pane, "Materials", Some(keys), static _ => unitIO), static key => new Item<Key>(key.Identifier), identity) {
             Query = Some(new Bound<string>(new Key.Named("query"), "Search", Some("brick"), static _ => unitIO) { Settable = true }),
             Matched = Some<Func<Key, Option<SearchMatch>>>(key => key == keys[2] ? Some(new SearchMatch(Fraction.Create(0.8f))) : None),
             Activated = Some(Observe(opened)),
@@ -110,7 +103,7 @@ public sealed class CollectionViewTests(RasterFixture ui) {
     public void ThousandsOfIndexedItemsMakeTheFacesInViewAlone(Arrangement arrangement) {
         Seq<Key> keys = [.. Enumerable.Range(0, 2000).Select(static index => new Key.Ordinal((uint)index))];
         Atom<HashSet<Key>> faced = Atom(HashSet<Key>());
-        CollectionView<Key> materials = new(new Bound<Seq<Key>>(RasterFixture.Pane, "Materials", Some(keys), static _ => unitIO) { Settable = true }, key => {
+        CollectionView<Key> materials = new(new Bound<Seq<Key>>(Pane, "Materials", Some(keys), static _ => unitIO) { Settable = true }, key => {
             _ = faced.Swap(made => made.TryAdd(key));
             return new Item<Key>(key.Identifier);
         }, identity) {
@@ -131,7 +124,7 @@ public sealed class CollectionViewTests(RasterFixture ui) {
     public void ANestedItemIsHandedOnWithTheItemsAroundIt(bool tabled) {
         (Key wall, Key brick) = (new Key.Named("wall"), new Key.Named("brick"));
         Atom<Seq<Key>> carried = Atom(Seq<Key>());
-        CollectionView<Key> parts = new(Bound.ReadOnly(RasterFixture.Pane, "Parts", Seq(wall)), static key => new Item<Key>(key.Identifier), identity) {
+        CollectionView<Key> parts = new(Bound.ReadOnly(Pane, "Parts", Seq(wall)), static key => new Item<Key>(key.Identifier), identity) {
             Arrangement = tabled ? new Arrangement.Table() : new Arrangement.List(),
             Columns = Some(Seq(new Column<Key>(new Key.Named("name"), "Name") { Text = Some<Func<Key, string>>(static key => key.Identifier) })),
             Children = Some<Func<Key, Seq<Key>>>(key => key == wall ? [brick] : []),
@@ -156,7 +149,7 @@ public sealed class CollectionViewTests(RasterFixture ui) {
     public void AListTakesADropFromElsewhereAndLetsItsOwnDragEndQuietly(Arrangement arrangement) {
         Seq<Key> keys = [new Key.Named("brick"), new Key.Named("slate")];
         Atom<Seq<string>> dropped = Atom(Seq<string>());
-        CollectionView<Key> materials = new(Bound.ReadOnly(RasterFixture.Pane, "Materials", keys), static key => new Item<Key>(key.Identifier), identity) {
+        CollectionView<Key> materials = new(Bound.ReadOnly(Pane, "Materials", keys), static key => new Item<Key>(key.Identifier), identity) {
             Arrangement = arrangement,
             Columns = Some(Seq(new Column<Key>(new Key.Named("name"), "Name") { Text = Some<Func<Key, string>>(static key => key.Identifier) })),
             Lifted = Some<Func<Seq<Seq<Key>>, DataTransfer>>(static _ => "own"),
