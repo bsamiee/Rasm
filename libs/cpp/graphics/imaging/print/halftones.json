@@ -7,7 +7,7 @@
         "grain_touch": { "source": "Estimated", "ruling": 150, "lattice": { "columns": 52, "aspect": 1.0 }, "grain": "stochastic" },
         "thermal": { "source": "One mark for each dot of the head", "base": "grain_touch", "ruling": 203 },
         "dot_matrix": { "source": "One mark for each pin", "base": "grain_touch", "ruling": 72 },
-        "mezzotint": { "source": "Grains of 96 um, within a fifth, fitted to Cleveland Museum of Art 2014.244, 1925.1223 and 2005.282", "ruling": 77, "lattice": { "columns": 30, "aspect": 1.0 }, "grain": "clumped" },
+        "mezzotint": { "source": "Grains of 89 um, within a third, fitted to Cleveland Museum of Art 2014.244, 1925.1223 and 2005.282", "ruling": 83, "lattice": { "columns": 30, "aspect": 1.0 }, "grain": "clumped" },
         "aquatint": { "source": "Grains of 80 um, within a fifth, fitted to Cleveland Museum of Art 1998.369 and 2008.456", "base": "mezzotint", "ruling": 92 },
         "engraving": { "source": "Estimated", "ruling": 60, "angle": 0.4363323, "least_dot": 0.04, "relief": 0.0022, "tool": 0.0006, "lattice": "square", "mark": "line" },
         "dots_along_form": { "source": "Estimated", "base": "newsprint", "ruling": 65, "layout": "form" },
