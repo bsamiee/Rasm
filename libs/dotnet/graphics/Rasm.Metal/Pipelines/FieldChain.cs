@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 
@@ -35,12 +36,12 @@ internal sealed record FieldChain(Seq<(field_kind Kind, int Place, ReadOnlyMemor
 
     // --- [SELECTIONS]
 
-    internal static FieldChain Selected(PixelPass input, Seq<(Option<PixelPass> Picture, imaging_key Key)> keys)
+    internal static FieldChain Selected(Picture input, Seq<(Option<Picture> Picture, imaging_key Key)> keys)
         => Product(s_empty, keys.Map(row => (Picture: Some((TextureBinding)row.Picture.IfNone(input)), row.Key)));
 
     internal static FieldChain Selected(Seq<imaging_key> keys) => Product(s_empty, keys.Map(static key => (Picture: Option<TextureBinding>.None, Key: key)));
 
-    internal static FieldChain Masked(PixelPass.Masked masked)
+    internal static FieldChain Masked(Picture.Masked masked)
         => masked.Masks.Fold(
             masked.Before.Match(
                 Some: static before => s_empty.Picture(Held, Some((TextureBinding)before), field_sampling.nearest),

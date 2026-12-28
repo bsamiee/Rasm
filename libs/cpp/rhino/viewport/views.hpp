@@ -4,8 +4,8 @@
 #include <expected>
 #include <functional>
 
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
 
 class CRhinoDoc;
 class CRhinoViewport;

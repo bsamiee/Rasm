@@ -3,16 +3,16 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using CommunityToolkit.HighPerformance;
+using Rasm.Editing.Values;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Masks;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
-using Rasm.Imaging.Quantization;
-using Rasm.Imaging.Tone;
-using Rasm.Imaging.Warping;
 using Rasm.Metal;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
@@ -21,12 +21,9 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Content;
-using Rasm.RhinoCommon.Render.Effects;
-using Rasm.RhinoCommon.Render.Sessions;
-using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Skia.Editing.Values;
 using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
 using Rasm.Traversals;
@@ -45,7 +42,7 @@ public sealed record RenderOwnerId(RenderWindow.StandardChannels Channel, ushort
     internal static IO<HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>>> Capture(Option<RhinoDoc> document, Seq<GuideRole> guides) {
         Seq<RenderWindow.StandardChannels> channels = guides.Filter(static role => role == GuideRole.ObjectId || role == GuideRole.MaterialId).Map(static role => role.Channel.Channel).Strict();
         return document.Filter(_ => !channels.IsEmpty).Match(Some: doc => IO.lift(() => {
-            Seq<RhinoObject> objects = FrameLayers.Objects(doc);
+            Seq<RhinoObject> objects = SceneMember.Placed(doc);
             return toHashMap(channels.Bind(channel => FrameLayers.Owners(doc, objects, channel).Map(owner => (Key: (channel, owner.Id), Owner: owner.Owner.Id)))
                 .GroupBy(static row => row.Key, static row => row.Owner)
                 .Select(static matches => (matches.Key, toSeq(matches.Distinct()).Strict())));
@@ -169,7 +166,7 @@ public sealed class FrameSource : IRenderedFrame {
         HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> owners = default)
         => from distinct in Conversions.Unique(guides, static guide => guide.Role)
            let region = window.IfNone(() => new Rectangle(System.Drawing.Point.Empty, light.Window.Size))
-           from valid in Fault.Unless(RenderRegion.Fits(region, light.Window.Size)
+           from valid in Fault.Unless(Viewports.Fits(region, light.Window.Size)
                && distinct.ForAll(guide => guide.Frame.Window == light.Window && guide.Frame.Extent == light.Extent),
                RhinoReason.Mismatched, (region, light.Window, light.Extent))
            select new FrameSource(light, distinct, region, owners);
@@ -266,13 +263,13 @@ public sealed class FrameSource : IRenderedFrame {
                (int)(((long)Window.Right * size.Width + extent.Width - 1) / extent.Width), (int)(((long)Window.Bottom * size.Height + extent.Height - 1) / extent.Height)), Owners);
 
     internal static IO<PixelFrame> Scaled(PixelFrame frame, PixelExtent size, Sampling sampling)
-        => frame.Size == size ? IO.pure(frame) : PassEncoder.Rendered(StackRun.Scaled(PixelPass.Of(frame), frame.Size, size, sampling), size)
+        => frame.Size == size ? IO.pure(frame) : MetalRenderer.Default.Bind(renderer => renderer.Rendered(StackRun.Scaled(Picture.Of(frame), frame.Size, size, sampling), size))
             .Map(rendered => rendered.As(rendered.Content.Encoded(frame.Content.Encoding)));
 
     // --- [PATCHES]
 
     public IO<FrameSource> Patched(IRenderedFrame patch, Rectangle region, int feather = 0, Option<RhinoDoc> document = default, Option<CameraView> camera = default)
-        => from valid in IO.lift(Fault.Unless(feather >= 0 && RenderRegion.Fits(region, Light.Window.Size), RhinoReason.OutOfRange, (region, Light.Size, feather)))
+        => from valid in IO.lift(Fault.Unless(feather >= 0 && Viewports.Fits(region, Light.Window.Size), RhinoReason.OutOfRange, (region, Light.Size, feather)))
            from held in IO.lift(() => patch.Source)
            from size in held.Size
            from aligned in IO.lift(Fault.Unless(size == region.Size || size == Light.Window.Size, RhinoReason.Mismatched, (size, region)))
@@ -297,20 +294,20 @@ public sealed class FrameSource : IRenderedFrame {
         Vector2 half = (new Vector2(size.Width, size.Height) - Vector2.One) / (2f * size.ShortSide);
         DistanceField inside = new DistanceField.Inverted(new DistanceField.Box(half, 0f));
         Matrix3x2 frame = DistanceField.Frame(size, size.Point(UnitPoint.Center.Vector), UnitsNet.Angle.Zero);
-        PixelPass distance = new PixelPass.Generated(size, new ProceduralField.Focus(inside, frame, (float)feather / size.ShortSide, Power: 1, Cap: 1f));
+        Picture distance = new Picture.Generated(size, new ProceduralField.Focus(inside, frame, (float)feather / size.ShortSide, Power: 1, Cap: 1f));
         int steps = int.Clamp((size.ShortSide - 1) / 2, 1, feather);
         float[] weights = [.. Enumerable.Range(0, steps + 1).Select(inset => 0.5f * (1f - float.CosPi((float)inset / feather)))
             .SelectMany(static weight => Enumerable.Repeat(weight, 3))];
         return Lut1D.From(weights, Vector3.Zero, new Vector3((float)steps / feather)).Map(curve =>
             new Mask(MaskOperation.Multiply, new MaskKey.Lightness(Gamut.StandardRgb),
-                Some<PixelPass>(new PixelPass.Point(distance, new ColorTransform.ChannelCurve(curve))), Inverted: false));
+                Some<Picture>(new Picture.Point(distance, new ColorTransform.ChannelCurve(curve))), Inverted: false));
     }
 
     private static IO<PixelFrame> Spliced(PixelFrame prior, PixelFrame patch, Rectangle area, Option<Mask> mask)
         => from tile in mask.Traverse(matte => {
-            PixelPass incoming = PixelPass.Of(patch.As(prior.Content));
-            PixelPass original = new PixelPass.Filtered(PixelPass.Of(prior), new ImageFilter.Crop(area));
-            return PassEncoder.Rendered(BlendingMode.Normal.Mixed(original, incoming, 1f, [matte]).IfNone(incoming), patch.Size);
+            Picture incoming = Picture.Of(patch.As(prior.Content));
+            Picture original = new Picture.Filtered(Picture.Of(prior), new ImageFilter.Crop(area));
+            return MetalRenderer.Default.Bind(renderer => renderer.Rendered(BlendingMode.Normal.Mixed(original, incoming, 1f, [matte]).IfNone(incoming), patch.Size));
         }).As()
            select new PixelFrame(prior.Origin, prior.Size, prior.Extent, prior.Content, pixels => {
                prior.Block.CopyTo(pixels);
@@ -347,8 +344,8 @@ public sealed class FrameSource : IRenderedFrame {
                Encoded(nameof(DocumentStamp), stamp), Encoded(nameof(StackRun.PreviousCamera), run.PreviousCamera), Encoded(nameof(StackRun.Time), run.Time))
                .Traverse(identity).As().Map(static entries => toMap(entries.Somes())))
            let metadata = new FileMetadata(software, clock.GetUtcNow(), density, fields)
-           let color = new ExrLayer<PixelFrame>(RenderChannel.Rgba.Channel.ToString(), Light, ExrChannels.Rgba)
-           let planes = Guides.Map(static guide => new ExrLayer<PixelFrame>(guide.Role.Channel.Channel.ToString(), guide.Frame, ChannelNaming.Layout(guide.Role)))
+           let color = new ExrLayer<PixelStream>(RenderChannel.Rgba.Channel.ToString(), Light, ExrChannels.Rgba)
+           let planes = Guides.Map(static guide => new ExrLayer<PixelStream>(guide.Role.Channel.Channel.ToString(), guide.Frame, ChannelNaming.Layout(guide.Role)))
            let file = new Imaging.Files.ImageFile.Exr(color.Cons(planes), OutputDepth.Float32, ExrCompression.Zip, Multipart: !planes.IsEmpty)
            from written in FilePublication.Write(layers, stream => file.Write(metadata, stream))
            select unit;

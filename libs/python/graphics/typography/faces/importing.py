@@ -20,15 +20,15 @@ lazy from fontTools.ttLib import TTFont, TTLibError
 lazy from fontTools.ttLib.tables.otBase import BaseTable
 lazy from fontTools.ttLib.tables.otTables import Coverage, LigatureSubst, SingleSubst
 lazy from fontTools.unicodedata import script_extension
+lazy from rasm.typography.faces.glyphs import Anchor, Glyph, Info, Ornament, role, Side, Source, traced, VerticalMetrics
+lazy from rasm.typography.faces.layout import Chain, Contextual, Ligatures, native_layout, Single, subtables
+lazy from rasm.typography.faces.names import Form, GlyphName
+lazy from rasm.typography.faces.tables import Header
 lazy from uharfbuzz import OTNameIdPredefined
 
 lazy from rasm.records.faults import Fault, Outcome, Reason
 lazy from rasm.typography.faces.declaration import Face, Faces, Genre
-lazy from rasm.typography.faces.glyphs import Anchor, Glyph, Info, Ornament, role, Side, Source, traced, VerticalMetrics
 lazy from rasm.typography.faces.joining import Joinings
-lazy from rasm.typography.faces.layout import Chain, Contextual, Ligatures, native_layout, Single, subtables
-lazy from rasm.typography.faces.names import Form, GlyphName
-lazy from rasm.typography.faces.tables import Header
 lazy from rasm.typography.shaping.runs import Binary
 
 # --- [TYPES] ----------------------------------------------------------------------------

@@ -1,7 +1,8 @@
 use core::array;
 use std::collections::HashSet;
 
-use hayro_syntax::object::dict::keys::{D, PARENT, RESOURCES, VERSION};
+use hayro_syntax::object::dict::keys::{BASE_VERSION, D, EXTENSION_LEVEL, EXTENSIONS, PARENT, RESOURCES, TYPE, VERSION};
+use indexmap::IndexMap;
 use hayro_syntax::page::Page;
 use lopdf::{Dictionary, Object, ObjectId};
 
@@ -12,6 +13,10 @@ use crate::PdfError;
 pub(crate) mod graph;
 pub(crate) mod streams;
 pub(crate) mod trees;
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+pub(crate) const PDF_2_0: &str = "2.0";
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -40,6 +45,48 @@ pub(crate) fn version(structure: &lopdf::Document) -> Result<&str, PdfError> {
     let header = structure.version.as_str();
     let catalog = entry(structure, structure.catalog()?, VERSION)?.map(Object::as_name).transpose()?.map(str::from_utf8).transpose()?;
     Ok(catalog.map_or(header, |version| header.max(version)))
+}
+
+pub(crate) fn extensions<'a>(sources: impl Iterator<Item = (&'a lopdf::Document, &'a Dictionary)>) -> Result<Option<Object>, lopdf::Error> {
+    fn level(record: &Dictionary) -> Result<(&[u8], i64), lopdf::Error> {
+        Ok((record.get(BASE_VERSION)?.as_name()?, record.get(EXTENSION_LEVEL)?.as_i64()?))
+    }
+
+    let mut prefixes = IndexMap::<_, (bool, Vec<Dictionary>)>::new();
+    sources.map(|(pdf, catalog)| nested(pdf, catalog, &[EXTENSIONS]).map(|found| found.map(|table| (pdf, table))))
+        .filter_map(Result::transpose).try_for_each(|source| {
+            let (pdf, table) = source?;
+            table.iter().filter(|(key, _)| key.as_slice() != TYPE).try_for_each(|(key, value)| {
+                let (independent, declarations) = prefixes.entry(key).or_default();
+                let values = match resolved(pdf, value)? {
+                    Object::Array(items) => {
+                        *independent = true;
+                        items.as_slice()
+                    }
+                    item => core::slice::from_ref(item),
+                };
+                values.iter().try_for_each(|item| {
+                    let declaration = resolved(pdf, item)?.as_dict()?.iter().map(|(name, field)| {
+                        resolved(pdf, field).map(|field| (name.clone(), field.clone()))
+                    }).collect::<Result<Dictionary, _>>()?;
+                    match declarations.first() {
+                        Some(current) if !*independent && level(&declaration)? > level(current)? => declarations[0] = declaration,
+                        Some(_) if !*independent || declarations.contains(&declaration) => (),
+                        _ => declarations.push(declaration),
+                    }
+                    Ok::<_, lopdf::Error>(())
+                })
+            })
+        })?;
+    let entries = prefixes.into_iter().filter_map(|(key, (independent, declarations))| {
+        let mut values = declarations.into_iter().map(Object::Dictionary);
+        let value = match independent {
+            true => Object::Array(values.collect()),
+            false => values.next()?,
+        };
+        Some((key.clone(), value))
+    }).collect::<Dictionary>();
+    Ok((!entries.is_empty()).then_some(Object::Dictionary(entries)))
 }
 
 pub(crate) fn resources(structure: &lopdf::Document, page: ObjectId) -> Result<Option<&Dictionary>, lopdf::Error> {

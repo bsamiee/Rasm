@@ -25,7 +25,7 @@ public sealed class MediaTests(RasterFixture raster) {
     [Theory]
     [InlineData(0f, 1f)]
     [InlineData(24f, -1f)]
-    public void AnIconCannotUseAnEmptyGridOrNegativeStem(float grid, float stem) => Expect.FailedReason(IconSet.Validated(grid, stem), SkiaReason.Range);
+    public void AnIconCannotUseAnEmptyGridOrNegativeStem(float grid, float stem) => Expect.FailedReason(IconGrid.Validated(grid, stem), SkiaReason.Range);
 
     [Theory]
     [InlineData(-1f)]
@@ -35,33 +35,33 @@ public sealed class MediaTests(RasterFixture raster) {
 
     // --- [SHADERS]
 
-    public static TheoryData<string, HashMap<string, ColorValue>, HashMap<string, Material>, SkiaReason> InvalidShaders
+    public static TheoryData<string, HashMap<string, ColorValue>, HashMap<string, Paint>, SkiaReason> InvalidShaders
         => new() {
             { "half4 main(", [], [], SkiaReason.Refused },
             { "half4 main(float2 p) { return half4(1.0); }", HashMap<string, ColorValue>(("stray", new ColorValue.Fixed(Css.Red))), [], SkiaReason.Missing },
             { "uniform float missing; half4 main(float2 p) { return half4(missing); }", [], [], SkiaReason.Missing },
             { "uniform shader child; half4 main(float2 p) { return child.eval(p); }", [], [], SkiaReason.Missing },
             { "uniform colorFilter child; half4 main(float2 p) { return child.eval(half4(p, 0.0, 1.0)); }",
-                [], HashMap<string, Material>(("child", new Material.Solid(new ColorValue.Fixed(Css.Red)))), SkiaReason.Refused },
+                [], HashMap<string, Paint>(("child", new Paint.Solid(new ColorValue.Fixed(Css.Red)))), SkiaReason.Refused },
         };
 
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(InvalidShaders))]
-    public void AShaderRefusesSyntaxErrorsAndInvalidBindings(string shader, HashMap<string, ColorValue> colors, HashMap<string, Material> children, SkiaReason reason)
-        => Expect.FailedReason(Material.Drawn.Validated(shader, colors: colors, children: children), reason);
+    public void AShaderRefusesSyntaxErrorsAndInvalidBindings(string shader, HashMap<string, ColorValue> colors, HashMap<string, Paint> children, SkiaReason reason)
+        => Expect.FailedReason(Paint.Effect.Validated(shader, colors: colors, children: children), reason);
 
     [Fact]
     public void AShaderLengthUniformUsesTheResolvedLocalPoints() {
         using SKColorFilter grade = SKColorFilter.CreateBlendMode(SKColors.Lime, SKBlendMode.Plus);
-        Material.Drawn band = Material.Drawn.Validated("""
+        Paint.Effect band = Paint.Effect.Validated("""
             uniform float bandWidth;
             uniform colorFilter grade;
             half4 main(float2 p) {
                 return grade.eval(p.x < bandWidth ? half4(1, 0, 0, 1) : half4(0, 0, 1, 1));
             }
-            """, lengths: HashMap(("bandWidth", StyleLength.Stroke)), nativeChildren: HashMap<string, SKRuntimeEffectChild>((nameof(grade), grade))).ThrowIfFail();
+            """, lengths: HashMap(("bandWidth", LengthProperty.Stroke)), nativeChildren: HashMap<string, SKRuntimeEffectChild>((nameof(grade), grade))).ThrowIfFail();
         View banded = new View.Layers {
-            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Material>(band), Lengths = [(StyleLength.Stroke, new Metric.Points(11f))] }),
+            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(band), Lengths = [(LengthProperty.Stroke, new StyleLength(11f))] }),
         }.Grown();
         using SKImage image = raster.Composed(banded, SKRect.Create(40f, 24f)).Image(raster.Format, 2f).Run();
         using SKPixmap pixels = image.PeekPixels();
@@ -134,7 +134,7 @@ public sealed class MediaTests(RasterFixture raster) {
         SKRect bounds = SKRect.Create(32f, 32f);
         using ImageSource.Still source = new(Snapshots.Draw(raster.Format.WithSize(SKRectI.Round(bounds).Size), static canvas => canvas.Clear(SKColors.White)));
         LightSource.Spot light = new(new SKPoint3(16f, 16f, 16f), new SKPoint3(16f, 16f, 0f), 1f, Angle.FromDegrees(12d));
-        Filter.Lit filter = new(light, new Reflection.Diffuse(1f), new ColorValue.Fixed(Css.White), 1f);
+        Filter.Lit filter = new(light, new ColorValue.Fixed(Css.White));
         View view = new View.Image(source) { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Filters = Seq<Filter>(filter) }) }.Grown();
         using SKImage image = raster.Composed(view, bounds).Image(raster.Format, 1f).Run();
         using SKPixmap pixels = image.PeekPixels();

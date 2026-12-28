@@ -1,5 +1,5 @@
 using System.Numerics;
-using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Patterns;
 
 namespace Rasm.Metal.Pipelines;
 

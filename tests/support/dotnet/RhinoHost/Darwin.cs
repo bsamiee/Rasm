@@ -3,7 +3,6 @@ using System.Runtime.InteropServices;
 using AppKit;
 using Foundation;
 using ObjCRuntime;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Runtime.InProcess;
@@ -14,31 +13,22 @@ namespace Rasm.RhinoCommon.Host;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static partial class RhinoPlatform {
-    private static readonly Atom<Option<string>> s_alertLog = Atom(Option<string>.None);
-
-    internal static partial Option<string> AlertLog => s_alertLog.Value;
-
-    internal static partial Action? Prepare(string application) {
+    internal static partial void Prepare(string application) {
         string bundle = Path.TrimEndingDirectorySeparator(Path.GetFullPath(application));
         Resolver.Initialize(Directory.Exists(bundle) ? bundle : throw new DirectoryNotFoundException($"Rhino application bundle '{bundle}' is missing."));
-        return null;
     }
 
-    internal static partial HostProfile Profile(DirectoryInfo home, string hostKind) {
+    internal static partial string[] Enter(DirectoryInfo home) {
+        DirectoryInfo library = home.CreateSubdirectory("Library");
+        RhinoProfile.Seed(library.CreateSubdirectory("Application Support"), SdkBuild.Major);
+        Redirect("HOME", home.FullName);
+        Redirect("CFFIXED_USER_HOME", home.FullName);
+        Redirect("TMPDIR", home.CreateSubdirectory("tmp").FullName);
         string alerts = Path.Join(home.FullName, "alerts.log");
-        string temporary = home.CreateSubdirectory("tmp").FullName;
-        (Seq<IO<Unit>> redirect, Seq<IO<Unit>> reset) = Redirected([("HOME", home.FullName), ("CFFIXED_USER_HOME", home.FullName), ("TMPDIR", temporary)]);
-        IO<Unit> activate =
-            from preferences in IO.lift(() => {
-                DirectoryInfo library = home.CreateSubdirectory("Library");
-                RhinoProfile.Seed(library.CreateSubdirectory("Application Support"), SdkBuild.Major);
-                return Path.Join(library.CreateSubdirectory("Preferences").FullName, AppDomain.CurrentDomain.FriendlyName);
-            })
-            from redirected in Calls.Each(redirect)
-            from installed in IO.lift(() => Install(preferences, alerts) ? unit : throw new InvalidOperationException($"Could not install the Rhino {hostKind} host hooks."))
-            from published in IO.lift(() => ignore(s_alertLog.Swap(_ => Some(alerts))))
-            select unit;
-        return new([], activate, Calls.Each(reset.Add(IO.lift(static () => ignore(s_alertLog.Swap(static _ => None))))).Map(unit));
+        RhinoFaults.AlertLog = Install(Path.Join(library.CreateSubdirectory("Preferences").FullName, AppDomain.CurrentDomain.FriendlyName), alerts)
+            ? alerts
+            : throw new InvalidOperationException("The background library could not hook the Rhino host.");
+        return [];
     }
 
     internal static partial void RequestWindowedLicense() {
@@ -51,7 +41,7 @@ internal static partial class RhinoPlatform {
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static partial void Pump(RhinoCore core, Task work, string hostKind)
+    internal static partial void Pump(RhinoCore core, Task work)
         => MainRunLoop.Pump(work);
 
     internal static partial RhinoDoc? Untitled()
@@ -63,21 +53,21 @@ internal static partial class RhinoPlatform {
                 static (window, outcome) => when(outcome.IsFail, IO.lift(window.Close)))
             .Run();
 
-    internal static partial void Close(uint serial, string hostKind)
+    internal static partial void Close(uint serial)
         => _ = Optional(RhinoDoc.FromRuntimeSerialNumber(serial))
             .Filter(static live => !live.IsClosing)
-            .Iter(live => CloseViewed(live, hostKind));
+            .Iter(CloseViewed);
 
-    private static void CloseViewed(RhinoDoc live, string hostKind) {
+    private static void CloseViewed(RhinoDoc live) {
         uint serial = live.RuntimeSerialNumber;
         NSDocument window = NSDocumentController.SharedDocumentController.Documents.SingleOrDefault(document => Serial(document).Exists(value => value == serial))
-            ?? throw new InvalidOperationException($"No AppKit document matches the Rhino {hostKind} document {serial}.");
+            ?? throw new InvalidOperationException($"No AppKit document matches the Rhino document {serial}.");
         bool modified = live.Modified;
         _ = IO.lift(() => {
             live.Modified = false;
             window.Close();
             return RhinoDoc.FromRuntimeSerialNumber(serial) is { IsClosing: false }
-                ? throw new InvalidOperationException($"AppKit did not close the Rhino {hostKind} document {serial}.")
+                ? throw new InvalidOperationException($"AppKit did not close the Rhino document {serial}.")
                 : unit;
         }).IfFail(closing => IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))
                 .Filter(remaining => modified && !remaining.IsClosing)

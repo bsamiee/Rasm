@@ -1,5 +1,5 @@
 using System.Runtime.Intrinsics;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing.Values;
 using Rasm.Skia.Styling;
 using Wacton.Unicolour;
 
@@ -16,9 +16,9 @@ public closed record ColorValue {
 
     public sealed record Fill(Option<StyleState> Tone = default) : ColorValue;
 
-    public sealed record Hue(PaletteHue Of) : ColorValue;
+    public sealed record Hue(HueRole Of) : ColorValue;
 
-    public sealed record Current(Channel Channel) : ColorValue {
+    public sealed record Current(ContextColor Of) : ColorValue {
         public Option<StyleState> State { get; init; }
     }
 
@@ -72,5 +72,3 @@ public sealed record DataSeries(uint Ordinal) {
     public Option<ColorValue> Color { get; init; }
     public Option<double> Value { get; init; }
 }
-
-public sealed record Stop(ColorValue Color, Fraction At);

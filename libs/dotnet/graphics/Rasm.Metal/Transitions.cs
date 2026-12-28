@@ -15,10 +15,10 @@ public static class Transitions {
         effect_transition_role.guide,
     ];
 
-    extension(PixelPass first) {
-        public Fin<PixelPass> Into(
-            PixelPass second, PixelExtent extent, effect_transition transition, float progress, uint frame = 0u, Option<float> rate = default,
-            HashMap<effect_transition_role, PixelPass> planes = default) {
+    extension(Picture first) {
+        public Fin<Picture> Into(
+            Picture second, PixelExtent extent, effect_transition transition, float progress, uint frame = 0u, Option<float> rate = default,
+            HashMap<effect_transition_role, Picture> planes = default) {
             metal_pixel_encoding light = new() { alpha = metal_pixel_alpha.premultiplied };
             effect_transition_scene stated = transition.scene;
             effect_transition_scene scene = stated with {
@@ -29,24 +29,24 @@ public static class Transitions {
             return from timed in Fault.Unless(progress is >= 0f and <= 1f && scene.frame.taps <= (uint)effect_transition_limit.taps, ImagingReason.Range, (progress, scene.frame.taps))
                    from supplied in Fault.Unless(missing.IsEmpty, ImagingReason.Missing, missing)
                    from sheet in Sheet(transition)
-                   from trusted in PixelPass.Table([Vector4.One])
+                   from trusted in Picture.Table([Vector4.One])
                    let taps = long.Max(sheet.Least, scene.frame.taps)
                    let pictures = Seq(first, second) + s_planes.Map(role => planes.Find(role).IfNone(role is effect_transition_role.confidence ? trusted : KernelPrograms.Clear))
                    from drawn in transition.geometry is effect_transition_geometry.prisms
                        ? Turned(taps, sheet.Reads, pictures)
-                       : (PixelPass)new PixelPass.Kernel(
+                       : (Picture)new Picture.Kernel(
                            new PixelKernel<effect_transition_scene>(scene, sheet.Reads * taps) { Entry = $"effect_transition_{transition.geometry}", Companion = sheet.Record }, pictures, extent)
                    select drawn;
 
-            Fin<PixelPass> Turned(long taps, long reads, Seq<PixelPass> pictures) {
+            Fin<Picture> Turned(long taps, long reads, Seq<Picture> pictures) {
                 effect_transition_prisms prisms = transition.prisms with { extent = Vector64.ConvertToSingle(Vector64.Create(extent.Width, extent.Height)) };
                 return from lanes in PixelExtent.Validated((int)effect_transition_limit.lanes, 1)
                        from block in PixelExtent.Validated(lanes.Width / (int)BitOperations.RoundUpToPowerOf2((uint)long.Min(taps, lanes.Width)), 1)
                        from delays in scene.timing.stagger > 0f && progress is > 0f and < 1f
-                           ? PixelExtent.Validated(Count(prisms.count[0]), Count(prisms.count[1] > 0f ? prisms.count[1] : MathF.Round(prisms.count[0] * extent.Height / extent.Width, MidpointRounding.AwayFromZero))).Map(size => Some<PixelPass>(new PixelPass.Kernel(
+                           ? PixelExtent.Validated(Count(prisms.count[0]), Count(prisms.count[1] > 0f ? prisms.count[1] : MathF.Round(prisms.count[0] * extent.Height / extent.Width, MidpointRounding.AwayFromZero))).Map(size => Some<Picture>(new Picture.Kernel(
                                new PixelKernel<effect_transition_scene>(scene) { Entry = "effect_prism_delays", Companion = Bytes(prisms) }, pictures, size)))
-                           : Option<PixelPass>.None
-                       select (PixelPass)new PixelPass.Kernel(
+                           : Option<Picture>.None
+                       select (Picture)new Picture.Kernel(
                            new PixelKernel<effect_transition_scene>(scene, reads * taps * block.Width) { Entry = "effect_prism_picture", Companion = Bytes(prisms), Group = lanes, Block = block },
                            pictures + delays.ToSeq(), extent);
             }

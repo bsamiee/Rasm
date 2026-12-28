@@ -5,13 +5,15 @@ using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Helpers;
 using MathNet.Numerics.Statistics;
+using Rasm.Editing.Values;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Mounting;
 using SuperLinq;
 
 namespace Rasm.Skia.Plotting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public readonly record struct DataPoint(int Index, Vector2 Value);
 
 public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
     private readonly struct Coarsening(int length, (int Low, int High)[] blocks, Func<int, int, (int Low, int High)> reduce) : IAction {
@@ -71,7 +73,7 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 
     public Reach Reach => _reach.Value.Reach;
 
-    internal int FiniteCount => _reach.Value.FiniteCount;
+    public int FiniteCount => _reach.Value.FiniteCount;
 
     public Option<AxisRange> Extent => Reach.Range;
 
@@ -132,7 +134,7 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 
     internal Option<float> At(int index) => index switch { >= 0 when index < Items.Length => Items[index], _ => None };
 
-    internal double Slot(AxisRange domain) => ((double)domain.To - domain.From) / int.Max(1, Items.Length - 1);
+    public double Slot(AxisRange domain) => ((double)domain.To - domain.From) / int.Max(1, Items.Length - 1);
 
     internal float Across(AxisRange domain, int index) => Canonical((float)(domain.From + index * Slot(domain)));
 
@@ -151,17 +153,17 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 
     private Vector2 PointAt(AxisRange domain, int index) => new(Across(domain, index), Items[index]);
 
-    private Option<(int Index, Vector2 Value)> DatumAt(AxisRange domain, int index)
-        => At(index).Filter(float.IsFinite).Map(_ => (Index: index, Value: PointAt(domain, index)));
+    private Option<DataPoint> DatumAt(AxisRange domain, int index)
+        => At(index).Filter(float.IsFinite).Map(_ => new DataPoint(index, PointAt(domain, index)));
 
-    internal Seq<(int Index, Vector2 Value)> Data(AxisRange domain) => toSeq(Range(0, Items.Length)).Choose(index => DatumAt(domain, index));
+    internal Seq<DataPoint> Data(AxisRange domain) => toSeq(Range(0, Items.Length)).Choose(index => DatumAt(domain, index));
 
     internal int IndexAt(AxisRange domain, float across)
         => int.Clamp(int.CreateSaturating(Math.Round(Position(domain, across), MidpointRounding.ToEven)), 0, int.Max(0, Items.Length - 1));
 
     // --- [QUERIES]
 
-    internal Option<(int Index, Vector2 Value)> Nearest(AxisRange domain, float across, Axis display, float limit, Func<Vector2, bool> admitted) {
+    internal Option<DataPoint> Nearest(AxisRange domain, float across, Axis display, float limit, Func<Vector2, bool> admitted) {
         (int first, int last) = Covered(domain, display.Domain);
         float origin = display.Fraction(across);
         if (first > last || !float.IsFinite(origin)) return None;
@@ -172,7 +174,7 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
             bool previous = before < after || (before == after && int.IsEvenInteger(left));
             int index = previous ? left : right;
             Vector2 value = PointAt(domain, index);
-            if (admitted(value)) return Some((index, value));
+            if (admitted(value)) return Some(new DataPoint(index, value));
             if (previous) {
                 left = Previous(left - 1);
                 before = Distance(left);
@@ -192,10 +194,10 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
             : float.MinNumber(float.PositiveInfinity, float.Abs(display.Fraction(Across(domain, index)) - origin));
     }
 
-    internal Option<(int Index, Vector2 Value)> Settled(AxisRange domain, int start, int sign, int low, int high) {
+    internal Option<DataPoint> Settled(AxisRange domain, int start, int sign, int low, int high) {
         return high < low ? None : Seek(sign) || Seek(-sign);
 
-        Option<(int Index, Vector2 Value)> Seek(int toward)
+        Option<DataPoint> Seek(int toward)
             => DatumAt(domain, toward > 0
                 ? System.Array.IndexOf(_finite.Value, value: true, start, high - start + 1)
                 : System.Array.LastIndexOf(_finite.Value, value: true, start, start - low + 1));
@@ -337,8 +339,8 @@ public sealed record Reach {
 
     public static Reach Empty { get; } = new(float.PositiveInfinity, float.NegativeInfinity, float.PositiveInfinity);
 
-    internal float Low { get; }
-    internal float High { get; }
+    public float Low { get; }
+    public float High { get; }
 
     private Reach(float low, float high, float least) => (Low, High, _least) = (Samples.Canonical(low), Samples.Canonical(high), Samples.Canonical(least));
 
@@ -386,7 +388,7 @@ public sealed record Reach {
         return fractions;
     }
 
-    internal Seq<float> Cuts(float share)
+    public Seq<float> Cuts(float share)
         => (from range in Range
             let far = float.Abs(float.MaxMagnitude(range.Low, range.High))
             from nice in Axis.Nice(double.Max((double)share * range.Span, far - float.BitDecrement(far)))

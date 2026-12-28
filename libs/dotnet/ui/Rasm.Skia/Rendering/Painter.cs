@@ -1,4 +1,6 @@
 using System.Runtime.CompilerServices;
+using Rasm.Editing.Fields;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
@@ -25,6 +27,14 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
 
     public IO<Unit> Draw(SKCanvas canvas, Painting painting, Seq<SKRect> damage, Option<(SKImage Image, SKRect Frame)> backdrop = default, bool nativeBackdrop = false)
         => DrawRetained(canvas, painting, damage, backdrop, nativeBackdrop).Map(static lease => lease.Using(static _ => unit));
+
+    public IO<ResourceLease> Render(SKCanvas canvas, Painting painting, PaneBackdrop backdrop, Option<Seq<SKRect>> damage = default, float opacity = 1f)
+        => IO.lift(() => Retaining(resources => float.Clamp(opacity, 0f, 1f) switch {
+            > 0f and var alpha => Painted(canvas, _cache, resources, painting, backdrop.Native ? None : Some(backdrop.Behind.Match(
+                Some: static held => (Image: Some(held.Picture), held.Frame),
+                None: () => (Image: Option<SKImage>.None, Frame: painting.Bounds))), alpha, damage, finished: backdrop.Drawn),
+            _ => unit,
+        }));
 
     public IO<ResourceLease> DrawRetained(SKCanvas canvas, Painting painting, Seq<SKRect> damage, Option<(SKImage Image, SKRect Frame)> backdrop = default, bool nativeBackdrop = false)
         => IO.lift(() => Retaining(resources => Painted(canvas, _cache, resources, painting, backdrop.Match(
@@ -58,16 +68,32 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
         }
     }
 
-    public IO<Unit> Prefetch(Painting painting, float scale, Option<Action> invalidate = default)
-        => IO.liftAsync(async env => {
-            await _cache.PrefetchAsync(painting, scale, invalidate.ValueUnsafe(), env.Token).ConfigureAwait(false);
+    public void Prefetch(Painting painting, float scale, Action invalidate, Action<Error> faulted, CancellationToken token) {
+        ResourceLease lease = painting.Retain();
+        EnvIO scope = EnvIO.New(token: token);
+        _ = IO.liftAsync(async env => {
+            await _cache.PrefetchAsync(painting, scale, invalidate, env.Token).ConfigureAwait(false);
             return unit;
-        });
+        }).Try().Run().As()
+            .Map(result => result.IfFail(error => fun(() => faulted(error))()))
+            .Ensuring(IO.lift(Released))
+            .Fork().RunSafe(scope)
+            .IfFail(error => {
+                Released();
+                faulted(error);
+            });
+
+        void Released() {
+            lease.Dispose();
+            scope.Dispose();
+        }
+    }
 
     // --- [PANES]
 
     internal static Fin<Unit> Painted(SKCanvas canvas, PaintCache cache, ResourceLease resources, Painting painting,
-        Option<(Option<SKImage> Image, SKRect Frame)> backdrop, float opacity = 1f, Option<Seq<SKRect>> damage = default, float requestScale = 1f) {
+        Option<(Option<SKImage> Image, SKRect Frame)> backdrop, float opacity = 1f, Option<Seq<SKRect>> damage = default, float requestScale = 1f,
+        Func<BackdropShape, Option<(SKImage Picture, SKRect Frame)>>? finished = null) {
         SKMatrix device = canvas.TotalMatrix;
         SKMatrix requests = requestScale is 1f ? device : device.PostConcat(SKMatrix.CreateScale(requestScale, requestScale));
         return cache.Retain(resources, painting, requests).Map(assets => {
@@ -85,7 +111,10 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
                     : SKRect.Empty;
                 cache.Group(resources, canvas, hint, opacity, isolate: painting.Blends);
             });
-            return Drawn(canvas, new PaintPass(cache, resources, painting, assets) { Backdrop = backdrop.Map(held => (held.Image, held.Frame, device)) });
+            return Drawn(canvas, new PaintPass(cache, resources, painting, assets) {
+                Backdrop = backdrop.Map(held => (held.Image, held.Frame, device)),
+                Finished = finished ?? (static _ => None),
+            });
         });
     }
 
@@ -108,14 +137,36 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
     }
 
     private static Unit Drawn(SKCanvas canvas, PaintPass pass) {
-        Grounded(canvas, pass, pass.Painting.Root);
-        DrawNode(canvas, pass, pass.Painting.Root, new PaintContext(canvas.TotalMatrix), SKPoint.Empty);
-        pass.Painting.Overlays.Values.ToSeq().Iter(held => Overlaid(canvas, pass, held.Plot, held.Overlay));
-        pass.Painting.Leaving.Iter(left => Placed(canvas, left.Place, left.Place.Clip, () => {
-            canvas.Translate(left.At);
-            return DrawLive(canvas, pass, left.Last, new PaintContext(canvas.TotalMatrix) { Plot = left.Place.Plot }.Translated(left.At), Some(left.Opacity));
-        }));
-        return pass.Painting.Ring.Iter(ring => FocusRing(canvas, pass, ring.Node, ring.Weight));
+        return pass.Painting.Held.Match(
+            Some: held => {
+                if (held.Opacity > 0f) {
+                    using CanvasScope faded = new(canvas);
+                    pass.Cache.Group(pass.Resources, canvas, SKRect.Empty, held.Opacity);
+                    _ = Layered(Content, pass.Painting.Leaving, path => !Kept(held.Nodes, path));
+                }
+
+                return Layered(() => held.Nodes.Iter(node => Standing(node.Place, node.Frame.Location, node.Layout, None)), [], path => Kept(held.Nodes, path));
+            },
+            None: () => Layered(Content, pass.Painting.Leaving, static _ => true));
+
+        static bool Kept(Seq<PlacedNode> nodes, Seq<Key> path) => nodes.Exists(node => path.StartsWith(node.Layout.Path));
+
+        Unit Layered(Func<Unit> body, Seq<Departure> leaving, Func<Seq<Key>, bool> shows) {
+            _ = body();
+            pass.Painting.Overlays.Values.ToSeq().Filter(held => shows(held.Plot.Layout.Path)).Iter(held => Overlaid(canvas, pass, held.Plot, held.Overlay));
+            leaving.Iter(left => Standing(left.Place, left.At, left.Last, Some(left.Opacity)));
+            return pass.Painting.Ring.Filter(ring => shows(ring.Node.Layout.Path)).Iter(ring => FocusRing(canvas, pass, ring.Node, ring.Weight));
+        }
+
+        Unit Content() {
+            _ = Grounded(canvas, pass, pass.Painting.Root);
+            return DrawNode(canvas, pass, pass.Painting.Root, new PaintContext(canvas.TotalMatrix), SKPoint.Empty);
+        }
+
+        Unit Standing(NodePlace place, SKPoint at, LayoutNode layout, Option<float> opacity) => Placed(canvas, place, place.Clip, () => {
+            canvas.Translate(at);
+            return DrawLive(canvas, pass, layout, new PaintContext(canvas.TotalMatrix) { Plot = place.Plot }.Translated(at), opacity);
+        });
     }
 
     private static Unit Grounded(SKCanvas canvas, PaintPass pass, LayoutNode root)
@@ -297,7 +348,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
             Elevated(canvas, pass, ring.Layout, frame, Shadows(style));
             return style.Strokes.Head.Bind(_ => pass.Outlined(ring.Layout, frame, style.StrokeOffset))
                 .Iter(rim => style.Strokes.Iter(stroke => style.Color(stroke.Color)
-                    .Iter(color => rim.Draw(canvas, pass.Cache.Stroke(pass.Resources, stroke, color, style[StyleLength.Stroke],
+                    .Iter(color => rim.Draw(canvas, pass.Cache.Stroke(pass.Resources, stroke, color, style[LengthProperty.Stroke],
                         0u, (float)pass.Time(ring.Layout).TotalSeconds, None)))));
         });
 
@@ -331,22 +382,22 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
 
     private static bool Background(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, SKRect frame, Outline shape) {
         RoleStyle style = layout.Style;
-        Seq<(Material Material, SKPaint Paint)> fills = style.Fills.Map((material, index) =>
-            Fills.Painted(new FillContext(pass, layout, context, frame, index), material)
-                .Map(paint => (Material: material, Paint: paint))).Somes().Strict();
+        Seq<(Paint Source, SKPaint Paint)> fills = style.Fills.Map((source, index) =>
+            Fills.Painted(new FillContext(pass, layout, context, frame, index), source)
+                .Map(paint => (Source: source, Paint: paint))).Somes().Strict();
         bool geometricShadow = !fills.IsEmpty || (!style.Strokes.IsEmpty && layout.Children.IsEmpty && layout.View is not (View.Text or View.Glyph or View.Image or View.Mark));
         Elevated(canvas, pass, layout, frame, geometricShadow ? Shadows(style) : [], () => {
-            if (pass.Backdrop.IsNone && pass.Painting.Backed.Contains(layout.Path))
+            if (pass.Backdrop.IsNone && pass.Painting.Backed.ContainsKey(layout.Path))
                 shape.Draw(canvas, s_clearPaint);
 
-            fills.Iter(fill => Fills.Draw(canvas, shape, frame, fill.Material, fill.Paint));
+            fills.Iter(fill => Fills.Draw(canvas, shape, frame, fill.Source, fill.Paint));
         });
         style.Strokes.Head.Bind(_ => pass.Outlined(layout, frame, style.StrokeOffset))
             .Map(rim => (Rim: rim, Bounding: layout.View.Behavior.Part.IsSome
                 && style.Solid.Bind(value => context.Color(value,
-                    layout)).ForAll(solid => solid.Contrast(layout.Cascade.Background) < layout.Cascade.Theme.Theme.Palette.Contrast.Mark)))
+                    layout)).ForAll(solid => solid.Contrast(layout.Cascade.Background) < layout.Cascade.Theme.Theme.ColorScheme.Contrast.Mark)))
             .Iter(held => style.Strokes.Iter(stroke => context.Color(held.Bounding ? s_mark : stroke.Color, layout)
-                .Iter(color => held.Rim.Draw(canvas, pass.Cache.Stroke(pass.Resources, stroke, color, style[StyleLength.Stroke], 0u, (float)pass.Time(layout).TotalSeconds, None)))));
+                .Iter(color => held.Rim.Draw(canvas, pass.Cache.Stroke(pass.Resources, stroke, color, style[LengthProperty.Stroke], 0u, (float)pass.Time(layout).TotalSeconds, None)))));
         return geometricShadow;
     }
 

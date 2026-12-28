@@ -110,7 +110,7 @@ struct FocusDriver: Sendable {
                     try await WindowServerError.catching { try await clock.sleep(for: delay) }
                     try await focus()
                 } catch { throw WindowServerError.unansweredMayHaveRun.adding([error]) }
-                }
+            }
         case (let delay?, _):
             try await WindowServerError.catching { try await clock.sleep(for: delay) }
             try await focus()

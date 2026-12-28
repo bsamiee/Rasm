@@ -1,15 +1,16 @@
 using System.Linq.Expressions;
 using Arches.Commands;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Profiles;
+using Arches.Viewport.Inspection;
 using MathNet.Numerics;
 using MathNet.Numerics.RootFinding;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Geometry.Curves;
+using Rasm.Masonry;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 
 namespace Arches.Viewport.Controls;
 
@@ -69,6 +70,17 @@ internal static class ArchParameters {
 
     // --- [SHAPE]
 
+    extension(RiseRange range) {
+        internal Scale ToScale() {
+            return Scale.Length.Within(At(range.Low), At(range.High)) with {
+                Signed = true,
+                Landmarks = range.Proportions.Map(static mark => new Landmark(mark.Rise, mark.Name)).Strict(),
+            };
+
+            static Limit At(RiseLimit limit) => limit.Refusal.Map(reason => Limit.Of(limit.Rise, reason)).IfNone(limit.Rise);
+        }
+    }
+
     private const double Narrowest = 0.3;
 
     private static readonly double s_maximumDistance = double.Sqrt(double.MaxValue);
@@ -79,7 +91,7 @@ internal static class ArchParameters {
                 : Scale.Length.Above(Limit.Of(Narrowest * state.Metre * double.Abs(state.Arch.Shape.Rise), ArchReason.SpanFollows)) with { Signed = true });
         return rises with {
             High = double.IsPositiveInfinity(rises.High) && state.Arch.Shape.Profile.Foiled ? s_maximumDistance : rises.High,
-            Landmarks = rises.Landmarks + (state.Arch.Plumb && state.Type.Focus.IsNone && !state.Arch.Shape.Profile.Foiled
+            Landmarks = rises.Landmarks + (state.Arch.Plumb && !state.Type.HasSkewback && !state.Arch.Shape.Profile.Foiled
                 ? Shared(state, "crown", other => other.Plumb ? (other.Top - state.Arch.Facing.Origin) * state.Arch.Up : 0d)
                 : []),
         };
@@ -95,7 +107,7 @@ internal static class ArchParameters {
         Rises);
 
     public static Option<Property<ArchState, double>> Radius(ArchState state, Scale rises, int index)
-        => state.Type.Own.Map(own => own.Rescaled(state.Span)).Bind(own => RadiusOn(state, rises, own, index));
+        => state.Type.Own.Map(own => own.ToScale().Rescaled(state.Span)).Bind(own => RadiusOn(state, rises, own, index));
 
     private static Option<Property<ArchState, double>> RadiusOn(ArchState state, Scale rises, Scale own, int index) {
         ArchShape shape = state.Arch.Shape;
@@ -152,7 +164,7 @@ internal static class ArchParameters {
         };
 
     public static Domain<int>.Measured LobeCount { get; } = new(Scale.Count.Within(
-        Limit.Of(2d, ArchReason.LobesFew), Limit.Of(ArchShape.MaximumLobes, ArchReason.LobesMany)));
+        Limit.Of(2d, MasonryReason.LobesFew), Limit.Of(ArchShape.MaximumLobes, MasonryReason.LobesMany)));
 
     public static Property<ArchState, int> Lobes { get; } =
         Property.Of(static (ArchState state) => state.Lobes, static (state, lobes) => state.Shaped(state.Arch.Shape.Lobed(lobes))) with {
@@ -217,7 +229,7 @@ internal static class ArchParameters {
     private static Limit Widest(ArchState state, double taper) {
         double thickest = double.Min(state.Arch.Shape.Profile.Thickest * state.Span, s_maximumDistance);
         return state.Arch.Row.Pier.Filter(_ => state.Bays > 1).Map(pier => pier / (2d * taper)).Filter(limit => limit < thickest)
-            .Match(Some: limit => Limit.Of(limit, ArchReason.RingsOverlap), None: () => Limit.Of(thickest, ArchReason.HollowPassed));
+            .Match(Some: limit => Limit.Of(limit, ArchReason.RingsOverlap), None: () => Limit.Of(thickest, MasonryReason.HollowPassed));
     }
 
     public static Property<ArchState, double> Ring { get; } = Length(
@@ -225,7 +237,7 @@ internal static class ArchParameters {
             Ring = ring is 0d ? None : Some(state.Stone with { Crown = ring }),
         })),
         static state => Scale.Length.Within(Limit.Of(0d, ArchReason.NoStones), Widest(state, state.Stone.Taper))
-            with { Landmarks = new Landmark(0d, "A line").Cons(Standing.KnownPlaces(state)) });
+            with { Landmarks = new Landmark(0d, "A line").Cons(ThrustSolutions.KnownPlaces(state)) });
 
     public static Property<ArchState, double> Foot { get; } = Length(
         Stone(static ring => ring.Foot) with {
@@ -233,7 +245,7 @@ internal static class ArchParameters {
                 Ring = state.Arch.Ring.Map(ring => ring with { Taper = foot / ring.Crown }),
             })),
         },
-        static state => Scale.Length.Within(Limit.Of(state.Ring / 4d, ArchReason.FootBreaks), Widest(state, 1d)) with {
+        static state => Scale.Length.Within(Limit.Of(state.Ring / 4d, MasonryReason.FootBreaks), Widest(state, 1d)) with {
             Landmarks = [new(state.Ring, "As at the crown"), new(1.5 * state.Ring, "Half as thick again")],
         });
 
@@ -252,17 +264,17 @@ internal static class ArchParameters {
     private static Scale Stones(ArchState state, ArchRing ring) {
         double fits = double.Floor(Around(state) / double.Max(0.05 * state.Metre, 2.5 * ring.Joint));
         return (ring.Keystone
-            ? Scale.Count.Within(Limit.Of(3d, ArchReason.KeystoneAlone),
-                Limit.Of(double.Clamp(2d * double.Floor((fits - 1d) / 2d) + 1d, 3d, ArchRing.MaximumStones), ArchReason.StonesThin)) with { Step = 2d }
-            : Scale.Count.Within(Limit.Of(1d, ArchReason.NoStone), Limit.Of(double.Clamp(fits, 1d, ArchRing.MaximumStones), ArchReason.StonesThin))) with { Origin = 1d };
+            ? Scale.Count.Within(Limit.Of(3d, MasonryReason.KeystoneAlone),
+                Limit.Of(double.Clamp(2d * double.Floor((fits - 1d) / 2d) + 1d, 3d, ArchRing.MaximumStones), MasonryReason.StonesThin)) with { Step = 2d }
+            : Scale.Count.Within(Limit.Of(1d, MasonryReason.NoStone), Limit.Of(double.Clamp(fits, 1d, ArchRing.MaximumStones), MasonryReason.StonesThin))) with { Origin = 1d };
     }
 
     public static Property<ArchState, double> Joint { get; } = Length(
         Stone(static ring => ring.Joint),
-        static state => Scale.Length.Within(0d, Limit.Of(Around(state) / (2.5 * state.Stone.Count), ArchReason.JointsWide)));
+        static state => Scale.Length.Within(0d, Limit.Of(Around(state) / (2.5 * state.Stone.Count), MasonryReason.JointsWide)));
 
     public static Domain<double>.Measured Skewback { get; } = new(
-        Scale.Angle.Within(Limit.Of(double.Pi / 4d, ArchReason.AbutmentFlat), Limit.Of(17d * double.Pi / 36d, ArchReason.AbutmentSteep)) with {
+        Scale.Angle.Within(Limit.Of(double.Pi / 4d, MasonryReason.AbutmentFlat), Limit.Of(17d * double.Pi / 36d, MasonryReason.AbutmentSteep)) with {
             Landmarks = [new(double.Pi / 3d, "Equilateral")],
         });
 
@@ -291,13 +303,13 @@ internal static class ArchParameters {
                 new Landmark(0d, "Level with the ring"),
                 new Landmark(state.Ring / 4d, "Quarter of the ring"),
                 new Landmark(state.Ring / 2d, "Half the ring")).Filter(mark => mark.At <= limit).Strict();
-            return Scale.Length.Within(Limit.Of(0d, ArchReason.KeystoneSunk), Limit.Of(double.Min(limit, s_maximumDistance), ArchReason.HollowPassed)) with {
+            return Scale.Length.Within(Limit.Of(0d, MasonryReason.KeystoneSunk), Limit.Of(double.Min(limit, s_maximumDistance), MasonryReason.HollowPassed)) with {
                 Landmarks = places,
             };
         });
 
     private static readonly Scale s_keyWidths = new(new Notation.Number { Suffix = " ×" }) {
-        Low = Limit.Of(0.5, ArchReason.KeystoneNarrow), High = Limit.Of(2d, ArchReason.KeystoneWide), Step = 0.05,
+        Low = Limit.Of(0.5, MasonryReason.KeystoneNarrow), High = Limit.Of(2d, MasonryReason.KeystoneWide), Step = 0.05,
         Landmarks = [new(1d, "As the others"), new(1.5, "Half as wide again")],
     };
 

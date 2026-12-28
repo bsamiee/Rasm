@@ -2,8 +2,8 @@ using System.Numerics;
 using CommunityToolkit.HighPerformance.Buffers;
 using MathNet.Numerics;
 using MathNet.Numerics.Statistics;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
 
@@ -87,16 +87,8 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
 
     public Series(string label, Figure figure) : this(new Key.Named(label), label, figure) { }
 
-    public static Fin<Series> Histogram(Key key, string label, Samples samples, Option<Seq<float>> edges = default)
-        => WeightedHistogram(key, label, samples, edges: edges);
-
-    public static Fin<Series> WeightedHistogram(
-        Key key,
-        string label,
-        Samples samples,
-        Option<Samples> weights = default,
-        Option<Seq<float>> edges = default,
-        Option<BinScale> scale = default) {
+    public static Fin<Series> Histogram(
+        Key key, string label, Samples samples, Option<Seq<float>> edges = default, Option<Samples> weights = default, Option<BinScale> scale = default) {
         BinScale mode = scale.IfNone(static () => new BinScale.Linear());
         return from validWeights in Fault.Unless(weights.ForAll(held => held.Values.Length == samples.Values.Length), SkiaReason.Range, samples.Values.Length)
                from validScale in mode switch {
@@ -224,12 +216,10 @@ public sealed partial class Stacking {
 
     private static Seq<Series> Stack(Seq<Series> series, Seq<(AxisRange Domain, ReadOnlyMemory<float> Values, Func<Samples, Samples, Figure> Rebuilt)> layers, bool normalized) {
         int length = layers.Head.Map(static layer => layer.Values.Length).IfNone(0);
-        using SpanOwner<double> positive = SpanOwner<double>.Allocate(length);
-        using SpanOwner<double> negative = SpanOwner<double>.Allocate(length);
+        using SpanOwner<double> positive = SpanOwner<double>.Allocate(length, AllocationMode.Clear);
+        using SpanOwner<double> negative = SpanOwner<double>.Allocate(length, AllocationMode.Clear);
         Span<double> above = positive.Span;
         Span<double> below = negative.Span;
-        above.Clear();
-        below.Clear();
         double[] totals = new double[normalized ? length : 0];
         if (normalized) foreach (ReadOnlyMemory<float> samples in layers.Map(static layer => layer.Values)) {
             ReadOnlySpan<float> values = samples.Span;

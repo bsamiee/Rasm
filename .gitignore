@@ -44,12 +44,6 @@ dist/
 .vs/
 xcuserdata/
 
-/products/apps/unreal/**/Binaries/
-/products/apps/unreal/**/DerivedDataCache/
-/products/apps/unreal/**/Intermediate/
-/products/apps/unreal/**/Saved/
-/products/apps/unreal/**/compile_commands.json
-
 # --- [LOCAL_FILES] ----------------------------------------------------------------------
 
 .env

@@ -1,13 +1,13 @@
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Quantities;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.Mounting;
@@ -71,7 +71,7 @@ internal static class Routing {
                     .IfNone(() => mount.VirtualTarget(pane, focus.Element)
                         .Map(target => mount.Refocused(Some(target.Path), Some(target.Item)).Handled).IfNone(mount)),
                 InputEvent.SelectText selection => (from node in mount.Semantic(pane, selection.Element)
-                                                    where node.TextPattern(mount.Keys.Entering).IsSome
+                                                    where node.Text(mount.Keys.Entering).Pattern.IsSome
                                                         && (selection.Revision.IsNone || mount.Keys.Entering.Exists(session =>
                                                             session.Pane == pane && session.Matches(Some(node.FullPath), selection.Revision)))
                                                     let focused = mount.Refocused(Some(node.Path))
@@ -134,7 +134,7 @@ internal static class Routing {
                         Mount focused = mount.Refocused(Some(node.Path));
                         return focused.Performed(focused.Laid.Map, owner, node.Path, new Gesture.EditText(new TextEditCommand.Assign(text)));
                     }),
-                double value when node.RangePattern.Exists(range => range.Accepts(value))
+                double value when node.Range().Exists(range => range.Accepts(value))
                     => node.Role == AccessRole.ScrollArea
                         ? mount.Offset(map, node.Path, _ => Some((float)value)).Map(static moved => moved.Handled)
                         : Answered(mount, aim => aim.Owner.Part is Part.Drag drag ? drag.Assigned(value, aim) : None),
@@ -179,7 +179,7 @@ internal static class Routing {
                                    from reply in new HitTarget(tree, owner, over).Performed(mount.Keys.Editing(owner), gesture with { Convention = mount.Theme.Host.Modifiers })
                                    let activated = gesture is Gesture.Perform { Act.Activates: true } ? Some(owner.Path) : None
                                    let held = mount.Replied(reply, activated).Copied(gesture, reply)
-                                   select activated.IsSome && held.Keys.Entering.IsNone ? held.Closed(held.Laid.Openings.Picked(map, owner.Path)) : held,
+                                   select activated.IsSome ? held.Picked(map, owner.Path) : held,
             };
 
         private Mount Copied(Gesture gesture, Reply reply)
@@ -205,9 +205,7 @@ internal static class Routing {
                     .Choose(link => ask(link.Owner, link.Hit)).Head
                     || Some((anchored.Submenu && closes, anchored.Submenu && anchored.Shown && !mount.Laid.Openings.Hovered.Contains(anchored.View.Anchor)) switch {
                         (true, _) => mount.Closed([anchored.View]).Handled,
-                        (false, true) => mount.Laid.Order.Entered(anchored.View)
-                            .Map(path => mount with { Keys = mount.Keys.Refocused(Some(new Focus(path))) })
-                            .IfNone(mount).Handled,
+                        (false, true) => mount.Entered(anchored.View),
                         (false, false) => mount.Toggled(map, anchored.View, at),
                     }),
                 None: () => chain.Choose(link => ask(link.Owner, link.Hit)).Head);
@@ -238,6 +236,8 @@ internal static class Routing {
             return perform.Target switch {
                 Target.Focused or Target.At or Target.Element or Target.Surface when perform.Act == Act.Cancel && mount.Pointers.Help.IsSome =>
                     mount.Pointers.Help.Map(help => (mount with { Pointers = mount.Pointers with { Help = None, HelpDismissed = help.Node } }).Handled),
+                Target.Focused when perform.Act == Act.Cancel && mount.Laid.Openings.Listing(map) is { IsSome: true } listed =>
+                    listed.Map(view => mount.Closed([view]).Handled),
                 Target.Focused when perform.Act == Act.Cancel && mount.Keys.Entering.IsSome =>
                     mount.Bubbled(map, gesture).Map(next => next.Keys.Entering.IsSome
                         ? next
@@ -365,6 +365,16 @@ internal static class Routing {
                 false => mount,
             };
             return (focused with { Laid = focused.Laid with { Openings = next } }).WithEffects(dismissed).Handled;
+        }
+
+        internal Mount Entered(OpenedView view)
+            => mount.Laid.Order.Entered(view).Map(path => mount with { Keys = mount.Keys.Refocused(Some(new Focus(path))) }).IfNone(mount).Handled;
+
+        internal Mount Picked(HitMap map, Seq<Key> owner) {
+            Seq<OpenedView> picked = mount.Keys.Entering.Exists(session => session.Field == new Key.Path(owner)) ? [] : mount.Laid.Openings.Picked(map, owner);
+            Mount closed = mount.Closed(picked);
+            return mount.Laid.Openings.Completing.Exists(completion => picked.Exists(view => view.Anchor == completion.Anchor))
+                ? closed with { Keys = closed.Keys with { Entering = None } } : closed;
         }
 
         internal Mount Closed(Seq<OpenedView> closing) {

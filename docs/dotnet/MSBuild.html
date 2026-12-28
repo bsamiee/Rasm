@@ -3,518 +3,528 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>MSBuild — 18.15 source · .NET 12 SDK alpha</title>
-        <style>
-        :root {
-            color-scheme: light dark;
-            --ink: #19232e;
-            --sub: #556375;
-            --line: #dfe4e8;
-            --paper: #fff;
-            --side: #f7f8f9;
-            --code: #f4f6f8;
-            --accent: #005f68;
-            --on: #e0efef;
-            --kw: #7b338b;
-            --func: #1e5686;
-            --lit: #864311;
-            --bar: 3.9rem;
-            --mono: ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
-            --nav: 18rem;
-        }
-        @media (prefers-color-scheme: dark) { :root { --ink: #e3e8ee; --sub: #a1adbc; --line: #323a44; --paper: #14191f; --side: #171f26; --code: #1b232d; --accent: #70d6cf; --on: #193d41; --kw: #d5a3f5; --func: #90c7ff; --lit: #f0bd86; } }
-        * { box-sizing: border-box; }
-        html { scroll-padding-top: calc(var(--bar) + 1.6rem); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; background: var(--paper); color: var(--ink); -webkit-text-size-adjust: 100%; }
-        body { margin: 0; }
-        button, input { font: inherit; color: inherit; }
-        button, a { cursor: pointer; }
-        a { color: var(--accent); text-underline-offset: 0.17em; text-decoration-thickness: 0.06em; text-decoration-color: color-mix(in srgb, currentColor 50%, transparent); }
-        a:hover { text-decoration-color: currentColor; }
-        a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-        header { position: sticky; top: 0; z-index: 3; background: var(--paper); border-bottom: 1px solid var(--line); }
-        .bar, .frame { max-width: 84rem; margin: auto; }
-        .bar { height: var(--bar); display: flex; align-items: center; gap: 1rem; padding: 0 1.6rem; }
-        h1 { font-size: 1.3rem; letter-spacing: -0.035em; margin: 0; font-weight: 680; }
-        h1 a { color: inherit; text-decoration: none; }
-        .version { font-size: 0.78rem; color: var(--sub); font-variant-numeric: tabular-nums; }
-        .bar button, .bar .source, .close { border: 1px solid var(--line); background: var(--side); padding: 0.48rem 0.7rem; border-radius: 6px; font-size: 0.82rem; text-decoration: none; color: var(--sub); white-space: nowrap; }
-        #find { margin-left: auto; display: flex; gap: 1.7rem; align-items: center; }
-        kbd { font: 0.8rem var(--mono); color: var(--accent); }
-        .bar button:hover, .bar .source:hover, .close:hover { background: var(--on); color: var(--accent); }
-        .menu { display: none; }
-        .frame { display: grid; grid-template-columns: var(--nav) minmax(0, 1fr); align-items: start; }
-        nav { position: sticky; top: var(--bar); max-height: calc(100dvh - var(--bar)); overflow: auto; scrollbar-width: thin; overscroll-behavior: contain; padding: 1.4rem 1rem 2rem 1.1rem; }
-        nav a { display: grid; grid-template-columns: 1.55rem auto; align-items: baseline; font-size: 0.83rem; line-height: 1.38; text-decoration: none; gap: 0.18rem; padding: 0.46rem 0.56rem; color: var(--sub); border-radius: 5px; }
-        nav a:hover { color: var(--ink); background: var(--side); }
-        nav a[aria-current] { background: var(--on); color: var(--accent); font-weight: 570; }
-        nav span, .num { font: 500 0.76rem var(--mono); font-variant-numeric: tabular-nums; color: var(--accent); }
-        .group { margin: 1.15rem 0 0.36rem 0.58rem; font-size: 0.66rem; letter-spacing: 0.12em; font-weight: 670; text-transform: uppercase; color: var(--sub); }
-        .group:first-child { margin-top: 0.24rem; }
-        main { border-inline-start: 1px solid var(--line); padding: 2.1rem clamp(1.6rem, 4vw, 4.1rem) 7rem; min-width: 0; line-height: 1.63; font-size: 1rem; overflow-wrap: anywhere; }
-        main p, main li { max-width: 82ch; }
-        main p { margin: 0.85rem 0 1.1rem; }
-        main section.level2 + section.level2 { border-top: 1px solid var(--line); padding-top: 2.4rem; margin-top: 3.2rem; }
-        .level2 { min-width: 0; }
-        h2, h3, h4 { line-height: 1.22; text-wrap: balance; }
-        h2 { font-size: clamp(1.68rem, 2.8vw, 2.32rem); margin: 0 0 1.15rem; font-weight: 650; letter-spacing: -0.042em; }
-        h2 a, h3 a { color: inherit; text-decoration: none; }
-        h2 a:hover, h3 a:hover { color: var(--accent); }
-        .num { font-size: 0.85rem; vertical-align: 0.26em; margin-right: 0.8rem; }
-        h3 { font-size: 1.23rem; letter-spacing: -0.022em; margin: 2.2rem 0 0.65rem; font-weight: 630; }
-        h2 + .level3 h3 { margin-top: 1.4rem; }
-        h4 { font-size: 1.04rem; margin: 1.6rem 0 0.5rem; }
-        ul, ol { padding-left: 1.35rem; }
-        li + li { margin-top: 0.6rem; }
-        strong { font-weight: 645; }
-        code { font-family: var(--mono); font-size: 0.88em; line-height: 1.36; font-variant-ligatures: none; }
-        p code, td code, li code, h3 code { color: var(--accent); background: var(--code); border-radius: 3px; padding: 0.07em 0.22em; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
-        pre { background: var(--code); margin: 1rem 0 1.4rem; overflow: auto; border: 1px solid var(--line); border-radius: 7px; tab-size: 4; padding: 1.1rem 1.26rem; font: 0.865rem/1.58 var(--mono); scrollbar-width: thin; }
-        pre code { font-size: inherit; line-height: inherit; white-space: pre; }
-        .kw, .cf, .im, .bu, .at { color: var(--kw); }
-        .fu, .pp, .dt, .ex, .ot { color: var(--func); }
-        .st, .ch, .ss, .vs, .sc { color: var(--accent); }
-        .dv, .fl, .cn, .bn { color: var(--lit); }
-        .co, .do, .op { color: var(--sub); }
-        .kw, .cf { font-weight: 590; }
-        .grid { overflow: auto; margin: 1.3rem 0 1.65rem; }
-        table { border-collapse: collapse; width: 100%; font-size: 0.91rem; line-height: 1.51; }
-        thead { background: var(--side); font-size: 0.78rem; color: var(--sub); }
-        th, td { text-align: left; vertical-align: top; padding: 0.62rem 0.72rem; border-bottom: 1px solid var(--line); }
-        th { font-weight: 625; }
-        td:first-child { width: 26%; font-weight: 550; color: var(--ink); }
-        td:first-child code { font-size: 0.92em; }
-        td p { margin: 0; }
-        tbody tr:hover { background: var(--side); }
-        .sources { font-size: 0.86rem; line-height: 1.8; }
-        .sources a { white-space: normal; }
-        dialog { background: var(--paper); border: 1px solid var(--line); color: inherit; padding: 0; border-radius: 10px; box-shadow: 0 12px 60px #0003; max-width: min(43rem, 94vw); width: 100%; margin: 9dvh auto auto; max-height: 80dvh; }
-        dialog::backdrop { background: #14263065; }
-        .query { display: flex; align-items: center; gap: 0.6rem; padding: 0.92rem 1.05rem; border-bottom: 1px solid var(--line); }
-        #q { flex: 1; min-width: 0; font-size: 1.02rem; border: none; background: none; line-height: 1.7; }
-        #q:focus-visible { outline: none; }
-        .query:focus-within { box-shadow: inset 0 -2px var(--accent); }
-        #hits { max-height: 62dvh; overflow: auto; padding: 0.5rem; overscroll-behavior: contain; }
-        #hits a { display: block; padding: 0.72rem 0.83rem; color: var(--ink); font-size: 0.91rem; line-height: 1.45; border-radius: 5px; text-decoration: none; overflow-wrap: anywhere; }
-        #hits a:hover, #hits a:focus-visible { background: var(--on); }
-        #hits small { display: block; color: var(--accent); margin-bottom: 0.17rem; font-weight: 560; }
-        #hits p { padding: 0 0.8rem; }
-        mark { color: inherit; background: var(--on); }
-        .hit { outline: 2px solid var(--accent); outline-offset: 0.28rem; }
-        @media (max-width: 900px) { :root { --nav: 14.5rem; } .bar { gap: 0.7rem; padding: 0 1rem; } nav { padding-inline: 0.5rem; } main { padding-inline: 1.5rem; } .version { font-size: 0.7rem; } }
-        @media (max-width: 750px) {
-            :root { --bar: 3.45rem; }
-            .bar { gap: 0.48rem; padding: 0 0.85rem; }
-            h1 { font-size: 1.09rem; }
-            .version, kbd { display: none; }
-            .bar button, .bar .source { font-size: 0.76rem; padding: 0.45rem 0.55rem; }
-            .menu { display: block; }
-            .frame { display: block; }
-            nav { display: none; position: fixed; top: var(--bar); inset-inline: 0; background: var(--paper); border-bottom: 1px solid var(--line); box-shadow: 0 10px 20px #0001; z-index: 2; padding: 1rem; }
-            nav.open { display: block; }
-            main { border: 0; padding: 1.55rem 1.08rem 5rem; font-size: 0.97rem; }
-            h2 { font-size: 1.72rem; }
-            h3 { font-size: 1.15rem; }
-            pre { font-size: 0.79rem; padding: 0.95rem; }
-            td, th { padding: 0.48rem; font-size: 0.855rem; }
-            td:first-child { width: 32%; }
-            table:has(th:nth-child(3)) { min-width: 34rem; }
-            .num { margin-right: 0.5rem; }
-        }
-        @media (max-width: 420px) { .bar .source { display: block; } .bar { gap: 0.36rem; padding: 0 0.56rem; } .bar button, .bar .source { font-size: 0.75rem; padding: 0.37rem 0.4rem; } h1 { font-size: 1.01rem; } .bar h1 { min-width: 0; } }
-        @media print {
-            html { color-scheme: light; }
-            nav, .bar button, .bar .source, dialog { display: none !important; }
-            header { position: static; }
-            .frame { display: block; }
-            main { padding: 1rem 0; border: 0; font-size: 10pt; }
-            pre, pre code { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 8pt; }
-            h2, h3, tr { break-inside: avoid; }
-            h2, h3 { break-after: avoid; }
-            .grid, pre { overflow: visible; }
-            table { font-size: 9pt; }
-        }
-        #mode { font-size: 0.75rem; font-weight: 600; color: var(--accent); }
-        #hits.index { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); align-content: start; }
-        #hits.index a { border-bottom: 1px solid var(--line); border-radius: 0; padding: 0.72rem; }
-        #hits.index small { font-size: 0.68rem; line-height: 1.3; color: var(--sub); }
-        #hits.index b { display: block; color: var(--accent); font-size: 0.86rem; font-weight: 580; line-height: 1.4; }
-        #hits.index a:hover b { color: var(--ink); }
-        #hits a:focus-visible { outline-offset: -2px; }
-        header h1 { line-height: 1.15; }
-        .menu { flex: none; }
-        @media (min-width: 751px) and (max-width: 940px) { .bar .version { max-width: 15rem; line-height: 1.25; } }
-        @media print { .listing, .grid { break-before: auto; } * { box-shadow: none; } }
-        </style>
+        <title>MSBuild</title>
+        <style type="text/css">@layer tokens, page, contents, article, search, print;
+@layer tokens {
+:root {
+--ink: light-dark(oklch(25.2% 0.025 251deg), oklch(92.9% 0.01 253deg));
+--sub: light-dark(oklch(49.5% 0.034 255deg), oklch(74.3% 0.026 254deg));
+--line: light-dark(oklch(91.6% 0.008 242deg), oklch(34.5% 0.021 254deg));
+--paper: light-dark(oklch(100% 0 0deg), oklch(21.1% 0.014 253deg));
+--side: light-dark(oklch(97.9% 0.002 248deg), oklch(23.5% 0.018 245deg));
+--code: light-dark(oklch(97.2% 0.003 248deg), oklch(25.3% 0.022 254deg));
+--accent: light-dark(oklch(44.3% 0.076 206deg), oklch(81.3% 0.096 190deg));
+--on: light-dark(oklch(94.1% 0.016 197deg), oklch(33.5% 0.042 205deg));
+--keyword: light-dark(oklch(45.8% 0.153 320deg), oklch(79% 0.125 312deg));
+--function: light-dark(oklch(44.1% 0.098 248deg), oklch(81.2% 0.098 250deg));
+--literal: light-dark(oklch(46% 0.109 52deg), oklch(83.2% 0.092 68deg));
+--shadow: oklch(0% 0 0deg / 0.2);
+--scrim: oklch(25.8% 0.03 234deg / 0.4);
+}
+}
+@layer page {
+:root {
+color-scheme: light dark;
+--bar: 3.9rem;
+--contents: 18rem;
+--mono: ui-monospace, 'SFMono-Regular', consolas, 'Liberation Mono', monospace;
+}
+* { box-sizing: border-box; }
+html { font-family: system-ui, sans-serif; color: var(--ink); scroll-padding-block-start: calc(var(--bar) + 1.6rem); background: var(--paper); }
+body { margin: 0; }
+button, input { font: inherit; color: inherit; }
+button, a { cursor: pointer; }
+a {
+color: var(--accent);
+text-decoration-thickness: 0.06em;
+text-decoration-color: color-mix(in oklch, currentcolor 50%, transparent);
+text-underline-offset: 0.17em;
+@media (hover: hover) { &:hover { text-decoration-color: currentcolor; } }
+}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+header { position: sticky; inset-block-start: 0; z-index: 3; background: var(--paper); border-block-end: 1px solid var(--line); }
+.bar, .frame { max-inline-size: 84rem; margin: auto; }
+.bar { display: flex; gap: 1rem; align-items: center; block-size: var(--bar); padding-inline: 1.6rem; }
+.bar button, .close {
+padding-block: 0.48rem;
+padding-inline: 0.7rem;
+font-size: 0.82rem;
+color: var(--sub);
+white-space: nowrap;
+background: var(--side);
+border: 1px solid var(--line);
+border-radius: 6px;
+@media (hover: hover) { &:hover { color: var(--accent); background: var(--on); } }
+}
+h1 { min-inline-size: 0; margin: 0; font-size: 1.3rem; font-weight: 680; line-height: 1.15; letter-spacing: -0.035em; }
+h1 a { color: inherit; text-decoration: none; }
+#find { display: flex; gap: 1.7rem; align-items: center; margin-inline-start: auto; }
+kbd { font: 0.8rem var(--mono); color: var(--accent); }
+.bar .menu { display: none; flex: none; }
+.frame { display: grid; grid-template-columns: var(--contents) minmax(0, 1fr); align-items: start; }
+@media (width <= 900px) { :root { --contents: 14.5rem; } .bar { gap: 0.7rem; padding-inline: 1rem; } }
+@media (width <= 750px) { :root { --bar: 3.45rem; } .bar { gap: 0.48rem; padding-inline: 0.85rem; } .bar button { padding-block: 0.45rem; padding-inline: 0.55rem; font-size: 0.76rem; } h1 { font-size: 1.09rem; } kbd { display: none; } .bar .menu, .frame { display: block; } }
+@media (width <= 420px) { .bar { gap: 0.36rem; padding-inline: 0.56rem; } .bar button { padding-block: 0.37rem; padding-inline: 0.4rem; } }
+}
+@layer contents {
+nav {
+position: sticky;
+inset-block-start: var(--bar);
+max-block-size: calc(100dvb - var(--bar));
+padding-block: 1.4rem 2rem;
+padding-inline: 1.1rem 1rem;
+overflow: auto;
+overscroll-behavior: contain;
+scrollbar-width: thin;
+ul { padding: 0; margin: 0; list-style: none; }
+ul ul { display: none; }
+li:has([aria-current]) > ul { display: block; }
+a {
+display: grid;
+grid-template-columns: 1.55rem auto;
+gap: 0.18rem;
+align-items: baseline;
+padding-block: 0.46rem;
+padding-inline: 0.56rem;
+font-size: 0.83rem;
+line-height: 1.38;
+color: var(--sub);
+text-decoration: none;
+border-radius: 5px;
+@media (hover: hover) { &:hover { color: var(--ink); background: var(--side); } }
+&[aria-current] { font-weight: 570; color: var(--accent); background: var(--on); }
+}
+ul ul a { display: block; padding-inline-start: 2.3rem; font-size: 0.79rem; }
+}
+.num { font: 500 0.76rem var(--mono); font-variant-numeric: tabular-nums; color: var(--accent); }
+@media (width <= 900px) { nav { padding-inline: 0.5rem; } }
+@media (width <= 750px) { nav { position: fixed; inset-inline: 0; z-index: 2; display: none; padding: 1rem; background: var(--paper); border-block-end: 1px solid var(--line); box-shadow: 0 10px 20px var(--shadow); &.open { display: block; } } }
+}
+@layer article {
+main { min-inline-size: 0; padding-block: 2.1rem 7rem; padding-inline: clamp(1.6rem, 4vi, 4.1rem); font-size: 1rem; line-height: 1.63; overflow-wrap: anywhere; border-inline-start: 1px solid var(--line); }
+p, li { max-inline-size: 82ch; }
+main p { margin-block: 0.85rem 1.1rem; }
+.level2 { min-inline-size: 0; }
+.level2 + .level2 { padding-block-start: 2.4rem; margin-block-start: 3.2rem; border-block-start: 1px solid var(--line); }
+main > :not(.level2) + .level2 { margin-block-start: 2.6rem; }
+h2, h3, h4 {
+line-height: 1.22;
+text-wrap: balance;
+a {
+color: inherit;
+text-decoration: none;
+@media (hover: hover) { &:hover { color: var(--accent); } }
+}
+}
+h2 { margin-block: 0 1.15rem; font-size: clamp(1.68rem, 2.8vi, 2.32rem); font-weight: 650; letter-spacing: -0.042em; }
+h2 .num { margin-inline-end: 0.8rem; font-size: 0.85rem; vertical-align: 0.26em; }
+h3 { margin-block: 2.2rem 0.65rem; font-size: 1.23rem; font-weight: 630; letter-spacing: -0.022em; }
+h2 + .level3 h3 { margin-block-start: 1.4rem; }
+h4 { margin-block: 1.6rem 0.5rem; font-size: 1.04rem; }
+main :is(ul, ol) { padding-inline-start: 1.35rem; }
+main li + li { margin-block-start: 0.6rem; }
+strong { font-weight: 645; }
+code { font-family: var(--mono); font-size: 0.88em; font-variant-ligatures: none; line-height: 1.36; }
+:is(p, td, li, h3) code { padding-block: 0.07em; padding-inline: 0.22em; color: var(--accent); background: var(--code); border-radius: 3px; box-decoration-break: clone; }
+pre {
+padding-block: 1.1rem;
+padding-inline: 1.26rem;
+margin-block: 1rem 1.4rem;
+overflow: auto;
+overscroll-behavior-block: auto;
+overscroll-behavior-inline: contain;
+font: 0.865rem/1.58 var(--mono);
+tab-size: 4;
+scrollbar-width: thin;
+background: var(--code);
+border: 1px solid var(--line);
+border-radius: 7px;
+code { font-size: inherit; line-height: inherit; white-space: pre; }
+}
+.kw, .cf, .im, .bu, .at { color: var(--keyword); }
+.fu, .pp, .dt, .ex, .ot { color: var(--function); }
+.st, .ch, .ss, .vs, .sc { color: var(--accent); }
+.dv, .fl, .cn, .bn { color: var(--literal); }
+.co, .do, .op { color: var(--sub); }
+.kw, .cf { font-weight: 590; }
+.grid { margin-block: 1.3rem 1.65rem; overflow: auto; overscroll-behavior-block: auto; overscroll-behavior-inline: contain; }
+table { inline-size: 100%; font-size: 0.91rem; line-height: 1.51; border-collapse: collapse; }
+thead { font-size: 0.78rem; color: var(--sub); background: var(--side); }
+th, td { padding-block: 0.62rem; padding-inline: 0.72rem; vertical-align: top; text-align: start; border-block-end: 1px solid var(--line); }
+th { font-weight: 625; }
+td:first-child { inline-size: 26%; font-weight: 550; color: var(--ink); }
+td:first-child code { font-size: 0.92em; }
+@media (hover: hover) { tbody tr:hover { background: var(--side); } }
+.sources { font-size: 0.86rem; line-height: 1.8; }
+@media (width <= 900px) { main { padding-inline: 1.5rem; } }
+@media (width <= 750px) {
+main { padding-block: 1.55rem 5rem; padding-inline: 1.08rem; font-size: 0.97rem; border: 0; }
+h2 { font-size: 1.72rem; }
+h2 .num { margin-inline-end: 0.5rem; }
+h3 { font-size: 1.15rem; }
+pre { padding: 0.95rem; font-size: 0.79rem; }
+td, th { padding: 0.48rem; font-size: 0.855rem; }
+td:first-child { inline-size: 32%; }
+table:has(th:nth-child(3)) { min-inline-size: 34rem; }
+}
+}
+@layer search {
+dialog {
+inline-size: 100%;
+max-inline-size: min(43rem, 94vi);
+max-block-size: 80dvb;
+padding: 0;
+margin-block: 9dvb auto;
+margin-inline: auto;
+color: inherit;
+background: var(--paper);
+border: 1px solid var(--line);
+border-radius: 10px;
+box-shadow: 0 12px 60px var(--shadow);
+&::backdrop { background: var(--scrim); }
+}
+.query { display: flex; gap: 0.6rem; align-items: center; padding-block: 0.92rem; padding-inline: 1.05rem; border-block-end: 1px solid var(--line); &:focus-within { box-shadow: inset 0 -2px var(--accent); } }
+#mode { font-size: 0.75rem; font-weight: 600; color: var(--accent); }
+#query { flex: 1; min-inline-size: 0; font-size: 1.02rem; line-height: 1.7; outline-color: transparent; background: none; border: none; }
+#hits {
+max-block-size: 62dvb;
+padding: 0.5rem;
+overflow: auto;
+overscroll-behavior: contain;
+a {
+display: block;
+padding-block: 0.72rem;
+padding-inline: 0.83rem;
+font-size: 0.91rem;
+line-height: 1.45;
+color: var(--ink);
+overflow-wrap: anywhere;
+text-decoration: none;
+border-radius: 5px;
+@media (hover: hover) { &:hover { background: var(--on); } }
+&:focus-visible { outline-offset: -2px; background: var(--on); }
+}
+small { display: block; margin-block-end: 0.17rem; font-weight: 560; color: var(--accent); }
+p { padding-inline: 0.8rem; }
+&.index {
+display: grid;
+grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
+align-content: start;
+a { padding: 0.72rem; border-block-end: 1px solid var(--line); border-radius: 0; }
+b { display: block; font-size: 0.86rem; font-weight: 580; line-height: 1.4; color: var(--accent); }
+small { font-size: 0.68rem; line-height: 1.3; color: var(--sub); }
+}
+}
+}
+@layer print {
+@media print {
+:root { color-scheme: light; }
+nav, .bar button, dialog { display: none; }
+header { position: static; }
+.frame { display: block; }
+main { padding-block: 1rem; padding-inline: 0; border: 0; }
+pre code { overflow-wrap: anywhere; white-space: pre-wrap; }
+h2, h3, tr { break-inside: avoid; }
+h2, h3 { break-after: avoid; }
+.grid, pre { overflow: visible; }
+}
+}
+</style>
     </head>
     <body id="top">
-        <header><div class="bar">
+        <header>
+            <div class="bar">
                 <button type="button" class="menu" aria-controls="contents" aria-expanded="false">Topics</button>
                 <h1><a href="#top">MSBuild</a></h1>
-                <span class="version">18.15 source · .NET 12 SDK alpha</span>
                 <button type="button" id="find" aria-haspopup="dialog">Search <kbd>/</kbd></button>
-                <button type="button" class="source" aria-haspopup="dialog" id="terms">Index</button>
-            </div></header>
+                <button type="button" id="terms" aria-haspopup="dialog">Index</button>
+            </div>
+        </header>
         <div class="frame">
-            <nav id="contents" aria-label="Contents">
-                <div class="group">Evaluation and execution</div><a href="#evaluation-and-import-scope"><span>01</span><div>Evaluation and import scope</div></a>
-                <a href="#item-identity-and-overlay-precedence"><span>02</span><div>Item identity and overlay precedence</div></a>
-                <a href="#file-correspondence-and-batch-scopes"><span>03</span><div>File correspondence and batch scopes</div></a>
-                <a href="#scheduling-and-result-boundaries"><span>04</span><div>Scheduling and result boundaries</div></a>
-                <div class="group">Graphs and task hosts</div><a href="#project-graph-and-artifact-ownership"><span>05</span><div>Project graph and artifact ownership</div></a>
-                <a href="#typed-tasks-and-host-lifetimes"><span>06</span><div>Typed tasks and host lifetimes</div></a>
-                <div class="group">Compilers and SDKs</div><a href="#compiler-and-package-projections"><span>07</span><div>Compiler and package projections</div></a>
-                <a href="#daily-engine-partial-evaluation-and-precompute"><span>08</span><div>Daily engine, partial evaluation and precompute</div></a>
-            </nav>
-            <main>
-                <section id="evaluation-and-import-scope" class="level2">
-                    <h2><span class="num">01</span> <a href="#evaluation-and-import-scope">Evaluation and import scope</a></h2>
-                    <p>This catalog project selects a schema per slot and locale, stages its files, and returns an index per locale. MSBuild evaluates that selection for each project configuration before it schedules targets. Execution operates on the resulting project instance. Target bodies expand properties and
-                        items in statement order and can change state observed by later targets.</p>
-                    <p><code>Catalog.csproj</code> uses <code>Microsoft.NET.Sdk</code>. Each request supplies <code>Edition</code> as a global property and uses a project-relative <code>BaseIntermediateOutputPath</code>. Each <code>Dialects/*.props</code> file declares <code>CatalogExtension</code> and <code
-                        >OverlayDialect</code>. For example, <code>compact.props</code> supplies <code>.schema</code> and <code>compact</code>. Each input tree uses one directory per slot and one file per locale in that directory.</p>
-                    <div class="listing"><pre class="sourceCode xml"><code class="sourceCode xml">&lt;<span class="kw">PropertyGroup</span>&gt;
-  &lt;<span class="kw">Dialect</span>&gt;compact&lt;/<span class="kw">Dialect</span>&gt;
-&lt;/<span class="kw">PropertyGroup</span>&gt;
-&lt;<span class="kw">Import</span> <span class="ot">Project=</span><span class="st">&quot;Dialects/$(Dialect).props&quot;</span> /&gt;
-
-&lt;<span class="kw">ItemDefinitionGroup</span>&gt;
-  &lt;<span class="kw">SelectedAsset</span> <span class="ot">Dialect=</span><span class="st">&quot;$(Dialect)&quot;</span> /&gt;
-&lt;/<span class="kw">ItemDefinitionGroup</span>&gt;
-&lt;<span class="kw">PropertyGroup</span>&gt;
-  &lt;<span class="kw">Dialect</span>&gt;canonical&lt;/<span class="kw">Dialect</span>&gt;
-  &lt;<span class="kw">CatalogStore</span>&gt;$([MSBuild]::NormalizeDirectory(
-    &#39;$(MSBuildProjectDirectory)&#39;, &#39;$(BaseIntermediateOutputPath)&#39;, &#39;catalog&#39;,
-    &#39;$(MSBuildProjectName)&#39;, &#39;$(Edition)&#39;, &#39;$(Dialect)&#39;))&lt;/<span class="kw">CatalogStore</span>&gt;
-&lt;/<span class="kw">PropertyGroup</span>&gt;
-
-&lt;<span class="kw">ItemGroup</span>&gt;
-  &lt;<span class="kw">SelectedAsset</span> <span class="ot">Include=</span><span class="st">&quot;Assets/**/*$(CatalogExtension)&quot;</span> /&gt;
-  &lt;<span class="kw">SelectedAsset</span> <span class="ot">Include=</span><span class="st">&quot;Brand/$(Edition)/**/*$(CatalogExtension)&quot;</span>
-                 <span class="ot">Layer=</span><span class="st">&quot;Overlay&quot;</span> <span class="ot">Dialect=</span><span class="st">&quot;$(OverlayDialect)&quot;</span> /&gt;
-  &lt;<span class="kw">SelectedAsset</span> <span class="ot">Update=</span><span class="st">&quot;@(SelectedAsset)&quot;</span> <span class="ot">Slot=</span><span class="st">&quot;%(RecursiveDir)&quot;</span> <span class="ot">Locale=</span><span class="st">&quot;%(Filename)&quot;</span>
-                 <span class="ot">StagePath=</span><span class="st">&quot;$(CatalogStore)%(Identity)&quot;</span> <span class="ot">IndexPath=</span><span class="st">&quot;$(CatalogStore)%(Filename).json&quot;</span> /&gt;
-  &lt;<span class="kw">Overlay</span> <span class="ot">Include=</span><span class="st">&quot;@(SelectedAsset-&gt;WithMetadataValue(&#39;Layer&#39;,&#39;Overlay&#39;))&quot;</span> /&gt;
-  &lt;<span class="kw">SelectedAsset</span> <span class="ot">Remove=</span><span class="st">&quot;@(Overlay)&quot;</span> <span class="ot">MatchOnMetadata=</span><span class="st">&quot;Slot;Locale&quot;</span> <span class="ot">MatchOnMetadataOptions=</span><span class="st">&quot;PathLike&quot;</span> /&gt;
-  &lt;<span class="kw">SelectedAsset</span> <span class="ot">Include=</span><span class="st">&quot;@(Overlay)&quot;</span> /&gt;
-&lt;/<span class="kw">ItemGroup</span>&gt;</code></pre></div>
-                    <p>MSBuild's property and import pass opens <code>compact.props</code> at the point of the import. The subsequent item-definition pass sees <code>canonical</code>. The items pass sees the extension set by the import and applies the final dialect to base rows. The overlay overrides that default. Move
-                        the
-                        <code>canonical</code> assignment above the import and the evaluated project loads a different props file, which can select a different extension and thus a different input set. <code>Choose</code> selects its branch during the property pass, even for an <code>ItemGroup</code> expanded later.
-                        Global <code>-p:Dialect=strict</code> normally supersedes both assignments. <code>TreatAsLocalProperty</code> permits local reassignment from its declaration onward while child requests still inherit the original global value unless an edge changes it. <code>UsingTask</code> and target
-                        registration follow item evaluation. <a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/build-process-overview">Evaluation order</a>, <a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-properties#local-properties">local properties</a>.</p>
-                    <p>Moving the fragment to an imported file moves ownership of its relative <code>Import Project</code> and <code>UsingTask AssemblyFile</code> paths to that file. The asset globs remain relative to the consuming project. <code>$(MSBuildThisFileDirectory)</code> roots an adjacent resource used as a
-                        task argument and <code>%(DefiningProjectFullPath)</code> traces the item declaration. <code>Project Sdk</code> inserts <code>Sdk.props</code> above and <code>Sdk.targets</code> below the project body. Use explicit SDK imports for work that must follow the bottom import, such as appending to an
-                        SDK-owned <code>*DependsOn</code> property after its default is set. The last target definition wins. A named hook gives a separate target its own lifecycle. Each <code>Directory.Build.props</code> and <code>Directory.Build.targets</code> search starts from the consuming project and picks the
-                        nearest matching file. A nested file can import its parent. <a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/how-to-use-project-sdk">SDK imports</a>, <a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/customize-by-directory">directory imports</a>, <a
-                            href="https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-well-known-item-metadata">well-known metadata</a>.</p>
-                    <p>Missing properties expand to empty strings. Quote operands in <code>Condition</code>. Version relations there follow <code>System.Version</code>. <code>$([MSBuild]::VersionEquals('1.2', '1.2.0-preview'))</code> accepts omitted zero components and ignores prerelease suffixes. A condition comparing
-                        SDK maturity needs a separate channel policy. Property functions can chain through a typed intermediate before final expansion. <code>NormalizePath</code> canonicalizes a path lexically. <code>NormalizeDirectory</code> also supplies the trailing separator used in <code>StagePath</code>.
-                        Framework compatibility has a dedicated relation in <code>[MSBuild]::IsTargetFrameworkCompatible</code>. <a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-conditions">Condition grammar</a>, <a
-                            href="https://learn.microsoft.com/en-us/visualstudio/msbuild/property-functions">property functions</a>.</p>
-                </section>
-                <section id="item-identity-and-overlay-precedence" class="level2">
-                    <h2><span class="num">02</span> <a href="#item-identity-and-overlay-precedence">Item identity and overlay precedence</a></h2>
-                    <p><code>Update="@(SelectedAsset)"</code> is a self-reference. <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Build/Evaluation/LazyItemEvaluator.UpdateOperation.cs#L95-L106">The evaluator</a> decorates every existing row without a per-item
-                        membership search. <code>%(RecursiveDir)</code> gives the path beneath each glob root and <code>%(Filename)</code> gives the locale. A brand <code>dark/logo/fr-CA.schema</code> replaces the base row with that slot and locale. Base <code>dark/logo/ja-JP.schema</code> survives. Match on slot alone
-                        and both base locales disappear. The removal subtracts all rows with a matching pair and the final inclusion restores the overlay rows. Same-layer duplicates survive this operation as a group. The example assumes one file per normalized slot and locale within each tree, including spelling
-                        variants. <code>PathLike</code> normalizes slash orientation, relative paths and lexical segments in <em>both</em> key components. It can equate <code>dark/./logo/</code> with <code>dark/logo/</code>. Use <code>CaseSensitive</code> when the input already has canonical spelling and the package
-                        namespace compares exact names. <a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-items#matchonmetadata-attribute">Metadata matching</a>.</p>
-                    <p><code>Include</code> with <code>Exclude</code> filters one addition. <code>Remove</code> acts on rows already included. <code>WithMetadataValue</code>, <code>WithoutMetadataValue</code> and <code>HasMetadata</code> preserve whole rows. A transform can replace <code>%(Identity)</code> and
-                        recalculate <code>%(FullPath)</code> while carrying the original slot as custom metadata. <code>DistinctWithCase</code> collapses equal specifications, which can discard different metadata on otherwise equal rows. In targets, <code>KeepMetadata</code>, <code>RemoveMetadata</code> and <code
-                        >KeepDuplicates</code> govern copies. For a literal filename such as <code>legal;terms/fr-CA.schema</code>, a direct item vector preserves one specification and its metadata. An escaped percent sequence <code>%3B</code> survives item-list splitting. Flattening with a custom separator or through
-                        a string property loses the item objects, and unescaping before a new split turns that semicolon into a delimiter. <code>ITaskItem2</code> exposes <code>EvaluatedIncludeEscaped</code> and <code>GetMetadataValueEscaped</code>. <code>SetMetadataValueLiteral</code> accepts an unescaped metadata
-                        value. <a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/item-functions">Item functions</a>, <a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-transforms">transforms</a>, <a
-                            href="https://learn.microsoft.com/en-us/visualstudio/msbuild/how-to-escape-special-characters-in-msbuild">escaping</a>.</p>
-                </section>
-                <section id="file-correspondence-and-batch-scopes" class="level2">
-                    <h2><span class="num">03</span> <a href="#file-correspondence-and-batch-scopes">File correspondence and batch scopes</a></h2>
-                    <p><code>ReadCatalog</code> and <code>WriteCatalogIndex</code> are custom task contracts defined below. <code>Copy</code> is built in.</p>
-                    <div class="listing"><pre class="sourceCode xml"><code class="sourceCode xml">&lt;<span class="kw">UsingTask</span> <span class="ot">TaskName=</span><span class="st">&quot;ReadCatalog&quot;</span> <span class="ot">AssemblyFile=</span><span class="st">&quot;tools/Catalog.Tasks.dll&quot;</span> /&gt;
-&lt;<span class="kw">UsingTask</span> <span class="ot">TaskName=</span><span class="st">&quot;WriteCatalogIndex&quot;</span> <span class="ot">AssemblyFile=</span><span class="st">&quot;tools/Catalog.Tasks.dll&quot;</span> /&gt;
-
-&lt;<span class="kw">Target</span> <span class="ot">Name=</span><span class="st">&quot;StageCatalog&quot;</span> <span class="ot">Inputs=</span><span class="st">&quot;@(SelectedAsset)&quot;</span> <span class="ot">Outputs=</span><span class="st">&quot;@(SelectedAsset-&gt;&#39;%(StagePath)&#39;)&quot;</span>&gt;
-  &lt;<span class="kw">Copy</span> <span class="ot">SourceFiles=</span><span class="st">&quot;@(SelectedAsset)&quot;</span> <span class="ot">DestinationFiles=</span><span class="st">&quot;@(SelectedAsset-&gt;&#39;%(StagePath)&#39;)&quot;</span>&gt;
-    &lt;<span class="kw">Output</span> <span class="ot">TaskParameter=</span><span class="st">&quot;DestinationFiles&quot;</span> <span class="ot">ItemName=</span><span class="st">&quot;StagedAsset&quot;</span> /&gt;
-  &lt;/<span class="kw">Copy</span>&gt;
-&lt;/<span class="kw">Target</span>&gt;
-
-&lt;<span class="kw">Target</span> <span class="ot">Name=</span><span class="st">&quot;WriteCatalogIndexes&quot;</span> <span class="ot">DependsOnTargets=</span><span class="st">&quot;StageCatalog&quot;</span>
-        <span class="ot">Condition=</span><span class="st">&quot;&#39;@(SelectedAsset)&#39; != &#39;&#39;&quot;</span> <span class="ot">Outputs=</span><span class="st">&quot;%(StagedAsset.IndexPath)&quot;</span>&gt;
-  &lt;<span class="kw">ReadCatalog</span> <span class="ot">Files=</span><span class="st">&quot;@(StagedAsset)&quot;</span> <span class="ot">Dialect=</span><span class="st">&quot;%(StagedAsset.Dialect)&quot;</span>&gt;
-    &lt;<span class="kw">Output</span> <span class="ot">TaskParameter=</span><span class="st">&quot;Rows&quot;</span> <span class="ot">ItemName=</span><span class="st">&quot;CatalogRow&quot;</span> /&gt;
-  &lt;/<span class="kw">ReadCatalog</span>&gt;
-  &lt;<span class="kw">WriteCatalogIndex</span> <span class="ot">Rows=</span><span class="st">&quot;@(CatalogRow)&quot;</span> <span class="ot">File=</span><span class="st">&quot;%(StagedAsset.IndexPath)&quot;</span>
-                     <span class="ot">Locale=</span><span class="st">&quot;%(StagedAsset.Locale)&quot;</span>&gt;
-    &lt;<span class="kw">Output</span> <span class="ot">TaskParameter=</span><span class="st">&quot;Index&quot;</span> <span class="ot">ItemName=</span><span class="st">&quot;CatalogIndex&quot;</span> /&gt;
-  &lt;/<span class="kw">WriteCatalogIndex</span>&gt;
-&lt;/<span class="kw">Target</span>&gt;
-
-&lt;<span class="kw">Target</span> <span class="ot">Name=</span><span class="st">&quot;IndexCatalog&quot;</span> <span class="ot">DependsOnTargets=</span><span class="st">&quot;WriteCatalogIndexes&quot;</span> <span class="ot">Returns=</span><span class="st">&quot;@(CatalogIndex)&quot;</span> /&gt;</code></pre></div>
-                    <p>MSBuild pairs each <code>SelectedAsset</code> input with the output of its transform. A transform on the input side instead contributes discrete inputs. A discrete input beside the correlated vector can invalidate every pair when it changes. A discrete output, such as an archive, compares against
-                        the full input set. A flattened path list loses that correspondence even when it names the same files. Suppose branded <code>dark/logo/fr-CA.schema</code> is stale and base <code>light/logo/fr-CA.schema</code> and <code>dark/logo/ja-JP.schema</code> are fresh. MSBuild infers both base
-                        destinations and invokes <code>Copy</code> with the single branded row. The <code>Output</code> element reads the explicitly supplied <code>DestinationFiles</code> parameter in either path and retains the projected metadata. <code>CopiedFiles</code> comes from task execution. Binding that
-                        instead would return just the branded row in this mixed run and lose both fresh rows from the index. Both subsets contribute items and consumers that need a canonical order sort by their semantic keys. Empty declared input or output sets can skip the body and inference altogether. <a
-                            href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Build/BackEnd/Components/RequestBuilder/TargetUpToDateChecker.cs#L142-L241">Dependency analysis</a>, <a
-                            href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Build/BackEnd/Components/RequestBuilder/TaskBuilder.cs#L1262-L1291">task output inference</a>.</p>
-                    <p><code>WriteCatalogIndexes</code> partitions <code>StagedAsset</code> by the scalar <code>IndexPath</code> in <code>Outputs</code>. With no <code>Inputs</code> it runs each reached bucket. The French bucket receives the compact brand row and canonical base row. <code>ReadCatalog</code> runs once
-                        for each dialect, then the French index writer receives the merged <code>CatalogRow</code> items. Target buckets start from independent scopes, so the Japanese bucket runs one canonical decode and writes from that result alone. Property assignments in each bucket start with the same incoming
-                        value. <code>%(StagedAsset.Dialect)</code> on <code>ReadCatalog</code> partitions that task alone. Putting it on the target as well would split the French writer into competing batches for the same file. Metadata inside a transform simply projects across the existing vector. <code
-                        >IndexCatalog</code> collects the union once after the target scopes merge. <a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-batching">Batching</a>, <a
-                            href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Build/BackEnd/Components/RequestBuilder/TargetEntry.cs#L450-L681">batched target execution and return collection</a>.</p>
-                    <p>Deleting the brand file exposes the base source. Its stage path contains <code>Assets</code>, so a newer file under the brand stage path cannot satisfy the base pair. MSBuild copies the base source or reuses its own fresh stage file. The locale index is rewritten from current rows. When the last
-                        source of a locale disappears, old stage files and the old index can remain on disk. The locale contributes no index item. A package built from the current return set drops the old member. An integrated SDK build can record writes in <code>FileWrites</code> for clean accounting. A design that
-                        reuses one staging destination across producers instead needs a durable source-to-destination mapping to invalidate a changed winner. Timestamp comparison is over current input membership. <a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/incremental-builds">Incremental builds</a>,
-                        <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Tasks/Microsoft.Common.CurrentVersion.targets">common cleanup targets</a>.</p>
-                </section>
-                <section id="scheduling-and-result-boundaries" class="level2">
-                    <h2><span class="num">04</span> <a href="#scheduling-and-result-boundaries">Scheduling and result boundaries</a></h2>
-                    <p>MSBuild visits collected <code>InitialTargets</code>, then explicit, default or first-declared entry targets. For a reached target the order is <code>Condition</code>, <code>DependsOnTargets</code>, <code>BeforeTargets</code>, dependency analysis, execution or inference, then <code
-                        >AfterTargets</code>. A false condition suppresses the dependencies and body. Attached hooks can still run and own their applicability conditions. A later request can reconsider a condition-skipped target. Scalar metadata is available for target batching in <code>Inputs</code>, <code
-                        >Outputs</code> and <code>Returns</code>. Target conditions reject it outside transforms. A shared hook runs once. A hook shared by both producers can run after the first finishes and before the second starts. A join that needs both results must depend on both producers. <code
-                        >DependsOnTargets</code>
-                        communicates through shared project state, whereas <code>CallTarget</code> exposes a separate scope through <code>TargetOutputs</code>. <a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/target-build-order">Target order</a>, <a
-                            href="https://learn.microsoft.com/en-us/visualstudio/msbuild/calltarget-task">CallTarget</a>.</p>
-                    <p>Explicit <code>Returns</code> separates caller-facing items from files used for scheduling. A target with omitted <code>Returns</code> falls back to <code>Outputs</code> only in a declaring file with no <code>Returns</code> attributes. <code>Returns=""</code> specifies an empty result and <code
-                        >KeepDuplicateOutputs</code> preserves multiplicity. <code>AfterTargets</code> can change subsequent project state after the original target captures its result. A failing decoder normally stops its target and permits final <code>OnError</code> dispatch. <code>ErrorAndContinue</code> keeps
-                        errors while <code>WarnAndContinue</code> converts them to warnings. Both policies continue execution. Earlier file writes persist through failure. The index writer replaces each completed artifact, and the parent packages results of successful requests. <a
-                            href="https://learn.microsoft.com/en-us/visualstudio/msbuild/target-element-msbuild">Target attributes</a>, <a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/how-to-ignore-errors-in-tasks">task error policy</a>.</p>
-                </section>
-                <section id="project-graph-and-artifact-ownership" class="level2">
-                    <h2><span class="num">05</span> <a href="#project-graph-and-artifact-ownership">Project graph and artifact ownership</a></h2>
-                    <p>Parent projects declare the targets to run on their project references. The graph marker and runtime task read the same edge metadata.</p>
-                    <div class="listing"><pre class="sourceCode xml"><code class="sourceCode xml">&lt;<span class="kw">ItemGroup</span>&gt;
-  &lt;<span class="kw">CatalogEdition</span> <span class="ot">Include=</span><span class="st">&quot;standard;extended;standard&quot;</span>
-                  <span class="ot">Edition=</span><span class="st">&quot;%(Identity)&quot;</span> <span class="ot">AdditionalProperties=</span><span class="st">&quot;Edition=%(Identity)&quot;</span> /&gt;
-  &lt;<span class="kw">ProjectReference</span> <span class="ot">Include=</span><span class="st">&quot;@(CatalogEdition-&gt;&#39;Catalog.csproj&#39;)&quot;</span> <span class="ot">Targets=</span><span class="st">&quot;IndexCatalog&quot;</span> /&gt;
-  &lt;<span class="kw">ProjectReferenceTargets</span> <span class="ot">Include=</span><span class="st">&quot;CollectCatalogs&quot;</span>
-                           <span class="ot">Targets=</span><span class="st">&quot;.projectReferenceTargetsOrDefaultTargets&quot;</span> /&gt;
-&lt;/<span class="kw">ItemGroup</span>&gt;
-
-&lt;<span class="kw">Target</span> <span class="ot">Name=</span><span class="st">&quot;CollectCatalogs&quot;</span> <span class="ot">Returns=</span><span class="st">&quot;@(CollectedIndex-&gt;DistinctWithCase())&quot;</span>&gt;
-  &lt;<span class="kw">MSBuild</span> <span class="ot">Projects=</span><span class="st">&quot;@(ProjectReference)&quot;</span> <span class="ot">Targets=</span><span class="st">&quot;%(ProjectReference.Targets)&quot;</span> <span class="ot">BuildInParallel=</span><span class="st">&quot;true&quot;</span>&gt;
-    &lt;<span class="kw">Output</span> <span class="ot">TaskParameter=</span><span class="st">&quot;TargetOutputs&quot;</span> <span class="ot">ItemName=</span><span class="st">&quot;CollectedIndex&quot;</span> /&gt;
-  &lt;/<span class="kw">MSBuild</span>&gt;
-&lt;/<span class="kw">Target</span>&gt;</code></pre></div>
-                    <p>This <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Build/Evaluation/Expander.ItemExpander.cs#L396-L440">item transform</a> maps each specification to the same project path and carries each original edition as metadata. Deduplicating
-                        <em>here</em> would erase a build. The path, tools version and global-property map determine configuration identity. With all other globals equal, the parent schedules <code>IndexCatalog</code> on a node per distinct configuration. The repeated <code>standard</code> request reuses its
-                        configuration and target results. The return projection collapses identical paths. Output items receive project-reference metadata, so the parent can use <code>Edition</code> and the returned <code>Locale</code> for package entry names. <code>CatalogStore</code> already partitions their physical
-                        stage and index paths. Requests <code>Build</code> and <code>AddCatalogSources;Build</code> on the same configuration can both observe the first completed <code>Build</code>. Put source production on a dependency of compilation to make it part of every request for those bytes. <a
-                            href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/documentation/specs/static-graph.md">Static graph</a>, <a
-                            href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/documentation/Multi-request-Target-Crosstalk.md">target crosstalk</a>, <a
-                            href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Tasks/MSBuild.cs#L600-L655">result metadata</a>.</p>
-                    <p><code>-graphBuild</code> propagates requested targets through evaluated edges before execution. The graph can schedule a conservative superset of child targets, while the task call still selects what results the parent requests. Target dependencies govern ordering between independent propagated
-                        requests. <code>.projectReferenceTargetsOrDefaultTargets</code> reads edge <code>Targets</code> with a fallback to child defaults. <code>.default</code> selects child defaults directly and <code>OuterBuild="true"</code> supplies an outer-target mapping. Multi-targeting adds an outer instance and
-                        one inner instance per <code>InnerBuildPropertyValues</code> value of <code>InnerBuildProperty</code>. The SDK uses <code>TargetFrameworks</code> and <code>TargetFramework</code>. When an outer-expanded edge reaches a directly referenced inner node, the graph retains direct edge metadata and
-                        merges target requirements. An unnecessary explicit TFM on a single-target project can create another configuration with the same artifact paths. <code>GetTargetFrameworks</code> also publishes <code>HasSingleTargetFramework</code> and <code>IsRidAgnostic</code>. The common targets use <code
-                        >GetReferenceNearestTargetFrameworkTask</code> during framework negotiation and <code>ResolveProjectReferences</code> to obtain outputs. Edge metadata such as <code>SetConfiguration</code>, <code>SetPlatform</code> and <code>SetTargetFramework</code> can change the child's global map. <code
-                        >ReferenceOutputAssembly="false"</code> separates building the reference from compiler inclusion, and <code>OutputItemType="Analyzer"</code> routes applicable reference outputs to the analyzer list. <a
-                            href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/documentation/ProjectReference-Protocol.md">Reference protocol</a>, <a
-                            href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Build/Graph/ProjectGraph.cs#L906-L934">edge target expansion</a>, <a href="https://github.com/dotnet/msbuild/pull/14395">direct and outer edge merge</a>.</p>
-                    <p>Item <code>Properties</code> replaces the task-level map, <code>AdditionalProperties</code> overlays individual values, and <code>RemoveProperties</code> or protocol-level <code>GlobalPropertiesToRemove</code> drops inherited dimensions. The scalar <code>Targets</code> argument batches by target
-                        list. Both editions have the same list, so <code>BuildInParallel</code> submits their requests together. A scalar reference to <code>%(ProjectReference.Edition)</code> would split that submission. <code>-maxCpuCount</code> caps available nodes. In a nonisolated build, unmapped runtime requests
-                        can be scheduled just in time. <code>-isolateProjects</code> requires matching cross-project results in strict mode. <code>-inputResultsCaches</code> and <code>-outputResultsCache</code> carry records with returned paths and metadata. An index result can report success and still point to a
-                        missing file at packaging time. Artifact restoration belongs to the build orchestrator or a <code>ProjectCachePluginBase</code> that returns results or proxy targets. <a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-task">MSBuild task</a>, <a
-                            href="https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-command-line-reference">isolation and result caches</a>, <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/documentation/specs/project-cache.md">cache plugin
-                            protocol</a>.</p>
-                </section>
-                <section id="typed-tasks-and-host-lifetimes" class="level2">
-                    <h2><span class="num">06</span> <a href="#typed-tasks-and-host-lifetimes">Typed tasks and host lifetimes</a></h2>
-                    <p><code>ReadCatalog</code> binds <code>Files</code> as <code>ITaskItem&lt;FileInfo&gt;[]</code> and <code>Dialect</code> as a required scalar. For each rooted <code>ITaskItem&lt;FileInfo&gt;.Value</code>, it parses the file once with that dialect and emits <code>ITaskItem[]</code> rows with the
-                        decoded key and value plus the source <code>Slot</code> and <code>Locale</code>. <code>WriteCatalogIndex</code> consumes these items and writes a deterministically ordered JSON index, preserving its timestamp when bytes are equal. Its <code>Index</code> output carries an absolute artifact path
-                        and <code>Locale</code> even for an empty decoded schema. Keep <code>ReadCatalog</code> reachable on every index run, or persist its rows and supply a reader. Declared input-to-output bindings such as <code>Copy.DestinationFiles</code> are replayable during inference. Parsed rows require
-                        execution or durable data. <code>AbsolutePath</code>, <code>FileInfo</code>, <code>DirectoryInfo</code> and <code>ITaskItem&lt;T&gt;</code> provide typed binding against the task environment. <code>AbsolutePath.GetCanonicalForm()</code> eliminates lexical segments, while file identity can depend
-                        on links or filesystem rules. <a href="https://github.com/dotnet/core/blob/main/release-notes/11.0/preview/preview7/msbuild.md#typed-task-parameters-absolutepath-fileinfo-directoryinfo-itaskitemt">Typed parameters</a>, <a
-                            href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Build/BackEnd/TaskExecutionHost/TaskExecutionHost.cs#L978-L1054">parameter conversion</a>.</p>
-                    <p>Tasks implement <code>ITask.Execute()</code> and receive <code>BuildEngine</code> and <code>HostObject</code> separately from public parameter properties. <code>[Required]</code> participates in input binding and <code>[Output]</code> makes a property readable by an XML <code>Output</code>.
-                        <code>ItemName</code> retains item metadata, while <code>PropertyName</code> collects text. The first applicable <code>UsingTask</code> wins, subject to one <code>Override="true"</code> per task name. <code>Runtime</code> and <code>Architecture</code> select a host independently of the
-                        consumer's TFM. Framework MSBuild can use a .NET task host through <code>Runtime="NET"</code> with <code>TaskFactory="TaskHostFactory"</code>. Supported cross-runtime parameter shapes can cross the worker boundary for final conversion in that host. <a
-                            href="https://learn.microsoft.com/en-us/visualstudio/msbuild/usingtask-element-msbuild">Task registration</a>, <a href="https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-10/sdk#use-net-msbuild-tasks-with-net-framework-msbuild">cross-runtime dispatch</a>, <a
-                            href="https://github.com/dotnet/msbuild/pull/14913">parameter transport</a>.</p>
-                    <p>With <code>-mt</code>, project nodes can share a process. A decoder that receives rooted files and avoids ambient process state can opt into matching in-process routing with <code>[MSBuildMultiThreadableTask]</code>. An unannotated decoder uses an isolated task host. <code
-                        >IMultiThreadableTask</code> receives <code>TaskEnvironment</code> for relative paths, task-local environment variables and <code>ProcessStartInfo</code> construction. An eligible public constructor can receive it during initialization. A Roslyn inline task with <code>Code Type="Class"</code>
-                        can declare the routing attribute. Generated <code>Fragment</code> and <code>Method</code> classes use isolated hosting. A reusable immutable parser table can live in <code>IBuildEngine4</code> registered objects, keyed by dialect and grammar revision. Build lifetime and AppDomain lifetime
-                        differ, and in-process thread nodes can share a registration. Separate host processes have separate registrations and a missing object must be reconstructible. <a
-                            href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/documentation/specs/multithreading/thread-safe-tasks.md">Thread-safe tasks</a>, <a
-                            href="https://learn.microsoft.com/en-us/dotnet/api/microsoft.build.framework.ibuildengine4.registertaskobject">registered objects</a>.</p>
-                    <p>Trimmed and Native AOT hosts can register their SDK resolver with <code>SdkResolver.Register</code>, give <code>ReadCatalog</code> a type or factory through <code>Task.RegisterTask</code>, and root needed parameter shapes through <code>TaskItem.RegisterTaskParameterValueType&lt;T&gt;</code> or
-                        <code>RegisterTaskParameterItemType&lt;T&gt;</code>. A registered name takes precedence over XML task lookup, bypassing runtime and architecture selection for that task. The factory supplies construction directly. Reflection-based parameter access can still require preserving public properties.
-                        <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/documentation/specs/sdk-resolver-host-registration-api.md">Resolver registration</a>, <a
-                            href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/documentation/specs/task-class-registration-api.md">task registration</a>, <a
-                            href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/documentation/specs/task-parameter-type-registration-api.md">parameter registration</a>.</p>
-                </section>
-                <section id="compiler-and-package-projections" class="level2">
-                    <h2><span class="num">07</span> <a href="#compiler-and-package-projections">Compiler and package projections</a></h2>
-                    <div class="listing"><pre class="sourceCode xml"><code class="sourceCode xml">&lt;<span class="kw">ItemGroup</span>&gt;
-  &lt;<span class="kw">AdditionalFiles</span> <span class="ot">Include=</span><span class="st">&quot;@(SelectedAsset)&quot;</span> /&gt;
-  &lt;<span class="kw">CatalogField</span> <span class="ot">Include=</span><span class="st">&quot;Dialect;Slot;Locale&quot;</span> <span class="ot">MetadataName=</span><span class="st">&quot;%(Identity)&quot;</span> /&gt;
-  &lt;<span class="kw">CompilerVisibleItemMetadata</span> <span class="ot">Include=</span><span class="st">&quot;@(CatalogField-&gt;&#39;AdditionalFiles&#39;)&quot;</span> /&gt;
-&lt;/<span class="kw">ItemGroup</span>&gt;</code></pre></div>
-                    <p>This transform preserves all metadata requests for the same item specification. Roslyn emits their values under per-file keys such as <code>build_metadata.AdditionalFiles.Dialect</code>. <code>CompilerVisibleProperty</code> similarly publishes global <code>build_property.*</code> keys. The
-                        generator can tokenize each <code>AdditionalText</code> before combining with <code>AnalyzerConfigOptionsProvider</code>. Dialect-sensitive parsing belongs after binding the option. The provider combines again for all candidate files when options change. Project each file's options to an
-                        equatable value, including its slot and locale, before dialect-sensitive work. Compare token sequences structurally and include file identity wherever diagnostics or generated hint names depend on it. Equal per-file values then prevent downstream parsing when another file's options change. <code
-                        >Collect()</code> belongs after semantic projection for a genuine cross-file operation. Putting it before parsing invalidates the aggregate on a one-file edit. Keep analyzer runtime dependencies beside the analyzer and establish produced compiler inputs before compiler argument capture in build
-                        and design-time contexts. <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/roslyn/src/Compilers/Core/MSBuildTask/Microsoft.Managed.Core.targets#L151-L205">Compiler metadata transport</a>, <a
-                            href="https://github.com/dotnet/roslyn/blob/main/docs/features/incremental-generators.md">incremental generator stages and equality</a>.</p>
-                    <p>Restore writes <code>project.assets.json</code> and generated NuGet imports for later evaluation. Packages whose props or targets participate in selection must enter the restore graph before those imports exist. <code>-restore</code> runs restore under a separate evaluation before the requested
-                        build and <code>-restoreProperty</code> supplies its property map in place of <code>-property</code>. <code>RestoreUseStaticGraphEvaluation</code> opts into static graph discovery. The <a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/customize-solution-build">solution wrapper</a>
-                        reads <code>Directory.Solution.props</code> independently of the <code>Directory.Build.props</code> each member project reads. The nearest <code>Directory.Packages.props</code> supplies central <code>PackageVersion</code> items. An enabled <code>VersionOverride</code> changes one reference.
-                        <code>IncludeAssets</code> and <code>ExcludeAssets</code> govern local consumption, while <code>PrivateAssets</code> governs propagation. Analyzer assets can run privately. Package imports can target ordinary builds (<code>build/</code>), outer builds (<code>buildMultiTargeting/</code>) and
-                        transitive consumers (<code>buildTransitive/</code>). <a href="https://learn.microsoft.com/en-us/nuget/reference/msbuild-targets#restore-target">Restore targets</a>, <a href="https://learn.microsoft.com/en-us/nuget/consume-packages/central-package-management">central package management</a>, <a
-                            href="https://learn.microsoft.com/en-us/nuget/consume-packages/package-references-in-project-files">asset flow</a>, <a href="https://learn.microsoft.com/en-us/nuget/concepts/msbuild-props-and-targets">package imports</a>.</p>
-                    <p>When a global dimension changes generated compilation inputs, partition compiler intermediates and output. When it changes the restored dependency graph, partition <code>MSBuildProjectExtensionsPath</code> before generated imports are resolved. <code>UseArtifactsOutput</code> derives paths from
-                        <code>ArtifactsProjectName</code> and <code>ArtifactsPivots</code>, with default pivots based on configuration and applicable TFM and RID. An explicit pivot replaces that derivation. A publish path changes publish ownership alone. <a
-                            href="https://learn.microsoft.com/en-us/dotnet/core/sdk/artifacts-output">Artifacts layout</a>, <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/sdk/src/Tasks/Microsoft.NET.Build.Tasks/targets/Microsoft.NET.DefaultOutputPaths.targets">SDK path
-                            derivation</a>.</p>
-                    <p>SDK pack can consume the current index set through <code>TargetsForTfmSpecificContentInPackage</code>, using <code>TfmSpecificPackageFile</code> and its <code>PackagePath</code> metadata. <code>TargetsForTfmSpecificBuildOutput</code> supplies <code>BuildOutputInPackage</code> for framework build
-                        outputs. Publish instead resolves deployment files and projects <code>ResolvedFileToPublish.RelativePath</code>, where collisions surface. <code>CopyToOutputDirectory</code> and <code>CopyToPublishDirectory</code> control separate sets. <code>PreserveNewest</code> can keep a locally modified
-                        newer destination. <code>IfDifferent</code> can replace it. <code>ExcludeFromSingleFile</code> preserves a loose file within a single-file deployment. Restore can select <code>ref/&lt;tfm&gt;</code> for compiler references and <code>lib/&lt;tfm&gt;</code> or <code>runtimes/&lt;rid&gt;</code> for
-                        managed or native runtime files. ReadyToRun retains managed fallback. Trimming and Native AOT depend on explicit reachability, such as a generated registry for a finite catalog. <a
-                            href="https://learn.microsoft.com/en-us/nuget/reference/msbuild-targets#advanced-extension-points-to-create-customized-package">Pack extension points</a>, <a href="https://learn.microsoft.com/en-us/dotnet/core/project-sdk/msbuild-props">publish item metadata</a>, <a
-                            href="https://learn.microsoft.com/en-us/dotnet/core/deploying/ready-to-run">ReadyToRun</a>, <a href="https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/">Native AOT</a>.</p>
-                </section>
-                <section id="daily-engine-partial-evaluation-and-precompute" class="level2">
-                    <h2><span class="num">08</span> <a href="#daily-engine-partial-evaluation-and-precompute">Daily engine, partial evaluation and precompute</a></h2>
-                    <p>Microsoft's December 18, 2026 daily SDK <code>12.0.100-alpha.1.26618.118</code> identifies integrated revision <code>3a82b491c58a</code>, which has an MSBuild version prefix of <code>18.15.0</code>. MSBuild <code>18.13.1</code> is a separate December 10 tagged release with inner-build edge
-                        merging, cross-runtime parameter binding and logger-scoped binlog filtering. <code>global.json</code> SDK selection uses <code>allowPrerelease</code> and <code>rollForward</code>. The value <code>disable</code> requires an exact SDK and <code>latestFeature</code> allows higher feature bands in
-                        the same major and minor. The CLI starts its search at the working directory. The project SDK resolver starts from the solution or project directory where available. <code>msbuild-sdks</code> or an SDK version on the declaration separately determines NuGet-resolved SDK imports. <a
-                            href="https://ci.dot.net/public/Sdk/12.0.100-alpha.1.26618.118/productCommit-linux-x64.json">Daily SDK manifest</a>, <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/eng/Versions.props">engine prefix</a>, <a
-                            href="https://github.com/dotnet/msbuild/releases/tag/v18.13.1">tagged release</a>, <a href="https://learn.microsoft.com/en-us/dotnet/core/tools/global-json">SDK version resolution</a>.</p>
-                    <p><code>ProjectRootElement</code> represents editable XML and <code>Project</code> its evaluated design-time model. <code>ProjectInstance</code> supplies execution state to <code>BuildManager</code> through <code>BuildRequestData</code>. Graph execution uses <code>ProjectGraph</code> and <code
-                        >GraphBuildRequestData</code>. With a read-only instance, <code>ProjectOptions.EvaluationStage</code> can stop after properties, item definitions, items or task registration. Access to later stages throws. Under wave 18.10, <code>-getProperty</code> and <code>-getItem</code> without a target use
-                        partial evaluation, so reading <code>SelectedAsset</code> observes the overlay result without decoding a schema. <code>-getTargetResult:IndexCatalog</code> executes the target and queries in that invocation observe resulting state. <code>-preprocess</code> shows import order and <code
-                        >-profileEvaluation</code> attributes time to evaluated elements. <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/MSBuild/XMake.cs#L1157-L1194">Partial evaluation entry point</a>, <a
-                            href="https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-command-line-reference">command-line reference</a>.</p>
-                    <p>This SDK exposes <code>-precompute</code> through the experimental <code>BuildParameters.Precompute</code>. The proposed phase grammar retains <code>UsingTask DefaultPhase</code> and per-operation <code>MSBuildPhase="Compute"</code> on task invocations and in-target item and property
-                        declarations. The graph-construction draft classifies tasks without loading their assemblies. In the compute-phase draft, a target cannot batch on <code>StagedAsset</code> if its producing operation is deferred to compute. The number of target nodes must be known while constructing the graph,
-                        and that dependency produces <code>MSBPC0007</code>. Derive the stage paths and index buckets from evaluated <code>SelectedAsset</code> before deferral. The decoder can then consume those paths in compute with a dependency on copying their bytes. Parsed rows remain compute data for the
-                        downstream writer. These proposals describe separate work beyond the switch in the daily. <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Build/BackEnd/BuildManager/BuildParameters.cs#L592-L604">Experimental API</a>, <a
-                            href="https://github.com/dotnet/msbuild/pull/15768">phase grammar</a>, <a href="https://github.com/dotnet/msbuild/pull/15834">deferred values</a>, <a href="https://github.com/dotnet/msbuild/pull/15893">graph construction</a>.</p>
-                    <p>Wave 18.15 routes <code>Exists()</code>, <code>@(Item-&gt;Exists())</code> and selected file functions through the evaluation context filesystem. A shared context from <code>EvaluationContext.Create</code> can retain a negative lookup after <code>WriteCatalogIndex</code> creates that file.
-                        Evaluate against a fresh context when observing new filesystem state. Under <code>-mt</code>, current-directory-dependent property functions root relative paths in the project's thread working directory. <code>MSBUILDDISABLEFEATURESFROMVERSION</code> disables retained behaviors from the
-                        indicated wave onward and is read once per process. <a href="https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/documentation/wiki/ChangeWaves.md#1815">Wave behavior and cache lifetime</a>.</p>
-                    <p><code>'-bl:catalog.binlog;Exclude=Message;ProjectImports=None'</code> excludes message records and separately omits imported file contents. Lifecycle records have protection and evaluation start and finish are filtered as a pair. Logger exclusions apply to the named logger during live capture or
-                        replay. <code>BinaryLogReplayEventSource.EventFilter</code> acts upstream on the stream supplied to every subscriber. <a href="https://github.com/dotnet/msbuild/pull/14693">Binary-log filtering</a>.</p>
-                </section>
-            </main>
+            <nav id="contents" aria-label="Contents"><ul>
+<li><a href="#01-evaluation" id="toc-01-evaluation"><span class="num">01</span> Evaluation</a></li>
+<li><a href="#02-item_identity" id="toc-02-item_identity"><span class="num">02</span> Item identity</a></li>
+<li><a href="#03-batching" id="toc-03-batching"><span class="num">03</span> Batching</a></li>
+<li><a href="#04-project_graph" id="toc-04-project_graph"><span class="num">04</span> Project graph</a></li>
+<li><a href="#05-tasks" id="toc-05-tasks"><span class="num">05</span> Tasks</a></li>
+<li><a href="#06-compiler_inputs" id="toc-06-compiler_inputs"><span class="num">06</span> Compiler inputs</a></li>
+</ul></nav>
+            <main><p>Order of MSBuild&#39;s work, shown by one project that picks a schema per slot and locale, stages the files, and writes an index per locale.</p>
+<p>Use <a href="../DotNet.md">DotNet</a> for this workspace&#39;s files, properties, and commands. Skills hold the reference tables: <code>msbuild:evaluation</code> for properties, items, and conditions, <code>msbuild:execution</code> for targets, tasks, and SDK hooks, <code>msbuild:packaging</code> for restore and packages, and <code>msbuild:diagnostics</code> for logs and slow builds.</p>
+<section id="01-evaluation" class="level2">
+<h2><span class="num">01</span> <a href="#01-evaluation">Evaluation</a></h2>
+<p>Each project configuration evaluates whole before a target runs: imports and properties first, then item definitions, then items. <code>Dialects/compact.props</code> sets <code>CatalogExtension</code> and <code>OverlayDialect</code>, and callers pass <code>Edition</code> as a global property.</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode xml"><code class="sourceCode xml"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>&lt;<span class="kw">PropertyGroup</span>&gt;</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>    &lt;<span class="kw">Dialect</span>&gt;compact&lt;/<span class="kw">Dialect</span>&gt;</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>&lt;/<span class="kw">PropertyGroup</span>&gt;</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>&lt;<span class="kw">Import</span> <span class="ot">Project=</span><span class="st">&quot;Dialects/$(Dialect).props&quot;</span> /&gt;</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>&lt;<span class="kw">ItemDefinitionGroup</span>&gt;</span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>    &lt;<span class="kw">SelectedAsset</span> <span class="ot">Dialect=</span><span class="st">&quot;$(Dialect)&quot;</span> /&gt;</span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>&lt;/<span class="kw">ItemDefinitionGroup</span>&gt;</span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>&lt;<span class="kw">PropertyGroup</span>&gt;</span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>    &lt;<span class="kw">Dialect</span>&gt;canonical&lt;/<span class="kw">Dialect</span>&gt;</span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>    &lt;<span class="kw">CatalogStore</span>&gt;$([MSBuild]::NormalizeDirectory(&#39;$(MSBuildProjectDirectory)&#39;, &#39;obj&#39;, &#39;catalog&#39;, &#39;$(Edition)&#39;))&lt;/<span class="kw">CatalogStore</span>&gt;</span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>&lt;/<span class="kw">PropertyGroup</span>&gt;</span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a>&lt;<span class="kw">ItemGroup</span>&gt;</span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a>    &lt;<span class="kw">SelectedAsset</span> <span class="ot">Include=</span><span class="st">&quot;Assets/**/*$(CatalogExtension)&quot;</span> /&gt;</span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a>    &lt;<span class="kw">SelectedAsset</span> <span class="ot">Include=</span><span class="st">&quot;Brand/$(Edition)/**/*$(CatalogExtension)&quot;</span> <span class="ot">Layer=</span><span class="st">&quot;Overlay&quot;</span> <span class="ot">Dialect=</span><span class="st">&quot;$(OverlayDialect)&quot;</span> /&gt;</span>
+<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a>    &lt;<span class="kw">SelectedAsset</span> <span class="ot">Update=</span><span class="st">&quot;@(SelectedAsset)&quot;</span> <span class="ot">Slot=</span><span class="st">&quot;%(RecursiveDir)&quot;</span> <span class="ot">Locale=</span><span class="st">&quot;%(Filename)&quot;</span></span>
+<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a>        <span class="ot">StagePath=</span><span class="st">&quot;$(CatalogStore)%(Identity)&quot;</span> <span class="ot">IndexPath=</span><span class="st">&quot;$(CatalogStore)%(Filename).txt&quot;</span> /&gt;</span>
+<span id="cb1-21"><a href="#cb1-21" aria-hidden="true" tabindex="-1"></a>    &lt;<span class="kw">Overlay</span> <span class="ot">Include=</span><span class="st">&quot;@(SelectedAsset-&gt;WithMetadataValue(&#39;Layer&#39;, &#39;Overlay&#39;))&quot;</span> /&gt;</span>
+<span id="cb1-22"><a href="#cb1-22" aria-hidden="true" tabindex="-1"></a>    &lt;<span class="kw">SelectedAsset</span> <span class="ot">Remove=</span><span class="st">&quot;@(Overlay)&quot;</span> <span class="ot">MatchOnMetadata=</span><span class="st">&quot;Slot;Locale&quot;</span> <span class="ot">MatchOnMetadataOptions=</span><span class="st">&quot;PathLike&quot;</span> /&gt;</span>
+<span id="cb1-23"><a href="#cb1-23" aria-hidden="true" tabindex="-1"></a>    &lt;<span class="kw">SelectedAsset</span> <span class="ot">Include=</span><span class="st">&quot;@(Overlay)&quot;</span> /&gt;</span>
+<span id="cb1-24"><a href="#cb1-24" aria-hidden="true" tabindex="-1"></a>&lt;/<span class="kw">ItemGroup</span>&gt;</span></code></pre></div>
+<ul>
+<li>Import reads <code>compact</code>, the value above it. Item definitions read <code>canonical</code>, the last one, as they evaluate after every property</li>
+<li>Base rows take <code>canonical</code> from the definition, and brand rows state their own dialect over it</li>
+<li>Moving the second <code>Dialect</code> above the import loads another props file, and with it another extension and other inputs</li>
+<li>Global properties win over both assignments, so <code>-p:Dialect=strict</code> changes the import and the rows together</li>
+<li><code>Choose</code> picks its branch in the property pass, even around an <code>ItemGroup</code></li>
+<li>Paths of <code>Import</code> and <code>UsingTask</code> resolve beside the file stating them, and item globs from the project</li>
+<li><code>$(MSBuildThisFileDirectory)</code> roots a file that sits beside an import</li>
+<li>Targets named again in a later file replace the earlier one whole. Give added work a target of its own</li>
+</ul>
+<div class="sources">
+<p><a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/build-process-overview">Evaluation order</a> · <a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/customize-by-directory">Imports by directory</a></p>
+</div>
+</section>
+<section id="02-item_identity" class="level2">
+<h2><span class="num">02</span> <a href="#02-item_identity">Item identity</a></h2>
+<p>Items are rows with a path and metadata, and most losses come from matching or copying the path alone:</p>
+<ul>
+<li><code>Update=&quot;@(SelectedAsset)&quot;</code> reads each row&#39;s own metadata, <code>%(RecursiveDir)</code> being the folder below the glob that found it</li>
+<li>Removal matches <code>Slot</code> and <code>Locale</code> together. Brand <code>dark/logo/fr-CA</code> replaces the base row of that pair, and base <code>dark/logo/ja-JP</code> stays</li>
+<li><code>PathLike</code> treats <code>dark/./logo/</code> and <code>dark/logo/</code> as one key, and <code>CaseSensitive</code> compares exact names</li>
+<li><code>Exclude</code> narrows one <code>Include</code>, and <code>Remove</code> drops rows any earlier line added</li>
+<li>Transforms keep metadata and change identity, so <code>%(FullPath)</code> follows the new path while <code>Slot</code> stays</li>
+<li><code>DistinctWithCase</code> keeps the first of equal paths and drops the metadata of the rest</li>
+<li>Lists joined into a property lose their rows, and a <code>;</code> inside a file name then splits it. <code>%3B</code> survives while the list stays items</li>
+</ul>
+<div class="sources">
+<p><a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-items#matchonmetadata-attribute">Metadata matching</a> · <a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/item-functions">Item functions</a></p>
+</div>
+</section>
+<section id="03-batching" class="level2">
+<h2><span class="num">03</span> <a href="#03-batching">Batching</a></h2>
+<div class="sourceCode" id="cb2"><pre class="sourceCode xml"><code class="sourceCode xml"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>&lt;<span class="kw">Target</span> <span class="ot">Name=</span><span class="st">&quot;StageCatalog&quot;</span> <span class="ot">Inputs=</span><span class="st">&quot;@(SelectedAsset)&quot;</span> <span class="ot">Outputs=</span><span class="st">&quot;@(SelectedAsset-&gt;&#39;%(StagePath)&#39;)&quot;</span>&gt;</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>    &lt;<span class="kw">Copy</span> <span class="ot">SourceFiles=</span><span class="st">&quot;@(SelectedAsset)&quot;</span> <span class="ot">DestinationFiles=</span><span class="st">&quot;@(SelectedAsset-&gt;&#39;%(StagePath)&#39;)&quot;</span>&gt;</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>        &lt;<span class="kw">Output</span> <span class="ot">TaskParameter=</span><span class="st">&quot;DestinationFiles&quot;</span> <span class="ot">ItemName=</span><span class="st">&quot;StagedAsset&quot;</span> /&gt;</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    &lt;/<span class="kw">Copy</span>&gt;</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>&lt;/<span class="kw">Target</span>&gt;</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>&lt;<span class="kw">Target</span> <span class="ot">Name=</span><span class="st">&quot;WriteIndexes&quot;</span> <span class="ot">DependsOnTargets=</span><span class="st">&quot;StageCatalog&quot;</span> <span class="ot">Condition=</span><span class="st">&quot;&#39;@(SelectedAsset)&#39; != &#39;&#39;&quot;</span> <span class="ot">Outputs=</span><span class="st">&quot;%(StagedAsset.IndexPath)&quot;</span>&gt;</span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>    &lt;<span class="kw">WriteLinesToFile</span> <span class="ot">File=</span><span class="st">&quot;%(StagedAsset.IndexPath)&quot;</span> <span class="ot">Lines=</span><span class="st">&quot;@(StagedAsset-&gt;&#39;%(Slot)%(Dialect)&#39;)&quot;</span> <span class="ot">Overwrite=</span><span class="st">&quot;true&quot;</span> <span class="ot">WriteOnlyWhenDifferent=</span><span class="st">&quot;true&quot;</span> /&gt;</span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>    &lt;<span class="kw">ItemGroup</span>&gt;</span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>        &lt;<span class="kw">CatalogIndex</span> <span class="ot">Include=</span><span class="st">&quot;%(StagedAsset.IndexPath)&quot;</span> /&gt;</span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>    &lt;/<span class="kw">ItemGroup</span>&gt;</span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>&lt;/<span class="kw">Target</span>&gt;</span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>&lt;<span class="kw">Target</span> <span class="ot">Name=</span><span class="st">&quot;IndexCatalog&quot;</span> <span class="ot">DependsOnTargets=</span><span class="st">&quot;WriteIndexes&quot;</span> <span class="ot">Returns=</span><span class="st">&quot;@(CatalogIndex)&quot;</span> /&gt;</span></code></pre></div>
+<ul>
+<li>Transform of the inputs as <code>Outputs</code> pairs each file with its own result, so one changed source copies one file</li>
+<li>Plain paths beside the transform in <code>Inputs</code> (a script, a tool) rerun every pair once they change</li>
+<li><code>DestinationFiles</code> returns every row, copied or current. <code>CopiedFiles</code> lists what the task copied, and the index would lose the rest</li>
+<li><code>%(StagedAsset.IndexPath)</code> in <code>Outputs</code> runs the target once per locale, each run seeing the rows of its bucket</li>
+<li><code>%()</code> inside a transform reads each row and starts no batch</li>
+<li>Metadata named on a task splits that task alone. Named on the target, <code>Dialect</code> would write one index from 2 batches, the second over the first</li>
+<li>Buckets start from the same properties and hand on items when the target ends, so <code>IndexCatalog</code> returns all of them once</li>
+<li>Empty item lists skip the body and return nothing, so the index target states its own condition</li>
+</ul>
+<p>Deleting the brand file brings the base row back. Its stage path differs, so no newer stage file hides it. Files staged for rows that no longer exist stay on disk, and the returned items leave them out, so package the items and never the folder.</p>
+<div class="sources">
+<p><a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-batching">Batching</a> · <a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/incremental-builds">Incremental builds</a></p>
+</div>
+</section>
+<section id="04-project_graph" class="level2">
+<h2><span class="num">04</span> <a href="#04-project_graph">Project graph</a></h2>
+<div class="sourceCode" id="cb3"><pre class="sourceCode xml"><code class="sourceCode xml"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>&lt;<span class="kw">ItemGroup</span>&gt;</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>    &lt;<span class="kw">CatalogEdition</span> <span class="ot">Include=</span><span class="st">&quot;standard;extended;standard&quot;</span> <span class="ot">AdditionalProperties=</span><span class="st">&quot;Edition=%(Identity)&quot;</span> /&gt;</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    &lt;<span class="kw">ProjectReference</span> <span class="ot">Include=</span><span class="st">&quot;@(CatalogEdition-&gt;&#39;Catalog.proj&#39;)&quot;</span> <span class="ot">Targets=</span><span class="st">&quot;IndexCatalog&quot;</span> /&gt;</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>    &lt;<span class="kw">ProjectReferenceTargets</span> <span class="ot">Include=</span><span class="st">&quot;CollectCatalogs&quot;</span> <span class="ot">Targets=</span><span class="st">&quot;.projectReferenceTargetsOrDefaultTargets&quot;</span> /&gt;</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>&lt;/<span class="kw">ItemGroup</span>&gt;</span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>&lt;<span class="kw">Target</span> <span class="ot">Name=</span><span class="st">&quot;CollectCatalogs&quot;</span> <span class="ot">Returns=</span><span class="st">&quot;@(CollectedIndex-&gt;DistinctWithCase())&quot;</span>&gt;</span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>    &lt;<span class="kw">MSBuild</span> <span class="ot">Projects=</span><span class="st">&quot;@(ProjectReference)&quot;</span> <span class="ot">Targets=</span><span class="st">&quot;%(ProjectReference.Targets)&quot;</span> <span class="ot">BuildInParallel=</span><span class="st">&quot;true&quot;</span>&gt;</span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>        &lt;<span class="kw">Output</span> <span class="ot">TaskParameter=</span><span class="st">&quot;TargetOutputs&quot;</span> <span class="ot">ItemName=</span><span class="st">&quot;CollectedIndex&quot;</span> /&gt;</span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a>    &lt;/<span class="kw">MSBuild</span>&gt;</span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a>&lt;/<span class="kw">Target</span>&gt;</span></code></pre></div>
+<ul>
+<li>Path and global properties identify a project, so <code>standard</code> twice is one build, and <code>extended</code> is another that writes to its own folder</li>
+<li><code>AdditionalProperties</code> adds to the caller&#39;s global properties, <code>Properties</code> replaces them, and <code>RemoveProperties</code> drops one</li>
+<li>Items keep the metadata of their reference, so the caller reads <code>Edition</code> beside each returned path</li>
+<li><code>Targets</code> holds one list for every edge, so <code>BuildInParallel</code> starts them together. Naming <code>%(Edition)</code> on the task would split the call</li>
+<li><code>-graphBuild</code> reads <code>ProjectReferenceTargets</code> for what each edge runs, and <code>-isolateProjects</code> fails a request no row states</li>
+<li>Targets run once per project instance, so a later <code>Prepare;Build</code> reuses the first <code>Build</code>. Make preparation a dependency of its reader</li>
+<li>Settings that change generated code need their own intermediate folder, and ones that change packages their own <code>MSBuildProjectExtensionsPath</code></li>
+</ul>
+<div class="sources">
+<p><a href="https://github.com/dotnet/msbuild/blob/main/documentation/specs/static-graph.md">Static graph</a> · <a href="https://github.com/dotnet/msbuild/blob/main/documentation/ProjectReference-Protocol.md">Reference protocol</a></p>
+</div>
+</section>
+<section id="05-tasks" class="level2">
+<h2><span class="num">05</span> <a href="#05-tasks">Tasks</a></h2>
+<ul>
+<li>Built-in tasks and property functions come before an inline task, and an inline task before a compiled one</li>
+<li>Inline tasks compile once per project run through <code>RoslynCodeTaskFactory</code>, with typed parameters and <code>Output</code></li>
+<li>Task parameters accept <code>AbsolutePath</code>, <code>FileInfo</code>, and <code>ITaskItem&lt;T&gt;</code>, resolved against the project</li>
+<li>Under <code>-mt</code> projects share a process. Tasks that read the working directory or environment take both from <code>IMultiThreadableTask</code></li>
+<li><code>[MSBuildMultiThreadableTask]</code> states a task is safe to share, and one without it runs in a process of its own</li>
+<li>Outputs a skipped target must still return come from declared parameters. Values a task computes need the task to run, or a file that holds them</li>
+</ul>
+<div class="sources">
+<p><a href="https://github.com/dotnet/msbuild/blob/main/documentation/specs/multithreading/thread-safe-tasks.md">Thread-safe tasks</a> · <a href="https://github.com/dotnet/core/blob/main/release-notes/11.0/preview/preview7/msbuild.md">Task parameters</a></p>
+</div>
+</section>
+<section id="06-compiler_inputs" class="level2">
+<h2><span class="num">06</span> <a href="#06-compiler_inputs">Compiler inputs</a></h2>
+<ul>
+<li><code>CompilerVisibleProperty</code> and <code>CompilerVisibleItemMetadata</code> rows name what a generator reads from the build</li>
+<li>Metadata of an <code>AdditionalFiles</code> row reaches the generator under that file, so one file can state its own dialect</li>
+<li>Files a target generates join <code>Compile</code> or <code>AdditionalFiles</code> before <code>CoreCompile</code> reads them, in editor builds too</li>
+<li><code>-getItem:SelectedAsset</code> and <code>-getProperty:CatalogStore</code> print evaluated values, and <code>-getTargetResult:IndexCatalog</code> runs the target first</li>
+</ul>
+<div class="sources">
+<p><a href="https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-command-line-reference">Command line</a></p>
+</div>
+</section></main>
         </div>
-        <dialog aria-label="Search this reference"><div class="query"><label for="q" id="mode">Search</label><input id="q" type="search" aria-label="Search terms, syntax and code" placeholder="Search terms, syntax and code" autocomplete="off" spellcheck="false"><button
-                    type="button"
-                    class="close">Close</button></div><div id="hits"></div></dialog>
-        <script>
-        const pick = selector => document.querySelector(selector)
-const all = selector => Array.from(document.querySelectorAll(selector))
-const menu = pick('.menu'), nav = pick('nav'), dialog = pick('dialog'), input = pick('#q'), hits = pick('#hits')
-const pages = all('main .level2'), links = all('nav a')
-const fold = text => text.normalize('NFKC').toLowerCase()
-const compact = node => node.textContent.replace(/\s+/g,' ').trim()
-const entries = all('main h2,main h3,main h4,main p,main tr,main pre,main li')
-    .filter(node => !node.closest('thead') && !(node.matches('p') && node.closest('li,td')))
-    .map((node,i) => {
-        const group = node.closest('section') || node.closest('main')
-        const title = compact(group.querySelector('h2,h3')).replace(/^\d+\s+/,'')
-        const label = node.matches('tr') ? Array.from(node.cells,compact).join('  ·  ') : compact(node)
-        node.id ||= 'entry-' + i
-        return {node,title,label,text:fold(label),term:fold(compact(node.querySelector('td') || node))}
-    })
-const glossary = "target batching|output inference|timestamp|static graph|direct edge|AdditionalFiles|AnalyzerConfigOptions|ProjectReference|BuildInParallel|SDK resolver|property functions|AdditionalProperties|scope|metadata|artifact ownership|restore graph|transitive|expansion|incremental|item definitions|graph construction|project instance|task host|Native AOT|SDK selection|target order|Choose|TreatAsLocalProperty|NormalizeDirectory|MSBuildThisFileDirectory|DefiningProjectFullPath|MatchOnMetadata|PathLike|RecursiveDir|SetMetadataValueLiteral|DestinationFiles|CopiedFiles|FileWrites|BeforeTargets|AfterTargets|Returns|CallTarget|TargetOutputs|DistinctWithCase|ProjectReferenceTargets|InnerBuildProperty|GetTargetFrameworks|ResolveProjectReferences|ProjectCachePluginBase|ITaskItem|TaskEnvironment|MSBuildMultiThreadableTask|TaskHostFactory|IBuildEngine4|Task.RegisterTask|CompilerVisibleItemMetadata|AnalyzerConfigOptionsProvider|RestoreUseStaticGraphEvaluation|ArtifactsPivots|TfmSpecificPackageFile|BuildManager|ProjectGraph|EvaluationStage|Precompute|MSBuildPhase|MSBPC0007|EvaluationContext|EventFilter"
-const byNode = new Map(entries.map(entry => [entry.node,entry]))
-const normalize = word => fold(word).replace(/^[^\p{L}\p{N}]+/u,'') || word
-const catalog = new Map()
-const indexTerm = (word,entry) => entry && word.length > 0 && word.length < 93 && !catalog.has(fold(word)) && catalog.set(fold(word),{...entry,word})
-all('main h3,main h4,main tr td:first-child,main p strong,main li strong').forEach(item => {
-    const owner = byNode.get(item.closest('p,tr,li,h3,h4')) || byNode.get(item.closest('tr,li'))
-    const word = compact(item).replace(/[.。]$/u,'')
-    word.split(/ · | \/ /).forEach(s => indexTerm(s,owner))
-})
-const mention = word => {
-    const literal = fold(word).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
-    const exact = new RegExp('(?<![\\p{L}\\p{N}_])' + literal + '(?:s|es)?(?![\\p{L}\\p{N}_])','u')
-    return entries.find(e => e.node.matches('tr') && exact.test(e.term)) ??
-        entries.find(e => e.node.matches('p,li') && exact.test(e.text)) ??
-        entries.find(e => exact.test(e.text))
-}
-glossary.split('|').forEach(word => indexTerm(word,mention(word)))
-const terms = Array.from(catalog.values()).sort((a,b) => normalize(a.word).localeCompare(normalize(b.word),'en'))
-const mode = () => hits.classList.contains('index')
-const matchScore = (e, query) => e.term === query ? 0 : e.term.startsWith(query) ? 1 : e.text.includes(query) ? 2 : 3
-const results = query => {
-    const tokens = query.split(/\s+/)
-    const matches = label => tokens.every(t => label.includes(t))
-    return mode() ? terms.filter(e => matches(fold(e.word))) :
-        query ? entries.filter(e => matches(e.text)).sort((a,b) => matchScore(a,query)-matchScore(b,query)) :
-        entries.filter(e => e.node.matches('h2'))
-}
+        <dialog aria-labelledby="mode">
+            <div class="query">
+                <label for="query" id="mode">Search</label>
+                <input id="query" type="search" autocomplete="off" spellcheck="false">
+                <button type="button" class="close">Close</button>
+            </div>
+            <div id="hits"></div>
+        </dialog>
+        <script>const all = (selector, root = document) => [...root.querySelectorAll(selector)];
+const [header, menu, contents, dialog, mode, query, hits] = ['header', '.menu', '#contents', 'dialog', '#mode', '#query', '#hits'].map((selector) => document.querySelector(selector));
+
+// --- [INDEX] ---------------------------------------------------------------------------
+
+const HEADINGS = 'h2, h3, h4';
+const compact = (value) => value.replaceAll(/\s+/gv, ' ').trim();
+const fold = (value) => compact(value).normalize('NFKC').toLowerCase();
+
+const entries = all(`main :is(${HEADINGS}, p, tbody tr, pre, li)`)
+    .filter((node) => !(node.matches('p') && node.closest('li, td')))
+    .map((node, index) => {
+        const cells = node.matches('tr') ? [...node.cells] : [node];
+        const label = cells.map((cell) => compact(cell.textContent)).join('  ·  ');
+        const heading = (node.closest('section') ?? document).querySelector(':is(h1, h2, h3) a');
+        return { label, lead: fold(cells[0].textContent), node: Object.assign(node, { id: node.id || `entry-${index}` }), text: fold(label), title: compact(heading.textContent) };
+    });
+
+const { compare } = new Intl.Collator('en');
+const owners = new Map(entries.map((entry) => [entry.node, entry]));
+const named = [...all(`main :is(td:first-child, :is(${HEADINGS}) a)`), ...all('main :is(p, li, td) :is(code, a)').filter((node) => /^[^\p{L}\p{N}]*\p{L}{2}/v.test(node.textContent))].map((node) => ({ ...owners.get(node.closest(`tr, li, p, ${HEADINGS}`)), word: compact(node.textContent) }));
+const terms = [...Map.groupBy(named, ({ word }) => fold(word)).values()].map(([term]) => ({ ...term, order: fold(term.word).replace(/^[^\p{L}\p{N}]+/v, '') || term.word })).toSorted((left, right) => compare(left.order, right.order));
+
+// --- [SEARCH] --------------------------------------------------------------------------
+
+const indexed = () => hits.classList.contains('index');
+const rank = ({ lead, text }, sought) => [lead === sought, lead.startsWith(sought), text.includes(sought), true].indexOf(true);
+const find = (sought) => {
+    const words = sought.split(' ');
+    const holds = (value) => words.every((word) => value.includes(word));
+    const listed = indexed() ? terms.filter(({ word }) => holds(fold(word))) : [];
+    const matches = sought === '' ? entries.filter(({ node }) => node.matches('h2')) : entries.filter(({ text }) => holds(text)).toSorted((left, right) => rank(left, sought) - rank(right, sought));
+    return listed.length > 0 ? listed : matches;
+};
+
+const element = (tag, textContent) => Object.assign(document.createElement(tag), { textContent });
+const excerpt = ({ label, text }, [word]) => {
+    const start = Math.max(0, text.indexOf(word) - 39);
+    const end = start + 170;
+    return `${start > 0 ? '…' : ''}${label.slice(start, end)}${label.length > end ? '…' : ''}`;
+};
+const link = (sought) => (found) => {
+    const { label, node, title, word } = found;
+    const passage = node.matches(HEADINGS) ? [label] : [element('small', title), excerpt(found, sought.split(' '))];
+    const row = Object.assign(document.createElement('a'), { href: `#${node.id}` });
+    row.append(...(word === undefined ? passage : [element('b', word), element('small', title)]));
+    row.addEventListener('click', () => {
+        const outline = '2px solid var(--accent)';
+        dialog.close();
+        node.animate({ outline: [outline, outline], outlineOffset: ['0.28rem', '0.28rem'] }, 2000);
+    });
+    return row;
+};
 const show = () => {
-    const query = fold(input.value.trim())
-    const found = results(query).map(({node,title,label,text,word}) => {
-        const link = document.createElement('a'), section = document.createElement('small')
-        const start = Math.max(0,text.indexOf(query.split(' ')[0])-39)
-        link.href = '#' + node.id
-        section.textContent = title
-        const excerpt = (start ? '…' : '') + label.slice(start,start+170) + (label.length > start+170 ? '…' : '')
-        word ? link.append(Object.assign(document.createElement('b'),{textContent:word}),section) :
-            node.matches('h2,h3,h4') ? link.append(label) : link.append(section,excerpt)
-        link.addEventListener('click',() => {
-            dialog.close()
-            pick('.hit')?.classList.remove('hit')
-            node.classList.add('hit')
-            window.setTimeout(() => node.classList.remove('hit'),2000)
-        })
-        return link
-    })
-    hits.replaceChildren(...(found.length ? found : [Object.assign(document.createElement('p'),{textContent:'No matches'})]))
-    hits.scrollTop = 0
-}
-const toggle = open => {
-    menu.setAttribute('aria-expanded',String(open))
-    nav.classList.toggle('open',open)
-}
-const search = (index=false) => {
-    toggle(false)
-    input.value = index === mode() ? input.value : ''
-    hits.classList.toggle('index',index)
-    pick('#mode').textContent = index ? 'Index' : 'Search'
-    input.placeholder = index ? 'Filter terms and syntax' : 'Find terms, syntax and code'
-    show()
-    dialog.open || dialog.showModal()
-    input.focus()
-    input.select()
-}
-const activate = link => {
-    nav.querySelector('[aria-current]')?.removeAttribute('aria-current')
-    link.setAttribute('aria-current','location')
-    const top = link.offsetTop-nav.scrollTop
-    const outside = top < 0 || top+link.offsetHeight > nav.clientHeight
-    outside && (nav.scrollTop = link.offsetTop - nav.clientHeight/2)
-}
-const current = () => {
-    const threshold = pick('header').offsetHeight+60
-    const i = Math.max(0,pages.findLastIndex(s => s.getBoundingClientRect().top <= threshold))
-    const link = links[i]
-    link && !link.hasAttribute('aria-current') && activate(link)
-}
-pick('#find').addEventListener('click',() => search())
-pick('#terms').addEventListener('click',() => search(true))
-pick('.close').addEventListener('click',() => dialog.close())
-menu.addEventListener('click',() => toggle(!nav.classList.contains('open')))
-nav.addEventListener('click',event => event.target.closest('a') && toggle(false))
-input.addEventListener('input',show)
-input.addEventListener('keydown',event => {
-    event.key === 'Enter' && (event.preventDefault(),hits.querySelector('a')?.click())
-    event.key === 'ArrowDown' && (event.preventDefault(),hits.querySelector('a')?.focus())
-})
-hits.addEventListener('keydown',event => {
-    event.key === 'ArrowDown' && (event.preventDefault(),event.target.nextElementSibling?.focus())
-    event.key === 'ArrowUp' && (event.preventDefault(),(event.target.previousElementSibling || input).focus())
-})
-dialog.addEventListener('click',event => event.target === dialog && dialog.close())
-document.addEventListener('keydown',event => {
-    const shortcut = ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') || (event.key === '/' && !dialog.open)
-    shortcut && (event.preventDefault(),search())
-    event.key === 'Escape' && toggle(false)
-})
-window.addEventListener('scroll',current,{passive:true})
-current()
-        </script>
+    const sought = fold(query.value);
+    const links = find(sought).map(link(sought));
+    hits.replaceChildren(...(links.length > 0 ? links : [element('p', 'No matches')]));
+    hits.scrollTop = 0;
+};
+
+// --- [CONTENTS] ------------------------------------------------------------------------
+
+const sections = all('main section');
+const topics = new Map(all('a', contents).map((topic) => [decodeURIComponent(topic.hash.slice(1)), topic]));
+const locate = () => {
+    const reached = sections.findLast((section) => section.getBoundingClientRect().top <= header.offsetHeight + 60) ?? sections[0];
+    const topic = topics.get(reached.id);
+    const current = contents.querySelector('[aria-current]');
+    if (topic !== current) {
+        current?.removeAttribute('aria-current');
+        topic.setAttribute('aria-current', 'location');
+        const top = topic.getBoundingClientRect().top - contents.getBoundingClientRect().top;
+        contents.scrollTop += top < 0 || top + topic.offsetHeight > contents.clientHeight ? top - contents.clientHeight / 2 : 0;
+    }
+};
+const expand = (open) => {
+    menu.setAttribute('aria-expanded', String(open));
+    contents.classList.toggle('open', open);
+};
+
+// --- [CONTROLS] ------------------------------------------------------------------------
+
+const open = (index) => () => {
+    expand(false);
+    query.value = indexed() === index ? query.value : '';
+    query.placeholder = index ? 'Filter terms and syntax' : 'Find terms, syntax and code';
+    hits.classList.toggle('index', index);
+    mode.textContent = index ? 'Index' : 'Search';
+    show();
+    dialog.showModal();
+    query.select();
+};
+const claim = (run) => (event) => {
+    event.preventDefault();
+    run();
+};
+const step = ({ key, target }) => {
+    const rows = [query, ...all('a', hits)];
+    const row = rows[rows.indexOf(target) + { ArrowDown: 1, ArrowUp: -1 }[key]];
+    const first = key === 'Enter' && target === query ? rows[1] : undefined;
+    return (row && claim(() => row.focus())) ?? (first && claim(() => first.click()));
+};
+const shortcut = ({ ctrlKey, key, metaKey }) => (((metaKey || ctrlKey) && key.toLowerCase() === 'k') || (key === '/' && !dialog.open) ? claim(open(false)) : undefined);
+const press = (action) => (event) => {
+    action(event)?.(event);
+};
+
+document.querySelector('#find').addEventListener('click', open(false));
+document.querySelector('#terms').addEventListener('click', open(true));
+menu.addEventListener('click', () => {
+    expand(!contents.classList.contains('open'));
+});
+contents.addEventListener('click', ({ target }) => {
+    expand(contents.classList.contains('open') && target.closest('a') === null);
+});
+dialog.addEventListener('click', ({ target }) => {
+    if (target === dialog || target.matches('.close')) {
+        dialog.close();
+    }
+});
+dialog.addEventListener('keydown', press(step));
+query.addEventListener('input', show);
+document.addEventListener('keydown', press(shortcut));
+document.addEventListener('scroll', locate, { passive: true });
+locate();
+</script>
     </body>
 </html>

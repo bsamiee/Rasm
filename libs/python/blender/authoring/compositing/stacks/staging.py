@@ -17,19 +17,19 @@ from rasm.compositing.effects.records import Entry, requires_preparation, Staged
 from rasm.compositing.render_layers.recombination import Recombined
 from rasm.compositing.stacks.layers import EFFECTS, LayerStack, OWNERSHIP, RenderPass, StackLayer, TITLE
 from rasm.compositing.stacks.service import LayerStackService, stacked_by
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.ownership import Saved
+from rasm.datablocks.ids.ownership import Persistence
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.trees.editing import new_group
 from rasm.nodes.trees.ownership import owned
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.geometry.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
+from rasm.records.transactions import commit
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type StageTarget = tuple[tuple[bpy.types.CompositorNodeGroup, ...], CompositorEffect, Entry[StagedEffect], Mapping[tuple[bpy.types.CompositorNodeGroup, ...], tuple[Key, ...]]]
+type StageTarget = tuple[tuple[bpy.types.CompositorNodeGroup, ...], CompositorEffect, Entry[StagedEffect], Mapping[tuple[bpy.types.CompositorNodeGroup, ...], tuple[Identifier, ...]]]
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -74,10 +74,10 @@ def preview_stack(
     if missing:
         return Error(Fault.of(Reason.ABSENT, source, member=f"preview render passes for {', '.join(missing)}"))
     with ExitStack() as rollback:
-        return retained(
+        return commit(
             msgspec.structs
-            .replace(OWNERSHIP, saved=Saved.NEVER)
-            .made(stacking.identity.manifest.id, lambda: new_group(bpy.types.CompositorNodeTree, TITLE), of=Some(target), scope=Some(rollback))
+            .replace(OWNERSHIP, saved=Persistence.RUNTIME)
+            .acquire(stacking.identity.manifest.id, lambda: new_group(bpy.types.CompositorNodeTree, TITLE), source=Some(target), scope=Some(rollback))
             .bind(lambda tree: placed(tree, rollback)),
             rollback,
             Some(scope),
@@ -102,7 +102,7 @@ def stack_stages(stacking: LayerStackService, tree: bpy.types.NodeTree) -> Outco
                 if requires_preparation(entry)
             )
         )
-        return combined(lambda nested_targets, entry_targets: (*nested_targets, *entry_targets), nested, entries)
+        return combined(nested, entries).map(lambda nested_targets, entry_targets: (*nested_targets, *entry_targets))
 
     return stacking.read(tree).bind(lambda record: accumulated(map(targets, record.layers))).map(lambda layers: tuple(itertools.chain.from_iterable(layers)))
 

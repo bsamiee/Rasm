@@ -1,10 +1,11 @@
 #if !WINDOWS
 using System.Runtime.Versioning;
+using CommunityToolkit.HighPerformance;
 using CsCheck;
 using Metal;
 using ObjCRuntime;
 using Rasm.Metal;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.UI.Panes;
 using Rasm.Eto.Panes;
@@ -32,8 +33,8 @@ public sealed class MetalImagesTests {
 
     [Fact]
     public Task APrivateTextureOpensOnTheCpuWithItsExactTexelsFromOneReadBack()
-        => RhinoHost.RunAsync(RhinoHost.Native(PassEncoder.Default.Bind(static encoder => IO.lift(() => s_images.Sample(image => {
-            using TextureLease lease = Private(encoder, image.Shape, image.Texels);
+        => RhinoHost.RunAsync(RhinoHost.Native(MetalRenderer.Default.Bind(static renderer => IO.lift(() => s_images.Sample(image => {
+            using TextureLease lease = Private(renderer, image.Shape, image.Texels);
             using ImageSource source = MetalImages.Backed(lease).ThrowIfFail();
             ImageSource.Backed backed = Assert.IsType<ImageSource.Backed>(source);
             using SKImage first = backed.Open(new PaintDevice.Raster()).ThrowIfFail();
@@ -46,16 +47,16 @@ public sealed class MetalImagesTests {
     [Fact]
     public Task AMappedTextureOpensInPlaceAndKeepsItsTexelsUntilItsLastImageReleases()
         => RhinoHost.RunAsync(RhinoHost.Native(
-            from encoder in PassEncoder.Default
+            from renderer in MetalRenderer.Default
             from size in IO.lift(static () => Imaging.Pixels.PixelExtent.Validated(37, 23))
-            let pool = encoder.Textures
+            let pool = renderer.Textures
             from checkedImage in IO.lift(() => {
                 TextureShape shape = new(size, MTLPixelFormat.RGBA8Unorm, MTLTextureUsage.ShaderRead);
                 int rowBytes = shape.Extent.Width * SKColorType.Rgba8888.GetBytesPerPixel();
                 Gen<byte[]> texels = Gen.Byte.Array[rowBytes * shape.Extent.Height];
                 texels.Select(texels).Where(static pair => !pair.Item1.AsSpan().SequenceEqual(pair.Item2)).Sample((first, later) => {
-                    NativeHandle allocation = Released(pool.Leased(shape, first, rowBytes).ThrowIfFail());
-                    TextureLease lease = pool.Leased(shape, first, rowBytes).ThrowIfFail();
+                    NativeHandle allocation = Released(pool.Leased(shape, new ReadOnlySpan2D<byte>(first, shape.Extent.Height, rowBytes)).ThrowIfFail());
+                    TextureLease lease = pool.Leased(shape, new ReadOnlySpan2D<byte>(first, shape.Extent.Height, rowBytes)).ThrowIfFail();
                     Assert.Equal(allocation, lease.Texture.Handle);
                     ImageSource source = MetalImages.Backed(lease).ThrowIfFail();
                     using SKImage image = Assert.IsType<ImageSource.Backed>(source).Open(new PaintDevice.Raster()).ThrowIfFail();
@@ -63,7 +64,7 @@ public sealed class MetalImagesTests {
                     Assert.Equal(mapped.Contents + (nint)lease.Texture.BufferOffset, Address(image));
                     lease.Dispose();
                     source.Dispose();
-                    using TextureLease replacement = pool.Leased(shape, later, rowBytes).ThrowIfFail();
+                    using TextureLease replacement = pool.Leased(shape, new ReadOnlySpan2D<byte>(later, shape.Extent.Height, rowBytes)).ThrowIfFail();
                     Assert.NotEqual(allocation, replacement.Texture.Handle);
                     Shown(image, first, rowBytes);
                 }, iter: 8, threads: 1);
@@ -81,14 +82,14 @@ public sealed class MetalImagesTests {
     [MemberData(nameof(SampledFormats))]
     public Task AGraphiteOpenWrapsASampledTextureAndReadsBackOneItCannotSample(MTLPixelFormat format, int texel)
         => RhinoHost.RunAsync(RhinoHost.Native((
-            from encoder in PassEncoder.Default
+            from renderer in MetalRenderer.Default
             from shared in IO.lift(static () => GraphiteDevice.Shared)
             from size in IO.lift(static () => Imaging.Pixels.PixelExtent.Validated(29, 17))
             let device = new PaintDevice.Graphite(shared.Recorder)
             let shape = new TextureShape(size, format, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite)
             let texels = Enumerable.Range(0, texel * size.Width * size.Height).Select(static at => byte.CreateTruncating(at)).ToArray()
-            from sampled in use(() => Private(encoder, shape, texels))
-            from written in use(() => Private(encoder, shape with { Usage = MTLTextureUsage.ShaderWrite }, texels))
+            from sampled in use(() => Private(renderer, shape, texels))
+            from written in use(() => Private(renderer, shape with { Usage = MTLTextureUsage.ShaderWrite }, texels))
             from wrapping in use(IO.lift(() => MetalImages.Backed(sampled)))
             from reading in use(IO.lift(() => MetalImages.Backed(written)))
             from wrapped in use(IO.lift(() => Assert.IsType<ImageSource.Backed>(wrapping).Open(device)))
@@ -103,16 +104,17 @@ public sealed class MetalImagesTests {
     [Fact]
     public Task AFormatWithoutASkiaEncodingIsRefusedBeforeAnyRead()
         => RhinoHost.RunAsync(RhinoHost.Native((
-            from encoder in PassEncoder.Default
+            from renderer in MetalRenderer.Default
             from size in IO.lift(Imaging.Pixels.PixelExtent.Validated(8, 8))
             let shape = new TextureShape(size, MTLPixelFormat.R32Float, MTLTextureUsage.ShaderRead)
-            from depth in use(IO.lift(encoder.Textures.Leased(shape)))
+            from depth in use(IO.lift(renderer.Textures.Leased(shape)))
             select Expect.FailedReason(MetalImages.Backed(depth), RhinoReason.Unsupported)).Bracket()));
 
-    private static TextureLease Private(PassEncoder encoder, TextureShape shape, byte[] texels) {
-        using TextureLease upload = encoder.Textures.Leased(shape with { Usage = MTLTextureUsage.ShaderRead }, texels, texels.Length / shape.Extent.Height).ThrowIfFail();
-        TextureLease target = encoder.Textures.Leased(shape).ThrowIfFail();
-        using IMTLCommandBuffer commands = Assert.IsType<IMTLCommandBuffer>(encoder.Queue.CommandBuffer(), exactMatch: false);
+    private static TextureLease Private(MetalRenderer renderer, TextureShape shape, byte[] texels) {
+        using TextureLease upload = renderer.Textures.Leased(shape with { Usage = MTLTextureUsage.ShaderRead },
+            new ReadOnlySpan2D<byte>(texels, shape.Extent.Height, texels.Length / shape.Extent.Height)).ThrowIfFail();
+        TextureLease target = renderer.Textures.Leased(shape).ThrowIfFail();
+        using IMTLCommandBuffer commands = Assert.IsType<IMTLCommandBuffer>(renderer.Queue.CommandBuffer(), exactMatch: false);
         using IMTLBlitCommandEncoder blit = Assert.IsType<IMTLBlitCommandEncoder>(commands.BlitCommandEncoder, exactMatch: false);
         MTLRegion region = MTLRegion.Create2D(0, 0, shape.Extent.Width, shape.Extent.Height);
         blit.CopyFromTexture(upload.Texture, 0, 0, region.Origin, region.Size, target.Texture, 0, 0, region.Origin);

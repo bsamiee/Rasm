@@ -16,9 +16,9 @@ from rasm.materials.exchange.imports.operations import FRAME_AXES, Opinion, Port
 from rasm.materials.exchange.usd_shaders import authored_layer, color_space, color_space_name, MATERIAL_TERMINALS, materialx_declaration, shader_definition, value_producer, written_by_blender
 from rasm.nodes.expressions.terms import math
 from rasm.records.faults import Outcome
-from rasm.records.trees import reached
+from rasm.records.traversal import reachable
 from rasm.textures.errors import MaterialXError
-from rasm.textures.materialx.documents import materialx_document
+from rasm.textures.materialx.documents import read_document
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -61,7 +61,7 @@ def material_plans(definitions: Definitions, /) -> Callable[[object], Outcome[Ma
 def network_values(definitions: Definitions, /) -> Callable[[object], PortValue]:
     """Returns a reader of shader outputs that translates each output of the stage once."""
     registry = sdr.Registry()
-    document, charts = cache(materialx_document), cache(mesh_charts)
+    document, charts = cache(read_document), cache(mesh_charts)
 
     @cache
     def opinion(attr: object, /) -> Opinion:
@@ -104,7 +104,7 @@ def network_values(definitions: Definitions, /) -> Callable[[object], PortValue]
 
     def resolve(root: object, /) -> PortValue:
         try:
-            *_, value = map(translated, TopologicalSorter({attr: dependencies(attr) for attr in reached((root,), dependencies)}).static_order())
+            *_, value = map(translated, TopologicalSorter({attr: dependencies(attr) for attr in reachable((root,), dependencies)}).static_order())
         except CycleError as cause:
             raise MaterialXError("cyclic MaterialX graph", tuple(map(usd.Attribute.GetPath, cause.args[1]))) from cause
         return value

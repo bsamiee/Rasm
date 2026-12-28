@@ -4,9 +4,9 @@ from collections.abc import Callable
 
 from expression import Error, Ok, option, Some
 from MaterialX.PyMaterialXCore import Document, Input, InterfaceElement, Node, NodeDef, NodeGraph, Output, PortElement
+from rasm.textures.errors import MaterialXError
 
 from rasm.records.faults import Outcome
-from rasm.textures.errors import MaterialXError
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

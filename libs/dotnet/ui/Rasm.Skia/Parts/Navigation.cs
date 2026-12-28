@@ -1,12 +1,11 @@
 using System.Globalization;
 using System.Numerics;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
@@ -23,7 +22,7 @@ public closed partial record Part {
         public bool Boxed { get; init; }
         public (float Least, float Most) Magnification { get; init; } = (0f, float.PositiveInfinity);
         public Option<Vector2> Natural { get; init; }
-        public Factor Notch { get; init; } = new(1.2f);
+        public Factor Notch { get; init; } = Factor.Create(1.2f);
 
         private bool CanMove => Plane.Settable && Plane.Value.Exists(plane => !Movable(plane).IsEmpty);
 
@@ -52,7 +51,7 @@ public closed partial record Part {
                         Behavior = Behavior.None with { Part = control.Part },
                         Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = control.Label },
                     })) {
-                    Style = new(StyleRole.Hud),
+                    Style = StyleRole.Hud,
                     Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Label = words.Write(culture, "Zoom"), Orientation = PhysicalAxis.Horizontal },
                 };
 
@@ -63,7 +62,7 @@ public closed partial record Part {
         public View Overview(params Seq<View> content)
             => (Plane.Default || Plane.Value).Match(
                 Some: rest => (View)new View.Plotted(rest, content.Add(new Brush(Selection).Drawn(rest)).Map(node => new Pinned(rest.Center, node))) {
-                    Style = new(StyleRole.Well),
+                    Style = StyleRole.Well,
                     BoxSizing = BoxSizing.Content with { Aspect = rest.Proportion },
                 },
                 None: static () => new View.Layers());
@@ -221,7 +220,7 @@ public closed partial record Part {
 
         private PlotPlane Rest(PlotPlane current) => Plane.Default.IfNone(current);
 
-        private static float Extent(HitTarget aim) => aim.Owner.Layout.Styled(StyleRole.Handle)[StyleLength.Extent];
+        private static float Extent(HitTarget aim) => aim.Owner.Layout.Styled(StyleRole.Handle)[LengthProperty.Extent];
 
         private Option<(double Least, double Most, Option<AxisRange> Bounds)> Room(PlotPlane start, (PhysicalAxis Along, Axis Axis) held)
             => from rest in Rest(start).Dimension(held.Along)

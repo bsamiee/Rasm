@@ -1,14 +1,13 @@
 using Darkroom.Pictures;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
+using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
-using Rasm.Skia;
 using SkiaSharp;
 
 namespace Darkroom.Grading;
@@ -19,12 +18,12 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
     private static readonly SKMatrix s_tilt = new(0.745f, -0.4f, 0f, 0.152f, 0.335f, 0f, 0.018f, -0.052f, 1f);
     private static readonly StyleRole s_edge = new(StyleRole.Card);
     private static readonly StyleSheet s_plate = new([(s_edge, ViewStyle.Unpainted with {
-        Strokes = Seq(new Stroke(DarkroomInterface.Inked(Fraction.Create(0.36f)))),
-        Lengths = [(StyleLength.Stroke, new Metric.Stems(1f))],
+        Strokes = Seq(new Stroke(PanelInterface.Inked(Fraction.Create(0.36f)))),
+        Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1f })],
         States = [
             (StyleState.Hovered, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Ink(Ink.Strong))) }),
-            (StyleState.Chosen, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Hue(PaletteHue.Mark))),
-                Lengths = [(StyleLength.Stroke, new Metric.Stems(2f))] }),
+            (StyleState.Chosen, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Hue(HueRole.Mark))),
+                Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 2f })] }),
         ],
     })]);
 
@@ -33,10 +32,10 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
     public override View Drawn(Context context)
         => Picture.Map(picture => {
             float gap = context.Theme.Points(Gap.Inset);
-            float cap = context.Theme.Points(new Metric.Controls(7f));
+            float cap = context.Theme.Points(new StyleLength { Controls = 7f });
             float alongside = context.Width * 0.47f - gap;
             View caption = Caption.Stretched(PhysicalAxis.Horizontal);
-            return alongside >= context.Theme.Points(new Metric.Controls(2.75f))
+            return alongside >= context.Theme.Points(new StyleLength { Controls = 2.75f })
                 ? new Flex(PhysicalAxis.Horizontal, caption, Sized(picture, float.Min(alongside, cap))) { Gap = Gap.Inset, Align = UnitPoint.Center }
                 : new Flex(PhysicalAxis.Vertical, caption, Sized(picture, float.Min(context.Width, cap))) { Gap = Gap.Inner };
         }).Map(static row => row.Stretched(PhysicalAxis.Horizontal)).IfNone(() => Caption.Stretched(PhysicalAxis.Horizontal));
@@ -60,13 +59,13 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
     }
 }
 
-internal sealed record Film(DarkroomState Room, Effect Effect, bool Emphasized) : View.Component {
+internal sealed record Film(Workspace Room, Effect Effect, bool Emphasized) : View.Component {
     public override View Drawn(Context context) => new LivePicture(Pictured(Room, Effect, Emphasized, light: !context.Theme.Dark)) {
         Rules = ImageRules.Default with { Fit = ImageFit.Contain },
     }.Grown();
 
-    internal static ItemPicture.Live Pictured(DarkroomState room, Effect effect, bool emphasized, bool light)
-        => new((room.Picture.SourceId, room.Picture.Revision, room.Stack, effect.Id, emphasized, light),
-            extent => RenderPicture.Film(PictureCache.Of(room.Document), room, effect with { On = true }, DarkroomWords.FilmGain(emphasized), light, extent)
+    internal static ItemPicture.Live Pictured(Workspace workspace, Effect effect, bool emphasized, bool light)
+        => new((workspace.Picture.SourceId, workspace.Picture.Revision, workspace.Stack, effect.Id, emphasized, light),
+            extent => RenderPicture.Film(PictureCache.Of(workspace.Document), workspace, effect with { On = true }, Wording.FilmGain(emphasized), light, extent)
                 .Map(static produced => produced.Image));
 }

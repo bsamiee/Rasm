@@ -17,20 +17,23 @@
         <PackageReference Include="NodaTime" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="QuikGraph" />
+        <PackageReference Include="RectangleBinPack.CSharp" />
         <PackageReference Include="SuperLinq" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
-        <ProjectReference Include="../../mathematics/Rasm.Geometry/Rasm.Geometry.csproj" />
+        <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
+        <ProjectReference Include="../../geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
+        <ProjectReference Include="../../geometry/Rasm.Geometry.Statics/Rasm.Geometry.Statics.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
-        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeSources)modeling/**/*.h;$(NativeSources)session/interface.h"
+        <BindingHeader Include="$(NativeSources)modeling/**/*.h;$(NativeSources)session.h"
             MethodClassName="ModelingNative" Using="Rasm.RhinoCommon.Documents" />
     </ItemGroup>
 </Project>

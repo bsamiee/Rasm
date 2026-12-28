@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Description>Curves and their crossings, splines, control nets and scalar fields</Description>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Packages">
+        <PackageReference Include="HyperJet" />
+        <PackageReference Include="MathNet.Numerics" />
+    </ItemGroup>
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../../../../libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
+    </ItemGroup>
+</Project>

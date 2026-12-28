@@ -58,7 +58,7 @@ const notices = Layer.effectDiscard(
             Stream.mapEffect(
                 Effect.fnUntraced(function* ({ event, before, after }) {
                     const { instance, change } = event;
-                    const live = (yield* client.instances.get).get(instance);
+                    const live = Option.flatMap(yield* Effect.option(client.instances.get), (listed) => listed.get(instance));
                     const applicationBefore = HashMap.get(before.applications, instance);
                     const applicationAfter = HashMap.get(after.applications, instance);
                     const unresponsiveSince = Option.flatMap(applicationBefore, Struct.get('unresponsive'));

@@ -22,7 +22,7 @@ from rasm.rasters.files.buffers import applied, rgba, unassociated
 from rasm.rasters.files.images import display_pixels, headers, opened, read_pixels
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import completed, Fault, Outcome, Reason
-from rasm.textures.materialx.documents import materialx_filename
+from rasm.textures.materialx.documents import resolved_filename
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -126,7 +126,7 @@ def expand_graph(source: Document, library: Document, context: GenContext, paths
         if port.getType() == FILENAME_TYPE_STRING and port.getValueString():
             port.setSourceUri(port.getActiveSourceUri())
             port.setColorSpace(port.getActiveColorSpace())
-            port.setValueString(materialx_filename(port, paths, tile=tile))
+            port.setValueString(resolved_filename(port, paths, tile=tile))
             port.setFilePrefix("")
         if port.isColorType() and port.hasValueString():
             port.setColorSpace(port.getActiveColorSpace())
@@ -268,4 +268,4 @@ def linearize_literals(nodes: Iterable[Node], config: PyOpenColorIO.Config, work
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["reachable_nodes", "read_texture"]
+__all__ = ()

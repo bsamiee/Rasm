@@ -241,7 +241,7 @@ extension ActionStep.Planner {
                 case let next? where abs(goal - next) < abs(goal - state.value): (next, nil)
                 default: (state.value, .success(planned(.answered(expected))))
                 }
-            } catch { return (state.value, .success(planned(.answered(expected), [.accessibility(AutomationError(error))]))) }
+            } catch { return (state.value, .success(planned(.answered(expected), observationFailure: AutomationError(error)))) }
         }
         return try await steps.compactMap(\.stop).first { _ in true }?.get() ?? planned(.answered(expected))
     }
@@ -295,8 +295,8 @@ extension ActionStep.Planner {
         } catch { throw AutomationError(error) }
         let observed = await Result { () async throws(AccessibilityError) in try await element.access(priority: .high) { raw throws(AccessibilityError) in try element.currentSelection(on: raw) } }
         switch (observed, text) {
-        case (.failure(let error), _): return planned(.proven(.unanswered), [.accessibility(AutomationError(error))])
-        case (.success((let selected, let position)), _) where selected != sought || expected.map({ position?.range != $0 }) == true: return planned(.proven(.unanswered), [.accessibility(unmatched)])
+        case (.failure(let error), _): return planned(.proven(.unanswered), observationFailure: AutomationError(error))
+        case (.success((let selected, let position)), _) where selected != sought || expected.map({ position?.range != $0 }) == true: return planned(.proven(.unanswered), observationFailure: unmatched)
         case (.success, nil): return planned(.proven(.value))
         case (.success((_, let position?)), let inserted?):
             let span = NSRange(position.range)
@@ -304,9 +304,9 @@ extension ActionStep.Planner {
             return switch value {
             case _ where position.range.upperBound <= value.utf16.count && (value as NSString).substring(with: span) == sought: try await replaceSelection(with: inserted, at: selection, in: value)
             case "": try await replaceSelected(inserted, matching: selection, readBack: .change)
-            default: planned(.proven(.unanswered), [.accessibility(unmatched)])
+            default: planned(.proven(.unanswered), observationFailure: unmatched)
             }
-        case (.success((_, nil)), .some): return planned(.proven(.unanswered), [.accessibility(.readBack(nil))])
+        case (.success((_, nil)), .some): return planned(.proven(.unanswered), observationFailure: .readBack(nil))
         }
     }
 
@@ -349,8 +349,8 @@ extension ActionStep.Planner {
     private func confirmedSelection(_ selection: ActionStep.Selection, proof: ActionStep.StepOutcome.Proof = .value) async -> ActionStep.PlannedStep {
         switch await Result(catching: { () async throws(AccessibilityError) in try await element.selectionMatches(selection) }) {
         case .success(true): planned(.proven(proof))
-        case .success(false): planned(.proven(.unanswered), [.accessibility(.readBack(nil))])
-        case .failure(let error): planned(.proven(.unanswered), [.accessibility(AutomationError(error))])
+        case .success(false): planned(.proven(.unanswered), observationFailure: .readBack(nil))
+        case .failure(let error): planned(.proven(.unanswered), observationFailure: AutomationError(error))
         }
     }
 
@@ -379,7 +379,7 @@ extension ActionStep.Planner {
             }
         }
         return switch write {
-        case .success(nil): planned(.proven(.unanswered), [.accessibility(.readBack(nil))])
+        case .success(nil): planned(.proven(.unanswered), observationFailure: .readBack(nil))
         case .success(.success?) where readBack.change != nil: planned(.answered(.posting))
         case .success(.success?): planned(.answered(readBack))
         case .success(.failure(let error)?) where error.unsupportedWrite:
@@ -389,7 +389,7 @@ extension ActionStep.Planner {
             case .change: planned(.proven(.unanswered), [.accessibility(.unansweredMayHaveRun)])
             default: planned(.uncertain(readBack))
             }
-        case .failure(let error): planned(.proven(.unanswered), [.accessibility(AutomationError(error))])
+        case .failure(let error): planned(.proven(.unanswered), observationFailure: AutomationError(error))
         case .success(.failure(let error)?): throw AutomationError(error)
         }
     }

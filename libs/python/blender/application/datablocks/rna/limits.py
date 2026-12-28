@@ -8,7 +8,7 @@ from expression import Ok
 import numpy
 from numpy.typing import NDArray
 
-from rasm.datablocks.rna.paths import Native
+from rasm.datablocks.rna.structs import RnaOwner
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -18,7 +18,7 @@ PATH_SUBTYPES: Final = frozenset({"FILE_PATH", "DIR_PATH", "FILE_NAME"})
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def float_bounds(owner: Native, prop: bpy.types.FloatProperty, /) -> tuple[float, float]:
+def float_bounds(owner: RnaOwner, prop: bpy.types.FloatProperty, /) -> tuple[float, float]:
     """Uses socket storage limits for standard inputs and declared bounds for group inputs."""
     match owner, prop.identifier:
         case bpy.types.NodeSocketStandard(type="VALUE"), "default_value":
@@ -31,7 +31,7 @@ def float_bounds(owner: Native, prop: bpy.types.FloatProperty, /) -> tuple[float
 
 
 @numpy.errstate(over="ignore")
-def quantized_floats(prop: bpy.types.FloatProperty, value: float | tuple[float, ...] | NDArray[numpy.float64], *, limits: tuple[float, float] | None = None) -> Outcome[NDArray[numpy.float32]]:
+def storable_floats(prop: bpy.types.FloatProperty, value: float | tuple[float, ...] | NDArray[numpy.float64], *, limits: tuple[float, float] | None = None) -> Outcome[NDArray[numpy.float32]]:
     """Returns float32 storage, with a fault outside the supplied or declared bounds."""
     low, high = (prop.hard_min, prop.hard_max) if limits is None else limits
     return Ok(numpy.asarray(value, dtype=numpy.float32)).filter_with(
@@ -53,4 +53,4 @@ def storable_text[T: str | bytes](prop: bpy.types.StringProperty, value: T) -> O
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["float_bounds", "quantized_floats", "storable_text"]
+__all__ = ["float_bounds", "storable_floats", "storable_text"]

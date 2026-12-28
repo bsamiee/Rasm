@@ -1,5 +1,6 @@
 internal import Darwin
 internal import EffectsLayout
+public import Imaging
 @unsafe @preconcurrency public import Metal
 public import ReconstructionLayout
 public import Rendering

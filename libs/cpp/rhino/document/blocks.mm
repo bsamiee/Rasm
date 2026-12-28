@@ -15,15 +15,15 @@
 #include <vector>
 
 #include "documents.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/buffers.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
-#include "rhino/values/pixels.hpp"
-#include "rhino/values/text.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/buffers.h"
+#include "rhino/errors.h"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
+#include "rhino/pixels.h"
+#include "rhino/pixels.hpp"
+#include "rhino/text.hpp"
 
 namespace rhino::document {
 

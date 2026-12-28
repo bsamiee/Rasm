@@ -1,0 +1,32 @@
+internal import CoreGraphics
+internal import CoreImage
+internal import CustomDump
+internal import Fixtures
+internal import Foundation
+internal import Imaging
+internal import Rendering
+internal import TestSupport
+internal import Testing
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+struct ImageUpscalerTests {
+    @Test func aFactorTheSystemDoesNotOfferIsRefused() { #expect(throws: RenderingError.unmet(.parameters)) { _ = try ImageUpscaler(factor: 1) } }
+
+    @Test(.gpu, .enabled(if: !ImageUpscaler.factors.isEmpty)) func aWidePictureIsEnlargedInTilesWithoutASeam() async throws {
+        let factor = try #require(ImageUpscaler.factors.min())
+        let upscaler = try ImageUpscaler(factor: factor)
+        switch try upscaler.model {
+        case .ready: ()
+        case .missing, .downloading: try Test.cancel("The model of the upscaler is not on this machine")
+        }
+        let picture = Raster<SIMD4<UInt8>>(width: 2_400, height: 256) { x, y in
+            let level = UInt8(128 + 100 * sin(2 * .pi * Double(x + y) / 300))
+            return SIMD4(level, level, level, 255)
+        }
+        let enlarged = try await upscaler.upscale(CIImage(cgImage: picture.image()))
+        expectNoDifference(enlarged.extent.size, CGSize(width: picture.width * factor, height: picture.height * factor))
+        let reduced = try await RasterRevision(enlarged).preview(maximumPixelDimension: picture.width)
+        try Raster(reduced).expect(matches: picture, within: 16)
+    }
+}

@@ -21,35 +21,18 @@
 #include <vector>
 
 #include "displays.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/enumerations.hpp"
-#include "rhino/values/errors.h"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/geometry.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/identities.hpp"
-#include "rhino/values/pixels.h"
-#include "rhino/values/pixels.hpp"
-#include "rhino/values/threads.hpp"
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-namespace rhino::viewport {
-
-namespace {
-
-constexpr auto pixel_formats = values::Correspondence{
-    values::Row{.encoded = rhino_pixel_format_rgba32f, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA32F},
-    values::Row{.encoded = rhino_pixel_format_rgba16f, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA16F},
-    values::Row{.encoded = rhino_pixel_format_rgba8, .decoded = CRhinoDisplayEngine::PixelFormat::RGBA8},
-    values::Row{.encoded = rhino_pixel_format_bgra8, .decoded = CRhinoDisplayEngine::PixelFormat::BGRA8}
-};
-
-}
-
-}
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/enumerations.hpp"
+#include "rhino/errors.h"
+#include "rhino/errors.hpp"
+#include "rhino/geometry.h"
+#include "rhino/geometry.hpp"
+#include "rhino/identities.h"
+#include "rhino/identities.hpp"
+#include "rhino/pixels.h"
+#include "rhino/pixels.hpp"
+#include "rhino/threads.hpp"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -108,43 +91,26 @@ namespace rhino::viewport {
 
 namespace {
 
-constexpr auto bytes_per_pixel(CRhinoDisplayEngine::PixelFormat format) noexcept -> std::expected<std::size_t, values::Rhino_error> {
-    using enum CRhinoDisplayEngine::PixelFormat;
-    switch (format) {
-    case RGBA32F:
-        return sizeof(std::array<float, 4>);
-    case RGBA16F:
-        return sizeof(std::array<std::uint16_t, 4>);
-    case RGBA8:
-    case BGRA8:
-        return sizeof(std::uint32_t);
-    }
-    return std::unexpected{values::Rhino_error::unsupported};
-}
-
 auto bitmap_of(const rhino_pixels& pixels) -> std::expected<Drawing, values::Rhino_error> {
-    return pixel_formats.decode(pixels.format).and_then([&](CRhinoDisplayEngine::PixelFormat format) {
-        return values::build_from(
-            [&](std::span<const std::byte> bytes, std::size_t bpp) {
-                const auto row = static_cast<std::size_t>(pixels.region.width) * bpp;
-                const auto stride = pixels.stride == 0U ? row : pixels.stride;
-                const bool laid = pixels.region.width > 0 && pixels.region.height > 0 && std::in_range<int>(stride) && stride >= row && stride % bpp == 0U
-                                  && bytes.size() == stride * static_cast<std::size_t>(pixels.region.height);
-                return values::require(pixels.pixel_size == bpp, values::Rhino_error::mismatched).and_then([laid] { return values::require(laid, values::Rhino_error::invalid); }).transform([&] {
-                    return Drawing{Bitmap{
-                        .pixels = bytes | std::ranges::to<std::vector>(),
-                        .pixel_size = bpp,
-                        .format = format,
-                        .width = pixels.region.width,
-                        .height = pixels.region.height,
-                        .row_stride = static_cast<int>(stride),
-                        .bottom_up = pixels.bottom_up
-                    }};
-                });
-            },
-            values::bytes_of(pixels.data, pixels.length),
-            bytes_per_pixel(format));
-    });
+    return values::build_from(
+        [&](const values::Pixel_layout& layout, std::span<const std::byte> bytes) {
+            const auto row = static_cast<std::size_t>(pixels.region.width) * layout.bytes;
+            const auto stride = pixels.stride == 0U ? row : pixels.stride;
+            const bool laid = pixels.region.width > 0 && pixels.region.height > 0 && std::in_range<int>(stride) && stride >= row && stride % layout.bytes == 0U
+                              && bytes.size() == stride * static_cast<std::size_t>(pixels.region.height);
+            return values::require(pixels.pixel_size == layout.bytes, values::Rhino_error::mismatched).and_then([laid] { return values::require(laid, values::Rhino_error::invalid); }).transform([&] {
+                return Drawing{Bitmap{
+                    .pixels = bytes | std::ranges::to<std::vector>(),
+                    .format = pixels.format,
+                    .width = pixels.region.width,
+                    .height = pixels.region.height,
+                    .row_stride = static_cast<int>(stride),
+                    .bottom_up = pixels.bottom_up
+                }};
+            });
+        },
+        values::layout_of(pixels.format),
+        values::bytes_of(pixels.data, pixels.length));
 }
 
 auto draw(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rhino_region& destination, std::optional<int> border = std::nullopt) -> std::expected<void, values::Rhino_error> {
@@ -152,40 +118,44 @@ auto draw(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rhino_region& d
     const int slice = (std::min(bitmap.width, bitmap.height) - 1) / 2;
     return values::all(values::require(width > 0 && height > 0 && (!border || slice > 0), values::Rhino_error::invalid),
         values::require(std::in_range<int>(std::int64_t{left} + width) && std::in_range<int>(std::int64_t{top} + height), values::Rhino_error::out_of_range))
-        .and_then([&] { return values::present(pipeline.Engine(), values::Rhino_error::declined); })
-        .and_then([&](CRhinoDisplayEngine& engine) {
-            const auto paint = [&](rhino_region source, rhino_region target, CRhinoCacheHandle& cache) {
-                const auto y = bitmap.bottom_up ? bitmap.height - source.y - source.height : source.y;
-                const auto offset = static_cast<std::size_t>(y) * static_cast<std::size_t>(bitmap.row_stride) + static_cast<std::size_t>(source.x) * bitmap.pixel_size;
-                return values::require(target.width == 0 || target.height == 0
-                                           || engine.DrawBitmap(std::span{bitmap.pixels}.subspan(offset).data(),
-                                               source.width,
-                                               source.height,
-                                               bitmap.format,
-                                               target.x,
-                                               target.y,
-                                               target.width,
-                                               target.height,
-                                               bitmap.row_stride,
-                                               bitmap.bottom_up,
-                                               &cache),
-                    values::Rhino_error::declined);
-            };
-            const rhino_region full{.x = 0, .y = 0, .width = bitmap.width, .height = bitmap.height};
-            const auto framed = [&](int edge) {
-                const auto cuts = [](int origin, int length, int inset) static { return std::array{origin, origin + inset, origin + length - inset, origin + length}; };
-                const auto tiles = [&](rhino_region area, int inset) {
-                    const auto x = cuts(area.x, area.width, inset);
-                    const auto y = cuts(area.y, area.height, inset);
-                    return std::views::indices(bitmap.slices.size()) | std::views::transform([x, y](std::size_t index) {
-                        const auto column = index % (x.size() - 1U);
-                        const auto row = index / (x.size() - 1U);
-                        return rhino_region{.x = x[column], .y = y[row], .width = x[column + 1U] - x[column], .height = y[row + 1U] - y[row]};
-                    });
-                };
-                return values::each(std::views::zip(tiles(full, slice), tiles(destination, edge), bitmap.slices), [&](auto tile) { return std::apply(paint, tile); });
-            };
-            return border ? framed(std::clamp(*border, 0, std::min(width, height) / 2)) : paint(full, destination, bitmap.cache);
+        .and_then([&] {
+            return values::build_from(
+                [&](CRhinoDisplayEngine& engine, const values::Pixel_layout& layout) {
+                    const auto paint = [&](rhino_region source, rhino_region target, CRhinoCacheHandle& cache) {
+                        const auto y = bitmap.bottom_up ? bitmap.height - source.y - source.height : source.y;
+                        const auto offset = static_cast<std::size_t>(y) * static_cast<std::size_t>(bitmap.row_stride) + static_cast<std::size_t>(source.x) * layout.bytes;
+                        return values::require(target.width == 0 || target.height == 0
+                                                   || engine.DrawBitmap(std::span{bitmap.pixels}.subspan(offset).data(),
+                                                       source.width,
+                                                       source.height,
+                                                       layout.engine,
+                                                       target.x,
+                                                       target.y,
+                                                       target.width,
+                                                       target.height,
+                                                       bitmap.row_stride,
+                                                       bitmap.bottom_up,
+                                                       &cache),
+                            values::Rhino_error::declined);
+                    };
+                    const rhino_region full{.x = 0, .y = 0, .width = bitmap.width, .height = bitmap.height};
+                    const auto framed = [&](int edge) {
+                        const auto cuts = [](int origin, int length, int inset) static { return std::array{origin, origin + inset, origin + length - inset, origin + length}; };
+                        const auto tiles = [&](rhino_region area, int inset) {
+                            const auto x = cuts(area.x, area.width, inset);
+                            const auto y = cuts(area.y, area.height, inset);
+                            return std::views::indices(bitmap.slices.size()) | std::views::transform([x, y](std::size_t index) {
+                                const auto column = index % (x.size() - 1U);
+                                const auto row = index / (x.size() - 1U);
+                                return rhino_region{.x = x[column], .y = y[row], .width = x[column + 1U] - x[column], .height = y[row + 1U] - y[row]};
+                            });
+                        };
+                        return values::each(std::views::zip(tiles(full, slice), tiles(destination, edge), bitmap.slices), [&](auto tile) { return std::apply(paint, tile); });
+                    };
+                    return border ? framed(std::clamp(*border, 0, std::min(width, height) / 2)) : paint(full, destination, bitmap.cache);
+                },
+                values::present(pipeline.Engine(), values::Rhino_error::declined),
+                values::layout_of(bitmap.format));
         });
 }
 
@@ -249,15 +219,15 @@ auto gradient_of(const rhino_path_gradient& gradient) -> std::expected<Path::Fil
 }
 
 auto image_of(Bitmap& bitmap) -> std::expected<std::unique_ptr<CRhinoDib>, values::Rhino_error> {
-    return values::require(bitmap.pixel_size == sizeof(std::uint32_t), values::Rhino_error::unsupported)
-        .and_then([&] { return values::present(pixel_formats.encode(bitmap.format), values::Rhino_error::unsupported); })
-        .and_then([&](rhino_pixel_format format) {
+    return values::layout_of(bitmap.format)
+        .and_then([](const values::Pixel_layout& layout) static { return values::require(layout.bytes == sizeof(std::uint32_t), values::Rhino_error::unsupported); })
+        .and_then([&] {
             const rhino_pixels source{
                 .data = bitmap.pixels.data(),
                 .length = bitmap.pixels.size(),
                 .stride = static_cast<std::size_t>(bitmap.row_stride),
                 .region = {.x = 0, .y = 0, .width = bitmap.width, .height = bitmap.height},
-                .format = format,
+                .format = bitmap.format,
                 .pixel_size = sizeof(std::uint32_t),
                 .bottom_up = bitmap.bottom_up,
                 .reserved = {}

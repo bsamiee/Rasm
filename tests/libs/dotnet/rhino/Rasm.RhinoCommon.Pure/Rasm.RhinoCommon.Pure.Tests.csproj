@@ -10,7 +10,6 @@
 
     <ItemGroup Label="Packages">
         <PackageReference Include="CsCheck" />
-        <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="UnitsNet" />
@@ -18,10 +17,11 @@
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
-        <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 </Project>

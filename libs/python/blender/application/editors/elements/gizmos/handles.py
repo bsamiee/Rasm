@@ -8,13 +8,13 @@ from expression import Ok, Option, Some
 import mathutils
 
 from rasm.addons.commands.placements import Placement
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.operators import Operation, Setting
-from rasm.datablocks.rna.paths import rna_definition
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.operators import OperatorFunction, OperatorValue
+from rasm.datablocks.rna.structs import rna_definition
 from rasm.datablocks.rna.values import assign
 from rasm.editors.elements.gizmos.groups import Gizmo, OperatorSlots
 from rasm.editors.elements.gizmos.targets import TargetHandler
-from rasm.editors.resources.theme import display_color
+from rasm.editors.theme import display_color
 from rasm.records.faults import accumulated, Fault, Outcome
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -37,7 +37,7 @@ def point_handle[S](
 def transform_handles[S](frame: Callable[[S], Outcome[Option[mathutils.Matrix]]], *, size: float = 1.0) -> tuple[Gizmo[S], ...]:
     """Native axial translate, rotate, and scale handles about an orthonormal world-space frame."""
 
-    def part(axis: int, kind: str, operator: Operation, settings: Mapping[str, Setting], style: Mapping[str, object]) -> Gizmo[S]:
+    def part(axis: int, kind: str, operator: OperatorFunction, settings: Mapping[str, OperatorValue], style: Mapping[str, object]) -> Gizmo[S]:
         forward = mathutils.Vector(tuple(float(index == axis) for index in range(3)))
         facing = forward.to_track_quat("Z", "Y")
 
@@ -51,7 +51,7 @@ def transform_handles[S](frame: Callable[[S], Outcome[Option[mathutils.Matrix]]]
             def configure(matrix: mathutils.Matrix) -> Outcome[None]:
                 native = operators[0]
                 return accumulated(
-                    assign(native, member, value).map_error(lambda error: Fault.of(HostReason.REFUSED, operator, error, member=member))
+                    assign(native, member, value).map_error(lambda error: Fault.of(BlenderReason.REFUSED, operator, error, member=member))
                     for member, value in (
                         ("orient_matrix", matrix.to_quaternion().to_matrix()),
                         *((("center_override", matrix.translation),) if "center_override" in rna_definition(native).properties else ()),

@@ -3,18 +3,17 @@ using Darkroom.Cameras;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using NodaTime;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.PlugIns;
-using Rasm.RhinoCommon.Render.Sessions;
-using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.UI;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
 using Rasm.Storage.Serialization;
@@ -49,7 +48,7 @@ internal closed record RunAct {
 internal static partial class QueueRun {
     private const string JobVariable = "RENDER_JOB";
 
-    private static IO<QueueSettings> Settings => DarkroomSettings.Stored.Read.Map(static settings => settings.Queue);
+    private static IO<QueueSettings> Settings => PlugInSettings.Stored.Read.Map(static settings => settings.Queue);
 
     private static IO<Instant> Clock => IO.lift(static () => DarkroomPlugIn.Now);
 
@@ -58,7 +57,7 @@ internal static partial class QueueRun {
     public static ReadModel<RunReading> Reading { get; } = new(QueueInspection.Changed, static doc => Read(doc, review: true)) {
         AllDocuments = QueueStore.Changed + RenderJob.Changed
             + KeptFrames.Changed.Signal()
-            + HostEvent.Of(DarkroomSettings.Stored.State.Changed)
+            + HostEvent.Of(PlugInSettings.Stored.State.Changed)
             + RenderingEvent.Events.Of<RenderingEvent.EngineStateChanged>().Signal(),
     };
 
@@ -119,7 +118,7 @@ internal static partial class QueueRun {
             let canPredict = local.Exists(static execution => execution.Open && !execution.Paused)
                 && !render.Exists(static state => state.Status is RenderStatus.Paused) && progress.DeliveringAt.IsNone
             select activeView.Filter(_ => alive).Map(active => new OtherRunSummary(open.Map(static doc => doc.RuntimeSerialNumber),
-                name.IfNone(() => DarkroomWords.Write(LocalText.Culture, "Night.OtherRhino")), active, estimate.Completed, estimate.Total,
+                name.IfNone(() => Wording.Write(LocalText.Culture, "Night.OtherRhino")), active, estimate.Completed, estimate.Total,
                 estimate.Prediction.Filter(_ => canPredict).Map(static prediction => prediction.Finish))))
             .Map(static rows => rows.Somes().Head);
 
@@ -138,7 +137,7 @@ internal static partial class QueueRun {
             RunAct.Patch patch => RenderPreview.Repair(doc, patch.Entry, patch.Source, patch.Region),
             RunAct.Start start => RenderQueue.Read(doc).Bind(queue => Started(doc, queue, start.Target)),
             RunAct.Resume => Read(doc).Bind(reading => IO.lift(reading.Work.Filter(_ => reading.CanResume)
-                .ToFin(Fault.Of(DarkroomReason.Missing, act))).Bind(item => QueueWorker.Resume(item.Id, item.Partition, reading.Settings))),
+                .ToFin(Fault.Of(FinishingReason.Missing, act))).Bind(item => QueueWorker.Resume(item.Id, item.Partition, reading.Settings))),
             RunAct.Retry retry => Retried(doc, retry.Entry),
             RunAct.Pause or RunAct.Continue or RunAct.Stop => Controlled(),
         };
@@ -168,8 +167,8 @@ internal static partial class QueueRun {
     public static IO<Unit> ActivateOther(uint documentSerial)
         => from doc in IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(documentSerial), subject: documentSerial)).OnMainThread
            from focused in IO.lift(() => RhinoApp.SetFocusToMainWindow(doc)).OnMainThread
-           from panel in DarkroomPanel.Interface.Show(doc, expand: true)
-           from selected in panel.Session.Show(state => state with { Layout = state.Layout with { Tool = DarkroomInterface.Views } })
+           from panel in FinishingPanel.Interface.Show(doc, expand: true)
+           from selected in panel.Session.Show(state => state with { Layout = state.Layout with { Tool = PanelInterface.Views } })
            select unit;
 
     private static IO<Option<RenderSession>> Current(RhinoDoc doc, Option<WorkItem<QueueJob, QueueProgress>> leased, Option<QueueWorker> local)
@@ -180,19 +179,19 @@ internal static partial class QueueRun {
 
     private static IO<Unit> Retried(RhinoDoc doc, Guid id)
         => from reading in Read(doc)
-           from work in IO.lift(reading.Work.Filter(_ => reading.CanRetry(id)).ToFin(Fault.Of(DarkroomReason.Missing, id)))
-           from prior in IO.lift(work.Checkpoint.ToFin(Fault.Of(DarkroomReason.Missing, id)))
+           from work in IO.lift(reading.Work.Filter(_ => reading.CanRetry(id)).ToFin(Fault.Of(FinishingReason.Missing, id)))
+           from prior in IO.lift(work.Checkpoint.ToFin(Fault.Of(FinishingReason.Missing, id)))
            from started in work.Status switch {
                WorkStatus.Leased => Requested(reading.Settings, work.Id, id),
                WorkStatus.Completed or WorkStatus.Cancelled or WorkStatus.DeadLettered =>
-                   from entry in IO.lift(work.Data.Entries.Find(shot => shot.Id == id).ToFin(Fault.Of(DarkroomReason.Missing, id)))
+                   from entry in IO.lift(work.Data.Entries.Find(shot => shot.Id == id).ToFin(Fault.Of(FinishingReason.Missing, id)))
                    from current in RenderQueue.Read(doc)
                    let remaining = work.Status is WorkStatus.Completed
                    let edited = current.Entries.Find(held => held.Id == id).IfNone(entry) with { Active = true }
                    let originals = remaining ? work.Data.Entries.Map(held => held.Id == id ? edited : held) : Seq(edited)
                    let continued = remaining ? Some(prior with {
-                       Batch = new BatchProgress(prior.Batch.Takes.Map(held => held.Take == id && held.Pending.IsNone
-                           ? new TakeProgress(id) { PriorFailure = held.PriorFailure } : held).Strict()),
+                       Batch = new BatchProgress(prior.Batch.Jobs.Map(held => held.Job == id && held.Pending.IsNone
+                           ? new JobProgress(id) { PriorFailure = held.PriorFailure } : held).Strict()),
                        Generations = prior.Generations.Remove(id),
                        Grades = [],
                        Rendering = None,
@@ -204,7 +203,7 @@ internal static partial class QueueRun {
                    from retried in Started(doc, current with { Entries = originals, Starts = None }, new QueueTarget.Here(),
                        continuation: continued, grades: remaining ? work.Data.GradesAt(work.Checkpoint).Remove(id) : [])
                    select unit,
-               _ => IO.fail<Unit>(Fault.Of(DarkroomReason.Missing, id)),
+               _ => IO.fail<Unit>(Fault.Of(FinishingReason.Missing, id)),
            }
            select started;
 
@@ -214,7 +213,7 @@ internal static partial class QueueRun {
                from ready in IO.lift(Fault.Unless(current.Exists(item => item.Status is WorkStatus.Leased
                    && item.Checkpoint.Exists(progress => !progress.RetrySealed
                        && progress.Take(entry).Exists(static take => take.SkippedAt.IsSome))),
-                   DarkroomReason.Busy, batch))
+                   FinishingReason.Busy, batch))
                let key = entry.ToString("N")
                from submitted in scoped.Run(Work.Enqueue(QueueStore.RetryQueue(batch), key, entry, DictionaryCodec.Info<Guid>(), 1, dedupe: Some(new Dedupe(key))))
                select unit)))
@@ -234,7 +233,7 @@ internal static partial class QueueRun {
                    .Bind(items => Other(items.Filter(item => !belongs(item.Data)), settings, now))
                : IO.pure(Option<OtherRunSummary>.None)
            from plan in QueuePlan.Inspect(doc, requested, settings)
-           from findings in QueueChecks.Find(plan, requested, target, settings, another.IsSome ? Seq(StandardCheck.RhinoIdle) : [])
+           from findings in QueueChecks.Find(plan, requested, target, settings, another.IsSome ? Seq(RenderCheck.RhinoIdle) : [])
            let refused = QueueChecks.Reasons(findings)
            let runnable = plan.Entries.Exists(row => !refused.ContainsKey(row.Index))
            let job = requested with {
@@ -242,7 +241,7 @@ internal static partial class QueueRun {
                Grades = grades + toHashMap(plan.Entries.Map(static row => (row.Entry.Id, row.FrozenGrade))),
            }
            from accepted in IO.lift(runnable ? QueueChecks.Global(findings).Accepted : findings.Accepted)
-           from nonempty in IO.lift(() => Fault.Unless(!job.Entries.IsEmpty, DarkroomReason.NoActiveEntries, doc.Name)).OnMainThread
+           from nonempty in IO.lift(() => Fault.Unless(!job.Entries.IsEmpty, FinishingReason.NoActiveEntries, doc.Name)).OnMainThread
            from cautioned in IO.lift(() => Session.Logger.Iter(logger => findings.Found.Iter(found => Cautioned(logger, found.Reason.Message))))
            from ran in target switch {
                QueueTarget.Here => Submitted(doc, job, settings),
@@ -253,11 +252,11 @@ internal static partial class QueueRun {
 
     private static IO<Unit> Packed(RhinoDoc doc, QueueJob job, QueueTarget.JobFile file)
         => from packed in job.Packed(doc, file.Folder, file.Stem)
-           let text = DarkroomWords.Write(LocalText.Culture, "Queue.FileSaved", ("file", packed.File.To()))
+           let text = Wording.Write(LocalText.Culture, "Queue.FileSaved", ("file", packed.File.To()))
            from logged in IO.lift(() => RhinoApp.WriteLine(text)).OnMainThread
-           from panel in DarkroomPanel.Interface.Show(doc)
-           from told in panel.Session.Tell(new Rasm.Skia.Interfaces.Toast(text) {
-               Action = Some((DarkroomWords.Write(LocalText.Culture, "Files.ShowInFinder"), FileViewer.Reveal([packed.File]))),
+           from panel in FinishingPanel.Interface.Show(doc)
+           from told in panel.Session.Tell(new Rasm.Skia.Panels.Toast(text) {
+               Action = Some((Wording.Write(LocalText.Culture, "Files.ShowInFinder"), FileViewer.Reveal([packed.File]))),
            })
            select unit;
 
@@ -299,7 +298,7 @@ internal static partial class QueueRun {
            from keyed in IO.lift(() => Conversions.Present(Environment.GetEnvironmentVariable(key)))
            from path in keyed.Match(
                Some: static held => IO.lift(FilePath.From(held)),
-               None: () => Prompt.Of(DarkroomWords.Write(LocalText.Culture, "Queue.JobFilePrompt"),
+               None: () => Prompt.Of(Wording.Write(LocalText.Culture, "Queue.JobFilePrompt"),
                    new ValueRequest<string>(new Domain<string>.File(new FileRules(FileChoice.Open) { Kinds = [(nameof(QueueJob), Seq(".json"))] })))
                    .Ask(run.Document)
                    .Bind(static entered => IO.lift(FilePath.From(entered.Value))))
@@ -323,7 +322,7 @@ internal static partial class QueueRun {
            from found in QueueStore.Use(settings, store => Resumable(store, worker))
            from posted in found.MapM(item => NoticeSender.Default.Notify(settings.Notices with { Here = true, Phone = false },
                QueueNotice.Stopped.Of(item.Data, item.Checkpoint.IfNone(() => new QueueProgress(now, new BatchProgress([])))),
-               Some((Caption: DarkroomWords.Write(LocalText.Culture, "Run.Resume"), Run: QueueWorker.Resume(item.Id, item.Partition, settings)))))
+               Some((Caption: Wording.Write(LocalText.Culture, "Run.Resume"), Run: QueueWorker.Resume(item.Id, item.Partition, settings)))))
            select unit;
 
     private static IO<Seq<WorkItem<QueueJob, QueueProgress>>> Resumable(Store store, WorkerId worker)
@@ -351,7 +350,7 @@ internal static partial class QueueRun {
             }).Find(start => start > now).Map(start => start - now);
         });
 
-    private static Fin<string> Variable(string name) => Session.Activities.Map(activities => ProcessEnvironment.Key(Some(activities.Name), name));
+    private static Fin<string> Variable(string name) => Session.Activities.Map(activities => TraceEnvironment.Key(Some(activities.Name), name));
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "render queue caution: {Caution}")]
     private static partial void Cautioned(ILogger logger, string caution);

@@ -1,4 +1,4 @@
-"""JSON lines the library handler writes for stdlib records and structlog entries, the bound loggers writing them, child output relayed as records, and the level names of the log settings."""
+"""JSON lines the handler writes for standard library records and structured entries, the loggers writing them, another program's output as entries, and the levels of the log settings."""
 
 from collections.abc import Callable, Iterator
 from contextlib import closing
@@ -19,7 +19,7 @@ from structlog.contextvars import bound_contextvars
 from structlog.stdlib import BoundLogger
 from structlog.typing import EventDict, WrappedLogger
 
-from rasm.telemetry.entries import logger, relayed
+from rasm.telemetry.logs import logger, relay_output
 from rasm.telemetry.settings import LogSettings
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -159,9 +159,9 @@ def test_a_path_sink_creates_its_folder_and_rotates_past_its_size(tmp_path: Path
     assert msgspec.json.decode(log.read_bytes().splitlines()[-1], type=dict[str, object])["body"] == "frame 11"
 
 
-def test_each_relayed_line_is_one_info_record_written_as_it_is_consumed(caplog: pytest.LogCaptureFixture) -> None:
-    """Lines lose trailing space and keep leading space, blank lines are left out, a line that is no UTF-8 is its bytes' `repr`, and each is one `INFO` record under the scope once consumed, before the next line exists."""
-    lines = relayed(iter([b"  indented frame 1 \r\n", b"\n", b" \t\n", b"\xffraw\n", b"last"]), caplog.handler, "blender.child")
+def test_each_line_of_output_is_one_info_record_written_as_it_is_consumed(caplog: pytest.LogCaptureFixture) -> None:
+    """Lines lose trailing space and keep leading space, blank lines are left out, a line that is no UTF-8 is its bytes' `repr`, and each is one `INFO` record under the name given once consumed, before the next line exists."""
+    lines = relay_output(iter([b"  indented frame 1 \r\n", b"\n", b" \t\n", b"\xffraw\n", b"last"]), caplog.handler, "blender.child")
     first = next(lines)
     assert [record.getMessage() for record in caplog.records] == [first]
     yielded = [first, *lines]
@@ -198,22 +198,31 @@ def test_the_logger_ignores_structlog_process_configuration(log: BoundLogger, en
 @pytest.mark.parametrize("name,level", [(" DeBug ", 10), ("WARNING", 30), ("critical", 50)])
 def test_a_level_name_reads_in_any_case_with_space_around_it(name: str, level: int) -> None:
     """A structlog level name, any case and surrounding space ignored, reads as its stdlib level number."""
-    settings = LogSettings(level=name, filter=f"httpx={name}")
-    assert (settings.severity, settings.overrides) == (level, {"httpx": level})
+    assert LogSettings(level=name, filter=f"httpx={name}").levels("suite") == {"suite": level, "httpx": level}
 
 
-def test_unknown_level_names_read_as_notset_and_are_reported() -> None:
-    """Names no stdlib level holds read as `NOTSET` (0), each reported with its setting and the names accepted."""
+def test_an_unknown_level_name_leaves_the_default_and_is_a_warning(log: BoundLogger, entries: Callable[[], Iterator[dict[str, object]]]) -> None:
+    """A name nobody knows leaves the program at `INFO` and a named logger alone, each a warning with its setting, value, and the names accepted."""
     settings = LogSettings(level="loud", filter="httpx=chatty, anyio = debug")
-    assert (settings.severity, settings.overrides) == (0, {"httpx": 0, "anyio": 10})
-    assert [(setting, value) for setting, value, _ in settings.unrecognized] == [("level", "loud"), ("filter", "httpx=chatty")]
-    assert all({"debug", "warning", "critical"} <= set(accepted.split()) for _, _, accepted in settings.unrecognized)
+    assert settings.levels("suite") == {"suite": 20, "anyio": 10}
+    settings.warn_unknown(log)
+    reported = tuple(msgspec.convert(line["attributes"], dict[str, object]) for line in entries())
+    assert [(held["setting"], held["value"]) for held in reported] == [("level", "loud"), ("filter", "httpx=chatty")]
+    assert all({"debug", "warning", "critical"} <= set(str(held["accepted"]).split()) for held in reported)
 
 
 def test_a_variable_supplies_each_field_an_argument_leaves_out(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`LOG_<FIELD>` variables fill the fields no argument names, and an argument wins over its variable."""
+    """`LOG_<FIELD>` variables fill the fields no argument names, an argument wins over its variable, and an empty variable is an unset one."""
     monkeypatch.setenv("LOG_LEVEL", "error")
     monkeypatch.setenv("LOG_FILES", "3")
     monkeypatch.setenv("LOG_FILTER", "httpx=debug")
+    monkeypatch.setenv("LOG_SIZE", "")
     settings = LogSettings(files=5)
-    assert (settings.severity, settings.files, settings.overrides) == (40, 5, {"httpx": 10})
+    assert (settings.levels("suite"), settings.files, settings.size) == ({"suite": 40, "httpx": 10}, 5, 8 << 20)
+
+
+def test_a_variable_of_the_wrong_type_is_refused_by_its_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A size that is no number raises `ValueError` naming the variable and its value."""
+    monkeypatch.setenv("LOG_SIZE", "8 MB")
+    with pytest.raises(ValueError, match="LOG_SIZE holds '8 MB'"):
+        LogSettings()

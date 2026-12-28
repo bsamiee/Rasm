@@ -4,11 +4,13 @@
 #include <stdint.h>
 
 #include "frames.h"
-#include "rhino/values/buffers.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/geometry.h"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
+#include "rhino/buffers.h"
+#include "rhino/errors.h"
+#include "rhino/geometry.h"
+#include "rhino/identities.h"
+#include "rhino/pixels.h"
+#include "rhino/render/overlays.h"
+#include "rhino/render/windows.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -22,6 +24,31 @@ typedef struct rhino_world_axes_icon {
     int32_t axis_length;
     int32_t label_radius;
 } rhino_world_axes_icon;
+
+typedef enum rhino_view_layer : uint32_t { rhino_view_layer_picture, rhino_view_layer_light, rhino_view_layer_mask, rhino_view_layer_lines, rhino_view_layer_depth } rhino_view_layer;
+
+typedef struct rhino_view_capture {
+    rhino_render_view view;
+    const void* _Nullable draft;
+    rhino_frame_mask mask;
+    rhino_uuid viewport;
+    rhino_uuid mode;
+    uint32_t document;
+    int32_t samples;
+    rhino_overlay_features_flags features;
+    rhino_view_layer layer;
+    bool conduits;
+    uint8_t reserved[7];
+} rhino_view_capture;
+
+typedef struct rhino_view_image {
+    rhino_pixels pixels;
+    const float* _Nullable distances;
+    double gamma;
+    int32_t samples;
+    bool post_processed;
+    uint8_t reserved[3];
+} rhino_view_image;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -37,8 +64,7 @@ typedef struct rhino_world_axes_icon {
 
 [[gnu::nothrow]] rhino_status rhino_construction_z_axis_set(void* viewport, bool visible);
 
-[[gnu::nothrow]] rhino_status rhino_viewport_capture_image(
-    uint32_t document, rhino_uuid viewport, const void* projection, rhino_uuid mode, const void* _Nullable draft, const rhino_frame_mask* _Nullable mask, rhino_rows pixels);
+[[gnu::nothrow]] rhino_status rhino_view_capture_read(const rhino_view_capture* capture, rhino_rows images);
 
 [[gnu::nothrow]] rhino_status rhino_print_tile_draw(const void* print_info, const rhino_uuid* _Nullable mode, rhino_region tile, rhino_rows pixels);
 

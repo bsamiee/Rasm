@@ -6,17 +6,20 @@ using Darkroom.Grading;
 using Darkroom.Pictures;
 using Darkroom.Queue.Planning;
 using Rasm.Drafting.Sheets;
-using Rasm.Imaging.Effects.Optics;
-using Rasm.Imaging.Effects;
-using Rasm.Imaging.Pixels;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Imaging;
+using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Masks;
+using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Sessions;
-using Rasm.RhinoCommon.Render.Settings;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
+using Rasm.RhinoCommon.Render;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rhino;
@@ -86,13 +89,13 @@ public sealed class PictureTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Effect first = EffectSamples.Entry(new SceneExposure(-1.5f));
         Effect second = EffectSamples.Entry(new SceneExposure(0.75f));
-        DarkroomState room = Studio.Room(doc) with { Stack = EffectChain.Validated([first, second]).ThrowIfFail() };
+        Workspace workspace = Studio.Room(doc) with { Stack = EffectChain.Validated([first, second]).ThrowIfFail() };
 
-        DarkroomState edited = room.Edited(second.Id, static film => film with { Mix = 0.25f }).ThrowIfFail();
+        Workspace edited = workspace.Edited(second.Id, static film => film with { Mix = 0.25f }).ThrowIfFail();
 
         Assert.Equal(Seq(first, second with { Mix = 0.25f }), edited.Stack.Effects);
-        Expect.FailedReason(room.Edited(second.Id, static film => Fault.Of(DarkroomReason.Included, film.Id)), DarkroomReason.Included);
-        Expect.FailedReason(room.Edited(Guid.NewGuid(), static film => film), DarkroomReason.Missing);
+        Expect.FailedReason(workspace.Edited(second.Id, static film => Fault.Of(FinishingReason.LookChannels, film.Id)), FinishingReason.LookChannels);
+        Expect.FailedReason(workspace.Edited(Guid.NewGuid(), static film => film), FinishingReason.Missing);
     }
 
     [Fact]
@@ -154,7 +157,7 @@ public sealed class PictureTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Effect<SceneExposure> first = EffectSamples.Entry(new SceneExposure(-2f));
         Effect<SceneExposure> picked = EffectSamples.Entry(new SceneExposure(0.125f));
-        DarkroomState room = Studio.Room(doc) with { Stack = EffectChain.Validated([first, picked]).ThrowIfFail() };
+        Workspace workspace = Studio.Room(doc) with { Stack = EffectChain.Validated([first, picked]).ThrowIfFail() };
         Property<Effect, float> stops = Effect.Setting(static (SceneExposure state) => state.Stops);
         TestStrip strip = new(new StripSource.Strengths(picked.Id, stops.Key));
         TestStrip finer = strip.Zoom(Assert.IsType<Domain<float>.Measured>(stops.Domain(picked)).Scale, -1).ThrowIfFail();
@@ -163,7 +166,7 @@ public sealed class PictureTests(Fixtures fixtures) {
             (strip, [-0.875f, -0.375f, 0.125f, 0.625f, 1.125f]),
             (finer, [-0.375f, -0.125f, 0.125f, 0.375f, 0.625f]),
         ];
-        Seq<Seq<TestBand>> bands = await RhinoHost.RunAsync(IO.lift(() => cases.Map(row => row.Strip.Bands(room).Strict()).Strict()).OnMainThread);
+        Seq<Seq<TestBand>> bands = await RhinoHost.RunAsync(IO.lift(() => cases.Map(row => row.Strip.Bands(workspace).Strict()).Strict()).OnMainThread);
 
         Assert.All(bands, (shown, index) => Assert.Equal(
             cases[index].Stops.Select(value => (Current: value == picked.State.Stops, Effects: Seq<Effect>(first, picked with { State = new SceneExposure(value) }))),
@@ -179,14 +182,14 @@ public sealed class PictureTests(Fixtures fixtures) {
         Effect formation = Assert.Single(EffectCatalog.Standard.Initial.Effects.OfType<Effect<ImageFormation>>());
         Effect print = EffectSamples.Entry(Posterize.Default);
         EffectChain stack = EffectChain.Validated([masked, light, extra, formation, print]).ThrowIfFail();
-        DarkroomState room = Studio.Room(doc) with { Stack = stack };
-        Snapshot<DarkroomState> snapshot = await RhinoHost.RunAsync(use(Rasm.Skia.Editing.Store.Open(StateSource.Held(room), new(CultureInfo.InvariantCulture)))
+        Workspace workspace = Studio.Room(doc) with { Stack = stack };
+        Snapshot<Workspace> snapshot = await RhinoHost.RunAsync(use(Rasm.Editing.Store.Open(StateSource.Held(workspace), new(CultureInfo.InvariantCulture)))
             .Bind(static store => store.Now).Bracket());
-        Property<DarkroomState, Seq<Effect>> films = EffectRows.Films(snapshot, new Arrangement.List()).Member;
+        Property<Workspace, Seq<Effect>> films = EffectRows.Films(snapshot, new Arrangement.List()).Member;
 
-        Assert.Equal(Some(Seq(print, formation, extra, masked)), films.Read(room));
-        Expect.FailedReason(films.Written(room, [formation, print, extra, masked]), ImagingReason.StageBorder);
-        DarkroomState reordered = films.Written(room, [print, formation, masked, extra]).ThrowIfFail();
+        Assert.Equal(Some(Seq(print, formation, extra, masked)), films.Read(workspace));
+        Expect.FailedReason(films.Written(workspace, [formation, print, extra, masked]), ImagingReason.StageBorder);
+        Workspace reordered = films.Written(workspace, [print, formation, masked, extra]).ThrowIfFail();
         Assert.Equal(Seq(extra, light, masked, formation, print), reordered.Stack.Effects);
     }
 
@@ -196,11 +199,11 @@ public sealed class PictureTests(Fixtures fixtures) {
         Seq<Guid> doors = [Guid.NewGuid(), Guid.NewGuid()];
         Effect first = EffectSamples.Entry(SceneExposure.Default) with { Where = new CoverageSource.Objects(doors) };
         Effect last = first with { Id = Guid.NewGuid(), Where = new CoverageSource.Materials([Guid.NewGuid()]) };
-        DarkroomView view = new() { Open = [first.Id, last.Id], Tool = Some<PictureTool>(new PictureTool.Part(first.Id, PartBy.Object)) };
-        DarkroomState room = Studio.Room(doc) with { Stack = EffectChain.Validated([first, last]).ThrowIfFail(), View = view };
-        SessionView session = new(new Stage(SKRect.Create(1280, 800), 1f), PanelState.Docked, DarkroomInterface.Picture, Hidden: false);
+        WorkspaceView view = new() { Open = [first.Id, last.Id], Tool = Some<PictureTool>(new PictureTool.Part(first.Id, PartBy.Object)) };
+        Workspace workspace = Studio.Room(doc) with { Stack = EffectChain.Validated([first, last]).ThrowIfFail(), View = view };
+        SessionView session = new(new Stage(SKRect.Create(1280, 800), 1f), PanelState.Docked, PanelInterface.Picture, Hidden: false);
 
-        PictureKind.Isolated shown = Assert.IsType<PictureKind.Isolated>(room.Shown(session));
+        PictureKind.Isolated shown = Assert.IsType<PictureKind.Isolated>(workspace.Shown(session));
 
         Assert.Equal(doors, Assert.IsType<CoverageSource.Objects>(Assert.Single(shown.Mask.Layers).Source).Ids);
         Assert.True(shown.DimOutside);
@@ -212,10 +215,10 @@ public sealed class PictureTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Effect local = EffectSamples.Entry(WhiteBalance.Default) with { Where = Coverage.Shadows };
         EffectChain stack = EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(local)).ThrowIfFail();
-        DarkroomState room = Studio.Room(doc) with { Stack = stack, View = new DarkroomView { Tool = Some<PictureTool>(new PictureTool.Light()) } };
+        Workspace workspace = Studio.Room(doc) with { Stack = stack, View = new WorkspaceView { Tool = Some<PictureTool>(new PictureTool.Light()) } };
 
         (EffectChain dragged, EffectChain released) = await RhinoHost.RunAsync((
-            from store in use(Rasm.Skia.Editing.Store.Open(StateSource.Held(room), new(CultureInfo.InvariantCulture)))
+            from store in use(Rasm.Editing.Store.Open(StateSource.Held(workspace), new(CultureInfo.InvariantCulture)))
             from before in store.Now
             let hand = LightPoint.Warmth.In(before)
             from started in hand.Write(EditPhase.Begin, new(3200d))
@@ -244,7 +247,7 @@ public sealed class PictureTests(Fixtures fixtures) {
         Effect<Bloom> local = whole with { Id = Guid.NewGuid(), Where = Coverage.Shadows, Mix = 0.8f };
         EffectChain stack = EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(local), new EffectEdit.Insert(whole)).ThrowIfFail();
 
-        DarkroomState changed = LightPoint.Glow.Written(Studio.Room(doc) with { Stack = stack }, Fraction.Half).ThrowIfFail();
+        Workspace changed = LightPoint.Glow.Written(Studio.Room(doc) with { Stack = stack }, Fraction.Half).ThrowIfFail();
 
         Assert.Equal(Seq(local, whole with { Mix = 0.5f, State = whole.State with { Strength = expected } }),
             toSeq(changed.Stack.Effects.OfType<Effect<Bloom>>()));

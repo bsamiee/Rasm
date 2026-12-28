@@ -13,12 +13,11 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.compositing.color.transforms import COLOR_INPUT
+from rasm.compositing.effects.entries import COLOR_INPUT
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import chosen, path_key, Step
 from rasm.compositing.operations.masks import LUMINANCE, luminance_group
 from rasm.compositing.operations.procedural import cased
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.controls.ramps import Ramp
 from rasm.nodes.expressions.choices import menus
@@ -35,11 +34,12 @@ from rasm.nodes.interfaces.stock import StockInput
 from rasm.rasters.color import colorimetry
 from rasm.rasters.color.processors import rgb, Stops, WorkingSpace
 from rasm.records.faults import Outcome
-from rasm.records.fields import Case
+from rasm.records.fields import Identifier
+from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SPECTRUM: Final[Key] = "spectrum"
+SPECTRUM: Final[Identifier] = "spectrum"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -82,14 +82,14 @@ COLOR_MENU: Final = Socket(key="color", kind=bpy.types.NodeSocketMenu, descripti
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def spectra(key: Key, chosen_spectrum: Spectrum, description: str, toggle: Option[bool] = NOTHING) -> InterfacePanel:
+def spectra(key: Identifier, chosen_spectrum: Spectrum, description: str, toggle: Option[bool] = NOTHING) -> InterfacePanel:
     """Spectrum panel at `key`: color menu defaulting to the chosen case, then tint and blackbody panels, the ramp held by the record."""
     cases = tuple(InterfacePanel.of(item_key(type(case)), case, name=MenuItem.of(type(case)).name) for case in cased(SPECTRUM_KINDS, chosen_spectrum) if not isinstance(case, Gradient))
     color_menu = msgspec.structs.replace(COLOR_MENU, default_value=MenuItem.of(type(chosen_spectrum)).name)
     return InterfacePanel.of(key, Interface(inputs=(color_menu,), panels=cases), description=description, toggle=toggle)
 
 
-def emission(key: Key, light: Emission, description: str, toggle: Option[bool] = NOTHING) -> InterfacePanel:
+def emission(key: Identifier, light: Emission, description: str, toggle: Option[bool] = NOTHING) -> InterfacePanel:
     """Emission panel at `key`: luminance in stops, then the spectrum panel defaulting to the light's case."""
     interface = msgspec.structs.replace(record_interface(light), panels=(spectra(SPECTRUM, light.spectrum, "Color emitted at each tone"),))
     return InterfacePanel.of(key, interface, description=description, toggle=toggle)
@@ -126,7 +126,7 @@ def emitter(shell: GraphInputs, panel: InterfacePanel, light: Emission) -> Outco
     return luminance_group(shell.config).map(lambda group: partial(lit, group))
 
 
-def colored(values: Mapping[Key, Value], current: Spectrum, /, *path: Step) -> Outcome[Spectrum]:
+def colored(values: Mapping[Identifier, Value], current: Spectrum, /, *path: Step) -> Outcome[Spectrum]:
     """Returns the selected spectrum under a panel path, retaining its current ramp."""
     return (
         chosen(values, SPECTRUM_KINDS, *path, COLOR_MENU)

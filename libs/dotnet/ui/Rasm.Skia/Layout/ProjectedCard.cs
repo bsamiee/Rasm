@@ -1,4 +1,4 @@
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing.Values;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 
@@ -39,7 +39,7 @@ public sealed class ProjectedCard {
     public View.Layers Drawn(View card, float lift = 0f, SKSize inset = default)
         => new(View.Empty, new View.Layers(card) {
             BoxSizing = Fixed(_plane),
-            Style = Look.None with { Transform = _transform.PostConcat(SKMatrix.CreateTranslation(0f, -(float.IsFinite(lift) ? lift : 0f))) },
+            Style = ElementStyle.None with { Transform = _transform.PostConcat(SKMatrix.CreateTranslation(0f, -(float.IsFinite(lift) ? lift : 0f))) },
         }) {
             Align = UnitPoint.Center,
             BoxSizing = Fixed(new SKSize(
@@ -50,7 +50,7 @@ public sealed class ProjectedCard {
     private static BoxSizing Fixed(SKSize size) => new(FixedAxis(size.Width), FixedAxis(size.Height));
 
     private static Sizing.Fixed FixedAxis(float points) {
-        Metric length = new Metric.Points(points);
+        StyleLength length = new(points);
         return new Sizing.Fixed(length) { Limits = new Limits(length, None) };
     }
 }

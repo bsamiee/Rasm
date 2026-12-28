@@ -1,40 +1,48 @@
 use core::cell::OnceCell;
-use core::fmt;
+use core::convert::identity;
+use core::hash::Hash;
 use core::ops::Range;
 use std::error::Report;
-use std::path::{self, PathBuf};
 
-use codespan_reporting::diagnostic::{self, Label, LabelStyle};
-use codespan_reporting::files::{Error, Files};
-use codespan_reporting::term::termcolor::NoColor;
-use codespan_reporting::term::{self, Config, DisplayStyle, WriteStyle};
+use codespan_reporting::files::Error;
+use codespan_reporting::term::{Config, WriteStyle};
 use ecow::EcoString;
-use itertools::{Either, Itertools as _};
+use indexmap::IndexMap;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
 use rustc_hash::FxHashMap;
-use serde::Serialize;
+use serde::ser::SerializeSeq as _;
+use serde::{Serialize, Serializer};
 use typst_kit::diagnostics::{DiagnosticFormat, DiagnosticWorld};
-use typst_library::diag::{FileError, Severity, SourceDiagnostic};
+use typst_library::diag::{FileError, Severity, SourceDiagnostic, Tracepoint};
 use typst_syntax::{DiagSpan, DiagSpanKind, FileId, Lines, Source};
 
 use crate::TypstError;
 
+mod terminal;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize)]
-pub struct Location {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Position {
+    pub line: usize,
+    pub utf8: usize,
+    pub utf16: usize,
+    pub utf32: usize,
+    pub offset_utf16: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Location<F = EcoString> {
     #[serde(skip)]
     pub id: FileId,
     pub range: Range<usize>,
     pub coordinates: Coordinates,
-    pub file: PathBuf,
-    pub line: usize,
-    pub column: usize,
-    pub end_line: usize,
-    pub end_column: usize,
+    pub file: F,
+    pub start: Position,
+    pub end: Position,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Coordinates {
     Source,
@@ -48,40 +56,83 @@ enum SeverityText {
     Warning,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct Diagnostic {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Diagnostic<F = EcoString> {
     #[serde(with = "SeverityText")]
     pub severity: Severity,
     #[serde(flatten)]
-    pub location: Option<Location>,
+    pub location: Option<Location<F>>,
     pub message: EcoString,
-    pub hints: Vec<(EcoString, Option<Location>)>,
-    pub trace: Vec<(String, Option<Location>)>,
+    pub hints: Vec<(EcoString, Option<Location<F>>)>,
+    #[serde(serialize_with = "trace")]
+    pub trace: Vec<(Tracepoint, Option<Location<F>>)>,
 }
 
-struct Locations<'world> {
-    world: &'world dyn DiagnosticWorld,
+#[derive(Debug, Clone)]
+pub struct Revision<K, V> {
+    pub mut(self) files: IndexMap<Option<K>, Vec<Diagnostic<(K, V)>>>,
+}
+
+#[derive(Default)]
+struct Locations {
     files: FxHashMap<FileId, File>,
 }
 
 #[derive(Default)]
 struct File {
-    name: PathBuf,
+    name: EcoString,
     source: OnceCell<Option<Source>>,
     raw: OnceCell<Option<Lines<String>>>,
+    positions: FxHashMap<(Coordinates, usize), Option<Position>>,
+}
+
+// --- [REVISIONS] -----------------------------------------------------------------------
+
+impl<K, V> Revision<K, V>
+where
+    K: Clone + Hash + Eq,
+    V: Clone,
+{
+    #[must_use]
+    pub fn new(mut address: impl FnMut(FileId, Coordinates) -> (K, V), diagnostics: impl IntoIterator<Item = Diagnostic>) -> Self {
+        let mut addresses = FxHashMap::default();
+        let mut bind = |location: Location| {
+            let file = addresses.entry((location.id, location.coordinates)).or_insert_with_key(|&(id, coordinates)| address(id, coordinates)).clone();
+            Location { file, ..location }
+        };
+        let mut files = IndexMap::<_, Vec<_>>::new();
+        diagnostics.into_iter().for_each(|diagnostic| {
+            let location = diagnostic.location.map(&mut bind);
+            let key = location.as_ref().map(|location| location.file.0.clone());
+            files.entry(key).or_default().push(Diagnostic {
+                location,
+                hints: diagnostic.hints.into_iter().map(|(hint, site)| (hint, site.map(&mut bind))).collect(),
+                trace: diagnostic.trace.into_iter().map(|(point, site)| (point, site.map(&mut bind))).collect(),
+                ..diagnostic
+            });
+        });
+        Self { files }
+    }
+
+    pub fn changes<'revision>(&'revision self, next: &'revision Self) -> impl Iterator<Item = (Option<&'revision K>, &'revision [Diagnostic<(K, V)>])>
+    where V: PartialEq {
+        let removed = self.files.keys().filter(|key| !next.files.contains_key(*key)).map(|key| (key.as_ref(), [].as_slice()));
+        let changed = next.files.iter().filter(|(key, entries)| self.files.get(*key) != Some(*entries)).map(|(key, entries)| (key.as_ref(), entries.as_slice()));
+        removed.chain(changed)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#[must_use]
-pub fn locations<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIterator<Item = &'source SourceDiagnostic>) -> Vec<Diagnostic> {
-    let mut locations = Locations::new(world);
-    diagnostics.into_iter().map(|diagnostic| locations.describe(diagnostic)).collect()
+pub fn locations<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIterator<Item = &'source SourceDiagnostic>) -> impl Iterator<Item = Diagnostic> {
+    let mut locations = Locations::default();
+    diagnostics.into_iter().map(move |diagnostic| locations.describe(Some(world), diagnostic))
 }
 
 #[must_use]
 pub fn report<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIterator<Item = &'source SourceDiagnostic>, format: DiagnosticFormat) -> String {
-    plain(world, format, |render| diagnostics.into_iter().for_each(|source| drop(render(source)))).1
+    let ((), report) = terminal::plain(Some(world), format, diagnostics, drop);
+    report
 }
 
 pub fn emit<'source>(
@@ -90,62 +141,48 @@ pub fn emit<'source>(
     world: &dyn DiagnosticWorld,
     diagnostics: impl IntoIterator<Item = &'source SourceDiagnostic>,
 ) -> Result<(), Error> {
-    let mut locations = Locations::new(world);
-    diagnostics.into_iter().try_for_each(|source| locations.describe(source).emit(writer, config, &locations))
+    let mut locations = Locations::default();
+    diagnostics.into_iter().try_for_each(|source| locations.describe(Some(world), source).emit(writer, config, &locations))
 }
 
-pub(crate) fn typst_error<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIterator<Item = &'source SourceDiagnostic>) -> TypstError {
-    let (diagnostics, report) = plain(world, DiagnosticFormat::Human, |render| diagnostics.into_iter().map(render).collect());
+pub(crate) fn typst_error<'source>(world: Option<&dyn DiagnosticWorld>, diagnostics: impl IntoIterator<Item = &'source SourceDiagnostic>) -> TypstError {
+    let (diagnostics, report) = terminal::plain(world, DiagnosticFormat::Human, diagnostics, identity);
     TypstError::Diagnostics { diagnostics, report, world: None }
-}
-
-fn plain<T>(world: &dyn DiagnosticWorld, format: DiagnosticFormat, consume: impl FnOnce(&mut dyn FnMut(&SourceDiagnostic) -> Diagnostic) -> T) -> (T, String) {
-    let mut locations = Locations::new(world);
-    let mut writer = NoColor::new(Vec::new());
-    let config = Config {
-        display_style: match format {
-            DiagnosticFormat::Human => DisplayStyle::Rich,
-            DiagnosticFormat::Short => DisplayStyle::Short,
-        },
-        tab_width: 2,
-        ..Config::default()
-    };
-    let result = consume(&mut |source| {
-        let diagnostic = locations.describe(source);
-        let start = writer.get_ref().len();
-        diagnostic.emit(&mut writer, &config, &locations).unwrap_or_else(|error| {
-            tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(&error), "cannot render diagnostic");
-            writer.get_mut().truncate(start);
-            writer.get_mut().extend(diagnostic.message.bytes().chain([b'\n']));
-        });
-        diagnostic
-    });
-    (result, String::from_utf8_lossy_owned(writer.into_inner()))
 }
 
 // --- [LOCATIONS] -----------------------------------------------------------------------
 
-impl<'world> Locations<'world> {
-    fn new(world: &'world dyn DiagnosticWorld) -> Self { Self { world, files: FxHashMap::default() } }
+impl Locations {
+    fn lines(&self, (id, coordinates): (FileId, Coordinates)) -> Result<&Lines<String>, Error> {
+        self.files.get(&id).and_then(|file| match coordinates {
+            Coordinates::Source => file.source.get()?.as_ref().map(Source::lines),
+            Coordinates::File => file.raw.get()?.as_ref(),
+        }).ok_or(Error::FileMissing)
+    }
 
-    fn describe(&mut self, diagnostic: &SourceDiagnostic) -> Diagnostic {
+    fn position(&self, (id, coordinates): (FileId, Coordinates), byte: usize) -> Option<Position> {
+        *self.files.get(&id)?.positions.get(&(coordinates, byte))?
+    }
+
+    fn describe(&mut self, world: Option<&dyn DiagnosticWorld>, diagnostic: &SourceDiagnostic) -> Diagnostic {
+        let mut resolve = |span| self.resolve(world?, span);
         Diagnostic {
             severity: diagnostic.severity,
-            location: self.resolve(diagnostic.span),
+            location: resolve(diagnostic.span),
             message: diagnostic.message.clone(),
-            hints: diagnostic.hints.iter().map(|hint| (hint.v.clone(), self.resolve(hint.span))).collect(),
-            trace: diagnostic.trace.iter().map(|point| (point.v.to_string(), self.resolve(point.span.into()))).collect(),
+            hints: diagnostic.hints.iter().map(|hint| (hint.v.clone(), resolve(hint.span))).collect(),
+            trace: diagnostic.trace.iter().map(|point| (point.v.clone(), resolve(point.span.into()))).collect(),
         }
     }
 
-    fn resolve(&mut self, span: DiagSpan) -> Option<Location> {
+    fn resolve(&mut self, world: &dyn DiagnosticWorld, span: DiagSpan) -> Option<Location> {
         let id = span.id()?;
-        let file = self.files.entry(id).or_insert_with(|| File { name: self.world.name(id).into(), ..File::default() });
-        let unreadable = |error: &FileError| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), file = %file.name.display(), "cannot read diagnostic text");
+        let file = self.files.entry(id).or_insert_with(|| File { name: world.name(id).into(), ..File::default() });
+        let unreadable = |error: &FileError| tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(error), file = %file.name, "cannot read diagnostic text");
         let (coordinates, lines, range) = match span.get() {
             DiagSpanKind::Detached => None,
             DiagSpanKind::Number { num, sub_range, .. } => {
-                let source = file.source.get_or_init(|| self.world.source(id).inspect_err(unreadable).ok()).as_ref()?;
+                let source = file.source.get_or_init(|| world.source(id).inspect_err(unreadable).ok()).as_ref()?;
                 let whole = source.range(num, None)?;
                 let range = match sub_range {
                     Some(part) => (part.to_relative().end <= whole.len()).then(|| part.to_absolute(whole.start)),
@@ -154,87 +191,32 @@ impl<'world> Locations<'world> {
                 Some((Coordinates::Source, source.lines(), range))
             }
             DiagSpanKind::Range { range, .. } => {
-                let lines = file.raw.get_or_init(|| self.world.file(id).and_then(|file| file.lines().map_err(FileError::from)).inspect_err(unreadable).ok()).as_ref()?;
+                let lines = file.raw.get_or_init(|| world.file(id).and_then(|file| file.lines().map_err(FileError::from)).inspect_err(unreadable).ok()).as_ref()?;
                 Some((Coordinates::File, lines, range))
             }
         }?;
-        lines.text().get(range.clone())?;
-        let (line, column) = lines.byte_to_line_column(range.start)?;
-        let (end_line, end_column) = lines.byte_to_line_column(range.end)?;
-        Some(Location {
-            id,
-            range,
-            coordinates,
-            file: file.name.clone(),
-            line: line + 1,
-            column: column + 1,
-            end_line: end_line + 1,
-            end_column: end_column + 1,
-        })
-    }
-
-    fn lines(&self, (id, coordinates): (FileId, Coordinates)) -> Result<&Lines<String>, Error> {
-        self.files.get(&id).and_then(|file| match coordinates {
-            Coordinates::Source => file.source.get()?.as_ref().map(Source::lines),
-            Coordinates::File => file.raw.get()?.as_ref(),
-        }).ok_or(Error::FileMissing)
+        (range.start <= range.end).then_some(())?;
+        let mut position = |byte| *file.positions.entry((coordinates, byte)).or_insert_with(|| Position::new(lines, byte));
+        Some(Location { id, start: position(range.start)?, end: position(range.end)?, range, coordinates, file: file.name.clone() })
     }
 }
 
-impl<'files> Files<'files> for Locations<'_> {
-    type FileId = (FileId, Coordinates);
-    type Name = path::Display<'files>;
-    type Source = &'files str;
-
-    fn name(&'files self, (id, _): Self::FileId) -> Result<Self::Name, Error> {
-        self.files.get(&id).map(|file| file.name.display()).ok_or(Error::FileMissing)
-    }
-
-    fn source(&'files self, id: Self::FileId) -> Result<Self::Source, Error> { self.lines(id).map(Lines::text) }
-
-    fn line_index(&'files self, id: Self::FileId, given: usize) -> Result<usize, Error> {
-        let lines = self.lines(id)?;
-        Ok(lines.byte_to_line(given).unwrap_or_else(|| lines.len_lines() - 1))
-    }
-
-    fn line_range(&'files self, id: Self::FileId, given: usize) -> Result<Range<usize>, Error> {
-        let lines = self.lines(id)?;
-        lines.line_to_range(given).ok_or_else(|| Error::LineTooLarge { given, max: lines.len_lines() - 1 })
+impl Position {
+    fn new(lines: &Lines<String>, byte: usize) -> Option<Self> {
+        let line = lines.byte_to_line(byte)?;
+        let origin = lines.line_to_byte(line)?;
+        let prefix = lines.text().get(origin..byte)?;
+        let (utf16, utf32) = prefix.chars().fold((0, 0), |(units, scalars), character| (units + character.len_utf16(), scalars + 1));
+        Some(Self { line, utf8: prefix.len(), utf16, utf32, offset_utf16: lines.byte_to_utf16(origin)? + utf16 })
     }
 }
 
-// --- [REPORTS] -------------------------------------------------------------------------
-
-impl Location {
-    fn label(&self, style: LabelStyle) -> Label<(FileId, Coordinates)> { Label::new(style, (self.id, self.coordinates), self.range.clone()) }
-}
-
-impl fmt::Display for Location {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result { write!(formatter, "{}:{}:{}", self.file.display(), self.line, self.column) }
-}
-
-impl Diagnostic {
-    fn emit(&self, writer: &mut (impl WriteStyle + ?Sized), config: &Config, locations: &Locations<'_>) -> Result<(), Error> {
-        let diagnostic = match self.severity {
-            Severity::Error => diagnostic::Diagnostic::error(),
-            Severity::Warning => diagnostic::Diagnostic::warning(),
-        }
-        .with_message(self.message.as_str())
-        .with_labels_iter(self.location.iter().map(|location| location.label(LabelStyle::Primary)));
-        let diagnostic = match config.display_style {
-            DisplayStyle::Short => diagnostic,
-            DisplayStyle::Rich | DisplayStyle::Medium => {
-                let (labels, notes): (Vec<_>, Vec<_>) = self.hints.iter().partition_map(|(message, location)| match (&config.display_style, location) {
-                    (DisplayStyle::Rich, Some(location)) => Either::Left(location.label(LabelStyle::Secondary).with_message(message)),
-                    (_, Some(location)) => Either::Right(format!("hint: {message} at {location}")),
-                    (_, None) => Either::Right(format!("hint: {message}")),
-                });
-                diagnostic.with_labels(labels).with_notes_iter(notes.into_iter().chain(self.trace.iter().map(|(message, location)| match location {
-                    Some(location) => format!("{message} at {location}"),
-                    None => message.clone(),
-                })))
-            }
-        };
-        term::emit_to_write_style(writer, config, locations, &diagnostic)
-    }
+fn trace<F, S>(frames: &[(Tracepoint, Option<Location<F>>)], serializer: S) -> Result<S::Ok, S::Error>
+where
+    F: Serialize,
+    S: Serializer,
+{
+    let mut sequence = serializer.serialize_seq(Some(frames.len()))?;
+    frames.iter().try_for_each(|(point, location)| sequence.serialize_element(&(format_args!("{point}"), location)))?;
+    sequence.end()
 }

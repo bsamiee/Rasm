@@ -13,39 +13,39 @@ from expression import Error, NOTHING, Nothing, Ok, Option, Some
 import msgspec
 import numpy
 
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.ids.ownership import Ownership, Saved
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.graphs.content import Content, NodeSettings
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.trees.editing import group_tree
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.stores import content_hash
+from rasm.records.fields import Identifier
+from rasm.records.hashes import content_hash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-INPUTS: Final[Key] = "inputs"
-OUTPUTS: Final[Key] = "outputs"
-RESULT: Final[Key] = "result"
+INPUTS: Final[Identifier] = "inputs"
+OUTPUTS: Final[Identifier] = "outputs"
+RESULT: Final[Identifier] = "result"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type GraphTree = bpy.types.CompositorNodeTree | bpy.types.GeometryNodeTree | bpy.types.ShaderNodeTree
+type GraphTree = bpy.types.NodeTree
 type Members = Mapping[str | RnaPath, Value] | Mapping[RnaPath, Value] | Mapping[str, Value]
 
 
 class ZonePair(msgspec.Struct, frozen=True, kw_only=True):
     """Native input and output nodes paired by Blender."""
 
-    input_key: Key
-    output_key: Key
+    input_key: Identifier
+    output_key: Identifier
 
 
 class End(msgspec.Struct, frozen=True, kw_only=True):
     """Link end at node key and socket address: identifier, item key, item name, or enabled position."""
 
-    node: Key
+    node: Identifier
     socket: str | int = "Value"
 
 
@@ -71,18 +71,18 @@ class Membered(msgspec.Struct, frozen=True, kw_only=True):
 class NodeGroup(Content, frozen=True, kw_only=True):
     """A generated group definition with shared or per-placement ownership."""
 
-    key: Key
+    key: Identifier
     name: str
     graph: "Graph"
     interface: Interface = Interface()
-    saved: Saved = Saved.USED
+    saved: Persistence = Persistence.USED
     single: bool = True
     reuse_imports: bool = False
 
     @property
     def ownership(self) -> Ownership[bpy.types.NodeTree]:
         """Native ownership of the generated definition."""
-        return Ownership(kind=self.graph.kind, key=self.key, saved=self.saved, single=self.single)
+        return Ownership(kind=self.graph.kind, key=self.key, persistence=self.saved, single=self.single)
 
     @property
     @override
@@ -96,7 +96,7 @@ class NodeGroup(Content, frozen=True, kw_only=True):
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
-        return Ok(group_tree(live).bind(lambda tree: self.ownership.marked(namespace, tree)).is_some())
+        return Ok(group_tree(live).bind(lambda tree: self.ownership.tag(namespace, tree)).is_some())
 
 
 class Node(Membered, frozen=True, kw_only=True):
@@ -106,14 +106,16 @@ class Node(Membered, frozen=True, kw_only=True):
     inputs: Mapping[str | int, Value] = MappingProxyType({})
     outputs: Mapping[str | int, Value] = MappingProxyType({})
     content: Option[NodeGroup | NodeSettings] = NOTHING
-    parent: Key | None = None
+    parent: Identifier | None = None
+    derived: bool = False
+    """Whether the key comes from what the node holds, so an edit gives the same step another key."""
 
 
 class Graph(Membered, frozen=True, kw_only=True, dict=True):
     """Desired contents of one node tree, including nodes, links, and zone pairs."""
 
     kind: type[GraphTree]
-    nodes: Mapping[Key, Node] = MappingProxyType({})
+    nodes: Mapping[Identifier, Node] = MappingProxyType({})
     links: tuple[Link, ...] = ()
     zones: tuple[ZonePair, ...] = ()
 
@@ -124,7 +126,7 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
         parts: Iterable["Graph"] = (),
         *,
         members: Members = MappingProxyType({}),
-        nodes: Iterable[tuple[Key, Node]] = (),
+        nodes: Iterable[tuple[Identifier, Node]] = (),
         links: Iterable[Link] = (),
         zones: Iterable[ZonePair] = (),
     ) -> Outcome["Graph"]:
@@ -151,7 +153,7 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
         return accumulated(conflicts).map(composed)
 
     @property
-    def contents(self) -> dict[Key, NodeGroup | NodeSettings]:
+    def contents(self) -> dict[Identifier, NodeGroup | NodeSettings]:
         """Content each placed node holds, by key."""
         return {key: content for key, node in self.nodes.items() for content in node.content.to_list()}
 

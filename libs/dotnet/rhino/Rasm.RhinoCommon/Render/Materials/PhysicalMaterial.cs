@@ -1,4 +1,3 @@
-using Rasm.Imaging.Materials;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -15,7 +14,7 @@ namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record PhysicalMaterial {
+public sealed record PhysicalMaterial : MaterialAppearance {
     private sealed record Snapshot(Guid Id, uint? Document, LengthUnit Units, ContentSource.Xml Content, PhysicalMaterial Surface);
 
     private const string Multiplier = "emission-multiplier";
@@ -24,7 +23,7 @@ public sealed record PhysicalMaterial {
     private static readonly Lazy<PhysicalMaterial> s_default = new(static () => {
         using Material material = new();
         material.ToPhysicallyBased();
-        return Surface(material.PhysicallyBased, LengthUnit.Meters, 1d, [], None);
+        return Surface(material.PhysicallyBased, LengthUnit.Meters, 1d, []);
     });
 
     public Rhino.DocObjects.PhysicallyBasedMaterial.BRDFs BRDF { get; init; }
@@ -53,8 +52,13 @@ public sealed record PhysicalMaterial {
         get;
         init => field = toSeq(value.AsEnumerable().GroupBy(static texture => texture.Role).Select(static group => group.Last())).Strict();
     }
-    public Option<MaterialFinish> Original { get; init; }
     private Option<Snapshot> Source { get; init; }
+
+    public override string Title => Textures.Choose(static map => map.File).Head
+        .Map(static file => Path.GetFileNameWithoutExtension(file.To())).IfNone("Physically Based");
+
+    public override Option<UnitsNet.Length> Repeat => Textures.Choose(static map => map.Projection)
+        .Choose(static projection => projection is TextureProjection.Boxed box ? Some(box.Width) : None).Head;
 
     public double ReflectiveIOR {
         get {
@@ -64,7 +68,7 @@ public sealed record PhysicalMaterial {
         init => Specular = SpecularFor(value);
     }
 
-    internal static double SpecularFor(double ior) {
+    public static double SpecularFor(double ior) {
         double amplitude = (ior - 1d) / (ior + 1d);
         return amplitude * amplitude / Reflectance;
     }
@@ -90,8 +94,7 @@ public sealed record PhysicalMaterial {
         };
     }
 
-    public PhysicalMaterial WithTextures(MaterialMaps maps, PhysicalMaterial imported) {
-        Seq<TextureType> roles = MaterialTexture.Supplied(maps);
+    public PhysicalMaterial WithSlots(Seq<TextureType> roles, PhysicalMaterial imported) {
         HashMap<TextureType, MaterialTexture> textures = imported.Slots;
         HashSet<TextureType> uniform = toHashSet(roles.Filter(role => !textures.ContainsKey(role)));
         PhysicalMaterial merged = WithTextures(roles.Choose(textures.Find));
@@ -133,10 +136,9 @@ public sealed record PhysicalMaterial {
         return (from native in IO.lift(() => Fault.Unless(material.TypeId == ContentUuids.PhysicallyBasedMaterialType, RhinoReason.Mismatched, material.TypeId))
                 from simulation in use(() => material.ToMaterial(RenderTexture.TextureGeneration.Skip))
                 from surface in Calls.Of(() => simulation.PhysicallyBased)
-                from original in IO.lift(() => MetalMaterial.Original(material))
                 from textures in MaterialTexture.Read(material)
                 let fields = material.Fields
-                select Surface(surface, material.ModelUnits, Number(Multiplier, 1d), textures, original) with {
+                select Surface(surface, material.ModelUnits, Number(Multiplier, 1d), textures) with {
                     Specular = Number(PhysicallyBased.Specular, surface.Specular),
                     OpacityIOR = Number(PhysicallyBased.OpacityIor, surface.OpacityIOR),
                     Emission = Conversions.Present(fields.TryGetValue(PhysicallyBased.Emission, out Color4f color), color).IfNone(surface.Emission),
@@ -147,22 +149,28 @@ public sealed record PhysicalMaterial {
         double Number(string key, double fallback) => Conversions.Present(material.Fields.TryGetValue(key, out double scalar), scalar).IfNone(fallback);
     }
 
-    internal static PhysicalMaterial Surface(
-        Rhino.DocObjects.PhysicallyBasedMaterial surface, LengthUnit units, double multiplier, Seq<MaterialTexture> textures, Option<MaterialFinish> original)
+    public static PhysicalMaterial Surface(Rhino.DocObjects.PhysicallyBasedMaterial surface, LengthUnit units, double emissionMultiplier, Seq<MaterialTexture> textures)
         => MaterialParameters.Read(surface, UnitsNet.Angle.FromRevolutions(Quantities.Exact(surface.AnisotropicRotation)),
-            Quantities.From(surface.SubsurfaceScatteringRadius, units), multiplier, textures, original);
+            Quantities.From(surface.SubsurfaceScatteringRadius, units), emissionMultiplier, textures);
 
-    public IO<RenderMaterial> Create(RhinoDoc doc, Option<string> name = default)
+    public override IO<RenderMaterial> Create(RhinoDoc doc, Option<string> name = default)
         => Scopes.Transfer(IO.lift(() => Source.Map<ContentSource>(source =>
                 source.Document == doc.RuntimeSerialNumber && doc.RenderMaterials.Find(source.Id) is { } live && live.TypeId == ContentUuids.PhysicallyBasedMaterialType
                     ? new ContentSource.Copy(live) : source.Content).IfNone(static () => new ContentSource.Type(ContentUuids.PhysicallyBasedMaterialType)))
-            .Bind(source => Contents.Create(doc, source, name)), content =>
+            .Bind(source => Contents.Create(doc, source, name || Some(Title))), content =>
             IO.lift(() => Conversions.Cast<RenderMaterial>(content, content.TypeId)).Bind(material => Write(material, Source))).OnMainThread;
 
-    public IO<RenderMaterial> Apply(RenderMaterial material)
+    public override MaterialAppearance Mapped(int channel, Option<UnitsNet.Length> width)
+        => this with {
+            Textures = Textures.Map(texture => texture with {
+                Projection = Some(texture.Projection.IfNone(static () => new TextureProjection.Mapped(1, TextureWrapType.Repeating)).On(channel, width || Repeat)),
+            }).Strict(),
+        };
+
+    public override IO<Unit> Write(RenderMaterial material)
         => IO.lift(() => Source.Filter(source => source.Id == material.Id && source.Document == material.DocumentAssoc?.RuntimeSerialNumber
                 && material.TypeId == ContentUuids.PhysicallyBasedMaterialType))
-            .Bind(source => Write(material, source)).OnMainThread;
+            .Bind(source => Write(material, source)).Map(static _ => unit).OnMainThread;
 
     private IO<RenderMaterial> Write(RenderMaterial material, Option<Snapshot> source)
         => from current in source.Match(Some: static saved => IO.pure(saved.Surface), None: () => ReadSurface(material))
@@ -179,9 +187,7 @@ public sealed record PhysicalMaterial {
                    ? map with { Amount = None } : map);
                return Conversions.Present(held != Some(next), next).Map(texture => texture.Edited(held));
            })
-           let original = Conversions.Present(Original != current.Original, Original)
-               .Map(static finish => finish.Map(MetalMaterial.Remember).IfNone(() => MetalMaterial.Forget)).ToSeq()
-           from edited in Contents.Edit(material, (parameters + textures + removed + original).Strict())
+           from edited in Contents.Edit(material, (parameters + textures + removed).Strict())
            select material;
 
     private Seq<(string Name, object Value)> Parameters(LengthUnit units) => [
@@ -220,5 +226,5 @@ internal static partial class MaterialParameters {
     [MapProperty(nameof(Rhino.DocObjects.PhysicallyBasedMaterial.UseBaseColorTextureAlphaForObjectAlphaTransparencyTexture), nameof(PhysicalMaterial.UseBaseColorAlpha))]
     [MapperIgnoreTarget(nameof(PhysicalMaterial.ReflectiveIOR), Justification = "Specular already sets this dependent value")]
     internal static partial PhysicalMaterial Read(Rhino.DocObjects.PhysicallyBasedMaterial source, UnitsNet.Angle anisotropicRotation,
-        UnitsNet.Length subsurfaceScatteringRadius, double emissionMultiplier, Seq<MaterialTexture> textures, Option<MaterialFinish> original);
+        UnitsNet.Length subsurfaceScatteringRadius, double emissionMultiplier, Seq<MaterialTexture> textures);
 }

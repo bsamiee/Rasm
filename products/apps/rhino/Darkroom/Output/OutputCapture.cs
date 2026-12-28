@@ -3,17 +3,17 @@ using Darkroom.Looks;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
 using Darkroom.Queue.Planning;
-using NodaTime.Text;
 using NodaTime;
+using NodaTime.Text;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
@@ -99,20 +99,20 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
     public IO<Seq<(QueuedRender Print, Fin<Seq<FilePath>> Written)>> Delivered(
         RhinoDoc doc, LookLibrary looks, Option<Guid> activeLook, EffectChain stack, Seq<QueuedRender> prints,
         Option<Func<FilePath, long, IO<Unit>>> onWritten = default)
-        => prints.MapM(print => (from targeted in IO.lift(Fault.Unless(!Targets.IsEmpty, DarkroomReason.NoActiveEntries, Folder))
+        => prints.MapM(print => (from targeted in IO.lift(Fault.Unless(!Targets.IsEmpty, FinishingReason.NoActiveEntries, Folder))
                                  from plan in DeliveryPlan.For(doc, this with { ExportLut = false, ExportStMap = false }, looks, activeLook, stack, [print])
-                                 from present in IO.lift(Fault.Unless(!plan.Files.IsEmpty, DarkroomReason.Missing, print.Id))
+                                 from present in IO.lift(Fault.Unless(!plan.Files.IsEmpty, FinishingReason.Missing, print.Id))
                                  from files in DeliveryReading.Publish(doc, plan, onWritten)
                                  select (Print: print, Written: Fin.Succ(files.Files.Map(static file => file.Destination))))
             | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled),
                 error => IO.pure((Print: print, Written: Fin.Fail<Seq<FilePath>>(error)))));
 
-    public static CommandDefinition Command { get; } = new("DarkroomOutput", new CommandInput.Document(static run =>
+    public static CommandDefinition Command { get; } = new("DarkroomOutput", static run =>
         from queue in RenderQueue.Read(run.Document)
-        from capture in (Stages.Edit(new OutputEdit(queue.Output, 0), DarkroomWords.Write(LocalText.Culture, "Files.Targets"), static edit => edit.Capture)
+        from capture in (Stages.Edit(new OutputEdit(queue.Output, 0), Wording.Write(LocalText.Culture, "Files.Targets"), static edit => edit.Capture)
             with { PropertiesAt = Some(OutputEdit.Properties), Commands = OutputEdit.Commands(run.Document) }).Ask(run.Document)
         from written in RenderQueue.Of(run.Document).Write(new Commit<RenderQueue>(nameof(RenderQueue.Output), held => held with { Output = capture }))
-        select written));
+        select written);
 }
 
 internal sealed record OutputEdit(OutputCapture Capture, int Current) {
@@ -128,7 +128,7 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
     private Option<OutputTarget> Target => Capture.Targets.At(Current);
 
     private Fin<OutputEdit> Edited(Func<OutputTarget, Option<OutputTarget>> change)
-        => Target.ToFin(Fault.Of(DarkroomReason.Missing, Current)).Map(change).Map(replacement => new OutputEdit(Capture with {
+        => Target.ToFin(Fault.Of(FinishingReason.Missing, Current)).Map(change).Map(replacement => new OutputEdit(Capture with {
             Targets = Capture.Targets.Take(Current) + replacement.Map(next => next with { Recipe = Capture.Targets[Current].Recipe }).ToSeq() + Capture.Targets.Skip(Current + 1),
         }, replacement.IsSome ? Current : int.Max(Current - 1, 0)));
 
@@ -162,9 +162,9 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
             static (edit, kind) => edit.Edited(target => target.Retyped(kind))) { Name = "Format", Face = Worded },
         new Update<OutputEdit>(static edit => edit.Edited(static _ => None)) { Name = "Remove" },
         Row.Run<OutputEdit>("Deliver", edit =>
-            from rooms in DarkroomState.Of(doc).Read
-            from room in IO.lift(rooms.Head.ToFin(Fault.Of(DarkroomReason.Missing, nameof(DarkroomState))))
-            from plan in DeliveryPlan.Of(room with { Queue = room.Queue with { Output = edit.Capture } })
+            from workspaces in Workspace.Of(doc).Read
+            from workspace in IO.lift(workspaces.Head.ToFin(Fault.Of(FinishingReason.Missing, nameof(Workspace))))
+            from plan in DeliveryPlan.Of(workspace with { Queue = workspace.Queue with { Output = edit.Capture } })
             from delivered in DeliveryReading.Publish(doc, plan)
             from told in DeliveryReading.Reported(doc, delivered)
             select unit),

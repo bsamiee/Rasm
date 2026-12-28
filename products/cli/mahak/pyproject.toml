@@ -13,16 +13,17 @@ dependencies = [
     # --- [CORE]
 
     "anyio",                   # Sandboxes and judges working side by side, each a child process
-    "expression>=7.0",         # Results and options of every module
-    "msgspec>=0.23.0",         # Kit, answer and grade records with their JSON codecs and the judges' answer schema
+    "expression",              # Results and options of every module
+    "msgspec",                 # Kit, answer and grade records with their JSON codecs and the judges' answer schema
     "numpy",                   # Planes, crops and pairs
     "openimageio",             # Native codes of each picture read and written without resampling
     "rasm-blender-datablocks",
     "rasm-blender-materials",  # Shaders of baked and downloaded maps, inside Blender alone
     "rasm-blender-nodes",      # Node trees those shaders lie in
-    "rasm-rasters",            # Texture statistics, color transfer and image files
+    "rasm-rasters[video]",     # Texture statistics, color transfer, display codes of stills and clips
     "rasm-records",            # Fault results
     "rasm-textures",           # Listing of the material library and the maps a bake holds
+    "scipy",                   # Exact bounds of a share and quantiles of a small sample
 
     # --- [COMMANDS]
 

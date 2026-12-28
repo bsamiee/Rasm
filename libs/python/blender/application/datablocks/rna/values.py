@@ -6,15 +6,11 @@ from typing import Final
 
 import bpy
 from expression import Error, Ok, Result
-from expression.extra.result import catch
 from idprop.types import IDPropertyGroup
-import msgspec
 import numpy
-from typing_extensions import TypeForm
 
 from rasm.datablocks.ids.references import IdName
-from rasm.datablocks.rna.paths import rna_definition, Struct
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -33,7 +29,7 @@ type Value = Scalar | tuple[Scalar, ...] | IdName | None
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def custom_read(struct: Struct, name: str) -> Result[object, TypeError | ReferenceError]:
+def custom_read(struct: BpyStruct, name: str) -> Result[object, TypeError | ReferenceError]:
     """Returns an existing custom value or None, preserving native lookup failures."""
     try:
         return Ok(struct.get(name))
@@ -41,13 +37,13 @@ def custom_read(struct: Struct, name: str) -> Result[object, TypeError | Referen
         return Error(error)
 
 
-def stored(struct: Struct, name: str) -> bool:
+def is_stored(struct: BpyStruct, name: str) -> bool:
     """Report whether a script-defined pointer retained a value after assignment."""
 
     def present(current: object, /) -> bool:
         match current:
             case bpy.types.PropertyGroup() as group:
-                return any(map(present, group.values())) or any(stored(group, prop.identifier) for prop in rna_definition(group).properties if prop.is_runtime)
+                return any(map(present, group.values())) or any(is_stored(group, prop.identifier) for prop in rna_definition(group).properties if prop.is_runtime)
             case IDPropertyGroup():
                 return any(map(present, current.values()))
             case list() | bpy.types.bpy_prop_collection():
@@ -78,17 +74,6 @@ def assign(owner: object, name: str, value: object) -> Result[None, AttributeErr
     return Ok(None)
 
 
-def converted_value[T](value: object, kind: TypeForm[T], subject: object) -> Outcome[T]:
-    """Returns value converted to kind, outside fault naming the refused constraint."""
-
-    @catch(exception=msgspec.ValidationError)
-    def decoded() -> T:
-        converted: T = msgspec.convert(value, kind)
-        return converted
-
-    return decoded().map_error(lambda error: Fault.of(Reason.OUTSIDE, subject, error, member=kind))
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DTYPES", "Scalar", "Value", "assign", "converted_value", "custom_read", "stored"]
+__all__ = ["DTYPES", "Scalar", "Value", "assign", "custom_read", "is_stored"]

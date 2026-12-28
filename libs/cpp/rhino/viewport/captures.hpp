@@ -11,9 +11,9 @@
 #include <vector>
 
 #include "frames.h"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/buffers.h"
-#include "rhino/values/errors.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/buffers.h"
+#include "rhino/errors.hpp"
 
 namespace rhino::viewport {
 
@@ -40,16 +40,21 @@ struct Frame_pass {
     auto operator==(const Frame_pass&) const noexcept -> bool = default;
 };
 
+struct Offscreen_shot {
+    const ON_Viewport& camera;
+    const CDisplayPipelineAttributes& attributes;
+    std::optional<const ObjectArray&> subjects{};
+    std::span<const ON_PlaneEquation> sections{};
+    std::optional<const ON_3dmView&> focus{};
+    std::optional<const rhino_frame_mask&> mask{};
+    bool conduits{};
+    std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)> in_frame{};
+    std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)> after_frame{};
+};
+
 class Offscreen {
 public:
-    auto draw(CRhinoDoc& document,
-        const CRhinoViewport& source,
-        const ON_Viewport& camera,
-        const CDisplayPipelineAttributes& attributes,
-        std::optional<const ObjectArray&> subjects = std::nullopt,
-        std::span<const ON_PlaneEquation> sections = {},
-        std::optional<const rhino_frame_mask&> mask = std::nullopt,
-        std::function<std::expected<void, values::Rhino_error>(CRhinoDisplayPipeline&)> capture = {}) [[clang::lifetimebound]] -> std::expected<std::reference_wrapper<CRhinoDib>, values::Rhino_error>;
+    auto draw(CRhinoDoc& document, const CRhinoViewport& source, const Offscreen_shot& shot) [[clang::lifetimebound]] -> std::expected<std::reference_wrapper<CRhinoDib>, values::Rhino_error>;
 
 private:
     CRhinoViewport target_{};
@@ -76,6 +81,8 @@ auto pass_of(const CRhinoDisplayPipeline& pipeline) -> rhino_frame_pass;
 auto seen(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> places) -> std::vector<bool>;
 
 auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool;
+
+auto camera_distances(CRhinoDisplayPipeline& pipeline, ON_2iSize size) -> std::expected<std::vector<float>, values::Rhino_error>;
 
 // --- [IMAGES]
 

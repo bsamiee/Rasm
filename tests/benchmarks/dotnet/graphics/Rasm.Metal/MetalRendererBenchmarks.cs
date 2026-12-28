@@ -1,0 +1,87 @@
+using System.Numerics;
+using BenchmarkDotNet.Attributes;
+using Metal;
+using Rasm.Graphics.Benchmarks;
+using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Pixels;
+
+namespace Rasm.Metal.Benchmarks;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+public enum LookExecution {
+    FusedLook,
+    RetainedLook,
+    InteractiveTailEdit,
+    LookWithLiveReadings,
+}
+
+// --- [BENCHMARKS] ----------------------------------------------------------------------
+
+[BenchmarkCategory("MetalRenderer")]
+public class MetalRendererBenchmarks : FramePassBenchmarks {
+    private static readonly Seq<ColorTransform> s_lookPrefix = [
+        Exposure(0.35f),
+        (GradingPrimary.Neutral(GradingStyle.Linear) with { Contrast = GradingRgbm.Unit with { Master = 1.15f }, Saturation = 1.08f })
+            .Graded(GradingStyle.Linear, Gamut.Acescg)
+            .IfNone(static () => throw new InvalidOperationException("Primary grade transform missing.")),
+        new ColorTransform.GamutCompression(GamutCompression.Reference),
+        (GradingTone.Neutral(GradingStyle.Linear) with { SContrast = 1.12f })
+            .Graded(GradingStyle.Linear)
+            .IfNone(static () => throw new InvalidOperationException("Tone zones transform missing.")),
+        ViewTransform.AcesFitted.Formed(new(Gamut.Acescg, new Transfer.Linear()), DisplayDevice.DisplayP3.Encoding),
+    ];
+    private static readonly Picture s_fusedPrefix = s_lookPrefix.Fold(
+        new Picture.Frame(), static (Picture input, ColorTransform step) => new Picture.Point(input, step));
+    private static readonly Picture s_retainedPrefix = s_lookPrefix.Fold(
+        new Picture.Frame(), static (Picture input, ColorTransform step) => new Picture.Retained(new Picture.Point(input, step)));
+    private static readonly Picture s_fusedLook = new Picture.Point(s_fusedPrefix, Exposure(0.25f));
+    private static readonly Picture s_retainedLook = new Picture.Retained(new Picture.Point(s_retainedPrefix, Exposure(0.25f)));
+    private static readonly Seq<Picture.Measured> s_liveReadings = [
+        new(s_fusedLook, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.Acescg)),
+        new(s_fusedLook, new Measurement.Percentiles(0.01f, 0.99f, Gamut.Acescg)),
+        new(s_fusedLook, new Measurement.Clipping(new LevelRange(0.01f, 0.99f))),
+        new(s_fusedLook, new Measurement.Scope(Scope.Histogram.Validated(binsPerStop: 16, topStop: 8, Gamut.Acescg).ThrowIfFail())),
+    ];
+
+    [ParamsAllValues]
+    public LookExecution Execution { get; init; }
+
+    private protected override Seq<Picture.Measured> Readings => Execution is LookExecution.LookWithLiveReadings ? s_liveReadings : [];
+
+    private protected override bool ReusesSource => Execution is LookExecution.InteractiveTailEdit;
+
+    private protected override FramePixels Source(uint seed)
+        => Plates.Hdr(Extent, new PixelContent.Colors(AlphaConvention.Straight), seed, static pixel => pixel with { W = float.ScaleB(1f, float.ILogB(pixel.W)) });
+
+    private protected override int ExpectedStages
+        => Execution switch {
+            LookExecution.FusedLook or LookExecution.InteractiveTailEdit => 2,
+            LookExecution.RetainedLook or LookExecution.LookWithLiveReadings => 7,
+        };
+
+    private protected override Picture PassAt(int slot)
+        => Execution switch {
+            LookExecution.FusedLook or LookExecution.LookWithLiveReadings => s_fusedLook,
+            LookExecution.RetainedLook => s_retainedLook,
+            LookExecution.InteractiveTailEdit => new Picture.Point(s_retainedPrefix, Exposure(TailStops(slot))),
+        };
+
+    private protected override Option<Picture> Equivalent(int slot)
+        => Execution switch {
+            LookExecution.FusedLook or LookExecution.LookWithLiveReadings => s_retainedLook,
+            LookExecution.RetainedLook => s_fusedLook,
+            LookExecution.InteractiveTailEdit => new Picture.Point(s_fusedPrefix, Exposure(TailStops(slot))),
+        };
+
+    [Benchmark]
+    public MTLCommandBufferStatus Encode() => SubmitNextFrame();
+
+    private static ColorTransform.Affine Exposure(float stops) => new(Matrix4x4.CreateScale(float.Exp2(stops)));
+
+    private static float TailStops(int slot) => 0.15f + slot * 0.3f;
+}

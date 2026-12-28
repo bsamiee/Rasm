@@ -7,7 +7,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.Viewport;
 using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Frames;
@@ -156,7 +156,7 @@ public closed record RenderChannel {
 
     private static Fin<(long Stride, long Bytes)> Bounded(Rectangle region, int pixelBytes, object subject) {
         long stride = (long)region.Width * pixelBytes;
-        return Fault.Unless(pixelBytes > 0 && RenderRegion.Fits(region, new Size(int.MaxValue, int.MaxValue))
+        return Fault.Unless(pixelBytes > 0 && Viewports.Fits(region, new Size(int.MaxValue, int.MaxValue))
                 && stride <= System.Array.MaxLength / region.Height, RhinoReason.OutOfRange, (subject, region, pixelBytes))
             .Map(_ => (stride, stride * region.Height));
     }

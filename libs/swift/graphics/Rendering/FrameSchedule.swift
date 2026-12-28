@@ -1,17 +1,18 @@
 internal import Concurrency
 internal import DequeModule
-internal import Dispatch
-internal import Foundation
+package import Dispatch
+package import Foundation
+internal import MemberwiseInit
 internal import Synchronization
-internal import Tagged
+package import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-final class FrameSchedule: Sendable {
-    struct Feedback: Sendable {
-        let start: TimeInterval
-        let end: TimeInterval
-        let error: NSError?
+package final class FrameSchedule: Sendable {
+    @MemberwiseInit(.package) package struct Feedback: Sendable {
+        package let start: TimeInterval
+        package let end: TimeInterval
+        package let error: NSError?
     }
 
     struct Fault: Sendable {
@@ -66,6 +67,9 @@ final class FrameSchedule: Sendable {
         var isWatched = false
         var overdue: RenderingError?
         var fault: Fault?
+        var retiring = 0
+
+        var isIdle: Bool { frames.isEmpty && retiring == 0 }
 
         func check() throws(RenderingError) {
             switch (overdue, fault) {
@@ -92,7 +96,7 @@ final class FrameSchedule: Sendable {
         }
 
         mutating func drain() -> Deferred<Void, RenderingError>? {
-            draining = draining ?? (frames.isEmpty ? nil : Deferred())
+            draining = draining ?? (isIdle ? nil : Deferred())
             return draining
         }
 
@@ -101,6 +105,7 @@ final class FrameSchedule: Sendable {
         mutating func retired() -> [(frame: Frame, outcome: Result<Feedback, RenderingError>)] {
             let finished = frames.prefix { $0.feedback != nil }
             completed = finished.last?.id ?? completed
+            retiring += finished.count
             defer { frames.removeFirst(finished.count) }
             return finished.compactMap { frame in frame.outcome(after: fault).map { (frame, $0) } }
         }
@@ -109,7 +114,7 @@ final class FrameSchedule: Sendable {
     private let access: GPUAccess
     private let state: Mutex<State>
 
-    init(depth: Int, limit: Duration, access: GPUAccess) {
+    package init(depth: Int, limit: Duration, access: GPUAccess = .process) {
         self.access = access
         state = Mutex(State(free: Deque(0..<depth), deadline: QueueDeadline(limit: limit)))
     }
@@ -128,7 +133,7 @@ final class FrameSchedule: Sendable {
         }
     }
 
-    func acquire() async throws(RenderingError) -> Int {
+    package func acquire() async throws(RenderingError) -> Int {
         try RenderingError.checkCancellation()
         try access.check()
         let waiter = Deferred<Int, RenderingError>()
@@ -156,7 +161,7 @@ final class FrameSchedule: Sendable {
         }
     }
 
-    func release(_ slot: Int) {
+    package func release(_ slot: Int) {
         let waiter = state.withLock { held in
             let waiter = held.waiting.popFirst()
             held.free.append(contentsOf: waiter == nil ? [slot] : [])
@@ -170,7 +175,7 @@ final class FrameSchedule: Sendable {
 
     // --- [FRAMES]
 
-    func begin(
+    package func begin(
         on slot: Int, answer: @escaping @Sendable (GPUCommitMetrics.ID, Result<Feedback, RenderingError>) -> Void, signal: @escaping @Sendable () -> Void = {},
         retire: @escaping @Sendable () -> Void = {}
     ) throws(RenderingError) -> GPUCommitMetrics.ID {
@@ -197,7 +202,7 @@ final class FrameSchedule: Sendable {
         }
     }
 
-    func complete(_ id: GPUCommitMetrics.ID, with feedback: Feedback) {
+    package func complete(_ id: GPUCommitMetrics.ID, with feedback: Feedback) {
         let fault = feedback.error.map { Fault(first: id, failure: .submissionFailed(id, $0), reason: GPUFault($0)) }
         let now = access.scheduler.elapsed()
         let (refused, retired) = state.withLock { held in
@@ -216,7 +221,10 @@ final class FrameSchedule: Sendable {
             frame.answer?(outcome)
             release(frame.slot)
         }
-        state.withLock { held in held.frames.isEmpty || held.fault?.isRecoverable == false ? held.draining.take() : nil }?.resolve()
+        state.withLock { held in
+            held.retiring -= retired.count
+            return held.isIdle || held.fault?.isRecoverable == false ? held.draining.take() : nil
+        }?.resolve()
     }
 
     // --- [DEADLINE]
@@ -254,34 +262,40 @@ final class FrameSchedule: Sendable {
         }
     }
 
-    // --- [BLOCKING_WORK]
+    // --- [OTHER_QUEUES]
 
-    func run<Value: Sendable>(on queue: DispatchQueue, _ work: @escaping @Sendable () throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+    package func run(_ start: (@escaping @Sendable (Feedback) -> Void) throws(RenderingError) -> Void) async throws(RenderingError) {
         try await settled()
         _ = try clearFault()
         let slot = try await acquire()
-        let result = Deferred<Value, RenderingError>()
         let answer = Deferred<Feedback, RenderingError>()
-        do {
-            let id = try begin(on: slot, answer: { _, outcome in answer.resolve(with: outcome) })
-            queue.async { [self] in
-                let outcome = Result(catching: work)
-                complete(id, with: Feedback(start: 0, end: 0, error: nil))
-                result.resolve(with: outcome)
-            }
-        } catch {
+        let begun = Result { () throws(RenderingError) in try begin(on: slot, answer: { _, outcome in answer.resolve(with: outcome) }) }
+        let id = try begun.mapError { error in
             release(slot)
+            return error
+        }.get()
+        do throws(RenderingError) { try start { [self] feedback in complete(id, with: feedback) } } catch {
+            complete(id, with: .unmeasured)
             throw error
         }
-        return try await withTaskCancellationShield { () async throws(RenderingError) in
-            _ = try await answer.value()
-            return try await result.value()
+        _ = try await withTaskCancellationShield { () async throws(RenderingError) in try await answer.value() }
+    }
+
+    package func run<Value: Sendable>(on queue: DispatchQueue, _ work: @escaping @Sendable () throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+        let result = Deferred<Value, RenderingError>()
+        try await run { finish in
+            queue.async {
+                let outcome = Result(catching: work)
+                finish(.unmeasured)
+                result.resolve(with: outcome)
+            }
         }
+        return try await withTaskCancellationShield { () async throws(RenderingError) in try await result.value() }
     }
 
     // --- [RECOVERY]
 
-    func settled() async throws(RenderingError) {
+    package func settled() async throws(RenderingError) {
         switch fault?.isRecoverable {
         case true?: try await drained()
         case false?, nil: ()
@@ -297,13 +311,16 @@ final class FrameSchedule: Sendable {
     }
 
     func waitingForMemory<Value: Sendable>(attempts: Int, _ submit: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
-        do throws(RenderingError) { return try await submit() } catch .unmet(.workingSet) where attempts > 0 && inFlightCount > 0 {
+        let ended = completedThrough
+        do throws(RenderingError) { return try await submit() } catch .unmet(.workingSet) where attempts > 0 && returnsMemory(since: ended) {
             try await drained()
             return try await waitingForMemory(attempts: attempts - 1, submit)
         }
     }
 
-    func clearFault() throws(RenderingError) -> Bool {
+    private func returnsMemory(since ended: GPUCommitMetrics.ID) -> Bool { state.withLock { held in !held.isIdle || held.completed != ended } }
+
+    package func clearFault() throws(RenderingError) -> Bool {
         try access.check()
         return try state.withLock { held throws(RenderingError) in
             switch held.fault {
@@ -317,3 +334,7 @@ final class FrameSchedule: Sendable {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension FrameSchedule.Feedback { static let unmeasured = Self(start: 0, end: 0, error: nil) }

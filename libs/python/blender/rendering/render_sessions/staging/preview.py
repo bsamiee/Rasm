@@ -12,15 +12,16 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.compositing.color.transforms import COLOR_INPUT
-from rasm.datablocks.operators import called
-from rasm.datablocks.rna.edits import assigned
+from rasm.compositing.effects.entries import COLOR_INPUT
+from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.restoration import temporary
 from rasm.nodes.graphs.topology import INPUTS, member_paths
 from rasm.nodes.interfaces.sockets import socket_at
 from rasm.nodes.trees.editing import created
 from rasm.nodes.trees.links import linked_sockets
 from rasm.nodes.trees.ownership import OwnedNodes
+from rasm.rasters.color.processors import color_space
 from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Outcome
@@ -39,14 +40,13 @@ def captured_input(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.
         seq.iter(lambda pair: temporary(selected, pair[1], enable_for_render=pair[1].enable_for_preview if pair[0] < selected_at else pair[1] == entry))(enumerate(entries))
         staging = StagedScene(identity, scene)
         path = Path(directory, "entering.exr")
-        encoding = staging.config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
 
-        def captured_tree(tree: bpy.types.NodeTree) -> Outcome[None]:
+        def captured_tree(tree: bpy.types.NodeTree, linear: PyOpenColorIO.ColorSpace) -> Outcome[None]:
             def output(tree: bpy.types.NodeTree, socket: bpy.types.NodeSocket, target: bpy.types.Node) -> Outcome[None]:
                 return (
                     FileItems(items={path.stem: FileItem(name=path.stem, socket_type="RGBA")})
                     .apply(target, identity.manifest.id, NOTHING, selected)
-                    .bind(lambda _: assigned(target, member_paths(file_output(path.parent, "", exr_format(encoding)))))
+                    .bind(lambda _: assigned(target, member_paths(file_output(path.parent, "", exr_format(linear.getName())))))
                     .bind(lambda _: socket_at(target.inputs, 0))
                     .bind(lambda inlet: linked_sockets(tree, socket, inlet))
                     .map(lambda _: None)
@@ -64,11 +64,9 @@ def captured_input(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.
             return pixels(image).map(lambda values: ImageFile(pixels=values, colorspace=space, header=image.spec()))
 
         return (
-            staging
-            .isolated(selected)
-            .bind(lambda _: staging.resolved(entry, (), scope=selected))
-            .bind(lambda found: captured_tree(found[1]))
-            .bind(lambda _: called(bpy.ops.render.render, {}))
+            color_space(staging.config, PyOpenColorIO.ROLE_SCENE_LINEAR)
+            .bind(lambda linear: staging.isolated(selected).bind(lambda _: staging.resolved(entry, (), scope=selected)).bind(lambda found: captured_tree(found[1], linear)))
+            .bind(lambda _: call_operator(bpy.ops.render.render, {}))
             .bind(read)
         )
 

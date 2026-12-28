@@ -1,11 +1,11 @@
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.Parts;
@@ -20,30 +20,6 @@ public closed partial record Part {
 
         private (Shortcut.Pressed Chord, Reply Reply) Recording(Shortcut.Pressed chord)
             => (chord, new Reply([Value.Write(EditPhase.Step, chord)], Some(new Track(_ => Recording(chord).Reply, _ => [Value.Write(EditPhase.Commit, chord)], () => Dropped))));
-    }
-
-    private sealed record TextLeaf(Typeset Set, SKPoint Origin, NodePlace Place, int Start) {
-        internal static Option<TextLeaf> Of(PaneTree tree, LayoutNode.Text node, Typeset set, int start = 0)
-            => tree.At(node.Path).Map(placed => new TextLeaf(set, placed.Frame.Location + node.Origin, placed.Place, start));
-
-        internal int End => Start + Set.Source.Text.Length;
-
-        internal static Option<(TextLeaf Leaf, TextHit Hit)> Nearest(Seq<TextLeaf> leaves, SKPoint at) {
-            return toSeq(leaves.OrderBy(Distance)).Choose(leaf => leaf.Hit(at).Map(hit => (leaf, hit))).Head;
-
-            (float Down, float Across) Distance(TextLeaf leaf) {
-                SKRect frame = leaf.ToPane(SKRect.Create(leaf.Set.Size));
-                return (Past(frame.Top, frame.Bottom, at.Y), Past(frame.Left, frame.Right, at.X));
-            }
-
-            static float Past(float low, float high, float at) => float.Max(0f, float.Max(low - at, at - high));
-        }
-
-        internal Option<TextHit> Hit(SKPoint panePoint) => Place.Local(panePoint).Map(point => point - Origin).Filter(InputCoordinates.IsFinite).Map(Set.HitTest);
-
-        internal SKRect ToPane(SKRect local) => Place.Transform.MapRect(NodePlace.Absolute(local, Origin));
-
-        internal SKPoint ToPane(SKPoint local) => Place.Transform.MapPoint(local + Origin);
     }
 
     public sealed record Select(Bound<TextSelection> Selection) : Part {
@@ -62,26 +38,26 @@ public closed partial record Part {
 
         internal Option<Reply> Spanned(Gesture.Press press, HitTarget aim)
             => aim.Owner.Layout.TextNode.Bind(text => {
-                (TextSelection current, _, Seq<TextLeaf> leaves) = Flowing(text, aim.Tree);
+                (TextSelection current, _, Seq<TextGeometry> leaves) = Flowing(text, aim.Tree);
                 bool shared = Start.IsSome && Located(current.Text, text.Written.Content).IsSome;
-                Func<Seq<TextLeaf>, SKPoint, Option<TextSelection>> select = Selecting(press, leaves, current);
+                Func<Seq<TextGeometry>, SKPoint, Option<TextSelection>> select = Selecting(press, leaves, current);
                 return (Spanning(current) with {
                     Step = (_, _, next) => next is Gesture.Press moved
                         ? select(moved.Tree.Map(Visible).IfNone(leaves), moved.Pointer)
                         : None,
                 }).Began(press);
 
-                Seq<TextLeaf> Visible(PaneTree tree) => shared ? Siblings(tree, current.Text)
+                Seq<TextGeometry> Visible(PaneTree tree) => shared ? Siblings(tree, current.Text)
                     : tree.Index.Find(aim.Owner.Path).Bind(static node => node.TextNode)
                         .Filter(written => string.Equals(written.Written.Content, current.Text, StringComparison.Ordinal))
-                        .Bind(written => TextLeaf.Of(tree, written, written.Typeset)).ToSeq();
+                        .Bind(written => TextGeometry.Of(tree, written, written.Typeset)).ToSeq();
             });
 
         internal bool CanPerform(Act act) => act == Act.SelectAll || (act == Act.Copy && !Secret);
 
         internal Option<Reply> Acted(Gesture gesture, HitTarget aim)
             => aim.Owner.Layout.TextNode.Bind(text => {
-                (TextSelection flow, int at, Seq<TextLeaf> leaves) = Flowing(text, aim.Tree);
+                (TextSelection flow, int at, Seq<TextGeometry> leaves) = Flowing(text, aim.Tree);
                 return gesture switch {
                     Gesture.Perform perform => perform.Act.SwitchPartially(
                         (Select: this, Flow: flow, Leaves: leaves, Aim: aim, Gesture: perform),
@@ -99,20 +75,20 @@ public closed partial record Part {
                 };
             });
 
-        private Option<Reply> Moved(HitTarget aim, TextSelection current, Seq<TextLeaf> leaves, TextMove move, bool extend) {
+        private Option<Reply> Moved(HitTarget aim, TextSelection current, Seq<TextGeometry> leaves, TextMove move, bool extend) {
             (int start, int end) = current.Range;
-            int focus = TextSelection.ClampUtf16(current.Text, current.Focus);
-            Option<TextLeaf> leaf = leaves.Find(held => focus >= held.Start && focus <= held.End);
-            (int low, int high) = leaf.Map(static held => (held.Start, held.End)).IfNone(() => TextEditorState.LineBounds(current.Text, focus, current.Affinity, None));
-            Option<(TextLeaf Leaf, CaretGeometry Caret)> caret = leaf.Map(held => (held, held.Set.CaretAt(focus - low, current.Affinity)));
+            int focus = TextSelection.Clamp(current.Text, current.Focus);
+            Option<TextGeometry> leaf = leaves.Find(held => focus >= held.Start && focus <= held.End);
+            (int low, int high) = leaf.Map(static held => (held.Start, held.End)).IfNone(() => TextBoundaries.LineAt(current.Text, focus));
+            Option<(TextGeometry Text, TextCaret Caret)> caret = leaf.Map(held => (held, held.CaretAt(focus, current.Affinity)));
             bool forward = move is TextMove.Down or TextMove.PageDown
                 || (move is not (TextMove.Up or TextMove.PageUp) && (move is TextMove.Right or TextMove.WordRight) != caret.Exists(static held => held.Caret.IsRtl));
             (int offset, CaretAffinity affinity) = move switch {
                 TextMove.Left or TextMove.Right when !extend && start < end => (forward ? end : start, CaretAffinity.Leading),
                 TextMove.DocumentStart => (0, CaretAffinity.Leading),
                 TextMove.DocumentEnd => (current.Length, CaretAffinity.Trailing),
-                TextMove.LineStart or TextMove.LineEnd => Within(),
-                TextMove.Up or TextMove.Down when caret.Exists(held => forward ? held.Caret.Line < held.Leaf.Set.Lines.Count - 1 : held.Caret.Line > 0) => Within(),
+                TextMove.LineLeft or TextMove.LineRight or TextMove.LineStart or TextMove.LineEnd => Within(),
+                TextMove.Up or TextMove.Down when caret.Exists(held => forward ? held.Caret.Line < held.Text.Set.Lines.Count - 1 : held.Caret.Line > 0) => Within(),
                 TextMove.Up or TextMove.Down => Facing(leaves.Filter(held => forward ? held.Start > high : held.End < low), 0f),
                 TextMove.PageUp or TextMove.PageDown => Facing(leaves, (forward ? 1f : -1f) * aim.Owner.Path.Inits.Rev().Choose(aim.Tree.ScrollerAt)
                     .Find(static scroller => scroller.Axis == PhysicalAxis.Vertical).Bind(scroller => aim.Tree.Visible(scroller.Owner)).IfNone(aim.Owner.Bounds).Height),
@@ -122,17 +98,15 @@ public closed partial record Part {
 
             (int, CaretAffinity) Within() {
                 TextSelection moved = new TextEditorState(new TextSelection(current.Text[low..high], focus - low, focus - low) { Affinity = current.Affinity })
-                    .Move(move, extend: true, leaf.Map(static held => held.Set), 0f).Selection;
+                    .Move(move, extend: true, leaf.Map(static held => held.Set)).Selection;
                 return (low + moved.Focus, moved.Affinity);
             }
 
-            (int, CaretAffinity) Facing(Seq<TextLeaf> candidates, float distance)
+            (int, CaretAffinity) Facing(Seq<TextGeometry> candidates, float distance)
                 => (from held in caret
-                    let at = held.Leaf.ToPane(new SKPoint(held.Caret.Primary.Left, held.Caret.Primary.MidY)) + new SKPoint(0f, distance)
-                    from next in TextLeaf.Nearest(candidates, at)
-                    let offset = next.Leaf.Start + next.Hit.Offset
-                    where offset != focus
-                    select (offset, next.Hit.Affinity)).IfNone(Crossed);
+                    from next in TextGeometry.Nearest(candidates, new SKPoint(held.Caret.Primary.MidX, held.Caret.Primary.MidY + distance))
+                    where next.Hit.Offset != focus
+                    select (next.Hit.Offset, next.Hit.Affinity)).IfNone(Crossed);
 
             (int, CaretAffinity) Crossed() => forward
                 ? high < current.Length ? (high + 1, CaretAffinity.Leading) : (high, CaretAffinity.Trailing)
@@ -144,9 +118,9 @@ public closed partial record Part {
                 Some: at => at >= 0 && at <= flow.Length && flow.AsSpan(at).StartsWith(content, StringComparison.Ordinal) ? Some(at) : None,
                 None: () => string.Equals(flow, content, StringComparison.Ordinal) ? Some(0) : None);
 
-        private (TextSelection Flow, int At, Seq<TextLeaf> Leaves) Flowing(LayoutNode.Text text, PaneTree tree) {
+        private (TextSelection Flow, int At, Seq<TextGeometry> Leaves) Flowing(LayoutNode.Text text, PaneTree tree) {
             string content = text.Written.Content;
-            Seq<TextLeaf> own = TextLeaf.Of(tree, text, text.Typeset).ToSeq();
+            Seq<TextGeometry> own = TextGeometry.Of(tree, text, text.Typeset).ToSeq();
             return (from flow in Selection.Value
                     from at in Located(flow.Text, content)
                     select (flow, at, Start.IsNone ? own : Siblings(tree, flow.Text))).IfNone(() => (new TextSelection(content, 0, 0), 0, own));
@@ -158,7 +132,7 @@ public closed partial record Part {
         internal bool HasVisibleSlice(PaneTree tree)
             => Selection.Value.Exists(flow => Siblings(tree, flow.Text).Head.IsSome);
 
-        private Seq<TextLeaf> Siblings(PaneTree tree, string flow)
+        private Seq<TextGeometry> Siblings(PaneTree tree, string flow)
             => tree.Watching.Choose(node =>
                 from part in node.View.Behavior.Part
                 from sibling in part is Select { Start.IsSome: true } held && held.Selection.Key == Selection.Key ? Some(held) : None
@@ -166,7 +140,7 @@ public closed partial record Part {
                     && !node.Style.Phase.Has(StyleState.Disabled) && tree.Visible(node.Path).IsSome
                 from written in node.TextNode
                 from at in sibling.Located(flow, written.Written.Content)
-                from leaf in TextLeaf.Of(tree, written, written.Typeset, at)
+                from leaf in TextGeometry.Of(tree, written, written.Typeset, at)
                 select leaf);
 
         private Tracking<TextSelection> Spanning(TextSelection current)
@@ -179,11 +153,12 @@ public closed partial record Part {
         public Option<Func<string, Option<string>, Fin<string>>> Confirm { get; init; }
         public bool PreserveOnBlur { get; init; }
         internal Option<TextEditorState> Editor { get; init; }
+        private TextLimits Limits => new() { Lines = Rules.Lines, Length = Rules.Length };
 
         public Fin<string> Validate(string text, Option<string> pending = default) {
-            string draft = TextEditorState.Normalize(text, Rules);
-            return TextEditorState.FitsLength(draft, Rules)
-                ? Text.Domain.Admitted(draft).Bind(admitted => Confirm.Map(check => check(admitted, pending.Map(prior => TextEditorState.Normalize(prior, Rules)))).IfNone(admitted))
+            string draft = Limits.Normalized(text);
+            return Limits.Fits(draft)
+                ? Text.Domain.Admitted(draft).Bind(admitted => Confirm.Map(check => check(admitted, pending.Map(Limits.Normalized))).IfNone(admitted))
                 : Fault.Of(SkiaReason.Range, draft);
         }
 
@@ -200,14 +175,14 @@ public closed partial record Part {
             TextEditorState state = current.Settle(commit: true, Rules);
             return !Text.Settable && Rules.Secret ? None
                 : aim.Owner.Layout.TextNode.Match(Some: node => {
-                    Typeset set = Drafted(node, state.Selection);
-                    Seq<TextLeaf> leaves = TextLeaf.Of(aim.Tree, node, set).ToSeq();
-                    Func<Seq<TextLeaf>, SKPoint, Option<TextSelection>> select = Selecting(press, leaves, state.Selection);
+                    TextLayout set = Drafted(node, state.Selection);
+                    Seq<TextGeometry> leaves = TextGeometry.Of(aim.Tree, node, set).ToSeq();
+                    Func<Seq<TextGeometry>, SKPoint, Option<TextSelection>> select = Selecting(press, leaves, state.Selection);
                     return select(leaves, press.From).Map(selection => {
                         TextEditorState picked = state.Navigated(selection);
                         return Session(aim, picked, Previewed(current, picked), selecting: Some<Func<HitTarget, SKPoint, Option<TextSelection>>>((target, point) =>
                             select(ReferenceEquals(target.Tree, aim.Tree) ? leaves : target.Owner.Layout.TextNode
-                                .Bind(text => TextLeaf.Of(target.Tree, text, Drafted(text, state.Selection))).ToSeq(), point)), laid: Some(set));
+                                .Bind(text => TextGeometry.Of(target.Tree, text, Drafted(text, state.Selection))).ToSeq(), point)), laid: Some(set));
                     });
                 }, None: () => Some(Session(aim, state, Previewed(current, state))));
         }
@@ -217,9 +192,9 @@ public closed partial record Part {
             return !Text.Settable && Rules.Secret ? None : gesture switch {
                 Gesture.Text { Input: var input } when Text.Settable && input.Field.ForAll(target => target == new Key.Path(aim.Owner.Path))
                     && input.Revision.ForAll(expected => expected == state.Revision) => input switch {
-                        InputEvent.Inserted inserted => Preview(aim, state, state.Commit(inserted.Text, inserted.Replaced, None, Rules, inserted.Unmark).State),
+                        InputEvent.Inserted inserted => Preview(aim, state, state.Commit(inserted.Text, inserted.Replaced, None, inserted.Unmark).State),
                         InputEvent.Composed composed => Session(aim,
-                            state.Compose(composed.Marked, composed.Replaced, composed.Clauses, composed.Affinity, None, Rules).State, []),
+                            state.Compose(composed.Marked, composed.Replaced, composed.Clauses, composed.Affinity, None).State, []),
                     },
                 Gesture.EditText edit => Commanded(aim, state, edit.Command),
                 Gesture.Perform perform => perform.Act.SwitchPartially(
@@ -233,7 +208,7 @@ public closed partial record Part {
                     delete: static held => held.Enter.Commanded(held.Aim, held.State, held.Gesture.Convention.DeleteFor(held.Gesture.Modifiers, forward: false)),
                     copy: static held => held.Enter.Copied(held.Aim, held.State, cut: false),
                     cut: static held => held.Enter.Copied(held.Aim, held.State, cut: true),
-                    selectAll: static held => Some(held.Enter.Preview(held.Aim, held.State, held.State.SelectAll(held.Enter.Rules)))),
+                    selectAll: static held => Some(held.Enter.Preview(held.Aim, held.State, held.State.SelectAll()))),
                 Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Text => None,
             };
         }
@@ -248,18 +223,18 @@ public closed partial record Part {
                 TextEditCommand.Selection => None,
                 TextEditCommand when !Text.Settable => None,
                 TextEditCommand.Delete delete => EditedDraft((draft, set) => draft.Delete(delete.Forward, delete.ByWord, delete.ToLineEnd, set)),
-                TextEditCommand.Paste paste => Preview(aim, state, state.Settle(commit: true, Rules).Commit(paste.Text, None, None, Rules).State),
+                TextEditCommand.Paste paste => Preview(aim, state, state.Settle(commit: true).Commit(paste.Text, None, None).State),
                 TextEditCommand.Assign assign when !Rules.Secret => SubmittedText(aim, state, Some(assign.Text)),
                 TextEditCommand.Assign => None,
                 TextEditCommand.Undo => Preview(aim, state, state.Undo().State),
                 TextEditCommand.Redo => Preview(aim, state, state.Redo().State),
-                TextEditCommand.Settle settle => Preview(aim, state, state.Settle(settle.Commit, Rules)),
-                TextEditCommand.Suggest suggest => Preview(aim, state, state.ApplySuggestion(suggest.Text, Rules).State),
+                TextEditCommand.Settle settle => Preview(aim, state, state.Settle(settle.Commit)),
+                TextEditCommand.Suggest suggest => Preview(aim, state, state.ApplySuggestion(suggest.Text).State),
             };
 
-            Reply EditedDraft(Func<TextEditorState, Option<Typeset>, TextEditorState> change) {
+            Reply EditedDraft(Func<TextEditorState, Option<TextLayout>, TextEditorState> change) {
                 TextEditorState draft = state.Settle(commit: true, Rules);
-                Option<Typeset> set = aim.Owner.Layout.TextNode.Map(node => Drafted(node, draft.Selection));
+                Option<TextLayout> set = aim.Owner.Layout.TextNode.Map(node => Drafted(node, draft.Selection));
                 TextEditorState next = change(draft, set);
                 return Preview(aim, state, next, laid: set);
             }
@@ -268,7 +243,7 @@ public closed partial record Part {
         private Option<Reply> Copied(HitTarget aim, TextEditorState state, bool cut) {
             TextEditorState draft = cut ? state.Settle(commit: true, Rules) : state;
             return Rules.Secret || (cut && !Text.Settable) || !draft.Selection.HasSelection ? None
-                : Some(Preview(aim, state, cut ? draft.Delete(forward: false, byWord: false, toLineEnd: false, None) : state,
+                : Some(Preview(aim, state, cut ? draft.Delete(forward: false) : state,
                     Some(IO.pure<Transfer>(new Transfer.Text(draft.Selection.Selected)))));
         }
 
@@ -276,7 +251,7 @@ public closed partial record Part {
             TextEditorState settled = state.Settle(commit: true, Rules);
             return (command, state.IsComposing, Rules.Lines) switch {
                 (false, true, _) => Preview(aim, state, settled),
-                (false, false, > 1) => Preview(aim, state, settled.Commit("\n", None, None, Rules).State),
+                (false, false, > 1) => Preview(aim, state, settled.Commit("\n", None, None).State),
                 _ => SubmittedText(aim, settled),
             };
         }
@@ -307,12 +282,12 @@ public closed partial record Part {
         // --- [SESSIONS]
 
         private TextEditorState CurrentState
-            => Editor.Map(held => held.IsComposing ? held : Text.Value.Filter(value => !string.Equals(value, held.Selection.Text, StringComparison.Ordinal))
+            => (Editor.Map(held => held.IsComposing ? held : Text.Value.Filter(value => !string.Equals(value, held.Selection.Text, StringComparison.Ordinal))
                     .Map(value => held.Synced(new TextSelection(value))).IfNone(held))
                 .IfNone(() => TextEditorState.From(Selection.Bind(static selection => selection.Value).Filter(selection => Text.Value == Some(selection.Text))
-                    .IfNone(() => Text.Value.Map(static text => new TextSelection(text)).IfNone(static () => new TextSelection("")))));
+                    .IfNone(() => Text.Value.Map(static text => new TextSelection(text)).IfNone(static () => new TextSelection(""))))) with { Limits = Limits };
 
-        private Reply Preview(HitTarget aim, TextEditorState before, TextEditorState next, Option<IO<Transfer>> lifted = default, Option<Typeset> laid = default)
+        private Reply Preview(HitTarget aim, TextEditorState before, TextEditorState next, Option<IO<Transfer>> lifted = default, Option<TextLayout> laid = default)
             => Session(aim, next, Previewed(before, next), lifted: lifted, laid: laid, notifySelection: Editor.IsNone || before.Selection != next.Selection);
 
         private Seq<IO<Unit>> Previewed(TextEditorState before, TextEditorState next)
@@ -321,11 +296,12 @@ public closed partial record Part {
 
         private Reply Session(HitTarget aim, TextEditorState state, Seq<IO<Unit>> effects, Option<Error> refused = default,
             Option<IO<Transfer>> lifted = default, Option<Func<HitTarget, SKPoint, Option<TextSelection>>> selecting = default,
-            Option<Typeset> laid = default, bool notifySelection = true) {
-            TextGeometry geometry = Geometry(aim, state.Selection, laid);
+            Option<TextLayout> laid = default, bool notifySelection = true) {
             TextSession session = new(aim.Tree.Pane, new Key.Path(aim.Owner.Path), state.Selection, Rules) {
-                Bounds = geometry.FirstVisualLine,
-                Geometry = Some(geometry),
+                Frame = aim.Owner.Bounds,
+                Geometry = aim.Owner.Layout.TextNode.Bind(node => TextGeometry.Of(aim.Tree, node,
+                    laid.Filter(held => !state.Selection.HasMarkedText && string.Equals(held.Text, state.Selection.Text, StringComparison.Ordinal))
+                        .IfNone(() => Drafted(node, state.Selection)))),
                 Revision = state.Revision,
                 ReadOnly = !Text.Settable,
                 CanUndo = state.CanUndo,
@@ -354,71 +330,36 @@ public closed partial record Part {
                     .IfNone(() => new Reply([], Some(Held())));
         }
 
-        private static Typeset Drafted(LayoutNode.Text text, TextSelection selection) {
+        private static TextLayout Drafted(LayoutNode.Text text, TextSelection selection) {
             Passage laid = text.Typeset.Paragraph.Passage;
-            return !selection.HasMarkedText && string.Equals(text.Typeset.Source.Text, selection.Text, StringComparison.Ordinal)
+            return !selection.HasMarkedText && string.Equals(text.Typeset.Text, selection.Text, StringComparison.Ordinal)
                 ? text.Typeset
-                : Typesetting.Composed(laid.Shaping, text.Inner, text.Written with { Spans = [selection.Text], Placeholder = None }, Some(selection), laid.Culture).Passage switch {
+                : Typesetting.Composed(laid.Fonts, text.Inner, text.Written with { Spans = [selection.Text], Placeholder = None }, Some(selection), laid.Culture).Passage switch {
                     var passage when passage == laid => text.Typeset,
                     var passage => new Paragraph(passage).At(text.Typeset.Width),
                 };
         }
-
-        private TextGeometry Geometry(HitTarget aim, TextSelection selection, Option<Typeset> laid) {
-            Option<TextLeaf> leaf = aim.Owner.Layout.TextNode.Bind(node => TextLeaf.Of(aim.Tree, node,
-                laid.Filter(held => !selection.HasMarkedText && string.Equals(held.Source.Text, selection.Text, StringComparison.Ordinal)).IfNone(() => Drafted(node, selection))));
-            Option<Typeset> set = leaf.Map(static held => held.Set);
-            SKRect bounds = aim.Owner.Bounds;
-            return new TextGeometry {
-                VisualLines = leaf.Map(held => held.Set.Lines.Map(line => {
-                    Typeset layout = held.Set;
-                    int start = layout.Paragraph.ToSource(line.Start);
-                    int end = layout.Paragraph.ToSource(line.ContentEnd(layout.Paragraph.DisplayText));
-                    Seq<SKRect> boxes = line.Runs.Map(line.Box);
-                    SKRect row = boxes.Head.Map(first => boxes.Tail.Fold(first, SKRect.Union))
-                        .IfNone(() => SKRect.Create(layout.CaretAt(start).Primary.Left, line.Y, 0f, line.Metrics.Height));
-                    return (Start: start, End: end, Bounds: held.ToPane(row));
-                })).IfNone([]),
-                SelectionRects = (start, end) => leaf.Map(held => held.Set.SelectionRects(start, end).Map(held.ToPane).Strict()).IfNone([]),
-                FirstVisualLine = (start, end) => leaf.Map(held => held.ToPane(held.Set.FirstVisualLineBounds(start, end))).IfNone(bounds),
-                CaretAt = (index, affinity) => leaf.Map(held => {
-                    CaretGeometry caret = held.Set.CaretAt(index, affinity);
-                    return new TextCaret(held.ToPane(caret.Primary), caret.Secondary.Map(held.ToPane), caret.Line, caret.IsRtl,
-                        held.ToPane(new SKPoint(caret.Primary.Left, caret.Baseline)).Y);
-                }).IfNone(() => new TextCaret(SKRect.Create(bounds.Left, bounds.Top, 0f, bounds.Height), None, 0, IsRtl: false, bounds.Bottom)),
-                HitTest = panePoint => Hit(panePoint).Map(static hit => new TextPointHit(hit.Offset, hit.Trailing, hit.Affinity, hit.Line, hit.IsInside))
-                    .IfNone(() => new TextPointHit(selection.Focus, selection.Affinity is CaretAffinity.Trailing, selection.Affinity, 0, IsInside: false)),
-                CharacterIndexAt = panePoint => Rules.Secret ? None : Hit(panePoint).Filter(static hit => hit.IsInside).Map(static hit => hit.OverOffset),
-                LineRange = offset => TextEditorState.LineBounds(selection.Text, offset, offset == selection.Focus ? selection.Affinity : CaretAffinity.Leading, set),
-                WordRange = offset => TextEditorState.WordBounds(selection.Text, offset, set),
-            };
-
-            Option<TextHit> Hit(SKPoint point) => leaf.Bind(held => held.Hit(point));
-        }
     }
 
-    private static Func<Seq<TextLeaf>, SKPoint, Option<TextSelection>> Selecting(Gesture.Press press, Seq<TextLeaf> leaves, TextSelection current) {
-        return TextLeaf.Nearest(leaves, press.From).Match(Some: origin => press.Clicks switch {
-            <= 1 => ExtendedCaret(origin.Leaf, origin.Hit),
-            2 or 3 => ExtendedBounds(Bounds(origin.Leaf, origin.Hit)),
+    private static Func<Seq<TextGeometry>, SKPoint, Option<TextSelection>> Selecting(Gesture.Press press, Seq<TextGeometry> leaves, TextSelection current) {
+        return TextGeometry.Nearest(leaves, press.From).Match(Some: origin => press.Clicks switch {
+            <= 1 => ExtendedCaret(origin.Text, origin.Hit),
+            2 or 3 => ExtendedBounds(Bounds(origin.Text, origin.Hit)),
             _ => (_, _) => Some(WholeSelection(current.Text)),
         }, None: static () => static (_, _) => None);
 
-        (int Start, int End) Bounds(TextLeaf leaf, TextHit hit) {
-            (int start, int end) = press.Clicks is 2 ? TextEditorState.WordBounds(leaf.Set.Source.Text, hit.IsInside ? hit.OverOffset : hit.Offset, Some(leaf.Set))
-                : TextEditorState.LineBounds(leaf.Set.Source.Text, hit.Offset, hit.Affinity, Some(leaf.Set));
-            return (leaf.Start + start, leaf.Start + end);
-        }
+        (int Start, int End) Bounds(TextGeometry text, TextHit hit)
+            => press.Clicks is 2 ? text.WordRange(hit.Character.IfNone(hit.Offset)) : text.LineRange(hit.Offset, hit.Affinity);
 
-        Func<Seq<TextLeaf>, SKPoint, Option<TextSelection>> ExtendedCaret(TextLeaf leaf, TextHit hit) {
+        Func<Seq<TextGeometry>, SKPoint, Option<TextSelection>> ExtendedCaret(TextGeometry text, TextHit hit) {
             int anchor = press.Convention.ExtendsSelection(press.Modifiers)
-                ? current.WithGraphemeRange(current.Anchor, current.Anchor, typeset: Some(leaf.Set)).Anchor : leaf.Start + hit.Offset;
-            return (visible, point) => TextLeaf.Nearest(visible, point).Map(held => current.WithRange(anchor, held.Leaf.Start + held.Hit.Offset, held.Hit.Affinity));
+                ? current.WithGraphemeRange(current.Anchor, current.Anchor, layout: Some(text.Set)).Anchor : hit.Offset;
+            return (visible, point) => TextGeometry.Nearest(visible, point).Map(held => current.WithRange(anchor, held.Hit.Offset, held.Hit.Affinity));
         }
 
-        Func<Seq<TextLeaf>, SKPoint, Option<TextSelection>> ExtendedBounds((int Start, int End) start)
-            => (visible, point) => TextLeaf.Nearest(visible, point).Map(held => {
-                (int low, int high) = Bounds(held.Leaf, held.Hit);
+        Func<Seq<TextGeometry>, SKPoint, Option<TextSelection>> ExtendedBounds((int Start, int End) start)
+            => (visible, point) => TextGeometry.Nearest(visible, point).Map(held => {
+                (int low, int high) = Bounds(held.Text, held.Hit);
                 return low < start.Start
                     ? current.WithRange(start.End, low, CaretAffinity.Leading)
                     : current.WithRange(start.Start, int.Max(start.End, high), CaretAffinity.Trailing);

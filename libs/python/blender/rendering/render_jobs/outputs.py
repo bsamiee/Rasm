@@ -14,7 +14,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.fields import Case
+from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -116,7 +116,6 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         except ValueError as error:
             return Error(Fault.of(Reason.INVALID, template, error))
         return combined(
-            lambda parts, *_: cls(parts=tuple(chain.from_iterable(parts))),
             accumulated(starmap(parted, pieces)),
             Ok(pieces[1:]).filter_with(
                 lambda later: all(name is None or SEPARATOR.search(text) for text, name, _, _ in later),
@@ -125,7 +124,7 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             Ok({(name, spec) for _, name, spec, _ in pieces if name is not None and name in NumberKey}).filter_with(
                 lambda counts: len(counts) == len({name for name, _ in counts}), functools.partial(Fault.of, Reason.OUTSIDE, template, member="one width per count field")
             ),
-        )
+        ).map(lambda parts, *_: cls(parts=tuple(chain.from_iterable(parts))))
 
     @functools.cached_property
     def fields(self) -> frozenset[Field]:

@@ -3,22 +3,23 @@
 import math
 from typing import ClassVar, Self
 
+from colour.models import matrix_YCbCr
 from expression import NOTHING, Ok, Option, Some
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.rasters.analysis.metering import ClippedCounts, Samples
-from rasm.rasters.color.colorimetry import coordinates, rgb_to_ycbcr, ycbcr_to_rgb_matrix
+from rasm.rasters.color.colorimetry import coordinates
 from rasm.rasters.color.processors import basis, chromaticities, converted, GRAY, WorkingSpace, xyz
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import combined, Outcome
-from rasm.records.fields import Frozen
+from rasm.records.structs import ArrayRecord
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Histogram(Frozen, frozen=True, kw_only=True, eq=False):
+class Histogram(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Covered luminance and channel counts, linear to one, then four log stops, with union and per-channel clipping summaries."""
 
     resolution: ClassVar[int] = 256
@@ -55,7 +56,7 @@ class Histogram(Frozen, frozen=True, kw_only=True, eq=False):
         return (bins >= first) & (bins <= last) & ~numpy.isnan(values).astype(numpy.bool, copy=False)
 
 
-class StopHistogram(Frozen, frozen=True, kw_only=True, eq=False):
+class StopHistogram(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Signed exposure-stop histogram on `[-8.0, +6.0]` around `GRAY = 0.18` with dual ungraded and optional graded series and union clipping statistics."""
 
     low_stop: ClassVar[float] = -8.0
@@ -105,7 +106,7 @@ class StopHistogram(Frozen, frozen=True, kw_only=True, eq=False):
         return basis(config, working).map(built)
 
 
-class Vectorscope(Frozen, frozen=True, kw_only=True, eq=False):
+class Vectorscope(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Centered Cb/Cr density, with Cr rows and Cb columns, using working-space luma weights."""
 
     trace: NDArray[numpy.float64]
@@ -118,16 +119,14 @@ class Vectorscope(Frozen, frozen=True, kw_only=True, eq=False):
         """Returns covered Cb/Cr counts with full-range YCbCr-to-RGB matrix derived from explicit `working` luminance weights."""
 
         def traced(samples: Samples) -> Vectorscope:
-            weights = (float(samples.basis[1, 0]), float(samples.basis[1, 2]))
-            values = rgb_to_ycbcr(samples.color[samples.covered], weights=weights)
-            reach = 0.5 / zoom
-            held = ((values[:, 1:] >= -reach) & (values[:, 1:] < reach)).all(axis=-1)
-            return cls(trace=numpy.histogram2d(values[held, 2], values[held, 1], bins=(cells[1], cells[0]), range=((-reach, reach), (-reach, reach)))[0], inverse=ycbcr_to_rgb_matrix(weights=weights))
+            chroma, reach = samples.chroma(samples.covered), 0.5 / zoom
+            cb, cr = chroma[((chroma >= -reach) & (chroma < reach)).all(axis=-1)].T
+            return cls(trace=numpy.histogram2d(cr, cb, bins=(cells[1], cells[0]), range=((-reach, reach), (-reach, reach)))[0], inverse=matrix_YCbCr(samples.basis[1, (0, 2)]))
 
         return Samples.of(config, plane, working=working).map(traced)
 
 
-class ChromaticProfile(Frozen, frozen=True, kw_only=True, eq=False):
+class ChromaticProfile(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Covered hue-angle distribution, mean chroma, 95th-percentile chroma, and CIE xy chromaticity centroid in explicit working space."""
 
     hue_edges: NDArray[numpy.float64]
@@ -146,9 +145,7 @@ class ChromaticProfile(Frozen, frozen=True, kw_only=True, eq=False):
             if not covered.any():
                 return cls(hue_edges=hue_edges, hue_counts=numpy.zeros(bins, dtype=numpy.intp), mean_chroma=0.0, peak_chroma=0.0, centroid_xy=numpy.full(2, numpy.nan, dtype=numpy.float64))
             colors = samples.color[covered]
-            weights = (float(samples.basis[1, 0]), float(samples.basis[1, 2]))
-            ycbcr = rgb_to_ycbcr(colors, weights=weights)
-            cb, cr = ycbcr[:, 1], ycbcr[:, 2]
+            cb, cr = samples.chroma(covered).T
             chroma = numpy.hypot(cb, cr)
             angles = numpy.arctan2(cr, cb)
             counts = numpy.histogram(angles, bins=hue_edges)[0]
@@ -166,7 +163,7 @@ class ChromaticProfile(Frozen, frozen=True, kw_only=True, eq=False):
         return Samples.of(config, plane, working=working).map(profiled)
 
 
-class Clipping(Frozen, frozen=True, kw_only=True, eq=False):
+class Clipping(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Covered pixels with a color channel at either written-code endpoint."""
 
     low_channels: NDArray[numpy.bool]
@@ -179,7 +176,7 @@ class Clipping(Frozen, frozen=True, kw_only=True, eq=False):
         return cls(low_channels=(color == 0) & covered[..., None], high_channels=(color == numpy.iinfo(codes.dtype).max) & covered[..., None])
 
 
-class Bands(Frozen, frozen=True, kw_only=True, eq=False):
+class Bands(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Constant view colors and their scene-linear boundaries in ramp order, the ramp spanning a caller's exposure stop range."""
 
     resolution: ClassVar[int] = 256
@@ -202,7 +199,7 @@ class Bands(Frozen, frozen=True, kw_only=True, eq=False):
         return view.form(config, numpy.repeat(numpy.exp2(exposures).astype(numpy.float32)[None, :, None], 3, axis=-1), working).map(banded)
 
 
-class Chromaticity(Frozen, frozen=True, kw_only=True, eq=False):
+class Chromaticity(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """CIE xy density over the diagram frame with working and display chromaticities."""
 
     trace: NDArray[numpy.float64]
@@ -229,7 +226,7 @@ class Chromaticity(Frozen, frozen=True, kw_only=True, eq=False):
 
         shown = view.colorspace(config).filter(lambda space: not space.isData()).map(lambda space: chromaticities(config, space.getName()).map(Some)).default_value(Ok(NOTHING))
         covered = plane[(plane[..., 3:] > 0.0).all(axis=-1)] if plane.shape[-1] > 3 else plane.reshape(-1, plane.shape[-1])
-        return combined(built, xyz(config, working).bind(lambda transform: converted(config, transform, covered)), chromaticities(config, working), shown)
+        return combined(xyz(config, working).bind(lambda transform: converted(config, transform, covered)), chromaticities(config, working), shown).map(built)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

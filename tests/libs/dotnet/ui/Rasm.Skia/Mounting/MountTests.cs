@@ -1,24 +1,26 @@
 using System.Numerics;
-using Rasm.Testing;
-using Rasm.Traversals;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
+using Rasm.Testing;
+using Rasm.Traversals;
 using SkiaSharp;
 using Xunit;
 using static Rasm.Skia.Tests.Rendering.RasterFixture;
+using static Rasm.Testing.DrawnViews;
 
 namespace Rasm.Skia.Tests.Mounting;
 
@@ -34,7 +36,7 @@ public sealed class MountTests(RasterFixture raster) {
         => new() {
             Key = key,
             BoxSizing = new(Fixed(80f), Fixed(30f)),
-            Style = new Look(StyleRole.Button),
+            Style = StyleRole.Button,
             Behavior = Behavior.None with { Part = new Part.Press(_ => run) },
             Spoken = Accessible.Derived with { Role = AccessRole.Button },
         };
@@ -46,7 +48,7 @@ public sealed class MountTests(RasterFixture raster) {
         Key pane = new Key.Named("inspector");
         Key edit = new Key.Named("edit");
         PaneContent inspector = Floating(pane, Button(edit, unitIO)) with {
-            Height = Fixed(140f) with { Limits = new Limits(Some<Metric>(new Metric.Points(120f)), None) },
+            Height = Fixed(140f) with { Limits = new Limits(Some(new StyleLength(120f)), None) },
         };
         Mount closed = Over(height: 100f).Show([inspector], NodaTime.Duration.Zero).ThrowIfFail().Next;
 
@@ -85,7 +87,7 @@ public sealed class MountTests(RasterFixture raster) {
     public void AWidenedPaneRedrawsItsComponentAsIfOpenedAtTheNewWidth() {
         Key pane = new Key.Named("shelf");
         Seq<Key> cards = toSeq(Range(0, 4)).Map(static index => (Key)new Key.Ordinal((uint)index)).Strict();
-        PaneContent shelf = Floating(pane, new Board<Key>(cards, static key => new Item<Key>(key.Identifier), identity, new Metric.Points(100f))) with { Width = Sizing.Fill };
+        PaneContent shelf = Floating(pane, new Board<Key>(cards, static key => new Item<Key>(key.Identifier), identity, new StyleLength(100f))) with { Width = Sizing.Fill };
         int Rows(Mount mount)
             => cards.Map(key => Assert.Single(mount.Spoken[pane].Flattened,
                 node => node.Key is Key.Path { Segments: var path } && path.Last == Some(key) && !path.Init.Exists(segment => segment == key)).Frame.Top).Distinct().Count;
@@ -174,6 +176,59 @@ public sealed class MountTests(RasterFixture raster) {
 
         Mount dismissed = traversed.Receive(pane, new InputEvent.Pressed(ConsoleKey.Escape), NodaTime.Duration.FromMilliseconds(40)).Next;
         Assert.Equal(atOwner.Focused, dismissed.Focused);
+    }
+
+    private static readonly Key s_entry = new Key.Named("tree");
+    private static readonly Key s_matches = new Key.Named("matches").Under(Pane);
+
+    private Mount Completing(Atom<Seq<Edit<string>>> edits) {
+        View Listed(Seq<string> names) => new View.Flex(PhysicalAxis.Vertical, names.Map<View>(name =>
+            Button(new Key.Named(name), edits.SwapIO(held => held.Add(Edit.To(EditPhase.Commit, name))).Map(static _ => unit)))) {
+            Spoken = Accessible.Derived with { Role = AccessRole.Menu },
+        };
+        View entry = new View.Text("") {
+            Key = s_entry,
+            BoxSizing = new(Fixed(80f), Fixed(30f)),
+            Behavior = Behavior.None with { Part = new Part.Enter(new Bound<string>(s_entry, "Tree", Some(""), Observe(edits)) { Settable = true }, new TextRules()) },
+        };
+        Seq<string> trees = ["oak", "olive", "ash"];
+        return raster.Open(new View.Layers(new View.Opening(entry, () => Listed(trees)) {
+            Key = new Key.Named("matches"),
+            Matching = Some<Func<string, Option<View>>>(typed => Some(trees.Filter(name => name.StartsWith(typed, StringComparison.Ordinal)))
+                .Filter(static names => !names.IsEmpty).Map(Listed)),
+        }), new SKSize(360f, 240f)).Focus(Some(s_entry.Under(s_matches)), NodaTime.Duration.Zero).Next;
+    }
+
+    private static Seq<string> Offered(Mount mount)
+        => mount.Spoken.Find(s_matches).ToSeq().Bind(static tree => tree.Flattened).Filter(static node => node.Role == AccessRole.Button)
+            .Choose(static node => node.Key is Key.Path { Segments: var path } ? path.Last.Map(static key => key.Identifier) : None);
+
+    [Fact]
+    public void AListOpenedByTypingFollowsTheTextAndEscapeClosesItBeforeTheText() {
+        Mount one = Dispatch(Completing(Atom(Seq<Edit<string>>())), (new InputEvent.Inserted("o"), 10, None));
+        Assert.Equal(["oak", "olive"], Offered(one), StringComparer.Ordinal);
+        Assert.Equal(Some(s_entry.Under(s_matches)), one.Focused);
+
+        Mount closed = Dispatch(one, (new InputEvent.Pressed(ConsoleKey.Escape), 20, None));
+        Assert.Empty(Offered(closed));
+        Assert.Equal(Some(s_entry.Under(s_matches)), closed.Focused);
+
+        Assert.Equal(["oak"], Offered(Dispatch(closed, (new InputEvent.Inserted("a"), 30, None))), StringComparer.Ordinal);
+        Assert.Empty(Offered(Dispatch(one, (new InputEvent.Inserted("x"), 30, None))));
+    }
+
+    [Fact]
+    public void ChoosingFromAListOpenedByTypingDropsTheTypedTextBeforeItsOwnEditAndReturnsToTheText() {
+        Atom<Seq<Edit<string>>> edits = Atom(Seq<Edit<string>>());
+        Mount entered = Dispatch(Completing(edits), (new InputEvent.Inserted("o"), 10, None), (new InputEvent.Pressed(ConsoleKey.DownArrow), 20, None));
+        Assert.Equal(Some(new Key.Named("oak").Under(s_matches)), entered.Focused);
+        Assert.Equal(["oak", "olive"], Offered(entered), StringComparer.Ordinal);
+
+        Mount chosen = Dispatch(entered, (new InputEvent.Pressed(ConsoleKey.Enter), 30, None));
+
+        Assert.Equal<EditPhase>([EditPhase.Preview, EditPhase.Cancel, EditPhase.Commit], edits.Value.Map(static edit => edit.Phase));
+        Assert.Empty(Offered(chosen));
+        Assert.Equal(Some(s_entry.Under(s_matches)), chosen.Focused);
     }
 
     [Fact]
@@ -412,7 +467,7 @@ public sealed class MountTests(RasterFixture raster) {
         View glass = new View.Layers {
             Key = glassKey,
             BoxSizing = new(Fixed(50f), Fixed(32f)),
-            Style = new Look(StyleRole.Panel) {
+            Style = new ElementStyle(StyleRole.Panel) {
                 Rules = new StyleSheet(HashMap((StyleRole.Panel, new ViewStyle { Backdrop = new Backdrop.Glass(GlassStyle.Regular) { Refraction = 12f } }))),
             },
             Spoken = Accessible.Derived with { Role = AccessRole.Group },

@@ -4,17 +4,14 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Fluids, fire, smoke, waves, and particles solved on Metal in physical units</Description>
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-        <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
-        <_NativeLibrary>rasm-simulation</_NativeLibrary>
+        <Description>Simulate fluids, fire, smoke, waves and particles in physical units on a Metal GPU and draw them as textures</Description>
+        <InterfaceLibrary>rasm-simulation</InterfaceLibrary>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NodaTime" />
     </ItemGroup>
@@ -25,17 +22,9 @@
         <ProjectReference Include="../Rasm.Metal/Rasm.Metal.csproj" />
     </ItemGroup>
 
-    <ItemGroup Label="Platform">
-        <SupportedPlatform Remove="@(SupportedPlatform)" />
-        <SupportedPlatform Include="macOS" />
-        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute"><_Parameter1>macos$(MacOSDeploymentTarget)</_Parameter1></AssemblyAttribute>
-    </ItemGroup>
-
-    <ItemGroup Label="Native Library">
-        <NativeLibrary Include="$(_NativeLibrary)" />
-        <BindingHeader
-            Include="$(NativeIncludeRoot)graphics/simulation/**/*.h"
-            LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="Rasm.Imaging.Effects.Atmosphere;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
-        <EmbeddedResource Include="$(NativeOutputRoot)xcode/$(_NativeLibrary)/$(_NativeLibrary).metallib" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
+    <ItemGroup Label="Bindings">
+        <BindingHeader Include="$(NativeSources)scheduling/status.h" MethodClassName="StatusTypes" />
+        <BindingHeader Include="$(NativeSources)simulation/**/*.h" LibraryPath="$(InterfaceLibrary)"
+            Using="Rasm.Imaging.Skies;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
     </ItemGroup>
 </Project>

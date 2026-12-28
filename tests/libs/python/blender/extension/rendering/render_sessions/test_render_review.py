@@ -8,7 +8,6 @@ from expression import Error, NOTHING, Ok, Some
 import numpy
 import OpenImageIO
 import PyOpenColorIO
-
 from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.plugin import Registered
 from rasm.datablocks.snapshots.records import Snapshot
@@ -27,7 +26,6 @@ from rasm.render_sessions.previews.pending import PendingPreviews, PreviewJob, P
 from rasm.render_sessions.previews.revisions import SceneRevisions
 from rasm.render_sessions.review.history import RenderHistory
 from rasm.render_sessions.review.tone_response import compositing_log_window, DEFAULT_TONE_WINDOW
-from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -104,7 +102,7 @@ def test_render_history_deduplicates_identical_renders_and_isolates_selected(reg
     """Reuse identical render bytes while distinguishing stable metadata and changed pixels."""
     history = RenderHistory()
     active = registered((PreferencesPage(), history))
-    linear = ocio_config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
+    linear = ocio_config.getCanonicalName(PyOpenColorIO.ROLE_SCENE_LINEAR)
     view = DisplayView(display=ocio_config.getDefaultDisplay(), view=ocio_config.getDefaultView(ocio_config.getDefaultDisplay()))
 
     snap = Snapshot.of(bpy.types.Scene, {("frame_current",): 1})
@@ -112,7 +110,7 @@ def test_render_history_deduplicates_identical_renders_and_isolates_selected(reg
 
     def record(seconds: int, shade: float, frame: str) -> None:
         time = t0 + datetime.timedelta(seconds=seconds)
-        rgba = uniform_rgba((shade, shade, shade))
+        rgba = numpy.full((4, 4, 4), (shade, shade, shade, 1.0), dtype=numpy.float32)
         height, width, channels = rgba.shape
         spec = OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.FLOAT)
         spec.channelnames = tuple(f"ViewLayer.Combined.{channel}" for channel in "RGBA")
@@ -135,7 +133,7 @@ def test_render_history_deduplicates_identical_renders_and_isolates_selected(reg
     assert len({item.value for item in (newest, changed_pixels, earliest)}) == 3
     for entry, shade in ((newest, 0.8), (changed_pixels, 0.8), (earliest, 0.4)):
         image = settled(history.output(active, entry.value, ocio_config, Some("ViewLayer")))
-        numpy.testing.assert_allclose(image.pixels, uniform_rgba((shade, shade, shade)), atol=1e-6)
+        numpy.testing.assert_allclose(image.pixels, numpy.full((4, 4, 4), (shade, shade, shade, 1.0), dtype=numpy.float32), atol=1e-6)
 
     plain_img = bpy.data.images.new("PlainImage", width=2, height=2)
     assert settled(history.opened(active, plain_img, ocio_config)) == NOTHING
@@ -148,7 +146,7 @@ def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale
     editing = ChartEditing(horizontal="ARROW_LEFTRIGHT", vertical="ARROW_LEFTRIGHT")
     calibration = ChartCalibration(charts=editing)
     active = registered((charting, editing, calibration))
-    linear = ocio_config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
+    linear = ocio_config.getCanonicalName(PyOpenColorIO.ROLE_SCENE_LINEAR)
 
     chart = PublishedChart.COLORCHECKER_CLASSIC
     placement = Charting.centered(chart, 1.5)
@@ -171,7 +169,7 @@ def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale
     cal = settled(calibration.calibrations.read(active, scene))
     cal.source = src_img
     cal.target = Aim.REFERENCE.name
-    cal.space = ocio_config.getColorSpace(PyOpenColorIO.ROLE_INTERCHANGE_SCENE).getName()
+    cal.space = ocio_config.getCanonicalName(PyOpenColorIO.ROLE_INTERCHANGE_SCENE)
     cal.normalized = False
     cal.gain = True
 

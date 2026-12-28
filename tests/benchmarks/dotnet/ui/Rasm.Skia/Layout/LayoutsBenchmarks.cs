@@ -1,7 +1,7 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.Editing;
 using Rasm.Skia.Benchmarks.Mounting;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using SkiaSharp;
@@ -47,11 +47,11 @@ public class LayoutsBenchmarks : IDisposable {
             Seq<Key> keys = toSeq(Enumerable.Range(0, Rows)).Map(static Key (index) => new Key.Ordinal((uint)index)).Strict();
             _view = new View.Scroll(PhysicalAxis.Vertical, new View.List(PhysicalAxis.Vertical, keys, key => rows[(int)((Key.Ordinal)key).Index]) {
                 Key = s_listKey,
-                Extent = new Metric.Points(RowExtent),
+                Extent = new StyleLength(RowExtent),
             });
             Seq<Key> listPath = [MountedPanel.Pane, s_listKey];
             SKSize viewport = MountedPanel.Viewport;
-            LayoutPass openPass = new([], [], panel.Shaping, theme.Host.Format, Tier.Panel, viewport.Width) {
+            LayoutPass openPass = new([], [], panel.Fonts, theme.Host.Format, Tier.Panel, viewport.Width) {
                 Shown = [(listPath, SKRect.Create(viewport))],
             };
             (_prior, _pass) = Step switch {

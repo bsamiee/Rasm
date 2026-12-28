@@ -1,4 +1,5 @@
 internal import EffectsLayout
+internal import Imaging
 internal import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -34,7 +35,7 @@ extension FinishingEffect {
                 default: throw .unmet(.pixelFormat(texture.pixelFormat))
                 }
             let constants: FunctionConstants = [Int(reprojection_constant_depth_buffer): .uint32(isBuffer ? 1 : 0), Int(reprojection_constant_depth_picture): .uint32(isBuffer ? 0 : 1)]
-            return Pass(kernel, bindings: Pass.bindings(textures, buffers: buffers), library: .rendering, constants: constants, grid: grid)
+            return Pass(kernel, bindings: Pass.bindings(textures, buffers: buffers), library: .imaging, constants: constants, grid: grid)
         }
     }
 
@@ -166,7 +167,7 @@ extension FinishingEffect {
                 input, output, graph throws(RenderingError) in
                 switch (haze, share) {
                 case (.depth(let distances, let density), let share?):
-                    let measured = Pass("imaging_depth_veil", bindings: Pass.bindings([share, distances], buffers: [.value(Depth_veil(density: density))]), library: .rendering)
+                    let measured = Pass("imaging_depth_veil", bindings: Pass.bindings([share, distances], buffers: [.value(Depth_veil(density: density))]), library: .imaging)
                     let refined = try refinement.map { filter throws(RenderingError) in
                         let veil = try textures.session.resources(of: GuidedFilter.self, for: (share.width, share.height), in: graph) { allocator throws(RenderingError) in
                             try allocator.texture(width: share.width, height: share.height, pixelFormat: .r16Float, label: "Finishing.VeilRefined")

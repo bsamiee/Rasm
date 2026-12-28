@@ -15,17 +15,17 @@ from rasm.addons.commands.operators import Operator
 from rasm.addons.commands.results import Answer, Done
 from rasm.blend_files.assets.metadata import AssetMark
 from rasm.blend_files.assets.publishing import published
-from rasm.datablocks.rna.enums import choices, EnumItem
-from rasm.datablocks.rna.paths import rooted, Struct
+from rasm.datablocks.rna.enums import enum_items, EnumItem
+from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import written
-from rasm.records.faults import Fault, joined, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-def asset_libraries(_owner: Struct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
+def asset_libraries(_owner: BpyStruct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
     """User asset library items of the context preferences."""
-    return choices(
+    return enum_items(
         tuple(
             (row.name, row.name, row.path)
             for preferences in option.of_optional(context).bind(lambda held: option.of_optional(held.preferences)).to_list()
@@ -49,7 +49,7 @@ class Saving(bpy.types.PropertyGroup):
 def save_effect(call: Call[Saving]) -> Outcome[Answer]:
     """Save active effect to user asset library."""
     chosen = call.properties
-    group = rooted(bpy.types.Scene, call.context).bind(
+    group = context_member(call.context, bpy.types.Scene).bind(
         lambda scene: (
             option
             .of_optional(scene.compositor_effects.active)
@@ -57,7 +57,7 @@ def save_effect(call: Call[Saving]) -> Outcome[Answer]:
             .to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member="active"))
         )
     )
-    folder = rooted(bpy.types.Preferences, call.context).bind(
+    folder = context_member(call.context, bpy.types.Preferences).bind(
         lambda preferences: (
             option
             .of_optional(preferences.filepaths.asset_libraries.get(chosen.library))
@@ -87,7 +87,7 @@ def save_effect(call: Call[Saving]) -> Outcome[Answer]:
     return (
         catch(lambda: AssetMark(key=save_effect.key, catalog=chosen.catalog), exception=msgspec.ValidationError)()
         .map_error(partial(Fault.of, Reason.INVALID, chosen.catalog))
-        .bind(lambda mark: joined(partial(stored, mark), group, folder))
+        .bind(lambda mark: combined(group, folder).bind(partial(stored, mark)))
     )
 
 

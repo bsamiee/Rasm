@@ -5,7 +5,6 @@
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>RhinoCommon as typed effects, with plug-ins declared as data</Description>
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackPlugInShells</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
@@ -15,11 +14,9 @@
         <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="ini-parser-netstandard" />
-        <PackageReference Include="Krafs.Publicizer" ExcludeAssets="contentFiles" PrivateAssets="all" /> <!-- Its attribute source fails the workspace style rules, so the compiled attribute of UltimateOrb stands in -->
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
         <PackageReference Include="MathNet.Numerics" />
-        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="Microsoft.Extensions.Configuration" />
         <PackageReference Include="Microsoft.Extensions.Configuration.Abstractions" />
         <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" />
@@ -36,14 +33,12 @@
         <PackageReference Include="OpenTelemetry.Resources.ProcessRuntime" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="QuikGraph" />
-        <PackageReference Include="RhinoCommon" />
         <PackageReference Include="Riok.Mapperly" />
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="SuperLinq" />
         <PackageReference Include="System.IO.Hashing" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
-        <PackageReference Include="UltimateOrb.Private.IgnoresAccessChecksTo" PrivateAssets="compile" /> <!-- The attribute on this assembly loads its type at run time, and consumers compile against none of it -->
         <PackageReference Include="UnitsNet" />
         <PackageReference Include="UUIDNext" />
         <PackageReference Include="Wacton.Unicolour" />
@@ -51,21 +46,24 @@
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
-        <ProjectReference Include="../../drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
+        <ProjectReference Include="../../graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
+        <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../ui/Rasm.Eto/Rasm.Eto.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="../../graphics/Rasm.Materials/Rasm.Materials.csproj" />
+        <ProjectReference Include="../../graphics/Rasm.Materials.Metal/Rasm.Materials.Metal.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Metal/Rasm.Metal.csproj" />
-        <ProjectReference Include="../../graphics/Rasm.Metal.Materials/Rasm.Metal.Materials.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" ReferenceOutputAssembly="false" OutputItemType="PlugInShellGenerator" PrivateAssets="all" />
         <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../observability/Rasm.Telemetry/Rasm.Telemetry.csproj" />
-        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../typography/Rasm.Typography/Rasm.Typography.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(RhinoInterface)render/**/*.h;$(RhinoInterface)viewport/**/*.h;$(RhinoInterface)interactive/**/*.h;$(RhinoInterface)session/interface.h"
+        <BindingHeader Include="$(NativeSources)render/**/*.h;$(NativeSources)viewport/**/*.h;$(NativeSources)input/**/*.h;$(NativeSources)widgets/**/*.h;$(NativeSources)session/interface.h"
             MethodClassName="HostNative" Using="Rasm.RhinoCommon.Documents" />
         <BindingRemap Include="DimensionStyle.AngleDisplayFormat" Declaration="rhino_angle_format" Namespace="Rhino.DocObjects" />
         <BindingRemap Include="DimensionStyle.ArrowType" Declaration="rhino_arrow_type" Namespace="Rhino.DocObjects" />
@@ -77,6 +75,10 @@
         <BindingRemap Include="PickStyle;PickMode" Namespace="Rhino.Input.Custom" />
         <BindingRemap Include="PointStyle;GradientType" Namespace="Rhino.Display" />
         <BindingRemap Include="TextHorizontalAlignment;TextVerticalAlignment;ActiveSpace" Namespace="Rhino.DocObjects" />
+    </ItemGroup>
+
+    <ItemGroup Label="Tables">
+        <EmbeddedResource Include="$(NativeIncludeRoot)graphics/imaging/analysis/light_rigs.json" LogicalName="light_rigs.json" WithCulture="false" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Icons">

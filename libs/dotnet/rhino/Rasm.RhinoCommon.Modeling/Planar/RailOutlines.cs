@@ -8,20 +8,20 @@ namespace Rasm.RhinoCommon.Modeling.Planar;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record RailOutlines(Seq<Line> Cuts) : IOperation<(Curve Inner, Curve Outer), Shapes<Curve>> {
+public readonly union RailCuts(Seq<Line>, Seq<(double Inner, double Outer)>);
+
+public sealed record RailOutlines(RailCuts Cuts) : IOperation<(Curve Inner, Curve Outer), Shapes<Curve>> {
     public Option<Seq<(int From, int To)>> Spans { get; init; }
 
     public IO<Shapes<Curve>> Run(Conditions conditions, (Curve Inner, Curve Outer) subject)
-        => Calls.OnGeometry([subject.Inner, subject.Outer],
-            Calls.Each(Cuts.Map((line, index) =>
+        => Calls.OnGeometry([subject.Inner, subject.Outer], (Cuts switch {
+            Seq<Line> lines => Calls.Each(lines.Map((line, index) =>
                 from inner in Crossing(conditions, subject.Inner, line, line.From, index)
                 from outer in Crossing(conditions, subject.Outer, line, line.To, index)
-                select (Inner: inner.Parameter, Outer: outer.Parameter)))
-                .Bind(stations => Outlines(conditions, subject, stations, Spans)));
-
-    public static IO<Shapes<Curve>> AtParameters(Conditions conditions, (Curve Inner, Curve Outer) rails,
-        Seq<(double Inner, double Outer)> stations, Option<Seq<(int From, int To)>> spans = default)
-        => Calls.OnGeometry([rails.Inner, rails.Outer], Outlines(conditions, rails, stations, spans));
+                select (Inner: inner.Parameter, Outer: outer.Parameter))),
+            Seq<ValueTuple<double, double>> stations => IO.pure(stations),
+            null => IO.fail<Seq<(double Inner, double Outer)>>(Fault.Of(RhinoReason.Missing, nameof(RailCuts))),
+        }).Bind(stations => Outlines(conditions, subject, stations, Spans)));
 
     private static IO<Shapes<Curve>> Outlines(Conditions conditions, (Curve Inner, Curve Outer) rails,
         Seq<(double Inner, double Outer)> stations, Option<Seq<(int From, int To)>> spans)
@@ -56,7 +56,7 @@ public sealed record RailOutlines(Seq<Line> Cuts) : IOperation<(Curve Inner, Cur
                 when(reverse, Calls.Accepted(piece.Reverse)).As().Map(_ => piece)));
 
     internal static IO<(double Parameter, Point3d Point)> Crossing(Conditions conditions, Curve rail, Line cut, Point3d end, int index)
-        => new CurveCrossing.WithLine(cut).Run(conditions, rail)
+        => new CurveCrossing.With(cut).Run(conditions, rail)
             .Bind(crossed => IO.lift(() => crossed.Nearest(rail, end).Map(static hit => (hit.Parameter, hit.Point))
                 .MapFail(missing => Fault.Of(RhinoReason.Missing, cut, index, missing))));
 }

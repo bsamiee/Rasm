@@ -3,8 +3,29 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
+    <PropertyGroup Label="Category">
+        <_Category>$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('$(MSBuildProjectDirectory)'))))</_Category>
+        <NativeSources>$(NativeIncludeRoot)$(_Category)/</NativeSources>
+    </PropertyGroup>
+
     <PropertyGroup Label="Package Metadata">
         <IsPackable>true</IsPackable>
-        <PackageTags>$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('$(MSBuildProjectDirectory)'))))</PackageTags>
+        <PackageTags>$(_Category)</PackageTags>
     </PropertyGroup>
+
+    <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
+
+    <ItemDefinitionGroup Label="Native Interface">
+        <BindingHeader Access="Public" IncludeDirectory="$(NativeIncludeRoot)" />
+    </ItemDefinitionGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Messages">
+        <EmbeddedResource Include="messages/*.json" LogicalName="messages/%(Filename)%(Extension)" WithCulture="false" />
+    </ItemGroup>
+
+    <ItemGroup Label="Native Interface" Condition="'$(InterfaceLibrary)' != ''">
+        <NativeLibrary Include="$(InterfaceLibrary)" />
+    </ItemGroup>
 </Project>

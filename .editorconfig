@@ -13,8 +13,11 @@ trim_trailing_whitespace = true
 [*.{entitlements,plist}]
 indent_style = tab
 
-[{*.pkl,*.xcstrings,*.xctestplan,vcpkg.json}]
+[{*.nix,*.ocio,*.pkl,*.typ,*.xcproj,*.xcstrings,*.xctestplan,Package.resolved,vcpkg.json}]
 indent_size = 2
+
+[*.patch]
+trim_trailing_whitespace = false
 
 # --- [SHFMT] ----------------------------------------------------------------------------
 
@@ -120,6 +123,10 @@ MA0053.public_class_should_be_sealed = false
 [products/developer/roslyn/taraz/Taraz.*/Templates/**.cs]
 # Template rows contain source patterns that analyzer rules rewrite
 generated_code = true
+
+[.config/dotnet/ClangSharp.NativeResource.cs]
+# Projects binding a native library compile the file whole and use the types they need
+dotnet_diagnostic.MA0182.severity = none
 
 [NativeMethods.g.cs]
 # Native code writes the fields of the structs ClangSharp generates

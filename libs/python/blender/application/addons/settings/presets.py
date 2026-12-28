@@ -13,15 +13,15 @@ from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.collections import collection_rows
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import choices, EnumItem, IconedItem
-from rasm.datablocks.rna.paths import RnaPath, Struct
+from rasm.datablocks.rna.enums import enum_items, EnumItem, IconedItem
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import BpyStruct, collection_items
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import label
-from rasm.records.stores import no_clobber_move, RecordFile
+from rasm.records.fields import Identifier
+from rasm.records.files import move, RecordFile
+from rasm.records.names import label
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -32,7 +32,7 @@ type Revision = tuple[Path, int, int, int, int, int]
 class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Record type presets under `presets/<extension id>/<key>` of every host preset path, user files overriding stock by stem."""
 
-    key: Key
+    key: Identifier
     decoder: msgspec.json.Decoder[T]
     stock: Mapping[str, T] = MappingProxyType({})
     validated: Option[Callable[[T], Outcome[T]]] = NOTHING
@@ -76,7 +76,7 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
     @staticmethod
     def entries(sources: Mapping[str, msgspec.Struct | Path], *, prefix: tuple[EnumItem | IconedItem, ...] = ()) -> tuple[EnumItem | IconedItem, ...]:
         """Returns enum items with a value fixed per stem after supplied native prefix items."""
-        return choices((*prefix, *((stem, Preset.titled(stem, value), str(value) if isinstance(value, Path) else "") for stem, value in sources.items())))
+        return enum_items((*prefix, *((stem, Preset.titled(stem, value), str(value) if isinstance(value, Path) else "") for stem, value in sources.items())))
 
     def found(self, identity: Identity, stem: str) -> Outcome[T | Path]:
         """Resolve the effective preset from disk or the supplied defaults."""
@@ -108,19 +108,12 @@ class Preset[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=
 
     def saved(self, identity: Identity, name: str, value: T) -> Outcome[Path]:
         """Creates user preset file under a valid preset name, refusing a name a user file holds."""
-        return named_stem(name).bind(lambda stem: RecordFile(path=self.folder(identity) / f"{stem}.json", decoder=self.decoder).written(value, place=no_clobber_move))
+        return named_stem(name).bind(lambda stem: RecordFile(path=self.folder(identity) / f"{stem}.json", decoder=self.decoder).written(value, overwrite=False))
 
     @staticmethod
     def renamed(source: Path, name: str) -> Outcome[Path]:
         """Moves user preset to a free, valid preset name, refusing a name a user file holds."""
-
-        @catch(exception=OSError)
-        def moved(stem: str) -> Path:
-            target = source.with_stem(stem)
-            no_clobber_move(source, target)
-            return target
-
-        return named_stem(name).bind(lambda stem: moved(stem).map_error(partial(Fault.of, Reason.UNWRITABLE, source)))
+        return named_stem(name).bind(lambda stem: move(source, source.with_stem(stem)))
 
     def imported(self, identity: Identity, source: Path) -> Outcome[Path]:
         """Copies validated file into user folder."""
@@ -144,10 +137,10 @@ def named_stem(name: str) -> Outcome[str]:
     return catch(msgspec.convert, exception=msgspec.ValidationError)(name, PresetName).map(Preset.stem_of).map_error(partial(Fault.of, Reason.INVALID, name))
 
 
-def skipped_paths(struct: Struct, incoming: tuple[Snapshot, ...] = ()) -> frozenset[RnaPath]:
+def skipped_paths(struct: BpyStruct, incoming: tuple[Snapshot, ...] = ()) -> frozenset[RnaPath]:
     """Returns preset exclusions in live groups and collection rows declared by a preset."""
 
-    def paths(owner: Struct, path: RnaPath) -> Generator[RnaPath]:
+    def paths(owner: BpyStruct, path: RnaPath) -> Generator[RnaPath]:
         for descriptor in Descriptor.saved(owner):
             prop = descriptor.prop
             slot = (*path, prop.identifier)
@@ -157,7 +150,7 @@ def skipped_paths(struct: Struct, incoming: tuple[Snapshot, ...] = ()) -> frozen
                 case bpy.types.PointerProperty() if isinstance(group := getattr(owner, prop.identifier), bpy.types.PropertyGroup):
                     yield from paths(group, slot)
                 case bpy.types.CollectionProperty():
-                    yield from (nested for step, item in collection_rows(owner, prop) if isinstance(item, bpy.types.PropertyGroup) for nested in paths(item, (*slot, step)))
+                    yield from (nested for step, item in collection_items(owner, prop) if isinstance(item, bpy.types.PropertyGroup) for nested in paths(item, (*slot, step)))
                 case _:
                     pass
 

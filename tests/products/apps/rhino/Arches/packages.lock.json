@@ -26,6 +26,12 @@
         "resolved": "3.0.362",
         "contentHash": "/HeB5mHXr5oL0TjU/96jCDMh7KDNrmxJQbSSeActdpv\u002B4wK6NfB\u002BHPwEXPAr5fG44V/3BYm3VdjTJXYPwvyORQ=="
       },
+      "Meziantou.Polyfill": {
+        "type": "Direct",
+        "requested": "[1.0.177, )",
+        "resolved": "1.0.177",
+        "contentHash": "TAyxkkuL9TQKKnGj3U3eghSXQkHnZ/cRAMbVb3d7LZnhyty3R3vij\u002BvzBpZkBA5yi8/VJgpt2Qs0toEf017SDQ=="
+      },
       "Microsoft.CodeAnalysis.BannedApiAnalyzers": {
         "type": "Direct",
         "requested": "[5.6.0, )",
@@ -292,6 +298,7 @@
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "NodaTime": "[3.3.7, )",
           "PolyType": "[2.0.0-rc.4, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
@@ -321,6 +328,7 @@
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "NetTopologySuite": "[2.6.0, )",
           "PolyType": "[2.0.0-rc.4, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
           "System.Numerics.Tensors": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
@@ -354,6 +362,55 @@
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
         }
       },
+      "rasm.masonry": {
+        "type": "Project",
+        "dependencies": {
+          "BitFaster.Caching": "[2.6.1, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
+          "MathNet.Numerics": "[6.0.0-beta2, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
+          "Rasm.Geometry": "[0.1.0, )",
+          "SuperLinq": "[6.5.0, )",
+          "System.IO.Hashing": "[11.0.1, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
+        }
+      },
+      "rasm.materials": {
+        "type": "Project",
+        "dependencies": {
+          "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "K4os.Compression.LZ4": "[1.3.10, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
+          "LanguageExt.Json": "[0.1.0, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
+          "Rasm.Imaging": "[0.1.0, )",
+          "Rasm.Storage": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
+          "SharpGLTF.Core": "[1.0.7, )",
+          "System.Numerics.Tensors": "[11.0.1, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
+          "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
+          "UnitsNet": "[6.0.0-pre021, )",
+          "Wacton.Unicolour": "[8.0.0, )"
+        }
+      },
+      "rasm.materials.metal": {
+        "type": "Project",
+        "dependencies": {
+          "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
+          "NodaTime": "[3.3.7, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
+          "Rasm.Imaging": "[0.1.0, )",
+          "Rasm.Materials": "[0.1.0, )",
+          "Rasm.Metal": "[0.1.0, )",
+          "Rasm.Skia": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
+          "System.IO.Hashing": "[11.0.1, )",
+          "UnitsNet": "[6.0.0-pre021, )",
+          "Wacton.Unicolour": "[8.0.0, )"
+        }
+      },
       "rasm.metal": {
         "type": "Project",
         "dependencies": {
@@ -371,22 +428,6 @@
           "System.Numerics.Tensors": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "TinyEXR.NET": "[1.3.0, )",
-          "UnitsNet": "[6.0.0-pre021, )",
-          "Wacton.Unicolour": "[8.0.0, )"
-        }
-      },
-      "rasm.metal.materials": {
-        "type": "Project",
-        "dependencies": {
-          "CommunityToolkit.HighPerformance": "[8.4.2, )",
-          "LanguageExt.Core": "[5.0.0-beta-78.p74beb149, )",
-          "NodaTime": "[3.3.7, )",
-          "Rasm.Diagnostics": "[0.1.0, )",
-          "Rasm.Imaging": "[0.1.0, )",
-          "Rasm.Metal": "[0.1.0, )",
-          "Rasm.Skia": "[0.1.0, )",
-          "Rasm.Traversals": "[0.1.0, )",
-          "System.IO.Hashing": "[11.0.1, )",
           "UnitsNet": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )"
         }
@@ -418,8 +459,9 @@
           "Rasm.Drafting": "[0.1.0, )",
           "Rasm.Eto": "[0.1.0, )",
           "Rasm.Imaging": "[0.1.0, )",
+          "Rasm.Materials": "[0.1.0, )",
+          "Rasm.Materials.Metal": "[0.1.0, )",
           "Rasm.Metal": "[0.1.0, )",
-          "Rasm.Metal.Materials": "[0.1.0, )",
           "Rasm.RhinoCommon.Documents": "[0.1.0, )",
           "Rasm.Skia": "[0.1.0, )",
           "Rasm.Storage": "[0.1.0, )",
@@ -709,6 +751,12 @@
         "requested": "[2.5.3, )",
         "resolved": "2.5.3",
         "contentHash": "Ht3UqRCqizBPbB5pvQ/yCNZIChY6Cy5nLn7TKIlJzWnf4pbqGKqDO\u002BAY6MDTD\u002BfXgEzzMb64Qzl4/Hy7vEqfLA=="
+      },
+      "K4os.Compression.LZ4": {
+        "type": "CentralTransitive",
+        "requested": "[1.3.10, )",
+        "resolved": "1.3.10",
+        "contentHash": "l3g0kcCqfBexHwKj376uqYexxXZr/w0RpnhVR/Xu0w/B3tvbFG4hF5vyXJqkd6N8y8S7mrSe\u002B0YOm07GbLlmmg=="
       },
       "LanguageExt.Json": {
         "type": "CentralTransitive",
@@ -1200,6 +1248,12 @@
         "requested": "[0.19.0, )",
         "resolved": "0.19.0",
         "contentHash": "QxjVMrXvkX\u002BGTqQ9YUHinl55D6j\u002BmEjqweRpSUIHd3ArL5mXBA5dAc8C8F8X45SUjtFb9nQUMKbP\u002BHMG4Ew0Lg=="
+      },
+      "SharpGLTF.Core": {
+        "type": "CentralTransitive",
+        "requested": "[1.0.7, )",
+        "resolved": "1.0.7",
+        "contentHash": "dZHCUl2jH1ViiLbAwyYbVfZnFqsF1e/9OhZAfLBoggOpqnsbgKQghldK3LnobmtNRp6GNZMyaNkPceqERkqmsQ=="
       },
       "Singulink.Collections.Weak": {
         "type": "CentralTransitive",

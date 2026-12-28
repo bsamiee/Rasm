@@ -3,7 +3,7 @@ use core::hash::Hash;
 use imbl::{HashMap, HashSet};
 use indexmap::{IndexMap, IndexSet};
 use itertools::Itertools;
-use serde::de::Error as _;
+use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 
@@ -16,7 +16,7 @@ pub struct Source<K: Clone + Eq + Hash, C> {
     id: Uuid,
     sheet: SheetId,
     fields: IndexSet<FieldId>,
-    position: Option<C>,
+    checkpoint: Option<(Uuid, C)>,
     members: Membership<K>,
 }
 
@@ -83,7 +83,7 @@ impl<K: Clone + Eq + Hash> Default for Membership<K> {
 
 impl<K: Clone + Eq + Hash, C> Source<K, C> {
     pub fn new(id: Uuid, sheet: SheetId, fields: impl IntoIterator<Item = FieldId>) -> Self {
-        Self { id, sheet, fields: fields.into_iter().collect(), position: None, members: Membership::default() }
+        Self { id, sheet, fields: fields.into_iter().collect(), checkpoint: None, members: Membership::default() }
     }
 
     pub fn id(&self) -> Uuid { self.id }
@@ -92,7 +92,7 @@ impl<K: Clone + Eq + Hash, C> Source<K, C> {
 
     pub fn fields(&self) -> impl ExactSizeIterator<Item = FieldId> + '_ { self.fields.iter().copied() }
 
-    pub fn position(&self) -> Option<&C> { self.position.as_ref() }
+    pub fn position(&self) -> Option<&C> { self.checkpoint.as_ref().map(|(_, position)| position) }
 
     pub fn member(&self, key: &K) -> Option<Member> { self.members.keys.get(key).copied() }
 
@@ -106,14 +106,27 @@ impl<K: Clone + Eq + Hash, C> Source<K, C> {
             Refresh::Partial { previous, position } => (previous, position, None),
             Refresh::Complete { previous, position, absent } => (previous, position, Some(absent)),
         };
-        (self.position == previous && previous.as_ref() != Some(&position)).then_some(()).ok_or(SyncError::Position(self.id))?;
+        let revision = self.checkpoint.as_ref().map(|(revision, _)| revision);
+        (revision == workspace.state.sources.get(&self.id) && self.position() == previous.as_ref() && previous.as_ref() != Some(&position))
+            .ok_or(SyncError::Position(self.id))?;
         let sheet = workspace.sheet(self.sheet)?;
         self.fields.iter().try_for_each(|&field| {
             let definition = sheet.fields.get(&field).ok_or(ModelError::WrongField { sheet: self.sheet, field })?;
-            (!definition.kind.computed()).then_some(()).ok_or(ModelError::Computed(field))
+            (!definition.kind.computed()).ok_or(ModelError::Computed(field))
         })?;
         let mut staged = self.members.clone();
-        let changes = workspace.try_edit(|draft| {
+        let owners = workspace.state.members.clone();
+        let mut pending = IndexMap::new();
+        let mut assign = |id, present| {
+            let owner = owners.get(&id);
+            owner.is_none_or(|&owner| owner == self.id).ok_or(SyncError::Claimed(id))?;
+            let _ = match owner.is_some() == present {
+                true => pending.swap_remove(&id),
+                false => pending.insert(id, present),
+            };
+            Ok::<_, SyncError>(())
+        };
+        let mut changes = workspace.try_edit(|draft| {
             let mut seen = absent.map(|_| IndexMap::new());
             let mut deleted = IndexMap::new();
             incoming.into_iter().enumerate().try_for_each(|(row, change)| {
@@ -128,71 +141,76 @@ impl<K: Clone + Eq + Hash, C> Source<K, C> {
                 match change {
                     Change::Merge { key, record } => {
                         let _ = deleted.swap_remove(&key);
-                        self.merge(draft, &mut staged, key, record, &mut allocate)?;
+                        assign(self.merge(draft, &mut staged, key, record, &mut allocate)?, true)?;
                     }
                     Change::Depart { key, action: Departure::Delete } if staged.keys.contains_key(&key) => {
                         deleted.entry(key).or_insert(row);
                     }
                     Change::Depart { action: Departure::Delete, .. } => (),
-                    Change::Depart { key, action: Departure::Leave } => staged.depart(draft, &key, self.sheet, Departure::Leave)?,
+                    Change::Depart { key, action: Departure::Leave } => staged.depart(draft, &key, self.sheet, Departure::Leave, &mut assign)?,
                 }
                 Ok::<(), E>(())
             })?;
-            deleted.into_iter().sorted_unstable_by_key(|&(_, row)| row)
-                .try_for_each(|(key, _)| staged.depart(draft, &key, self.sheet, Departure::Delete).map_err(E::from))?;
+            let mut depart = |key: &K, action| staged.depart(draft, key, self.sheet, action, &mut assign).map_err(E::from);
+            deleted.into_iter().sorted_unstable_by_key(|&(_, row)| row).try_for_each(|(key, _)| depart(&key, Departure::Delete))?;
             absent.zip(seen).map(|(action, seen)| {
                 self.members().filter_map(|(key, member)| match member {
                     Member::Present(id) if !seen.contains_key(key) => Some((id, key)),
                     Member::Present(_) | Member::Left(_) => None,
-                }).sorted_unstable_by_key(|&(id, _)| id).try_for_each(|(_, key)| staged.depart(draft, key, self.sheet, action).map_err(E::from))
+                }).sorted_unstable_by_key(|&(id, _)| id).try_for_each(|(_, key)| depart(key, action))
             }).transpose()?;
             Ok::<(), E>(())
         })?;
+        changes.members.extend(pending.into_iter().map(|(id, present)| {
+            let _ = match present {
+                true => workspace.state.members.insert(id, self.id),
+                false => workspace.state.members.remove(&id),
+            };
+            id
+        }));
+        let _ = workspace.state.sources.insert(self.id, changes.after);
         self.members = staged;
-        self.position = Some(position);
+        self.checkpoint = Some((changes.after, position));
         Ok(changes)
     }
 
-    fn merge(&self, draft: &mut Edit<'_>, staged: &mut Membership<K>, key: K, record: Record, allocate: &mut impl FnMut(&K) -> RecordId) -> Result<(), SyncError> {
-        (record.sheet == self.sheet).then_some(()).ok_or(SyncError::Sheet { expected: self.sheet, found: record.sheet })?;
-        record.values.keys().chain(record.links.keys()).try_for_each(|&field| self.fields.contains(&field).then_some(()).ok_or(SyncError::Field(field)))?;
-        let id = match staged.keys.get(&key).copied() {
+    fn merge(&self, draft: &mut Edit<'_>, staged: &mut Membership<K>, key: K, record: Record, allocate: &mut impl FnMut(&K) -> RecordId) -> Result<RecordId, SyncError> {
+        (record.sheet == self.sheet).ok_or(SyncError::Sheet { expected: self.sheet, found: record.sheet })?;
+        record.fields().try_for_each(|field| self.fields.contains(&field).ok_or(SyncError::Field(field)))?;
+        let member = staged.keys.get(&key).copied();
+        let id = match member {
             Some(member) => member.record(),
             None => {
                 let id = allocate(&key);
                 match draft.record(id) {
-                    Ok(_) => return Err(SyncError::Claimed(id)),
-                    Err(ModelError::MissingRecord(_)) => (),
-                    Err(error) => return Err(error.into()),
-                }
-                staged.records.insert(id).is_none().then_some(()).ok_or(SyncError::Claimed(id))?;
+                    Ok(_) => Err(SyncError::Claimed(id)),
+                    Err(ModelError::MissingRecord(_)) => staged.records.insert(id).is_none().ok_or(SyncError::Claimed(id)),
+                    Err(error) => Err(error.into()),
+                }?;
                 id
             }
         };
         draft.merge(id, record)?;
-        match staged.keys.get(&key) {
-            Some(Member::Present(_)) => (),
-            Some(Member::Left(_)) | None => {
-                let _ = staged.keys.insert(key, Member::Present(id));
-            }
-        }
-        Ok(())
+        let _ = (!matches!(member, Some(Member::Present(_)))).then(|| staged.keys.insert(key, Member::Present(id)));
+        Ok(id)
     }
 }
 
 impl<K: Clone + Eq + Hash> Membership<K> {
-    fn depart(&mut self, draft: &mut Edit<'_>, key: &K, sheet: SheetId, action: Departure) -> Result<(), SyncError> {
+    fn depart(&mut self, draft: &mut Edit<'_>, key: &K, sheet: SheetId, action: Departure, assign: &mut impl FnMut(RecordId, bool) -> Result<(), SyncError>) -> Result<(), SyncError> {
         match (self.keys.get(key).copied(), action) {
             (Some(Member::Present(id)), Departure::Leave) => {
+                assign(id, false)?;
                 let _ = self.keys.insert(key.clone(), Member::Left(id));
             }
             (Some(Member::Present(id) | Member::Left(id)), Departure::Delete) => {
+                assign(id, false)?;
                 match draft.record(id) {
-                    Ok(record) if record.sheet == sheet => draft.remove(id)?,
-                    Ok(_) => return Err(ModelError::WrongSheet { record: id, sheet }.into()),
-                    Err(ModelError::MissingRecord(_)) => (),
-                    Err(error) => return Err(error.into()),
-                }
+                    Ok(record) if record.sheet == sheet => draft.remove(id),
+                    Ok(_) => Err(ModelError::WrongSheet { record: id, sheet }),
+                    Err(ModelError::MissingRecord(_)) => Ok(()),
+                    Err(error) => Err(error),
+                }?;
                 let _ = (self.keys.remove(key), self.records.remove(&id));
             }
             (Some(Member::Left(_)), Departure::Leave) | (None, _) => (),
@@ -215,9 +233,7 @@ impl<'de, K: Clone + Eq + Hash + Deserialize<'de>> Deserialize<'de> for Membersh
         let mut members = Self::default();
         entries.into_iter().try_for_each(|(key, member)| {
             (members.keys.insert(key, member).is_none() && members.records.insert(member.record()).is_none())
-                .then_some(())
-                .ok_or_else(|| D::Error::custom("source has an unpaired record identity"))
-        })?;
-        Ok(members)
+                .ok_or_else(|| Error::custom("source has an unpaired record identity"))
+        }).map(|()| members)
     }
 }

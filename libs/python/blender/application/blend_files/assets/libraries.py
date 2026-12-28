@@ -14,13 +14,13 @@ import msgspec
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Tier
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import tracked
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.paths import root_in, rooted
-from rasm.records.faults import Fault, joined, Outcome, Reason
-from rasm.records.stores import folder_made
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.rna.writes import assigned
+from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
+from rasm.records.files import make_folder
+from rasm.records.transactions import remove_on_exit
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -32,7 +32,7 @@ class UserLibrary(msgspec.Struct, frozen=True, kw_only=True):
     """Scoped local preferences asset library over an extension's asset folder."""
 
     title: str
-    folder: Key
+    folder: Identifier
     method: Option["rna_enums.AssetImportMethodItems"] = NOTHING
     enabled: bool = True
 
@@ -53,18 +53,20 @@ class UserLibrary(msgspec.Struct, frozen=True, kw_only=True):
                 rows = preferences.filepaths.asset_libraries
 
                 def configured(row: bpy.types.UserAssetLibrary) -> Outcome[None]:
-                    return tracked(lifetime, rows.remove, Ok(row)).bind(lambda item: assigned(item, {("enabled",): self.enabled, ("import_method",): self.method.default_value(item.import_method)}))
+                    return remove_on_exit(lifetime, rows.remove, Ok(row)).bind(
+                        lambda item: assigned(item, {("enabled",): self.enabled, ("import_method",): self.method.default_value(item.import_method)})
+                    )
 
                 return (
                     Ok(None)
                     if any(isinstance(row, bpy.types.PreferencesAssetLibrary) and library_root(row) == Some(folder) for row in rows)
                     else catch(rows.new, exception=RuntimeError)(name=self.title, directory=str(folder))
-                    .map_error(partial(Fault.of, HostReason.REFUSED, rows))
+                    .map_error(partial(Fault.of, BlenderReason.REFUSED, rows))
                     .bind(lambda row: option.of_optional(row).to_result_with(lambda: Fault.of(Reason.ABSENT, rows, member=self.title)))
                     .bind(configured)
                 )
 
-            yield joined(held, folder_made(self.located(identity)), rooted(bpy.types.Preferences, bpy.context))
+            yield combined(make_folder(self.located(identity)), context_member(bpy.context, bpy.types.Preferences)).bind(held)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -76,7 +78,7 @@ def asset_libraries(context: bpy.types.Context | None = None, /, *, data: bpy.ty
     return (
         *(
             row
-            for preferences in root_in(bpy.types.Preferences, bpy.context if context is None else context).to_list()
+            for preferences in context_member(bpy.context if context is None else context, bpy.types.Preferences).to_option().to_list()
             for row in preferences.filepaths.asset_libraries
             if isinstance(row, bpy.types.PreferencesAssetLibrary)
         ),

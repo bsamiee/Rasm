@@ -10,7 +10,7 @@ from expression import Ok
 from expression.extra.result import catch
 import numpy
 
-from rasm.datablocks.evaluation.depsgraph import SceneSample
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.render_outputs.framing.regions import Framing
@@ -26,20 +26,20 @@ class Replay:
 
     def __init__(self) -> None:
         """Start with no layers retained for replay."""
-        self.readers: dict[tuple[SceneSample, int], Callable[[str], Outcome[tuple[Tile, ...]]]] = {}
+        self.readers: dict[tuple[SceneFrame, int], Callable[[str], Outcome[tuple[Tile, ...]]]] = {}
 
-    def reader(self, sample: SceneSample, scene: bpy.types.Scene, /) -> Callable[[str], Outcome[tuple[Tile, ...]]] | None:
+    def reader(self, sample: SceneFrame, scene: bpy.types.Scene, /) -> Callable[[str], Outcome[tuple[Tile, ...]]] | None:
         """Returns the captured layer reader for this source and sample, if present."""
         return self.readers.get((sample, scene.session_uid))
 
-    def captured(self, path: Path, source: bpy.types.Scene, sample: SceneSample) -> Outcome[None]:
+    def captured(self, path: Path, source: bpy.types.Scene, sample: SceneFrame) -> Outcome[None]:
         """Holds the capture's pass inventory and reads only the layer the engine requests."""
         framing = Framing.of(source.render)
         return Multilayer.read(path).map(
             lambda file: self.readers.update({(sample, source.session_uid): lambda layer: Tile.replayed(file, source, layer_name=layer, framing=framing).map(lambda found: found.get(layer, ()))})
         )
 
-    def remember(self, path: Path, source: bpy.types.Scene, sample: SceneSample, tiles: Mapping[str, tuple[Tile, ...]], *, spill: bool) -> Outcome[None]:
+    def remember(self, path: Path, source: bpy.types.Scene, sample: SceneFrame, tiles: Mapping[str, tuple[Tile, ...]], *, spill: bool) -> Outcome[None]:
         """Retains supplied tiles in memory for one sample or on disk for a render range."""
         key = sample, source.session_uid
         match spill:

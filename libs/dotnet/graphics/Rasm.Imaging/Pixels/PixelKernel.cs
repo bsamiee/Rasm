@@ -33,7 +33,7 @@ public record PixelKernel {
     public string Entry { get; init; }
     public ReadOnlyMemory<byte> Parameters { get => _parameters; init => _parameters = value.ToArray(); }
     public ReadOnlyMemory<byte> Companion { get => _companion; init => _companion = value.ToArray(); }
-    public Seq<(int Offset, PixelPass Plane)> Planes { get; init; } = [];
+    public Seq<(int Offset, Picture Plane)> Planes { get; init; } = [];
     public Seq<PixelTable> Tables { get; init; } = [];
     public Seq<(int Index, uint Value)> Constants { get; init; } = [];
     public long Taps { get; init; } = 1L;

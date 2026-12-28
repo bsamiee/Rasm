@@ -2,13 +2,13 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using LanguageExt.ClassInstances;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Traversals;
 using Rhino;
 
@@ -75,10 +75,10 @@ public sealed class Preference<T> where T : notnull {
 
     public IO<Unit> Reset => _reset.IfNone(static () => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, typeof(Preference<T>))));
 
-    internal HostEvent<Unit> Signal { get; }
+    public HostEvent<Unit> Signal { get; }
 
     public StateSource<T> State
-        => new(Read.Map(static value => Seq(value)), Signal.Feed,
+        => StateSource.Of(Read, Signal.Feed,
             commit => Read.Bind(held => IO.lift(commit.Change(held)).Bind(next => Swap(held, next))).Map(unit));
 
     public Preference<TOut> Map<TOut>(Func<T, TOut> to, Func<TOut, T> from) where TOut : notnull
@@ -167,7 +167,7 @@ public static class Preference {
             .Map(static restores => Calls.Each(restores).Map(unit).Uninterrupted)
             .Uninterrupted);
 
-    internal static IO<IO<Unit>> Exchange(IO<Unit> write, IO<Unit> restore)
+    public static IO<IO<Unit>> Exchange(IO<Unit> write, IO<Unit> restore)
         => write.Map(_ => restore) | @catch(error => restore.Uninterrupted
             .MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<IO<Unit>>(error));
 

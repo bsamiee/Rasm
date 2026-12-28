@@ -1,4 +1,4 @@
-"""Benchmark fixture typing, stable digests, counter, heap, allocation, and child passes outside the timed rounds, process memory gates, and the session rules of a measured run."""
+"""Benchmark fixture typing, a stable digest, measurement passes outside the timed rounds, and the session rules of a measured run."""
 
 __lazy_modules__ = ("memray",)
 
@@ -9,7 +9,6 @@ import ctypes
 from functools import cache, wraps
 import gc
 import hashlib
-import inspect
 from io import DEFAULT_BUFFER_SIZE
 import operator
 import os
@@ -18,7 +17,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory, TemporaryFile
 import tracemalloc
-from typing import Final, Protocol, TYPE_CHECKING
+from typing import Final, Protocol
 
 import msgspec
 import psutil
@@ -30,8 +29,6 @@ if sys.platform != "win32":
     import memray
     from pytest_memray.utils import value_or_ini
 
-if TYPE_CHECKING:
-    from pytest_memray.marks import Stack
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -158,11 +155,6 @@ def digest_bytes(data: bytes, /) -> str:
     return hashlib.blake2b(data, digest_size=8).hexdigest()
 
 
-def fixture_word(seed: int, step: int, /) -> int:
-    """Returns a reproducible 32-bit fixture word from a seed and indexed LCG step."""
-    return ((seed + step * 0x9E3779B9) * 1664525 + 1013904223) & 0xFFFFFFFF
-
-
 # --- [COUNTERS]
 
 
@@ -203,75 +195,6 @@ def _bytes_written() -> int | None:
                     return None
         case _:
             return None
-
-
-# --- [MEMORY]
-
-
-def memory_footprint() -> int:
-    """Returns current physical footprint on Darwin and resident bytes elsewhere.
-
-    Returns:
-        Memory footprint in bytes.
-
-    Raises:
-        OSError: The Darwin kernel refused the `RUSAGE_INFO_V6` flavor.
-    """
-    match sys.platform, darwin_counters():
-        case "darwin", DarwinCounters(phys_footprint=footprint):
-            return footprint
-        case "darwin", None:
-            raise OSError("proc_pid_rusage(RUSAGE_INFO_V6) failed")
-        case _:
-            return psutil.Process().memory_info().rss
-
-
-@contextmanager
-def memory_footprint_budget(max_delta_bytes: int, /, *, settle: Callable[[], object] = gc.collect) -> Generator[None]:
-    """Fails a scope that completes holding more footprint bytes than its budget after `settle`, for memory memray never sees: GPU driver and IOSurface mappings, and Windows."""
-    match max_delta_bytes:
-        case budget if budget < 0:
-            raise ValueError("Memory footprint budget must be nonnegative")
-        case _:
-            before = memory_footprint()
-    try:
-        yield
-    finally:
-        settle()
-    match memory_footprint() - before:
-        case delta if delta > max_delta_bytes:
-            pytest.fail(f"Memory footprint grew by {delta:,} bytes; budget {max_delta_bytes:,} bytes", pytrace=False)
-        case _:
-            pass
-
-
-def fixture_cache_filter(*builders: object, native_caches: tuple[tuple[str, *tuple[str, ...]], ...] = ()) -> Callable[["Stack"], bool]:
-    """Reports workload allocations except profiler bookkeeping and the bounded caches each builder function or innermost native frame prefix names."""
-    functions = tuple(filter(inspect.isfunction, map(inspect.unwrap, filter(callable, builders))))
-    match len(functions) == len(builders):
-        case False:
-            raise TypeError("Fixture cache filters require Python functions")
-        case True:
-            pass
-    caches = frozenset((function.__code__.co_filename, function.__name__) for function in functions)
-
-    def reported(stack: "Stack") -> bool:
-        frames = stack.frames
-        names = tuple(frame.function for frame in frames)
-        source = next((frame for frame in frames if frame.filename != "<unknown>"), None)
-        return not (
-            any((frame.filename, frame.function) in caches or any(marker in frame.function for marker in ("force_instrument_lock_held", "memray_7Tracker_5__exit__")) for frame in frames)
-            or (source is not None and Path(source.filename).match("pytest_memray/plugin.py") and source.function == "wrapper")
-            or any(names[: len(prefix)] == prefix for prefix in native_caches)
-        )
-
-    return reported
-
-
-def clear_type_lookup_cache() -> None:
-    """Settles CPython's bounded type attribute cache through its public C API."""
-    ctypes.pythonapi.PyType_ClearCache()
-    gc.collect()
 
 
 # --- [PASSES]
@@ -526,19 +449,4 @@ def pytest_make_collect_report(collector: pytest.Collector) -> Generator[None, p
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "BenchmarkFixture",
-    "DarwinCounters",
-    "allocated",
-    "clear_type_lookup_cache",
-    "counted",
-    "darwin_counters",
-    "digest_bytes",
-    "fixture_cache_filter",
-    "fixture_word",
-    "memory_footprint",
-    "memory_footprint_budget",
-    "traced",
-    "waited",
-    "written",
-]
+__all__ = ["BenchmarkFixture", "allocated", "counted", "darwin_counters", "digest_bytes", "traced", "waited", "written"]

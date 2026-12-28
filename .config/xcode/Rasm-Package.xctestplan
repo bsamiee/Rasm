@@ -53,8 +53,22 @@
     {
       "target": {
         "containerPath": "container:../..",
+        "identifier": "ImagingTests",
+        "name": "ImagingTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "RenderingTests",
         "name": "RenderingTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "VectorTests",
+        "name": "VectorTests"
       }
     },
     {

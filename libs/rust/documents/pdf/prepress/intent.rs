@@ -11,7 +11,7 @@ use crate::conformance::{OutputIntent, output_intents};
 use crate::objects::graph::import;
 use crate::objects::streams;
 use crate::objects::{entry, page_id, resolved};
-use crate::{Document, PdfError};
+use crate::{Document, PdfError, measurement};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -101,7 +101,8 @@ pub(super) fn write(output: &mut lopdf::Document, sheets: &NEVec<Sheet<'_>>, pag
             first.map(|intent| output.catalog_mut().map(|catalog| catalog.set(OUTPUT_INTENTS, intent))).transpose()?;
         }
         selected => {
-            output.version = output.version.as_str().max("2.0").to_owned();
+            (output.version.as_str() < crate::objects::PDF_2_0).then(|| measurement::promote(output, ..)).transpose()?;
+            output.version = output.version.as_str().max(crate::objects::PDF_2_0).to_owned();
             iter::zip(pages, selected).filter_map(|(&page, intent)| Some((page, (*intent)?))).try_for_each(|(page, intent)| {
                 output.get_dictionary_mut(page).map(|sheet| sheet.set(OUTPUT_INTENTS, intent))
             })?;

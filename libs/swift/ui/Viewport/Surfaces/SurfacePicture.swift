@@ -1,4 +1,5 @@
 public import Effects
+internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import Rendering

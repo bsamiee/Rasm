@@ -66,7 +66,7 @@ const make = Effect.fnUntraced(function* (policy?: Parameters<InterfaceMap['obse
     const [client, scope, services] = yield* Effect.all([AutomationClient, Effect.scope, Effect.context<Storage>()]);
     const maps = yield* RcMap.make({ lookup: ({ identifier, language }: Pick<Watched, 'identifier' | 'language'>) => open(identifier, language) });
     const mapsByInstance: RcMap.RcMap<Watched, OpenMap, Effect.Error<ReturnType<typeof open>>> = yield* RcMap.make({
-        lookup: ({ instance, ...application }: Watched) => RcMap.get(maps, application).pipe(Effect.tap(client.awaitExit(instance).pipe(Effect.andThen(RcMap.invalidate(mapsByInstance, { instance, ...application })), Effect.forkIn(scope)))),
+        lookup: ({ instance, ...application }: Watched) => RcMap.get(maps, application).pipe(Effect.tap(client.awaitExit(instance).pipe(Effect.ignore, Effect.andThen(RcMap.invalidate(mapsByInstance, { instance, ...application })), Effect.forkIn(scope)))),
         idleTimeToLive: Duration.infinity,
     });
     const use = <A, E>({ instance, identifier, language }: Watched, run: (opened: OpenMap) => Effect.Effect<A, E>) => {

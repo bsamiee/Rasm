@@ -23,6 +23,7 @@
         <PackageVersion Include="KTrie"                                                   Version="3.0.1" />                             <!-- Trie and trie dictionary with prefix, pattern, and longest-prefix lookup -->
         <PackageVersion Include="Levenshtypo"                                             Version="1.8.0" />                             <!-- Levenshtein automata over a trie for typo-tolerant dictionary lookup -->
         <PackageVersion Include="Meziantou.Framework.BloomFilters"                        Version="2.0.16" />                            <!-- Bloom and counting Bloom filters with xxHash and CRC hashing -->
+        <PackageVersion Include="Msagl"                                                   Version="1.2.1" />                             <!-- Layered and incremental graph layout with pinned nodes, overlap removal, and rectilinear edge routing -->
         <PackageVersion Include="OmniCollections.Probabilistic"                           Version="3.0.0" />                             <!-- Count-min sketch, HyperLogLog, and t-digest quantile estimators -->
         <PackageVersion Include="QuikGraph"                                               Version="2.5.0" />                             <!-- Graph traversal, shortest path, flow, and component algorithms -->
         <PackageVersion Include="QuikGraph.Graphviz"                                      Version="2.5.0" />                             <!-- Writes a graph as DOT -->
@@ -849,7 +850,6 @@
         <PackageVersion Include="ICU4N"                                                   Version="60.1.0-alpha.440" />                  <!-- Unicode line break iteration with locale tailoring -->
         <PackageVersion Include="Meziantou.Framework.Unicode"                             Version="2.0.19" />                            <!-- Resolves Unicode bidirectional levels, script runs, and grapheme clusters -->
         <PackageVersion Include="SkiaSharp.HarfBuzz"                                      Version="4.159.0" />                           <!-- Shaped text drawing on Skia canvases -->
-        <PackageVersion Include="Topten.RichTextKit"                                      Version="0.7.178" />                           <!-- Rich text layout, measurement, and rendering for Skia -->
     </ItemGroup>
 
     <ItemGroup Label="User Interface">
@@ -871,6 +871,7 @@
         <PackageVersion Include="IconPacks.Tabler"                                        Version="1.0.9768.17-build" />                 <!-- Tabler outline and filled icons as path data on a 24 unit grid -->
         <PackageVersion Include="MessageFormat"                                           Version="8.0.1" />                             <!-- ICU MessageFormat parsing with pluralization and gender selection -->
         <PackageVersion Include="ProDiagnostics"                                          Version="12.2.0.1" />                          <!-- Developer tools overlay for visual tree and style inspection -->
+        <PackageVersion Include="ShimSkiaSharp"                                           Version="6.0.0" />                             <!-- Paths, paints and drawing commands Svg.Model writes, as plain records -->
         <PackageVersion Include="SkiaSharp"                                               Version="4.159.0" />                           <!-- 2D drawing, image codecs, and GPU canvases over Skia -->
         <PackageVersion Include="SkiaSharp.NativeAssets.Linux"                            Version="4.159.0" />                           <!-- Skia native library for Linux with system fontconfig -->
         <PackageVersion Include="SkiaSharp.NativeAssets.Linux.NoDependencies"             Version="4.159.0" />                           <!-- Skia native library for containers and servers without fontconfig -->
@@ -881,6 +882,7 @@
         <PackageVersion Include="Svg.Animation"                                           Version="6.0.0" />                             <!-- SVG timelines and animation bindings -->
         <PackageVersion Include="Svg.Custom"                                              Version="6.0.0" />                             <!-- SVG document model under Svg.Skia -->
         <PackageVersion Include="Svg.Model"                                               Version="6.0.0" />                             <!-- Converts an SVG document into drawing commands -->
+        <PackageVersion Include="Svg.SceneGraph"                                          Version="6.0.0" />                             <!-- Compiles an SVG document into positioned drawing commands without native Skia -->
         <PackageVersion Include="Svg.Skia"                                                Version="6.0.0" />                             <!-- Renders SVG files on a Skia canvas -->
     </ItemGroup>
 

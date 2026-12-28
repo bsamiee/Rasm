@@ -1,6 +1,7 @@
 internal import Color
 public import CoreGraphics
 internal import EffectsLayout
+internal import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal

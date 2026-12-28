@@ -12,12 +12,12 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.compositing.effects.records import EffectScale
-from rasm.datablocks.evaluation.depsgraph import SceneSample
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.rasters.color.viewing import converted_image
 from rasm.rasters.files.images import ImageFile
-from rasm.rasters.geometry.frames import Raster, Region
+from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.stores import content_hash, ContentHash
+from rasm.records.hashes import content_hash, ContentHash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -39,7 +39,7 @@ class Proxy(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     data: Raster
     camera: Raster
     slot: int | None
-    time: SceneSample
+    time: SceneFrame
 
     @cached_property
     def key(self) -> ContentHash:
@@ -50,7 +50,7 @@ class Proxy(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Fits stored pixels inside `side` (`EffectScale.BROAD`), retaining native windows and original camera grid."""
         return self.file.fitted((side, side)).map(lambda file: msgspec.structs.replace(self, file=file, data=msgspec.structs.replace(self.data, shape=(file.header.height, file.header.width))))
 
-    def cropped(self, side: int, *, crop: Option[Region] = NOTHING) -> Outcome[Self]:
+    def cropped(self, side: int, *, crop: Option[Rectangle] = NOTHING) -> Outcome[Self]:
         """Extracts a 1:1 native-resolution pixel crop (`EffectScale.FINE`) centered on `crop` without downscaling."""
         height, width = self.file.pixels.shape[:2]
         crop_w = max(1, min(side, width))
@@ -63,7 +63,7 @@ class Proxy(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         bounds = self.data.bounds
         span_x = bounds.right - bounds.left
         span_y = bounds.top - bounds.bottom
-        sub_bounds = Region(
+        sub_bounds = Rectangle(
             left=bounds.left + (x0 / width) * span_x,
             right=bounds.left + ((x0 + crop_w) / width) * span_x,
             top=bounds.top - (y0 / height) * span_y,
@@ -81,7 +81,7 @@ class Proxy(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def prepare_proxy(config: PyOpenColorIO.Config, proxy: Option[Proxy], side: int, *, scale: EffectScale = EffectScale.BROAD, crop: Option[Region] = NOTHING) -> Outcome[Option[Proxy]]:
+def prepare_proxy(config: PyOpenColorIO.Config, proxy: Option[Proxy], side: int, *, scale: EffectScale = EffectScale.BROAD, crop: Option[Rectangle] = NOTHING) -> Outcome[Option[Proxy]]:
     """Converts to scene linear and fits or crops the source to the requested extent."""
 
     def converted(held: Proxy) -> Outcome[Proxy]:

@@ -15,9 +15,9 @@ import msgspec
 from rasm.addons.input.gestures import Press, Travel
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.datablocks.ids.marks import Key
-from rasm.editors.resources.theme import Metrics
+from rasm.editors.theme import Metrics
 from rasm.records.faults import Outcome
+from rasm.records.fields import Identifier
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -35,7 +35,7 @@ class Drag(msgspec.Struct, frozen=True, kw_only=True):
 class Shape(msgspec.Struct, frozen=True, kw_only=True):
     """Custom gizmo geometry shared by drawing and native highlight selection."""
 
-    key: Key
+    key: Identifier
     primitive: Literal["POINTS", "LINES", "TRIS", "LINE_STRIP"]
     vertices: tuple[tuple[float, ...], ...]
     targets: Mapping[str, int] = MappingProxyType({})

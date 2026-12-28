@@ -1,22 +1,22 @@
 using System.Globalization;
 using System.Numerics;
+using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
-using Darkroom.Queue;
-using NodaTime.Text;
 using NodaTime;
+using NodaTime.Text;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Skia.Controls.Sequences;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Editing;
+using Rasm.Skia;
+using Rasm.Skia.Controls.Timelines;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia;
 
 namespace Darkroom.Filmstrips;
 
@@ -26,30 +26,30 @@ internal static class ViewTimeline {
     private const float Height = 30f;
     private const float Needle = 8f;
 
-    internal static View Of(DarkroomState room, RunTimeline timeline, Seq<(QueuedRender Item, float Start, float End)> spans, Key key,
-        Snapshot<DarkroomState> snapshot, Option<Key> active, bool working, Option<AnimationSeries> completed)
-        => spans.Last.Map(last => working ? Progress(room, timeline, spans, snapshot.Format.Culture, last.End)
-            : completed.Map<View>(series => FrameTrack(series, Property.Of(static (DarkroomState state) => state.View.Moment).In(snapshot), key, snapshot.Format.Culture))
-                .IfNone(() => Estimates(room, timeline, spans, key, snapshot.Format.Culture, snapshot.Hovered || active)))
+    internal static View Of(Workspace workspace, RunTimeline timeline, Seq<(QueuedRender Item, float Start, float End)> spans, Key key,
+        Snapshot<Workspace> snapshot, Option<Key> active, bool working, Option<AnimationSeries> completed)
+        => spans.Last.Map(last => working ? Progress(workspace, timeline, spans, snapshot.Format.Culture, last.End)
+            : completed.Map<View>(series => FrameTrack(series, Property.Of(static (Workspace state) => state.View.Moment).In(snapshot), key, snapshot.Format.Culture))
+                .IfNone(() => Estimates(workspace, timeline, spans, key, snapshot.Format.Culture, snapshot.Hovered || active)))
             .IfNone(static () => new View.Layers());
 
-    private static View.Flex Progress(DarkroomState room, RunTimeline timeline, Seq<(QueuedRender Item, float Start, float End)> spans,
+    private static View.Flex Progress(Workspace workspace, RunTimeline timeline, Seq<(QueuedRender Item, float Start, float End)> spans,
         CultureInfo culture, float width) {
         HashMap<Guid, RunTimeline.Row> rows = toHashMap(timeline.Rows.Map(static row => (row.Entry.Id, row)));
         Seq<Pinned> bars = spans.Bind(span => rows.Find(span.Item.Id).Map(row => {
             Fraction share = Fraction.Clamped(row.Share);
-            Pinned bar = new(new Vector2(span.Start / width, 0.375f), QueueSession.Bar(room, span.Item, Sizing.Fill, share, room.Run.Rendering)) {
+            Pinned bar = new(new Vector2(span.Start / width, 0.375f), QueueSession.Bar(workspace, span.Item, Sizing.Fill, share, workspace.Run.Rendering)) {
                 Span = new Vector2((span.End - span.Start) / width, 0.25f),
             };
             return row.Active
                 ? Seq(bar, new Pinned(new Vector2(float.Lerp(span.Start, span.End, (float)share) / width, 0.5f), new View.Layers {
-                    BoxSizing = new BoxSizing(DarkroomInterface.Fixed(Needle), DarkroomInterface.Fixed(Needle)),
+                    BoxSizing = new BoxSizing(PanelInterface.Fixed(Needle), PanelInterface.Fixed(Needle)),
                     Style = new(StyleRole.Accent) { Rules = new([(StyleRole.Accent, new ViewStyle { Shape = new Shape.Capsule() })]) },
                 }) { Align = UnitPoint.Center })
                 : Seq(bar);
         }).IfNone([]));
         return new View.Flex(PhysicalAxis.Vertical,
-            new View.Plotted(PlotPlane.Cartesian.Unit, bars) { BoxSizing = new BoxSizing(Sizing.Fill, DarkroomInterface.Fixed(Needle)) },
+            new View.Plotted(PlotPlane.Cartesian.Unit, bars) { BoxSizing = new BoxSizing(Sizing.Fill, PanelInterface.Fixed(Needle)) },
             Clock(timeline, DarkroomPlugIn.Zone, culture, Some(Placement(timeline, spans, width)))) { Gap = Gap.Row };
     }
 
@@ -76,19 +76,19 @@ internal static class ViewTimeline {
                     AxisRange domain = AxisRange.Validated(0f, (float)(last - first).TotalSeconds).ThrowIfFail();
                     Axis.Time axis = Axis.Time.Validated(domain, first, zone).ThrowIfFail();
                     float width = float.IsFinite(context.Width) ? float.Max(1f, context.Width) : context.Theme.Control;
-                    float labelWidth = context.Measure(new View.Text(DarkroomWords.FormatClock(last, zone, culture)) { Role = TypeRole.Note }).Width;
+                    float labelWidth = context.Measure(new View.Text(Wording.FormatClock(last, zone, culture)) { Role = TypeRole.Note }).Width;
                     float spacing = float.Min(0.5f, (labelWidth + context.Theme.Control) / width);
                     Option<float> actual = timeline.Started.Map(_ => (float)((timeline.CompletedAt.IfNone(timeline.Now) - first).TotalSeconds / domain.Span));
                     Func<float, float> placed = projection.IfNone(static value => value);
                     Pinned Label(Instant instant, float x, UnitPoint align) {
                         ZonedDateTime local = instant.InZone(zone);
-                        string clock = DarkroomWords.FormatClock(instant, zone, culture);
+                        string clock = Wording.FormatClock(instant, zone, culture);
                         string day = local.Date == first.InZone(zone).Date ? "" : local.Date.ToString("MMM d", culture) + " ";
                         string offset = zone.MapLocal(local.LocalDateTime).Count is 2 ? $" {local.Offset.ToString("g", culture)}" : "";
                         return new(new Vector2(placed(x), 0.65f), new View.Text(day + clock + offset) { Role = TypeRole.Note, MaxLines = 1 }) { Align = align };
                     }
 
-                    Pinned Stroke(float x, float width, StyleRole role) => new(new Vector2(placed(x), 0.1f), new View.Layers { Style = new(role) }) {
+                    Pinned Stroke(float x, float width, StyleRole role) => new(new Vector2(placed(x), 0.1f), new View.Layers { Style = role }) {
                         Span = new Vector2(float.Max(0f, placed(float.Min(1f, x + width)) - placed(x)), 0.08f),
                     };
                     float measured = float.Clamp(actual.IfNone(0f), 0f, 1f);
@@ -108,8 +108,8 @@ internal static class ViewTimeline {
                         .. actual.Filter(x => timeline.CompletedAt.IsNone && x > spacing && x < 1f - spacing)
                             .Map(x => Label(timeline.Now, x, UnitPoint.Center)).ToSeq(),
                         Label(last, 1f, UnitPoint.Trailing),
-                    ]) { BoxSizing = new BoxSizing(Sizing.Fill, DarkroomInterface.Fixed(Height - Needle)) };
-                })).IfNone(() => start.Map<View>(at => new View.Text(DarkroomWords.FormatClock(at, zone, culture)) { Role = TypeRole.Note })
+                    ]) { BoxSizing = new BoxSizing(Sizing.Fill, PanelInterface.Fixed(Height - Needle)) };
+                })).IfNone(() => start.Map<View>(at => new View.Text(Wording.FormatClock(at, zone, culture)) { Role = TypeRole.Note })
                     .IfNone(static () => new View.Layers()));
     }
 
@@ -126,59 +126,59 @@ internal static class ViewTimeline {
             return Track(frames, new Axis.Linear(domain) { Notation = new Notation.Number(0) },
                 samples.Map(value => ((Key)new Key.Ordinal((uint)value),
                     (Cue)new Cue.Point(value) { Role = value <= index ? StyleRole.Accent : StyleRole.Well },
-                    (View)new View.Layers { BoxSizing = new BoxSizing(DarkroomInterface.Fixed(float.Max(1f, width / points - 2f)), DarkroomInterface.Fixed(2f)) }))) with {
+                    (View)new View.Layers { BoxSizing = new BoxSizing(PanelInterface.Fixed(float.Max(1f, width / points - 2f)), PanelInterface.Fixed(2f)) }))) with {
                 Playhead = Some(moment.Focused(static value => Some((float)value), (_, moved) =>
                     int.Clamp(int.CreateSaturating(float.Round(moved, MidpointRounding.AwayFromZero)), 0, series.Count - 1))),
-                Ends = Some((time.IfNone(() => DarkroomWords.Write(culture, "Strip.Views")),
-                    DarkroomWords.Write(culture, "Run.RowFrame", ("current", index + 1), ("total", series.Count)))),
+                Ends = Some((time.IfNone(() => Wording.Write(culture, "Strip.Views")),
+                    Wording.Write(culture, "Run.RowFrame", ("current", index + 1), ("total", series.Count)))),
             };
         });
     }
 
-    internal static bool Excluded(DarkroomState room, QueuedRender entry)
-        => !entry.Active || room.Run.Skipped(entry.Id).IsSome || room.Run.Missing(entry.Id).IsSome;
+    internal static bool Excluded(Workspace workspace, QueuedRender entry)
+        => !entry.Active || workspace.Run.Skipped(entry.Id).IsSome || workspace.Run.Missing(entry.Id).IsSome;
 
-    private static View Estimates(DarkroomState room, RunTimeline timeline, Seq<(QueuedRender Item, float Start, float End)> spans, Key frames, CultureInfo culture, Option<Key> hover) {
+    private static View Estimates(Workspace workspace, RunTimeline timeline, Seq<(QueuedRender Item, float Start, float End)> spans, Key frames, CultureInfo culture, Option<Key> hover) {
         bool overview = spans.Count > 12;
         AxisRange domain = AxisRange.Validated(0f, spans[^1].End).ThrowIfFail();
-        Option<Key> chosen = hover.Filter(key => spans.Exists(span => DarkroomInterface.KeyOf(span.Item.Id) == key)) || room.View.Entry.Map(DarkroomInterface.KeyOf);
+        Option<Key> chosen = hover.Filter(key => spans.Exists(span => PanelInterface.KeyOf(span.Item.Id) == key)) || workspace.View.Entry.Map(PanelInterface.KeyOf);
         HashMap<Guid, RunTimeline.Row> rows = toHashMap(timeline.Rows.Map(static row => (row.Entry.Id, row)));
         Seq<(QueuedRender Item, Key Key, Option<NodaTime.Duration> Time, bool Away, AxisRange Span)> timings = spans.Map(span => (
-            span.Item, Key: DarkroomInterface.KeyOf(span.Item.Id),
+            span.Item, Key: PanelInterface.KeyOf(span.Item.Id),
             Time: rows.Find(span.Item.Id).Bind(static row => row.Duration),
-            Away: Excluded(room, span.Item),
+            Away: Excluded(workspace, span.Item),
             Span: AxisRange.Validated(span.Start, span.End).ThrowIfFail())).Strict();
-        Option<Guid> selected = chosen.Bind(static key => DarkroomInterface.IdOf(key).ToOption());
+        Option<Guid> selected = chosen.Bind(static key => PanelInterface.IdOf(key).ToOption());
         Seq<(Key Key, Cue Cue, View Face)> bars = timings.Map(row => {
-            Option<string> label = !row.Item.Active ? Some(DarkroomWords.Write(culture, "Views.Off"))
-                : row.Away ? Some(DarkroomWords.Write(culture, "Views.LeftOut"))
-                : row.Time.Map(time => DarkroomWords.FormatSpan(time, culture));
-            Sizing width = DarkroomInterface.Fixed(row.Span.Span);
-            View bar = QueueSession.Bar(room, row.Item, width, row.Away ? Fraction.MinValue : Fraction.MaxValue, selected) with {
-                BoxSizing = new BoxSizing(width, DarkroomInterface.Fixed(2f)),
+            Option<string> label = !row.Item.Active ? Some(Wording.Write(culture, "Views.Off"))
+                : row.Away ? Some(Wording.Write(culture, "Views.LeftOut"))
+                : row.Time.Map(time => Wording.FormatSpan(time, culture));
+            Sizing width = PanelInterface.Fixed(row.Span.Span);
+            View bar = QueueSession.Bar(workspace, row.Item, width, row.Away ? Fraction.MinValue : Fraction.MaxValue, selected) with {
+                BoxSizing = new BoxSizing(width, PanelInterface.Fixed(2f)),
             };
             View face = new View.Flex(PhysicalAxis.Vertical, Seq(bar)
                 + label.Filter(_ => !overview || chosen == Some(row.Key)).Map<View>(text => new View.Fitted(
                     new View.Text(text) { Role = chosen == Some(row.Key) ? TypeRole.Value : TypeRole.Note, MaxLines = 1 }, new View.Layers())).ToSeq()) {
-                BoxSizing = new BoxSizing(width, DarkroomInterface.Fixed(Height)),
+                BoxSizing = new BoxSizing(width, PanelInterface.Fixed(Height)),
                 Align = UnitPoint.Top, Gap = Gap.Inner,
             };
             return (row.Key, (Cue)new Cue.Clip(row.Span), face);
         });
         Seq<Option<NodaTime.Duration>> included = timings.Filter(static row => !row.Away).Map(static row => row.Time).Strict();
-        string total = timeline.Duration.Map(time => DarkroomWords.FormatSpan(time, culture))
-            .IfNone(() => DarkroomWords.Write(culture, "Night.NoTime"));
+        string total = timeline.Duration.Map(time => Wording.FormatSpan(time, culture))
+            .IfNone(() => Wording.Write(culture, "Night.NoTime"));
         return Track(frames, new Axis.Linear(domain), bars) with {
             Chosen = Some(Bound.ReadOnly<Selection>(frames, "", new Selection.One(chosen))),
             Ends = overview ? Some((
-                DarkroomWords.Write(culture, "Views.Count", ("total", spans.Count), ("tonight", included.Count)), total)) : None,
+                Wording.Write(culture, "Views.Count", ("total", spans.Count), ("tonight", included.Count)), total)) : None,
         };
     }
 
     private static Timeline<(Key Key, Cue Cue, View Face)> Track(Key frames, Axis axis, Seq<(Key Key, Cue Cue, View Face)> items)
         => Timeline.ReadOnly(frames, "", new PlotPlane.Track(PhysicalAxis.Horizontal, axis), items,
             static item => item.Key, static item => item.Cue) with {
-            TrackHeight = new Metric.Points(Height),
+            TrackHeight = new StyleLength(Height),
             Guides = [],
             Face = Some<Func<(Key Key, Cue Cue, View Face), View>>(static item => item.Face),
         };

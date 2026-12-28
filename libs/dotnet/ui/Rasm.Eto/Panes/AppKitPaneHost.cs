@@ -5,20 +5,19 @@ using CoreGraphics;
 using Eto;
 using Eto.Forms;
 using Foundation;
-using Rasm.Traversals;
-using Rasm.Skia;
-using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.Eto.Input;
 using Rasm.Eto.Rendering;
 using Rasm.Eto.Styling;
+using Rasm.Skia;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Rendering;
-using Rasm.Skia.Typography;
+using Rasm.Traversals;
+using Rasm.Typography;
 using SkiaSharp;
 using UniformTypeIdentifiers;
 
@@ -39,13 +38,15 @@ public sealed record KeyGuardContext(NSEvent Event, Option<NSResponder> FirstRes
         ((char)NSFunctionKey.DownArrow, ConsoleKey.DownArrow));
 
     public static Option<(KeyName Key, KeyModifiers Modifiers)> Keyed(NSEvent theEvent)
-        => (Keypad(theEvent) || (theEvent.CharactersIgnoringModifiers switch {
-            [var written, ..] => Some((NSFunctionKey)written switch {
-                >= NSFunctionKey.F1 and <= NSFunctionKey.F24 => ConsoleKey.F1 + (written - (char)NSFunctionKey.F1),
-                _ => s_named.Find(written).Match(Some: static KeyName (named) => named, None: () => written),
-            }),
-            _ => Option<KeyName>.None,
-        })).Map(key => (key, AppKitPaneView.Modifiers(theEvent.ModifierFlags)));
+        => (Keypad(theEvent) || ((theEvent.ModifierFlags.HasFlag(NSEventModifierMask.CommandKeyMask)
+            ? theEvent.GetCharacters(NSEventModifierFlags.Command | (NSEventModifierFlags)(theEvent.ModifierFlags & NSEventModifierMask.ShiftKeyMask))
+            : theEvent.CharactersIgnoringModifiers) switch {
+                [var written, ..] => Some((NSFunctionKey)written switch {
+                    >= NSFunctionKey.F1 and <= NSFunctionKey.F24 => ConsoleKey.F1 + (written - (char)NSFunctionKey.F1),
+                    _ => s_named.Find(written).Match(Some: static KeyName (named) => named, None: () => written),
+                }),
+                _ => Option<KeyName>.None,
+            })).Map(key => (key, AppKitPaneView.Modifiers(theEvent.ModifierFlags)));
 
     internal static Option<KeyName> Keypad(NSEvent theEvent)
         => theEvent.KeyCode switch {
@@ -58,6 +59,10 @@ public sealed record KeyGuardContext(NSEvent Event, Option<NSResponder> FirstRes
                 && theEvent.CharactersIgnoringModifiers is [>= '0' and <= '9' and var digit, ..] => Some<KeyName>(ConsoleKey.NumPad0 + (digit - '0')),
             _ => None,
         };
+
+    internal static Option<KeyModifiers> Tabbed(NSEvent theEvent)
+        => theEvent.Type is NSEventType.KeyDown
+            ? Keyed(theEvent).Filter(static struck => struck.Key is ConsoleKey.Tab).Map(static struck => struck.Modifiers & KeyModifiers.Shift) : None;
 
     internal static bool Allowed(KeyGuardContext context) => context.InOwnedWindow && context.FirstResponder.ForAll(static responder => responder is not NSText);
 }
@@ -106,7 +111,7 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     public Control Docked { get; }
 
-    public Shaping Shaping { get; } = new();
+    public FontCollection Fonts { get; } = new();
 
     internal AppKitTransfer Transfer { get; } = new();
 
@@ -194,7 +199,7 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     public IO<Stage> Stage => IO.lift(() => PaneHost.OnMain(Measured));
 
-    public IO<HostAppearance> Appearance => IO.lift(() => PaneHost.OnMain(() => Staging)).Bind(seat => AppKitAppearance.Read(seat, Shaping));
+    public IO<HostAppearance> Appearance => IO.lift(() => PaneHost.OnMain(() => Staging)).Bind(seat => AppKitAppearance.Read(seat, Fonts));
 
     public IO<Unit> Cover(Option<NSWindow> origin, HashMap<Key, NSView> views)
         => IO.lift(() => PaneHost.OnMain(() => {
@@ -329,7 +334,7 @@ public sealed class AppKitPaneHost : IPaneHost {
         }
 
         _ = Restyled(static (_, _) => true);
-        Unit result = PaneHost.Observed(AppKitAppearance.Read(Staging, Shaping).Bind(read => IO.lift(() => ignore(Sent(new HostSignal.Appeared(read))))).RunSafe(),
+        Unit result = PaneHost.Observed(AppKitAppearance.Read(Staging, Fonts).Bind(read => IO.lift(() => ignore(Sent(new HostSignal.Appeared(read))))).RunSafe(),
             nameof(Appeared), Some(ReportFailure));
         _ = SyncPacing();
         return result;
@@ -358,7 +363,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                 (_, false, false) when ReferenceEquals(_docked, staging) => Some((UnitPoint.Center, area)),
                 (var window, false, false) => Across(_docked, _docked.Bounds, staging).Bind(placed => {
                     SKRect frame = Flat(placed);
-                    return PaneHost.Edged(area, frame) || Some((Edge: UnitPoint.Center, Frame: frame)).Filter(_ => !Equals(window, staging.Window));
+                    return Skia.Layout.Stage.Edged(area, frame) || Some((Edge: UnitPoint.Center, Frame: frame)).Filter(_ => !Equals(window, staging.Window));
                 }),
             },
             Regions = _overlays.Bind(held => toSeq(held.Views.AsIterable())
@@ -514,6 +519,31 @@ public sealed class AppKitPaneHost : IPaneHost {
             select (found.Seat.Ticket, keyed.Key);
         taken.Filter(held => _changes.Ledger.Owns(held.Ticket)).Iter(held => _chorded = _chorded.AddOrUpdate(theEvent.KeyCode, held));
         return taken.IsSome;
+    }
+
+    private Option<Key> Entry => toSeq(_panes.AsIterable()).Find(static pane => pane.Value.Seat is { Visible: true } seat && seat.Plane == PanePlane.Docked && pane.Value.View.Focusable)
+        .Map(static pane => pane.Key);
+
+    internal bool Enterable(AppKitHostView seat) => !_disposed && ReferenceEquals(seat, _docked) && _changes.Ledger.KeyboardOwner.IsNone && Entry.IsSome;
+
+    internal Unit Entered(AppKitHostView seat, KeyModifiers shift)
+        => PaneHost.PostMain(() => {
+            if (seat.Window is { } window && Equals(window.FirstResponder, seat) && Enterable(seat)
+                && !Entry.Exists(key => Sent(new HostSignal.Received(key, new InputEvent.Pressed(ConsoleKey.Tab) { Modifiers = shift }))))
+                Passed(window, shift);
+        });
+
+    internal bool Left(Key key, NSEvent theEvent)
+        => !_disposed && _docked.Window is { } window && _changes.Ledger.Panes.Find(key).Exists(static seat => seat.Plane == PanePlane.Docked)
+            && KeyGuardContext.Tabbed(theEvent).Exists(shift => {
+                NSResponder? prior = window.FirstResponder;
+                Passed(window, shift);
+                return !Equals(window.FirstResponder, prior);
+            });
+
+    private void Passed(NSWindow window, KeyModifiers shift) {
+        if (shift is KeyModifiers.None) window.SelectKeyViewFollowingView(_docked);
+        else window.SelectKeyViewPrecedingView(_docked);
     }
 
     internal void Unfocused(Key key, AppKitPaneView view)
@@ -716,7 +746,7 @@ public sealed class AppKitPaneHost : IPaneHost {
             if (Equals(responder, held.View) || (!held.Editing && responder is { } active && held.View.OwnsPlacedResponder(active))) return;
             bool installed = _rested.ContainsKey(held.Window);
             if (!reclaim && installed) return;
-            Option<NSResponder> prior = Optional(responder).Filter(current => current is not AppKitPaneView && !OwnsPlacedResponder(current));
+            Option<NSResponder> prior = Optional(responder).Filter(current => current is not (AppKitPaneView or AppKitHostView) && !OwnsPlacedResponder(current));
             if (held.Window.MakeFirstResponder(held.View) && (!installed || prior.IsSome))
                 _rested = _rested.AddOrUpdate(held.Window, prior);
         });
@@ -762,7 +792,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                 _ = entry.View.InvalidateBacking(releaseSurfaces: false);
                 _ = SyncPacing();
             }));
-            PaneHost.Prefetch(active, painting, scale, invalidate, ReportFailure, _prefetching.Token);
+            active.Prefetch(painting, scale, invalidate, error => ignore(PaneHost.Recorded(nameof(Painter.Prefetch), error, Some(ReportFailure))), _prefetching.Token);
         });
     }
 
@@ -871,7 +901,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                 + windows.Map(Retired)
                 + overlays.Bind(static held => Seq(IO.lift(held.Watched.Dispose), IO.lift(held.View.RemoveFromSuperview), IO.lift(held.View.Dispose)))
                 + painters.Map(static painter => IO.lift(painter.Dispose))
-                + Seq(IO.lift(Transfer.Dispose), IO.lift(Shaping.Dispose), IO.lift(Docked.Dispose), IO.lift(_docked.Dispose)))
+                + Seq(IO.lift(Transfer.Dispose), IO.lift(Fonts.Dispose), IO.lift(Docked.Dispose), IO.lift(_docked.Dispose)))
                 .RunSafe(), nameof(Dispose), Some(ReportFailure));
         }));
 }

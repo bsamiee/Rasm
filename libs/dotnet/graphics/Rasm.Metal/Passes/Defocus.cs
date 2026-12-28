@@ -1,6 +1,8 @@
 using System.Numerics;
 using MetalPerformanceShaders;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging;
+using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pipelines;
 using Rasm.Traversals;
@@ -51,10 +53,10 @@ internal static class Defocus {
     }
 
     private static IO<Unit> GatherPyramid(
-        Target target, PixelPass radiusPass, Defocus_gather aperture, MPSImage radii, Option<MPSImage> depth, int reduction) {
+        Target target, Picture radiusPass, Defocus_gather aperture, MPSImage radii, Option<MPSImage> depth, int reduction) {
         Vector4 scale = aperture.channel_scale;
-        bool uniform = radiusPass is PixelPass.Filtered {
-            Input: PixelPass.Image { Source: ImageSource.Frame { Data: { Size.Width: 1, Size.Height: 1 } frame } }, Filter: ImageFilter.Scale,
+        bool uniform = radiusPass is Picture.Filtered {
+            Input: Picture.Image { Source: ImageSource.Frame { Data: { Size.Width: 1, Size.Height: 1 } frame } }, Filter: ImageFilter.Scale,
         } && float.Abs(frame.Block[0]) * float.Min(float.Min(scale.X, scale.Y), float.Min(scale.Z, scale.W)) >= 2.5f * (1 << reduction);
         int finer = uniform ? reduction : int.Max(1, reduction - 1);
         return (from pyramid in Resampling.Pyramid(target.Extent, (Color: target.Source, Radii: radii, Depth: depth), reduction, reduction,

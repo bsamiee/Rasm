@@ -1,14 +1,14 @@
-using Rasm.RhinoCommon.Widgets.Drawing;
 using System.Runtime.InteropServices.Marshalling;
 using Microsoft.Win32.SafeHandles;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
+using Rasm.RhinoCommon.Widgets.Drawing;
 using Rhino;
 using Rhino.Runtime;
 
@@ -51,9 +51,8 @@ public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<Compone
         Asked<StageStep<EdgeSlide, T>> asked, EdgeSlider<TGeometry> slider, Option<BoundingBox> bounds, EdgeSlide slide, Func<(TGeometry Geometry, EdgeSlide Slide), IO<T>> answered)
         => Prompt.Of(asked.Text, new PointRequest {
             Guide = new Guide { Constraint = new GuideConstraint.OnGeometry(Geometry) { PicksOffGeometry = true }, DrawBounds = bounds },
-            Preview = Some((PointMove move) => new Widget(new WidgetPart(new Primitive.Built((move.At, slide), _ =>
-                slider.Track(slide, move.At).Map(static tracked => tracked.Map<GeometryBase>(static sample => sample.Geometry).ToSeq()))))),
-        }, pick => slider.Track(slide, pick.Point)
+        }.Previewed(move => new Widget(new WidgetPart(new Primitive.Built((move.At, slide), _ =>
+            slider.Track(slide, move.At).Map(static tracked => tracked.Map<GeometryBase>(static sample => sample.Geometry).ToSeq()))))), pick => slider.Track(slide, pick.Point)
             .Bind(tracked => IO.lift(tracked.ToFin(Fault.Of(RhinoReason.Declined, pick.Point))))
             .Bind(tracked => answered((tracked.Geometry, tracked.Slide))).Bind(static value => Done(value))) with {
             Options = asked.Options,

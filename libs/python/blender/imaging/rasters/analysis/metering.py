@@ -4,20 +4,20 @@ from itertools import pairwise, product, starmap
 import math
 from typing import ClassVar, Self
 
+from colour.models import eotf_ST2084
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.rasters.color.colorimetry import st2084_eotf
 from rasm.rasters.color.processors import basis, GRAY, WorkingSpace
 from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import unassociated
-from rasm.rasters.geometry.frames import Region
-from rasm.rasters.geometry.units import Percent
+from rasm.rasters.geometry.frames import Rectangle
 from rasm.records.faults import Fault, Outcome
-from rasm.records.fields import Frozen, Unit
+from rasm.records.fields import Percent, Unit
+from rasm.records.structs import ArrayRecord
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -30,7 +30,7 @@ class Extent(msgspec.Struct, frozen=True, kw_only=True):
     white: float
 
 
-class ClippedCounts(Frozen, frozen=True, kw_only=True, eq=False):
+class ClippedCounts(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Per-channel and union clipped pixel counts and percentages over covered samples."""
 
     channels: NDArray[numpy.intp]
@@ -60,7 +60,7 @@ class ClippedCounts(Frozen, frozen=True, kw_only=True, eq=False):
         return 100.0 * self.high_union_count / self.covered_count if self.covered_count else 0.0
 
 
-class Samples(Frozen, frozen=True, kw_only=True, eq=False):
+class Samples(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Straight RGB, float64 working luminance, and pixel coverage."""
 
     floor: ClassVar[float] = 1e-5
@@ -90,6 +90,12 @@ class Samples(Frozen, frozen=True, kw_only=True, eq=False):
     def finite(self) -> NDArray[numpy.bool]:
         """Covered pixels with finite luminance."""
         return numpy.asarray(self.covered & numpy.isfinite(self.luminance), dtype=numpy.bool)
+
+    def chroma(self, held: NDArray[numpy.bool]) -> NDArray[numpy.float64]:
+        """Returns full-range Cb and Cr rows of the `held` pixels under the working luminance weights, exactly zero for a neutral."""
+        colors, weights = self.color[held].astype(numpy.float64), self.basis[1, [0, 2]]
+        opponents = colors[:, [0, 2]] - colors[:, 1:2]
+        return numpy.asarray(((opponents - (opponents @ weights)[:, None]) / (2.0 * (1.0 - weights)))[:, ::-1], dtype=numpy.float64)
 
     def peak(self) -> Option[float]:
         """Returns covered percentile PQ peak in cd/m² through the SMPTE ST 2084 EOTF, absent without covered samples."""
@@ -129,8 +135,8 @@ class Meter(msgspec.Struct, frozen=True, kw_only=True):
     low: Percent = 0.0
     high: Percent = 100.0
     center_weight: Unit = 0.0
-    middle: Region = Region(left=0.25, bottom=0.25, right=0.75, top=0.75)
-    region: Region = Region()
+    middle: Rectangle = Rectangle(left=0.25, bottom=0.25, right=0.75, top=0.75)
+    region: Rectangle = Rectangle()
 
     def stops(self, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[Option[float]]:
         """Returns stops to scene gray in explicit `working` space, or absence without weighted samples."""
@@ -139,7 +145,8 @@ class Meter(msgspec.Struct, frozen=True, kw_only=True):
             covered = samples.finite
             found, weights = samples.luminance[covered], numpy.where(self.middle.mask(*samples.covered.shape), 1.0, 1.0 - self.center_weight)[covered]
             start = min(math.floor(found.size * min(self.low, self.high) / 100.0), found.size - 1)
-            kept = numpy.argsort(found, stable=True)[start : max(math.ceil(found.size * max(self.low, self.high) / 100.0), start + 1)]
+            stop = max(math.ceil(found.size * max(self.low, self.high) / 100.0), start + 1)
+            kept = numpy.argsort(found, stable=True)[start:stop] if stop - start < found.size else numpy.s_[:]
             return Some(weights[kept]).filter(lambda selected: bool(selected.sum(dtype=numpy.float64) > 0.0)).map(lambda selected: Samples.stops(found[kept], selected))
 
         return Samples.of(config, plane[self.region.window(*plane.shape[:2])], working=working).map(metered)
@@ -178,7 +185,7 @@ class Reach(msgspec.Struct, frozen=True, kw_only=True):
         return Ok(cls(quantile=quantile, magnitude=magnitude, gain=gain, peak=peak_val, hotspot=hotspot))
 
 
-class TileTones(Frozen, frozen=True, kw_only=True, eq=False):
+class TileTones(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Per-tile luminance quantiles (10th, 50th, 90th percentile), mean luminance, and coverage share over a grid."""
 
     means: NDArray[numpy.float64]
@@ -222,7 +229,7 @@ def pq_peak(color: NDArray[numpy.float32], covered: NDArray[numpy.bool], /) -> O
     """Returns the covered percentile of the largest straight PQ channel, in cd/m²."""
     codes = color.max(axis=-1)
     return _sampled(codes[covered & numpy.isfinite(codes)]).map(
-        lambda held: float(st2084_eotf(numpy.clip(numpy.percentile(held, Extent.percentile, overwrite_input=True, method="inverted_cdf"), 0.0, 1.0)))
+        lambda held: float(eotf_ST2084(numpy.clip(numpy.percentile(held, Extent.percentile, overwrite_input=True, method="inverted_cdf"), 0.0, 1.0)))
     )
 
 

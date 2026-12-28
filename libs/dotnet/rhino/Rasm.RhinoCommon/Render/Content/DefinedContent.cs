@@ -1,16 +1,15 @@
 using System.Collections.Generic;
 using System.Drawing;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Views;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.Traversals;
-using Rasm.Skia.Editing;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
@@ -37,7 +36,7 @@ public sealed record ContentDefinition<TState>(string Caption, string Help, Icon
 
 public static class ContentDefinition {
     public static StateSource<TState> Selected<TState>(RowScope scope) where TState : notnull
-        => new(
+        => StateSource.Of(
             Held<TState>(scope).Bind(static held => IO.lift(() => held.Traverse(static defined => defined.Read()).As()).OnMainThread),
             scope.Document.Fold<DocumentEvent<ContentEvent.Changed>>(ContentEvent.Family.Of<ContentEvent.Changed>(), static (changes, doc) => changes.In(doc))
                 .Choose(static changed => Conversions.Present(changed.Content is IDefinedContent<TState>, changed)).Signal().Feed,
@@ -98,10 +97,11 @@ public sealed class ContentBinding<TState>(RenderContent content, ContentDefinit
     internal bool Icon(Size size, out Bitmap? bitmap) => (bitmap = Session.Run(Icons.Raster(definition.Icon, size)).ToOption().ValueUnsafe()) is not null;
 
     internal Unit Sections()
-        => ignore(Session.Run(definition.Form.IsEmpty ? Automatic : Calls.Accepted(() => content.AddUserInterfaceSection(new DefinedContentSection(new HostView.ContentSection {
-            Identity = content.GetType(), Presentation = new CommandPresentation(definition.Caption) { Help = definition.Help },
-            Scope = new ContentScope(RenderContentKind.Material | RenderContentKind.Environment | RenderContentKind.Texture) { Types = [content.TypeId] }, Children = definition.Form,
-        })))));
+        => ignore(Session.Run(definition.Form.IsEmpty ? Automatic : Calls.Accepted(() => content.AddUserInterfaceSection(new DefinedContentSection(new ContentSection(
+            new HostView.Section {
+                Identity = content.GetType(), Presentation = new CommandPresentation(definition.Caption) { Help = definition.Help }, Children = definition.Form,
+            },
+            new ContentScope(RenderContentKind.Material | RenderContentKind.Environment | RenderContentKind.Texture) { Types = [content.TypeId] }))))));
 
     private IO<Unit> Automatic
         => Calls.Each(toSeq(definition.Fields.Filter(static row => row.Prompt.IsSome).Map(static row => row.Section).Distinct())

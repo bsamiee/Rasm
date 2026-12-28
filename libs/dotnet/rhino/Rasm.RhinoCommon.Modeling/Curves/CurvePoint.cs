@@ -41,15 +41,7 @@ public sealed partial class CurveMeasure {
     internal partial Fin<Seq<(double Parameter, double Coordinate)>> Read(Curve curve, Interval span, Seq<double> stations);
 }
 
-public closed record CurveAddress {
-    public sealed record Along(CurveMeasure Measure, double Value) : CurveAddress;
-
-    public sealed record OnSegment(int Segment, double T) : CurveAddress;
-
-    public sealed record Nearest(Point3d To) : CurveAddress {
-        public Option<double> MaximumDistance { get; init; }
-    }
-}
+public readonly union CurveAddress((CurveMeasure Measure, double Value), (int Segment, double Parameter), Point3d, (Point3d To, double Within));
 
 public sealed record CurvePoint(
     double Parameter, Point3d Point, CurveEvaluationSide Side, Seq<Vector3d> Derivatives,
@@ -72,17 +64,21 @@ public static class CurvePoints {
 
         public Fin<double> Parameter(CurveAddress at)
             => at switch {
-                CurveAddress.Along { Measure: var measure, Value: var value } => measure.Resolve(curve, value),
-                CurveAddress.OnSegment { Segment: var segment, T: var t } when curve is PolyCurve polycurve =>
+                ValueTuple<CurveMeasure, double>(var measure, var value) => measure.Resolve(curve, value),
+                ValueTuple<int, double>(var segment, var t) when curve is PolyCurve polycurve =>
                     from held in polycurve.Within(ComponentIndexType.PolycurveSegment, [segment])
                     from piece in Conversions.Required(polycurve.SegmentCurve(segment), segment)
                     from local in Conversions.Within(piece.Domain, t)
                     from global in Conversions.Required(Conversions.Present(polycurve.PolyCurveParameter(segment, local)))
                     select global,
-                CurveAddress.OnSegment => Fault.Of(RhinoReason.Mismatched, curve.ObjectType),
-                CurveAddress.Nearest nearest => Closest.Foot(curve, nearest.To, nearest.MaximumDistance)
-                    .Bind(found => found.Bind(static point => point.Parameters.Head).ToFin(Fault.Of(RhinoReason.Declined, nearest.To))),
+                ValueTuple<int, double> => Fault.Of(RhinoReason.Mismatched, curve.ObjectType),
+                Point3d to => curve.Foot(to, None),
+                ValueTuple<Point3d, double>(var to, var within) => curve.Foot(to, Some(within)),
+                null => Fault.Of(RhinoReason.Missing, nameof(CurveAddress)),
             };
+
+        private Fin<double> Foot(Point3d to, Option<double> within)
+            => Closest.Foot(curve, to, within).Bind(found => found.Bind(static point => point.Parameters.Head).ToFin(Fault.Of(RhinoReason.Declined, to)));
 
         public Fin<double> LengthAt(CurveAddress at) => curve.Parameter(at).Bind(t => Spacing.Measured(curve, curve.Domain.T0, t));
 
@@ -93,22 +89,9 @@ public static class CurvePoints {
                from jet in Conversions.Required(curve.DerivativeAt(t, order, direction))
                from complete in Fault.Unless(jet.Length - 1 == order, RhinoReason.Mismatched, (order, jet.Length))
                let sample = new CurvePoint(t, new Point3d(jet[0]), direction, toSeq(jet).Tail.Strict())
-               from station in order is 0 ? sample : Native.Available ? Differentials(sample, jet) : Evaluated(curve, sample)
+               from station in order is 0 ? sample : Evaluated(curve, sample)
                select station;
     }
-
-    private static unsafe Fin<CurvePoint> Differentials(CurvePoint sample, Vector3d[] jet)
-        => Native.Value<rhino_curve_differentials>(sample.Parameter, result => {
-            ReadOnlySpan<Vector3d> derivatives = jet.AsSpan(1, int.Min(4, jet.Length - 1));
-            fixed (Vector3d* first = derivatives)
-                return ModelingNative.rhino_curve_differentials_read(first, (nuint)derivatives.Length, result);
-        }).Map(value => sample with {
-            Tangent = Conversions.Present(value.defined.HasFlag(rhino_curve_differential_flags.tangent), value.tangent),
-            Curvature = Conversions.Present(value.defined.HasFlag(rhino_curve_differential_flags.curvature), value.curvature),
-            Torsion = Conversions.Present(value.defined.HasFlag(rhino_curve_differential_flags.torsion), value.torsion),
-            Jerk = Conversions.Present(value.defined.HasFlag(rhino_curve_differential_flags.jerk), value.jerk),
-            Yank = Conversions.Present(value.defined.HasFlag(rhino_curve_differential_flags.yank), value.yank),
-        });
 
     private static Fin<CurvePoint> Evaluated(Curve curve, CurvePoint sample) {
         double t = sample.Parameter;

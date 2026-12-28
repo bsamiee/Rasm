@@ -1,9 +1,9 @@
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using SkiaSharp;
@@ -15,6 +15,7 @@ namespace Rasm.Skia.Mounting;
 internal closed record PointerCapture {
     internal sealed record Part(Seq<Key> Owner, Seq<Key> Hit, Gesture.Press Press, Track Track) : PointerCapture(Owner, Hit) {
         internal bool Opened { get; init; }
+        internal bool Rested { get; init; }
         internal Seq<IO<Unit>> Released { get; init; }
         internal Option<Parts.Part.Select> Flow { get; init; }
 
@@ -116,6 +117,11 @@ internal closed record PointerCapture {
                 from scroller in Pointers.Thumb(map, top)
                 select (mount with { Pointers = mount.Pointers with { Capture = new Handle(top, at, scroller.Value) } }).Handled)
             || mount.Chained(map, map.Chain(hits), hits.Head, Act.Press, Pointers.Staged(map, pane, at), (owner, over) => Pressed(mount, owner, over, pointer, now))
+            || (from over in hits.Head
+                from field in map.Node(over).Filter(static layout => layout.View.Style.Role.Exists(static role => role.Is(StyleRole.Field)))
+                from entry in field.Preorder.Choose(layout => map.EnabledPartAt(layout.Path)).Find(static owner => owner.Part is Parts.Part.Enter or Parts.Part.Select)
+                from pressed in Pressed(mount, entry, entry.Path, pointer, now)
+                select pressed)
             || movable.Map(held => Grabbed(held.Frame, None))).IfNone(mount);
 
         Mount Grabbed(PaneFrame frame, Option<UnitPoint> edge) => (mount with { Pointers = mount.Pointers with { Capture = new Pane(Seq(pane), frame.Frame.Location + at, frame, edge) } }).Handled;
@@ -182,8 +188,8 @@ internal closed record PointerCapture {
                      from content in laid.Content(key)
                      from floating in Optional(content.Place as Place.Floating)
                      let kept = content with {
-                         Place = floating with { At = moved.At },
-                         Width = moved.Width.Map(static width => (Sizing)new Sizing.Fixed(new Metric.Points(width))).IfNone(content.Width),
+                         Place = floating with { At = [moved.At] },
+                         Width = moved.Width.Map(static width => (Sizing)new Sizing.Fixed(new StyleLength(width))).IfNone(content.Width),
                      }
                      let next = mount with { Laid = laid.Resized(kept) }
                      select next.Arranged(now).IfFail(next)
@@ -196,7 +202,7 @@ internal closed record PointerCapture {
 
     private static Mount Dragged(Mount mount, Key pane, Part part, InputEvent.Pointer pointer, NodaTime.Duration now) {
         HitMap map = mount.Laid.Map;
-        float slop = map.Node(part.Owner).Map(static layout => layout.Style[StyleLength.Slop]).IfNone(0f);
+        float slop = map.Node(part.Owner).Map(static layout => layout.Style[LengthProperty.Slop]).IfNone(0f);
         Gesture.Press press = part.Press.Updated(pointer.At, pointer.Stylus, slop, now) with { Modifiers = pointer.Modifiers, Ended = pointer.Phase == EditPhase.Commit };
         return press switch {
             { Ended: true } => Released(),
@@ -211,7 +217,7 @@ internal closed record PointerCapture {
             Seq<IO<Unit>> released = part.Opened ? part.Track.Cancelled() : ended.Track.Map(live => live.Released(last)).IfNone([]);
             Mount done = moved.Ran(Some(part.Owner), part.Released + released
                 + ended.Track.Bind(static live => live.Lifted).Bind(lifted => Pointers.Received(map, pane, press.At, lifted, Some(part.Owner))).ToSeq());
-            return press.Dragged.IsSome ? done : done.Closed(done.Laid.Openings.Picked(map, part.Owner));
+            return press.Dragged.IsSome ? done : done.Picked(map, part.Owner);
         }
 
         Mount Exited(Mount next)

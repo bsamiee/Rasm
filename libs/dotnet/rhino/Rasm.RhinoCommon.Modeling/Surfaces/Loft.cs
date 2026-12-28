@@ -58,7 +58,7 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
         public bool Closed { get; init; }
         public LoftEnd Start { get; init; }
         public LoftEnd End { get; init; }
-        public CurveRebuild Fit { get; init; } = new CurveRebuild.AsIs();
+        public Option<CurveRebuild> Fit { get; init; }
         public HashMap<int, LoftSection> Held { get; init; }
         public bool Solid { get; init; }
         public bool SplitsAtTangents { get; init; } = true;
@@ -91,9 +91,9 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
                 let first = loft.Start.Apex
                 let last = loft.End.Apex
                 let make = (loft.Managed(ends), start.IsSome || end.IsSome, loft.Fit) switch {
-                    (true, true, CurveRebuild.AsIs) when !Native.Available => Calls.Many(() => Brep.CreateFromLoft(
+                    (true, true, { IsNone: true }) when !Native.Available => Calls.Many(() => Brep.CreateFromLoft(
                         sections, first, last, start.IsSome, end.IsSome, start.ValueUnsafe(), end.ValueUnsafe(), loft.Type, loft.Closed)),
-                    (true, false, var fit) => Calls.Many(() => fit.Match(
+                    (true, false, var fit) => Calls.Many(() => CurveRebuild.Applied(fit,
                         () => Brep.CreateFromLoft(sections, first, last, loft.Type, loft.Closed, conditions.Tolerances.Angle),
                         points => Brep.CreateFromLoftRebuild(sections, first, last, loft.Type, loft.Closed, conditions.Tolerances.Angle, points),
                         accuracy => Brep.CreateFromLoftRefit(sections, first, last, loft.Type, loft.Closed, conditions.Tolerances.Angle, accuracy))),
@@ -138,9 +138,9 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
                         },
                         static (section, plane) => section with { plane = plane, planar = true }));
             }))
-            let fit = lofted.Fit.Settings
+            let fit = CurveRebuild.Settings(lofted.Fit)
             from array in use(static () => new SimpleArrayGeometryPointer())
-            from breps in Shapes<Brep>.Created(() => Native.Value<byte>(nameof(Sections), _ => {
+            from breps in Shapes<Brep>.Created(() => Operations.Refusing(refused => Native.Value<byte>(nameof(Sections), _ => {
                 rhino_loft loft = new() {
                     start = ends[0],
                     end = ends[1],
@@ -155,7 +155,7 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
                     splits_at_tangents = lofted.SplitsAtTangents,
                 };
                 fixed (rhino_loft_section* first = rows.AsSpan())
-                    return ModelingNative.rhino_loft_create(&loft, first, (nuint)rows.Count, (void*)array.NonConstPointer());
-            }, [.. sections, .. lofted.Guides.Map(static trim => trim.Brep)]), array.ToNonConstArray)
+                    return ModelingNative.rhino_loft_create(&loft, first, (nuint)rows.Count, (void*)array.NonConstPointer(), refused);
+            }, [.. sections, .. lofted.Guides.Map(static trim => trim.Brep)])), array.ToNonConstArray)
             select breps).Bracket();
 }

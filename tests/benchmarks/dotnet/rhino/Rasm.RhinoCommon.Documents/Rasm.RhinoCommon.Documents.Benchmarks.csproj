@@ -5,4 +5,10 @@
     <PropertyGroup>
         <Description>Document preflight, 3DM reference indexing, archive comparison, and batch object commits in Rhino</Description>
     </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
+    </ItemGroup>
 </Project>

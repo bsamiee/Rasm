@@ -1,6 +1,5 @@
 """Deterministic scene-linear image inputs and logical array digests."""
 
-from collections.abc import Sequence
 import hashlib
 from typing import Literal
 
@@ -33,57 +32,19 @@ def digest_array(array: "numpy.ndarray[tuple[int, ...], numpy.dtype[numpy.generi
     return hasher.hexdigest()
 
 
-def synthetic_hdr_grid(
-    height: int, width: int, /, *, channels: Literal[3, 4] = 3, gain: float = 2.0, edge_alpha: float = 1.0, strided: bool = False, denormal: bool = False, seed: int
-) -> NDArray[numpy.float32]:
-    """Generates a scene-linear plate with identical radiance across layouts and exact subnormal shadow bits."""
-    rgba = channels == 4
-    column_step = 2 if strided else 1
-    plate = numpy.empty((height, width * column_step, channels), dtype=numpy.float32)[:, ::column_step]
+def synthetic_hdr_grid(height: int, width: int, /, *, channels: Literal[3, 4] = 3, gain: float = 2.0, seed: int) -> NDArray[numpy.float32]:
+    """Generates an opaque scene-linear plate of smooth gradients with seeded noise in blue, `gain` its brightest value."""
     y = numpy.linspace(0.0, 1.0, height, dtype=numpy.float32)[:, None]
     x = numpy.linspace(0.0, 1.0, width, dtype=numpy.float32)[None, :]
+    plate = numpy.ones((height, width, channels), dtype=numpy.float32)
     plate[..., 0] = 0.04 + 0.85 * x + (0.15 * numpy.sin(x * 12.0)) * numpy.cos(y * 8.0)
     plate[..., 1] = 0.05 + 0.70 * y + 0.20 * numpy.cos(x * 9.0 + y * 5.0)
-    blue = plate[..., 2]
-    blue[:] = 0.06 + 0.60 * (1.0 - 0.5 * (x + y))
-    workspace = numpy.random.default_rng(seed).random(plate.shape[:2], dtype=numpy.float32)
-    numpy.multiply(workspace, 0.10, out=workspace)
-    numpy.add(blue, workspace, out=blue)
-    match rgba:
-        case True:
-            alpha = plate[..., 3]
-            alpha.fill(edge_alpha)
-            numpy.add((x - 0.5) ** 2, (y - 0.5) ** 2, out=workspace)
-            numpy.copyto(alpha, numpy.float32(1.0), where=workspace < 0.45)
-        case False:
-            pass
-    rgb = plate[..., :3]
-    numpy.clip(rgb, 0.0, 1.0, out=rgb)
-    numpy.multiply(rgb, numpy.float32(gain), out=rgb)
-    match denormal:
-        case True:
-            subnormal_step = 2.0**-149
-            rgb[: height // 8, : width // 8].view(numpy.uint32).fill(round(1e-40 / subnormal_step))
-            highlights = rgb[height // 4 : height // 2, width // 4 : width // 2]
-            numpy.multiply(highlights, numpy.float32(6.5), out=highlights)
-        case False:
-            pass
+    plate[..., 2] = 0.06 + 0.60 * (1.0 - 0.5 * (x + y))
+    plate[..., 2] += numpy.random.default_rng(seed).random((height, width), dtype=numpy.float32) * numpy.float32(0.10)
+    plate[..., :3] = numpy.clip(plate[..., :3], 0.0, 1.0) * numpy.float32(gain)
     return plate
-
-
-def uniform_rgba(rgb: tuple[float, float, float], /, *, alpha: float = 1.0, shape: tuple[int, int] = (4, 4), premultiply: bool = False) -> NDArray[numpy.float32]:
-    """Returns a writable float32 RGBA plate of one color and alpha."""
-    scale = alpha if premultiply else 1.0
-    return numpy.full((*shape, 4), (rgb[0] * scale, rgb[1] * scale, rgb[2] * scale, alpha), dtype=numpy.float32)
-
-
-def swatch_row(colors: Sequence[tuple[float, ...]], /, *, rows: int = 4) -> NDArray[numpy.float32]:
-    """Returns a writable plate with one column per color swatch."""
-    swatches = numpy.asarray(colors, dtype=numpy.float32)
-    row = swatches.reshape(len(colors), swatches.shape[-1])
-    return numpy.broadcast_to(row, (rows, *row.shape)).copy()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["digest_array", "swatch_row", "synthetic_hdr_grid", "uniform_rgba"]
+__all__ = ["digest_array", "synthetic_hdr_grid"]

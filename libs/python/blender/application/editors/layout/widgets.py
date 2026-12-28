@@ -9,8 +9,8 @@ from rasm.addons.commands.operators import Command
 from rasm.addons.commands.placements import idname
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions
-from rasm.datablocks.operators import Operation
-from rasm.datablocks.rna.paths import Struct
+from rasm.datablocks.operators import OperatorFunction
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.editors.layout.members import bound, LocatedMembers, Member
 from rasm.editors.layout.rows import ConditionalRow, realized, RowContent, RowDraw
 from rasm.records.faults import Outcome
@@ -22,7 +22,7 @@ class FilePath(ConditionalRow, frozen=True, kw_only=True):
     """File picker bound to an RNA string."""
 
     target: Member
-    open_operator: Option[Command | Operation | str] = NOTHING
+    open_operator: Option[Command | OperatorFunction | str] = NOTHING
     filter_glob: str = ""
     placeholder: str = ""
     text: str = ""
@@ -57,7 +57,7 @@ class LightLinking(ConditionalRow, frozen=True, kw_only=True):
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Locates and binds the light-linking collection member and any sibling controls."""
 
-        def place(controls: RowDraw, held: LocatedMembers, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+        def place(controls: RowDraw, held: LocatedMembers, layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
             container = layout.row() if self.controls else layout
             container.column().template_light_linking_collection(container, *held[0][1])
             if self.controls:

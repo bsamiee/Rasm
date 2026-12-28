@@ -20,7 +20,8 @@ Tests that call native Rhino through RhinoCommon need an installed, licensed Rhi
 - [06]-[GRASSHOPPERTESTS](templates/GrasshopperTests.cs): Grasshopper 2 component solved headless with outputs and messages asserted
 - [07]-[BACKGROUND](templates/background.m): Injected library keeping Rhino unfocused, refusing modal prompts, and redirecting preferences
 - [08]-[MODAL_WINDOW_ORDERING](templates/modal_window_ordering.h): Private `NSApplication` category for ordering modal windows
-- [09]-[TESTCONFIG](templates/testconfig.json): Run policy saved as `Tests/testconfig.json`, with TRX, dumps, and failing skips and warnings
+- [09]-[COMPILE_FLAGS](templates/compile_flags.txt): Compiler flags of `background.m`, which the project, clangd and clang-tidy read
+- [10]-[TESTCONFIG](templates/testconfig.json): Run policy saved as `Tests/testconfig.json`, with TRX, dumps, and failing skips and warnings
 
 Templates test a placeholder project `Library` (`Slabs.Extrude`, `Slabs.Place`, `SlabVolumeComponent`), rename them to the code under test.
 
@@ -264,19 +265,19 @@ Template project and its `testconfig.json` hold every other setting:
 - Names the shared framework also holds keep their copy, as the host loads the framework assembly unless the app carries a higher version
 - Target `MirrorRhinoRuntimeOptions` copies `configProperties` of Rhino's `dotnetstart.<major>.runtimeconfig.json` into the test runtime configuration
 - Target `ResolveRhinoApplication` runs before `ComputeRunArguments` and fails on a missing Rhino or a stale copy of its assemblies
-- Copy `background.m` and `modal_window_ordering.h` beside `Tests.csproj`. On macOS, `BuildBackground` rebuilds the library when either file changes
+- Copy `background.m`, `modal_window_ordering.h` and `compile_flags.txt` beside `Tests.csproj`. On macOS, `BuildBackground` rebuilds the library when any of them changes
 - With NuGet lock files enabled, both target frameworks share the project lock file
 
 ### [02.5]-[SHARED_HARNESS]
 
-In workspaces using `RhinoHost.props` and `RhinoHost.targets`, run suites locally through Nx.
+In workspaces with a `RhinoHost` harness, run suites locally through Nx.
 
 - Enter the development shell once before the first restore. It links the daily SDK packages at `.cache/nuget-local`, which every later restore reads
 - Run portable suites with `nx test <project>` and hosted suites with `nx test-host <project>`
 - For windowless in-process runs, use `nx test-host <project> -c headless`
-- Import the parent `Directory.Build.props` before `RhinoHost.props` so the harness can set `Configuration` before the SDK reads it
-- `CustomBeforeMicrosoftCSharpTargets` loads `RhinoHost.targets`, which selects the test or benchmark entry point
-- Keep both in-process frameworks unless the plug-in runs on one OS only. NuGet combines their runtime identifiers in one lock
+- Put suites in a folder named `rhino`, which selects the harness and its entry point. An empty `<TestHost />` leaves a suite without a host
+- `BeforeMicrosoftNETSdkTargets` loads the harness after the project body and before the SDK's targets, so the harness reads what the project states
+- State `SupportedPlatforms` in folder props when plug-ins run on one OS. Other suites build both in-process frameworks into one lock
 - Mac and Linux builds run the plain framework and Windows builds the Windows framework
 - Matching builds on macOS and Windows select a `RuntimeIdentifier`, and Linux builds keep none, so the lock holds no Linux target
 - Suites on Linux run `Headless` on the shell's .NET under `DOTNET_ROOT`, without plug-in references, benchmarks, or inserted libraries
@@ -290,7 +291,7 @@ In workspaces using `RhinoHost.props` and `RhinoHost.targets`, run suites locall
 - Give each inserted library, including the background library, a `NativeLibrary` item with `Inserted="true"`. Its native project builds it
 - Set `OutputItemType="RhinoPlugIn"` on the plug-in reference. `ResolveRhinoPlugIn` passes the built path as the `RhinoPlugIn` runtime option
 - Set `RhinoInProcess=false` for installed-app drivers. They share app discovery and profile seeding and start desktop Rhino themselves
-- Set `RhinoRuntimeAssetsOnly=true` before importing the props for metadata suites. They read Rhino assemblies from the Mac app or SDK packages
+- Name a suite `<Assembly>.Pure.Tests`, or set `RhinoRuntimeAssetsOnly=true`, to read Rhino assemblies without starting Rhino
 
 ## [03]-[TEST_DESIGN]
 

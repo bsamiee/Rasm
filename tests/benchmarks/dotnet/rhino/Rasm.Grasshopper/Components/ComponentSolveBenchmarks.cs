@@ -5,9 +5,8 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Rasm.Benchmarking;
 using Rasm.Grasshopper.Components;
-using Rasm.Grasshopper.Data;
-using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Objects;
+using Rasm.Grasshopper.Parameters;
+using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Benchmarks.Components;
@@ -95,7 +94,7 @@ public class ComponentSolveBenchmarks {
         component.Parameters.Input(0).PersistentDataWeak = TreeOf(bays, static bay => bay.Span);
         component.Parameters.Input(1).PersistentDataWeak = TreeOf(bays, static bay => bay.Depth);
         IParameter loadInput = component.Parameters.Input(2);
-        IO<SolutionReport> solve = Solutions.Solve(document, SolutionMode.Headless);
+        IO<SolutionReport> solve = DocumentSolutions.Solve(document, SolutionMode.Headless);
 
         LoadCase WithLoads(ImmutableArray<StructuralBay> rows) {
             Tree<double> loads = TreeOf(rows, static bay => bay.Load);

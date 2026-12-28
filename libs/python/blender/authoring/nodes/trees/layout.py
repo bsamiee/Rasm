@@ -10,11 +10,11 @@ import bpy
 import msgspec
 
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import root_in
+from rasm.datablocks.rna.structs import context_member
 from rasm.nodes.trees.links import endpoints
 from rasm.nodes.trees.ownership import owned
 from rasm.records.faults import accumulated, Outcome
-from rasm.records.trees import gathered, reached
+from rasm.records.traversal import grouped, reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -42,7 +42,7 @@ def arranged_positions[K: Hashable](
     sizes: Mapping[K, tuple[float, float]], links: Iterable[tuple[K, int, K]], banded: Callable[[K], Hashable], origin: Callable[[K], tuple[float, float]], *, spacing: Spacing = SPACING
 ) -> dict[K, tuple[float, float]]:
     """Computes layered top-left positions for boxes over `(source, slot, target)` links, growing right and down from the first box's origin, none for a cycle."""
-    feeds = gathered((target, (source, slot)) for source, slot, target in links)
+    feeds = grouped((target, (source, slot)) for source, slot, target in links)
     sorter = TopologicalSorter({key: tuple(source for source, _ in feeds.get(key, ())) for key in sizes})
 
     def column() -> tuple[K, ...]:
@@ -63,8 +63,8 @@ def arranged_positions[K: Hashable](
 
     left, top = next(map(origin, rank), (0.0, 0.0))
     lefts = accumulate((max(sizes[key][0] for key in keys) + spacing.across for keys in columns), initial=left)
-    bands = gathered((banded(key), (x, key)) for x, keys in zip(lefts, columns) for key in sorted(keys, key=first_feed))
-    stacks = tuple(map(gathered, bands.values()))
+    bands = grouped((banded(key), (x, key)) for x, keys in zip(lefts, columns) for key in sorted(keys, key=first_feed))
+    stacks = tuple(map(grouped, bands.values()))
     heights = (max(sum(sizes[key][1] + spacing.down for key in keys) for keys in stack.values()) - spacing.down + spacing.band for stack in stacks)
     return {
         key: (x, y)
@@ -85,9 +85,9 @@ def node_size(node: bpy.types.Node, scale: float, spacing: Spacing, /) -> tuple[
 
 def arrange_tree(tree: bpy.types.NodeTree, namespace: str, *, spacing: Spacing = SPACING, nodes: Iterable[bpy.types.Node] | None = None) -> Outcome[bool]:
     """Arranges owned nodes, or places the supplied nodes beside the rest of the tree, frames wrapping their members."""
-    scale = root_in(bpy.types.Preferences, bpy.context).map(lambda preferences: preferences.system.ui_scale).default_value(1.0)
+    scale = context_member(bpy.context, bpy.types.Preferences).to_option().map(lambda preferences: preferences.system.ui_scale).default_value(1.0)
     chosen = tuple(owned(tree, namespace).values() if nodes is None else nodes)
-    enclosed = frozenset(reached(chosen, lambda node: () if node.parent is None else (node.parent,)))
+    enclosed = frozenset(reachable(chosen, lambda node: () if node.parent is None else (node.parent,)))
     beside = (node for node in tree.nodes if nodes is not None and node not in enclosed)
     boundary = max((node.location_absolute.x + node_size(node, scale, spacing)[0] + spacing.across for node in beside), default=None)
     sizes = {node: node_size(node, scale, spacing) for node in chosen if not isinstance(node, bpy.types.NodeFrame)}

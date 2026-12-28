@@ -6,11 +6,11 @@ Use [API design](../API.md) for what callers need from a package, [File organiza
 
 ## [01]-[CATEGORIES]
 
-Paths read `libs/cpp/<category>/<package>/<domain>/<file>`, and GPU code joins the field it computes, as Metal is a mechanism and names no category or package.
+Paths read `libs/cpp/<category>/<package>/<domain>/<file>`. GPU code joins the field it computes, as Metal is a mechanism and names no category, package, record or function.
 
 ## [02]-[PACKAGES]
 
-Each package has a `CMakeLists.txt` calling `project()`. Nx builds the project. Consumers of an installed package find its exported targets through one `find_package` call. Split a package when independent readers would otherwise inherit unrelated dependencies.
+Each package has a `CMakeLists.txt` calling `project()`. Nx builds the project. Consumers of an installed package find its exported targets through one `find_package` call. Use [file organization](../FileOrganization.md#02-packages) to divide a concept into packages, targets and folders. Processes load one copy of a library holding a host's state, so a host's native code is one package at `libs/cpp/<host>` with a folder per subject.
 
 Library kind follows what a package compiles on the building platform, so a package compiling units on one platform alone changes kind there:
 
@@ -18,161 +18,160 @@ Library kind follows what a package compiles on the building platform, so a pack
 | :-----: | :----------------------------------------------------------- | :---------- |
 |  [01]   | No unit: templates, inline functions, C layouts, MSL headers | `INTERFACE` |
 |  [02]   | Units C++ packages and executables link                      | `STATIC`    |
-|  [03]   | Units of one component of a shared library                   | `OBJECT`    |
+|  [03]   | Units a shared library and its suites both link              | `OBJECT`    |
 |  [04]   | Units a foreign runtime loads (.NET, Swift, plug-in host)    | `SHARED`    |
 
 - Shared libraries export C alone, as each one in the `llvm` family links its own hidden libc++ and a C++ type crossing it meets a second copy
-- Packages sharing process-wide host state and one ABI version build `OBJECT` libraries, linked by one composing package into one `SHARED` library
-- Components of one shared library fill one category and declare no `project()` version, so the composing package alone installs
-- Composing packages hold the library's lifecycle and the session owning each component's state, and domain code stays in the component owning it
+- Foreign runtimes load one shared library for the packages they use together, built by a composing package that links them
+- Packages it links keep their version, library kind and install, as C++ and Swift read them directly
+- Composing packages hold the library's lifecycle and its session, and domain code stays in the package owning it
 - C entries taking that session sit in the composing package, and every other C entry sits in the unit of the concept it reaches
+- Host packages compile every unit in one `OBJECT` target, export C from a `SHARED` one, and link suites to the first for private headers
 
 Packages declare one primary target named for the package, and a second target only where part of the same concern reaches its readers apart:
-- Second targets enter for declarations building under a narrower gate than their code (C ABI headers without the SDK), or another library kind
+- Second targets enter for another library kind, or for declarations that build where their code cannot
+- `<primary target>-abi` holds the headers of a package that need no SDK
 - Link dependencies used by the target alone as `PRIVATE`, by consumers alone as `INTERFACE` and by both as `PUBLIC`
 - For CMake config exports, include packages supplying link-only dependencies of static libraries in `package_dependencies`
 
-| [INDEX] | [SMELL]                                                         | [REBUILD]                                                           |
-| :-----: | :-------------------------------------------------------------- | :------------------------------------------------------------------ |
-|  [01]   | C++ class, exception, or `std::` type in shared library exports | C entries over fixed-width scalars, opaque handles, and a status    |
-|  [02]   | Composing package holding domain code                           | Code in the component package owning its concern                    |
-|  [03]   | Manifest globbing sibling folders (`file(GLOB ../*/*.h)`)       | Components list C headers in `HEADERS`, composer reads `HEADER_SET` |
-|  [04]   | Package split by file kind (headers in one, units in another)   | One package per concern, file sets separating roles                 |
-|  [05]   | Second target per file role no reader links apart (`-headers`)  | One target, file sets separating roles                              |
-|  [06]   | `PUBLIC` link only the implementation needs                     | `PRIVATE`                                                           |
-|  [07]   | Hand-written `<Package>Config.cmake` or `Find` module           | Config `install(EXPORT)` or `install(PACKAGE_INFO)` writes          |
+| [INDEX] | [SMELL]                                                             | [REBUILD]                                                        |
+| :-----: | :------------------------------------------------------------------ | :--------------------------------------------------------------- |
+|  [01]   | C++ class, exception, or `std::` type in shared library exports     | C entries over fixed-width scalars, opaque handles, and a status |
+|  [02]   | Composing package holding domain code                               | Code in the package owning its concern                           |
+|  [03]   | Manifest globbing sibling folders (`file(GLOB ../*/*.h)`)           | Composer reads `HEADER_SET` of the targets it links              |
+|  [04]   | Package split by file kind (headers in one, units in another)       | One package per concern, file sets separating roles              |
+|  [05]   | Second target per file role no reader links apart (`-headers`)      | One target, file sets separating roles                           |
+|  [06]   | Projects of one shared library reading each other's private headers | One package with a folder per subject                            |
+|  [07]   | `PUBLIC` link only the implementation needs                         | `PRIVATE`                                                        |
+|  [08]   | Hand-written `<Package>Config.cmake` or `Find` module               | Config `install(EXPORT)` or `install(PACKAGE_INFO)` writes       |
 
 ## [03]-[ENTRY_FILES]
 
 C++ reads no file as a package root, so `CMakeLists.txt` roots each package and a source entry file exists only where a reader requires one:
-- `CMakeLists.txt` declares targets, links and file sets by role. Put the main public headers in the default `HEADERS` set
+- `CMakeLists.txt` declares targets and links
+- `target_interface(<target>)` publishes each `.h` and `.metal` of the folder, the module map and its API notes
 - Carry changes to a public operation through its declaration, publication, and every consumer that exposes it
-- Manifests glob their own folder with `CONFIGURE_DEPENDS` where extension decides role, and list files where one extension takes 2 roles
-- A Clang importer needs a module map for the headers it imports. Ship a custom `module.modulemap` in the `clang_module` file set beside the headers it names
-- Put `<Module>.apinotes` in that set when an import needs extra information such as enum closure, ownership or receiver placement
-- `module.cppm` exists where a package is a named module, holding `export module <category>.<package>;` and `export import :<concept>;` per partition
+- Extensions decide each file's role, so a new header or kernel enters no list. Glob units and `.hpp` headers with `CONFIGURE_DEPENDS`
+- Swift reads a package through one `module.modulemap` with `umbrella "."`, a `use` per module it includes and `export *`
+- Module maps name only what a C importer cannot read, as `exclude header` rows for `.hpp` files and the generated `interface_digest.h`
+- `<Module>.apinotes` beside the map states what neither the declaration nor the importer can, such as Swift names of members and the class an opaque handle imports as
 - Declare package-wide causes in `errors.hpp`. Keep operation-specific detail with the operation
-- Declare each C status once in a public header. Components sharing a status include its owner's `errors.h`
+- Declare each C status once in a public header. Packages sharing a status include its owner's header
 - Templates reporting a caller's errors constrain the supplied type to the cases they use
 - Executables hold `int main` alone in a `main` unit, decoding arguments, running the composed program once, and returning its outcome as exit status
 
-| [INDEX] | [SMELL]                                                           | [REBUILD]                                           |
-| :-----: | :---------------------------------------------------------------- | :-------------------------------------------------- |
-|  [01]   | Umbrella header including every header of its package             | Consumers include each concept header they read     |
-|  [02]   | `export import` of another package's module                       | Consumer imports that module itself                 |
-|  [03]   | Aggregate `.metal` including every kernel source                  | Each `.metal` in `kernels` compiling alone          |
-|  [04]   | Module map or API notes outside the package they describe         | Beside the package's manifest                       |
-|  [05]   | Components repeating the same status definitions                  | One declaration in their shared interface           |
+| [INDEX] | [SMELL]                                                   | [REBUILD]                                       |
+| :-----: | :-------------------------------------------------------- | :---------------------------------------------- |
+|  [01]   | Header including every header of its package              | Consumers include each concept header they read |
+|  [02]   | Aggregate `.metal` including every kernel source          | Each `.metal` in `kernels` compiling alone      |
+|  [03]   | Module map or API notes outside the package they describe | Beside the package's manifest                   |
+|  [04]   | Module map listing each header it covers                  | `umbrella "."` with `exclude header` rows       |
+|  [05]   | Packages of one library repeating its status definitions  | One declaration in their shared interface       |
 
-## [04]-[MODULES_AND_HEADERS]
+## [04]-[HEADERS]
 
-Each package presents one form, headers or a named module, decided by its readers and the compilers building them:
-- Use headers for a shared C ABI or host and shader layout. A Swift import can use a Clang module map over the same headers. A textual include or binding generator can read them directly
-- Packages built in the `unreal` family stay headers, as CMake scans no engine-built source for modules
-- Packages C++ alone reads, built and consumed outside the `unreal` family, are named modules with interface units in a `CXX_MODULES` file set
-- Presets turn `CMAKE_CXX_SCAN_FOR_MODULES` off, so CMake scans `CXX_MODULES` file sets alone, and `package.cmake` installs no `CXX_MODULES` file set
-- One header-reading consumer keeps a package on headers, and a package turning into a module rebuilds every consumer in the same change
-- Partitions take one concept each, `<concept>.cppm` exporting it, and out-of-line definitions sit in `<concept>.cpp` as implementation units
-- Module units import `std` and other named modules, and include headers in the global module fragment alone
-
-| [INDEX] | [SMELL]                                                       | [REBUILD]                                             |
-| :-----: | :------------------------------------------------------------ | :---------------------------------------------------- |
-|  [01]   | Package exposing a module and headers for one surface         | One form, chosen by its readers                       |
-|  [02]   | Named module an Objective-C++ or `unreal`-family unit imports | Headers                                               |
-|  [03]   | Partition holding unrelated concepts                          | Partition per concept, primary interface listing them |
-|  [04]   | Standard header included in a module unit                     | `import std;`                                         |
+Packages publish headers, which Objective-C++ units, Metal, Swift and binding generators read alike:
+- Every `.h` is public and compiles alone as C, so it holds what a host language or another package reads
+- Headers for shaders alone close their whole body behind `#ifdef __METAL_VERSION__`, includes too, and a C importer reads nothing from them
+- `.hpp` headers only the package's own units include go in `private_headers`
+- Put a header one file includes into that file
+- Named C++ modules reach none of those readers, `package.cmake` installs no `CXX_MODULES` file set, and presets turn `CMAKE_CXX_SCAN_FOR_MODULES` off
 
 ## [05]-[FILES]
 
 Extensions state the language of a file and the readers it serves:
 
-| [INDEX] | [EXTENSION] | [HOLDS]                                                      | [READERS]                               |
-| :-----: | :---------- | :----------------------------------------------------------- | :-------------------------------------- |
-|  [01]   | `.h`        | C and Objective-C declarations, host and shader layouts      | The languages the header supports       |
-|  [02]   | `.hpp`      | C++ declarations and templates, including ARC-managed fields | C++ or Objective-C++, per header        |
-|  [03]   | `.cpp`      | C++ units and module implementation units                    | Every compiler family                   |
-|  [04]   | `.mm`       | Objective-C++ units using both languages                     | Objective-C++ compiler                  |
-|  [05]   | `.m`        | Objective-C units, including C entries over frameworks       | Objective-C compiler                    |
-|  [06]   | `.metal`    | MSL kernels and stitchable functions                         | Metal compiler                          |
-|  [07]   | `.cppm`     | Named module interface units                                 | C++ in the `llvm` family                |
+| [INDEX] | [EXTENSION] | [HOLDS]                                                      | [READERS]                        |
+| :-----: | :---------- | :----------------------------------------------------------- | :------------------------------- |
+|  [01]   | `.h`        | C declarations, host and shader layouts, MSL operations      | Languages the header supports    |
+|  [02]   | `.hpp`      | C++ declarations and templates, including ARC-managed fields | C++ or Objective-C++, per header |
+|  [03]   | `.cpp`      | Portable C++ units                                           | Every compiler family            |
+|  [04]   | `.mm`       | Objective-C++ units using both languages                     | Objective-C++ compiler           |
+|  [05]   | `.m`        | Objective-C units, including C entries over frameworks       | Objective-C compiler             |
+|  [06]   | `.metal`    | MSL entry points, with the operations one file uses          | Metal compiler                   |
 
 - Headers declare one concept each, C headers included, and its units sit beside it under one stem (`<concept>.h` beside `<concept>.mm`)
-- Include a sibling by filename. Across directories use `<category>/<package>/<path>` from the common include root in the checkout and the installation
+- Include a sibling by filename and every other header as `<category>/<package>/<path>`, which resolves in the checkout and the installation
+- Include the header of each name a file uses, in Metal sources too. Headers passing on another package's names mark that include `// IWYU pragma: export`
+- Use `#import` for a header that declares Objective-C and `#include` for one C can read
+- Put annotation macros between a member's name and its array bound (`planes MEANING("...")[6]`), as C rejects them after the bound
 - Link the owning target before including headers from its interface file sets
 
-| [INDEX] | [SMELL]                                                                    | [REBUILD]                                                 |
-| :-----: | :------------------------------------------------------------------------- | :-------------------------------------------------------- |
-|  [01]   | C++ syntax visible to C readers of a `.h` file                             | C++ declarations in `.hpp`                                |
-|  [02]   | `.mm` unit needing only portable C++                                        | `.cpp` for portable code                                  |
-|  [03]   | Relative include crossing packages (`"../../<package>/<file>.h"`)          | `<category>/<package>/<file>.h` after linking its package |
-|  [04]   | Concept split between root header and folder (`<concept>.h`, `<concept>/`) | Header and units in the concept's folder                  |
-|  [05]   | Header declaring entries of many concepts, one unit per concept beside it  | `<concept>.h` per concept beside its unit                 |
+| [INDEX] | [SMELL]                                                                   | [REBUILD]                                                 |
+| :-----: | :------------------------------------------------------------------------ | :-------------------------------------------------------- |
+|  [01]   | `.mm` unit needing only portable C++                                      | `.cpp` for portable code                                  |
+|  [02]   | Relative include crossing packages (`"../../<package>/<file>.h"`)         | `<category>/<package>/<file>.h` after linking its package |
+|  [03]   | Header declaring entries of many concepts, one unit per concept beside it | `<concept>.h` per concept beside its unit                 |
 
 ## [06]-[VISIBILITY]
 
 Each declaration takes the narrowest scope its readers need, stated once by the mechanism owning that scope:
 
-| [INDEX] | [READERS]                       | [MECHANISM]                                          |
-| :-----: | :------------------------------ | :--------------------------------------------------- |
-|  [01]   | One function                    | Lambda or local type inside it                       |
-|  [02]   | Members of one type             | `private` members                                    |
-|  [03]   | One unit                        | Unnamed namespace                                    |
-|  [04]   | Units of one package            | `private_headers` file set                           |
-|  [05]   | Components of one library       | Declaring component's `private_headers`              |
-|  [06]   | Packages linking this one       | Interface header file sets                          |
-|  [07]   | Shaders alone                   | `msl_headers` file set                               |
-|  [08]   | Swift's Clang importer          | `clang_module` file set                              |
-|  [09]   | Metal compilers of consumers    | `kernels` file set                                   |
-|  [10]   | Foreign runtimes                | Public C declarations and matching exported symbols |
-|  [11]   | C++ importers of a named module | `export` declarations of interface units             |
+| [INDEX] | [READERS]                    | [MECHANISM]                                         |
+| :-----: | :--------------------------- | :-------------------------------------------------- |
+|  [01]   | One function                 | Lambda or local type inside it                      |
+|  [02]   | Members of one type          | `private` members                                   |
+|  [03]   | One unit                     | Unnamed namespace                                   |
+|  [04]   | Units of one package         | `private_headers` file set                          |
+|  [05]   | Packages linking this one    | Interface header file sets                          |
+|  [06]   | Shaders alone                | Body closed behind `__METAL_VERSION__`              |
+|  [07]   | Swift's Clang importer       | `clang_module` file set                             |
+|  [08]   | Metal compilers of consumers | `kernels` file set                                  |
+|  [09]   | Foreign runtimes             | Public C declarations and matching exported symbols |
 
-- Installation follows the target's interface file sets. Module maps select declarations for import, and linker prefixes filter exported symbols
+- Module maps exclude what an importer cannot read, and `target_exports(<target> <prefix>)` hides every symbol without the prefix
 - Helpers a header's templates share go to `private` static members of their type, as an unnamed namespace in a header copies into every unit
-- C++ declarations sit in namespace `<category>::<package>`, and domain folders add no segment, so a folder move renames no symbol
+- C++ namespaces are `<category>::<package>`, or `<host>::<subject>` in a host's package (`rhino::widgets`)
+- Subjects are the folders directly under such a package. Folders inside them, and inside any other package, add no segment
+- Names no other file reads move into the file that uses them, and the operation above them offers what they did
 
-| [INDEX] | [SMELL]                                                                     | [REBUILD]                                                 |
-| :-----: | :-------------------------------------------------------------------------- | :-------------------------------------------------------- |
-|  [01]   | `detail` namespace, `_` prefixed name, or `internal/` folder                | Narrowest mechanism in the table above                    |
-|  [02]   | `static` function or variable at C++ namespace scope                        | Unnamed namespace                                         |
-|  [03]   | Namespace naming the repository (`<prefix>::`, `<prefix>::<category>`)      | `<category>::<package>`                                   |
-|  [04]   | Nested namespace collecting unrelated free functions (`helpers::`, `ops::`) | Each function in its concept's header                     |
-|  [05]   | Package including `private_headers` from outside its shared library         | Interface header set on the linked target                |
-|  [06]   | `using` declaration in a header                                             | Name spelled where it is read                             |
+| [INDEX] | [SMELL]                                                                     | [REBUILD]                                 |
+| :-----: | :-------------------------------------------------------------------------- | :---------------------------------------- |
+|  [01]   | `detail` namespace, `_` prefixed name, or `internal/` folder                | Narrowest mechanism in the table above    |
+|  [02]   | `static` function or variable at C++ namespace scope                        | Unnamed namespace                         |
+|  [03]   | Namespace naming the repository, or a segment per folder                    | `<category>::<package>`                   |
+|  [04]   | Nested namespace collecting unrelated free functions (`helpers::`, `ops::`) | Each function in its concept's header     |
+|  [05]   | Package including `private_headers` from outside its shared library         | Interface header set on the linked target |
+|  [06]   | `using` declaration in a header                                             | Name spelled where it is read             |
 
 ## [07]-[FOLDERS]
 
-Header, units, and kernels of one concept sit together in its domain folder, file sets in place of folders separating their roles:
+Header, units, and kernels of one concept sit together in its domain folder, file sets in place of folders separating their roles. Package roots hold the manifest, module map, API notes and the package's primary concept:
 
 | [INDEX] | [SMELL]                                                                | [REBUILD]                                              |
 | :-----: | :--------------------------------------------------------------------- | :----------------------------------------------------- |
 |  [01]   | Kind folder (`include/`, `src/`, `internal/`, `shaders/`, `kernels/`)  | Concept's folder holding each kind of its files        |
 |  [02]   | Stage or `shared` folder beside domain folders (`compute/`, `render/`) | Domain folders, shared headers at their readers' level |
+|  [03]   | Folder with one module                                                 | Module in the parent folder                            |
+|  [04]   | Header beside the folder of its name (`<name>.h`, `<name>/`)           | Header in the folder, or the folder's subject          |
 
 ## [08]-[OBJECTIVE_C_AND_MSL]
 
 Objective-C, Objective-C++, and MSL files sit in the package of their domain beside the C and C++ they share:
-- Put portable C++ in `.cpp` units and keep C and portable C++ headers readable on their own
 - Keep Objective-C syntax, typed SDK declarations, and ARC ownership available to Objective-C++ readers in `.hpp` and `.mm` files
 - `.m` units define C declarations over Apple frameworks where no C++ takes part
 - Shared host/shader layouts sit in freestanding C `.h` files with `static_assert` size, alignment, and `__builtin_offsetof` checks beside `.metal`
 - Packages hold the kernels and MSL headers of their domain, which consumers compile into their own `.metallib` through the `kernels` file set
-- Kernels sit in the package that links every other package they include, so links between packages run one way
+- Kernels sit in the package that links every other package they include
+- `graphics/emulation` compiles `.metal` sources as C++ for a processor. Suites and products call its `target_metal_sources`
 - `.metal` files hold one effect family each, in domain folders named for the effect (optics, color, procedural)
+- One operation has one entry point. Direction, format, radius, pass and variant are function constants, template arguments or fields of its record
+- Pass order belongs to the library that owns the operation and is data a caller encodes or schedules, written by portable C++ beside its record
 
-| [INDEX] | [SMELL]                                                          | [REBUILD]                                              |
-| :-----: | :--------------------------------------------------------------- | :----------------------------------------------------- |
-|  [01]   | GPU code in a `metal` or `shaders` package apart from its domain | Package of the domain the kernels compute              |
-|  [02]   | `.metal` file mixing unrelated passes                            | One file per effect family                             |
-|  [03]   | Layout struct declared in MSL and again in C++                   | One C layout header both include                       |
-|  [04]   | Objective-C declarations in a portable header                  | Objective-C++ header for readers using the SDK         |
+| [INDEX] | [SMELL]                                                          | [REBUILD]                                 |
+| :-----: | :--------------------------------------------------------------- | :---------------------------------------- |
+|  [01]   | GPU code in a `metal` or `shaders` package apart from its domain | Package of the domain the kernels compute |
+|  [02]   | `.metal` file mixing unrelated passes                            | One file per effect family                |
+|  [03]   | Layout struct declared in MSL and again in C++                   | One C layout header both include          |
 
 ## [09]-[C_ABI]
 
 C headers declare the interface used by foreign bindings:
-- Keep every declaration visible to a C reader valid in C. An Objective-C header can also end in `.h`. Keep it outside the C interface or make its Objective-C declarations visible only in that language
+- Keep every declaration a C reader sees valid in C. Name an SDK object's type under `__OBJC__` and give other readers the pointer
+- Libraries open on the queue or session their caller owns, and share one status, error and pacing record
 - Decode ownership, extents, and tags at the entry. Reuse value records shared across readers
 - Derive status and error detail from one outcome. Document which statuses supply a caller-owned error and how callers release it
-- For a dynamically acquired function table, declare the operations once and derive the prototypes and fields together. Match the expected interface digest in the resolver before a caller reads the table
+- Function tables a host loads derive prototypes and fields from one operation list, and the resolver compares the interface digest once
 - Keep the loaded image alive through the last native call, asynchronous completion and resource release
 
 | [INDEX] | [SMELL]                                                         | [REBUILD]                                |
@@ -180,45 +179,71 @@ C headers declare the interface used by foreign bindings:
 |  [01]   | C++ in a public C header (namespaces, templates, `std::` types) | `.hpp` beside it, the C header keeping C |
 |  [02]   | C entry holding domain logic                                    | C++ core the entry calls                 |
 |  [03]   | Raw ownership or tags repeated through C++ cores                | Decoded values from the C entry          |
-|  [04]   | Status and error detail classified independently               | One outcome with cause and context       |
+|  [04]   | Status and error detail classified independently                | One outcome with cause and context       |
 
-## [10]-[NAMES]
+## [10]-[IMPORTS]
 
-Names derive from the path, `<library>` being an installed package's name after `<prefix>-` with `_` for `-`, and `<Library>` its form in each name's casing:
+Swift and .NET read the C declaration, so ownership, bounds, nullability and enum meaning go on it:
+- Count elements with `__counted_by` and bytes with `__sized_by`, and mark `__noescape` a borrow the callee finishes before it returns
+- Accept a null address for an empty buffer, as an empty `Span` can have no address
+- Give unrelated handles distinct incomplete struct tags. Handles imported as a class mark unsafe use, and their release stays with the owner
+- Close an enum on its declaration with `__attribute__((enum_extensibility(closed)))` when its producer guarantees every case. Preserve unknown values of any other
+- Function pointers in a table can lose the bounds and ownership the importer derives from a declaration
+- Place an operation on its receiver with `swift_name` where every reader accepts the attribute, and in `<Module>.apinotes` elsewhere
 
-| [INDEX] | [NAME]                            | [FORM]                                                                                |
-| :-----: | :-------------------------------- | :------------------------------------------------------------------------------------ |
-|  [01]   | Category                          | Field term in kebab case, one across languages, `_` for `-` in namespaces and modules |
-|  [02]   | Package, domain folder            | Field noun in `snake_case`, no parent's word                                          |
-|  [03]   | File                              | Concept it holds in `snake_case`, other than its folder's name                        |
-|  [04]   | Installed project, primary target | `<prefix>-<package>`, unique across Nx projects of every language                     |
-|  [05]   | Component project, primary target | `<prefix>-<category>-<package>`                                                       |
-|  [06]   | Composing project, shared library | `<prefix>-<category>`                                                                 |
-|  [07]   | Second target                     | `<primary target>-<part>`, the part naming what its reader links it for               |
-|  [08]   | Imported target                   | `<project>::<target>`                                                                 |
-|  [09]   | Namespace                         | `<category>::<package>`                                                               |
-|  [10]   | Named module, partition           | `<category>.<package>`, `:<concept>`                                                  |
-|  [11]   | Clang module, API notes           | `<Library>Layout` for shader layouts, `<Library>` otherwise, `<Module>.apinotes`      |
-|  [12]   | Package-wide error type           | `<Library>_error` in `errors.hpp`, a case per cause a caller handles apart            |
-|  [13]   | MSL function a host finds by name | `<package>_<name>`                                                                    |
+```yaml
+Name: Geometry
+Functions:
+    - { Name: pixel_extent_scaled, SwiftName: 'pixel_extent.scaled(self:by:)' }
+```
+
+- `self:` marks the receiver, and the linker still resolves the C name
+- Spell each `Name` as the header does, as notes matching no declaration pass silently. Put `Fields` under their tag
+- Read the imported interface before listing `Enumerators`, as a common prefix can disappear on import
+- `Where.Parameters` selects an overloaded C++ declaration by its parameter types
+
+## [11]-[NAMES]
+
+Names derive from the path, `<library>` being the package folder's name, or the category's for a composing package, and `<Library>` its form in each name's casing:
+
+| [INDEX] | [NAME]                                 | [FORM]                                                                                |
+| :-----: | :------------------------------------- | :------------------------------------------------------------------------------------ |
+|  [01]   | Category                               | Field term in kebab case, one across languages, `_` for `-` in namespaces and modules |
+|  [02]   | Package, domain folder                 | Field noun in `snake_case`, no parent's word                                          |
+|  [03]   | File                                   | Concept it holds in `snake_case`, other than its folder's name                        |
+|  [04]   | Installed project, primary target      | `<prefix>-<package>`, unique across Nx projects of every language                     |
+|  [05]   | Composing project, shared library      | `<prefix>-<category>`                                                                 |
+|  [06]   | Second target                          | `<primary target>-<part>` (`-abi`), never a kind of file                              |
+|  [07]   | Imported target                        | `<project>::<target>`                                                                 |
+|  [08]   | Namespace                              | `<category>::<package>`, `<host>::<subject>` in a host package                        |
+|  [09]   | Clang module, API notes                | `<Library>Layout` for shader layouts, `<Library>` otherwise, `<Module>.apinotes`      |
+|  [10]   | Package-wide error type                | `<Library>_error` in `errors.hpp`, a case per cause a caller handles apart            |
+|  [11]   | C record, enum, entry, MSL entry point | `<package word>_<name>`, never a mechanism (`metal_`, `shader_`)                      |
 
 - `<prefix>` is the owner's identity in CMake package and target names
-- MSL functions a host finds by name open with the package word, as one `.metallib` links the kernels of every package it compiles
+- Package words are singular nouns (`vector_resolve`, `material_light`). Unprefixed names meet a caller's own, in C and in one `.metallib`
+- Packages publish one Clang module, named for the package whichever of its targets holds the map
 - Composing package folders name the concept they hold (the library's session and lifecycle), as a folder named for the category repeats it
-- Use [Naming](../Naming.md) for identifier casing and exported C names
+- Types a C reader sees are `snake_case` (`material_kiln`), and types C++ or shaders alone read are `Leading_upper` (`Surface_state`)
+- Template parameters are `PascalCase` and macros `UPPER_CASE`. Types take no `_t` suffix, as POSIX reserves it
+- C enumerators open with their enum's name (`rhino_status_done`), and C functions that act end on a verb (`rhino_gumball_frame_read`)
+- Flag enums end on `_flags` with `__attribute__((flag_enum))`, which binds as `[Flags]` in C# and an option set in Swift
+- Objective-C classes and protocols open with 3 or more capitals. SDK names and overrides keep their spelling
+- Use [Naming](../Naming.md) for the casing every language shares
 
-| [INDEX] | [SMELL]                                                                        | [REBUILD]                                      |
-| :-----: | :----------------------------------------------------------------------------- | :--------------------------------------------- |
-|  [01]   | Repository word in a folder, file, or MSL function                             | Concept name                                  |
-|  [02]   | Package-wide cause named only `Error` or `Status`                                | `<Library>_error`                              |
+| [INDEX] | [SMELL]                                                           | [REBUILD]            |
+| :-----: | :---------------------------------------------------------------- | :------------------- |
+|  [01]   | Repository word in a folder, file, or MSL function                | Concept name         |
+|  [02]   | Package-wide cause named only `Error` or `Status`                 | `<Library>_error`    |
+|  [03]   | Target naming a kind of file (`-shaders`, `-layouts`, `-headers`) | `<prefix>-<package>` |
 
-## [11]-[ENFORCEMENT]
+## [12]-[ENFORCEMENT]
 
 | [INDEX] | [CHECK]                             | [REFUSES]                                             | [SOURCE]                   |
 | :-----: | :---------------------------------- | :---------------------------------------------------- | :------------------------- |
 |  [01]   | `CMAKE_LINK_LIBRARIES_ONLY_TARGETS` | Link items naming a library in place of a target      | Root `CMakeLists.txt`      |
 |  [02]   | Header units                        | Headers failing alone, C++ in `.h` files              | `package.cmake` lint trees |
-|  [03]   | Package consumer suite              | Mach-O exports differing from C declarations         | `exports.cmake`            |
+|  [03]   | Package consumer suite              | Mach-O exports differing from C declarations          | `exports.cmake`            |
 |  [04]   | `misc-include-cleaner`              | Unused includes, names reached through another header | `.clang-tidy`              |
 |  [05]   | `misc-header-include-cycle`         | Include cycles                                        | `.clang-tidy`              |
 |  [06]   | `misc-use-internal-linkage`         | External linkage on declarations no header declares   | `.clang-tidy`              |

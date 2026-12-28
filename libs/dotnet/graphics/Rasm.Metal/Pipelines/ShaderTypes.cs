@@ -2,14 +2,19 @@ using System.Drawing;
 using System.Numerics;
 using MetalFX;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Effects;
-using Rasm.Imaging.Filtering;
-using Rasm.Imaging.Grade;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Film;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
+using Rasm.Imaging.Painting;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
-using Rasm.Imaging.Tone;
+using Rasm.Imaging.Reconstruction;
+using Rasm.Imaging.Video;
 using Rasm.Imaging.Warping;
 using Riok.Mapperly.Abstractions;
 using TinyEXR;
@@ -54,10 +59,7 @@ public static partial class ShaderTypes {
             instant: film_stock_code.instant, colorPaper: film_stock_code.color_paper, silverPaper: film_stock_code.silver_paper, scanner: film_stock_code.scanner);
 
     internal static film_mark_code Code(this FilmMarkShape item)
-        => item.Map(stroke: film_mark_code.stroke, particle: film_mark_code.particle, fiber: film_mark_code.fiber, mold: film_mark_code.mold, water: film_mark_code.water,
-            path: film_mark_code.path);
-
-    internal static film_place_code Code(this FilmPlace item) => item.Map(strip: film_place_code.strip, gate: film_place_code.gate);
+        => item.Map(stroke: film_mark_code.stroke, particle: film_mark_code.particle, fiber: film_mark_code.fiber, mold: film_mark_code.mold, water: film_mark_code.water);
 
     internal static Channel_source_code Code(this ChannelSource item) => (Channel_source_code)item.Key;
 
@@ -189,7 +191,7 @@ public static partial class ShaderTypes {
                 header with { kind = shading_camera_projection.panini, panini = new Vector2(shape.Distance, shape.Compression) }, (float)shape.Field.Radians, shape.Extent.Width),
         };
 
-    internal static metal_varying_parameters Parameters(this VaryingNumber number, Func<PixelPass, metal_table_texture> bind)
+    internal static metal_varying_parameters Parameters(this VaryingNumber number, Func<Picture, metal_table_texture> bind)
         => new() { coverage = number.Coverage.Map(bind).IfNone(default(metal_table_texture)), value = number.Value, least = number.Least };
 
     public static shading_camera_pose Parameters(this Camera camera) => new() { view_to_world = camera.ViewToWorld, lens = camera.Lens.Parameters() };
@@ -215,9 +217,6 @@ public static partial class ShaderTypes {
 
     [MapEnum(EnumMappingStrategy.ByName)]
     internal static partial MTLFXSpatialScalerColorProcessingMode Code(this UpscaleColorMode value);
-
-    [MapEnum(EnumMappingStrategy.ByName, IgnoreCase = true)]
-    internal static partial metal_denoise_quality Code(this DenoiseQuality value);
 
     public static partial metal_seed_parameters Parameters(this HashSeed source);
 
@@ -253,6 +252,8 @@ public static partial class ShaderTypes {
     [MapProperty(nameof(Finishing.Antialiasing.Search), nameof(Antialias.search), Use = nameof(UnsignedCount))]
     internal static partial Antialias Parameters(this Finishing.Antialiasing source, uint encoded);
 
+    internal static partial Light_leak Parameters(this LightLeak source, Vector3 color, float angle, float time, float exposure);
+
     internal static partial Tone_curve_segmented_parameters Parameters(this ToneCurveShape.Segmented source, Tone_curve_parameters tone_curve);
 
     internal static partial Bright_pass_parameters Parameters(this PositionalOperation.BrightPass source);
@@ -278,11 +279,11 @@ public static partial class ShaderTypes {
 
     internal static partial Foreground_estimate Parameters(this ImageFilter.Foreground source, uint refined);
 
-    internal static partial Mosaic_finish Finish(this ProceduralField.MosaicCells source);
+    internal static partial Mosaic_finish Finish(this Tiling.MosaicCells source);
 
-    internal static partial Mosaic_finish Finish(this ProceduralField.MosaicSites source);
+    internal static partial Mosaic_finish Finish(this Tiling.MosaicSites source);
 
-    internal static metal_distribution_parameters Parameters(this Distribution source, Func<PixelPass, metal_table_texture> bind)
+    internal static metal_distribution_parameters Parameters(this Distribution source, Func<Picture, metal_table_texture> bind)
         => source switch {
             Distribution.Fixed => new metal_distribution_parameters { law = metal_distribution_code.@fixed },
             Distribution.Uniform => new metal_distribution_parameters { law = metal_distribution_code.uniform },
@@ -293,7 +294,7 @@ public static partial class ShaderTypes {
             Distribution.Poisson { Mean: var mean } => new metal_distribution_parameters { law = metal_distribution_code.poisson, location = mean },
             Distribution.MarshallPalmer(var rainfall, var unit) => new metal_distribution_parameters { law = metal_distribution_code.marshall_palmer, location = rainfall, spread = unit },
             Distribution.Tabulated { Shares: var rows } => new metal_distribution_parameters {
-                law = metal_distribution_code.tabulated, table = bind(PixelPass.Table([.. rows.Map(static row => new Vector4(row, 0f, 0f))]).ThrowIfFail()),
+                law = metal_distribution_code.tabulated, table = bind(Picture.Table([.. rows.Map(static row => new Vector4(row, 0f, 0f))]).ThrowIfFail()),
             },
         } with { least = source.Least, most = source.Most.IfNone(float.PositiveInfinity) };
 
@@ -302,7 +303,7 @@ public static partial class ShaderTypes {
     [MapProperty(nameof(ClusterShape.KnotCount), nameof(metal_cluster_parameters.knot_count), Use = nameof(UnsignedCount))]
     private static partial metal_cluster_parameters Parameters(this ClusterShape source);
 
-    internal static metal_scatter_parameters Parameters(this PointScatter source, Func<PixelPass, metal_table_texture> bind) {
+    internal static metal_scatter_parameters Parameters(this PointScatter source, Func<Picture, metal_table_texture> bind) {
         Scatter places = source.Places;
         return new() {
             density = source.Density.Parameters(bind), size = source.Size.Parameters(bind), gain = source.Gain.Parameters(bind), attractor = source.Attractor.Parameters(bind),
@@ -318,7 +319,7 @@ public static partial class ShaderTypes {
         };
     }
 
-    internal static metal_population_parameters Parameters(this PointPopulation source, Func<PixelPass, metal_table_texture> bind)
+    internal static metal_population_parameters Parameters(this PointPopulation source, Func<Picture, metal_table_texture> bind)
         => source.Clusters.Fold(new metal_population_parameters { elements = source.Elements.Parameters(bind) },
             (held, clusters) => held with { clusters = clusters.Places.Parameters(bind), cluster = clusters.Shape.Parameters() });
 
@@ -344,17 +345,14 @@ public static partial class ShaderTypes {
 
     internal static partial Reference_scene Parameters(this ReferenceLighting source);
 
-    internal static partial Pose_shake_parameters Parameters(this PoseShake source);
+    internal static partial Pose_shake_parameters Parameters(this Shake source, metal_seed_parameters seed);
 
-    internal static partial Twirl_parameters Parameters(this Displacement.Twirl source);
+    internal static partial Twirl_parameters Parameters(this Twirl source);
 
-    internal static partial Bulge_parameters Parameters(this Displacement.Bulge source);
+    internal static partial Bulge_parameters Parameters(this Bulge source);
 
-    internal static partial Brush_stroke Parameters(this Displacement.Brush source);
-
-    internal static partial Edge_curl Parameters(this Displacement.EdgeCurl source);
-
-    internal static partial Kaleidoscope_parameters Parameters(this Displacement.Kaleidoscope source);
+    [MapProperty(nameof(Kaleidoscope.Mirrors), nameof(Kaleidoscope_parameters.count))]
+    internal static partial Kaleidoscope_parameters Parameters(this Kaleidoscope source);
 
     internal static partial Lines_parameters Parameters(this ImageFilter.Lines source, metal_varying_parameters width);
 
@@ -365,6 +363,14 @@ public static partial class ShaderTypes {
     private static float Radians(Angle value) => (float)value.Radians;
 
     // --- [FILM]
+
+    internal static partial Film_marks Parameters(this FilmMarks source, film_place_code place, Vector2 position, uint frame, metal_seed_parameters seed);
+
+    internal static partial Film_damage Parameters(
+        this FilmWear source, Film_format format, metal_grid_origin origin, Vector2 frame, float pitch, uint index, metal_seed_parameters seed, uint populations);
+
+    internal static partial Film_gate Parameters(
+        this FilmGate source, Film_format format, metal_grid_origin origin, Vector2 frame, Vector2 weave, float phase, uint index, metal_seed_parameters seed);
 
     internal static metal_working_gamut Parameters(this Gamut gamut)
         => new() { to_xyz = gamut.ToXyz.Packed(), from_xyz = Matrix4x4.Invert(gamut.ToXyz, out Matrix4x4 back) ? back.Packed() : default };

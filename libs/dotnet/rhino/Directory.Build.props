@@ -7,24 +7,22 @@
         <RhinoHost>true</RhinoHost>
     </PropertyGroup>
 
-    <PropertyGroup Label="Native Interface">
-        <RhinoInterface>$(NativeIncludeRoot)rhino/</RhinoInterface>
-        <RhinoInterfaceLibrary>rasm-rhino</RhinoInterfaceLibrary>
-    </PropertyGroup>
-
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
+    <ItemDefinitionGroup Label="Projects">
+        <ProjectReference PrivateAssets="none" /> <!-- The shell generator reaches a plug-in through whichever package its author installs -->
+    </ItemDefinitionGroup>
+
     <ItemDefinitionGroup Label="Native Interface">
-        <BindingHeader LibraryPath="$(RhinoInterfaceLibrary)" IncludeDirectory="$(NativeIncludeRoot)"
-            DigestEntry="rhino_interface_verify" LibraryScope="Process" />
+        <BindingHeader Access="Internal" LibraryPath="rasm-rhino" LibraryScope="Process" DigestEntry="rhino_interface_verify" />
         <BindingRemap DeclarationPrefix="rhino_" />
     </ItemDefinitionGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Native Interface">
-        <InterfaceHeader Include="$(RhinoInterface)**/*.h" />
-        <BindingRemap Include="Vector2d;Interval;Line;Plane;Circle;Arc;Ellipse;Sphere;Cylinder;BoundingBox;ComponentIndex" />
+        <InterfaceHeader Include="$(NativeSources)**/*.h" Exclude="$(NativeSources)shading/**" />
+        <BindingRemap Include="Vector2d;Interval;Line;Plane;Circle;Arc;Sphere;Cylinder;BoundingBox;ComponentIndex" />
         <BindingRemap Include="Guid" Declaration="rhino_uuid" />
         <BindingRemap Include="Point3d" Declaration="rhino_point" />
         <BindingRemap Include="Vector3d" Declaration="rhino_vector" />

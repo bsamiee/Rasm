@@ -4,6 +4,7 @@ internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import SwiftUI
+internal import Vector
 internal import VectorLayout
 internal import simd
 
@@ -21,19 +22,40 @@ internal struct Resolution: Sendable {
 
     internal var label: String { "\(width)x\(height)" }
 
-    internal func output(pixelFormat: MTLPixelFormat = .rgba16Float) throws(RenderingError) -> any MTLTexture {
-        try makeTexture(device: Renderer.shared.device, width: width, height: height, pixelFormat: pixelFormat)
+    internal func output<Value>(_ texels: Texels<Value> = Texels<SIMD4<Float16>>.rgba16) throws(RenderingError) -> any MTLTexture {
+        let device = try Renderer.shared.device
+        do { return try device.output(texels, width, height) } catch { throw .unavailable(.texture(width: width, height: height)) }
     }
 
     internal func textures(on device: any MTLDevice, _ make: (any MTLDevice, Int, Int, UInt32) throws(RenderingError) -> any MTLTexture) throws(RenderingError) -> [any MTLTexture] {
         try (0...1).map { frame throws(RenderingError) in try make(device, width, height, frame) }
     }
 
-    internal func sources(on device: any MTLDevice, pixelFormat: MTLPixelFormat = .rgba16Float) throws(RenderingError) -> [any MTLTexture] {
-        try textures(on: device) { device, width, height, frame throws(RenderingError) in try naturalTexture(device: device, width: width, height: height, frame: frame, pixelFormat: pixelFormat) }
+    internal func sources(on device: any MTLDevice, of subject: Subject = .photograph) throws(RenderingError) -> [any MTLTexture] {
+        try textures(on: device) { device, width, height, frame throws(RenderingError) in try naturalTexture(device: device, width: width, height: height, frame: frame, of: subject) }
     }
 
-    internal func vectorScene(_ paths: [VectorPath]) -> VectorScene { VectorGeometry.buildScene(paths: paths, viewportWidth: UInt32(width), viewportHeight: UInt32(height)) }
+    internal func preparedSources(on device: any MTLDevice) async throws(RenderingError) -> [any MTLTexture] {
+        let sources = try sources(on: device)
+        try await prepareOnGPU(on: device, label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU(sources) }
+        return sources
+    }
+
+    internal func vectorScene(_ paths: [VectorPath]) -> VectorScene { VectorScene(paths: paths, width: UInt32(width), height: UInt32(height)) }
+}
+
+internal enum Subject: Sendable {
+    case photograph
+    case cutout
+    case gradient
+
+    fileprivate func shows(_ color: SIMD3<Float>, over ramp: SIMD3<Float>, at point: SIMD2<Float>, in extent: SIMD2<Float>, frame: UInt32) -> SIMD4<Float> {
+        switch self {
+        case .photograph: SIMD4(color, 1)
+        case .cutout: SIMD4(color, 1) * simd_clamp((frame.isMultiple(of: 2) ? 0.42 : 0.36) * extent.y - simd_distance(point, extent / 2) + 0.5, 0, 1)
+        case .gradient: SIMD4((ramp * 200).rounded(.down) / 200, 1)
+        }
+    }
 }
 
 internal struct DeterministicLCG: Sendable {
@@ -59,6 +81,10 @@ internal struct SharedSurfaces: Sendable {
     internal var device: any MTLDevice { output.device }
     internal var width: Int { output.width }
     internal var height: Int { output.height }
+
+    internal func depth() throws(RenderingError) -> FinishingEffect.Depth {
+        try FinishingEffect.Depth(texture: depthFloatTexture(device: device, width: width, height: height, frame: 0), discontinuity: 0.02)
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -97,28 +123,26 @@ private func sampledTexture<Value>(device: any MTLDevice, width: Int, height: In
     do { return try device.texture(texels, width, height, usage: .shaderRead, texel) } catch { throw .unavailable(.texture(width: width, height: height)) }
 }
 
-internal func naturalTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32, pixelFormat: MTLPixelFormat = .rgba16Float) throws(RenderingError) -> any MTLTexture {
+internal func naturalTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32, of subject: Subject = .photograph) throws(RenderingError) -> any MTLTexture {
     var lcg = DeterministicLCG(seed: workloadSeed ^ (frame &* 0x9E37_79B9) ^ UInt32(width &* 31 &+ height))
     let edges: [Float] = [0.65, 0.25]
-    func pixel(_ x: Int, _ y: Int) -> SIMD4<Float> {
-        let row = Float(y) / Float(height)
-        let col = Float(x) / Float(width)
+    let extent = SIMD2(Float(width), Float(height))
+    let isWarm = !frame.isMultiple(of: 2)
+    return try sampledTexture(device: device, width: width, height: height, texels: .rgba16) { x, y in
+        let point = SIMD2(Float(x), Float(y))
+        let place = point / extent
         let edge = edges[(y / 16 + x / 16) % edges.count]
-        let red = edge * (0.4 + 0.6 * col) + 0.2 * lcg.nextUnit()
-        let green = edge * (0.4 + 0.6 * row) + 0.2 * lcg.nextUnit()
-        let blue = 0.3 + 0.5 * (1 - col) + 0.2 * lcg.nextUnit()
-        return SIMD4(red, green, blue, 1)
-    }
-    return switch pixelFormat {
-    case .rgba32Float: try sampledTexture(device: device, width: width, height: height, texels: .rgba32, texel: pixel)
-    case .rgba16Float: try sampledTexture(device: device, width: width, height: height, texels: .rgba16) { x, y in SIMD4<Float16>(pixel(x, y)) }
-    default: throw .unmet(.pixelFormat(pixelFormat))
+        let grain = SIMD3(lcg.nextUnit(), lcg.nextUnit(), lcg.nextUnit())
+        let ramp = SIMD3(0.4 + 0.6 * place.x, 0.4 + 0.6 * place.y, 0.3 + 0.5 * (1 - place.x))
+        let color = ramp * SIMD3(edge, edge, 1) + 0.2 * grain
+        let texel = subject.shows(color, over: ramp, at: point, in: extent, frame: frame)
+        return SIMD4<Float16>(isWarm ? SIMD4(texel.z, texel.y, texel.x, texel.w) : texel)
     }
 }
 
-internal func sharedSurfaces(_ resolution: Resolution, pixelFormat: MTLPixelFormat = .rgba16Float) throws(RenderingError) -> SharedSurfaces {
-    let output = try resolution.output(pixelFormat: pixelFormat)
-    return try SharedSurfaces(natural: resolution.sources(on: output.device, pixelFormat: pixelFormat), output: output)
+internal func sharedSurfaces(_ resolution: Resolution, of subject: Subject = .photograph) throws(RenderingError) -> SharedSurfaces {
+    let output = try resolution.output()
+    return try SharedSurfaces(natural: resolution.sources(on: output.device, of: subject), output: output)
 }
 
 internal func depthFloatTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
@@ -340,6 +364,8 @@ internal func defaultVisualizationRamp() throws(RenderingError) -> Visualization
 
 // --- [VECTOR_PATHS]
 
+internal let vectorPathArea: Float = (0..<9).map { index in Float.pi * pow(24 + Float(index) * 18, 2) }.reduce(0) { total, area in total + area } / 9
+
 internal func vectorPaths(_ count: Int, resolution: Resolution, phase: Float = 0) -> [VectorPath] {
     (0..<count).map { index in
         let turn = Float(index) * 0.618_034 + phase
@@ -355,7 +381,7 @@ internal func vectorPaths(_ count: Int, resolution: Resolution, phase: Float = 0
             return .cubic(start, start + 0.552_284_8 * (end - center), end + 0.552_284_8 * (start - center), end)
         }
         return VectorPath(
-            segments: segments, fillColor: SIMD4(turn.truncatingRemainder(dividingBy: 1), 0.45, 1 - turn.truncatingRemainder(dividingBy: 1), 0.85),
+            subpaths: .connecting(segments), fillColor: SIMD4(turn.truncatingRemainder(dividingBy: 1), 0.45, 1 - turn.truncatingRemainder(dividingBy: 1), 0.85),
             fillRule: index.isMultiple(of: 3) ? .even_odd : .non_zero)
     }
 }

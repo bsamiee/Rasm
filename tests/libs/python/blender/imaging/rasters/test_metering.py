@@ -13,7 +13,7 @@ from rasm.rasters.analysis.scopes import Bands, Chromaticity, ChromaticProfile, 
 from rasm.rasters.color import colorimetry
 from rasm.rasters.color.processors import GRAY, REC709_SCENE, WorkingSpace
 from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.geometry.frames import Region
+from rasm.rasters.geometry.frames import Rectangle
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -65,7 +65,7 @@ def test_meter_trims_percentiles_weights_center_and_returns_nothing_on_zero_weig
 
     split = numpy.full((4, 4, 3), GRAY * 2.0, dtype=numpy.float32)
     split[:, :2] = GRAY / 2.0
-    readings = [settled(Meter(region=Region(left=left, right=right)).stops(ocio_config, split)).to_list() for left, right in ((0.0, 0.5), (0.5, 1.0))]
+    readings = [settled(Meter(region=Rectangle(left=left, right=right)).stops(ocio_config, split)).to_list() for left, right in ((0.0, 0.5), (0.5, 1.0))]
     assert readings == [[pytest.approx(1.0, abs=1e-4)], [pytest.approx(-1.0, abs=1e-4)]]
 
 

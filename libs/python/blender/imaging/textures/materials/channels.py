@@ -10,7 +10,7 @@ from typing import Literal, Self
 
 from expression import NOTHING, Option, Some
 
-from rasm.records.fields import words
+from rasm.records.names import words
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -34,6 +34,7 @@ class MapKind(IntEnum):
     ROUGHNESS_METALLIC_OCCLUSION = 14, ("roughness_metallic_occlusion", "rma")
     METALLIC_ROUGHNESS_OCCLUSION = 15, ("metallic_roughness_occlusion", "mra")
     MASK = 16, ("mask_map",)
+    OCCLUSION = 17, ("ambient_occlusion", "occlusion", "ao")
 
     aliases: tuple[str, ...]
     input: str
@@ -50,13 +51,13 @@ class MapKind(IntEnum):
         """Surface properties by zero-based channel index in a packed map."""
         match self:
             case MapKind.OCCLUSION_ROUGHNESS_METALLIC:
-                return {1: MapKind.ROUGHNESS, 2: MapKind.METALLIC}
+                return {0: MapKind.OCCLUSION, 1: MapKind.ROUGHNESS, 2: MapKind.METALLIC}
             case MapKind.ROUGHNESS_METALLIC_OCCLUSION:
-                return {0: MapKind.ROUGHNESS, 1: MapKind.METALLIC}
+                return {0: MapKind.ROUGHNESS, 1: MapKind.METALLIC, 2: MapKind.OCCLUSION}
             case MapKind.METALLIC_ROUGHNESS_OCCLUSION:
-                return {0: MapKind.METALLIC, 1: MapKind.ROUGHNESS}
+                return {0: MapKind.METALLIC, 1: MapKind.ROUGHNESS, 2: MapKind.OCCLUSION}
             case MapKind.MASK:
-                return {0: MapKind.METALLIC, 3: MapKind.GLOSS}
+                return {0: MapKind.METALLIC, 1: MapKind.OCCLUSION, 3: MapKind.GLOSS}
             case _:
                 return {}
 

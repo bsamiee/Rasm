@@ -12,11 +12,11 @@ from typing import override
 import msgspec
 import pytest
 
-from rasm.render_jobs.queues.files import QueueFiles, RunFile
+from rasm.render_jobs.queues.files import QueueFiles
 from rasm.render_jobs.queues.inventory import FixedCamera, Frames, Job, RenderQueue
 from rasm.render_jobs.queues.progress import FrameTime, Progress
 from rasm.render_jobs.workers.commands import HostCommands, RunCommand
-from rasm.render_jobs.workers.supervision import LocalMachine, Run
+from rasm.render_jobs.workers.supervision import Machine, Run
 from rasm.testing.outcomes import settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -72,30 +72,24 @@ def render_worker(host: HostCommands, worker_ready: Event) -> Callable[[str], Ho
 
 @pytest.fixture
 def frame_worker(render_worker: Callable[[str], HostCommands]) -> Callable[[str], HostCommands]:
-    """Supplies the same frame receipt operation to each scripted worker."""
+    """Supplies the same batch and delivery operation to each scripted worker."""
     source = """
-import base64
 from datetime import timedelta
 from itertools import islice
 from pathlib import Path
 import sys
 
-import msgspec
+from expression import Ok
 
-from rasm.records.stores import RecordFile
-from rasm.render_jobs.queues.files import RunFile
-from rasm.render_jobs.queues.progress import FrameTime, PROGRESS_DECODER
-from rasm.render_jobs.workers.supervision import Run
+from rasm.render_jobs.queues.inventory import Frames
+from rasm.render_jobs.workers.batches import Delivery, receive_batch
 from rasm.testing.outcomes import settled
 
 def render(limit=None):
-    run = msgspec.json.decode(base64.b64decode(sys.argv[-1]), type=Run)
-    records = RecordFile(path=Path(run.queue).with_name(f"{run.stem}{RunFile.PROGRESS}"), decoder=PROGRESS_DECODER)
-    progress = settled(records.read())
-    steps = progress.awaiting(settled(run.inventory.read()))
-    pending = (FrameTime(job=job, frame=frame, elapsed=timedelta(seconds=1)) for job, frame in steps)
-    settled(records.written(msgspec.structs.replace(progress, marks=(*progress.marks, *islice(pending, limit)))))
-    return steps
+    batch = settled(receive_batch(Ok))
+    for frame in islice(batch.frames, limit):
+        Delivery(frames=Frames(start=frame, end=frame, step=1), elapsed=timedelta(seconds=1)).report()
+    return batch
 """
     return lambda script: render_worker(f"{source}\n{script}")
 
@@ -115,7 +109,7 @@ def local_queue(tmp_path: Path, host: HostCommands, make_job: partial[Job]) -> R
 @pytest.fixture
 def local_run(local_queue: RenderQueue, host: HostCommands) -> Run:
     """Selects one local attempt against the persisted queue."""
-    return Run(queue=str(host.files.path(local_queue.stem, RunFile.QUEUE)), target=LocalMachine(retries=0))
+    return Run(queue=str(host.files.inventory(local_queue.stem).path), target=Machine(retries=0))
 
 
 @pytest.fixture

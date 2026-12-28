@@ -6,15 +6,16 @@ using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using NodaTime;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
@@ -109,13 +110,13 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
         DeliverySession live = s_sessions.GetOrCreateValue(doc);
         IO<Unit> demand = from shown in session.Read
                           let page = shown.Filter(static view => !view.Hidden && view.Panel != PanelState.Closed && view.Panel != PanelState.Collapsed
-                              && (view.Tool == DarkroomInterface.Files || view.Tool == DarkroomInterface.Views)).Map(static view => view.Tool)
+                              && (view.Tool == PanelInterface.Files || view.Tool == PanelInterface.Views)).Map(static view => view.Tool)
                           from prior in live.Preview.ValueIO
                           from changed in live.Preview.SwapMaybeIO(state => Conversions.Present(state.Page != page,
                               state with { Page = page, Pending = None }))
                           let moved = changed.Page != prior.Page
                           from cancelled in when(moved, live.Requests.Post(unit)).As()
-                          from history in when(moved && page == Some(DarkroomInterface.Files), live.FolderRequests.Post(unit)).As()
+                          from history in when(moved && page == Some(PanelInterface.Files), live.FolderRequests.Post(unit)).As()
                           select unit;
         Ref<Option<Owned<ForkIO<Unit>>>> work = Ref(Option<Owned<ForkIO<Unit>>>.None);
         return from worker in Scopes.Forked(live.Requests.Source.ReduceIO(unit, (_, _) =>
@@ -140,30 +141,30 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
         && current.Files.Count == plan.Files.Count && current.Files.Zip(plan.Files).ForAll(static pair => pair.First.Receipt.IsSome
             && pair.First.Destination == pair.Second.Destination && pair.First.Identity == pair.Second.Identity));
 
-    internal static IO<DarkroomState> Displayed(DarkroomState room) {
-        DeliverySession live = s_sessions.GetOrCreateValue(room.Document);
+    internal static IO<Workspace> Displayed(Workspace workspace) {
+        DeliverySession live = s_sessions.GetOrCreateValue(workspace.Document);
         return from context in live.Preview.ValueIO
-               let demanded = context.Page.Exists(page => page == DarkroomInterface.Files || room.MorningWall)
-               from current in (demanded, room.Delivery.Active.IsSome) switch {
+               let demanded = context.Page.Exists(page => page == PanelInterface.Files || workspace.MorningWall)
+               from current in (demanded, workspace.Delivery.Active.IsSome) switch {
                    (false, _) =>
                        from cleared in live.Preview.SwapMaybeIO(state => Conversions.Present(
                            state.Page == context.Page && state.Pending == context.Pending && state.Pending.IsSome, state with { Pending = None }))
                        from stopped in when(context.Pending.IsSome && cleared.Pending.IsNone, live.Requests.Post(unit)).As()
-                       select room with { Delivery = Idle },
-                   (true, true) => IO.pure(room with {
-                       Delivery = context.Page == Some(DarkroomInterface.Files)
-                           || room.Delivery.Plan.Exists(plan => plan.Run.IsSome && plan.Run == room.Run.Work.Map(static work => work.Id)) ? room.Delivery : Idle,
+                       select workspace with { Delivery = Idle },
+                   (true, true) => IO.pure(workspace with {
+                       Delivery = context.Page == Some(PanelInterface.Files)
+                           || workspace.Delivery.Plan.Exists(plan => plan.Run.IsSome && plan.Run == workspace.Run.Work.Map(static work => work.Id)) ? workspace.Delivery : Idle,
                    }),
-                   (true, false) => from selection in IO.lift(() => DeliveryPlan.Selection.Of(room))
-                                    from host in DeliveryPlan.Host.Read(room.Document, selection.UsesActiveCamera)
-                                    let request = Request.Of(selection, host, room.Delivery.Revision)
+                   (true, false) => from selection in IO.lift(() => DeliveryPlan.Selection.Of(workspace))
+                                    from host in DeliveryPlan.Host.Read(workspace.Document, selection.UsesActiveCamera)
+                                    let request = Request.Of(selection, host, workspace.Delivery.Revision)
                                     from changed in live.Preview.SwapMaybeIO(state => Conversions.Present(state.Page == context.Page
                                         && !state.Pending.Exists(quote => quote.Request == request), state with { Pending = Some(new Quote(request)) }))
                                     from sent in when(changed.Pending.Exists(quote => quote.Request == request) && context.Pending != changed.Pending,
                                         live.Requests.Post(unit)).As()
                                     from latest in live.Preview.ValueIO
                                     let quote = latest.Pending.Filter(held => held.Request == request).Bind(static held => held.Result)
-                                    select room with { Delivery = quote.IfNone(Idle) with { Recent = latest.Folders.IfNone([]) } },
+                                    select workspace with { Delivery = quote.IfNone(Idle) with { Recent = latest.Folders.IfNone([]) } },
                }
                select current;
     }
@@ -192,7 +193,7 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
 
     private static IO<Unit> Folders(DeliverySession live)
         => from current in live.Preview.ValueIO
-           from refreshed in when(current.Page == Some(DarkroomInterface.Files) && current.Folders.IsNone,
+           from refreshed in when(current.Page == Some(PanelInterface.Files) && current.Folders.IsNone,
                from found in DeliveryReceipt.Folders
                    | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled),
                        static error => IO.lift(() => Session.Failed(error)).Map(Seq<FolderPath>()))
@@ -205,7 +206,7 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
     public static IO<Unit> Deliver(RhinoDoc doc, DeliveryPlan plan)
         => from queue in RenderQueue.Read(doc)
            from source in plan.Run.Traverse(id => QueueRun.Reading.State(doc).Read.Bind(run => IO.lift(run.Work.Filter(work => work.Id == id)
-               .ToFin(Fault.Of(DarkroomReason.Missing, id)).Map(static work => work.Data.Entries)))).As()
+               .ToFin(Fault.Of(FinishingReason.Missing, id)).Map(static work => work.Data.Entries)))).As()
            from current in LookLibrary.ReadWithGrade(doc)
            from valid in DeliveryPlan.Verify(doc, plan, queue with { Entries = source.IfNone(queue.Entries) }, current.Looks, current.Grade.ActiveLook, current.Grade.Stack)
            from final in Publish(doc, plan)
@@ -213,16 +214,16 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
            select unit;
 
     internal static IO<Unit> Reported(RhinoDoc doc, DeliveryPlan final)
-        => from shown in DarkroomPanel.Interface.Show(doc)
-           from told in shown.Session.Tell(new Toast(DarkroomWords.Write(LocalText.Culture, "Files.WroteToast",
+        => from shown in FinishingPanel.Interface.Show(doc)
+           from told in shown.Session.Tell(new Toast(Wording.Write(LocalText.Culture, "Files.WroteToast",
                ("count", final.Files.Count), ("folder", final.Folder.To()))) {
-               Action = Some((DarkroomWords.Write(LocalText.Culture, "Files.ShowInFinder"),
+               Action = Some((Wording.Write(LocalText.Culture, "Files.ShowInFinder"),
                    FileViewer.Reveal(final.Files.Map(static file => file.Destination)))),
            })
            select unit;
 
     internal static IO<DeliveryPlan> Publish(RhinoDoc doc, DeliveryPlan plan, Option<Func<FilePath, long, IO<Unit>>> onWritten = default)
-        => (from valid in IO.lift(Fault.Unless(!plan.Files.IsEmpty, DarkroomReason.NoActiveEntries, plan.Folder))
+        => (from valid in IO.lift(Fault.Unless(!plan.Files.IsEmpty, FinishingReason.NoActiveEntries, plan.Folder))
             from gate in IO.lift(() => s_sessions.GetOrCreateValue(doc).Gate)
             from permit in Scopes.Acquired(IO.liftVAsync(env => gate.Writer.WriteAsync(unit, env.Token).ToUnit()),
                 _ => IO.lift(() => ignore(gate.Reader.TryRead(out _))))
@@ -277,10 +278,10 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
         IO<(DeliveryReceipt Progress, Seq<Error> Failures)> Printed((DeliveryReceipt Progress, Seq<Error> Failures) state,
             KeptGeneration frame, Seq<PlannedFile.Print> prints)
             => (from found in Scopes.Acquired(KeptFrames.Find(doc, frame, KeptSize.Print))
-                from graded in IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, frame)))
-                from print in IO.lift(graded.Print)
+                from graded in IO.lift(found.ToFin(Fault.Of(FinishingReason.Missing, frame)))
+                from print in IO.lift(graded.Rendered)
                 from saved in prints.FoldM(state, (progress, file) => Write(progress, file.Destination, IO.lift(plan.Grade(file).Bind(grade =>
-                    file.Output.Source(print with { Time = print.Time || file.LegacyTime }, grade, file.PrintDensity, file.PrintUnit)))))
+                    file.Output.Source(print with { Time = print.Time || file.LegacyTime }, grade, file.Resolution)))))
                 select saved).Bracket()
                | @catch(Recoverable, error => Failed(state, prints.Map(static file => file.Destination), error));
 

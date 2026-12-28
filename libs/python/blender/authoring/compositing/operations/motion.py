@@ -14,10 +14,10 @@ from rasm.compositing.color.transforms import with_alpha
 from rasm.compositing.effects.inputs import CompositorOwner, DerivedInputs, entry_values
 from rasm.compositing.operations.coordinates import dimensions
 from rasm.datablocks.animation import curves
-from rasm.datablocks.animation.curves import Animation, Keys
-from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.animation.curves import Animation, Keyframes
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import id_path, RnaPath, Struct
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import BpyStruct, path_from_id
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.expressions.terms import Expr, math, Scalar, vector, xyz
 from rasm.nodes.interfaces.declarations import InterfacePanel
@@ -25,8 +25,8 @@ from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.records import item_key
 from rasm.rasters.sampling.noise import SEED_BOUND
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
-from rasm.records.fields import Count, NonNegative
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Count, Identifier, NonNegative
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -76,7 +76,7 @@ class Shutter(msgspec.Struct, frozen=True, kw_only=True):
         return cls(length=scene.render.motion_blur_shutter, opening=OPENINGS[scene.render.motion_blur_position])
 
     @property
-    def values(self) -> dict[Key, Value]:
+    def values(self) -> dict[Identifier, Value]:
         """Shutter input values by socket key."""
         return {LENGTH.key: self.length, OPENING.key: self.opening}
 
@@ -92,45 +92,43 @@ class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
         return (*SHUTTER, *(msgspec.structs.replace(socket, key=self.key(side, socket.key), hide_in_modifier=True) for side in range(2) for socket in self.sockets))
 
     @staticmethod
-    def key(side: int, key: Key) -> Key:
+    def key(side: int, key: Identifier) -> Identifier:
         """Pose input key of a socket at one shutter endpoint."""
         return item_key("pose", side, key)
 
-    def posed(self, identity: Identity, scene: bpy.types.Scene, entry: CompositorOwner) -> Outcome[dict[Key, Value]]:
+    def posed(self, identity: Identity, scene: bpy.types.Scene, entry: CompositorOwner) -> Outcome[dict[Identifier, Value]]:
         """Returns the scene shutter with both endpoint poses held at the entry's input values."""
         return entry_values(identity, entry, (socket.key for socket in self.sockets), lambda _key, val: Ok(val)).map(
             lambda values: {**Shutter.of(scene).values, **{self.key(side, key): val for side in range(2) for key, val in values.items()}}
         )
 
-    def keyed(self, identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[Animation[Keys], ...]]:
+    def keyed(self, identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[Animation[Keyframes], ...]]:
         """Keys every pose component at its socket channel sampled at both fractional shutter endpoints of every rendered frame."""
         frames = tuple(map(float, range(scene.frame_start, scene.frame_end + 1)))
-        lengths = curves.sampled(scene.render, ("motion_blur_shutter",), frames)
+        lengths = curves.sample(scene.render, ("motion_blur_shutter",), frames)
         opening = Shutter.of(scene).opening
 
-        def baked(sampled_lengths: tuple[float, ...], keys: InterfaceKeys) -> Outcome[tuple[Animation[Keys], ...]]:
+        def baked(sampled_lengths: tuple[float, ...], keys: InterfaceKeys) -> Outcome[tuple[Animation[Keyframes], ...]]:
             moments = tuple(tuple(frame + (opening + side) * length for frame, length in zip(frames, sampled_lengths)) for side in range(2))
             sources = {socket.key: keys.bound(entry, socket.key) for socket in self.sockets}
 
-            def sampled(source: Struct, target: RnaPath, side: int) -> Outcome[tuple[Animation[Keys], ...]]:
+            def sampled(source: BpyStruct, target: RnaPath, side: int) -> Outcome[tuple[Animation[Keyframes], ...]]:
                 sizes = Descriptor.dimensions(source.bl_rna.properties["value"])
                 members: tuple[RnaPath, ...] = tuple(("value", index) for index in range(sizes[0])) if sizes else (("value",),)
                 return accumulated(
-                    curves.sampled(source, member, moments[side]).map(lambda values: Animation(path=(*target, *member), source=Keys(points=tuple(zip(frames, values, strict=True)))))
+                    curves.sample(source, member, moments[side]).map(lambda values: Animation(path=(*target, *member), source=Keyframes(points=tuple(zip(frames, values, strict=True)))))
                     for member in members
                 )
 
             return accumulated(
-                joined(
-                    lambda source, path: sampled(source, path, side),
-                    sources[socket.key],
-                    keys.bound(entry, self.key(side, socket.key)).bind(lambda target: id_path(target).to_result_with(lambda: Fault.of(Reason.ABSENT, target, member="value"))),
-                )
+                combined(
+                    sources[socket.key], keys.bound(entry, self.key(side, socket.key)).bind(lambda target: path_from_id(target).to_result_with(lambda: Fault.of(Reason.ABSENT, target, member="value")))
+                ).bind(lambda source, path: sampled(source, path, side))
                 for socket in self.sockets
                 for side in range(2)
             ).map(lambda channels: tuple(channel for held in channels for channel in held))
 
-        return joined(baked, lengths, InterfaceKeys.of_owner(entry, identity.manifest.id)) if self.sockets else lengths.map(lambda _: ())
+        return combined(lengths, InterfaceKeys.of_owner(entry, identity.manifest.id)).bind(baked) if self.sockets else lengths.map(lambda _: ())
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

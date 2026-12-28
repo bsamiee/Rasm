@@ -5,7 +5,7 @@
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Rhino documents, files, sessions, and edits as typed effects</Description>
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <InterfaceLibrary>rasm-rhino</InterfaceLibrary>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -13,14 +13,12 @@
     <ItemGroup Label="Packages">
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
-        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="QuikGraph" />
-        <PackageReference Include="RhinoCommon" />
         <PackageReference Include="SuperLinq" />
         <PackageReference Include="System.IO.Hashing" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
@@ -31,16 +29,16 @@
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
-        <ProjectReference Include="../../drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
+        <ProjectReference Include="../../graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
+        <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
-        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <NativeLibrary Include="$(RhinoInterfaceLibrary)" />
-        <BindingHeader Include="$(RhinoInterface)document/*.h;$(RhinoInterface)events/*.h;$(RhinoInterface)session/interface.h;$(RhinoInterface)session/library.h"
+        <BindingHeader Include="$(NativeSources)document/*.h;$(NativeSources)events/*.h;$(NativeSources)session.h"
             MethodClassName="DocumentNative" />
-        <BindingHeader Include="$(RhinoInterface)values/*.h" MethodClassName="NativeValues" Access="Public" LibraryPath="" />
+        <BindingHeader Include="$(NativeSources)*.h" Exclude="$(NativeSources)session.h" MethodClassName="NativeValues" Access="Public" LibraryPath="" />
     </ItemGroup>
 </Project>

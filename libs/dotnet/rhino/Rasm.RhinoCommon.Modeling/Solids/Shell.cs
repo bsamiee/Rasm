@@ -45,15 +45,19 @@ public closed record Shell : IOperation<Brep, ShellShapes> {
         public bool BothSides { get; init; }
 
         public bool Solid { get; init; } = true;
+
+        public bool Loose { get; init; }
     }
 
-    public IO<ShellShapes> Run(Conditions conditions, Brep brep)
-        => Calls.OnGeometry([brep], this switch {
+    public IO<ShellShapes> Run(Conditions conditions, Brep brep) => Operations.Abandonable(Seq(brep), held => Made(conditions.Tolerances, held[0]));
+
+    private IO<ShellShapes> Made(Tolerances tolerances, Brep brep)
+        => this switch {
             Hollow { Thickness: not (> 0d and < double.PositiveInfinity) } or Inset { Distance: not (> 0d and < double.PositiveInfinity) } =>
                 IO.fail<ShellShapes>(Fault.Of(RhinoReason.OutOfRange, this)),
             Offset { Distance: var distance, Solid: var solid, Extend: var extend, Shrink: var shrink } =>
                 (from answered in Scopes.Captured(() => (
-                    Offsets: Brep.CreateOffsetBrep(brep, distance, solid, extend, shrink, conditions.Tolerances.Absolute, out Brep[] blends, out Brep[] walls),
+                    Offsets: Brep.CreateOffsetBrep(brep, distance, solid, extend, shrink, tolerances.Absolute, out Brep[] blends, out Brep[] walls),
                     Blends: blends,
                     Walls: walls), static made => [.. made.Offsets ?? [], .. made.Blends ?? [], .. made.Walls ?? []])
                  from made in Calls.Many(() => answered.Offsets)
@@ -63,33 +67,27 @@ public closed record Shell : IOperation<Brep, ShellShapes> {
                  select new ShellShapes(offsets) {
                      Blends = blends,
                      Walls = walls,
-                     Findings = TopologyFindings(offsets, expectSolid: solid),
+                     Findings = Opened(tolerances, offsets, solid),
                  }).BracketFail(),
             Hollow { OpenFaces: var faces, Thickness: var thickness } =>
                 (from held in IO.lift(() => brep.Within(ComponentIndexType.BrepFace, faces))
-                 from manifold in IO.lift(() => Fault.Unless(brep.IsSolid && brep.IsManifold, RhinoReason.Mismatched, (brep.ObjectType, brep.IsSolid, brep.IsManifold)))
-                 from made in Scopes.Acquired(Calls.Many(() => Brep.CreateShell(brep, held, thickness, conditions.Tolerances.Absolute)))
+                 from manifold in IO.lift(() => brep.IsSolid && brep.IsManifold ? Fin.Succ(unit) : Fault.Of(RhinoReason.Mismatched, Opened(tolerances, [brep], solid: true)))
+                 from made in Scopes.Acquired(Calls.Many(() => Brep.CreateShell(brep, held, thickness, tolerances.Absolute)))
                  from oriented in made.MapM(BrepEdit.Outward)
-                 select new ShellShapes(oriented) { Findings = TopologyFindings(oriented, expectSolid: true) }).BracketFail(),
+                 select new ShellShapes(oriented) { Findings = Opened(tolerances, oriented, solid: true) }).BracketFail(),
             Inset { Faces: var faces, Distance: var distance } inset =>
                 (from held in IO.lift(() => brep.Within(ComponentIndexType.BrepFace, faces))
                  from made in Scopes.Acquired(Calls.Of(() => brep.InsetFaces(
-                     held, distance, inset.Group, inset.Loose, inset.IgnoreSeams, inset.CreaseCorners, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)))
+                     held, distance, inset.Group, inset.Loose, inset.IgnoreSeams, inset.CreaseCorners, tolerances.Absolute, tolerances.Angle)))
                  from oriented in brep.IsSolid ? BrepEdit.Outward(made) : IO.pure(made)
-                 select new ShellShapes(oriented) { Findings = TopologyFindings([oriented], expectSolid: brep.IsSolid) }).BracketFail(),
-            Thicken { Face: var face, Distance: var distance, BothSides: var both, Solid: var solid } =>
-                (from _ in IO.lift(() => brep.Within(ComponentIndexType.BrepFace, [face]))
-                 from made in Scopes.Acquired(Calls.Of(() => Brep.CreateFromOffsetFace(brep.Faces[face], distance, conditions.Tolerances.Absolute, both, solid)))
-                 from oriented in solid ? BrepEdit.Outward(made) : IO.pure(made)
-                 select new ShellShapes(oriented) { Findings = TopologyFindings([oriented], expectSolid: solid) }).BracketFail(),
-        });
+                 select new ShellShapes(oriented) { Findings = Opened(tolerances, [oriented], brep.IsSolid) }).BracketFail(),
+            Thicken { Face: var face, Distance: var distance, Solid: var solid } thicken =>
+                from held in IO.lift(() => brep.Within(ComponentIndexType.BrepFace, [face]))
+                from parts in Scopes.Acquired(Calls.Of(() => Brep.CreateFromOffsetFace(brep.Faces[face], distance, thicken.Loose ? 0d : tolerances.Absolute, thicken.BothSides, solid)))
+                    .Bind(BrepPartition.Disjoint.Parted).Bracket()
+                select new ShellShapes(parts.Values) { Findings = Opened(tolerances, parts.Values, solid) },
+        };
 
-    private static Seq<Finding> TopologyFindings(Seq<Brep> pieces, bool expectSolid) {
-        Seq<Point3d> naked = expectSolid
-            ? pieces.Bind(static brep => toSeq(brep.Edges).Filter(static edge => edge.Valence is EdgeAdjacency.Naked).Map(static edge => edge.PointAt(edge.Domain.Mid))).Strict()
-            : [];
-        Seq<Point3d> nonManifold = pieces
-            .Bind(static brep => toSeq(brep.Edges).Filter(static edge => edge.Valence is EdgeAdjacency.NonManifold).Map(static edge => edge.PointAt(edge.Domain.Mid))).Strict();
-        return Finding.Locations((DefectKind.NakedEdges, naked), (DefectKind.NonManifoldEdges, nonManifold));
-    }
+    private static Seq<Finding> Opened(Tolerances tolerances, Seq<Brep> pieces, bool solid)
+        => Diagnosis.Located(tolerances.Absolute, pieces, solid ? Seq(DefectKind.NakedEdges, DefectKind.NonManifoldEdges) : Seq(DefectKind.NonManifoldEdges));
 }

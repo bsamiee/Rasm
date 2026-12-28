@@ -12,10 +12,8 @@ using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Toolbar;
 using Grasshopper2.Undo;
-using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Objects;
-using Rasm.Grasshopper.Types;
+using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
@@ -31,8 +29,8 @@ internal interface IDefaultPin<out T> where T : notnull {
 internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, GrasshopperIO.ICustomIoId, IDeclaredParameter, IBakeAware
     where TMarker : IDefined<ObjectDefinition> where T : notnull {
     private static readonly ParameterDefinition<T> s_definition = (ParameterDefinition<T>)ObjectDeclaration<TMarker>.Definition;
-    private static readonly FrozenSet<string> s_modifierKeys = s_definition.Modifiers
-        .Map(static modifier => modifier.Key.ToString())
+    private static readonly FrozenSet<string> s_modifierKeys = (s_definition.Modifiers.Map(static modifier => modifier.Key) + s_definition.Settings.Map(static setting => setting.Port.Key))
+        .Map(static key => key.ToString())
         .ToFrozenSet(StringComparer.InvariantCultureIgnoreCase);
 
     private readonly ConditionalWeakTable<Tree<T>, StrongBox<BoundingBox>> _gripBounds = [];
@@ -41,7 +39,11 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     public ParameterHost(Nomen nomen, Access access) : base(nomen, access) => Initialize();
 
-    public ParameterHost(GrasshopperIO.IReader reader) : base(reader) => AttachDefinition();
+    public ParameterHost(GrasshopperIO.IReader reader) : base(reader) {
+        _ = AcceptedValues<T>.Renamed(reader, PersistentData).Iter(tree => PersistentData = tree);
+        ModifyNameAndInfo(info: s_definition.Label.Info);
+        AttachDefinition();
+    }
 
     private void Initialize() {
         _ = s_definition.Initial.Iter(tree => LoadNewPersistentData(tree));
@@ -57,6 +59,13 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
     }
 
     public Guid CustomIoId => s_definition.Id;
+
+    // --- [COLLECTION]
+
+    public override ITree PersistentDataWeak { get => base.PersistentDataWeak; set => base.PersistentDataWeak = AcceptedValues<T>.Held(value); }
+
+    protected override SolutionData CollectFromSources(Solution solution, CallStack stack, Guid[] inputs)
+        => AcceptedValues<T>.Collected(this, solution, () => GetAllSourceTrees(solution, stack, inputs), () => base.CollectFromSources(solution, stack, inputs));
 
     // --- [DISPLAY]
 
@@ -121,30 +130,44 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
         _ = Conversions.Present(!s_definition.Modifiers.IsEmpty, s_definition.Modifiers).Iter(modifiers => {
             using IDisposable category = panel.BeginCategory(nameof(Modifiers));
             _ = panel.AddBar(drawCategoryLabels: false, [.. modifiers.Map<BarItem>(modifier =>
-                new RadioToggle(modifier.Icon, modifier.Nomen, On(modifier), on => _ = On(modifier) == on ? unit : ignore(Session.Run(
-                    new ObjectChange.Stored(modifier.Key.ToString(), values => values.Set(modifier.Key.ToString(), on)) {
-                        Response = Effects.ExpireSolution | Effects.ExpireLayout,
-                    }.Commit(this, ("Toggle", modifier.Nomen.Name))))) {
+                new RadioToggle(modifier.Icon, modifier.Nomen, On(modifier), on => _ = On(modifier) == on ? unit : ignore(Session.Run(Toggled(modifier, on)))) {
                     Optional = true,
                     OnColour = modifier.Colour.ToNullable(),
                 })]);
         });
+        _ = Conversions.Present(!s_definition.Settings.IsEmpty, s_definition.Settings).Iter(settings => {
+            using IDisposable category = panel.BeginCategory(nameof(s_definition.Settings));
+            _ = settings.Choose(setting => setting.Port.Row(this)).Iter(panel.Add);
+        });
     }
 
     protected override ModifierIcons AppendModifierIcons(ModifierIcons icons)
-        => s_definition.Modifiers.Filter(On).Fold(base.AppendModifierIcons(icons), static (held, modifier) => held.Append(modifier.Icon, modifier.Nomen.Name, modifier.Nomen.Info));
+        => (s_definition.Modifiers.Filter(On).Map(static modifier => (modifier.Icon, modifier.Nomen))
+                + s_definition.Settings.Filter(setting => setting.Change(this).IsSome).Map(static setting => (setting.Icon, setting.Port.Nomen)))
+            .Fold(base.AppendModifierIcons(icons), static (held, row) => held.Append(row.Icon, row.Nomen.Name, row.Nomen.Info));
 
     protected override SolutionData ProcessResult(Solution solution, SolutionData intermediateResult) {
         Seq<ParameterModifier<T>> enabled = s_definition.Modifiers.Filter(On).Strict();
-        _ = (s_definition.HandlesCollection || !enabled.IsEmpty ? Optional(intermediateResult.Tree() as Tree<T>) : None).Iter(tree => {
+        Seq<Func<T, Fin<T>>> changes = s_definition.Settings.Choose(setting => setting.Change(this)).Strict();
+        _ = (s_definition.HandlesCollection || !enabled.IsEmpty || !changes.IsEmpty ? Optional(intermediateResult.Tree() as Tree<T>) : None).Iter(tree => {
             using EnvIO scope = EnvIO.New(token: solution.Token);
-            IO<Tree<T>> work = enabled.Fold(s_definition.Collected(tree), static (held, modifier) => held.Bind(modifier.Apply));
+            IO<Tree<T>> changed = s_definition.Collected(tree)
+                .Bind(items => IO.lift(() => changes.IsEmpty ? items : items.MapItems(item => changes.FoldM(item, static (held, change) => change(held)).As(), solution.Token)));
+            IO<Tree<T>> work = enabled.Fold(changed, static (held, modifier) => held.Bind(modifier.Apply));
             _ = Session.Run(work.Scoped(Some(scope))).Match(
                 Succ: processed => fun(() => intermediateResult.SetTree(processed))(),
                 Fail: error => error.IsCancellation || error.Is(Errors.Cancelled)
                     ? unit : fun(() => intermediateResult.AddMessage(Message.Error(Nomen.Name, error.Message)))());
         });
         return base.ProcessResult(solution, intermediateResult);
+    }
+
+    private IO<Unit> Toggled(ParameterModifier<T> modifier, bool on) {
+        string key = modifier.Key.ToString();
+        void Write(KeyedValues values) => values.Set(key, on);
+        return IO.lift(() => Document is { } document
+            ? document.Edit(("Toggle", modifier.Nomen.Name), DocumentEdit.SetCustomValue(this, key, Write, Effects.ExpireSolution | Effects.ExpireLayout)).Map(unit)
+            : IO.lift(() => Write(CustomValues))).Flatten().OnMainThread;
     }
 
     private bool On(ParameterModifier<T> modifier) => CustomValues.Get(modifier.Key.ToString(), @default: false);
@@ -191,7 +214,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, IDefaultPin<T> where TMarker : IDefined<ObjectDefinition> where T : notnull {
     private static readonly PinDefinition<T> s_definition = (PinDefinition<T>)ObjectDeclaration<TMarker>.Definition;
 
-    private static readonly StoredForm<T> s_storage = TypeDefinition.Declared<T>().Map(static type => type.Storage).IfNone(ShapeArchive.Stored<T>);
+    private static readonly StoredForm<T> s_storage = TypeDefinition.Declared<T>().Map(static type => type.Storage).IfNone(StoredForm.Of<T>);
 
     public PinHost() : base(s_definition.Label) {
         _ = s_definition.Code.Iter(code => FallbackName = code);
@@ -200,6 +223,8 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
     }
 
     public PinHost(GrasshopperIO.IReader reader) : base(reader) {
+        _ = AcceptedValues<T>.Renamed(reader, PersistentData).Iter(tree => PersistentData = tree);
+        ModifyNameAndInfo(info: s_definition.Label.Info);
         _ = Optional(PersistentData).Filter(static tree => tree.ItemCount is 0).Iter(_ =>
             LoadNewPersistentData(reader.HasItemOrNode(nameof(PersistentData))
                 ? s_storage.Read(reader, nameof(PersistentData)).IfFail(static error => Session.Failed(error).Return(s_definition.Fallback))
@@ -212,6 +237,11 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
     public override Guid PinTypeId => s_definition.Id;
 
     public T Fallback => s_definition.Fallback;
+
+    public override ITree PersistentDataWeak { get => base.PersistentDataWeak; set => base.PersistentDataWeak = AcceptedValues<T>.Held(value); }
+
+    protected override SolutionData CollectFromSources(Solution solution, CallStack stack, Guid[] inputs)
+        => AcceptedValues<T>.Collected(this, solution, () => GetAllSourceTrees(solution, stack, inputs), () => base.CollectFromSources(solution, stack, inputs));
 
     protected override IIcon IconInternal
         => s_definition.Iconed(typeof(TMarker), () => Optional(TypeAssistant).Map(static assistant => assistant.Icon).IfNone(() => base.IconInternal));
@@ -240,4 +270,25 @@ internal sealed class TypeParameter<TMarker, T> : IDefined<ObjectDefinition> whe
     internal static ParameterDefinition<T> Definition { get; } = s_type.Parameter(new ParameterDefinition<T>(s_type.Id));
 
     static ObjectDefinition IDefined<ObjectDefinition>.Definition => Definition;
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class AcceptedValues<T> where T : notnull {
+    private static Option<DeclaredAssistant<T>> Gathering => TypeDefinition.Assistant<T>().Filter(static assistant => assistant.Gathers);
+
+    internal static SolutionData Collected(IParameter owner, Solution solution, Func<ITree[]> sources, Func<SolutionData> native)
+        => Gathering.Match(
+            Some: assistant => {
+                ITree[] trees = sources();
+                owner.PostProcessInputTrees?.Invoke(trees);
+                return assistant.Collected(solution, trees);
+            },
+            None: native);
+
+    internal static ITree Held(ITree value)
+        => value is null or Tree<T> ? value : Gathering.Map<ITree>(assistant => assistant.Taken(value, new ConversionRecord(), CancellationToken.None)).IfNone(value);
+
+    internal static Option<Tree<T>> Renamed(GrasshopperIO.IReader reader, Tree<T> held)
+        => held.PathCount is 0 ? Optional(reader.FindReader(nameof(Parameter<>.PersistentData))).Bind(static node => Optional(Garden.ReadTree<T>(node))) : None;
 }

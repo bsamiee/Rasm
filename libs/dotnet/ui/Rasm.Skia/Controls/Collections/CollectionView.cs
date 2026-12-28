@@ -1,13 +1,14 @@
 using System.Globalization;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
@@ -46,7 +47,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
             => new(name) {
                 Key = new Key.Named(nameof(StyleRole.Section)).Under(first),
                 Role = TypeRole.Label,
-                Style = new(StyleRole.Header),
+                Style = StyleRole.Header,
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Sticks = PhysicalAxis.Vertical },
                 Spoken = Accessible.Derived with { Role = AccessRole.Heading },
             };
@@ -116,8 +117,6 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
 
     private bool Hierarchical => Children.IsSome && Arrangement is Arrangement.Outline;
 
-    private Option<Bound<Selection>> Selectable => Disabled ? Chosen.Map(static bound => bound with { Settable = false }) : Chosen;
-
     public CollectionView<T> WithSelection(Option<Key> current, Func<T, IO<Unit>> pick)
         => this with {
             Chosen = Some(Bound.OnCommit<Selection>(Items.Key, Items.Name, new Selection.One(current),
@@ -126,8 +125,27 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
         };
 
     public override View Drawn(Context context) {
+        View drawn = (Disabled ? this with {
+            Items = Items with { Settable = false },
+            Chosen = Chosen.Map(static bound => bound with { Settable = false }),
+            Open = Open.Map(static bound => bound with { Settable = false }),
+            Hovered = None,
+            Activated = None,
+            Renamed = None,
+            Added = None,
+            Lifted = None,
+            Dropped = None,
+            Cancelled = None,
+        } : this).Arranged(context);
+        View marked = Items.Mixed ? drawn.WithState(StyleState.Mixed) : drawn;
+        return Disabled ? marked.WithState(StyleState.Disabled) : marked;
+    }
+
+    // --- [ARRANGEMENTS]
+
+    private View Arranged(Context context) {
         Projection Projected() => new(Rows(context.Format.Culture), toHashSet(Selection.Of(Chosen).Ordered), sectioned: !Hierarchical);
-        View drawn = Arrangement switch {
+        return Arrangement switch {
             Arrangement.List list => Listed(Projected(), context, list),
             Arrangement.Form or Arrangement.Outline => Listed(Projected(), context, new Arrangement.List { Height = Sizing.Fill, ScrollChosenIntoView = true }),
             Arrangement.Frames frames => Frames(Projected(), context, frames),
@@ -138,11 +156,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
             Arrangement.Table => Tabulated(context),
             Arrangement.Tabs => Tabbed(Projected()),
         };
-        View marked = Items.Mixed ? drawn.WithState(StyleState.Mixed) : drawn;
-        return Disabled ? marked.WithState(StyleState.Disabled) : marked;
     }
-
-    // --- [ARRANGEMENTS]
 
     private Seq<OutlineRow<CollectionItem>> Rows(CultureInfo culture) {
         Func<T, Item<T>> describe = item => Face(item).In(culture);
@@ -163,22 +177,24 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
         }, row.Key))));
 
     private View Tabbed(Projection projection)
-        => Selectable.Match<View>(
-            Some: chosen => new Tabs(projection.Keys, key => projection.ByKey.Find(key).Map(static entry => {
-                Item<T> face = entry.Row.Item.Face;
-                return new Item<Key>(face.Name) {
-                    Icon = face.Icon, Section = entry.Row.Item.Section, Note = face.Note, Picture = face.Picture, Progress = face.Progress, Pinned = entry.Row.Item.Pinned, Terms = face.Terms,
-                };
-            }).IfNone(() => new Item<Key>(key.Identifier)), chosen.Focused(held => held.Lead || projection.Keys.Head,
+        => Chosen.Match<View>(
+            Some: chosen => new Tabs(projection.Rows.Map(row => {
+                Item<T> face = row.Item.Face;
+                return new Destination(row.Key, new Item<Key>(face.Name) {
+                    Section = row.Item.Section,
+                    Note = face.Note,
+                    Appearance = new ItemAppearance { Icon = Some(face.Icon), Picture = face.Picture },
+                    Progress = face.Progress,
+                    Pinned = row.Item.Pinned,
+                    Terms = face.Terms,
+                }, () => Bodied(face, Held(row), row.Key, Layout, Relaid, Pictures).Head.IfNone(static () => new Layers()));
+            }), chosen.Focused(held => held.Lead || projection.Keys.Head,
                 static (_, key) => new Selection.One(Some(key)))) {
-                Enabled = _ => !Disabled,
                 Order = Ordering(projection.Keys),
                 Ordered = Ordered,
                 Removable = Removable,
                 Hovered = Hovering(projection.Find),
                 Activated = Activating(projection.Find),
-                Content = Some<Func<Key, View>>(key => projection.ByKey.Find(key)
-                    .Bind(entry => Bodied(entry.Row.Item.Face, Held(entry.Row), key, Layout, Relaid, Pictures).Head).IfNone(static () => new Layers())),
             },
             None: () => new Flex(PhysicalAxis.Horizontal, projection.Rows.Map<View>(static row => new Text(row.Item.Face.Name))));
 
@@ -192,7 +208,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
         Option<(T Item, Seq<Key> Path)> Lookup(Key key) => indexed.Value.Find(key);
 
         return new Table<T>(new Content<Seq<T>>.Ready(items), Identity, columns) {
-            Chosen = Selectable,
+            Chosen = Chosen,
             Hovered = Hovering(key => Lookup(key).Map(static row => row.Item)),
             Activated = Activating(key => Lookup(key).Map(static row => row.Item)),
             RowActions = Some<Func<T, Key, Seq<Command<Unit>>>>((item, key) => {
@@ -204,22 +220,22 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
                     return SnapshotOf(targets);
                 }
 
-                return Disabled || face.Actions.IsEmpty ? [] : Strip<T>.Listed(face.Actions, Targets());
+                return face.Actions.IsEmpty ? [] : Toolbar<T>.Listed(face.Actions, Targets());
             }),
             Find = Find,
             Children = Children,
             ScopeDescendants = ScopeDescendants,
-            Open = Disabled ? Open.Map(static bound => bound with { Settable = false }) : Open,
+            Open = Open,
             Numbered = Numbered,
             Follows = Follows,
-            Moved = !Disabled && Ordered && Items.Settable && Children.IsNone
+            Moved = Ordered && Items.Settable && Children.IsNone
                 ? Some<Func<Seq<Key>, Key, Placement, Fin<IO<Unit>>>>((moving, target, placement) => Keyed.Placed(keys, moving, target, placement)
                     .Map(placed => Ordering(keys).Write(EditPhase.Commit, placed)).ToFin(Fault.Of(SkiaReason.Unfit, target))) : None,
-            Edited = !Disabled && Items.Settable ? Some<Func<Key, Edit<T>, IO<Unit>>>((key, edit) => Lookup(key)
-                .Map(row => row.Path.Count is 1 || WithChildren.IsSome ? Applied([row.Path], edit) : IO.fail<Unit>(Fault.Of(SkiaReason.Derived, key)))
+            Edited = Items.Settable ? Some<Func<Key, Edit<T>, IO<Unit>>>((key, edit) => Lookup(key)
+                .Map(row => row.Path.Count is 1 || WithChildren.IsSome ? Applied([row.Path], edit) : IO.fail<Unit>(Fault.Of(EditingReason.ReadOnly, key)))
                 .IfNone(() => IO.fail<Unit>(Fault.Of(SkiaReason.Missing, key)))) : None,
             Editable = key => WithChildren.IsSome || roots.Contains(key),
-            Sized = Layout.Filter(_ => !Disabled).Map(layout => Form.Sized(Unfolding(new Key.Named(nameof(SessionLayout.Sized))), layout, Relaid)),
+            Sized = Layout.Map(layout => Form.Sized(Unfolding(new Key.Named(nameof(SessionLayout.Sized))), layout, Relaid)),
         };
     }
 
@@ -233,32 +249,20 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
     // --- [CHOICE]
 
     private Option<View> Addition(CultureInfo culture)
-        => Added.Filter(_ => !Disabled).Map(add => (View)new Layers(new Layers { Style = new(StyleRole.Add) }) {
-            Key = s_added,
-            Style = new(StyleRole.ListRow),
-            Behavior = Behavior.None with { Part = new Part.Press(_ => add) },
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.Button,
-                Label = Messages.Of(typeof(View).Assembly).Write(culture, "Add"),
-            },
-        });
+        => Added.Map<View>(add => Form.Pressable([new Layers { Style = StyleRole.Add }], Some<Part>(new Part.Press(_ => add)),
+            Accessible.Derived with { Label = Readout.Words.Write(culture, "Add") }, role: StyleRole.ListRow) with { Key = s_added });
 
     private Option<View> Removal(OutlineRow<CollectionItem> row, CultureInfo culture)
-        => !Disabled && Removable && Items.Settable && !row.Item.Pinned && (row.Depth is 0 || WithChildren.IsSome)
-            ? Some(Form.Dismiss(Items.Edited(new Edit<Seq<T>>(EditPhase.Commit, items => Rewritten(items, [row.Path], static _ => Option<T>.None)))) with {
-                Key = new Key.Named(nameof(Removal)).Under(row.Key),
-                Spoken = Accessible.Derived with {
-                    Role = AccessRole.Button,
-                    Label = Messages.Of(typeof(View).Assembly).Write(culture, "Item.Remove", ("item", row.Item.Face.Name)),
-                },
-            })
+        => Removable && Items.Settable && !row.Item.Pinned && (row.Depth is 0 || WithChildren.IsSome)
+            ? Some(Form.Dismiss(new Key.Named(nameof(Removal)).Under(row.Key), Readout.Words.Write(culture, "Item.Remove", ("item", row.Item.Face.Name)),
+                Items.Edited(new Edit<Seq<T>>(EditPhase.Commit, items => Rewritten(items, [row.Path], static _ => Option<T>.None)))))
             : None;
 
     private Behavior Transfers(Part.Choose choose, bool ownsChoice = false)
         => Behavior.None with {
-            Part = !Disabled && ownsChoice ? Some<Part>(choose) : None,
+            Part = ownsChoice ? Some<Part>(choose) : None,
             Lift = choose.Lifted.Map(static lift => new Lift(lift)),
-            Drop = Disabled ? None : Dropped,
+            Drop = Dropped,
         };
 
     private Accessible CollectionSpeech(Part.Choose choose, AccessRole role, PhysicalAxis axis)
@@ -270,13 +274,13 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
         };
 
     private Part.Choose Chooser(Projection projection)
-        => new(projection.Keys, Selectable) {
-            Order = Disabled || Hierarchical ? None : Some(Ordering(projection.Keys)),
-            Ordered = !Disabled && Ordered && !Hierarchical,
-            Removable = !Disabled && Removable && (!Hierarchical || WithChildren.IsSome),
+        => new(projection.Keys, Chosen) {
+            Order = Hierarchical ? None : Some(Ordering(projection.Keys)),
+            Ordered = Ordered && !Hierarchical,
+            Removable = Removable && (!Hierarchical || WithChildren.IsSome),
             Toggles = ToggleOnPress,
             Pinned = toHashSet(projection.Rows.Filter(static row => row.Item.Pinned).Map(static row => row.Key)),
-            Lifted = Disabled ? None : Lifted.Map<Func<Seq<Key>, IO<Transfer>>>(lift => {
+            Lifted = Lifted.Map<Func<Seq<Key>, IO<Transfer>>>(lift => {
                 HashMap<Key, Seq<T>> chains = Keyed.Index(projection.Rows.Zip(
                     projection.Rows.Scan(Seq<T>(), static (chain, row) => chain.Take(row.Depth).Add(row.Item.Item)).Tail,
                     static (row, chain) => (row.Key, chain)));
@@ -288,16 +292,16 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
         };
 
     private Option<Func<Option<Key>, IO<Unit>>> Hovering(Func<Key, Option<T>> find)
-        => Hovered.Filter(_ => !Disabled).Map<Func<Option<Key>, IO<Unit>>>(hover => key => hover(key.Bind(find)));
+        => Hovered.Map<Func<Option<Key>, IO<Unit>>>(hover => key => hover(key.Bind(find)));
 
     private Option<Func<Key, IO<Unit>>> Activating(Func<Key, Option<T>> find)
-        => Activated.Filter(_ => !Disabled).Map<Func<Key, IO<Unit>>>(activate => key => IO.lift(find(key).ToFin(Fault.Of(SkiaReason.Missing, key))).Bind(activate));
+        => Activated.Map<Func<Key, IO<Unit>>>(activate => key => IO.lift(find(key).ToFin(Fault.Of(SkiaReason.Missing, key))).Bind(activate));
 
     private Bound<Seq<Key>> Ordering(Seq<Key> shown) {
         HashSet<Key> window = toHashSet(shown);
         return Items.Focused(items => Some(items.Map(Identity).Filter(window.Contains).Distinct().Strict()),
             (items, keys) => Keyed.Reordered(items, Identity, window, keys)) with {
-            Settable = !Disabled && Items.Settable && (Ordered || Removable),
+            Settable = Items.Settable && (Ordered || Removable),
         };
     }
 
@@ -308,7 +312,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
             return SnapshotOf(selected.Map(static held => (held.Item.Item, held.Path)));
         }
 
-        return Disabled || actions.IsEmpty ? [] : Strip<T>.Listed(actions, Targets());
+        return actions.IsEmpty ? [] : Toolbar<T>.Listed(actions, Targets());
     }
 
     // --- [ITEMS]
@@ -340,19 +344,12 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
 
     private Snapshot<T> SnapshotOf(Seq<(T Item, Seq<Key> Path)> targets) {
         Seq<Seq<Key>> paths = targets.Map(static row => row.Path).Strict();
-        bool writable = !Disabled && Items.Settable && paths.ForAll(path => path.Count is 1 || WithChildren.IsSome);
-        return new(targets.Map(static row => row.Item), (property, edit) => writable ? Applied(paths, edit) : IO.fail<Unit>(Fault.Of(SkiaReason.Derived, property.Key))) {
-            Format = Items.Format,
-            Locked = writable ? [] : [new Key.Path([])],
-        };
+        return Keyed.Held(targets.Map(static row => row.Item), Items.Format, Items.Settable && paths.ForAll(path => path.Count is 1 || WithChildren.IsSome)
+            ? Some<Func<Edit<T>, IO<Unit>>>(edit => Applied(paths, edit)) : None);
     }
 
     private IO<Unit> Applied(Seq<Seq<Key>> paths, Edit<T> edit)
-        => Items.Edited(new Edit<Seq<T>>(edit.Phase, items => Rewritten(items, paths, item => edit.Change(item).Map(Some))) {
-            Border = edit.Border.Map<Func<Seq<T>, Fin<Seq<T>>>>(border => items => Rewritten(items, paths, item => border(item).Map(Some))),
-            Fields = edit.Fields,
-            Selection = edit.Selection,
-        });
+        => Items.Edited(edit.Lifted<Seq<T>>((items, change) => Rewritten(items, paths, item => change(item).Map(Some))));
 
     private bool Opened(Key key)
         => Open.Bind(static open => open.Value).Map(open => open.Contains(key)).IfNone(() => Layout.Exists(layout => layout.Unfolded.Contains(Unfolding(key))));

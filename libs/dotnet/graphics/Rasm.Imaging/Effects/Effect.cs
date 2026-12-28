@@ -1,16 +1,19 @@
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO.Hashing;
 using System.Linq.Expressions;
 using System.Numerics;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Masks;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 
 namespace Rasm.Imaging.Effects;
 
@@ -34,9 +37,12 @@ public interface IEffect<TSelf> : IEffect where TSelf : class, IEffect<TSelf> {
 
     public EffectNeeds Needs => EffectNeeds.FromSettings(this);
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context);
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context);
 
     public EffectContext After(float mix, EffectContext context) => context;
+
+    [Description("How far the effect reads around a pixel, none when it needs the whole picture")]
+    public Option<EffectReach> Reach(EffectContext context) => None;
 
     Option<Effect> IEffect.Placed(EffectCatalog catalog, Guid id)
         => catalog.Kinds.Choose(kind => kind is EffectKind<TSelf> held && this is TSelf state ? Some<Effect>(held.First with { Id = id, State = state }) : None).Head;
@@ -53,36 +59,36 @@ public sealed record EffectLook<T>(string Key, T State) where T : class, IEffect
 }
 
 public closed record EffectResult {
-    public sealed record Picture(PixelPass Pass) : EffectResult;
+    public sealed record Replacement(Picture Pass) : EffectResult;
 
-    public sealed record Layer(PixelPass Pass) : EffectResult {
-        public Option<PixelPass> Backdrop { get; init; }
+    public sealed record Layer(Picture Pass) : EffectResult {
+        public Option<Picture> Backdrop { get; init; }
     }
 
-    public sealed record Light(PixelPass Pass) : EffectResult;
+    public sealed record Light(Picture Pass) : EffectResult;
 
     public sealed record Movement(Seq<WarpSample> Samples) : EffectResult {
         public Movement(CoordinateMap map) : this([new WarpSample(map, Vector4.One)]) { }
-        public Option<Func<PixelPass, Fin<PixelPass>>> Finish { get; init; }
+        public Option<Func<Picture, Fin<Picture>>> Finish { get; init; }
     }
 
-    public static implicit operator EffectResult(PixelPass pass) => new Picture(pass);
+    public static implicit operator EffectResult(Picture pass) => new Replacement(pass);
 
-    public static Option<EffectResult> Graded(PixelPass input, Option<ColorTransform> transform) => transform.Map(EffectResult (grade) => new Picture(new PixelPass.Point(input, grade)));
+    public static Option<EffectResult> Graded(Picture input, Option<ColorTransform> transform) => transform.Map(EffectResult (grade) => new Replacement(new Picture.Point(input, grade)));
 
-    internal Fin<PixelPass> Joined(PixelPass input, Effect effect, EffectContext context)
+    internal Fin<Picture> Joined(Picture input, Effect effect, EffectContext context)
         => effect.Where.Masks(input, context, effect.Modulation).Bind(masks => this switch {
-            Picture { Pass: PixelPass.Point { Transform: ColorTransform.Affine affine } point }
+            Replacement { Pass: Picture.Point { Transform: ColorTransform.Affine affine } point }
                 when effect.Blend == BlendingMode.Normal && masks.IsEmpty && ReferenceEquals(point.Input, input) && effect.Mixed is > 0f and < 1f
-                => input.Graded(new ColorTransform.Affine(affine.Matrix * PixelPass.Exposure(effect.Exposure).Matrix), effect.Mixed),
-            Picture { Pass: var pass } => effect.Blend.Mixed(input, pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending).IfNone(input),
+                => input.Graded(new ColorTransform.Affine(affine.Matrix * Picture.Exposure(effect.Exposure).Matrix), effect.Mixed),
+            Replacement { Pass: var pass } => effect.Blend.Mixed(input, pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending).IfNone(input),
             Layer { Pass: var pass, Backdrop: var backdrop } => effect.Blend.Layered(
                 backdrop.Bind(ground => BlendingMode.Normal.Mixed(input, ground, effect.Mixed, masks)).IfNone(input),
                 pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending),
             Light { Pass: var pass } => effect.Blend.Composite(input, pass.Exposed(effect.Exposure), effect.Mixed, masks, AlphaComposition.Light, context.Blending),
             Movement { Samples: var samples, Finish: var finish } =>
                 from plane in Coverage.Plane(masks, context.Extent)
-                let warped = new PixelPass.Warped(input, samples) { Share = new VaryingNumber(effect.Mixed, Coverage: plane) }
+                let warped = new Picture.Warped(input, samples) { Share = new VaryingNumber(effect.Mixed, Coverage: plane) }
                 from combined in finish.Match(
                     Some: step => step(warped).Map(finished => effect.Blend.Mixed(warped, finished.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending).IfNone(warped)),
                     None: () => effect.Blend == BlendingMode.Normal ? warped : effect.Blend.Mixed(input, warped, effect.Mixed, masks, context.Blending).IfNone(input))
@@ -121,7 +127,7 @@ public sealed partial class EffectFamily {
     public string Caption { get; }
 }
 
-public abstract record EffectKind(Guid Id, EffectStage Stage, EffectFamily Family) {
+public abstract record EffectKind([property: Description("Name of the kind in a saved chain, which also sets its random patterns")] string Key, EffectStage Stage, EffectFamily Family) {
     private const string Discriminator = "$type";
 
     public EffectScale Scale { get; init; } = EffectScale.Broad;
@@ -145,11 +151,15 @@ public abstract record EffectKind(Guid Id, EffectStage Stage, EffectFamily Famil
 
     public abstract Effect First { get; }
 
+    internal uint Stream => HashSeed.Named(Key);
+
+    private protected Guid FirstId => new(XxHash128.Hash(Encoding.UTF8.GetBytes(Key)), bigEndian: true);
+
     public virtual Seq<Effect> Around(Effect effect, int count)
         => Main.IfNone(static () => Property.Of(static (Effect held) => held.Mix, static (held, mix) => held with { Mix = mix })).Across(effect, count);
 
-    public static EffectKind<T> Of<T>(Guid id, EffectStage stage, EffectFamily family, Option<Property<Effect>> main = default) where T : class, IEffect<T>
-        => new(id, stage, family, T.Default) { Main = main };
+    public static EffectKind<T> Of<T>(string key, EffectStage stage, EffectFamily family, Option<Property<Effect>> main = default) where T : class, IEffect<T>
+        => new(key, stage, family, T.Default) { Main = main };
 
     internal abstract Fin<Effect> Decoded(Guid id, JsonNode state, JsonSerializerOptions options);
 
@@ -165,11 +175,11 @@ public abstract record EffectKind(Guid Id, EffectStage Stage, EffectFamily Famil
         };
 }
 
-public sealed record EffectKind<T>(Guid Id, EffectStage Stage, EffectFamily Family, T State) : EffectKind(Id, Stage, Family) where T : class, IEffect<T> {
+public sealed record EffectKind<T>(string Key, EffectStage Stage, EffectFamily Family, T State) : EffectKind(Key, Stage, Family) where T : class, IEffect<T> {
     public override Type StateType => typeof(T);
 
     public override Seq<(string Key, string Name, Effect Effect)> Looks
-        => T.Looks.Map<(string Key, string Name, Effect Effect)>(look => (look.Key, look.Name, Opened(Id, look.State) with {
+        => T.Looks.Map<(string Key, string Name, Effect Effect)>(look => (look.Key, look.Name, Opened(FirstId, look.State) with {
             Exposure = (look.Exposure || Exposure).IfNone(0f),
             Blend = look.Blend,
             Where = look.Where.Layers.IsEmpty ? Where : look.Where,
@@ -177,13 +187,13 @@ public sealed record EffectKind<T>(Guid Id, EffectStage Stage, EffectFamily Fami
             Motions = look.Motions,
         }));
 
-    public override Effect<T> First => Opened(Id, State) with { Where = Where };
+    public override Effect<T> First => Opened(FirstId, State) with { Where = Where };
 
     internal override Fin<Effect> Decoded(Guid id, JsonNode state, JsonSerializerOptions options)
         => Try.lift(() => Optional(Laid(JsonSerializer.SerializeToNode(State, options), state).Deserialize<T>(options))).Run()
             .Bind(static read => read.ToFin(Errors.ParseError(nameof(State))))
             .Map<Effect>(held => Opened(id, held))
-            .MapFail(error => Fault.Of(ImagingReason.Malformed, Id, inner: error));
+            .MapFail(error => Fault.Of(ImagingReason.Malformed, Key, inner: error));
 
     internal override JsonNode Encoded(Effect effect, JsonSerializerOptions options) => JsonSerializer.SerializeToNode(((Effect<T>)effect).State, options) ?? new JsonObject();
 
@@ -193,9 +203,13 @@ public sealed record EffectKind<T>(Guid Id, EffectStage Stage, EffectFamily Fami
 public abstract record Effect(Guid Id) : IDomains<Effect> {
     private sealed record StateSettings : EffectReader<Seq<Property<Effect>>> {
         public override Seq<Property<Effect>> Read<T>(Effect<T> effect)
-            => Property.Derived<T>().Map(static property => property.Under<Effect>(
+            => Property.Derived(effect.State).Map(static property => property.Under<Effect>(
                 static held => held is Effect<T> typed ? Some(typed.State) : None,
                 static (held, state) => held is Effect<T> typed ? typed with { State = state } : Fault.Of(ImagingReason.Mismatch, held.Id))).Strict();
+    }
+
+    private sealed record WholeState : EffectReader<Property<Effect>> {
+        public override Property<Effect> Read<T>(Effect<T> effect) => Setting(Property.Of<T, T>([]));
     }
 
     public static Seq<DomainRule<Effect>> Domains { get; } = [
@@ -226,7 +240,7 @@ public abstract record Effect(Guid Id) : IDomains<Effect> {
     private protected bool Spatial => !Where.Layers.IsEmpty || !Modulation.Layers.IsEmpty;
     public bool Runs => On && Mix is not 0f;
     internal float Mixed => Kind.Mixes ? Mix : 1f;
-    internal Fin<Effect> Supported => Fault.Unless((Kind.Mixes || Plain) && (Kind.Exposure.IsSome || Exposure is 0f), ImagingReason.Unsupported, Kind.Id).Map(_ => this);
+    internal Fin<Effect> Supported => Fault.Unless((Kind.Mixes || Plain) && (Kind.Exposure.IsSome || Exposure is 0f), ImagingReason.Unsupported, Kind.Key).Map(_ => this);
 
     private static readonly Seq<Property<Effect>> s_settings = [
         Property.Of(static (Effect state) => state.On),
@@ -241,13 +255,15 @@ public abstract record Effect(Guid Id) : IDomains<Effect> {
     [System.Text.Json.Serialization.JsonIgnore]
     public Seq<Property<Effect>> Settings => s_settings + Read(new StateSettings());
 
+    internal Seq<Property<Effect>> Compared(Effect other) => Kind == other.Kind ? s_settings.Add(Read(new WholeState())) : s_settings;
+
     public abstract EffectKind Kind { get; }
 
     public abstract EffectNeeds Needs { get; }
 
     public abstract TResult Read<TResult>(EffectReader<TResult> reader);
 
-    internal abstract Fin<Option<EffectStep>> Stepped(PixelPass input, EffectContext context);
+    internal abstract Fin<Option<EffectStep>> Stepped(Picture input, EffectContext context);
 
     public static Property<Effect, TValue> Setting<T, TValue>(Expression<Func<T, TValue>> member) where T : class, IEffect<T> where TValue : notnull
         => Setting(Property.Of(member));
@@ -258,7 +274,7 @@ public abstract record Effect(Guid Id) : IDomains<Effect> {
             static (effect, state) => ((Effect<T>)effect) with { State = state });
         return lifted with {
             Write = lifted.Write.Map<Func<Effect, TValue, Fin<Effect>>>(static apply => (effect, value) =>
-                effect is Effect<T> ? apply(effect, value) : Fault.Of(ImagingReason.Mismatch, effect.Kind.Id)),
+                effect is Effect<T> ? apply(effect, value) : Fault.Of(ImagingReason.Mismatch, effect.Kind.Key)),
         };
     }
 }
@@ -280,13 +296,18 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
 
     public override TResult Read<TResult>(EffectReader<TResult> reader) => reader.Read(this);
 
-    internal override Fin<Option<EffectStep>> Stepped(PixelPass input, EffectContext context)
+    internal override Fin<Option<EffectStep>> Stepped(Picture input, EffectContext context)
         => from state in Motions.FoldM(State, (held, motion) => motion.Moved(held, context)).As()
-           from found in state.Idle ? Option<EffectResult>.None : state.Pass(input, context)
-           from step in found.Traverse(result => result.Joined(input, this, context).Map(mixed => new EffectStep(
+           let drawing = context with { Stream = Of.Stream }
+           from found in state.Idle ? Option<EffectResult>.None : state.Pass(input, drawing)
+           from step in found.Traverse(result => result.Joined(input, this, drawing).Map(mixed => new EffectStep(
                this, input, result,
-               ReferenceEquals(input, mixed) || (Kind.Stage == EffectStage.SceneLight && mixed is PixelPass.Point { Transform.Statistics.IsEmpty: true })
-                   ? mixed : new PixelPass.Retained(mixed),
-               Spatial ? context : state.After(Mixed, context)))).As()
+               ReferenceEquals(input, mixed) || (Kind.Stage == EffectStage.SceneLight && mixed is Picture.Point { Transform.Statistics.IsEmpty: true })
+                   ? mixed : new Picture.Retained(mixed),
+               Spatial ? context : state.After(Mixed, context)) {
+               Reach = Spatial ? None
+                   : result is EffectResult.Replacement { Pass: Picture.Point { Transform.Statistics.IsEmpty: true } point } && ReferenceEquals(point.Input, input) ? new EffectReach(0)
+                   : state.Reach(context),
+           })).As()
            select step;
 }

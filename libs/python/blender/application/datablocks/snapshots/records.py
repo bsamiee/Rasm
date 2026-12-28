@@ -10,15 +10,16 @@ from expression import Error, identity, NOTHING, Ok, Option, Some, try_downcast
 from expression.extra.result import catch
 import msgspec
 
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.availability import effective
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import Native, rna_definition, RnaPath, Struct
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import BpyStruct, rna_definition, RnaOwner
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.snapshots.assignments import Applied, applied_tree, owned_tree
+from rasm.datablocks.rna.writes import applied_tree, owned_tree, WriteReport
 from rasm.datablocks.snapshots.capture import Capture
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.trees import merge, Owner, transfer, Tree
+from rasm.records.trees import Node, Tree
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -32,15 +33,15 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
     # --- [CAPTURE]
 
     @classmethod
-    def of[P: RnaPath](cls, struct: type[Struct], values: Mapping[P, Value]) -> Self:
+    def of[P: RnaPath](cls, struct: type[BpyStruct], values: Mapping[P, Value]) -> Self:
         """Returns snapshot of member values, each path placed under the owner its last identifier names."""
         return cls(struct=rna_definition(struct).identifier, tree=owned_tree(values))
 
     @classmethod
-    def capture(cls, owner: Native, selection: Option[tuple[Descriptor, ...]] = NOTHING, *, owned: Callable[[str], bool] = lambda _: False, inactive: bool = False) -> Outcome[Self]:
+    def capture(cls, owner: RnaOwner, selection: Option[tuple[Descriptor, ...]] = NOTHING, *, owned: Callable[[str], bool] = lambda _: False, inactive: bool = False) -> Outcome[Self]:
         """Capture assignable values by their paths relative to the owner."""
 
-        def stored_value(descriptor: Descriptor, struct: Native, _compound: Option[Tree[Value, RnaPath, RnaPath]] = NOTHING) -> Option[Value]:
+        def stored_value(descriptor: Descriptor, struct: RnaOwner, _compound: Option[Tree[Value, RnaPath, RnaPath]] = NOTHING) -> Option[Value]:
             match descriptor.prop, descriptor.read(struct):
                 case bpy.types.EnumProperty(is_enum_flag=False), "":
                     return NOTHING
@@ -66,42 +67,42 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
                         if inactive or effective(owner)
                         else ()
                     )
-                    tree = Tree(roots=((),), rows=(((), Owner[Value, RnaPath, RnaPath](rows=rows)),)) if rows else Tree(roots=(), rows=())
+                    tree = Tree(roots=((),), rows=(((), Node[Value, RnaPath, RnaPath](rows=rows)),)) if rows else Tree(roots=(), rows=())
                 case _:
                     tree = Capture[Value](owner, stored_value, selection, owned=owned, inactive=inactive).tree()
             return kind(struct=definition.identifier, tree=tree)
 
-        return catch(captured, exception=ReferenceError)(cls).map_error(partial(Fault.of, HostReason.REFUSED, owner))
+        return catch(captured, exception=ReferenceError)(cls).map_error(partial(Fault.of, BlenderReason.REFUSED, owner))
 
     # --- [APPLICATION]
 
-    def apply(self, owner: Native) -> Applied:
+    def apply(self, owner: RnaOwner) -> WriteReport:
         """Writes snapshot to owner in host order."""
         match rna_definition(owner).identifier:
             case self.struct:
                 return applied_tree(owner, self.tree, identity)
             case identifier:
-                return Applied.refused(Fault.of(Reason.OUTSIDE, owner, self.struct, member=identifier))
+                return WriteReport.refused(Fault.of(Reason.OUTSIDE, owner, self.struct, member=identifier))
 
-    def selection(self, owner: Native) -> tuple[Descriptor, ...]:
+    def selection(self, owner: RnaOwner) -> tuple[Descriptor, ...]:
         """Resolves members and compound roots assigned on owner."""
-        owners = self.tree.owners
+        owners = self.tree.nodes
         return (
             *(descriptor for key in owners if key for descriptor in Descriptor.resolve(owner, key, bpy.types.Property).to_option().to_list() if descriptor.compound),
             *(descriptor for key, held in owners.items() for name in held.values for descriptor in Descriptor.resolve(owner, (*key, *name), bpy.types.Property).to_option().to_list()),
         )
 
-    def projected(self, owner: Native, current: "Snapshot", locked: frozenset[RnaPath] = frozenset()) -> Outcome[tuple["Snapshot", "Snapshot"]]:
+    def projected(self, owner: RnaOwner, current: "Snapshot", locked: frozenset[RnaPath] = frozenset()) -> Outcome[tuple["Snapshot", "Snapshot"]]:
         """Returns unlocked assignments with resulting current state."""
         identifier = rna_definition(owner).identifier
-        owners, present = self.tree.owners, current.tree.owners
+        owners, present = self.tree.nodes, current.tree.nodes
 
         def within(path: RnaPath, roots: Collection[RnaPath]) -> bool:
             return any(path[: len(root)] == root for root in roots)
 
         def split() -> tuple[Snapshot, Snapshot]:
             free = {
-                key: Owner[Value, RnaPath, RnaPath](
+                key: Node[Value, RnaPath, RnaPath](
                     rows=tuple((name, value) for name, value in held.rows if not locked or not within((*key, *name), locked)),
                     children=tuple(child for child in held.children if not within(child, locked)),
                 )
@@ -113,9 +114,9 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
             values = base | {
                 key: held
                 if within(key, compounds)
-                else Owner[Value, RnaPath, RnaPath](rows=tuple({**previous.values, **held.values}.items()), children=tuple(dict.fromkeys((*previous.children, *held.children))))
+                else Node[Value, RnaPath, RnaPath](rows=tuple({**previous.values, **held.values}.items()), children=tuple(dict.fromkeys((*previous.children, *held.children))))
                 for key, held in free.items()
-                for previous in (base.get(key, Owner[Value, RnaPath, RnaPath]()),)
+                for previous in (base.get(key, Node[Value, RnaPath, RnaPath]()),)
             }
             nested = frozenset(child for held in values.values() for child in held.children)
             sparse = copy.replace(self, tree=Tree(roots=tuple(key for key in self.tree.roots if key in free), rows=tuple(free.items())))
@@ -143,13 +144,13 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
         manager.clipboard = self.text
 
     @staticmethod
-    def pasted(manager: bpy.types.WindowManager, owners: tuple[Struct, ...]) -> Outcome[tuple[Applied, ...]]:
+    def pasted(manager: bpy.types.WindowManager, owners: tuple[BpyStruct, ...]) -> Outcome[tuple[WriteReport, ...]]:
         """Applies the clipboard snapshot to each owner of its struct over the values it holds now."""
         subject = f"{manager!r}.clipboard"
 
-        def paste(clip: Snapshot) -> Outcome[tuple[Applied, ...]]:
-            def apply(owner: Struct, target: Snapshot) -> Outcome[Applied]:
-                report = copy.replace(clip, tree=merge(target.tree, transfer(target.tree, clip.tree))).apply(owner)
+        def paste(clip: Snapshot) -> Outcome[tuple[WriteReport, ...]]:
+            def apply(owner: BpyStruct, target: Snapshot) -> Outcome[WriteReport]:
+                report = copy.replace(clip, tree=target.tree.patched(target.tree.updates_from(clip.tree))).apply(owner)
                 return report.outcome.map(lambda _: report)
 
             candidates = tuple((rna_definition(owner).identifier, owner) for owner in owners)

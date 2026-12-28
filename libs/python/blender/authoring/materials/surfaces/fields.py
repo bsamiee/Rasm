@@ -1,10 +1,10 @@
 """Material fields, coats and the shader inputs they supply."""
 
 from collections import ChainMap
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 from itertools import batched, chain, islice, starmap
-from math import inf, log
+from math import inf
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Final, get_args, get_origin, get_type_hints, Self
@@ -21,23 +21,34 @@ from rasm.materials.surfaces.anisotropy import aspect_fit, geometry_normal, lobe
 from rasm.materials.surfaces.closures import Bsdf, bsdf, bsdf_inputs, bsdf_socket, conductor_bsdf, input_value, mix_shader, openpbr_role, openpbr_term, ports, socket_name, ThinFilm
 from rasm.materials.surfaces.inputs import arithmetic, given, product, unit_factor, value_or
 from rasm.materials.surfaces.layers import layered, mix_fields, mix_terms, phase_areas
-from rasm.materials.surfaces.normals import bump, displacement, uv_frame
-from rasm.materials.texture_maps.sampling import DATA_TAG, image_fields, ImagePlane
-from rasm.nodes.expressions.terms import Expr, math, Scalar, Term
-from rasm.nodes.graphs.topology import End
-from rasm.records.faults import Outcome
-from rasm.records.fields import label
+from rasm.materials.surfaces.normals import bump, displacement, tangent_normal, uv_frame
+from rasm.materials.texture_maps.sampling import DATA_TAG, image_fields, ImagePlane, ImageSource
+from rasm.nodes.expressions.terms import Expr, math, Scalar, Term, vector
+from rasm.rasters.files.formats import Storage
+from rasm.rasters.files.images import ImageFile
+from rasm.records.faults import completed, Outcome
+from rasm.records.hashes import content_hash, ContentHash
+from rasm.records.names import label
 from rasm.textures.materials.listing import Listing, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 REFERENCE_WHITE: Final = 203.0
+_FACING: Final = "facing"
 _SCENE_TAG: Final = msgspec.structs.replace(DATA_TAG, space=Some(PyOpenColorIO.ROLE_SCENE_LINEAR))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type _Planes = dict[str, NDArray[numpy.float32 | numpy.float64]]
+type _Limits = dict[str, NDArray[numpy.float32 | numpy.float64]]
+
+
+class _Pack(msgspec.Struct, frozen=True):
+    """Lanes that share an image, and how it blends between texels."""
+
+    names: tuple[str, ...]
+    interpolation: str
 
 
 class Coat(msgspec.Struct, frozen=True, kw_only=True):
@@ -100,11 +111,6 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
     element: Scalar | None = None
 
     @classmethod
-    def from_exr(cls, path: Path, listing: Listing | None = None, /, *, uv_map: str = "", white_luminance: float = REFERENCE_WHITE, geometry_m: Scalar | None = None) -> Outcome[Self]:
-        """Reads a self-describing bake on its original chart or a chosen replacement."""
-        return MaterialMaps.read(path, listing).map(partial(cls.from_maps, uv_map=uv_map, name=path.stem, white_luminance=white_luminance, geometry_m=geometry_m))
-
-    @classmethod
     def from_maps(
         cls,
         maps: MaterialMaps,
@@ -115,41 +121,124 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         white_luminance: float = REFERENCE_WHITE,
         geometry_m: Scalar | Plane | None = None,
         padding: float = inf,
-        periodic: bool | None = None,
+        repeat: tuple[float, float] = (1.0, 1.0),
     ) -> Self:
-        """Binds a bake with its chart gutters filled to every OpenPBR input the listing names.
+        """Binds a bake with its chart gutters filled to every OpenPBR input it holds.
 
         Emission of `white_luminance` cd/m² renders as 1.0. Varying single-lane properties without an
-        OpenPBR input become controls under their listed names, lengths under an `_m` suffix.
+        OpenPBR input become controls under their listed names, lengths under an `_m` suffix. A tile
+        repeats `repeat` times over the unit square of its UV map.
 
         Returns:
             Surface terms with uniform properties as literals and lobes of zero weight left out.
         """
-        chart = maps.metadata.get("material:uv_map", "")
-        uv_map = uv_map or chart
-        wrap = not chart if periodic is None else periodic
-        channels = maps.listing.channels
-        colors, scalars, fields = _openpbr(maps.extended(padding, periodic=(wrap, wrap)), white_luminance)
-        if geometry_m is not None and not isinstance(geometry_m, int | float | Expr | End):
-            fields["coarse_m"] = geometry_m
-            geometry_m = None
-        whole = frozenset(key for key, channel in channels.items() if channel.most == numpy.iinfo(numpy.uint16).max)
-        tints, terms = _sampled(colors, scalars | fields, whole, name, uv_frame(uv_map)[0], periodic=wrap)
-        roles: dict[str, Term] = {openpbr_role(term): held for term, held in chain(tints.items(), terms.items()) if term not in fields} | {
-            "Geometry Thin Walled": thin > 0.5 if isinstance(thin := terms["geometry_thin_walled"], float) else thin
+        periodic = maps.uv_map is None
+        planes = _restated(maps.extended(padding, periodic=(periodic, periodic)), white_luminance)
+        match geometry_m:
+            case numpy.ndarray():
+                held, mesh = {**planes, "coarse_m": geometry_m}, None
+            case _:
+                held, mesh = planes, geometry_m
+
+        def image(pack: tuple[str, ...], /) -> ImagePlane:
+            return ImagePlane(f"{name} {', '.join(map(label, pack))}", numpy.dstack([held[key] for key in pack]).astype(numpy.float32))
+
+        terms = _sampled(_spanned(held), _whole(maps.listing), image, _scaled(uv_map or maps.uv_map or "", repeat), extension="REPEAT" if periodic else "EXTEND")
+        return cls._bound(maps.listing, terms, uv_map or maps.uv_map or "", mesh)
+
+    @classmethod
+    def from_tiles(
+        cls,
+        tiles: Mapping[int, Callable[[], Outcome[MaterialMaps]]],
+        folder: Path,
+        /,
+        *,
+        name: str,
+        grid: tuple[int, int],
+        uv_map: str = "",
+        white_luminance: float = REFERENCE_WHITE,
+        geometry: Callable[[MaterialMaps], Plane | None] = lambda _: None,
+        padding: float = inf,
+    ) -> Outcome[Self]:
+        """Binds a bake read tile by tile, each under its UDIM number, with one tile in memory at a time.
+
+        The tiles divide the unit square of the UV map into `grid` columns and rows. Lanes that vary go
+        to image files in `folder`, one file for each tile and pack, which the material samples.
+
+        Returns:
+            Surface terms as `from_maps` gives them, or the fault of a tile that could not be read or stored.
+        """
+
+        def restated(read: Callable[[], Outcome[MaterialMaps]], /) -> Outcome[tuple[MaterialMaps, _Planes]]:
+            def terms(maps: MaterialMaps, /) -> tuple[MaterialMaps, _Planes]:
+                coarse = geometry(maps)
+                return maps, _restated(maps.extended(padding), white_luminance) | ({} if coarse is None else {"coarse_m": coarse})
+
+            return read().map(terms)
+
+        def surveyed(read: Callable[[], Outcome[MaterialMaps]], /) -> Outcome[tuple[MaterialMaps, _Limits, ContentHash]]:
+            return restated(read).map(
+                lambda held: (msgspec.structs.replace(held[0], values={}), _spanned(held[1]), content_hash(cls, *held[1], arrays=tuple(map(numpy.ascontiguousarray, held[1].values()))))
+            )
+
+        def bound(surveys: tuple[tuple[MaterialMaps, _Limits, ContentHash], ...], /) -> Outcome[Self]:
+            (first, *_), limits, hashes = zip(*surveys, strict=True)
+            merged = {key: numpy.stack((numpy.min([each[key][0] for each in limits], axis=0), numpy.max([each[key][1] for each in limits], axis=0))) for key in limits[0]}
+            whole, stem, chart = _whole(first.listing), f"{name}_{content_hash(cls, hashes).hex()[:8]}", uv_map or first.uv_map or ""
+            packs = _packs(merged, whole)
+
+            def path(index: int, tile: int | str, /) -> Path:
+                return folder / f"{stem}_{index}.{tile}.exr"
+
+            def stored(number: int, read: Callable[[], Outcome[MaterialMaps]], /) -> Outcome[tuple[Path, ...]]:
+                config = PyOpenColorIO.GetCurrentConfig()
+
+                def files(held: tuple[MaterialMaps, _Planes], /) -> Outcome[tuple[Path, ...]]:
+                    maps, planes = held
+                    return completed(
+                        ImageFile(
+                            pixels=numpy.concatenate([numpy.broadcast_to(planes[key], (*maps.extent, planes[key].shape[-1])) for key in pack.names], axis=-1, dtype=numpy.float32),
+                            colorspace=PyOpenColorIO.ROLE_DATA,
+                        ).written(path(index, number), Storage(), {}, config, straight=True)
+                        for index, pack in enumerate(packs)
+                    )
+
+                return restated(read).bind(files)
+
+            places = {pack.names: path(index, "<UDIM>") for index, pack in enumerate(packs)}
+            return completed(starmap(stored, tiles.items())).map(
+                lambda _: cls._bound(first.listing, _sampled(merged, whole, places.__getitem__, _scaled(chart, grid), extension="EXTEND"), chart, None)
+            )
+
+        return completed(map(surveyed, tiles.values())).bind(bound)
+
+    @classmethod
+    def _bound(cls, listing: Listing, sampled: tuple[dict[str, Term], dict[str, Scalar], frozenset[str]], uv_map: str, geometry_m: Scalar | None, /) -> Self:
+        """Places the sampled terms of a bake on the fields that take them."""
+        tints, terms, varying = sampled
+        channels = listing.channels
+        fields = tuple(name for name, channel in channels.items() if channel.lanes == 1 and not channel.derived and not channel.inputs)
+        own = {*fields, _FACING, "coarse_m", "element", "haze_roughness", *(f"{lobe}_{axis}" for lobe in ("specular", "coat", "haze") for axis in ("cosine", "sine"))}
+        thin = terms["geometry_thin_walled"]
+        roles: dict[str, Term] = {openpbr_role(term): held for term, held in chain(tints.items(), terms.items()) if term not in own} | {
+            "Geometry Thin Walled": thin > 0.5 if isinstance(thin, float) else thin
         }
         lobes = {lobe: {field: roles[role] for field, role in sockets.items() if role in roles} for lobe, sockets in _SOCKETS.items()}
         lengths = {role: roles[role] for role in ("Transmission Depth", "Subsurface Radius") if role in roles}
         stated = lengths.keys() | set(chain.from_iterable(sockets.values() for sockets in _SOCKETS.values()))
         core, wide, top = (Orientation(*axis) if any(axis := (terms[f"{lobe}_cosine"], terms[f"{lobe}_sine"])) else None for lobe in ("specular", "haze", "coat"))
+        mesh = terms.get("coarse_m", geometry_m)
+        facing = tints[_FACING] if _FACING in varying else None
         surface = cls(
             uv_map=uv_map,
-            height_m=terms["height"],
+            height_m=terms["height"] if facing is None or mesh is None else mesh,
+            substrate_normal=None if facing is None else tangent_normal(facing, uv_map=uv_map, base="ORIGINAL", signed=True),
             slope_variance=terms["slope_variance"],
             orientation=core,
             coverage=terms[COVERAGE],
             coat=msgspec.structs.replace(
-                Coat(orientation=top, slope_variance=terms["coat_slope_variance"], height_m=terms["coat_height"], height_weight=1.0, thickness_m=terms["coat_thickness"]), **lobes[Coat]
+                Coat(orientation=top, slope_variance=terms["coat_slope_variance"], height_m=terms["coat_height"] if facing is None else None, height_weight=1.0, thickness_m=terms["coat_thickness"]),
+                **lobes[Coat],
             )
             if lobes[Coat]
             else None,
@@ -159,8 +248,8 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
             thickness_m=terms["thickness"] or None,
             haze=Haze(weight=terms["haze"], roughness=terms["haze_roughness"], orientation=wide) if terms["haze"] != 0.0 else None,
             element=terms["element"] or None,
-            controls={f"{key}_m" if channels[key].code == "m" else key: terms[key] for key in maps.varying if key in fields},
-            geometry_m=terms.get("coarse_m", geometry_m),
+            controls={f"{key}_m" if channels[key].code == "m" else key: terms[key] for key in fields if key in varying},
+            geometry_m=mesh,
         )
         return msgspec.structs.replace(surface, **lobes[SurfaceFields])
 
@@ -350,102 +439,77 @@ def _units_per_meter(meters_per_unit: Scalar, /) -> Scalar:
 # --- [MAPS]
 
 
-def _openpbr(maps: MaterialMaps, white_luminance: float, /) -> tuple[_Planes, _Planes, _Planes]:
-    """Restates a bake in the terms of OpenPBR 1.1.
-
-    Metal and body share the base and specular inputs by metalness. The medium takes a scattering coefficient
-    over a depth that keeps its extinction and every coefficient within the range Cycles reads.
-
-    Returns:
-        Scene-linear colors and other lanes by OpenPBR term, then single-lane fields by listed name with
-        lobe moments as double-angle UV axes.
-    """
-    channels = {key: channel for key, channel in maps.listing.channels.items() if not channel.derived}
-    held: _Planes = {key: maps[key] for key in channels}
+def _restated(maps: MaterialMaps, white_luminance: float, /) -> _Planes:
+    """States a bake as its OpenPBR terms in the scene's own color space, with its single-lane fields by listed name and each highlight's stretch as double-angle UV axes."""
+    surface, channels = maps.openpbr(white_luminance=white_luminance), maps.listing.channels
     linear = numpy.array([Color(axis).from_rec709_linear_to_scene_linear()[:] for axis in numpy.eye(3).tolist()])
-    tints = {key: numpy.maximum(held[key][..., :3] @ linear, 0.0) for key, channel in channels.items() if channel.color}
-    colors: _Planes = {channels[key].inputs[0]: tint for key, tint in tints.items() if channels[key].inputs}
-    scalars: _Planes = {term: lanes for key, channel in channels.items() for term, lanes in zip(channel.inputs, (held[key][..., :3], held[key][..., 3:]), strict=False) if term not in colors}
-    fields: _Planes = {key: held[key] for key, channel in channels.items() if channel.lanes == 1 and not channel.inputs}
-    tiny = numpy.finfo(numpy.float32).tiny
-    metalness: NDArray[numpy.float32 | numpy.float64] = numpy.maximum(held["conductor"][..., 3:], scalars["base_metalness"])
+    facing = None if maps.sampled("coat_height") is not None else maps.sampled("geometry_normal")
+    return {
+        **{term: numpy.maximum(plane @ linear, 0.0) if _is_color(term, plane) else plane for term, plane in surface.terms.items()},
+        **{name: maps[name] for name, channel in channels.items() if channel.lanes == 1 and not channel.derived and not channel.inputs},
+        "coat_height": maps.outermost,
+        "coat_thickness": maps.laid,
+        "haze_roughness": surface.haze[..., 1:],
+        "element": maps["element"] @ numpy.array(((2.0**-32,), (2.0**-16,))),
+        **{f"{lobe}_{axis}": plane[..., lane : lane + 1] for lobe, plane in surface.axes.items() for lane, axis in enumerate(("cosine", "sine"))},
+        **({} if facing is None else {_FACING: facing}),
+    }
 
-    def joined(body: NDArray[numpy.float32 | numpy.float64], metal: NDArray[numpy.float32 | numpy.float64], /) -> NDArray[numpy.float32 | numpy.float64]:
-        return body + metalness * (metal - body)
 
-    def lobe(name: str, roughness: NDArray[numpy.float32 | numpy.float64], moment: NDArray[numpy.float32 | numpy.float64], /) -> _Planes:
-        steep = moment / numpy.maximum(1.0, numpy.linalg.norm(moment, axis=-1, keepdims=True) / (1.0 - 2.0**-12))
-        strength = numpy.linalg.norm(steep, axis=-1, keepdims=True)
-        narrowed = numpy.sqrt(1.0 - strength**2)
-        axes = steep * (2.0, -2.0) / (1.0 + strength + narrowed)
-        return {f"{name}_roughness": roughness * narrowed**0.25, f"{name}_cosine": axes[..., :1], f"{name}_sine": axes[..., 1:]}
+def _is_color(term: str, plane: Plane, /) -> bool:
+    return plane.shape[-1] == 3 and term not in {"subsurface_radius_scale", _FACING}
 
-    rough, moment = scalars["specular_roughness"], held["anisotropy"]
-    lobes = (
-        lobe("specular", rough, moment)
-        | lobe("coat", scalars["coat_roughness"], held["coat_anisotropy"])
-        | lobe("haze", rough + fields["haze_spread"] * (1.0 - rough), (1.0 - 2.0 * fields["haze_crossing"]) * moment)
+
+def _whole(listing: Listing, /) -> frozenset[str]:
+    """Names of whole numbers, which no sample may blend."""
+    return frozenset(name for name, channel in listing.channels.items() if channel.most == numpy.iinfo(numpy.uint16).max)
+
+
+def _spanned(planes: _Planes, /) -> _Limits:
+    """Least and most of each lane."""
+    return {key: numpy.stack((plane.min(axis=(0, 1)), plane.max(axis=(0, 1)))) for key, plane in planes.items()}
+
+
+def _scaled(uv_map: str, repeat: tuple[float, float], /) -> Expr:
+    chart, _ = uv_frame(uv_map)
+    return chart if repeat == (1.0, 1.0) else vector("MULTIPLY", chart, (*map(float, repeat), 1.0))
+
+
+def _packs(limits: _Limits, whole: frozenset[str], /) -> tuple[_Pack, ...]:
+    """Lays the lanes that vary into images, three lanes with one more in the alpha and other lanes four to an image, never blending whole numbers."""
+    varying = tuple(key for key, (least, most) in limits.items() if (least != most).any())
+    tinted = tuple(key for key in varying if limits[key].shape[-1] == 3)
+    blended = iter([key for key in varying if key not in whole and key not in tinted])
+    return (
+        *(_Pack((key, *islice(blended, 1)), "Linear") for key in tinted),
+        *(_Pack(pack, "Linear") for pack in batched(blended, 4)),
+        *(_Pack(pack, "Closest") for pack in batched(filter(whole.__contains__, varying), 4)),
     )
-    optical = -numpy.log(numpy.clip(colors["transmission_color"], tiny, 1.0))
-    scattered, depth, radius = tints["scattering"] * optical, scalars["transmission_depth"], scalars["subsurface_radius_scale"]
-    span = numpy.where(depth > 0.0, 1.0 / max(1.0, scattered.max(), optical.max() / -log(1e-5)), 1.0)
-    reach = radius.max(keepdims=True)
-    top, reference = held["coat_height" if maps.sampled("coat_height") is not None else "height"], fields["coat_thickness"]
-    laid = numpy.where(top > held["height"], top - held["height"], reference)
-    colors |= {
-        "base_color": joined(colors["base_color"] * scalars["base_weight"], tints["conductor"]),
-        "specular_color": joined(colors["specular_color"], tints["edge_tint"]),
-        "transmission_color": numpy.exp(-span * optical),
-        "transmission_scatter": span * scattered,
-        "coat_color": colors["coat_color"] ** numpy.where(reference > 0.0, laid / numpy.maximum(reference, tiny), 1.0),
-    }
-    scalars |= {
-        "base_weight": numpy.ones((1, 1, 1)),
-        "base_metalness": metalness,
-        "specular_weight": joined(scalars["specular_weight"], fields["conductor_weight"]),
-        "transmission_depth": span * depth,
-        "transmission_scatter_anisotropy": held["scattering"][..., 3:],
-        "transmission_dispersion_scale": fields["dispersion"],
-        "transmission_dispersion_abbe_number": numpy.ones((1, 1, 1)),
-        "subsurface_radius": reach,
-        "subsurface_radius_scale": radius / numpy.maximum(reach, tiny),
-        "emission_luminance": scalars["emission_luminance"] / white_luminance,
-        **{term: plane for term, plane in lobes.items() if term in scalars},
-    }
-    fields |= {"coat_height": top, "coat_thickness": laid, "element": held["element"] @ ((2.0**-32,), (2.0**-16,)), **{key: plane for key, plane in lobes.items() if key not in scalars}}
-    idle = tuple(term.removesuffix(measure) for term, plane in scalars.items() for measure in ("weight", "luminance") if term.endswith(measure) and term != "specular_weight" and not plane.any())
-    present, kept = ({term: plane for term, plane in planes.items() if not term.startswith(idle)} for planes in (colors, scalars))
-    return present, kept, fields
 
 
-def _sampled(colors: _Planes, data: _Planes, whole: frozenset[str], name: str, coordinates: Term, /, *, periodic: bool) -> tuple[dict[str, Term], dict[str, Scalar]]:
-    """Reads uniform planes as literals and the rest from images, a color with one scalar in its alpha and other scalars four to an image, never blending `whole` numbers.
+def _sampled(
+    limits: _Limits, whole: frozenset[str], source: Callable[[tuple[str, ...]], ImageSource], coordinates: Expr, /, *, extension: str
+) -> tuple[dict[str, Term], dict[str, Scalar], frozenset[str]]:
+    """Reads values that are the same everywhere as literals and the rest from the image that holds them.
 
     Returns:
-        Planes of three lanes as colors, then those of one.
+        Values of three lanes, those of one, and the names that vary.
     """
-    planes = {**colors, **data}
-    literals = {key: plane[0, 0].tolist() for key, plane in planes.items() if (plane == plane[0, 0]).all()}
-    varying = tuple(key for key in planes if key not in literals)
-    tinted = tuple(key for key in varying if planes[key].shape[-1] == 3)
-    blended = iter([key for key in varying if key not in whole and key not in tinted])
-    packs = (
-        *(((key, *islice(blended, 1)), "Linear") for key in tinted),
-        *((pack, "Linear") for pack in batched(blended, 4)),
-        *((pack, "Closest") for pack in batched(filter(whole.__contains__, varying), 4)),
-    )
+    packs = _packs(limits, whole)
 
-    def placed(pack: tuple[str, ...], interpolation: str, /) -> tuple[Mapping[str, Expr], Mapping[str, Scalar]]:
-        plane = ImagePlane(f"{name} {', '.join(map(label, pack))}", numpy.dstack([planes[key] for key in pack]).astype(numpy.float32))
-        image, *lanes = image_fields(
-            plane, coordinates=coordinates, tag=_SCENE_TAG if pack[0] in colors else DATA_TAG, members={"interpolation": interpolation, "extension": "REPEAT" if periodic else "EXTEND"}
-        )
-        return ({pack[0]: image}, dict(zip(pack[1:], lanes[3:], strict=False))) if pack[0] in tinted else ({}, dict(zip(pack, lanes, strict=False)))
+    def placed(names: tuple[str, ...], interpolation: str, /) -> tuple[Mapping[str, Expr], Mapping[str, Scalar]]:
+        wide = limits[names[0]].shape[-1] == 3
+        tag = _SCENE_TAG if wide and names[0] not in {"subsurface_radius_scale", _FACING} else DATA_TAG
+        image, *lanes = image_fields(source(names), coordinates=coordinates, tag=tag, members={"interpolation": interpolation, "extension": extension})
+        return ({names[0]: image}, dict(zip(names[1:], lanes[3:], strict=False))) if wide else ({}, dict(zip(names, lanes, strict=False)))
 
-    images, scalars = zip(*starmap(placed, packs), strict=True) if packs else ((), ())
+    images, scalars = zip(*(placed(pack.names, pack.interpolation) for pack in packs), strict=True) if packs else ((), ())
+    varying = frozenset(chain.from_iterable(pack.names for pack in packs))
+    literals = {key: least.tolist() for key, (least, _) in limits.items() if key not in varying}
     return (
         {key: (*lanes, 1.0) for key, lanes in literals.items() if len(lanes) == 3} | dict(ChainMap(*images)),
         {key: lanes[0] for key, lanes in literals.items() if len(lanes) == 1} | dict(ChainMap(*scalars)),
+        varying,
     )
 
 

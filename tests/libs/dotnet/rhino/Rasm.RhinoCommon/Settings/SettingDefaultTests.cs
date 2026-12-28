@@ -1,7 +1,7 @@
 using System.Collections.Generic;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Traversals;
-using Rasm.Skia.Editing;
 using Rhino.DocObjects;
 using Xunit;
 

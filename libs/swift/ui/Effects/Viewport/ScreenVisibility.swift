@@ -1,4 +1,5 @@
 public import EffectsLayout
+internal import Imaging
 internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import ReconstructionLayout

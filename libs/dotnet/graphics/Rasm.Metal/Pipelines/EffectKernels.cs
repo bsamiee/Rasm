@@ -1,10 +1,13 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Imaging;
-using Rasm.Imaging.Effects;
+using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Depth;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Passes;
+using Rasm.Imaging.Video;
+using Rasm.Metal.Pictures;
 using static Rasm.Metal.Pipelines.KernelPrograms;
 
 namespace Rasm.Metal.Pipelines;
@@ -12,7 +15,8 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class EffectKernels {
-    private static readonly PixelPass s_white = PixelPass.Table([Vector4.One]).ThrowIfFail();
+    private static readonly Picture s_black = Picture.Table([Vector4.UnitW]).ThrowIfFail();
+    private static readonly Picture s_white = Picture.Table([Vector4.One]).ThrowIfFail();
 
     // --- [DRAFTING]
 
@@ -151,7 +155,7 @@ internal static class EffectKernels {
                 stride = (uint)settings.FilterStride,
             },
         };
-        PixelPass measured = new PixelPass.Kernel(
+        Picture measured = new Picture.Kernel(
             new PixelKernel<viewport_occlusion>(record) { Entry = "viewport_occluded", Taps = 2L * settings.Steps * settings.Slices }, [pass.PositionMap, .. pass.NormalMap.ToSeq()], extent);
 
         return new Work.Kernel(Parameters.Of(record).Called("viewport_occlusion_filtered", 13L), [measured, pass.PositionMap, pass.Input]);
@@ -165,11 +169,13 @@ internal static class EffectKernels {
             Finishing.Antialiasing edges => Antialiased(edges.Parameters(edges.Encoded.Flag), edges, extent),
             Finishing.EncodeGain encode => Dispatch(Gains(encode.Map, encode.Gamut.Luminance), [encode.Standard, encode.Alternate], taps: 2),
             Finishing.DecodeGain decode => Dispatch(Gains(decode.Map).Parameters(decode.Weight, decode.Map.Channels.Map(rgb: 3u, luminance: 1u)), [decode.Standard, decode.Gain], taps: 2),
+            Finishing.Leak leak => Dispatch(leak.Settings.Parameters(leak.Color, (float)double.Ieee754Remainder(leak.Settings.Angle.Radians, double.Tau), leak.Time, leak.Exposure),
+                [s_black], taps: leak.Settings.Openings),
         };
 
     private static Work.Kernel Antialiased(Antialias record, Finishing.Antialiasing edges, PixelExtent extent)
         => Dispatch(record, [
-            edges.Picture, new PixelPass.Kernel(new PixelKernel<Antialias>(record) { Entry = "antialias_signal" }, [edges.Picture], extent), edges.Protection.IfNone(Clear),
+            edges.Picture, new Picture.Kernel(new PixelKernel<Antialias>(record) { Entry = "imaging_antialias_signal" }, [edges.Picture], extent), edges.Protection.IfNone(Clear),
         ], taps: 7L + 4L * edges.Search);
 
     private static Gain_encode Gains(GainMap map, Vector3 luminance = default) {

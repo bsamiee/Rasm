@@ -5,7 +5,7 @@ using BitFaster.Caching;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 using SkiaSharp.Resources;
 using SkiaSharp.Skottie;
@@ -203,10 +203,10 @@ internal sealed class Reel(SKCodec codec, SKImageInfo raw, Option<(SKImageInfo O
 }
 
 internal sealed class Decoding {
-    private sealed class EmbeddedFaces(Shaping shaping) : ITypefaceProvider {
+    private sealed class EmbeddedFaces(FontCollection fonts) : ITypefaceProvider {
         public SKTypeface? FromFamilyName(string fontFamily, SKFontStyleWeight fontWeight, SKFontStyleWidth fontWidth, SKFontStyleSlant fontStyle)
             => toSeq(fontFamily.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-                .Choose(family => shaping.Matching(family.Trim('\'', '"'), fontWeight, fontWidth, fontStyle)).Head.ValueUnsafe();
+                .Choose(family => fonts.Match(family.Trim('\'', '"'), fontWeight, fontWidth, fontStyle)).Head.ValueUnsafe();
     }
 
     private readonly SKSvgSettings _settings;
@@ -218,15 +218,15 @@ internal sealed class Decoding {
         (new ColorValue.Ink(Ink.Faint), ["GrayText"]),
         (new ColorValue.Ink(Ink.Mark), ["ButtonBorder"]),
         (new ColorValue.Fill(), ["ButtonFace", "Field"]),
-        (new ColorValue.Hue(PaletteHue.Accent), ["AccentColor", "LinkText", "Highlight", "SelectedItem"]),
-        (new ColorValue.Contrasting(new ColorValue.Hue(PaletteHue.Accent), [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]),
+        (new ColorValue.Hue(HueRole.Accent), ["AccentColor", "LinkText", "Highlight", "SelectedItem"]),
+        (new ColorValue.Contrasting(new ColorValue.Hue(HueRole.Accent), [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]),
             ["AccentColorText", "HighlightText", "SelectedItemText"]),
     ];
 
-    internal Decoding(SKImageInfo target, Shaping shaping) {
-        _fonts = shaping.FontManager;
+    internal Decoding(SKImageInfo target, FontCollection fonts) {
+        _fonts = fonts.Manager;
         _settings = new SKSvgSettings { ColorType = target.ColorType, AlphaType = target.AlphaType };
-        _settings.TypefaceProviders = [new EmbeddedFaces(shaping), .. _settings.TypefaceProviders ?? []];
+        _settings.TypefaceProviders = [new EmbeddedFaces(fonts), .. _settings.TypefaceProviders ?? []];
     }
 
     // --- [LOADS]

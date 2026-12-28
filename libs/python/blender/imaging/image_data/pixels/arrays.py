@@ -6,9 +6,9 @@ import bpy
 from expression import Error, Ok
 import numpy
 from numpy.typing import NDArray
-
-from rasm.datablocks.errors import attempt
 from rasm.image_data.sources.tags import is_data
+
+from rasm.datablocks.errors import bpy_call
 from rasm.rasters.files.buffers import rgba
 from rasm.records.faults import Fault, Outcome, Reason
 
@@ -40,7 +40,7 @@ def _shape(image: bpy.types.Image, /) -> Outcome[tuple[int, int, int]]:
 
 
 def _copied(image: bpy.types.Image, buffer: NDArray[numpy.float32], /) -> Outcome[NDArray[numpy.float32]]:
-    return attempt(image, image.pixels.foreach_get, buffer.reshape(-1)).map(lambda _: buffer)
+    return bpy_call(image, image.pixels.foreach_get, buffer.reshape(-1)).map(lambda _: buffer)
 
 
 def pixels(image: bpy.types.Image) -> Outcome[NDArray[numpy.float32]]:
@@ -66,7 +66,7 @@ def filled(image: bpy.types.Image, plane: NDArray[numpy.float32], *, alpha_chann
         if alpha_channel is not None or source.shape[-1] < channels:
             source = rgba(source, alpha_channel=alpha_channel)[..., :channels] if channels >= 3 else numpy.pad(source, ((0, 0), (0, 0), (0, channels - source.shape[-1])))
         buffer = _unassociated(source) if straight_alpha(image) else numpy.ascontiguousarray(source, dtype=numpy.float32)
-        return attempt(image, image.pixels.foreach_set, memoryview(buffer.reshape(-1))).bind(lambda _: attempt(image, image.update))
+        return bpy_call(image, image.pixels.foreach_set, memoryview(buffer.reshape(-1))).bind(lambda _: bpy_call(image, image.update))
 
     return _shape(image).bind(copied)
 

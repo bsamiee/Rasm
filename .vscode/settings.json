@@ -63,7 +63,7 @@
 
     "files.associations": {
         ".clangd": "yaml",
-        "*.apinotes": "yaml",
+        "*.{apinotes,ocio}": "yaml",
         "*.globalconfig": "properties",
         "*.ips": "jsonl",
         "*.xcproj": "jsonc",
@@ -74,38 +74,8 @@
 
     // --- [EXCLUSIONS]
 
-    "files.exclude": {
-        "**/.artifacts": true,
-        "**/.build": true,
-        "**/.build.lock": true,
-        "**/.cache": true,
-        "**/.cloudflare": true,
-        "**/.nx": true,
-        "**/.swiftpm": true,
-        "**/.venv": true,
-        "**/__pycache__": true,
-        "**/dist": true,
-        "**/node_modules": true,
-        "**/xcuserdata": true,
-        "products/apps/unreal/**/{Binaries,DerivedDataCache,Intermediate,Saved}": true
-    },
-    "files.watcherExclude": {
-        "**/.archive/**": true,
-        "**/.artifacts/**": true,
-        "**/.build/**": true,
-        "**/.cache/**": true,
-        "**/.cloudflare/**": true,
-        "**/.nx/**": true,
-        "**/.swiftpm/**": true,
-        "**/.tmp/**": true,
-        "**/.venv/**": true,
-        "**/__pycache__/**": true,
-        "**/dist/**": true,
-        "**/node_modules/**": true,
-        "**/xcuserdata/**": true,
-        "assets/**": true,
-        "products/apps/unreal/**/{Binaries,DerivedDataCache,Intermediate,Saved}/**": true
-    },
+    "files.exclude": { "**/{.artifacts,.build,.build.lock,.cache,.cloudflare,.nx,.swiftpm,.venv,__pycache__,dist,node_modules,xcuserdata}": true },
+    "files.watcherExclude": { "**/{.archive,.artifacts,.build,.cache,.cloudflare,.nx,.swiftpm,.tmp,.venv,__pycache__,dist,node_modules,xcuserdata}/**": true, "assets/**": true },
 
     // --- [FORMATTING] ------------------------------------------------------------------
 
@@ -124,18 +94,13 @@
 
     "material-icon-theme.files.associations": {
         "*.csproj.template": "visualstudio",
-        "*.gh": "3d",
-        "*.ghz": "3d",
         "*.globalconfig": "tune",
         "*.ips": "log",
         "*.lock.json": "lock",
         "*.metal": "shader",
         "*.modulemap": "clangd",
-        "*.mq": "pipeline",
         "*.props": "visualstudio",
         "*.targets": "visualstudio",
-        "*.uasset": "3d",
-        "*.umap": "3d",
         "*.xcconfig": "settings",
         "*.xcproj": "swift",
         "*.xcstrings": "i18n",
@@ -146,7 +111,7 @@
     // --- [METAL_ANALYZER] --------------------------------------------------------------
 
     "metal-analyzer.compiler.extraFlags": ["--config", ".config/metal.cfg"],
-    "metal-analyzer.compiler.includePaths": ["libs/cpp", "libs/swift/graphics/Rendering/Metal", "libs/swift/macos/OverlayLayout", "libs/swift/macos/WindowControl/Metal", "libs/swift/ui/Effects/Metal"],
+    "metal-analyzer.compiler.includePaths": ["libs/cpp", "libs/swift/macos/OverlayLayout", "libs/swift/ui/Effects/Metal"],
     "metal-analyzer.indexing.excludePaths": [".artifacts", ".cache", ".nx", "assets", "docs", "node_modules"],
     "metal-analyzer.serverPath": ".cache/editor-tools/bin/metal-analyzer",
 

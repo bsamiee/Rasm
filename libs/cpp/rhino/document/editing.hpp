@@ -6,8 +6,8 @@
 #include <functional>
 #include <optional>
 
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/errors.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/errors.hpp"
 
 namespace rhino::document {
 

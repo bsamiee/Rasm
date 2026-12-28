@@ -7,24 +7,29 @@ from expression import Ok, Some
 import numpy
 from numpy.typing import NDArray
 import pytest
+from rasm.image_data.pixels.arrays import pixels
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.evaluation.meshes import meshed
-from rasm.datablocks.ids.ownership import Ownership, Saved
-from rasm.datablocks.rna.edits import assigned
-from rasm.image_data.pixels.arrays import pixels
+from rasm.datablocks.evaluation.meshes import evaluated_mesh
+from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.datablocks.rna.writes import assigned
 from rasm.nodes.controls.curves import CurvePoints
 from rasm.nodes.controls.images import Generated
 from rasm.nodes.controls.ramps import Ramp, Stop
+from rasm.nodes.expressions.placement import group_input
+from rasm.nodes.expressions.terms import Expr, vector
+from rasm.nodes.geometry.fields import POSITION
+from rasm.nodes.graphs.groups import build_group
 from rasm.nodes.graphs.topology import End, Graph, INPUTS, Link, Node, NodeGroup
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.trees.editing import created, new_group
 from rasm.nodes.trees.links import endpoints
 from rasm.nodes.trees.ownership import owned
-from rasm.nodes.trees.reconciliation import install_group
-from rasm.records.stores import content_hash
+from rasm.nodes.trees.reconciliation import install_group, reconcile_tree
+from rasm.records.hashes import content_hash
 from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -35,7 +40,7 @@ def _inputs_of(tree: bpy.types.NodeTree) -> dict[str, str]:
 
 
 def _triangle_vertices(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) -> set[tuple[float, ...]]:
-    with meshed(obj, depsgraph) as held:
+    with evaluated_mesh(obj, depsgraph) as held:
         mesh = settled(held)
         (face,) = mesh.polygons
         return {mesh.vertices[index].co.to_tuple() for index in face.vertices}
@@ -67,7 +72,78 @@ def _translate_group(inputs: tuple[Socket, ...], offset: str) -> NodeGroup:
     )
 
 
+def _scale_group(amount: float, lift: float | None = None) -> NodeGroup:
+    """Moves every point by a multiple of its position, and up by a lift when one is given."""
+    source, result = (Socket(key=key, name="Geometry", kind=bpy.types.NodeSocketGeometry) for key in ("source", "result"))
+    grown = vector("SCALE", POSITION, amount)
+    offset = grown if lift is None else vector("ADD", grown, (0.0, 0.0, lift))
+    moved = Expr(kind=bpy.types.GeometryNodeSetPosition, inputs=(("Geometry", group_input(source)), ("Offset", offset)), socket="Geometry", socket_type=bpy.types.NodeSocketGeometry)
+    return settled(build_group("scaled_mesh", Interface(inputs=(source,), outputs=(result,)), {result.key: moved}, bpy.types.GeometryNodeTree))
+
+
 # --- [TESTS] ----------------------------------------------------------------------------
+
+
+def test_artist_nodes_read_the_new_result_after_every_kind_of_edit(identity: Identity, scene: bpy.types.Scene) -> None:
+    """Keep each step on its live node through a changed number, an inserted step and a removed one."""
+    mesh = bpy.data.meshes.new("Triangle")
+    mesh.from_pydata([(0, 0, 0), (2, 0, 0), (0, 4, 0)], [], [(0, 1, 2)])
+    item = bpy.data.objects.new("Triangle", mesh)
+    scene.collection.objects.link(item)
+    tree = settled(install_group(_scale_group(2.0), identity.manifest.id))
+    modifier = item.modifiers.new("Scale", "NODES")
+    assert isinstance(modifier, bpy.types.NodesModifier)
+    modifier.node_group = tree
+
+    (moved,) = (node for node in tree.nodes if isinstance(node, bpy.types.GeometryNodeSetPosition))
+    (scale,) = (node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeVectorMath))
+    (output,) = (node for node in tree.nodes if isinstance(node, bpy.types.NodeGroupOutput))
+    placed = settled(created(tree, bpy.types.GeometryNodeTransform))
+    translation = placed.inputs["Translation"]
+    assert isinstance(translation, bpy.types.NodeSocketVector)
+    translation.default_value = (10.0, 0.0, 0.0)
+    tree.links.new(moved.outputs["Geometry"], placed.inputs["Geometry"])
+    tree.links.new(placed.outputs["Geometry"], output.inputs[0])
+
+    settled(install_group(_scale_group(3.0), identity.manifest.id))
+    assert _triangle_vertices(item, bpy.context.evaluated_depsgraph_get()) == {(10, 0, 0), (18, 0, 0), (10, 16, 0)}
+
+    settled(install_group(_scale_group(4.0, lift=5.0), identity.manifest.id))
+    assert _triangle_vertices(item, bpy.context.evaluated_depsgraph_get()) == {(10, 0, 5), (20, 0, 5), (10, 20, 5)}
+    (lifted,) = (node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeVectorMath) and node != scale)
+    reader = settled(created(tree, bpy.types.ShaderNodeVectorMath))
+    tree.links.new(lifted.outputs["Vector"], reader.inputs[0])
+
+    settled(install_group(_scale_group(0.5), identity.manifest.id))
+    assert _triangle_vertices(item, bpy.context.evaluated_depsgraph_get()) == {(10, 0, 0), (13, 0, 0), (10, 6, 0)}
+    assert {node for node in tree.nodes if isinstance(node, bpy.types.GeometryNodeSetPosition | bpy.types.ShaderNodeVectorMath)} == {moved, scale, reader}
+    (link,) = (wire for wire in tree.links if wire.to_node == reader)
+    assert endpoints(link)[0] == scale
+
+
+def test_adopted_nodes_give_way_to_the_graph_and_reroutes_last_as_long_as_their_link(identity: Identity) -> None:
+    """Keep a reroute while its two sockets stay joined, and let a script replace the link of a node it takes over."""
+    tree = settled(new_group(bpy.types.GeometryNodeTree, "Sum"))
+    nodes = {"first": Node(kind=bpy.types.ShaderNodeValue), "sum": Node(kind=bpy.types.ShaderNodeMath)}
+    joined = Graph(kind=bpy.types.GeometryNodeTree, nodes=nodes, links=(Link(source=End(node="first"), target=End(node="sum", socket=0)),))
+    settled(reconcile_tree(joined, tree, identity.manifest.id))
+    first, total = (owned(tree, identity.manifest.id)[key] for key in ("first", "sum"))
+
+    kept = settled(created(tree, bpy.types.NodeReroute))
+    tree.links.new(first.outputs[0], kept.inputs[0])
+    tree.links.new(kept.outputs[0], total.inputs[0])
+    settled(reconcile_tree(joined, tree, identity.manifest.id))
+    assert {endpoints(link)[0] for link in tree.links if link.to_node == total} == {kept}
+
+    added = settled(created(tree, bpy.types.ShaderNodeValue))
+    tree.links.new(added.outputs[0], total.inputs[0])
+    settled(reconcile_tree(joined, tree, identity.manifest.id))
+    assert {endpoints(link)[0] for link in tree.links if link.to_node == total} == {added}
+
+    taken = replace(joined, nodes={**nodes, "second": Node(kind=bpy.types.ShaderNodeValue)}, links=(*joined.links, Link(source=End(node="second"), target=End(node="sum", socket=1))))
+    settled(reconcile_tree(taken, tree, identity.manifest.id, adopt={"second": added}))
+    assert owned(tree, identity.manifest.id)["second"] == added
+    assert {(endpoints(link)[0], endpoints(link)[3].identifier) for link in tree.links if link.to_node == total} == {(first, "Value"), (added, "Value_001")}
 
 
 def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(identity: Identity, scene: bpy.types.Scene) -> None:
@@ -259,7 +335,9 @@ def test_generated_image_reuses_same_datablock_across_reconciles(identity: Ident
         calls += 1
         return Ok(Some(plane))
 
-    gen = Generated(ownership=Ownership(kind=bpy.types.Image, key="gen_probe", saved=Saved.NEVER), content=content_hash(Generated, "probe", arrays=(plane,)), name="GenProbe", plane=make_plane)
+    gen = Generated(
+        ownership=Ownership(kind=bpy.types.Image, key="gen_probe", persistence=Persistence.RUNTIME), content=content_hash(Generated, "probe", arrays=(plane,)), name="GenProbe", plane=make_plane
+    )
     group = NodeGroup(key="gen_group", name="Gen Group", graph=Graph(kind=bpy.types.CompositorNodeTree, nodes={"img": Node(kind=bpy.types.CompositorNodeImage, content=Some(gen))}))
 
     tree = settled(install_group(group, identity.manifest.id))

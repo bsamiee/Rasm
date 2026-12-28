@@ -1,5 +1,6 @@
 internal import AppKit
 internal import ChartsLayout
+public import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 @unsafe @preconcurrency internal import QuartzCore

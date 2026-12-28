@@ -1,13 +1,14 @@
 using System.Collections.Generic;
 using System.Numerics;
-using Rasm.Storage.Files;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
+using Rasm.Materials;
+using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.Storage.Files;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
@@ -76,10 +77,10 @@ public sealed class ContentTests(Fixtures fixtures) {
                     Assert.IsType<PixelContent.Values>(frame.Content);
                     Expect.Close([left, left, left, 1f, right, right, right, 1f], frame.Block, 1e-6f);
                 })
-                from encoded in new Imaging.Files.ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: true)).Write(FileMetadata.Empty, stream)
+                from encoded in new Imaging.Files.ImageFile.Png(frame, OutputDepth.UInt16, Alpha: false).Write(FileMetadata.Empty, stream)
                 select path).Bracket();
 
-        Seq<MaterialTexture> textures = await MaterialTexture.Publish(maps, toSeq(expected.Keys), Write, new TextureProjection.Mapped(Channel, Wrap), UnitsNet.Length.FromMillimeters(2))
+        Seq<MaterialTexture> textures = await MaterialSampling.Publish(maps, toSeq(expected.Keys), gamma: 2.2f, Write, new TextureProjection.Mapped(Channel, Wrap), UnitsNet.Length.FromMillimeters(2))
             .RunAsync(TestContext.Current.CancellationToken);
         await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             use(MaterialTexture.Create(doc, new ContentSource.Type(ContentUuids.PhysicallyBasedMaterialType), textures))

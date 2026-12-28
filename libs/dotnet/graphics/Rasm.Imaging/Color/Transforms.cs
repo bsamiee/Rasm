@@ -5,9 +5,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Enumerables;
-using Rasm.Imaging.Grade;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Tone;
 using TinyEXR;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -54,7 +54,7 @@ public sealed class Lut1D {
 
     private Fin<Func<float, float>> Solved(int channel) {
         float[] entries = [.. s_ascending.Select(code => float.Clamp(_data[3 * code + channel], float.MinValue, float.MaxValue))];
-        return CurveInversion.Monotonic(entries, channel).Map(Func<float, float> (run) => {
+        return Monotonic(entries, channel).Map(Func<float, float> (run) => {
             float sign = run.Rising ? 1f : -1f;
             Memory<float> samples = entries.AsMemory(run.Start, run.End - run.Start + 1);
             TensorPrimitives.Multiply(samples.Span, sign, samples.Span);
@@ -69,17 +69,10 @@ public sealed class Lut1D {
             };
         });
     }
-}
 
-public sealed record CurveInversion {
-    private CurveInversion(Seq<(bool Rising, int Start, int End)> channels) => Channels = channels;
+    internal Fin<Seq<(bool Rising, int Start, int End)>> Runs() => Seq(0, 1, 2).Traverse(channel => Monotonic(Channel(channel).ToArray(), channel)).As();
 
-    public Seq<(bool Rising, int Start, int End)> Channels { get; }
-
-    internal static Fin<CurveInversion> Of(Lut1D table)
-        => Seq(0, 1, 2).Traverse(channel => Monotonic(table.Channel(channel).ToArray(), channel)).As().Map(static channels => new CurveInversion(channels));
-
-    internal static Fin<(bool Rising, int Start, int End)> Monotonic(ReadOnlySpan<float> entries, int channel) {
+    private static Fin<(bool Rising, int Start, int End)> Monotonic(ReadOnlySpan<float> entries, int channel) {
         ReadOnlyTensorSpan<float> preceding = new(entries[..^1]);
         ReadOnlyTensorSpan<float> following = new(entries[1..]);
         bool rising = Tensor.LessThanOrEqualAll(in preceding, in following);
@@ -102,27 +95,15 @@ public sealed record LogCurve(
 
 [SmartEnum<string>]
 public sealed partial class ExponentStyle {
-    public static readonly ExponentStyle BasicFwd = new("basicFwd", monCurve: false, mirror: false, passThru: false, forward: true);
-    public static readonly ExponentStyle BasicRev = new("basicRev", monCurve: false, mirror: false, passThru: false, forward: false);
-    public static readonly ExponentStyle BasicMirrorFwd = new("basicMirrorFwd", monCurve: false, mirror: true, passThru: false, forward: true);
-    public static readonly ExponentStyle BasicMirrorRev = new("basicMirrorRev", monCurve: false, mirror: true, passThru: false, forward: false);
-    public static readonly ExponentStyle BasicPassThruFwd = new("basicPassThruFwd", monCurve: false, mirror: false, passThru: true, forward: true);
-    public static readonly ExponentStyle BasicPassThruRev = new("basicPassThruRev", monCurve: false, mirror: false, passThru: true, forward: false);
-    public static readonly ExponentStyle MonCurveFwd = new("monCurveFwd", monCurve: true, mirror: false, passThru: false, forward: true);
-    public static readonly ExponentStyle MonCurveRev = new("monCurveRev", monCurve: true, mirror: false, passThru: false, forward: false);
-    public static readonly ExponentStyle MonCurveMirrorFwd = new("monCurveMirrorFwd", monCurve: true, mirror: true, passThru: false, forward: true);
-    public static readonly ExponentStyle MonCurveMirrorRev = new("monCurveMirrorRev", monCurve: true, mirror: true, passThru: false, forward: false);
+    public static readonly ExponentStyle Basic = new("basic", hasToe: false, mirror: false, passThru: false);
+    public static readonly ExponentStyle BasicMirror = new("basicMirror", hasToe: false, mirror: true, passThru: false);
+    public static readonly ExponentStyle BasicPassThru = new("basicPassThru", hasToe: false, mirror: false, passThru: true);
+    public static readonly ExponentStyle MonCurve = new("monCurve", hasToe: true, mirror: false, passThru: false);
+    public static readonly ExponentStyle MonCurveMirror = new("monCurveMirror", hasToe: true, mirror: true, passThru: false);
 
-    public bool MonCurve { get; }
+    public bool HasToe { get; }
     public bool Mirror { get; }
     public bool PassThru { get; }
-    public bool Forward { get; }
-
-    internal ExponentStyle Inverse
-        => Map(
-            basicFwd: BasicRev, basicRev: BasicFwd, basicMirrorFwd: BasicMirrorRev, basicMirrorRev: BasicMirrorFwd,
-            basicPassThruFwd: BasicPassThruRev, basicPassThruRev: BasicPassThruFwd,
-            monCurveFwd: MonCurveRev, monCurveRev: MonCurveFwd, monCurveMirrorFwd: MonCurveMirrorRev, monCurveMirrorRev: MonCurveMirrorFwd);
 
     internal static (Vector3 Knee, Vector3 Slope) Joint(Vector3 power, Vector3 offset) {
         Vector3 knee = offset / (power - Vector3.One);
@@ -131,19 +112,13 @@ public sealed partial class ExponentStyle {
 }
 
 [SmartEnum<string>]
-public sealed partial class CdlStyle {
-    public static readonly CdlStyle Fwd = new("Fwd", "v1.2_Fwd", forward: true, clamps: true);
-    public static readonly CdlStyle FwdNoClamp = new("FwdNoClamp", "noClampFwd", forward: true, clamps: false);
-    public static readonly CdlStyle Rev = new("Rev", "v1.2_Rev", forward: false, clamps: true);
-    public static readonly CdlStyle RevNoClamp = new("RevNoClamp", "noClampRev", forward: false, clamps: false);
+public sealed partial class FixedFunctionStyle {
+    public static readonly FixedFunctionStyle AcesFitted = new(nameof(AcesFitted), hasInverse: true);
+    public static readonly FixedFunctionStyle PbrNeutral = new(nameof(PbrNeutral), hasInverse: true);
+    public static readonly FixedFunctionStyle GamutCheck = new(nameof(GamutCheck), hasInverse: false);
+    public static readonly FixedFunctionStyle NegativeDesaturation = new(nameof(NegativeDesaturation), hasInverse: false);
 
-    public static Vector3 Luma { get; } = new((float)YbrConfiguration.Rec709.Kr, (float)YbrConfiguration.Rec709.Kg, (float)YbrConfiguration.Rec709.Kb);
-
-    internal string Clf2Name { get; }
-    public bool Forward { get; }
-    public bool Clamps { get; }
-
-    internal CdlStyle Inverse => Map(fwd: Rev, fwdNoClamp: RevNoClamp, rev: Fwd, revNoClamp: FwdNoClamp);
+    public bool HasInverse { get; }
 }
 
 [SmartEnum]
@@ -162,12 +137,8 @@ public sealed partial class FrameStatistic {
     public bool PerChannel { get; }
 }
 
-public closed record WhiteLevel {
-    public sealed record Fixed(float Value) : WhiteLevel;
-
-    public sealed record Measured(FrameStatistic Statistic, Gamut Working) : WhiteLevel;
-
-    public Seq<FrameStatistic> Statistics => this switch { Fixed => [], Measured level => [level.Statistic] };
+public readonly union WhiteLevel(float, FrameStatistic) {
+    internal Seq<FrameStatistic> Statistics => this switch { float => [], FrameStatistic statistic => [statistic] };
 }
 
 public closed record ColorTransform {
@@ -179,7 +150,8 @@ public closed record ColorTransform {
 
     public sealed record ChannelCurve(Lut1D Table, bool HueAdjust = false) : ColorTransform {
         public Lut1D Table { get; } = Table;
-        public Option<CurveInversion> Inversion { get; internal init; }
+        [Description("Entries each channel runs between without a flat end, and whether it rises, for a curve read backward")]
+        public Option<Seq<(bool Rising, int Start, int End)>> Inversion { get; internal init; }
     }
 
     public sealed record Affine(Matrix4x4 Matrix) : ColorTransform {
@@ -193,17 +165,21 @@ public closed record ColorTransform {
 
     public sealed record Log(LogCurve Curve, bool Inverted = false) : ColorTransform;
 
-    public sealed record Exponent(ExponentStyle Style, Vector3 Power, Vector3 Offset) : ColorTransform;
+    public sealed record Exponent(ExponentStyle Style, Vector3 Power, Vector3 Offset = default, bool Inverted = false) : ColorTransform;
 
-    public sealed record Cdl(CdlStyle Style, Vector3 Slope, Vector3 Offset, Vector3 Power, float Saturation) : ColorTransform;
+    public sealed record Cdl(Vector3 Slope, Vector3 Offset, Vector3 Power, float Saturation, bool Clamps = false, bool Inverted = false) : ColorTransform {
+        public static Vector3 Luma { get; } = new((float)YbrConfiguration.Rec709.Kr, (float)YbrConfiguration.Rec709.Kg, (float)YbrConfiguration.Rec709.Kb);
+    }
+
+    public sealed record FixedFunction(FixedFunctionStyle Style) : ColorTransform {
+        public bool Inverted { get; internal init; }
+    }
 
     public sealed record Transfer(Color.Transfer Function, bool Inverted = false) : ColorTransform {
         public Gamut Working { get; init; } = Gamut.Rec2020;
     }
 
     public sealed record GamutCompression(Color.GamutCompression Compression, bool Inverted = false) : ColorTransform;
-
-    public sealed record GamutCheck : ColorTransform;
 
     public sealed record Primary(PrimaryCorrection Correction, Gamut Working) : ColorTransform;
 
@@ -213,7 +189,7 @@ public closed record ColorTransform {
 
     public sealed record HueCurve(GradingStyle Style, Gamut Working, HashMap<HueCurveKind, CurveKnots> Curves) : ColorTransform;
 
-    public sealed record HueRange(Grade.HueRange Qualifier, GradingStyle Style, Gamut Working, float Shift, float Saturation, float Gain, bool Isolated) : ColorTransform {
+    public sealed record HueRange(Color.Grading.HueRange Qualifier, GradingStyle Style, Gamut Working, float Shift, float Saturation, float Gain, bool Isolated) : ColorTransform {
         [Description("Light the range is mixed toward, with its share as the last component")] public Vector4 Tint { get; init; }
         [Description("Dye added to the color's own, 1 for twice as much and -1 for none")] public float Density { get; init; }
         [Description("Turns the hue and scales the chroma in Oklab, where a hue stays itself as chroma rises")] public bool Perceived { get; init; }
@@ -225,7 +201,7 @@ public closed record ColorTransform {
     [Description("Conversion between primaries that shrinks chroma at constant Oklab hue, from the edge of the source to the edge of the target")]
     public sealed record GamutFit(Gamut Source, Gamut Target, float Onset = 0.8f, float Peak = 1f, bool Inverted = false) : ColorTransform;
 
-    public sealed record HueWeight(Grade.HueRange Qualifier, GradingStyle Style, Gamut Working) : ColorTransform;
+    public sealed record HueWeight(Color.Grading.HueRange Qualifier, GradingStyle Style, Gamut Working) : ColorTransform;
 
     public sealed record SelectiveColor(InkFamilies Inks, Vector3 Response, float Monochrome, Gamut Working) : ColorTransform;
 
@@ -235,21 +211,15 @@ public closed record ColorTransform {
         [Description("Lightness, the cube root of luminance, at the first and last color")] public LevelRange Lightness { get; init; } = new(0f, 1f);
     }
 
-    public sealed record ToneCurve(ToneCurveShape Shape, float PreserveHue, bool Inverted = false) : ColorTransform;
+    public sealed record ToneCurve(ToneCurveShape Shape, float PreserveHue, Gamut Working, bool Inverted = false) : ColorTransform;
 
     public sealed record Aces(AcesRendering Rendering, bool Inverted = false) : ColorTransform;
 
-    public sealed record AcesFitted(bool Inverted = false) : ColorTransform;
-
     public sealed record Eetf(Luminance Source, Luminance Peak, float Black, float KneeOffset, Color.Transfer.Pq Signal) : ColorTransform;
-
-    public sealed record NegativeDesaturation : ColorTransform;
-
-    public sealed record PbrNeutral(bool Inverted = false) : ColorTransform;
 
     public sealed record Photoreceptor(float Intensity, Option<float> Contrast, float Light, float Chromatic, Gamut Working) : ColorTransform;
 
-    public sealed record Film(PixelPass Table) : ColorTransform;
+    public sealed record Film(Picture Table) : ColorTransform;
 
     public sealed record Sequence : ColorTransform {
         internal Sequence(Seq<ColorTransform> steps) => Steps = steps;
@@ -266,8 +236,8 @@ public closed record ColorTransform {
                 .. receptor.Light is 1f ? [] : Seq(FrameStatistic.MeanColor),
             ],
             Sequence sequence => sequence.Steps.Bind(static step => step.Statistics).Distinct(),
-            Cube or ChannelCurve or Affine or Range or Log or Exponent or Cdl or Transfer or GamutCompression or GamutCheck or Primary or Tone
-                or RgbCurve or HueCurve or HueRange or HueWeight or Moves or GamutFit or SelectiveColor or Wheels or Ramp or Aces or AcesFitted or Eetf or NegativeDesaturation or PbrNeutral or Film => [],
+            Cube or ChannelCurve or Affine or Range or Log or Exponent or Cdl or FixedFunction or Transfer or GamutCompression or Primary or Tone
+                or RgbCurve or HueCurve or HueRange or HueWeight or Moves or GamutFit or SelectiveColor or Wheels or Ramp or Aces or Eetf or Film => [],
         };
 
     protected virtual bool PrintMembers(StringBuilder builder) => false;
@@ -279,7 +249,7 @@ public closed record ColorTransform {
             ChannelCurve curve => (curve.Inversion.IsSome, curve.Table.HalfDomain) switch {
                 (true, _) => curve with { Inversion = None },
                 (false, true) => curve.Table.Reversed().Map(ColorTransform (table) => new ChannelCurve(table, curve.HueAdjust)),
-                (false, false) => CurveInversion.Of(curve.Table).Map(ColorTransform (inversion) => curve with { Inversion = inversion }),
+                (false, false) => curve.Table.Runs().Map(ColorTransform (runs) => curve with { Inversion = runs }),
             },
             Affine affine => Affine.Inverted(affine.Matrix).Map(static ColorTransform (inverse) => new Affine(inverse)),
             Range range => Fault.Unless(
@@ -296,20 +266,19 @@ public closed record ColorTransform {
                 => Fault.Of(ImagingReason.NoInverse, curve),
             Log log => log with { Inverted = !log.Inverted },
             Exponent exponent when !Nonzero(exponent.Power) || !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(exponent.Offset))
-                || (exponent.Style.MonCurve && Vector3.Any(exponent.Power, 1f)) => Fault.Of(ImagingReason.NoInverse, exponent),
-            Exponent exponent => exponent with { Style = exponent.Style.Inverse },
+                || (exponent.Style.HasToe && Vector3.Any(exponent.Power, 1f)) => Fault.Of(ImagingReason.NoInverse, exponent),
+            Exponent exponent => exponent with { Inverted = !exponent.Inverted },
             Cdl cdl when !Nonzero(cdl.Slope) || !Nonzero(cdl.Power) || !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(cdl.Offset))
                 || cdl.Saturation is 0f || !float.IsFinite(cdl.Saturation) => Fault.Of(ImagingReason.NoInverse, cdl),
-            Cdl cdl => cdl with { Style = cdl.Style.Inverse },
+            Cdl cdl => cdl with { Inverted = !cdl.Inverted },
+            FixedFunction { Style.HasInverse: true } function => function with { Inverted = !function.Inverted },
             Transfer transfer => transfer with { Inverted = !transfer.Inverted },
             GamutCompression compression => compression with { Inverted = !compression.Inverted },
             GamutFit fit => fit with { Inverted = !fit.Inverted },
             Aces aces => aces with { Inverted = !aces.Inverted },
-            AcesFitted fitted => fitted with { Inverted = !fitted.Inverted },
-            PbrNeutral neutral => neutral with { Inverted = !neutral.Inverted },
-            ToneCurve curve => curve with { Inverted = !curve.Inverted },
+            ToneCurve { Statistics.IsEmpty: true } curve => curve with { Inverted = !curve.Inverted },
             Sequence sequence => sequence.Steps.Rev().Traverse(static step => step.Inverse()).As().Map(Of),
-            Cube or GamutCheck or Primary or Tone or RgbCurve or HueCurve or HueRange or HueWeight or Moves or SelectiveColor or Wheels or Ramp or Eetf or NegativeDesaturation
+            Cube or FixedFunction or Primary or Tone or RgbCurve or HueCurve or HueRange or HueWeight or Moves or SelectiveColor or Wheels or Ramp or ToneCurve or Eetf
                 or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),
         };
 
@@ -333,47 +302,6 @@ public sealed record InkFamilies(Seq<(float Center, InkChange Change)> Hues) {
 }
 
 public sealed record SignalLight(Vector4 Linear, ColorTransform Encoding);
-
-public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, ColorTransform Back) {
-    private static readonly LogCurve s_allocation = LogCurve.Allocation(float.Log2(Metering.MiddleGray) - 10f, float.Log2(Metering.MiddleGray) + 15f, 0f);
-
-    public static LutSpace Filmic { get; } = Of(Gamut.StandardRgb, s_allocation);
-
-    public static LutSpace AgXLog { get; } = Of(Gamut.StandardRgb, LogCurve.Of(
-        s_allocation.Base, s_allocation.LogSideSlope, s_allocation.LogSideOffset, s_allocation.LinSideSlope, s_allocation.LinSideOffset,
-        Vector3.Exp(-float.Log(2f) * s_allocation.LogSideOffset / s_allocation.LogSideSlope)));
-
-    private static readonly ColorTransform s_formed = ColorTransform.Of([
-        new ColorTransform.Affine(Gamut.EGamut.MatrixTo(Gamut.Rec2020) * Gamut.Rec2020
-            .Inset(new(0.32965205f, 0.28051336f, 0.12475368f), Vector3.DegreesToRadians(new(2.13976149f, -1.22827335f, -3.05174246f))).ThrowIfFail().MatrixTo(Gamut.Rec2020)),
-        Filmic.Into]);
-    private static readonly ColorTransform s_unformed = s_formed.Inverse().ThrowIfFail();
-
-    public static LutSpace Of(ColorEncoding signal) => new(signal, ColorTransform.Of([]), ColorTransform.Of([]));
-
-    public static LutSpace Of(Gamut gamut, LogCurve allocation) => new(ColorEncoding.Linear(gamut), new ColorTransform.Log(allocation), new ColorTransform.Log(allocation, Inverted: true));
-
-    public static LutSpace Rational(Gamut gamut) {
-        LogCurve forward = new(2f, Vector3.One, Vector3.Zero, Vector3.One, Vector3.One);
-        LogCurve reverse = new(2f, -Vector3.One, Vector3.Zero, -Vector3.One, Vector3.One);
-        return new(
-            ColorEncoding.Linear(gamut),
-            ColorTransform.Of([new ColorTransform.Log(forward), new ColorTransform.Log(reverse, Inverted: true)]),
-            ColorTransform.Of([
-                new ColorTransform.Log(reverse),
-                new ColorTransform.Log(forward, Inverted: true),
-                new ColorTransform.Range(None, Some(((float)Half.MaxValue, (float)Half.MaxValue))),
-            ]));
-    }
-
-    public static LutSpace AgX(Lut3D compensation)
-        => new(
-            ColorEncoding.Linear(Gamut.EGamut),
-            ColorTransform.Of([Filmic.Into, new ColorTransform.Cube(compensation, LutInterpolation.Tetrahedral), Filmic.Back, s_formed]),
-            s_unformed);
-
-    public ColorTransform Around(ColorEncoding working, ColorTransform step) => ColorTransform.Of([working.To(Encoding), Into, step, Back, Encoding.To(working)]);
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

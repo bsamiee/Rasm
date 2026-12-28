@@ -55,18 +55,26 @@ public sealed class SolidBooleanTests {
         Assert.Equal([Seq(0), Seq(1)], regions.Values.Index().OrderBy(static pair => pair.Item.GetArea()).Select(pair => regions.Sources[pair.Index]));
     }
 
-    [Fact]
-    public Task ARefusedUnionLocatesBothEndsOfTheIntersectionOnTheNakedEdges()
-        => ModelGrid.Point.Select(Gen.Int[2, 12]).SampleAsync(static async (origin, size) => {
-            using Brep block = new Box(new BoundingBox(origin, origin + new Vector3d(size, size, size))).ToBrep();
+    [Theory]
+    [InlineData(true, 2)]
+    [InlineData(false, 0)]
+    public Task ASheetEndingInsideABlockIsRefusedWhereItEndsWhileAnotherBlockIsReturned(bool united, int refused)
+        => ModelGrid.Point.Select(Gen.Int[2, 12]).SampleAsync(async (origin, size) => {
+            Vector3d extent = new(size, size, size);
+            using Brep block = new Box(new BoundingBox(origin, origin + extent)).ToBrep();
             Assert.NotNull(block);
+            Point3d away = origin + 3d * size * Vector3d.XAxis;
+            using Brep other = new Box(new BoundingBox(away, away + extent)).ToBrep();
+            Assert.NotNull(other);
             Point3d first = origin + new Vector3d(size / 2d, size / 4d, size);
             Point3d last = first + size / 2d * Vector3d.YAxis;
             Vector3d rise = size / 2d * Vector3d.ZAxis;
             using Brep sheet = Brep.CreateFromCornerPoints(first - rise, last - rise, last + rise, first + rise, ModelGrid.Model.Absolute);
-            Fin<Shapes<Brep>> result = await RhinoHost.RunSafeAsync(new SolidBoolean(SetOperation.Union).Run(ModelGrid.Model, new Operands<Brep>([block, sheet])));
-            Fault<RhinoReason> refusal = Expect.FailedReason(result, RhinoReason.Declined);
-            Finding.Located location = Assert.IsType<Finding.Located>(Assert.Single(refusal.Findings));
+            using SolidBooleanShapes made = await RhinoHost.RunAsync(new SolidBoolean(united ? SetOperation.Union : SetOperation.Difference)
+                .Run(ModelGrid.Model, new Operands<Brep>([block, other], Seq(sheet))));
+            Assert.Empty(Assert.Single(made.Sources.Zip(made.Cutters), static row => row.First == Seq(1)).Second);
+            Error refusal = Assert.Single(made.Refusals, row => row.Source == refused).Error;
+            Finding.Located location = Assert.IsType<Finding.Located>(Assert.Single(Expect.FailedReason(Fin.Fail<Unit>(refusal), RhinoReason.Declined).Findings));
             Assert.Equal(DefectKind.NakedEdges, location.Kind);
             Assert.Collection(location.At.OrderBy(static point => point.Y),
                 point => RhinoHost.PointsClose(first, point, ModelGrid.Model.Absolute),
@@ -92,9 +100,10 @@ public sealed class SolidBooleanTests {
         Assert.NotNull(wall);
         using Brep cutter = new Box(new BoundingBox(0, -2, -1, 3, 8, 4)).ToBrep();
         Assert.NotNull(cutter);
-        using Shapes<Brep> result = await RhinoHost.RunAsync(new SolidBoolean(SetOperation.Difference)
-            .Run(ModelGrid.Model, new Operands<Brep>([erased, wall], [cutter])));
+        using SolidBooleanShapes result = await RhinoHost.RunAsync(new SolidBoolean(SetOperation.Difference)
+            .Run(ModelGrid.Model, new Operands<Brep>([erased, wall], Seq(cutter))));
         Assert.Equal(Seq(Seq(1), Seq(1)), result.Sources);
+        Assert.Equal(Seq(Seq(0), Seq(0)), result.Cutters);
         Assert.Equal(Seq(0), Assert.Single(result.Findings.OfType<Finding.Unused>()).Inputs);
         Assert.Equal(2, result.Values.Count);
         Assert.All(result.Values.OrderBy(static piece => piece.GetBoundingBox(accurate: true).Min.X), static (piece, at) => {
@@ -103,6 +112,29 @@ public sealed class SolidBooleanTests {
             Assert.Equal(75d, mass.Volume, ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(new Point3d(at is 0 ? -2.5d : 5.5d, 1.5d, 1.5d), mass.Centroid, ModelGrid.Model.Absolute);
         });
+    }
+
+    [Fact]
+    public async Task AnInvalidWorkpieceIsRefusedByItsPositionAndAnInvalidCutterEndsTheCut() {
+        using Brep left = new Box(new BoundingBox(0, 0, 0, 4, 2, 2)).ToBrep();
+        Assert.NotNull(left);
+        using Brep broken = new Box(new BoundingBox(10, 0, 0, 14, 2, 2)).ToBrep();
+        Assert.NotNull(broken);
+        using Brep right = new Box(new BoundingBox(20, 0, 0, 24, 2, 2)).ToBrep();
+        Assert.NotNull(right);
+        using Brep cutter = new Box(new BoundingBox(-1, -1, 1, 25, 3, 3)).ToBrep();
+        Assert.NotNull(cutter);
+        _ = broken.Faces.Add(0);
+        Assert.False(broken.IsValid);
+        SolidBoolean difference = new(SetOperation.Difference);
+        using SolidBooleanShapes cut = await RhinoHost.RunAsync(difference.Run(ModelGrid.Model, new Operands<Brep>([left, broken, right], Seq(cutter))));
+        Assert.Equal([0, 2], cut.Sources.Bind(static owners => owners).Order());
+        Assert.All(cut.Values, static piece => Assert.Equal(8d, piece.GetVolume(), piece.GetArea() * ModelGrid.Model.Absolute));
+        (int source, Error error) = Assert.Single(cut.Refusals);
+        Assert.Equal(1, source);
+        _ = Expect.FailedReason(Fin.Fail<Unit>(error), RhinoReason.Invalid);
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(difference.Run(ModelGrid.Model, new Operands<Brep>([left, right], Seq(cutter, broken))), RhinoReason.Invalid);
+        Assert.Equal(Some(1), fault.Index);
     }
 
     [Fact]
@@ -119,7 +151,7 @@ public sealed class SolidBooleanTests {
             using Brep two = right.ToBrep();
             Assert.NotNull(two);
             using Shapes<Brep> split = await RhinoHost.RunAsync(new SolidBoolean(SetOperation.Split) { Planar = Plane.WorldYZ }
-                .Run(ModelGrid.Model, new Operands<Brep>([source], [one, two])));
+                .Run(ModelGrid.Model, new Operands<Brep>([source], Seq(one, two))));
             Assert.Equal(Seq(Seq(0), Seq(0), Seq(0)), split.Sources);
             Assert.Equal(3, split.Values.Count);
             Assert.All(split.Values.Take(2).OrderBy(static part => part.GetBoundingBox(accurate: true).Min.Y), (part, index) => {

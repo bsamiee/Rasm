@@ -1,9 +1,10 @@
-"""Tint, position and intensity distributions for reference lighting."""
+"""Gels and the seeded distributions reference pictures are drawn from."""
 
-from collections.abc import Callable
-from enum import Enum, IntEnum
+from collections.abc import Callable, Mapping
+from enum import Enum
 from functools import partial
-from typing import Self
+from types import MappingProxyType
+from typing import Final
 
 import msgspec
 import numpy
@@ -31,8 +32,8 @@ class Gel(Enum):
     TEAL = (0.2, 0.72, 0.72)
 
 
-class Draw(msgspec.Struct, frozen=True, kw_only=True):
-    """Ranges one reference distribution draws its fields from."""
+class Distribution(msgspec.Struct, frozen=True, kw_only=True):
+    """Ranges a seed draws a reference picture from, `placement` answering each highlight's position and color."""
 
     colors: Colors
     placement: Callable[[numpy.random.Generator, Colors], tuple[tuple[tuple[float, float], Rgb], ...]]
@@ -41,12 +42,15 @@ class Draw(msgspec.Struct, frozen=True, kw_only=True):
     level: tuple[float, float]
     gradient: tuple[float, float]
     tints: Colors | None = None
-    rim_chance: float
-    rim_amount: float
-    vignette_chance: float
-    vignette: tuple[float, float]
+    rim_chance: float = 0.0
+    rim_amount: float = 0.0
+    vignette_chance: float = 0.0
+    vignette: tuple[float, float] = (0.0, 0.0)
     cycles: tuple[float, ...] = (0.0,)
     dapples: tuple[int, ...] = (0,)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def scattered(
@@ -71,74 +75,54 @@ def slotted(
     )
 
 
-class ReferenceDistribution(IntEnum):
-    """Built-in distributions with stable seed identifiers."""
+# --- [VALUES] ---------------------------------------------------------------------------
 
-    draw: Draw
-
-    def __new__(cls, code: int, draw: Draw) -> Self:
-        """Bind the draw to its stable integer value."""
-        member = int.__new__(cls, code)
-        member._value_ = code
-        member.draw = draw
-        return member
-
-    BALANCED = (
-        1,
-        Draw(
-            colors=tuple(gel.value for gel in Gel),
-            placement=partial(scattered, count=(1, 3), horizontal=(-0.8, 0.8), vertical=(-0.7, 0.85)),
-            sharpness=(0.7, 2.4),
-            intensity=(0.5, 1.1),
-            level=(0.03, 0.5),
-            gradient=(0.0, 0.6),
-            rim_chance=0.4,
-            rim_amount=1.2,
-            vignette_chance=0.5,
-            vignette=(0.0, 0.5),
-            cycles=(0.0, 0.0, 0.0, 5.0, 7.0),
-            dapples=(0, 0, 0, 12),
+DISTRIBUTIONS: Final[Mapping[str, Distribution]] = MappingProxyType({
+    "Balanced": Distribution(
+        colors=tuple(gel.value for gel in Gel),
+        placement=partial(scattered, count=(1, 3), horizontal=(-0.8, 0.8), vertical=(-0.7, 0.85)),
+        sharpness=(0.7, 2.4),
+        intensity=(0.5, 1.1),
+        level=(0.03, 0.5),
+        gradient=(0.0, 0.6),
+        rim_chance=0.4,
+        rim_amount=1.2,
+        vignette_chance=0.5,
+        vignette=(0.0, 0.5),
+        cycles=(0.0, 0.0, 0.0, 5.0, 7.0),
+        dapples=(0, 0, 0, 12),
+    ),
+    "Vivid": Distribution(
+        colors=((1.4, 0.12, 0.85), (0.15, 0.75, 1.35), (1.35, 0.55, 0.05), (0.25, 1.05, 0.35), (0.75, 0.25, 1.35)),
+        placement=partial(
+            slotted,
+            positions=((-0.62, 0.18), (0.62, 0.18), (0.0, 0.58), (-0.38, -0.42), (0.38, -0.42)),
+            spreads=(((0, 1, 3), (0, 1, 4), (0, 2, 4), (1, 2, 4)), ((0, 1, 2, 3), (0, 1, 3, 4), (0, 2, 3, 4)), ((0, 1, 2, 3, 4),)),
+            jitter=0.08,
         ),
-    )
-    VIVID = (
-        2,
-        Draw(
-            colors=((1.4, 0.12, 0.85), (0.15, 0.75, 1.35), (1.35, 0.55, 0.05), (0.25, 1.05, 0.35), (0.75, 0.25, 1.35)),
-            placement=partial(
-                slotted,
-                positions=((-0.62, 0.18), (0.62, 0.18), (0.0, 0.58), (-0.38, -0.42), (0.38, -0.42)),
-                spreads=(((0, 1, 3), (0, 1, 4), (0, 2, 4), (1, 2, 4)), ((0, 1, 2, 3), (0, 1, 3, 4), (0, 2, 3, 4)), ((0, 1, 2, 3, 4),)),
-                jitter=0.08,
-            ),
-            sharpness=(1.3, 2.1),
-            intensity=(0.85, 1.45),
-            level=(0.03, 0.1),
-            gradient=(0.0, 0.15),
-            tints=((0.42, 0.46, 0.52),),
-            rim_chance=0.25,
-            rim_amount=0.5,
-            vignette_chance=1.0,
-            vignette=(0.15, 0.45),
-        ),
-    )
-    SOFT = (
-        3,
-        Draw(
-            colors=((1.0, 0.96, 0.92), (0.94, 0.96, 1.0), (0.98, 0.95, 0.9)),
-            placement=partial(scattered, count=(1, 2), horizontal=(-0.45, 0.45), vertical=(-0.35, 0.55)),
-            sharpness=(0.55, 1.0),
-            intensity=(0.35, 0.65),
-            level=(0.32, 0.55),
-            gradient=(0.0, 0.25),
-            tints=((0.97, 0.95, 0.92), (0.93, 0.95, 0.98)),
-            rim_chance=0.0,
-            rim_amount=0.0,
-            vignette_chance=0.3,
-            vignette=(0.0, 0.2),
-        ),
-    )
-
+        sharpness=(1.3, 2.1),
+        intensity=(0.85, 1.45),
+        level=(0.03, 0.1),
+        gradient=(0.0, 0.15),
+        tints=((0.42, 0.46, 0.52),),
+        rim_chance=0.25,
+        rim_amount=0.5,
+        vignette_chance=1.0,
+        vignette=(0.15, 0.45),
+    ),
+    "Soft": Distribution(
+        colors=((1.0, 0.96, 0.92), (0.94, 0.96, 1.0), (0.98, 0.95, 0.9)),
+        placement=partial(scattered, count=(1, 2), horizontal=(-0.45, 0.45), vertical=(-0.35, 0.55)),
+        sharpness=(0.55, 1.0),
+        intensity=(0.35, 0.65),
+        level=(0.32, 0.55),
+        gradient=(0.0, 0.25),
+        tints=((0.97, 0.95, 0.92), (0.93, 0.95, 0.98)),
+        vignette_chance=0.3,
+        vignette=(0.0, 0.2),
+    ),
+})
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Draw", "Gel", "ReferenceDistribution", "scattered", "slotted"]
+__all__ = ["DISTRIBUTIONS", "Distribution", "Gel", "scattered", "slotted"]

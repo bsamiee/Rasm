@@ -2,18 +2,21 @@ using System.Threading.Channels;
 using Eto;
 using Eto.Drawing;
 using Eto.Forms;
-using Rasm.Testing;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
+using Rasm.Testing;
 using SkiaSharp;
 using Xunit;
 
@@ -44,7 +47,7 @@ public sealed class RasterPaneHostTests {
             SKRect frame = measured.Bounds;
             Stage stage = measured with { Panel = Some((UnitPoint.Start, frame)) };
             HostAppearance appearance = page.Host.Appearance.Run();
-            Mount mount = Mount.Over(stage, Skia.Styling.Theme.Of(appearance).Solved(appearance).ThrowIfFail(), page.Host.Shaping);
+            Mount mount = Mount.Over(stage, Skia.Styling.Theme.Of(appearance).Solved(appearance).ThrowIfFail(), page.Host.Fonts);
             Drawable.ICallback callbacks = Assert.IsType<Drawable.ICallback>(((ICallbackSource)surface).Callback, exactMatch: false);
             using Bitmap destination = new(surface.Size, PixelFormat.Format32bppRgba);
             using SKSurface source = Snapshots.Raster(new SKImageInfo(surface.Width, surface.Height));
@@ -154,10 +157,9 @@ public sealed class RasterPaneHostTests {
 
     private static Interface<Sequence> Film(Func<Frame, SKSizeI, IO<SKImage>> render)
         => new(new Tool<Sequence>("Pictures", new Group<Sequence>(new Items<Sequence, Frame>(s_frames) {
-            Arrangement = Some<Arrangement>(new Arrangement.Frames { Rest = new Sizing.Fixed(new Metric.Points(48f)) }),
             Identity = Some<Func<Frame, Key>>(static frame => new Key.Ordinal(frame.Index)),
-            Face = (_, frame) => new Item<Frame>(nameof(Frame)) { Picture = Some<ItemPicture>(ItemPicture.Live.Of(frame, size => render(frame, size))) },
-        })), s_details) { Collapses = false };
+            Face = (_, frame) => new Item<Frame>(nameof(Frame)).Styled(picture: Some<ItemPicture>(ItemPicture.Live.Of(frame, size => render(frame, size)))),
+        }.Styled(arrangement: Some<Arrangement>(new Arrangement.Frames { Rest = new Sizing.Fixed(new StyleLength(48f)) })))), s_details) { Collapses = false };
 
     // --- [CAPTURE_AND_WINDOWS]
 

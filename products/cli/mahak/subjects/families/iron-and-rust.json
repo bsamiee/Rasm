@@ -46,7 +46,7 @@
                         "film": { "roughness": 0.57 },
                         "pigments": {
                             "colorants": [
-                                { "pigment": "pigment_phthalo_blue", "share": 0.15 },
+                                { "pigment": "pigment_phthalo_blue", "share": 0.128 },
                                 { "pigment": "pigment_titanium_white", "share": 0.05 }
                             ]
                         },
@@ -177,8 +177,8 @@
                         "film": {
                             "colorants": [
                                 { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.14 },
-                                { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.052 },
-                                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.029 }
+                                { "name": "yellow_ochre", "pigment": "pigment_yellow_ochre", "share": 0.0488 },
+                                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.0219 }
                             ]
                         }
                     }

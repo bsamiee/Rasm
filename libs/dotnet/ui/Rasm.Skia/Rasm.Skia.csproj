@@ -4,7 +4,7 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Interfaces as pure state transitions, drawn and driven by any host</Description>
+        <Description>Draw interfaces with controls, editors, text and motion from a description of their state, in a window or an image</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -15,31 +15,21 @@
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="DiffPlex" />
         <PackageReference Include="GraphShape" />
-        <PackageReference Include="HarfBuzzSharp" />
-        <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" />
         <PackageReference Include="IconPacks.Lucide" />
-        <PackageReference Include="ICU4N" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
         <PackageReference Include="Markdig" />
         <PackageReference Include="MathNet.Numerics" />
-        <PackageReference Include="MessageFormat" />
-        <PackageReference Include="Meziantou.Framework.Unicode" />
-        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
-        <PackageReference Include="NCalc.Core" />
         <PackageReference Include="NetTopologySuite" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="ProjNET" />
         <PackageReference Include="QuikGraph" />
-        <PackageReference Include="Singulink.Collections.Weak" />
         <PackageReference Include="SkiaSharp" />
-        <PackageReference Include="SkiaSharp.HarfBuzz" />
         <PackageReference Include="SkiaSharp.NativeAssets.Linux" />
         <PackageReference Include="SkiaSharp.Resources" />
         <PackageReference Include="SkiaSharp.Skottie" />
-        <PackageReference Include="Sugiyama" />
         <PackageReference Include="SuperLinq" />
         <PackageReference Include="Svg.Animation" />
         <PackageReference Include="Svg.Custom" />
@@ -49,7 +39,6 @@
         <PackageReference Include="System.Reactive" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
-        <PackageReference Include="Topten.RichTextKit" />
         <PackageReference Include="UnitsNet" />
         <PackageReference Include="Wacton.Unicolour" />
         <PackageReference Include="Wacton.Unicolour.Datasets" />
@@ -57,10 +46,8 @@
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
-        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
-    </ItemGroup>
-
-    <ItemGroup Label="Messages">
-        <EmbeddedResource Include="messages/*.json" LogicalName="messages/%(Filename)%(Extension)" WithCulture="false" />
+        <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
+        <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../typography/Rasm.Typography/Rasm.Typography.csproj" />
     </ItemGroup>
 </Project>

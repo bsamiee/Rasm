@@ -1,7 +1,7 @@
 using System.Numerics;
 using System.Numerics.Tensors;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using SkiaSharp;
@@ -11,7 +11,7 @@ namespace Rasm.Skia.Plotting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Datum(float Value) {
+public sealed record ReferenceLine(float Value) {
     public Option<string> Label { get; init; }
     public StyleRole Role { get; init; } = StyleRole.Crosshair;
 }
@@ -21,9 +21,9 @@ public sealed record Guide(PhysicalAxis Along) {
     public Option<Axis> Axis { get; init; }
     public Option<string> Title { get; init; }
     public Option<Func<float, string>> Format { get; init; }
-    public Option<Seq<(float Value, bool Major)>> Ticks { get; init; }
-    public Seq<Datum> Datums { get; init; }
-    public Option<Metric> Stem { get; init; }
+    public Option<Seq<Tick>> Ticks { get; init; }
+    public Seq<ReferenceLine> References { get; init; }
+    public Option<StyleLength> Stem { get; init; }
     public bool Grid { get; init; } = true;
     public float Angle { get; init; }
 
@@ -88,7 +88,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
     }
 
     private sealed record Marked(Guide Guide, float Stem, Option<float> Spacing, Seq<(float Value, bool Major, float Share)> Ticks,
-        Seq<(float Value, float Share, LayoutNode Layout)> Labels, Seq<(Datum Datum, float Share, Option<LayoutNode> Label)> Datums, Option<LayoutNode> Title) {
+        Seq<(float Value, float Share, LayoutNode Layout)> Labels, Seq<(ReferenceLine Line, float Share, Option<LayoutNode> Label)> References, Option<LayoutNode> Title) {
         internal Seq<Placement> Row(PlotFrame frame, float gap) {
             Rail rail = new(Guide, frame);
             return Labels.Map(label => Beside(rail, label.Share, label.Layout, gap)).Strict();
@@ -101,7 +101,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
             Seq<Placement> thinned = labels.IsEmpty ? [] : Enumerable.Range(1, labels.Count)
                 .Select(stride => toSeq(labels.Where((held, index) => held.Placed && (index - origin) % stride is 0)).Strict())
                 .First(row => Placement.Spaced(row, gap));
-            Seq<Placement> named = Datums.Choose(datum => datum.Label.Map(label => Beside(rail, datum.Share, label, gap))).Filter(static held => held.Placed)
+            Seq<Placement> named = References.Choose(reference => reference.Label.Map(label => Beside(rail, reference.Share, label, gap))).Filter(static held => held.Placed)
                 .Fold(Seq<Placement>(), (kept, held) => kept.ForAll(prior => prior.Clears(held, gap)) ? kept.Add(held) : kept);
             Seq<Placement> row = named + thinned.Filter(held => named.ForAll(prior => prior.Clears(held, gap)));
             return row + Title.Map(title => {
@@ -117,7 +117,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
                 + (from whole in rail.Across(Stem)
                    from half in rail.Across(Stem / 2f)
                    select Ruled(whole, half, reach).Add(new Line(new Figure.Grid(Guide.Along.Cross) { Positions = Seq((rail.Share, true)) }, StyleRole.Grid, reach))).IfNone([])
-                + Datums.Map(datum => new Line(Drawn([(datum.Datum.Value, true, datum.Share)]), datum.Datum.Role, frame.Box));
+                + References.Map(reference => new Line(Drawn([(reference.Line.Value, true, reference.Share)]), reference.Line.Role, frame.Box));
         }
 
         private Seq<Line> Ruled(AxisRange major, AxisRange minor, SKRect reach)
@@ -128,7 +128,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
         private Figure.Grid Drawn(Seq<(float Value, bool Major, float Share)> ticks)
             => new(Guide.Along) {
                 Positions = ticks.Map(static tick => (tick.Share, tick.Major)).Strict(),
-                Ticks = Guide.Axis.IsNone ? ticks.Map(static tick => (tick.Value, tick.Major)).Strict() : None,
+                Ticks = Guide.Axis.IsNone ? ticks.Map(static tick => new Tick(tick.Value, tick.Major)).Strict() : None,
             };
 
         private Placement Beside(Rail rail, float share, LayoutNode label, float gap) {
@@ -158,7 +158,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
         SKRect content = layout.ContentBox;
         AvailableSpace room = available with { Pass = available.Pass with { Mirrors = false } };
         (Seq<LayoutNode> generated, Seq<LayoutNode> callers) = layout.Members.Partition(static member =>
-            member.Path.Last.Exists(static last => last == Key.Slot.Grid || last == Key.Slot.Guides));
+            member.Path.Last.Exists(static last => last == Slots.Grid || last == Slots.Guides));
         return available.Along == PhysicalAxis.Horizontal ? Place(content, plot.Plane.In(content), [], generated) : Measured();
 
         LayoutNode Place(SKRect data, PlotFrame frame, Seq<LayoutNode> front, Seq<LayoutNode> back, bool measured = false) {
@@ -168,12 +168,12 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
 
         LayoutNode Measured() {
             RoleStyle tick = layout.Within(StyleRole.Tick);
-            float gap = tick[StyleLength.Gap];
+            float gap = tick[LengthProperty.Gap];
             (Gutter reached, Seq<Marked> marks, HashMap<Seq<Key>, LayoutNode> prior) = toSeq(Enumerable.Range(0, 2))
                 .Fold((Reached: this, Marks: Seq<Marked>(), Prior: Pathed(generated.Bind(static member => member.Members))), (pass, _) => {
                     SKRect box = pass.Reached.Inside(content);
                     PlotFrame probe = plot.Plane.In(box);
-                    Seq<Marked> marked = Marks(room, plot.Guides, probe, tick[StyleLength.Spacing], gap, pass.Prior);
+                    Seq<Marked> marked = Marks(room, plot.Guides, probe, tick[LengthProperty.Spacing], gap, pass.Prior);
                     Seq<Placement> placed = marked.Bind(mark => mark.Placements(probe, gap)).Strict();
                     SKRect extent = (placed.Map(static label => label.Reach) + marked.Filter(static mark => mark.Stem > 0f).Map(mark => new Rail(mark.Guide, probe).Reach(mark.Stem)))
                         .Fold(box, static (held, reach) => SKRect.Union(held, reach));
@@ -181,9 +181,9 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
                 });
             SKRect data = reached.Inside(content);
             PlotFrame frame = plot.Plane.In(data);
-            return Place(data, frame, Contained(room, Key.Slot.Grid, marks.Bind(mark => mark.Lines(frame)).Distinct().Map((line, index) => (
-                    Layout: Built(room, Key.Slot.Grid, new Key.Ordinal((uint)index), None, new View.Mark(line.Figure) { Style = new(line.Role) }, prior), line.Frame))),
-                Contained(room, Key.Slot.Guides, marks.Bind(mark => mark.Placements(frame, gap)).Map(static placed => (placed.Layout, placed.Frame))), measured: true);
+            return Place(data, frame, Contained(room, Slots.Grid, marks.Bind(mark => mark.Lines(frame)).Distinct().Map((line, index) => (
+                    Layout: Built(room, Slots.Grid, new Key.Ordinal((uint)index), None, new View.Mark(line.Figure) { Style = new(line.Role) }, prior), line.Frame))),
+                Contained(room, Slots.Guides, marks.Bind(mark => mark.Placements(frame, gap)).Map(static placed => (placed.Layout, placed.Frame))), measured: true);
         }
     }
 
@@ -225,9 +225,9 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
                 Marked marked = new(guide, guide.Stem.Map(available.Layout.Cascade.Theme.Points).IfNone(0f), guide.Ticks.IsNone ? Some(spacing) : None, ticks,
                     ticks.Filter(static tick => tick.Major && Shown(tick.Share)).Choose(tick => Label(format(tick.Value), [], new Key.Ordinal(BitConverter.SingleToUInt32Bits(tick.Value)))
                         .Map(layout => (tick.Value, tick.Share, layout))).Strict(),
-                    guide.Datums.Map((datum, index) => (Datum: datum, Share: axis.Fraction(datum.Value),
-                        Label: Label(datum.Label.IfNone(() => format(datum.Value)), [StyleState.Chosen], new Key.Ordinal((uint)index).Under(new Key.Named(nameof(Guide.Datums))))))
-                        .Filter(static datum => Shown(datum.Share)).Strict(), title);
+                    guide.References.Map((line, index) => (Line: line, Share: axis.Fraction(line.Value),
+                        Label: Label(line.Label.IfNone(() => format(line.Value)), [StyleState.Chosen], new Key.Ordinal((uint)index).Under(new Key.Named(nameof(Guide.References))))))
+                        .Filter(static reference => Shown(reference.Share)).Strict(), title);
                 float needed = (marked.Labels.Map(label => Extent(Turned(label.Layout))).Max(0f) + gap) / pixels;
                 return guide.Ticks.IsNone && needed > least && !Placement.Spaced(marked.Row(frame, gap), gap) ? Fitted(needed) : marked;
             }
@@ -240,11 +240,11 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
                 => Some(text).Filter(static written => !string.IsNullOrWhiteSpace(written))
                     .Map(written => Text(written, TypeRole.Note, new(StyleRole.Tick) { States = states }, guide.Angle, key));
 
-            LayoutNode Text(string text, TypeRole type, Look look, float degrees, Key key)
-                => Built(available, Key.Slot.Guides, group, key, new View.Text(text) {
+            LayoutNode Text(string text, TypeRole type, ElementStyle style, float degrees, Key key)
+                => Built(available, Slots.Guides, group, key, new View.Text(text) {
                     Role = type,
                     MaxLines = 1,
-                    Style = look with { Transform = Some(degrees).Filter(static turn => turn is not 0f).Map(static turn => SKMatrix.CreateRotationDegrees(turn)) },
+                    Style = style with { Transform = Some(degrees).Filter(static turn => turn is not 0f).Map(static turn => SKMatrix.CreateRotationDegrees(turn)) },
                 }, earlier);
         }
     }
@@ -277,9 +277,12 @@ public closed partial record Figure {
     public sealed record Grid(PhysicalAxis Along) : Figure {
         public bool Major { get; init; } = true;
         public Option<float> Spacing { get; init; }
-        public Option<Seq<(float Value, bool Major)>> Ticks { get; init; }
+        public Option<Seq<Tick>> Ticks { get; init; }
         public AxisRange Across { get; init; } = AxisRange.Unit;
         internal Option<Seq<(float Share, bool Major)>> Positions { get; init; }
+
+        public static Grid At(PhysicalAxis along, params Seq<float> values)
+            => new(along) { Ticks = values.Map(static value => new Tick(Samples.Canonical(value), Major: true)).Strict() };
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen)
             => Placed(frame, pen).Filter(tick => tick.Major == Major).Iter(tick => frame.Plane.GridLine(path, frame, pen, Along, tick.Share, Across));

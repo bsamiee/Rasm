@@ -22,10 +22,10 @@ from rasm.addons.registration.declarations import Acquisitions, Declaration
 from rasm.addons.registration.forms import Callbacks
 from rasm.addons.settings.attachments import Attachment
 from rasm.compositing.effects.splice import inserted
-from rasm.datablocks.rna.conditions import AllOf, Setting
+from rasm.datablocks.rna.conditions import AllOf, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import choices, enum_choices
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.containers import grouped
@@ -34,13 +34,13 @@ from rasm.editors.layout.members import Member
 from rasm.editors.layout.rows import Layout, RowContent
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.stores import Store
-from rasm.editors.screens.nodes import NodeEditing
+from rasm.editors.screens.node_editor import NodeEditor
 from rasm.materials.surfaces.color import color_matrix
 from rasm.rasters.color.calibration import Calibration, Colors
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.files.luts import LutOutput
-from rasm.records.faults import Fault, joined, Outcome
-from rasm.records.fields import label
+from rasm.records.faults import combined, Fault, Outcome
+from rasm.records.names import label
 from rasm.render_sessions.calibration.editing import ChartEditing
 from rasm.render_sessions.calibration.luts import Baking, extension, Writing
 from rasm.render_sessions.calibration.patches import Need, PlacedChart
@@ -64,23 +64,25 @@ class Calibrating(bpy.types.PropertyGroup):
     """Scene's calibration pairing and fit choices, its image pointers choosing images holding sampled charts."""
 
     source: Annotated[bpy.types.Image | None, bpy.props.PointerProperty(type=bpy.types.Image, name="Source", description="Sampled source image")]
-    target: Annotated[str, bpy.props.EnumProperty(name="Target", description="Colors samples map onto", items=enum_choices(Aim))]
+    target: Annotated[str, bpy.props.EnumProperty(name="Target", description="Colors samples map onto", items=enum_items(Aim))]
     space: Annotated[
         str,
         bpy.props.EnumProperty(
             name="Export Space",
             description="Reference primaries for exported transforms. Live corrections use scene-linear RGB",
-            items=lambda _owner, _context: choices(
+            items=lambda _owner, _context: enum_items(
                 (space.getName(), space.getName(), space.getDescription())
                 for space in PyOpenColorIO.GetCurrentConfig().getColorSpaces(PyOpenColorIO.SEARCH_REFERENCE_SPACE_ALL, PyOpenColorIO.COLORSPACE_ALL)
             ),
-            get_transform=lambda _owner, value, is_set: value if is_set else choices(((PyOpenColorIO.GetCurrentConfig().getCanonicalName(PyOpenColorIO.ROLE_SCENE_LINEAR), "", ""),))[0][4],
+            get_transform=lambda _owner, value, is_set: value if is_set else enum_items(((PyOpenColorIO.GetCurrentConfig().getCanonicalName(PyOpenColorIO.ROLE_SCENE_LINEAR), "", ""),))[0][4],
         ),
     ]
     image: Annotated[bpy.types.Image | None, bpy.props.PointerProperty(type=bpy.types.Image, name="Image", description="Image source samples map onto")]
     direction: Annotated[
         str,
-        bpy.props.EnumProperty(name="Direction", description="Source to target or back", items=choices((name, label(name), "") for name in map(PyOpenColorIO.TransformDirectionToString, DIRECTIONS))),
+        bpy.props.EnumProperty(
+            name="Direction", description="Source to target or back", items=enum_items((name, label(name), "") for name in map(PyOpenColorIO.TransformDirectionToString, DIRECTIONS))
+        ),
     ]
     gain: Annotated[bool, bpy.props.BoolProperty(name="Keep Gain", description="Fold exposure gain into transform")]
     normalized: Annotated[bool, bpy.props.BoolProperty(name="Normalize", description="Keep source neutral luma, gain held as exposure", default=True)]
@@ -102,9 +104,9 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     actions: tuple[RowContent, ...] = ()
     ceiling: float = 1e4
     seed: Option[Callable[[Identity], Outcome[Snapshot]]] = NOTHING
-    shader: ClassVar[AllOf] = Setting(
+    shader: ClassVar[AllOf] = Equals(
         descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, prop=bpy.types.SpaceNodeEditor.bl_rna.properties["tree_type"]), accepted=(bpy.types.ShaderNodeTree.__name__,)
-    ) & Setting(descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner=("edit_tree",), prop=bpy.types.ID.bl_rna.properties["is_editable"]))
+    ) & Equals(descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner=("edit_tree",), prop=bpy.types.ID.bl_rna.properties["is_editable"]))
 
     @cached_property
     def calibrations(self) -> Attachment[Calibrating]:
@@ -167,7 +169,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             def fit(source: Colors, goal: Colors) -> Outcome[Calibrated]:
                 return Calibration.fit(tuple(zip(source, goal, strict=True))).bind(partial(selected, image, chart, source, goal))
 
-            return joined(fit, samples(image, record), aimed(chart))
+            return combined(samples(image, record), aimed(chart)).bind(fit)
 
         return held(chosen.source, "source").bind(fitted)
 
@@ -178,21 +180,21 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             space = chosen.space if isinstance(call.properties, Baking | Writing) else PyOpenColorIO.ROLE_SCENE_LINEAR
             return self.calibrated(call.identity, chosen, reference_space=space)
 
-        return rooted(bpy.types.Scene, call.context).bind(lambda scene: self.calibrations.read(call.identity, scene)).bind(fit)
+        return context_member(call.context, bpy.types.Scene).bind(lambda scene: self.calibrations.read(call.identity, scene)).bind(fit)
 
     # --- [COMMANDS]
 
     def insert_calibration(self, call: Call[Empty]) -> Outcome[Answer]:
         """Insert calibration matrix after active node, routing each consumer link of its first enabled output through it, every edit rolled back on a fault."""
 
-        def spliced(chosen: NodeEditing, found: Calibrated) -> Outcome[Answer]:
+        def spliced(chosen: NodeEditor, found: Calibrated) -> Outcome[Answer]:
             calibration = found.calibration
             rows = dict(zip(("red", "green", "blue"), map(tuple, calibration.matrix.tolist()), strict=True))
             return chosen.edit(lambda live: inserted(live.tree, live.active, live.cursor, color_matrix.group, call.identity, inputs={**rows, "gain": math.exp2(calibration.exposure)})).map(
                 lambda _: Done(notes=(*self.conditioned(found.fit), ("INFO", "Inserted calibration matrix")))
             )
 
-        return self.fitting(call).bind(lambda found: NodeEditing.of(call.context).bind(lambda chosen: spliced(chosen, found)))
+        return self.fitting(call).bind(lambda found: NodeEditor.of(call.context).bind(lambda chosen: spliced(chosen, found)))
 
     def filed[T: Baking | Writing](self, written: LutOutput, call: Call[T]) -> Outcome[Answer]:
         """Writes the chosen direction's calibration to its direction's destination and its inverse to the other through an output, clamped to the unit range when chosen."""

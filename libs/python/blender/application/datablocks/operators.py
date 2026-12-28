@@ -15,8 +15,8 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Operation = Callable[[rna_enums.OperatorContextItems, bool], set[rna_enums.OperatorReturnItems]]
-type Setting = Scalar | tuple[Scalar, ...] | Mapping[str, Setting]
+type OperatorFunction = Callable[[rna_enums.OperatorContextItems, bool], set[rna_enums.OperatorReturnItems]]
+type OperatorValue = Scalar | tuple[Scalar, ...] | Mapping[str, OperatorValue]
 
 
 @runtime_checkable
@@ -29,9 +29,9 @@ class _Handle(Protocol):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def called(
-    operator: Operation | str,
-    properties: Mapping[str, Setting | set[str] | Option[Setting]],
+def call_operator(
+    operator: OperatorFunction | str,
+    properties: Mapping[str, OperatorValue | set[str] | Option[OperatorValue]],
     /,
     *,
     context: "rna_enums.OperatorContextItems" = "EXEC_DEFAULT",
@@ -58,7 +58,7 @@ def called(
     return _resolved_operator(operator).bind(invoked)
 
 
-def _resolved_operator(operator: Operation | str, /) -> Outcome[_Handle]:
+def _resolved_operator(operator: OperatorFunction | str, /) -> Outcome[_Handle]:
     """Resolves either a `category.name` `bl_idname` string or a live `bpy.ops` callable handle."""
     match operator:
         case str(bl_idname):
@@ -75,7 +75,7 @@ def _resolved_operator(operator: Operation | str, /) -> Outcome[_Handle]:
             return Error(Fault.of(Reason.INVALID, operator, member="bpy.ops"))
 
 
-def operator_type(operator: Operation | str, /) -> Outcome[bpy.types.Struct]:
+def operator_type(operator: OperatorFunction | str, /) -> Outcome[bpy.types.Struct]:
     """Returns the RNA definition of the operator callable or identifier."""
 
     def definition(handle: _Handle) -> Outcome[bpy.types.Struct]:
@@ -87,7 +87,7 @@ def operator_type(operator: Operation | str, /) -> Outcome[bpy.types.Struct]:
     return _resolved_operator(operator).bind(definition)
 
 
-def dotted(operator: object, /) -> str:
+def operator_idname(operator: object, /) -> str:
     """Returns the `category.name` Python identifier of a `bpy.ops` operator handle."""
     match operator:
         case _Handle() as native:
@@ -98,4 +98,4 @@ def dotted(operator: object, /) -> str:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Operation", "Setting", "called", "dotted", "operator_type"]
+__all__ = ["OperatorFunction", "OperatorValue", "call_operator", "operator_idname", "operator_type"]

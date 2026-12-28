@@ -8,13 +8,13 @@ from expression import NOTHING, Ok, Option, Some
 import msgspec
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.datablocks.snapshots.storage import Stored
+from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.records.faults import Outcome
+from rasm.records.fields import Identifier
+from rasm.records.transactions import commit
 from rasm.scene_editing.cameras import settings
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -36,16 +36,16 @@ class Holds(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def holding(identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[Stored[dict[Key, Held]], Option[dict[Key, Held]]]]:
+def holding(identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[RecordProperty[dict[Identifier, Held]], Option[dict[Identifier, Held]]]]:
     """Scene hold receipts, including prior-only receipts saved by earlier versions."""
-    store = Stored.keyed(identity.manifest.id, "held", msgspec.msgpack.Decoder(dict[Key, Held]))
+    store = RecordProperty.of(identity.manifest.id, "held", msgspec.msgpack.Decoder(dict[Identifier, Held]))
     return store.read(scene).map(lambda values: (store, values))
 
 
-def hold(identity: Identity, scene: bpy.types.Scene, key: Key, holds: Holds, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+def hold(identity: Identity, scene: bpy.types.Scene, key: Identifier, holds: Holds, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
     """Installs scene and camera requirements with reversible writes under the caller's placement scope."""
 
-    def applied(store: Stored[dict[Key, Held]], stored: Option[dict[Key, Held]]) -> Outcome[None]:
+    def applied(store: RecordProperty[dict[Identifier, Held]], stored: Option[dict[Identifier, Held]]) -> Outcome[None]:
         previous = stored.default_value({})
         position = 1 + max((receipt[2] for receipt in previous.values() if not isinstance(receipt, Snapshot)), default=0)
         with ExitStack() as rollback:
@@ -55,7 +55,7 @@ def hold(identity: Identity, scene: bpy.types.Scene, key: Key, holds: Holds, *, 
 
                 def written(prior: Snapshot) -> Outcome[None]:
                     rollback.callback(lambda: identity.telemetry.faulted(prior.apply(scene).outcome))
-                    rollback.callback(lambda: identity.telemetry.faulted(stored.map(lambda value: store.write(scene, value)).default_with(lambda: store.removed(scene).map(lambda _: None))))
+                    rollback.callback(lambda: identity.telemetry.faulted(stored.map(lambda value: store.write(scene, value)).default_with(lambda: store.remove(scene).map(lambda _: None))))
                     return (
                         wanted
                         .apply(scene)
@@ -66,18 +66,18 @@ def hold(identity: Identity, scene: bpy.types.Scene, key: Key, holds: Holds, *, 
                 return Snapshot.capture(scene, selection, inactive=True).bind(written)
 
             scene_values = Ok(None) if key in previous else holds.held(scene).bind(changed)
-            return retained(scene_values.bind(lambda _: settings.required(holds.cameras, scene, identity, scope=Some(rollback))), rollback, scope)
+            return commit(scene_values.bind(lambda _: settings.required(holds.cameras, scene, identity, scope=Some(rollback))), rollback, scope)
 
     return Ok(None) if holds == Holds() else holding(identity, scene).bind(lambda pair: applied(*pair))
 
 
-def release(identity: Identity, scene: bpy.types.Scene, key: Key, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+def release(identity: Identity, scene: bpy.types.Scene, key: Identifier, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
     """Releases a scene hold, carrying prior values into later owners and preserving subsequent edits."""
 
     def values(snapshot: Snapshot) -> dict[RnaPath, Value]:
         return {(*path, *member): value for path, owner in snapshot.tree.rows for member, value in owner.rows}
 
-    def removed(store: Stored[dict[Key, Held]], receipts: dict[Key, Held], held: Held) -> Outcome[None]:
+    def removed(store: RecordProperty[dict[Identifier, Held]], receipts: dict[Identifier, Held], held: Held) -> Outcome[None]:
         prior, installed, position = (held, None, 0) if isinstance(held, Snapshot) else held
         before = values(prior)
         after = values(installed) if installed is not None else {}
@@ -88,7 +88,7 @@ def release(identity: Identity, scene: bpy.types.Scene, key: Key, /, *, scope: O
             if not isinstance(receipt, Snapshot) and receipt[2] > position
         )
         successors = {path: owner for owner, _, held_before in reversed(later) for path in held_before if path in before}
-        updated: dict[Key, Held] = remaining | {
+        updated: dict[Identifier, Held] = remaining | {
             owner: (
                 Snapshot.of(bpy.types.Scene, held_before | {path: before[path] for path in held_before if successors.get(path) == owner and held_before[path] == after.get(path, held_before[path])}),
                 receipt[1],
@@ -105,7 +105,7 @@ def release(identity: Identity, scene: bpy.types.Scene, key: Key, /, *, scope: O
             with ExitStack() as rollback:
                 rollback.callback(lambda: identity.telemetry.faulted(current.apply(scene).outcome))
                 rollback.callback(lambda: identity.telemetry.faulted(store.write(scene, receipts)))
-                return retained(change.apply(scene).outcome.bind(lambda _: store.write(scene, updated)), rollback, scope)
+                return commit(change.apply(scene).outcome.bind(lambda _: store.write(scene, updated)), rollback, scope)
 
         return Snapshot.capture(scene, Some(prior.selection(scene)), inactive=True).bind(restored)
 

@@ -24,11 +24,11 @@ const diagnostics = ({ logFolders = () => Effect.succeed([]), serverLogFolders =
             onNone: () => Effect.succeed({ folders: serverLogFolders.map((folder) => ({ glob: LogFile.glob, ...folder })) }),
             onSome: Effect.fnUntraced(function* (address) {
                 const row = yield* findUnclaimed(address);
-                const [instances, state, folders] = yield* Effect.all([client.instances.get, handle.get(TargetState.Current), logFolders(row)]);
-                const { matched } = state.matching(instances, row);
+                const [instances, state, folders] = yield* Effect.all([Effect.option(client.instances.get), handle.get(TargetState.Current), logFolders(row)]);
+                const matched = Option.match(instances, { onNone: () => [], onSome: (listed) => state.matching(listed, row).matched });
                 const instance = Option.firstSomeOf([
                     decodeInstance(address),
-                    Option.filter(state.selected, (selected) => selected.bundle === row.url.href && instances.isRunning(selected.instance)).pipe(Option.map(({ instance }) => instance)),
+                    Option.filter(state.selected, (selected) => selected.bundle === row.url.href).pipe(Option.map(({ instance }) => instance)),
                     Option.liftPredicate(matched, Predicate.isTupleOf(1)).pipe(Option.map(([{ instance }]) => instance)),
                 ]);
                 return { application: { url: row.url, ...instance.pipe(Option.bindTo('instance'), Option.getOrUndefined) }, folders };

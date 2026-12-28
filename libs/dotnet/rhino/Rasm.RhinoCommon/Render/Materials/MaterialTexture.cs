@@ -1,17 +1,9 @@
-using System.Collections.Generic;
-using System.Numerics;
-using System.Runtime.InteropServices;
-using CommunityToolkit.HighPerformance.Buffers;
-using Rasm.Imaging.Color;
-using Rasm.Imaging.Materials;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.Storage.Files;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
@@ -25,77 +17,16 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
     private const string LinearField = "treat-as-linear";
     private const string AlphaField = "use-alpha-channel";
 
-    private sealed record Channel(TextureType Role, material_property Input, params Seq<string> Names) {
-        internal bool Color { get; init; }
-        internal bool Floating { get; init; }
-        internal Seq<material_property> Sources { get; init; } = Input.Sources;
-        internal Func<material_texel, Vector4, Vector3> Read { get; init; } = static (_, sample) => new Vector3(sample.X);
-    }
-
-    private static readonly Seq<Channel> s_channels = [
-        new(TextureType.PBR_BaseColor, material_property.color, "albedo", "diffuse", "basecolor", "basemap", "diff", "col", "colour") {
-            Color = true, Read = static (_, sample) => sample.AsVector3(),
-        },
-        new(TextureType.PBR_Metallic, material_property.metalness, "metallic", "metalness", "metal"),
-        new(TextureType.PBR_Roughness, material_property.resolved_roughness, "roughness", "specularroughness", "rough"),
-        new(TextureType.PBR_Specular, material_property.specular, "specular") {
-            Sources = [material_property.specular, material_property.ior], Floating = true,
-            Read = static (texel, sample) => new Vector3((float)(sample.W * PhysicalMaterial.SpecularFor(texel.surface.ior))),
-        },
-        Tint(TextureType.PBR_SpecularTint, material_property.specular, "speculartint"),
-        new(TextureType.PBR_Anisotropic, material_property.direction, "anisotropy", "anisotropic", "specularroughnessanisotropy"),
-        new(TextureType.PBR_Anisotropic_Rotation, material_property.direction, "anisotropicrotation", "anisotropyrotation") {
-            Read = static (_, sample) => new Vector3(sample.Y / float.Tau),
-        },
-        Weight(TextureType.PBR_Sheen, material_property.fuzz, "sheen", "fuzzweight"),
-        Tint(TextureType.PBR_SheenTint, material_property.fuzz, "sheentint"),
-        Weight(TextureType.PBR_Clearcoat, material_property.coat, "clearcoat", "coatweight"),
-        new(TextureType.PBR_ClearcoatRoughness, material_property.coat_resolved_roughness, "clearcoatroughness", "coatroughness"),
-        Normal(TextureType.PBR_ClearcoatBump, material_property.coat_normal, "clearcoatbump", "coatnormal", "clearcoatnormal"),
-        Weight(TextureType.PBR_Subsurface, material_property.subsurface, "subsurface", "subsurfaceweight"),
-        new(TextureType.PBR_SubsurfaceScattering, material_property.subsurface, "subsurfacecolor", "subsurfacescattering") {
-            Color = true, Read = static (_, sample) => sample.AsVector3(),
-        },
-        new(TextureType.PBR_SubsurfaceScatteringRadius, material_property.subsurface_radius, "subsurfaceradius", "subsurfacescatteringradius") {
-            Read = static (_, sample) => new Vector3(Vector3.Dot(sample.AsVector3(), Gamut.StandardRgb.Luminance)),
-        },
-        new(TextureType.PBR_Emission, material_property.emission, "emissive", "emission", "emissioncolor") {
-            Color = true, Read = static (_, sample) => sample.AsVector3() * sample.W,
-        },
-        new(TextureType.PBR_AmbientOcclusion, material_property.visibility, "ao", "occlusion", "ambientocclusion"),
-        new(TextureType.PBR_Alpha, material_property.opacity, "alpha", "cutout", "opacity"),
-        new(TextureType.Opacity, material_property.transmission, "pbropacity") { Read = static (_, sample) => new Vector3(1f - sample.W) },
-        new(TextureType.PBR_OpacityIor, material_property.ior, "ior", "opacityior", "refractionior") { Floating = true },
-        new(TextureType.PBR_OpacityRoughness, material_property.resolved_roughness, "opacityroughness", "transmissionroughness"),
-        Normal(TextureType.Bump, material_property.normal, "bump", "normal", "normalgl", "nor", "norgl", "norm", "nrm", "nrmgl", "normalopengl"),
-        new(TextureType.PBR_Displacement, material_property.coat_height, "displacement", "disp", "height", "heightmap"),
+    public static Seq<TextureType> Roles { get; } = [
+        TextureType.PBR_BaseColor, TextureType.PBR_Metallic, TextureType.PBR_Roughness, TextureType.PBR_Specular, TextureType.PBR_SpecularTint,
+        TextureType.PBR_Anisotropic, TextureType.PBR_Anisotropic_Rotation, TextureType.PBR_Sheen, TextureType.PBR_SheenTint,
+        TextureType.PBR_Clearcoat, TextureType.PBR_ClearcoatRoughness, TextureType.PBR_ClearcoatBump,
+        TextureType.PBR_Subsurface, TextureType.PBR_SubsurfaceScattering, TextureType.PBR_SubsurfaceScatteringRadius,
+        TextureType.PBR_Emission, TextureType.PBR_AmbientOcclusion, TextureType.PBR_Alpha,
+        TextureType.Opacity, TextureType.PBR_OpacityIor, TextureType.PBR_OpacityRoughness, TextureType.Bump, TextureType.PBR_Displacement,
     ];
 
-    private static readonly FrozenDictionary<TextureType, Channel> s_byRole = s_channels.ToFrozenDictionary(static slot => slot.Role);
-    private static readonly FrozenDictionary<string, TextureType> s_names = s_channels.Bind(static slot => slot.Names.Map(name => (Name: name, slot.Role)))
-        .Concat(s_channels.Filter(static slot => slot.Color == slot.Input.Channel.Color)
-            .Map(static slot => (Name: string.Concat(slot.Input.Channel.Exchange.Where(char.IsAsciiLetterOrDigit)), slot.Role))
-            .Where(static item => item.Name.Length > 0)
-            .GroupBy(static item => item.Name, StringComparer.OrdinalIgnoreCase)
-            .Where(static group => group.Take(2).Count() is 1).Select(static group => group.First()))
-        .DistinctBy(static item => item.Name, StringComparer.OrdinalIgnoreCase)
-        .ToFrozenDictionary(static item => item.Name, static item => item.Role, StringComparer.OrdinalIgnoreCase);
-
-    public static Seq<TextureType> Roles { get; } = s_channels.Map(static channel => channel.Role).Strict();
-    internal static Seq<material_property> Properties { get; } = s_channels.Bind(static channel => channel.Sources).Distinct().Strict();
-
-    internal static Seq<TextureType> Supplied(MaterialMaps maps) {
-        FrozenSet<material_property> inputs = maps.Constants.Map(static channel => channel.Property)
-            .Concat(maps.Planes.Select(static plane => plane.Channel.Property)).ToFrozenSet();
-        return s_channels.Filter(channel => channel.Role is not TextureType.PBR_OpacityRoughness || inputs.Contains(material_property.transmission))
-            .Filter(channel => inputs.Contains(channel.Input) || channel.Input switch {
-                material_property.color => inputs.Contains(material_property.@base),
-                material_property.metalness => inputs.Contains(material_property.conductor),
-                material_property.resolved_roughness => inputs.Contains(material_property.roughness),
-                material_property.coat_resolved_roughness => inputs.Contains(material_property.coat_roughness),
-                _ => channel.Input.Channel.Derived && channel.Input.Sources.Exists(inputs.Contains),
-            }).Map(static channel => channel.Role).Strict();
-    }
+    public static bool Colored(TextureType role) => role is TextureType.PBR_BaseColor or TextureType.PBR_SubsurfaceScattering or TextureType.PBR_Emission;
 
     public Option<Either<double, UnitsNet.Length>> Amount { get; init; }
     public bool Enabled { get; init; } = true;
@@ -103,7 +34,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
     public Option<TextureProjection> Projection { get; init; }
     public Option<bool> Linear { get; init; }
     public Option<bool> UseAlpha { get; init; }
-    public bool IsNormalMap { get; private init; }
+    public bool IsNormalMap { get; init; }
     public Option<FilePath> File {
         get => Optional(Source as ContentSource.Image).Map(static image => image.File) || field.Filter(_ => Source is ContentSource.Xml);
         private init;
@@ -115,11 +46,8 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
         => Scopes.Acquired(Create(doc, new ContentSource.Type(ContentUuids.PhysicallyBasedMaterialType),
             files.Map(static row => Image(row.Role, row.File)))).Bind(material => Read(material, toHashMap(files))).Bracket().OnMainThread;
 
-    public static Option<TextureType> Suggest(FilePath file)
-        => TextureFile.Suffixes(file.To()).Choose(static term => Conversions.Present(s_names.TryGetValue(term, out TextureType role), role)).Head;
-
     public static MaterialTexture Image(TextureType role, FilePath file) => new(role, new ContentSource.Image(file)) {
-        Linear = Some(!Colored(role) || file.To().EndsWith(Imaging.Files.ImageFile.Exr.Suffix, StringComparison.OrdinalIgnoreCase)),
+        Linear = Some(!Colored(role) || file.Extension.Exists(static held => held.Name.ToUpperInvariant() is "EXR" or "HDR")),
         UseAlpha = Some(role is TextureType.PBR_BaseColor),
     };
 
@@ -130,16 +58,11 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
         { IsSome: false } => Image(Role, file) with { Projection = Projection, Amount = Amount, Enabled = Enabled, Edits = Edits },
     };
 
-    internal static MaterialTexture Sampled(TextureType role, FilePath file, TextureProjection projection, UnitsNet.Length heightSpan, UnitsNet.Length scatteringRadius)
-        => Image(role, file) with {
-            IsNormalMap = role is TextureType.Bump or TextureType.PBR_ClearcoatBump,
-            Projection = Some(projection),
-            Amount = Some<Either<double, UnitsNet.Length>>(role switch {
-                TextureType.PBR_Displacement => heightSpan,
-                TextureType.PBR_SubsurfaceScatteringRadius => scatteringRadius,
-                _ => 1d,
-            }),
-        };
+    public IO<RenderTexture> Texture(RhinoDoc doc, Option<string> name = default)
+        => Scopes.Transfer(Contents.Create(doc, Source, name), content =>
+            from texture in IO.lift(() => Conversions.Cast<RenderTexture>(content, Source))
+            from edited in Contents.Edit(texture, Settings())
+            select texture).OnMainThread;
 
     public static IO<RenderMaterial> Create(RhinoDoc doc, ContentSource source, Seq<MaterialTexture> textures, Option<string> name = default)
         => Scopes.Transfer(Contents.Create(doc, source, name), content =>
@@ -194,7 +117,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
                 material.SetChildSlotOn(slot, Enabled, context))).As()
             select target);
 
-    internal Seq<Step<RenderContent>> Settings(Option<MaterialTexture> previous = default) {
+    private Seq<Step<RenderContent>> Settings(Option<MaterialTexture> previous = default) {
         return [
             .. Changed(static map => map.File).Map(static file =>
                 Step.Set<RenderContent, string>(static image => image.Filename, static (image, path) => image.Filename = path, file.To())),
@@ -206,88 +129,4 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
 
         Seq<T> Changed<T>(Func<MaterialTexture, Option<T>> read) => read(this).Filter(value => previous.Bind(read) != Some(value)).ToSeq();
     }
-
-    // --- [PROJECTION]
-
-    public static IO<Seq<MaterialTexture>> Publish(
-        MaterialMaps maps, Seq<TextureType> roles, Func<TextureType, PixelFrame, IO<FilePath>> publish,
-        TextureProjection projection, UnitsNet.Length heightSpan = default, float tangentTurns = 0f,
-        UnitsNet.Luminance whiteLuminance = default, UnitsNet.Length scatteringRadius = default)
-        => roles.Distinct().MapM(role =>
-            from sampled in IO.lift(() => Evaluated(maps, role, heightSpan, tangentTurns, whiteLuminance, scatteringRadius))
-            let pixels = Displayed(sampled)
-            from file in publish(role, pixels)
-            select Sampled(role, file, projection, heightSpan, scatteringRadius) with { Linear = Some(!Colored(role)) });
-
-    private static Channel Weight(TextureType role, material_property input, params Seq<string> names)
-        => new(role, input, names) { Read = static (_, sample) => new Vector3(sample.W) };
-
-    private static Channel Normal(TextureType role, material_property input, params Seq<string> names)
-        => new(role, input, names) {
-            Read = static (_, sample) =>
-            (sample.AsVector3() switch { { X: 0f, Y: 0f, Z: 0f } => Vector3.UnitZ, var normal => Vector3.Normalize(normal) } + Vector3.One) * 0.5f
-        };
-
-    private static Channel Tint(TextureType role, material_property input, string name)
-        => new(role, input, name) {
-            Sources = material_property.color.Sources.Add(input),
-            Read = static (texel, sample) => {
-                Vector3 direction = texel.surface.WeightedBase - Vector3.One;
-                return direction.LengthSquared() switch {
-                    0f => Vector3.Zero,
-                    var length => new Vector3(float.Clamp(Vector3.Dot(sample.AsVector3() - Vector3.One, direction) / length, 0f, 1f)),
-                };
-            },
-        };
-
-    public static Fin<PixelFrame> Evaluated(
-        MaterialMaps maps, TextureType role, UnitsNet.Length heightSpan = default, float turns = 0f, UnitsNet.Luminance whiteLuminance = default,
-        UnitsNet.Length scatteringRadius = default, bool compact = false) {
-        float span = (float)heightSpan.Meters;
-        float white = (float)whiteLuminance.CandelasPerSquareMeter;
-        float radius = (float)scatteringRadius.Meters;
-        return s_byRole.GetValueOrDefault(role) switch {
-            null => Fault.Of(RhinoReason.Unsupported, role),
-            { Role: TextureType.PBR_Displacement } when compact && span is 0f => PixelFrame.Row([new Vector4(new Vector3(0.5f), 1f)], new PixelContent.Values()),
-            { Role: TextureType.PBR_Displacement } when span is not (> 0f and < float.PositiveInfinity) => Fault.Of(RhinoReason.OutOfRange, heightSpan),
-            { Role: TextureType.PBR_Emission } when white is not (> 0f and < float.PositiveInfinity) => Fault.Of(RhinoReason.OutOfRange, whiteLuminance),
-            { Role: TextureType.PBR_SubsurfaceScatteringRadius } when !compact && radius is not (> 0f and < float.PositiveInfinity) => Fault.Of(RhinoReason.OutOfRange, scatteringRadius),
-            var channel => Sample(channel),
-        };
-
-        Fin<PixelFrame> Sample(Channel channel) {
-            PixelContent content = channel.Color switch {
-                true => new PixelContent.Colors(AlphaConvention.Straight, ColorMetadata.LinearSrgb.Encoding),
-                false => new PixelContent.Values(),
-            };
-            return maps.Evaluate(content, channel.Input, channel.Sources, Read, compact);
-
-            Vector4 Read(material_texel texel, Vector4 signal) {
-                Vector3 value = channel.Read(texel, signal);
-                return new Vector4(role switch {
-                    TextureType.PBR_Anisotropic_Rotation => new Vector3(turns + value.X - float.Floor(turns + value.X)),
-                    TextureType.PBR_Displacement => Vector3.Clamp(new Vector3(0.5f) + value / span, Vector3.Zero, Vector3.One),
-                    TextureType.PBR_Emission => value / white,
-                    TextureType.PBR_SubsurfaceScatteringRadius when radius > 0f => value / radius,
-                    TextureType.PBR_SubsurfaceScatteringRadius => Vector3.Zero,
-                    _ => value,
-                }, 1f);
-            }
-        }
-    }
-
-    public static PixelFrame Displayed(PixelFrame frame)
-        => frame.Content.Encoding.Map(encoding => {
-            PixelContent.Colors display = new(AlphaConvention.Straight, ColorEncoding.Srgb);
-            return frame.Content is PixelContent.Colors colors && colors.Alpha == AlphaConvention.Straight
-                ? frame.Map(display, encoding.Transform(ColorEncoding.Srgb))
-                : new PixelFrame(frame.Origin, frame.Size, frame.Extent, display, block => {
-                    using MemoryOwner<Vector4> pixels = MemoryOwner<Vector4>.Allocate(frame.Size.Width * frame.Size.Height);
-                    _ = frame.Rebased().CopyStraightTo(pixels.Memory, ColorEncoding.Srgb).ThrowIfFail();
-                    MemoryMarshal.Cast<Vector4, float>(pixels.Span).CopyTo(block);
-                });
-        }).IfNone(frame);
-
-    public static bool Colored(TextureType role) => s_byRole.GetValueOrDefault(role) is { Color: true };
-    internal static bool Floating(TextureType role) => s_byRole.GetValueOrDefault(role) is { Floating: true };
 }

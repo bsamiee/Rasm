@@ -2,11 +2,13 @@ using Foundation;
 using Metal;
 using MetalPerformanceShaders;
 using MetalPerformanceShadersGraph;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
@@ -15,8 +17,6 @@ namespace Rasm.Metal.Passes;
 
 file sealed record PointSpreadProduct(PixelExtent Input, PixelExtent Spread, WrapMode Border)
     : GraphPass(new TensorImage(Input).Cons(Fourier.Layout(Spread).Blocks), [new(Input)]) {
-    internal override long Operations => 1L << 4;
-
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
         bool open = Border == WrapMode.Black;
         Margins reach = new((Spread.Width - 1) / 2, (Spread.Height - 1) / 2, Spread.Width / 2, Spread.Height / 2);
@@ -37,8 +37,6 @@ file sealed record PointSpreadProduct(PixelExtent Input, PixelExtent Spread, Wra
 
 file sealed record SpectralNoise(PixelExtent Extent, PixelExtent Grid)
     : GraphPass([new(Grid), new(PixelExtent.Validated(Grid.Width / 2 + 1, Grid.Height).ThrowIfFail())], [new(Extent)]) {
-    internal override long Operations => 1L << 4;
-
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
         int count = Extent.Width * Extent.Height;
         MPSGraphTensor spectrum = graph.Spectrum(graph.Channel(feeds[0], 0));
@@ -78,16 +76,16 @@ internal static class Fourier {
 
     // --- [CONVOLUTION]
 
-    internal static IO<Unit> Convolved(CommandScope scope, MPSImage input, MPSImage spread, PixelPass.Convolved pass, MPSImage destination)
+    internal static IO<Unit> Convolved(CommandScope scope, MPSImage input, MPSImage spread, Picture.Convolved pass, MPSImage destination)
         => (from extent in input.Colored
             from blocks in spread.Colored
-            let logical = pass.Spread is PixelPass.Generated generated ? generated.Extent : blocks
+            let logical = pass.Spread is Picture.Generated generated ? generated.Extent : blocks
             from layers in Slices(scope, spread)
             from product in scope.Execute(new PointSpreadProduct(extent, logical, pass.Border), input.Cons(layers), [destination])
             select product).Bracket();
 
     internal static IO<Unit> Optical(
-        CommandScope scope, (PixelPass.Generated Spread, PixelExtent Size, WrapMode Border) optical, MPSImage source, MPSImage destination)
+        CommandScope scope, (Picture.Generated Spread, PixelExtent Size, WrapMode Border) optical, MPSImage source, MPSImage destination)
         => (from spread in scope.Image(optical.Spread)
             let size = optical.Size
             let kernel = optical.Spread.Extent

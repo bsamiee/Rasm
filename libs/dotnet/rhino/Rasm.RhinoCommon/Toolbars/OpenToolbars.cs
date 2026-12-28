@@ -15,48 +15,12 @@ namespace Rasm.RhinoCommon.Toolbars;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record ToolbarLocator {
-    public sealed record Path(FilePath File) : ToolbarLocator;
+public readonly union ToolbarLocator(Guid, FilePath, string);
 
-    public sealed record Id(Guid File) : ToolbarLocator;
-
-    public sealed record Name(string Text, bool IgnoringCase = true) : ToolbarLocator;
-
-    public sealed record Own : ToolbarLocator;
-}
-
-public closed record PopUpTarget {
-    public sealed record Toolbar(string Name) : PopUpTarget {
-        public Option<string> File { get; init; }
-    }
-
-    public sealed record Container(string Name) : PopUpTarget;
-}
-
-public closed record MiddleMouseAction {
-    public sealed record Menu : MiddleMouseAction;
-
-    public sealed record Toolbar(string Name) : MiddleMouseAction;
-
-    public sealed record Script(string Text) : MiddleMouseAction;
-}
-
-public closed record ToolbarResourceState {
-    public sealed record Open : ToolbarResourceState;
-
-    public sealed record Closed : ToolbarResourceState;
-
-    public sealed record Missing : ToolbarResourceState;
-}
-
-public closed record ContainerState {
-    public sealed record Visible(Option<Guid> ActiveTab) : ContainerState;
-
-    public sealed record Hidden : ContainerState;
-
-    public sealed record Closed : ContainerState;
-
-    public sealed record Missing : ContainerState;
+public enum ToolbarState {
+    Open,
+    Closed,
+    Missing,
 }
 
 [SmartEnum]
@@ -65,75 +29,55 @@ public sealed partial class WindowLayoutKind {
     public static readonly WindowLayoutKind Saved = new();
 }
 
-public closed record RuiFileEvent(Guid File) {
-    public sealed record Opened(Guid File) : RuiFileEvent(File);
-
-    public sealed record Closed(Guid File) : RuiFileEvent(File);
-
-    public closed record MacroChange(Guid File, Guid Macro) : RuiFileEvent(File);
-
-    public sealed record MacroAdded(Guid File, Guid Macro) : MacroChange(File, Macro);
-
-    public sealed record MacroDeleted(Guid File, Guid Macro) : MacroChange(File, Macro);
-
-    public sealed record MacroModified(Guid File, Guid Macro) : MacroChange(File, Macro);
-
-    public static EventFamily<RuiFileEvent> Events { get; } = new(nameof(RuiFileEvent), static _ => Option<uint>.None,
-        EventRow.Of<RuiFileEvent, Opened>(rhino_event_kind.ui_file_open, static raised => Some(new Opened(raised.Id))),
-        EventRow.Of<RuiFileEvent, Closed>(rhino_event_kind.ui_file_closed, static raised => Some(new Closed(raised.Id))),
-        EventRow.Of<RuiFileEvent, MacroAdded>(rhino_event_kind.ui_file_macro_new, static raised => raised.Ids.Head.Map(macro => new MacroAdded(raised.Id, macro))),
-        EventRow.Of<RuiFileEvent, MacroDeleted>(rhino_event_kind.ui_file_macro_delete, static raised => raised.Ids.Head.Map(macro => new MacroDeleted(raised.Id, macro))),
-        EventRow.Of<RuiFileEvent, MacroModified>(rhino_event_kind.ui_file_macro_modified, static raised => raised.Ids.Head.Map(macro => new MacroModified(raised.Id, macro))));
-
-    public static HostEvent<RuiFileEvent> For(Guid file)
-        => OpenToolbars.Changed.Choose(raised => Conversions.Present(raised.File == file, raised));
+public enum RuiFileChange {
+    Opened = (int)rhino_event_kind.ui_file_open,
+    Closed = (int)rhino_event_kind.ui_file_closed,
+    MacroAdded = (int)rhino_event_kind.ui_file_macro_new,
+    MacroDeleted = (int)rhino_event_kind.ui_file_macro_delete,
+    MacroModified = (int)rhino_event_kind.ui_file_macro_modified,
 }
+
+public sealed record RuiFileEvent(Guid File, RuiFileChange Change, Option<Guid> Macro);
 
 public sealed record OpenToolbar(OpenToolbarFile File, Guid Id, string Name) {
-    public PopUpTarget PopUp => new PopUpTarget.Toolbar(Name) { File = Some(File.Name) };
+    public IO<ToolbarState> State => File.Resource(file => OpenToolbars.ToolbarsOf(file).Exists(toolbar => toolbar.Id == Id));
 
-    public IO<ToolbarResourceState> State => File.Resource(file => OpenToolbars.ToolbarsOf(file).Exists(toolbar => toolbar.Id == Id));
-}
-
-public sealed record OpenMacro(OpenToolbarFile File, Guid Id) {
-    public HostEvent<RuiFileEvent> Changed => RuiFileEvent.For(File.Id).Choose(raised =>
-        Conversions.Present(raised is not RuiFileEvent.MacroChange change || change.Macro == Id, raised));
+    public IO<Unit> PopUp(RhinoDoc doc, Option<System.Drawing.Point> at = default) => OpenToolbars.PopUp(doc, $"{File.Name}.{Name}", at: at);
 }
 
 public sealed record OpenToolbarFile(Guid Id, string Name, FilePath Path) {
-    public IO<ToolbarResourceState> State => Resource(static _ => true);
+    public IO<ToolbarState> State => Resource(static _ => true);
 
-    internal IO<ToolbarResourceState> Resource(Func<ToolbarFile, bool> exists)
-        => IO.lift(() => OpenToolbars.DirectOpen(Path, Id).Match<ToolbarResourceState>(
-            Some: file => exists(file) ? new ToolbarResourceState.Open() : new ToolbarResourceState.Missing(),
-            None: () => File.Exists(Path.To()) ? new ToolbarResourceState.Closed() : new ToolbarResourceState.Missing())).OnMainThread;
+    internal IO<ToolbarState> Resource(Func<ToolbarFile, bool> exists)
+        => IO.lift(() => OpenToolbars.DirectOpen(Path, Id).Match(
+            Some: file => exists(file) ? ToolbarState.Open : ToolbarState.Missing,
+            None: () => File.Exists(Path.To()) ? ToolbarState.Closed : ToolbarState.Missing)).OnMainThread;
 
-    public IO<Seq<OpenContainer>> Containers
-        => Host.Map(file => OpenToolbars.Groups(file).Map(Container).Strict()).OnMainThread;
+    public HostEvent<RuiFileEvent> Changed(Option<Guid> macro = default)
+        => OpenToolbars.Changed.Choose(raised => Conversions.Present(
+            raised.File == Id && (macro.IsNone || raised.Macro.IsNone || macro == raised.Macro), raised));
 
-    public IO<Seq<OpenToolbar>> Toolbars
-        => Host.Map(file => OpenToolbars.ToolbarsOf(file).Map(toolbar => new OpenToolbar(this, toolbar.Id, toolbar.Name)).Strict()).OnMainThread;
+    public IO<Seq<OpenContainer>> Containers => Read(file => Fin.Succ(OpenToolbars.Groups(file).Map(Opened).Strict()));
 
-    public IO<OpenContainer> Group(Guid id)
-        => Host.Bind(file => IO.lift(() => Conversions.Required(OpenToolbars.Groups(file).Find(group => group.Id == id), subject: (Id, id)).Map(Container))).OnMainThread;
+    public IO<Seq<OpenToolbar>> Toolbars => Read(file => Fin.Succ(OpenToolbars.ToolbarsOf(file).Map(Opened).Strict()));
 
-    public IO<OpenContainer> FindGroup(string name, bool ignoreCase = false)
-        => Host.Bind(file => IO.lift(() => OpenToolbars.Sole(
+    public IO<OpenContainer> Container(Guid id)
+        => Read(file => Conversions.Required(OpenToolbars.Groups(file).Find(group => group.Id == id), subject: (Id, id)).Map(Opened));
+
+    public IO<OpenContainer> Container(string name, bool ignoreCase = false)
+        => Read(file => OpenToolbars.Sole(
             OpenToolbars.Groups(file).Filter(group => OpenToolbars.Comparing(ignoreCase).Equals(group.Name, name)),
-            static group => (group.Id, group.Name), (Id, name), () => ignoreCase ? None : Optional(file.GetGroup(name))).Map(Container))).OnMainThread;
+            static group => (group.Id, group.Name), (Id, name), () => ignoreCase ? None : Optional(file.GetGroup(name))).Map(Opened));
 
     public IO<OpenToolbar> Toolbar(Guid id)
-        => Host.Bind(file => IO.lift(() => Conversions.Required(OpenToolbars.ToolbarsOf(file).Find(toolbar => toolbar.Id == id), subject: (Id, id))
-            .Map(toolbar => new OpenToolbar(this, toolbar.Id, toolbar.Name)))).OnMainThread;
+        => Read(file => Conversions.Required(OpenToolbars.ToolbarsOf(file).Find(toolbar => toolbar.Id == id), subject: (Id, id)).Map(Opened));
 
-    public IO<OpenToolbar> FindToolbar(string name, bool ignoreCase = false)
-        => Host.Bind(file => IO.lift(() => OpenToolbars.Sole(
+    public IO<OpenToolbar> Toolbar(string name, bool ignoreCase = false)
+        => Read(file => OpenToolbars.Sole(
             OpenToolbars.ToolbarsOf(file).Filter(toolbar => OpenToolbars.Comparing(ignoreCase).Equals(toolbar.Name, name)),
-            static toolbar => (toolbar.Id, toolbar.Name), (Id, name)).Map(toolbar => new OpenToolbar(this, toolbar.Id, toolbar.Name)))).OnMainThread;
+            static toolbar => (toolbar.Id, toolbar.Name), (Id, name)).Map(Opened));
 
-    public OpenMacro Macro(Guid id) => new(this, id);
-
-    public IO<Option<string>> Icon(Guid imageId, bool darkMode) => Host.Map(file => Conversions.Present(file.GetSvg(imageId, darkMode))).OnMainThread;
+    public IO<Option<string>> Icon(Guid imageId, bool darkMode) => Read(file => Fin.Succ(Conversions.Present(file.GetSvg(imageId, darkMode))));
 
     public IO<Unit> Save(Option<FilePath> copy = default) => Host.Bind(file => Calls.Accepted(() => copy.Match(Some: path => file.SaveAs(path.To()), None: file.Save))).OnMainThread;
 
@@ -141,55 +85,41 @@ public sealed record OpenToolbarFile(Guid Id, string Name, FilePath Path) {
 
     internal static Fin<OpenToolbarFile> Of(ToolbarFile file) => FilePath.From(file.Path).Map(path => new OpenToolbarFile(file.Id, file.Name, path));
 
-    internal IO<ToolbarFile> Host
+    internal IO<T> Read<T>(Func<ToolbarFile, Fin<T>> read) => Host.Bind(file => IO.lift(() => read(file))).OnMainThread;
+
+    private IO<ToolbarFile> Host
         => IO.lift(() => OpenToolbars.DirectOpen(Path, Id).Match(
             Some: Fin.Succ, None: () => Fault.Of(File.Exists(Path.To()) ? RhinoReason.Unavailable : RhinoReason.Missing, (Id, Path)))).OnMainThread;
 
-    private OpenContainer Container(ToolbarGroup group)
+    private OpenToolbar Opened(Toolbar toolbar) => new(this, toolbar.Id, toolbar.Name);
+
+    private OpenContainer Opened(ToolbarGroup group)
         => new(this, group.Id, group.Name, Session.Product.ToOption().Filter(product => product == Id)
             .Map(_ => ToolbarContainer.DockBarOf(group.Id)).Filter(Panels.DockBarIdInUse));
 }
 
 public sealed record OpenContainer(OpenToolbarFile File, Guid Id, string Name, Option<Guid> DockBar) {
-    public PopUpTarget PopUp => new PopUpTarget.Container(Name);
+    public IO<ToolbarState> State => File.Resource(file => OpenToolbars.Groups(file).Exists(group => group.Id == Id));
 
-    public IO<ContainerState> State(Option<RhinoDoc> doc = default) {
-        return File.State.Bind(Opened).OnMainThread;
+    public IO<bool> Docked => Group.Map(static group => group.IsDocked).OnMainThread;
 
-        IO<ContainerState> Opened(ToolbarResourceState fileState) => fileState switch {
-            ToolbarResourceState.Closed => IO.pure<ContainerState>(new ContainerState.Closed()),
-            ToolbarResourceState.Missing => IO.pure<ContainerState>(new ContainerState.Missing()),
-            ToolbarResourceState.Open => File.Host.Bind(file => OpenToolbars.Groups(file).Find(group => group.Id == Id).Match(
-                Some: Showing, None: static () => IO.pure<ContainerState>(new ContainerState.Missing()))),
-        };
+    public IO<Unit> PopUp(RhinoDoc doc, Option<System.Drawing.Point> at = default) => OpenToolbars.PopUp(doc, Name, container: true, at);
 
-        IO<ContainerState> Showing(ToolbarGroup group)
-            => group.Visible ? DockBar.Filter(Panels.DockBarIdInUse)
-                .Map(bar => ReadTab(bar, doc)).IfNone(IO.pure(Option<Guid>.None))
-                .Map<ContainerState>(static active => new ContainerState.Visible(active))
-                : IO.pure<ContainerState>(new ContainerState.Hidden());
-    }
+    public Preference<bool> Visible(Option<RhinoDoc> doc = default)
+        => Preference.Of(Group.Map(static group => group.Visible).OnMainThread, shown => Live(doc).Bind(open => ApplyVisibility(shown, open)));
 
-    private static IO<Option<Guid>> ReadTab(Guid bar, Option<RhinoDoc> doc)
-        => ToolbarCallbacks.ActiveTab(bar, doc).Map(static tab => Some(tab))
-            | @catch(static error => error.Only(RhinoReason.Missing, RhinoReason.Declined, RhinoReason.Unsupported), static _ => IO.pure(Option<Guid>.None));
-
-    public Preference<bool> Visible => Preference.Of(Group.Map(static group => group.Visible).OnMainThread, shown => ApplyVisibility(shown, None));
-
-    public IO<Unit> Show(bool visible, RhinoDoc doc) => CommandInvocation.OpenDocument(doc).Bind(open => ApplyVisibility(visible, Some(open)));
-
-    public Preference<Guid> Active => Selection(IO.pure(Option<RhinoDoc>.None));
-
-    public Preference<Guid> ActiveFor(RhinoDoc doc) => Selection(CommandInvocation.OpenDocument(doc).Map(Some));
-
-    private Preference<Guid> Selection(IO<Option<RhinoDoc>> document) {
-        IO<(Guid Bar, Option<RhinoDoc> Doc)> context = document.Bind(doc => Bar.Map(bar => (bar, doc)));
+    public Preference<Guid> ActiveTab(Option<RhinoDoc> doc = default) {
+        IO<(Guid Bar, Option<RhinoDoc> Doc)> context = Live(doc).Bind(open => Bar.Map(bar => (bar, open)));
         return Preference.Of(
             context.Bind(static target => ToolbarCallbacks.ActiveTab(target.Bar, target.Doc)),
             selected => context.Bind(target => ToolbarCallbacks.SelectTab(target.Bar, selected, target.Doc)));
     }
 
-    public IO<bool> Docked => Group.Map(static group => group.IsDocked).OnMainThread;
+    private static IO<Option<RhinoDoc>> Live(Option<RhinoDoc> doc) => doc.Traverse(held => CommandInvocation.OpenDocument(held)).As();
+
+    private static IO<Option<Guid>> ReadTab(Guid bar, Option<RhinoDoc> doc)
+        => ToolbarCallbacks.ActiveTab(bar, doc).Map(static tab => Some(tab))
+            | @catch(static error => error.Only(RhinoReason.Missing, RhinoReason.Declined, RhinoReason.Unsupported), static _ => IO.pure(Option<Guid>.None));
 
     private IO<Unit> ApplyVisibility(bool shown, Option<RhinoDoc> doc) {
         return Group.Bind(group => when(group.Visible != shown, Rebuilt(group)).As()).OnMainThread;
@@ -210,30 +140,28 @@ public sealed record OpenContainer(OpenToolbarFile File, Guid Id, string Name, O
     private IO<Guid> Bar => IO.lift(() => DockBar.Filter(Panels.DockBarIdInUse).ToFin(Fault.Of(RhinoReason.Unavailable, Id))).OnMainThread;
 
     private IO<ToolbarGroup> Group
-        => File.Host.Bind(opened => IO.lift(() => Conversions.Required(OpenToolbars.Groups(opened).Find(group => group.Id == Id), subject: (File.Id, Id)))).OnMainThread;
+        => File.Read(opened => Conversions.Required(OpenToolbars.Groups(opened).Find(group => group.Id == Id), subject: (File.Id, Id)));
 }
 
 public sealed record WindowLayout(string Name) {
     public Option<Guid> Id { get; init; }
     public Option<WindowLayoutKind> Kind { get; init; }
 
-    public static IO<Seq<WindowLayout>> All => ToolbarCallbacks.Layouts();
-
-    public static IO<Seq<WindowLayout>> Installed(bool defaults)
-        => All.Map(layouts => defaults ? layouts : layouts.Filter(static layout => layout.Kind == Some(WindowLayoutKind.Saved)).Strict());
+    public static IO<Seq<WindowLayout>> Installed(Option<WindowLayoutKind> kind = default)
+        => ToolbarCallbacks.Layouts().Map(layouts => layouts.Filter(layout => kind.IsNone || layout.Kind == kind).Strict());
 
     public static IO<WindowLayout> Find(Guid id)
-        => All.Bind(layouts => IO.lift(Conversions.Required(layouts.Find(layout => layout.Id == Some(id)), subject: id)));
+        => Installed().Bind(layouts => IO.lift(Conversions.Required(layouts.Find(layout => layout.Id == Some(id)), subject: id)));
 
     public static IO<WindowLayout> Find(string name, Option<WindowLayoutKind> kind = default)
-        => All.Bind(layouts => IO.lift(MatchByName(layouts, name, kind)));
+        => Installed().Bind(layouts => IO.lift(MatchByName(layouts, name, kind)));
 
     public static IO<Unit> Import(RhinoDoc doc, FilePath file)
         => CommandInvocation.OpenDocument(doc).Bind(open => ToolbarCallbacks.ImportLayout(open, file));
 
     public IO<Unit> Restore(RhinoDoc doc)
         => from open in CommandInvocation.OpenDocument(doc)
-           from layouts in All
+           from layouts in Installed()
            from target in IO.lift(Resolve(layouts))
            from restored in target.Kind == Some(WindowLayoutKind.Saved) && target.Shadowed(layouts)
                ? target.Id.Match(
@@ -246,20 +174,15 @@ public sealed record WindowLayout(string Name) {
         => from open in CommandInvocation.OpenDocument(doc)
            from writable in IO.lift(Fault.Unless(Kind != Some(WindowLayoutKind.Default), RhinoReason.Declined, Name))
            from valid in IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(Name), RhinoReason.Invalid, Name))
-           from outcome in new Macro("SaveWindowLayout", [new MacroStep.Literal(new ScriptValue.Quoted(Name)), new MacroStep.Enter()]) {
-               Entry = MacroEntry.Input,
-               Scripted = true,
-           }.Invoke(open)
-           from result in IO.lift(outcome.RequireCompleted(Name))
-           from succeeded in IO.lift(result.ToFin(Name))
-           from saved in Installed(defaults: false)
+           from written in new Macro("SaveWindowLayout", [Name, ScriptWord.Enter]) { Entry = MacroEntry.Input, Scripted = true }.Completed(open)
+           from saved in Installed(WindowLayoutKind.Saved)
            from completed in IO.lift(Fault.Unless(saved.Exists(layout => string.Equals(layout.Name, Name, StringComparison.OrdinalIgnoreCase)), RhinoReason.Unfinished, Name))
            select unit;
 
     public IO<Unit> Delete(RhinoDoc doc)
         => from open in CommandInvocation.OpenDocument(doc)
            from writable in IO.lift(Fault.Unless(Kind != Some(WindowLayoutKind.Default), RhinoReason.Declined, Name))
-           from layouts in All
+           from layouts in Installed()
            from target in IO.lift(Resolve(layouts))
            from removable in IO.lift(Fault.Unless(target.Kind != Some(WindowLayoutKind.Default), RhinoReason.Declined, target))
            from unshadowed in IO.lift(Fault.Unless(!target.Shadowed(layouts), RhinoReason.Unsupported, target))
@@ -290,31 +213,44 @@ public static class OpenToolbars {
     public static Preference<bool> RecentSidebar { get; } =
         AppSettings.Setting(static () => ToolbarFileCollection.MruSidebarIsVisible, static shown => ToolbarFileCollection.MruSidebarIsVisible = shown);
 
-    public static Preference<MiddleMouseAction> MiddleMouse { get; } = Preference.Of(
-        IO.lift(static () => Conversions.Known(GeneralSettings.MiddleMouseMode).Map(static MiddleMouseAction (mode) => mode switch {
-            MiddleMouseMode.PopupMenu => new MiddleMouseAction.Menu(),
-            MiddleMouseMode.PopupToolbar => new MiddleMouseAction.Toolbar(GeneralSettings.MiddleMousePopupToolbar),
-            MiddleMouseMode.RunMacro => new MiddleMouseAction.Script(GeneralSettings.MiddleMouseMacro),
-        })).OnMainThread,
-        static action => IO.lift(() => action switch {
-            MiddleMouseAction.Menu => ignore(GeneralSettings.MiddleMouseMode = MiddleMouseMode.PopupMenu),
-            MiddleMouseAction.Toolbar { Name: var name }
-                => ignore((GeneralSettings.MiddleMousePopupToolbar, GeneralSettings.MiddleMouseMode) = (name, MiddleMouseMode.PopupToolbar)),
-            MiddleMouseAction.Script { Text: var text } => ignore((GeneralSettings.MiddleMouseMacro, GeneralSettings.MiddleMouseMode) = (text, MiddleMouseMode.RunMacro)),
-        }).OnMainThread);
+    public static Preference<(MiddleMouseMode Mode, Option<string> Target)> MiddleMouse { get; } = AppSettings.Of(
+        IO.lift(static () => Conversions.Known(GeneralSettings.MiddleMouseMode).Map(static mode => (Mode: mode, Target: mode switch {
+            MiddleMouseMode.PopupMenu => Option<string>.None,
+            MiddleMouseMode.PopupToolbar => Optional(GeneralSettings.MiddleMousePopupToolbar),
+            MiddleMouseMode.RunMacro => Optional(GeneralSettings.MiddleMouseMacro),
+        }))),
+        static action => IO.lift(() => Conversions.Known(action.Mode)).Bind(mode => IO.lift(() => {
+            action.Target.Iter(target => ignore(mode switch {
+                MiddleMouseMode.PopupMenu => target,
+                MiddleMouseMode.PopupToolbar => GeneralSettings.MiddleMousePopupToolbar = target,
+                MiddleMouseMode.RunMacro => GeneralSettings.MiddleMouseMacro = target,
+            }));
+            GeneralSettings.MiddleMouseMode = mode;
+        })));
 
-    public static HostEvent<RuiFileEvent> Changed { get; } = RuiFileEvent.Events.Of<RuiFileEvent>();
+    public static WatchedEvent<RuiFileEvent> Changed { get; } = new EventFamily<RuiFileEvent>(
+        nameof(ToolbarFile), static _ => None,
+        toSeq(Enum.GetValues<RuiFileChange>()).Map<EventRow<RuiFileEvent>>(static change => EventRow.Of<RuiFileEvent, RuiFileEvent>(
+            (rhino_event_kind)change, raised => Some(new RuiFileEvent(raised.Id, change, raised.Ids.Head))))).Of<RuiFileEvent>();
 
-    public static IO<OpenToolbarFile> Find(ToolbarLocator file)
-        => IO.lift(() => file switch {
-            ToolbarLocator.Path { File: var path } => Optional(RhinoApp.ToolbarFiles.FindByPath(path.To())).Match(
+    public static IO<OpenToolbarFile> Find(ToolbarLocator file, bool ignoreCase = true)
+        => IO.lift(Fin<ToolbarFile> () => file switch {
+            Guid id => Sole(Files.Filter(held => held.Id == id), static held => held.Path, id),
+            FilePath path => Optional(RhinoApp.ToolbarFiles.FindByPath(path.To())).Match(
                 Some: Fin.Succ, None: () => Fault.Of(File.Exists(path.To()) ? RhinoReason.Unavailable : RhinoReason.Missing, path)),
-            ToolbarLocator.Id { File: var id } => FindById(id),
-            ToolbarLocator.Name { Text: var text, IgnoringCase: var ignoring } => FindNamed(text, ignoring),
-            ToolbarLocator.Own => Session.Product.Bind(static id => FindById(id).BindFail(error => OwnPath(id).Match(
-                Succ: path => File.Exists(path.To()) ? Fault.Of(RhinoReason.Unavailable, (id, path)) : error,
-                Fail: _ => error))),
+            string name => Sole(Files.Filter(held => Comparing(ignoreCase).Equals(held.Name, name)),
+                static held => (held.Id, held.Path), name, () => Optional(RhinoApp.ToolbarFiles.FindByName(name, ignoreCase))),
+            null => Fault.Of(RhinoReason.Missing, nameof(file)),
         }).Bind(static found => IO.lift(OpenToolbarFile.Of(found))).OnMainThread;
+
+    public static IO<OpenToolbarFile> Own(bool open = false)
+        => IO.lift(static () => Session.Product).Bind(id =>
+            Find(id) | @catch(static error => error.HasReason(RhinoReason.Missing), error =>
+                IO.lift(() => OwnPath(id).MapFail(_ => error)).Bind(path => (File.Exists(path.To()), open) switch {
+                    (true, true) => Open(path),
+                    (true, false) => IO.fail<OpenToolbarFile>(Fault.Of(RhinoReason.Unavailable, (id, path))),
+                    (false, _) => IO.fail<OpenToolbarFile>(error),
+                }))).OnMainThread;
 
     public static IO<OpenToolbarFile> Open(FilePath path)
         => IO.lift(() => Optional(RhinoApp.ToolbarFiles.FindByPath(path.To())).Match(
@@ -323,12 +259,9 @@ public static class OpenToolbars {
                     .Bind(_ => Optional(RhinoApp.ToolbarFiles.Open(path.To())).ToFin(Fault.Of(RhinoReason.Declined, path)))))
             .Bind(static opened => IO.lift(OpenToolbarFile.Of(opened))).OnMainThread;
 
-    public static IO<OpenToolbarFile> OpenOwn
-        => IO.lift(static () => Session.Product.Bind(OwnPath)).Bind(Open).OnMainThread;
-
-    public static IO<Unit> RequestPopUp(RhinoDoc doc, PopUpTarget target, Option<System.Drawing.Point> at = default)
+    public static IO<Unit> PopUp(RhinoDoc doc, string name, bool container = false, Option<System.Drawing.Point> at = default)
         => from open in CommandInvocation.OpenDocument(doc)
-           from resolved in ToolbarCallbacks.ResolvePopUp(target)
+           from resolved in ToolbarCallbacks.ResolvePopUp(name, container)
            from shown in ToolbarCallbacks.PopUp(open, resolved, at)
            select unit;
 
@@ -350,13 +283,6 @@ public static class OpenToolbars {
 
     internal static StringComparer Comparing(bool ignoreCase) => ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
-    private static Fin<ToolbarFile> FindById(Guid id)
-        => Sole(Files.Filter(held => held.Id == id), static file => file.Path, id);
-
-    private static Fin<ToolbarFile> FindNamed(string text, bool ignoringCase)
-        => Sole(Files.Filter(file => Comparing(ignoringCase).Equals(file.Name, text)),
-            static file => (file.Id, file.Path), text, () => Optional(RhinoApp.ToolbarFiles.FindByName(text, ignoringCase)));
-
     private static Fin<FilePath> OwnPath(Guid id) => FilePath.From(Path.ChangeExtension(PlugIn.PathFromId(id), ".rui"));
 }
 
@@ -364,8 +290,7 @@ internal static class ToolbarCallbacks {
     private sealed record Listed(Guid Id, string English, string Local) {
         public bool Names(string name) => StringComparer.OrdinalIgnoreCase.Equals(English, name) || StringComparer.OrdinalIgnoreCase.Equals(Local, name);
 
-        public bool Ends(string name)
-            => Seq(English, Local).Exists(text => StringComparer.OrdinalIgnoreCase.Equals(text[(text.LastIndexOf('.') + 1)..], name)) || Names(name);
+        public bool Ends(string name) => Seq(English, Local).Exists(text => StringComparer.OrdinalIgnoreCase.Equals(text[(text.LastIndexOf('.') + 1)..], name));
     }
 
     private static readonly NamedCallback s_activeTab = new("Rhino.UI.Internal.TabPanels.NamedCallbacks.AtiveContainerItem");
@@ -419,12 +344,10 @@ internal static class ToolbarCallbacks {
 
     internal static IO<Unit> DeleteLayout(RhinoDoc doc, string name) => Answered(s_deleteLayout, doc, args => args.Set("name", name), name);
 
-    internal static IO<string> ResolvePopUp(PopUpTarget target)
-        => Listing(target is PopUpTarget.Container).Bind(listed => IO.lift(OpenToolbars.Sole(
-            listed.Filter(row => target switch {
-                PopUpTarget.Container { Name: var name } => row.Names(name),
-                PopUpTarget.Toolbar { Name: var name, File: var file } => file.Match(Some: alias => row.Names($"{alias}.{name}"), None: () => row.Ends(name)),
-            }), static row => row, target).Map(row => target is PopUpTarget.Container ? "$container$" + row.Local : row.Local)));
+    internal static IO<string> ResolvePopUp(string name, bool container)
+        => Listing(container).Bind(listed => IO.lift(OpenToolbars.Sole(
+            listed.Filter(row => row.Names(name) || (!container && row.Ends(name))), static row => row, (name, container))
+            .Map(row => container ? "$container$" + row.Local : row.Local)));
 
     internal static IO<Unit> PopUp(RhinoDoc doc, string targetName, Option<System.Drawing.Point> at)
         => s_popUp.Call(args => {

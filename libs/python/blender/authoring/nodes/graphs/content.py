@@ -11,14 +11,16 @@ import bpy
 from expression import Ok, Option, Some
 import msgspec.structs
 
-from rasm.datablocks.ids.marks import Mark
-from rasm.datablocks.rna.availability import struct_in
-from rasm.datablocks.rna.paths import rna_definition, RnaPath, Struct
+from rasm.datablocks.ids.ownership import OwnershipTag
+from rasm.datablocks.rna.availability import find_struct
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.stores import content_hash, ContentHash
-from rasm.records.trees import gathered, Owner, Tree
+from rasm.records.hashes import content_hash, ContentHash
+from rasm.records.traversal import grouped
+from rasm.records.trees import Node, Tree
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -61,7 +63,7 @@ class NodeSettings(Content, frozen=True, kw_only=True):
         """Applies a changed declaration, preserving content already in place."""
 
         def change() -> Outcome[bool]:
-            for mark in Mark.read(namespace, live).to_list():
+            for mark in OwnershipTag.read(namespace, live).to_list():
                 rollback.callback(mark.write, namespace, live)
             return self.apply(live, namespace, scope, rollback).map(lambda _: True)
 
@@ -79,7 +81,7 @@ class ItemContent(NodeSettings, frozen=True, kw_only=True):
 class Edited(NodeSettings, frozen=True, kw_only=True):
     """Curve or ramp in a native editor, whose later edits by hand stay until its declaration changes."""
 
-    editor: ClassVar[type[Struct]]
+    editor: ClassVar[type[BpyStruct]]
     if TYPE_CHECKING:
         closures: ClassVar[Mapping[rna_enums.SocketClosureTypeItems, int]]
         """Point collections each kind of closure socket uses, fewest first."""
@@ -104,31 +106,31 @@ class Edited(NodeSettings, frozen=True, kw_only=True):
     def tree(self) -> Tree[Value, RnaPath, RnaPath]:
         """Editor values under their owners, each point collection as long as its declaration."""
         points = self.points
-        held = gathered((path[:-1], path) for path in points)
+        held = grouped((path[:-1], path) for path in points)
         indexed = {path: tuple((*path, index) for index in range(len(rows))) for path, rows in points.items()}
         children = {**held, **indexed, (): (*held.get((), ()), *filter(None, held))}
         members = {(): self.members, **{(*path, index): point for path, held in points.items() for index, point in enumerate(held)}}
         rows = {key: tuple(((name,), value) for name, value in held.items()) for key, held in members.items()}
-        return Tree(roots=((),), rows=tuple((key, Owner(rows=rows.get(key, ()), children=children.get(key, ()))) for key in dict.fromkeys((*children, *rows))))
+        return Tree(roots=((),), rows=tuple((key, Node(rows=rows.get(key, ()), children=children.get(key, ()))) for key in dict.fromkeys((*children, *rows))))
 
     @property
     def stamp(self) -> ContentHash:
         """Hash of the declaration last written."""
         return content_hash(type(self), self)
 
-    def drawn(self, holder: Struct, rollback: ExitStack, /) -> Outcome[None]:
+    def drawn(self, holder: BpyStruct, rollback: ExitStack, /) -> Outcome[None]:
         """Writes the declaration into the holder's editor and evaluates its owner again."""
 
-        def replaced(editor: Struct, prior: Snapshot) -> Outcome[None]:
+        def replaced(editor: BpyStruct, prior: Snapshot) -> Outcome[None]:
             owner = holder.id_data
             rollback.callback(prior.apply, editor)
             return msgspec.structs.replace(prior, tree=self.tree).apply(editor).required(editor).map(lambda _: None if owner is None else owner.update_tag())
 
-        return struct_in(holder, self.editor).bind(lambda editor: Snapshot.capture(editor, inactive=True).bind(partial(replaced, editor)))
+        return find_struct(holder, self.editor).bind(lambda editor: Snapshot.capture(editor, inactive=True).bind(partial(replaced, editor)))
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
-        return Ok(Mark.read(namespace, live).bind(lambda mark: mark.content) == Some(self.stamp))
+        return Ok(OwnershipTag.read(namespace, live).bind(lambda mark: mark.content) == Some(self.stamp))
 
     @override
     def apply(self, live: bpy.types.Node, namespace: str, _scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
@@ -140,7 +142,12 @@ class Edited(NodeSettings, frozen=True, kw_only=True):
 
 def stamped_mark(namespace: str, live: bpy.types.Node, content: Option[ContentHash]) -> Outcome[None]:
     """Updates the declaration stamp on an owned node."""
-    return Mark.read(namespace, live).to_result_with(partial(Fault.of, Reason.ABSENT, live, member=namespace)).bind(lambda mark: msgspec.structs.replace(mark, content=content).write(namespace, live))
+    return (
+        OwnershipTag
+        .read(namespace, live)
+        .to_result_with(partial(Fault.of, Reason.ABSENT, live, member=namespace))
+        .bind(lambda mark: msgspec.structs.replace(mark, content=content).write(namespace, live))
+    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -6,10 +5,10 @@ using AppKit;
 using CoreGraphics;
 using Foundation;
 using ObjCRuntime;
+using Rasm.Editing.Fields;
 using Rasm.Eto.Panes;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Eto.Input;
@@ -19,23 +18,29 @@ namespace Rasm.Eto.Input;
 [SupportedOSPlatform("macos")]
 [Register]
 internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
-    private static readonly HashMap<string, (ConsoleKey Key, KeyModifiers Modifiers)> s_navigation =
-        toHashMap(Seq<(ConsoleKey Key, KeyModifiers Modifiers, Seq<string> Selectors)>(
-            (ConsoleKey.LeftArrow, KeyModifiers.None, ["moveLeft", "moveBackward"]),
-            (ConsoleKey.RightArrow, KeyModifiers.None, ["moveRight", "moveForward"]),
-            (ConsoleKey.UpArrow, KeyModifiers.None, ["moveUp"]),
-            (ConsoleKey.DownArrow, KeyModifiers.None, ["moveDown"]),
-            (ConsoleKey.LeftArrow, KeyModifiers.Option, ["moveWordLeft", "moveWordBackward"]),
-            (ConsoleKey.RightArrow, KeyModifiers.Option, ["moveWordRight", "moveWordForward"]),
-            (ConsoleKey.LeftArrow, KeyModifiers.Primary, ["moveToBeginningOfLine", "moveToLeftEndOfLine", "moveToBeginningOfParagraph"]),
-            (ConsoleKey.RightArrow, KeyModifiers.Primary, ["moveToEndOfLine", "moveToRightEndOfLine", "moveToEndOfParagraph"]),
-            (ConsoleKey.UpArrow, KeyModifiers.Primary, ["moveToBeginningOfDocument"]),
-            (ConsoleKey.DownArrow, KeyModifiers.Primary, ["moveToEndOfDocument"]),
-            (ConsoleKey.PageUp, KeyModifiers.None, ["pageUp"]),
-            (ConsoleKey.PageDown, KeyModifiers.None, ["pageDown"]))
+    private static readonly HashMap<string, (ConsoleKey Ltr, ConsoleKey Rtl, KeyModifiers Modifiers)> s_navigation =
+        toHashMap(Seq<(ConsoleKey Ltr, ConsoleKey Rtl, KeyModifiers Modifiers, Seq<string> Selectors)>(
+            (ConsoleKey.LeftArrow, ConsoleKey.LeftArrow, KeyModifiers.None, ["moveLeft"]),
+            (ConsoleKey.RightArrow, ConsoleKey.RightArrow, KeyModifiers.None, ["moveRight"]),
+            (ConsoleKey.LeftArrow, ConsoleKey.RightArrow, KeyModifiers.None, ["moveBackward"]),
+            (ConsoleKey.RightArrow, ConsoleKey.LeftArrow, KeyModifiers.None, ["moveForward"]),
+            (ConsoleKey.UpArrow, ConsoleKey.UpArrow, KeyModifiers.None, ["moveUp"]),
+            (ConsoleKey.DownArrow, ConsoleKey.DownArrow, KeyModifiers.None, ["moveDown"]),
+            (ConsoleKey.LeftArrow, ConsoleKey.LeftArrow, KeyModifiers.Option, ["moveWordLeft"]),
+            (ConsoleKey.RightArrow, ConsoleKey.RightArrow, KeyModifiers.Option, ["moveWordRight"]),
+            (ConsoleKey.LeftArrow, ConsoleKey.RightArrow, KeyModifiers.Option, ["moveWordBackward"]),
+            (ConsoleKey.RightArrow, ConsoleKey.LeftArrow, KeyModifiers.Option, ["moveWordForward"]),
+            (ConsoleKey.LeftArrow, ConsoleKey.LeftArrow, KeyModifiers.Primary, ["moveToLeftEndOfLine"]),
+            (ConsoleKey.RightArrow, ConsoleKey.RightArrow, KeyModifiers.Primary, ["moveToRightEndOfLine"]),
+            (ConsoleKey.Home, ConsoleKey.Home, KeyModifiers.None, ["moveToBeginningOfLine", "moveToBeginningOfParagraph"]),
+            (ConsoleKey.End, ConsoleKey.End, KeyModifiers.None, ["moveToEndOfLine", "moveToEndOfParagraph"]),
+            (ConsoleKey.UpArrow, ConsoleKey.UpArrow, KeyModifiers.Primary, ["moveToBeginningOfDocument"]),
+            (ConsoleKey.DownArrow, ConsoleKey.DownArrow, KeyModifiers.Primary, ["moveToEndOfDocument"]),
+            (ConsoleKey.PageUp, ConsoleKey.PageUp, KeyModifiers.None, ["pageUp"]),
+            (ConsoleKey.PageDown, ConsoleKey.PageDown, KeyModifiers.None, ["pageDown"]))
             .Bind(entry => entry.Selectors.Bind(name => Seq(
-                ($"{name}:", (entry.Key, entry.Modifiers)),
-                ($"{name}AndModifySelection:", (entry.Key, entry.Modifiers | KeyModifiers.Shift))))));
+                ($"{name}:", (entry.Ltr, entry.Rtl, entry.Modifiers)),
+                ($"{name}AndModifySelection:", (entry.Ltr, entry.Rtl, entry.Modifiers | KeyModifiers.Shift))))));
 
     private readonly Option<(NSView Pane, Func<InputEvent, bool> Sent, Func<NSEvent, bool> Struck)> _held;
     private bool _settled;
@@ -86,7 +91,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
         Option<(NSRange Range, CGRect Rect)> placed =
             from session in Session
             from span in Within(characterRange, session.Selection.Text)
-            let end = session.Geometry.Map(geo => geo.LineRange(span.Start).End).Filter(last => last > span.Start).Fold(span.End, int.Min)
+            let end = session.Geometry.Map(geo => geo.LineRange(span.Start, session.AffinityAt(span.Start)).End).Filter(last => last > span.Start).Fold(span.End, int.Min)
             from screened in ToScreen(session.FirstLine(span.Start, end))
             select (Range: Ranged((span.Start, end)), Rect: screened);
         actualRange = placed.Map(static held => held.Range).IfNone(new NSRange(NSRange.NotFound, 0));
@@ -97,7 +102,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
         => (from session in Session
             where !session.Rules.Secret
             from local in FromScreen(point)
-            from index in session.Geometry.Bind(geo => geo.CharacterIndexAt(local)) || FallbackIndex(session, local)
+            from index in session.Geometry.Bind(geo => geo.HitTest(local)).Bind(static hit => hit.Character)
             select (nuint)index).IfNone((nuint)NSRange.NotFound);
 
     [Export("baselineDeltaForCharacterAtIndex:")]
@@ -114,10 +119,8 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
             where !session.Rules.Secret
             from geo in session.Geometry
             from local in FromScreen(point)
-            let hit = geo.HitTest(local)
-            where hit.IsInside
-            let next = hit.Offset < session.Selection.Length ? hit.Offset + 1 : hit.Offset
-            let glyph = geo.FirstVisualLine(hit.Offset, next)
+            from hit in geo.HitTest(local)
+            from glyph in hit.Character.Map(geo.CharacterBounds)
             select glyph.Width > 0f
                 ? (NFloat)float.Clamp((local.X - glyph.Left) / glyph.Width, 0f, 1f)
                 : (NFloat)(hit.Trailing ? 1f : 0f)).IfNone((NFloat)0);
@@ -130,7 +133,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
         => (from session in Session
             from held in _held
             let range = session.Selection.Range
-            let rects = session.Geometry.Map(geo => geo.SelectionRects(range.Start, range.End)).IfNone([session.Bounds(range.Start, range.End)])
+            let rects = session.Geometry.Map(geo => geo.SelectionRects(range.Start, range.End)).IfNone([session.Frame])
             from combined in rects.Head.Map(first => rects.Tail.Fold(first, SKRect.Union))
             let visible = held.Pane.VisibleRect()
             let clipped = SKRect.Intersect(combined, SKRect.Create((float)visible.X, (float)visible.Y, (float)visible.Width, (float)visible.Height))
@@ -156,27 +159,10 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
            let local = held.Pane.ConvertPointFromView(window.ConvertPointFromScreen(screenPoint), aView: null)
            select new SKPoint((float)local.X, (float)local.Y);
 
-    private static Option<int> FallbackIndex(TextSession session, SKPoint at) {
-        string text = session.Selection.Text;
-        int[] starts = StringInfo.ParseCombiningCharacters(text);
-        return toSeq(starts.Index())
-            .Find(item => session.Bounds(item.Item, item.Index + 1 < starts.Length ? starts[item.Index + 1] : text.Length).Contains(at))
-            .Map(static item => item.Item);
-    }
-
     private static Option<(int Start, int End)> Within(NSRange range, string text)
         => range.Location >= 0 && range.Location <= text.Length && range.Length >= 0
-            ? Some((
-                ClampUtf16(text, (int)range.Location, forward: false),
-                ClampUtf16(text, (int)(range.Location + nint.Min(range.Length, text.Length - range.Location)), forward: true)))
+            ? Some(TextSelection.ClampRange(text, (int)range.Location, (int)(range.Location + nint.Min(range.Length, text.Length - range.Location))))
             : None;
-
-    private static int ClampUtf16(string text, int offset, bool forward) {
-        int clamped = int.Clamp(offset, 0, text.Length);
-        return clamped > 0 && clamped < text.Length && char.IsLowSurrogate(text[clamped]) && char.IsHighSurrogate(text[clamped - 1])
-            ? forward ? clamped + 1 : clamped - 1
-            : clamped;
-    }
 
     private static NSRange Ranged((int Start, int End) range) => new(range.Start, range.End - range.Start);
 
@@ -232,7 +218,8 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 
     private bool DispatchedSelector(TextSession session, string name)
         => s_navigation.Find(name).Match(
-            Some: command => Pressed(command.Key, command.Modifiers),
+            Some: command => Pressed(session.Geometry.Exists(geo => geo.CaretAt(session.Selection.Focus, session.Selection.Affinity).IsRtl)
+                ? command.Rtl : command.Ltr, command.Modifiers),
             None: () => Command(session, name, editable: !session.ReadOnly));
 
     private bool Pressed(ConsoleKey key, KeyModifiers modifiers = KeyModifiers.None)
@@ -263,7 +250,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 
     private bool DeleteToEndOfLine(TextSession session) {
         (int start, int end) = session.Selection.Range;
-        int lineEnd = session.Geometry.Map(geo => geo.LineRange(end).End).IfNone(session.Selection.Length);
+        int lineEnd = session.Geometry.Map(geo => geo.LineRange(end, session.AffinityAt(end)).End).IfNone(session.Selection.Length);
         int targetEnd = start < end ? end : lineEnd;
         return targetEnd > start && Sent(session.Stamp(new InputEvent.Inserted("") {
             Replaced = Some((start, targetEnd)),

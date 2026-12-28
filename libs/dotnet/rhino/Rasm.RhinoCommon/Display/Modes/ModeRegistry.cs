@@ -1,12 +1,10 @@
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Skia.Editing;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -31,7 +29,7 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
                 from current in ModeStore.Runtime(Id)
                 let previous = Prior.Bind(static profile => profile.Native).IfNone(ModeNativeProfile.Empty)
                 let observed = current.ChangesFrom(baseline).With(current.Selected(ModeStore.Authored(Id)))
-                let edited = Runtime.Selected(Mode.Appearance.Runtime).ChangesFrom(previous)
+                let edited = Runtime.Selected(Mode.Stated().Runtime).ChangesFrom(previous)
                 select previous.With(observed).Rebasing(previous, Runtime).With(edited);
 
         internal IO<Option<Guid>> Commit()
@@ -50,7 +48,7 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
 
     internal static IO<ModeRegistry> Current
         => from id in IO.lift(static () => Session.Product)
-           from folder in IO.lift(HostLifecycle.PackageFolder)
+           from folder in IO.lift(PlugInFolders.Package)
            select new ModeRegistry(id, folder);
 
     internal static IO<ModeRegistry> For(Guid owner)
@@ -95,8 +93,8 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
         => from valid in IO.lift(Fault.Unless(id != mode.Base, RhinoReason.Invalid, id))
            from preparatory in ModeStore.Prepared(mode, package)
            from piped in IO.lift(Fault.Unless(mode.Pipeline.IsNone || preparatory.Rows.Rows.ContainsKey(ModeKey.PipelineId), RhinoReason.Missing, (mode.Name, Key: ModeKey.PipelineId)))
-           from origin in IO.lift(ModePatch.Of(mode.Registration.AddOrUpdate(ModeKey.Order, new ModeValue.Whole(0))
-               .AddOrUpdate(ModeKey.DerivedFrom, new ModeValue.Id(mode.Base))))
+           from origin in IO.lift(ModePatch.Of(mode.Registration.AddOrUpdate(ModeKey.Order, 0)
+               .AddOrUpdate(ModeKey.DerivedFrom, mode.Base)))
            let combined = new ModePatch(preparatory.Rows.With(origin.Table), preparatory.Patch.Keys.AddOrUpdateRange(origin.Keys.AsIterable()))
            let entry = Stored(id, standalone)
            from prior in entry.Read
@@ -184,13 +182,16 @@ internal sealed class ModeRegistry(Guid owner, FolderPath package) {
         HashMap<Guid, Guid> moved = moves.Filter(static (source, target) => source != target);
         return moved.IsEmpty ? unitIO :
             (from viewports in Viewports.Edit(doc, new ViewportSet.Every(ViewTypeFilter.All, Details: true),
-                 viewport => DisplayModes.Shown(viewport).Bind(id => moved.Find(id)).Match(
-                     Some: target => DisplayModes.Select(viewport, target),
+                 row => Viewports.Mode(row.Viewport).Bind(id => moved.Find(id)).Match(
+                     Some: target => DisplayModes.Select(row.Viewport, target),
                      None: static () => unitIO),
                  new Redraw.AllViews(Deferred: true))
              from named in NamedViews.Reassigned(doc, moved)
              from objects in when(Native.Available, ModeRule.Reassigned(doc, moved)).As()
-             from animation in AnimationSequence.Reassigned(doc, moved)
+             from animation in use(Calls.Of(() => doc.AnimationProperties)).Bind(held => IO.lift(() => moved.Find(held.DisplayMode).Iter(target => {
+                 held.DisplayMode = target;
+                 doc.AnimationProperties = held;
+             }))).Bracket()
              select unit).OnMainThread;
     }
 }

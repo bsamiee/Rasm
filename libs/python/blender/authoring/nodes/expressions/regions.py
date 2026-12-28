@@ -8,7 +8,6 @@ import bpy
 from expression import NOTHING, Option, Some
 import msgspec.structs
 
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.expressions.terms import Expr, Term, widest
 from rasm.nodes.graphs.topology import End, Members
@@ -16,6 +15,7 @@ from rasm.nodes.interfaces.ports import Fixed, Socket, value_types
 from rasm.nodes.interfaces.records import item_key
 from rasm.nodes.interfaces.sockets import StructureType
 from rasm.nodes.interfaces.zones import SocketItem, ZoneItems, ZoneSection
+from rasm.records.fields import Identifier
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -80,7 +80,7 @@ def connects(held: object, annotation: object, /) -> TypeGuard[Term]:
     return isinstance(held, Expr | End) or (constant and any(kind is Expr for kind, _ in value_types(annotation)))
 
 
-def place(*path: str) -> Key:
+def place(*path: str) -> Identifier:
     """Address of a term by its path in a record."""
     return ".".join(path) or "value"
 
@@ -96,7 +96,7 @@ def ports(held: object, annotation: object = Term, /, *path: str, domain: "rna_e
     return ((SocketItem(bpy.path.display_name(item_key(*path) or place()), kind, structure, stated, place(*path)), held),)
 
 
-def filled[S](held: S, terms: Mapping[Key, Expr], /, *path: str) -> S:
+def filled[S](held: S, terms: Mapping[Identifier, Expr], /, *path: str) -> S:
     """The same record with the term of each place."""
     changes = {name: terms.get(place(*path, name)) or filled(part, terms, *path, name) for name, (part, _) in branches(held).items()}
     match held:
@@ -150,12 +150,12 @@ def projected[S: Terms](held: S, node: Expr, section: ZoneSection, structure: Ca
 # --- [REGIONS]
 
 
-def region_input(kind: type[bpy.types.Node], key: Option[Key], /, *inputs: tuple[str, Term]) -> Expr:
+def region_input(kind: type[bpy.types.Node], key: Option[Identifier], /, *inputs: tuple[str, Term]) -> Expr:
     """Enters a region under its saved input key."""
     return Expr(kind=kind, inputs=inputs, key=key.map(lambda base: f"{base}_in"))
 
 
-def region_output(kind: type[bpy.types.Node], entry: Expr, key: Option[Key], content: Option[ZoneItems], members: Members, /, *inputs: tuple[str, Term]) -> Expr:
+def region_output(kind: type[bpy.types.Node], entry: Expr, key: Option[Identifier], content: Option[ZoneItems], members: Members, /, *inputs: tuple[str, Term]) -> Expr:
     """Leaves the region an entry opened under the saved output key."""
     return Expr(kind=kind, inputs=inputs, members=members, content=content, key=key.map(lambda base: f"{base}_out"), paired=Some(entry))
 
@@ -166,7 +166,7 @@ def carried_zone[S: Terms](
     state: S,
     step: tuple[str, type[bpy.types.NodeSocket]],
     body: Callable[[Expr, S], S],
-    key: Option[Key],
+    key: Option[Identifier],
     /,
     *,
     initial: tuple[tuple[str, Term], ...] = (),
@@ -184,13 +184,13 @@ def carried_zone[S: Terms](
     return projected(state, region_output(leaving, entry, key, declared((section, state)), members, *final, *wired(section, result)), section, structure)
 
 
-def repeat_zone[S: Terms](iterations: Term, state: S, body: Callable[[Expr, S], S], /, *, inspection_index: int = 0, key: Option[Key] = NOTHING) -> S:
+def repeat_zone[S: Terms](iterations: Term, state: S, body: Callable[[Expr, S], S], /, *, inspection_index: int = 0, key: Option[Identifier] = NOTHING) -> S:
     """Runs a body over the iteration and the state the last one left, a record of terms or one term."""
     pair, initial = (bpy.types.GeometryNodeRepeatInput, bpy.types.GeometryNodeRepeatOutput), (("Iterations", iterations),)
     return carried_zone(pair, ZoneSection.REPEAT, state, ("Iteration", bpy.types.NodeSocketInt), body, key, initial=initial, members={"inspection_index": inspection_index})
 
 
-def closure_zone[I: Terms, O: Terms](arguments: I, body: Callable[[I], O], /, *, define_signature: bool = False, key: Option[Key] = NOTHING) -> Closure[I, O]:
+def closure_zone[I: Terms, O: Terms](arguments: I, body: Callable[[I], O], /, *, define_signature: bool = False, key: Option[Identifier] = NOTHING) -> Closure[I, O]:
     """Defines a closure from a body, taking the types of its arguments from a record of terms."""
     entry = region_input(bpy.types.NodeClosureInput, key)
     closure = Closure(value=entry, arguments=arguments, results=body(projected(arguments, entry, ZoneSection.INPUT)), define_signature=define_signature)

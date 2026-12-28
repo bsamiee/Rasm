@@ -1,21 +1,21 @@
 using System.Numerics;
 using CsCheck;
-using Rasm.Testing;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Tests.Rendering;
+using Rasm.Testing;
 using SkiaSharp;
 using Xunit;
 using static Rasm.Skia.Tests.Rendering.RasterFixture;
+using static Rasm.Testing.DrawnViews;
 
 namespace Rasm.Skia.Tests.Parts;
 
@@ -341,7 +341,7 @@ public sealed class PartTests(RasterFixture ui) {
             Seq<Key> removed = toSeq(keys.AsEnumerable().Where((_, index) => deleted[index] is 1));
             Grips<Seq<Vector2>> handles = Grips.Indexed(Lens.identity<Seq<Vector2>>());
 
-            (Seq<Vector2> remaining, HashMap<Key, Option<Key>> renames) = Assert.Single(handles.Removed(points, removed.Rev()).ToSeq());
+            (Seq<Vector2> remaining, HashMap<Key, Option<Key>> renames) = Assert.Single(handles.Removed.Bind(remove => remove(points, removed.Rev())).ToSeq());
 
             Assert.Equal(points.AsEnumerable().Where((_, index) => deleted[index] is 0), remaining);
             Assert.All(keys, (key, index) => Assert.Equal(deleted[index] is 1 ? Option<Vector2>.None : Some(points[index]),

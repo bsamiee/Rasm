@@ -18,14 +18,13 @@ from rasm.addons.registration.declarations import Acquisitions
 from rasm.addons.registration.resources import Resource
 from rasm.compositing.effects.inputs import interface_input, read_value
 from rasm.compositing.sequencer.strips import sequencer_compositor_groups
-from rasm.datablocks.evaluation.updates import updated
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.rna.values import converted_value
-from rasm.datablocks.snapshots.storage import Stored
+from rasm.datablocks.evaluation.updates import when_updated
+from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.interfaces.sockets import interface_sockets
 from rasm.nodes.trees.writes import written_member
 from rasm.rasters.color.processors import called, space_processor
-from rasm.records.faults import accumulated, completed, Outcome
+from rasm.records.faults import accumulated, completed, converted_value, Outcome
+from rasm.records.transactions import commit
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -45,7 +44,7 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @contextmanager
     def acquisitions(self, identity: Identity) -> Generator[Acquisitions]:
         """Yields the previous-space cell, its startup seed, and the deferred conversion queued when a depsgraph update sees a stale stamp."""
-        stamp = Stored.keyed(identity.manifest.id, "working_space", msgspec.msgpack.Decoder(str))
+        stamp = RecordProperty.of(identity.manifest.id, "working_space", msgspec.msgpack.Decoder(str))
 
         def start(scene: bpy.types.Scene, target: str) -> Outcome[str]:
             previous = self.previous[identity]
@@ -77,7 +76,7 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                         for holder in holders
                         for owner in holder().to_option().to_list()
                     )
-                    return retained(writes.bind(lambda changed: stamp.write(scene, target).map(lambda _: any(changed))), rollback)
+                    return commit(writes.bind(lambda changed: stamp.write(scene, target).map(lambda _: any(changed))), rollback)
 
             def each(scene: bpy.types.Scene, source: str) -> Outcome[bool]:
                 return Ok(False) if source == target else processor(source, target).bind(partial(converted, scene))
@@ -98,7 +97,7 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 target = bpy.data.colorspace.working_space
                 return start(scene, target).map(lambda source: None if source == target else later())
 
-            yield self.previous, Startup(body=seeded), DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.ID,), checked))
+            yield self.previous, Startup(body=seeded), DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=when_updated((bpy.types.ID,), checked))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

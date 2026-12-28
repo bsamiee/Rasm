@@ -16,8 +16,7 @@ from rasm.compositing.effects.inputs import entry_input
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.masks import luminance
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.paths import Struct
+from rasm.datablocks.rna.structs import BpyStruct
 from rasm.editors.layout.rows import RowDraw
 from rasm.nodes.expressions.choices import switched
 from rasm.nodes.expressions.terms import Expr, math, vector, xyz
@@ -26,6 +25,7 @@ from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.records.faults import Outcome
+from rasm.records.fields import Identifier
 
 from .colorimetry import TEMPERATURE, white_balance, WHITE_POINT_INPUTS, WHITE_POINT_TYPE
 from .exposure import exposure, STOPS
@@ -180,9 +180,9 @@ class ToneControl(msgspec.Struct, frozen=True, kw_only=True):
 
     label: str
     effect: CompositorEffect
-    key: Key
+    key: Identifier
 
-    def target(self, identity: Identity, scene: bpy.types.Scene) -> Option[Struct]:
+    def target(self, identity: Identity, scene: bpy.types.Scene) -> Option[BpyStruct]:
         """Resolves the live entry input on the scene's earliest matching entry, Nothing when absent."""
         return option.of_optional(next(self.effect.entries(identity, scene), None)).bind(lambda entry: entry_input(identity, entry, self.key).to_option())
 
@@ -193,14 +193,14 @@ class ToneDeck(msgspec.Struct, frozen=True, kw_only=True):
     controls: tuple[ToneControl, ...]
 
     @property
-    def bindings(self) -> tuple[tuple[CompositorEffect, Key], ...]:
+    def bindings(self) -> tuple[tuple[CompositorEffect, Identifier], ...]:
         """Effect and input-key pairs bound by the deck in display order."""
         return tuple((control.effect, control.key) for control in self.controls)
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Realizes the tone deck draw over the scene's earliest matching entries."""
 
-        def draw(layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+        def draw(layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
             scene = context.scene
             if scene is None:
                 return

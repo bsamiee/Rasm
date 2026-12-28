@@ -51,8 +51,22 @@
     {
       "target": {
         "containerPath": "container:../..",
+        "identifier": "ImagingMetalTests",
+        "name": "ImagingMetalTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "RenderingMetalTests",
         "name": "RenderingMetalTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "VectorMetalTests",
+        "name": "VectorMetalTests"
       }
     },
     {

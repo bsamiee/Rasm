@@ -5,18 +5,22 @@ using CommunityToolkit.HighPerformance;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;
+using Rasm.Editing.Values;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Calibration;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
-using Rasm.Traversals;
-using Rasm.Skia.Editing.Values;
+using Rasm.Metal.Textures;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Styling;
+using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
 
@@ -98,8 +102,8 @@ internal static class Statistics {
 
     // --- [ENCODING]
 
-    internal static Work Plan(PixelPass.Measured measured) {
-        (PixelPass input, Measurement measurement) = Prepared(measured);
+    internal static Work Plan(Picture.Measured measured) {
+        (Picture input, Measurement measurement) = Prepared(measured);
         bool stored = Stored(input);
         (Func<Target, IO<Unit>> encode, Func<PixelExtent, Fin<PixelExtent>> size) = measurement switch {
             Measurement.Luminance luminance => At(Texel, target => Summarize(target, luminance.Statistic, luminance.Working, stored)),
@@ -163,26 +167,26 @@ internal static class Statistics {
             => (encode, _ => extent);
     }
 
-    private static (PixelPass Input, Measurement Measurement) Prepared(PixelPass.Measured measured)
+    private static (Picture Input, Measurement Measurement) Prepared(Picture.Measured measured)
         => (measured.Input, measured.Measurement) switch {
             (var input, Measurement.Reach reach) when Stored(input) != Stored(reach.Reference)
                 => (Straight(input), reach with { Reference = Straight(reach.Reference) }),
             (var input, Measurement.Comparison comparison) => (Straight(input), comparison with { Reference = Straight(comparison.Reference) }),
             (var input, (Measurement.Tones or Measurement.Lighting) and var measurement)
-                => (input.Content.Code() is metal_pixel_alpha.straight ? new PixelPass.Positional(input, new PositionalOperation.Premultiply()) : input, measurement),
+                => (input.Content.Code() is metal_pixel_alpha.straight ? new Picture.Positional(input, new PositionalOperation.Premultiply()) : input, measurement),
             (var input, Measurement.Scope { Kind: Scope.Chromaticity { Signal.Transfer: not Transfer.Linear } color }) =>
-                (Straight(new PixelPass.Point(input, color.Signal.Decode)), new Measurement.Scope(color with { Signal = color.Signal with { Transfer = new Transfer.Linear() } })),
+                (Straight(new Picture.Point(input, color.Signal.Decode)), new Measurement.Scope(color with { Signal = color.Signal with { Transfer = new Transfer.Linear() } })),
             (var input, Measurement.ScopeCells { Kind: Scope.Chromaticity { Signal.Transfer: not Transfer.Linear } color }) =>
-                (Straight(new PixelPass.Point(input, color.Signal.Decode)), new Measurement.ScopeCells(color with { Signal = color.Signal with { Transfer = new Transfer.Linear() } })),
+                (Straight(new Picture.Point(input, color.Signal.Decode)), new Measurement.ScopeCells(color with { Signal = color.Signal with { Transfer = new Transfer.Linear() } })),
             (var input, (Measurement.Palette or Measurement.Patches) and var measurement) => (Straight(input), measurement),
             var original => original,
         };
 
     private static metal_pixel_alpha Held(bool stored) => stored ? metal_pixel_alpha.premultiplied : metal_pixel_alpha.straight;
 
-    private static bool Stored(PixelPass input) => input.Content.Code() is metal_pixel_alpha.premultiplied;
+    private static bool Stored(Picture input) => input.Content.Code() is metal_pixel_alpha.premultiplied;
 
-    private static PixelPass Straight(PixelPass input) => Stored(input) ? new PixelPass.Positional(input, new PositionalOperation.Unpremultiply()) : input;
+    private static Picture Straight(Picture input) => Stored(input) ? new Picture.Positional(input, new PositionalOperation.Unpremultiply()) : input;
 
     // --- [REDUCTIONS]
 
@@ -191,9 +195,9 @@ internal static class Statistics {
             ? from total in scope.Scratch(Texel)
               from reduced in (from rows in IO.lift(PixelExtent.Validated(Texel.Width, region.Height))
                                from column in scope.Scratch(rows)
-                               from row in use(() => new MPSImageReduceRowSum(scope.Encoder.Device) { EdgeMode = MPSImageEdgeMode.Zero, ClipRectSource = Clipped(region) })
+                               from row in use(() => new MPSImageReduceRowSum(scope.Renderer.Device) { EdgeMode = MPSImageEdgeMode.Zero, ClipRectSource = Clipped(region) })
                                from across in scope.Encode(row, values, column)
-                               from stack in use(() => new MPSImageReduceColumnSum(scope.Encoder.Device) {
+                               from stack in use(() => new MPSImageReduceColumnSum(scope.Renderer.Device) {
                                    EdgeMode = MPSImageEdgeMode.Zero,
                                    ClipRectSource = Clipped(Whole(rows)),
                                })
@@ -384,7 +388,7 @@ internal static class Statistics {
             from turned in target.Scope.Dispatch(new Lighting_gradients(), values, [levels, across, down])
             from momentsTotal in Totaled(target.Scope, values, subject)
             from sloped in target.Scope.Dispatch(new Lighting_gradients { steepest = true.Flag }, values, [levels, across, down])
-            from bounds in use(() => new MPSImageStatisticsMinAndMax(target.Scope.Encoder.Device) { EdgeMode = MPSImageEdgeMode.Zero, ClipRectSource = Clipped(subject) })
+            from bounds in use(() => new MPSImageStatisticsMinAndMax(target.Scope.Renderer.Device) { EdgeMode = MPSImageEdgeMode.Zero, ClipRectSource = Clipped(subject) })
             from extreme in target.Scope.Encode(bounds, values, steepest)
             from ranked in Rank(whole, Levels(subject, lighting.Working, stored: false), LuminanceBand.Ranks)
             from areaTotals in areas.MapM(region => Totaled(target.Scope, levels, region))
@@ -432,9 +436,9 @@ internal static class Statistics {
         Projection.Equirectangular panorama = new(target.Extent);
         return (
             from view in target.Scope.Scratch(latLong.Lens.Extent)
-            from warp in IO.lift(WarpMaps.Encode(new PixelPass.Warped(
-                new PixelPass.Frame(),
-                [new WarpSample(new CoordinateMap.Reprojection(latLong.Lens, panorama, latLong.View.Rotation, Sampling.Nearest, panorama.Wrap), Vector4.One)])))
+            from warp in IO.lift(WarpMaps.Encode(new Picture.Warped(
+                new Picture.Frame(),
+                [new WarpSample(new CoordinateMap.Reprojection(latLong.Lens, panorama, latLong.View.Rotation, new(Sampling.Nearest, panorama.Wrap.Across, panorama.Wrap.Down)), Vector4.One)])))
             from warped in target.Scope.Dispatch(warp, view, [target.Source])
             from sampled in target.Dispatch(dispatch, [view])
             select sampled).Bracket();
@@ -476,7 +480,7 @@ internal static class Statistics {
                 new MeasuredValue.ChromaticProfile(Cell(texels, 0, Measured_column.mean).W, profile.Bands.Map((_, index) => Cell(texels, index + 1, Measured_column.mean).AsVector3()).Strict())),
             Measurement.Tones tones => texels.TryGetMemory(out ReadOnlyMemory<Vector4> pixels)
                 ? new MeasuredValue.Tones(new ToneField.Grid(default, tones.Grid.Width, tones.Grid.Height,
-                    Enumerable.Range(0, pixels.Length).Select(index => (pixels.Span[index].X, pixels.Span[index].Y)).ToArray()))
+                    Enumerable.Range(0, pixels.Length).Select(index => pixels.Span[index]).Select(static cell => cell.W > 0f ? LuminanceRange.Of(cell.X, cell.Y) : None).ToArray()))
                 : Fault.Of(ImagingReason.Unsupported, tones.Grid),
             Measurement.Comparison comparison => PixelExtent.Validated(texels.Width, texels.Height - 1).Bind(extent =>
                 Counted(texels.Span[extent.Height, 0], comparison).Map(MeasuredValue (totals) =>

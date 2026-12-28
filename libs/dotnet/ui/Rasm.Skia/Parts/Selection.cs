@@ -1,10 +1,9 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Plotting;
@@ -44,7 +43,7 @@ public closed record Selection {
 
     public static Selection Unselected { get; } = new Many([]);
 
-    internal Seq<Key> Ordered
+    public Seq<Key> Ordered
         => this switch {
             One one => one.Chosen.ToSeq(),
             Many many => many.Chosen,
@@ -56,7 +55,7 @@ public closed record Selection {
             Many many => many.Focus || many.Chosen.Last,
         };
 
-    internal static Selection Of(Option<Bound<Selection>> bound) => bound.Bind(static held => held.Value).IfNone(Unselected);
+    public static Selection Of(Option<Bound<Selection>> bound) => bound.Bind(static held => held.Value).IfNone(Unselected);
 
     public bool Holds(Key key)
         => this switch {
@@ -172,7 +171,7 @@ public closed partial record Part {
         public HashSet<Key> Pinned { get; init; }
         public Func<Key, Key> Entry { get; init; } = static key => key;
         internal bool Reveal { get; init; } = true;
-        internal bool Toggles { get; init; }
+        public bool Toggles { get; init; }
         public Option<Bound<Seq<Key>>> Order { get; init; }
         public bool Ordered { get; init; } = true;
         public bool Removable { get; init; }
@@ -359,7 +358,7 @@ public closed partial record Part {
 
         private Option<Key> Advanced(HitTarget aim, Key lead, Bearing toward, int sign) {
             Option<(LayoutNode Layout, View.List List)> listing = Listing(aim.Owner.Layout, lead);
-            int tracks = listing.Map(static held => Layouts.LineTrackCount(held.Layout, held.List)).IfNone(1);
+            int tracks = listing.Map(static held => Lattice.PerLine(held.Layout, held.List)).IfNone(1);
             bool across = listing.Exists(held => held.List.Axis != toward.Along);
             return (toward.Granularity == Granularity.Page ? Rowed(Seen(aim.Tree, aim.Owner.Layout))
                 : across && tracks is 1 && Entry(lead) == lead ? None

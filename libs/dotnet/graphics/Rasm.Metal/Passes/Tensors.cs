@@ -12,13 +12,14 @@ namespace Rasm.Metal.Passes;
 internal static class Tensors {
     extension(CommandScope scope) {
         internal IO<Unit> Execute(GraphPass pass, Seq<MPSImage> feeds, Seq<MPSImage> targets)
-            => from executable in IO.lift(() => scope.Encoder.Graphs.Cached(pass).Map(scope.Stream.Resources.Hold))
-               from afforded in IO.lift(() => CommandStream.Bounded(executable.Value.WorkUnits, pass))
+            => from executable in IO.lift(() => scope.Renderer.Graphs.Cached(pass).Map(scope.Stream.Resources.Hold))
+               let work = new WorkKey(pass.GetType().Name, (UInt128)unchecked((uint)pass.GetHashCode()))
+               from afforded in IO.lift(() => scope.Stream.Fits(work, executable.Value.Texels))
                from bound in IO.lift(() => executable.Value.Bound(feeds, targets))
                from encoded in IO.lift(() => {
                    using NSAutoreleasePool pool = new();
                    CommandStream stream = scope.Stream.Settled();
-                   stream.Spent(pass.GetType().Name, executable.Value.WorkUnits);
+                   stream.Spent(work, executable.Value.Texels);
                    CommandResources resources = stream.Resources;
                    MPSGraphTensorData[] inputs = [.. bound.Feeds.Map(image =>
                        resources.Hold(MPSGraphTensorData.Create(resources.Hold(new MPSImage(image.Texture, image.FeatureChannels)))))];

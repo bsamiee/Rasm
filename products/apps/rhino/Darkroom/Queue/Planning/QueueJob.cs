@@ -1,18 +1,18 @@
 using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
 using Darkroom.Looks;
-using Darkroom.Output.Delivery;
 using Darkroom.Output;
+using Darkroom.Output.Delivery;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Runs;
-using NodaTime.Text;
 using NodaTime;
+using NodaTime.Text;
 using Rasm.Imaging.Effects;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Render.Sessions;
+using Rasm.RhinoCommon.Render;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
@@ -57,7 +57,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
     public Option<QueueProgress> Continuation { get; init; }
     public bool OwnedSnapshot { get; init; }
     public Option<QueueTarget> Target { get; init; }
-    public Option<TakeFailure> Failure { get; init; }
+    public Option<JobFailure> Failure { get; init; }
     public HashMap<Guid, EncodedBytes> Grades { get; init; }
     public Option<WorkerId> Parent { get; init; }
     public Option<WorkerId> Author { get; init; }
@@ -118,7 +118,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
             };
         }).OnMainThread;
 
-    public static IO<QueueJob> Read(FilePath path) => FilePublication.Read(path, Codec).Bind(found => IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, path))));
+    public static IO<QueueJob> Read(FilePath path) => FilePublication.Read(path, Codec).Bind(found => IO.lift(found.ToFin(Fault.Of(FinishingReason.Missing, path))));
 
     internal HashMap<Guid, EncodedBytes> GradesAt(Option<QueueProgress> checkpoint)
         => checkpoint.Fold(Grades, static (grades, progress) => grades.AddOrUpdateRange(progress.Grades.AsIterable()));
@@ -145,7 +145,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
         => from author in WorkerId.Current
            from folder in Snapshots
            let copy = folder[NamePart.Create(Guid.CreateVersion7().ToString("N")), s_model]
-           from written in FilePublication.WritePath(copy, path => Copy(doc, path).Map(unit), FileWriteMode.CreateNew, suffix: Some(s_model))
+           from written in doc.Write([new DocumentFile(copy, ModelFormat.Default)], FileWriteMode.CreateNew)
            select this with { Model = Some(copy), Origin = Origin || Model, OwnedSnapshot = true, Author = Some(author) };
 
     public IO<Unit> ReleaseSnapshot
@@ -177,22 +177,20 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
            ])
            from paths in IO.lift(placed.Map(static row => row.Path) switch {
                [var model, var job, var schema] => Fin.Succ((Model: model, Job: job, Schema: schema)),
-               var other => Fault.Of(DarkroomReason.Missing, other),
+               var other => Fault.Of(FinishingReason.Missing, other),
            })
            let packed = this with { Model = Some(paths.Model), Origin = Origin || Model, Output = delivery, Author = Some(author) }
            from staged in new FolderAddress(paths.Job.Folder).Use(IO.lift(static () => DarkroomPlugIn.Now), store =>
                StagedSet.PublishFiles(store, paths.Job.Folder, Guid.CreateVersion7(), nameof(QueueJob), [
-                   (paths.Model, path => Copy(doc, path).Map(unit)),
+                   (paths.Model, path => doc.Write([new DocumentFile(path, ModelFormat.Default)]).Map(unit)),
                    (paths.Schema, static path => FilePublication.Write(path, DictionaryCodec.Info<QueueJob>().GetJsonSchemaAsNode(),
                        StoreCodec.Json<JsonNode>(DictionaryCodec.Options))),
                    (paths.Job, path => FilePublication.Write(path, packed, Codec)),
                ], static _ => unitIO, condition: Some<Precondition>(new Precondition.Absent())))
            select (packed, paths.Job);
 
-    private static IO<FileWritten> Copy(RhinoDoc doc, FilePath path) => Exchange.Write(doc, new WriteTarget.Copy(path), ModelFormat.Default with { Bitmaps = true, RenderMeshes = true });
-
     public IO<Unit> Deliver(RhinoDoc doc, QueueProgress progress) {
-        Seq<(QueuedRender First, TakeProgress Second)> finished = Entries.Zip(progress.Batch.Takes)
+        Seq<(QueuedRender First, JobProgress Second)> finished = Entries.Zip(progress.Batch.Jobs)
             .Filter(static row => !row.Second.Frames.IsEmpty).Strict();
         HashMap<Guid, HashSet<SequenceNumber>> included = toHashMap(finished.Map(static row =>
             (row.First.Id, toHashSet(row.Second.CompletedPositions))));

@@ -16,7 +16,7 @@ from rasm.addons.input.feedback import FEEDBACK, redraw_status
 from rasm.addons.input.gestures import active_items, Gesture, matches_event, precise, precision_keys, Press, pressed_keys, Travel
 from rasm.addons.registration.acquisitions import Tier
 from rasm.addons.registration.declarations import Acquisitions
-from rasm.datablocks.errors import attempt
+from rasm.datablocks.errors import bpy_call
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 if TYPE_CHECKING:
@@ -114,15 +114,15 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                 case run:
                     subject = operator.bl_idname
                     return accumulated((
-                        *(attempt(subject, run.restore, context, self.restore).bind(identity) for context in rollback.to_list()),
-                        *(attempt(subject, release, run.state).bind(identity) for release in self.release.to_list()),
-                        attempt(subject, FEEDBACK[body.identity].release, operator),
-                        *(attempt(subject, run.manager.event_timer_remove, timer) for _, timer in option.of_optional(run.timer).to_list()),
-                        attempt(subject, redraw_status, run.window),
+                        *(bpy_call(subject, run.restore, context, self.restore).bind(identity) for context in rollback.to_list()),
+                        *(bpy_call(subject, release, run.state).bind(identity) for release in self.release.to_list()),
+                        bpy_call(subject, FEEDBACK[body.identity].release, operator),
+                        *(bpy_call(subject, run.manager.event_timer_remove, timer) for _, timer in option.of_optional(run.timer).to_list()),
+                        bpy_call(subject, redraw_status, run.window),
                     )).map(lambda _: None)
 
         def guarded[**P, R](operator: bpy.types.Operator, context: bpy.types.Context, action: Callable[P, Outcome[R]], /, *args: P.args, **kwargs: P.kwargs) -> Outcome[R]:
-            attempted: Outcome[Outcome[R]] = attempt(operator.bl_idname, action, *args, **kwargs)
+            attempted: Outcome[Outcome[R]] = bpy_call(operator.bl_idname, action, *args, **kwargs)
             return attempted.bind(identity).map_error(lambda faults: (faults[0], *faults[1:], *ended(operator, Some(context)).swap().default_value(())))
 
         def began(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:

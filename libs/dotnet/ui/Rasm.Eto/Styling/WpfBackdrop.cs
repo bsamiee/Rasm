@@ -32,7 +32,7 @@ internal static partial class WpfBackdrop {
             _ = Set(form.NativeHandle, CornerPreference, s_corners.MinBy(row => float.Abs(row.Radius - radius)).Preference);
 
         bool glass = full.Exists(static shape => shape.Backdrop is Backdrop.Blur { Filters.IsEmpty: true, Saturation: 1d }
-            or Backdrop.Glass { Filters.IsEmpty: true, Refraction.IsNone: true })
+            or Backdrop.Glass { Filters.IsEmpty: true, Sheet.IsNone: true })
             && !EtoAppearance.Choices.Contains(DisplayChoice.LessTransparency)
             && !SystemParameters.HighContrast;
         return OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621)

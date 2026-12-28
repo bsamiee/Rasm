@@ -1,8 +1,9 @@
 using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Rhino;
 using Rasm.RhinoCommon.Documents.Host;
+using Rhino;
+using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Compute;
 
@@ -51,35 +52,45 @@ internal sealed record SolveWire(
     [property: JsonPropertyName("values-grasshopper")] NativeWire? Native = null,
     string[]? Warnings = null,
     string[]? Errors = null) {
-    public static SolveWire Source(DefinitionSource source)
+    public static SolveWire Of(GrasshopperDefinition definition, DefinitionSource source)
         => source switch {
-            DefinitionSource.Inline { Bytes: var bytes } => new(Algo: Convert.ToBase64String(bytes.Span), FileName: source.DeclaredFileName.ValueUnsafe()),
-            DefinitionSource.Pointer { Target: var target } => new(Pointer: target, FileName: source.DeclaredFileName.ValueUnsafe()),
-            DefinitionSource.Cached { CacheKey: var key } => new(Pointer: key, FileName: source.DeclaredFileName.ValueUnsafe()),
+            ReadOnlyMemory<byte> bytes => new(Algo: Convert.ToBase64String(bytes.Span), FileName: definition.FileName.ValueUnsafe()),
+            string pointer => new(Pointer: pointer, FileName: definition.FileName.ValueUnsafe()),
+            null => new(FileName: definition.FileName.ValueUnsafe()),
         };
 
-    public static SolveWire Solve(DefinitionSolveRequest request, DefinitionSource source)
-        => Source(source) with {
-            AbsoluteTolerance = request.Context.Tolerances.Absolute,
-            AngleTolerance = request.Context.AngleToleranceDegrees,
-            ModelUnits = request.Context.Units.ToString(),
-            DataVersion = request.Context.DataVersion.ToNullable(),
-            DataFormat = request.Format.ToNullable(),
-            CacheSolve = request.Context.CacheSolve.ToNullable(),
-            RecursionLevel = request.Context.RecursionLevel.ToNullable(),
-            Values = [.. request.Inputs.AsEnumerable().Select(static input => TreeWire.Of(input.Key, input.Value))],
-            Native = request.NativeInputs.Map(static archive => new NativeWire(archive.ToBase64())).ValueUnsafe(),
+    public Fin<SolveWire> Solving(SolveContext context, DefinitionContract contract, DefinitionInputs inputs) {
+        SolveWire solving = this with {
+            AbsoluteTolerance = context.Tolerances.Absolute,
+            AngleTolerance = double.RadiansToDegrees(context.Tolerances.Angle),
+            ModelUnits = context.Units.ToString(),
+            DataVersion = context.DataVersion.ToNullable(),
+            DataFormat = context.DataFormat.ToNullable(),
+            CacheSolve = context.CacheSolve.ToNullable(),
+            RecursionLevel = context.RecursionLevel.ToNullable(),
         };
+        return (inputs switch {
+            GrasshopperArchive archive => Fault.Unless(context.DataFormat.ForAll(static format => format is GrasshopperDataFormat.Grasshopper), RhinoReason.Mismatched, context.DataFormat)
+                .Map(_ => solving with { DataFormat = GrasshopperDataFormat.Grasshopper, Native = new NativeWire(archive.ToBase64()) }),
+            Map<string, GrasshopperTree<object>> values => Encoded(values),
+            null => Encoded([]),
+        }).Bind(wire => Fault.Unless(wire.DataFormat is not { } format || contract.SupportedDataFormats.Exists(supported => supported == format), RhinoReason.Unsupported, wire.DataFormat)
+            .Map(_ => wire));
 
-    public Fin<DefinitionSolveResult> Decoded(SolveContext requested, Option<ComputeTimings> timings)
+        Fin<SolveWire> Encoded(Map<string, GrasshopperTree<object>> values)
+            => from format in Fault.Unless(values.IsEmpty || solving.DataFormat is not GrasshopperDataFormat.Grasshopper, RhinoReason.Mismatched, nameof(DefinitionInputs))
+               from trees in contract.Encode(values, context.DataVersion)
+               select solving with { Values = [.. trees.AsEnumerable().Select(static input => TreeWire.Of(input.Key, input.Value))] };
+    }
+
+    public Fin<DefinitionResult> Decoded(Option<ComputeTimings> timings)
         => (Calls.Each(toSeq(Values ?? []), static (tree, _) => tree.Decoded).Bind(static trees => Conversions.Unique(trees, static tree => tree.Name, StringComparer.Ordinal)),
                 Conversions.Present(Native?.Data).Traverse(GrasshopperArchive.FromBase64).As())
-            .Apply((trees, native) => new DefinitionSolveResult(
+            .Apply((trees, native) => new DefinitionResult(
                 toMap(trees),
                 native,
                 Conversions.Present(Pointer),
                 Conversions.Present(ModelUnits).Bind(static units => Enum.TryParse(units, ignoreCase: true, out UnitSystem parsed) && Enum.IsDefined(parsed) ? Some(parsed) : None),
-                requested,
                 Optional(DataFormat).Bind(static format => Conversions.Known(format).ToOption()),
                 toSeq(Warnings ?? []),
                 toSeq(Errors ?? []),
@@ -146,27 +157,31 @@ internal sealed record LanguageWire(string Name, bool? Started = null);
 internal sealed record LanguagesWire(bool Enabled, RuntimeState? Runtime = null, string? DisabledReason = null, string? RuntimeError = null, LanguageWire[]? Languages = null) {
     public ScriptRuntime Decoded
         => (Enabled, Runtime) switch {
-            (false, _) => new ScriptRuntime.Disabled(Conversions.Present(DisabledReason)),
-            (true, RuntimeState.Ready) => new ScriptRuntime.Ready(toHashMap(toSeq(Languages ?? [])
+            (true, RuntimeState.Ready) => new(Enabled: true, toHashMap(toSeq(Languages ?? [])
                 .Choose(static language => ScriptLanguage.TryGet(language.Name, out ScriptLanguage? known) ? Some((known, language.Started ?? false)) : None))),
-            (true, RuntimeState.Unavailable or null) => new ScriptRuntime.Unavailable(Conversions.Present(RuntimeError)),
+            (true, RuntimeState.Unavailable or null) => new(Enabled: true, [], Conversions.Present(RuntimeError)),
+            (false, _) => new(Enabled: false, [], Conversions.Present(DisabledReason)),
         };
 }
 
 internal sealed record ScriptWire(string Language, string Script, Dictionary<string, JsonElement>? Inputs = null, string[]? Outputs = null, int? DataVersion = null) {
-    public static ScriptWire Of(ScriptEvaluationRequest request)
-        => new(
-            request.Language.Key,
-            request.Script,
-            request.Inputs.IsEmpty ? null : request.Inputs.AsEnumerable().ToDictionary(static input => input.Key, static input => input.Value, StringComparer.Ordinal),
-            request.Outputs.IsEmpty ? null : [.. request.Outputs],
-            request.DataVersion.ToNullable());
+    public static Fin<ScriptWire> Of(ScriptCall call)
+        => (Fault.Unless(!string.IsNullOrWhiteSpace(call.Script), RhinoReason.Invalid, call.Language),
+                call.DataVersion.Traverse(static version => Fault.Unless(version >= SerializationOptions.MinRhinoVersion, RhinoReason.OutOfRange, version)).As(),
+                Calls.Each(toSeq(call.Inputs.Pairs), static (input, index) => ComputeJson.Element(input.Value).Map(value => (input.Key, Value: value))
+                    .MapFail(error => Fault.Of(RhinoReason.Unwritable, input.Key, index, error))))
+            .Apply((_, _, inputs) => new ScriptWire(
+                call.Language.Key,
+                call.Script,
+                inputs.IsEmpty ? null : inputs.AsEnumerable().ToDictionary(static input => input.Key, static input => input.Value, StringComparer.Ordinal),
+                call.Outputs.IsEmpty ? null : [.. call.Outputs],
+                call.DataVersion.ToNullable()))
+            .As();
 }
 
 internal sealed record ScriptReplyWire(Dictionary<string, JsonElement>? Outputs = null, string? Stdout = null, string? Stderr = null, double? ElapsedMs = null) {
-    public ScriptEvaluationResult Decoded(ScriptLanguage language)
+    public ScriptResult Decoded
         => new(
-            language,
             toMap(Outputs?.Select(static output => (output.Key, output.Value)) ?? []),
             Optional(Stdout),
             Optional(Stderr),

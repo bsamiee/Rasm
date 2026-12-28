@@ -1,7 +1,7 @@
 using CsCheck;
+using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Editing.Quantities;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Widgets;

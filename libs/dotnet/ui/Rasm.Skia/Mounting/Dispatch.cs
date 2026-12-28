@@ -1,10 +1,9 @@
+using Rasm.Editing;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 
 namespace Rasm.Skia.Mounting;
 
@@ -75,24 +74,6 @@ public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Fr
                select (owner.Path, session.Selection);
     }
 
-    private static Seq<AccessibilityNotice> Drafted(
-        Seq<AccessibilityNotice> projected, (AccessibilityTree Tree, Option<TextSession> Entering) was, (AccessibilityTree Tree, Option<TextSession> Entering) now) {
-        return Seq(was.Entering, now.Entering).Somes().Map(static session => session.Field).Distinct().Fold(projected, (notices, field) =>
-            (from prior in was.Tree.FindByPath(field)
-             from node in now.Tree.FindByPath(field)
-             where !prior.Secret(was.Entering) && !node.Secret(now.Entering)
-             let details = (prior.TextContent(was.Entering) == node.TextContent(now.Entering) ? AccessChangeKind.None : AccessChangeKind.Text)
-                 | (Cursor(prior, was.Entering) == Cursor(node, now.Entering) ? AccessChangeKind.None : AccessChangeKind.Selection)
-             where details is not AccessChangeKind.None
-             select notices.Exists(notice => notice is AccessibilityNotice.Changed held && held.Element == field)
-                 ? notices.Map(notice => notice is AccessibilityNotice.Changed held && held.Element == field ? held with { Details = held.Details | details } : notice)
-                 : notices.Add(new AccessibilityNotice.Changed(field, details))).IfNone(notices));
-
-        static Option<TextSelection> Cursor(AccessibilityNode node, Option<TextSession> entering)
-            => (node.ActiveText(entering).Map(static session => session.Selection) || node.TextPattern(entering).Bind(static text => text.Selection))
-                .Map(static selection => selection with { Text = "" });
-    }
-
     // --- [EMISSION]
 
     internal Dispatch Emitted(Mount before, Mount after, FrameSchedule schedule) {
@@ -115,7 +96,7 @@ public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Fr
             Option<PaneTree> priorTree = prior.Map.Presented(key).Filter(_ => !fresh);
             bool geometryChanged = isLive && presented.Exists(tree => !priorTree.Exists(held => ReferenceEquals(tree, held)));
             Option<PaneChange> touchable = geometryChanged
-                ? presented.Map<PaneChange>(static tree => new PaneChange.Touchable(tree.Pane, Touching(tree)))
+                ? presented.Map<PaneChange>(static tree => new PaneChange.Touchable(tree.Pane, tree.Touching()))
                 : !isLive && (fresh || wasLive.Contains(key))
                     ? Some<PaneChange>(new PaneChange.Touchable(key, []))
                     : None;
@@ -138,7 +119,7 @@ public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Fr
                     AccessibilityTree heard = priorSpoken.IfNone(AccessibilityTree.Empty);
                     bool unchanged = ReferenceEquals(heard, tree);
                     Seq<AccessibilityNotice> projected = unchanged ? [] : AccessibilityNotice.Between(key, heard, tree, laid.Theme.Host.Format);
-                    Seq<AccessibilityNotice> notices = Drafted(projected, (heard, before.Keys.Entering), (tree, after.Keys.Entering)) + Noticed.Find(key).IfNone([]);
+                    Seq<AccessibilityNotice> notices = Presentation.Drafted(projected, (heard, before.Keys.Entering), (tree, after.Keys.Entering)) + Noticed.Find(key).IfNone([]);
                     return unchanged && notices.IsEmpty ? Option<PaneChange>.None : Some<PaneChange>(new PaneChange.Spoken(key, tree, notices));
                 })
                 : None;
@@ -179,27 +160,5 @@ public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Fr
             + Changes
             + gone.Map(static PaneChange (pane) => new PaneChange.Closed(pane));
         return new Dispatch(changes, Effects, schedule) { Taken = Taken, Lifted = Lifted };
-    }
-
-    private static Seq<TouchShape> Touching(PaneTree tree) {
-        return Within(tree.Layout);
-
-        Seq<TouchShape> Within(LayoutNode layout)
-            => layout.View.Behavior switch {
-                _ when !layout.Visible => [],
-                var behavior when layout.HasBackground || behavior.Part.IsSome || behavior.Drop.IsSome || !behavior.Menu.IsEmpty || layout.View is View.Opening
-                    => Frame(layout, TouchKinds(layout)),
-                _ => (layout.View.Hovers ? Frame(layout, Touches.None) : []) + layout.Children.Bind(Within),
-            };
-
-        Seq<TouchShape> Frame(LayoutNode layout, Touches kinds)
-            => tree.Visible(layout.Path).Map(frame => new TouchShape(frame, layout.Corners, kinds)).ToSeq();
-
-        static Touches TouchKinds(LayoutNode layout)
-            => layout.Preorder.Fold(Touches.Press, static (flags, node) =>
-                flags | (!node.View.Behavior.Menu.IsEmpty || node.View is View.Opening { Trigger: Trigger.Secondary or Trigger.Held }
-                    || node.View.Behavior.Part.Exists(static part => part is Part.Press { Secondary.IsSome: true }) ? Touches.Menu : Touches.None)
-                    | (node.View.Behavior.Part.Exists(static part => part is Part.Navigate) ? Touches.Scroll | Touches.Magnify
-                        : node.View is View.Scroll ? Touches.Scroll : Touches.None));
     }
 }

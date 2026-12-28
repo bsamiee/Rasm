@@ -1,8 +1,9 @@
 using System.Numerics;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Plotting;
@@ -15,19 +16,13 @@ namespace Rasm.Skia.Parts;
 public readonly record struct Grip(Key Key, Vector2 At);
 
 public sealed record Grips<T>(Func<T, Seq<Grip>> Read, Func<T, Seq<Grip>, KeyModifiers, (T Value, HashMap<Key, Option<Key>> Renames)> Moved) where T : notnull {
-    internal static readonly Func<T, Vector2, Option<Key>, KeyModifiers, Option<(T Value, Key Key)>> s_fixedPlacement = static (_, _, _, _) => None;
-    private static readonly Func<T, Seq<Key>, Option<(T Value, HashMap<Key, Option<Key>> Renames)>> s_fixedRemoval = static (_, _) => None;
-
-    public Func<T, Vector2, Option<Key>, KeyModifiers, Option<(T Value, Key Key)>> Placed { get; init; } = s_fixedPlacement;
-    public Func<T, Seq<Key>, Option<(T Value, HashMap<Key, Option<Key>> Renames)>> Removed { get; init; } = s_fixedRemoval;
+    public Option<Func<T, Vector2, Option<Key>, KeyModifiers, Option<(T Value, Key Key)>>> Placed { get; init; }
+    public Option<Func<T, Seq<Key>, Option<(T Value, HashMap<Key, Option<Key>> Renames)>>> Removed { get; init; }
     public bool DraggedOut { get; init; }
     public Func<T, Key, float, Option<T>> Spread { get; init; } = static (_, _, _) => None;
     public Option<Func<T, Key, int, Gear, KeyModifiers, Option<T>>> Incremented { get; init; }
     public Option<Func<T, Key, int, Option<T>>> Endpoint { get; init; }
     public Option<Func<T, Key, double, Option<T>>> Assigned { get; init; }
-
-    internal bool Placeable => Placed != s_fixedPlacement;
-    internal bool Removable => Removed != s_fixedRemoval;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -41,7 +36,7 @@ public static class Grips {
         Lens<UnitLine, Vector2>.New(static line => line.From.Vector, static to => line => line with { From = UnitPoint.Clamped(to) }),
         Lens<UnitLine, Vector2>.New(static line => line.To.Vector, static to => line => line with { To = UnitPoint.Clamped(to) }),
         Lens<UnitLine, Vector2>.New(static line => line.At(Fraction.Half).Vector, static to => line => Slid(line, to - line.At(Fraction.Half).Vector))) with {
-        Placed = Grips<UnitLine>.s_fixedPlacement,
+        Placed = None,
     };
 
     public static Grips<ColorRamp> Ramp { get; } = Listed(
@@ -52,14 +47,14 @@ public static class Grips {
         static (ramp, at) =>
             from position in Fraction.Validated(at.X).ToOption()
             from color in ramp.At(position)
-            select new Stop(color, position),
-        Some<Comparison<Stop>>(static (left, right) => left.At.CompareTo(right.At)));
+            select new RampStop(color, position),
+        Some<Comparison<RampStop>>(static (left, right) => left.At.CompareTo(right.At)));
 
-    public static Grips<ToneCurve> Curve { get; } = Listed(
-        static (ToneCurve curve) => curve.Knots,
+    public static Grips<ResponseCurve> Curve { get; } = Listed(
+        static (ResponseCurve curve) => curve.Knots,
         static knot => knot.Vector,
         static (_, to) => Some(UnitPoint.Clamped(to)),
-        static (_, knots) => ToneCurve.Validated(knots).ToOption(),
+        static (curve, knots) => curve.With(knots).ToOption(),
         static (curve, at) => Fraction.Validated(at.X).ToOption().Map(input => new UnitPoint(input, curve.At(input))),
         Some<Comparison<UnitPoint>>(static (left, right) => left.X.CompareTo(right.X)));
 
@@ -76,7 +71,8 @@ public static class Grips {
     public static Grips<T> Fixed<T>(params Seq<Lens<T, Vector2>> lenses) where T : notnull
         => new(value => Numbered(lenses.Map(lens => lens.Get(value))),
             (value, targets, _) => (targets.Fold(value, (held, target) => lenses.At(target.Key).Map(lens => lens.Set(target.At, held)).IfNone(held)), [])) {
-            Placed = (value, at, nearest, _) => from key in nearest from lens in lenses.At(key) select (lens.Set(at, value), key),
+            Placed = Some<Func<T, Vector2, Option<Key>, KeyModifiers, Option<(T Value, Key Key)>>>((value, at, nearest, _) =>
+                from key in nearest from lens in lenses.At(key) select (lens.Set(at, value), key)),
         };
 
     public static Grips<T> Listed<T, TItem>(Func<T, Seq<TItem>> items, Func<TItem, Vector2> at, Func<TItem, Vector2, Option<TItem>> moved,
@@ -100,17 +96,18 @@ public static class Grips {
                 return held.Traverse(entry => positions.Find(entry.Key).Map(target => moved(entry.Item, target)).IfNone(Some(entry.Item)).Map(item => (entry.Key, Item: item))).As()
                     .Bind(shifted => Rebuilt(value, held, shifted)).IfNone((value, []));
             }) {
-            Placed = (value, to, _, _) => from item in made(value, to)
-                                          let grown = Entries(items(value).Add(item))
-                                          let ordered = Ordered(grown)
-                                          from index in ordered.Map(static entry => entry.Key).Position(Keyed(grown.Count - 1))
-                                          from edited in rebuilt(value, ordered.Map(static entry => entry.Item))
-                                          select (edited, Keyed(index)),
-            Removed = (value, keys) => {
+            Placed = Some<Func<T, Vector2, Option<Key>, KeyModifiers, Option<(T Value, Key Key)>>>((value, to, _, _) =>
+                from item in made(value, to)
+                let grown = Entries(items(value).Add(item))
+                let ordered = Ordered(grown)
+                from index in ordered.Map(static entry => entry.Key).Position(Keyed(grown.Count - 1))
+                from edited in rebuilt(value, ordered.Map(static entry => entry.Item))
+                select (edited, Keyed(index))),
+            Removed = Some<Func<T, Seq<Key>, Option<(T Value, HashMap<Key, Option<Key>> Renames)>>>((value, keys) => {
                 Seq<(Key Key, TItem Item)> held = Entries(items(value));
                 HashSet<Key> gone = toHashSet(keys);
                 return Rebuilt(value, held, held.Filter(entry => !gone.Contains(entry.Key)));
-            },
+            }),
             DraggedOut = true,
         };
     }
@@ -132,7 +129,7 @@ public static class Grips {
             to => rect => anchor == UnitPoint.Center
                 ? rect.Centered(UnitPoint.Clamped(to))
                 : Bounded(Resized(rect, anchor.Vector, to, aspect).Standardized).IfNone(rect)))) with {
-            Placed = Grips<UnitRect>.s_fixedPlacement,
+            Placed = None,
         };
 
     public static Grips<Seq<Factor>> Divisions(PhysicalAxis along, float minShare = 0.02f)

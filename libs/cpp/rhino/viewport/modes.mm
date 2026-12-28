@@ -1,3 +1,5 @@
+#include "modes.h"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -17,19 +19,18 @@
 #include <utility>
 #include <vector>
 
-#include "pipelines.h"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/buffers.h"
-#include "rhino/values/enumerations.hpp"
-#include "rhino/values/errors.h"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/geometry.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.hpp"
-#include "rhino/values/text.hpp"
-#include "rhino/values/threads.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/buffers.h"
+#include "rhino/enumerations.hpp"
+#include "rhino/errors.h"
+#include "rhino/errors.hpp"
+#include "rhino/geometry.h"
+#include "rhino/geometry.hpp"
+#include "rhino/identities.h"
+#include "rhino/pixels.hpp"
+#include "rhino/text.hpp"
+#include "rhino/threads.hpp"
 
 namespace rhino::viewport {
 
@@ -314,39 +315,31 @@ auto read_rows(const DisplayAttrsMgrListDesc& mode, const rhino_rows& receiver) 
     });
 }
 
-auto overlay_rows(const DisplayAttrsMgrListDesc& mode, const rhino_uuid& id, std::span<const rhino_mode_row> rows, DisplayAttrsMgrListDesc defaults)
-    -> std::expected<DisplayAttrsMgrListDesc, values::Rhino_error> {
-    return values::build_from(
-        [&](const CDisplayPipelineAttributes& attributes, CDisplayPipelineAttributes& basis) {
-            const auto* const section = CRhinoDisplayAttrsMgr::ProfileSection();
-            Mode_profile profile{attributes.Id()};
-            basis.SetUuid(attributes.Id());
-            return values::require(defaults.SaveProfile(section, profile), values::Rhino_error::declined).and_then([&] { return profile.write(rows); }).and_then([&](std::optional<int> lights) {
-                auto preserved = std::move(basis.m_Lights);
-                basis.m_Lights.Empty();
-                const Runtime_appearance runtime{basis};
-                return values::filled(mode, values::Rhino_error::mismatched, [&](DisplayAttrsMgrListDesc& held) {
-                    held.LoadProfile(section, profile, defaults);
-                    held.m_bProfilePersistent = mode.m_bProfilePersistent;
-                    const auto complete = [&](CDisplayPipelineAttributes& loaded) {
-                        const auto keep = [&] {
-                            loaded.m_Lights = std::move(preserved);
-                            return true;
-                        };
-                        const bool matched = lights ? loaded.m_Lights.Count() == *lights : keep();
-                        runtime.apply(loaded);
-                        return matched;
+auto overlay_rows(const DisplayAttrsMgrListDesc& mode, const rhino_uuid& id, std::span<const rhino_mode_row> rows) -> std::expected<DisplayAttrsMgrListDesc, values::Rhino_error> {
+    DisplayAttrsMgrListDesc defaults{mode};
+    return attributes_of(defaults).and_then([&](CDisplayPipelineAttributes& basis) {
+        const auto* const section = CRhinoDisplayAttrsMgr::ProfileSection();
+        Mode_profile profile{basis.Id()};
+        return values::require(defaults.SaveProfile(section, profile), values::Rhino_error::declined).and_then([&] { return profile.write(rows); }).and_then([&](std::optional<int> lights) {
+            auto preserved = std::move(basis.m_Lights);
+            basis.m_Lights.Empty();
+            const Runtime_appearance runtime{basis};
+            return values::filled(mode, values::Rhino_error::mismatched, [&](DisplayAttrsMgrListDesc& held) {
+                held.LoadProfile(section, profile, defaults);
+                held.m_bProfilePersistent = mode.m_bProfilePersistent;
+                const auto complete = [&](CDisplayPipelineAttributes& loaded) {
+                    const auto keep = [&] {
+                        loaded.m_Lights = std::move(preserved);
+                        return true;
                     };
-                    return held.m_pAttrs != nullptr && held.m_pAttrs->Id() == std::bit_cast<ON_UUID>(id) && complete(*held.m_pAttrs);
-                });
+                    const bool matched = lights ? loaded.m_Lights.Count() == *lights : keep();
+                    runtime.apply(loaded);
+                    return matched;
+                };
+                return held.m_pAttrs != nullptr && held.m_pAttrs->Id() == std::bit_cast<ON_UUID>(id) && complete(*held.m_pAttrs);
             });
-        },
-        attributes_of(mode),
-        attributes_of(defaults));
-}
-
-auto update_mode(const DisplayAttrsMgrListDesc& live, const rhino_uuid& id, std::span<const rhino_mode_row> rows, const DisplayAttrsMgrListDesc& defaults) -> std::expected<void, values::Rhino_error> {
-    return overlay_rows(live, id, rows, defaults).and_then([&live](const DisplayAttrsMgrListDesc& draft) { return publish_mode(live, draft); }).transform([](rhino_mode_publication) static {});
+        });
+    });
 }
 
 }
@@ -361,25 +354,6 @@ extern "C" rhino_status rhino_display_mode_rows_read(rhino_uuid mode, bool facto
         values::receiver_of(rows));
 }
 
-extern "C" rhino_status rhino_display_mode_rows_write(rhino_uuid mode, const rhino_mode_row* _Nullable rows, size_t count) noexcept {
-    return values::boundary([=] {
-        return values::build_from(
-            [&](const DisplayAttrsMgrListDesc& live, std::span<const rhino_mode_row> entries) { return update_mode(live, mode, entries, live); }, mode_of(mode), values::elements_of(rows, count));
-    });
-}
-
-extern "C" rhino_status rhino_display_mode_rows_rebase(rhino_uuid mode, rhino_uuid basis, bool prefer_factory, const rhino_mode_row* _Nullable rows, size_t count) noexcept {
-    return values::boundary([=] {
-        return values::build_from(
-            [&](const DisplayAttrsMgrListDesc& live, const DisplayAttrsMgrListDesc& source, std::span<const rhino_mode_row> entries) {
-                return update_mode(live, mode, entries, prefer_factory ? built_in_defaults(source).value_or(source) : source);
-            },
-            mode_of(mode),
-            mode_of(basis),
-            values::elements_of(rows, count));
-    });
-}
-
 extern "C" rhino_status rhino_display_mode_draft_rows_read(const void* draft, rhino_rows rows) noexcept {
     return values::boundary([](const DisplayAttrsMgrListDesc& held, const rhino_rows& receiver) { return values::require_main_thread().and_then([&] { return read_rows(held, receiver); }); },
         values::borrowed(static_cast<const DisplayAttrsMgrListDesc*>(draft)),
@@ -391,7 +365,7 @@ extern "C" rhino_status rhino_display_mode_draft_rows_write(void* draft, rhino_u
         [=](DisplayAttrsMgrListDesc& held) {
             return values::require_main_thread()
                 .and_then([&] { return values::elements_of(rows, count); })
-                .and_then([&](std::span<const rhino_mode_row> entries) { return overlay_rows(held, mode, entries, held); })
+                .and_then([&](std::span<const rhino_mode_row> entries) { return overlay_rows(held, mode, entries); })
                 .transform([&held](const DisplayAttrsMgrListDesc& overlaid) { held = overlaid; });
         },
         values::borrowed(static_cast<DisplayAttrsMgrListDesc*>(draft)));

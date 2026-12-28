@@ -99,7 +99,7 @@ Declaration rules:
 - `suites(of:at:_:)` derives `<Target>Tests` at `tests/` or a stated folder and `<Target>MetalTests` in `Metal/`, linking `Metal`
 - Products derive from rows: `exported` and `layouts` targets become `.library` and plugins `.plugin`
 - App library targets pass `packageAccess: false`
-- Shader targets hold a `Metal/` folder, exclude `Metal`, and take `plugins: ["MetalShaderPlugin"]`
+- Shader targets take `plugins: ["MetalShaderPlugin"]`. A target with shaders of its own holds them in `Metal/` and excludes `Metal`
 - `InterfaceDigestPlugin` computes each dynamic library’s expected digest from its public headers and the local includes they reach. Pass it to the resolver before reading the function table
 - App library targets exclude what the app project or another tool builds (`icons`, `server`, `Info.plist`, entry files, helpers)
 - Remote requirements take `from:` or `.upToNextMinor(from:)`, the forms `upgrade` moves, and `exact:` and `revision:` pins stay where they are
@@ -211,7 +211,7 @@ Layering rules:
 
 Metal compilation:
 - `MetalShaderPlugin` declares local, generated, and directly owned native shader inputs in a build command that produces `default.metallib`
-- `MetalShaderPlugin` excludes native kernels already compiled into a Swift dependency's metallib
+- `MetalShaderPlugin` excludes native kernels already compiled into a Swift dependency's metallib. It knows such a dependency by its `Metal/` folder or its use of `shaderInterfaceDigest`
 - `MetalShaderPlugin` digests imported native module headers, stamps `layout_<digest>` into the metallib, and writes `shaderInterfaceDigest`
 - Pass `ShaderBundle(.module, digest: shaderInterfaceDigest)` as `bundle:`. `PipelineLibrary` refuses a metallib built from other headers
 - State the digest of a library loaded elsewhere in `PipelineLibrary(device:library:digest:)`, or none for one without a `layout_` function
@@ -317,7 +317,7 @@ Suites, fixtures, and runs:
 - Use the `gpu` argument in the child. The parent's task-local `GPU.current` stays in the parent
 - Use `Watchdog(limit:).run { … }` inside the child for blocking work. On expiry it records an issue and terminates the process
 - Tables of refused arguments come from the accepted range (`(0.0...1).valuesOutside`), which holds its neighbors, extremes, infinities and NaN
-- Default cases pass Rendering a `CIContext` with `.useSoftwareRenderer`, as its own contexts take the system device
+- Default cases pass Imaging a `CIContext` with `.useSoftwareRenderer`, as its own contexts take the system device
 - Test plan `Rasm-Package` holds one configuration, as each configuration reruns every test
 - Sanitizers run as `test` configurations `asan` (Address and Undefined Behavior) and `tsan` via `xcodebuild` switches, allowing 600 seconds per test
 - Nx stages each result in `$CACHE_DIR/xcode/Results` and moves it to `.artifacts/swift/<project>/results/<scheme>-<plan>[-<configuration>].xcresult`

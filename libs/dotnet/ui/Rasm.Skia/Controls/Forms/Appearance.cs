@@ -1,0 +1,158 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using BitFaster.Caching;
+using BitFaster.Caching.Lru;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Input;
+using Rasm.Skia.Media;
+
+namespace Rasm.Skia.Controls.Forms;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public abstract record IconAppearance : Appearance {
+    public Option<Option<Icon>> Icon { get; init; }
+}
+
+public sealed record RowAppearance : IconAppearance {
+    public Option<Shortcut> Keys { get; init; }
+    public Option<Arrangement> Arrangement { get; init; }
+    public Option<FieldControl> Control { get; init; }
+    public Option<FieldSamples> Samples { get; init; }
+
+    public static RowAppearance Of(Row row)
+        => row.Appearance.Map(static held => held switch {
+            RowAppearance own => own,
+            IconAppearance { Icon: var icon } => new RowAppearance { Icon = icon },
+            _ => new RowAppearance(),
+        }).IfNone(static () => new RowAppearance());
+
+    public override RowAppearance Under<TOuter, TState>(StateScope<TOuter, TState> scope) => this with { Samples = Samples.Map(held => held.Under(scope)) };
+}
+
+public sealed record ItemAppearance : IconAppearance {
+    public Option<ItemPicture> Picture { get; init; }
+    public Option<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>> Presentation { get; init; }
+
+    public static ItemAppearance Of<T>(Item<T> item) where T : notnull
+        => item.Appearance.Map(static held => held switch {
+            ItemAppearance own => own,
+            IconAppearance { Icon: var icon } => new ItemAppearance { Icon = icon },
+            _ => new ItemAppearance(),
+        }).IfNone(static () => new ItemAppearance());
+}
+
+public abstract record FieldControl {
+    private protected FieldControl() { }
+}
+
+public sealed record StandardControl(ControlKind Kind) : FieldControl;
+
+public sealed record DrawnControl<T>(Func<Bound<T>, View> Draw) : FieldControl where T : notnull;
+
+public abstract record FieldSamples {
+    public int Count { get; }
+
+    private protected FieldSamples(int count) => Count = count;
+
+    internal abstract FieldSamples Under<TOuter, TInner>(StateScope<TOuter, TInner> scope) where TOuter : notnull where TInner : notnull;
+}
+
+public sealed record FieldSamples<TState>(int Count, Func<TState, Option<ItemPicture>> Picture) : FieldSamples(Count) where TState : notnull {
+    internal override FieldSamples Under<TOuter, TInner>(StateScope<TOuter, TInner> scope)
+        => scope is StateScope<TOuter, TState> held ? new FieldSamples<TOuter>(Count, outer => held.Read(outer).Bind(Picture)) : this;
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class Appearances {
+    private static readonly ConditionalWeakTable<Assembly, ICache<string, Option<Icon>>> s_icons = [];
+
+    internal static Option<Icon> Embedded(Assembly assembly, string name)
+        => s_icons.GetValue(assembly, static _ => new ConcurrentLruBuilder<string, Option<Icon>>()
+            .WithKeyComparer(StringComparer.Ordinal).WithAtomicGetOrAdd().Build())
+            .GetOrAdd(name, static (icon, source) => Icon.Embedded(source, icon).ToOption(), assembly);
+
+    // --- [ROWS]
+
+    extension(Row row) {
+        public Option<Icon> Icon
+            => row.Appearance.Bind(static held => held is IconAppearance { Icon: var icon } ? icon : None)
+                .IfNone(() => row.Resource.Bind(static held => Embedded(held.Assembly, held.Name)));
+
+        public Option<Shortcut> Keys => RowAppearance.Of(row).Keys;
+        public Option<Arrangement> Arrangement => RowAppearance.Of(row).Arrangement;
+        public Option<ControlKind> Kind => RowAppearance.Of(row).Control.Bind(static control => control is StandardControl { Kind: var kind } ? Some(kind) : None);
+        internal Option<FieldSamples> Samples => RowAppearance.Of(row).Samples;
+    }
+
+    extension<TRow>(TRow row) where TRow : Row {
+        public TRow Styled(Option<Icon> icon = default, Option<Shortcut> keys = default, Option<Arrangement> arrangement = default, Option<ControlKind> control = default) {
+            RowAppearance held = RowAppearance.Of(row);
+            return row with {
+                Appearance = held with {
+                    Icon = icon.IsSome ? Some(icon) : held.Icon,
+                    Keys = keys || held.Keys,
+                    Arrangement = arrangement || held.Arrangement,
+                    Control = control.Map<FieldControl>(static kind => new StandardControl(kind)) || held.Control,
+                },
+            };
+        }
+    }
+
+    extension<TState, T>(Field<TState, T> field) where TState : notnull where T : notnull {
+        internal Option<Func<Bound<T>, View>> Drawing
+            => RowAppearance.Of(field).Control.Bind(static control => control is DrawnControl<T> { Draw: var draw } ? Some(draw) : None);
+
+        public Field<TState, T> Drawn(Func<Bound<T>, View> draw)
+            => field with { Appearance = RowAppearance.Of(field) with { Control = Some<FieldControl>(new DrawnControl<T>(draw)) } };
+    }
+
+    extension<TRow, TState>(TRow field) where TRow : Field<TState> where TState : notnull {
+        public TRow Sampled(Option<(int Count, Func<TState, Option<ItemPicture>> Picture)> samples)
+            => field with {
+                Appearance = RowAppearance.Of(field) with { Samples = samples.Map<FieldSamples>(static held => new FieldSamples<TState>(held.Count, held.Picture)) },
+            };
+    }
+
+    // --- [ITEMS]
+
+    extension<T>(Item<T> item) where T : notnull {
+        public Option<Icon> Icon => ItemAppearance.Of(item).Icon.Flatten();
+        public Option<ItemPicture> Picture => ItemAppearance.Of(item).Picture;
+        public Option<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>> Presentation => ItemAppearance.Of(item).Presentation;
+
+        public Item<T> Styled(Option<Icon> icon = default, Option<ItemPicture> picture = default,
+            Option<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>> presentation = default) {
+            ItemAppearance held = ItemAppearance.Of(item);
+            return item with {
+                Appearance = held with {
+                    Icon = icon.IsSome ? Some(icon) : held.Icon,
+                    Picture = picture || held.Picture,
+                    Presentation = presentation || held.Presentation,
+                },
+            };
+        }
+    }
+
+    // --- [DISPLAYS]
+
+    extension(Row) {
+        public static Display<TState, View> Show<TState>(string name, Func<TState, View> view) where TState : notnull
+            => new((state, _) => Some(view(state))) { Name = name };
+
+        public static Display<TState, View> At<TState, T>(string name, Func<TState, Spot, Option<T>> reading, Option<Scale> scale = default) where TState : notnull where T : notnull
+            => new((state, spot) => spot.Map(View (at) => new Readout<T>(scale.Fold(
+                Bound.Reading(new Key.Named(name), name, reading(state, at)),
+                static (bound, held) => bound with { Domain = new Domain<T>.Measured(held) })))) { Name = name };
+    }
+
+    extension<TState>(Display<TState> display) where TState : notnull {
+        internal Option<View> View(TState state, Option<Spot> spot) => display is Display<TState, View> drawn ? drawn.Content(state, spot) : None;
+    }
+}

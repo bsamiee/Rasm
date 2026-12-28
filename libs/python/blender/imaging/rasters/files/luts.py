@@ -2,12 +2,13 @@
 
 from collections.abc import Iterable, Mapping
 from enum import IntEnum
+from functools import partial
 from itertools import starmap
 import math
 import pathlib
 from typing import Self
 
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, NOTHING, Option, Some
 from expression.collections import seq
 import msgspec
 import numpy
@@ -16,9 +17,10 @@ import PyOpenColorIO
 
 from rasm.rasters.color.lattices import Lattice
 from rasm.rasters.color.processors import called, processor
-from rasm.rasters.files.images import emitted, ImageFile, read_file, Subimage
+from rasm.rasters.files.buffers import Coding, Depth
+from rasm.rasters.files.images import ImageFile, read_file, write_codes
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.stores import committed
+from rasm.records.files import atomic_write
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -46,8 +48,7 @@ class LutLayout(IntEnum):
                 pixels = cube.reshape(side, side, 3)
             case LutLayout.KEYSHOT:
                 pixels = cube.transpose(1, 0, 2, 3)[::-1].reshape(size, size * size, 3)
-        height, width, channels = pixels.shape
-        return emitted(path, lambda _: (Subimage(spec=OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.UINT16), attributes=(), pixels=lambda: Ok(numpy.ascontiguousarray(pixels))),))
+        return Coding.ROUNDED.coded(pixels, Depth.UINT16).bind(partial(write_codes, path))
 
     @classmethod
     def read(cls, path: pathlib.Path, config: PyOpenColorIO.Config) -> Outcome[PyOpenColorIO.GroupTransform]:
@@ -159,7 +160,7 @@ class LutOutput(msgspec.Struct, frozen=True, kw_only=True):
                 .map(lambda text: (path, text))
             )
 
-        return accumulated(starmap(encoded, sources.items())).bind(lambda texts: accumulated(committed(path, text.encode()) for path, text in texts))
+        return accumulated(starmap(encoded, sources.items())).bind(lambda texts: accumulated(atomic_write(path, text.encode()) for path, text in texts))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

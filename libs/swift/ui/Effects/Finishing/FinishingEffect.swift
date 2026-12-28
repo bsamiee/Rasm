@@ -2,6 +2,7 @@ internal import Color
 internal import CoreGraphics
 internal import Darwin
 internal import EffectsLayout
+internal import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -93,7 +94,7 @@ public enum FinishingEffect: Sendable {
             let weights = channels == .rgb ? .zero : Gamut.sRGB.luminanceWeights
             let settings = Gain_encode(
                 minimum: map.minimum, maximum: map.maximum, gamma: map.gamma, standard_offset: map.standard_offset, alternate_offset: map.alternate_offset, luminance: .init(weights))
-            try EffectLibrary.encode([Pass("gain_encode", bindings: Pass.bindings([gain, standard, hdr], buffers: [.value(settings)]), library: .rendering)], into: &graph)
+            try EffectLibrary.encode([Pass("gain_encode", bindings: Pass.bindings([gain, standard, hdr], buffers: [.value(settings)]), library: .imaging)], into: &graph)
         }
 
         private func refuseFault() throws(RenderingError) {
@@ -145,8 +146,8 @@ public enum FinishingEffect: Sendable {
                 try allocator.texture(width: source.width, height: source.height, pixelFormat: .rg16Float, label: "Finishing.EdgeSignal")
             }
             let passes = [
-                Pass("imaging_antialias_signal", bindings: Pass.bindings([signal, source], buffers: [settings]), library: .rendering),
-                Pass("imaging_antialias", bindings: Pass.bindings([textures.destination, source, signal, textures.picture], buffers: [settings]), library: .rendering)
+                Pass("imaging_antialias_signal", bindings: Pass.bindings([signal, source], buffers: [settings]), library: .imaging),
+                Pass("imaging_antialias", bindings: Pass.bindings([textures.destination, source, signal, textures.picture], buffers: [settings]), library: .imaging)
             ]
             try EffectLibrary.encode(passes, into: &graph, label: "Effects.Antialias")
         }
@@ -204,7 +205,7 @@ public enum FinishingEffect: Sendable {
                 [
                     Pass(
                         "imaging_hatching", bindings: Pass.bindings([output, input, textures.picture], buffers: [.value(engraving.hatching), .array([engraving.layers.0, engraving.layers.1])]),
-                        library: .rendering)
+                        library: .imaging)
                 ]
             }
         }

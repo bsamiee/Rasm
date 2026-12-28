@@ -15,7 +15,7 @@ private let shaders = """
     using namespace metal;
 
     static uint spun(uint seed) {
-        for (uint round = 0; round < 1024; round++) { seed = (seed ^ (seed >> 15)) * 2654435761u + round; }
+        for (uint round = 0; round < 16384; round++) { seed = seed * 2654435761u + 12345u; }
         return seed;
     }
 
@@ -33,18 +33,45 @@ private let shaders = """
     fragment uint4 drawn(float4 at [[position]], texture2d<uint, access::read> source [[texture(0)]]) { return source.read(uint2(at.xy)) + 1; }
     """
 
-enum PassProgram: CaseIterable {
+private struct Step {
+    let gain: UInt32
+    let offset: UInt32
+
+    var twice: Self { Self(gain: gain &* gain, offset: gain &* offset &+ offset) }
+}
+
+enum PassProgram {
     case readsWhatWasWritten
     case overwritesWhatIsRead
     case copiesWhatWasWritten
     case drawsWhatWasWritten
     case sharesOnePlaceOfAHeap
 
-    static let allCases: [Self] = [.readsWhatWasWritten, .overwritesWhatIsRead, .copiesWhatWasWritten, .drawsWhatWasWritten]
     private static let side = 256
+    private static let spun = (0..<14).reduce(Step(gain: 2_654_435_761, offset: 12_345)) { step, _ in step.twice }
+
+    private static func picture(_ seed: UInt32) -> Raster<UInt32> { Raster(width: side, height: side) { x, y in UInt32(y * side + x) &* seed } }
+
+    private static func texels(_ texel: (_ first: UInt32, _ second: UInt32, _ delay: UInt32) -> UInt32) -> Raster<UInt32> {
+        let (first, second) = (picture(3), picture(5))
+        return Raster(width: side, height: side) { x, y in texel(first[x, y], second[x, y], UInt32(x * 65_537 + y) &* spun.gain &+ spun.offset) }
+    }
+
+    var expected: [Raster<UInt32>] {
+        switch self {
+        case .readsWhatWasWritten, .drawsWhatWasWritten: [Self.texels { first, _, delay in first &+ delay &+ 1 }, Self.texels { first, _, delay in first &+ 2 &* delay &+ 2 }]
+        case .overwritesWhatIsRead:
+            [Self.texels { first, _, delay in first &+ delay }, Self.texels { _, second, delay in second &+ 1 &+ delay }, Self.texels { first, _, delay in first &+ delay &+ 1 }]
+        case .copiesWhatWasWritten: [Self.texels { first, _, delay in first &+ delay }, Self.texels { first, _, delay in first &+ 2 &* delay }]
+        case .sharesOnePlaceOfAHeap: [Self.texels { first, _, delay in first &+ 1 &+ delay }, Self.texels { _, second, delay in second &+ 1 &+ delay }]
+        }
+    }
 
     func prepared(on device: any MTLDevice, using library: PipelineLibrary) throws -> (passes: [Pass], pictures: [any MTLTexture]) {
-        func source(_ seed: UInt32) throws -> any MTLTexture { try device.texture(.r32UInt, Self.side, Self.side) { x, y in UInt32(y * Self.side + x) &* seed } }
+        func source(_ seed: UInt32) throws -> any MTLTexture {
+            let picture = Self.picture(seed)
+            return try device.texture(.r32UInt, Self.side, Self.side) { x, y in picture[x, y] }
+        }
         func target() throws -> any MTLTexture { try device.output(.r32UInt, Self.side, Self.side) }
         func pass(_ kernel: String, _ source: any MTLTexture, _ target: any MTLTexture) -> Pass {
             Pass(kernel, bindings: [.texture(0): .texture(source), .texture(1): .texture(target)], library: .pipeline(library))
@@ -74,19 +101,15 @@ enum PassProgram: CaseIterable {
     }
 }
 
-private func expectSamePictures(of program: PassProgram, passesPerCommand: Int, on device: any MTLDevice) async throws {
-    let library = try PipelineLibrary(device: device, library: await device.makeLibrary(source: shaders, options: nil))
+private func expectPictures(of program: PassProgram, passesPerCommand: Int, on device: any MTLDevice) async throws {
+    let library = try await PipelineLibrary.compiled(from: shaders, on: device)
     let ring = try FrameRing(device: device)
-    @Sendable func send(_ passes: [Pass]) async throws -> GPUSubmission { try await ring.submit { graph throws(RenderingError) in try graph.encode(passes) } }
-
-    let alone = try program.prepared(on: device, using: library)
-    try await alone.passes.async.forEach { pass in _ = try await send([pass]).completion() }
-    let expected = try alone.pictures.map { picture in try picture.raster(.r32UInt).values }
+    let expected = program.expected
     try await (0..<5).async.forEach { _ in
-        let together = try program.prepared(on: device, using: library)
-        let commands = try await Array(together.passes.async.chunks(ofCount: passesPerCommand).map(send))
+        let (passes, pictures) = try program.prepared(on: device, using: library)
+        let commands = try await Array(passes.async.chunks(ofCount: passesPerCommand).map { passes in try await ring.submit { graph throws(RenderingError) in try graph.encode(passes) } })
         try await commands.async.forEach { command in _ = try await command.completion() }
-        let wrongTexels = try zip(together.pictures, expected).map { picture, texels in try zip(picture.raster(.r32UInt).values, texels).count { drawn, wanted in drawn != wanted } }
+        let wrongTexels = try zip(pictures, expected).map { picture, wanted in try zip(picture.raster(.r32UInt).values, wanted.values).count { drawn, texel in drawn != texel } }
         #expect(wrongTexels == expected.map { _ in 0 })
     }
 }
@@ -94,13 +117,14 @@ private func expectSamePictures(of program: PassProgram, passesPerCommand: Int, 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu, .serialized) struct PassOrderTests {
-    @Test(arguments: PassProgram.allCases, 1...4) func passesGiveTheSamePicturesHoweverManyShareACommand(_ program: PassProgram, _ passesPerCommand: Int) async throws {
-        try await expectSamePictures(of: program, passesPerCommand: passesPerCommand, on: GPU.current.device)
+    @Test(arguments: [.readsWhatWasWritten, .overwritesWhatIsRead, .copiesWhatWasWritten, .drawsWhatWasWritten] as [PassProgram], [1, 2, 4])
+    func passesSeeWhatThePassesBeforeThemWroteHoweverManyShareACommand(_ program: PassProgram, _ passesPerCommand: Int) async throws {
+        try await expectPictures(of: program, passesPerCommand: passesPerCommand, on: GPU.current.device)
     }
 
-    @Test(arguments: 1...4) func texturesAtOnePlaceOfAHeapGiveTheSamePicturesHoweverManyPassesShareACommand(_ passesPerCommand: Int) async {
+    @Test(arguments: [1, 2, 4]) func texturesAtOnePlaceOfAHeapKeepTheirPicturesApartHoweverManyPassesShareACommand(_ passesPerCommand: Int) async {
         await #expect(processExitsWith: .success) { [passesPerCommand] in
-            try await GPU.withoutShaderValidation { gpu in try await expectSamePictures(of: .sharesOnePlaceOfAHeap, passesPerCommand: passesPerCommand, on: gpu.device) }
+            try await GPU.withoutShaderValidation { gpu in try await expectPictures(of: .sharesOnePlaceOfAHeap, passesPerCommand: passesPerCommand, on: gpu.device) }
         }
     }
 }

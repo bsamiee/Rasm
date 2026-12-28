@@ -4,10 +4,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from rasm.testing.fonts import draw_ttf
 
 from rasm.foundry.checks import inspected
 from rasm.records.faults import Reason
-from rasm.testing.fonts import draw_ttf
 from rasm.testing.outcomes import refused, settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------

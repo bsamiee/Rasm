@@ -20,18 +20,19 @@ using Markdig.Parsers;
 using Markdig.Renderers.Html;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
+using Rasm.Typography;
 using SuperLinq;
-using Topten.RichTextKit;
 
 namespace Rasm.Skia.Controls.SourceCode;
 
@@ -123,15 +124,15 @@ public sealed record DocumentView(string Markdown) : View.Component {
         StyleSheet styles = context.Enclosing.Map(static cascade => cascade.Sheet).IfNone(context.Theme.Sheet);
         LineGeometry prose = LineGeometry.Measure(context, TypeRole.Body);
         LineGeometry code = LineGeometry.Measure(context, TypeRole.Code);
-        StyleSheet codeFace = SourceText.Faced(StyleRole.Code, new TextFace { Direction = TextDirection.LTR, Tab = TabSize });
+        StyleSheet codeFace = SourceText.Faced(StyleRole.Code, new TextFace { Direction = TextDirection.LeftToRight, Tab = TabSize });
         Option<Key> section = Anchor.Map(target => parsed.Sections.Find(target).IfNone(target)).Filter(parsed.Blocks.ContainsKey);
         return parsed.Keys.IsEmpty ? Empty : new Scroll(PhysicalAxis.Vertical, new List(PhysicalAxis.Vertical, parsed.Keys, Listed) {
             Estimate = Some<Func<Key, float>>(key => parsed.Blocks.Find(key).Map(Estimated).IfNone(prose.LineHeight)),
             Anchor = section,
             Rows = StyleRole.Flex,
-            Style = Look.Styled(s_prose, ViewStyle.Unpainted with {
+            Style = ElementStyle.Styled(s_prose, ViewStyle.Unpainted with {
                 Face = new TextFace { Direction = Direction is TextDirection.Auto ? None : Some(Direction) },
-                Lengths = [(StyleLength.Inset, Gap.Inset), (StyleLength.Gap, Gap.Inner)],
+                Lengths = [(LengthProperty.Inset, Gap.Inset), (LengthProperty.Gap, Gap.Inner)],
             }),
             Behavior = Behavior.None with { Part = section.Map<Part>(target => new Part.Choose(parsed.Keys) { Anchor = target }) },
         }).Grown();
@@ -179,8 +180,8 @@ public sealed record DocumentView(string Markdown) : View.Component {
                     _ => None,
                 }),
                 QuoteBlock quote => Quoted(quote, None),
-                FooterBlock footer => Stacked(footer) with { Style = new(StyleRole.Quiet) },
-                Figure or CustomContainer => Stacked((ContainerBlock)block) with { Style = new(StyleRole.Section) },
+                FooterBlock footer => Stacked(footer) with { Style = StyleRole.Quiet },
+                Figure or CustomContainer => Stacked((ContainerBlock)block) with { Style = StyleRole.Section },
                 DefinitionList definitions => new Flex(PhysicalAxis.Vertical, Children(definitions)) { Spoken = Accessible.Derived with { Role = AccessRole.List } },
                 DefinitionItem definition => Stacked(definition) with { Spoken = Accessible.Derived with { Role = AccessRole.ListItem } },
                 ListBlock list => new Flex(PhysicalAxis.Vertical, toSeq(list.OfType<ListItemBlock>()).Map(item => ListRow(list, item))) {
@@ -224,7 +225,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
             return new Flex(PhysicalAxis.Horizontal, task.IsSome ? [Stacked(item)]
                 : [new Text(list.IsOrdered ? string.Create(culture, $"{item.Order}{list.OrderedDelimiter}") : "\u2022"), Stacked(item)]) {
                 Key = SourceKey(item),
-                Style = Look.None with { States = task.Exists(static done => done) ? [StyleState.Chosen] : [] },
+                Style = ElementStyle.None with { States = task.Exists(static done => done) ? [StyleState.Chosen] : [] },
                 Spoken = Accessible.Derived with { Role = task.IsSome ? AccessRole.CheckBox : AccessRole.ListItem },
             }.Stretched(PhysicalAxis.Horizontal);
         }
@@ -232,7 +233,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
         Flex Code(CodeBlock block, Key key) {
             Option<string> language = block is FencedCodeBlock { Info: { Length: > 0 } info } ? Some(info) : None;
             return new(PhysicalAxis.Vertical, CodeText(block, Lines(block).Map(line => Tokens(language, line)).Intersperse([new Span("\n")]).Flatten().Strict(), key)) {
-                Style = new(StyleRole.Section),
+                Style = StyleRole.Section,
                 Spoken = Accessible.Derived with { Help = language },
             };
         }
@@ -245,7 +246,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
         Text Flowing(Block block, Seq<Span> spans, Key key) {
             int part = parsed.Leaves[block].Part;
             (Seq<Span> runs, StyleSheet painted) = SourceText.Marked(parsed.Flow.Parts[part], spans, Find, styles, culture);
-            Text text = new(runs) { Key = key, Style = Look.None with { Rules = painted } };
+            Text text = new(runs) { Key = key, Style = ElementStyle.None with { Rules = painted } };
             return Selection.Map(bound => parsed.Flow.Selectable(text, part, bound)).IfNone(text);
         }
 
@@ -265,7 +266,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
                             Face = new TextFace {
                                 StrikeThrough = flags.HasFlag(Format.Strike) ? Some(StrikeThroughStyle.Solid) : None,
                                 Underline = flags.HasFlag(Format.Underline) ? Some(UnderlineStyle.Solid) : None,
-                                Variant = flags.HasFlag(Format.Super) ? Some(FontVariant.SuperScript) : flags.HasFlag(Format.Sub) ? Some(FontVariant.SubScript) : None,
+                                Variant = flags.HasFlag(Format.Super) ? Some(FontVariant.Superscript) : flags.HasFlag(Format.Sub) ? Some(FontVariant.Subscript) : None,
                             },
                         })))));
                 Text text = Flowing(block, inline.Map(static run => run.Span), key);

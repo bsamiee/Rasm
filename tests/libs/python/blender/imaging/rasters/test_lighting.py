@@ -8,7 +8,7 @@ import pytest
 
 from rasm.rasters.analysis.lighting import Lighting, LightingMood, LightingReading, PaletteEntry
 from rasm.rasters.color.processors import WorkingSpace
-from rasm.rasters.geometry.frames import Region
+from rasm.rasters.geometry.frames import Rectangle
 from rasm.testing.outcomes import settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -89,7 +89,7 @@ def test_backlight_triggers_on_bright_border_and_bright_subject_ring(ocio_config
 
 def test_palette_merges_near_colors_and_separates_distinct_chromatic_halves(ocio_config: PyOpenColorIO.Config) -> None:
     """Near-identical colors collapse into one entry; distinct red/blue halves produce chromatic gels."""
-    lighting = Lighting(subject=Region())
+    lighting = Lighting(subject=Rectangle())
 
     near = numpy.full((24, 24, 3), 0.3, dtype=numpy.float32)
     near[:, 12:] = 0.301
@@ -126,12 +126,12 @@ def test_uncovered_or_nonfinite_subject_returns_nothing(ocio_config: PyOpenColor
 def test_tiny_planes_succeed_when_subject_covers_full_frame(ocio_config: PyOpenColorIO.Config, size: int) -> None:
     """1x1 and 2x2 planes read finite lighting without gradient failures."""
     plane = numpy.full((size, size, 3), 0.18, dtype=numpy.float32)
-    (reading,) = settled(Lighting(subject=Region()).read(ocio_config, plane)).to_list()
+    (reading,) = settled(Lighting(subject=Rectangle()).read(ocio_config, plane)).to_list()
     assert reading.metered_exposure == pytest.approx(0.0, abs=1e-5)
     assert reading.hardness == 0.0
     aces = WorkingSpace(name="ACEScg", interop_id="lin_ap1_scene")
     red = numpy.full((size, size, 3), (1.0, 0.0, 0.0), dtype=numpy.float32)
-    (aces_reading,) = settled(Lighting(subject=Region()).read(ocio_config, red, working=aces)).to_list()
+    (aces_reading,) = settled(Lighting(subject=Rectangle()).read(ocio_config, red, working=aces)).to_list()
     assert aces_reading.mean_luminance == pytest.approx(0.26767218, abs=5e-4)
 
 

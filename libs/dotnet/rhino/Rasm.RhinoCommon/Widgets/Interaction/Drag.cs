@@ -1,13 +1,13 @@
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using Rhino.ApplicationSettings;
@@ -32,18 +32,18 @@ public sealed record Drag(params Seq<Motion> Motions) {
     public Seq<Guid> Previews { get; init; }
     public Option<Bound> Pressure { get; init; }
 
-    internal Option<(Seq<Factor> Steps, Metric Pitch)> Scrub { get; init; }
+    internal Option<(Seq<Factor> Steps, StyleLength Pitch)> Scrub { get; init; }
     internal Option<Primitive.Ruler> Ruler { get; init; }
 
     public bool GridSnap { get; init; }
     public bool AcrossViewports { get; init; }
     public Option<(Seq<Graduation> Steps, bool Enabled)> Ruling { get; init; }
 
-    public Drag Lanes(Seq<Factor> steps, Metric pitch) => this with { Scrub = Some((steps.Strict(), pitch)) };
+    public Drag Lanes(Seq<Factor> steps, StyleLength pitch) => this with { Scrub = Some((steps.Strict(), pitch)) };
 
     internal Fin<double> Scrubbed(Point3d motion, Option<SolvedTheme> theme)
         => from lanes in Scrub.ToFin(Fault.Of(RhinoReason.Missing, this))
-           from points in (theme.Map(held => held.Points(lanes.Pitch)) | (lanes.Pitch is Metric.Points absolute ? Some(absolute.Value) : Option<float>.None))
+           from points in (theme.Map(held => held.Points(lanes.Pitch)) | (lanes.Pitch == new StyleLength(lanes.Pitch.Points) ? Some(lanes.Pitch.Points) : Option<float>.None))
                .ToFin(Fault.Of(RhinoReason.Missing, lanes.Pitch))
            from pitch in Factor.Validated(points)
            from bound in Motions.Last.ToFin(Fault.Of(RhinoReason.Missing, Motions))
@@ -513,7 +513,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
             bool coarse = active.Keys.HasFlag(HeldKey.Shift);
             Option<Primitive.Ruler> ruler = Ruler.Filter(held => held.SnapTo.Match(Some: bound => bound.Key == motion.By.Key, None: () => primary));
             bool uncalibrated = ruler.Exists(held => motion is Motion.Along { Rail: var track } && !motion.Spans.IsEmpty && held.Rail == track);
-            Option<RailMapping> mapping = uncalibrated ? motion.Spans.Head.Map(span => new RailMapping(scale.Curve, row.Range, span.From, span.To)) : None;
+            Option<RailMapping> mapping = uncalibrated ? motion.Spans.Head.Map(span => new RailMapping(scale.Curve, row.Finite, span.From, span.To)) : None;
             Option<Point3d> startLocal = Returned(motion, scope).ToOption().Map(inverse => inverse * start);
             Option<ViewportScreen> projection = Viewports.Screen(active.Viewport);
             Option<Point2d> Project(double value)

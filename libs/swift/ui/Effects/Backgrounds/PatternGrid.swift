@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Imaging
 internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit

@@ -2,18 +2,19 @@ use core::{iter, ptr};
 use std::collections::{BTreeSet, HashMap};
 
 use hayro_syntax::Pdf;
-use hayro_syntax::object::dict::keys::{ART_BOX, BBOX, BLEED_BOX, CATALOG, FORM, GROUP, PAGE, PAGES, RESOURCES, ROOT, SUBTYPE, TRIM_BOX, TYPE, VERSION, XOBJECT};
+use hayro_syntax::object::dict::keys::{ART_BOX, BBOX, BLEED_BOX, CATALOG, EXTENSIONS, FORM, GROUP, OCPROPERTIES, PAGE, PAGES, RESOURCES, ROOT, SUBTYPE, TRIM_BOX, TYPE, VERSION, XOBJECT};
 use hayro_syntax::page::Page;
 use indexmap::IndexMap;
+use itertools::Itertools as _;
 use kurbo::{Affine, Rect};
 use lopdf::content::Operation;
 use lopdf::{Dictionary, Object, ObjectId, Stream, dictionary};
 
 use crate::document::frame;
-use crate::layers::{self, Group};
+use crate::layers::{self, selection::Selection};
 use crate::objects::graph::import;
 use crate::objects::streams;
-use crate::objects::{entry, page_id, place, resources, version};
+use crate::objects::{PDF_2_0, entry, page_id, place, resources, version};
 use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -97,8 +98,9 @@ impl Placement<'_> {
 
 pub(crate) struct Imported {
     forms: HashMap<(*const Pdf, usize), ObjectId>,
-    pub(crate) groups: Vec<(ObjectId, Group)>,
+    pub(crate) properties: Option<Dictionary>,
     pub(crate) version: String,
+    pub(crate) extensions: Option<Object>,
 }
 
 impl Imported {
@@ -110,11 +112,13 @@ impl Imported {
     pub(crate) fn catalog(&self, prior: &lopdf::Document) -> Result<Option<(ObjectId, Dictionary)>, PdfError> {
         let current = version(prior)?;
         let required = self.version.as_str();
-        (required > current || !self.groups.is_empty()).then(|| {
+        let updated = self.extensions.as_ref().is_some_and(|extensions| prior.catalog().and_then(|catalog| catalog.get(EXTENSIONS)).ok() != Some(extensions));
+        (required > current || updated || self.properties.is_some()).then(|| {
             let root = prior.trailer.get(ROOT)?.as_reference()?;
             let mut catalog = prior.get_dictionary(root)?.clone();
             (required > current).then(|| catalog.set(VERSION, Object::Name(required.as_bytes().to_vec())));
-            layers::extend(prior, &mut catalog, &self.groups)?;
+            updated.then(|| place(&mut catalog, EXTENSIONS, self.extensions.clone()));
+            self.properties.as_ref().into_iter().for_each(|props| catalog.set(OCPROPERTIES, props.clone()));
             Ok((root, catalog))
         }).transpose()
     }
@@ -157,16 +161,17 @@ where 'document: 'placement {
         let (document, index) = placement.source;
         sources.entry(ptr::from_ref(document.as_ref())).or_insert_with(|| (document, BTreeSet::new())).1.insert(index);
     });
-    let required = current.map_or_else(|| Ok(output.version.clone()), |document| version(document.structure()?).map(str::to_owned))?;
-    let mut groups = Vec::new();
+    let catalogs = current.into_iter().chain(sources.values().map(|(document, _)| *document)).unique_by(|document| ptr::from_ref(document.as_ref())).map(|document| {
+        let source = document.structure()?;
+        Ok::<_, PdfError>((source, source.catalog()?))
+    }).collect::<Result<Vec<_>, _>>()?;
+    let required = catalogs.iter().try_fold(output.version.as_str(), |required, (source, _)| version(source).map(|version| required.max(version)))?.to_owned();
+    let extensions = crate::objects::extensions(catalogs.into_iter())?;
+    let mut selections = Vec::new();
     let mut forms = HashMap::new();
-    let required = sources.into_iter().try_fold(required, |required, (identity, (document, pages))| {
+    sources.into_iter().try_for_each(|(identity, (document, pages))| {
         let structure = document.structure()?;
-        let source_version = version(structure)?;
-        let required = match required.as_str() < source_version {
-            true => source_version.to_owned(),
-            false => required,
-        };
+        let offset = output.max_id;
         let roots = pages.iter().map(|&index| page_form(structure, document.page(index)?).map(Object::Stream)).collect::<Result<Vec<_>, _>>()?;
         let imported = match current {
             Some(current) if ptr::eq(document.as_ref(), current.as_ref()) => roots,
@@ -176,7 +181,10 @@ where 'document: 'placement {
                     Some(_) => Ok(true),
                     None => Ok(false),
                 })?;
-                groups.extend(layers::entries(structure)?.into_iter().filter_map(|(id, group)| Some((moved.target(id)?, group))));
+                let groups = layers::identifiers(structure)?.map(|group| {
+                    group.map(|id| moved.target(id).map(|target| (id, target)))
+                }).filter_map(Result::transpose).collect::<Result<IndexMap<_, _>, _>>()?;
+                (!groups.is_empty()).then(|| selections.push(Selection { source: structure, groups }));
                 imported
             }
         };
@@ -185,9 +193,21 @@ where 'document: 'placement {
             forms.insert((identity, index), id);
             Ok::<_, lopdf::Error>(())
         })?;
-        Ok::<_, PdfError>(required)
+        (required.as_str() >= PDF_2_0 && version(structure)? < PDF_2_0).then(|| crate::measurement::promote(output, (offset + 1, 0)..)).transpose()?;
+        Ok::<_, PdfError>(())
     })?;
-    Ok(Imported { forms, groups, version: required })
+    let properties = match selections.is_empty() {
+        true => None,
+        false => {
+            let original = current.map(|document| {
+                let source = document.structure()?;
+                let groups = layers::identifiers(source)?.map(|id| id.map(|id| (id, id))).collect::<Result<_, _>>()?;
+                Ok::<_, PdfError>(Selection { source, groups })
+            }).transpose()?;
+            layers::selection::combine(original.into_iter().chain(selections), [], None)?
+        }
+    };
+    Ok(Imported { forms, properties, version: required, extensions })
 }
 
 fn page_form(structure: &lopdf::Document, page: &Page<'_>) -> Result<Stream, PdfError> {

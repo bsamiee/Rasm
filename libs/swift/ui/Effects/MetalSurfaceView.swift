@@ -2,6 +2,7 @@ public import AppKit
 internal import Concurrency
 public import Foundation
 internal import Host
+internal import Imaging
 public import Interface
 @unsafe @preconcurrency internal import Metal
 internal import MetalFX

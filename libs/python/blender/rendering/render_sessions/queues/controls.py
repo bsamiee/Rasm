@@ -5,14 +5,14 @@ from pathlib import Path
 
 import bpy
 from expression import Error, Ok
+from rasm.blend_files.storage.packing import Pack, packing
 
 from rasm.addons.commands.calls import Call
 from rasm.addons.commands.operators import Empty
 from rasm.addons.commands.results import Done
-from rasm.blend_files.storage.packing import Pack, packing
-from rasm.datablocks.operators import called
-from rasm.datablocks.rna.paths import rooted
-from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
+from rasm.datablocks.operators import call_operator
+from rasm.datablocks.rna.structs import context_member
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.render_jobs.queues.control import Request
 from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import RenderQueue
@@ -21,7 +21,6 @@ from rasm.render_jobs.queues.progress import Ending, Liveness, Progress
 from rasm.render_jobs.workers.supervision import Run
 from rasm.render_outputs.paths.templates import OutputPath
 from rasm.render_sessions.queues.dispatcher import Dispatcher
-from rasm.render_sessions.queues.preferences import QueuePreferences
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -29,10 +28,10 @@ from rasm.render_sessions.queues.preferences import QueuePreferences
 def resume(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
     """Renders the remaining frames of a stopped, failed, or canceled queue."""
 
-    def resent(held: tuple[Run, RenderQueue, Progress, datetime.datetime, bool], preferences: QueuePreferences) -> Outcome[Done]:
-        run, queue, progress, beat, active = held
+    def resent(held: tuple[Run, RenderQueue, Progress, datetime.datetime, bool]) -> Outcome[Done]:
+        run, queue, progress, _, active = held
         host = dispatcher.state.host
-        phase = progress.phase(beat, datetime.datetime.now(datetime.UTC), preferences.stale, owned=active)
+        phase = progress.phase(alive=active)
         resumable = Liveness.STOPPED, Ending.FAILED, Ending.CANCELLED
         return (
             run.started(queue, host).map(lambda log: Done(notes=(("INFO", log),)))
@@ -40,7 +39,7 @@ def resume(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
             else Error(Fault.of(Reason.OUTSIDE, run.progress(queue, host).path, phase.name, member=", ".join(value.name for value in resumable)))
         )
 
-    return joined(resent, dispatcher.local_run(call.context), dispatcher.preference.read(call.identity)).bind(lambda done: dispatcher.watched().map(lambda _: done))
+    return dispatcher.local_run(call.context).bind(resent).bind(lambda done: dispatcher.watched().map(lambda _: done))
 
 
 def stop(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
@@ -58,7 +57,7 @@ def stop(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
                     return requested()
                 return state.cancel().bind(lambda stopped: stopped.map(lambda record: Ok(Done(notes=tuple(("INFO", message) for message in record.messages)))).default_with(requested))
 
-            return rooted(bpy.types.WindowManager, call.context).bind(selected)
+            return context_member(call.context, bpy.types.WindowManager).bind(selected)
         case None:
             return requested()
 
@@ -74,10 +73,10 @@ def open_log(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
             .map(lambda run: dispatcher.state.host.files.path(run.stem, RunFile.LOG))
             .default_value(call.identity.telemetry.logs)
         )
-        return called(bpy.ops.wm.path_open, {"filepath": str(log)}).map(lambda _: Done())
+        return call_operator(bpy.ops.wm.path_open, {"filepath": str(log)}).map(lambda _: Done())
 
     return (
-        rooted(bpy.types.WindowManager, call.context)
+        context_member(call.context, bpy.types.WindowManager)
         .bind(lambda manager: dispatcher.queued.struct(manager).dispatched.to_result_with(lambda: Fault.of(Reason.ABSENT, dispatcher.queued, member="plan")))
         .bind(opened)
     )
@@ -104,7 +103,7 @@ def pack(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
 
         return packing(target, finished).bind(call.identity.scheduler.queued).map(lambda _: Done(notes=(("INFO", f"Packing into {target}"),)))
 
-    return rooted(bpy.types.Scene, call.context).bind(lambda scene: dispatcher.routing.pathed.path(scene, moment.date())).bind(started)
+    return context_member(call.context, bpy.types.Scene).bind(lambda scene: dispatcher.routing.pathed.path(scene, moment.date())).bind(started)
 
 
 def post_test_notice(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:

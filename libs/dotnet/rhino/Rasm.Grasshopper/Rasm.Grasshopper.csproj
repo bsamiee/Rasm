@@ -4,7 +4,7 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Grasshopper 2 as typed effects, with plug-ins declared as data</Description>
+        <Description>Write Grasshopper 2 components, parameters and canvas tools</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -15,14 +15,12 @@
         <PackageReference Include="Kiwi" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
-        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="QuikGraph" />
         <PackageReference Include="QuikGraph.Graphviz" />
-        <PackageReference Include="RhinoCommon" />
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="SuperLinq" />
         <PackageReference Include="System.Numerics.Tensors" />
@@ -33,13 +31,15 @@
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../ui/Rasm.Eto/Rasm.Eto.csproj" />
-        <ProjectReference Include="../../mathematics/Rasm.Geometry/Rasm.Geometry.csproj" />
-        <ProjectReference Include="../Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" PrivateAssets="none" />
+        <ProjectReference Include="../../geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
+        <ProjectReference Include="../Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
         <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
-        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../typography/Rasm.Typography/Rasm.Typography.csproj" />
     </ItemGroup>
 </Project>

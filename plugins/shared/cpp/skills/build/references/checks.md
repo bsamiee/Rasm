@@ -62,4 +62,4 @@ Diagnostics:
 
 - Without a direct header entry, clangd can borrow a compile command from an including source or infer one from a similarly named file
 - Use `clangd --check=<file>` to inspect the selected command and diagnose a single file
-- Query-based checks require `FastCheckFilter: Loose` or `None`, and the lint build runs the full check set
+- `ExperimentalCustomChecks` needs clangd 24 and `FastCheckFilter: Loose` or `None`. The lint build runs the full check set

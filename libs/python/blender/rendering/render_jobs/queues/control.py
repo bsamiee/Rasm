@@ -27,7 +27,6 @@ TIMEOUT: Final = 0.5
 class Request(StrEnum):
     """Control of one live supervisor attempt."""
 
-    PROBE = auto()
     STOP = auto()
     CANCEL_SHUTDOWN = auto()
 
@@ -72,25 +71,20 @@ class QueueControl:
         return self._cancelled
 
     def request(self, request: Request) -> bool:
-        """Applies a request if its phase is current."""
+        """Cancels the phase a request belongs to while it runs, reporting whether it did."""
         with self._changed:
-            match request:
-                case Request.PROBE:
-                    return self._phase is Request.STOP and not self.stopped
-                case self._phase if not self.stopped:
-                    self._cancelled = True
-                    self._changed.notify_all()
-                    return True
-                case _:
-                    return False
+            accepted = request is self._phase and not self._cancelled
+            self._cancelled |= accepted
+            self._changed.notify_all()
+            return accepted
 
     def wait(self, delay: timedelta, ready: Callable[[], bool] = lambda: False) -> bool:
-        """Wakes on cancellation, a ready worker, or timeout."""
+        """Waits for cancellation, for `ready` after a wake, or for the delay to pass."""
         with self._changed:
             return self._changed.wait_for(lambda: self.stopped or ready(), delay.total_seconds())
 
     def wake(self) -> None:
-        """Notifies the supervisor when its worker exits."""
+        """Has a waiting supervisor look at its worker again."""
         with self._changed:
             self._changed.notify_all()
 
@@ -137,4 +131,4 @@ def listening(control: QueueControl) -> Generator[ControlAddress]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["ControlAddress", "QueueControl", "Request", "listening"]
+__all__ = ["ControlAddress", "Request"]

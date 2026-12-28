@@ -1,72 +1,65 @@
-using System.Collections.Concurrent;
+using System.Collections.Generic;
 using CoreFoundation;
 using Foundation;
 using Metal;
-using Rasm.Imaging;
 
 namespace Rasm.Metal.Commands;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record GpuPace {
-    public static GpuPace Default { get; } = new(PaceTypes.scheduling_pace_shared);
+internal readonly record struct WorkKey(string Function, UInt128 Settings = default);
 
-    public static GpuPace Unrested { get; } = new(PaceTypes.scheduling_pace_frame);
+internal sealed class WorkTimings {
+    private const double UnmeasuredSeconds = 1e-8;
+    private const double UnprovenMargin = 4d;
+    private const int RecentSettings = 32;
 
-    public static NodaTime.Duration Longest { get; } = NodaTime.Duration.FromMilliseconds(100);
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, Seq<(UInt128 Settings, double Seconds)>> _functions = new(StringComparer.Ordinal);
 
-    public NodaTime.Duration Slice { get; }
-
-    public double Share { get; }
-
-    public NodaTime.Duration Patience { get; }
-
-    public scheduling_pace Parameters => new() { command = (float)Slice.TotalSeconds, share = (float)Share, timeout = (float)Patience.TotalSeconds };
-
-    private GpuPace(scheduling_pace pace) : this(NodaTime.Duration.FromSeconds(pace.command), pace.share, NodaTime.Duration.FromSeconds(pace.timeout)) { }
-
-    private GpuPace(NodaTime.Duration slice, double share, NodaTime.Duration patience) => (Slice, Share, Patience) = (slice, share, patience);
-
-    public static Fin<GpuPace> Validated(NodaTime.Duration slice, double share, Option<NodaTime.Duration> patience = default) {
-        NodaTime.Duration wait = patience.IfNone(Default.Patience);
-        return Fault.Unless(slice > NodaTime.Duration.Zero && slice <= Longest && share is >= 0.05d and <= 1d && wait.TotalSeconds is >= 0.1d and <= 60d,
-            ImagingReason.Range, (slice, share, wait)).Map(_ => new GpuPace(slice, share, wait));
+    internal double Predicted(WorkKey work, double threads) {
+        lock (_gate)
+            return threads * PerThread(work).Seconds;
     }
 
-    internal NodaTime.Duration Rest(NodaTime.Duration ran) => ran * (1d / Share - 1d);
+    internal Unit Measured(HashMap<WorkKey, double> ran, double added, NodaTime.Duration taken, GpuPace pace) {
+        double seconds = taken.TotalSeconds;
+        lock (_gate) {
+            HashMap<WorkKey, (double Threads, double Seconds, bool Proven)> expected = ran.Map((work, threads) => {
+                (double each, bool proven) = PerThread(work);
+                return (Threads: threads, Seconds: threads * each, Proven: proven);
+            });
+            double total = expected.Fold(added, static (sum, held) => sum + held.Seconds);
+            return total > 0d && seconds > 0d
+                ? expected.Iter((work, held) => {
+                    double evidence = double.Min(1d, seconds / pace.Slice.TotalSeconds) * held.Seconds / total;
+                    double corrected = held.Seconds * double.Pow(seconds / total, held.Proven || seconds > total ? evidence : 1d);
+                    Seq<(UInt128 Settings, double Seconds)> others = _functions.GetValueOrDefault(work.Function).Filter(row => row.Settings != work.Settings).Take(RecentSettings - 1);
+                    _functions[work.Function] = (work.Settings, Seconds: double.Min(corrected, seconds) / held.Threads).Cons(others).Strict();
+                })
+                : unit;
+        }
+    }
+
+    private (double Seconds, bool Proven) PerThread(WorkKey work)
+        => _functions.GetValueOrDefault(work.Function) switch {
+            [] => (UnmeasuredSeconds, false),
+            var recent => recent.Find(row => row.Settings == work.Settings).Map(static row => (row.Seconds, true))
+                .IfNone(() => (UnprovenMargin * recent.Fold(0d, static (dearest, row) => double.Max(dearest, row.Seconds)), false)),
+        };
 }
 
 internal sealed class PacedQueue(IMTLCommandQueue queue) {
-    private const double UnmeasuredSecondsPerUnit = 1e-9;
-
     private static readonly DispatchQueue s_rests = DispatchQueue.GetGlobalQueue(DispatchQualityOfService.UserInitiated);
 
     private readonly Lock _commits = new();
-    private readonly ConcurrentDictionary<string, double> _secondsPerUnit = new(StringComparer.Ordinal);
     private Task _ready = Task.CompletedTask;
 
-    // --- [COSTS]
-
-    private double SecondsPerUnit(string operation) => _secondsPerUnit.TryGetValue(operation, out double held) ? held : UnmeasuredSecondsPerUnit;
-
-    internal double Predicted(string operation, long workUnits) => workUnits * SecondsPerUnit(operation);
-
-    internal long UnitsPerSlice(string operation, GpuPace pace) => long.CreateSaturating(pace.Slice.TotalSeconds / SecondsPerUnit(operation));
-
-    private Unit Measured(HashMap<string, double> predicted, NodaTime.Duration ran, GpuPace pace) {
-        double expected = predicted.Fold(0d, static (sum, seconds) => sum + seconds);
-        double evidence = double.Min(1d, ran / pace.Slice);
-        return expected > 0d && ran > NodaTime.Duration.Zero
-            ? predicted.Iter((operation, seconds) => {
-                double correction = double.Pow(ran.TotalSeconds / expected, evidence * seconds / expected);
-                _ = _secondsPerUnit.AddOrUpdate(operation, static (_, by) => UnmeasuredSecondsPerUnit * by, static (_, held, by) => held * by, correction);
-            })
-            : unit;
-    }
+    internal WorkTimings Timings { get; } = new();
 
     // --- [SUBMISSION]
 
-    internal Unit Commit(IMTLCommandBuffer command, HashMap<string, double> predicted, GpuPace pace, Action commit) {
+    internal Unit Commit(IMTLCommandBuffer command, HashMap<WorkKey, double> work, double added, GpuPace pace, Action commit) {
         lock (_commits) {
             Option<TaskCompletionSource> rest = pace.Share switch {
                 < 1d => Some(new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)),
@@ -78,7 +71,7 @@ internal sealed class PacedQueue(IMTLCommandQueue queue) {
                     (MTLCommandBufferStatus.Completed, > 0d and < double.PositiveInfinity) => NodaTime.Duration.FromSeconds(seconds),
                     _ => NodaTime.Duration.Zero,
                 };
-                _ = Measured(predicted, ran, pace);
+                _ = Timings.Measured(work, added, ran, pace);
                 _ = rest.Iter(signal => s_rests.DispatchAfter(new DispatchTime(DispatchTime.Now, pace.Rest(ran).ToTimeSpan()), signal.SetResult));
             });
             _ = _ready.IsCompleted switch { true => unit, false => Wait(_ready) };

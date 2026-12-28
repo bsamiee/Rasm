@@ -1,5 +1,5 @@
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Render.Sessions;
+using Rasm.RhinoCommon.Render;
 using Rhino.DocObjects;
 using Rhino.FileIO;
 using Xunit;
@@ -36,7 +36,7 @@ public sealed class LinkTests(Fixtures fixtures) {
                 Save(root, missing, first);
                 File.Delete(missing);
             })
-            from found in RenderFindings.Of(new RenderPlan(doc, [], []), Some(Seq(StandardCheck.LinksReadable.Check())))
+            from found in RenderFindings.Of(new RenderPlan(doc, [], []), Some(Seq(RenderCheck.LinksReadable)))
             select found));
 
         static void Save(string path, params Seq<string> references) {

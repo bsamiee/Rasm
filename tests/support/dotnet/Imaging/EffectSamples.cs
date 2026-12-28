@@ -1,8 +1,7 @@
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
-using Rasm.Imaging.Tone;
 using Xunit;
 
 namespace Rasm.Testing;
@@ -15,15 +14,9 @@ internal static class EffectSamples {
     public static EffectContext Context(Option<OutputDepth> depth = default) => depth.IsNone ? s_context : s_context with { Depth = depth };
 
     public static Effect<T> Entry<T>(T? state = null, Option<EffectStage> stage = default, Option<string> preset = default) where T : class, IEffect<T>
-        => Entry(Assert.Single(Templates<T>.Entries, entry => entry.Of.Preset == preset && (stage.IsNone || stage == Some(entry.Of.Stage))), state);
+        => Entry(Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>(),
+            kind => kind.Preset == preset && (stage.IsNone || stage == Some(kind.Stage))), state);
 
     public static Effect<T> Entry<T>(EffectKind<T> kind, T? state = null) where T : class, IEffect<T>
-        => Entry(kind.First, state);
-
-    private static Effect<T> Entry<T>(Effect<T> template, T? state) where T : class, IEffect<T>
-        => template with { Id = Guid.NewGuid(), State = state ?? template.State };
-
-    private static class Templates<T> where T : class, IEffect<T> {
-        public static ImmutableArray<Effect<T>> Entries { get; } = [.. EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().Select(static kind => kind.First)];
-    }
+        => kind.First with { Id = Guid.NewGuid(), State = state ?? kind.First.State };
 }

@@ -2,7 +2,7 @@ using System.Runtime.Versioning;
 using Metal;
 using Rasm.Eto.Panes;
 using Rasm.Metal;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Skia.Media;
@@ -18,7 +18,7 @@ public static class MetalImages {
 
     public static Fin<ImageSource> Backed(TextureLease lease, SKColorSpace? colorSpace = null)
         => Retained(lease, owner => Described(owner, colorSpace).Map<ImageSource>(info => {
-            Lazy<Fin<TextureLease>> mapping = new(() => Session.Run(PassEncoder.Mapped(owner)));
+            Lazy<Fin<TextureLease>> mapping = new(() => Session.Run(MetalRenderer.Mapped(owner)));
             return new ImageSource.Backed(info, device => Opened(owner, mapping, info, device), () => Released(owner, mapping));
         }));
 
@@ -79,7 +79,7 @@ public static class MetalImages {
         return Fault.Unless(texture.Device.Handle == device.Device.Handle, RhinoReason.Mismatched, (texture.Device.Name, device.Device.Name))
             .Bind(_ => Fault.Unless(texture.Usage is MTLTextureUsage.Unknown || texture.Usage.HasFlag(MTLTextureUsage.ShaderRead), RhinoReason.Unsupported, texture.Usage))
             .Bind(_ => {
-                using SKGraphiteBackendTexture? backend = SKGraphiteBackendTexture.CreateMetal(info.Width, info.Height, reference.Reading(device.Queue).Handle);
+                using SKGraphiteBackendTexture? backend = SKGraphiteBackendTexture.CreateMetal(info.Width, info.Height, reference.Detached().Handle);
                 return Optional(backend)
                     .Bind(target => Optional(SKImage.FromTexture(device.Recorder, target, info.ColorType, info.AlphaType, info.ColorSpace, reference.Dispose)))
                     .ToFin(Fault.Of(RhinoReason.Declined, reference.Shape));

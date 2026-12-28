@@ -7,6 +7,7 @@ using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Helpers;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Shading;
 using SixLabors.ImageSharp.PixelFormats;
 
@@ -41,7 +42,7 @@ public sealed partial class PixelExtent {
 
     [MethodShape]
     public static Fin<PixelExtent> Validated(int width, int height)
-        => Fault.Unless(width >= 1 && height >= 1 && width <= MaximumPixels / height, ImagingReason.Range, (width, height)).Map(_ => new PixelExtent(width, height));
+        => Fault.Unless(width >= 1 && height >= 1, ImagingReason.Range, (width, height)).Map(_ => new PixelExtent(width, height));
 }
 
 [ValueObject<float>(
@@ -110,8 +111,21 @@ public sealed class PixelFrame {
         public void Invoke(int i) => pixels[i] = sample(i);
     }
 
+    private readonly struct Replicating : IKernel<uint, Vector4> {
+        public Vector4 Invoke(uint source) => new(new Vector3(source), 1f);
+    }
+
     private readonly struct Transforming(Func<Vector4, Vector4> convert) : IKernel<Vector4, Vector4> {
         public Vector4 Invoke(Vector4 color) => convert(color);
+    }
+
+    private readonly struct Encoding(ColorEncoding source, ColorEncoding target, bool associated) : IKernel<Vector4, Vector4> {
+        private readonly Func<Vector4, Vector4> _convert = source.Transform(target);
+
+        public Vector4 Invoke(Vector4 color) {
+            float coverage = associated && color.W is not 0f ? color.W : 1f;
+            return new(_convert(new Vector4(color.AsVector3() / coverage, color.W)).AsVector3() * coverage, color.W);
+        }
     }
 
     private readonly struct Flattening((Func<Vector3, Vector3> Light, Func<Vector3, Vector3> Signal) curve) : IKernel<Vector4, Vector4> {
@@ -133,13 +147,15 @@ public sealed class PixelFrame {
         => fill(MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan()));
 
     private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content)
-        : this(origin, size, extent, content, GC.AllocateUninitializedArray<Vector4>(size.Width * size.Height)) { }
+        : this(origin, size, extent, content, (long)size.Width * size.Height <= PixelExtent.MaximumPixels
+            ? GC.AllocateUninitializedArray<Vector4>(size.Width * size.Height)
+            : throw Fault.Of(ImagingReason.Oversize, (size.Width, size.Height)).ToErrorException()) { }
 
     internal PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Vector4[] pixels, Option<ReadOnlyMemory2D<uint>> uint32Samples = default)
         => (Origin, Size, Extent, Content, _pixels, UInt32Samples) = (origin, size, extent, content, pixels, uint32Samples);
 
     public ReadOnlySpan<float> Block => MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan());
-    internal Vector4 this[int index] => _pixels[index];
+    public Vector4 this[int index] => _pixels[index];
     public ReadOnlyMemory2D<Vector4> View => new(_pixels, Size.Height, Size.Width);
     public Rectangle Window => new(Origin, new Size(Size.Width, Size.Height));
     public (Vector4 Low, Vector4 High) Bounds
@@ -156,7 +172,7 @@ public sealed class PixelFrame {
 
     // --- [CREATION]
 
-    internal PixelFrame Sampled(PixelContent content, Func<int, Vector4> sample) {
+    public PixelFrame Sampled(PixelContent content, Func<int, Vector4> sample) {
         PixelFrame frame = new(Origin, Size, Extent, content);
         ParallelHelper.For(0, _pixels.Length, new Sampling(frame._pixels, sample), 1 << 12);
         return frame;
@@ -193,6 +209,13 @@ public sealed class PixelFrame {
         return frame;
     }
 
+    public static Fin<PixelFrame> Integers(ReadOnlyMemory2D<uint> samples, PixelExtent extent, Point origin = default)
+        => PixelExtent.Validated(samples.Width, samples.Height).Bind(size => Try.lift(() => new PixelFrame(origin, size, extent, new PixelContent.Values(), block => {
+            Span<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(block);
+            for (int y = 0; y < size.Height; y++)
+                samples.Span.GetRowSpan(y).Into(pixels.Slice(y * size.Width, size.Width), default(Replicating));
+        }).WithUInt32Samples(samples)).Run());
+
     internal static IO<PixelFrame> Filled(PixelExtent extent, PixelContent content, Func<Memory2D<Vector4>, IO<Unit>> fill) => Filled(default, extent, extent, content, fill);
 
     internal static IO<PixelFrame> Filled(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Func<Memory2D<Vector4>, IO<Unit>> fill)
@@ -202,13 +225,13 @@ public sealed class PixelFrame {
 
     // --- [CONVERSIONS]
 
-    internal PixelFrame WithUInt32Samples(ReadOnlyMemory2D<uint> samples) => new(Origin, Size, Extent, Content, _pixels, Some(samples));
+    private PixelFrame WithUInt32Samples(ReadOnlyMemory2D<uint> samples) => new(Origin, Size, Extent, Content, _pixels, Some(samples));
 
     public PixelFrame As(PixelContent content) => new(Origin, Size, Extent, content, _pixels, UInt32Samples);
 
     public PixelFrame Rebased() => Origin.IsEmpty && Size == Extent ? this : new(default, Size, Size, Content, _pixels, UInt32Samples);
 
-    internal PixelFrame Straight
+    public PixelFrame Straight
         => Content is PixelContent.Colors colors && colors.Alpha != AlphaConvention.Straight
             ? new PixelFrame(Origin, Size, Extent, colors with { Alpha = AlphaConvention.Straight },
                 block => Content.To(AlphaConvention.Straight)(_pixels, MemoryMarshal.Cast<float, Vector4>(block)))
@@ -218,7 +241,14 @@ public sealed class PixelFrame {
         => new(Origin, Size, Extent, content,
             block => ((ReadOnlySpan<Vector4>)_pixels).Into(MemoryMarshal.Cast<float, Vector4>(block), new Transforming(transform)));
 
+    public Fin<PixelFrame> Converted(ColorEncoding target)
+        => Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, Content)).Map(stated => stated == target ? this
+            : new PixelFrame(Origin, Size, Extent, Content.Encoded(target), block => ((ReadOnlySpan<Vector4>)_pixels).Into(MemoryMarshal.Cast<float, Vector4>(block),
+                new Encoding(stated, target, Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Associated))));
+
     // --- [COPIES]
+
+    public IO<Unit> Save(string path, OutputDepth depth, Option<FileMetadata> metadata = default) => ((PixelStream)this).Save(path, depth, metadata);
 
     public void CopyTo(Memory<Vector4> canvas, AlphaConvention alpha) => CopyCanvas(canvas, alpha);
 
@@ -245,15 +275,11 @@ public sealed class PixelFrame {
         });
     }
 
-    public Fin<Unit> CopyStraightTo(Memory<Vector4> canvas, ColorEncoding encoding)
-        => Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, Content)).Map(stated => stated == encoding
-            ? CopyCanvas(canvas, AlphaConvention.Straight)
-            : Converted(stated, encoding, canvas));
-
-    private Unit Converted(ColorEncoding source, ColorEncoding encoding, Memory<Vector4> canvas) {
-        Transforming convert = new(source.Transform(encoding));
-        return CopyCanvas(canvas, AlphaConvention.Straight, colors => colors.Into(colors, convert));
-    }
+    public Fin<Unit> CopyTo(Memory<Vector4> canvas, AlphaConvention alpha, ColorEncoding encoding)
+        => Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, Content)).Map(stated => {
+            Encoding convert = new(stated, encoding, alpha == AlphaConvention.Associated);
+            return CopyCanvas(canvas, alpha, stated == encoding ? null : colors => colors.Into(colors, convert));
+        });
 
     private Unit CopyCanvas(Memory<Vector4> canvas, AlphaConvention alpha, Action<Span<Vector4>>? convert = null)
         => ignore(Parallel.For(0, Extent.Height, y => {

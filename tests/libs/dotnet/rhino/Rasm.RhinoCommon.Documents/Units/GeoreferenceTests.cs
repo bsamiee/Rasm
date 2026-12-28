@@ -42,7 +42,7 @@ public sealed class GeoreferenceTests {
         EarthAnchor anchor = new(location, EarthCoordinateSystem.MeanSeaLevel, new Plane(origin, Vector3d.YAxis, -Vector3d.XAxis));
         Georeference projection = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from units in when(doc.ModelUnits != LengthUnit.Millimeters, Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: true, LengthUnit.Millimeters, scale: false))).As()
-            from placed in Commits.Commit(doc, nameof(EarthAnchor), anchor.Write(doc), new Redraw.Silent())
+            from placed in Commits.Record(doc, nameof(EarthAnchor), anchor.Write(doc), new Redraw.Silent())
             from read in Georeference.Read(doc)
             select Assert.Single(read.ToSeq())));
 

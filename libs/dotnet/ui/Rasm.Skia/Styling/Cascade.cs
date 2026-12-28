@@ -1,9 +1,9 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using BitFaster.Caching.Lru;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing.Values;
 using Rasm.Skia.Media;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -13,7 +13,7 @@ namespace Rasm.Skia.Styling;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record RoleStyle {
-    private static readonly ColorValue s_inherited = new ColorValue.Current(Channel.Text);
+    private static readonly ColorValue s_inherited = new ColorValue.Current(ContextColor.Text);
     private static readonly Shape s_rounded = new Shape.Rounded();
     private static readonly ConditionalWeakTable<RoleStyle, FastConcurrentLru<(ColorValue Ink, Option<ColorValue> Data), Option<(Unicolour Pigment, Lazy<SKColorF> Color)>>> s_inks = [];
 
@@ -26,6 +26,7 @@ internal sealed record RoleStyle {
     internal ViewStyle Cascaded { get; }
     internal SolvedType Type { get; }
     internal TextFace Face { get; }
+    internal TextPaint TextPaint { get; }
     internal MotionLevel Motion { get; }
     internal float Opacity { get; }
     internal float Overhang { get; }
@@ -39,7 +40,7 @@ internal sealed record RoleStyle {
     private PaneColors Beneath { get; }
     private SolvedTheme Solved { get; }
     private Option<Angle> Accent { get; }
-    private HashMap<StyleLength, Metric> Lengths { get; }
+    private HashMap<LengthProperty, StyleLength> Lengths { get; }
 
     internal Option<ColorValue> Solid { get; }
     internal PaintInputs Inputs { get; }
@@ -70,23 +71,24 @@ internal sealed record RoleStyle {
         Faded = under || dims;
         Shown = disabled ? Phase.With(StyleState.Rest) : Phase;
         Cascaded = Accessible(disabled ? Basis.For(Shown).Style : active);
-        Opacity = (dims ? (float)theme.Theme.Palette.Faint : 1f)
+        Opacity = (dims ? (float)theme.Theme.ColorScheme.Faint : 1f)
             * (float)(ownsRole || !enclosing.Exists(held => held.Cascaded.Opacity == Cascaded.Opacity) ? Cascaded.Opacity.IfNone(Fraction.MaxValue) : Fraction.MaxValue);
         Lengths = enclosing.Map(static held => held.Lengths.Filter(static (length, _) => length.Inherited)).IfNone([])
             .Union(Cascaded.Lengths, Merge: static (_, _, over) => over);
         Face = enclosing.Map(static held => held.Face).IfNone(TextFace.Empty).Combine(Cascaded.Face);
+        TextPaint = enclosing.Map(static held => held.TextPaint).IfNone(TextPaint.Empty).Combine(Cascaded.TextPaint);
         Type = ((type || Cascaded.Type).Map(theme.Typed) || enclosing.Map(static held => held.Type)).IfNone(() => theme.Typed(TypeRole.Body));
-        Solid = Channel.Fill.Colors(Cascaded).Head;
-        HalfStroke = Strokes.IsEmpty ? 0f : this[StyleLength.Stroke] / 2f;
+        Solid = ContextColor.Fill.Colors(Cascaded).Head;
+        HalfStroke = Strokes.IsEmpty ? 0f : this[LengthProperty.Stroke] / 2f;
         FilterInputs = PaintInputs.Of(Filters.Map(static filter => filter.Inputs));
         BackdropInputs = PaintInputs.Of(Backdrop.Map(static held => held.Effects).IfNone([]).Map(static filter => filter.Inputs));
         PaintInputs inputs = PaintInputs.Of(Fills.Map(static fill => fill.Inputs)
             + [FilterInputs, BackdropInputs, new(Strokes.Exists(static stroke => stroke.Timed), Pointing: false, [])]);
         Inputs = inputs with { Timed = inputs.Timed && Motion == MotionLevel.Full };
-        StrokeOffset = role == StyleRole.FocusRing ? this[StyleLength.Gap] + HalfStroke : -HalfStroke;
+        StrokeOffset = role == StyleRole.FocusRing ? this[LengthProperty.Gap] + HalfStroke : -HalfStroke;
         Overhang = float.Max(Shadow.Outset(Shadows), Strokes.Map(stroke => {
             using SKPaint paint = new() {
-                Style = SKPaintStyle.Stroke, StrokeWidth = this[StyleLength.Stroke], StrokeCap = stroke.Cap, StrokeJoin = stroke.Join, StrokeMiter = stroke.MiterLimit,
+                Style = SKPaintStyle.Stroke, StrokeWidth = this[LengthProperty.Stroke], StrokeCap = stroke.Cap, StrokeJoin = stroke.Join, StrokeMiter = stroke.MiterLimit,
             };
             return stroke.Patterns.Add([]).Map(pattern => {
                 using SKPathEffect? effect = PathEffect.Compose(pattern, paint.StrokeWidth, clock: 0f).ValueUnsafe();
@@ -102,7 +104,7 @@ internal sealed record RoleStyle {
         => ReferenceEquals(this, other)
             || (other is not null && _hash == other._hash && ReferenceEquals(Role, other.Role)
                 && Faded == other.Faded && Motion == other.Motion && Accent == other.Accent && Opacity.CompareTo(other.Opacity) is 0
-                && Shown == other.Shown && States == other.States && Type == other.Type && Face == other.Face
+                && Shown == other.Shown && States == other.States && Type == other.Type && Face == other.Face && TextPaint == other.TextPaint
                 && Basis == other.Basis && Background == other.Background && Colors == other.Colors && Beneath == other.Beneath
                 && Solved == other.Solved && Enclosing == other.Enclosing);
 
@@ -113,7 +115,7 @@ internal sealed record RoleStyle {
 
     // --- [CHANNELS]
 
-    internal Seq<Material> Fills => Cascaded.Fills.IfNone([]);
+    internal Seq<Paint> Fills => Cascaded.Fills.IfNone([]);
     internal Seq<Stroke> Strokes => Cascaded.Strokes.IfNone([]);
     internal ColorValue Text => Cascaded.Text.IfNone(s_inherited);
     internal Seq<Shadow> Shadows => Cascaded.Shadows.IfNone([]);
@@ -127,24 +129,23 @@ internal sealed record RoleStyle {
     private ViewStyle Accessible(ViewStyle style)
         => Phase.Has(StyleState.LessTransparency) ? style with {
             Backdrop = style.Backdrop.Map(static Backdrop (_) => new Backdrop.Solid()),
-            Fills = style.Fills.Map(static fills => fills.Map(static Material (fill) => fill switch {
-                Material.Solid { Color: ColorValue.Fixed fixedColor } when (float)fixedColor.Alpha is > 0f && fixedColor.Color.Alpha.A is > 0d
-                    => new Material.Solid(fixedColor with { Alpha = Fraction.MaxValue, Color = fixedColor.Color.WithAlpha(1d) }),
-                Material.Solid { Color: ColorValue.Ground ground } when (float)ground.Alpha is > 0f => new Material.Solid(ground with { Alpha = Fraction.MaxValue }),
+            Fills = style.Fills.Map(static fills => fills.Map(static Paint (fill) => fill switch {
+                Paint.Solid { Color: ColorValue.Fixed fixedColor } when (float)fixedColor.Alpha is > 0f && fixedColor.Color.Alpha.A is > 0d
+                    => new Paint.Solid(fixedColor with { Alpha = Fraction.MaxValue, Color = fixedColor.Color.WithAlpha(1d) }),
+                Paint.Solid { Color: ColorValue.Ground ground } when (float)ground.Alpha is > 0f => new Paint.Solid(ground with { Alpha = Fraction.MaxValue }),
                 _ => fill,
             }).Strict()),
         } : style;
 
     // --- [LENGTHS]
 
-    internal float this[StyleLength length] => Resolved(length).IfNone(0f);
+    internal float this[LengthProperty length] => Resolved(length).IfNone(0f);
 
-    internal Option<float> Resolved(StyleLength length)
+    internal Option<float> Resolved(LengthProperty length)
         => (Lengths.Find(length)
-            || (length == StyleLength.Extent && Shape.Weighted ? Lengths.Find(StyleLength.Icon) || StyleLength.Icon.Default : None)
+            || (length == LengthProperty.Extent && Shape.Weighted ? Lengths.Find(LengthProperty.Icon) || LengthProperty.Icon.Default : None)
             || length.Default)
-            .Map(metric => Solved.Points(metric) * (Phase.Has(StyleState.Compact) && metric is Metric.Gaps or Metric.Controls or Metric.Icons
-                ? (float)Solved.Theme.Metrics.Compact : 1f));
+            .Map(stated => Solved.Points(Phase.Has(StyleState.Compact) ? stated.Scaled((float)Solved.Theme.Metrics.Compact) : stated));
 
     // --- [COLORS]
 
@@ -158,7 +159,7 @@ internal sealed record RoleStyle {
 
     private Option<(Unicolour Pigment, Lazy<SKColorF> Color)> Resolved(ColorValue value, Option<ColorValue> data)
         => s_inks.GetValue(this, static _ => new(capacity: 64)).GetOrAdd((value, data), static (input, style) =>
-            style.Pigment(input.Ink, input.Data, [], style.Shown).Map(pigment => (pigment, new Lazy<SKColorF>(() => pigment.Mapped(style.Solved.Theme.Palette.Gamut)))), this);
+            style.Pigment(input.Ink, input.Data, [], style.Shown).Map(pigment => (pigment, new Lazy<SKColorF>(() => pigment.Mapped(style.Solved.Theme.ColorScheme.Gamut)))), this);
 
     private Option<Unicolour> Pigment(ColorValue value, Option<ColorValue> data, Seq<ColorValue> path, Phase phase) {
         Seq<ColorValue> next = value.Cons(path);
@@ -166,24 +167,24 @@ internal sealed record RoleStyle {
             candidate => Pigment(candidate, data, next, phase),
             Context,
             over => over.Blend(Background.ToUnicolour(over.Configuration).WithAlpha(1d), BlendMode.Normal),
-            value is ColorValue.Current { Channel: var channel } && channel == Channel.Text ? Some(Beneath.Inked(Type.Ink)) : None);
+            value is ColorValue.Current { Of: var source } && source == ContextColor.Text ? Some(Beneath.Inked(Type.Ink)) : None);
 
         Option<Unicolour> Context(ColorValue source) => source switch {
             ColorValue.Ground => Some(Colors.Ground.WithAlpha(phase.Has(StyleState.LessTransparency) ? 1d : (float)Colors.Opacity)),
             ColorValue.Ink { Level: var level } => Some(Colors.Inked(level)),
             ColorValue.Fill { Tone: var tone } => Some(Colors.Fill(tone.IfNone(phase.Tone))),
-            ColorValue.Hue hue => Some(hue.Of.Resolved(Colors, Solved.Theme.Palette, Accent)),
-            ColorValue.Current current => CurrentColor(current.Channel, current.State, data, next, phase),
+            ColorValue.Hue hue => Some(hue.Of.Resolved(Colors, Solved.Theme.ColorScheme, Accent)),
+            ColorValue.Current current => CurrentColor(current.Of, current.State, data, next, phase),
             ColorValue.Data => data.Bind(color => Pigment(color, None, next, phase)),
             ColorValue.Fixed or ColorValue.Mixed or ColorValue.Contrasting or ColorValue.Relative => None,
         };
     }
 
-    private Option<Unicolour> CurrentColor(Channel channel, Option<StyleState> state, Option<ColorValue> data, Seq<ColorValue> path, Phase phase) {
+    private Option<Unicolour> CurrentColor(ContextColor source, Option<StyleState> state, Option<ColorValue> data, Seq<ColorValue> path, Phase phase) {
         Phase active = state.Fold(phase, static (held, mark) => held.With(mark));
-        return channel.Colors(active == Shown ? Cascaded : Accessible(Basis.For(active).Style))
+        return source.Colors(active == Shown ? Cascaded : Accessible(Basis.For(active).Style))
             .Choose(candidate => Pigment(candidate, data, path, active)).Head
-            || Enclosing.Filter(_ => channel == Channel.Text).Bind(enclosing => enclosing.CurrentColor(channel, state, data, [], enclosing.Shown));
+            || Enclosing.Filter(_ => source == ContextColor.Text).Bind(enclosing => enclosing.CurrentColor(source, state, data, [], enclosing.Shown));
     }
 }
 
@@ -211,13 +212,13 @@ internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet 
         => Entered(Some(role).Filter(named => named != Enclosing.Role), states, None, None, None, None).Enclosing;
 
     internal Cascade Entered(View node) {
-        Look look = node.Style;
-        StyleSheet sheet = Sheet.Combine(look.Rules);
+        ElementStyle style = node.Style;
+        StyleSheet sheet = Sheet.Combine(style.Rules);
         Cascade scope = ReferenceEquals(Sheet, sheet) ? this : this with { Sheet = sheet };
         Option<TypeRole> type = node.Case<View.Text>().Bind(static text => text.Role);
-        return look is { Role.IsNone: true, States.IsEmpty: true, Tint.IsNone: true, Motion.IsNone: true } && type.IsNone ? scope : scope.Entered(
-            look.Role, node.InheritsStates ? look.States.Union(Enclosing.States) : look.States,
-            look.Role.IsSome && node.AcceptsBackground ? Some(look.Opacity) : None, look.Tint, look.Motion, type);
+        return style is { Role.IsNone: true, States.IsEmpty: true, Tint.IsNone: true, Motion.IsNone: true } && type.IsNone ? scope : scope.Entered(
+            style.Role, node.InheritsStates ? style.States.Union(Enclosing.States) : style.States,
+            style.Role.IsSome && node.AcceptsBackground ? Some(style.Opacity) : None, style.Tint, style.Motion, type);
     }
 
     private Cascade Entered(Option<StyleRole> role, HashSet<StyleState> states, Option<Fraction> surface, Option<Angle> tint, Option<MotionLevel> motion, Option<TypeRole> type)
@@ -227,9 +228,9 @@ internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet 
             RoleStyle style = new(scope.Theme, own, scope.Colors, scope.Sheet, entry.Role.IfNone(scope.Enclosing.Role), entry.States, scope.Enclosing,
                 entry.Tint, entry.Motion, entry.Type, ground, entry.Role.IsSome);
             HashMap<StyleRole, ViewStyle> within = style.Cascaded.Within;
-            Configuration gamut = scope.Theme.Theme.Palette.Gamut;
+            Configuration gamut = scope.Theme.Theme.ColorScheme.Gamut;
             (PaneColors colors, SKColorF background) = entry.Surface.Filter(_ => style.Covers)
-                .Map(amount => Channel.Fill.Colors(style.Cascaded).Choose(style.Color).Map(pigment => pigment.WithAlpha(pigment.Alpha * (float)amount * style.Opacity).ToUnicolour(gamut)))
+                .Map(amount => ContextColor.Fill.Colors(style.Cascaded).Choose(style.Color).Map(pigment => pigment.WithAlpha(pigment.Alpha * (float)amount * style.Opacity).ToUnicolour(gamut)))
                 .IfNone([])
                 .Fold((scope.Colors, scope.Background), (under, fill)
                     => (under.Colors.On(fill), fill.Blend(under.Background.ToUnicolour(gamut), BlendMode.Normal).ToSKColorF()));

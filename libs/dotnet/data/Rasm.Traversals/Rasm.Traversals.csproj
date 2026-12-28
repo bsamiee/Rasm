@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Version>0.1.0</Version>
+        <Description>Stack-safe cancellable LanguageExt IO traversals, folds, and resource release combinators, running offsets and bounds of sorted spans, with QuikGraph components, cycles, layers, shortest paths, and bounded reachability</Description>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup>
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="QuikGraph" />
+    </ItemGroup>
+</Project>

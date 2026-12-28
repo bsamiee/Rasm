@@ -9,15 +9,16 @@ from typing import overload, TypeIs, Unpack
 import bpy
 from expression import Error, identity, Ok, Option, option, Some
 
-from rasm.datablocks.errors import attempt
-from rasm.datablocks.ids.blocks import copied_block, kept_block, retained
-from rasm.datablocks.operators import called, Setting
-from rasm.datablocks.rna.paths import struct_at
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.blocks import build_id, copy_id
+from rasm.datablocks.operators import call_operator, OperatorValue
+from rasm.datablocks.rna.structs import struct_at
 from rasm.datablocks.snapshots.restoration import temporary
 from rasm.materials.baking.passes import Bake, BakeOptions, Projection, ShaderField
 from rasm.materials.baking.routing import field_tree, group_outputs, route_signal
 from rasm.nodes.trees.editing import created, tree_of
 from rasm.records.faults import completed, Fault, Outcome, Reason
+from rasm.records.transactions import commit
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -60,7 +61,7 @@ def bake_maps(
     project = projection or Projection(sources=())
     cage = project.cage
     donors = tuple(obj for obj in dict.fromkeys(project.sources) if obj not in {receiver, cage})
-    properties: dict[str, Setting] = {
+    properties: dict[str, OperatorValue] = {
         "target": "IMAGE_TEXTURES",
         "save_mode": "INTERNAL",
         "uv_layer": uv_map,
@@ -92,9 +93,9 @@ def bake_maps(
             render = partial(_rendered, scene, receiver, properties, sampled.ok, tuple(received.ok.values()), ports)
             images = completed(_target_image(context, allocation, name, item, tiles).bind(partial(render, name, item)) for name, item in requests)
             state.close()
-            return retained(images, allocation)
+            return commit(images, allocation)
 
-    return attempt(receiver, run).bind(identity).map(lambda images: dict(zip((name for name, _ in requests), images, strict=True)) if named else images)
+    return bpy_call(receiver, run).bind(identity).map(lambda images: dict(zip((name for name, _ in requests), images, strict=True)) if named else images)
 
 
 def _is_named(passes: Iterable[Bake] | Mapping[str, Bake], /) -> TypeIs[Mapping[str, Bake]]:
@@ -108,8 +109,8 @@ def _mount_materials[T](
 
     @cache
     def copied(material: bpy.types.Material | None, /) -> Outcome[tuple[bpy.types.Material, T]]:
-        made = Ok(bpy.data.materials.new(objects[0].name)) if material is None else copied_block(material)
-        return kept_block(made, lambda block: tree_of(block).bind(describe).map(lambda value: (block, value)), Some(scope))
+        made = Ok(bpy.data.materials.new(objects[0].name)) if material is None else copy_id(material)
+        return build_id(made, lambda block: tree_of(block).bind(describe).map(lambda value: (block, value)), Some(scope))
 
     def mount(slot: bpy.types.MaterialSlot, /) -> Outcome[tuple[bpy.types.Material | None, T]]:
         original = slot.material
@@ -140,7 +141,7 @@ def _slots(scope: ExitStack, owner: bpy.types.Object, uv: int | None, /) -> Outc
     data = owner.data
     changes_shared_chart = isinstance(data, bpy.types.Mesh) and uv is not None and data.uv_layers.active_index != uv and (data.users > 1 or data.library is not None)
     if isinstance(data, bpy.types.Mesh | bpy.types.Curve | bpy.types.MetaBall) and (not owner.material_slots or changes_shared_chart):
-        return kept_block(copied_block(data), Ok, Some(scope)).map(assigned)
+        return build_id(copy_id(data), Ok, Some(scope)).map(assigned)
     return Ok(chart(data))
 
 
@@ -153,7 +154,9 @@ def _target_image(context: bpy.types.Context, scope: ExitStack, name: str, item:
     def tiled(image: bpy.types.Image, /) -> Outcome[bpy.types.Image]:
         first = image.tiles[0]
         with context.temp_override(edit_image=image):
-            added = completed(called(bpy.ops.image.tile_add, {"number": number, "width": width, "height": height, "float": True, "alpha": False}) for number in sorted(set(tiles) - {first.number}))
+            added = completed(
+                call_operator(bpy.ops.image.tile_add, {"number": number, "width": width, "height": height, "float": True, "alpha": False}) for number in sorted(set(tiles) - {first.number})
+            )
         if isinstance(added, Error):
             return added
         if first.number not in tiles:
@@ -161,13 +164,13 @@ def _target_image(context: bpy.types.Context, scope: ExitStack, name: str, item:
         image.tiles.active_index = 0
         return Ok(image)
 
-    return kept_block(Ok(bpy.data.images.new(name, width, height, float_buffer=True, is_data=item.is_data, tiled=bool(tiles))), tiled if tiles else Ok, Some(scope))
+    return build_id(Ok(bpy.data.images.new(name, width, height, float_buffer=True, is_data=item.is_data, tiled=bool(tiles))), tiled if tiles else Ok, Some(scope))
 
 
 def _rendered(
     scene: bpy.types.Scene,
     receiver: bpy.types.Object,
-    properties: Mapping[str, Setting],
+    properties: Mapping[str, OperatorValue],
     sampled: Mapping[bpy.types.Material | None, bpy.types.ShaderNodeTree],
     targets: tuple[tuple[bpy.types.ShaderNodeTree, bpy.types.ShaderNodeTexImage], ...],
     ports: Callable[[bpy.types.Material | None], Mapping[str | int, bpy.types.NodeSocket]],
@@ -177,7 +180,7 @@ def _rendered(
     /,
 ) -> Outcome[bpy.types.Image]:
     kind, source = item.kind, item.source
-    settings: dict[str, Setting | set[str] | Option[Setting]] = {
+    settings: dict[str, OperatorValue | set[str] | Option[OperatorValue]] = {
         **properties,
         **{f"normal_{axis}": value for axis, value in zip("rgb", item.normal_swizzle, strict=True)},
         **({"pass_filter": set(item.pass_filter)} if item.pass_filter is not None else {}),
@@ -207,7 +210,7 @@ def _rendered(
             node.image = image
             node.select = True
             tree.nodes.active = node
-        return called(bpy.ops.object.bake, settings, accept=frozenset({"FINISHED"})).map(lambda _: image)
+        return call_operator(bpy.ops.object.bake, settings, accept=frozenset({"FINISHED"})).map(lambda _: image)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 internal import Concurrency
 internal import CoreGraphics
 internal import EffectsLayout
+internal import Imaging
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import SwiftUI

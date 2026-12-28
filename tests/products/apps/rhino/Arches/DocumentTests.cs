@@ -1,18 +1,18 @@
 using Arches.Modeling;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Placement;
-using Arches.Modeling.Profiles;
+using Arches.Placement;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
+using Arches.Walls;
+using Rasm.Editing;
+using Rasm.Editing.Quantities;
 using Rasm.Geometry.Curves;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
 using Rasm.Storage.Documents;
 using Rhino;
 using Rhino.Collections;
@@ -119,7 +119,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
             from original in ArchObjects.Definition.Add(doc, pair)
             from copy in ArchObjects.Definition.Add(doc, pair)
             from selected in Calls.Accepted(() => doc.Objects.Select(original) && doc.Objects.Select(copy))
-            from store in Scopes.Acquired(Rasm.Skia.Editing.Store.Open(ArchState.Selected(doc, Some(copy)), RhinoQuantities.Of(doc)))
+            from store in Scopes.Acquired(Rasm.Editing.Store.Open(ArchState.Selected(doc, Some(copy)), RhinoQuantities.Of(doc)))
             from opening in store.Now
             let span = ArchParameters.Span.In(opening)
             from begun in span.Write(EditPhase.Begin, 4d)
@@ -142,7 +142,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
             from id in ArchObjects.Definition.Add(doc, arch)
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
             let prior = doc.GetUndoRecords().Select(static record => record.SerialNumber).ToArray()
-            from store in Scopes.Acquired(Rasm.Skia.Editing.Store.Open(ArchState.Selected(doc, Some(id)), RhinoQuantities.Of(doc)))
+            from store in Scopes.Acquired(Rasm.Editing.Store.Open(ArchState.Selected(doc, Some(id)), RhinoQuantities.Of(doc)))
             from opening in store.Now
             let crown = ArchParameters.Rise.In(opening)
             from begun in crown.Write(EditPhase.Begin, 3d)
@@ -178,7 +178,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
             from picked in Calls.Accepted(() => doc.Objects.Select(second) && doc.Objects.Select(first))
             let prior = doc.GetUndoRecords().Select(static record => record.SerialNumber).ToArray()
             let format = RhinoQuantities.Of(doc)
-            from store in Scopes.Acquired(Rasm.Skia.Editing.Store.Open(ArchState.Selected(doc, Some(first)), format))
+            from store in Scopes.Acquired(Rasm.Editing.Store.Open(ArchState.Selected(doc, Some(first)), format))
             from opening in store.Now
             let crown = ArchParameters.Rise.In(opening)
             from begun in crown.Write(EditPhase.Begin, 2d)

@@ -1,12 +1,8 @@
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Surfaces;
-using Rhino;
-using Rhino.Geometry.Intersect;
 using Rhino.Runtime;
-using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Intersections;
 
@@ -20,26 +16,26 @@ public sealed record ClosestPair(ClosestPoint OnSubject, ClosestPoint OnOther, d
     public Option<int> Candidate { get; init; }
 }
 
-public closed record Closest {
-    public sealed record ToPoint(Point3d Point) : Closest;
-    public sealed record ToAny(Seq<GeometryBase> Candidates) : Closest;
-    public sealed record ToMesh(Mesh Mesh) : Closest {
-        public bool Threaded { get; init; } = true;
-    }
+public readonly union ClosestTarget(Point3d, Mesh, Seq<GeometryBase>);
 
+public sealed record Closest(ClosestTarget To) {
     public Option<double> Within { get; init; }
+
+    public bool Threaded { get; init; } = true;
 
     // --- [PAIRS]
 
     public IO<Option<ClosestPair>> Run(GeometryBase subject)
-        => (this switch {
-            ToPoint held => Calls.OnGeometry([subject], IO.lift(() => Foot(subject, held.Point, Within)
-                .Map(foot => foot.Map(on => new ClosestPair(on, new ClosestPoint(held.Point, None, [], None), on.Point.DistanceTo(held.Point)))))),
-            ToAny held when subject is Curve curve => Calls.OnGeometry(held.Candidates.Add(curve), Paired(curve, held.Candidates)),
-            ToMesh held when subject is Mesh mesh => Calls.OnGeometry([mesh, held.Mesh], IO.lift(() => Native.Available
-                ? Measured(mesh, held.Mesh, held.Threaded)
-                : Fault.Of(RhinoReason.Unavailable, nameof(ToMesh)))),
-            ToAny or ToMesh => IO.fail<Option<ClosestPair>>(Fault.Of(RhinoReason.Mismatched, subject.ObjectType)),
+        => ((To, subject) switch {
+            (Point3d point, _) => Calls.OnGeometry([subject], IO.lift(() => Foot(subject, point, Within)
+                .Map(foot => foot.Map(on => new ClosestPair(on, new ClosestPoint(point, None, [], None), on.Point.DistanceTo(point)))))),
+            (Mesh other, Mesh mesh) => Calls.OnGeometry([mesh, other], IO.lift(() => Native.Available
+                ? Measured(mesh, other)
+                : Fault.Of(RhinoReason.Unavailable, nameof(Closest)))),
+            (Mesh other, Curve curve) => Calls.OnGeometry([curve, other], Paired(curve, [other])),
+            (Seq<GeometryBase> candidates, Curve curve) => Calls.OnGeometry(candidates.Add(curve), Paired(curve, candidates)),
+            (null, _) => IO.fail<Option<ClosestPair>>(Fault.Of(RhinoReason.Missing, nameof(To))),
+            _ => IO.fail<Option<ClosestPair>>(Fault.Of(RhinoReason.Mismatched, subject.ObjectType)),
         }).Bind(found => IO.lift(found.IsSome || Within.IsSome ? Fin.Succ(found) : Fault.Of(RhinoReason.Missing, subject.ObjectType)));
 
     private IO<Option<ClosestPair>> Paired(Curve curve, Seq<GeometryBase> candidates)
@@ -59,10 +55,10 @@ public closed record Closest {
            select found.Filter(pair => Within.ForAll(limit => pair.Distance <= limit));
 
     [SupportedOSPlatform("macos")]
-    private unsafe Fin<Option<ClosestPair>> Measured(Mesh first, Mesh second, bool threaded)
-        => Reach(Within).Bind(_ => Native.Value<rhino_mesh_proximity>((first.ObjectType, second.ObjectType), pair => ModelingNative.rhino_closest_points_read(
+    private unsafe Fin<Option<ClosestPair>> Measured(Mesh first, Mesh second)
+        => Reach(Within).Bind(_ => Native.Value<rhino_mesh_proximity>((first.ObjectType, second.ObjectType), pair => ModelingNative.rhino_meshes_closest_points_read(
                 (void*)Interop.NativeGeometryConstPointer(first), (void*)Interop.NativeGeometryConstPointer(second),
-                Conversions.Unset(Within.Filter(double.IsFinite)), threaded, pair), first, second).Found)
+                Conversions.Unset(Within.Filter(double.IsFinite)), Threaded, pair), first, second).Found)
             .Map(found => found.Map(pair => new ClosestPair(Located(first, pair.a), Located(second, pair.b), pair.a.point.DistanceTo(pair.b.point))));
 
     private static ClosestPoint Located(Mesh mesh, rhino_mesh_location at)
@@ -125,106 +121,4 @@ public closed record Closest {
         => within.Match(
             Some: static reach => Fault.Unless(reach > 0d, RhinoReason.OutOfRange, reach).Map(_ => double.IsPositiveInfinity(reach) ? 0d : reach),
             None: static () => 0d);
-}
-
-public closed record Interior {
-    public sealed record Solid : Interior {
-        public Brep Brep { get; }
-
-        private Solid(Brep brep) => Brep = brep;
-
-        [MethodShape]
-        public static Fin<Solid> Validated(Brep brep) => Fault.Unless(brep.IsSolid, RhinoReason.Invalid, brep.ObjectType).Map(_ => new Solid(brep));
-
-        public static IO<TResult> With<TResult>(SubD subd, SubDToBrepOptions options, Func<Solid, IO<TResult>> read)
-            => Calls.OnGeometry([subd], Scopes.Acquired(Calls.Of(() => subd.ToBrep(options))).Bind(static brep => IO.lift(Validated(brep))).Bind(read).Bracket());
-
-        public Fin<Seq<Interval>> Intervals(Tolerances tolerances, Line axis, Interval parameters) {
-            Line span = new(axis.PointAt(parameters.T0), axis.PointAt(parameters.T1));
-            using LineCurve? path = parameters is { IsValid: true, IsIncreasing: true } && span.IsValid
-                ? new LineCurve(span, parameters.T0, parameters.T1)
-                : null;
-            double absolute = tolerances.Absolute;
-            double minimum = absolute / axis.Length;
-            return path switch {
-                null => Fault.Of(RhinoReason.Invalid, (axis, parameters)),
-                _ when Intersection.CurveBrep(path, Brep, absolute, tolerances.Angle, out double[] knots)
-                    => toSeq(knots.Where(parameter => parameters.IncludesParameter(parameter))
-                        .Append(parameters.T0).Append(parameters.T1).Distinct().Order()
-                        .Window(2, static pair => new Interval(pair[0], pair[1]))
-                        .Where(piece => piece.Length > minimum && Brep.IsPointInside(axis.PointAt(piece.Mid), absolute, strictlyIn: true))).Strict(),
-                _ => Fault.Of(RhinoReason.Declined, (Brep.ObjectType, span)),
-            };
-        }
-    }
-
-    public sealed record Closed : Interior {
-        public Mesh Mesh { get; }
-
-        private Closed(Mesh mesh) => Mesh = mesh;
-
-        [MethodShape]
-        public static Fin<Closed> Validated(Mesh mesh)
-            => (mesh.IsClosed, mesh.IsManifold()) switch {
-                (true, true) => new Closed(mesh),
-                var state => Fault.Of(RhinoReason.Invalid, state),
-            };
-    }
-
-    public sealed record Planar : Interior {
-        public Curve Curve { get; }
-
-        public Plane Plane { get; }
-
-        private Planar(Curve curve, Plane plane) => (Curve, Plane) = (curve, plane);
-
-        [MethodShape]
-        public static Fin<Planar> Validated(Curve curve, Plane plane)
-            => (Fault.Unless(curve.IsClosed, RhinoReason.Invalid, curve.ObjectType), Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane))
-                .Apply((_, _) => new Planar(curve, plane)).As();
-    }
-
-    // --- [OWNERSHIP]
-
-    internal IO<Interior> Detached
-        => this switch {
-            Solid solid => DetachedFrom(solid.Brep, Solid.Validated),
-            Closed closed => DetachedFrom(closed.Mesh, Closed.Validated),
-            Planar planar => DetachedFrom(planar.Curve, curve => Planar.Validated(curve, planar.Plane)),
-        };
-
-    private IO<Interior> DetachedFrom<T, TInterior>(T geometry, Func<T, Fin<TInterior>> wrap) where T : GeometryBase where TInterior : Interior
-        => geometry.IsDocumentControlled
-            ? Scopes.Acquired(Calls.Copied(geometry)).Bind(copy => IO.lift(wrap(copy).Map(static Interior (held) => held)))
-            : IO.pure(this);
-
-    // --- [SIDES]
-
-    public Fin<PointContainment> Contains(Conditions conditions, Point3d point)
-        => Distance(conditions, point).Map(signed => double.Abs(signed) <= conditions.Tolerances.Absolute
-            ? PointContainment.Coincident
-            : signed < 0d ? PointContainment.Inside : PointContainment.Outside);
-
-    public Fin<double> Distance(Conditions conditions, Point3d point)
-        => this switch {
-            Solid solid => Spatial(conditions.Tolerances, point, solid.Brep, solid.Brep.IsPointInside),
-            Closed closed => Spatial(conditions.Tolerances, point, closed.Mesh, closed.Mesh.IsPointInside),
-            Planar planar => Closest.Distance(planar.Curve, planar.Plane.ClosestPoint(point)).Bind(reach => Signed(reach, conditions.Tolerances, point, within =>
-                planar.Curve.Contains(point, planar.Plane, within))),
-        };
-
-    private static Fin<double> Spatial(Tolerances tolerances, Point3d point, GeometryBase geometry, Func<Point3d, double, bool, bool> inside)
-        => Closest.Distance(geometry, point).Bind(reach => Signed(reach, tolerances, point, within =>
-            inside(point, within, true) ? PointContainment.Inside : PointContainment.Outside));
-
-    private static Fin<double> Signed(double reach, Tolerances tolerances, Point3d point, Func<double, PointContainment> side)
-        => reach switch {
-            <= RhinoMath.ZeroTolerance => 0d,
-            _ => side(Math.Min(tolerances.Absolute, reach / 2d)) switch {
-                PointContainment.Inside => -reach,
-                PointContainment.Outside => reach,
-                PointContainment.Coincident => 0d,
-                PointContainment.Unset => Fault.Of(RhinoReason.Declined, point),
-            },
-        };
 }

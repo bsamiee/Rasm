@@ -3,20 +3,20 @@ using Darkroom.Looks;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using NodaTime.Text;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Content;
-using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
 using Rasm.Traversals;
+using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
-using Rhino;
 
 namespace Darkroom.Queue;
 
@@ -27,9 +27,9 @@ internal static class QueueCommands {
         public Option<RunAct> Act { get; init; }
     }
 
-    public static CommandDefinition Queue { get; } = new("DarkroomQueue", new CommandInput.Document(static run => Queued(run.Document)));
+    public static CommandDefinition Queue { get; } = new("DarkroomQueue", static run => Queued(run.Document));
 
-    public static CommandDefinition RenderJob { get; } = new("DarkroomRenderJob", new CommandInput.Document(QueueRun.Job));
+    public static CommandDefinition RenderJob { get; } = new("DarkroomRenderJob", QueueRun.Job);
 
     public static Seq<CommandDefinition> All { get; } = [Queue, RenderJob];
 
@@ -42,10 +42,7 @@ internal static class QueueCommands {
            from quality in RenderQuality.Of(doc)
            from environments in Contents.Rows(doc, RenderContentKind.Environment)
            from act in new Stages<Menu, RunAct>(menu, static _ =>
-                   Prompt.Of(DarkroomWords.Write(LocalText.Culture, "Queue.Prompt"), new ValueRequest<Unit>(new Domain<Unit>.Any()),
-                       static _ => IO.fail<StageStep<Menu, RunAct>>(Errors.Cancelled)) with {
-                       Accepts = new() { Nothing = Some(new NothingEntry<StageStep<Menu, RunAct>>(None, IO.fail<StageStep<Menu, RunAct>>(Errors.Cancelled))) },
-                   }) {
+                   Prompt.Choose(Wording.Write(LocalText.Culture, "Queue.Prompt"), IO.fail<StageStep<Menu, RunAct>>(Errors.Cancelled))) {
                Properties = [
                    Property.Of(static (Menu menu) => menu.Draft.Label,
                        static (menu, label) => menu with { Draft = menu.Draft with { Name = Conversions.Present(label) } }) with {
@@ -81,7 +78,7 @@ internal static class QueueCommands {
         => IO.lift(commit.Change(menu)).Bind(next => next.Act.Match(
                Some: static act => IO.pure<StageStep<Menu, RunAct>>(new StageStep<Menu, RunAct>.Done(act)),
                None: () => when(next.Queue.Entries != menu.Queue.Entries,
-                       RenderQueue.Of(doc).Write(new Commit<RenderQueue>(DarkroomWords.Undo(menu.Queue, next.Queue, None, nameof(RenderQueue)), queue =>
+                       RenderQueue.Of(doc).Write(new Commit<RenderQueue>(Wording.Undo(menu.Queue, next.Queue, None, nameof(RenderQueue)), queue =>
                            Fault.Unless(queue.Entries == menu.Queue.Entries, RhinoReason.Mismatched, nameof(RenderQueue))
                                .Map(_ => queue with { Entries = next.Queue.Entries })))).As()
                    >> Refreshed(doc, next.Draft)));
@@ -131,7 +128,7 @@ internal static class QueueCommands {
             .. Enum.GetValues<AnimationProperties.CaptureTypes>().Where(static kind => kind is not AnimationProperties.CaptureTypes.None)
                 .Select(kind => Row.Run<Menu>(kind.ToString(), menu => RenderQueue.AddedAnimation(doc, kind, menu.Draft).Map(unit))),
             Row.Run<Menu>("Preflight", menu => QueueChecks.Preflight(doc, menu.Queue).Bind(found =>
-                found.Found.IsEmpty ? CommandRun.Tell(DarkroomWords.Write(LocalText.Culture, "Night.RenderCount", ("count", menu.Queue.Entries.Count(static entry => entry.Active))))
+                found.Found.IsEmpty ? CommandRun.Tell(Wording.Write(LocalText.Culture, "Night.RenderCount", ("count", menu.Queue.Entries.Count(static entry => entry.Active))))
                     : found.Found.IterM(static finding => CommandRun.Tell(finding.Reason.Message)))),
             Row.Change<Menu>(nameof(RunAct.Now), static menu => menu with { Act = Some<RunAct>(new RunAct.Now(menu.Draft)) }),
             Row.Choose<Menu, QueueTarget>(nameof(RunAct.Start), static menu => QueueTarget.All(menu.Queue.Output),
@@ -157,9 +154,9 @@ internal static class QueueCommands {
     private static Command<Menu> EntryCommand(string name, Func<Menu, QueuedRender, Menu> edit)
         => Row.Choose<Menu, QueuedRender>(name, static menu => menu.Queue.Entries, (menu, entry) => edit(menu, entry)) with { Face = static (_, entry) => new(EntryTitle(entry)) };
 
-    private static string EntryTitle(QueuedRender entry) => entry.Active ? entry.Label : DarkroomWords.Write(LocalText.Culture, "Views.Disabled", ("view", entry.Label));
+    private static string EntryTitle(QueuedRender entry) => entry.Active ? entry.Label : Wording.Write(LocalText.Culture, "Views.Disabled", ("view", entry.Label));
 
     private static IO<Unit> Shown(RenderQueue queue)
-        => IO.lift(() => queue.Entries.ToIterable().Iter((entry, index) => RhinoApp.WriteLine(DarkroomWords.Write(LocalText.Culture, "Views.Listed",
+        => IO.lift(() => queue.Entries.ToIterable().Iter((entry, index) => RhinoApp.WriteLine(Wording.Write(LocalText.Culture, "Views.Listed",
             ("index", index + 1), ("view", EntryTitle(entry)))))).OnMainThread;
 }

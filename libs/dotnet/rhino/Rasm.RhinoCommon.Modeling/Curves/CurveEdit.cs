@@ -1,11 +1,11 @@
 using System.ComponentModel.DataAnnotations;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Placement;
-using Rasm.Skia.Editing.Properties;
 using Rhino;
 using Rhino.Runtime;
 using SuperLinq;
@@ -14,30 +14,44 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly union CurveReach(double, Point3d, Seq<GeometryBase>, Interval, Surface);
+public readonly union CurveExtension(double, Point3d, Seq<GeometryBase>, Surface);
+
+[SmartEnum]
+public sealed partial class CurveCleanup {
+    public static readonly CurveCleanup Repair = new(static (curve, tolerance) => Calls.Accepted(() => curve.Repair(tolerance)));
+    public static readonly CurveCleanup MakeClosed = new(static (curve, tolerance) => Calls.Accepted(() => curve.MakeClosed(tolerance)));
+    public static readonly CurveCleanup CloseGaps = new(static (curve, _) => curve is PolyCurve polycurve
+        ? IO.lift(polycurve.CloseGaps).Map(static _ => unit)
+        : IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, curve.ObjectType)));
+    public static readonly CurveCleanup RemoveShortSegments = new(static (curve, tolerance) => IO.lift(() => curve.RemoveShortSegments(tolerance)).Map(static _ => unit));
+    public static readonly CurveCleanup CombineShortSegments = new(static (curve, tolerance) => IO.lift(() => curve.CombineShortSegments(tolerance)).Map(static _ => unit));
+
+    [UseDelegateFromConstructor]
+    internal partial IO<Unit> Applied(Curve curve, double tolerance);
+
+    public static implicit operator CurveEdit(CurveCleanup cleanup) => new CurveEdit.Clean(cleanup);
+}
 
 public closed record CurveEdit : GeometryEdit<Curve> {
-    public sealed record Extend(CurveEnd End, CurveReach Reach) : CurveEdit {
+    public sealed record Extend(CurveEnd End, CurveExtension To) : CurveEdit {
         public CurveExtensionStyle Style { get; init; } = CurveExtensionStyle.Smooth;
     }
 
-    public sealed record Shorten(CurveEnd End, double Length) : CurveEdit;
-
-    public sealed record TrimTo(Interval Domain) : CurveEdit;
+    public sealed record Cover(Interval Domain) : CurveEdit;
 
     public sealed record Reparameterize(Interval Domain) : CurveEdit;
 
-    public sealed record MoveEnd(CurveEnd End, Point3d To) : CurveEdit;
+    public sealed record SetEnd(CurveEnd End, Point3d At) : CurveEdit {
+        public Option<Vector3d> Tangent { get; init; }
+
+        public Option<Vector3d> Curvature { get; init; }
+    }
 
     public sealed record Reverse : CurveEdit;
 
     public sealed record Seam(double At) : CurveEdit;
 
-    public sealed record Repair : CurveEdit;
-
-    public sealed record Close : CurveEdit;
-
-    public sealed record CloseGaps : CurveEdit;
+    public sealed record Clean(CurveCleanup Cleanup) : CurveEdit;
 
     public sealed record Periodic : CurveEdit {
         public bool Smoothed { get; init; } = true;
@@ -107,10 +121,6 @@ public closed record CurveEdit : GeometryEdit<Curve> {
 
     public sealed record Polygonized : CurveEdit;
 
-    public sealed record RemoveShort : CurveEdit;
-
-    public sealed record CombineShort : CurveEdit;
-
     public sealed record FilletCorners(double Radius) : CurveEdit;
 
     public sealed record ChamferCorners(double Before, double After) : CurveEdit;
@@ -131,10 +141,6 @@ public closed record CurveEdit : GeometryEdit<Curve> {
 
     public sealed record ControlPoints(params Seq<(int At, ControlChange Change)> Changes) : CurveEdit;
 
-    public sealed record EndCondition(CurveEnd End, NurbsCurve.NurbsCurveEndConditionType Continuity, Point3d Point, Vector3d Tangent) : CurveEdit {
-        public Option<Vector3d> Curvature { get; init; }
-    }
-
     public sealed record Flatten(Plane Plane) : CurveEdit;
 
     public sealed record Mirrored(Plane Mirror) : CurveEdit;
@@ -147,37 +153,35 @@ public closed record CurveEdit : GeometryEdit<Curve> {
 
     public override unsafe Step<Curve> Stepped(Conditions conditions)
         => this switch {
-            Extend { End: var end, Reach: double length, Style: var style } => Modified(curve => curve.Extend(end, length, style)),
-            Extend { End: var end, Reach: Point3d at, Style: var style } => Modified(curve => curve.Extend(end, style, at)),
-            Extend { End: var end, Reach: Seq<GeometryBase> geometry, Style: var style } => Modified(curve => curve.Extend(end, style, geometry), geometry),
-            Extend { Reach: Interval to } => Modified(curve => curve.Extend(to)),
-            Extend { End: var end, Reach: Surface surface } => Modified(
+            Extend { End: var end, To: double length } when length < 0d => Modified(curve => curve.Trim(end, -length)),
+            Extend { End: var end, To: double length, Style: var style } => Modified(curve => curve.Extend(end, length, style)),
+            Extend { End: var end, To: Point3d at, Style: var style } => Modified(curve => curve.Extend(end, style, at)),
+            Extend { End: var end, To: Seq<GeometryBase> geometry, Style: var style } => Modified(curve => curve.Extend(end, style, geometry), geometry),
+            Extend { End: var end, To: Surface surface } => Modified(
                 curve => surface is BrepFace face ? curve.ExtendOnSurface(end, face) : curve.ExtendOnSurface(end, surface), [surface]),
-            Extend { Reach: null } => Step.Then<Curve>(static _ => IO.fail<Curve>(Fault.Of(RhinoReason.Missing, nameof(CurveReach)))),
-            Shorten { End: var end and (CurveEnd.Start or CurveEnd.End), Length: var length } => Modified(curve => curve.Trim(end, length)),
-            MoveEnd { End: CurveEnd.Start, To: var to } => Step.Of<Curve>(curve => curve.SetStartPoint(to)),
-            MoveEnd { End: CurveEnd.End, To: var to } => Step.Of<Curve>(curve => curve.SetEndPoint(to)),
+            Extend { To: null } => Step.Then<Curve>(static _ => IO.fail<Curve>(Fault.Of(RhinoReason.Missing, nameof(CurveExtension)))),
+            Cover { Domain: { IsIncreasing: true } domain } => Step.Then<Curve>(curve => Interval.FromUnion(curve.Domain, domain) is var reach && reach != curve.Domain
+                ? Scopes.Transfer(Calls.Of(() => curve.Extend(reach)), extended => (reach == domain ? IO.pure(unit) : Calls.Accepted(() => extended.TrimInterval(domain))).Map(_ => extended))
+                : Calls.Accepted(() => curve.TrimInterval(domain)).Map(_ => curve)),
+            Cover { Domain: var domain } => Modified(curve => curve.Trim(domain)),
+            SetEnd { End: CurveEnd.Start, At: var at, Tangent.IsNone: true, Curvature.IsNone: true } => Step.Of<Curve>(curve => curve.SetStartPoint(at)),
+            SetEnd { End: CurveEnd.End, At: var at, Tangent.IsNone: true, Curvature.IsNone: true } => Step.Of<Curve>(curve => curve.SetEndPoint(at)),
             Simplify { Options: var options, End: CurveEnd.Both } =>
                 Modified(curve => curve.Simplify(options, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
             Simplify { Options: var options, End: var end and (CurveEnd.Start or CurveEnd.End) } =>
                 Modified(curve => curve.SimplifyEnd(end, options, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
-            EndCondition { End: var end and (CurveEnd.Start or CurveEnd.End), Continuity: var continuity, Point: var point, Tangent: var tangent, Curvature: var curvature } =>
-                Step.Then<Curve>(curve => curve.Nurbs.Bind(nurbs => Calls.Accepted(() => (curvature.Match(
-                    Some: bend => nurbs.SetEndCondition(end is CurveEnd.End, continuity, point, tangent, bend),
-                    None: () => nurbs.SetEndCondition(end is CurveEnd.End, continuity, point, tangent)), (Curve)nurbs))).BracketFail()),
-            Shorten or MoveEnd or Simplify or EndCondition => Step.Then<Curve>(_ => IO.fail<Curve>(Fault.Of(RhinoReason.OutOfRange, this))),
-            TrimTo { Domain: var domain } => domain.IsIncreasing
-                ? Step.Of<Curve>(curve => curve.TrimInterval(domain))
-                : Modified(curve => curve.Trim(domain)),
+            SetEnd { End: var end and (CurveEnd.Start or CurveEnd.End), At: var at, Tangent: var tangent, Curvature: var curvature } =>
+                Step.Then<Curve>(curve => curve.Nurbs.Bind(nurbs => Calls.Accepted(() => (nurbs.SetEndCondition(
+                    end is CurveEnd.End,
+                    curvature.IsSome ? NurbsCurve.NurbsCurveEndConditionType.Curvature : NurbsCurve.NurbsCurveEndConditionType.Tangency,
+                    at,
+                    tangent.IfNone(() => end is CurveEnd.End ? nurbs.TangentAtEnd : nurbs.TangentAtStart),
+                    curvature.IfNone(Vector3d.Unset)), (Curve)nurbs))).BracketFail()),
+            Simplify or SetEnd => Step.Then<Curve>(_ => IO.fail<Curve>(Fault.Of(RhinoReason.OutOfRange, this))),
             Reparameterize { Domain: var domain } => Step.Of<Curve>(curve => (curve.Domain = domain) == curve.Domain),
             Reverse => Step.Of<Curve>(static curve => curve.Reverse()),
             Seam { At: var at } => Step.Of<Curve>(curve => curve.ChangeClosedCurveSeam(at)),
-            Repair => Step.Of<Curve>(curve => curve.Repair(conditions.Tolerances.Absolute)),
-            Close => Step.Of<Curve>(curve => curve.MakeClosed(conditions.Tolerances.Absolute)),
-            CloseGaps => Step.Then<Curve>(static curve => curve switch {
-                PolyCurve polycurve => IO.lift(polycurve.CloseGaps).Map(_ => curve),
-                _ => IO.fail<Curve>(Fault.Of(RhinoReason.Mismatched, curve.ObjectType)),
-            }),
+            Clean { Cleanup: var cleanup } => Step.Write<Curve>(curve => cleanup.Applied(curve, conditions.Tolerances.Absolute)),
             Periodic { Smoothed: var smoothed } => Modified(curve => Curve.CreatePeriodicCurve(curve, smoothed)),
             Rebuild rebuild => Step.Then<Curve>(curve => IO.lift(Fault.Unless(KnotChange.Fits(rebuild.Degree, rebuild.Points), RhinoReason.OutOfRange, rebuild))
                 .Bind(_ => Calls.Of<Curve>(() => curve.Rebuild(rebuild.Points, rebuild.Degree, rebuild.PreserveTangents)))),
@@ -190,8 +194,6 @@ public closed record CurveEdit : GeometryEdit<Curve> {
             ArcsAndLines { Lengths: var lengths } =>
                 Modified(curve => curve.ToArcsAndLines(conditions.Tolerances.Absolute, conditions.Tolerances.Angle, lengths.T0, lengths.T1)),
             Polygonized => Fitted(conditions.Tolerances, rhino_fit_kind.polyline, static curve => curve.Nurbs),
-            RemoveShort => Step.Then<Curve>(curve => IO.lift(() => curve.RemoveShortSegments(conditions.Tolerances.Absolute)).Map(_ => curve)),
-            CombineShort => Step.Then<Curve>(curve => IO.lift(() => curve.CombineShortSegments(conditions.Tolerances.Absolute)).Map(_ => curve)),
             RevisionCloud cloud => Step.Then<Curve>(curve => IO.lift(Fault.Unless(cloud.Angle is >= double.Pi / 2d and <= double.Pi
                     && cloud.Arcs.ForAll(static count => count >= 0), RhinoReason.OutOfRange, cloud))
                 .Bind(_ => Calls.Of(() => Curve.CreateRevisionCloud(curve, cloud.Arcs.IfNone(0), cloud.Angle, cloud.Flip)))),
@@ -250,11 +252,8 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                  select only).Bracket()),
             Symmetric { Symmetry: var symmetry }
                 => Step.Then<Curve>(curve => curve.Nurbs.Bind(nurbs => IO.lift(() => Native.Geometry<Curve>(this, made => {
-                    rhino_curve_edit edit = new() {
-                        kind = rhino_curve_edit_kind.symmetrize,
-                        data = new() { symmetrize = symmetry.Lowered(conditions.Tolerances.Absolute) },
-                    };
-                    return ModelingNative.rhino_curve_edit_apply((void*)Interop.NativeGeometryConstPointer(nurbs), &edit, (void**)made);
+                    rhino_curve_symmetry stated = symmetry.Lowered(conditions.Tolerances.Absolute);
+                    return ModelingNative.rhino_curve_symmetrize((void*)Interop.NativeGeometryConstPointer(nurbs), &stated, (void**)made);
                 }, nurbs))).Bracket()),
             Involute { Start: var start } => Step.Then<Curve>(curve =>
                 from at in IO.lift(Conversions.Within(curve.Domain, start))
@@ -266,13 +265,13 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                     .IfFail(Point3d.Unset), Joined(curve.Domain, Seq(at)))
                 select (Curve)traced),
             Evolute => Step.Then<Curve>(curve =>
-                from inflections in IO.lift(new Spacing.Inflections().On(conditions.Tolerances, curve))
+                from inflections in IO.lift(new Spacing.At(CurveFeature.Inflections).On(conditions.Tolerances, curve))
                 from smooth in IO.lift(Fault.Unless(inflections.IsEmpty, RhinoReason.Invalid, inflections.Count))
                 from bent in IO.lift(Calls.Each(toSeq(Enumerable.Range(0, curve.SpanCount).Select(curve.SpanDomain)), (span, index) =>
                     Spacing.Measured(curve, span.T0, span.T1).Bind(length =>
                         Fault.Unless(Seq(0.25, 0.5, 0.75).ForAll(share
                             => curve.CurvatureAt(span.ParameterAt(share)).Length * length > RhinoMath.ZeroTolerance), RhinoReason.Invalid, span, index))))
-                from maxima in IO.lift(new Spacing.CurvatureMaxima().On(conditions.Tolerances, curve))
+                from maxima in IO.lift(new Spacing.At(CurveFeature.CurvatureMaxima).On(conditions.Tolerances, curve))
                 from breaks in IO.lift(new Spacing.Discontinuities(Continuity.G2_continuous).On(conditions.Tolerances, curve))
                 from traced in CurveForm.Traced(conditions,
                     t => curve.CurvatureAt(t) is { IsValid: true, SquareLength: > 0d } curvature ? curve.PointAt(t) + curvature / curvature.SquareLength : Point3d.Unset,

@@ -1,147 +1,84 @@
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Threading.Channels;
-using BenchmarkDotNet.Diagnosers;
-using BenchmarkDotNet.Running;
 
 namespace Rasm.Benchmarking;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal readonly record struct Completion(double GpuSeconds, double ScheduleSeconds);
-
-internal sealed class MetalGpuCollector : CaseDiagnoser, IDisposable {
-    private static readonly Atom<Option<MetalGpuCollector>> s_active = Atom(Option<MetalGpuCollector>.None);
-
-    internal MetalGpuCollector() : base(nameof(MetalGpuDiagnoser)) {
-        Buffers = new CommandBuffers();
-        try {
-            _ = s_active.Swap(held => held.IsNone ? Some(this) : throw new InvalidOperationException("A Metal benchmark session is already collecting GPU measurements."));
-        } catch {
-            Buffers.Dispose();
-            throw;
-        }
-    }
-
-    internal CommandBuffers Buffers { get; }
-
-    internal static CommandBuffers Active
-        => s_active.Value.Map(static collector => collector.Buffers)
-            .IfNone(static () => throw new InvalidOperationException("No Metal benchmark session is collecting GPU measurements."));
-
-    internal static void Expect(int count) => _ = s_active.Value.Iter(active => active.Buffers.Expect(count));
-
-    public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase) => new(typeof(MetalGpuHandler), serializedConfig: null);
-
-    public void Dispose() {
-        try {
-            Buffers.Dispose();
-        } finally {
-            _ = s_active.Swap(held => held.Filter(active => !ReferenceEquals(active, this)));
-        }
-    }
-}
-
 [EditorBrowsable(EditorBrowsableState.Never)]
-public sealed class MetalGpuHandler : IterationHandler {
-    private readonly CommandBuffers _buffers = MetalGpuCollector.Active;
-    private (long Expected, long Failures) _base;
+public sealed class MetalGpuHandler : IterationHandler<long> {
+    private (long Expected, long Failures) _start;
 
-    private protected override IIterationRecorder Open(string? serializedConfig)
-        => new IterationRecorder<long>(() => _buffers.Expected, ClosedAsync, OpenedAsync);
-
-    private async ValueTask OpenedAsync(CancellationToken cancellationToken) {
-        (long expected, long failures, _) = await _buffers.DrainedAsync(cancellationToken).ConfigureAwait(false);
-        _base = (expected, failures);
+    private protected override async ValueTask OpenAsync(CancellationToken cancellationToken) {
+        _ = await MetalGpuDiagnoser.CompletedAsync(cancellationToken).ConfigureAwait(false);
+        _start = (MetalGpuDiagnoser.Expected, MetalGpuDiagnoser.Failures);
     }
 
-    private async ValueTask<CaseReading> ClosedAsync(Seq<(long Start, long Stop, long Operations)> windows, CancellationToken cancellationToken) {
-        (long expected, long failures, Seq<Completion> completions) = await _buffers.DrainedAsync(cancellationToken).ConfigureAwait(false);
-        DigestValidator.RequireEqual("Completed command buffers during the actual stage", expected - _base.Expected, completions.Count);
-        return (failures - _base.Failures, windows.Count(static window => window.Stop <= window.Start)) switch {
-            ( > 0L and var failed, _) => throw new InvalidDataException(
-                string.Create(CultureInfo.InvariantCulture, $"{failed} Metal command buffers failed during the actual stage.")),
-            (_, var idle) when idle == windows.Count => new CaseReading(),
-            (_, > 0) => throw new InvalidDataException("An actual iteration committed no command buffer it reported through ExpectCommandBuffers, while others did."),
-            _ => new CaseReading()
-                .Sampled("gpu_ns", Windowed(windows, completions, static completion => completion.GpuSeconds))
-                .Sampled("schedule_ns", Windowed(windows, completions, static completion => completion.ScheduleSeconds)),
-        };
-    }
+    private protected override long Mark() => MetalGpuDiagnoser.Expected;
 
-    private Seq<double> Windowed(Seq<(long Start, long Stop, long Operations)> windows, Seq<Completion> completions, Func<Completion, double> seconds)
-        => windows.Map(window => completions.Skip((int)(window.Start - _base.Expected)).Take((int)(window.Stop - window.Start)).Sum(seconds) * 1e9d / window.Operations);
-}
-
-internal sealed class CommandBuffers : IDisposable {
-    private readonly MeterListener _listener;
-    private readonly ThreadLocal<Option<double>> _gpuSeconds = new(static () => None);
-    private readonly Channel<Fin<Completion>> _completions = Channel.CreateUnbounded<Fin<Completion>>(new UnboundedChannelOptions { SingleReader = true });
-
-    private long _expected;
-    private long _taken;
-    private long _failures;
-
-    internal CommandBuffers() {
-        _listener = new MeterListener {
-            InstrumentPublished = (instrument, listener) => {
-                Delegate? record = instrument switch {
-                    Histogram<double> when instrument.Name.EndsWith(".gpu.duration", StringComparison.OrdinalIgnoreCase) =>
-                        (Action<double>)(seconds => _gpuSeconds.Value = seconds),
-                    Histogram<double> when instrument.Name.EndsWith(".schedule.duration", StringComparison.OrdinalIgnoreCase) =>
-                        RecordSchedule,
-                    Counter<long> when instrument.Name.EndsWith(".gpu.failures", StringComparison.OrdinalIgnoreCase) =>
-                        (Action<long>)(count => Interlocked.Add(ref _failures, count)),
-                    _ => null,
-                };
-                _ = Optional(record).Iter(callback => listener.EnableMeasurementEvents(instrument, callback));
+    private protected override async ValueTask<CaseReading> ReadAsync(ImmutableArray<(long Start, long Stop, long Operations)> iterations, CancellationToken cancellationToken) {
+        ImmutableArray<(double Gpu, double Schedule)> buffers = await MetalGpuDiagnoser.CompletedAsync(cancellationToken).ConfigureAwait(false);
+        return (buffers.Length, MetalGpuDiagnoser.Failures - _start.Failures) switch {
+            (_, > 0L and var failed) => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"{failed} Metal command buffers failed during the measured iterations.")),
+            (0, _) => new CaseReading(),
+            _ => new CaseReading {
+                Series = ImmutableSortedDictionary<string, ImmutableArray<double>>.Empty
+                    .Add("gpu_ns", Spent(static buffer => buffer.Gpu))
+                    .Add("schedule_ns", Spent(static buffer => buffer.Schedule)),
             },
         };
-        _listener.SetMeasurementEventCallback<double>(static (_, value, _, state) => (state as Action<double>)?.Invoke(value));
-        _listener.SetMeasurementEventCallback<long>(static (_, value, _, state) => (state as Action<long>)?.Invoke(value));
-        _listener.Start();
-    }
 
-    internal long Expected => Interlocked.Read(ref _expected);
-
-    internal void Expect(int count) {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
-        _ = Interlocked.Add(ref _expected, count);
-    }
-
-    internal async ValueTask<(long Expected, long Failures, Seq<Completion> Completions)> DrainedAsync(CancellationToken cancellationToken) {
-        long target = Expected;
-        Fin<Completion>[] taken = await PendingAsync().ToArrayAsync(cancellationToken).ConfigureAwait(false);
-        return (target, Interlocked.Read(ref _failures), toSeq(taken).Traverse(identity).As().ThrowIfFail());
-
-        async IAsyncEnumerable<Fin<Completion>> PendingAsync() {
-            while (_taken < target || _completions.Reader.TryPeek(out _)) {
-                Fin<Completion> completion = await _completions.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-                _taken++;
-                yield return completion;
-            }
-        }
-    }
-
-    public void Dispose() {
-        _listener.Dispose();
-        _ = _completions.Writer.TryComplete();
-        _gpuSeconds.Dispose();
-    }
-
-    private void RecordSchedule(double seconds) {
-        Option<double> gpu = _gpuSeconds.Value;
-        _gpuSeconds.Value = None;
-        Fin<Completion> completion = gpu.Map(gpuSeconds => new Completion(gpuSeconds, seconds))
-            .ToFin(Error.New("Metal schedule duration arrived without a preceding GPU duration on the same thread."));
-        _ = _completions.Writer.TryWrite(completion);
+        ImmutableArray<double> Spent(Func<(double Gpu, double Schedule), double> seconds)
+            => [.. iterations.Select(iteration => buffers.Slice((int)(iteration.Start - _start.Expected), (int)(iteration.Stop - iteration.Start)).Sum(seconds) * 1e9d / iteration.Operations)];
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class MetalGpuDiagnoser {
-    public static void ExpectCommandBuffers(int count = 1) => MetalGpuCollector.Expect(count);
+    private const string GpuDuration = "metal.gpu.duration";
+    private const string ScheduleDuration = "metal.schedule.duration";
+
+    private static readonly Channel<(double Gpu, double Schedule)> s_completed = Channel.CreateUnbounded<(double Gpu, double Schedule)>();
+    private static long s_expected;
+    private static long s_failures;
+    private static long s_taken;
+
+    [ThreadStatic]
+    private static double s_gpuSeconds;
+
+    internal static long Expected => Interlocked.Read(ref s_expected);
+
+    internal static long Failures => Interlocked.Read(ref s_failures);
+
+    public static void ExpectCommandBuffers(int count = 1) => _ = Interlocked.Add(ref s_expected, count);
+
+    internal static MeterListener Listen() {
+        MeterListener listener = new() {
+            InstrumentPublished = static (instrument, owner) => {
+                if (instrument.Name is GpuDuration or ScheduleDuration or "metal.gpu.failures")
+                    owner.EnableMeasurementEvents(instrument);
+            },
+        };
+        listener.SetMeasurementEventCallback<long>(static (_, count, _, _) => Interlocked.Add(ref s_failures, count));
+        listener.SetMeasurementEventCallback<double>(static (instrument, seconds, _, _) => {
+            bool scheduled = instrument.Name is ScheduleDuration;
+            _ = scheduled && s_completed.Writer.TryWrite((s_gpuSeconds, seconds));
+            s_gpuSeconds = scheduled ? 0d : seconds;
+        });
+        listener.Start();
+        return listener;
+    }
+
+    internal static async ValueTask<ImmutableArray<(double Gpu, double Schedule)>> CompletedAsync(CancellationToken cancellationToken) {
+        long expected = Expected;
+        (double Gpu, double Schedule)[] buffers = await s_completed.Reader.ReadAllAsync(cancellationToken).Take((int)(expected - s_taken)).ToArrayAsync(cancellationToken)
+            .AsTask().WaitAsync(TimeSpan.FromSeconds(8), cancellationToken).ConfigureAwait(false);
+        s_taken = expected;
+        return s_completed.Reader.Count is 0
+            ? [.. buffers]
+            : throw new InvalidDataException($"More Metal command buffers completed than the benchmark stated through {nameof(ExpectCommandBuffers)}.");
+    }
 }

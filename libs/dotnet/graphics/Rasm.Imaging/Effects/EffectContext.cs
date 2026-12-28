@@ -2,15 +2,14 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using MathNet.Numerics.Integration;
+using Rasm.Editing.Values;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Filtering;
-using Rasm.Imaging.Grade;
+using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Masks;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
-using Rasm.Imaging.Quantization;
-using Rasm.Imaging.Tone;
-using Rasm.Imaging.Warping;
-using Rasm.Skia.Editing.Values;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;
@@ -21,21 +20,33 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     private static readonly Func<int, GaussLegendreRule> s_rules = memoUnsafe(static (int count) => new GaussLegendreRule(0d, 1d, count));
 
     public Transfer Signal { get; init; } = new Transfer.Linear();
+    [Description("Size of the whole picture and the place in it where the drawn window starts")]
     public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+
+    [Description("Size of the whole picture, which lengths stated as a share of it measure against")]
+    public PixelExtent Canvas => Window.Map(static held => held.Extent).IfNone(Extent);
+
     public Option<OutputDepth> Depth { get; init; }
     public double Exposure { get; init; }
+
+    [Description("Width of the whole picture on paper")]
+    public Option<UnitsNet.Length> PrintWidth { get; init; }
+
     public Option<Camera> Camera { get; init; }
     public Option<Camera> PreviousCamera { get; init; }
     public Option<SceneLights> Lights { get; init; }
     public HashMap<Guid, ushort> Owners { get; init; }
-    public Option<PixelPass> Subject { get; init; }
+    public Option<Picture> Subject { get; init; }
     public Option<NodaTime.Duration> Time { get; init; }
-    public HashMap<GuideRole, PixelPass> Guides { get; init; }
-    public Option<(PixelPass Pass, ColorEncoding Encoding)> SourceColor { get; init; }
+    public HashMap<GuideRole, Picture> Guides { get; init; }
+    public Option<(Picture Pass, ColorEncoding Encoding)> SourceColor { get; init; }
     public HashMap<string, PixelFrame> Images { get; init; }
     public HashMap<string, ColorTransform> Luts { get; init; }
     public int Samples { get; init; } = 32;
     public bool Rendering { get; init; }
+
+    [Description("Stream every seed of this drawing takes, which each kind of effect has for itself")]
+    public uint Stream { get; init; }
 
     public bool DisplayReferred { get; init; }
     public bool Formed => DisplayReferred;
@@ -49,17 +60,28 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         };
     public GaussLegendreRule Integration => s_rules(Samples);
 
+    // --- [PLACES]
+
+    [Description("Turns a pixel of the drawn window into a point of the placement, measured in short sides of the whole picture")]
+    public Matrix3x2 Frame(FieldPlacement placement)
+        => Window.Fold(placement.Frame(Canvas), static (frame, held) => Matrix3x2.CreateTranslation(held.Origin.X, held.Origin.Y) * frame);
+
+    [Description("Turns a point of the placement into a share of the drawn window")]
+    public Matrix3x2 Shares(FieldPlacement placement)
+        => Window.Fold(placement.Shares(Canvas), (shares, held) => shares * Matrix3x2.CreateScale(held.Extent.Width, held.Extent.Height)
+            * Matrix3x2.CreateTranslation(-held.Origin.X, -held.Origin.Y) * Matrix3x2.CreateScale(1f / Extent.Width, 1f / Extent.Height));
+
     // --- [READS]
 
-    public Option<PixelPass> Guide(GuideRole role) => Guides.Find(role);
+    public Option<Picture> Guide(GuideRole role) => Guides.Find(role);
 
-    internal Fin<PixelPass> Required(GuideRole role) => Guide(role).ToFin(Fault.Of(ImagingReason.Missing, role));
+    internal Fin<Picture> Required(GuideRole role) => Guide(role).ToFin(Fault.Of(ImagingReason.Missing, role));
 
     internal Fin<Camera> View => Camera.ToFin(Fault.Of(ImagingReason.Missing, nameof(Camera)));
 
-    internal Fin<(Camera Camera, PixelPass Positions)> Surface
-        => (View, Required(GuideRole.Depth)).Apply(static (Camera Camera, PixelPass Positions) (camera, depth) =>
-            (camera, new PixelPass.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity)))).As();
+    internal Fin<(Camera Camera, Picture Positions)> Surface
+        => (View, Required(GuideRole.Depth)).Apply(static (Camera Camera, Picture Positions) (camera, depth) =>
+            (camera, new Picture.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity)))).As();
 
     public Fin<PixelFrame> Image(string path) => Images.Find(path).ToFin(Fault.Of(ImagingReason.Missing, path));
 
@@ -69,52 +91,57 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     // --- [VARIATION]
 
-    public Fin<VaryingNumber> Varied(PixelPass input, Varying<float> number)
+    public HashSeed Seeded(int seed, uint draw = 0u) => new(seed, draw, Stream);
+
+    public Fin<VaryingNumber> Varied(Picture input, Varying<float> number)
         => number.Follows.Traverse(coverage => coverage.Plane(input, this)).As().Map(plane => new VaryingNumber(number.Value, number.Least, plane.Flatten()));
 
-    internal Fin<VaryingNumber> Varied(PixelPass input, Varying<ShortSideLength> length) => Varied(input, length.Map(size => (float)size.Pixels(Extent)));
+    internal Fin<VaryingNumber> Varied(Picture input, Varying<ShortSideLength> length) => Varied(input, length.Map(size => (float)size.Pixels(Canvas)));
 
-    public Fin<PointScatter> Scattered<TEffect>(PixelPass input, Scatter scatter, NodaTime.Duration time, float reach = 1f, uint period = 0u)
+    public Fin<PointScatter> Scattered(Picture input, Scatter scatter, NodaTime.Duration time, float reach = 1f, uint draw = 0u)
+        => Scattered(input, scatter, time, Seeded(scatter.Seed).Use(1u, draw), reach);
+
+    private Fin<PointScatter> Scattered(Picture input, Scatter scatter, NodaTime.Duration time, HashSeed seed, float reach)
         => from valid in Fault.Unless(scatter.IsValid && reach is >= 0f and < float.PositiveInfinity, ImagingReason.Range, (scatter, reach))
-           from places in scatter.Fitted(Extent)
+           from places in scatter.Fitted(Canvas)
            from size in Varied(input, places.Size.Map(static side => (float)side))
            from density in Varied(input, places.Density)
            from gain in Varied(input, places.Brightness.Map(float.Exp2))
            from attractor in places.Attraction is 0f ? new VaryingNumber(0f) : Varied(input, new Varying<float>(1f) { Follows = places.Attractor })
-           from stream in places.Alignment > 0f ? places.Stream.Traverse(Required).As() : Option<PixelPass>.None
+           from stream in places.Alignment > 0f ? places.Stream.Traverse(Required).As() : Option<Picture>.None
            from sites in places.Relaxation.Traverse(rounds => PixelExtent.Validated(rounds.Tile, rounds.Tile)
-               .Map(PixelPass (tile) => new PixelPass.Generated(tile, new ProceduralField.ScatterSites((uint)places.Seed, rounds)))).As()
-           let placed = new PointScatter(places, density, size, gain, time.TotalSeconds, HashSeed.Of<TEffect>(places.Seed, period)) {
+               .Map(Picture (tile) => new Picture.Generated(tile, new ProceduralField.ScatterSites((uint)places.Seed, rounds)))).As()
+           let placed = new PointScatter(places, density, size, gain, time.TotalSeconds, seed) {
                Attractor = attractor, Stream = stream, Sites = sites,
-               Travel = places.Anchor.Map(at => DistanceField.Point(Extent, at) - new Vector2(places.Spacing / 2f)).IfNone(Vector2.Zero),
+               Travel = places.Anchor.Map(at => DistanceField.Point(Canvas, at) - new Vector2(places.Spacing / 2f)).IfNone(Vector2.Zero),
            }
            from fit in Fault.Unless(placed.Fits(radius => radius * reach), ImagingReason.Range, (scatter.Size.Value, scatter.Spacing, scatter.Levels, reach))
            select placed;
 
-    public Fin<PointPopulation> Populated<TEffect>(PixelPass input, Scatter scatter, Option<Clustering> clustering, NodaTime.Duration time, float reach = 1f)
-        => from elements in Scattered<TEffect>(input, scatter, time, reach)
+    public Fin<PointPopulation> Populated(Picture input, Scatter scatter, Option<Clustering> clustering, NodaTime.Duration time, float reach = 1f)
+        => from elements in Scattered(input, scatter, time, reach)
            from clusters in clustering.Traverse(given =>
                from valid in Fault.Unless(given.Members is >= 1f and < float.PositiveInfinity && given.Shape.KnotCount is >= 0 and <= 16, ImagingReason.Range, given)
-               from places in Scattered<Clustering>(input, given.Places, time)
+               from places in Scattered(input, given.Places, time, Seeded(given.Places.Seed).Use(2u), reach: 1f)
                select new PointClusters(places with { Gain = places.Gain with { Value = places.Gain.Value * given.Members } }, given.Shape)).As()
            select new PointPopulation(elements, clusters);
 
     // --- [LAYERS]
 
-    internal PixelPass Field(ProceduralField field) => new PixelPass.Generated(Extent, field);
+    internal Picture Field(ProceduralField field) => new Picture.Generated(Extent, field);
 
-    internal EffectResult Picture(ProceduralField field) => Field(field);
+    internal EffectResult Replacement(ProceduralField field) => Field(field);
 
     internal EffectResult Light(ProceduralField field) => new EffectResult.Light(Field(field));
 
-    internal EffectResult Layer(ProceduralField field, Func<PixelPass, PixelPass>? finish = null)
+    internal EffectResult Layer(ProceduralField field, Func<Picture, Picture>? finish = null)
         => new EffectResult.Layer(finish is null ? Field(field) : finish(Field(field)));
 
-    public PixelPass Diffused(PixelPass layer, PixelPass input, Option<ShortSideLength> radius)
-        => radius.Fold(layer, (held, reach) => held.Times(new PixelPass.Filtered(input.Straight, new ImageFilter.Gaussian(reach.Pixels(Extent) / 3d, WrapMode.Clamp))));
+    public Picture Diffused(Picture layer, Picture input, Option<ShortSideLength> radius)
+        => radius.Fold(layer, (held, reach) => held.Times(new Picture.Filtered(input.Straight, new ImageFilter.Gaussian(reach.Pixels(Canvas) / 3d, WrapMode.Clamp))));
 
     internal Fin<Option<EffectResult>> Spread(
-        PixelPass input, Coverage source, float strength, float threshold, float knee, Func<PixelPass, PixelExtent, Fin<PixelPass>> scatter, double radius = 0d) {
+        Picture input, Coverage source, float strength, float threshold, float knee, Func<Picture, PixelExtent, Fin<Picture>> scatter, double radius = 0d) {
         int step = source.Layers.IsEmpty ? 1 : int.Clamp(int.CreateSaturating(radius / 2d), 1, int.Max(1, Extent.ShortSide / 2));
         return strength switch {
             0f => Option<EffectResult>.None,
@@ -123,11 +150,11 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
             _ => from size in PixelExtent.Validated(Extent.Width / step, Extent.Height / step)
                  from masks in source.Masks(input, this)
                  let bright = Glare.Bright(input, threshold, knee, masks)
-                 let sampled = size == Extent ? bright : new PixelPass.Filtered(bright, new ImageFilter.Scale(size, Sampling.Lanczos))
+                 let sampled = size == Extent ? bright : new Picture.Filtered(bright, new ImageFilter.Scale(size, Sampling.Lanczos))
                  from light in scatter(sampled, size)
                  let spread = size == Extent && masks.IsEmpty && threshold is 0f && knee is 0f
                      ? light.WithAlpha(input)
-                     : new PixelPass.Filtered(input, new ImageFilter.Residual(bright, light))
+                     : new Picture.Filtered(input, new ImageFilter.Residual(bright, light))
                  select BlendingMode.Normal.Mixed(input, spread, strength, []).Map(static EffectResult (mixed) => mixed),
         };
     }
@@ -139,17 +166,17 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     public SignalLight Encoded(Unicolour color) => new(Working.Linear(color), Signal.Encode);
 
-    internal PixelPass Decoded(PixelPass pass) => Signal is Transfer.Linear ? pass : new PixelPass.Point(pass, Signal.Decode);
+    internal Picture Decoded(Picture pass) => Signal is Transfer.Linear ? pass : new Picture.Point(pass, Signal.Decode);
 
-    internal PixelPass Encoded(PixelPass pass) => Signal is Transfer.Linear ? pass : new PixelPass.Point(pass, Signal.Encode);
+    internal Picture Encoded(Picture pass) => Signal is Transfer.Linear ? pass : new Picture.Point(pass, Signal.Encode);
 
     public Fin<RampTable> Ramp(ColorRamp ramp) => RampTable.Of(ramp, Working, RampSampling.Endpoint);
 
-    public Fin<PixelPass> Table(Seq<Unicolour> colors) => PixelPass.Table([.. colors.Map(Working.Linear)]).Map(straight => new PixelPass.Point(straight.Opaque, Signal.Encode).WithAlpha(straight));
+    public Fin<Picture> Table(Seq<Unicolour> colors) => Picture.Table([.. colors.Map(Working.Linear)]).Map(straight => new Picture.Point(straight.Opaque, Signal.Encode).WithAlpha(straight));
 
-    public Fin<PixelPass> Associated(ImmutableArray<Vector4> lights)
+    public Fin<Picture> Associated(ImmutableArray<Vector4> lights)
         => PixelFrame.Row(lights.AsSpan(), new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Working, new Transfer.Linear())))
-            .Map(PixelPass (row) => new PixelPass.Point(PixelPass.Of(row), Signal.Encode));
+            .Map(Picture (row) => new Picture.Point(Picture.Of(row), Signal.Encode));
 }
 
 public sealed record SceneLights(Option<Vector4> Sun, HashMap<Guid, Vector4> Lights);

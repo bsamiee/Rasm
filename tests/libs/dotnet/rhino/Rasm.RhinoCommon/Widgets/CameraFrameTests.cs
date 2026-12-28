@@ -3,7 +3,7 @@ using System.Runtime.Versioning;
 using Metal;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using SkiaSharp;
 using Xunit;
@@ -19,16 +19,16 @@ public sealed class CameraFrameTests {
     [Fact]
     public Task ARetainedFrameKeepsItsTextureAfterItsSourceReleases()
         => RhinoHost.RunAsync(RhinoHost.Native((
-            from encoder in PassEncoder.Default
+            from renderer in MetalRenderer.Default
             from size in IO.lift(static () => PixelExtent.Validated(23, 13))
             let shape = new TextureShape(size, MTLPixelFormat.RGBA8Unorm, MTLTextureUsage.ShaderRead)
             from colors in use(SKColorSpace.CreateSrgb)
-            from texture in IO.lift(() => encoder.Textures.Mapped(shape))
+            from texture in IO.lift(() => renderer.Textures.Mapped(shape))
             let frame = new CameraFrame(texture) { ColorSpace = Some(colors) }
             let allocation = frame.Texture.Texture.Handle
             from copy in use(() => frame.Retain().IfNone(static () => throw new InvalidOperationException("The retained camera frame was unavailable.")))
             from released in IO.lift(frame.Dispose)
-            from meanwhile in use(IO.lift(() => encoder.Textures.Mapped(shape)))
+            from meanwhile in use(IO.lift(() => renderer.Textures.Mapped(shape)))
             from verified in IO.lift(() => {
                 Assert.True(frame.Retain().IsNone);
                 Assert.Equal(allocation, copy.Texture.Texture.Handle);

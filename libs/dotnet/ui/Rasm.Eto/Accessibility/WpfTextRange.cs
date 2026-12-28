@@ -3,8 +3,9 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Provider;
 using System.Windows.Automation.Text;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Input;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Eto.Accessibility;
@@ -141,7 +142,7 @@ internal sealed class WpfTextRange(WpfElementPeer owner, int start, int end,
             TextUnit.Character => text.Character(origin, previousAtEnd: true),
             TextUnit.Word or TextUnit.Format => text.Geometry.Map(geometry => geometry.WordRange(origin)).IfNone((0, length)),
             TextUnit.Line => text.Geometry.Map(geometry => geometry.VisualLines.At(geometry.CaretAt(origin, lineAffinity).Line)
-                .Map(static line => (line.Start, line.End)).IfNone(() => geometry.LineRange(origin))).IfNone((0, length)),
+                .Map(static line => (line.Start, line.End)).IfNone(() => geometry.LineRange(origin, lineAffinity))).IfNone((0, length)),
             TextUnit.Paragraph or TextUnit.Page or TextUnit.Document => (0, length),
         };
     }
@@ -150,10 +151,10 @@ internal sealed class WpfTextRange(WpfElementPeer owner, int start, int end,
         int length = text.Length;
         return (unit, count) switch {
             (_, 0) => (origin, 0),
-            (TextUnit.Character, _) => StepByEdges(text.Graphemes, origin, count, wholeRange),
+            (TextUnit.Character, _) => StepByEdges([.. text.Graphemes], origin, count, wholeRange),
             (TextUnit.Line, _) => text.Geometry.Match(
                 Some: geometry => geometry.VisualLines.IsEmpty
-                    ? StepBoundaries(geometry.LineRange, length, origin, count, wholeRange)
+                    ? StepBoundaries(offset => geometry.LineRange(offset), length, origin, count, wholeRange)
                     : StepByEdges([.. geometry.VisualLines.Map(static line => line.Start).Add(length).Distinct()], origin, count, wholeRange),
                 None: Document),
             (TextUnit.Word or TextUnit.Format, _) => text.Geometry.Match(
@@ -169,7 +170,10 @@ internal sealed class WpfTextRange(WpfElementPeer owner, int start, int end,
     }
 
     private static (int Next, int Moved) StepByEdges(int[] edges, int origin, int count, bool wholeRange) {
-        int lower = int.Max(0, AccessibilityText.BoundaryIndex(edges, origin));
+        int lower = System.Array.BinarySearch(edges, origin) switch {
+            < 0 and var after => int.Max(0, ~after - 1),
+            var exact => exact,
+        };
         int startIndex = count < 0 && edges[lower] != origin ? lower + 1 : lower;
         int limit = int.Max(0, edges.Length - (wholeRange ? 2 : 1));
         int target = (int)long.Clamp((long)startIndex + count, 0, limit);

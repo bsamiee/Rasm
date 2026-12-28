@@ -16,12 +16,12 @@ from rasm.addons.commands.results import Answer, answered, Done, Unchanged
 from rasm.addons.commands.scopes import chosen, scope_choice, SCOPE_COLLECTION
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions
-from rasm.datablocks.errors import attempt
-from rasm.datablocks.ids.blocks import retained
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.scopes import Scenes
-from rasm.datablocks.rna.paths import RnaPath, root_in, rooted, subclass
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import bpy_type, context_member
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.snapshots.assignments import Applied
+from rasm.datablocks.rna.writes import WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import Recovery
 from rasm.editors.elements.menus import Append
@@ -30,7 +30,8 @@ from rasm.editors.layout.controls import Property
 from rasm.editors.layout.lists.items import ItemList
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.sections import Section
-from rasm.records.faults import accumulated, completed, joined, Outcome
+from rasm.records.faults import accumulated, combined, completed, Outcome
+from rasm.records.transactions import commit
 from rasm.scene_editing.lights.emitters import emitters, emitting, objects_in, strengths
 from rasm.scene_editing.lights.photometry import TEMPERATURE
 from rasm.scene_editing.objects.selection import active_object
@@ -61,14 +62,19 @@ class LightList(msgspec.Struct, frozen=True, kw_only=True):
 
     def acquisitions(self, _identity: Identity) -> Outcome[Acquisitions]:
         """Returns the emissive select menu entry and the light list section."""
-        return subclass(bpy.types.Menu, VIEW3D_MT_select_object.__name__).map(lambda menu: (Append(target=menu, rows=(OperatorButton(target=emissives_select),)), *acquired_rows((self.section(),))))
+        return bpy_type(bpy.types.Menu, VIEW3D_MT_select_object.__name__).map(lambda menu: (Append(target=menu, rows=(OperatorButton(target=emissives_select),)), *acquired_rows((self.section(),))))
 
     @staticmethod
     def section() -> Section:
         """Returns emitter list, active 5.4 light controls, and operator buttons."""
 
         def light(kind: type[bpy.types.Light], context: bpy.types.Context) -> Option[bpy.types.Light]:
-            return root_in(bpy.types.ViewLayer, context).bind(lambda layer: option.of_optional(layer.objects.active)).bind(lambda item: option.of_optional(try_downcast(kind, item.data)))
+            return (
+                context_member(context, bpy.types.ViewLayer)
+                .to_option()
+                .bind(lambda layer: option.of_optional(layer.objects.active))
+                .bind(lambda item: option.of_optional(try_downcast(kind, item.data)))
+            )
 
         return Section(
             key="light_list",
@@ -110,7 +116,7 @@ class LightList(msgspec.Struct, frozen=True, kw_only=True):
 def picked(chosen_items: frozenset[bpy.types.Object], view_layer: bpy.types.ViewLayer) -> Outcome[None]:
     """Selects chosen objects of view layer alone."""
     return accumulated(
-        attempt(item, item.select_set, selected, view_layer=view_layer) for item in view_layer.objects if (selected := item in chosen_items) != item.select_get(view_layer=view_layer)
+        bpy_call(item, item.select_set, selected, view_layer=view_layer) for item in view_layer.objects if (selected := item in chosen_items) != item.select_get(view_layer=view_layer)
     ).map(lambda _: None)
 
 
@@ -129,19 +135,19 @@ def _soloed(scene: bpy.types.Scene, chosen: bpy.types.Object | None, identity: I
             ).map(lambda _: None)
             for item in changed
         )
-        return retained(completed(changes).map(lambda _: Done()) if changed else Ok(Unchanged(reason="Emitter visibility already matches the solo selection")), rollback)
+        return commit(completed(changes).map(lambda _: Done()) if changed else Ok(Unchanged(reason="Emitter visibility already matches the solo selection")), rollback)
 
 
 @Operator.of(Empty)
 def light_solo(call: Call[Empty]) -> Outcome[Answer]:
     """Hides other scene emitters, preserving their authored visibility."""
-    return joined(lambda scene, item: _soloed(scene, item, call.identity), rooted(bpy.types.Scene, call.context), rooted(bpy.types.ViewLayer, call.context).bind(active_object))
+    return combined(context_member(call.context, bpy.types.Scene), context_member(call.context, bpy.types.ViewLayer).bind(active_object)).bind(lambda scene, item: _soloed(scene, item, call.identity))
 
 
 @Operator.of(Empty)
 def light_unsolo(call: Call[Empty]) -> Outcome[Answer]:
     """Releases every held solo visibility change in the scene."""
-    return rooted(bpy.types.Scene, call.context).bind(lambda scene: _soloed(scene, None, call.identity))
+    return context_member(call.context, bpy.types.Scene).bind(lambda scene: _soloed(scene, None, call.identity))
 
 
 @Operator.of(Bulk)
@@ -158,7 +164,7 @@ def light_bulk(call: Call[Bulk]) -> Outcome[Answer]:
         sockets = dict.fromkeys(socket for material in materials for socket, linked in strengths(material) if not linked)
         power = (Snapshot.of(type(light), {("energy",): light.energy * factor, ("exposure",): light.exposure + exposure_delta, **colored}).apply(light) for light in lights)
         emission = (Snapshot.of(type(socket), {("default_value",): socket.default_value * factor}).apply(socket) for socket in sockets)
-        return answered(Applied.join(chain(power, emission)), "No light or unlinked emission strength in scope takes a new value")
+        return answered(WriteReport.join(chain(power, emission)), "No light or unlinked emission strength in scope takes a new value")
 
     return chosen(call.properties).bind(lambda scope: scope.owners(call.context)).bind(adjusted)
 
@@ -166,13 +172,15 @@ def light_bulk(call: Call[Bulk]) -> Outcome[Answer]:
 @Operator.of(Emissives)
 def emissives_select(call: Call[Emissives]) -> Outcome[Answer]:
     """Selects emissive objects in scope."""
-    return joined(
-        lambda view_layer, choice: choice.owners(call.context).bind(
-            lambda reached_owners: picked(frozenset(item for item in objects_in(reached_owners) if not isinstance(item.data, bpy.types.Light) and emitting(item)), view_layer)
-        ),
-        rooted(bpy.types.ViewLayer, call.context),
-        chosen(call.properties),
-    ).map(lambda _: Done())
+    return (
+        combined(context_member(call.context, bpy.types.ViewLayer), chosen(call.properties))
+        .bind(
+            lambda view_layer, choice: choice.owners(call.context).bind(
+                lambda reached_owners: picked(frozenset(item for item in objects_in(reached_owners) if not isinstance(item.data, bpy.types.Light) and emitting(item)), view_layer)
+            )
+        )
+        .map(lambda _: Done())
+    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

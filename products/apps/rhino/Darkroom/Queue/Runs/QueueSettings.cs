@@ -1,8 +1,8 @@
 using System.ComponentModel.DataAnnotations;
-using Rasm.Hosting;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Pixels;
-using Rasm.RhinoCommon.Render.Sessions;
-using Rasm.Skia.Editing.Properties;
+using Rasm.Processes;
+using Rasm.RhinoCommon.Render;
 
 namespace Darkroom.Queue.Runs;
 
@@ -28,5 +28,5 @@ internal sealed record QueueSettings : IDomains<QueueSettings> {
     public NoticeSettings Notices { get; init; } = NoticeSettings.Default;
     public long DiskReserve { get; init; } = 256L << 20;
     [Range(1, int.MaxValue)] public int KeptSide { get; init; } = PixelExtent.Reference.Width;
-    public TakeFailure Failure { get; init; } = new TakeFailure.Last();
+    public JobFailure Failure { get; init; } = new JobFailure.Last();
 }

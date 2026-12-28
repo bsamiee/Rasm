@@ -77,7 +77,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         Fin<Envelope<Stored<int>, Stored<EncodedBytes>>> result = await RhinoHost.RunAsync(RhinoHost.Native(
             from registered in client.Register
             from snapshot in NamedStates.Apply(doc, [new SnapshotState(name, Some(Seq(client.Client)))])
-            from changed in Commits.Commit(doc, nameof(SnapshotEdit.ClientData),
+            from changed in Commits.Record(doc, nameof(SnapshotEdit.ClientData),
                 Snapshots.Edit(doc, name, new SnapshotEdit.ClientData(client.Client, chunk)), new Redraw.Silent())
             from read in new SnapshotAddress(doc, name).Use(IO.pure(Instant.MinValue),
                 store => store.Run(records.Read(name).MapFin(static entry => entry.Envelope()))).Try().Run().As()
@@ -99,7 +99,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         ReadOnlyMemory<byte> chunk = await RhinoHost.RunAsync(RhinoHost.Native(
             from registered in client.Register
             from snapshot in NamedStates.Apply(doc, [new SnapshotState(name, Some(Seq(client.Client)))])
-            from write in Commits.Commit(doc, "Revise", new SnapshotAddress(doc, name).Use(IO.pure(saved), store =>
+            from write in Commits.Record(doc, "Revise", new SnapshotAddress(doc, name).Use(IO.pure(saved), store =>
                 store.Run(records.Put(name, revisions))), new Redraw.Silent())
             from written in RhinoHost.Write(doc, path)
             from bytes in new DocumentSource.Read(path).Use(reopened => Snapshots.Data(reopened, name, client.Client))
@@ -122,7 +122,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         StateName name = StateName.Validated("S").ThrowIfFail();
         SnapshotEdit.Texts edit = new(toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>([("A", Some("revised")), ("B", Option<string>.None)]), replaces);
         (Committed<Unit> _, HashMap<EqStringOrdinalIgnoreCase, string, string> texts) = await RhinoHost.RunAsync(TextsAfter(doc, name,
-            Commits.Commit(doc, nameof(SnapshotEdit.Texts), Snapshots.Edit(doc, name, edit), new Redraw.Silent())));
+            Commits.Record(doc, nameof(SnapshotEdit.Texts), Snapshots.Edit(doc, name, edit), new Redraw.Silent())));
 
         Assert.Equal(Some("revised"), texts.Find("A"));
         Assert.Equal(Option<string>.None, texts.Find("B"));
@@ -176,7 +176,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
     private static IO<(T Result, HashMap<EqStringOrdinalIgnoreCase, string, string> Texts)> TextsAfter<T>(RhinoDoc doc, StateName name, IO<T> change)
         => RhinoHost.Native(
             from saved in NamedStates.Apply(doc, [new SnapshotState(name)])
-            from seeded in Commits.Commit(doc, nameof(SnapshotEdit.Texts), Snapshots.Edit(doc, name, new SnapshotEdit.Texts(
+            from seeded in Commits.Record(doc, nameof(SnapshotEdit.Texts), Snapshots.Edit(doc, name, new SnapshotEdit.Texts(
                 toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>([("A", Some("original")), ("B", Some("removed")), ("C", Some("omitted"))]))), new Redraw.Silent())
             from result in change
             from facts in Snapshots.Read(doc)

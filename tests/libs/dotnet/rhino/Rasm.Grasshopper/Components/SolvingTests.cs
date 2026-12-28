@@ -7,8 +7,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters.Standard;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Objects;
-using Rasm.Grasshopper.Ports;
+using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -54,7 +53,7 @@ internal sealed class Trim : IDefined<ObjectDefinition> {
             ? new Reported<int>(stock - waste)
             : new Reported<int>(0, SolveNotice.Warning(nameof(waste)) with {
                 Remedies = [new SolveRemedy(nameof(Trim), nameof(stock), static owner => IO.pure<Seq<DocumentEdit>>([
-                    new DocumentEdit.Assign(Assert.IsType<Component>(owner, exactMatch: false).Parameters.Input(1), Garden.TreeFromList([0])),
+                    DocumentEdit.SetData(Assert.IsType<Component>(owner, exactMatch: false).Parameters.Input(1), Garden.TreeFromList([0])),
                 ]))],
             })));
 }
@@ -72,14 +71,14 @@ public sealed class SolvingTests(Fixtures fixtures) {
             from graph in Definition.With<Precision>(Garden.TreeFromList([1d]))
             let pin = new RelativeTolerancePin()
             let tolerances = fun(() => (Assert.Single(Definition.Output<double>(graph.Component).AllItems), Assert.Single(Definition.Output<double>(graph.Component, 1).AllItems)))
-            from pinned in DocumentEdit.Apply(graph.Document, ("Set", "Tolerance"),
-                new DocumentEdit.Place(new ObjectSource.Instance(pin), PointF.Empty),
-                new DocumentEdit.Assign(pin, Garden.TreeFromList([0.125])),
-                new DocumentEdit.Change(new ObjectQuery.Ids(graph.Component.InstanceId), new ObjectChange.Pinned(pin.InstanceId)))
-            from first in Solutions.Solve(graph.Document, model, SolutionMode.Headless)
+            from pinned in graph.Document.Edit(("Set", "Tolerance"),
+                DocumentEdit.Place(pin, PointF.Empty),
+                DocumentEdit.SetData(pin, Garden.TreeFromList([0.125])),
+                DocumentEdit.Pin(pin, graph.Component))
+            from first in DocumentSolutions.Solve(graph.Document, model, SolutionMode.Headless)
             from overridden in IO.lift(tolerances)
-            from reset in DocumentEdit.Apply(graph.Document, ("Reset", "Tolerance"), new DocumentEdit.Assign(pin, Garden.TreeFromList([-1d])))
-            from second in Solutions.Solve(graph.Document, model, SolutionMode.Headless)
+            from reset in graph.Document.Edit(("Reset", "Tolerance"), DocumentEdit.SetData(pin, Garden.TreeFromList([-1d])))
+            from second in DocumentSolutions.Solve(graph.Document, model, SolutionMode.Headless)
             from restored in IO.lift(tolerances)
             from observed in IO.lift(() => Assert.Equal(((configured.ModelAbsoluteTolerance, 0.125), configured), (overridden, restored)))
             select unit).Bracket());
@@ -91,7 +90,7 @@ public sealed class SolvingTests(Fixtures fixtures) {
         int main = await RhinoHost.RunAsync(IO.lift(static () => Environment.CurrentManagedThreadId).OnMainThread);
         (int[] threads, int[] stations) = await RhinoHost.RunAsync((
             from graph in Definition.With<Dispatch>(Garden.TreeFromList([13, -7, 29]))
-            from solved in Solutions.Solve(graph.Document, SolutionMode.Headless).OnMainThread
+            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless).OnMainThread
             select (Definition.Output<int>(graph.Component).AllItems.ToArray(), Definition.Output<int>(graph.Component, 1).AllItems.ToArray())).Bracket());
         Assert.Equal([main, main, main], threads);
         Assert.Equal([13, -6, 31], stations);
@@ -102,12 +101,12 @@ public sealed class SolvingTests(Fixtures fixtures) {
     public Task AShortWholeSolutionReportsTheMismatchBeforePublishingAnyPrefix()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Truncated>(Garden.TreeFromList([17, 23, 37]))
-            from report in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from report in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Message error = Assert.Single(graph.Component.State.Data.Messages.Errors);
                 Assert.Contains(RhinoReason.Mismatched.Message, error.Text, StringComparison.Ordinal);
                 Assert.True(graph.Component.Parameters.Output(0).State.Data.Tree() is null or { ItemCount: 0 });
-                _ = Expect.FailedReason(report.Valid, RhinoReason.Unfinished);
+                _ = Expect.FailedReason(report.Valid(), RhinoReason.Unfinished);
             })
             select unit).Bracket());
 
@@ -116,16 +115,16 @@ public sealed class SolvingTests(Fixtures fixtures) {
     public Task ApplyingAWarningRemedyRecalculatesItsOwnerAndUndoBringsTheWarningBack()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Trim>(Garden.TreeFromList([7]), Garden.TreeFromList([13]))
-            from initial in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from initial in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             let warning = Assert.Single(initial.Messages, static row => row.Message.Level is MessageLevel.Warning)
             from applied in IO.lift(() => {
                 Assert.Same(graph.Component, warning.Object);
                 Assert.Single(warning.Message.Actions).Delegate(warning.Object, warning.Message);
             }).OnMainThread
-            from repaired in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from repaired in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             let remaining = Assert.Single(Definition.Output<int>(graph.Component).AllItems)
             from undone in IO.lift(graph.Document.Undo.Undo).OnMainThread
-            from restored in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from restored in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Assert.Equal(7, remaining);
                 Assert.DoesNotContain(repaired.Messages, static row => row.Message.Level is MessageLevel.Warning);

@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -8,7 +9,6 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Editing;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
@@ -198,8 +198,8 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
                     .Map(static held => held.Id)
                 let subjects = found.Map(static held => held.Subject)
                 from dragged in requiresNative || (asked.Bare && Native.Available)
-                    ? asked.Refused(PromptWake.Wait(doc, _ => Dragged(doc, asked.Shown, space, port, subjects)).Bind(answered))
-                    : Conducted(doc, asked, answered, space, port, objects, subjects)
+                    ? asked.Refused(Holds.While(doc, PromptWake.Wait(doc, _ => Dragged(doc, asked.Shown, space, port, subjects))).Bind(answered))
+                    : Holds.While(doc, Conducted(doc, asked, answered, space, port, objects, subjects))
                 select dragged)
             select answer).OnMainThread;
 
@@ -322,11 +322,11 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
         PointRequest request = new() {
             On = PickMoment.Release,
             Handlers = [PointHandler.MouseDown(Begin), PointHandler.MouseMove(Update)],
-            Preview = Preview.Map<Func<PointMove, Widget>>(show => pointer => pressed.Value
-                .Filter(sample => pointer.View.Parent == Some(sample.Site.View) && pointer.View.Viewport is ViewportTarget.Id view && sample.Site.Id == view.ViewportId)
-                .Map(sample => show(sample.Move)).IfNone(Widget.Empty)),
         };
-        return request.Asked(doc, asked,
+        PointRequest shown = Preview.Map(show => request.Previewed(pointer => pressed.Value
+            .Filter(sample => pointer.View.Parent == Some(sample.Site.View) && pointer.View.Viewport is ViewportTarget.Id view && sample.Site.Id == view.ViewportId)
+            .Map(sample => show(sample.Move)).IfNone(Widget.Empty))).IfNone(request);
+        return shown.Asked(doc, asked,
             hovered => objects.IsEmpty ? new GetPoint() : new TransformGetter(doc, request.Guide, (viewport, _) => pressed.Value
                 .Filter(sample => sample.In(viewport)).Map(static sample => sample.Move.Moved).IfNone(Transform.Identity), hovered),
             (getter, release) => getter is TransformGetter transform

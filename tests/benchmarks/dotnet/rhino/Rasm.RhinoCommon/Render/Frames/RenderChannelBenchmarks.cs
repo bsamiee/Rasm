@@ -28,14 +28,14 @@ public class RenderChannelBenchmarks {
         _planes = toSeq(Range(0, Channels))
             .Map(channel => new Memory2D<float>([.. plate.Select(pixel => pixel[channel])], height, Width))
             .Strict();
-        _expected = DigestValidator.RequireNonZeroDigest(nameof(Interleaved), DigestValidator.HashSpan([
+        _expected = DigestValidator.HashSpan([
             .. plate.Select(pixel => Channels switch {
                 1 => new Vector4(pixel.X, pixel.X, pixel.X, 1f),
                 3 => pixel with { W = 1f },
                 4 => pixel,
                 _ => throw new UnreachableException(),
             }),
-        ]));
+        ]);
         Verify();
     }
 

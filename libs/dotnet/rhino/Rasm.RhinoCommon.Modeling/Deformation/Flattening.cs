@@ -3,6 +3,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
+using Rhino;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Deformation;
@@ -62,7 +63,9 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
                ? Scopes.Acquired(Calls.Of<GeometryBase>(() => new TextDot(nameof(Point), pin.Location)))
                : IO.pure(mark))
            let unroll = Perform(tolerances, subject, explode, markers)
-           from shapes in explode.IsSome ? unroll : new DocumentSource.Active().Use(_ => unroll).OnMainThread
+           from shapes in explode.IsSome
+               ? unroll
+               : IO.lift(static () => Fault.Unless(RhinoDoc.ActiveDoc is not null, RhinoReason.Unavailable, nameof(RhinoDoc.ActiveDoc))).Bind(_ => unroll).OnMainThread
            select shapes;
 
     private static IO<FlatShapes> Perform(Tolerances tolerances, FlatteningSubject subject, Option<double> explode, Seq<GeometryBase> markers)
@@ -107,15 +110,15 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
         => (from token in cancelToken
             let inputs = subject.Marks.Map(static mark => Interop.NativeGeometryConstPointer(mark)).ToArray()
             from ready in token.Active
-            from rows in Scopes.Captured(IO.lift(() => Native.GeometryRows<rhino_unroll_result, (GeometryBase Value, int Face, Option<int> Source)>(
+            from rows in Scopes.Captured(IO.lift(() => Operations.Refusing(refused => Native.GeometryRows<rhino_unroll_result, (GeometryBase Value, int Face, Option<int> Source)>(
                 subject.Source.ObjectType,
                 static (row, value) => Calls.Validated<GeometryBase>(value.ValueUnsafe(), row.face_index)
                     .Map(geometry => (geometry, row.face_index, Conversions.Present(row.source_index))),
                 receiver => {
                     fixed (nint* first = inputs)
-                        return ModelingNative.rhino_unroll_read((void*)Interop.NativeGeometryConstPointer(subject.Source), (void**)first, (nuint)inputs.Length,
-                            tolerances.Absolute, tolerances.Relative, *receiver);
-                }, subject.Source, subject.Marks)), static rows => rows.AsEnumerable().Select(static row => row.Value))
+                        return ModelingNative.rhino_unroll_create((void*)Interop.NativeGeometryConstPointer(subject.Source), (void**)first, (nuint)inputs.Length,
+                            tolerances.Absolute, tolerances.Relative, *receiver, refused);
+                }, subject.Source, subject.Marks))), static rows => rows.AsEnumerable().Select(static row => row.Value))
             from active in token.Active
             let faces = rows.Filter(static row => row.Value is Brep).Strict()
             let followed = rows.Filter(static row => row.Value is not Brep).Strict()

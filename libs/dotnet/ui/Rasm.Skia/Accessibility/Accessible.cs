@@ -1,11 +1,12 @@
 using System.Numerics;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Interfaces;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Quantities;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 
 namespace Rasm.Skia.Accessibility;
 
@@ -18,10 +19,6 @@ public sealed record AccessText {
     public Option<string> Placeholder { get; init; }
     public Option<int> MaxLength { get; init; }
     public Option<TextSelection> Selection { get; init; }
-
-    public bool Editable => !ReadOnly;
-
-    public CaretAffinity Affinity => Selection.Map(static held => held.Affinity).IfNone(CaretAffinity.Leading);
 }
 
 public sealed record AccessRange(double Value, double Min, double Max) : Semigroup<AccessRange> {
@@ -50,6 +47,10 @@ public sealed record AccessGrid : Semigroup<AccessGrid> {
     public int ColumnSpan { get; init; } = 1;
     public bool IsHeader { get => field || HeaderAxis.IsSome; init; }
     public Option<PhysicalAxis> HeaderAxis { get; init; }
+
+    internal bool IsContainer => RowCount.IsSome || ColumnCount.IsSome;
+
+    public Option<int> Count(PhysicalAxis along) => along.Map(horizontal: ColumnCount, vertical: RowCount);
 
     public Option<int> Index(PhysicalAxis along)
         => along.Map(horizontal: ColumnIndex, vertical: RowIndex).Filter(static index => index >= 0);

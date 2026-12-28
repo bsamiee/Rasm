@@ -9,23 +9,23 @@ import bpy
 from expression import Ok, Option, Some
 import msgspec
 import numpy
+from rasm.compositing.operations.filters import blurred, filtered
+from rasm.compositing.operations.optics import camera_info
+from rasm.nodes.expressions.choices import switched
+from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, Scalar, vector
+from rasm.nodes.geometry.matrices import cell
+from rasm.nodes.interfaces.ports import Socket
 
 from rasm.compositing.effects.camera_inputs import FRAME_SCALE
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import path_key
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Mix
-from rasm.compositing.operations.filters import blurred, filtered
 from rasm.compositing.operations.masks import centered_stroke, stroke_field
-from rasm.compositing.operations.optics import camera_info
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.nodes.controls.ramps import Ramp
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, Scalar, vector
-from rasm.nodes.geometry.matrices import cell
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.render_outputs.view_layers.passes import CryptomatteKind, DEPTH, PassRequest

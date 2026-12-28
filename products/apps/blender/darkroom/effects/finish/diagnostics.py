@@ -11,8 +11,9 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 from scipy.ndimage import affine_transform
 
-from rasm.compositing.color.transforms import COLOR_INPUT, extreme, with_alpha
+from rasm.compositing.color.transforms import extreme, with_alpha
 from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE
+from rasm.compositing.effects.entries import COLOR_INPUT, Enabled
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import path_key, toggled, value
 from rasm.compositing.effects.installation import CompositorEffect, precise
@@ -35,7 +36,7 @@ from rasm.rasters.analysis.metering import Reach, Samples
 from rasm.rasters.color.processors import converted, GRAY
 from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import accumulated, joined, Outcome
+from rasm.records.faults import accumulated, combined, Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -187,12 +188,12 @@ class Difference(StagedEffect, frozen=True, kw_only=True):
             after = pixels(stage.image).bind(partial(converted, config, working, working=PyOpenColorIO.ROLE_SCENE_LINEAR))
             with ExitStack() as scope:
                 before = loaded(path, Tag(), scope=Some(scope), use=lambda image: normalized(image, config, working=working).map(projected))
-                return joined(partial(Reach.of, quantile=quantile, ceiling=ceiling), before, after).map(lambda reach: {MEASURED_GAIN.key: reach.gain})
+                return combined(before, after).bind(partial(Reach.of, quantile=quantile, ceiling=ceiling)).map(lambda reach: {MEASURED_GAIN.key: reach.gain})
 
         return (
             option
             .of_optional(self.reference)
-            .map(lambda reference: toggled(values, lambda: joined(partial(measured, reference), value(values, float, QUANTILE), value(values, float, CEILING)), AUTO_GAIN))
+            .map(lambda reference: toggled(values, lambda: combined(value(values, float, QUANTILE), value(values, float, CEILING)).bind(partial(measured, reference)), AUTO_GAIN))
             .default_value(Ok(NOTHING))
         )
 
@@ -214,6 +215,7 @@ contours: Final = CompositorEffect(
     Contours,
     interface=Interface(inputs=(STEP, CONTOUR_WIDTH, CONTOUR_COLOR), panels=(BURN,)),
     mix=Mix.INPUT,
+    enables=frozenset({Enabled.PREVIEW}),
     synonyms=("exposure", "stops", "false color", "zones", "iso", "luminance", "burn", "clipping", "diagnostic"),
     main=path_key(STEP),
     usual=(0.5, 2.0),
@@ -222,6 +224,7 @@ isolation: Final = CompositorEffect(
     Isolation,
     interface=Interface(inputs=(MASK_SOURCE, INVERT, THRESHOLD, OUTLINE_WIDTH, OUTLINE_COLOR, DIM), panels=(HATCH, *KEY_PANELS)),
     mix=Mix.RESULT,
+    enables=frozenset({Enabled.PREVIEW}),
     synonyms=("mask", "matte", "outline", "sdf", "selection", "solo", "isolate", "hatch", "diagnostic"),
     main=path_key(DIM),
     usual=(0.25, 0.85),
@@ -230,6 +233,7 @@ difference: Final = CompositorEffect(
     Difference,
     interface=Interface(inputs=(AUTO_GAIN, GAIN, QUANTILE, CEILING, MEASURED_GAIN)),
     mix=Mix.RESULT,
+    enables=frozenset({Enabled.PREVIEW}),
     synonyms=("diff", "compare", "delta", "before", "after", "ab", "proof", "reach", "diagnostic"),
     main=path_key(GAIN),
     usual=(1.0, 16.0),

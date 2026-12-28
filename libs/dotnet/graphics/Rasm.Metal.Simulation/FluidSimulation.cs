@@ -21,11 +21,9 @@ public sealed record FluidScene(fluid_parameters Fluid, simulation_air Air) {
 }
 
 public sealed unsafe class FluidSimulation : SolverState {
-    private delegate simulation_status SceneCall(simulation_scene* scene);
+    private delegate scheduling_status SceneCall(simulation_scene* scene);
 
-    private FluidSimulation(SimulationLibrary library, nint state) : base(library, state) { }
-
-    protected override void Destroy(nint value) => NativeMethods.simulation_fluid_destroy((simulation_fluid*)value);
+    private FluidSimulation(SimulationLibrary library, nint state) : base(library, state, static address => NativeMethods.simulation_fluid_destroy((simulation_fluid*)address)) { }
 
     public NodaTime.Duration Time => Read(static state => NodaTime.Duration.FromSeconds(NativeMethods.simulation_fluid_time_read((simulation_fluid*)state)));
 
@@ -37,15 +35,15 @@ public sealed unsafe class FluidSimulation : SolverState {
 
     public IO<Unit> Change(FluidScene scene)
         => IO.lift(() => Read(state => SimulationLibrary.Called(error =>
-            Stated(scene, settings => NativeMethods.simulation_fluid_change((simulation_fluid*)state, settings, error)), scene.Fluid)));
+            Stated(scene, settings => NativeMethods.simulation_fluid_edit((simulation_fluid*)state, settings, error)), scene.Fluid)));
 
     public IO<Unit> Advance(NodaTime.Duration time)
-        => IO.lift(() => Read(state => SimulationLibrary.Called(error => NativeMethods.simulation_fluid_advance((simulation_fluid*)state, time.TotalSeconds, error), time)));
+        => IO.lift(() => Read(state => SimulationLibrary.Called(error => NativeMethods.simulation_fluid_advance((simulation_fluid*)state, time.TotalSeconds, Pace, error), time)));
 
     public Option<IMTLTexture> Field(simulation_field field)
         => Shared<IMTLTexture>(state => (nint)NativeMethods.simulation_fluid_field_read((simulation_fluid*)state, field));
 
-    private static simulation_status Stated(FluidScene scene, SceneCall call) {
+    private static scheduling_status Stated(FluidScene scene, SceneCall call) {
         ReadOnlySpan<fluid_source> sources = scene.Sources.Map(static source => source.Bound).AsSpan();
         ReadOnlySpan<fluid_obstacle> obstacles = scene.Obstacles.Map(static obstacle => obstacle.Bound).AsSpan();
         combustion_fuel fuel = scene.Fuel.IfNone(default(combustion_fuel));

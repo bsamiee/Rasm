@@ -5,8 +5,8 @@ namespace Rasm.Metal.Benchmarks;
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 public static class Program {
-    public static Task<int> Main(string[] args) {
+    public static int Main(string[] args) {
         SynchronizationContext.SetSynchronizationContext(syncContext: null);
-        return BenchmarkEntry.RunConsoleAsync(typeof(Program).Assembly, args, BenchHost.Metal);
+        return BenchmarkEntry.Run(typeof(Program).Assembly, args, BenchHost.Metal);
     }
 }

@@ -9,8 +9,8 @@ from expression import option
 from expression.extra.result import catch
 import msgspec
 
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.references import Handle
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.paths import parsed_path
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
@@ -21,16 +21,16 @@ from rasm.records.faults import accumulated, Fault, Outcome, Reason
 class OverrideResync(msgspec.Struct, frozen=True, kw_only=True):
     """Libraries needing resave after resync, paired with resync leftover object handles."""
 
-    libraries: tuple[Handle[bpy.types.Library], ...]
-    leftovers: tuple[Handle[bpy.types.Object], ...]
+    libraries: tuple[IdReference[bpy.types.Library], ...]
+    leftovers: tuple[IdReference[bpy.types.Object], ...]
 
     @classmethod
     def read(cls) -> Self:
         """Returns resync-flagged libraries and `OVERRIDE_RESYNC_LEFTOVERS` objects."""
         leftovers = catch(lambda: bpy.data.collections["OVERRIDE_RESYNC_LEFTOVERS"], exception=KeyError)().to_option()
         return cls(
-            libraries=tuple(Handle.of(library) for library in bpy.data.libraries if library.needs_liboverride_resync),
-            leftovers=tuple(Handle.of(block) for held in leftovers.to_list() for block in held.all_objects),
+            libraries=tuple(IdReference.of(library) for library in bpy.data.libraries if library.needs_liboverride_resync),
+            leftovers=tuple(IdReference.of(block) for held in leftovers.to_list() for block in held.all_objects),
         )
 
 
@@ -41,7 +41,7 @@ def override_made[T: bpy.types.ID](block: T, make: Callable[[T], T | None], /) -
     """Creates an override through `ID.override_create` or `ID.override_hierarchy_create`."""
     return (
         catch(make, exception=RuntimeError)(block)
-        .map_error(partial(Fault.of, HostReason.REFUSED, block))
+        .map_error(partial(Fault.of, BlenderReason.REFUSED, block))
         .bind(lambda held: option.of_optional(held).to_result_with(lambda: Fault.of(Reason.ABSENT, block, member="override_library")))
     )
 
@@ -52,7 +52,7 @@ def overridden[R](block: bpy.types.ID, call: Callable[[bpy.types.IDOverrideLibra
         option
         .of_optional(block.override_library)
         .to_result_with(lambda: Fault.of(Reason.ABSENT, block, member="override_library"))
-        .bind(lambda held: catch(call, exception=RuntimeError)(held).map_error(partial(Fault.of, HostReason.REFUSED, held)))
+        .bind(lambda held: catch(call, exception=RuntimeError)(held).map_error(partial(Fault.of, BlenderReason.REFUSED, held)))
     )
 
 

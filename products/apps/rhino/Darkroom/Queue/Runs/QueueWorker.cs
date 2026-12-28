@@ -2,12 +2,12 @@ using Darkroom.Looks;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using NodaTime;
-using Rasm.Hosting;
+using Rasm.Processes;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Sessions;
-using Rasm.RhinoCommon.UI.Notices;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.Storage.Records;
 using Rasm.Traversals;
 using Rhino;
@@ -88,14 +88,14 @@ internal sealed partial class QueueWorker(Store store, Lease<QueueJob, QueueProg
     internal static IO<Unit> Resume(WorkId id, string partition, QueueSettings settings)
         => QueueStore.Use(settings, store => store.Run(Operation.Transaction(scoped =>
                from read in scoped.Run(QueueStore.Summaries(new WorkFilter(Id: Some(id))))
-               from current in IO.lift(read.Head.ToFin(Fault.Of(DarkroomReason.Missing, id)))
+               from current in IO.lift(read.Head.ToFin(Fault.Of(FinishingReason.Missing, id)))
                from released in current.Status switch {
                    WorkStatus.Cancelled or WorkStatus.DeadLettered => scoped.Run(Work.Release(QueueStore.Name, id, new ReleaseAction.Requeue(None))),
                    WorkStatus.Leased => scoped.Run(Work.Release(QueueStore.Name, id, new ReleaseAction.Reclaim(Some(settings.Heartbeat.Silence)))),
                    WorkStatus.Ready => IO.pure(value: true),
                    WorkStatus.Completed => IO.pure(value: false),
                }
-               from accepted in IO.lift(Fault.Unless(released, DarkroomReason.Busy, id))
+               from accepted in IO.lift(Fault.Unless(released, FinishingReason.Busy, id))
                select unit)))
             >> IO.lift(() => ignore(Session.StartAsync(Start(partition, settings))));
 
@@ -181,14 +181,14 @@ internal sealed partial class QueueWorker(Store store, Lease<QueueJob, QueueProg
     private IO<QueuePlan> Prepare(RhinoDoc doc, LeaseScope<QueueJob, QueueProgress> scope)
         => from held in _progress.ValueIO
            let job = Job with { Continuation = Some(held), Grades = Job.GradesAt(Some(held)) }
-           from stamp in DocumentEvents.Stamp(doc)
+           from stamp in DocumentStamp.Of(doc)
            from draft in QueuePlan.Inspect(doc, job, settings, new QueuePlan.Retention(lease.Id, lease.Partition, stamp, held.Recaptures,
                frame => AwaitTurn >> _progress.SwapIO(current => current.Kept(frame)).Map(unit)))
            from checkedViews in QueueChecks.Find(draft, job, new QueueTarget.Here(), settings)
            from accepted in IO.lift(QueueChecks.Global(checkedViews).Accepted)
            let plan = draft.Without(QueueChecks.Refused(checkedViews.Found))
            let refused = QueueChecks.Reasons(checkedViews)
-           from available in IO.lift(plan.Batch.Failure is TakeFailure.Stop || job.Entries.Map(static (entry, index) => (entry, index))
+           from available in IO.lift(plan.Batch.Failure is JobFailure.Stop || job.Entries.Map(static (entry, index) => (entry, index))
                .Exists(row => refused.ContainsKey(row.index) && held.Take(row.entry.Id).Exists(static take => take.Pending.IsSome)) ? checkedViews.Accepted : unit)
            from now in Clock
            from saved in Save(scope, prior => prior.Accepted(plan, job, refused, now))
@@ -197,13 +197,13 @@ internal sealed partial class QueueWorker(Store store, Lease<QueueJob, QueueProg
     private IO<Unit> Batch(RhinoDoc doc, LeaseScope<QueueJob, QueueProgress> scope, QueuePlan first, WorkProgress<Unit> meter) {
         IO<Unit> RenderBatch(QueuePlan plan, RenderBatch batch)
             => plan.Entries.IsEmpty ? unitIO : Monad.recur(unit, _ => _progress.ValueIO
-                .Bind(progress => batch.Run(doc, Report(scope, meter, plan.Entries), Some(new BatchProgress(plan.Entries.Map(row => progress.Batch.ByTake[row.Entry.Id]).Strict()))))
+                .Bind(progress => batch.Run(doc, Report(scope, meter, plan.Entries), Some(new BatchProgress(plan.Entries.Map(row => progress.Batch.ByJob[row.Entry.Id]).Strict()))))
                 .Map(static _ => Next.Done<Unit, Unit>(unit))
                 | @catch(error => error.Is(Errors.Cancelled) && Paused, _ => AwaitTurn.Map(static _ => Next.Loop<Unit, Unit>(unit)))).As();
 
         return from origin in IO.lift(Job.OpenOrigin).OnMainThread
                from announced in when(lease.Attempt is 1 && lease.Resume.IsNone,
-                   NoticeSender.Default.Notify(settings.Notices, new QueueNotice.Started(first.Batch.Takes.Count, first.Batch.Frames), document: origin)).As()
+                   NoticeSender.Default.Notify(settings.Notices, new QueueNotice.Started(first.Batch.Jobs.Count, first.Batch.Frames), document: origin)).As()
                from sampled in Conversions.Present(settings.SampleEstimate && lease.Resume.IsNone && Job.Continuation.IsNone, first)
                    .Map(plan => plan.Sample(settings.SampleFrames)).Filter(sample => first.Batch.Frames > sample.Frames).Traverse(sample =>
                    from rendered in RenderBatch(first, sample)
@@ -248,23 +248,23 @@ internal sealed partial class QueueWorker(Store store, Lease<QueueJob, QueueProg
         IO<Unit> Checkpoint(Func<QueueProgress, QueueProgress> change)
             => Save(scope, change).Bind(progress => IO.lift(() => meter.Report((progress.Batch.Completed, progress.Rendering
                 .Bind(id => Job.Entries.Find(entry => entry.Id == id))
-                .Map(entry => DarkroomWords.Write(LocalText.Culture, "Run.StatusBar", ("owner", nameof(Darkroom)), ("view", entry.Label)))
+                .Map(entry => Wording.Write(LocalText.Culture, "Run.StatusBar", ("owner", nameof(Darkroom)), ("view", entry.Label)))
                 .IfNone(nameof(Darkroom))))).OnMainThread);
 
         return happened => happened switch {
             BatchEvent.Rendering start => AwaitTurn >> Clock.Bind(now => Checkpoint(was => was with {
-                Rendering = Some(entries[start.Take].Entry.Id),
-                Position = start.Moment.Number,
+                Rendering = Some(entries[start.Job].Entry.Id),
+                Position = start.Frame.Number,
                 FrameStarted = Some(now),
             })),
             BatchEvent.Deferred => unitIO,
-            BatchEvent.Skipped { Take: var take, Reason: var reason } => IO.lift(() => Session.Logger.Iter(logger => Skipped(logger, entries[take].Index, reason.Message))),
+            BatchEvent.Skipped { Job: var take, Reason: var reason } => IO.lift(() => Session.Logger.Iter(logger => Skipped(logger, entries[take].Index, reason.Message))),
             BatchEvent.Saved saved =>
                 from usage in ProcessUsage.Read().Try().runFin.As()
                 let peak = usage.ToOption().Bind(static sample => sample.PeakBytes)
                 from progress in _progress.SwapMaybeIO(prior => peak.Filter(bytes => bytes > prior.Peak).Map(bytes => prior with { Peak = bytes }))
                 from logged in IO.lift(() => Session.Logger.Filter(static logger => logger.IsEnabled(LogLevel.Information)).Iter(logger =>
-                    Rendered(logger, entries[saved.Take].Index, saved.Moment.Number.Map(static number => number.To()).ToNullable(),
+                    Rendered(logger, entries[saved.Job].Index, saved.Frame.Number.Map(static number => number.To()).ToNullable(),
                         saved.Timing.Setup, saved.Timing.Render, saved.Timing.Save, progress.Peak, progress.Batch.Completed)))
                 select unit,
             BatchEvent.Progressed advanced => Checkpoint(was => was.Advanced(entries, advanced.Progress)),
@@ -292,7 +292,7 @@ internal sealed partial class QueueWorker(Store store, Lease<QueueJob, QueueProg
 
     private Option<(string Caption, IO<Unit> Run)> ResumeAction(Option<WorkSummary> work)
         => work.Filter(static item => item.Status is WorkStatus.DeadLettered || item.HasCheckpoint)
-            .Map(item => (DarkroomWords.Write(LocalText.Culture, "Run.Resume"), Resume(item.Id, item.Partition, settings)));
+            .Map(item => (Wording.Write(LocalText.Culture, "Run.Resume"), Resume(item.Id, item.Partition, settings)));
 
     private IO<Unit> Succeeded(Option<RhinoDoc> origin, QueueProgress progress) {
         return from released in Job.ReleaseSnapshot | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error)))
@@ -306,8 +306,8 @@ internal sealed partial class QueueWorker(Store store, Lease<QueueJob, QueueProg
 
         IO<Unit> Announce(int ready, Seq<(string Entry, string Reason)> skipped, Option<TaskCompletionSource<bool>> power)
             => NoticeSender.Default.Notify(settings.Notices, new QueueNotice.Complete(ready, Job.Entries.Count, skipped, _picture),
-                power.Map(static _ => (Caption: DarkroomWords.Write(LocalText.Culture, "Picture.Cancel"), Run: After(None)))
-                    || origin.Map(doc => (Caption: DarkroomWords.Write(LocalText.Culture, "Morning.Review"), Run: QueueSession.Review(doc))), origin)
+                power.Map(static _ => (Caption: Wording.Write(LocalText.Culture, "Picture.Cancel"), Run: After(None)))
+                    || origin.Map(doc => (Caption: Wording.Write(LocalText.Culture, "Morning.Review"), Run: QueueSession.Review(doc))), origin)
                 .Bind(_ => power.Match(Some: Enable, None: () => unitIO))
                 .Ensuring(IO.lift(() => power.Iter(static enable => ignore(enable.TrySetResult(result: false)))));
 

@@ -1,8 +1,13 @@
 using System.Drawing;
 using System.Numerics;
+using System.Runtime.InteropServices;
+using CommunityToolkit.HighPerformance;
 using Metal;
+using Rasm.Imaging;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Commands;
+using Rasm.Metal.Textures;
 using Rasm.Testing;
 using Xunit;
 
@@ -84,7 +89,135 @@ public sealed class TexturePoolTests(TestHost host) {
         }
     }
 
+    [Fact]
+    public void ALeaseItsCommandsStillUseStaysOutOfThePoolUntilTheyEnd() {
+        using TexturePool pool = new(host.Device);
+        TextureShape shape = new(PixelExtent.Validated(5, 3).ThrowIfFail(), MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
+        using IMTLSharedEvent gate = Assert.IsType<IMTLSharedEvent>(host.Device.CreateSharedEvent(), exactMatch: false);
+        using IMTLCommandQueue queue = Assert.IsType<IMTLCommandQueue>(host.Device.CreateCommandQueue(), exactMatch: false);
+        using IMTLCommandBuffer commands = Assert.IsType<IMTLCommandBuffer>(queue.CommandBuffer(), exactMatch: false);
+        commands.EncodeWait(gate, 1);
+        TextureLease used = pool.Leased(shape).ThrowIfFail();
+        ObjCRuntime.NativeHandle original = used.UsedBy(new GpuCommands(commands)).Handle;
+        used.Dispose();
+        commands.Commit();
+
+        using TextureLease meanwhile = pool.Leased(shape).ThrowIfFail();
+        gate.SignaledValue = 1;
+        commands.WaitUntilCompleted();
+        using TextureLease afterwards = pool.Leased(shape).ThrowIfFail();
+
+        Assert.NotEqual(original, meanwhile.Texture.Handle);
+        Assert.Equal(original, afterwards.Texture.Handle);
+    }
+
+    [Fact]
+    public void ADetachedLeaseIsNeverLeasedAgain() {
+        using TexturePool pool = new(host.Device);
+        TextureShape shape = new(PixelExtent.Validated(5, 3).ThrowIfFail(), MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
+        TextureLease unseen = pool.Leased(shape).ThrowIfFail();
+        using IMTLCommandQueue queue = Assert.IsType<IMTLCommandQueue>(host.Device.CreateCommandQueue(), exactMatch: false);
+        using IMTLCommandBuffer retaining = Assert.IsType<IMTLCommandBuffer>(queue.CommandBuffer(), exactMatch: false);
+        using IMTLBlitCommandEncoder blit = Assert.IsType<IMTLBlitCommandEncoder>(retaining.BlitCommandEncoder, exactMatch: false);
+        ObjCRuntime.NativeHandle original = unseen.Detached().Handle;
+        blit.OptimizeContentsForGpuAccess(unseen.Texture);
+        blit.EndEncoding();
+        unseen.Dispose();
+
+        using TextureLease next = pool.Leased(shape).ThrowIfFail();
+
+        Assert.NotEqual(original, next.Texture.Handle);
+    }
+
+    [Fact]
+    public void ALeaseOverTheBudgetIsRefusedUntilTheBudgetHoldsIt() {
+        using TexturePool pool = new(host.Device);
+        TextureShape shape = new(PixelExtent.Validated(64, 64).ThrowIfFail(), MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
+        using TextureLease held = pool.Leased(shape).ThrowIfFail();
+        long whole = pool.Budget;
+
+        pool.Budget = 0L;
+
+        Assert.Equal(0L, pool.Available);
+        Expect.FailedReason(pool.Leased(shape), MetalReason.OutOfMemory);
+        Expect.FailedReason(pool.Leased(4_096), MetalReason.OutOfMemory);
+        pool.Budget = whole;
+        using TextureLease granted = pool.Leased(shape).ThrowIfFail();
+        Assert.NotEqual(held.Texture.Handle, granted.Texture.Handle);
+    }
+
+    // --- [ROWS]
+
+    [Fact]
+    public void AMappedShapeCanBeLongerThanAnArray() {
+        using TexturePool pool = new(host.Device);
+        PixelExtent extent = PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent).ThrowIfFail();
+
+        Assert.Equal(1L << 32, pool.MappedBytes(new TextureShape(extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead)).ThrowIfFail());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PaddedRowsFillATextureFromTheEdgeTheyStartAt(bool bottomUp) {
+        PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
+        Vector4[] stored = PixelSamples.Create(5, extent.Height, static sample => new Vector4(sample.X, sample.Y, 0.5f, 1f));
+        using TexturePool pool = new(host.Device);
+
+        using TextureLease lease = pool.Leased(new TextureShape(extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead),
+            new ReadOnlySpan2D<Vector4>(stored, 0, extent.Height, extent.Width, 2), bottomUp).ThrowIfFail();
+
+        Assert.Equal(PixelSamples.Create(extent.Width, extent.Height, sample => new Vector4(sample.X, bottomUp ? 1 - sample.Y : sample.Y, 0.5f, 1f)), TextureSamples.Read(lease.Texture));
+    }
+
+    [Fact]
+    public void ARowOfAnotherWidthIsRefused() {
+        using TexturePool pool = new(host.Device);
+        TextureShape shape = new(PixelExtent.Validated(3, 2).ThrowIfFail(), MTLPixelFormat.RGBA8Unorm, MTLTextureUsage.ShaderRead);
+
+        Expect.FailedReason(pool.Leased(shape, new ReadOnlySpan2D<byte>(new byte[22], 2, 11)), ImagingReason.Range);
+    }
+
+    [Fact]
+    public void ABufferHoldsTheValuesItWasFilledFromAndIsLeasedAgain() {
+        using TexturePool pool = new(host.Device);
+        float[] values = [0.5f, -2f, 8f];
+        BufferLease filled = pool.Leased<float>(values).ThrowIfFail();
+        ObjCRuntime.NativeHandle original = filled.Buffer.Handle;
+        float[] read = new float[values.Length];
+        Marshal.Copy(filled.Buffer.Contents, read, 0, read.Length);
+        filled.Dispose();
+
+        using BufferLease again = pool.Leased<float>([1f, 2f, 3f]).ThrowIfFail();
+
+        Assert.Equal(values, read);
+        Assert.Equal((nuint)(values.Length * sizeof(float)), again.Length);
+        Assert.Equal(original, again.Buffer.Handle);
+    }
+
     // --- [UPLOADS]
+
+    [Fact]
+    public void AFilledTextureTellsItsPixelsApartByColorsAndByHowTheyWereWritten() {
+        PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
+        ColorEncoding linear = new(Gamut.StandardRgb, new Transfer.Linear());
+        PixelContent.Colors colors = new(AlphaConvention.Associated, Some(linear));
+        PixelFrame frame = TextureSamples.Frame(new Vector4[] { new(0.25f, 0f, 0f, 0.5f), new(1f) }, extent, colors);
+        PixelFrame equal = TextureSamples.Frame(new Vector4[] { new(0.25f, 0f, 0f, 0.5f), new(1f) }, extent, colors);
+        PixelFrame other = TextureSamples.Frame(new Vector4[] { new(0.5f, 0f, 0f, 0.5f), new(1f) }, extent, colors);
+        using TexturePool pool = new(host.Device);
+
+        using TextureLease first = pool.Leased(frame).ThrowIfFail();
+        using TextureLease second = pool.Leased(equal).ThrowIfFail();
+        using TextureLease third = pool.Leased(other).ThrowIfFail();
+        using TextureLease straight = pool.Leased(frame, linear).ThrowIfFail();
+        using TextureLease written = pool.Leased(first.Shape).ThrowIfFail();
+
+        Assert.Equal(first.Digest, second.Digest);
+        Assert.NotEqual(first.Digest, third.Digest);
+        Assert.NotEqual(first.Digest, straight.Digest);
+        Assert.True(written.Digest.IsNone);
+    }
 
     [Theory]
     [InlineData(false)]

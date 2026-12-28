@@ -21,6 +21,16 @@ public sealed class MeshBooleanTests {
             Cutting = new MeshCutting { SplitAtCoplanar = coplanar, CreateNgons = ngons },
             ResolveSelfIntersections = split,
         };
-        _ = await Expect.FailReasonAsync(operation.Run(ModelGrid.Model, new Operands<Mesh>([solid], [cutter])), RhinoReason.Unsupported);
+        _ = await Expect.FailReasonAsync(operation.Run(ModelGrid.Model, new Operands<Mesh>([solid], Seq(cutter))), RhinoReason.Unsupported);
+    }
+
+    [Fact]
+    public async Task AWallWithNothingToCutComesBackAsACopy() {
+        using Mesh wall = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 1, 1, 1);
+        using MeshBooleanShapes made = await RhinoHost.RunAsync(new MeshBoolean(SetOperation.Difference).Run(ModelGrid.Model, new Operands<Mesh>([wall], Seq<Mesh>())));
+        Mesh copy = Assert.Single(made.Values);
+        Assert.NotSame(wall, copy);
+        Assert.Equal(24d, Math.Abs(copy.Volume()), ModelGrid.Model.Absolute);
+        Assert.Equal(Seq(0), Assert.Single(made.Sources));
     }
 }

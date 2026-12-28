@@ -10,9 +10,9 @@ from typing import get_protocol_members, Protocol, runtime_checkable, TypeIs
 import bpy
 
 from rasm.blender_host.runner import GpuBackend
-from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import assigned
 from rasm.testing.outcomes import settled
 
 # --- [VALUES] ---------------------------------------------------------------------------

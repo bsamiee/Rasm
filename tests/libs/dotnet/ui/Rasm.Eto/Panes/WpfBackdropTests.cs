@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Eto.Drawing;
 using Eto.Forms;
-using Rasm.Skia.Editing;
+using Rasm.Editing;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
@@ -26,7 +26,7 @@ public sealed partial class WpfBackdropTests {
 
     public static TheoryData<Backdrop, float, int, int> Floated
         => new() {
-            { new Backdrop.Blur(new Metric.Points(20f)), 8f, 3, 2 },
+            { new Backdrop.Blur(new StyleLength(20f)), 8f, 3, 2 },
             { new Backdrop.Solid(), 4f, 1, 3 },
         };
 
@@ -41,7 +41,7 @@ public sealed partial class WpfBackdropTests {
                 new PaneChange.Opened(pane, PanePlane.Above),
                 new PaneChange.Moved(pane, None, frame, frame, 1f),
                 new PaneChange.Backed(pane, [new BackdropShape(behind, SKRect.Create(frame.Size), Corners.Round(radius).ThrowIfFail(),
-                    CornerCurve.Continuous, page.Host.Appearance.Run().Palette.Ground)]),
+                    CornerCurve.Continuous, page.Host.Appearance.Run().ColorScheme.Ground)]),
             ]).Run();
             FloatingForm popup = page.Popup;
 

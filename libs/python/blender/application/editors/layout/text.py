@@ -9,11 +9,11 @@ from expression.collections import seq
 
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Declaration
-from rasm.datablocks.rna.paths import Struct
+from rasm.datablocks.rna.structs import BpyStruct
+from rasm.editors.icons import icon_value, IconValue
 from rasm.editors.layout.controls import icon_keywords, Iconed
 from rasm.editors.layout.members import bound, LocatedMembers, Member
 from rasm.editors.layout.rows import ConditionalRow, FUNCTIONS, Keywords, RowDraw
-from rasm.editors.resources.icons import Icons, IconValue
 from rasm.records.faults import Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -27,9 +27,9 @@ class Label(Iconed, frozen=True, kw_only=True):
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Resolves the icon once, returning the draw reading live text each redraw."""
-        return Icons.value(identity, self.icon).map(lambda value: partial(self.shown, value))
+        return icon_value(identity, self.icon).map(lambda value: partial(self.shown, value))
 
-    def shown(self, icon: Option[IconValue], layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+    def shown(self, icon: Option[IconValue], layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws each text, the stated keywords the drawing function takes kept, its icon tinted in the region's text."""
         function = FUNCTIONS["label"] if self.function == FUNCTIONS["label_multiline"] and layout.direction == "HORIZONTAL" else self.function
         keywords = {**self.keywords, **icon_keywords(function, self.icon, icon, layout, context)}
@@ -63,7 +63,7 @@ class TextBox(ConditionalRow, frozen=True, kw_only=True):
         """Locates and binds the string target and optional `TextboxState` member."""
         return bound(identity, (self.target, *self.state.to_list()), self.shown)
 
-    def shown(self, held: LocatedMembers, layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context) -> None:
+    def shown(self, held: LocatedMembers, layout: bpy.types.UILayout, _holder: BpyStruct, _context: bpy.types.Context) -> None:
         """Draws `textbox_with_state` when a state member is bound, otherwise `textbox`."""
         _, (owner, prop_name) = held[0]
         title = self.text.default_value("")
@@ -83,9 +83,9 @@ class Link(Iconed, frozen=True, kw_only=True):
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Resolves optional icon once."""
-        return Icons.value(identity, self.icon).map(lambda value: partial(self.shown, value))
+        return icon_value(identity, self.icon).map(lambda value: partial(self.shown, value))
 
-    def shown(self, icon: Option[IconValue], layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
+    def shown(self, icon: Option[IconValue], layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws the clickable URL link, filtering keywords to target parameters."""
         href = self.url if isinstance(self.url, str) else self.url(context)
         caption = self.text if isinstance(self.text, str) else self.text(context)

@@ -9,7 +9,7 @@ from expression import NOTHING, Option, Some
 import PyOpenColorIO
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.evaluation.depsgraph import SceneSample
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.snapshots.restoration import temporary
 from rasm.rasters.color.processors import color_space
@@ -17,8 +17,8 @@ from rasm.records.faults import Outcome
 from rasm.render_outputs.view_layers.passes import PassRequest, required
 from rasm.render_outputs.view_layers.selection import used
 from rasm.render_sessions.capture.files import exr_format
-from rasm.render_sessions.capture.results import intermediate
-from rasm.render_sessions.execution.render import native, RenderCall
+from rasm.render_sessions.capture.results import added_slot, intermediate
+from rasm.render_sessions.execution.render import NativeRenderer, RenderCall
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ def capture_passes(
     def captured(selected: Option[bpy.types.ViewLayer], space: PyOpenColorIO.ColorSpace) -> Outcome[None]:
         with ExitStack() as scope:
             scope.enter_context(intermediate(identity, scene))
-            SceneSample.preserve(scope, scene)
+            SceneFrame.preserve(scope, scene)
             temporary(
                 scope,
                 settings,
@@ -59,13 +59,14 @@ def capture_passes(
                 use_stamp_scene=True,
                 filepath=os.fsdecode(bpy.path.template_escape(os.fspath(path))),
             )
-            SceneSample(frame, subframe).apply(scene)
+            SceneFrame(frame, subframe).apply(scene)
             layers = selected.map(lambda held: (held,)).default_with(lambda: used(scene))
             requests = tuple(PassRequest(layer=held.name, flags=flags) for held in layers)
             return (
-                required(scene, bpy.context, requests, scope=Some(scope))
+                added_slot(scope, scene)
+                .bind(lambda _: required(scene, bpy.context, requests, scope=Some(scope)))
                 .bind(lambda _: scope.enter_context(exr_format(space.getName(), layered=True).held(settings.image_settings)))
-                .bind(lambda _: native(identity, scene, call))
+                .bind(lambda _: NativeRenderer().rendered(identity, scene, call))
                 .map(lambda _: None)
             )
 

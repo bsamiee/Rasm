@@ -1,6 +1,6 @@
-"""Scope GPU matrices, blend modes, depth tests, and batch uniforms."""
+"""Scopes that set GPU blending, depth tests and matrices and put back what they found."""
 
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, nullcontext
 from functools import partial
 from math import prod
@@ -11,7 +11,7 @@ import gpu
 import numpy
 from numpy.typing import NDArray
 
-from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.rectangles import Rect
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -22,16 +22,38 @@ _MOST_FILLS: Final = 64
 
 type Blend = Literal["NONE", "ALPHA", "ALPHA_PREMULT", "ADDITIVE", "ADDITIVE_PREMULT", "MULTIPLY", "SUBTRACT", "INVERT"]
 
-BLENDS: Final[Mapping[str, Blend]] = MappingProxyType({mode: mode for mode in get_args(Blend.__value__)})
+_BLENDS: Final[Mapping[str, Blend]] = MappingProxyType({mode: mode for mode in get_args(Blend.__value__)})
 
 type DepthTest = Literal["NONE", "ALWAYS", "LESS", "LESS_EQUAL", "EQUAL", "GREATER", "GREATER_EQUAL"]
 
-DEPTH_TESTS: Final[Mapping[str, DepthTest]] = MappingProxyType({mode: mode for mode in get_args(DepthTest.__value__)})
-
-type Polyline = Literal["POLYLINE_UNIFORM_COLOR", "POLYLINE_FLAT_COLOR", "POLYLINE_SMOOTH_COLOR"]
-type Program = tuple[gpu.types.GPUShader, Callable[[], None]]
+_DEPTH_TESTS: Final[Mapping[str, DepthTest]] = MappingProxyType({mode: mode for mode in get_args(DepthTest.__value__)})
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+@contextmanager
+def blended(mode: Blend) -> Generator[None]:
+    """Sets how drawings mix with what is under them."""
+    with _restored(_BLENDS[gpu.state.blend_get()], gpu.state.blend_set, mode):
+        yield
+
+
+@contextmanager
+def depth_tested(mode: DepthTest = "LESS_EQUAL", *, write: bool | None = None) -> Generator[None]:
+    """Hides drawings behind the depth already in the view, and with `write` sets whether they add their own."""
+    masking = nullcontext() if write is None else _restored(gpu.state.depth_mask_get(), gpu.state.depth_mask_set, write)
+    with _restored(_DEPTH_TESTS[gpu.state.depth_test_get()], gpu.state.depth_test_set, mode), masking:
+        yield
+
+
+@contextmanager
+def _restored[T](prior: T, write: Callable[[T], None], value: T) -> Generator[None]:
+    if prior != value:
+        write(value)
+    try:
+        yield
+    finally:
+        write(prior)
 
 
 @contextmanager
@@ -52,36 +74,12 @@ def matrices() -> Generator[None]:
 
 
 @contextmanager
-def blended(mode: Blend) -> Generator[None]:
-    """Scopes blend mode, restoring the mode it found."""
-    with _restored(BLENDS[gpu.state.blend_get()], gpu.state.blend_set, mode):
-        yield
-
-
-@contextmanager
-def depth_tested(mode: DepthTest = "LESS_EQUAL", *, write: bool | None = None) -> Generator[None]:
-    """Scopes the depth test and optionally the write mask."""
-    masking = nullcontext() if write is None else _restored(gpu.state.depth_mask_get(), gpu.state.depth_mask_set, write)
-    with _restored(DEPTH_TESTS[gpu.state.depth_test_get()], gpu.state.depth_test_set, mode), masking:
-        yield
-
-
-@contextmanager
-def _restored[T](prior: T, write: Callable[[T], None], value: T) -> Generator[None]:
-    if prior != value:
-        write(value)
-    try:
-        yield
-    finally:
-        write(prior)
-
-
-@contextmanager
-def mapped(rect: Rect) -> Generator[None]:
-    """Scopes a model matrix mapping the unit square onto a rectangle."""
+def mapped(rect: Rect, x: tuple[float, float] = (0.0, 1.0), y: tuple[float, float] = (0.0, 1.0)) -> Generator[None]:
+    """Scopes a model matrix that fits a horizontal and a vertical range to a rectangle."""
+    across, up = rect.width / (x[1] - x[0]), rect.height / (y[1] - y[0])
     with balanced(gpu.matrix.push, gpu.matrix.pop):
-        gpu.matrix.translate((rect.x, rect.y))
-        gpu.matrix.scale((rect.width, rect.height))
+        gpu.matrix.translate((rect.x - x[0] * across, rect.y - y[0] * up))
+        gpu.matrix.scale((across, up))
         yield
 
 
@@ -96,27 +94,6 @@ def limited_fill(areas: NDArray[numpy.float32 | numpy.float64], /, *, copies: in
         raise ValueError(f"shapes fill the viewport {filled:g} times, and one draw may fill it {_MOST_FILLS} times")
 
 
-def draw_batch(
-    batch: gpu.types.GPUBatch, program: Program | gpu.types.GPUShader, /, *, rect: Rect | None = None, blend: Blend | None = None, **uniforms: float | Sequence[float] | gpu.types.GPUTexture
-) -> None:
-    """Binds a native program and its typed uniforms under optional rectangle and blend scopes."""
-    shader, setup = (program, UNCLIPPED) if isinstance(program, gpu.types.GPUShader) else program
-
-    with mapped(rect) if rect is not None else nullcontext(), blended(blend) if blend is not None else nullcontext():
-        for name, value in uniforms.items():
-            match value:
-                case gpu.types.GPUTexture():
-                    shader.uniform_sampler(name, value)
-                case bool():
-                    shader.uniform_bool(name, value)
-                case int():
-                    shader.uniform_int(name, value)
-                case _:
-                    shader.uniform_float(name, value)
-        setup()
-        batch.draw(shader)
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Blend", "DepthTest", "Polyline", "Program", "blended", "depth_tested", "draw_batch", "limited_fill", "mapped", "matrices"]
+__all__ = ["blended", "depth_tested"]

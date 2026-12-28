@@ -1,11 +1,14 @@
-using Rasm.Imaging.Effects.Atmosphere;
-using Rasm.Imaging.Effects.Optics;
+using Rasm.Editing.Values;
+using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Grade;
+using Rasm.Imaging.Film;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Tone;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Media;
+using Rasm.Imaging.Print;
+using Rasm.Imaging.Skies;
+using Rasm.RhinoCommon.Settings;
 using Rasm.Storage.Digests;
 using Wacton.Unicolour;
 
@@ -103,7 +106,7 @@ internal static class StandardLooks {
 
     public static Seq<Look.Single> Singles { get; } = toSeq(EffectCatalog.Standard.Kinds.DistinctBy(static kind => (kind.StateType, kind.Stage)))
         .Bind(static kind => kind.Looks.Map(look => new Look.Single(
-            ContentKeys.Of(nameof(StandardLooks), hash => ContentKeys.Id(hash, kind.Id).Text(look.Key)).Id, look.Name, LookPlace.Included, look.Effect))).Strict();
+            ContentKeys.Of(nameof(StandardLooks), hash => hash.Text(kind.Key).Text(look.Key)).Id, look.Name, LookPlace.Included, look.Effect))).Strict();
 
     private static Seq<Look.Stack> Variations { get; } = Stacks.Bind(static basis =>
         basis.Name switch {
@@ -126,9 +129,7 @@ internal static class StandardLooks {
 
     public static Seq<Look> All { get; } = [.. Stacks, .. Variations, .. Singles];
 
-    private static readonly HashMap<Guid, Look> s_byId = toHashMap(All.DistinctBy(static look => look.Id).Select(static look => (look.Id, look)));
-
-    internal static Option<Look> Find(Guid id) => s_byId.Find(id);
+    internal static Seq<Preset<SavedLook>> Presets { get; } = All.Map(static look => look.Preset.ThrowIfFail()).Strict();
 
     private static Look.Stack Stack(string id, string name, params Seq<Effect> effects)
         => new(new Guid(id), name, LookPlace.Included, EffectChain.Validated(effects).ThrowIfFail());
@@ -152,10 +153,10 @@ internal static class StandardLooks {
         => Stock(FilmGrain.Default with { Intensity = amount, Chroma = chroma, Stock = stock.IfNone(FilmGrain.Default.Stock) });
 
     private static ColorRamp.Smooth PrintRamp(params Seq<(float At, string Ink)> stops)
-        => new(stops.Map(static stop => new Stop(new ColorValue.Fixed(new Unicolour(stop.Ink)), Fraction.Clamped(stop.At))));
+        => new(stops.Map(static stop => new RampStop(new Unicolour(stop.Ink), Fraction.Clamped(stop.At))));
 
     private static Effect<T> Stock<T>(T state, float mix = 1f, EffectStage? stage = null) where T : class, IEffect<T> {
         EffectKind<T> kind = EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().Single(kind => stage is null || kind.Stage == stage);
-        return new Effect<T>(kind.Id, kind, state) { Mix = mix, Where = kind.Where, Exposure = kind.Exposure.IfNone(0f) };
+        return kind.First with { State = state, Mix = mix };
     }
 }

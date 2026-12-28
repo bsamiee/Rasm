@@ -8,20 +8,19 @@ using Eto.Forms;
 using Foundation;
 using Metal;
 using ObjCRuntime;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.Eto.Accessibility;
+using Rasm.Eto.Input;
 using Rasm.Eto.Rendering;
 using Rasm.Skia;
-using Rasm.Traversals;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
-using Rasm.Eto.Input;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
+using Rasm.Traversals;
 using SkiaSharp;
 
 namespace Rasm.Eto.Panes;
@@ -46,6 +45,13 @@ internal sealed class AppKitPaneView : NSView {
     private sealed record NativeSlot(Control Control, NSView Clip, NSView View);
 
     private const int MaxDamageRects = 16;
+
+    private static readonly HashMap<nint, Act> s_commands = HashMap(
+        (Selector.GetHandle("copy:"), Act.Copy), (Selector.GetHandle("cut:"), Act.Cut), (Selector.GetHandle("paste:"), Act.Paste),
+        (Selector.GetHandle("delete:"), Act.Delete), (Selector.GetHandle("selectAll:"), Act.SelectAll));
+
+    private static readonly HashMap<nint, Func<TextSession, bool>> s_revisions = HashMap<nint, Func<TextSession, bool>>(
+        (Selector.GetHandle("undo:"), static session => session.CanUndo), (Selector.GetHandle("redo:"), static session => session.CanRedo));
 
     private readonly Option<(AppKitPaneHost Host, Key Key)> _held;
     private readonly CAMetalLayer _metal = new() { FramebufferOnly = false, Opaque = false, PresentsWithTransaction = false, ContentsGravity = CALayer.GravityTopLeft.ToString() };
@@ -89,6 +95,13 @@ internal sealed class AppKitPaneView : NSView {
     internal AppKitPaneView(AppKitPaneHost host, Key key) : base(CGRect.Empty) {
         (_held, _placed, WantsLayer) = ((host, key), Slots(), true);
         PressureConfiguration = new NSPressureConfiguration(NSPressureBehavior.PrimaryDeepClick);
+        using NSTrackingArea tracked = new(
+            CGRect.Empty,
+            NSTrackingAreaOptions.MouseEnteredAndExited | NSTrackingAreaOptions.MouseMoved
+                | NSTrackingAreaOptions.CursorUpdate | NSTrackingAreaOptions.ActiveAlways | NSTrackingAreaOptions.InVisibleRect,
+            this,
+            userInfo: null);
+        AddTrackingArea(tracked);
     }
 
     internal AppKitPaneView(NativeHandle handle) : base(handle) => _placed = Slots();
@@ -109,6 +122,8 @@ internal sealed class AppKitPaneView : NSView {
     }
 
     internal NSView Root => _backdrop.Map(static NSView (held) => held.View).IfNone(this);
+
+    internal bool Focusable => _accessibility?.Tree.Flattened.Exists(static node => node.Focusable) is true;
 
     internal float Spacing => _backdrop.Map(static held => held.Spacing).IfNone(0f);
 
@@ -599,7 +614,7 @@ internal sealed class AppKitPaneView : NSView {
             | (flags.HasFlag(NSEventModifierMask.ShiftKeyMask) ? KeyModifiers.Shift : KeyModifiers.None)
             | (flags.HasFlag(NSEventModifierMask.ControlKeyMask) ? KeyModifiers.Control : KeyModifiers.None);
 
-    private bool Struck(NSEvent theEvent) => _held.Exists(held => held.Host.Chorded(theEvent));
+    private bool Struck(NSEvent theEvent) => _held.Exists(held => held.Host.Chorded(theEvent) || held.Host.Left(held.Key, theEvent));
 
     public override bool AcceptsFirstResponder() => Focused || _entering.IsSome;
 
@@ -639,6 +654,42 @@ internal sealed class AppKitPaneView : NSView {
     public override void FlagsChanged(NSEvent theEvent)
         => Routed(taken: false, theEvent, static (below, held) => below.FlagsChanged(held));
 
+    // --- [COMMANDS]
+
+    public override bool RespondsToSelector(Selector? sel)
+        => base.RespondsToSelector(sel) && (sel is null || (s_commands.Find(sel.Handle).Map(act => FocusedNode.Exists(node => node.Offers(act)))
+            || s_revisions.Find(sel.Handle).Map(allowed => _entering.Bind(static held => held.Client.Session).Exists(session => !session.ReadOnly && allowed(session))))
+            .IfNone(noneValue: true));
+
+    private Option<AccessibilityNode> FocusedNode
+        => Optional(_accessibility).Bind(static held => held.Entering.Bind(session => held.Tree.Find(session.Field))
+            || held.Tree.Flattened.Find(static node => node.Phase.Has(StyleState.Focused)));
+
+    [Export("copy:")]
+    public void Copy(NSObject? _) => Performed(Act.Copy);
+
+    [Export("cut:")]
+    public void Cut(NSObject? _) => Performed(Act.Cut);
+
+    [Export("paste:")]
+    public void Paste(NSObject? _) => Performed(Act.Paste);
+
+    [Export("delete:")]
+    public void Delete(NSObject? _) => Performed(Act.Delete);
+
+    [Export("selectAll:")]
+    public void SelectAll(NSObject? _) => Performed(Act.SelectAll);
+
+    [Export("undo:")]
+    public void Undo(NSObject? _) => Revised(KeyModifiers.Primary);
+
+    [Export("redo:")]
+    public void Redo(NSObject? _) => Revised(KeyModifiers.Primary | KeyModifiers.Shift);
+
+    private void Performed(Act act) => ignore(Sent(new InputEvent.Perform(act, new Target.Focused())));
+
+    private void Revised(KeyModifiers modifiers) => ignore(Sent(new InputEvent.Pressed('z') { Modifiers = modifiers }));
+
     // --- [POINTER]
 
     public override bool AcceptsFirstMouse(NSEvent? theEvent)
@@ -649,20 +700,7 @@ internal sealed class AppKitPaneView : NSView {
             _ => false,
         });
 
-    public override void UpdateTrackingAreas() {
-        base.UpdateTrackingAreas();
-        toSeq(TrackingAreas()).Filter(area => ReferenceEquals(area.Owner, this)).Iter(area => {
-            RemoveTrackingArea(area);
-            area.Dispose();
-        });
-        using NSTrackingArea tracked = new(
-            Bounds,
-            NSTrackingAreaOptions.MouseEnteredAndExited | NSTrackingAreaOptions.MouseMoved
-                | NSTrackingAreaOptions.CursorUpdate | NSTrackingAreaOptions.ActiveAlways | NSTrackingAreaOptions.InVisibleRect,
-            this,
-            userInfo: null);
-        AddTrackingArea(tracked);
-    }
+    public override bool MouseDownCanMoveWindow => false;
 
     public override void CursorUpdate(NSEvent theEvent) => _held.Iter(static held => held.Host.Pointer.Set());
 

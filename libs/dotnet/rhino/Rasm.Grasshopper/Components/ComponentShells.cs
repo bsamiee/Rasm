@@ -10,12 +10,11 @@ using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.Undo;
 using GrasshopperIO;
-using Rasm.Grasshopper.Objects;
-using Rasm.Grasshopper.Ports;
+using Rasm.Editing;
+using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Skia.Editing;
 
 namespace Rasm.Grasshopper.Components;
 

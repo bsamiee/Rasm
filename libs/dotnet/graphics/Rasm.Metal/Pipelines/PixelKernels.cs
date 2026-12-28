@@ -2,11 +2,13 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Filtering;
-using Rasm.Imaging.Media;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Masks;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Print;
 using Rasm.Metal.Passes;
 
 namespace Rasm.Metal.Pipelines;
@@ -18,7 +20,7 @@ internal static class PixelKernels {
 
     internal static KernelDispatch Premultiply { get; } = Parameters.NoArguments.Called(new PositionalOperation.Premultiply());
 
-    internal static Fin<KernelDispatch> Positional(PositionalOperation operation, PixelPass input)
+    internal static Fin<KernelDispatch> Positional(PositionalOperation operation, Picture input)
         => operation switch {
             PositionalOperation.Difference { Gain: DifferenceGain.Scaled scaled } when
                 !(scaled.Quantile is >= 0f and <= 1f && scaled.Low <= scaled.High && scaled.Floor is >= 0f and < float.PositiveInfinity) =>
@@ -32,7 +34,7 @@ internal static class PixelKernels {
                 return difference.Gain switch {
                     DifferenceGain.Fixed fixedGain => parameters with { gain = fixedGain.Gain },
                     DifferenceGain.Scaled gain => parameters with {
-                        reach = bind(new PixelPass.Measured(input, new Measurement.Reach(difference.Reference, gain.Quantile, gain.Window, gain.Analysis, gain.Interior))),
+                        reach = bind(new Picture.Measured(input, new Measurement.Reach(difference.Reference, gain.Quantile, gain.Window, gain.Analysis, gain.Interior))),
                         scaled = 1u,
                         gain = gain.Target,
                         low = gain.Low,
@@ -100,6 +102,8 @@ internal static class PixelKernels {
                     })).Called(noise, taps: 1L + noise.Hot.Cells),
             PositionalOperation.PictureGrain grain => Films.Grained(grain).Called(grain),
             PositionalOperation.BrightPass bright => Parameters.Of(bright.Parameters()).Called(bright),
+            PositionalOperation.PictureDamage damage => Films.Worn(damage.Wear).Map(units => Films.Damaged(damage).Called(damage, taps: units)),
+            PositionalOperation.FlickerGain flicker => Parameters.Of(bind => new Flicker_gain { stops = bind(flicker.Stops) }).Called(flicker),
             PositionalOperation.Channels channels => Parameters.Of(bind => new Channels_parameters {
                 source = bind(channels.Source), red = channels.Red.Code(), green = channels.Green.Code(), blue = channels.Blue.Code(), alpha = channels.Alpha.Code(),
             }).Called(channels),
@@ -114,12 +118,7 @@ internal static class PixelKernels {
                 lens = new Lens { projection = depth.Lens.Parameters(), focus = depth.Optics },
                 zone = new Vector2((float)depth.Zone.Before.Meters, (float)depth.Zone.Behind.Meters), strength = depth.Strength,
             }).Called(PixelKernel.DefaultEntry<Defocus_radius>()),
-            PositionalOperation.Halftone halftone =>
-                from tables in Impressions.Tables(halftone.Process, halftone.Rounds)
-                select Parameters.Of(bind => new Halftone {
-                    first = bind(tables.Films[0]), second = tables.Films.At(1).Map(plane => bind(plane)).IfNone(default(metal_table_texture)), inks = bind(tables.Inks), thresholds = bind(tables.Thresholds),
-                    corner = halftone.Corner, process = halftone.Process,
-                }).Called(halftone, taps: 1L + halftone.Process.count * 8L),
+            Screening screening => Impressions.Encode(screening),
             PositionalOperation.Reciprocal reciprocal => Parameters.NoArguments.Called(reciprocal),
         };
 
@@ -127,7 +126,7 @@ internal static class PixelKernels {
         blending = new Blending_parameters { space = Blending_space_code.signal, white = 1f }, opacity = 1f, alpha = Pixel_alpha_composition_mode_code.src,
     });
 
-    internal static KernelDispatch Composited(PixelPass.Composited composited)
+    internal static KernelDispatch Composited(Picture.Composited composited)
         => Layer(Parameters.Of(bind => new Layer_parameters {
             transmission = composited.Transmission.Map(plane => bind(plane)).IfNone(default(metal_table_texture)),
             mask = composited.Matte.Map(matte => bind(matte)).IfNone(default(metal_table_texture)),
@@ -144,7 +143,7 @@ internal static class PixelKernels {
             short_side = region.Extent.ShortSide,
         }).IfNone(default(metal_noise_window));
 
-    internal static metal_scatter_parameters Scattering(PointScatter scatter, Func<PixelPass, metal_table_texture> bind)
+    internal static metal_scatter_parameters Scattering(PointScatter scatter, Func<Picture, metal_table_texture> bind)
         => scatter.Parameters(bind);
 
     private static Fin<Func<Func<TextureBinding, metal_table_texture>, imaging_overlay, imaging_overlay>> Hatched(HatchGeometry geometry, float pitch, SignalLight ink, float opacity)

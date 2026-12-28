@@ -32,8 +32,9 @@ from .effects.finish.dither import dither
 from .effects.finish.edges import edges, geometry_outline
 from .effects.finish.emulation import emulation
 from .effects.finish.patterns import palette, pattern, pixelation
-from .effects.formation.display import formation, formed_view, peak_mapping
-from .effects.formation.tone import film, hable, neutral, photoreceptor, tone_curve, tony
+from .effects.formation.display import formed_view, peak_mapping, view_transform
+from .effects.formation.film import film_stock
+from .effects.formation.tone import neutral, photoreceptor, tone_curve, tony
 from .effects.grade.colorimetry import gamut_compression, primaries, white_balance
 from .effects.grade.curves import curves, hue_curves
 from .effects.grade.exposure import exposure, flicker, levels, local_exposure
@@ -110,7 +111,7 @@ def composed(leading: tuple[Phase, ...], trailing: tuple[Phase, ...], closing: C
     )
 
 
-tones: Final = (tone_curve, hable, tony, neutral, photoreceptor, film)
+tones: Final = (tone_curve, tony, neutral, photoreceptor, film_stock)
 effect_chain: Final = composed(
     (
         Phase(
@@ -143,12 +144,8 @@ effect_chain: Final = composed(
         Phase(key="grade", members=(exposure, flicker, grain, white_balance, primaries, gamut_compression, levels, zones, (cdl,), primary, saturation, curves, hue_curves, lookup, local_exposure)),
     ),
     (
-        Phase(key="formation", members=(tones, (formation,), (peak_mapping,))),
+        Phase(key="formation", members=(tones, (view_transform,), (peak_mapping,))),
         Phase(key="finish", members=(pixelation, palette, pattern, edges, geometry_outline, damage, emulation, (dither,), (contours, isolation, difference))),
     ),
-    formation,
+    view_transform,
 )
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["CATEGORY", "effect_chain", "tones"]

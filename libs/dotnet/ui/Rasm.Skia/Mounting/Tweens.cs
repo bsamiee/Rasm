@@ -1,6 +1,6 @@
 using System.Numerics;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Rendering;
@@ -161,11 +161,11 @@ internal sealed record Tweens {
         bool full = layout.Style.Motion == MotionLevel.Full;
         View view = (full ? layout.View.Case<View.Plotted>().Bind(plot => Planes.Find(layout.Path).Map<View>(morph => plot with { Plane = morph.At(now) }))
             || layout.View.Case<View.Mark>().Bind(mark => Figures.Find(layout.Path).Map<View>(morph => mark with { Figure = morph.At(now) })) : None).IfNone(layout.View);
-        Look look = view.Style with {
+        ElementStyle style = view.Style with {
             Transform = full ? Transforms.Find(layout.Path).Map(morph => morph.At(now).SKMatrix) | view.Style.Transform : view.Style.Transform,
             Opacity = tween.Map(static value => value.Alpha).IfNone(view.Style.Opacity),
         };
-        return (full ? tween.Map(static value => value.Bounds()).IfNone(layout.Frame) : layout.Frame, look == view.Style ? view : view with { Style = look });
+        return (full ? tween.Map(static value => value.Bounds()).IfNone(layout.Frame) : layout.Frame, style == view.Style ? view : view with { Style = style });
     }
 
     internal Seq<Departure> Departures(Key pane, NodaTime.Duration now)
@@ -271,7 +271,7 @@ internal sealed record Tweens {
         Option<Morph<Tween>> Moved(Morph<Tween> open)
             => Some(full ? open.Retargeted(target, now, curve) : new Morph<Tween>(target with { Alpha = open.At(now).Alpha }, target, now, curve))
                 .Filter(static moved => moved.Curve.Animates && moved.From != moved.To);
-        Morph<Tween> Rested(Tween from) => new(from, from, now, new TimingCurve.Instant());
+        Morph<Tween> Rested(Tween from) => new(from, from, now, TimingCurve.Instant);
         return Transitions.Find(layout.Path).Match(
             Some: Moved,
             None: () => prior.Index.Find(layout.Path).Match(
@@ -362,7 +362,7 @@ internal sealed record Tweens {
 
     private static HashMap<LiveState, Morph<Fraction>> Faded(PaneTree tree, HashMap<LiveState, Morph<Fraction>> fades,
         LiveState key, HashSet<LiveState> active, NodaTime.Duration now) {
-        TimingCurve curve = Bounds(tree, key).Map(static held => held.Curve).IfNone(() => new TimingCurve.Instant());
+        TimingCurve curve = Bounds(tree, key).Map(static held => held.Curve).IfNone(TimingCurve.Instant);
         Fraction target = active.Contains(key) ? Fraction.MaxValue : Fraction.MinValue;
         Morph<Fraction> fade = fades.Find(key).Map(open => open.Retargeted(target, now, curve))
             .IfNone(() => new Morph<Fraction>(target.Complement, target, now, curve));

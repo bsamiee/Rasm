@@ -45,6 +45,7 @@ Rasm/
 │   ├── dotnet/
 │   ├── licenses/
 │   ├── nix/                  # Development shells
+│   ├── pandoc/               # HTML edition of the language guides
 │   ├── patches/              # Patches of npm and Git dependencies
 │   ├── python/               # Links from import paths to project folders
 │   ├── typescript/           # Compiler programs per runtime

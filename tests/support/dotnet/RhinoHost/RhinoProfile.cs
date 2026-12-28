@@ -7,12 +7,8 @@ namespace Rasm.RhinoCommon.Host;
 
 internal static partial class RhinoProfile {
     internal const string SourceVariable = "HOST_APPLICATION_SUPPORT";
-    private static readonly string[] s_licenseDirectories = ["License Manager", "keypairs"];
-    private static readonly EnumerationOptions s_licenseTree = new() {
-        AttributesToSkip = FileAttributes.ReparsePoint,
-        IgnoreInaccessible = false,
-        RecurseSubdirectories = true,
-    };
+    private static readonly EnumerationOptions s_folder = new() { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
+    private static readonly EnumerationOptions s_tree = new() { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false, RecurseSubdirectories = true };
 
     internal static unsafe string OwnerHome {
         get {
@@ -31,41 +27,19 @@ internal static partial class RhinoProfile {
         };
 
     internal static void Seed(DirectoryInfo data, int major, DirectoryInfo? source = null) {
-        DirectoryInfo vendor = new(Path.Join((source ?? ApplicationSupport).FullName, "McNeel"));
-        Seq<string> files = toSeq(LicenseFiles(vendor.FullName, major)).Strict();
-        _ = when(!files.IsEmpty, IO.lift(() => data.CreateSubdirectory(Path.GetRandomFileName())).Bind(stage =>
-            IO.lift(() => {
-                files.Iter(file => {
-                    string target = Path.Join(stage.FullName, Path.GetRelativePath(vendor.FullName, file));
-                    _ = Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    File.Copy(file, target);
-                });
-                Directory.Move(stage.FullName, Path.Join(data.FullName, vendor.Name));
-            }).IfFail(publication => IO.lift(() => stage.Delete(recursive: true))
-                .MapFail(cleanup => publication + cleanup)
-                .Bind(_ => IO.fail<Unit>(publication))))).As().Run();
-    }
-
-    private static IEnumerable<string> LicenseFiles(string vendor, int major) {
-        string registration = Path.Join(vendor, "RegInfo.json");
-        string product = Path.Join(vendor, "Rhinoceros");
-        string release = Path.Join(product, new Version(major, 0).ToString());
-        bool hasVendor = LocalDirectory(vendor);
-        IEnumerable<string> registrationFiles = hasVendor && Matches(registration, directory: false) ? [registration] : [];
-        return hasVendor && LocalDirectory(product) && LocalDirectory(release)
-            ? registrationFiles.Concat(s_licenseDirectories.Select(name => Path.Join(release, name)).Where(LocalDirectory)
-                .SelectMany(static path => Directory.EnumerateFiles(path, "*", s_licenseTree)))
-            : registrationFiles;
-
-        static bool LocalDirectory(string path) => Matches(path, directory: true);
-
-        static bool Matches(string path, bool directory) {
-            try {
-                FileAttributes attributes = File.GetAttributes(path);
-                return !attributes.HasFlag(FileAttributes.ReparsePoint) && attributes.HasFlag(FileAttributes.Directory) == directory;
-            } catch (IOException error) when (error is FileNotFoundException or DirectoryNotFoundException) {
-                return false;
-            }
+        string support = (source ?? ApplicationSupport).FullName;
+        DirectoryInfo vendor = new(Path.Join(support, "McNeel"));
+        DirectoryInfo release = new(Path.Join(vendor.FullName, "Rhinoceros", new Version(major, 0).ToString()));
+        IEnumerable<string> registration = vendor.Exists ? Directory.EnumerateFiles(vendor.FullName, "RegInfo.json", s_folder) : [];
+        IEnumerable<string> licenses = release.Exists
+            ? new[] { "License Manager", "keypairs" }
+                .SelectMany(name => Directory.EnumerateDirectories(release.FullName, name, s_folder))
+                .SelectMany(static folder => Directory.EnumerateFiles(folder, "*", s_tree))
+            : [];
+        foreach (string file in registration.Concat(licenses)) {
+            FileInfo copy = new(Path.Join(data.FullName, Path.GetRelativePath(support, file)));
+            copy.Directory?.Create();
+            File.Copy(file, copy.FullName);
         }
     }
 

@@ -1,12 +1,11 @@
 using System.Numerics;
 using LanguageExt.ClassInstances;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
@@ -19,6 +18,7 @@ namespace Rasm.Skia.Parts;
 public closed partial record Part {
     public abstract record Drag : Part {
         public Option<Func<SKRect, IO<Unit>>> Activated { get; init; }
+        public bool Arranges { get; init; }
 
         internal abstract bool RecordsTrail { get; }
 
@@ -56,7 +56,7 @@ public closed partial record Part {
         public Option<Bound<Selection>> Chosen { get; init; }
         public Option<Marquee> Marquee { get; init; }
         public Option<CursorShape> Ground { get; init; }
-        public Func<Key, Vector2, View> Face { get; init; } = static (_, _) => new View.Layers { Style = new(StyleRole.Handle) };
+        public Func<Key, Vector2, View> Face { get; init; } = static (_, _) => new View.Layers { Style = StyleRole.Handle };
         public Option<float> Gearing { get; init; }
         public Option<Factor> Fine { get; init; }
         public Func<Key, Option<Vector2>> Span { get; init; } = static _ => None;
@@ -76,10 +76,10 @@ public closed partial record Part {
             View handles = new View.Plotted(plane, Value.Value.Map(Grips.Read).IfNone([]).Map(grip => new Pinned(grip.At,
                 Spoken(Changed(Face(grip.Key, grip.At)), grip, selected.Contains(grip.Key), plane, axis)) {
                 Span = Span(grip.Key),
-            })) { Key = Key.Slot.Grips }.Grown();
+            })) { Key = Slots.Grips }.Grown();
             return new View.Plotted(plane, ground.Map(node => new Pinned(plane.Center, Changed(node))).Add(new Pinned(plane.Center, handles))) {
                 Behavior = Behavior.None with { Part = Value.Settable ? Some<Part>(this) : None },
-                Style = Look.None with { States = Value.Settable ? [] : [StyleState.Disabled] },
+                Style = ElementStyle.None with { States = Value.Settable ? [] : [StyleState.Disabled] },
             };
         }
 
@@ -127,11 +127,11 @@ public closed partial record Part {
                     ? Some(DragCursor(frame))
                     : Marquee.IsSome && Chosen.Exists(static bound => bound.Settable)
                         ? Some(CursorShape.Crosshair)
-                        : Ground | (Grips.Placeable && frame.At(at).IsSome ? Some(DragCursor(frame)) : Option<CursorShape>.None));
+                        : Ground | (Grips.Placed.IsSome && frame.At(at).IsSome ? Some(DragCursor(frame)) : Option<CursorShape>.None));
 
         internal override bool Performs(Act act, HitTarget aim)
             => Value.Settable && aim.Frame.IsSome && Value.Value.Exists(current => act == Act.Reset ? Value.Default.Exists(rest => !EqDefault<T>.Equals(rest, current))
-                : act == Act.Delete ? Grips.Removable && !Removable(current, aim).IsEmpty
+                : act == Act.Delete ? Grips.Removed.IsSome && !Removable(current, aim).IsEmpty
                 : act == Act.SelectAll ? Chosen.Exists(static chosen => chosen.Settable)
                 : (act.Toward.IsSome || act == Act.Increment || act == Act.Decrement) && Aimed(current, aim).IsSome);
 
@@ -147,10 +147,10 @@ public closed partial record Part {
                 .Bind(held => Stepped(held.current, start => held.assign(start.Value, held.grip.Key, value).Map(next => start with { Value = next })));
 
         internal override HashSet<Seq<Key>> Offered(LayoutNode owner)
-            => toHashSet(owner.Path.Cons(owner.Children.Find(static child => child.View.Key == Some(Key.Slot.Grips))
+            => toHashSet(owner.Path.Cons(owner.Children.Find(static child => child.View.Key == Some(Slots.Grips))
                 .Map(static layer => layer.Children.Map(static grip => grip.Path)).IfNone([])));
 
-        internal override Option<Seq<Key>> Led(LayoutNode layout) => Selected.Lead.Map(lead => layout.Path.Add(Key.Slot.Grips).Add(lead));
+        internal override Option<Seq<Key>> Led(LayoutNode layout) => Selected.Lead.Map(lead => layout.Path.Add(Slots.Grips).Add(lead));
 
         private Option<Reply> Commanded(T current, Gesture.Perform perform, HitTarget aim, PlotFrame frame)
             => perform.Act.SwitchPartially(
@@ -160,7 +160,7 @@ public closed partial record Part {
                 decrement: static held => held.Drag.Incrementing(held.Current, held.Aim, held.Frame, held.Modifiers, -1),
                 reset: static held => held.Drag.Stepped(held.Current, start => held.Drag.Value.Default.Map(rest => start with { Value = rest })),
                 delete: static held => held.Drag.Removable(held.Current, held.Aim) is { IsEmpty: false } keys
-                    ? held.Drag.Stepped(held.Current, start => held.Drag.Grips.Removed(start.Value, keys).Map(changed => Rebuilt(start, changed))) : None,
+                    ? held.Drag.Stepped(held.Current, start => held.Drag.Grips.Removed.Bind(remove => remove(start.Value, keys)).Map(changed => Rebuilt(start, changed))) : None,
                 selectAll: static held => held.Drag.Chosen.Filter(static chosen => chosen.Settable)
                     .Bind(_ => held.Drag.Stepped(held.Current, start =>
                         Some(start with { Selection = start.Selection.All(held.Drag.Grips.Read(start.Value).Map(static grip => grip.Key)) }))));
@@ -174,10 +174,10 @@ public closed partial record Part {
             int fractionSign = mapped ? toward.Sign * float.Sign(InputCoordinates.Finite(toward.Along.Of(direction)))
                 : toward.Along == PhysicalAxis.Vertical ? -toward.Sign : toward.Sign;
             int valueSign = mapped ? axis.Map(track => fractionSign * MathF.Sign(track.Axis.Domain.Span)).IfNone(fractionSign) : fractionSign;
-            Gear adjusted = Gear.Adjusting(modifiers);
+            Gear adjusted = modifiers.Gear;
             Gear gear = toward.Granularity == Granularity.Page && adjusted == Gear.Normal ? Gear.Coarse : adjusted;
             return fractionSign is 0 ? None : Aimed(current, aim).Bind(grip => Stepped(current, start =>
-                toward.Granularity.Distance(Extent(aim, grip.Key), aim.Owner.Layout.Styled(StyleRole.Grid)[StyleLength.Spacing]).Match(
+                toward.Granularity.Distance(Extent(aim, grip.Key), aim.Owner.Layout.Styled(StyleRole.Grid)[LengthProperty.Spacing]).Match(
                     Some: distance => Grips.Incremented.Match(Some: move => move(start.Value, grip.Key, valueSign, gear, modifiers).Map(value => start with { Value = value }),
                         None: () => Some(Moved(start, [grip with { At = frame.Stepped(grip.At, along, fractionSign, distance * (float)adjusted.Factor) }], modifiers))),
                     None: () => (axis.IsSome || Grips.Incremented.IsSome ? Grips.Endpoint : None).Match(
@@ -219,7 +219,8 @@ public closed partial record Part {
                         from reply in Enclosing(current, marquee, aim, frame).Began(press)
                         select reply)
                     || (from target in frame.At(press.From)
-                        from placed in Grips.Placed(current, target, Nearest(Grips.Read(current), target, frame), press.Modifiers)
+                        from place in Grips.Placed
+                        from placed in place(current, target, Nearest(Grips.Read(current), target, frame), press.Modifiers)
                         from reply in Dragging(Ground.IfNone(DragCursor(frame)), current, placed.Value, placed.Key, press, aim, frame).Began(press)
                         select reply));
 
@@ -239,7 +240,7 @@ public closed partial record Part {
             Seq<Grip> read = Grips.Read(grasped).Strict();
             Seq<Key> keys = read.Map(static grip => grip.Key).Strict();
             Seq<Vector2> stops = (Detents + Value.Default.Map(Grips.Read).IfNone([]).Map(static grip => grip.At)).Distinct().Strict();
-            float reach = Style(aim, key)[StyleLength.Reach];
+            float reach = Style(aim, key)[LengthProperty.Reach];
             float extent = Extent(aim, key);
             DragState initial = Origin(current);
             bool wraps = Travel.IsNone && Gearing.IsNone && frame.Plane.Dimensions.Exists(static axis => Periodic(axis.Axis));
@@ -271,7 +272,7 @@ public closed partial record Part {
             HashSet<Key> cohort = start.Selection.Holds(key) ? toHashSet(start.Selection.Ordered) : [key];
             Seq<Grip> moving = read.Filter(grip => cohort.Contains(grip.Key)).Strict();
             bool snap = travel != Vector2.Zero && !press.Bypasses && press.Modifiers.HasFlag(KeyModifiers.Shift) != Snaps;
-            float spacing = snap ? aim.Owner.Layout.Styled(StyleRole.Grid)[StyleLength.Spacing] : 0f;
+            float spacing = snap ? aim.Owner.Layout.Styled(StyleRole.Grid)[LengthProperty.Spacing] : 0f;
             Seq<(PhysicalAxis Along, Axis Axis)> axes = frame.Plane.Dimensions;
             Seq<Grip> targets = moving switch {
                 [var lead] => [lead with { At = Aligned(lead.At + travel) }],
@@ -283,7 +284,7 @@ public closed partial record Part {
                 ? frame.Nearest(only.At, detents, reach).Bind(index => detents.At(index))
                 : None;
             return (Grips.DraggedOut && !SKRect.Inflate(frame.Box, reach, reach).Contains(press.At)
-                    ? Grips.Removed(start.Value, moving.Map(static grip => grip.Key))
+                    ? Grips.Removed.Bind(remove => remove(start.Value, moving.Map(static grip => grip.Key)))
                     : None)
                 .Map(changed => Rebuilt(start, changed))
                 .IfNone(() => travel == Vector2.Zero ? start
@@ -345,7 +346,7 @@ public closed partial record Part {
         private Option<DragState> Scrolled(DragState start, Grip grip, Gesture.Scroll scroll, PlotFrame frame, float notch) {
             Vector2 delta = scroll.DeviceDelta;
             KeyModifiers modifiers = scroll.Convention.Normalize(scroll.Modifiers);
-            Gear gear = Gear.Adjusting(modifiers);
+            Gear gear = modifiers.Gear;
             return delta == Vector2.Zero ? Some(start) : Grips.Incremented.Match(Some: move => Steps(scroll.Along) switch {
                 0 => Some(start),
                 var steps => move(start.Value, grip.Key, steps, gear, modifiers).Map(value => start with { Value = value }),
@@ -373,7 +374,7 @@ public closed partial record Part {
         }
 
         private Option<Reply> Incrementing(T current, HitTarget aim, PlotFrame frame, KeyModifiers modifiers, int sign) {
-            Gear gear = Gear.Adjusting(modifiers);
+            Gear gear = modifiers.Gear;
             return Aimed(current, aim).Bind(grip => Stepped(current, start => Grips.Incremented.Match(
                 Some: move => move(start.Value, grip.Key, sign, gear, modifiers).Map(value => start with { Value = value }),
                 None: () => {
@@ -396,11 +397,11 @@ public closed partial record Part {
                 var chosen => chosen,
             };
 
-        private static Seq<Key> Layer(HitTarget aim) => aim.Owner.Layout.Path.Add(Key.Slot.Grips);
+        private static Seq<Key> Layer(HitTarget aim) => aim.Owner.Layout.Path.Add(Slots.Grips);
 
         private static RoleStyle Style(HitTarget aim, Key key) => aim.Tree.Index.Find(Layer(aim).Add(key)).Map(static node => node.Style).IfNone(() => aim.Owner.Layout.Styled(StyleRole.Handle));
 
-        private static float Extent(HitTarget aim, Key key) => Style(aim, key)[StyleLength.Extent];
+        private static float Extent(HitTarget aim, Key key) => Style(aim, key)[LengthProperty.Extent];
 
         private static Option<Key> HitKey(HitTarget aim) {
             Seq<Key> layer = Layer(aim);

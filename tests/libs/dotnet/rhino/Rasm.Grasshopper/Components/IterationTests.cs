@@ -6,7 +6,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Objects;
+using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Xunit;
@@ -57,7 +57,7 @@ public sealed class IterationTests {
     [MemberData(nameof(VaryingInputs), DisableDiscoveryEnumeration = true)]
     public Task ASharedInputRefusesTheAccessThatWouldVaryBetweenIterations(Hosted declaration, object subject)
         => RhinoHost.RunAsync(IO.lift(() => {
-            Fault<RhinoReason> refusal = Assert.IsType<Hosted.Object>(declaration).Host().RequireFailure().Single<Fault<RhinoReason>>();
+            Fault<RhinoReason> refusal = declaration.Check().RequireFailure().Single<Fault<RhinoReason>>();
             Assert.Equal(Some(RhinoReason.Mismatched), refusal.Reason);
             Assert.Equal(subject, refusal.Subject);
         }));
@@ -67,11 +67,11 @@ public sealed class IterationTests {
     public Task SameTypedSharedInputsStayDistinctAcrossIterationsAndAreReadAgainOnTheNextSolution()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Stations>(Garden.TreeFromList([2, -3, 5]), Garden.TreeFromArrays([[4], [3]]), Garden.TreeFromList([11]))
-            from first in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from first in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => Assert.Equal([25, -10, 46], Definition.Output<int>(graph.Component).AllItems))
-            from changed in DocumentEdit.Apply(graph.Document, ("Change", "Scale"),
-                new DocumentEdit.Assign(graph.Component.Parameters.Input(1), Garden.TreeFromList([-2])))
-            from second in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from changed in graph.Document.Edit(("Change", "Scale"),
+                DocumentEdit.SetData(graph.Component.Parameters.Input(1), Garden.TreeFromList([-2])))
+            from second in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from refreshed in IO.lift(() => Assert.Equal([7, 17, 1], Definition.Output<int>(graph.Component).AllItems))
             select unit).Bracket());
 

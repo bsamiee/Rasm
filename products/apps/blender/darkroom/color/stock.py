@@ -4,17 +4,19 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
+from expression import Error, Ok
+
 from rasm.compositing.effects.inputs import path_key, snapshot
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.recipes import Valued
-from rasm.compositing.effects.records import Entry
+from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.operations.blending import BLEND, OPACITY
 from rasm.compositing.operations.masks import ELLIPSE_ITEM
 from rasm.compositing.stacks.layers import Adjustment, LayerStack, StackLayer
 from rasm.datablocks.rna.values import Value
 
 from ..effects.finish import edges, patterns
-from ..effects.formation.tone import film, NOSTALGIA_STOCK, STOCK
+from ..effects.formation.film import FilmStock, STOCKS
 from ..effects.grade.colorimetry import TEMPERATURE, white_balance
 from ..effects.grade.exposure import exposure, STOPS
 from ..effects.grade.grain import FILM, grain, GRANULARITY
@@ -32,11 +34,21 @@ OFFSET_MASTER: Final = OFFSET.socket("master").key
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def authored_look(name: str, *effects: tuple[CompositorEffect, Mapping[str, Value]]) -> Valued[LayerStack]:
-    """Builds a single-layer adjustment stack look with its authored input values."""
-    layer = StackLayer("look", name, Adjustment(), tuple(Entry(effect.record()) for effect, _ in effects))
-    values = {path_key(place, key): value for place, (_, controls) in zip(layer.places, effects, strict=True) for key, value in controls.items()}
+def authored_look(name: str, *effects: CompositorRecord | tuple[CompositorEffect, Mapping[str, Value]]) -> Valued[LayerStack]:
+    """Builds a look of one adjustment layer from the records of its effects, in processing order."""
+    rows = tuple((CompositorEffect(type(held)), CompositorEffect(type(held)).values(held)) if isinstance(held, CompositorRecord) else held for held in effects)
+    layer = StackLayer("look", name, Adjustment(), tuple(Entry(effect.record()) for effect, _ in rows))
+    values = {path_key(place, key): value for place, (_, controls) in zip(layer.places, rows, strict=True) for key, value in controls.items()}
     return Valued(LayerStack((layer,)), values=snapshot(values))
+
+
+def film(name: str) -> FilmStock:
+    """Film stock of a name, as its published values develop."""
+    match FilmStock.of(STOCKS[name]):
+        case Ok(record):
+            return record
+        case Error(faults):
+            raise LookupError(name, faults)
 
 
 def shaded_corners(*, mix: float, size: tuple[float, float], feather: float, amount: float, highlights: float) -> Mapping[str, Value]:
@@ -98,7 +110,7 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
             (exposure, {STOPS.key: 0.35}),
             (grain, {GRAIN_AMOUNT: 0.06, MIX: 0.85}),
             (white_balance, {TEMPERATURE.key: 5900.0}),
-            (film, {}),
+            film("Film"),
         ),
         "Monochrome": ((grain, {GRAIN_AMOUNT: 0.03, MIX: 0.35}), (zones, {S_CONTRAST.key: 1.12}), (primary, {SLOPE.key: 1.14}), (saturation, {SCALE.key: 0.0})),
         "Cyanotype": (
@@ -147,7 +159,7 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
             (grain, {GRAIN_AMOUNT: 0.035, MIX: 0.4}),
             (primary, {SLOPE.key: 0.96, OFFSET_MASTER: 0.012, GAIN_COLOR: (1.02, 1.0, 0.96, 1.0)}),
             (saturation, {SCALE.key: 0.86}),
-            (film, {STOCK.key: NOSTALGIA_STOCK.name}),
+            film("Film Nostalgia"),
         ),
         "Warm Plaster": (
             (glare.bloom, {MIX: 0.35, glare.SCATTER.key: 0.035, glare.SIZE.key: 0.2}),
@@ -165,7 +177,3 @@ looks: Final[Mapping[str, Valued[LayerStack]]] = MappingProxyType({
         ),
     }.items()
 })
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["looks"]

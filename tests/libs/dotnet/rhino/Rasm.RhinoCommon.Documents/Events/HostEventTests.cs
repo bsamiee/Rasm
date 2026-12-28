@@ -126,6 +126,16 @@ public sealed class HostEventTests {
         Assert.False(delivered.Value);
     }
 
+    [Fact]
+    public async Task ReleasingAnOwnedScopeCancelsItsWorkAndLeavesItsParentRunning() {
+        (bool own, bool parent) = await RhinoHost.RunAsync(
+            from outer in IO.env
+            from held in Scopes.Owned(IO.env.Map(static scope => scope.Token))
+            from released in held.Release
+            select (held.Value.IsCancellationRequested, outer.Token.IsCancellationRequested));
+        Assert.Equal((true, false), (own, parent));
+    }
+
     // --- [NAMED_CALLBACKS]
 
     [Fact]

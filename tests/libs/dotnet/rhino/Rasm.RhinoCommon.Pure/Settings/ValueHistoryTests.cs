@@ -1,10 +1,10 @@
 using CsCheck;
 using Microsoft.Extensions.Time.Testing;
 using NodaTime;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Testing;
-using Rasm.Skia.Editing;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Settings;

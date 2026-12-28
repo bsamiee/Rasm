@@ -14,15 +14,16 @@ from rasm.addons.registration.declarations import Declaration
 from rasm.addons.settings.attachments import Attachment
 from rasm.datablocks.ids.scopes import Scoped
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import Native, rna_definition, RnaPath, Struct
+from rasm.datablocks.rna.paths import RnaPath
+from rasm.datablocks.rna.structs import BpyStruct, rna_definition, RnaOwner
 from rasm.datablocks.rna.values import Value
 from rasm.records.faults import accumulated, Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Root = type[Struct] | Attachment
-type At = tuple[Native, str]
-type Reach = Callable[[bpy.types.Context], Option[Struct]]
+type Root = type[BpyStruct] | Attachment
+type At = tuple[RnaOwner, str]
+type Reach = Callable[[bpy.types.Context], Option[BpyStruct]]
 type LocatedMembers = tuple[tuple[Descriptor, At], ...]
 
 
@@ -36,7 +37,7 @@ class ResolvedMember[P: bpy.types.Property = bpy.types.Property]:
         self.descriptor: Final = descriptor
         self.reach: Final = reach
 
-    def at(self, holder: Struct, context: bpy.types.Context) -> Option[At]:
+    def at(self, holder: BpyStruct, context: bpy.types.Context) -> Option[At]:
         """Locates the property owner through the reach, the drawing holder, or the context root."""
         descriptor = self.descriptor
         owner = self.reach.map(lambda reach: reach(context).bind(descriptor.owner_of)).default_with(lambda: descriptor.owner_of(context, Some(holder)))
@@ -61,10 +62,10 @@ class Member[R: Root = Root]:
         return (self.root,) if isinstance(self.root, Attachment) else ()
 
     @overload
-    def located[M: Member[type[Struct]]](self: M, identity: Identity, /) -> Outcome[M]: ...
+    def located[M: Member[type[BpyStruct]]](self: M, identity: Identity, /) -> Outcome[M]: ...
 
     @overload
-    def located(self, identity: Identity, /) -> "Outcome[Member[type[Struct]]]": ...
+    def located(self, identity: Identity, /) -> "Outcome[Member[type[BpyStruct]]]": ...
 
     def located(self, identity: Identity, /) -> "Outcome[Member]":
         """Resolve the registered pointer path for a form or keep a native path unchanged."""
@@ -75,12 +76,12 @@ class Member[R: Root = Root]:
                 return Ok(self)
 
     @overload
-    def resolved(self: "Member[type[Struct]]", *, root: Option[Struct] = NOTHING) -> Outcome[ResolvedMember]: ...
+    def resolved(self: "Member[type[BpyStruct]]", *, root: Option[BpyStruct] = NOTHING) -> Outcome[ResolvedMember]: ...
 
     @overload
-    def resolved[P: bpy.types.Property](self: "Member[type[Struct]]", kind: type[P], *, root: Option[Struct] = NOTHING) -> Outcome[ResolvedMember[P]]: ...
+    def resolved[P: bpy.types.Property](self: "Member[type[BpyStruct]]", kind: type[P], *, root: Option[BpyStruct] = NOTHING) -> Outcome[ResolvedMember[P]]: ...
 
-    def resolved(self: "Member[type[Struct]]", kind: type[bpy.types.Property] = bpy.types.Property, *, root: Option[Struct] = NOTHING) -> Outcome[ResolvedMember]:
+    def resolved(self: "Member[type[BpyStruct]]", kind: type[bpy.types.Property] = bpy.types.Property, *, root: Option[BpyStruct] = NOTHING) -> Outcome[ResolvedMember]:
         """Resolves metadata on the native root type or live `root`."""
         return Descriptor.resolve(root.default_value(self.root), self.path, kind).map(lambda descriptor: ResolvedMember(descriptor=descriptor, reach=self.reach))
 
@@ -94,7 +95,7 @@ class Member[R: Root = Root]:
         """Locates the member under the extension's pointers, then resolves its metadata on the root type within `kind`."""
         return self.located(identity).bind(lambda found: found.resolved(kind))
 
-    def bound(self: "Member[type[Struct]]") -> "Outcome[ResolvedMember | Member[type[Struct]]]":
+    def bound(self: "Member[type[BpyStruct]]") -> "Outcome[ResolvedMember | Member[type[BpyStruct]]]":
         """Prepares fixed metadata now and defers metadata with an explicit reach until drawing."""
         return Ok(self) if self.reach.is_some() else self.resolved()
 
@@ -112,11 +113,11 @@ class Member[R: Root = Root]:
 
 
 def bound(
-    identity: Identity, members: Iterable[Member], place: Callable[[LocatedMembers, bpy.types.UILayout, Struct, bpy.types.Context], None], /
-) -> Outcome[Callable[[bpy.types.UILayout, Struct, bpy.types.Context], None]]:
+    identity: Identity, members: Iterable[Member], place: Callable[[LocatedMembers, bpy.types.UILayout, BpyStruct, bpy.types.Context], None], /
+) -> Outcome[Callable[[bpy.types.UILayout, BpyStruct, bpy.types.Context], None]]:
     """Resolves fixed members once and reached members each draw, drawing over the located owners while every one is found."""
 
-    def drawn(held: tuple[ResolvedMember | Member[type[Struct]], ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+    def drawn(held: tuple[ResolvedMember | Member[type[BpyStruct]], ...], layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context) -> None:
         """Draws over present owners, logging every refusal."""
         current = identity.telemetry.settled(accumulated(resolved_at(each, holder, context) for each in held))
         located = current.map(lambda found: tuple(member for each in found for member in each.to_list()))
@@ -125,7 +126,7 @@ def bound(
     return accumulated(member.located(identity).bind(lambda found: found.bound()) for member in members).map(lambda held: partial(drawn, held))
 
 
-def resolved_at(member: Member[type[Struct]] | ResolvedMember, holder: Struct, context: bpy.types.Context, /) -> Outcome[Option[tuple[Descriptor, At]]]:
+def resolved_at(member: Member[type[BpyStruct]] | ResolvedMember, holder: BpyStruct, context: bpy.types.Context, /) -> Outcome[Option[tuple[Descriptor, At]]]:
     """Returns metadata and owner from one reach, nothing for an absent root or owner, or faults from resolving metadata."""
     match member:
         case ResolvedMember():
@@ -141,10 +142,10 @@ def resolved_at(member: Member[type[Struct]] | ResolvedMember, holder: Struct, c
             return member.resolved().bind(lambda found: resolved_at(found, holder, context))
 
 
-def marked(setting: Descriptor, owners: tuple[Struct, ...], /) -> Option[str]:
+def marked(setting: Descriptor, owners: tuple[BpyStruct, ...], /) -> Option[str]:
     """Returns the translated setting name marked as mixed while owner values differ."""
 
-    def read_at(root: Struct) -> Option[Value]:
+    def read_at(root: BpyStruct) -> Option[Value]:
         return setting.owner_of(root).map(setting.read)
 
     def same(left: Option[Value], right: Option[Value]) -> bool:
@@ -162,7 +163,7 @@ def marked(setting: Descriptor, owners: tuple[Struct, ...], /) -> Option[str]:
     return Some(f"{bpy.app.translations.pgettext_iface(prop.name, prop.translation_context)} —") if any(not same(first, value) for value in values) else NOTHING
 
 
-def owner_key(struct: Native) -> str:
+def owner_key(struct: RnaOwner) -> str:
     """Stable non-pointer identifier per native owner using ID `session_uid` and RNA path."""
     match struct:
         case bpy.types.bpy_prop_collection(data=bpy.types.bpy_struct() as holder):

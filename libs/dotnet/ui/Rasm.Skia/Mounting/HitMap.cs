@@ -1,6 +1,6 @@
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
@@ -14,7 +14,9 @@ namespace Rasm.Skia.Mounting;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record PartOwner(Seq<Key> Path, LayoutNode Layout, Part Part, SKRect Bounds) {
-    internal bool Enabled => !Layout.Style.Phase.Has(StyleState.Disabled);
+    internal bool Enabled => Layout.Enabled;
+
+    internal bool Edits => Part is Part.Drag { Arranges: false } or Part.Press { Repeats.IsSome: true };
 }
 
 internal sealed record HitMap {
@@ -94,7 +96,7 @@ internal sealed record HitMap {
                from local in place.Local(at).Filter(place.Clip.Contains)
                let clips = ClippingAncestors(tree, mark.Path).Strict()
                where Unclipped(tree, clips, at, inclusive: false)
-               let reach = mark.Style.Resolved(StyleLength.Reach).IfNone(float.PositiveInfinity)
+               let reach = mark.Style.Resolved(LengthProperty.Reach).IfNone(float.PositiveInfinity)
                from datum in figure.Nearest(frame, local, reach: reach, clip: Some<Func<SKPoint, bool>>(point =>
                    place.Clip.IntersectsWithInclusive(SKRect.Create(point, SKSize.Empty))
                    && place.Transform.MapPoint(point) is var displayed && Figure.Placeable(displayed)
@@ -133,12 +135,12 @@ internal sealed record HitMap {
         View view = layout.View;
         bool answers = view.Key.IsSome || view.Behavior != Behavior.None || view.Hovers || view is View.Opening;
         bool pinned = tree.Index.Find(layout.Path.Init).Exists(static parent => parent.View is View.Plotted);
-        float reach = layout.Style[StyleLength.Reach];
+        float reach = layout.Style[LengthProperty.Reach];
         return place.Clip.Contains(local) switch {
-            true => layout.TextNode.Bind(text => text.Typeset.PartAt(local - NodePlace.Absolute(layout.Frame, place.Origin).Location - text.Origin))
+            true => layout.TextNode.Bind(text => text.Typeset.GroupAt(local - NodePlace.Absolute(layout.Frame, place.Origin).Location - text.Origin))
                 .Map(head => layout.Path.Add(new Key.Position((uint)head)))
                 || Some(layout.Path).Filter(_ => answers && view.Traced.Match(
-                    Some: figure => place.Plot.Exists(plot => figure.Hits(plot, local, reach, halfStroke: layout.Style.HalfStroke, icon: layout.Style[StyleLength.Icon])),
+                    Some: figure => place.Plot.Exists(plot => figure.Hits(plot, local, reach, halfStroke: layout.Style.HalfStroke, icon: layout.Style[LengthProperty.Icon])),
                     None: () => Holds(tree, layout, place, local, pinned || layout.IsHandle ? reach : 0f))),
             false => None,
         };
@@ -175,7 +177,7 @@ internal sealed record HitMap {
            where source != Some(target)
            from tree in target.Head.Bind(Presented).ToSeq()
            from layout in tree.Index.Find(target).ToSeq()
-           from drop in layout.View.Behavior.Drop.ToSeq()
+           from drop in layout.Drop.ToSeq()
            let child = over.At(target.Count).Bind(_ => tree.Index.Find(over.Take(target.Count + 1)))
            from frame in (child.Bind(held => tree.Frame(held.Path)) | tree.Frame(target)).ToSeq()
            from placement in layout.View.MainAxis.Match(

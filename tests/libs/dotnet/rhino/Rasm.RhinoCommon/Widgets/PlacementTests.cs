@@ -1,11 +1,12 @@
 using CsCheck;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rhino;
 using Xunit;
 
@@ -51,6 +52,27 @@ public sealed class PlacementTests {
                 RhinoHost.PointsClose(end, turned.PointAt(0d, 1d), RhinoMath.SqrtEpsilon);
             });
         });
+
+    [Fact]
+    public void APlaneTurnsAboutAPivotAwayFromItsOriginAndStaysPutUntilItIsTurned()
+        => ModelGrid.Frame.Sample(static frame => {
+            Point3d pivot = frame.PointAt(2d, 1d);
+            Motion turn = new Motion.Rotate(Held(nameof(frame), frame), frame) { Origin = Some<ScalarPoint>(pivot) };
+            Plane turned = turn.Moved(ScalarScope.Still, pivot + frame.XAxis, pivot + frame.YAxis).Bind(values => BoundComponents.With(frame, values)).ThrowIfFail();
+
+            RhinoHost.PointsClose(frame.Origin, turn.Placed(ScalarScope.Still).ThrowIfFail() * frame.Origin, RhinoMath.SqrtEpsilon);
+            RhinoHost.PointsClose(frame.PointAt(3d, -1d), turned.Origin, RhinoMath.SqrtEpsilon);
+            RhinoHost.PointsClose(turned.Origin + frame.YAxis, turned.PointAt(1d, 0d), RhinoMath.SqrtEpsilon);
+        });
+
+    [Fact]
+    public void AShareOfTheTravelReadsTheSameValueBackWithoutAnUpperLimit() {
+        Bound<double> length = Held(nameof(length), 3d) with { Domain = new Domain<double>.Measured(Scale.Length.Above(0d)) };
+        Motion half = new Motion.Translate(length, Plane.WorldXY, Axes.X).Times(0.5d);
+
+        RhinoHost.PointsClose(new Point3d(1.5d, 0d, 0d), half.Placed(ScalarScope.Still).ThrowIfFail() * Point3d.Origin, RhinoMath.SqrtEpsilon);
+        Assert.Equal(5d, Assert.Single(half.Moved(ScalarScope.Still, Point3d.Origin, new Point3d(1d, 0d, 0d)).ThrowIfFail()), RhinoMath.SqrtEpsilon);
+    }
 
     // --- [COORDINATES]
 

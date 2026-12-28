@@ -7,5 +7,6 @@
         <RhinoHost>true</RhinoHost>
         <TargetExt>.rhp</TargetExt>
         <IsPublishable>true</IsPublishable>
+        <SupportedPlatforms>macOS</SupportedPlatforms>
     </PropertyGroup>
 </Project>

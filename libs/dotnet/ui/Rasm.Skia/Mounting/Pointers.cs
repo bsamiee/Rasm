@@ -1,6 +1,7 @@
 using System.Numerics;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Values;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
@@ -42,6 +43,13 @@ internal sealed record Pointers {
         });
 
     internal Option<Track> ActiveTrack => Part.Map(static part => part.Track);
+
+    internal Option<Seq<Key>> Holding(HitMap map)
+        => from part in Part
+           where part.Rested || part.Press.Dragged.IsSome
+           from owner in map.EnabledPartAt(part.Owner)
+           where owner.Edits
+           select owner.Path.Inits.Rev().Choose(map.Node).Find(static layout => layout.View.StaysWhileHeld).Map(static layout => layout.Path).IfNone(owner.Path);
 
     internal Option<SKPoint> At(Key pane) => Pointer.Filter(held => held.Pane == pane).Map(static held => held.At);
 
@@ -112,7 +120,7 @@ internal sealed record Pointers {
 
         bool Accepted(Seq<Key> hit) => Pressed.Match(
             Some: pressing => hit == pressing || (ActiveTrack.Exists(static track => track.Lifted.IsSome)
-                && hit.Inits.Exists(prefix => map.Node(prefix).Exists(static layout => layout.View.Behavior.Drop.IsSome))),
+                && hit.Inits.Exists(prefix => map.Node(prefix).Exists(static layout => layout.Drop.IsSome))),
             None: () => Thumb(map, hit).IsSome || hit.Inits.Exists(prefix => map.PartAt(prefix).IsSome
                 || map.Triggers.Exists(view => view.Anchor == prefix) || map.Node(prefix).Exists(static layout => layout.View.Hovers)));
     }
@@ -209,7 +217,7 @@ internal sealed record Pointers {
     internal static Option<Scroller> Thumb(HitMap map, Seq<Key> path) => map.ScrollerAt(path).Filter(scroller => scroller.Owner != path);
 
     internal static Option<UnitPoint> Edge(PaneFrame frame, PaneTree tree, SKPoint at) {
-        float reach = tree.Layout.Style[StyleLength.Reach];
+        float reach = tree.Layout.Style[LengthProperty.Reach];
         return (at.X <= reach, at.X >= frame.Frame.Width - reach) switch {
             (true, _) => Some(UnitPoint.Leading),
             (false, true) => Some(UnitPoint.Trailing),
@@ -267,7 +275,7 @@ internal sealed record Pointers {
     internal static Option<SKPoint> Staged(HitMap map, Key pane, SKPoint at) => map.PresentedFrame(pane).Map(frame => frame.Frame.Location + at);
 
     private static View Selected(HitMap map, Seq<Key> owner, Figure figure) {
-        View.Mark mark = new(figure) { Style = new Look(StyleRole.Selection) };
+        View.Mark mark = new(figure) { Style = StyleRole.Selection };
         return owner.Head.Bind(map.Presented).Bind(tree => tree.At(owner)).Bind(static held => held.Place.Plotted(held.Layout)).Map<View>(_ => mark)
             .IfNone(() => new View.Plotted(PlotPlane.Cartesian.Unit, new Pinned(Vector2.Zero, mark)).Grown());
     }

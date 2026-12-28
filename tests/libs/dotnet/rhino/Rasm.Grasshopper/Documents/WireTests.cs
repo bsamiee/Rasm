@@ -8,6 +8,7 @@ using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Documents;
+using Rasm.Grasshopper.Solutions;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.RhinoCommon.Documents.Host;
 using Xunit;
@@ -26,12 +27,12 @@ public sealed class WireTests {
             let ports = graph.Component.Parameters
             let first = ports.Input(0)
             let second = ports.Input(1)
-            from placed in DocumentEdit.Apply(graph.Document, ("Place", "Stock"), new DocumentEdit.Place(new ObjectSource.Value(17d), new PointF(-180, 0)))
+            from placed in graph.Document.Edit(("Place", "Stock"), DocumentEdit.Place(Garden.TreeFromList([17d]), new PointF(-180, 0)))
             let stock = Assert.IsType<IParameter<double>>(Assert.Single(placed.Placed), exactMatch: false)
-            from connected in DocumentEdit.Apply(graph.Document, ("Wire", "Stock"), new DocumentEdit.Wire(new WireEdit.Connect(stock, first)))
-            from sorted in DocumentEdit.Apply(graph.Document, ("Reverse", "Inputs"),
-                new DocumentEdit.Sides(graph.Component, new SideEdit.Order(Side.Input, port => port == second ? -1 : 1)))
-            from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from connected in graph.Document.Edit(("Wire", "Stock"), DocumentEdit.Connect(stock, first))
+            from sorted in graph.Document.Edit(("Reverse", "Inputs"),
+                DocumentEdit.SortParameters(graph.Component, Side.Input, port => port == second ? -1 : 1))
+            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Assert.Same(second, ports.Input(0));
                 Assert.True(Definition.Wired(stock, ports.Input(1)));
@@ -41,8 +42,8 @@ public sealed class WireTests {
                 graph.Document.Undo.Redo();
                 Assert.Same(first, ports.Input(1));
             }).OnMainThread
-            from disconnected in DocumentEdit.Apply(graph.Document, ("Cut", "Stock"), new DocumentEdit.Wire(new WireEdit.Disconnect(stock, first)))
-            from fallback in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from disconnected in graph.Document.Edit(("Cut", "Stock"), DocumentEdit.Disconnect(new WireEnds(stock.InstanceId, first.InstanceId)))
+            from fallback in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from restored in IO.lift(() => Assert.Equal(29d, Assert.Single(Definition.Output<double>(graph.Component).AllItems)))
             select unit).Bracket());
 
@@ -67,7 +68,7 @@ public sealed class WireTests {
                 Assert.True(Connections.Connect(middle, d, ActionList.Empty));
                 Assert.True(Connections.Connect(middle, c, ActionList.Empty));
             })
-            from split in DocumentEdit.Apply(document, ("Insert", "Relay"), new DocumentEdit.Wire(new WireEdit.Insert(middle, side, inserted)))
+            from split in document.Edit(("Insert", "Relay"), DocumentEdit.Insert(inserted, middle, side))
             from observed in IO.lift(() => {
                 Assert.Same(inserted, Assert.Single(split.Placed));
                 (Relay left, Relay right) = side switch { Side.Input => (inserted, middle), Side.Output => (middle, inserted) };
@@ -91,15 +92,15 @@ public sealed class WireTests {
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([50d]), Garden.TreeFromList([3d]))
             let input = graph.Component.Parameters.Input(0)
             let relay = new Relay { UserName = "stock" }
-            from placed in DocumentEdit.Apply(graph.Document, ("Place", "Stock"),
-                new DocumentEdit.Place(new ObjectSource.Value(21d), new PointF(-400, 0)),
-                new DocumentEdit.Place(new ObjectSource.Instance(relay), new PointF(-200, 0)))
+            from placed in graph.Document.Edit(("Place", "Stock"),
+                DocumentEdit.Place(Garden.TreeFromList([21d]), new PointF(-400, 0)),
+                DocumentEdit.Place(relay, new PointF(-200, 0)))
             let source = Assert.IsType<IParameter<double>>(placed.Placed[0], exactMatch: false)
-            from connected in DocumentEdit.Apply(graph.Document, ("Wire", "Stock"),
-                new DocumentEdit.Wire(new WireEdit.Connect(source, relay)), new DocumentEdit.Wire(new WireEdit.Connect(relay, input)))
-            from changed in DocumentEdit.Apply(graph.Document, ("Retype", "Stock"), new DocumentEdit.Wire(new WireEdit.Retype(relay)))
+            from connected in graph.Document.Edit(("Wire", "Stock"),
+                DocumentEdit.Connect(source, relay), DocumentEdit.Connect(relay, input))
+            from changed in graph.Document.Edit(("Retype", "Stock"), DocumentEdit.Retype(relay))
             let typed = Assert.IsType<IParameter<double>>(Assert.Single(changed.Placed), exactMatch: false)
-            from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Assert.Equal("stock", typed.UserName);
                 Assert.Equal(18d, Assert.Single(Definition.Output<double>(graph.Component).AllItems));
@@ -110,20 +111,15 @@ public sealed class WireTests {
                 Assert.True(Definition.Wired(original, input));
                 graph.Document.Undo.Redo();
             }).OnMainThread
-            from again in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from again in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
             from result in IO.lift(() => Assert.Equal(18d, Assert.Single(Definition.Output<double>(graph.Component).AllItems)))
             select unit).Bracket());
 
-    public static TheoryData<IsolatedWires, bool, bool> Cuts
-        => new() {
-            { IsolatedWires.Inputs, false, true },
-            { IsolatedWires.Outputs, true, false },
-            { IsolatedWires.Inputs | IsolatedWires.Outputs, false, false },
-        };
+    public static TheoryData<bool, bool> Boundaries => new() { { false, true }, { true, false }, { false, false } };
 
     [Theory]
-    [MemberData(nameof(Cuts))]
-    public Task IsolatingASelectionCutsOnlyTheRequestedBoundaryAndKeepsInternalWires(IsolatedWires cut, bool incoming, bool outgoing)
+    [MemberData(nameof(Boundaries))]
+    public Task IsolatingASelectionCutsOnlyTheRequestedBoundaryAndKeepsInternalWires(bool incoming, bool outgoing)
         => RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>()
             let b = graph.Component
@@ -145,8 +141,8 @@ public sealed class WireTests {
                 Connections.Connect(left, right, ActionList.Empty),
                 Connections.Connect(right, d, ActionList.Empty),
             ], Assert.True))
-            from isolated in DocumentEdit.Apply(graph.Document, ("Isolate", "Pair"),
-                new DocumentEdit.Change(new ObjectQuery.Ids(c.InstanceId, b.InstanceId, left.InstanceId, right.InstanceId), new ObjectChange.Isolated(cut)))
+            from isolated in graph.Document.Edit(("Isolate", "Pair"),
+                DocumentEdit.Isolate(Seq(c.InstanceId, b.InstanceId, left.InstanceId, right.InstanceId), pins: false, inputs: !incoming, outputs: !outgoing))
             from cutWires in IO.lift(boundary)
             from undone in IO.lift(graph.Document.Undo.Undo)
             from wholeWires in IO.lift(boundary)

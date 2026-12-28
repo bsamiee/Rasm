@@ -1,14 +1,15 @@
-using Rasm.RhinoCommon.Widgets.Drawing;
 using System.Numerics;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.Skia;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
+using Rasm.Typography;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -16,7 +17,7 @@ namespace Rasm.RhinoCommon.Widgets.Details;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, SolvedTheme Theme, TextFace Face, Func<ColorBinding, Fin<Unicolour>> Color,
+internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, SolvedTheme Theme, TextFace Face, TextPaint TextPaint, Func<ColorBinding, Fin<Unicolour>> Color,
     QuantityFormat Format, ScalarScope Scope) {
     private readonly record struct OrientedBox(Point2d Center, Vector2d Along, Vector2d Normal, double HalfWidth, double HalfHeight) {
         internal double Overlap(OrientedBox other) {
@@ -37,8 +38,8 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
     private static readonly StyleRole s_traced = new();
     private static readonly StyleRole s_lettered = new();
 
-    internal static SKSize LetterSize(TextMetrics text) {
-        SKSize advance = text.Advance;
+    internal static SKSize LetterSize(TextLayout text) {
+        SKSize advance = text.Size;
         SKRect ink = text.InkBounds;
         return ink.IsEmpty ? SKSize.Empty : new SKSize(advance.Width + 2f * float.Max(0f, float.Max(-ink.Left, ink.Right - advance.Width)),
             advance.Height + 2f * float.Max(0f, float.Max(-ink.Top, ink.Bottom - advance.Height)));
@@ -49,7 +50,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
     internal Fin<View> Drawn(ColorBinding paper, Seq<DetailMark> marks, bool groundShown)
         => from ground in Color(paper)
            from range in AxisRange.Validated(-(float)Radius, (float)Radius)
-           from side in Metric.Points.Validated((float)(2d * Radius))
+           from side in StyleLength.Validated((float)(2d * Radius))
            let drafted = marks.Strict()
            from pins in drafted.Filter(static mark => mark is not DetailMark.Label).Traverse(Pin).As()
            from labels in toSeq(drafted.Choose(static mark => mark is DetailMark.Label label ? Some(label) : None)
@@ -58,7 +59,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
                    (held, label) => Color(label.Ink).Map(ink => Lettered(label, ink, ground, held).Fold(held, static (all, placed) => all.Add(placed)))).As()
            select (View)new View.Plotted(new PlotPlane.Cartesian(new Axis.Linear(range), new Axis.Linear(range)), pins.Somes() + labels.Map(static label => label.Pin)) {
                BoxSizing = new BoxSizing(new Sizing.Fixed(side), new Sizing.Fixed(side)),
-               Style = Styled(s_paper, groundShown ? ViewStyle.Unpainted with { Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(ground))) } : ViewStyle.Unpainted),
+               Style = Styled(s_paper, groundShown ? ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(ground))) } : ViewStyle.Unpainted),
            };
 
     private Fin<Option<Pinned>> Pin(DetailMark mark)
@@ -73,7 +74,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
                    from dash in path.Dash
                        .Filter(held => path.Width > 0d && !held.Lengths.IsEmpty)
                        .Traverse(held => PathEffect.Dash.Validated(held.Cycle.Map(length => (float)(length / path.Width)))).As()
-                   from width in Metric.Points.Validated((float)path.Width)
+                   from width in StyleLength.Validated((float)path.Width)
                    let holes = path.Holes.Filter(static hole => !hole.IsEmpty && hole.ForAll(static point => point.IsValid))
                    select stroke.IsSome || fill.IsSome || hatch.IsSome
                        ? Some(Traced(new Figure.Path(path.Through.Map(At)) {
@@ -86,18 +87,18 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
                                Join = path.Join,
                                Patterns = dash.Map(static held => Seq<PathEffect>(held)).ToSeq(),
                            }).ToSeq(),
-                           Fills = fill.Map(static color => (Material)new Material.Solid(new ColorValue.Fixed(color))).ToSeq()
-                               + hatch.Map(held => (Material)new Material.Hatch(
+                           Fills = fill.Map(static color => (Paint)new Paint.Solid(new ColorValue.Fixed(color))).ToSeq()
+                               + hatch.Map(held => (Paint)new Paint.Hatch(
                                    new ColorValue.Fixed(held.Ink), (float)double.RadiansToDegrees(path.HatchAngle), (float)(held.Pitch / double.Sqrt(2d)), (float)held.Width)).ToSeq(),
-                           Lengths = [(StyleLength.Stroke, width)],
+                           Lengths = [(LengthProperty.Stroke, width)],
                        }))
                        : None,
             DetailMark.Dot dot when dot.Center.IsValid && dot.Radius is > 0d and < double.PositiveInfinity
                 => from color in Color(dot.Color)
-                   from diameter in Metric.Points.Validated((float)(2d * dot.Radius))
+                   from diameter in StyleLength.Validated((float)(2d * dot.Radius))
                    select Some(Traced(new Figure.Points([At(dot.Center)]), ViewStyle.Unpainted with {
                        Strokes = Seq(new Stroke(new ColorValue.Fixed(color))),
-                       Lengths = [(StyleLength.Stroke, diameter)],
+                       Lengths = [(LengthProperty.Stroke, diameter)],
                    })),
             DetailMark.Path or DetailMark.Dot or DetailMark.Label or DetailMark.Dimension or DetailMark.Angular or DetailMark.Graduated or DetailMark.Grid => Option<Pinned>.None,
         };
@@ -109,6 +110,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
         SolvedType type = Theme.Typed(TypeRole.Note);
         TextFace authored = TextFace.Tabular.Combine(Face).Combine(mark.Face);
         TextFace face = type.Face.Combine(authored);
+        TextPaint lettering = TextPaint.Combine(mark.TextPaint);
         float size = authored.Size.IfNone((float)mark.Size);
         return mark.Center.IsValid && double.IsFinite(mark.Angle) && size is > 0f and < float.PositiveInfinity && !string.IsNullOrWhiteSpace(text)
             ? Placed()
@@ -116,9 +118,9 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
 
         Option<(Pinned Pin, OrientedBox Bounds)> Placed() {
             float stem = Theme.Stem;
-            float halo = float.Max(0f, face.Halo.Map(static halo => halo.Width + halo.Blur).IfNone(stem));
+            float halo = float.Max(0f, lettering.Halo.Map(static halo => halo.Width + halo.Blur).IfNone(stem));
             TextFace measured = face with { Size = size, LetterSpacing = face.LetterSpacing.IfNone(0f) + type.Tracking * size };
-            SKSize extent = LetterSize(Theme.Host.Shaping.Measure(text, measured, size, Format.Culture));
+            SKSize extent = LetterSize(Theme.Host.Fonts.Layout([text], measured, Format.Culture));
             double width = extent.Width / 2d + halo;
             double height = extent.Height / 2d + halo;
             double corner = double.Hypot(width, height);
@@ -166,9 +168,9 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
                 MaxLines = 1,
                 Style = Styled(s_lettered, ViewStyle.Unpainted with {
                     Text = new ColorValue.Fixed(ink),
-                    Face = authored with {
-                        Size = size,
-                        Halo = face.Halo | Some(new Halo(new ColorValue.Fixed(new Unicolour(paper.Configuration, ColourSpace.Rgb, paper.Rgb.Tuple, 0.75d)), stem, 0f)),
+                    Face = authored with { Size = size },
+                    TextPaint = lettering with {
+                        Halo = lettering.Halo | Some(new Halo(new ColorValue.Fixed(new Unicolour(paper.Configuration, ColourSpace.Rgb, paper.Rgb.Tuple, 0.75d)), stem, 0f)),
                     },
                 }) with { Transform = SKMatrix.CreateRotation((float)(cosine < 0d ? double.Pi - mark.Angle : -mark.Angle)).PostConcat(SKMatrix.CreateScale(scale, scale)) },
             }) { Align = UnitPoint.Center };
@@ -177,7 +179,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
 
     private static Pinned Traced(Figure figure, ViewStyle style) => new(Vector2.Zero, new View.Mark(figure) { Style = Styled(s_traced, style) });
 
-    private static Look Styled(StyleRole role, ViewStyle style) => new(role) { Rules = new StyleSheet(HashMap((role, style))) };
+    private static ElementStyle Styled(StyleRole role, ViewStyle style) => new(role) { Rules = new StyleSheet(HashMap((role, style))) };
 
     private static Vector2 At(Point2d point) => new((float)point.X, (float)point.Y);
 }

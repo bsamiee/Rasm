@@ -1,12 +1,11 @@
-"""Process-wide instrumentation for command-line entry points."""
+"""Logs, traces, and metrics of a whole program."""
 
 import atexit
 from collections import defaultdict
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import closing, contextmanager, ExitStack
 from datetime import timedelta
 from functools import partial
-from importlib import import_module
 from importlib.metadata import entry_points
 from itertools import count
 import logging
@@ -15,153 +14,143 @@ from pathlib import Path
 import sys
 import threading
 from time import monotonic
-from typing import TextIO
+from types import MappingProxyType
+from typing import Final, TextIO
 import warnings
 
 from opentelemetry import context, metrics, propagate, trace
 from opentelemetry.distro import OpenTelemetryConfigurator
 from opentelemetry.instrumentation.environment_variables import OTEL_PYTHON_DISABLED_INSTRUMENTATIONS
 from opentelemetry.logs import get_logger, get_logger_provider
-from opentelemetry.metrics import CallbackOptions, Observation
 from opentelemetry.propagators._envcarrier import EnvironmentGetter
+from opentelemetry.sdk.environment_variables import OTEL_CONFIG_FILE
 from opentelemetry.sdk.logs import LoggerProvider, LogRecordProcessor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
-from opentelemetry.semconv._incubating.attributes.cpu_attributes import CPU_MODE, CpuModeValues
+from opentelemetry.semconv._incubating.attributes.cpu_attributes import CpuModeValues
 from opentelemetry.semconv._incubating.metrics.process_metrics import PROCESS_CPU_TIME, PROCESS_MEMORY_USAGE
 import structlog
 from structlog.dev import ConsoleRenderer
 from structlog.stdlib import add_log_level, BoundLogger, ExtraAdder, LoggerFactory, ProcessorFormatter
 
-from rasm.telemetry._crashes import captured
-from rasm.telemetry.entries import logger, PROCESSORS, unhandled
-from rasm.telemetry.export import detected
+from rasm.telemetry.crashes import captured
+from rasm.telemetry.exceptions import unhandled
+from rasm.telemetry.logs import formatter, leveled, logger, PROCESSORS
+from rasm.telemetry.resources import service_resource
 from rasm.telemetry.settings import LogSettings
-
-if sys.platform != "win32":
-    import resource
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_SDK_NAMESPACE = trace.__name__.partition(".")[0]
+_SDK_NAMESPACE: Final = trace.__name__.partition(".")[0]
+_USAGE: Final[Mapping[str, Sequence[str] | None]] = MappingProxyType({PROCESS_CPU_TIME: (CpuModeValues.USER.value, CpuModeValues.SYSTEM.value), PROCESS_MEMORY_USAGE: None})
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @contextmanager
-def instrumented(
+def instrument_process(
     sink: Path | TextIO,
     /,
     *,
     service: str,
-    version: str,
-    settings: LogSettings,
-    scopes: Sequence[str],
+    version: str = "",
+    settings: LogSettings | None = None,
+    packages: Iterable[str] = (),
     span_processors: Sequence[SpanProcessor] = (),
     log_record_processors: Sequence[LogRecordProcessor] = (),
-    system_metrics: bool = False,
-    release: timedelta = timedelta(milliseconds=500),
+    metrics: Mapping[str, Sequence[str] | None] = _USAGE,
+    shutdown_timeout: timedelta = timedelta(milliseconds=500),
 ) -> Generator[Callable[[LogSettings], None]]:
-    """Instrument process loggers, warnings, exceptions, crashes, and OpenTelemetry signals.
+    """Records the log, spans, metrics, warnings, exceptions, and crashes of the running program.
 
-    A folder holds the service's rotated log and a crash file per process. A text stream
-    receives logs and fatal stack dumps directly. Loggers under `scopes` use the configured
-    level, named overrides take precedence, and the remaining loggers inherit `WARNING`.
+    A folder holds `<service>.log` and, for a process that dies in native code, `<service>.<pid>.crash.log`. A text stream receives both directly.
+    Beside a folder, a terminal on standard error shows each warning of another logger than the service's.
+    `OTEL_*` variables configure export, declarative configuration included. An OTLP endpoint alone exports every signal without a processor given here or an exporter variable of its own.
+    Spans take the trace context of the environment as parent. Leaving restores every logger, hook, and level, and shuts the providers down side by side.
+    Entry raises `OSError` for a folder or file that refuses writing, `RuntimeError` for an exporter a variable names and nobody installed, and `ValueError` for a setting out of bounds.
 
-    OpenTelemetry's configurator reads `OTEL_*` settings, including declarative configuration,
-    and attaches trace context from the environment. A stated OTLP endpoint exports each signal
-    without a variable or processor choosing its exporter. Configured processors and exporters share
-    the resource. Processes using the same folder keep crash dumps up to `settings.files`.
-    SDKs installed by the scope shut down concurrently within the shared `release` budget.
+    Args:
+        sink: Folder of the log and crash files, created where missing, or an open stream.
+        service: Service name of each signal, the name of the log file, and a logger logging at the settings' level.
+        version: Service version of each signal.
+        settings: Levels and rotation of the log. The `LOG_*` variables decide when omitted.
+        packages: Further loggers logging at the settings' level. Every logger named nowhere logs from `WARNING`.
+        span_processors: Processors receiving spans in place of the endpoint's exporter.
+        log_record_processors: Processors receiving log records in place of the endpoint's exporter.
+        metrics: Metrics of the process an exporter receives, in the configuration `SystemMetricsInstrumentor` takes. CPU time and memory by default.
+        shutdown_timeout: Longest wait for the last export.
 
     Yields:
-        Callable that applies new log levels until exit.
+        Call taking other settings, whose levels apply until the scope ends.
     """
-    with _loggers(sink, settings, service, version, scopes) as reload, captured(sink, service, settings.files), ExitStack() as stack:
-        readers = (trace.get_tracer_provider, metrics.get_meter_provider, get_logger_provider)
-        previous = tuple(read() for read in readers)
-        propagator = propagate.get_global_textmap()
-        diagnostic = logging.getLogger(_SDK_NAMESPACE)
-        level = diagnostic.level
-        try:
-            OpenTelemetryConfigurator().configure(
-                trace_exporter_names=[] if span_processors else _addressed("TRACES"),
-                metric_exporter_names=_addressed("METRICS"),
-                log_exporter_names=[] if log_record_processors else _addressed("LOGS"),
-                resource_attributes=dict(detected(service, version).attributes),
-                span_processors=span_processors,
-                log_record_processors=log_record_processors,
-            )
-        finally:
-            if propagate.get_global_textmap() is not propagator:
-                stack.callback(propagate.set_global_textmap, propagator)
-            if diagnostic.level != level:
-                stack.callback(diagnostic.setLevel, level)
-            shutdowns = (
-                provider.shutdown
-                for read, before in zip(readers, previous, strict=True)
-                if (provider := read()) is not before and isinstance(provider, TracerProvider | MeterProvider | LoggerProvider)
-            )
-            stack.callback(_shutdown, release, *shutdowns)
-
-        attached = _attach_system_metrics(stack) if system_metrics else False
-        meter_provider = metrics.get_meter_provider()
-        if not attached and isinstance(meter_provider, MeterProvider) and meter_provider is not previous[1]:
-            _observe_process(meter_provider)
-
+    chosen, log = LogSettings() if settings is None else settings, logger(service)
+    with _loggers(sink, chosen, service, version, packages) as apply, captured(sink, service, chosen.files), ExitStack() as stack:
+        measured = _providers(stack, service, version, span_processors, log_record_processors, shutdown_timeout)
+        if measured:
+            _measure(stack, metrics)
         stack.callback(context.detach, context.attach(propagate.extract(os.environ, context.get_current(), getter=EnvironmentGetter())))
-        stack.enter_context(unhandled(logger(service)))
-        yield reload
+        stack.enter_context(unhandled(log))
+        chosen.warn_unknown(logger(__name__))
+        yield apply
 
 
-def _attach_system_metrics(stack: ExitStack, /) -> bool:
-    excluded = set(map(str.strip, os.environ.get(OTEL_PYTHON_DISABLED_INSTRUMENTATIONS, "").split(",")))
-    instruments = entry_points(group="opentelemetry_instrumentor", name="system_metrics") if excluded.isdisjoint(("*", "system_metrics")) else ()
-    attached = False
-    for point in instruments:
-        instrumentor = point.load()
-        if instrumentor.__new__(instrumentor).is_instrumented_by_opentelemetry:
-            attached = True
-            continue
-        defaults = import_module(point.module)._build_default_config()
-        measured = instrumentor(config={metric: labels for metric, labels in defaults.items() if not metric.startswith("system.")})
-        measured.instrument()
-        if measured.is_instrumented_by_opentelemetry:
-            attached = True
-            stack.callback(measured.uninstrument)
-    return attached
+# --- [SIGNALS]
 
 
-def _observe_process(provider: MeterProvider, /) -> None:
-    if sys.platform == "win32":
-        return
-    scale = 1 if sys.platform == "darwin" else 1024
+def _providers(stack: ExitStack, service: str, version: str, span_processors: Sequence[SpanProcessor], log_record_processors: Sequence[LogRecordProcessor], shutdown_timeout: timedelta, /) -> bool:
+    """Installs the providers the environment configures until the stack closes, and tells whether one exports metrics."""
+    readers = (trace.get_tracer_provider, metrics.get_meter_provider, get_logger_provider)
+    previous = tuple(read() for read in readers)
+    propagator, diagnostic = propagate.get_global_textmap(), logging.getLogger(_SDK_NAMESPACE)
+    level = diagnostic.level
+    exported = _endpoint_exporters("METRICS")
+    try:
+        OpenTelemetryConfigurator().configure(
+            trace_exporter_names=[] if span_processors else _endpoint_exporters("TRACES"),
+            metric_exporter_names=exported,
+            log_exporter_names=[] if log_record_processors else _endpoint_exporters("LOGS"),
+            resource_attributes=dict(service_resource(service, version).attributes),
+            span_processors=span_processors,
+            log_record_processors=log_record_processors,
+        )
+    finally:
+        if propagate.get_global_textmap() is not propagator:
+            stack.callback(propagate.set_global_textmap, propagator)
+        if diagnostic.level != level:
+            stack.callback(diagnostic.setLevel, level)
+        installed = (read() for read, before in zip(readers, previous, strict=True) if read() is not before)
+        stack.callback(_shutdown, shutdown_timeout, *(provider.shutdown for provider in installed if isinstance(provider, TracerProvider | MeterProvider | LoggerProvider)))
+    return bool(exported) or _stated("OTEL_METRICS_EXPORTER") not in {"", "none"} or bool(_stated(OTEL_CONFIG_FILE))
 
-    def cpu(_options: CallbackOptions, /) -> tuple[Observation, Observation]:
-        usage = resource.getrusage(resource.RUSAGE_SELF)
-        return Observation(usage.ru_utime, {CPU_MODE: CpuModeValues.USER.value}), Observation(usage.ru_stime, {CPU_MODE: CpuModeValues.SYSTEM.value})
 
-    def memory(_options: CallbackOptions, /) -> tuple[Observation]:
-        return (Observation(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale),)
-
-    meter = provider.get_meter(__name__)
-    meter.create_observable_counter(PROCESS_CPU_TIME, callbacks=(cpu,), unit="s")
-    meter.create_observable_up_down_counter(PROCESS_MEMORY_USAGE, callbacks=(memory,), unit="By")
+def _stated(name: str, /) -> str:
+    return os.environ.get(name, "").strip()
 
 
-def _addressed(signal: str, /) -> list[str]:
-    def stated(name: str) -> str:
-        return os.environ.get(name, "")
-
-    if stated(f"OTEL_{signal}_EXPORTER") or not (stated(f"OTEL_EXPORTER_OTLP_{signal}_ENDPOINT") or stated("OTEL_EXPORTER_OTLP_ENDPOINT")):
+def _endpoint_exporters(signal: str, /) -> list[str]:
+    """Names the exporter of a stated OTLP endpoint where no variable chooses one, and warns where it is not installed."""
+    if _stated(f"OTEL_{signal}_EXPORTER") or not (_stated(f"OTEL_EXPORTER_OTLP_{signal}_ENDPOINT") or _stated("OTEL_EXPORTER_OTLP_ENDPOINT")):
         return []
-    name = "otlp_proto_grpc" if (stated(f"OTEL_EXPORTER_OTLP_{signal}_PROTOCOL") or stated("OTEL_EXPORTER_OTLP_PROTOCOL")) == "grpc" else "otlp_proto_http"
-    return [point.name for point in entry_points(group=f"opentelemetry_{signal.lower()}_exporter", name=name)]
+    name = "otlp_proto_grpc" if (_stated(f"OTEL_EXPORTER_OTLP_{signal}_PROTOCOL") or _stated("OTEL_EXPORTER_OTLP_PROTOCOL")) == "grpc" else "otlp_proto_http"
+    installed = [point.name for point in entry_points(group=f"opentelemetry_{signal.lower()}_exporter", name=name)]
+    if not installed:
+        logger(__name__).warning("Exporter not installed", signal=signal.lower(), exporter=name)
+    return installed
 
 
-def _shutdown(release: timedelta, /, *shutdowns: Callable[[], None]) -> None:
+def _measure(stack: ExitStack, chosen: Mapping[str, Sequence[str] | None], /) -> None:
+    excluded = frozenset(map(str.strip, _stated(OTEL_PYTHON_DISABLED_INSTRUMENTATIONS).split(",")))
+    for point in entry_points(group="opentelemetry_instrumentor", name="system_metrics") if excluded.isdisjoint(("*", "system_metrics")) else ():
+        kind = point.load()
+        if not kind.__new__(kind).is_instrumented_by_opentelemetry:
+            instrumentor = kind(config={metric: None if labels is None else list(labels) for metric, labels in chosen.items()})
+            instrumentor.instrument()
+            stack.callback(instrumentor.uninstrument)
+
+
+def _shutdown(timeout: timedelta, /, *shutdowns: Callable[[], None]) -> None:
     threads = tuple(threading.Thread(target=shutdown, daemon=True) for shutdown in shutdowns)
-    deadline = monotonic() + release.total_seconds()
+    deadline = monotonic() + timeout.total_seconds()
     for shutdown, thread in zip(shutdowns, threads, strict=True):
         atexit.unregister(shutdown)
         thread.start()
@@ -169,9 +158,12 @@ def _shutdown(release: timedelta, /, *shutdowns: Callable[[], None]) -> None:
         thread.join(max(deadline - monotonic(), 0))
 
 
+# --- [LOGGERS]
+
+
 @contextmanager
-def _loggers(sink: Path | TextIO, settings: LogSettings, service: str, version: str, scopes: Sequence[str], /) -> Generator[Callable[[LogSettings], None]]:
-    root = logging.getLogger()
+def _loggers(sink: Path | TextIO, settings: LogSettings, service: str, version: str, packages: Iterable[str], /) -> Generator[Callable[[LogSettings], None]]:
+    root, own = logging.getLogger(), (service, *packages)
     sdk = logging.Filter(_SDK_NAMESPACE)
     sites: defaultdict[tuple[str, str, int], count[int]] = defaultdict(count)
 
@@ -182,9 +174,8 @@ def _loggers(sink: Path | TextIO, settings: LogSettings, service: str, version: 
             root.addHandler(handler)
             stack.callback(root.removeHandler, handler)
 
-        entries = settings.handler(
-            sink / f"{service}.log" if isinstance(sink, Path) else sink, service=service, version=version, export=lambda record: None if sdk.filter(record) else get_logger(record.name)
-        )
+        entries = settings.handler(sink / f"{service}.log" if isinstance(sink, Path) else sink, service=service, version=version)
+        entries.setFormatter(formatter(service=service, version=version, export=lambda record: None if sdk.filter(record) else get_logger(record.name)))
         entries.addFilter(lambda record: not sdk.filter(record) or not next(sites[record.name, record.pathname, record.lineno]))
         attach(entries)
         if isinstance(sink, Path) and (stderr := sys.stderr) is not None and stderr.isatty():
@@ -198,15 +189,11 @@ def _loggers(sink: Path | TextIO, settings: LogSettings, service: str, version: 
         root.setLevel(logging.WARNING)
         levels = stack.enter_context(ExitStack())
 
-        def reload(held: LogSettings, /) -> None:
+        def apply(chosen: LogSettings, /) -> None:
             levels.close()
+            levels.enter_context(leveled(chosen.levels(*own)))
 
-            for name, level in (dict.fromkeys(scopes, held.severity) | held.overrides).items():
-                target = logging.getLogger(name)
-                levels.callback(target.setLevel, target.level)
-                target.setLevel(level)
-
-        reload(settings)
+        apply(settings)
         stack.callback(partial(structlog.configure, **structlog.get_config()) if structlog.is_configured() else structlog.reset_defaults)
         stack.callback(logging.setLoggerClass, logging.getLoggerClass())
         structlog.configure(processors=PROCESSORS, wrapper_class=BoundLogger, logger_factory=LoggerFactory(), cache_logger_on_first_use=False)
@@ -216,9 +203,9 @@ def _loggers(sink: Path | TextIO, settings: LogSettings, service: str, version: 
         if warnings.showwarning is not warning_hook:
             stack.callback(logging.captureWarnings, capture=False)
 
-        yield reload
+        yield apply
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["instrumented"]
+__all__ = ["instrument_process"]

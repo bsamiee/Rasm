@@ -1,11 +1,12 @@
 using System.Runtime.CompilerServices;
 using Arches.Commands;
 using Arches.Modeling;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Profiles;
 using Arches.Viewport;
+using Arches.Walls;
+using Rasm.Editing;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Display.Conduits;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -15,10 +16,8 @@ using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
-using Rasm.Skia.Editing;
 using Rhino;
 using Rhino.Display;
-using Rhino.PlugIns;
 
 namespace Arches;
 
@@ -29,12 +28,17 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
 
     private static readonly CommandPresentation s_title = new(nameof(Arches));
 
+    private static readonly Seq<Seq<ArchFamily>> s_families = [
+        [ArchFamily.Circular, ArchFamily.Horseshoe], [ArchFamily.Gothic, ArchFamily.Ogee],
+        [ArchFamily.ThreeCentered, ArchFamily.FourCentered], [ArchFamily.Multifoil, ArchFamily.Catenary, ArchFamily.Flat],
+    ];
+
     private static readonly Seq<CommandDefinition> s_actions = [ArchEditing.Edit, ArchEditing.Thrust, WallOpening.Definition, ArchEditing.Stones];
 
     public static PlugInDefinition Definition { get; } = new() {
-        LoadTime = PlugInLoadTime.AtStartup,
+        Logger = PlugInTelemetry.Logger(),
         Commands = toSeq(ArchFamily.Items).Map(static family => ArchPlacement.Definitions[family]) + ArchIncrements.Definition.Cons(s_actions),
-        Load = [
+        Startup = [
             ArchIncrements.Load,
             DocumentEvents.Each(static doc => ArchObjects.Definition.Observe(doc) >> RetainLooks(doc)),
             IO.lift(static () => ArchWidget.Definition).Bind(static widget => widget.Show(new WidgetSource<ArchState>.Following(
@@ -47,7 +51,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         ],
         Toolbars = new RuiFile {
             Toolbars = [new ToolbarDefinition(s_title, [
-                .. ArchFamily.Items.GroupBy(static family => family.Group).OrderBy(static group => group.Key).Select(static group => toSeq(group).Bind(Items).Strict()),
+                .. s_families.Map(static group => group.Bind(Items).Strict()),
                 Seq<CommandItem<Macro>>(ArchIncrements.Item) + s_actions.Map<CommandItem<Macro>>(static action => action.Item),
             ])],
         },
@@ -75,7 +79,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                           let hidden = selected.Choose(id => Optional(doc.Objects.FindId(id))
                               .Filter(owner => drafting || (held.Contains(id) && ArchObjects.Definition.State(owner).ToOption().Exists(static arch => arch.Ring.IsSome))))
                               .Bind(ArchObjects.Definition.ObjectIds).Distinct().Strict()
-                          let next = hidden.IsEmpty ? Seq<ObjectLook>() : Seq(new ObjectLook(new ObjectScope { Objects = hidden }, [new LookEffect.Hidden()]))
+                          let next = hidden.IsEmpty ? Seq<ObjectLook>() : Seq(new ObjectLook(new ObjectScope { Objects = hidden }) { Hidden = true })
                           from changed in looks.SwapMaybeIO(prior => prior == next ? None : Some(next))
                           select unit
                from watched in (HostEvent.Of(drafted).Signal() + HostEvent.Of(pinned).Signal()
@@ -84,8 +88,8 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                    .PerTurn().Within(_ => read)
                from readied in read
                from enabled in new ViewConduit {
-                   Binding = new ConduitBinding.Bound(doc, [new ViewportSet.Every(ViewTypeFilter.All, Details: true)]),
-                   LiveOnly = true,
+                   Binding = new ConduitBinding(doc, new ViewportSet.Every(ViewTypeFilter.All, Details: true)),
+                   InCaptures = false,
                    Looks = Some(looks),
                }.Enable(new Redraw.AllViews(Deferred: true))
                select unit;
@@ -96,7 +100,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
     internal static IconResource Icon(string name) => new IconResource.Embedded(typeof(ArchesPlugIn).Assembly, $"{name}.svg");
 
     private static Seq<CommandItem<Macro>> Items(ArchFamily family)
-        => (PropertyItems.Of(ArchPlacement.Definitions[family], ArchPlacement.Type) with {
+        => (ArchPlacement.Definitions[family].Items(ArchPlacement.Type) with {
             Arrangement = ItemArrangement.FlyoutUnderCommand,
             Stops = family.Types,
             Alternate = [ArchPlacement.BothSides.To(value: true)],

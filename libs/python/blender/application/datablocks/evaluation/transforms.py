@@ -3,7 +3,7 @@
 from expression import Error, Ok
 from mathutils import Matrix
 
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Fault, Outcome
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -25,7 +25,7 @@ def frame_delta(source: Matrix, destination: Matrix, /) -> Outcome[Matrix]:
         inverse: Matrix = source.inverted()
         return Ok(destination @ inverse)
     except ValueError as error:
-        return Error(Fault.of(HostReason.REFUSED, Matrix.inverted, error))
+        return Error(Fault.of(BlenderReason.REFUSED, Matrix.inverted, error))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -1,10 +1,10 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rhino;
 using Wacton.Unicolour;
 
@@ -14,6 +14,14 @@ namespace Rasm.RhinoCommon.Widgets.Drawing;
 
 internal sealed record ComponentRow(Scale Scale, ReadoutFormat Format, Option<double> Resting, bool Settable) {
     internal Interval Range => new(Scale.Signed ? double.Max(0d, Scale.Low) : Scale.Low.At, Scale.High);
+
+    internal Interval Finite
+        => Range switch {
+            { IsValid: true } stated => stated,
+            { T0: var low } when Rhino.RhinoMath.IsValidDouble(low) => new(low, low + 1d),
+            { T1: var high } when Rhino.RhinoMath.IsValidDouble(high) => new(high - 1d, high),
+            _ => new(0d, 1d),
+        };
 
     internal Interval Soft => Scale.Usual.Map(static usual => new Interval(usual.Low, usual.High)).IfNone(Range);
 }

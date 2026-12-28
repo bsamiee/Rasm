@@ -318,17 +318,18 @@ Clang tooling:
 - `Checks` omits `custom-*`, which preset `tidy` adds through `--checks`
 - `hk check` runs the `custom-*` checks on each `.c` and `.cpp` below a folder with a `compile_flags.txt`, using its flags
 - On macOS it adds `.m`, `.mm` and the `macos` category
+- Sources outside CMake and SwiftPM state their flags in a `compile_flags.txt` beside them, which clangd, clang-tidy in `hk check` and their own build read
 - `nx check <project>` runs configured clang-tidy groups and `custom-*` on translation units in the lint preset
 - `nx check--cpp-clangd rasm -- <path>` reports the first diagnostics publication per selected C-family file, including notices, hints and related locations. Omit the path for workspace scope
 - That target is part of `nx check rasm` and runs where the tree builds every member, as Linux lacks the SDK of Apple files
 - Setup step `clangd` configures `xcode-lint` for editors on a Mac. Headless `run-on` checkouts skip this editor step. Nx configures the tree for targets that need it
 - `.clangd` reads `.cache/.build/cmake/lint` for libraries, suites, test support, and benchmarks on every host
 - `database_headers` writes a compile command for each `.h` and `.hpp` in the lint tree. The command carries the owner’s include paths, definitions, dialect and header language. Objective-C and Objective-C++ commands include ARC
-- `.clangd` uses `/usr/bin/clang` for standalone Apple sources and headers. `QueryDriver` and `-nobuiltininc` select its built-in headers once
+- `.clangd` reads `libs/swift` with `/usr/bin/clang` and each header there as Objective-C, as Swift's importer does. `QueryDriver` and `-nobuiltininc` select its built-in headers once
 - `nx upgrade @rasm/darwin`, `hk check` on macOS and `clangd` compile `sdk.cpp` with `libs/typescript/macos/darwin/compile_flags.txt`
 - VS Code gives clangd one worker, a low-priority background index and in-memory preambles. The Nx process skips background indexing and keeps its preambles in memory too
 - Standalone sources take their language and dialect from the `compile_flags.txt` beside them. `.clangd` supplies it for SwiftPM headers
-- Background indexing skips `.hpp`
+- Headers used for their template specializations alone open with `// IWYU pragma: always_keep`, which clangd and clang-tidy read. Background indexing skips `.hpp`
 - The shading tests compile `math.metal` and `noise.metal` as C and as Metal. Clangd reads their C2y declarations through the lint database
 - It reports nothing on Metal code that C++ suites compile after `lower.sed` rewrites it, in `libs/cpp/graphics/emulation`, `products/cli/mahak` and `limits`
 - `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
@@ -539,7 +540,7 @@ Upgrade:
 2. Move a new LLVM major through the `sysroot` row of `.config/nix/shells.nix`
 3. Raise `cmake_minimum_required` and each toolchain's `cmake_policy(VERSION)` together when the tree reads a newer CMake feature
 4. Update `oidn` through its `version` and `SHA512`, and rebase its patches
-5. Refresh `_StockOidnSha256` in `Rasm.Metal.Tests.csproj` for the stock macOS archive of the new `oidn` version
+5. Refresh `_StockOidnSha256` in `Rasm.Metal.Denoising.Tests.csproj` for the stock macOS archive of the new `oidn` version
 6. Update the `benchmark` overlay through its `REF`, `SHA512` and `version-date` together
 7. Remove the `benchmark` overlay once the registry holds its crash fix and [macOS thread CPU timing](https://github.com/google/benchmark/pull/2341)
 

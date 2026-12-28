@@ -1,7 +1,8 @@
 public import CoreGraphics
 public import Effects
+public import Imaging
 internal import MemberwiseInit
-public import Rendering
+internal import Rendering
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------

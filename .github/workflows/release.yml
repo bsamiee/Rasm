@@ -42,7 +42,7 @@ jobs:
                   ref: ${{ github.ref }}
             - &nix
               name: Set up Nix
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@36651b651509d61dbbc2b0242cbe1f13ed761146 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@78684e1c186c7470ec731c1f9c105c7a2506c2fd # main
             - &install
               name: Install workspace dependencies
               run: dev-setup pnpm
@@ -58,23 +58,42 @@ jobs:
               name: Select deliveries from the new tags
               env:
                   BEFORE: ${{ steps.checkout.outputs.commit }}
+                  GH_TOKEN: ${{ github.token }}
               run: |-
                   commit="$(git rev-parse HEAD)"
                   [[ "${commit}" != "${BEFORE}" ]] || exit 0
                   printf 'commit=%s\n' "${commit}" >> "${GITHUB_OUTPUT}"
                   tags="$(git tag --points-at HEAD --list '*@*' | sed 's/@[^@]*$//')"
-                  nx graph --print | jq -r --arg tags "${tags}" '
+                  graph="${RUNNER_TEMP}/graph.json"
+                  nx graph --print > "${graph}"
+                  members="$(jq -r '.release.groups | to_entries[] | select(.value.projectsRelationship == "fixed") | [.key, (.value.projects | join(","))] | @tsv' .config/nx.json |
+                      while IFS=$'\t' read -r group patterns; do
+                          nx show projects -p "${patterns}" --json < /dev/null | jq --arg group "${group}" '{($group): .}'
+                      done | jq -s 'add // {}')"
+                  jq -r --argjson members "${members}" --arg tags "${tags}" '
+                      .graph.nodes as $nodes
+                      | ($tags | split("\n")[]) as $group
+                      | $members[$group] | values
+                      | [$group, $nodes[.[]].data.root] | @tsv' "${graph}" |
+                      while IFS=$'\t' read -ra row; do
+                          tag="$(git tag --points-at HEAD --list "${row[0]}@*")"
+                          previous="$(git tag --merged "${BEFORE}" --list "${row[0]}@*" --sort=-v:refname | sed -n 1p)"
+                          git log --no-merges --format='- %s' "${previous:+${previous}..}${BEFORE}" -- "${row[@]:1}" |
+                              gh release create "${tag}" --verify-tag --title "${tag}" --notes-file -
+                      done
+                  jq -r --argjson members "${members}" --arg tags "${tags}" '
                       def channel: .targets["nx-release-publish"].metadata.technologies[0];
-                      def linux: (.targets.pack.metadata.configurations.release.platforms // .metadata.platforms // ["linux"]) | index("linux") != null;
+                      def linux: ((.targets.pack.metadata | .configurations.release.platforms // .platforms) // .metadata.platforms // ["linux"]) | index("linux") != null;
                       def native: (.targets.pack.metadata.technologies // []) | index("cpp") != null;
                       .graph.nodes as $nodes
-                      | [$tags | split("\n")[] | $nodes[.].data | select(.targets.attach or .targets["nx-release-publish"])]
+                      | [$tags | split("\n")[] as $tag | ($members[$tag] // [$tag])[] | $nodes[.].data
+                          | select(.targets.attach or .targets["nx-release-publish"])]
                       | group_by(channel // .name)
                       | map(all(.[]; linux) as $portable | .[]
                           | ((select($portable) | "x86_64-linux"), (select(($portable | not) or native) | "aarch64-darwin")) as $system
                           | {system: $system, channel: (channel // "archives"), project: .name})
-                      | group_by(.system, .channel) | map(.[0] + {projects: (map(.project) | join(","))} | del(.project))
-                      | "deliveries=\(tojson)"' >> "${GITHUB_OUTPUT}"
+                      | group_by(.system, .channel) | map({system: .[0].system, channel: .[0].channel, projects: (map(.project) | join(","))})
+                      | "deliveries=\(tojson)"' "${graph}" >> "${GITHUB_OUTPUT}"
 
     # --- [DELIVER]
 

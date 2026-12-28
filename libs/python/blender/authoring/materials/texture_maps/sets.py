@@ -11,16 +11,17 @@ from typing import ClassVar, Literal, Self
 
 import bpy
 import msgspec
-
-from rasm.datablocks.ids.ownership import Ownership, Saved
 from rasm.image_data.sources.files import tiled_path
 from rasm.image_data.sources.tags import Tag
+
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.materials.surfaces.closures import bsdf, bsdf_inputs, openpbr_role
 from rasm.materials.surfaces.normals import bump, displacement, shading_vector, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import DATA_TAG, image_texture, ImagePlane, ImageSource
 from rasm.nodes.expressions.terms import Component, Expr, math, mixed, Term, vector, xyz
 from rasm.records.faults import accumulated, Outcome
-from rasm.records.fields import Case, Finite, Unit
+from rasm.records.fields import Finite, Unit
+from rasm.records.structs import Case
 from rasm.textures.materials.channels import map_kind, MapKind
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -43,7 +44,7 @@ class DisplacementMap(msgspec.Struct, frozen=True, kw_only=True):
 class Textured(Case, frozen=True, kw_only=True):
     """An OpenPBR or Principled texture set in native shader units."""
 
-    ownership: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="textured", saved=Saved.USED, single=False)
+    ownership: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="textured", persistence=Persistence.USED, single=False)
     maps: Mapping[MapKind, str] = msgspec.field(default_factory=dict)
     openpbr: bool = True
     projection: TextureProjection = TextureProjection.FLAT

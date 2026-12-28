@@ -3,9 +3,7 @@ using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Display;
 using Grasshopper2.Doc;
-using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Objects;
-using Rasm.Grasshopper.Ports;
+using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
 
 namespace Rasm.Grasshopper.Components;
@@ -18,7 +16,8 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
     public Func<PortSet, PortSet> Ports { get; init; } = static ports => ports;
     public ThreadingState Threading { get; init; } = ThreadingState.MultiThreaded;
     public NameIconMode IconMode { get; init; }
-    public MetaMixing Mixing { get; init; } = new MetaMixing.Standard(MixingBehaviour.Default);
+    public MetaMixing Mixing { get; init; } = MixingBehaviour.Default;
+    public bool KeepsIterations { get; init; }
     public SolvePhases Phases { get; init; } = new();
     public Option<Action<SolutionData, DisplayBag, CancellationToken>> Display { get; init; }
     public Func<Bake, Option<Bake>> Bakes { get; init; } = static bake => Some(bake);
@@ -40,6 +39,8 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
                 : PortSet.Of(definition.Solve, definition.Ports, definition.Expansion))
                 .MapFail(error => Fault.Of(RhinoReason.Invalid, definition.Id, inner: error)))).Value;
 
+    internal bool Keeps(PortSet ports) => KeepsIterations || ports.Refines;
+
     internal override (int Inputs, int Outputs) Sides
         => Layout.Map(static ports => (
                 ports.Parameters.Sum(static port => port.Placement is Placement.Repeated repeat ? repeat.Minimum : 1),
@@ -49,6 +50,7 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
     internal override Fin<ObjectFactory> Host<TMarker>()
         => Layout.Bind(Fin<ObjectFactory> (ports) => ports switch {
             { Unresolved.IsEmpty: false } => Error.Many(ports.Unresolved),
+            { ReadsSolve: true } when Keeps(ports) => Fault.Of(RhinoReason.Unsupported, (typeof(TMarker), nameof(KeepsIterations))),
             { Variable: true } when !ports.CaseInputs.IsEmpty || ports.Inputs.Exists(static port => port.Placement is Placement.Optional { Hidden: true })
                 => Fault.Of(RhinoReason.Unsupported, (typeof(TMarker), typeof(Placement.Repeated), typeof(Placement.Optional))),
             { Variable: true } => Factory<VariableHost<TMarker>>(),
@@ -64,16 +66,13 @@ public sealed record SolvePhases {
     public Option<Func<Solution, SolutionData, IO<Unit>>> Accepting { get; init; }
 }
 
-public closed record MetaMixing {
-    public sealed record Standard(MixingBehaviour Behaviour) : MetaMixing;
-
-    public sealed record Recipe(Func<MixingRecipe, Func<GrasshopperIO.Name, Guid>, MixingRecipe> Change) : MetaMixing;
-
+public readonly union MetaMixing(MixingBehaviour, Func<MixingRecipe, Func<GrasshopperIO.Name, Guid>, MixingRecipe>) {
     internal Unit Applied(Component owner, Func<GrasshopperIO.Name, Guid> located)
         => this switch {
-            Standard { Behaviour: MixingBehaviour.User } => Custom(owner.Parameters, MixingRecipe.CreateDefaultRecipe(owner.Parameters)),
-            Standard { Behaviour: var behaviour } => ignore(owner.Parameters.MetaMixingBehaviour = behaviour),
-            Recipe { Change: var change } => Custom(owner.Parameters, change(MixingRecipe.CreateDefaultRecipe(owner.Parameters), located)),
+            MixingBehaviour behaviour => behaviour is MixingBehaviour.User
+                ? Custom(owner.Parameters, MixingRecipe.CreateDefaultRecipe(owner.Parameters)) : ignore(owner.Parameters.MetaMixingBehaviour = behaviour),
+            Func<MixingRecipe, Func<GrasshopperIO.Name, Guid>, MixingRecipe> change
+                => Custom(owner.Parameters, change(MixingRecipe.CreateDefaultRecipe(owner.Parameters), located)),
         };
 
     private static Unit Custom(ComponentParameters parameters, MixingRecipe recipe) {

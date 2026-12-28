@@ -1,6 +1,7 @@
 internal import Darwin
 internal import EffectsLayout
 public import Foundation
+internal import Imaging
 internal import Interface
 internal import MemberwiseInit
 internal import Rendering

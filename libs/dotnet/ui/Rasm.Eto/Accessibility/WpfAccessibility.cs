@@ -3,8 +3,8 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using Eto.Forms;
+using Rasm.Editing;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Input;
 using SkiaSharp;
 

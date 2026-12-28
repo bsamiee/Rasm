@@ -2,10 +2,9 @@ using System.ComponentModel;
 using System.Numerics;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
-using Rasm.Imaging.Effects;
-using Rasm.Imaging.Effects.Atmosphere;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
 
@@ -17,7 +16,7 @@ public static class Populations {
     private const int MostTiles = 1 << 10;
     private const int PitchesPerTile = 8;
 
-    internal static Population_layer Layer(ProceduralField.PopulationLayer layer, Func<PixelPass, metal_table_texture> bind, metal_field_program_parameters program)
+    internal static Population_layer Layer(ProceduralField.PopulationLayer layer, Func<Picture, metal_table_texture> bind, metal_field_program_parameters program)
         => new() {
             population = layer.Points.Parameters(bind),
             sprite = new population_sprite {
@@ -97,7 +96,7 @@ public static class Populations {
         }
     }
 
-    extension(PassEncoder encoder) {
+    extension(MetalRenderer renderer) {
         public IO<ReadOnlyMemory<population_element>> Elements(PointPopulation population, float side = 1f, Vector2 center = default, float clearance = 0f, float contact = 0f) {
             int tiles = int.CreateSaturating(double.Ceiling(side / (PitchesPerTile * population.Pitch)));
             return from valid in IO.lift(Fault.Unless(
@@ -107,7 +106,7 @@ public static class Populations {
                    from visits in IO.lift(Visits(population, static _ => 0d, side / tiles * double.Sqrt(0.5d)))
                    let widest = contact * Enumerable.Range(0, population.Elements.Places.Levels).Max(population.Elements.Largest)
                    from neighbors in IO.lift(clearance + widest > 0d ? Visits(population, level => contact * population.Elements.Largest(level), clearance + widest) : 0L)
-                   from held in encoder.Emitted(
+                   from held in renderer.Emitted(
                        new population_emission {
                            population = population.Parameters(static _ => default), origin = center - new Vector2(side / 2f), tile = side / tiles, clearance = clearance, contact = contact, tiles = (uint)tiles,
                        }, tiles, (population.Elements.Places.Levels + 1) * population.Elements.Places.Layers + 1,

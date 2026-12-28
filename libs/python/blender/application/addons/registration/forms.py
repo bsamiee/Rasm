@@ -14,13 +14,13 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.references import Handle, holder
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.references import embedding_id, IdReference
+from rasm.datablocks.rna.definitions import annotated, annotated_subclass, group_target, group_targets, replaced_keywords
 from rasm.datablocks.rna.enums import EnumRow
-from rasm.datablocks.rna.paths import rna_definition, Struct
-from rasm.datablocks.rna.properties import annotated, group_target, group_targets, replaced_keywords, subclass
+from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.records.faults import Fault, Outcome
-from rasm.records.trees import reached
+from rasm.records.traversal import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -29,10 +29,10 @@ MAX_STRUCT_NAME_BYTES: Final = 63
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Changed = Callable[[Struct, bpy.types.Context], None]
+type Changed = Callable[[BpyStruct, bpy.types.Context], None]
 
 
-class Callbacks[T: Struct = Struct](TypedDict, total=False):
+class Callbacks[T: BpyStruct = BpyStruct](TypedDict, total=False):
     """Host callbacks of one property definition over owners of `T`, as `bpy.props` takes them, `items` also taking its static item rows."""
 
     items: ReadOnly[tuple[EnumRow, ...] | Callable[[T, bpy.types.Context | None], Iterable[EnumRow]]]
@@ -66,7 +66,7 @@ def hosted(
     def changed(notify: Changed, /) -> dict[str, object]:
         prior = keywords.get("update")
 
-        def update(owner: Struct, context: bpy.types.Context) -> None:
+        def update(owner: BpyStruct, context: bpy.types.Context) -> None:
             if callable(prior):
                 prior(owner, context)
             notify(owner, context)
@@ -92,10 +92,10 @@ def hosted(
     return replaced_keywords(definition, overrides) if overrides else definition
 
 
-def kept_items(callback: Callable[[Struct, bpy.types.Context | None], Iterable[EnumRow]], /) -> Callable[[Struct, bpy.types.Context | None], tuple[tuple[object, ...] | None, ...]]:
+def kept_items(callback: Callable[[BpyStruct, bpy.types.Context | None], Iterable[EnumRow]], /) -> Callable[[BpyStruct, bpy.types.Context | None], tuple[tuple[object, ...] | None, ...]]:
     strings: dict[str, str] = {}
 
-    def items(owner: Struct, context: bpy.types.Context | None, /) -> tuple[tuple[object, ...] | None, ...]:
+    def items(owner: BpyStruct, context: bpy.types.Context | None, /) -> tuple[tuple[object, ...] | None, ...]:
         return tuple(None if row is None else tuple(strings.setdefault(value, value) if isinstance(value, str) else value for value in row) for row in callback(owner, context))
 
     return items
@@ -125,10 +125,10 @@ def hosted_annotations(form: type, /, *, remap: Mapping[type[bpy.types.PropertyG
     return {name: hosted(definition, remap=remap) for name, definition in annotated(form).items()}
 
 
-def rebound[T: Struct](form: type[T], /, **callbacks: Callbacks | Callbacks[T]) -> type[T]:
+def rebound[T: BpyStruct](form: type[T], /, **callbacks: Callbacks | Callbacks[T]) -> type[T]:
     """Returns a same-named subclass of form declaring each named property with its callbacks, never mutating `form`."""
     held = annotated(form)
-    return subclass(form, form.__name__, {name: replaced_keywords(held[name], bound) for name, bound in callbacks.items()})
+    return annotated_subclass(form, form.__name__, {name: replaced_keywords(held[name], bound) for name, bound in callbacks.items()})
 
 
 def scoped_group_name(identity: Identity, cls: type[bpy.types.PropertyGroup], /, *, scope: str = "") -> str:
@@ -145,12 +145,12 @@ def declaring[G: bpy.types.PropertyGroup](
     identity: Identity, form: type[G], callbacks: Mapping[str, Callbacks[Never]], change: Option[Changed], /, *, scope: str = ""
 ) -> tuple[tuple[type[bpy.types.PropertyGroup], ...], type[G]]:
     """Create the form and nested property groups for one registration without mutating their source classes."""
-    dependencies = {group: tuple(group_targets(group)) for group in reached((form,), group_targets)}
+    dependencies = {group: tuple(group_targets(group)) for group in reachable((form,), group_targets)}
     groups: dict[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = {}
 
     def rebuilt[P: bpy.types.PropertyGroup](group: type[P], bindings: Mapping[str, Callbacks[Never]], /) -> type[P]:
         fresh = {name: hosted(definition, remap=groups, callbacks=bindings.get(name), change=change) for name, definition in annotated(group).items()}
-        return subclass(group, scoped_group_name(identity, group, scope=scope), fresh)
+        return annotated_subclass(group, scoped_group_name(identity, group, scope=scope), fresh)
 
     ordered = tuple(graphlib.TopologicalSorter(dependencies).static_order())
     for group in ordered[:-1]:
@@ -160,29 +160,29 @@ def declaring[G: bpy.types.PropertyGroup](
 
 
 @contextmanager
-def pointed(owner: type[Struct], name: str, definition: bpy.props._PropertyDeferred) -> Generator[Outcome[None]]:
+def pointed(owner: type[BpyStruct], name: str, definition: bpy.props._PropertyDeferred) -> Generator[Outcome[None]]:
     """Registers property under a free name for scope duration, the host refusing a name past its byte limit."""
     request = f"{owner.__name__}.{name}"
     rna = rna_definition(owner)
     with ExitStack() as stack:
         yield (
             Ok(None)
-            .filter_with(lambda _: not (name in rna.properties or name in rna.functions or hasattr(owner, name)), lambda _: Fault.of(HostReason.TAKEN, request, member=owner))
-            .bind(lambda _: catch(setattr, exception=ValueError)(owner, name, hosted(definition)).map_error(partial(Fault.of, HostReason.REFUSED, request)))
+            .filter_with(lambda _: not (name in rna.properties or name in rna.functions or hasattr(owner, name)), lambda _: Fault.of(BlenderReason.TAKEN, request, member=owner))
+            .bind(lambda _: catch(setattr, exception=ValueError)(owner, name, hosted(definition)).map_error(partial(Fault.of, BlenderReason.REFUSED, request)))
             .map(lambda _: stack.callback(delattr, owner, name))
             .map(lambda _: None)
         )
 
 
 @contextmanager
-def reconciling[T: bpy.types.ID](kind: type[T], write: Callable[[Handle[T], Identity], Outcome[Option[str]]], identity: Identity) -> Generator[Changed]:
+def reconciling[T: bpy.types.ID](kind: type[T], write: Callable[[IdReference[T], Identity], Outcome[Option[str]]], identity: Identity) -> Generator[Changed]:
     """Yields the update callback deferring one reconcile per changed holder of kind on `identity.scheduler`."""
     with identity.scheduler.deferred(write) as deferred:
 
-        def changed(owner: Struct, _context: bpy.types.Context) -> None:
-            match option.of_optional(owner.id_data).bind(holder):
+        def changed(owner: BpyStruct, _context: bpy.types.Context) -> None:
+            match option.of_optional(owner.id_data).bind(embedding_id):
                 case Some(found) if isinstance(found, kind):
-                    deferred(Handle.of(found), identity)
+                    deferred(IdReference.of(found), identity)
                 case _:
                     pass
 

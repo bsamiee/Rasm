@@ -39,7 +39,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
 
     internal DefinedPropertiesPage(HostView.PropertiesPage page) {
         _page = page;
-        _frame = new PageFrame(() => HostedView.Opened(page, Scope(IO.lift(() => _context)))
+        _frame = new PageFrame(() => page.Open(Scope(IO.lift(() => _context)))
             .Map(mounted => page.Subject is PageSubject.Objects ? mounted with { Listen = mounted.Listen >> Changes } : mounted));
     }
 
@@ -89,7 +89,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
 
     public override bool OnActivate(bool active) => _frame.Activated(active);
 
-    public override void OnHelp() => ignore(Session.Run(HelpTopic.Shown(_page.Help)));
+    public override void OnHelp() => ignore(Session.Run(_page.ShowHelp));
 
     public override Result RunScript(ObjectPropertiesPageEventArgs e) => HostedView.Scripted(_page, Calls.Of(() => e.Document), Targets(IO.pure(Some(Capture(e)))));
 

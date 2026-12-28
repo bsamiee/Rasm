@@ -3,7 +3,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
-using Rasm.Grasshopper.Documents;
+using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
@@ -65,11 +65,8 @@ public static class GripTool {
 
     internal static IO<bool> Move(RhinoDoc model, Guid viewport, Point3d anchor, PointRequest request, Option<Func<PointMove, Widget>> preview, Func<Point3d, IO<bool>> accept) {
         ViewportTarget target = new ViewportTarget.Id(viewport);
-        return (Prompt.Of("Move grip", request with {
-            Base = Some(anchor),
-            Preview = (preview || request.Preview).Map<Func<PointMove, Widget>>(draw =>
-                sample => sample.View.Viewport == target ? draw(sample) : Widget.Empty),
-        }, pick => IO.lift(() => Fault.Unless(Active(model) && pick.View.Exists(view => view.Viewport == target), RhinoReason.Mismatched, viewport))
+        PointRequest asked = request with { Base = Some(anchor) };
+        return (Prompt.Of("Move grip", preview.Map(draw => asked.Previewed(sample => sample.View.Viewport == target ? draw(sample) : Widget.Empty)).IfNone(asked), pick => IO.lift(() => Fault.Unless(Active(model) && pick.View.Exists(view => view.Viewport == target), RhinoReason.Mismatched, viewport))
             .Bind(_ => accept(pick.Point).OnMainThread)) with { TransparentCommands = false }).Ask(model);
     }
 

@@ -1,17 +1,19 @@
 using System.Globalization;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
 using SuperLinq;
 
 namespace Rasm.Skia.Controls;
@@ -31,7 +33,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
     public Option<Bound<string>> Query { get; init; }
     public Option<Bound<Key>> Selected { get; init; }
     public bool Headers { get; init; } = true;
-    public Sizing Column { get; init; } = Sizing.Content with { Limits = new Limits(new Metric.Controls(14f), None) };
+    public Sizing Column { get; init; } = Sizing.Content with { Limits = new Limits(new StyleLength { Controls = 14f }, None) };
 
     public override View Drawn(Context context) {
         CultureInfo culture = context.Format.Culture;
@@ -42,7 +44,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
         bool offersMatrix = !Tiers.IsEmpty && !States.IsEmpty;
         Option<View> content = matching.IsEmpty ? None : Selected.Map(Selection) || (offersMatrix ? Some(Matrix(matching)) : None);
         return Query.Map(bound => new Flex(PhysicalAxis.Vertical, [
-            new TextField(bound) { Key = Editing.Key.Slot.Search, Form = ControlForm.Search, Clears = true, PreserveOnBlur = true },
+            new TextField(bound) { Key = Slots.Search, Kind = ControlKind.Search, Clears = true, PreserveOnBlur = true },
             .. content.ToSeq(),
         ]) { Gap = Gap.Row }.Grown()).IfNone(() => content.IfNone(Empty));
 
@@ -63,13 +65,13 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
             Seq<(Tier Value, Key Key, string Name)> tiers = Axis(Tiers, toSeq(Tier.Items));
             Seq<(StyleState Value, Key Key, string Name)> states = Axis(States, toSeq(StyleState.Items));
             Key scope = Key.IfNone(static () => new Key.Named(nameof(Catalog)));
-            Tracks tracks = new((Headers ? Seq(Sizing.Content) : []) + states.Map(_ => Column)) { Shared = Editing.Key.Slot.Grid.Under(scope) };
+            Tracks tracks = new((Headers ? Seq(Sizing.Content) : []) + states.Map(_ => Column)) { Shared = Slots.Grid.Under(scope) };
             BoxSizing fill = BoxSizing.Content with { Width = Sizing.Fill };
             BoxSizing sticky = new(Sizing.Content, Sizing.Fill) { Sticks = PhysicalAxis.Horizontal };
             Option<float> width = Column.Definite(context.Theme);
             Seq<(Exhibit Entry, Option<View> Section, Seq<View> Captions)> specimens = toSeq(shown.Lag(1, Decorate)).Strict();
             Option<View> heading = Headers
-                ? Some<View>(Row(new Key.Named(nameof(Headers)), 0, new Look(StyleRole.Header), [
+                ? Some<View>(Row(new Key.Named(nameof(Headers)), 0, new ElementStyle(StyleRole.Header), [
                     Empty with { BoxSizing = sticky },
                     .. states.Map((held, col) => Cell(Label(held.Name, StyleRole.Header, TypeRole.Label), held.Key, held.Name, PhysicalAxis.Horizontal, col + 1)),
                 ])) : None;
@@ -81,12 +83,12 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
                     Label = Spoken.Label.IfNone(nameof(Catalog)),
                     Grid = new AccessGrid { RowCount = tiers.Count + offset, ColumnCount = states.Count + offset },
                 },
-            }.Grown()) { Key = Editing.Key.Slot.Grid }.Grown();
+            }.Grown()) { Key = Slots.Grid }.Grown();
 
             (Exhibit Entry, Option<View> Section, Seq<View> Captions) Decorate(Exhibit entry, Exhibit? prior)
                 => (entry, entry.Item.Section.Filter(_ => Headers && entry.Item.Section != (prior?.Item.Section ?? None))
                     .Map<View>(name => Label(name, StyleRole.Section, TypeRole.Label) with {
-                        Key = Editing.Key.Slot.Fragment.Under(entry.Key),
+                        Key = Slots.Fragment.Under(entry.Key),
                         Spoken = Accessible.Derived with { Role = AccessRole.Heading, Label = name },
                     }), Headers ? [new Flex(PhysicalAxis.Horizontal, [
                         .. entry.Item.Icon.Map<View>(static icon => new Glyph(icon)).ToSeq(),
@@ -97,7 +99,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
             Text Label(string value, StyleRole style, TypeRole type)
                 => new(query.Marked(value, Find.Marked(value, culture), [], culture)) { Role = type, MaxLines = 1, Style = new(style) };
 
-            Grid Row(Key key, int row, Look style, Seq<View> cells, Option<string> label = default)
+            Grid Row(Key key, int row, ElementStyle style, Seq<View> cells, Option<string> label = default)
                 => new(tracks, [cells]) {
                     Key = key,
                     Style = style,
@@ -120,10 +122,10 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
                 int row = index + offset;
                 StyleSheet rules = context.Theme.Tiered(tier.Value).Surface.Map(_ => context.Theme.Over(tier.Value, None))
                     .Map(colors => new StyleSheet([(tier.Value.Role, new ViewStyle {
-                        Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(colors.Ground) { Alpha = colors.Opacity })),
+                        Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(colors.Ground) { Alpha = colors.Opacity })),
                     })])).IfNone(StyleSheet.Empty);
-                return Row(tier.Key, row, Look.None with { Rules = rules }, [
-                    .. Headers ? [Cell(Label(tier.Name, StyleRole.Header, TypeRole.Heading), Editing.Key.Slot.Grid, tier.Name, PhysicalAxis.Vertical)] : Seq<View>(),
+                return Row(tier.Key, row, ElementStyle.None with { Rules = rules }, [
+                    .. Headers ? [Cell(Label(tier.Name, StyleRole.Header, TypeRole.Heading), Slots.Grid, tier.Name, PhysicalAxis.Vertical)] : Seq<View>(),
                     .. states.Map(state => Cell(new Flex(PhysicalAxis.Vertical, specimens.Bind(specimen =>
                         specimen.Section.ToSeq().Add(Sample(specimen.Entry, specimen.Captions, tier.Value, state.Value)))) {
                         Style = Appearance(state.Value) with { Role = tier.Value.Role },
@@ -146,8 +148,8 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
         }
     }
 
-    private static Look Appearance(StyleState state)
-        => state == StyleState.Rest ? Look.None : Look.None with {
+    private static ElementStyle Appearance(StyleState state)
+        => state == StyleState.Rest ? ElementStyle.None : ElementStyle.None with {
             States = [state],
             Motion = state == StyleState.LessMotion ? Some(MotionLevel.Less) : None,
         };

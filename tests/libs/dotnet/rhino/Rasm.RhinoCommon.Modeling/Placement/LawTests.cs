@@ -52,10 +52,10 @@ public sealed class LawTests {
             Plane basis = new(new Point3d(1, 2, 3), Vector3d.YAxis, Vector3d.ZAxis);
             Plane target = new(new Point3d(10, -4, 6), Vector3d.ZAxis, Vector3d.XAxis);
             LawPlacement placement = new() {
-                Twist = new Law.Linear(0d, double.Tau),
-                Scale = new Law.Linear(1d, 5d),
-                OffsetX = new Law.Linear(1d, 9d),
-                OffsetY = new Law.Linear(-1d, -5d),
+                Twist = (0d, double.Tau),
+                Scale = (1d, 5d),
+                OffsetX = (1d, 9d),
+                OffsetY = (-1d, -5d),
             };
             (double sin, double cos) = double.SinCos(double.Tau * t);
             double scale = 1d + 4d * t;

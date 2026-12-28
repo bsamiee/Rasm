@@ -1,6 +1,7 @@
 public import CoreGraphics
 internal import EffectsLayout
 public import Foundation
+internal import Imaging
 internal import Interface
 internal import MemberwiseInit
 public import SwiftUI

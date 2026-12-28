@@ -1,132 +1,16 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
+using Rasm.Editing;
+using Rasm.Editing.Quantities;
 using Rasm.Skia.Input;
-using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
-using Rasm.Skia.Styling;
+using Rasm.Skia.Parts;
 using SkiaSharp;
 using SuperLinq;
 
 namespace Rasm.Skia.Accessibility;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public sealed record AccessibilityNode(Key Key, AccessRole Role, Accessible Spoken, Seq<Act> Actions, Phase Phase, SKRect Frame, Seq<AccessibilityNode> Children) {
-    internal Seq<Key> Path {
-        get;
-        init {
-            field = value;
-            Address = Key is Key.Path path && path.Segments == value ? path : new(value);
-        }
-    }
-    private Key.Path? Address { get; init; }
-    public Key FullPath => Address ?? Key;
-    internal Option<SKRect> Clip { get; init; }
-    public Option<Key> NativeControl { get; init; }
-    public bool IsSecret { get; init; }
-    public bool CanSelect { get; init; }
-
-    public (Key Path, AccessRole Role, Option<Key> Native) Identity => (FullPath, Role, NativeControl);
-
-    public Option<SKRect> VisibleFrame
-        => Some(Clip.Map(clip => SKRect.Intersect(Frame, clip)).IfNone(Frame)).Filter(static frame => frame is { Width: > 0f, Height: > 0f });
-
-    public Option<string> Accelerator => Spoken.Shortcut.Map(static shortcut => shortcut.Spelled);
-
-    public bool Enabled => !Phase.Has(StyleState.Disabled);
-
-    public bool Focusable => Enabled && Actions.Exists(static act => act != Act.ScrollToVisible);
-
-    public bool Selected => Phase.Has(StyleState.Chosen) || Spoken.Collection.Exists(static collection => collection.Selected);
-
-    // --- [VALUES]
-
-    public Option<TextSession> ActiveText(Option<TextSession> entering)
-        => Secret() ? None : entering.Filter(session => session.Field == FullPath && !session.Rules.Secret);
-
-    public bool Secret(Option<TextSession> entering = default)
-        => IsSecret || Spoken.Text.Exists(static text => text.Secret)
-            || entering.Exists(session => session.Rules.Secret && session.Field == FullPath);
-
-    public Option<AccessValue> Value(Option<TextSession> entering) => Spoken.Value.Filter(_ => !Secret(entering));
-
-    public Option<AccessText> TextPattern(Option<TextSession> entering) => Spoken.Text.Filter(_ => !Secret(entering));
-
-    public Option<AccessRange> RangePattern => Spoken.Range.Filter(_ => !Secret());
-
-    public Option<string> TextContent(Option<TextSession> entering)
-        => ActiveText(entering).Map(static session => session.Selection.Text)
-            || Value(entering).Bind(static held => held is AccessValue.Text spoken ? Some(spoken.Value) : None);
-
-    public (int Start, int End) SelectionRange(Option<TextSession> entering)
-        => TextContent(entering).Map(text => {
-            (int start, int end) = ActiveText(entering).Map(static session => session.Selection.Range)
-                .IfNone(() => TextPattern(entering).Bind(static pattern => pattern.Selection).Map(static held => held.Range).IfNone((0, 0)));
-            int low = int.Clamp(int.Min(start, end), 0, text.Length);
-            return (low, int.Clamp(int.Max(start, end), low, text.Length));
-        }).IfNone((0, 0));
-
-    public Option<string> LiveText(QuantityFormat format)
-        => !Spoken.Live.Announces ? None : Accessible.Joined(Spoken.Spoken(format, Secret()).ToSeq()
-            + (Secret() || Spoken.Value.IsSome || Spoken.Range.IsSome || Spoken.StatusText.IsSome ? [] : Children.Bind(child =>
-                toSeq(SuperEnumerable.TraverseDepthFirst(child, static node => node.Secret() || node.Spoken.Live.Announces ? [] : node.Children))
-                    .Choose(node => !node.Secret() && !node.Spoken.Live.Announces && (node.Role == AccessRole.Text || node.Role == AccessRole.Status)
-                        ? node.Spoken.Spoken(format) : None))), distinct: true);
-
-    // --- [COLLECTIONS]
-
-    public Seq<AccessibilityNode> Items => Role.Owns.IsSome ? CollectOwned(Role, Children) : [];
-
-    public Seq<AccessibilityNode> GridRows => CollectOwned(AccessRole.Grid, Children).Filter(static item => item.GridRow);
-
-    public Seq<AccessibilityNode> GridCells
-        => GridRow ? CollectOwned(AccessRole.Row, Children) : CollectOwned(AccessRole.Grid, Children)
-            .Bind(static item => item.GridRow ? CollectOwned(AccessRole.Row, item.Children) : Seq(item));
-
-    public Option<AccessibilityNode> CellAt(int row, int column) {
-        Seq<AccessibilityNode> rows = GridRows;
-        return row < 0 || column < 0 ? None
-            : GridCells.Find(cell => cell.Spoken.Grid.Exists(grid => grid.Covers(row, column)))
-                || rows.Find(held => held.Spoken.Grid.Exists(grid => grid.Overlaps(PhysicalAxis.Vertical, row)))
-                    .Bind(held => held.GridCells.Find(cell => cell.Spoken.Grid.Exists(grid => grid.RowIndex.IsNone && grid.Overlaps(PhysicalAxis.Horizontal, column))))
-                || (rows.Exists(static held => held.Virtual || held.Spoken.Grid.Exists(static grid => grid.RowIndex.IsSome))
-                    ? None : rows.At(row).Bind(held => held.GridCells.At(column)
-                        .Filter(static cell => cell.Spoken.Grid.ForAll(static grid => grid.RowIndex.IsNone && grid.ColumnIndex.IsNone))));
-    }
-
-    public Seq<AccessibilityNode> GridHeaders(PhysicalAxis along) {
-        Seq<AccessibilityNode> cells = GridCells;
-        HashSet<Option<int>> headerRows = toHashSet(cells.Choose(static cell => cell.Spoken.Grid).GroupBy(static grid => grid.RowIndex)
-            .Where(static row => row.Key.IsSome && (row.Any(static grid => grid.HeaderAxis == Some(PhysicalAxis.Horizontal))
-                || row.All(static grid => (grid.IsHeader && grid.HeaderAxis != Some(PhysicalAxis.Vertical)) || grid.ColumnIndex == Some(0))))
-            .Select(static row => row.Key));
-        return cells.Filter(cell => cell.Spoken.Grid.Exists(grid => grid.IsHeader
-            && grid.HeaderAxis.Map(axis => axis == along).IfNone(() => headerRows.Contains(grid.RowIndex) == (along == PhysicalAxis.Horizontal))));
-    }
-
-    public Seq<AccessibilityNode> HeadersFor(AccessibilityNode cell, PhysicalAxis along)
-        => cell.Spoken.Grid.Bind(grid => grid.Index(along).Map(position => (Position: position, Span: grid.Span(along))))
-            .Map(target => GridHeaders(along).Filter(header => header.FullPath != cell.FullPath
-                && header.Spoken.Grid.Exists(grid => grid.Overlaps(along, target.Position, target.Span))))
-            .IfNone([]);
-
-    internal bool Virtual => Spoken.Collection.Exists(static set => set.VirtualKey.IsSome);
-
-    internal bool CollectionWrapper => Role == AccessRole.ScrollArea || Role == AccessRole.Group;
-
-    internal bool GridRow => Role.IsGridRow(Spoken.Grid);
-
-    internal bool OwnedBy(AccessRole role)
-        => role.AcceptsChild(Role) || (role == AccessRole.Grid && GridRow)
-            || (!Role.Composite && Spoken.Grid.Exists(grid => grid.Index(PhysicalAxis.Horizontal).IsSome
-                && (role == AccessRole.Row || (role == AccessRole.Grid && grid.Index(PhysicalAxis.Vertical).IsSome))));
-
-    internal static Seq<AccessibilityNode> CollectOwned(AccessRole role, Seq<AccessibilityNode> children)
-        => children.Bind(static child => toSeq(SuperEnumerable.TraverseDepthFirst(child,
-            static node => node.CollectionWrapper ? node.Children : []))).Filter(item => item.OwnedBy(role));
-}
 
 public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFormat Format) {
     private sealed record Index(Seq<AccessibilityNode> Nodes, Lazy<HashMap<Key, AccessibilityNode>> ByPath, Lazy<ILookup<Key, AccessibilityNode>> ByKey,
@@ -153,6 +37,15 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFor
             state => Indexed.Parents.Value.Find(state.At)
                 .Filter(parent => !state.Seen.Contains(parent.FullPath))
                 .Map(parent => (parent, (parent.FullPath, state.Seen.TryAdd(parent.FullPath)))))).Strict()).IfNone([]);
+
+    public Option<AccessibilityNode> SelectionOwner(Key key)
+        => Find(key).Bind(item => Ancestors(item.FullPath).Find(owner => owner.SelectsItems && owner.Items.Exists(held => held.FullPath == item.FullPath)));
+
+    public Option<InputEvent> Select(Key key, SelectionChange change)
+        => Find(key).Filter(item => item.CanSelect && SelectionOwner(item.FullPath).ForAll(owner =>
+                change == SelectionChange.Include ? item.Selected || owner.MultipleSelection || owner.SelectedCount is 0
+                    : change != SelectionChange.Exclude || !item.Selected || !owner.SelectionRequired || owner.SelectedCount > 1))
+            .Map<InputEvent>(item => new InputEvent.Assign(item.FullPath, change));
 
     public Seq<AccessibilityNode> TitledBy(Key key) => Find(key).Bind(node => Indexed.Titles.Value.Find(node.FullPath)).IfNone([]);
 

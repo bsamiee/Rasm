@@ -7,9 +7,9 @@ from typing import Annotated, Literal
 import bpy
 import msgspec
 
+from rasm.materials.patterns.fields import metric_noise, profile, transition_above
 from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.inputs import Color, Factor, unit_factor
-from rasm.materials.weathering.fields import metric_noise, profile, transition_above
 from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, Term, vector, xyz
 from rasm.nodes.expressions.textures import Noise, Voronoi, WhiteNoise
 from rasm.nodes.graphs.groups import grouped

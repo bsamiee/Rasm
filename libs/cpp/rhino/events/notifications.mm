@@ -10,6 +10,10 @@
 #include <span>
 #include <utility>
 
+#include "rhino/arguments.hpp"
+#include "rhino/events.h"
+#include "rhino/identities.h"
+#include "rhino/identities.hpp"
 #include "watchers.hpp"
 
 namespace rhino::events {

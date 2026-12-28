@@ -1,5 +1,5 @@
 using System.Drawing;
-using Rasm.RhinoCommon.Display.Conduits;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
@@ -118,7 +118,7 @@ internal sealed class WidgetAppearance {
            select unit;
 
     internal Fin<Unit> StrokeEdges(DisplayPipeline pipeline, Primitive.Geometry geometry, Tolerances tolerances) {
-        return Pen.IsNone && Underlay.IsNone ? unit : DrawState.Within([new DrawState.Bias(ZBiasMode.TowardsCamera)], active => geometry switch {
+        return Pen.IsNone && Underlay.IsNone ? unit : new DrawState { ZBiasMode = ZBiasMode.TowardsCamera }.Around(active => geometry switch {
             { Display: not rhino_geometry_display.silhouette, Value: Mesh mesh } => Lines(active, [.. WireframePreview.MeshEdges(mesh, geometry)]),
             { Display: not rhino_geometry_display.silhouette, Value: Curve curve } => StrokeCurve(active, curve),
             _ => Curves(active),
@@ -247,6 +247,6 @@ internal sealed class WidgetAppearance {
     }
 
     private Fin<Unit> Draw(DisplayPipeline pipeline, Action<DisplayPipeline> paint, bool through = false)
-        => DrawState.Within(through || Style.Depth == Some(WidgetDepth.Overlay) ? [new DrawState.Testing(Enabled: false), new DrawState.Writing(Enabled: false)]
-            : [new DrawState.Writing(Enabled: false)], active => Try.lift(() => paint(active)).Run())(pipeline);
+        => new DrawState { DepthTesting = Conversions.Present(through || Style.Depth == Some(WidgetDepth.Overlay), value: false), DepthWriting = false }
+            .Around(active => Try.lift(() => paint(active)).Run())(pipeline);
 }

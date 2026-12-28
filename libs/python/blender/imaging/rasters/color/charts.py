@@ -1,4 +1,4 @@
-"""Published color chart chromaticities, perspective chart placement, findings, and StMap patch sampling."""
+"""Published color charts, perspective chart placement, findings, and StMap patch sampling."""
 
 from collections.abc import Callable, Mapping
 from enum import IntEnum
@@ -7,6 +7,9 @@ import sys
 from types import MappingProxyType
 from typing import Annotated, Final, Self
 
+from colour.characterisation import CCS_COLOURCHECKERS
+from colour.colorimetry import CCS_ILLUMINANTS
+from colour.models import xy_to_XYZ, xyY_to_XYZ
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 import numpy
@@ -15,74 +18,14 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.rasters.color.calibration import Colors, validated_colors
-from rasm.rasters.color.colorimetry import bradford_matrix, D50_ILLUMINANT_XY, xy_to_xyz, xyy_to_xyz, xyz_to_xyy
+from rasm.rasters.color.colorimetry import bradford_matrix
 from rasm.rasters.color.processors import basis, converted, matrix, WorkingSpace
 from rasm.rasters.geometry.frames import Homography, Quad, StMap
 from rasm.rasters.geometry.panoramas import PanoramaView
 from rasm.records.faults import Outcome
-from rasm.records.fields import Case, Frozen
+from rasm.records.structs import ArrayRecord, Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
-
-COLORCHECKER_CLASSIC_ILLUMINANT: Final[tuple[float, float]] = (0.345702914918791, 0.358538596679933)
-
-COLORCHECKER_CLASSIC_NAMES: Final[tuple[str, ...]] = (
-    "dark skin",
-    "light skin",
-    "blue sky",
-    "foliage",
-    "blue flower",
-    "bluish green",
-    "orange",
-    "purplish blue",
-    "moderate red",
-    "purple",
-    "yellow green",
-    "orange yellow",
-    "blue",
-    "green",
-    "red",
-    "yellow",
-    "magenta",
-    "cyan",
-    "white 9.5 (.05 D)",
-    "neutral 8 (.23 D)",
-    "neutral 6.5 (.44 D)",
-    "neutral 5 (.70 D)",
-    "neutral 3.5 (1.05 D)",
-    "black 2 (1.5 D)",
-)
-
-COLORCHECKER_CLASSIC_XYY: Final[NDArray[numpy.float64]] = numpy.array(
-    (
-        (0.43748359776589135, 0.37852284252367574, 0.09832436104903851),
-        (0.4222494414825217, 0.37249368511754133, 0.3362023039946287),
-        (0.27614744043207645, 0.2983815721208263, 0.178551934765673),
-        (0.37331612820722, 0.45116913568963873, 0.13467926789228754),
-        (0.3028905214310583, 0.286286909325318, 0.22871759975296238),
-        (0.28640482815577994, 0.3897177845237023, 0.4143554687769077),
-        (0.5281477218315832, 0.4053349677195299, 0.3126416158520489),
-        (0.23238584983686839, 0.2112037154829227, 0.10910902328342183),
-        (0.504447547136753, 0.3270647451424294, 0.18899995604639894),
-        (0.3334711475089796, 0.25055230112263344, 0.0627666295512321),
-        (0.3988934507833836, 0.5041491488388328, 0.43317594089100103),
-        (0.49357600127214574, 0.44428320198333177, 0.4293377577692557),
-        (0.2052207685222249, 0.16866547571361887, 0.055962140625000024),
-        (0.32303796463349593, 0.5104181832990494, 0.2233437582465455),
-        (0.5628723227211951, 0.33556280741805006, 0.12780083497363057),
-        (0.4677593492335331, 0.47602443369004865, 0.5992976803066956),
-        (0.421310886084705, 0.2669246232731137, 0.18951145768007596),
-        (0.20912871882445683, 0.30265801492415445, 0.18060991295576384),
-        (0.34891449451162004, 0.364212580001662, 0.8806903202769434),
-        (0.3455838580957924, 0.35988061288500306, 0.5899709701921204),
-        (0.3441498292049951, 0.3591850701198528, 0.3648652066306788),
-        (0.3457692225227178, 0.35909382718958216, 0.19062287543564713),
-        (0.34264843258988703, 0.3575835153536729, 0.08817234828393437),
-        (0.3437674672618446, 0.356057629662105, 0.03151319430890977),
-    ),
-    dtype=numpy.float64,
-)
-COLORCHECKER_CLASSIC_XYY.setflags(write=False)
 
 SPYDERCHECKR_24_PATCHES: Final[tuple[tuple[str, tuple[float, float, float]], ...]] = (
     ("H1 (Bluish Green)", (0.3076822512, 0.4234772396, 0.3374520529)),
@@ -116,15 +59,22 @@ SPYDERCHECKR_24_PATCHES: Final[tuple[tuple[str, tuple[float, float, float]], ...
 # --- [CHARTS]
 
 
-class ChartData(Frozen, frozen=True, kw_only=True, eq=False):
-    """Published color chart reference chromaticities, illuminant xy, and printed grid shape."""
+class ChartData(ArrayRecord, frozen=True, kw_only=True, eq=False):
+    """Published patch XYZ under the chart's illuminant xy, in printed grid order."""
 
     name: str
     patches: tuple[str, ...]
-    xyy: NDArray[numpy.float64]
+    tristimulus: NDArray[numpy.float64]
     illuminant: tuple[float, float]
     rows: int = 4
     columns: int = 6
+
+    @classmethod
+    def of(cls, name: str) -> Self:
+        """Returns a chart from `colour`'s published data under its name there."""
+        chart = CCS_COLOURCHECKERS[name]
+        across, up = chart.illuminant
+        return cls(name=name, patches=tuple(chart.data), tristimulus=xyY_to_XYZ(numpy.array(tuple(chart.data.values()))), illuminant=(float(across), float(up)), rows=chart.rows, columns=chart.columns)
 
 
 class PublishedChart(IntEnum):
@@ -135,7 +85,7 @@ class PublishedChart(IntEnum):
 
     @property
     def checker(self) -> ChartData:
-        """Published patch chromaticities, illuminant, and grid."""
+        """Published patch colors, illuminant, and grid."""
         return PUBLISHED_CHARTS[self]
 
     @property
@@ -152,8 +102,7 @@ class PublishedChart(IntEnum):
     def values(self, config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[Colors]:
         """Returns Bradford white-adapted reference patch RGB in explicit `working` space."""
         checker = self.checker
-        patches = xyy_to_xyz(checker.xyy)
-        white = xy_to_xyz(checker.illuminant)
+        white = numpy.asarray(xy_to_XYZ(checker.illuminant), dtype=numpy.float64)
         return (
             basis(config, working)
             .bind(
@@ -163,7 +112,7 @@ class PublishedChart(IntEnum):
                         matrix(bradford_matrix(white, space_basis.sum(axis=1))),
                         PyOpenColorIO.GroupTransform([matrix(space_basis)], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE),
                     ]),
-                    patches.astype(numpy.float32),
+                    checker.tristimulus.astype(numpy.float32),
                 )
             )
             .bind(validated_colors)
@@ -171,14 +120,12 @@ class PublishedChart(IntEnum):
 
 
 PUBLISHED_CHARTS: Final[Mapping[PublishedChart, ChartData]] = MappingProxyType({
-    PublishedChart.COLORCHECKER_CLASSIC: ChartData(
-        name="ColorChecker24 - After November 2014", patches=COLORCHECKER_CLASSIC_NAMES, xyy=COLORCHECKER_CLASSIC_XYY, illuminant=COLORCHECKER_CLASSIC_ILLUMINANT
-    ),
+    PublishedChart.COLORCHECKER_CLASSIC: ChartData.of("ColorChecker24 - After November 2014"),
     PublishedChart.SPYDERCHECKR_24: ChartData(
         name="SpyderCheckr 24",
         patches=tuple(name for name, _ in SPYDERCHECKR_24_PATCHES),
-        xyy=xyz_to_xyy(numpy.array(tuple(row for _, row in SPYDERCHECKR_24_PATCHES), dtype=numpy.float64)),
-        illuminant=D50_ILLUMINANT_XY,
+        tristimulus=numpy.array(tuple(row for _, row in SPYDERCHECKR_24_PATCHES), dtype=numpy.float64),
+        illuminant=tuple(CCS_ILLUMINANTS["CIE 1931 2 Degree Standard Observer"]["D50"].tolist()),
     ),
 })
 
@@ -318,16 +265,4 @@ class ChartPlacement(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "COLORCHECKER_CLASSIC_ILLUMINANT",
-    "COLORCHECKER_CLASSIC_NAMES",
-    "COLORCHECKER_CLASSIC_XYY",
-    "ChartData",
-    "ChartPlacement",
-    "Clipped",
-    "Finding",
-    "PublishedChart",
-    "Reversed",
-    "Skewed",
-    "Wide",
-]
+__all__ = ["ChartData", "ChartPlacement", "Clipped", "Finding", "PublishedChart", "Reversed", "Skewed", "Wide"]

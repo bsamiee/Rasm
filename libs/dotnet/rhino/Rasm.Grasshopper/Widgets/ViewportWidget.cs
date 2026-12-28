@@ -3,19 +3,17 @@ using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Grasshopper2.Doc;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Values;
+using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Components;
-using Rasm.Grasshopper.Objects;
-using Rasm.Grasshopper.Ports;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
-using Rasm.Skia.Styling;
 
 namespace Rasm.Grasshopper.Widgets;
 
@@ -24,7 +22,7 @@ namespace Rasm.Grasshopper.Widgets;
 public abstract record ViewportWidget {
     internal abstract Seq<Port> Ports(Port owner);
 
-    internal abstract WidgetInstances Shown(Component owner, Port port, int display, Atom<Option<PoseFrame>> frame);
+    internal abstract WidgetInstances Shown(Component owner, Port port, Atom<Option<PoseFrame>> frame);
 
     internal abstract Option<Func<IDocumentObject, BodyFace>> Face(Port port);
 
@@ -47,7 +45,7 @@ public sealed record WidgetItem<TState>(TState State, Option<MetaData> Metadata,
             .. Address.Path.ToArray().Select(static index => new Key.Ordinal((uint)index)), new Key.Position((uint)Address.Item)]));
 }
 
-public sealed record WidgetPresentation<TState>(WidgetItem<TState> Item, TState State, WidgetPresence Preview) where TState : notnull {
+public sealed record WidgetPresentation<TState>(WidgetItem<TState> Item, TState State, WidgetPresence Presence) where TState : notnull {
     public bool Selected { get; init; }
     public bool DrawWires { get; init; }
     public bool DrawMeshes { get; init; }
@@ -55,11 +53,8 @@ public sealed record WidgetPresentation<TState>(WidgetItem<TState> Item, TState 
 }
 
 public sealed record ViewportWidget<TState>(WidgetDefinition<TState> Widget, TimeProvider Clock) : ViewportWidget where TState : notnull {
-    public Func<WidgetPresentation<TState>, WidgetPresence> Present { get; init; } = static context => context.Preview;
-    public Func<WidgetPresentation<TState>, (bool Wires, bool Faces)> Layers { get; init; } = static context => (context.DrawWires, context.DrawMeshes);
-    public ViewScope View { get; init; } = new ViewScope.Every();
-
-    public Option<Func<WidgetItem<TState>, ViewportRef, bool>> Viewport { get; init; }
+    public Func<WidgetPresentation<TState>, WidgetPresentation<TState>> Present { get; init; } = static shown => shown;
+    public Func<WidgetItem<TState>, WidgetHost.Overlay> Host { get; init; } = static _ => new();
 
     public Option<Func<WidgetItem<TState>, TState, Seq<(Pear<Mesh> Mesh, bool DrawEdges)>>> Meshes {
         get;
@@ -70,7 +65,6 @@ public sealed record ViewportWidget<TState>(WidgetDefinition<TState> Widget, Tim
     }
 
     public Option<Func<WidgetItem<TState>, WidgetState<TState>, Option<ViewportRef>, Widget>> Draw { get; init; }
-    public bool UseManaged { get; init; }
 
     public Seq<WidgetLink<TState>> Links { get; init; } = WidgetLink.Derived<TState>();
     public Func<Group<TState>, Seq<Group<TState>>> Canvas { get; init; } = static derived => derived.Rows.IsEmpty ? [] : [derived];
@@ -81,8 +75,8 @@ public sealed record ViewportWidget<TState>(WidgetDefinition<TState> Widget, Tim
 
     internal override Seq<Port> Ports(Port owner) => Links.Map(link => link.Port(owner)).Strict();
 
-    internal override WidgetInstances Shown(Component owner, Port port, int display, Atom<Option<PoseFrame>> frame)
-        => new WidgetInstances<TState>(owner, port, display, frame, this);
+    internal override WidgetInstances Shown(Component owner, Port port, Atom<Option<PoseFrame>> frame)
+        => new WidgetInstances<TState>(owner, port, frame, this);
 
     internal override Option<Func<IDocumentObject, BodyFace>> Face(Port port)
         => Canvas(new Group<TState>(Links.Map(static link => link.Row).Strict()) { Name = Some(port.Nomen.Name) }).Strict() switch {

@@ -1,1 +1,1 @@
-"""Faults and result accumulation, record field domains and bases, the words of a name, record files with atomic writes and content hashes, and keyed record trees."""
+"""Typed failures and combined results, bounded field types, record bases, atomic files, content hashes, edit history, and tree edits for msgspec records."""

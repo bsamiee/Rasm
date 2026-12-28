@@ -1,14 +1,15 @@
-using Darkroom.Queue.Planning;
 using Darkroom.Queue;
+using Darkroom.Queue.Planning;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.RhinoCommon.Widgets;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
 using Rhino.DocObjects;
 using Rhino.UI;
 
@@ -24,18 +25,18 @@ internal static class CameraGuides {
                 Style = new WidgetStyle { OccludedOpacity = 1d },
             })).IfFail(Widget.Empty);
 
-    internal static Widget RailHandles(WidgetState<DarkroomState> state, QueuedRender entry, bool guides) {
+    internal static Widget RailHandles(WidgetState<Workspace> state, QueuedRender entry, bool guides) {
         Seq<bool> targets = [false, true];
         return Monoid.combine(targets.Choose(target => EntryPath(entry, target).Map(path => Draw(path, target))));
 
-        Widget Draw(AnimationPath.FromPoints path, bool target) {
-            string title = DarkroomWords.Write(LocalText.Culture, target ? "Camera.TargetPath" : "Camera.EyePath");
-            Key rail = new Key.Named(target ? "Camera.TargetPath" : "Camera.EyePath").Under(DarkroomInterface.KeyOf(entry.Id));
+        Widget Draw(CameraPath.FromPoints path, bool target) {
+            string title = Wording.Write(LocalText.Culture, target ? "Camera.TargetPath" : "Camera.EyePath");
+            Key rail = new Key.Named(target ? "Camera.TargetPath" : "Camera.EyePath").Under(PanelInterface.KeyOf(entry.Id));
             Seq<Bound<Point3d>> points = path.Vertices.Map((_, index) => {
-                string label = DarkroomWords.Write(LocalText.Culture, "Camera.Point", ("index", index + 1));
-                return state.Of(new Property<DarkroomState, Point3d>(new Key.Ordinal((uint)index).Under(rail), $"{title} · {label}",
-                    room => room.Chosen.Filter(held => held.Id == entry.Id).Bind(held => EntryPath(held, target)).Bind(held => held.Vertices.At(index))) {
-                    Write = Some<Func<DarkroomState, Point3d, Fin<DarkroomState>>>((room, position) => Moved(room, entry.Id, target, index, position,
+                string label = Wording.Write(LocalText.Culture, "Camera.Point", ("index", index + 1));
+                return state.Of(new Property<Workspace, Point3d>(new Key.Ordinal((uint)index).Under(rail), $"{title} · {label}",
+                    workspace => workspace.Chosen.Filter(held => held.Id == entry.Id).Bind(held => EntryPath(held, target)).Bind(held => held.Vertices.At(index))) {
+                    Write = Some<Func<Workspace, Point3d, Fin<Workspace>>>((workspace, position) => Moved(workspace, entry.Id, target, index, position,
                         state.Units.Tolerances.Absolute)),
                 });
             }).Strict();
@@ -50,36 +51,40 @@ internal static class CameraGuides {
         }
     }
 
-    private static Fin<DarkroomState> Moved(DarkroomState room, Guid entry, bool target, int index, Point3d position, double tolerance)
-        => from selected in room.Chosen.Filter(held => held.Id == entry && room.View.CameraPlayback.IsNone)
-               .ToFin(Fault.Of(DarkroomReason.Missing, entry))
-           from series in selected.Series.ToFin(Fault.Of(DarkroomReason.NoAnimation, entry))
+    private static Fin<Workspace> Moved(Workspace workspace, Guid entry, bool target, int index, Point3d position, double tolerance)
+        => from selected in workspace.Chosen.Filter(held => held.Id == entry && workspace.View.CameraPlayback.IsNone)
+               .ToFin(Fault.Of(FinishingReason.Missing, entry))
+           from series in selected.Series.ToFin(Fault.Of(FinishingReason.NoAnimation, entry))
            from rail in RailAt(series.Sequence.Kind, target).ToFin(Fault.Of(RhinoReason.Missing, entry))
-           from prior in Optional(rail.Path as AnimationPath.FromPoints).ToFin(Fault.Of(RhinoReason.Mismatched, entry))
+           from prior in Optional(rail.Path as CameraPath.FromPoints).ToFin(Fault.Of(RhinoReason.Mismatched, entry))
            from moved in prior.Moved(index, position, tolerance)
-           select room with {
-               Queue = room.Queue.Replaced(selected with { Series = Some(series with { Sequence = series.Sequence with { Kind = rail.Replace(moved) } }) }),
-               View = room.View with { PinnedPrints = [], PinnedGrade = None },
+           select workspace with {
+               Queue = workspace.Queue.Replaced(selected with { Series = Some(series with { Sequence = series.Sequence with { Kind = rail.Replace(moved) } }) }),
+               View = workspace.View with { PinnedPrints = [], PinnedGrade = None },
            };
 
-    private static Option<AnimationPath.FromPoints> EntryPath(QueuedRender entry, bool target)
-        => entry.Series.Bind(series => RailAt(series.Sequence.Kind, target)).Bind(static rail => Optional(rail.Path as AnimationPath.FromPoints));
+    private static Option<CameraPath.FromPoints> EntryPath(QueuedRender entry, bool target)
+        => entry.Series.Bind(series => RailAt(series.Sequence.Kind, target)).Bind(static rail => Optional(rail.Path as CameraPath.FromPoints));
 
-    internal static Option<(AnimationPath Path, Func<AnimationPath, AnimationKind> Replace)> RailAt(AnimationKind kind, bool target)
-        => (kind, target) switch {
-            (AnimationKind.Flythrough flight, false) => Some<(AnimationPath, Func<AnimationPath, AnimationKind>)>(
+    internal static Option<(CameraPath Path, Func<CameraPath, AnimationKind> Replace)> RailAt(AnimationKind kind, bool target) {
+        return ((kind, target) switch {
+            (AnimationKind.Flythrough flight, false) => Some<(CameraPath Path, Func<CameraPath, AnimationKind> Replace)>(
                 (flight.Path, path => flight with { Path = path, RecordedTargets = None })),
-            (AnimationKind.CameraAndTarget pair, false) => Some<(AnimationPath, Func<AnimationPath, AnimationKind>)>((pair.Camera, path => pair with { Camera = path })),
-            (AnimationKind.CameraAndTarget pair, true) => Some<(AnimationPath, Func<AnimationPath, AnimationKind>)>((pair.Target, path => pair with { Target = path })),
+            (AnimationKind.CameraAndTarget pair, false) => Some<(CameraPath Path, Func<CameraPath, AnimationKind> Replace)>((pair.Camera, path => pair with { Camera = path })),
+            (AnimationKind.CameraAndTarget pair, true) => Some<(CameraPath Path, Func<CameraPath, AnimationKind> Replace)>((pair.Target, path => pair with { Target = path })),
             (AnimationKind.Flythrough, true) or (AnimationKind.Orbit or AnimationKind.Turntable or AnimationKind.Keyframes or AnimationKind.Sun, _) => None,
-        };
+        }).Map(Planned);
 
-    internal static Widget CueStations(DarkroomState room, QueuedRender entry, Seq<KeyPlanCue> cues) {
-        Func<Guid, int, string> label = CameraMotion.CueLabels(room, entry);
+        static (CameraPath Path, Func<CameraPath, AnimationKind> Replace) Planned((CameraPath Path, Func<CameraPath, AnimationKind> Replace) rail)
+            => rail.Path is CameraPath.AboveGround walk ? Planned((walk.Plan, plan => rail.Replace(walk with { Plan = plan }))) : rail;
+    }
+
+    internal static Widget CueStations(Workspace workspace, QueuedRender entry, Seq<KeyPlanCue> cues) {
+        Func<Guid, int, string> label = CameraMotion.CueLabels(workspace, entry);
         return new(cues.Map(cue => new WidgetPart(new Primitive.Grip(cue.Eye) { Marker = Some(GripUserInterfaceObjectShape.Square) }) {
-            Role = room.View.CameraFrame.Exists(frame => frame.Entry == entry.Id && frame.Frame == cue.Frame) ? WidgetRole.Caught : WidgetRole.Tick,
+            Role = workspace.View.CameraFrame.Exists(frame => frame.Entry == entry.Id && frame.Frame == cue.Frame) ? WidgetRole.Caught : WidgetRole.Tick,
             Input = new PartInput.Press(new StateEdit((_, _) =>
-                Visit(room, entry, cue, cues.Filter(peer => peer.Eye == cue.Eye), label))) {
+                Visit(workspace, entry, cue, cues.Filter(peer => peer.Eye == cue.Eye), label))) {
                 Key = Some(CueKey(entry, cue)),
             },
             Tooltip = label(cue.Cue.View, cue.Frame),
@@ -87,21 +92,21 @@ internal static class CameraGuides {
         }));
     }
 
-    internal static IO<Unit> Visit(DarkroomState room, QueuedRender entry, KeyPlanCue cue, Seq<KeyPlanCue> nearby,
+    internal static IO<Unit> Visit(Workspace workspace, QueuedRender entry, KeyPlanCue cue, Seq<KeyPlanCue> nearby,
         Func<Guid, int, string> label)
         => nearby.Count > 1
-            ? ViewRows.Chosen(room, "Camera.ChooseCue", cue, nearby,
+            ? ViewRows.Chosen(workspace, "Camera.ChooseCue", cue, nearby,
                 choice => new Item<KeyPlanCue>(label(choice.Cue.View, choice.Frame)),
-                choice => CameraNavigation.Seek(room.Document, entry, choice.Cue.Occurrence))
-            : CameraNavigation.Seek(room.Document, entry, cue.Cue.Occurrence);
+                choice => CameraNavigation.Seek(workspace.Document, entry, choice.Cue.Occurrence))
+            : CameraNavigation.Seek(workspace.Document, entry, cue.Cue.Occurrence);
 
     internal static Key CueKey(QueuedRender entry, KeyPlanCue cue)
-        => DarkroomInterface.KeyOf(cue.Cue.Occurrence).Under(new Key.Named(nameof(KeyPlanCue)).Under(DarkroomInterface.KeyOf(entry.Id)));
+        => PanelInterface.KeyOf(cue.Cue.Occurrence).Under(new Key.Named(nameof(KeyPlanCue)).Under(PanelInterface.KeyOf(entry.Id)));
 
-    internal static Widget Traces(Seq<KeyPlanTrace> traces)
-        => new(traces.Filter(static trace => trace.World.Count > 1).Map(static trace => {
-            bool closed = trace.World.Count > 2 && trace.World[0] == trace.World[^1];
-            return RailStroke(trace.World.Take(trace.World.Count - (closed ? 1 : 0)).Map(static point => (ScalarPoint)point), trace.Aim, closed);
+    internal static Widget Traces(Seq<PlanTrace> traces)
+        => new(traces.Filter(static trace => trace.Points.Count > 1).Map(static trace => {
+            bool closed = trace.Points.Count > 2 && trace.Points[0] == trace.Points[^1];
+            return RailStroke(trace.Points.Take(trace.Points.Count - (closed ? 1 : 0)).Map(static point => (ScalarPoint)point), trace.Aim, closed);
         }));
 
     internal static Widget RailGuide(Seq<Point3d> points, int active, bool target) {

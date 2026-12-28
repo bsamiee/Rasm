@@ -1,197 +1,243 @@
-"""Discovers visible nodes and schedules thumbnail renders."""
+"""Finds the nodes on screen and draws the thumbnails they lack."""
 
 from collections import Counter
 from collections.abc import Hashable, Mapping
 from functools import cache, partial
-import itertools
+from itertools import chain
+import os
+from pathlib import Path
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import Ok, Option, option, Some, try_downcast
+from expression.collections import seq
+from expression.extra.result import catch
+import msgspec
+import numpy
+from numpy.typing import NDArray
+import OpenImageIO
 import PyOpenColorIO
+from rasm.image_data.color.views import viewed, working_space
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.compositing.operations.motion import rate
-from rasm.datablocks.ids.references import Handle
-from rasm.datablocks.rna.paths import rooted
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.drawing.handlers import Signal
-from rasm.editors.resources.theme import Metrics
-from rasm.editors.screens.areas import areas, Located
-from rasm.editors.screens.regions import view_scale
-from rasm.image_data.color.views import viewed, working_space
+from rasm.editors.drawing.overlays import RedrawSignal
+from rasm.editors.rectangles import Rect
+from rasm.editors.screens.areas import EditorArea, view_rect
+from rasm.editors.theme import Metrics
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
-from rasm.records.faults import accumulated, Outcome
-from rasm.records.stores import content_hash, ContentHash
+from rasm.rasters.files.buffers import Depth
+from rasm.rasters.files.formats import Storage
+from rasm.rasters.files.images import ImageFile, read_file
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.hashes import content_hash, ContentHash
+from rasm.records.traversal import grouped
+from rasm.render_sessions.previews.capture import Readback
 from rasm.render_sessions.previews.fingerprints import content_fingerprint
 from rasm.render_sessions.previews.lighting import PreviewLighting
 from rasm.render_sessions.previews.pending import PreviewJob, PreviewPriority
+from rasm.render_sessions.previews.revisions import REVISIONS
 from rasm.render_sessions.previews.runtime import PreviewScene
-from rasm.render_sessions.thumbnails.cache import cache_thumbnail, Cell, NODE_STATES, NODE_TEXTURES
-from rasm.render_sessions.thumbnails.nodes import lighting_for
-from rasm.render_sessions.thumbnails.settings import NODE_EDITOR, NODE_PREVIEWS, NodePreviews
+from rasm.render_sessions.thumbnails.cache import Cell, THUMBNAILS
+from rasm.render_sessions.thumbnails.nodes import lighting_for, rendered
+from rasm.render_sessions.thumbnails.settings import NODE_EDITORS, NODE_PREVIEWS, NodePreviews
 from rasm.render_sessions.thumbnails.targets import Editor, PreviewTarget, RenderKind, targets
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Light = tuple[PreviewLighting, Graph, tuple[bpy.types.Image, ...]]
+
+
+class NodeView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """Node tree being edited and the window regions showing it."""
+
+    scene: bpy.types.Scene
+    space: bpy.types.SpaceNodeEditor
+    tree: bpy.types.NodeTree
+    regions: tuple[bpy.types.Region, ...]
+
+
+class Wanted(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """Output to draw, with the live nodes its picture depends on. One read of the editors makes and drops it."""
+
+    target: PreviewTarget
+    label: str
+    size: int
+    rank: PreviewPriority
+    scene: bpy.types.Scene
+    nodes: tuple[bpy.types.Node, ...]
+
+
+class Thumbnail(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """Picture of one output under the hash of everything it is drawn from."""
+
+    target: PreviewTarget
+    size: int
+    key: Hashable
+    revision: int
+    lighting: PreviewLighting
+    world: Graph
+    view: DisplayView
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def schedule_thumbnails(identity: Identity, context: bpy.types.Context, preview: PreviewScene, signal: Signal) -> Outcome[tuple[PreviewJob, ...]]:
-    """Updates editor cells and returns render jobs for missing thumbnail textures."""
-    state, metrics = NODE_STATES[identity], Metrics.read()
-    views: dict[Editor, tuple[bpy.types.Scene, bpy.types.SpaceNodeEditor, bpy.types.NodeTree, list[Located]]] = {}
+def schedule_thumbnails(identity: Identity, preview: PreviewScene, signal: RedrawSignal, /) -> Outcome[tuple[PreviewJob, ...]]:
+    """Updates what each editor shows and returns a job for every picture the cache lacks."""
+    held, metrics, config = THUMBNAILS[identity], Metrics.read(), PyOpenColorIO.GetCurrentConfig()
 
-    def located(found: Located) -> Outcome[None]:
-        match found.area.spaces.active:
-            case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree) as space if NODE_EDITOR.holds(context, Some(space)):
-
-                def kept(editors: Option[Editor]) -> None:
-                    for editor in editors.to_list():
-                        locations = found.within().to_option().to_list()
-                        if locations:
-                            views.setdefault(editor, (found.window.scene, space, tree, []))[3].extend(locations)
-
-                return Editor.of(space, found.window.scene).map(kept)
-            case _:
-                return Ok(None)
-
-    @cache
-    def source(item: Handle[bpy.types.Object], modifier: str) -> Outcome[Option[ContentHash]]:
-        """Reads each source's upstream content once in this feed."""
-        return item.resolve().bind(lambda held: content_fingerprint(held, before_modifier=Some(modifier)))
-
-    def keyed(
-        node: bpy.types.Node,
-        target: PreviewTarget,
-        basis: ContentHash,
-        nested_nodes: tuple[bpy.types.Node, ...],
-        images: tuple[bpy.types.Image, ...],
-        hashes: Mapping[bpy.types.Node | bpy.types.Image, Option[ContentHash]],
-    ) -> Outcome[Option[ContentHash]]:
-        def joined_key(upstream: Option[ContentHash]) -> Option[ContentHash]:
-            dependencies = (*(hashes[subject] for subject in (node, *nested_nodes, *images)), upstream)
-            keys = tuple(key for held in dependencies for key in held.to_list())
-            return Some(content_hash(PreviewTarget, basis, keys)) if len(keys) == len(dependencies) else NOTHING
-
-        return source(target.editor.item, target.editor.modifier).map(joined_key)
-
-    def planned(settings: NodePreviews, config: PyOpenColorIO.Config) -> Outcome[tuple[PreviewJob, ...]]:
-        host, cache_id, working = (bpy.app.version, bpy.app.build_hash), config.getCacheID(config.getCurrentContext()), working_space()
-        scale = settings.scale
+    def planned(settings: NodePreviews) -> Outcome[tuple[PreviewJob, ...]]:
+        host = bpy.app.version, bpy.app.build_hash, config.getCacheID(config.getCurrentContext()), working_space()
 
         @cache
-        def prepared(kind: RenderKind) -> Outcome[tuple[PreviewLighting, Graph, tuple[bpy.types.Image, ...]]]:
+        def lit(kind: RenderKind) -> Outcome[Light]:
             lighting = lighting_for(kind, settings.lighting)
             return lighting.prepared().map(lambda found: (lighting, *found))
 
         @cache
-        def scene_values(scene: bpy.types.Scene) -> Outcome[tuple[Snapshot, DisplayView, tuple[float, ...]]]:
-            """Reads the native rendering basis once per source scene."""
-            return preview.engine(scene).map(lambda engine: (engine, viewed(scene), (scene.frame_current_final, rate(scene)) if settings.frames else ()))
+        def scened(scene: bpy.types.Scene) -> Outcome[tuple[Snapshot, DisplayView, tuple[float, ...]]]:
+            return preview.engine(scene).map(lambda engine: (engine, viewed(scene), (scene.frame_current_final, scene.render.fps, scene.render.fps_base) if settings.frames else ()))
 
-        def demanded(
-            node: bpy.types.Node,
-            target: PreviewTarget,
-            size: int,
-            nested_nodes: tuple[bpy.types.Node, ...],
-            scene: bpy.types.Scene,
-            lighting: tuple[PreviewLighting, Graph, tuple[bpy.types.Image, ...]],
-            hashes: Mapping[bpy.types.Node | bpy.types.Image, Option[ContentHash]],
-        ) -> Outcome[tuple[Hashable, DisplayView]]:
-            def encoded(values: tuple[Snapshot, DisplayView, tuple[float, ...]]) -> Outcome[tuple[Hashable, DisplayView]]:
-                engine, view, frame = values
-                basis = content_hash(PreviewTarget, target.kind, target.socket, engine, size, lighting[0], view.content_key, frame, host, cache_id, working)
-                return keyed(node, target, basis, nested_nodes, lighting[2], hashes).map(lambda found: (found.default_with(object), view))
+        @cache
+        def upstream(editor: Editor) -> Outcome[Option[ContentHash]]:
+            """Hashes the object as it enters the previewed modifier."""
+            return editor.item.resolve().bind(lambda item: content_fingerprint(item, before_modifier=Some(editor.modifier)))
 
-            return scene_values(scene).bind(encoded)
+        def read(rows: tuple[Wanted, ...]) -> Outcome[None]:
+            """Hashes what new targets are drawn from, leaving the rest as last read."""
+            fresh = tuple(row for row in rows if row.target not in held.contents)
+            nodes = tuple(dict.fromkeys(node for row in fresh for node in row.nodes))
 
-        def viewed_in(
-            editor: Editor, scene: bpy.types.Scene, space: bpy.types.SpaceNodeEditor, tree: bpy.types.NodeTree, locations: list[Located]
-        ) -> Outcome[tuple[tuple[bpy.types.Node, bpy.types.NodeSocket, PreviewTarget, int, tuple[bpy.types.Node, ...], bpy.types.Scene, PreviewPriority], ...]]:
-            def rows(
-                nested_nodes: tuple[bpy.types.Node, ...], found: tuple[tuple[bpy.types.Node, bpy.types.NodeSocket, PreviewTarget], ...]
-            ) -> tuple[tuple[bpy.types.Node, bpy.types.NodeSocket, PreviewTarget, int, tuple[bpy.types.Node, ...], bpy.types.Scene, PreviewPriority], ...]:
-                counts, active = Counter(target.node for _node, _socket, target in found), tree.nodes.active
+            def digest(keys: tuple[Option[ContentHash], ...]) -> Hashable:
+                """Joins the hashes, or marks content no hash covers so only its next read replaces the picture."""
+                known = tuple(key for found in keys for key in found.to_list())
+                return content_hash(PreviewTarget, known) if len(known) == len(keys) else object()
 
-                def each(
-                    node: bpy.types.Node, socket: bpy.types.NodeSocket, target: PreviewTarget
-                ) -> tuple[bpy.types.Node, bpy.types.NodeSocket, PreviewTarget, int, tuple[bpy.types.Node, ...], bpy.types.Scene, PreviewPriority]:
-                    size = round(node.width * metrics.scale * scale / (2 if counts[target.node] > 1 else 1))
-                    location = node.location_absolute
-                    rank = (
-                        PreviewPriority.ACTIVE
-                        if node.select or node == active
-                        else PreviewPriority.SHOWN
-                        if any(
-                            0 <= column < region.width and 0 <= row < region.height
-                            for at in locations
-                            for region in at.region.to_list()
-                            for factor in (view_scale(at.area),)
-                            for column, row in (map(int, region.view2d.view_to_region(location.x * factor, location.y * factor, clip=False)),)
-                        )
-                        else PreviewPriority.REST
-                    )
-                    return node, socket, target, size, nested_nodes, scene, rank
+            def kept(hashes: Mapping[bpy.types.Node, Option[ContentHash]], sources: tuple[tuple[Option[ContentHash], ...], ...]) -> None:
+                contents = held.contents | {
+                    row.target: (REVISIONS[identity].revision(row.scene), digest((*(hashes[node] for node in row.nodes), *others))) for row, others in zip(fresh, sources, strict=True)
+                }
+                held.contents = {row.target: contents[row.target] for row in rows}
 
-                return tuple(itertools.starmap(each, found))
-
-            parents = tuple(parent.nodes[name] for item, name in zip(space.path, editor.groups) if (parent := item.node_tree) is not None)
-            return targets(identity, editor, tree, settings).map(lambda found: rows(parents, found))
-
-        def hashed(
-            candidates: tuple[tuple[bpy.types.Node, bpy.types.NodeSocket, PreviewTarget, int, tuple[bpy.types.Node, ...], bpy.types.Scene, PreviewPriority], ...],
-        ) -> Outcome[tuple[PreviewJob, ...]]:
-            roots = tuple(dict.fromkeys(root for node, _socket, _target, _size, nested_nodes, _scene, _rank in candidates for root in (node, *nested_nodes)))
-
-            def ready(
-                lighting: Mapping[RenderKind, tuple[PreviewLighting, Graph, tuple[bpy.types.Image, ...]]], hashes: Mapping[bpy.types.Node | bpy.types.Image, Option[ContentHash]]
-            ) -> Outcome[tuple[PreviewJob, ...]]:
-                return accumulated(
-                    demanded(node, target, size, nested_nodes, scene, lighting[target.kind], hashes).map(lambda found: (socket, target, size, found[0], rank, found[1]))
-                    for node, socket, target, size, nested_nodes, scene, rank in candidates
-                ).bind(partial(scheduled, lighting))
-
-            def read(lighting: Mapping[RenderKind, tuple[PreviewLighting, Graph, tuple[bpy.types.Image, ...]]]) -> Outcome[tuple[PreviewJob, ...]]:
-                subjects: tuple[bpy.types.Node | bpy.types.Image, ...] = (*roots, *tuple(dict.fromkeys(image for _lighting, _world, images in lighting.values() for image in images)))
-                return content_fingerprint(subjects).bind(lambda digests: ready(lighting, dict(zip(subjects, digests))))
-
-            return accumulated(prepared(kind).map(lambda found: (kind, found)) for kind in dict.fromkeys(target.kind for _node, _socket, target, _size, _nested, _scene, _rank in candidates)).bind(
-                lambda lighting: read(dict(lighting))
+            sources = accumulated(
+                combined(upstream(row.target.editor), lit(row.target.kind).bind(lambda light: accumulated(map(held.environment, light[2])))).map(lambda source, images: (source, *images))
+                for row in fresh
             )
+            return combined(content_fingerprint(nodes).map(lambda keys: dict(zip(nodes, keys, strict=True))), sources).map(kept)
 
-        def scheduled(
-            lighting: Mapping[RenderKind, tuple[PreviewLighting, Graph, tuple[bpy.types.Image, ...]]],
-            plans: tuple[tuple[bpy.types.NodeSocket, PreviewTarget, int, Hashable, PreviewPriority, DisplayView], ...],
-        ) -> Outcome[tuple[PreviewJob, ...]]:
-            state.demands = {target: demand for _socket, target, _size, demand, _rank, _view in plans}
-            kept = frozenset(demand for _socket, _target, _size, demand, held, _view in plans if held is not PreviewPriority.REST)
-            cells = {
-                editor: tuple(Cell(node=target.node, key=demand, label=socket.name) for socket, target, _size, demand, _rank, _view in group)
-                for editor, group in itertools.groupby(plans, key=lambda plan: plan[1].editor)
-            }
-            changed, state.cells = cells != state.cells, cells
-            textures = NODE_TEXTURES[identity]
+        def thumbnail(row: Wanted) -> Outcome[Thumbnail]:
+            revision, content = held.contents[row.target]
+
+            def keyed(basis: tuple[Snapshot, DisplayView, tuple[float, ...]], light: Light) -> Thumbnail:
+                (engine, view, frame), (lighting, world, _) = basis, light
+                drawn = content_hash(PreviewTarget, row.target.kind, row.target.socket, engine, row.size, lighting, view.content_key, frame, *host)
+                key: Hashable = content_hash(Thumbnail, drawn, content) if isinstance(content, bytes) else (drawn, content)
+                return Thumbnail(target=row.target, size=row.size, key=key, revision=revision, lighting=lighting, world=world, view=view)
+
+            return combined(scened(row.scene), lit(row.target.kind)).map(keyed)
+
+        def queued(rows: tuple[Wanted, ...], pictures: tuple[Thumbnail, ...]) -> Outcome[tuple[PreviewJob, ...]]:
+            cells = grouped((row.target.editor, Cell(node=row.target.node, key=picture.key, label=row.label)) for row, picture in zip(rows, pictures, strict=True))
+            changed, held.cells = cells != held.cells, cells
+            pinned = frozenset(picture.key for row, picture in zip(rows, pictures, strict=True) if row.rank is not PreviewPriority.REST)
+            draw = partial(draw_thumbnail, identity, preview, signal, config, settings.limit, pinned)
             return signal.fired(changed=changed).map(
                 lambda _: tuple(
-                    PreviewJob(
-                        place=target,
-                        key=demand,
-                        rank=rank,
-                        run=partial(cache_thumbnail, preview, signal, identity, target, demand, size, kept, settings.limit, light, world, config, view),
-                        playback=settings.frames,
-                    )
-                    for _socket, target, size, demand, rank, view in plans
-                    if demand not in textures.held
-                    for light, world, _images in (lighting[target.kind],)
+                    PreviewJob(place=row.target, key=picture.key, rank=row.rank, run=partial(draw, picture), playback=settings.frames)
+                    for row, picture in zip(rows, pictures, strict=True)
+                    if picture.key not in held.textures.held
                 )
             )
 
-        return accumulated(viewed_in(editor, *sources) for editor, sources in views.items()).map(lambda parts: tuple(itertools.chain.from_iterable(parts))).bind(hashed)
-
-    return NODE_PREVIEWS.read(identity).bind(
-        lambda settings: (rooted(bpy.types.WindowManager, context).bind(lambda manager: accumulated(map(located, areas(manager.windows)))).map(lambda _: None) if settings.enabled else Ok(None)).bind(
-            lambda _: planned(settings, PyOpenColorIO.GetCurrentConfig())
+        views = node_views(identity) if settings.enabled else {}
+        return (
+            accumulated(wanted(identity, settings, metrics, editor, view) for editor, view in views.items())
+            .map(lambda parts: tuple(chain.from_iterable(parts)))
+            .bind(lambda rows: read(rows).bind(lambda _: accumulated(map(thumbnail, rows))).bind(partial(queued, rows)))
         )
-    )
+
+    return NODE_PREVIEWS.read(identity).bind(planned)
+
+
+def node_views(identity: Identity, /) -> Mapping[Editor, NodeView]:
+    """Finds the previewed node editors on screen, logging one whose modifier or group path is ambiguous."""
+
+    def read(at: EditorArea) -> tuple[tuple[Editor, NodeView], ...]:
+        match at.area.spaces.active:
+            case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree) as space:
+                scene = at.window.scene
+                editors = identity.telemetry.settled(Editor.of(space, scene)).to_list()
+                return tuple(
+                    (editor, NodeView(scene=scene, space=space, tree=tree, regions=(region,))) for found in editors for editor in found.to_list() for region in at.region_of().to_option().to_list()
+                )
+            case _:
+                return ()
+
+    shown = grouped(chain.from_iterable(map(read, NODE_EDITORS.areas())))
+    return {editor: msgspec.structs.replace(views[0], regions=tuple(region for view in views for region in view.regions)) for editor, views in shown.items()}
+
+
+def wanted(identity: Identity, settings: NodePreviews, metrics: Metrics, editor: Editor, view: NodeView, /) -> Outcome[tuple[Wanted, ...]]:
+    """Sizes the outputs one editor shows to their frames, ranking edited nodes before visible ones and those before the rest."""
+    parents = tuple(parent.nodes[name] for item, name in zip(view.space.path, editor.groups) if (parent := item.node_tree) is not None)
+    visible = tuple(Rect(0.0, 0.0, region.width, region.height) for region in view.regions)
+    longest = max((max(rect.width, rect.height) for rect in visible), default=0.0)
+
+    def ranked(node: bpy.types.Node, frame: Rect) -> PreviewPriority:
+        overlaps = (placed.intersection(window) for region, window in zip(view.regions, visible, strict=True) for placed in view_rect(region, frame).to_list())
+        return (
+            PreviewPriority.ACTIVE if node.select or node == view.tree.nodes.active else PreviewPriority.SHOWN if any(min(part.width, part.height) > 0.0 for part in overlaps) else PreviewPriority.REST
+        )
+
+    def sized(found: tuple[tuple[bpy.types.Node, bpy.types.NodeSocket, PreviewTarget], ...]) -> tuple[Wanted, ...]:
+        counts = Counter(target.node for _, _, target in found)
+        return tuple(
+            Wanted(target=target, label=socket.name, size=max(1, round(min(side, longest))), rank=ranked(node, frame), scene=view.scene, nodes=(node, *parents))
+            for node, socket, target in found
+            for frame, side in (settings.placed(node, counts[target.node], metrics),)
+        )
+
+    return targets(identity, editor, view.tree, settings).map(sized)
+
+
+def draw_thumbnail(identity: Identity, preview: PreviewScene, signal: RedrawSignal, config: PyOpenColorIO.Config, limit: int, pinned: frozenset[Hashable], picture: Thumbnail, /) -> Outcome[None]:
+    """Shows a picture from its file, else renders it and stores the file."""
+    held, name = THUMBNAILS[identity], identity.identifier(PreviewScene.value)
+
+    def shown(plane: NDArray[numpy.float32], value: Option[float]) -> Outcome[None]:
+        return held.textures.stored(picture.key, plane, limit, pinned, metadata=value).bind(lambda _: signal.fired())
+
+    def stored(read: Readback) -> Outcome[None]:
+        """Keeps a file only while the scene is as it was when its content was hashed."""
+        unchanged = picture.target.editor.scene.resolve().map(lambda scene: REVISIONS[identity].revision(scene) == picture.revision).default_value(value=False)
+        match picture.key:
+            case bytes() as key if unchanged:
+                header = OpenImageIO.ImageSpec()
+                seq.iter(lambda value: header.attribute(name, value))(read.uniform.to_list())
+                file = ImageFile(pixels=read.plane, colorspace=read.colorspace, header=header)
+                return file.written(held.path(key), Storage(depth=Depth.HALF), {}, config).bind(lambda _: held.trimmed(limit))
+            case _:
+                return Ok(None)
+
+    def restored(path: Path, image: ImageFile) -> Outcome[None]:
+        value = option.of_optional(try_downcast(float, image.header.getattribute(name)))
+        return shown(image.pixels, value).bind(lambda _: catch(os.utime, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNWRITABLE, path)))
+
+    def drawn() -> Outcome[None]:
+        return (
+            rendered(identity, preview, picture.target, picture.size, picture.lighting, picture.world)
+            .bind(lambda read: read.formed(picture.view, config))
+            .bind(lambda read: shown(read.plane, read.uniform).bind(lambda _: stored(read)))
+        )
+
+    match picture.key:
+        case key if key in held.textures.held:
+            return Ok(None)
+        case bytes() as key if (path := held.path(key)).is_file():
+            return read_file(path, config).to_option().map(partial(restored, path)).default_with(drawn)
+        case _:
+            return drawn()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

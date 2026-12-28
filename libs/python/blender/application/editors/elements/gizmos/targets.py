@@ -8,7 +8,7 @@ from expression import Error, NOTHING, Ok, Option
 import msgspec
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.errors import HostReason
+from rasm.datablocks.errors import BlenderReason
 from rasm.editors.layout.members import Member
 from rasm.records.faults import Fault, Outcome, Reason
 
@@ -89,7 +89,7 @@ def gizmo_call[T](owner: bpy.types.Gizmo | bpy.types.GizmoGroup, member: str, ac
     try:
         return Ok(action())
     except (RuntimeError, TypeError, ValueError) as error:
-        return Error(Fault.of(HostReason.REFUSED, owner, error, member=member))
+        return Error(Fault.of(BlenderReason.REFUSED, owner, error, member=member))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

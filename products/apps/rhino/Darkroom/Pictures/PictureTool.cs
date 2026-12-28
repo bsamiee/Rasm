@@ -1,9 +1,11 @@
 using Darkroom.Filmstrips;
+using Rasm.Editing;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Skia.Editing;
 using Wacton.Unicolour;
 
 namespace Darkroom.Pictures;
@@ -66,10 +68,7 @@ internal sealed partial class VaryBy {
 internal closed record PictureTool {
     internal sealed record Light : PictureTool;
     internal sealed record Strip(TestStrip Bands) : PictureTool;
-    internal sealed record Compare(FrameKey By, CompareSide Against) : PictureTool {
-        internal static bool IsVertical(FrameKey.Line line)
-            => float.Abs(line.Across.To.Vector.Y - line.Across.From.Vector.Y) >= float.Abs(line.Across.To.Vector.X - line.Across.From.Vector.X);
-    }
+    internal sealed record Compare(FrameKey By, CompareSide Against) : PictureTool;
     internal sealed record Stops : PictureTool;
     internal sealed record Frame(FrameRatio Ratio) : PictureTool {
         public bool SafeFrames { get; init; }
@@ -94,7 +93,7 @@ internal closed record PicturePreview {
         => this switch {
             Chain chain => chain.Stack,
             Layer layer => (layer.Mode is LayerProof.Enabled ? stack.Through(layer.Id) : stack)
-                .Bind(visible => visible.Find(layer.Id).ToFin(Fault.Of(DarkroomReason.Missing, layer.Id)).Bind(effect =>
+                .Bind(visible => visible.Find(layer.Id).ToFin(Fault.Of(FinishingReason.Missing, layer.Id)).Bind(effect =>
                     visible.Applied(new EffectEdit.Replace(effect with { On = layer.Mode is not LayerProof.Bypassed }))))
                 .IfFail(stack),
         };

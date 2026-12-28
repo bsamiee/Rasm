@@ -16,13 +16,14 @@ file sealed class Options(IReadOnlyDictionary<string, string> settings) : Analyz
     public override bool TryGetValue(string key, [NotNullWhen(true)] out string? value) => settings.TryGetValue(key, out value);
 }
 
-file sealed class ProjectOptions(string shells, string registrations) : AnalyzerConfigOptionsProvider {
+file sealed class ProjectOptions(string shells, string registrations, string kind) : AnalyzerConfigOptionsProvider {
     private static readonly Options s_empty = new(FrozenDictionary<string, string>.Empty);
 
     public override AnalyzerConfigOptions GlobalOptions { get; } = new Options(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
         ["build_property.PlugInBody"] = shells.Length is 0 ? "" : "lib/Body.dll",
         ["build_property.PlugInShellTypes"] = shells,
         ["build_property.PlugInRegistrationTypes"] = registrations,
+        ["build_property.RhinoOutputKind"] = kind,
     });
 
     public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => s_empty;
@@ -54,13 +55,13 @@ public sealed class ShellFixture {
     }
 
     public (Compilation Output, ImmutableArray<Diagnostic> Diagnostics) Generate(
-        string source, string shells = "", string registrations = "", Compilation? body = null) {
+        string source, string shells = "", string registrations = "", Compilation? body = null, string kind = "") {
         CancellationToken token = TestContext.Current.CancellationToken;
         CSharpCompilation input = body is null ? _project : _project.WithAssemblyName("Shell").AddReferences(body.ToMetadataReference());
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             generators: [new PlugInShells().AsSourceGenerator()],
             parseOptions: _parse,
-            optionsProvider: new ProjectOptions(shells, registrations));
+            optionsProvider: new ProjectOptions(shells, registrations, kind));
         _ = driver.RunGeneratorsAndUpdateCompilation(
             input.AddSyntaxTrees(CSharpSyntaxTree.ParseText(source, _parse, "Definition.cs", cancellationToken: token)),
             out Compilation output, out ImmutableArray<Diagnostic> diagnostics, token);
@@ -197,6 +198,27 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
         Assert.Equal(code, diagnostic.Id);
         Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
         Assert.Equal(Location.None, diagnostic.Location);
+    }
+
+    [Theory]
+    [InlineData("public sealed class Own : IFirst; public sealed class Other : ISecond;", "Own")]
+    [InlineData("public sealed class Other : ISecond;", "Other")]
+    [InlineData("", null)]
+    public void AHostTakingOnePlugInBindsTheEarliestRowThatFindsADefinition(string definitions, string? shell) {
+        (Compilation output, ImmutableArray<Diagnostic> diagnostics) = fixture.Generate($$"""
+            namespace Rhino.PlugIns { public class PlugIn { public virtual int Load() => 0; } }
+            namespace Hosts {
+                using System;
+                public interface IFirst;
+                public interface ISecond;
+                public static class First { public static Func<int> Load<T>(Rhino.PlugIns.PlugIn host) where T : IFirst => () => 1; }
+                public static class Second { public static Func<int> Load<T>(Rhino.PlugIns.PlugIn host) where T : ISecond => () => 2; }
+                {{definitions}}
+            }
+            """, "T:Hosts.First|T:Hosts.Second", kind: "PlugIn");
+        Assert.Equal(shell is null ? ["SHELL010"] : [], diagnostics.Select(static diagnostic => diagnostic.Id));
+        Assert.Equal(shell is null ? [] : [shell], output.GetTypeByMetadataName("PlugInEntry")?.GetMembers().OfType<IMethodSymbol>()
+            .Where(static method => method.MethodKind is MethodKind.Ordinary).Select(static method => method.Name) ?? []);
     }
 
     public static TheoryData<string, string, string?, string> InvalidBindings

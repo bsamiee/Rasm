@@ -1,11 +1,15 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text.Json;
+using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Grade;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Tone;
+using Rasm.Imaging.Video;
 using Rasm.Metal.Passes;
 using Wacton.Unicolour;
 
@@ -14,14 +18,14 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ColorKernels {
-    private static readonly ConditionalWeakTable<RampTable, StrongBox<(PixelPass Colors, Fin<PixelTable> Opacity)>> s_ramps = [];
+    private static readonly ConditionalWeakTable<RampTable, StrongBox<(Picture Colors, Fin<PixelTable> Opacity)>> s_ramps = [];
     private static readonly Seq<HueCurveKind> s_hues = toSeq(HueCurveKind.Items.OrderBy(static kind => kind.Code())).Strict();
-    private static readonly ConditionalWeakTable<SignalLight, PixelPass> s_lights = [];
+    private static readonly ConditionalWeakTable<SignalLight, Picture> s_lights = [];
     private static readonly LogCurve s_acesCc = new(2f, new(1f / 17.52f), new(9.72f / 17.52f), Vector3.One, Vector3.Zero);
 
     // --- [TRANSFORMS]
 
-    internal static Seq<KernelDispatch> Encode(ColorTransform transform, PixelPass input) {
+    internal static Seq<KernelDispatch> Encode(ColorTransform transform, Picture input) {
         return transform switch {
             ColorTransform.Cube cube => Call(Parameters.Of(bind => new Cube_parameters {
                 interpolation = cube.Interpolation.Code(), size = (uint)cube.Lattice.Size, domain_minimum = cube.Lattice.DomainMinimum, domain_maximum = cube.Lattice.DomainMaximum,
@@ -38,14 +42,22 @@ internal static class ColorKernels {
             ColorTransform.Range range => Call(Parameters.Of(range.Parameters())),
             ColorTransform.Log log => Curved(new() { law = shading_transfer_law.logarithmic, logarithm = log.Curve.Parameters() }, log.Inverted),
             ColorTransform.Exponent { Style: var style } exponent => Curved(new() {
-                law = shading_transfer_law.power, exponent = exponent.Power, offset = style.MonCurve ? exponent.Offset : Vector3.Zero,
+                law = shading_transfer_law.power, exponent = exponent.Power, offset = style.HasToe ? exponent.Offset : Vector3.Zero,
                 below = style.Mirror ? shading_transfer_below.mirrored : style.PassThru ? shading_transfer_below.kept : shading_transfer_below.continued,
-            }, style.Forward),
+            }, !exponent.Inverted),
             ColorTransform.Cdl cdl => Call(Parameters.Of(new Cdl_parameters {
-                forward = cdl.Style.Forward.Flag, clamps = cdl.Style.Clamps.Flag, slope = Directed(cdl.Style, cdl.Slope),
-                offset = cdl.Offset, power = Directed(cdl.Style, cdl.Power),
-                saturation = Directed(cdl.Style, new Vector3(cdl.Saturation)).X, luma = CdlStyle.Luma,
+                forward = (!cdl.Inverted).Flag, clamps = cdl.Clamps.Flag, slope = Directed(cdl.Inverted, cdl.Slope),
+                offset = cdl.Offset, power = Directed(cdl.Inverted, cdl.Power),
+                saturation = Directed(cdl.Inverted, new Vector3(cdl.Saturation)).X, luma = ColorTransform.Cdl.Luma,
             })),
+            ColorTransform.FixedFunction { Style: var style } fitted when style == FixedFunctionStyle.AcesFitted => [Rational(new Tone_curve_rational_parameters {
+                tone_curve = Toned(fitted.Inverted), exposure = 0.6f, white = 1f, ceiling = 1f,
+                numerator = new Vector2(2.51f, 0.03f), denominator = new Vector3(2.43f, 0.59f, 0.14f),
+            })],
+            ColorTransform.FixedFunction { Style: var style, Inverted: var inverted } => [
+                (style.HasInverse ? Parameters.Of(Toned(inverted)) : Parameters.NoArguments)
+                    .Called(JsonNamingPolicy.SnakeCaseLower.ConvertName(style.Key)),
+            ],
             ColorTransform.Transfer { Function: Transfer.Linear } => [],
             ColorTransform.Transfer transfer => Curved(Curve(transfer.Function, transfer.Working), transfer.Inverted),
             ColorTransform.GamutCompression compression => Call(Parameters.Of(new Gamut_compression_parameters {
@@ -86,13 +98,13 @@ internal static class ColorKernels {
                 saturation = new Vector3(wheels.Controls.ShadowSaturation, wheels.Controls.MidtoneSaturation, wheels.Controls.HighlightSaturation),
             })),
             ColorTransform.Ramp ramp => Call(Parameters.Of(bind => {
-                (PixelPass colors, Fin<PixelTable> opacity) = Ramped(ramp.Colors);
+                (Picture colors, Fin<PixelTable> opacity) = Ramped(ramp.Colors);
                 return new Ramp_parameters {
                     luminance = ramp.Working.Luminance,
                     offset = ramp.Colors.Sampling.Offset,
                     darkest = ramp.Lightness.Low,
                     lightest = ramp.Lightness.High,
-                    colors = bind(new PixelPass.Point(colors, ramp.TableEncoding)),
+                    colors = bind(new Picture.Point(colors, ramp.TableEncoding)),
                     opacity = bind(opacity),
                 };
             })),
@@ -101,12 +113,6 @@ internal static class ColorKernels {
             ColorTransform.Eetf eetf => Call(Parameters.Of(new Eetf_parameters {
                 source = (float)eetf.Source.Nits, peak = (float)eetf.Peak.Nits, black = eetf.Black, knee_offset = eetf.KneeOffset, signal = eetf.Signal.Range.Parameters(),
             })),
-            ColorTransform.PbrNeutral neutral => Call(Parameters.Of(Toned(neutral.Inverted))),
-            ColorTransform.AcesFitted fitted => [Rational(new Tone_curve_rational_parameters {
-                tone_curve = Toned(fitted.Inverted), exposure = 0.6f, white = 1f, ceiling = 1f,
-                numerator = new Vector2(2.51f, 0.03f), denominator = new Vector3(2.43f, 0.59f, 0.14f),
-            })],
-            ColorTransform.NegativeDesaturation or ColorTransform.GamutCheck => Call(Parameters.NoArguments),
             ColorTransform.Photoreceptor receptor => Call(Parameters.Of(bind => {
                 Seq<FrameStatistic> statistics = receptor.Statistics;
                 return new Photoreceptor_parameters {
@@ -145,8 +151,8 @@ internal static class ColorKernels {
             }),
         };
 
-    private static (PixelPass Colors, Fin<PixelTable> Opacity) Ramped(RampTable ramp)
-        => s_ramps.GetValue(ramp, static held => new(PixelPass.Table([.. held.Samples.Select(static sample => new Vector4(sample.AsVector3(), 1f))]).Map(colors => (
+    private static (Picture Colors, Fin<PixelTable> Opacity) Ramped(RampTable ramp)
+        => s_ramps.GetValue(ramp, static held => new(Picture.Table([.. held.Samples.Select(static sample => new Vector4(sample.AsVector3(), 1f))]).Map(colors => (
             colors,
             PixelTable.Row([.. held.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))]))).ThrowIfFail())).Value;
 
@@ -173,8 +179,8 @@ internal static class ColorKernels {
         return PixelTable.Validated([.. rows.Bind(row => row + toSeq(Enumerable.Repeat(Vector4.Zero, width - row.Count)))], width);
     }
 
-    private static Monotonic_span_parameters Spanned(Option<CurveInversion> inversion, int channel)
-        => inversion.Map(held => held.Channels[channel]).Map(static span => new Monotonic_span_parameters {
+    private static Monotonic_span_parameters Spanned(Option<Seq<(bool Rising, int Start, int End)>> inversion, int channel)
+        => inversion.Map(runs => runs[channel]).Map(static span => new Monotonic_span_parameters {
             rising = span.Rising.Flag,
             start = span.Start, end = span.End,
         }).IfNone(new Monotonic_span_parameters());
@@ -186,7 +192,7 @@ internal static class ColorKernels {
         return PixelTable.Validated([.. ordered.Map(static hue => new Vector4(hue.Change.Ink, hue.Change.Black)), .. ordered.Map(static hue => new Vector4(hue.Center, 0f, 0f, 0f))], ordered.Count);
     }
 
-    private static Vector3 Directed(CdlStyle style, Vector3 factor) => style.Forward ? factor : Vector3.One / Vector3.MaxNumber(factor, new Vector3(0.01f));
+    private static Vector3 Directed(bool inverted, Vector3 factor) => inverted ? Vector3.One / Vector3.MaxNumber(factor, new Vector3(0.01f)) : factor;
 
     private static Seq<KernelDispatch> Carried(ColorTransform.Moves moves) {
         Seq<(Vector3 From, Vector3 To, Vector3 Reach)> held = moves.Colors.Filter(static row => row.From == row.To).Strict();
@@ -218,7 +224,7 @@ internal static class ColorKernels {
     private static Tone_curve_parameters Toned(bool inverted, float preserveHue = 0f)
         => new() { preserve_hue = preserveHue, peak = 1f, middle_gray = Metering.MiddleGray, inverted = inverted.Flag };
 
-    private static KernelDispatch Shaped(ColorTransform.ToneCurve curve, PixelPass input)
+    private static KernelDispatch Shaped(ColorTransform.ToneCurve curve, Picture input)
         => (curve.Shape, Toned(curve.Inverted, curve.PreserveHue), input) switch {
             (ToneCurveShape.Sigmoid sigmoid, var tone, _) => Parameters.Of(new Tone_curve_sigmoid_parameters {
                 tone_curve = tone with { peak = sigmoid.White }, offset = sigmoid.Offset, exponent = sigmoid.Exponent, skew = sigmoid.Skew, shown_gray = Metering.MiddleGray,
@@ -228,15 +234,15 @@ internal static class ColorKernels {
             }).Called("tone_curve_sigmoid"),
             (ToneCurveShape.Segmented segmented, var tone, _) => Parameters.Of(segmented.Parameters(tone)).Called("tone_curve_segmented"),
             (ToneCurveShape.Drago drago, var tone, var pass) => Parameters.Of(bind => {
-                (metal_table_texture statistic, float white) = Leveled(drago.White, pass, bind);
+                (metal_table_texture statistic, float white) = Leveled(drago.White, curve.Working, pass, bind);
                 return new Tone_curve_logarithmic_parameters { statistic = statistic, tone_curve = tone with { peak = drago.Scale }, white = white, bias = drago.Bias };
             }).Called("tone_curve_logarithmic"),
             (ToneCurveShape.Reinhard, var tone, _) => Rational(Reinhard(tone) with { white = float.PositiveInfinity }),
-            (ToneCurveShape.ReinhardExtended extended, var tone, var pass) => Rational(Reinhard(tone), extended.White, pass),
+            (ToneCurveShape.ReinhardExtended extended, var tone, var pass) => Rational(Reinhard(tone), extended.White, curve.Working, pass),
             (ToneCurveShape.Hable hable, var tone, var pass) => Rational(new Tone_curve_rational_parameters {
                 tone_curve = tone, exposure = 1f, role = Tone_curve_white.scaled, ceiling = float.MaxValue,
                 numerator = new Vector2(hable.A * (1f - hable.E / hable.F), hable.B * (hable.C - hable.E / hable.F)), denominator = new Vector3(hable.A, hable.B, hable.D * hable.F),
-            }, hable.White, pass),
+            }, hable.White, curve.Working, pass),
         };
 
     private static Tone_curve_rational_parameters Reinhard(Tone_curve_parameters tone)
@@ -244,29 +250,29 @@ internal static class ColorKernels {
 
     private static KernelDispatch Rational(Tone_curve_rational_parameters curve) => Parameters.Of(curve).Called("tone_curve_rational");
 
-    private static KernelDispatch Rational(Tone_curve_rational_parameters curve, WhiteLevel level, PixelPass input)
+    private static KernelDispatch Rational(Tone_curve_rational_parameters curve, WhiteLevel level, Gamut working, Picture input)
         => Parameters.Of(bind => {
-            (metal_table_texture statistic, float white) = Leveled(level, input, bind);
+            (metal_table_texture statistic, float white) = Leveled(level, working, input, bind);
             return curve with { statistic = statistic, white = white };
         }).Called("tone_curve_rational");
 
-    private static (metal_table_texture Statistic, float Value) Leveled(WhiteLevel level, PixelPass input, Func<TextureBinding, metal_table_texture> bind)
+    private static (metal_table_texture Statistic, float Value) Leveled(WhiteLevel level, Gamut working, Picture input, Func<TextureBinding, metal_table_texture> bind)
         => level switch {
-            WhiteLevel.Fixed held => (default, held.Value),
-            WhiteLevel.Measured measured => (bind(Statistic(input, measured.Statistic, measured.Working)), 0f),
+            float stated => (default, stated),
+            FrameStatistic statistic => (bind(Statistic(input, statistic, working)), 0f),
         };
 
-    private static PixelPass.Measured Statistic(PixelPass input, FrameStatistic statistic, Gamut working) => new(input, new Measurement.Luminance(statistic, working));
+    private static Picture.Measured Statistic(Picture input, FrameStatistic statistic, Gamut working) => new(input, new Measurement.Luminance(statistic, working));
 
     // --- [LIGHTS]
 
-    internal static PixelPass Lit(SignalLight light)
-        => s_lights.GetValue(light, static signal => new PixelPass.Point(
-            new PixelPass.Kernel(new PixelKernel<Signal_color>(new Signal_color { color = new Vector4(signal.Linear.AsVector3(), 1f) }), [], Statistics.Texel),
+    internal static Picture Lit(SignalLight light)
+        => s_lights.GetValue(light, static signal => new Picture.Point(
+            new Picture.Kernel(new PixelKernel<Signal_color>(new Signal_color { color = new Vector4(signal.Linear.AsVector3(), 1f) }), [], Statistics.Texel),
             signal.Encoding));
 
-    internal static PixelPass Table(ReadOnlySpan<Vector4> lights, Transfer signal)
-        => PixelPass.Table(lights).Map(straight => new PixelPass.Point(straight.Opaque, signal.Encode).WithAlpha(straight)).ThrowIfFail();
+    internal static Picture Table(ReadOnlySpan<Vector4> lights, Transfer signal)
+        => Picture.Table(lights).Map(straight => new Picture.Point(straight.Opaque, signal.Encode).WithAlpha(straight)).ThrowIfFail();
 
-    internal static PixelPass Table(ColorEncoding encoding, params Seq<Unicolour> colors) => Table(colors.Map(encoding.Gamut.Linear).AsSpan(), encoding.Transfer);
+    internal static Picture Table(ColorEncoding encoding, params Seq<Unicolour> colors) => Table(colors.Map(encoding.Gamut.Linear).AsSpan(), encoding.Transfer);
 }

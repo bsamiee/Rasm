@@ -10,9 +10,9 @@ namespace Rasm.RhinoCommon.Documents.Tests.Tables;
 public sealed class LinetypesTests {
     public static TheoryData<LinetypeRef, RhinoReason> RefusedPatterns
         => new() {
-            { new LinetypeRef.ByLayer(), RhinoReason.Declined },
-            { new LinetypeRef.ByParent(), RhinoReason.Declined },
-            { new LinetypeRef.Row(new ComponentRef<Linetype>.ByIndex(Linetype.Continuous.Index)), RhinoReason.Missing },
+            { BuiltInLinetype.ByLayer, RhinoReason.Declined },
+            { BuiltInLinetype.ByParent, RhinoReason.Declined },
+            { new ComponentRef<Linetype>(Linetype.Continuous.Index), RhinoReason.Missing },
         };
 
     [Theory]
@@ -41,7 +41,7 @@ public sealed class LinetypesTests {
             from segments in Calls.Accepted(() => pattern.SetSegments([5d, -2d]))
             from tapered in IO.lift(() => pattern.SetTaper(Start, new Point2d(0.5d, 0.75d), End))
             let index = doc.Linetypes.Add(pattern)
-            from changed in Linetypes.Table.Put(doc, new ComponentRef<Linetype>.ByIndex(index), [Linetypes.SetTaper(Start, None, End)])
+            from changed in Linetypes.Table.Put(doc, index, [Linetypes.SetTaper(Start, None, End)])
             select Assert.IsType<Linetype>(doc.Linetypes.FindIndex(index)).GetTaperPoints()));
 
         Assert.Equal([new Point2d(0d, Start), new Point2d(1d, End)], points);

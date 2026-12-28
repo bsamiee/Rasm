@@ -1,153 +1,138 @@
 # [MSBUILD]
 
+Order of MSBuild's work, shown by one project that picks a schema per slot and locale, stages the files, and writes an index per locale.
+
+Use [DotNet](../DotNet.md) for this workspace's files, properties, and commands. Skills hold the reference tables: `msbuild:evaluation` for properties, items, and conditions, `msbuild:execution` for targets, tasks, and SDK hooks, `msbuild:packaging` for restore and packages, and `msbuild:diagnostics` for logs and slow builds.
+
 ## [01]-[EVALUATION]
 
-This catalog project selects a schema per slot and locale, stages its files, and returns an index per locale. MSBuild evaluates that selection for each project configuration before it schedules targets. Execution operates on the resulting project instance. Target bodies expand properties and items in statement order and can change state observed by later targets.
-
-`Catalog.csproj` uses `Microsoft.NET.Sdk`. Each request supplies `Edition` as a global property and uses a project-relative `BaseIntermediateOutputPath`. Each `Dialects/*.props` file declares `CatalogExtension` and `OverlayDialect`. For example, `compact.props` supplies `.schema` and `compact`. Each input tree uses one directory per slot and one file per locale in that directory.
+Each project configuration evaluates whole before a target runs: imports and properties first, then item definitions, then items. `Dialects/compact.props` sets `CatalogExtension` and `OverlayDialect`, and callers pass `Edition` as a global property.
 
 ```xml
 <PropertyGroup>
-  <Dialect>compact</Dialect>
+    <Dialect>compact</Dialect>
 </PropertyGroup>
+
 <Import Project="Dialects/$(Dialect).props" />
 
 <ItemDefinitionGroup>
-  <SelectedAsset Dialect="$(Dialect)" />
+    <SelectedAsset Dialect="$(Dialect)" />
 </ItemDefinitionGroup>
+
 <PropertyGroup>
-  <Dialect>canonical</Dialect>
-  <CatalogStore>$([MSBuild]::NormalizeDirectory(
-    '$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'catalog',
-    '$(MSBuildProjectName)', '$(Edition)', '$(Dialect)'))</CatalogStore>
+    <Dialect>canonical</Dialect>
+    <CatalogStore>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', 'obj', 'catalog', '$(Edition)'))</CatalogStore>
 </PropertyGroup>
 
 <ItemGroup>
-  <SelectedAsset Include="Assets/**/*$(CatalogExtension)" />
-  <SelectedAsset Include="Brand/$(Edition)/**/*$(CatalogExtension)"
-                 Layer="Overlay" Dialect="$(OverlayDialect)" />
-  <SelectedAsset Update="@(SelectedAsset)" Slot="%(RecursiveDir)" Locale="%(Filename)"
-                 StagePath="$(CatalogStore)%(Identity)" IndexPath="$(CatalogStore)%(Filename).json" />
-  <Overlay Include="@(SelectedAsset->WithMetadataValue('Layer','Overlay'))" />
-  <SelectedAsset Remove="@(Overlay)" MatchOnMetadata="Slot;Locale" MatchOnMetadataOptions="PathLike" />
-  <SelectedAsset Include="@(Overlay)" />
+    <SelectedAsset Include="Assets/**/*$(CatalogExtension)" />
+    <SelectedAsset Include="Brand/$(Edition)/**/*$(CatalogExtension)" Layer="Overlay" Dialect="$(OverlayDialect)" />
+    <SelectedAsset Update="@(SelectedAsset)" Slot="%(RecursiveDir)" Locale="%(Filename)"
+        StagePath="$(CatalogStore)%(Identity)" IndexPath="$(CatalogStore)%(Filename).txt" />
+    <Overlay Include="@(SelectedAsset->WithMetadataValue('Layer', 'Overlay'))" />
+    <SelectedAsset Remove="@(Overlay)" MatchOnMetadata="Slot;Locale" MatchOnMetadataOptions="PathLike" />
+    <SelectedAsset Include="@(Overlay)" />
 </ItemGroup>
 ```
 
-MSBuild's property and import pass opens `compact.props` at the point of the import. The subsequent item-definition pass sees `canonical`. The items pass sees the extension set by the import and applies the final dialect to base rows. The overlay overrides that default. Move the `canonical` assignment above the import and the evaluated project loads a different props file, which can select a different extension and thus a different input set. `Choose` selects its branch during the property pass, even for an `ItemGroup` expanded later. Global `-p:Dialect=strict` normally supersedes both assignments. `TreatAsLocalProperty` permits local reassignment from its declaration onward while child requests still inherit the original global value unless an edge changes it. `UsingTask` and target registration follow item evaluation. [Evaluation order](https://learn.microsoft.com/en-us/visualstudio/msbuild/build-process-overview), [local properties](https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-properties#local-properties).
+- Import reads `compact`, the value above it. Item definitions read `canonical`, the last one, as they evaluate after every property
+- Base rows take `canonical` from the definition, and brand rows state their own dialect over it
+- Moving the second `Dialect` above the import loads another props file, and with it another extension and other inputs
+- Global properties win over both assignments, so `-p:Dialect=strict` changes the import and the rows together
+- `Choose` picks its branch in the property pass, even around an `ItemGroup`
+- Paths of `Import` and `UsingTask` resolve beside the file stating them, and item globs from the project
+- `$(MSBuildThisFileDirectory)` roots a file that sits beside an import
+- Targets named again in a later file replace the earlier one whole. Give added work a target of its own
 
-Moving the fragment to an imported file moves ownership of its relative `Import Project` and `UsingTask AssemblyFile` paths to that file. The asset globs remain relative to the consuming project. `$(MSBuildThisFileDirectory)` roots an adjacent resource used as a task argument and `%(DefiningProjectFullPath)` traces the item declaration. `Project Sdk` inserts `Sdk.props` above and `Sdk.targets` below the project body. Use explicit SDK imports for work that must follow the bottom import, such as appending to an SDK-owned `*DependsOn` property after its default is set. The last target definition wins. A named hook gives a separate target its own lifecycle. Each `Directory.Build.props` and `Directory.Build.targets` search starts from the consuming project and picks the nearest matching file. A nested file can import its parent. [SDK imports](https://learn.microsoft.com/en-us/visualstudio/msbuild/how-to-use-project-sdk), [directory imports](https://learn.microsoft.com/en-us/visualstudio/msbuild/customize-by-directory), [well-known metadata](https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-well-known-item-metadata).
-
-Missing properties expand to empty strings. Quote operands in `Condition`. Version relations there follow `System.Version`. `$([MSBuild]::VersionEquals('1.2', '1.2.0-preview'))` accepts omitted zero components and ignores prerelease suffixes. A condition comparing SDK maturity needs a separate channel policy. Property functions can chain through a typed intermediate before final expansion. `NormalizePath` canonicalizes a path lexically. `NormalizeDirectory` also supplies the trailing separator used in `StagePath`. Framework compatibility has a dedicated relation in `[MSBuild]::IsTargetFrameworkCompatible`. [Condition grammar](https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-conditions), [property functions](https://learn.microsoft.com/en-us/visualstudio/msbuild/property-functions).
+[Evaluation order](https://learn.microsoft.com/en-us/visualstudio/msbuild/build-process-overview) · [Imports by directory](https://learn.microsoft.com/en-us/visualstudio/msbuild/customize-by-directory)
 
 ## [02]-[ITEM_IDENTITY]
 
-`Update="@(SelectedAsset)"` is a self-reference. [The evaluator](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Build/Evaluation/LazyItemEvaluator.UpdateOperation.cs#L95-L106) decorates every existing row without a per-item membership search. `%(RecursiveDir)` gives the path beneath each glob root and `%(Filename)` gives the locale. A brand `dark/logo/fr-CA.schema` replaces the base row with that slot and locale. Base `dark/logo/ja-JP.schema` survives. Match on slot alone and both base locales disappear. The removal subtracts all rows with a matching pair and the final inclusion restores the overlay rows. Same-layer duplicates survive this operation as a group. The example assumes one file per normalized slot and locale within each tree, including spelling variants. `PathLike` normalizes slash orientation, relative paths and lexical segments in both key components. It can equate `dark/./logo/` with `dark/logo/`. Use `CaseSensitive` when the input already has canonical spelling and the package namespace compares exact names. [Metadata matching](https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-items#matchonmetadata-attribute).
+Items are rows with a path and metadata, and most losses come from matching or copying the path alone:
+- `Update="@(SelectedAsset)"` reads each row's own metadata, `%(RecursiveDir)` being the folder below the glob that found it
+- Removal matches `Slot` and `Locale` together. Brand `dark/logo/fr-CA` replaces the base row of that pair, and base `dark/logo/ja-JP` stays
+- `PathLike` treats `dark/./logo/` and `dark/logo/` as one key, and `CaseSensitive` compares exact names
+- `Exclude` narrows one `Include`, and `Remove` drops rows any earlier line added
+- Transforms keep metadata and change identity, so `%(FullPath)` follows the new path while `Slot` stays
+- `DistinctWithCase` keeps the first of equal paths and drops the metadata of the rest
+- Lists joined into a property lose their rows, and a `;` inside a file name then splits it. `%3B` survives while the list stays items
 
-`Include` with `Exclude` filters one addition. `Remove` acts on rows already included. `WithMetadataValue`, `WithoutMetadataValue` and `HasMetadata` preserve whole rows. A transform can replace `%(Identity)` and recalculate `%(FullPath)` while carrying the original slot as custom metadata. `DistinctWithCase` collapses equal specifications, which can discard different metadata on otherwise equal rows. In targets, `KeepMetadata`, `RemoveMetadata` and `KeepDuplicates` govern copies. For a literal filename such as `legal;terms/fr-CA.schema`, a direct item vector preserves one specification and its metadata. An escaped percent sequence `%3B` survives item-list splitting. Flattening with a custom separator or through a string property loses the item objects, and unescaping before a new split turns that semicolon into a delimiter. `ITaskItem2` exposes `EvaluatedIncludeEscaped` and `GetMetadataValueEscaped`. `SetMetadataValueLiteral` accepts an unescaped metadata value. [Item functions](https://learn.microsoft.com/en-us/visualstudio/msbuild/item-functions), [transforms](https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-transforms), [escaping](https://learn.microsoft.com/en-us/visualstudio/msbuild/how-to-escape-special-characters-in-msbuild).
+[Metadata matching](https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-items#matchonmetadata-attribute) · [Item functions](https://learn.microsoft.com/en-us/visualstudio/msbuild/item-functions)
 
 ## [03]-[BATCHING]
 
-`ReadCatalog` and `WriteCatalogIndex` are custom task contracts defined below. `Copy` is built in.
-
 ```xml
-<UsingTask TaskName="ReadCatalog" AssemblyFile="tools/Catalog.Tasks.dll" />
-<UsingTask TaskName="WriteCatalogIndex" AssemblyFile="tools/Catalog.Tasks.dll" />
-
 <Target Name="StageCatalog" Inputs="@(SelectedAsset)" Outputs="@(SelectedAsset->'%(StagePath)')">
-  <Copy SourceFiles="@(SelectedAsset)" DestinationFiles="@(SelectedAsset->'%(StagePath)')">
-    <Output TaskParameter="DestinationFiles" ItemName="StagedAsset" />
-  </Copy>
+    <Copy SourceFiles="@(SelectedAsset)" DestinationFiles="@(SelectedAsset->'%(StagePath)')">
+        <Output TaskParameter="DestinationFiles" ItemName="StagedAsset" />
+    </Copy>
 </Target>
 
-<Target Name="WriteCatalogIndexes" DependsOnTargets="StageCatalog"
-        Condition="'@(SelectedAsset)' != ''" Outputs="%(StagedAsset.IndexPath)">
-  <ReadCatalog Files="@(StagedAsset)" Dialect="%(StagedAsset.Dialect)">
-    <Output TaskParameter="Rows" ItemName="CatalogRow" />
-  </ReadCatalog>
-  <WriteCatalogIndex Rows="@(CatalogRow)" File="%(StagedAsset.IndexPath)"
-                     Locale="%(StagedAsset.Locale)">
-    <Output TaskParameter="Index" ItemName="CatalogIndex" />
-  </WriteCatalogIndex>
+<Target Name="WriteIndexes" DependsOnTargets="StageCatalog" Condition="'@(SelectedAsset)' != ''" Outputs="%(StagedAsset.IndexPath)">
+    <WriteLinesToFile File="%(StagedAsset.IndexPath)" Lines="@(StagedAsset->'%(Slot)%(Dialect)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+        <CatalogIndex Include="%(StagedAsset.IndexPath)" />
+    </ItemGroup>
 </Target>
 
-<Target Name="IndexCatalog" DependsOnTargets="WriteCatalogIndexes" Returns="@(CatalogIndex)" />
+<Target Name="IndexCatalog" DependsOnTargets="WriteIndexes" Returns="@(CatalogIndex)" />
 ```
 
-MSBuild pairs each `SelectedAsset` input with the output of its transform. A transform on the input side instead contributes discrete inputs. A discrete input beside the correlated vector can invalidate every pair when it changes. A discrete output, such as an archive, compares against the full input set. A flattened path list loses that correspondence even when it names the same files. Suppose branded `dark/logo/fr-CA.schema` is stale and base `light/logo/fr-CA.schema` and `dark/logo/ja-JP.schema` are fresh. MSBuild infers both base destinations and invokes `Copy` with the single branded row. The `Output` element reads the explicitly supplied `DestinationFiles` parameter in either path and retains the projected metadata. `CopiedFiles` comes from task execution. Binding that instead would return just the branded row in this mixed run and lose both fresh rows from the index. Both subsets contribute items and consumers that need a canonical order sort by their semantic keys. Empty declared input or output sets can skip the body and inference altogether. [Dependency analysis](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Build/BackEnd/Components/RequestBuilder/TargetUpToDateChecker.cs#L142-L241), [task output inference](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Build/BackEnd/Components/RequestBuilder/TaskBuilder.cs#L1262-L1291).
+- Transform of the inputs as `Outputs` pairs each file with its own result, so one changed source copies one file
+- Plain paths beside the transform in `Inputs` (a script, a tool) rerun every pair once they change
+- `DestinationFiles` returns every row, copied or current. `CopiedFiles` lists what the task copied, and the index would lose the rest
+- `%(StagedAsset.IndexPath)` in `Outputs` runs the target once per locale, each run seeing the rows of its bucket
+- `%()` inside a transform reads each row and starts no batch
+- Metadata named on a task splits that task alone. Named on the target, `Dialect` would write one index from 2 batches, the second over the first
+- Buckets start from the same properties and hand on items when the target ends, so `IndexCatalog` returns all of them once
+- Empty item lists skip the body and return nothing, so the index target states its own condition
 
-`WriteCatalogIndexes` partitions `StagedAsset` by the scalar `IndexPath` in `Outputs`. With no `Inputs` it runs each reached bucket. The French bucket receives the compact brand row and canonical base row. `ReadCatalog` runs once for each dialect, then the French index writer receives the merged `CatalogRow` items. Target buckets start from independent scopes, so the Japanese bucket runs one canonical decode and writes from that result alone. Property assignments in each bucket start with the same incoming value. `%(StagedAsset.Dialect)` on `ReadCatalog` partitions that task alone. Putting it on the target as well would split the French writer into competing batches for the same file. Metadata inside a transform simply projects across the existing vector. `IndexCatalog` collects the union once after the target scopes merge. [Batching](https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-batching), [batched target execution and return collection](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Build/BackEnd/Components/RequestBuilder/TargetEntry.cs#L450-L681).
+Deleting the brand file brings the base row back. Its stage path differs, so no newer stage file hides it. Files staged for rows that no longer exist stay on disk, and the returned items leave them out, so package the items and never the folder.
 
-Deleting the brand file exposes the base source. Its stage path contains `Assets`, so a newer file under the brand stage path cannot satisfy the base pair. MSBuild copies the base source or reuses its own fresh stage file. The locale index is rewritten from current rows. When the last source of a locale disappears, old stage files and the old index can remain on disk. The locale contributes no index item. A package built from the current return set drops the old member. An integrated SDK build can record writes in `FileWrites` for clean accounting. A design that reuses one staging destination across producers instead needs a durable source-to-destination mapping to invalidate a changed winner. Timestamp comparison is over current input membership. [Incremental builds](https://learn.microsoft.com/en-us/visualstudio/msbuild/incremental-builds), [common cleanup targets](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Tasks/Microsoft.Common.CurrentVersion.targets).
+[Batching](https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-batching) · [Incremental builds](https://learn.microsoft.com/en-us/visualstudio/msbuild/incremental-builds)
 
-## [04]-[SCHEDULING]
-
-MSBuild visits collected `InitialTargets`, then explicit, default or first-declared entry targets. For a reached target the order is `Condition`, `DependsOnTargets`, `BeforeTargets`, dependency analysis, execution or inference, then `AfterTargets`. A false condition suppresses the dependencies and body. Attached hooks can still run and own their applicability conditions. A later request can reconsider a condition-skipped target. Scalar metadata is available for target batching in `Inputs`, `Outputs` and `Returns`. Target conditions reject it outside transforms. A shared hook runs once. A hook shared by both producers can run after the first finishes and before the second starts. A join that needs both results must depend on both producers. `DependsOnTargets` communicates through shared project state, whereas `CallTarget` exposes a separate scope through `TargetOutputs`. [Target order](https://learn.microsoft.com/en-us/visualstudio/msbuild/target-build-order), [CallTarget](https://learn.microsoft.com/en-us/visualstudio/msbuild/calltarget-task).
-
-Explicit `Returns` separates caller-facing items from files used for scheduling. A target with omitted `Returns` falls back to `Outputs` only in a declaring file with no `Returns` attributes. `Returns=""` specifies an empty result and `KeepDuplicateOutputs` preserves multiplicity. `AfterTargets` can change subsequent project state after the original target captures its result. A failing decoder normally stops its target and permits final `OnError` dispatch. `ErrorAndContinue` keeps errors while `WarnAndContinue` converts them to warnings. Both policies continue execution. Earlier file writes persist through failure. The index writer replaces each completed artifact, and the parent packages results of successful requests. [Target attributes](https://learn.microsoft.com/en-us/visualstudio/msbuild/target-element-msbuild), [task error policy](https://learn.microsoft.com/en-us/visualstudio/msbuild/how-to-ignore-errors-in-tasks).
-
-## [05]-[PROJECT_GRAPH]
-
-Parent projects declare the targets to run on their project references. The graph marker and runtime task read the same edge metadata.
+## [04]-[PROJECT_GRAPH]
 
 ```xml
 <ItemGroup>
-  <CatalogEdition Include="standard;extended;standard"
-                  Edition="%(Identity)" AdditionalProperties="Edition=%(Identity)" />
-  <ProjectReference Include="@(CatalogEdition->'Catalog.csproj')" Targets="IndexCatalog" />
-  <ProjectReferenceTargets Include="CollectCatalogs"
-                           Targets=".projectReferenceTargetsOrDefaultTargets" />
+    <CatalogEdition Include="standard;extended;standard" AdditionalProperties="Edition=%(Identity)" />
+    <ProjectReference Include="@(CatalogEdition->'Catalog.proj')" Targets="IndexCatalog" />
+    <ProjectReferenceTargets Include="CollectCatalogs" Targets=".projectReferenceTargetsOrDefaultTargets" />
 </ItemGroup>
 
 <Target Name="CollectCatalogs" Returns="@(CollectedIndex->DistinctWithCase())">
-  <MSBuild Projects="@(ProjectReference)" Targets="%(ProjectReference.Targets)" BuildInParallel="true">
-    <Output TaskParameter="TargetOutputs" ItemName="CollectedIndex" />
-  </MSBuild>
+    <MSBuild Projects="@(ProjectReference)" Targets="%(ProjectReference.Targets)" BuildInParallel="true">
+        <Output TaskParameter="TargetOutputs" ItemName="CollectedIndex" />
+    </MSBuild>
 </Target>
 ```
 
-This [item transform](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Build/Evaluation/Expander.ItemExpander.cs#L396-L440) maps each specification to the same project path and carries each original edition as metadata. Deduplicating here would erase a build. The path, tools version and global-property map determine configuration identity. With all other globals equal, the parent schedules `IndexCatalog` on a node per distinct configuration. The repeated `standard` request reuses its configuration and target results. The return projection collapses identical paths. Output items receive project-reference metadata, so the parent can use `Edition` and the returned `Locale` for package entry names. `CatalogStore` already partitions their physical stage and index paths. Requests `Build` and `AddCatalogSources;Build` on the same configuration can both observe the first completed `Build`. Put source production on a dependency of compilation to make it part of every request for those bytes. [Static graph](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/documentation/specs/static-graph.md), [target crosstalk](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/documentation/Multi-request-Target-Crosstalk.md), [result metadata](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Tasks/MSBuild.cs#L600-L655).
+- Path and global properties identify a project, so `standard` twice is one build, and `extended` is another that writes to its own folder
+- `AdditionalProperties` adds to the caller's global properties, `Properties` replaces them, and `RemoveProperties` drops one
+- Items keep the metadata of their reference, so the caller reads `Edition` beside each returned path
+- `Targets` holds one list for every edge, so `BuildInParallel` starts them together. Naming `%(Edition)` on the task would split the call
+- `-graphBuild` reads `ProjectReferenceTargets` for what each edge runs, and `-isolateProjects` fails a request no row states
+- Targets run once per project instance, so a later `Prepare;Build` reuses the first `Build`. Make preparation a dependency of its reader
+- Settings that change generated code need their own intermediate folder, and ones that change packages their own `MSBuildProjectExtensionsPath`
 
-`-graphBuild` propagates requested targets through evaluated edges before execution. The graph can schedule a conservative superset of child targets, while the task call still selects what results the parent requests. Target dependencies govern ordering between independent propagated requests. `.projectReferenceTargetsOrDefaultTargets` reads edge `Targets` with a fallback to child defaults. `.default` selects child defaults directly and `OuterBuild="true"` supplies an outer-target mapping. Multi-targeting adds an outer instance and one inner instance per `InnerBuildPropertyValues` value of `InnerBuildProperty`. The SDK uses `TargetFrameworks` and `TargetFramework`. When an outer-expanded edge reaches a directly referenced inner node, the graph retains direct edge metadata and merges target requirements. An unnecessary explicit TFM on a single-target project can create another configuration with the same artifact paths. `GetTargetFrameworks` also publishes `HasSingleTargetFramework` and `IsRidAgnostic`. The common targets use `GetReferenceNearestTargetFrameworkTask` during framework negotiation and `ResolveProjectReferences` to obtain outputs. Edge metadata such as `SetConfiguration`, `SetPlatform` and `SetTargetFramework` can change the child's global map. `ReferenceOutputAssembly="false"` separates building the reference from compiler inclusion, and `OutputItemType="Analyzer"` routes applicable reference outputs to the analyzer list. [Reference protocol](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/documentation/ProjectReference-Protocol.md), [edge target expansion](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Build/Graph/ProjectGraph.cs#L906-L934), [direct and outer edge merge](https://github.com/dotnet/msbuild/pull/14395).
+[Static graph](https://github.com/dotnet/msbuild/blob/main/documentation/specs/static-graph.md) · [Reference protocol](https://github.com/dotnet/msbuild/blob/main/documentation/ProjectReference-Protocol.md)
 
-Item `Properties` replaces the task-level map, `AdditionalProperties` overlays individual values, and `RemoveProperties` or protocol-level `GlobalPropertiesToRemove` drops inherited dimensions. The scalar `Targets` argument batches by target list. Both editions have the same list, so `BuildInParallel` submits their requests together. A scalar reference to `%(ProjectReference.Edition)` would split that submission. `-maxCpuCount` caps available nodes. In a nonisolated build, unmapped runtime requests can be scheduled just in time. `-isolateProjects` requires matching cross-project results in strict mode. `-inputResultsCaches` and `-outputResultsCache` carry records with returned paths and metadata. An index result can report success and still point to a missing file at packaging time. Artifact restoration belongs to the build orchestrator or a `ProjectCachePluginBase` that returns results or proxy targets. [MSBuild task](https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-task), [isolation and result caches](https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-command-line-reference), [cache plugin protocol](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/documentation/specs/project-cache.md).
+## [05]-[TASKS]
 
-## [06]-[TYPED_TASKS]
+- Built-in tasks and property functions come before an inline task, and an inline task before a compiled one
+- Inline tasks compile once per project run through `RoslynCodeTaskFactory`, with typed parameters and `Output`
+- Task parameters accept `AbsolutePath`, `FileInfo`, and `ITaskItem<T>`, resolved against the project
+- Under `-mt` projects share a process. Tasks that read the working directory or environment take both from `IMultiThreadableTask`
+- `[MSBuildMultiThreadableTask]` states a task is safe to share, and one without it runs in a process of its own
+- Outputs a skipped target must still return come from declared parameters. Values a task computes need the task to run, or a file that holds them
 
-`ReadCatalog` binds `Files` as `ITaskItem<FileInfo>[]` and `Dialect` as a required scalar. For each rooted `ITaskItem<FileInfo>.Value`, it parses the file once with that dialect and emits `ITaskItem[]` rows with the decoded key and value plus the source `Slot` and `Locale`. `WriteCatalogIndex` consumes these items and writes a deterministically ordered JSON index, preserving its timestamp when bytes are equal. Its `Index` output carries an absolute artifact path and `Locale` even for an empty decoded schema. Keep `ReadCatalog` reachable on every index run, or persist its rows and supply a reader. Declared input-to-output bindings such as `Copy.DestinationFiles` are replayable during inference. Parsed rows require execution or durable data. `AbsolutePath`, `FileInfo`, `DirectoryInfo` and `ITaskItem<T>` provide typed binding against the task environment. `AbsolutePath.GetCanonicalForm()` eliminates lexical segments, while file identity can depend on links or filesystem rules. [Typed parameters](https://github.com/dotnet/core/blob/main/release-notes/11.0/preview/preview7/msbuild.md#typed-task-parameters-absolutepath-fileinfo-directoryinfo-itaskitemt), [parameter conversion](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Build/BackEnd/TaskExecutionHost/TaskExecutionHost.cs#L978-L1054).
+[Thread-safe tasks](https://github.com/dotnet/msbuild/blob/main/documentation/specs/multithreading/thread-safe-tasks.md) · [Task parameters](https://github.com/dotnet/core/blob/main/release-notes/11.0/preview/preview7/msbuild.md)
 
-Tasks implement `ITask.Execute()` and receive `BuildEngine` and `HostObject` separately from public parameter properties. `[Required]` participates in input binding and `[Output]` makes a property readable by an XML `Output`. `ItemName` retains item metadata, while `PropertyName` collects text. The first applicable `UsingTask` wins, subject to one `Override="true"` per task name. `Runtime` and `Architecture` select a host independently of the consumer's TFM. Framework MSBuild can use a .NET task host through `Runtime="NET"` with `TaskFactory="TaskHostFactory"`. Supported cross-runtime parameter shapes can cross the worker boundary for final conversion in that host. [Task registration](https://learn.microsoft.com/en-us/visualstudio/msbuild/usingtask-element-msbuild), [cross-runtime dispatch](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-10/sdk#use-net-msbuild-tasks-with-net-framework-msbuild), [parameter transport](https://github.com/dotnet/msbuild/pull/14913).
+## [06]-[COMPILER_INPUTS]
 
-With `-mt`, project nodes can share a process. A decoder that receives rooted files and avoids ambient process state can opt into matching in-process routing with `[MSBuildMultiThreadableTask]`. An unannotated decoder uses an isolated task host. `IMultiThreadableTask` receives `TaskEnvironment` for relative paths, task-local environment variables and `ProcessStartInfo` construction. An eligible public constructor can receive it during initialization. A Roslyn inline task with `Code Type="Class"` can declare the routing attribute. Generated `Fragment` and `Method` classes use isolated hosting. A reusable immutable parser table can live in `IBuildEngine4` registered objects, keyed by dialect and grammar revision. Build lifetime and AppDomain lifetime differ, and in-process thread nodes can share a registration. Separate host processes have separate registrations and a missing object must be reconstructible. [Thread-safe tasks](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/documentation/specs/multithreading/thread-safe-tasks.md), [registered objects](https://learn.microsoft.com/en-us/dotnet/api/microsoft.build.framework.ibuildengine4.registertaskobject).
+- `CompilerVisibleProperty` and `CompilerVisibleItemMetadata` rows name what a generator reads from the build
+- Metadata of an `AdditionalFiles` row reaches the generator under that file, so one file can state its own dialect
+- Files a target generates join `Compile` or `AdditionalFiles` before `CoreCompile` reads them, in editor builds too
+- `-getItem:SelectedAsset` and `-getProperty:CatalogStore` print evaluated values, and `-getTargetResult:IndexCatalog` runs the target first
 
-Trimmed and Native AOT hosts can register their SDK resolver with `SdkResolver.Register`, give `ReadCatalog` a type or factory through `Task.RegisterTask`, and root needed parameter shapes through `TaskItem.RegisterTaskParameterValueType<T>` or `RegisterTaskParameterItemType<T>`. A registered name takes precedence over XML task lookup, bypassing runtime and architecture selection for that task. The factory supplies construction directly. Reflection-based parameter access can still require preserving public properties. [Resolver registration](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/documentation/specs/sdk-resolver-host-registration-api.md), [task registration](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/documentation/specs/task-class-registration-api.md), [parameter registration](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/documentation/specs/task-parameter-type-registration-api.md).
-
-## [07]-[COMPILER_AND_PACKAGES]
-
-```xml
-<ItemGroup>
-  <AdditionalFiles Include="@(SelectedAsset)" />
-  <CatalogField Include="Dialect;Slot;Locale" MetadataName="%(Identity)" />
-  <CompilerVisibleItemMetadata Include="@(CatalogField->'AdditionalFiles')" />
-</ItemGroup>
-```
-
-This transform preserves all metadata requests for the same item specification. Roslyn emits their values under per-file keys such as `build_metadata.AdditionalFiles.Dialect`. `CompilerVisibleProperty` similarly publishes global `build_property.*` keys. The generator can tokenize each `AdditionalText` before combining with `AnalyzerConfigOptionsProvider`. Dialect-sensitive parsing belongs after binding the option. The provider combines again for all candidate files when options change. Project each file's options to an equatable value, including its slot and locale, before dialect-sensitive work. Compare token sequences structurally and include file identity wherever diagnostics or generated hint names depend on it. Equal per-file values then prevent downstream parsing when another file's options change. `Collect()` belongs after semantic projection for a genuine cross-file operation. Putting it before parsing invalidates the aggregate on a one-file edit. Keep analyzer runtime dependencies beside the analyzer and establish produced compiler inputs before compiler argument capture in build and design-time contexts. [Compiler metadata transport](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/roslyn/src/Compilers/Core/MSBuildTask/Microsoft.Managed.Core.targets#L151-L205), [incremental generator stages and equality](https://github.com/dotnet/roslyn/blob/main/docs/features/incremental-generators.md).
-
-Restore writes `project.assets.json` and generated NuGet imports for later evaluation. Packages whose props or targets participate in selection must enter the restore graph before those imports exist. `-restore` runs restore under a separate evaluation before the requested build and `-restoreProperty` supplies its property map in place of `-property`. `RestoreUseStaticGraphEvaluation` opts into static graph discovery. The [solution wrapper](https://learn.microsoft.com/en-us/visualstudio/msbuild/customize-solution-build) reads `Directory.Solution.props` independently of the `Directory.Build.props` each member project reads. The nearest `Directory.Packages.props` supplies central `PackageVersion` items. An enabled `VersionOverride` changes one reference. `IncludeAssets` and `ExcludeAssets` govern local consumption, while `PrivateAssets` governs propagation. Analyzer assets can run privately. Package imports can target ordinary builds (`build/`), outer builds (`buildMultiTargeting/`) and transitive consumers (`buildTransitive/`). [Restore targets](https://learn.microsoft.com/en-us/nuget/reference/msbuild-targets#restore-target), [central package management](https://learn.microsoft.com/en-us/nuget/consume-packages/central-package-management), [asset flow](https://learn.microsoft.com/en-us/nuget/consume-packages/package-references-in-project-files), [package imports](https://learn.microsoft.com/en-us/nuget/concepts/msbuild-props-and-targets).
-
-When a global dimension changes generated compilation inputs, partition compiler intermediates and output. When it changes the restored dependency graph, partition `MSBuildProjectExtensionsPath` before generated imports are resolved. `UseArtifactsOutput` derives paths from `ArtifactsProjectName` and `ArtifactsPivots`, with default pivots based on configuration and applicable TFM and RID. An explicit pivot replaces that derivation. A publish path changes publish ownership alone. [Artifacts layout](https://learn.microsoft.com/en-us/dotnet/core/sdk/artifacts-output), [SDK path derivation](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/sdk/src/Tasks/Microsoft.NET.Build.Tasks/targets/Microsoft.NET.DefaultOutputPaths.targets).
-
-SDK pack can consume the current index set through `TargetsForTfmSpecificContentInPackage`, using `TfmSpecificPackageFile` and its `PackagePath` metadata. `TargetsForTfmSpecificBuildOutput` supplies `BuildOutputInPackage` for framework build outputs. Publish instead resolves deployment files and projects `ResolvedFileToPublish.RelativePath`, where collisions surface. `CopyToOutputDirectory` and `CopyToPublishDirectory` control separate sets. `PreserveNewest` can keep a locally modified newer destination. `IfDifferent` can replace it. `ExcludeFromSingleFile` preserves a loose file within a single-file deployment. Restore can select `ref/<tfm>` for compiler references and `lib/<tfm>` or `runtimes/<rid>` for managed or native runtime files. ReadyToRun retains managed fallback. Trimming and Native AOT depend on explicit reachability, such as a generated registry for a finite catalog. [Pack extension points](https://learn.microsoft.com/en-us/nuget/reference/msbuild-targets#advanced-extension-points-to-create-customized-package), [publish item metadata](https://learn.microsoft.com/en-us/dotnet/core/project-sdk/msbuild-props), [ReadyToRun](https://learn.microsoft.com/en-us/dotnet/core/deploying/ready-to-run), [Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
-
-## [08]-[DAILY_ENGINE]
-
-Microsoft's December 18, 2026 daily SDK `12.0.100-alpha.1.26618.118` identifies integrated revision `3a82b491c58a`, which has an MSBuild version prefix of `18.15.0`. MSBuild `18.13.1` is a separate December 10 tagged release with inner-build edge merging, cross-runtime parameter binding and logger-scoped binlog filtering. `global.json` SDK selection uses `allowPrerelease` and `rollForward`. The value `disable` requires an exact SDK and `latestFeature` allows higher feature bands in the same major and minor. The CLI starts its search at the working directory. The project SDK resolver starts from the solution or project directory where available. `msbuild-sdks` or an SDK version on the declaration separately determines NuGet-resolved SDK imports. [Daily SDK manifest](https://ci.dot.net/public/Sdk/12.0.100-alpha.1.26618.118/productCommit-linux-x64.json), [engine prefix](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/eng/Versions.props), [tagged release](https://github.com/dotnet/msbuild/releases/tag/v18.13.1), [SDK version resolution](https://learn.microsoft.com/en-us/dotnet/core/tools/global-json).
-
-`ProjectRootElement` represents editable XML and `Project` its evaluated design-time model. `ProjectInstance` supplies execution state to `BuildManager` through `BuildRequestData`. Graph execution uses `ProjectGraph` and `GraphBuildRequestData`. With a read-only instance, `ProjectOptions.EvaluationStage` can stop after properties, item definitions, items or task registration. Access to later stages throws. Under wave 18.10, `-getProperty` and `-getItem` without a target use partial evaluation, so reading `SelectedAsset` observes the overlay result without decoding a schema. `-getTargetResult:IndexCatalog` executes the target and queries in that invocation observe resulting state. `-preprocess` shows import order and `-profileEvaluation` attributes time to evaluated elements. [Partial evaluation entry point](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/MSBuild/XMake.cs#L1157-L1194), [command-line reference](https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-command-line-reference).
-
-This SDK exposes `-precompute` through the experimental `BuildParameters.Precompute`. The proposed phase grammar retains `UsingTask DefaultPhase` and per-operation `MSBuildPhase="Compute"` on task invocations and in-target item and property declarations. The graph-construction draft classifies tasks without loading their assemblies. In the compute-phase draft, a target cannot batch on `StagedAsset` if its producing operation is deferred to compute. The number of target nodes must be known while constructing the graph, and that dependency produces `MSBPC0007`. Derive the stage paths and index buckets from evaluated `SelectedAsset` before deferral. The decoder can then consume those paths in compute with a dependency on copying their bytes. Parsed rows remain compute data for the downstream writer. These proposals describe separate work beyond the switch in the daily. [Experimental API](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/src/Build/BackEnd/BuildManager/BuildParameters.cs#L592-L604), [phase grammar](https://github.com/dotnet/msbuild/pull/15768), [deferred values](https://github.com/dotnet/msbuild/pull/15834), [graph construction](https://github.com/dotnet/msbuild/pull/15893).
-
-Wave 18.15 routes `Exists()`, `@(Item->Exists())` and selected file functions through the evaluation context filesystem. A shared context from `EvaluationContext.Create` can retain a negative lookup after `WriteCatalogIndex` creates that file. Evaluate against a fresh context when observing new filesystem state. Under `-mt`, current-directory-dependent property functions root relative paths in the project's thread working directory. `MSBUILDDISABLEFEATURESFROMVERSION` disables retained behaviors from the indicated wave onward and is read once per process. [Wave behavior and cache lifetime](https://github.com/dotnet/dotnet/blob/3a82b491c58a94aa5d40387b47f3256d24f0f79d/src/msbuild/documentation/wiki/ChangeWaves.md#1815).
-
-`'-bl:catalog.binlog;Exclude=Message;ProjectImports=None'` excludes message records and separately omits imported file contents. Lifecycle records have protection and evaluation start and finish are filtered as a pair. Logger exclusions apply to the named logger during live capture or replay. `BinaryLogReplayEventSource.EventFilter` acts upstream on the stream supplied to every subscriber. [Binary-log filtering](https://github.com/dotnet/msbuild/pull/14693).
+[Command line](https://learn.microsoft.com/en-us/visualstudio/msbuild/msbuild-command-line-reference)

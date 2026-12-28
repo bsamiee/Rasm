@@ -4,6 +4,8 @@ use indexmap::IndexMap;
 use lopdf::{Dictionary, Object, ObjectId, Stream};
 use smallvec::SmallVec;
 
+use crate::PdfError;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 pub(crate) struct Relocation(IndexMap<ObjectId, ObjectId>);
@@ -41,6 +43,36 @@ impl Relocation {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#[stacksafe::stacksafe]
+pub(crate) fn changed(object: &Object, edit: &mut impl FnMut(&Dictionary) -> Result<Option<Dictionary>, PdfError>) -> Result<Option<Object>, PdfError> {
+    let mut dictionary = |fields: &Dictionary| {
+        match edit(fields)? {
+            Some(replacement) => Ok::<_, PdfError>(Some(replacement)),
+            None => {
+                let mut replacement = None;
+                fields.iter().try_for_each(|(key, item)| {
+                    changed(item, edit)?.into_iter().for_each(|value| replacement.get_or_insert_with(|| fields.clone()).set(key.as_slice(), value));
+                    Ok::<_, PdfError>(())
+                })?;
+                Ok(replacement)
+            }
+        }
+    };
+    match object {
+        Object::Dictionary(fields) => Ok(dictionary(fields)?.map(Object::Dictionary)),
+        Object::Stream(stream) => Ok(dictionary(&stream.dict)?.map(|dict| Object::Stream(Stream { dict, ..stream.clone() }))),
+        Object::Array(items) => {
+            let mut replacement = None;
+            items.iter().enumerate().try_for_each(|(position, item)| {
+                changed(item, edit)?.into_iter().for_each(|value| replacement.get_or_insert_with(|| items.clone())[position] = value);
+                Ok::<_, PdfError>(())
+            })?;
+            Ok(replacement.map(Object::Array))
+        }
+        _ => Ok(None),
+    }
+}
 
 pub(crate) fn reachable<'held>(
     source: &'held lopdf::Document,

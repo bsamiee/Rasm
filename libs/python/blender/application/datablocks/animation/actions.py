@@ -5,7 +5,7 @@ from contextlib import ExitStack
 import bpy
 from bpy_extras import anim_utils
 
-from rasm.datablocks.rna.paths import struct_at
+from rasm.datablocks.rna.structs import struct_at
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

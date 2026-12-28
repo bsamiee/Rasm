@@ -23,7 +23,7 @@ from rasm.render_jobs.queues.inventory import RenderQueue
 from rasm.render_jobs.queues.progress import Progress
 from rasm.render_jobs.workers.commands import HostCommands, RunCommand
 from rasm.render_jobs.workers.processes import terminate_child
-from rasm.render_jobs.workers.supervision import LocalMachine, Run
+from rasm.render_jobs.workers.supervision import Machine, Run
 from rasm.render_sessions.queues.plans import RenderScope
 from rasm.testing.outcomes import settled
 
@@ -47,7 +47,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     camera_scene: bpy.types.Scene,
     motion_scene: tuple[bpy.types.Object, Mapping[int, tuple[int, int, float]]],
     blender_artifacts: Path,
-    prepare_queue: Callable[[Path, RenderScope, LocalMachine], tuple[RenderQueue, Run, HostCommands]],
+    prepare_queue: Callable[[Path, RenderScope, Machine], tuple[RenderQueue, Run, HostCommands]],
 ) -> None:
     """Dispatches a sparse temporal queue, cancels after job 0, corrupts two raw receipts, resumes with auto-repair, and verifies witness pixels."""
     layer = bpy.context.view_layer
@@ -55,8 +55,8 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     ending = installed(Progress.__module__).Ending
     scope = RenderScope.LAYER
     request = installed.symbol(Request).STOP
-    command_kind = RunCommand.RENDER
-    machine = installed.symbol(LocalMachine)(retries=0)
+    command_kind = RunCommand.WORK
+    machine = installed.symbol(Machine)(retries=0)
 
     _, samples = motion_scene
     frames = range(min(samples), max(samples) + 1, 2)

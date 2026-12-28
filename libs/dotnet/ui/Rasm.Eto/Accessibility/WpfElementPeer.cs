@@ -3,15 +3,15 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
+using Rasm.Editing;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Eto.Accessibility;
@@ -28,7 +28,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
     private Option<AccessibilityNode> Current => _surface.Current(path, this);
     internal AccessibilityNode Node => Current.ValueUnsafe() ?? throw new ElementNotAvailableException();
 
-    internal AccessibilityText Text => new(Node, _surface.Entering);
+    internal AccessibilityText Text => Node.Text(_surface.Entering);
 
     // --- [CHANGES]
 
@@ -47,20 +47,20 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
         const AccessChangeKind ValueChange = AccessChangeKind.Value | AccessChangeKind.Text;
         const AccessChangeKind RangeChange = AccessChangeKind.Value | AccessChangeKind.Range;
-        ChangedProperty(AccessChangeKind.Label | AccessChangeKind.Value, AutomationElementIdentifiers.NameProperty, NameOf);
+        ChangedProperty(AccessChangeKind.Label | AccessChangeKind.Value, AutomationElementIdentifiers.NameProperty, held => held.Name(entering).ValueUnsafe());
         ChangedProperty(AccessChangeKind.Help, AutomationElementIdentifiers.HelpTextProperty, static held => held.Spoken.Help.ValueUnsafe());
         ChangedProperty(AccessChangeKind.Validation | AccessChangeKind.Live, AutomationElementIdentifiers.ItemStatusProperty, static held => held.Spoken.Status().ValueUnsafe());
         ChangedProperty(AccessChangeKind.Validation, AutomationElementIdentifiers.IsRequiredForFormProperty, static held => RequiredOf(held));
         if (!Node.Secret(entering) && !prior.Secret(entering)) {
             ChangedProperty(ValueChange, ValuePatternIdentifiers.ValueProperty,
-                held => new AccessibilityText(held, entering).Value(format).ValueUnsafe(),
-                held => new AccessibilityText(held, None).Value(priorFormat).ValueUnsafe());
-            ChangedProperty(RangeChange, RangeValuePatternIdentifiers.ValueProperty, static held => held.RangePattern.Map(static range => range.Value).IfNone(double.NaN));
+                held => held.Text(entering).Spoken(format).ValueUnsafe(),
+                held => held.Text().Spoken(priorFormat).ValueUnsafe());
+            ChangedProperty(RangeChange, RangeValuePatternIdentifiers.ValueProperty, static held => held.Range().Map(static range => range.Value).IfNone(double.NaN));
         }
 
         ChangedProperty(RangeChange | AccessChangeKind.Enabled, RangeValuePatternIdentifiers.IsReadOnlyProperty,
             held => held.WritableRange(entering).IsNone);
-        ChangedProperty(ValueChange | AccessChangeKind.Enabled, ValuePatternIdentifiers.IsReadOnlyProperty, held => !new AccessibilityText(held, entering).Writable);
+        ChangedProperty(ValueChange | AccessChangeKind.Enabled, ValuePatternIdentifiers.IsReadOnlyProperty, held => !held.Text(entering).Writable);
         if (Node.Role.Toggleable)
             ChangedProperty(AccessChangeKind.Value, TogglePatternIdentifiers.ToggleStateProperty, static held => Toggled(held));
         if (Node.Role.Selectable) {
@@ -158,7 +158,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     protected override AutomationPeer? GetLabeledByCore() => Node.Spoken.LabelledBy.Bind(_surface.AnyPeer).ValueUnsafe();
 
-    protected override string? GetNameCore() => NameOf(Node);
+    protected override string? GetNameCore() => Node.Name(_surface.Entering).ValueUnsafe();
 
     protected override AutomationOrientation GetOrientationCore()
         => Node.Spoken.Orientation.Map(static along => along.Map(horizontal: AutomationOrientation.Horizontal, vertical: AutomationOrientation.Vertical))
@@ -217,11 +217,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     private Option<Act> Activation => (Node.CanSelect && SelectionItem ? Seq(Act.Confirm) : Seq(Act.Press, Act.Confirm)).Find(Node.Offers);
 
-    private Option<AccessRange> Range => Node.RangeFor(_surface.Entering);
-
-    private string? NameOf(AccessibilityNode held)
-        => (held.Spoken.Label || new AccessibilityText(held, _surface.Entering).Content.Filter(_ => held.Role == AccessRole.Text || held.Role == AccessRole.Heading
-            || held.Spoken.Grid.Exists(static grid => grid.IsHeader))).ValueUnsafe();
+    private Option<AccessRange> Range => Node.Range(_surface.Entering);
 
     private static bool RequiredOf(AccessibilityNode held) => held.Spoken.Validation.Exists(static validation => validation.Required);
 
@@ -257,7 +253,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
         get {
             AccessibilityText text = Text;
             return text.Secret ? throw new InvalidOperationException(nameof(IsPasswordCore))
-                : WpfAccessibility.RequiredText(text.Value(_surface.Tree.Format).ValueUnsafe());
+                : WpfAccessibility.RequiredText(text.Spoken(_surface.Tree.Format).ValueUnsafe());
         }
     }
 
@@ -317,13 +313,8 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     private void SelectItem(SelectionChange change) {
         RequireEnabled();
-        if (!Node.CanSelect) throw new InvalidOperationException(nameof(ISelectionItemProvider));
-        AccessibilityNode owner = SelectionOwner.IfNone(static () => throw new InvalidOperationException(nameof(ISelectionItemProvider.SelectionContainer)));
-        if ((change == SelectionChange.Include && Node.Selected) || (change == SelectionChange.Exclude && !Node.Selected)) return;
-        if ((change == SelectionChange.Include && !owner.MultipleSelection && owner.SelectedCount > 0)
-            || (change == SelectionChange.Exclude && owner.SelectionRequired && owner.SelectedCount <= 1))
-            throw new InvalidOperationException(nameof(ISelectionItemProvider));
-        ignore(Send(new InputEvent.Assign(path, change)));
+        InputEvent selected = _surface.Tree.Select(path, change).IfNone(static () => throw new InvalidOperationException(nameof(ISelectionItemProvider)));
+        ignore((change != SelectionChange.Replace && Node.Selected == (change == SelectionChange.Include)) || Send(selected));
     }
 
     private bool SelectionItem => Node.Role.Selectable && (Node.CanSelect || Node.Selected) && SelectionOwner.IsSome;
@@ -365,7 +356,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
             ScrollAmount.LargeDecrement => Some(Act.PageUp),
             ScrollAmount.NoAmount => Option<Act>.None,
         };
-        ignore(action.Exists(act => Node.Perform(act, Send)));
+        ignore(action.Bind(Node.Perform).Exists(Send));
     }
 
     void IScrollProvider.SetScrollPercent(double horizontalPercent, double verticalPercent) {
@@ -462,7 +453,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     ITextRangeProvider[] ITextProvider.GetSelection() {
         AccessibilityText text = Text;
-        return text.Selectable ? [TextRange(text, text.Selection)] : [];
+        return text.Selectable ? [TextRange(text, text.SelectedRange)] : [];
     }
 
     ITextRangeProvider[] ITextProvider.GetVisibleRanges() {
@@ -483,15 +474,16 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     private WpfTextRange PointRange(Option<SKPoint> local) {
         AccessibilityText text = Text;
-        Option<TextPointHit> hit = from point in local
-                                   from geometry in text.Geometry
-                                   select geometry.HitTest(point);
+        Option<TextHit> hit = from point in local
+                              from geometry in text.Geometry
+                              from at in geometry.HitTest(point)
+                              select at;
         int offset = hit.Map(held => int.Clamp(held.Offset, 0, text.Length)).IfNone(0);
         return TextRange(text, (offset, offset), hit.Map(static held => held.Affinity));
     }
 
     private WpfTextRange TextRange(AccessibilityText text, (int Start, int End) range, Option<CaretAffinity> affinity = default)
-        => new(this, range.Start, range.End, text.Session.Map(static session => new WeakReference<TextSession>(session)), affinity || text.Affinity);
+        => new(this, range.Start, range.End, text.Session.Map(static session => new WeakReference<TextSession>(session)), affinity || text.Selection.Map(static held => held.Affinity));
 
     internal Rect ScreenedTextRect(SKRect paneRect) => _surface.Screened(paneRect);
 
@@ -533,7 +525,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
             var id when id == AutomationElementIdentifiers.AutomationIdProperty.Id && value is string expected
                 => string.Equals(child.FullPath.ToString(), expected, StringComparison.Ordinal),
             var id when id == AutomationElementIdentifiers.NameProperty.Id && value is string expected
-                => string.Equals(NameOf(child), expected, StringComparison.Ordinal),
+                => child.Name(_surface.Entering) == Some(expected),
             _ => false,
         })
             .Bind(_surface.PeerForNode)
@@ -549,8 +541,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     private void Acted(Act act) {
         RequireEnabled();
-        if (!Node.Offers(act)) throw new InvalidOperationException(act.Name);
-        ignore(Node.Perform(act, Send));
+        ignore(Send(Node.Perform(act).IfNone(() => throw new InvalidOperationException(act.Name))));
     }
 
     private void RequireEnabled() {

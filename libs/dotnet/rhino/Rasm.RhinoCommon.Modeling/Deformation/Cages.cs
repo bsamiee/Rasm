@@ -4,11 +4,9 @@ using System.Runtime.Intrinsics;
 using Rasm.Geometry.Splines;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
-using Rhino.DocObjects;
 using Rhino.Runtime;
 using Rhino.Runtime.InteropWrappers;
 
@@ -229,20 +227,21 @@ public sealed record CageDefinition {
     private CageDefinition(Transform unitToWorld, CageDirection r, CageDirection s, CageDirection t, Seq<ControlPoint> points, bool rational)
         => (UnitToWorld, R, S, T, Points, Rational) = (unitToWorld, r, s, t, points, rational);
 
-    public static Fin<CageDefinition> From(Box reference, BezierVolume volume) {
-        static Fin<CageDirection> Bezier(int degree) => CageDirection.Validated(degree + 1, degree + 1);
+    public static Fin<CageDefinition> From(Box reference, ControlNet net) {
+        static Fin<CageDirection> Bezier(KnotVector axis) => CageDirection.Validated(axis.Count, axis.Count);
 
         return from box in Fault.Unless(reference.IsValid, RhinoReason.Invalid, reference)
-               from r in Bezier(volume.UDegree)
-               from s in Bezier(volume.VDegree)
-               from t in Bezier(volume.WDegree)
+               from volumetric in Fault.Unless(net.Axes.Count is 3 && !net.IsRational && net.Axes.ForAll(static axis => axis.IsBezier), RhinoReason.Unsupported, (net.Axes.Count, net.IsRational))
+               from r in Bezier(net.Axes[0])
+               from s in Bezier(net.Axes[1])
+               from t in Bezier(net.Axes[2])
                let frame = Transform.PlaneToPlane(Plane.WorldXY, reference.Plane)
                    * Transform.Translation(reference.X.T0, reference.Y.T0, reference.Z.T0)
                    * Transform.Scale(Plane.WorldXY, reference.X.Length, reference.Y.Length, reference.Z.Length)
                let points = from u in Enumerable.Range(0, r.PointCount)
                             from v in Enumerable.Range(0, s.PointCount)
                             from w in Enumerable.Range(0, t.PointCount)
-                            select new ControlPoint(volume[u, v, w].ToPoint3d())
+                            select new ControlPoint(net[u, v, w].ToPoint3d())
                from cage in Validated(frame, r, s, t, toSeq(points))
                select cage;
     }
@@ -283,15 +282,12 @@ public sealed record CageDefinition {
 
     // --- [GEOMETRY]
 
-    public unsafe IO<T> WithLattice<T>(Func<nint, Fin<T>> use)
+    private unsafe IO<T> WithLattice<T>(Func<nint, Fin<T>> use)
         => Scopes.Acquired(IO.lift(() => Native.Value<nint>(this, cage => Lower(definition =>
                 ModelingNative.rhino_cage_create((rhino_cage_definition*)definition, (void**)cage)))
             .Bind(address => Fault.Ensure(address, static pointer => pointer != 0, RhinoReason.Missing))),
             static address => IO.lift(() => ModelingNative.rhino_cage_destroy((void*)address)))
             .Bind(address => IO.lift(() => use(address))).Bracket();
-
-    public IO<Guid> Set(RhinoDoc doc, Option<Guid> replace = default, Option<ObjectAttributes> attributes = default)
-        => Cages.SetLattice(doc, WithLattice, replace, attributes);
 
     public Fin<int> Index(int r, int s, int t)
         => (Conversions.Within(r, R.PointCount), Conversions.Within(s, S.PointCount), Conversions.Within(t, T.PointCount))

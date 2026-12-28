@@ -13,8 +13,10 @@ namespace Rasm.RhinoCommon.Display.Modes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record ModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTarget> Viewport, Guid Mode) {
+public sealed record ModeRule(Guid Mode, Func<RhinoObject, bool> Applies) {
     private static readonly DictionaryCodec<HashMap<Guid, Guid>> s_mark = DictionaryCodec.Json<HashMap<Guid, Guid>>(nameof(ModeRule), 1);
+
+    public Option<ViewportTarget> Viewport { get; init; }
 
     // --- [OVERRIDES]
 
@@ -64,7 +66,6 @@ public sealed record ModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTa
                 ? IO.pure(Seq<Guid>())
                 : Commits.Commit(doc, "Apply display mode rules",
                     ObjectEdits.Attributes(doc, new ObjectTarget.Ids(toSeq(writes.Keys)), found => writes[found.Id]), Some(redraw))
-                    .Map(static committed => committed.Value)
             select written).OnMainThread;
 
     private static Seq<Step<ObjectAttributes>> Edits(HashMap<Guid, Guid> current, HashMap<Guid, Guid> marked, HashMap<Guid, Guid> desired) {

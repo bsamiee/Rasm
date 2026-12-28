@@ -59,33 +59,21 @@ public sealed record ImageRendering(SKSamplingOptions Magnification, SKSamplingO
         };
 }
 
-public closed class ImageSource : IDisposable, IEquatable<ImageSource> {
-    public sealed class Still : ImageSource {
+public closed record ImageSource : IDisposable {
+    public sealed record Still : ImageSource {
         public SKImage Image { get; }
 
         public Still(SKImage image) : base(image.Info, image) => Image = image;
-
-        private Still(Still source) : base(source) => Image = source.Image;
-
-        public Option<Still> Retain() => Retained(() => new Still(this));
-
-        public override Option<ImageSource> RetainSource() => Retain().Map<ImageSource>(static held => held);
     }
 
-    public sealed class Backed : ImageSource {
+    public sealed record Backed : ImageSource {
         public Func<PaintDevice, Fin<SKImage>> Open { get; }
 
         public Backed(SKImageInfo info, Func<PaintDevice, Fin<SKImage>> open, Action release)
             : base(info, Disposable.Create(release)) => Open = open;
-
-        private Backed(Backed source) : base(source) => Open = source.Open;
-
-        public Option<Backed> Retain() => Retained(() => new Backed(this));
-
-        public override Option<ImageSource> RetainSource() => Retain().Map<ImageSource>(static held => held);
     }
 
-    public sealed class Encoded : ImageSource {
+    public sealed record Encoded : ImageSource {
         private const float ScaleSteps = 8f;
 
         public SKData Data { get; }
@@ -96,9 +84,6 @@ public closed class ImageSource : IDisposable, IEquatable<ImageSource> {
             : base(info.WithSize(Oriented(origin, info.Size).Shown), data)
             => (Data, Origin, FrameCount) = (data, origin, frames);
 
-        private Encoded(Encoded source) : base(source)
-            => (Data, Origin, FrameCount) = (source.Data, source.Origin, source.FrameCount);
-
         [MethodShape]
         public static Fin<Encoded> Validated(SKData data) {
             using SKCodec? codec = SKCodec.Create(data);
@@ -108,10 +93,6 @@ public closed class ImageSource : IDisposable, IEquatable<ImageSource> {
         }
 
         public bool Animated => FrameCount > 1;
-
-        public Option<Encoded> Retain() => Retained(() => new Encoded(this));
-
-        public override Option<ImageSource> RetainSource() => Retain().Map<ImageSource>(static held => held);
 
         internal SKSizeI CanonicalSize(SKCodec codec, SKSizeI requested) {
             int width = int.Clamp(requested.Width, 1, Info.Width);
@@ -137,33 +118,20 @@ public closed class ImageSource : IDisposable, IEquatable<ImageSource> {
     }
 
     private readonly RefCountDisposable _ownership;
-    private readonly IDisposable _lease;
 
     public SKImageInfo Info { get; }
+    internal IDisposable Lease { get; init; }
 
     private ImageSource(SKImageInfo info, IDisposable resource) {
         Info = info;
         _ownership = new RefCountDisposable(resource);
-        _lease = _ownership;
+        Lease = _ownership;
     }
 
-    private ImageSource(ImageSource source) {
-        Info = source.Info;
-        _ownership = source._ownership;
-        _lease = _ownership.GetDisposable();
-    }
+    internal Option<IDisposable> Leased() => _ownership.GetDisposable() is var lease && !ReferenceEquals(lease, Disposable.Empty) ? Some(lease) : None;
 
-    private static Option<T> Retained<T>(Func<T> acquire) where T : ImageSource
-        => acquire() is var held && !ReferenceEquals(held._lease, Disposable.Empty) ? Some(held) : None;
-
-    public abstract Option<ImageSource> RetainSource();
-
-    public bool Equals([NotNullWhen(true)] ImageSource? other) => ReferenceEquals(_ownership, other?._ownership);
-    public override bool Equals([NotNullWhen(true)] object? obj) => obj is ImageSource other && Equals(other);
+    public virtual bool Equals([NotNullWhen(true)] ImageSource? other) => ReferenceEquals(_ownership, other?._ownership);
     public override int GetHashCode() => RuntimeHelpers.GetHashCode(_ownership);
-
-    public static bool operator ==(ImageSource? source, ImageSource? other) => Equals(source, other);
-    public static bool operator !=(ImageSource? source, ImageSource? other) => !Equals(source, other);
 
     public void Dispose() {
         Dispose(disposing: true);
@@ -172,6 +140,14 @@ public closed class ImageSource : IDisposable, IEquatable<ImageSource> {
 
     protected virtual void Dispose(bool disposing) {
         if (disposing)
-            _lease.Dispose();
+            Lease.Dispose();
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class ImageSources {
+    extension<T>(T source) where T : ImageSource {
+        public Option<T> Retain() => source.Leased().Map(lease => source with { Lease = lease });
     }
 }

@@ -13,21 +13,24 @@ from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.blocks import copied_block, retained
-from rasm.datablocks.ids.ownership import Ownership, Saved
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.blocks import copy_id
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.scopes import Scenes
-from rasm.datablocks.snapshots.assignments import Applied
+from rasm.datablocks.rna.writes import WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.datablocks.snapshots.storage import Stored
+from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.materials.surfaces.closures import bsdf
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.materials.texture_maps.sampling import image_texture
 from rasm.materials.texture_maps.sets import Textured
 from rasm.nodes.expressions.terms import Expr, Term
 from rasm.nodes.trees.editing import emptied, tree_of
-from rasm.records.faults import accumulated, Fault, joined, Outcome
-from rasm.records.fields import Case, label, NonNegative, Unit
+from rasm.records.faults import accumulated, combined, Fault, Outcome
+from rasm.records.fields import NonNegative, Unit
+from rasm.records.names import label
+from rasm.records.structs import Case
+from rasm.records.transactions import commit
 from rasm.scene_editing.objects.selection import targets
 from rasm.scene_editing.objects.state import ObjectState
 
@@ -60,7 +63,7 @@ class DataPass(IntEnum):
 class Clay(Case, frozen=True, kw_only=True):
     """Plain Principled surface shared by layer overrides."""
 
-    ownership: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="clay", saved=Saved.USED)
+    ownership: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="clay", persistence=Persistence.USED)
     color: tuple[float, float, float] = (0.8, 0.8, 0.8)
     roughness: Unit = 0.5
 
@@ -68,7 +71,7 @@ class Clay(Case, frozen=True, kw_only=True):
 class Emissive(Case, frozen=True, kw_only=True):
     """Emission surface from color or image."""
 
-    ownership: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="emissive", saved=Saved.USED, single=False)
+    ownership: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="emissive", persistence=Persistence.USED, single=False)
     color: tuple[float, float, float] = (1.0, 1.0, 1.0)
     strength: NonNegative = 1.0
     image: str | None = None
@@ -77,7 +80,7 @@ class Emissive(Case, frozen=True, kw_only=True):
 class Utility(Case, frozen=True, kw_only=True):
     """Data passes written through shader AOVs beside black surface."""
 
-    ownership: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="data", saved=Saved.USED)
+    ownership: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="data", persistence=Persistence.USED)
     passes: frozenset[DataPass] = frozenset(DataPass)
 
 
@@ -115,32 +118,30 @@ def material(setup: ShadingSetup, identity: Identity, scope: Option[ExitStack] =
         def reused(held: bpy.types.Material) -> Outcome[bpy.types.Material]:
             if scope.is_none():
                 return Ok(held)
-            return copied_block(held).bind(lambda work: owner.owned(identity.manifest.id, work, slot=Some(work.session_uid), scope=Some(rollback)))
+            return copy_id(held).bind(lambda work: owner.adopt(identity.manifest.id, work, slot=Some(work.session_uid), scope=Some(rollback)))
 
         def created() -> Outcome[bpy.types.Material]:
             return (
                 catch(bpy.data.materials.new, exception=RuntimeError)(label(owner.key))
-                .map_error(partial(Fault.of, HostReason.REFUSED, owner.key))
-                .bind(lambda fresh: owner.owned(identity.manifest.id, fresh, filled=emptied, scope=Some(rollback), slot=Some(fresh.session_uid) if scope.is_some() else NOTHING))
+                .map_error(partial(Fault.of, BlenderReason.REFUSED, owner.key))
+                .bind(lambda fresh: owner.adopt(identity.manifest.id, fresh, filled=emptied, scope=Some(rollback), slot=Some(fresh.session_uid) if scope.is_some() else NOTHING))
             )
 
         def configured(held: bpy.types.Material) -> Outcome[bpy.types.Material]:
             return shaded(held, setup, identity, scope=Some(rollback)).bind(lambda _: tree_of(held)).bind(lambda tree: store.write(tree, setup)).map(lambda _: held)
 
-        return retained(owner.reused(identity.manifest.id).map(reused).default_with(created).bind(configured), rollback, scope)
+        return commit(owner.reuse(identity.manifest.id).map(reused).default_with(created).bind(configured), rollback, scope)
 
 
-def stored(identity: Identity) -> Stored[ShadingSetup]:
+def stored(identity: Identity) -> RecordProperty[ShadingSetup]:
     """Returns the store of the shading setup an owned material tree holds."""
-    return Stored.keyed(identity.manifest.id, "shading", msgspec.msgpack.Decoder(ShadingSetup))
+    return RecordProperty.of(identity.manifest.id, "shading", msgspec.msgpack.Decoder(ShadingSetup))
 
 
-def referenced(scene: bpy.types.Scene, context: bpy.types.Context) -> Outcome[tuple[Applied, ...]]:
+def referenced(scene: bpy.types.Scene, context: bpy.types.Context) -> Outcome[tuple[WriteReport, ...]]:
     """Enables rest position attribute on every scene object."""
-    return joined(
-        lambda reconcile, pairs: accumulated(starmap(reconcile, pairs)),
-        ObjectState(values=Some(Snapshot.of(bpy.types.Object, {("add_rest_position_attribute",): True}))).prepared(),
-        targets(Scenes(names=(scene.name,)), context),
+    return combined(ObjectState(values=Some(Snapshot.of(bpy.types.Object, {("add_rest_position_attribute",): True}))).prepared(), targets(Scenes(names=(scene.name,)), context)).bind(
+        lambda reconcile, pairs: accumulated(starmap(reconcile, pairs))
     )
 
 

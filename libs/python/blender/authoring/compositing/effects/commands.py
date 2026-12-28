@@ -24,8 +24,8 @@ from rasm.compositing.effects.inputs import defaulted
 from rasm.compositing.effects.installation import CompositorEffect, FromFile
 from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.enums import choices
-from rasm.datablocks.rna.paths import rna_definition, rooted
+from rasm.datablocks.rna.enums import enum_items
+from rasm.datablocks.rna.structs import context_member, rna_definition
 from rasm.editors.elements.menus import Append, Menu, Submenus
 from rasm.editors.layout.buttons import Opens, OperatorButton
 from rasm.records.faults import accumulated, Outcome
@@ -53,7 +53,7 @@ class Shift(Named):
         str,
         bpy.props.EnumProperty(
             name="Toward",
-            items=choices((
+            items=enum_items((
                 *((move.name, move.name.title(), f"Move effect one place {move.name.lower()} the stack") for move in Toward),
                 ("PROCESSING_ORDER", "Processing Order", "Move effect into processing order"),
             )),
@@ -70,7 +70,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def choice(self) -> type[Choice]:
         """Form choosing one offered effect, an item per row under its key, title, and record documentation."""
-        return rebound(Choice, kind=Callbacks(items=choices((row.kind, row.title, row.description) for row in self.catalog.rows)))
+        return rebound(Choice, kind=Callbacks(items=enum_items((row.kind, row.title, row.description) for row in self.catalog.rows)))
 
     @cached_property
     def adding(self) -> Operator[Choice]:
@@ -113,7 +113,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def add_effect(self, call: Call[Choice]) -> Outcome[Answer]:
         """Add the chosen effect at its rank."""
         return (
-            rooted(bpy.types.Scene, call.context)
+            context_member(call.context, bpy.types.Scene)
             .map(lambda scene: (scene, len(scene.compositor_effects)))
             .bind(
                 lambda held: self.catalog.offering(call.properties.kind).bind(
@@ -130,12 +130,12 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def open_effect(self, row: CompositorEffect, of: Callable[[str], CompositorRecord], call: Call[Empty]) -> Outcome[Answer]:
         """Add the effect at its rank, one entry per chosen file."""
         records = tuple(of(str(path)) for path in call.paths)
-        return rooted(bpy.types.Scene, call.context).bind(lambda scene: accumulated(self.catalog.placed(call.identity, scene, row, Entry(record)) for record in records)).map(lambda _: Done())
+        return context_member(call.context, bpy.types.Scene).bind(lambda scene: accumulated(self.catalog.placed(call.identity, scene, row, Entry(record)) for record in records)).map(lambda _: Done())
 
     def reset_effect(self, call: Call[Named]) -> Outcome[Answer]:
         """Reset effect to defaults."""
         return (
-            rooted(bpy.types.Scene, call.context)
+            context_member(call.context, bpy.types.Scene)
             .bind(
                 lambda scene: self.catalog.found(call.identity, scene, call.properties.name).bind(
                     lambda held: defaulted(call.identity, held.entry).bind(
@@ -149,14 +149,14 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def move_effect(self, call: Call[Shift]) -> Outcome[Answer]:
         """Move effect up, down, or to processing order."""
         return (
-            rooted(bpy.types.Scene, call.context)
+            context_member(call.context, bpy.types.Scene)
             .bind(lambda scene: self.catalog.moved(call.identity, scene, call.properties.name, option.of_optional(Toward.__members__.get(call.properties.toward))))
             .map(lambda changed: Done() if changed else Unchanged(reason=f"{call.properties.name} holds requested position"))
         )
 
     def remove_effect(self, call: Call[Named]) -> Outcome[Answer]:
         """Remove compositor effect."""
-        return rooted(bpy.types.Scene, call.context).bind(lambda scene: self.catalog.removed(call.identity, scene, call.properties.name)).map(lambda _: Done())
+        return context_member(call.context, bpy.types.Scene).bind(lambda scene: self.catalog.removed(call.identity, scene, call.properties.name)).map(lambda _: Done())
 
     def acquisitions(self, _identity: Identity, /) -> Acquisitions:
         """Registers commands, the Add menu and supported file drops."""

@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Rasm.Editing.Values;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -8,6 +9,7 @@ namespace Rasm.Skia.Media;
 
 internal static class SkiaColors {
     private const double Toe = 1d / 4096d;
+    private const int RoundTrip = 6;
     private static readonly float[] s_probes = [1f / 64f, 0.05f, 0.25f, 0.5f, 0.75f];
     private static readonly ConditionalWeakTable<RgbConfiguration, SKColorSpace> s_fitted = [];
 
@@ -101,10 +103,6 @@ internal static class SkiaColors {
             return s_tint.ToColorFilter(uniforms);
         }
     }
-}
-
-internal static class Unicolours {
-    private const int RoundTrip = 6;
 
     extension(Unicolour colour) {
         internal SKColorF ToSKColorF() {
@@ -127,8 +125,6 @@ internal static class Unicolours {
             Unicolour Scaled(RgbLinear light, double factor)
                 => new(gamut, ColourSpace.RgbLinear, light.R * factor, light.G * factor, light.B * factor, colour.Alpha.A);
         }
-
-        internal Unicolour WithAlpha(double alpha) => colour.Alpha.A.Equals(alpha) ? colour : new(colour.Configuration, ColourSpace.Rgb, colour.Rgb.Tuple, alpha);
 
         internal double ContrastOver(Unicolour ground) {
             Unicolour opaque = ground.Alpha.A is 1d ? ground : ground.WithAlpha(1d);

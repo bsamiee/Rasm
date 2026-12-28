@@ -1,4 +1,5 @@
 using Eto.Forms;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -7,7 +8,6 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Hosts;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
 using Rhino;
@@ -66,10 +66,10 @@ public static class WidgetSource {
             Atom<Option<uint>> pending = Atom(Option<uint>.None);
             Atom<(uint Epoch, Option<uint> Serial)> installed = Atom((0u, Option<uint>.None));
             bool multipart = objects.Parts.IsSome || Owner().Exists(owner => objects.ObjectIds(owner).Count > 1);
-            StateSource<TState> source = StateSource.Keyed(
+            StateSource<TState> source = new(
                 IO.lift(() => Current().Map(static row => row.Target).ToSeq()).OnMainThread,
                 (HostEvent.Of(objects.States(doc).Changed)
-                        + DocumentEvents.ObjectReplaced.WithHeadless().In(doc).Choose(args => Conversions.Present(args.Deleted.Id == id || args.Added.Id == id, unit))
+                        + DocumentEvents.ObjectReplaced.In(doc).Choose(args => Conversions.Present(args.Deleted.Id == id || args.Added.Id == id, unit))
                         + (multipart ? HostEvent.Empty<Unit>() : HostEvent.Of(installed).Signal()))
                     .PerTurn().Distinct(static _ => unit, _ => Current().Map(static row => (row.Owner.RuntimeSerialNumber, row.Target))).Signal().Feed,
                 commit => commit.Selection.Exists(static keys => keys.IsEmpty) ? unitIO
@@ -77,10 +77,9 @@ public static class WidgetSource {
                         Option<(RhinoObject Owner, Target<TState> Target)> target = Current();
                         return Fault.Unless(commit.Selection.ForAll(keys => keys.Count is 1 && target.Exists(row => keys.Contains(row.Target.Identity))),
                             RhinoReason.Mismatched, commit.Selection).Map(_ => target);
-                    }).Bind(selected => selected.Map(held => Commits.Commit(doc, commit.Name, EditTransaction.Run(edit =>
-                        objects.Edit(doc, held.Owner, value => commit.Change(held.Target.Identity, value), edit)),
-                        new Redraw.AllViews(Deferred: true)).Map(unit)).IfNone(unitIO)).OnMainThread,
-                atomic: true);
+                    }).Bind(selected => selected.Map(held => Commits.Commit(doc, commit.Name,
+                        objects.Edit(doc, held.Owner, value => commit.Change(held.Target.Identity, value)),
+                        new Redraw.AllViews(Deferred: true))).IfNone(unitIO)).OnMainThread) { Atomic = true };
             return multipart ? new WidgetSource<TState>.State(source, new WidgetHost.Overlay { Document = Some(doc), Owner = Some(id) })
                 : new WidgetSource<TState>.State(source, new WidgetHost.Grips(doc, id)) {
                     Responses = new() {

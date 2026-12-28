@@ -14,15 +14,15 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.evaluation.depsgraph import SceneSample
-from rasm.datablocks.ids.references import Handle
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.evaluation.depsgraph import SceneFrame
+from rasm.datablocks.ids.references import IdReference
 from rasm.rasters.color.viewing import captured_scene_source, DisplayView
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Layer, Multilayer
 from rasm.rasters.geometry.lenses import Optics
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.stores import ContentHash
+from rasm.records.hashes import ContentHash
 from rasm.render_outputs.files.receipts import Written
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -71,10 +71,10 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     file: Multilayer
     config: PyOpenColorIO.Config
     number: int | None
-    sample: SceneSample | None = None
+    sample: SceneFrame | None = None
     encoding: Outcome[Option[PyOpenColorIO.Processor]]
     source_encoding: Outcome[Option[PyOpenColorIO.Processor]]
-    scene: Option[Handle[bpy.types.Scene]] = NOTHING
+    scene: Option[IdReference[bpy.types.Scene]] = NOTHING
     space: Option[str] = NOTHING
     raw: Option[RenderSource] = NOTHING
     view: Option[DisplayView] = NOTHING
@@ -85,7 +85,7 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     written: tuple[Written, ...] = ()
 
     @classmethod
-    def stored(cls, file: Multilayer, config: PyOpenColorIO.Config, *, space: Option[str], raw: Option[RenderSource] = NOTHING, number: int | None = None, sample: SceneSample | None = None) -> Self:
+    def stored(cls, file: Multilayer, config: PyOpenColorIO.Config, *, space: Option[str], raw: Option[RenderSource] = NOTHING, number: int | None = None, sample: SceneFrame | None = None) -> Self:
         """Reads an explicitly selected ordinary file under current color definitions without copying the OCIO config."""
         encodings = {name: captured_scene_source(config, name) for name in dict.fromkeys((*space.to_list(), *(source.space for source in raw.to_list())))}
         return cls(
@@ -117,7 +117,7 @@ type Consume = Callable[[CompletedRender], Outcome[Option[str]]]
 class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
     """Production facts and prepared consumers of one native frame."""
 
-    scene: Handle[bpy.types.Scene]
+    scene: IdReference[bpy.types.Scene]
     config: PyOpenColorIO.Config
     output: Option[tuple[str, Option[DisplayView]]]
     source_space: str
@@ -126,7 +126,7 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
     requested_layer: Option[str]
     view: DisplayView
     camera: tuple[float, float] | None
-    sample: SceneSample
+    sample: SceneFrame
     consumers: tuple[Outcome[Consume], ...]
 
     def completed(
@@ -203,7 +203,7 @@ def combined_channels(available: tuple[str, ...]) -> tuple[str, ...]:
     return "R", "G", "B", *(channel for channel in available if channel == "A")
 
 
-def combined(path: str, config: PyOpenColorIO.Config, layer: Option[str] = NOTHING, *, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
+def combined_pass(path: str, config: PyOpenColorIO.Config, layer: Option[str] = NOTHING, *, view: Option[str] = NOTHING) -> Outcome[ImageFile]:
     """Reads associated Combined RGBA and requires a view when the selected layer is multiview."""
     return Multilayer.read(Path(path)).bind(lambda file: combined_part(file, config, layer=layer, view=view))
 
@@ -223,7 +223,7 @@ def combined_part(file: Multilayer, config: PyOpenColorIO.Config, *, layer: Opti
             case (found,):
                 return file.image(found, combined_channels(found.channels), config).map(lambda image: msgspec.structs.replace(image, pixels=image.rgba()))
             case (first, *rest):
-                return Error(Fault.of(HostReason.REQUIRED, f"camera view for {owner}.{COMBINED} in {file.path}", tuple(views[found.part] for found in (first, *rest))))
+                return Error(Fault.of(BlenderReason.REQUIRED, f"camera view for {owner}.{COMBINED} in {file.path}", tuple(views[found.part] for found in (first, *rest))))
             case _:
                 return Error(Fault.of(Reason.ABSENT, file.path, member=f"{owner}.{COMBINED}" + view.map(lambda name: f" ({name})").default_value("")))
 
@@ -232,4 +232,4 @@ def combined_part(file: Multilayer, config: PyOpenColorIO.Config, *, layer: Opti
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CanonicalCapture", "CompletedRender", "Consume", "FrameCapture", "RenderSource", "combined", "combined_part"]
+__all__ = ["CanonicalCapture", "CompletedRender", "Consume", "FrameCapture", "RenderSource", "combined_part", "combined_pass"]

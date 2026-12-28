@@ -2,9 +2,12 @@ using System.Numerics;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Cameras;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
@@ -35,7 +38,7 @@ internal static class Contours {
             from light in target.Scope.Image(ColorKernels.Lit(outlines.Paper))
             from sheet in target.Scratch
             from filled in IO.lift(() => {
-                using MPSImageAdd covered = new(target.Scope.Encoder.Device) {
+                using MPSImageAdd covered = new(target.Scope.Renderer.Device) {
                     PrimaryScale = outlines.Paper.Linear.W, SecondaryScale = 0f, PrimaryStrideInPixels = new MTLSize(0, 0, 0), SecondaryStrideInPixels = new MTLSize(0, 0, 0),
                 };
                 covered.EncodeToCommandBuffer(target.Scope.Stream.Settled(), light, light, sheet);
@@ -77,7 +80,7 @@ internal static class Contours {
            from replaced in IO.lift(() => state.Iter(static previous => { _ = previous.Claims.Free(); _ = previous.Layer.Free(); }))
            select Some((claims, layer));
 
-    private static IO<Option<MPSTemporaryImage>> Mark(Target target, Seq<(ContourMarks Marks, PixelPass Guide)> sources, MPSImage depth, Option<MPSTemporaryImage> prior)
+    private static IO<Option<MPSTemporaryImage>> Mark(Target target, Seq<(ContourMarks Marks, Picture Guide)> sources, MPSImage depth, Option<MPSTemporaryImage> prior)
         => from guides in sources.MapM(source => target.Scope.Image(source.Guide).Map(guide => (source.Marks, Guide: guide))).As()
            from marked in target.Scratch
            let record = sources.Fold(default(imaging_outline_marks), static (held, source) => source.Marks switch {
@@ -106,6 +109,6 @@ internal static class Contours {
                select sites;
 
         IO<Unit> Threads(IMTLBuffer storage, string kernel, MPSImage image, int columns, int rows, long steps)
-            => PassEncoder.Threads(target.Scope.Stream, kernel, new MTLSize(columns, rows, 1), steps, transform, 1, [(storage, 0u)], Some(image.Texture));
+            => MetalRenderer.Threads(target.Scope.Stream, kernel, new MTLSize(columns, rows, 1), steps, transform, 1, [(storage, 0u)], Some(image.Texture));
     }
 }

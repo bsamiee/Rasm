@@ -38,15 +38,17 @@ public enum PipelineBlendMode: Hashable, Sendable {
     case disabled
     case premultipliedAlpha
     case additive
+    case multiplied
     case max
     case unspecialized
 
-    private var blendTraits: (destination: MTLBlendFactor, operation: MTLBlendOperation)? {
+    private var blendTraits: (source: MTLBlendFactor, destination: MTLBlendFactor, operation: MTLBlendOperation)? {
         switch self {
         case .disabled, .unspecialized: nil
-        case .premultipliedAlpha: (.oneMinusSourceAlpha, .add)
-        case .additive: (.one, .add)
-        case .max: (.one, .max)
+        case .premultipliedAlpha: (.one, .oneMinusSourceAlpha, .add)
+        case .additive: (.one, .one, .add)
+        case .multiplied: (.zero, .sourceColor, .add)
+        case .max: (.one, .one, .max)
         }
     }
 
@@ -55,10 +57,10 @@ public enum PipelineBlendMode: Hashable, Sendable {
         case .none: attachment.blendingState = self == .unspecialized ? .unspecialized : .disabled
         case .some(let traits):
             attachment.blendingState = .enabled
-            attachment.sourceRGBBlendFactor = .one
+            attachment.sourceRGBBlendFactor = traits.source
             attachment.destinationRGBBlendFactor = traits.destination
             attachment.rgbBlendOperation = traits.operation
-            attachment.sourceAlphaBlendFactor = .one
+            attachment.sourceAlphaBlendFactor = traits.source
             attachment.destinationAlphaBlendFactor = traits.destination
             attachment.alphaBlendOperation = traits.operation
         }
@@ -118,10 +120,10 @@ public actor PipelineLibrary {
     private nonisolated let capturesBinariesOnly: Bool
     private nonisolated let unsaved = Mutex(false)
     private nonisolated let computeCache = PipelineCache<ComputeRequest, any MTLComputePipelineState>()
+    private nonisolated let chainedCache = PipelineCache<ComputeRequest, any MTLComputePipelineState>(limit: 64)
     private nonisolated let renderCache = PipelineCache<RenderRequest, any MTLRenderPipelineState>()
     private nonisolated let specializedCache = PipelineCache<SpecializationKey, (base: any MTLRenderPipelineState, pipeline: any MTLRenderPipelineState)>()
     private let mlCache = PipelineCache<MachineLearningPipelineKey, any MTL4MachineLearningPipelineState>()
-    nonisolated let colorPrograms = PipelineCache<[String], any MTLComputePipelineState>(limit: 64)
 
     public init(device: any MTLDevice, bundle: ShaderBundle? = nil, capture: MTL4PipelineDataSetSerializerConfiguration = [], lookupArchives: [any MTL4Archive] = []) throws(RenderingError) {
         let bundle = bundle ?? .rendering
@@ -179,12 +181,6 @@ public actor PipelineLibrary {
         }
     }
 
-    package nonisolated var unusedFunctionNames: Set<String> {
-        let computed = computeCache.keys.flatMap { [$0.function] + $0.linkage.functions }
-        let rendered = renderCache.keys.flatMap(\.functions)
-        return functionNames.subtracting(computed).subtracting(rendered)
-    }
-
     // --- [ARCHIVES]
 
     func flushArchive(to archives: PipelineArchives) throws(RenderingError) {
@@ -223,12 +219,12 @@ public actor PipelineLibrary {
 
     public func pipeline(for request: ComputeRequest) async throws(RenderingError) -> any MTLComputePipelineState {
         let request = try validated(request)
-        return try await computeCache.value(for: request) { [self] () async throws(RenderingError) in try await compile(request) }
+        return try await cache(for: request).value(for: request) { [self] () async throws(RenderingError) in try await compile(request) }
     }
 
     public nonisolated func ready(_ request: ComputeRequest) throws(RenderingError) -> (any MTLComputePipelineState)? {
         let request = try validated(request)
-        return try computeCache.ready(for: request) { [self] () async throws(RenderingError) in try await compile(request) }
+        return try cache(for: request).ready(for: request) { [self] () async throws(RenderingError) in try await compile(request) }
     }
 
     package nonisolated func prepared(_ request: ComputeRequest) throws(RenderingError) -> any MTLComputePipelineState {
@@ -238,15 +234,16 @@ public actor PipelineLibrary {
         }
     }
 
+    private nonisolated func cache(for request: ComputeRequest) -> PipelineCache<ComputeRequest, any MTLComputePipelineState> { request.linkage.chain == nil ? computeCache : chainedCache }
+
     private nonisolated func validated(_ request: ComputeRequest) throws(RenderingError) -> ComputeRequest {
-        try validateFunctionNames(chain(CollectionOfOne(request.function), request.linkage.functions))
+        try validateFunctionNames(chain(CollectionOfOne(request.function), request.binaryFunctions))
+        try validate(request.linkage)
         try Self.validate(request.constants)
+        let captured = device.isCaptured ? request.binaryFunctions : []
         var request = request
-        request.linkage =
-            switch request.linkage {
-            case .binaryFunctions(let names) where device.isCaptured: .staticFunctions(names)
-            case let linkage: linkage
-            }
+        request.linkage.functions += captured
+        request.binaryFunctions = Array(request.binaryFunctions.dropFirst(captured.count))
         return request
     }
 
@@ -256,9 +253,7 @@ public actor PipelineLibrary {
     ) async throws(RenderingError) -> any MTLComputePipelineState {
         try validateFunctionNames(chain(functions, CollectionOfOne(function).lazy.compactMap(\.self)))
         let resolvedLabel = label ?? function ?? graph.functionName
-        let stitched = MTL4StitchedFunctionDescriptor()
-        stitched.functionGraph = graph
-        stitched.functionDescriptors = functions.map { name in Self.makeFunctionDescriptor(library: library, name: name, constants: [:]) }
+        let stitched = Self.makeStitchedDescriptor(library: library, graph: graph, functions: functions)
         let pipelineDescriptor = MTL4ComputePipelineDescriptor()
         pipelineDescriptor.label = resolvedLabel
         switch function {
@@ -274,24 +269,13 @@ public actor PipelineLibrary {
         return try await compileCompute(compiler: compiler, descriptor: pipelineDescriptor, archives: lookupArchives.withLock { $0 }, label: resolvedLabel)
     }
 
-    public func makeTimestampPrimer() async throws(RenderingError) -> TimestampPrimer {
-        let pipeline = try await pipeline(for: ComputeRequest(TimestampPrimer.functionName, reflects: false))
-        return TimestampPrimer(pipeline: pipeline)
-    }
-
     private nonisolated func compile(_ request: ComputeRequest) async throws(RenderingError) -> any MTLComputePipelineState {
-        let compiler = try request.function == TimestampPrimer.functionName ? device.sharedCompiler() : compiler
         let archives = lookupArchives.withLock { $0 }
         let descriptor = Self.makeDescriptor(request, library: library)
         let dynamicLinking: MTL4PipelineStageDynamicLinkingDescriptor?
-        switch request.linkage {
-        case .unlinked: dynamicLinking = nil
-        case .staticFunctions(let functions):
-            let staticLinking = MTL4StaticLinkingDescriptor()
-            staticLinking.functionDescriptors = functions.map { Self.makeFunctionDescriptor(library: library, name: $0, constants: [:]) }
-            descriptor.staticLinkingDescriptor = staticLinking
-            dynamicLinking = nil
-        case .binaryFunctions(let functions):
+        switch request.binaryFunctions {
+        case []: dynamicLinking = nil
+        case let functions:
             descriptor.supportBinaryLinking = true
             dynamicLinking = try await Self.makeDynamicLinkingDescriptor(functionNames: functions, library: library, compiler: compiler, lookupArchives: archives)
         }
@@ -302,6 +286,7 @@ public actor PipelineLibrary {
         let descriptor = MTL4ComputePipelineDescriptor()
         descriptor.label = request.function
         descriptor.computeFunctionDescriptor = makeFunctionDescriptor(library: library, name: request.function, constants: request.constants)
+        descriptor.staticLinkingDescriptor = makeLinkingDescriptor(request.linkage, library: library)
         descriptor.supportIndirectCommandBuffers = request.supportsIndirectCommands ? .enabled : .disabled
         descriptor.options = MTL4PipelineOptions(reflection: request.reflects ? bindingReflection : [])
         return descriptor
@@ -368,6 +353,7 @@ public actor PipelineLibrary {
 
     private nonisolated func validated(_ request: RenderRequest) throws(RenderingError) -> RenderRequest {
         try validateFunctionNames(request.functions)
+        try validate(request.linkage)
         try Self.validate(request.constants)
         _ = try request.geometryConstants.map(Self.validate)
         try RenderingError.require(request.attachments.count <= maximumColorAttachmentCount, .capacity(request.attachments.count, limit: maximumColorAttachmentCount))
@@ -410,12 +396,14 @@ public actor PipelineLibrary {
         }
         let geometry = request.geometryConstants ?? request.constants
         let fragment = request.fragment.map { function($0, request.constants) }
+        let linking = makeLinkingDescriptor(request.linkage, library: library)
         let pipeline: MTL4PipelineDescriptor
         switch request.stages {
         case .vertex(let name):
             let descriptor = MTL4RenderPipelineDescriptor()
             descriptor.vertexFunctionDescriptor = function(name, geometry)
             descriptor.fragmentFunctionDescriptor = fragment
+            descriptor.fragmentStaticLinkingDescriptor = linking
             descriptor.rasterSampleCount = request.sampleCount
             descriptor.inputPrimitiveTopology = request.topology
             descriptor.maxVertexAmplificationCount = request.amplification
@@ -431,6 +419,7 @@ public actor PipelineLibrary {
             descriptor.meshFunctionDescriptor = function(name, geometry)
             descriptor.objectFunctionDescriptor = object.map { function($0, geometry) }
             descriptor.fragmentFunctionDescriptor = fragment
+            descriptor.fragmentStaticLinkingDescriptor = linking
             descriptor.rasterSampleCount = request.sampleCount
             descriptor.maxVertexAmplificationCount = request.amplification
             descriptor.alphaToCoverageState = request.coversByAlpha ? .enabled : .disabled
@@ -443,6 +432,7 @@ public actor PipelineLibrary {
         case .tile(let name):
             let descriptor = MTL4TileRenderPipelineDescriptor()
             descriptor.tileFunctionDescriptor = function(name, request.constants)
+            descriptor.staticLinkingDescriptor = linking
             descriptor.rasterSampleCount = request.sampleCount
             request.attachments.enumerated().forEach { index, stated in descriptor.colorAttachments[index].pixelFormat = stated.format }
             pipeline = descriptor
@@ -509,6 +499,11 @@ public actor PipelineLibrary {
         }
     }
 
+    private nonisolated func validate(_ linkage: FunctionLinkage) throws(RenderingError) {
+        try RenderingError.require(linkage.chain.map { !$0.steps.isEmpty && $0.inputs > 1 } ?? true, .parameters)
+        try validateFunctionNames(linkage.names)
+    }
+
     private static func validate(_ constants: FunctionConstants) throws(RenderingError) {
         switch constants.values.keys.lazy.filter({ $0 < 0 }).min() {
         case let invalid?: throw .unmet(.functionConstant(invalid))
@@ -524,6 +519,21 @@ public actor PipelineLibrary {
         case true: base
         case false: specialize(base, constants: constants)
         }
+    }
+
+    private static func makeStitchedDescriptor(library: any MTLLibrary, graph: MTLFunctionStitchingGraph, functions: [String]) -> MTL4FunctionDescriptor {
+        let stitched = MTL4StitchedFunctionDescriptor()
+        stitched.functionGraph = graph
+        stitched.functionDescriptors = functions.map { name in makeFunctionDescriptor(library: library, name: name, constants: [:]) }
+        return stitched
+    }
+
+    private static func makeLinkingDescriptor(_ linkage: FunctionLinkage, library: any MTLLibrary) -> MTL4StaticLinkingDescriptor? {
+        let functions = linkage.functions.map { name in makeFunctionDescriptor(library: library, name: name, constants: [:]) }
+        let stitched = linkage.chain.map { chain in makeStitchedDescriptor(library: library, graph: chain.graph, functions: chain.functions) }
+        let descriptor = MTL4StaticLinkingDescriptor()
+        descriptor.functionDescriptors = functions + [stitched].compactMap(\.self)
+        return linkage.names.isEmpty ? nil : descriptor
     }
 
     private static func specialize(_ function: MTL4LibraryFunctionDescriptor, constants: FunctionConstants) -> MTL4FunctionDescriptor {

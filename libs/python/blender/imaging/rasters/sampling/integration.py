@@ -13,14 +13,14 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 from optype import CanAdd
+from rasm.rasters.geometry.arithmetic import Arithmetic, smoothstep
 from scipy.stats import qmc
 
-from rasm.rasters.geometry.arithmetic import Arithmetic, smoothstep
-from rasm.rasters.geometry.frames import Raster, Region
+from rasm.rasters.geometry.frames import Raster, Rectangle
 from rasm.rasters.sampling.noise import rng, Seed, uniforms
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Positive, Unit
-from rasm.records.stores import content_hash
+from rasm.records.hashes import content_hash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -84,7 +84,7 @@ class Population(msgspec.Struct, frozen=True, kw_only=True):
     spread: Annotated[NonNegative, msgspec.Meta(description="Per-disc gain drop in stops")] = 1.0
     softness: Annotated[Unit, msgspec.Meta(description="Edge fade over radius before pixel filtering")] = 0.5
 
-    def covering(self, bounds: Region) -> NDArray[numpy.int64]:
+    def covering(self, bounds: Rectangle) -> NDArray[numpy.int64]:
         """Returns cells with discs able to intersect global bounds, rows bottom first."""
         radius = self.size / 2.0
         columns = numpy.arange(math.floor(bounds.left / self.spacing - radius) - 1, math.floor(bounds.right / self.spacing + radius) + 1, dtype=numpy.int64)
@@ -101,7 +101,7 @@ class Population(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the center abscissa and ordinate, radius, and peak gain of an occupied cell from its six uniforms at lattice `spacing` and depth `scale`."""
         return placement(cell, draws, exp2, spacing=spacing, diameter=self.spacing * self.size, variation=self.variation, spread=self.spread, scale=scale)
 
-    def discs(self, bounds: Region, stream: int = 0) -> tuple[Disc, ...]:
+    def discs(self, bounds: Rectangle, stream: int = 0) -> tuple[Disc, ...]:
         """Returns occupied members of cells covering global bounds, in cell order."""
         cells, values = self.occupied(self.covering(bounds), stream)
         centers, radii, gains = self._placements(cells, values)

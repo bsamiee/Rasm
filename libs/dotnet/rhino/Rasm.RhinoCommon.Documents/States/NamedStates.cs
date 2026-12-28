@@ -234,13 +234,13 @@ public abstract class NamedTable(IEqualityComparer<string> comparer) {
 
     protected internal IO<DocumentHold> Imported<T>(
         RhinoDoc doc, FilePath path, Option<Seq<StateName>> names, Func<File3dm, IEnumerable<T>> rows, Func<T, string> entry, Func<T, Transform, IO<DocumentHold>> write)
-        => Archives.Use(new ArchiveSource.Located(path) { Filter = Some((File3dm.TableTypeFilter.Settings, File3dm.ObjectTypeFilter.None)) }, read =>
+        => Archives.Use(path, read =>
             from stored in IO.lift(() => Conversions.Rows(rows(read.Model)))
             let named = stored.ToLookup(entry, Comparer)
             from chosen in IO.lift(names.Match(Some: wanted => wanted.Traverse(held => toSeq(named[held]).Head.ToFin(Missing(held))).As(), None: () => stored))
             from scaling in Archives.Scaling(read.Model, doc)
             from written in DocumentHold.Sequence(chosen, row => write(row, scaling))
-            select written);
+            select written, Some((Tables: File3dm.TableTypeFilter.Settings, Objects: File3dm.ObjectTypeFilter.None)));
 
     protected static IO<DocumentHold> Whole(Option<Seq<StateName>> names, IO<DocumentHold> import) => IO.lift(() => Fault.Unless(names.IsNone, RhinoReason.Unsupported, names)).Bind(_ => import);
 
@@ -341,7 +341,7 @@ public static class NamedStates {
     private static IO<Committed<T>> Recorded<T>(RhinoDoc doc, Seq<NamedChange> segment, IO<T> body)
         => iff(
                 segment.ForAll(static change => change.Batches),
-                Commits.Commit(
+                Commits.Record(
                     doc,
                     string.Join(", ", segment.Map(static change => change.Label)),
                     body,

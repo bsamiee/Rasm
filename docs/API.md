@@ -15,7 +15,7 @@ Start from the product, module or subpath callers import. Follow each input back
 |  [05]   | Recover           | Distinct failures and the data each carries     | Translation of host errors          |
 |  [06]   | Finish work       | Completion, cancellation and ownership transfer | Locks, callbacks and release order  |
 
-Read the operations sibling modules and applications perform with privileged access. When they combine private steps to do work an outside caller needs, give the owning library that operation and keep its steps private. Preserve capabilities even when no local caller uses them.
+Read the operations sibling modules and applications perform with privileged access. When they combine private steps to do work an outside caller needs, give the owning library that operation and keep its steps private. Judge a public name by what a program outside this repository needs. A step of another operation is private, and the choices it held move to that operation. Preserve capabilities even when no local caller uses them.
 
 Keep construction of a host-issued identifier private when callers obtain it through discovery. Give them a constructor for values they choose (a crop rectangle).
 
@@ -23,11 +23,13 @@ Keep construction of a host-issued identifier private when callers obtain it thr
 
 ### [02.1]-[INPUTS]
 
-- Put an operation on the value holding the state it reads, changes or consumes
+- Put an operation on the value holding the state it reads, changes or consumes. Functions sharing a first argument are missing members of its type
+- Give names differing by one input one name with that parameter
 - Give mutually exclusive modes separate cases, each holding the inputs its mode requires
 - Keep independent options composable. Distinguish an omitted choice, an explicit empty selection and a request for the host default
 - Carry units, coordinate spaces and identity in values crossing the call. Derive counts, offsets and formats from the data determining them
 - Take the form callers hold (a duration over a deadline read from their clock). State a missing limit as absence and give zero its own meaning
+- State absence in a C record as null, or as a number its valid range excludes
 - Resolve a default where its meaning is known. Pass the resolved choice through every step that uses it
 - Give each value an input type allows a meaning. Derive displayed choices from the same cases, as a stored value outside them cannot be shown
 
@@ -80,7 +82,7 @@ Combine independent flags with set operations. Keep `none` as a case when it nam
 
 ### [03.2]-[CLANG_IMPORTS]
 
-Clang module maps group headers for import. Choose an umbrella only when every header it discovers belongs in the module, including headers the installer adds. List individual headers when the public set is narrower. An include, a link dependency and a Swift import each have their own declaration.
+Clang module maps group headers for import. Take `umbrella "."` over the package folder and exclude each header an importer cannot read, as every header of a package is public. An include, a link dependency and a Swift import each have their own declaration.
 
 Put ownership, bounds, nullability and enum semantics on the declaration. Read the Swift interface the importer derives. Use `swift_name` to place an operation on its receiver when all readers accept the attribute. For a shared or external header, put the refinement in `<Module>.apinotes` beside the map. Frameworks carry public notes in `Headers`.
 
@@ -121,7 +123,8 @@ Match field offsets, scalar widths, alignment and array stride across host and d
 
 - Give a public case a public type and readable properties when callers match it. Keep construction internal when a factory enforces its invariants
 - Name a repeated tuple when it represents one value with its own operations. Preserve tuple element names a host uses to bind an override
-- Expose native records that callers fill directly. Keep native functions used to implement managed operations internal
+- Keep native functions internal, and native records behind a record with typed units that callers edit
+- Publish a native record where callers hand it to native code of their own, or read many small values in bulk
 - Give a flags enum a named zero value, `None`. In Swift, the same bits form an empty option set, written `[]`
 
 ### [03.5]-[RUST]
@@ -158,5 +161,6 @@ Trace types in inputs, results, constraints, defaults and extension members to t
 - Install each public header with the headers it includes. Keep device entry points and private headers in file sets of their own
 - Give a shared record one owner that both the host and the device can depend on
 - Publish compile dependencies for types in public signatures. Exclude runtime assets the host supplies
+- Describe a package by what someone can do after installing it
 - Pack native libraries by runtime. Include the files a packaged build target reads and resolve them relative to the package
 - Match types and code for each `exports` subpath and runtime condition. Declare dependencies callers need solely for types

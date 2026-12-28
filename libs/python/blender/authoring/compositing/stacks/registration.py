@@ -21,9 +21,9 @@ from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.stacks.graph import TermFiltering
 from rasm.compositing.stacks.layers import OWNERSHIP, StoredLayer
 from rasm.compositing.stacks.service import LayerRows, LayerStackService, StackView
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.snapshots.storage import Stored
+from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.records.faults import combined, Outcome
+from rasm.records.fields import Identifier
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.render_outputs.view_layers.passes import PassFlags
 
@@ -56,24 +56,22 @@ class LayerStacks(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.rows, self.refresh, VIEW, self.layered, FrameSize.attachment, EXECUTING
 
     @cached_property
-    def decoder(self) -> msgspec.msgpack.Decoder[Mapping[Key, StoredLayer]]:
+    def decoder(self) -> msgspec.msgpack.Decoder[Mapping[Identifier, StoredLayer]]:
         """Decoder for layer keys and the registered effect records."""
-        return msgspec.msgpack.Decoder(GenericAlias(Mapping, (Key, GenericAlias(StoredLayer, (self.rows.form,)))))
+        return msgspec.msgpack.Decoder(GenericAlias(Mapping, (Identifier, GenericAlias(StoredLayer, (self.rows.form,)))))
 
     def bound(self, identity: Identity) -> Outcome[LayerStackService]:
         """Binds the layer records, native rows, and screen selection."""
-        return combined(
+        return combined(self.layered.bound(identity), VIEW.bound(identity)).map(
             lambda layer_rows, view: LayerStackService(
                 identity=identity,
                 rows=self.rows,
                 filtering=self.filtering,
-                store=Stored.keyed(identity.manifest.id, OWNERSHIP.key, self.decoder),
+                store=RecordProperty.of(identity.manifest.id, OWNERSHIP.key, self.decoder),
                 layer_rows=layer_rows,
                 view=view,
                 flags=PassFlags.of(),
-            ),
-            self.layered.bound(identity),
-            VIEW.bound(identity),
+            )
         )
 
     def acquisitions(self, identity: Identity) -> Acquisitions:

@@ -5,16 +5,15 @@ using Grasshopper2.Framework;
 using Grasshopper2.UI.Icon;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Documents;
-using Rasm.Grasshopper.Objects;
+using Rasm.Grasshopper.Parameters;
+using Rasm.Grasshopper.PlugIns;
 using Rasm.Grasshopper.Styling;
-using Rasm.Grasshopper.Types;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Traversals;
-using Rhino.FileIO;
 
 namespace Rasm.Grasshopper;
 
@@ -26,12 +25,21 @@ public sealed record PluginMembers(Action OnLoaded, IIcon Icon, Func<Assembly[]>
     public string? DocumentationFolder { get; init; }
 }
 
-public closed record Hosted {
-    public sealed record Plugin(Type Marker, Func<GrasshopperDefinition> Definition) : Hosted;
+public closed record Hosted(Type Marker) {
+    internal sealed record Plugin(Type Marker, Func<GrasshopperPluginDefinition> Definition) : Hosted(Marker);
 
-    public sealed record Data(Type Marker, IO<(Type Host, Guid Id)> Registered) : Hosted;
+    internal sealed record Data(Type Marker, IO<(Type Host, Guid Id)> Registered) : Hosted(Marker) {
+        internal Func<TypeDefinition>? Definition { get; init; }
+    }
 
-    public sealed record Object(Type Marker, Func<Fin<ObjectFactory>> Host) : Hosted;
+    internal sealed record Object(Type Marker, Func<Fin<ObjectFactory>> Host) : Hosted(Marker);
+
+    public Fin<Unit> Check()
+        => Try.lift(() => this switch {
+            Plugin { Definition: var declared } => Fin.Succ(ignore(declared())),
+            Data { Definition: var declared } => Fin.Succ(ignore(declared?.Invoke())),
+            Object { Host: var host } => host().Map(static _ => unit),
+        }).Run();
 }
 
 file sealed class HostedAssembly(Assembly body, Func<Fin<Seq<Fin<Type>>>> register) : Assembly {
@@ -44,7 +52,7 @@ file sealed class HostedAssembly(Assembly body, Func<Fin<Seq<Fin<Type>>>> regist
 
     public override Type[] GetExportedTypes() => [.. _harvest.Value.Hosts];
 
-    internal Fin<Unit> Admit(Plugin host, Admission admission, Fin<GrasshopperDefinition> declared) {
+    internal Fin<Unit> Admit(Plugin host, Admission admission, Fin<GrasshopperPluginDefinition> declared) {
         (Seq<Error> refused, Seq<Type> hosts) = _harvest.Value;
         Seq<Error> failures = declared.Match(Succ: static _ => Seq<Error>(), Fail: static error => Seq(error))
             + refused + hosts.Filter(type => !host.OwnsObject(type)).Map(static Error (type) => Fault.Of(RhinoReason.Declined, type));
@@ -59,10 +67,10 @@ file sealed class HostedAssembly(Assembly body, Func<Fin<Seq<Fin<Type>>>> regist
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Hosting {
-    public static Hosted Plugin<TMarker>() where TMarker : IDefined<GrasshopperDefinition> => new Hosted.Plugin(typeof(TMarker), static () => TMarker.Definition);
+    public static Hosted Plugin<TMarker>() where TMarker : IDefined<GrasshopperPluginDefinition> => new Hosted.Plugin(typeof(TMarker), static () => TMarker.Definition);
 
     public static Hosted Data<TMarker>() where TMarker : IDefined<TypeDefinition>
-        => new Hosted.Data(typeof(TMarker), IO.lift(TypeDefinition.Binding<TMarker>.Register));
+        => new Hosted.Data(typeof(TMarker), IO.lift(TypeDefinition.Binding<TMarker>.Register)) { Definition = static () => TypeDefinition.Binding<TMarker>.Definition };
 
     public static Hosted Object<TMarker>() where TMarker : IDefined<ObjectDefinition> => new Hosted.Object(typeof(TMarker), ObjectDeclaration<TMarker>.Factory);
 
@@ -76,34 +84,21 @@ public static class Hosting {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static class PluginShell {
-
-    // --- [KINDS]
-
-    public static PluginMembers Plugin<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<PlugInDefinition> => Members(host, typeof(TDefinition).Assembly, hosted);
-
-    public static PluginMembers Import<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<FileDefinition<FileReadOptions>>
-        => Members(host, typeof(TDefinition).Assembly, hosted);
-
-    public static PluginMembers Export<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<FileDefinition<FileWriteOptions>>
-        => Members(host, typeof(TDefinition).Assembly, hosted);
-
-    public static PluginMembers Render<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<RendererDefinition> => Members(host, typeof(TDefinition).Assembly, hosted);
-
-    public static PluginMembers Digitizer<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<DigitizerDefinition> => Members(host, typeof(TDefinition).Assembly, hosted);
-
-    private static PluginMembers Members(Plugin host, Assembly body, Seq<Hosted> hosted)
-        => Members(host, body, hosted, hosted.Choose(static item => Optional(item as Hosted.Plugin)), () => Session.Run(
+    public static PluginMembers PlugIn<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<IPlugInDefinition> {
+        Assembly body = typeof(TDefinition).Assembly;
+        return Members(host, body, hosted, hosted.Choose(static item => Optional(item as Hosted.Plugin)), () => Session.Run(
             from id in IO.lift(Conversions.Identified(body))
-            from loaded in InstalledPlugIns.Load(new PlugInReference.Keyed(id), new LoadOptions())
+            from loaded in InstalledPlugIns.Load(id)
             select unit));
+    }
 
     internal static PluginMembers Members(Plugin host, Assembly body, Seq<Hosted> hosted, Seq<Hosted.Plugin> plugins, Func<Fin<Unit>> load) {
-        Fin<GrasshopperDefinition> declared = plugins switch {
-            [] => new GrasshopperDefinition(),
+        Fin<GrasshopperPluginDefinition> declared = plugins switch {
+            [] => new GrasshopperPluginDefinition(),
             [var plugin] => Claimed(plugin.Marker, () => Fin.Succ(plugin.Definition())),
             _ => Fault.Of(RhinoReason.Taken, plugins.Map(static plugin => plugin.Marker)),
         };
-        GrasshopperDefinition definition = declared.IfFail(static _ => new GrasshopperDefinition());
+        GrasshopperPluginDefinition definition = declared.IfFail(static _ => new GrasshopperPluginDefinition());
         HostedAssembly harvested = new(body, () => load().Bind(_ => Session.For(body)).Bind(owner => owner.Run(IO.lift(() => Registered(hosted)))));
         return new(
             () => ignore(harvested.Admit(host, definition.Admission, declared).Bind(_ => Session.For(body)).Map(owner => owner.StartAsync(Opened(definition).Scoped())).ThrowIfFail()),
@@ -115,11 +110,11 @@ public static class PluginShell {
         };
     }
 
-    private static IO<Unit> Opened(GrasshopperDefinition definition)
+    private static IO<Unit> Opened(GrasshopperPluginDefinition definition)
         => from loaded in definition.Loaded
            from themes in definition.Themes.MapM(static theme => theme.Install)
-           from attached in unless(definition.Editor.IsEmpty && definition.Canvas.IsEmpty, when(Readiness.Attainable(LoadState.Editor), EditorExtension.Opened(editor =>
-               EditorExtension.Attach(editor, definition.Editor) >> CanvasExtension.Attach(editor.Canvas, definition.Canvas))).As()).As()
+           from attached in unless(definition.Commands.IsEmpty && definition.Editor.IsNone, when(InstalledPlugins.Attainable(LoadState.Editor), EditorCommands.Opened(editor =>
+               editor.Add(definition.Commands) >> definition.Editor.Traverse(attach => attach(editor)).As().Map(unit))).As()).As()
            select unit;
 
     // --- [REGISTRATION]

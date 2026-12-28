@@ -18,7 +18,6 @@
         <PackageReference Include="ClickHouse.Driver" />
         <PackageReference Include="CsCheck" />
         <PackageReference Include="JasperFx.Events" />
-        <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
         <PackageReference Include="linq2db" />
         <PackageReference Include="Marten" />
@@ -38,7 +37,6 @@
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Databases/Rasm.Databases.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
-        <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing.Containers/Rasm.Testing.Containers.csproj" />
     </ItemGroup>
 </Project>

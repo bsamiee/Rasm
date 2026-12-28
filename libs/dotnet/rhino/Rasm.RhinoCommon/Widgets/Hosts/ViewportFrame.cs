@@ -1,25 +1,25 @@
-using Rasm.RhinoCommon.Widgets.Details;
-using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Drawing;
-using Rasm.RhinoCommon.Display.Conduits;
+using Rasm.Editing.Values;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
-using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Widgets.Details;
+using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
-using SkiaSharp;
+using Rasm.Typography;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Input.Custom;
+using SkiaSharp;
 using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
@@ -28,15 +28,15 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 
 internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPresence presence, Func<ThemeKey, Fin<Unicolour>> palette,
     ScalarScope scope, Atom<Option<(Guid Viewport, Point2d Client)>> pointer, Func<Guid, WidgetPart, WidgetStyleState, bool> stated,
-    Option<SolvedTheme> theme, Shaping shaping,
+    Option<SolvedTheme> theme, FontCollection fonts,
     Func<Paintings.Asset, DisplayPipeline, Rectangle, Unit> present, object request) {
     private readonly record struct Placement(WidgetPart Part, WidgetAppearance Appearance, Option<WidgetAppearance> Focused, double Reveal, Transform Model);
 
     private static readonly BoundingBox s_unit = new(-1d, -1d, -1d, 1d, 1d, 1d);
     private const int Samples = 64;
     private readonly RhinoDoc _document = document;
-    private readonly Atom<HashMap<(Guid Viewport, FrameStage Stage), (ViewportScreen Screen, float Dpi, Seq<CameraAperture> Apertures)>> _apertures =
-        Atom(HashMap<(Guid, FrameStage), (ViewportScreen, float, Seq<CameraAperture>)>());
+    private readonly Atom<HashMap<(Guid Viewport, DrawFrameStages Stage), (ViewportScreen Screen, float Dpi, Seq<CameraAperture> Apertures)>> _apertures =
+        Atom(HashMap<(Guid, DrawFrameStages), (ViewportScreen, float, Seq<CameraAperture>)>());
     private readonly ILookup<object, WidgetPart> _sites = widget.Parts.Bind(static part => part.Group.ToSeq().Add(part))
         .DistinctBy(static part => (part.Identity, DisplayIdentity.Site.Of(part)))
         .ToLookup(static part => part.Identity, System.Collections.Generic.ReferenceEqualityComparer.Instance);
@@ -166,8 +166,8 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
     internal readonly record struct Contact(WidgetPart Part, Point3d Anchor, Option<Point3d> Surface, Option<Point3d> Image, ScalarScope Scope);
 
-    internal IO<Unit> Published(DisplayPipeline pipeline, FrameStage stage, Seq<CameraAperture> apertures)
-        => IO.lift(() => Optional(pipeline.Viewport).Filter(_ => !FrameStage.Completes(pipeline))).Bind(port => port.Traverse(viewport => {
+    internal IO<Unit> Published(DisplayPipeline pipeline, DrawFrameStages stage, Seq<CameraAperture> apertures)
+        => IO.lift(() => Optional(pipeline.Viewport).Filter(_ => !pipeline.IsCapturing)).Bind(port => port.Traverse(viewport => {
             Seq<CameraAperture> editable = apertures.Filter(Paintings.CanEdit).Strict();
             return _apertures.SwapIO(held => Viewports.Screen(viewport).Filter(_ => !editable.IsEmpty)
                 .Match(screen => held.AddOrUpdate((viewport.Id, stage), (screen, pipeline.DpiScale, editable)),
@@ -265,7 +265,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             })() : unit;
 
         bool Admitted(Point3d point, Primitive primitive)
-            => Layer(row, primitive) == FrameStage.Overlay || appearance.Underlay.IsSome
+            => Layer(row, primitive) == DrawFrameStages.DrawOverlay || appearance.Underlay.IsSome
                 ? viewport.IsVisible(point) : Seen(viewport, pipeline, point);
 
         double Distance(Point3d point, Primitive primitive)
@@ -339,7 +339,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         bool fills = appearance.Fill.Exists(static fill => fill.A > 0) || focused.Exists(static look => look.Fill.Exists(static fill => fill.A > 0));
         Option<(Point3d Image, Option<Point3d> World)> camera = toSeq(toSeq(_apertures.Value.AsIterable())
             .Filter(entry => entry.Key.Viewport == viewport.Id && entry.Value.Screen == screen && entry.Value.Dpi == dpi)
-            .OrderByDescending(static entry => entry.Key.Stage == FrameStage.Overlay ? 2 : entry.Key.Stage == FrameStage.Foreground ? 1 : 0))
+            .OrderByDescending(static entry => entry.Key.Stage == DrawFrameStages.DrawOverlay ? 2 : entry.Key.Stage == DrawFrameStages.DrawForeGround ? 1 : 0))
             .Bind(static entry => entry.Value.Apertures.Rev())
             .Filter(aperture => ReferenceEquals(aperture.Part.Identity, part.Identity) && DisplayIdentity.Site.Of(aperture.Part) == DisplayIdentity.Site.Of(part))
             .Choose(aperture => CameraAt(aperture, pointer).Filter(contact => contact.World.ForAll(world =>
@@ -379,12 +379,12 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     // --- [DRAWING]
 
     private static bool Seen(RhinoViewport viewport, DisplayPipeline? pipeline, Point3d world)
-        => pipeline is { Viewport: { } serving } && serving.Id == viewport.Id && !FrameStage.Completes(pipeline)
+        => pipeline is { Viewport: { } serving } && serving.Id == viewport.Id && !pipeline.IsCapturing
             && pipeline.ModelTransform.TryGetInverse(out Transform model) ? Sighted(pipeline, model * world) : viewport.IsVisible(world);
 
-    internal Unit Paint(DisplayPipeline pipeline, Option<FrameStage> stage = default)
+    internal Unit Paint(DisplayPipeline pipeline, Option<DrawFrameStages> stage = default)
         => Presence.Visible && pipeline is { DpiScale: > 0f, Viewport: { } viewport }
-            ? Painted(pipeline, viewport, stage, FrameStage.Completes(pipeline)) : unit;
+            ? Painted(pipeline, viewport, stage, pipeline.IsCapturing) : unit;
 
     private static unsafe bool Sighted(DisplayPipeline pipeline, Point3d place)
         => Native.Available
@@ -392,7 +392,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
                 .IfFail(_ => pipeline.IsVisible(place))
             : pipeline.IsVisible(place);
 
-    private Unit Painted(DisplayPipeline pipeline, RhinoViewport viewport, Option<FrameStage> stage, bool complete)
+    private Unit Painted(DisplayPipeline pipeline, RhinoViewport viewport, Option<DrawFrameStages> stage, bool complete)
         => Placed(viewport, pipeline.DpiScale, In(viewport, pipeline.DpiScale,
             complete ? None : Pointing(viewport), pipeline.DisplayPipelineAttributes.PointRadius, pipeline, complete: complete),
             part => !complete || Shown.Output || part.Output).Iter(row => row.Part.Primitives
@@ -402,11 +402,11 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
                 Drawn(pipeline, row, row.Appearance, primitive, focused: false);
             }));
 
-    private static FrameStage Layer(Placement row, Primitive primitive)
+    private static DrawFrameStages Layer(Placement row, Primitive primitive)
         => primitive is Primitive.Label or Primitive.Image or Primitive.Inset or Primitive.Path { ScreenRectangle: true }
             || row.Appearance.Style.Depth == Some(WidgetDepth.Overlay) || (row.Appearance.Style.Depth.IsNone
                 && (row.Part.Frame is not PartFrame.Model || row.Appearance.Style.OccludedOpacity.Exists(static opacity => opacity >= 1d)))
-            ? FrameStage.Overlay : FrameStage.AfterObjects;
+            ? DrawFrameStages.DrawOverlay : DrawFrameStages.PostDrawObjects;
 
     private Fin<Unicolour> Resolved(ColorBinding binding)
         => palette(RhinoTheme.ViewportBackground).Bind(ground => RhinoTheme.Resolved(binding, palette, ground, 0d));
@@ -428,8 +428,8 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             Primitive.Inset.Pixels inset => Inset(pipeline, pipeline.ModelTransform * moved, inset, appearance, evaluated),
             Primitive.Built or Primitive.Painting or Primitive.Burst or Primitive.Field or Primitive.Inset or CameraPicture => unit,
             Primitive.Geometry { Display: rhino_geometry_display.faces, Value: Mesh mesh, Pattern: { IsSome: true } pattern } =>
-                focused ? unit : pattern.Iter(material => ignore(DrawState.Within([new DrawState.Testing(style.Depth != Some(WidgetDepth.Overlay)), new DrawState.Model(moved)],
-                    FigureDrawing.Shade(Seq(mesh), material, Some(appearance.Fill.IfNone(() => WidgetAppearance.Faded(material.Diffuse, appearance.Opacity)))))
+                focused ? unit : pattern.Iter(material => ignore(new DrawState { DepthTesting = style.Depth != Some(WidgetDepth.Overlay), ModelTransform = moved }.Around(
+                    active => active.DrawPattern(Seq(mesh), material, appearance.Fill.IfNone(() => WidgetAppearance.Faded(material.Diffuse, appearance.Opacity))))
                     (pipeline).ThrowIfFail())),
             Primitive.Geometry { Display: rhino_geometry_display.faces } geometry => appearance.Fill
                 .Filter(static color => color.A > 0).Iter(color => DrawFaces(pipeline, moved, geometry, color, style)),
@@ -484,7 +484,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             Surface surface => surface.ToBrep(),
             _ => null,
         };
-        return DrawState.Within([new DrawState.Testing(tested), new DrawState.Writing(tested && opacity >= 1d), new DrawState.Model(moved)], active => shape.Value switch {
+        return new DrawState { DepthTesting = tested, DepthWriting = tested && opacity >= 1d, ModelTransform = moved }.Around(active => shape.Value switch {
             Mesh mesh => fun(() => active.DrawMeshShaded(mesh, display))(),
             SubD subd => fun(() => active.DrawSubDShaded(subd, display))(),
             Brep brep => fun(() => active.DrawBrepShaded(brep, display))(),
@@ -493,7 +493,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         })(pipeline).ThrowIfFail();
     }
 
-    private static Unit Modeled(DisplayPipeline pipeline, Transform model, Func<DisplayPipeline, Fin<Unit>> draw) => DrawState.Within([new DrawState.Model(model)], draw)(pipeline).ThrowIfFail();
+    private static Unit Modeled(DisplayPipeline pipeline, Transform model, Func<DisplayPipeline, Fin<Unit>> draw) => new DrawState { ModelTransform = model }.Around(draw)(pipeline).ThrowIfFail();
 
     private static Unit Plated(DisplayPipeline pipeline, Transform moved, Primitive.Path plate, WidgetStyle style, WidgetAppearance appearance, ScalarScope scope, bool focused) {
         Transform placed = pipeline.ModelTransform * moved;
@@ -665,7 +665,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
            let format = RhinoQuantities.Of(viewport.ParentView?.Document ?? _document, Viewports.SpaceIn(Some(viewport)), coordinates: true)
            let angle = along.Bind(direction => screen.Project(at + direction)).Map(end => end - anchor)
                .Filter(static axis => !axis.IsTiny()).Map(static axis => (float)double.Ieee754Remainder(double.Atan2(axis.Y, axis.X), double.Pi)).IfNone(0f)
-           let placeAt = readout.Placer(shaping, theme, appearance, format, anchor, radians: angle, focused: focused)
+           let placeAt = readout.Placer(fonts, theme, appearance, format, anchor, radians: angle, focused: focused)
            from shown in toSeq(toSeq(places.OrderBy(static place => place.Cost)).Choose(placeAt)
                .Map(placed => (Placed: placed, Visible: RectangleF.Intersect(clip, placed.Bounds)))
                .Filter(static candidate => candidate.Visible is { Width: > 0f, Height: > 0f })

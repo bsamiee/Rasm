@@ -3,6 +3,7 @@
 from enum import StrEnum
 from functools import reduce
 from pathlib import Path
+import re
 from types import MappingProxyType
 from typing import Annotated, Final, Literal, Self
 
@@ -15,7 +16,7 @@ import OpenImageIO
 
 from rasm.rasters.files.buffers import Coded, Coding, Depth
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.fields import Case
+from rasm.records.structs import Case
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -43,16 +44,20 @@ class Codec(StrEnum):
     B44A = "b44a"
     HTJ2K256 = "htj2k256"
     HTJ2K32 = "htj2k32"
-    ZSTD = "zstd"
     LZW = "lzw"
     PACKBITS = "packbits"
     LOSSLESS = "lossless"
 
 
+def openexr_release() -> tuple[int, ...]:
+    """Release of the OpenEXR library OpenImageIO holds, which writes ZIP for a codec it predates."""
+    return tuple(map(int, re.findall(r"OpenEXR (\d+)\.(\d+)", OpenImageIO.get_string_attribute("library_list"))[0]))
+
+
 CODEC_WRITERS: Final = MappingProxyType({
     Codec.NONE: frozenset({"openexr", "tiff"}),
-    **dict.fromkeys((Codec.RLE, Codec.ZIPS, Codec.PIZ, Codec.PXR24, Codec.B44, Codec.B44A, Codec.HTJ2K256, Codec.HTJ2K32), frozenset({"openexr"})),
-    Codec.ZSTD: frozenset(),
+    **dict.fromkeys((Codec.RLE, Codec.ZIPS, Codec.PIZ, Codec.PXR24, Codec.B44, Codec.B44A), frozenset({"openexr"})),
+    **dict.fromkeys((Codec.HTJ2K256, Codec.HTJ2K32), frozenset({"openexr"}) if openexr_release() >= (3, 4) else frozenset()),
     **dict.fromkeys((Codec.LZW, Codec.PACKBITS), frozenset({"tiff"})),
     Codec.LOSSLESS: frozenset({"webp"}),
 })

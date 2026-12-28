@@ -1,5 +1,5 @@
+using Rasm.Editing;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Layout;
 using Rasm.Traversals;
 using SkiaSharp;
@@ -22,6 +22,10 @@ public sealed record PlacedControls<TControl>(
     public IO<(PlacedControls<TControl> Next, Option<Error> Cleanup)> Repositioned(
         SKPoint origin, Option<SKRect> clip, Func<PlacedControls<TControl>, IO<Unit>>? adopt = null)
         => Settled(Controls.Map(static held => held.At), (origin, clip), None, adopt);
+
+    public IO<(PlacedControls<TControl> Next, Option<Error> Cleanup)> Settled(
+        HashMap<Key, (SKRect Frame, SKRect Clip)> wanted, (SKPoint Origin, Option<SKRect> Clip) surface, AccessibilityTree spoken)
+        => Settled(wanted, surface, Some(spoken), adopt: null);
 
     private IO<(PlacedControls<TControl> Next, Option<Error> Cleanup)> Settled(HashMap<Key, (SKRect Frame, SKRect Clip)> wanted,
         (SKPoint Origin, Option<SKRect> Clip) surface, Option<AccessibilityTree> spoken, Func<PlacedControls<TControl>, IO<Unit>>? adopt) {

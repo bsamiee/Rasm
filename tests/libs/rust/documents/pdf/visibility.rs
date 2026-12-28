@@ -6,7 +6,7 @@ use pdf_oxide::optional_content::OcOrderItem;
 use pdf_writer::{Name, Pdf, Ref};
 use rasm_drawing::Visibility;
 use rasm_pdf::Document;
-use rasm_pdf::editing::assembly::split;
+use rasm_pdf::editing::assembly::{Part, assemble, split};
 use rasm_pdf::layers::{Event, Session};
 use rasm_pdf::proofs::Renderer;
 
@@ -79,6 +79,23 @@ fn page_subset_keeps_named_configurations_and_remaps_only_surviving_controls() -
     let selected = session.preview(Event::View)?;
     let image = Renderer::new(&selected, &raster(72.0)?)?.render(0, None)?.image;
     assert_eq!([30, 90].map(|x| image.get_pixel(x, 30).0), [[255; 4], [0, 255, 0, 255]]);
+    Ok(())
+}
+
+#[test]
+fn colliding_alternates_keep_their_own_buttons_and_leave_other_page_choices_alone() -> Result<(), Failure> {
+    let part = Part { document: configured()?, pages: Some(nev![1]) };
+    let packet = assemble(nev![&part, &part], "Combined")?;
+    let mut session = Session::new(&packet)?.ok_or(Location::caller())?;
+    let [left, right, upper, lower] = session.inventory.groups.as_array::<4>().ok_or(Location::caller())?.each_ref().map(|group| group.id);
+    let [first, _, second, _] = session.inventory.configs.as_array::<4>().ok_or(Location::caller())?;
+    assert_ne!(first.name, second.name);
+    assert_eq!(session.inventory.default_config.rb_groups, [vec![left, right], vec![upper, lower]]);
+    session.select(1)?;
+    assert_eq!([left, right, upper, lower].map(|group| session.visibility(group)), [Visibility::Hidden, Visibility::Visible, Visibility::Visible, Visibility::Hidden].map(Some));
+    session.select(3)?;
+    assert_eq!([left, right, upper, lower].map(|group| session.visibility(group)), [Visibility::Hidden, Visibility::Visible, Visibility::Hidden, Visibility::Visible].map(Some));
+    assert!(session.show(upper, Visibility::Visible).is_err());
     Ok(())
 }
 

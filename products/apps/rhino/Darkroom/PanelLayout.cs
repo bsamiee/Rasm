@@ -1,15 +1,17 @@
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.UI;
+using Rasm.Skia;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls.Collections;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
-using Rasm.Skia;
 
 namespace Darkroom;
 
@@ -17,43 +19,42 @@ namespace Darkroom;
 
 internal static class PanelLayout {
     private static readonly ColorValue s_ink = new ColorValue.Ink(Ink.Strong);
-    private static readonly ColorValue s_failure = new ColorValue.Hue(PaletteHue.Failed);
+    private static readonly ColorValue s_failure = new ColorValue.Hue(HueRole.Failed);
     private static readonly StyleRole s_band = new();
-    private static readonly StyleRole s_line = new();
 
     internal static View Stage((PhysicalAxis Axis, float Height) layout, View heading, Seq<View> sections, Seq<View> controls, Option<string> hint = default) {
         (PhysicalAxis axis, float height) = layout;
         bool wide = axis == PhysicalAxis.Horizontal;
         View title = heading with {
-            BoxSizing = new BoxSizing(wide ? DarkroomInterface.Fixed(262f) : Sizing.Fill, DarkroomInterface.Fixed(wide ? 54f : height < 730f ? 47f : 52f)),
+            BoxSizing = new BoxSizing(wide ? PanelInterface.Fixed(262f) : Sizing.Fill, PanelInterface.Fixed(wide ? 54f : height < 730f ? 47f : 52f)),
         };
-        ViewStyle clear = ViewStyle.Unpainted with { Lengths = [(StyleLength.Gap, new Metric.Points(0f)), (StyleLength.Inset, new Metric.Points(0f))] };
+        ViewStyle clear = ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new StyleLength(0f)), (LengthProperty.Inset, new StyleLength(0f))] };
         ViewStyle linked = new() { Strokes = Seq(new Stroke(s_ink)) };
         ViewStyle outlined = clear with {
             Text = s_ink,
-            Strokes = Seq(new Stroke(DarkroomInterface.Inked(Fraction.Create(0.31f)))),
-            Lengths = [(StyleLength.Extent, new Metric.Points(34f)), (StyleLength.Radius, new Metric.Points(5f))],
+            Strokes = Seq(new Stroke(PanelInterface.Inked(Fraction.Create(0.31f)))),
+            Lengths = [(LengthProperty.Extent, new StyleLength(34f)), (LengthProperty.Radius, new StyleLength(5f))],
             States = [(StyleState.Hovered, new ViewStyle { Strokes = Seq(new Stroke(s_ink)) }),
-                (StyleState.Pressed, new ViewStyle { Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(Fraction.Create(0.145f)))) })],
+                (StyleState.Pressed, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.145f)))) })],
         };
-        Look dock = Spacing(10f);
         View body = new View.Flex(axis, title.Cons(wide ? sections.Map(static section => section.BoxSizing.Width is Sizing.Fixed ? section
             : new View.Scroll(PhysicalAxis.Vertical, section.Stretched(PhysicalAxis.Horizontal)) {
-                BoxSizing = new BoxSizing(DarkroomInterface.Fixed(294f), Sizing.Fill),
-            }) : sections)) { Align = UnitPoint.Start, Style = Spacing(wide ? 18f : 5f) }.Stretched(axis.Cross);
+                BoxSizing = new BoxSizing(PanelInterface.Fixed(294f), Sizing.Fill),
+            }) : sections)) { Align = UnitPoint.Start, Gap = new StyleLength(wide ? 18f : 5f) }.Stretched(axis.Cross);
         return new View.Flex(PhysicalAxis.Vertical, [
             new View.Scroll(axis, body).Grown(),
             Rule,
             new View.Flex(PhysicalAxis.Horizontal, controls.Map(static control => control.Stretched(PhysicalAxis.Horizontal))) {
-                Style = dock with { Rules = dock.Rules.Combine(new StyleSheet([(StyleRole.Button, outlined)])) },
+                Gap = new StyleLength(10f),
+                Style = ElementStyle.None with { Rules = new([(StyleRole.Button, outlined)]) },
             }.Stretched(PhysicalAxis.Horizontal),
             .. hint.Map<View>(Note).ToSeq()]) {
             Align = UnitPoint.Center,
             Style = new(s_band) {
                 Rules = new([
-                (s_band, clear with { Lengths = [(StyleLength.Gap, new Metric.Points(8f))] }),
+                (s_band, clear with { Lengths = [(LengthProperty.Gap, new StyleLength(8f))] }),
                 (StyleRole.ListRow, clear with {
-                    Within = [(StyleRole.Well, ViewStyle.Unpainted with { Clip = Clipping.Content, Lengths = [(StyleLength.Radius, new Metric.Points(2f))] })],
+                    Within = [(StyleRole.Well, ViewStyle.Unpainted with { Clips = true, Lengths = [(LengthProperty.Radius, new StyleLength(2f))] })],
                     States = [
                         (StyleState.Chosen, clear with { Within = [(StyleRole.Well, linked)] }),
                         (StyleState.Highlighted, clear with { Within = [(StyleRole.Well, linked)] }),
@@ -61,10 +62,10 @@ internal static class PanelLayout {
                         (StyleState.Refused, clear with { Text = s_ink, Within = [(StyleRole.Caption, new ViewStyle { Text = s_failure })] }),
                     ],
                 }),
-                (StyleRole.Button, clear with { Text = s_ink, Lengths = [(StyleLength.Extent, new Metric.Points(25f))] }),
-                (StyleRole.Toggle, outlined with { Lengths = [(StyleLength.Extent, new Metric.Points(12f)), (StyleLength.Radius, new Metric.Points(2f))],
+                (StyleRole.Button, clear with { Text = s_ink, Lengths = [(LengthProperty.Extent, new StyleLength(25f))] }),
+                (StyleRole.Toggle, outlined with { Lengths = [(LengthProperty.Extent, new StyleLength(12f)), (LengthProperty.Radius, new StyleLength(2f))],
                     States = [(StyleState.Chosen, clear with { Strokes = Seq(new Stroke(s_ink)), Text = s_ink })], }),
-                (StyleRole.Checkmark, new ViewStyle { Lengths = [(StyleLength.Icon, new Metric.Points(12f))] }),
+                (StyleRole.Checkmark, new ViewStyle { Lengths = [(LengthProperty.Icon, new StyleLength(12f))] }),
             ]),
             },
         }.Grown();
@@ -74,7 +75,7 @@ internal static class PanelLayout {
         => new View.Flex(PhysicalAxis.Horizontal, [
             new View.Flex(PhysicalAxis.Vertical, new View.Text(title) {
                 Role = TypeRole.Title, MaxLines = 1, Spoken = Accessible.Derived with { Role = AccessRole.Heading },
-            }, Note(summary)) { Style = Spacing(0f) }.Stretched(PhysicalAxis.Horizontal),
+            }, Note(summary)) { Gap = new StyleLength(0f) }.Stretched(PhysicalAxis.Horizontal),
             .. end,
         ]) { Align = UnitPoint.Leading };
 
@@ -84,20 +85,16 @@ internal static class PanelLayout {
             new View.Text(caption) { Key = label, Role = role ?? TypeRole.Label, MaxLines = 1 }.Stretched(PhysicalAxis.Horizontal),
             value.LabelledBy(label)) {
             Align = UnitPoint.Leading,
-            BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content with { Limits = new Limits(Some<Metric>(new Metric.Points(height)), None) }),
+            BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content with { Limits = new Limits(Some(new StyleLength(height)), None) }),
         };
     }
 
     internal static View Section(string caption, Seq<View> rows, Option<View> reading = default)
         => new View.Flex(PhysicalAxis.Vertical, [
             Rule, Line(caption, reading.IfNone(static () => new View.Layers()), TypeRole.Heading, 30f), .. rows,
-        ]) { Style = Spacing(0f) }.Stretched(PhysicalAxis.Horizontal);
+        ]) { Gap = new StyleLength(0f) }.Stretched(PhysicalAxis.Horizontal);
 
-    internal static View Rule { get; } = DarkroomInterface.Rule(PhysicalAxis.Horizontal);
-
-    internal static Look Spacing(float gap) => new(s_line) {
-        Rules = new([(s_line, new ViewStyle { Lengths = [(StyleLength.Gap, new Metric.Points(gap))] })]),
-    };
+    internal static View Rule { get; } = PanelInterface.Rule(PhysicalAxis.Horizontal);
 
     internal static View.Layers Button(string name, Option<IO<Unit>> run, Option<string> help = default)
         => new(new View.Text(name) { Role = TypeRole.Body, MaxLines = 1 }) {
@@ -112,27 +109,27 @@ internal static class PanelLayout {
         Key key = new Key.Named(name);
         Bound<T> selected = Bound.OnCommit(key, name, current, update) with { Domain = new Domain<T>.Offered(options) };
         return Line(name, options.Count is 1 ? new View.Text(label(current)) : new ChoiceField<T>(new Chosen<T>.One(selected)) {
-            Form = ControlForm.Menu,
+            Kind = ControlKind.Menu,
             Face = value => new Item<T>(label(value)),
         });
     }
 
     internal static Arrangement.List Thumbnails(float width, float height)
-        => new() { Thumbnail = Some(new BoxSizing(DarkroomInterface.Fixed(width), DarkroomInterface.Fixed(height))), Separators = true };
+        => new() { Thumbnail = Some(new BoxSizing(PanelInterface.Fixed(width), PanelInterface.Fixed(height))), Separators = true };
 
     internal static View.Text Note(string text) => new(text) { Role = TypeRole.Note };
 
     internal static Question<T> Choices<T>(string key, T initial, Seq<T> options, Func<T, Item<T>> face) where T : notnull
-        => new(DarkroomWords.Write(LocalText.Culture, key), initial,
+        => new(Wording.Write(LocalText.Culture, key), initial,
             new Group<T>(ChoiceField<T, T>(key, static value => value, static (_, value) => value, options.Distinct(), face))) {
-            Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")),
+            Accept = Some(Wording.Write(LocalText.Culture, "Views.Apply")),
         };
 
     internal static Field<TState, T> ChoiceField<TState, T>(string key, Func<TState, T> read,
         Func<TState, T, TState> write, Seq<T> options, Func<T, Item<T>> face)
         where TState : notnull where T : notnull
-        => new(new Property<TState, T>(new Key.Named(key), DarkroomWords.Write(LocalText.Culture, key), value => Some(read(value))) {
+        => new Field<TState, T>(new Property<TState, T>(new Key.Named(key), Wording.Write(LocalText.Culture, key), value => Some(read(value))) {
             Write = Some<Func<TState, T, Fin<TState>>>((value, choice) => write(value, choice)),
             Domain = _ => new Domain<T>.Offered(options),
-        }) { Face = (_, choice) => face(choice), Control = ControlForm.Menu };
+        }) { Face = (_, choice) => face(choice) }.Styled(control: ControlKind.Menu);
 }

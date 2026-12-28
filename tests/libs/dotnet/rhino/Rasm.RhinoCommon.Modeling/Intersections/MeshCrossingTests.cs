@@ -17,7 +17,7 @@ public sealed class MeshCrossingTests {
         using Mesh apart = Mesh.CreateFromBox(new BoundingBox(30, 30, 30, 40, 40, 40), 1, 1, 1);
         using Mesh contained = Mesh.CreateFromBox(new BoundingBox(1, 1, 1, 2, 2, 2), 1, 1, 1);
         IntersectingMeshPair pair = Assert.Single(await RhinoHost.RunAsync(
-            new MeshPairs { Fast = fast }.Run(ModelGrid.Model, new Sets<Mesh>.Between([apart, first], [crossing, contained]))));
+            new MeshPairs { Fast = fast }.Run(ModelGrid.Model, new Operands<Mesh>([apart, first], Seq(crossing, contained)))));
         Assert.Equal((1, 0), (pair.MeshIndexA, pair.MeshIndexB));
     }
 
@@ -47,9 +47,8 @@ public sealed class MeshCrossingTests {
         Assert.NotNull(first);
         Assert.NotNull(crossing);
         MeshClashes contact = new(0.1d) { MaximumEvents = 8 };
-        MeshClash hit = Assert.Single(await RhinoHost.RunAsync(contact.Run(new Sets<Mesh>.Within([first, crossing, first]))));
-        Assert.NotSame(hit.MeshA, hit.MeshB);
-        Assert.Contains(first, new[] { hit.MeshA, hit.MeshB });
-        Assert.Contains(crossing, new[] { hit.MeshA, hit.MeshB });
+        (int a, int b, Point3d point, double _) = Assert.Single(await RhinoHost.RunAsync(contact.Run(new Operands<Mesh>([first, crossing, first]))));
+        Assert.Equal([0, 1], new[] { a, b }.Order());
+        Assert.True(point.IsValid);
     }
 }

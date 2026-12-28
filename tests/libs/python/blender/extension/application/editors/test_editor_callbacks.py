@@ -14,9 +14,9 @@ from rasm.blender_host.events import UiPump
 from rasm.blender_host.plugin import BlendFile
 from rasm.datablocks.rna.messages import publish_rna
 from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.handlers import Overlay, Signal
-from rasm.editors.resources.theme import Metrics
+from rasm.editors.drawing.overlays import Overlay, RedrawSignal
 from rasm.editors.screens.areas import AreaQuery
+from rasm.editors.theme import Metrics
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled
 
@@ -30,7 +30,7 @@ def _active_scene() -> bpy.types.Scene:
 
 
 @contextmanager
-def _watching(addon: ModuleType, ui_pump: UiPump, /) -> Generator[tuple[Callable[[int], Generator[float]], Signal, Callable[[], tuple[int, int, int]]]]:
+def _watching(addon: ModuleType, ui_pump: UiPump, /) -> Generator[tuple[Callable[[int], Generator[float]], RedrawSignal, Callable[[], tuple[int, int, int]]]]:
     notified: list[int] = []
     drawn: list[tuple[int, int]] = []
     ticks: list[int] = []
@@ -53,8 +53,8 @@ def _watching(addon: ModuleType, ui_pump: UiPump, /) -> Generator[tuple[Callable
     query = AreaQuery(space=bpy.types.SpaceView3D)
     setting = bpy.types.Scene.bl_rna.properties["frame_current"]
     binding = Subscription(owner=bpy.types.Scene, setting=setting, body=changed)
-    signal = Signal()
-    overlay = Overlay(area=query, read=read, drawn=paint, refreshes=((bpy.types.Scene, setting.identifier), signal), respect_overlays=False)
+    signal = RedrawSignal()
+    overlay = Overlay(area=query, read=read, draw=paint, triggers=((bpy.types.Scene, setting.identifier), signal), respect_overlays=False)
 
     def observe(value: int) -> Generator[float]:
         nonlocal revision

@@ -13,7 +13,6 @@ use pdf_oxide::signatures::{
     ByteRangeCalculator, DigestAlgorithm, PadesLevel, PdfSigner, SignOptions, SignerVerify, SigningCredentials, classify_pades_level, enumerate_signatures, verify_signer_detached,
 };
 use pdf_writer::{Finish as _, Name, Pdf, Ref, Str};
-use rasm_drawing::pages::Layer;
 use rasm_pdf::authoring::author;
 use rasm_pdf::editing::redaction::{Redaction, apply, image_only};
 use rasm_pdf::editing::forms::{self, Finish, fill};

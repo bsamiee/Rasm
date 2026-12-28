@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
+from rasm.blend_files.storage.sessions import saved
 
 from rasm.addons.commands.calls import BoundBody, Call
 from rasm.addons.commands.dialogs import confirmed, Popup
@@ -25,20 +26,20 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions, Declaration
 from rasm.addons.registration.registries import CliCommand
 from rasm.addons.settings.text import TextRecord
-from rasm.blend_files.storage.sessions import saved
 from rasm.compositing.render_layers.routing import RoutingRow
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.rna.writes import assigned
 from rasm.editors.elements.preferences import Preference
 from rasm.editors.layout import buttons, containers, rows
 from rasm.editors.layout.rows import FUNCTIONS
 from rasm.editors.layout.sections import Section
 from rasm.editors.layout.text import Label
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason, typed
-from rasm.records.fields import label
-from rasm.records.stores import content_hash, RecordFile
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
+from rasm.records.fields import Identifier
+from rasm.records.files import RecordFile
+from rasm.records.hashes import content_hash
+from rasm.records.names import label
+from rasm.records.transactions import commit
 from rasm.render_jobs.queues.files import RunFile
 from rasm.render_jobs.queues.inventory import FixedCamera, MarkedCamera, RenderFrames
 from rasm.render_jobs.queues.progress import Progress
@@ -47,9 +48,8 @@ from rasm.render_jobs.workers.supervision import Run
 from rasm.render_jobs.workers.targets import JobFile, Renderon
 from rasm.render_outputs.framing.overscan import FrameSize
 from rasm.render_outputs.view_layers.selection import layer_of
-from rasm.render_sessions.capture.results import RENDER_ORIGINS
 from rasm.render_sessions.execution.preflight import file_audit, Preflight, preflight_scene, templated
-from rasm.render_sessions.execution.render import native, Render
+from rasm.render_sessions.execution.render import NativeRenderer, Renderer
 from rasm.render_sessions.queues.controls import cancel_shutdown, open_log, pack, post_test_notice, resume, stop
 from rasm.render_sessions.queues.dispatcher import Dispatcher
 from rasm.render_sessions.queues.files import prepared
@@ -59,9 +59,8 @@ from rasm.render_sessions.queues.preferences import Queued, QueuePreferences
 from rasm.render_sessions.queues.progress import Observed, QUEUES
 from rasm.render_sessions.queues.records import PrepareArguments, Sent
 from rasm.render_sessions.queues.supervision import supervised
-from rasm.render_sessions.queues.worker import commanded
+from rasm.render_sessions.queues.worker import commanded, worked
 from rasm.render_sessions.setups.sets import RenderSet
-from rasm.render_sessions.staging.render import StagedRender
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -70,12 +69,12 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
     """Render queue commands, status timer, section with its progress row, and the preference its setup commands sit beside, each frame running through `render` and each plan revised through `planning`."""
 
     sets: RenderSet[C]
-    render: Render | StagedRender = native
+    render: Renderer = NativeRenderer()
     planning: Option[Callable[[Identity, Plan], Outcome[Plan]]] = NOTHING
     preparing: Option[Callable[[Identity, Plan], Outcome[Plan]]] = NOTHING
     temporal: Option[Temporal] = NOTHING
     record: ClassVar[TextRecord[Queued]] = TextRecord(key="queue", form=Queued)
-    key: ClassVar[Key] = "render_queue"
+    key: ClassVar[Identifier] = "render_queue"
 
     # --- [COMMANDS]
 
@@ -93,10 +92,9 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
                 return (type(preferences.target).__name__, f"{len(frames)} jobs, {delivery} delivery frames", *((f"{extra} additional temporal source renders",) if extra else ()))
 
             return combined(
-                described,
                 dispatcher.preference.read(dispatcher.identity),
                 dispatcher.planned(context, properties, datetime.datetime.now(datetime.UTC), revising=dispatcher.planning).bind(lambda plan: accumulated(map(counts, plan.scopes))),
-            )
+            ).map(described)
 
         return Operator.of(
             Dispatch,
@@ -128,23 +126,20 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
     def bound(self, identity: Identity) -> Outcome[Dispatcher]:
         """Binds dispatcher to identity stores, render sets, routing, render, planning, and queue preference."""
-        return combined(
+        return combined(self.sets.bound(identity), FrameSize().bound(identity), RoutingRow.bound(identity), QueueRun.record.attachment.bound(identity)).map(
             lambda sets, size, routing, run: Dispatcher(
                 identity, QUEUES[identity], sets, size, routing, run, self.render, self.planning, self.preparing.or_else(self.planning), self.preference, self.temporal
-            ),
-            self.sets.bound(identity),
-            FrameSize().bound(identity),
-            RoutingRow.bound(identity),
-            QueueRun.record.attachment.bound(identity),
+            )
         )
 
     @staticmethod
-    def cli(dispatcher: Dispatcher) -> tuple[CliCommand[PrepareArguments], CliCommand[Run | Program], CliCommand[Run | RenderFrames]]:
-        """Returns `prepare`, `supervise`, and `render` command rows."""
+    def cli(dispatcher: Dispatcher) -> tuple[CliCommand[PrepareArguments], CliCommand[Run | Program], CliCommand[tuple[str, ...]], CliCommand[RenderFrames]]:
+        """Returns `prepare`, `supervise`, `work`, and `render` command rows."""
         return (
             CliCommand(key=RunCommand.PREPARE, decoder=msgspec.json.Decoder(PrepareArguments), run=partial(prepared, dispatcher)),
             CliCommand(key=RunCommand.SUPERVISE, decoder=msgspec.json.Decoder[Run | Program](Run | Program), run=partial(supervised, dispatcher)),
-            CliCommand(key=RunCommand.RENDER, decoder=msgspec.json.Decoder[Run | RenderFrames](Run | RenderFrames), run=partial(commanded, dispatcher)),
+            CliCommand.native(RunCommand.WORK, partial(worked, dispatcher)),
+            CliCommand(key=RunCommand.RENDER, decoder=msgspec.json.Decoder(RenderFrames), run=partial(commanded, dispatcher)),
         )
 
     # --- [SECTIONS]
@@ -153,9 +148,9 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         """Progress bar keywords per run from the extension's cached observation alone, its text and fraction of items done."""
         now = datetime.datetime.now(datetime.UTC)
 
-        def local(sent: Sent, progress: Progress, beat: datetime.datetime, stale: datetime.timedelta, *, active: bool) -> tuple[str, float]:
-            phase = progress.phase(beat, now, stale, owned=active)
-            remaining = next((job.title for part, job in enumerate(sent.queue.jobs) if progress.unfinished(job, part)), None)
+        def local(sent: Sent, progress: Progress, *, alive: bool) -> tuple[str, float]:
+            phase = progress.phase(alive=alive)
+            remaining = next((sent.queue.jobs[part].title for part, _ in progress.remaining(sent.queue)), None)
             finish = progress.forecast(sent.queue, now).bind(lambda forecast: forecast.finish).map(lambda moment: f"finishing {moment.astimezone():%H:%M}").to_list()
             return " · ".join((*option.of_optional(remaining).to_list(), label(phase.name.lower()), *finish)), float(progress.done(sent.queue))
 
@@ -167,9 +162,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         def work(held: Observed, stale: datetime.timedelta) -> tuple[str, float]:
             match held.sent, held.refused:
                 case Some(sent), _:
-                    return held.progress.map(lambda pair: local(sent, pair[0], pair[1], stale, active=held.active or (isinstance(sent.target, JobFile) and now - pair[1] < stale))).default_with(
-                        partial(issued, sent)
-                    )
+                    return held.progress.map(lambda pair: local(sent, pair[0], alive=held.alive(stale, now))).default_with(partial(issued, sent))
                 case _, (message, *_):
                     return message, 0.0
                 case _:
@@ -202,8 +195,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Registers queue state, render sets, framing, output routing, and the renderer."""
-        renderer = self.render if isinstance(self.render, StagedRender) else RENDER_ORIGINS
-        return (self.record, QUEUES, *self.sets.prerequisites, FrameSize.attachment, *RoutingRow.prerequisites, renderer)
+        return (self.record, QUEUES, *self.sets.prerequisites, FrameSize.attachment, *RoutingRow.prerequisites, *self.render.prerequisites)
 
     def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
         """Registers commands and the queue observation started after each registration and file load."""
@@ -238,7 +230,7 @@ def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Done]:
                 bindings = (*(("scene camera", name) for name in option.of_optional(camera).to_list()), *((f"marker at frame {marker.frame}", marker.camera) for marker in markers))
             case FixedCamera(camera=camera):
                 gaps, bindings = (), (("fixed camera", camera),)
-        return paired(
+        return combined(
             accumulated((
                 *(Error(Fault.of(Reason.ABSENT, scene, member=frame)) for frame in gaps),
                 *(
@@ -252,20 +244,23 @@ def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Done]:
             pathed.path(scene, day).bind(partial(templated, scene=scene, frames=frames, layer=scope.layer)),
             option.of_optional(scope.layer).map(lambda name: layer_of(scene, name).map(lambda _: None)).default_value(Ok(None)),
             preflight_scene(scene, framing=dispatcher.framed.read(scene)),
-        ).map(lambda _: None)
+        ).map(lambda *_: None)
 
     def planned(plan: Plan, preferences: QueuePreferences, manager: bpy.types.WindowManager, host_preferences: bpy.types.Preferences) -> Outcome[Done]:
-        return paired(file_audit(), accumulated(scene_of(scope.scene).bind(partial(audited, scope)) for scope in plan.scopes)).bind(
-            lambda _: launched(dispatcher, plan, preferences, manager, host_preferences.filepaths.render_output_directory)
+        return combined(file_audit(), accumulated(scene_of(scope.scene).bind(partial(audited, scope)) for scope in plan.scopes)).bind(
+            lambda *_: launched(dispatcher, plan, preferences, manager, host_preferences.filepaths.render_output_directory)
         )
 
-    return joined(
-        planned,
-        dispatcher.planned(context, call.properties, moment, revising=dispatcher.preparing),
-        dispatcher.preference.read(identity),
-        rooted(bpy.types.WindowManager, context),
-        rooted(bpy.types.Preferences, context),
-    ).bind(lambda done: dispatcher.watched().map(lambda _: done))
+    return (
+        combined(
+            dispatcher.planned(context, call.properties, moment, revising=dispatcher.preparing),
+            dispatcher.preference.read(identity),
+            context_member(context, bpy.types.WindowManager),
+            context_member(context, bpy.types.Preferences),
+        )
+        .bind(planned)
+        .bind(lambda done: dispatcher.watched().map(lambda _: done))
+    )
 
 
 def launched(dispatcher: Dispatcher, plan: Plan, preferences: QueuePreferences, manager: bpy.types.WindowManager, output_directory: str) -> Outcome[Done]:
@@ -283,9 +278,9 @@ def launched(dispatcher: Dispatcher, plan: Plan, preferences: QueuePreferences, 
                 .bind(lambda _: RecordFile(path=host.files.path(stem, RunFile.PLAN), decoder=PLAN_DECODER).written(plan))
                 .bind(lambda _: host.files.pruned(lambda keys: (stem, *tuple(key for key in keys if key != stem)[: preferences.kept - 1])))
                 .bind(lambda _: assigned(queued, {("plan",): stem}))
-                .bind(lambda _: host.launch(host.argv(RunCommand.PREPARE, arguments, Some(str(capture))), detached=True))
+                .bind(lambda _: host.launch(host.argv(RunCommand.PREPARE, arguments, file=str(capture)), detached=True))
             )
-            return retained(child, rollback).map(partial(state.started, arguments)).map(reported)
+            return commit(child, rollback).map(partial(state.started, arguments)).map(reported)
 
     def reported(_: None) -> Done:
         identity.telemetry.logger.info("Plan sent", plan=stem, jobs=len(plan.scopes))

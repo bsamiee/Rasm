@@ -9,11 +9,12 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
-
 from rasm.rasters.errors import RasterReason
+
 from rasm.rasters.files.buffers import checked, pixels, unassociated
 from rasm.records.faults import accumulated, Fault, Outcome
-from rasm.records.fields import Frozen, NonNegative
+from rasm.records.fields import NonNegative
+from rasm.records.structs import ArrayRecord
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -28,7 +29,7 @@ class TemporalDenoise(msgspec.Struct, frozen=True, kw_only=True):
     tolerance: NonNegative = 1.0
 
 
-class TemporalFrame(Frozen, frozen=True, kw_only=True, eq=False):
+class TemporalFrame(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Associated RGBA frame `(H, W, 4)` paired with Blender XYZW motion vectors `(H, W, 4)`."""
 
     color: NDArray[numpy.float32]

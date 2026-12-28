@@ -3,10 +3,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "rhino/values/buffers.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/geometry.h"
-#include "rhino/values/pixels.h"
+#include "rhino/buffers.h"
+#include "rhino/errors.h"
+#include "rhino/geometry.h"
+#include "rhino/pixels.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,8 +24,7 @@ typedef enum rhino_mesh_edit_kind : uint32_t {
     rhino_mesh_edit_kind_split_edge,
     rhino_mesh_edit_kind_weld_edges,
     rhino_mesh_edit_kind_fill_attributes,
-    rhino_mesh_edit_kind_compute_curvature,
-    rhino_mesh_edit_kind_unweld_vertices
+    rhino_mesh_edit_kind_compute_curvature
 } rhino_mesh_edit_kind;
 
 typedef enum __attribute__((flag_enum)) rhino_mesh_attribute_flags : uint32_t {
@@ -42,23 +41,16 @@ typedef struct rhino_mesh_vertex_collapse {
 } rhino_mesh_vertex_collapse;
 
 typedef struct rhino_mesh_edge_split {
-    const double* parameters;
+    const double* _Nullable parameters;
     size_t count;
     int32_t edge;
     uint32_t reserved;
 } rhino_mesh_edge_split;
 
 typedef struct rhino_mesh_weld {
-    const int32_t* edges;
+    const int32_t* _Nullable edges;
     size_t count;
 } rhino_mesh_weld;
-
-typedef struct rhino_mesh_vertex_unweld {
-    const int32_t* _Nullable vertices;
-    size_t count;
-    bool modifies_normals;
-    uint8_t reserved[7];
-} rhino_mesh_vertex_unweld;
 
 typedef struct rhino_mesh_fill {
     rhino_mesh_attribute_flags attributes;
@@ -71,7 +63,6 @@ typedef union rhino_mesh_edit_data {
     int32_t face;
     rhino_mesh_edge_split split;
     rhino_mesh_weld weld;
-    rhino_mesh_vertex_unweld unweld;
     rhino_mesh_fill fill;
     bool uses_laplacian;
 } rhino_mesh_edit_data;
@@ -82,7 +73,7 @@ typedef struct rhino_mesh_edit {
     rhino_mesh_edit_data data;
 } rhino_mesh_edit;
 
-// --- [JOINS]
+// --- [BOOLEANS]
 
 typedef enum rhino_mesh_boolean_kind : uint32_t {
     rhino_mesh_boolean_kind_union,
@@ -92,26 +83,39 @@ typedef enum rhino_mesh_boolean_kind : uint32_t {
     rhino_mesh_boolean_kind_self_union
 } rhino_mesh_boolean_kind;
 
+typedef struct rhino_progress {
+    void* _Nullable context;
+    void (*_Nullable report)(void* _Nullable context, double fraction);
+} rhino_progress;
+
 typedef struct rhino_mesh_boolean {
+    const void* _Nonnull const* _Nullable first;
+    size_t first_count;
+    const void* _Nonnull const* _Nullable second;
+    size_t second_count;
+    double tolerance;
+    double overlap_tolerance;
     rhino_mesh_boolean_kind kind;
     bool completes_open_cuts;
     bool resolves_self_intersections;
     uint8_t reserved[2];
-    double tolerance;
-    double overlap_tolerance;
     rhino_cancellation cancellation;
+    rhino_progress progress;
 } rhino_mesh_boolean;
 
 typedef enum rhino_mesh_boolean_outcome : uint32_t { rhino_mesh_boolean_outcome_declined, rhino_mesh_boolean_outcome_unchanged, rhino_mesh_boolean_outcome_changed } rhino_mesh_boolean_outcome;
 
+typedef struct rhino_mesh_boolean_result {
+    const int32_t* _Nullable sources;
+    size_t source_count;
+    bool open;
+    uint8_t reserved[7];
+} rhino_mesh_boolean_result;
+
 typedef enum rhino_mesh_boolean_fact_kind : uint32_t {
     rhino_mesh_boolean_fact_kind_open_cut_end,
     rhino_mesh_boolean_fact_kind_unmerged_pair,
-    rhino_mesh_boolean_fact_kind_open_result,
-    rhino_mesh_boolean_fact_kind_failed_pair,
-    rhino_mesh_boolean_fact_kind_unchanged,
-    rhino_mesh_boolean_fact_kind_contributor,
-    rhino_mesh_boolean_fact_kind_declined
+    rhino_mesh_boolean_fact_kind_failed_pair
 } rhino_mesh_boolean_fact_kind;
 
 typedef struct rhino_mesh_boolean_fact {
@@ -121,12 +125,6 @@ typedef struct rhino_mesh_boolean_fact {
     rhino_mesh_boolean_fact_kind kind;
     uint32_t reserved;
 } rhino_mesh_boolean_fact;
-
-typedef struct rhino_mesh_boolean_observer {
-    void* _Nullable context;
-    void (*_Nullable progress)(void* _Nullable context, double fraction);
-    const rhino_rows* _Nullable log;
-} rhino_mesh_boolean_observer;
 
 // --- [FIELDS]
 
@@ -140,49 +138,36 @@ typedef enum rhino_mesh_field : uint32_t {
     rhino_mesh_field_laplacian_mean
 } rhino_mesh_field;
 
-typedef struct rhino_mesh_topology {
-    int32_t topology_vertices;
-    int32_t topology_edges;
-    int32_t faces;
-    int32_t naked_edges;
-    int32_t non_manifold_edges;
-    int32_t non_manifold_vertices;
-    int32_t isolated_vertices;
-    int32_t components;
-    int32_t euler_characteristic;
-    int32_t invalid_samples;
-    double total_angle_defect;
-    bool has_total_angle_defect;
-    uint8_t reserved[7];
-} rhino_mesh_topology;
+// --- [PROXIMITY]
+
+typedef struct rhino_mesh_location {
+    rhino_point point;
+    int32_t face;
+    uint32_t reserved;
+    double weights[4];
+} rhino_mesh_location;
+
+typedef struct rhino_mesh_proximity {
+    rhino_mesh_location a;
+    rhino_mesh_location b;
+} rhino_mesh_proximity;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [EDITS]
-
 [[gnu::nothrow]] rhino_status rhino_mesh_edit_apply(const void* mesh, const rhino_mesh_edit* edit, void* _Nullable* _Nonnull result);
 
-// --- [JOINS]
+[[gnu::nothrow]] rhino_status rhino_meshes_join(
+    const void* _Nonnull const* _Nullable meshes, size_t count, const rhino_color* _Nullable missing_colors, size_t color_count, void* _Nullable* _Nonnull result);
 
-[[gnu::nothrow]] rhino_status rhino_mesh_join_create(const void* meshes, const rhino_color* _Nullable missing_colors, size_t count, void* _Nullable* _Nonnull result);
+[[gnu::nothrow]] rhino_status rhino_mesh_boolean_create(const rhino_mesh_boolean* boolean, rhino_mesh_boolean_outcome* outcome, rhino_owned_rows meshes, rhino_rows facts, rhino_rows log);
 
-[[gnu::nothrow]] rhino_status rhino_mesh_boolean_create(const void* first, const void* _Nullable second, const rhino_mesh_boolean* boolean, void* meshes, rhino_rows facts);
+[[gnu::nothrow]] rhino_status rhino_mesh_field_read(const void* mesh, rhino_mesh_field field, rhino_rows samples);
 
-[[gnu::nothrow]] rhino_status rhino_mesh_boolean_create_reported(const void* first,
-    const void* _Nullable second,
-    const rhino_mesh_boolean* boolean,
-    void* meshes,
-    const rhino_rows* _Nullable facts,
-    const rhino_mesh_boolean_observer* _Nullable observer,
-    rhino_mesh_boolean_outcome* outcome);
+[[gnu::nothrow]] rhino_status rhino_mesh_laplacian_read(const void* mesh, const double* _Nullable input, size_t count, rhino_rows samples);
 
-// --- [FIELDS]
+[[gnu::nothrow]] rhino_status rhino_meshes_closest_points_read(const void* first, const void* second, double limit, bool threaded, rhino_mesh_proximity* pair);
 
-[[gnu::nothrow]] rhino_status rhino_mesh_field_read(const void* mesh, rhino_mesh_field field, void* vertex_values, double* total_angle_defect);
-
-[[gnu::nothrow]] rhino_status rhino_mesh_field_read_diagnosed(const void* mesh, rhino_mesh_field field, void* vertex_values, rhino_mesh_topology* topology);
-
-[[gnu::nothrow]] rhino_status rhino_mesh_laplacian_read(const void* mesh, const double* input, size_t count, void* vertex_values);
+[[gnu::nothrow]] rhino_status rhino_search_tree_build(const void* geometry, rhino_cancellation cancellation);
 
 #pragma clang assume_nonnull end
 

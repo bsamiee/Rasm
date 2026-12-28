@@ -2,19 +2,19 @@ using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 using Darkroom.Looks;
 using NodaTime;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.Render.Sessions;
-using Rasm.RhinoCommon.Render.Settings;
-using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rhino.Render;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
+using Rhino.Render;
 
 namespace Darkroom.Queue.Planning;
 
@@ -33,7 +33,7 @@ internal sealed record AnimationSeries(AnimationSequence Sequence, [property: Ra
 
     internal bool Moves => Sequence.Kind is not AnimationKind.Sun;
 
-    public int Count => Sequence.Kind is AnimationKind.Sun sun ? sun.Window.Frames.Count : Sequence.Frames;
+    public int Count => Sequence.Count;
 
     public Option<SunWindow> Sun => Sequence.Kind is AnimationKind.Sun sun ? Some(sun.Window) : None;
 
@@ -51,8 +51,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
     public bool Active { get; init; } = true;
     public RenderSize Size { get; init; } = new RenderSize.Viewport();
     [JsonIgnore]
-    public Option<double> PrintDensity => Size is RenderSize.Fixed fixedSize
-        ? fixedSize.Print.Map(static print => print.Density).Filter(static density => density is > 0d and < double.PositiveInfinity) : None;
+    public Option<PrintResolution> Print => Size is RenderSize.Fixed { Print: var print } ? print : None;
     public RenderRegion Region { get; init; } = new RenderRegion.Full();
     public double Overscan { get; init; }
     public Option<Clay> Clay { get; init; }
@@ -76,8 +75,8 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
         => (View switch {
             RenderView.Named named => new CameraSource.Named(named.View) { Identity = SourceId },
             RenderView.Specific => SourceId.Map<CameraSource>(id => new CameraSource.Port(new ViewportTarget.Id(id)))
-                .IfNone(() => new CameraSource.Rendered(Some(View))),
-            RenderView.Active or RenderView.Snapshot => new CameraSource.Rendered(Some(View)),
+                .IfNone(() => View.Camera),
+            RenderView.Active or RenderView.Snapshot => View.Camera,
         }).Read(doc);
 
     private Fin<CameraView> Framed(CameraView camera)
@@ -87,40 +86,40 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
     internal IO<CameraView> Camera(RhinoDoc doc, int moment)
         => from opening in Camera(doc)
            from camera in Series.Filter(static series => series.Moves).Map(series =>
-               Track(doc, series, opening).Bind(track => IO.lift(track.Frame(moment)))).IfNone(() => IO.pure(opening))
+               Motion(doc, series, opening).Bind(motion => IO.lift(motion.Frame(moment)))).IfNone(() => IO.pure(opening))
            from sized in IO.lift(OutputCamera(camera))
            select sized;
 
     internal Fin<CameraView> OutputCamera(CameraView camera)
         => Size is RenderSize.Fixed fixedSize ? camera.Sized(fixedSize.Pixels) : camera;
 
-    internal IO<CameraTrack> Track(RhinoDoc doc, AnimationSeries series, CameraView opening)
+    internal IO<CameraSequence> Motion(RhinoDoc doc, AnimationSeries series, CameraView opening)
         => from origin in IO.lift(series.Opening.Map(Framed).IfNone(() => opening))
-           from track in series.Sequence.Resolve(doc, origin)
-           select series.Sequence.Kind is AnimationKind.Keyframes && Framing.IsSome ? track.Map(Framed) : track;
+           from motion in series.Sequence.Resolve(doc, series.Rate, origin)
+           select series.Sequence.Kind is AnimationKind.Keyframes && Framing.IsSome ? motion.Map(Framed) : motion;
 
-    private IO<CameraTrack> SizedTrack(RhinoDoc doc, AnimationSeries series, Option<CameraView> opening)
-        => opening.Match(Some: IO.pure, None: () => Camera(doc)).Bind(camera => Track(doc, series, camera))
-            .Map(track => track.Map(OutputCamera));
+    private IO<CameraSequence> SizedMotion(RhinoDoc doc, AnimationSeries series, Option<CameraView> opening)
+        => opening.Match(Some: IO.pure, None: () => Camera(doc)).Bind(camera => Motion(doc, series, camera))
+            .Map(motion => motion.Map(OutputCamera));
 
-    internal IO<Seq<RenderMoment>> Moments(RhinoDoc doc, Option<CameraView> opening = default)
+    internal IO<Seq<JobFrame>> Moments(RhinoDoc doc, Option<CameraView> opening = default)
         => Series.Match(
             Some: series => series.Moves
-                ? SizedTrack(doc, series, opening).Bind(track => IO.lift(RenderMoment.Of(track, series.Rate)))
-                : RenderMoment.Of(doc, series.Sequence, series.Rate),
-            None: static () => IO.pure(Seq<RenderMoment>()));
+                ? SizedMotion(doc, series, opening).Bind(static motion => IO.lift(JobFrame.Of(motion)))
+                : JobFrame.Of(doc, series.Sequence, series.Rate),
+            None: static () => IO.pure(Seq<JobFrame>()));
 
-    internal IO<(RenderMoment Moment, Option<CameraView> Previous)> PreviewMoment(RhinoDoc doc, int index, Option<CameraView> opening)
+    internal IO<(JobFrame Moment, Option<CameraView> Previous)> PreviewMoment(RhinoDoc doc, int index, Option<CameraView> opening)
         => Series.Match(
             Some: series => series.Moves ?
-                from track in SizedTrack(doc, series, opening)
-                from moment in IO.lift(RenderMoment.At(track, index, series.Rate))
-                from previous in index is 0 ? IO.pure(moment.Camera) : IO.lift(track.Frame(index - 1)).Map(Some)
+                from motion in SizedMotion(doc, series, opening)
+                from moment in IO.lift(JobFrame.At(motion, index))
+                from previous in index is 0 ? IO.pure(moment.Camera) : IO.lift(motion.Frame(index - 1)).Map(Some)
                 select (moment, previous)
-                : from moments in RenderMoment.Of(doc, series.Sequence, series.Rate)
+                : from moments in JobFrame.Of(doc, series.Sequence, series.Rate)
                   from selected in IO.lift(moments.At(index).ToFin(Fault.Of(RhinoReason.OutOfRange, index)))
                   select (selected, Option<CameraView>.None),
-            None: () => IO.pure((new RenderMoment(None, None), Option<CameraView>.None)));
+            None: () => IO.pure((new JobFrame(None, None), Option<CameraView>.None)));
 
     internal IO<RenderJob> JobFor(RhinoDoc doc)
         => from source in Source(doc)
@@ -157,7 +156,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
                 ChannelRequest.Including(GradedFrame.CaptureChannels),
                 .. Quality.Map(static quality => quality.Chosen).IfNone([]),
                 .. Environment.Map(RenderEnvironments.Throughout).ToSeq(),
-                .. Sun.Map(static local => SunSite.Lighting(local)).ToSeq(),
+                .. Sun.Map(static local => RenderSettingsSource.Part(static settings => settings.Sun, SunSite.Shining(local))).ToSeq(),
             ],
             Material = Clay.Map(static clay => clay.Material),
         };

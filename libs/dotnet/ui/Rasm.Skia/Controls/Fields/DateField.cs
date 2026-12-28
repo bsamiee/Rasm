@@ -1,13 +1,15 @@
 using System.Globalization;
 using NodaTime;
 using NodaTime.Text;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
@@ -17,7 +19,7 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DateField<T>(Bound<T> Value) : View.Component where T : notnull {
-    public ControlForm Form { get; init; } = ControlForm.Bar;
+    public ControlKind Kind { get; init; } = ControlKind.Bar;
     public Option<LocalDate> Min { get; init; }
     public Option<LocalDate> Max { get; init; }
     public Option<LocalTime> MinTime { get; init; }
@@ -43,7 +45,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
 
         View drawn = Value switch {
             Bound<LocalDate> date => Daily(date, Min, Max),
-            Bound<LocalTime> time => Clock.Times(MinTime.IsNone && MaxTime.IsNone).Dated(time, Form, Fine,
+            Bound<LocalTime> time => Clock.Times(MinTime.IsNone && MaxTime.IsNone).Dated(time, Kind, Fine,
                 basis => new CompositePatternBuilder<LocalTime> {
                     { LocalTimePattern.Create(Pattern.IfNone("T"), culture, basis), static _ => true },
                     { LocalTimePattern.Create("T", culture, basis), static _ => false },
@@ -53,16 +55,16 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
             Bound<LocalDateTime> moment => Timed(moment),
             Bound<YearMonth> month => Monthly(month),
             Bound<DateInterval> interval => Interval(interval),
-            _ => new Reading<T>(Value).Drawn(context),
+            _ => new Readout<T>(Value).Drawn(context),
         };
-        return Reading.Marked(drawn, Value) with { BoxSizing = drawn.BoxSizing with { Width = Sizing.Fill } };
+        return Readout.Marked(drawn, Value) with { BoxSizing = drawn.BoxSizing with { Width = Sizing.Fill } };
 
         View Daily(Bound<LocalDate> date, Option<LocalDate> lower, Option<LocalDate> upper) {
             LocalDate seed = (date.Value || date.Reference || date.Default).IfNone(Clock.Epoch);
             CalendarSystem calendar = Calendar(seed, lower, upper);
             Bound<LocalDate> projected = date.Focused(held => Clock.InCalendar(held, calendar).ToOption(),
                 static (held, day) => Clock.InCalendar(day, held.Calendar), restored: date.Restored);
-            return Clock.Dates.Dated(projected, Form, Fine, basis => new CompositePatternBuilder<LocalDate> {
+            return Clock.Dates.Dated(projected, Kind, Fine, basis => new CompositePatternBuilder<LocalDate> {
                 { LocalDatePattern.Create(Pattern.IfNone("d"), culture, basis), static _ => true },
                 { LocalDatePattern.Create("d", culture, basis), static _ => false },
                 { LocalDatePattern.Create("D", culture, basis), static _ => false },
@@ -78,7 +80,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
                 => Try.lift(() => held.WithCalendar(to)).Run().MapFail(error => Fault.Of(SkiaReason.Range, held, inner: error));
             Bound<LocalDateTime> projected = moment.Focused(held => InCalendar(held, calendar).ToOption(),
                 (held, next) => InCalendar(next, held.Calendar), restored: moment.Restored);
-            return Clock.Moments.Dated(projected, Form, Fine, basis => new CompositePatternBuilder<LocalDateTime> {
+            return Clock.Moments.Dated(projected, Kind, Fine, basis => new CompositePatternBuilder<LocalDateTime> {
                 { LocalDateTimePattern.Create(Pattern.IfNone("G"), culture, basis), static _ => true },
                 { LocalDateTimePattern.Create("G", culture, basis), static _ => false },
                 { LocalDateTimePattern.Create("g", culture, basis), static _ => false },
@@ -97,12 +99,12 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
             CalendarSystem calendar = seed.Calendar;
             Option<YearMonth> low = In(Min, calendar).Map(static day => day.ToYearMonth());
             Option<YearMonth> high = In(Max, calendar).Map(static day => day.ToYearMonth());
-            View entry = Clock.Months.Dated(month, Form, Fine, basis => new CompositePatternBuilder<YearMonth> {
+            View entry = Clock.Months.Dated(month, Kind, Fine, basis => new CompositePatternBuilder<YearMonth> {
                 { YearMonthPattern.Create(Pattern.IfNone("G"), culture, basis), static _ => true },
                 { YearMonthPattern.Iso.WithTemplateValue(basis), static _ => false },
             }.Build(), low, high, seed, context,
                 held => Clock.InCalendar(held.OnDayOfMonth(1), calendar).Map(static day => day.ToYearMonth()));
-            return Form == ControlForm.Scrub || !month.Settable ? entry
+            return Kind == ControlKind.Scrub || !month.Settable ? entry
                 : new Opening(entry, () => Months(month.Value.IfNone(seed))) { Key = new Key.Named(nameof(Months)).Under(month.Key) };
 
             View Months(YearMonth shown) {
@@ -155,18 +157,18 @@ file sealed record Clock<TDate>(
     Func<TDate, int, Gear, TDate> Shifted) where TDate : notnull, IComparable<TDate> {
     internal Option<Lens<TDate, LocalDate>> Days { get; init; }
 
-    internal View Dated(Bound<TDate> bound, ControlForm form, Option<Factor> fine, Func<TDate, IPattern<TDate>> patterns,
+    internal View Dated(Bound<TDate> bound, ControlKind kind, Option<Factor> fine, Func<TDate, IPattern<TDate>> patterns,
         Option<TDate> min, Option<TDate> max, TDate seed, Context context, Func<TDate, Fin<TDate>>? normalize = null) {
         Option<LocalDate> minDay = from days in Days from low in min select days.Get(low);
         Option<LocalDate> maxDay = from days in Days from high in max select days.Get(high);
         IPattern<TDate> pattern = patterns((bound.Value || bound.Reference || bound.Default).IfNone(seed));
         string Display(TDate held) => pattern.Format(held);
-        View entry = TextField.Projected(bound, Display, (held, typed) => patterns(held.IfNone(seed)).Parse(TextField.DecimalDigits(typed)) switch {
+        View entry = TextField.Projected(bound, Display, (held, typed) => patterns(held.IfNone(seed)).Parse(QuantityFormat.DecimalDigits(typed)) switch {
             { Success: true } parsed => (normalize?.Invoke(parsed.Value) ?? parsed.Value)
                 .Bind<TDate>(value => Fits(value) ? value : Fault.Of(SkiaReason.Range, typed)),
             var failed => Fault.Of(SkiaReason.Unreadable, typed, inner: Error.New(failed.Exception)),
         });
-        return form == ControlForm.Scrub ? Scrub() : Days
+        return kind == ControlKind.Scrub ? Scrub() : Days
             .Filter(_ => bound.Settable)
             .Bind(days => bound.Value.Map<View>(held => new View.Opening(entry, () => Month(bound, days, held, minDay, maxDay, Bounded, context)) {
                 Key = new Key.Named("Calendar").Under(bound.Key),
@@ -192,7 +194,7 @@ file sealed record Clock<TDate>(
             }) {
                 Fine = fine,
                 Face = (_, _) => new View.Layers {
-                    Spoken = Reading.Described(bound, Accessible.Derived with {
+                    Spoken = Readout.Described(bound, Accessible.Derived with {
                         Role = AccessRole.Slider,
                         Value = bound.Value.Map<AccessValue>(held => new AccessValue.Text(Display(held))),
                     }),
@@ -234,13 +236,8 @@ file sealed record Clock<TDate>(
                 current => headerPattern.Format(days.Get(current).ToYearMonth()));
         }
 
-        Bound<Selection> selected = bound.Focused(
-            heldValue => Some<Selection>(new Selection.One(Some<Key>(DayKey(days.Get(heldValue))))),
-            (heldValue, selection) => selection.Lead
-                .Bind(byKey.Find)
-                .Bind(date => bounded(days.Set(date, heldValue)))
-                .ToFin(Fault.Of(SkiaReason.Range, bound.Key)));
-        Part.Choose choose = new(enabled.Map(static cell => cell.Key), selected);
+        Part.Choose choose = new(enabled.Map(static cell => cell.Key), Keyed.Chosen(bound, current => Some<Key>(DayKey(days.Get(current))),
+            (current, key) => byKey.Find(key).Bind(date => bounded(days.Set(date, current)))));
         Seq<View> headers = weekdays.Map(offset => (View)new View.Text(culture.DateTimeFormat.GetAbbreviatedDayName((DayOfWeek)(((int)first + offset) % NodaConstants.DaysPerWeek))) {
             Role = TypeRole.Note,
             Spoken = Accessible.Derived with {
@@ -342,16 +339,11 @@ file static class Clock {
         };
         Option<TDate> destination = move(shown);
         CultureInfo culture = bound.Formatted(context.Format).Culture;
-        string label = Messages.Of(typeof(View).Assembly).Write(culture, key, ("period", destination.Map(describe).IfNone("none")));
         View chevron = FieldGrips.Chevron((sign < 0) != context.RightToLeft);
-        View glyph = year && doubleChevron ? new View.Flex(PhysicalAxis.Horizontal, chevron, chevron) { Align = UnitPoint.Center } : chevron;
-        return new View.Layers(glyph) {
+        return Forms.Form.Pressable([year && doubleChevron ? new View.Flex(PhysicalAxis.Horizontal, chevron, chevron) { Align = UnitPoint.Center } : chevron],
+            destination.Map<Part>(_ => new Part.Press(_ => bound.Edited(new Edit<TDate>(EditPhase.Commit, current => move(current).IfNone(current))))),
+            Accessible.Derived with { Label = Readout.Words.Write(culture, key, ("period", destination.Map(describe).IfNone("none"))) }) with {
             Key = new Key.Named(key).Under(bound.Key),
-            Style = new(StyleRole.Button) { States = destination.IsSome ? [] : [StyleState.Disabled] },
-            Behavior = Behavior.None with {
-                Part = destination.Map<Part>(_ => new Part.Press(_ => bound.Edited(new Edit<TDate>(EditPhase.Commit, current => move(current).IfNone(current))))),
-            },
-            Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = label },
         };
     }
 

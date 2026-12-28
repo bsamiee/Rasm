@@ -34,14 +34,6 @@ public sealed partial class FlyoutStyle {
     public string LinkStyle { get; }
 }
 
-public closed record ToolbarPlacement {
-    public sealed record Docked(DockSide Side) : ToolbarPlacement;
-
-    public sealed record Floating(DockSide Returns) : ToolbarPlacement {
-        public Option<System.Drawing.Rectangle> Bounds { get; init; }
-    }
-}
-
 public sealed record ToolbarDefinition(CommandPresentation Presentation, Seq<Seq<CommandItem<Macro>>> Groups) {
     public Guid Id(Guid file) => Uuid.NewNameBased(file, $"tool_bar/{Presentation.Name}");
 }
@@ -56,7 +48,9 @@ public sealed record ToolbarTab(ToolbarDefinition Toolbar) {
 }
 
 public sealed record ToolbarContainer(CommandPresentation Presentation, IterableNE<ToolbarTab> Tabs) {
-    public ToolbarPlacement Placement { get; init; } = new ToolbarPlacement.Docked(DockSide.Top);
+    public DockSide Side { get; init; } = DockSide.Top;
+    public bool Floating { get; init; }
+    public Option<System.Drawing.Rectangle> FloatingBounds { get; init; }
     public bool Visible { get; init; } = true;
     public bool HidesSingleTab { get; init; }
     public Option<ToolbarDefinition> Selected { get; init; }
@@ -121,10 +115,10 @@ public sealed record RuiFile {
                 _ => IO.lift(() => ignore(s_active.TryRemove(new System.Collections.Generic.KeyValuePair<Guid, ActiveFile>(file, active)))).OnMainThread)
             from registered in IO.lift(() => Calls.Each(unique, (item, index) =>
                 Fault.Unless(Registered((file, item.Menu, item.Id)), RhinoReason.Declined, item.Id, index)))
-            from synced in RuiFileEvent.For(file).Within(raised => IO.lift(() => raised switch {
-                RuiFileEvent.Closed => active.SetClosed(closed: true),
-                RuiFileEvent.Opened => active.SetClosed(closed: false),
-                RuiFileEvent.MacroChange => unit,
+            from synced in OpenToolbars.Changed.Choose(raised => Conversions.Present(raised.File == file, raised.Change)).Within(change => IO.lift(() => change switch {
+                RuiFileChange.Opened => active.SetClosed(closed: false),
+                RuiFileChange.Closed => active.SetClosed(closed: true),
+                RuiFileChange.MacroAdded or RuiFileChange.MacroDeleted or RuiFileChange.MacroModified => unit,
             }))
             select unit).Map(unit)).As().OnMainThread.Scoped();
 

@@ -21,7 +21,6 @@
         <PackageReference Include="LanguageExt.Parsec" />
         <PackageReference Include="LanguageExt.Streaming" />
         <PackageReference Include="linq2db" />
-        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="Nerdbank.MessagePack" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="NodaTime.Serialization.SystemTextJson" />
@@ -36,6 +35,6 @@
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
-        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 </Project>

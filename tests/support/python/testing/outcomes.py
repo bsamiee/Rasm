@@ -1,7 +1,6 @@
 """Assertions over successful and refused outcomes."""
 
 from enum import StrEnum
-from typing import Never
 
 from expression import Error, Ok
 import pytest
@@ -11,24 +10,9 @@ from rasm.records.faults import Faults, Outcome
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _fail_with_faults(faults: Faults, /) -> Never:
-    pytest.fail("\n".join(fault.message for fault in faults), pytrace=False)
-
-
 def settled[T](outcome: Outcome[T], /) -> T:
     """Returns the success value or fails the test with every fault message in order."""
-    return outcome.default_with(_fail_with_faults)
-
-
-def raised[T](outcome: Outcome[T], /) -> T:
-    """Returns the success value, re-raises the first fault's exception cause, or fails the test with every fault message."""
-    match outcome:
-        case Ok(value):
-            return value
-        case Error((first, *_)) if isinstance(cause := first.cause, BaseException):
-            raise cause
-        case Error(faults):
-            _fail_with_faults(faults)
+    return outcome.default_with(lambda faults: pytest.fail("\n".join(fault.message for fault in faults), pytrace=False))
 
 
 def refused(outcome: Outcome[object], reason: StrEnum, /, *, subject: str | None = None, cause: type[object] | tuple[type[object], ...] | None = None) -> Faults:
@@ -56,4 +40,4 @@ def _refusal_label(reason: StrEnum, subject: str | None, /) -> str:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["raised", "refused", "settled"]
+__all__ = ["refused", "settled"]

@@ -44,7 +44,9 @@ extension ActionStep {
         var shown: AttributeScalar? { content?.values[attribute]?.scalar }
         var increment: Double? { content?.values[.valueIncrement]?.number }
 
-        func planned(_ plan: ExecutionPlan, _ tried: [StepOutcome.Attempt] = []) -> PlannedStep { PlannedStep(window: located, plan: plan, tried: tried) }
+        func planned(_ plan: ExecutionPlan, _ tried: [StepOutcome.Attempt] = [], observationFailure: AutomationError? = nil) -> PlannedStep {
+            PlannedStep(window: located, plan: plan, tried: tried, observationFailure: observationFailure)
+        }
 
         // --- [INPUT]
 
@@ -98,6 +100,15 @@ extension ActionStep {
 
         func aim(_ typed: [Input<Sample>], readBack: ReadBack, tried: [StepOutcome.Attempt] = [], selection: Selection? = nil) async throws(AutomationError) -> PlannedStep {
             let windows = try await receiving
+            switch read.role {
+            case .window? where selection == nil:
+                let current = try await AutomationError.catching {
+                    try await session.applicationRoot.keyboardWindow(windows.host, among: windowRecords, by: session.instance.process.pid)
+                }
+                let input = ExecutionPlan.posting(window: current?.drawing ?? windows.drawing, inputs: typed, readBack: readBack)
+                return PlannedStep(window: windows.host, plan: input, tried: tried, needsPromotion: current?.drawing == nil)
+            default: break
+            }
             let focused = try await element.acceptsKeyboardFocus(within: session.policy.lineageLimit)
             let inputs: [Input<Sample>] =
                 switch (typed.first?.pacing.edge, focused, accessible) {
@@ -107,7 +118,7 @@ extension ActionStep {
                 default: [try await clickInput()] + typed
                 }
             let plan = ExecutionPlan.posting(window: windows.drawing, inputs: inputs, readBack: readBack)
-            return PlannedStep(window: windows.host, plan: plan, tried: tried, focus: (element, selection, selection != nil || !focused), needsPromotion: !focused)
+            return PlannedStep(window: windows.host, plan: plan, tried: tried, focus: (element, selection), needsPromotion: !focused)
         }
 
         // --- [PRESSES]
@@ -232,9 +243,9 @@ extension ActionStep {
                     }
                 return switch matches {
                 case true: planned(.proven(.value), attempts)
-                case false: planned(.proven(.unanswered), attempts + [.accessibility(.readBack(nil))])
+                case false: planned(.proven(.unanswered), attempts, observationFailure: .readBack(nil))
                 }
-            } catch { return planned(.proven(.unanswered), attempts + [.accessibility(AutomationError(error))]) }
+            } catch { return planned(.proven(.unanswered), attempts, observationFailure: AutomationError(error)) }
         }
 
         func perform(_ action: NSAccessibility.Action) async throws(AutomationError) -> PlannedStep {
@@ -254,7 +265,7 @@ extension ActionStep {
                     case true: planned(.proven(.value))
                     case false: planned(.proven(.accepted))
                     }
-                } catch { return planned(.proven(.accepted), [.accessibility(AutomationError(error))]) }
+                } catch { return planned(.proven(.accepted), observationFailure: AutomationError(error)) }
             }
         }
 

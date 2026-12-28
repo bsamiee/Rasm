@@ -3,7 +3,6 @@ using Eto.Forms;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Views;
 using Rasm.RhinoCommon.UI.Styling;
 using Rhino;
 using Rhino.UI;
@@ -13,7 +12,7 @@ namespace Rasm.RhinoCommon.UI.Views;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed class HostedSection : IDisposable {
+public sealed class HostedSection : IDisposable {
     private sealed class Buttons(Control section, Seq<CommandItem<IO<Unit>>.Run> actions) : IHeaderButtonHandler {
         public bool ButtonDetails(int index, ref Bitmap iconOut, ref string sToolTipOut) {
             Bitmap prior = iconOut;
@@ -47,12 +46,13 @@ internal sealed class HostedSection : IDisposable {
     }
 
     private readonly EtoCollapsibleSection _section;
-    private readonly Option<Guid> _data;
+    private readonly Option<HostEvent<Unit>> _data;
     private readonly Func<bool> _excluded;
     private readonly HostedView _hosted;
     private bool _visible;
 
-    internal HostedSection(EtoCollapsibleSection section, Seq<CommandItem<IO<Unit>>.Run> actions, Option<Guid> data, Func<bool> excluded, bool visible, IO<Mounted> mount) {
+    public HostedSection(
+        EtoCollapsibleSection section, Seq<CommandItem<IO<Unit>>.Run> actions, Option<HostEvent<Unit>> data, Func<bool> excluded, bool visible, IO<Mounted> mount) {
         (_section, _data, _excluded, _visible) = (section, data, excluded, visible);
         _hosted = new HostedView(section, () => mount);
         Seq<CommandItem<IO<Unit>>.Run> offered = actions.Filter(static action => action.Presentation.Platforms.IsCurrent).Strict();
@@ -60,17 +60,17 @@ internal sealed class HostedSection : IDisposable {
         ignore(Session.Run(HostedView.Loaded(section, Listening).Scoped(_hosted.Scope)));
     }
 
-    internal int Height
+    public int Height
         => _hosted.Current.Filter(static mounted => mounted.Content.Visible)
             .Map(static mounted => (int)double.Ceiling(mounted.Content.GetPreferredSize().Height)).IfNone(0);
 
-    internal bool Hidden => _hosted.Current.Exists(static mounted => !mounted.Content.Visible);
+    public bool Hidden => _hosted.Current.Exists(static mounted => !mounted.Content.Visible);
 
-    internal Option<IHeaderButtonHandler> Header { get; }
+    public Option<IHeaderButtonHandler> Header { get; }
 
-    internal Unit Reread() => _hosted.Reread();
+    public Unit Reread() => _hosted.Reread();
 
-    internal Unit Visible(bool shown) => ignore(Session.Run((IO.lift(() => { _visible = shown; }) >> Evaluated).OnMainThread));
+    public Unit Visible(bool shown) => ignore(Session.Run((IO.lift(() => { _visible = shown; }) >> Evaluated).OnMainThread));
 
     private Option<Expander> Expander => Optional(_section.FindParent<Expander>());
 
@@ -82,8 +82,7 @@ internal sealed class HostedSection : IDisposable {
     private IO<Unit> Listening
         => from release in Scopes.Released(_hosted.Showing(visible: false))
            from expansions in Expander.Traverse(held => HostEvent.Of<EventArgs>(h => held.ExpandedChanged += h, h => held.ExpandedChanged -= h).Within(_ => Evaluated)).As()
-           from changes in _data.Traverse(type => SectionModels.DataChanged(_section).Within(changed =>
-               when(changed == type, Evaluated >> IO.lift(Reread)).As())).As()
+           from changes in _data.Traverse(changed => changed.Within(_ => Evaluated >> IO.lift(Reread))).As()
            from shows in HostEvent.Of<EventArgs>(h => _section.Shown += h, h => _section.Shown -= h).Within(_ => Evaluated)
            from current in Evaluated
            select unit;
@@ -91,11 +90,11 @@ internal sealed class HostedSection : IDisposable {
     public void Dispose() => _hosted.Dispose();
 }
 
-internal sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSection {
+public sealed class DefinedSection : EtoCollapsibleSection3, ICollapsibleSection {
     private readonly HostView.Section _view;
     private readonly HostedSection _hosted;
 
-    internal DefinedSection(HostView.Section view, Func<EtoCollapsibleSection, IO<Mounted>> mount) {
+    public DefinedSection(HostView.Section view, Func<EtoCollapsibleSection, IO<Mounted>> mount) {
         _view = view;
         _hosted = new HostedSection(this, view.Actions, None, static () => false, visible: false, mount(this));
     }

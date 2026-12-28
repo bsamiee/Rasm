@@ -1,20 +1,20 @@
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.Versioning;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Pipelines;
-using Rasm.RhinoCommon.Display.Conduits;
+using Rasm.Metal.Textures;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets.Details;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Hosts;
-using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using Rhino;
-using Rasm.Skia.Layout;
 using Rhino.Display;
 using SkiaSharp;
 
@@ -135,7 +135,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
 
     internal bool Output { get; init; }
     internal Option<(WidgetPart Part, int Primitive)> Occurrence { get; init; }
-    internal Func<DisplayPipeline, FrameStage, Seq<CameraAperture>, IO<Unit>>? Published { get; init; }
+    internal Func<DisplayPipeline, DrawFrameStages, Seq<CameraAperture>, IO<Unit>>? Published { get; init; }
     internal Func<DisplayPipeline, bool>? Serves { get; init; }
 
     public (CameraPicture Left, CameraPicture Right) Divided(UnitLine edge, CameraPicture right, object group)
@@ -158,7 +158,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             .IfNone(() => at.Part.HoverKey.Map(static key => (object)key).IfNone(Identity)),
         OrdinalIn(at.Part, at.Primitive)));
 
-    internal CameraPicture Mounted(WidgetPart part, int primitive, Func<DisplayPipeline, FrameStage, Seq<CameraAperture>, IO<Unit>>? publish = null)
+    internal CameraPicture Mounted(WidgetPart part, int primitive, Func<DisplayPipeline, DrawFrameStages, Seq<CameraAperture>, IO<Unit>>? publish = null)
         => In(part.Viewport) with { Occurrence = Some((part, primitive)), Published = publish, Output = Output || part.Output };
 
     internal CameraPicture In(Option<Guid> viewport)

@@ -1,6 +1,8 @@
-use std::collections::{BTreeMap, HashSet};
+use core::ptr;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use hayro_syntax::object::dict::keys::{C, COLLECTION, D, F, N, NEXT, R, S, T};
+use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId, Stream, StringFormat, decode_text_string, text_string};
 
 use super::{directory, reachable, write_directory};
@@ -9,12 +11,29 @@ use crate::objects::{entry, nested, place, resolved};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+pub(super) struct Index<'document>(HashMap<String, Vec<(&'document Object, Leaf<'document>)>>);
+
+impl<'document> Index<'document> {
+    pub(super) fn member(&self, name: &str, specification: Option<&Object>) -> Result<&Leaf<'document>, lopdf::Error> {
+        self.0.get(name).into_iter().flatten()
+            .filter_map(|(file, leaf)| specification.is_none_or(|source| ptr::eq(source, *file)).then_some(leaf))
+            .exactly_one().map_err(|_| lopdf::Error::DictKey(format!("unique collection entry {name}")))
+    }
+}
+
 enum Edit {
     Replace(Object),
     Remove,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub(super) fn index(structure: &lopdf::Document) -> Result<Index<'_>, lopdf::Error> {
+    directory(structure)?.map(|leaf| {
+        let leaf = leaf?;
+        Ok((decode_text_string(leaf.key)?, (resolved(structure, leaf.value)?, leaf)))
+    }).process_results(|entries| Index(entries.into_group_map()))
+}
 
 pub(super) fn change(structure: &mut lopdf::Document, changes: BTreeMap<Vec<u8>, Option<String>>) -> Result<(), lopdf::Error> {
     match changes.is_empty() {
@@ -25,12 +44,10 @@ pub(super) fn change(structure: &mut lopdf::Document, changes: BTreeMap<Vec<u8>,
                 Ok::<_, lopdf::Error>((key.as_str()?.to_vec(), value.clone()))
             }).collect::<Result<BTreeMap<_, _>, _>>()?;
             let aliases = renamed(&names, &changes)?;
-            let mut remapped = BTreeMap::new();
-            names.into_iter().for_each(|(raw, file)| match aliases.get(&raw) {
-                Some(None) => (),
-                Some(Some(name)) => { remapped.insert(name.clone(), file); }
-                None => { remapped.insert(raw, file); }
-            });
+            let remapped = names.into_iter().filter_map(|(raw, file)| match aliases.get(&raw) {
+                Some(next) => next.clone().map(|name| (name, file)),
+                None => Some((raw, file)),
+            }).collect();
             actions(structure, &aliases)?;
             initial(structure, &aliases)?;
             write_directory(structure, remapped)

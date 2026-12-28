@@ -14,10 +14,11 @@
 #include <utility>
 
 #include "holds.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
+#include "overlays.h"
+#include "rhino/arguments.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
+#include "rhino/pixels.h"
 #include "windows.h"
 
 namespace rhino::render {
@@ -65,6 +66,14 @@ auto read_camera(const ON_3dmView& source, std::optional<ON_Viewport&> destinati
         values::present(destination, values::Rhino_error::invalid),
         encoded<rhino_focal_blur>(source.FocalBlurMode()));
 }
+
+auto read_channel(IRhRdkRenderWindow& window, const ON_UUID& channel, const rhino_pixels& block) -> std::expected<void, values::Rhino_error>;
+
+auto draw_lines(const CRhinoDoc& document,
+    const ON_3dmView& view,
+    const CDisplayPipelineAttributes& attributes,
+    rhino_overlay_features_flags features,
+    const std::function<std::expected<void, values::Rhino_error>(const rhino_pixels&)>& receive) -> std::expected<void, values::Rhino_error>;
 
 inline auto fits(const rhino_region& region, ON_2iSize extent) -> bool {
     const auto [left, top, width, height] = region;

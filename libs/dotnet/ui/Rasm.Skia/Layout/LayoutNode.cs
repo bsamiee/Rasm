@@ -1,13 +1,15 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
+using Rasm.Editing;
+using Rasm.Editing.Quantities;
 using Rasm.Skia.Media;
+using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
+using Rasm.Typography;
 using SkiaSharp;
 using SuperLinq;
 
@@ -43,7 +45,7 @@ internal sealed partial class NodeTrait {
 }
 
 internal sealed record LayoutPass(HashMap<Seq<Key>, LayoutNode> Prior,
-    HashMap<Seq<Key>, HashSet<StyleState>> Live, Shaping Shaping, QuantityFormat Format, Tier Tier, float Width) {
+    HashMap<Seq<Key>, HashSet<StyleState>> Live, FontCollection Fonts, QuantityFormat Format, Tier Tier, float Width) {
     internal HashMap<Seq<Key>, SKRect> Shown { get; init; }
     internal HashSet<Seq<Key>> Changed { get; init; }
     internal Option<Seq<Key>> Hovered { get; init; }
@@ -65,7 +67,7 @@ internal sealed record AvailableSpace(LayoutPass Pass, LayoutNode Layout, Physic
 internal closed record LayoutNode {
     internal sealed record Box : LayoutNode;
 
-    internal sealed record Text(View.Text Written, Typeset Typeset, Inking Inking) : LayoutNode {
+    internal sealed record Text(View.Text Written, TextLayout Typeset, Inking Inking) : LayoutNode {
         internal SKPoint Origin { get; init; }
 
         private protected override SKRect Ink(Option<PlotFrame> plot) {
@@ -73,7 +75,7 @@ internal closed record LayoutNode {
             return View is View.Mark { Figure: Figure.Label label }
                 ? plot.Map(frame => {
                     using SKPath path = Outline.Built(builder => label.Along.Edges(builder, frame,
-                        new Pen(Style[StyleLength.Stroke], Style[StyleLength.Spacing]) { Icon = Style[StyleLength.Icon] }));
+                        new Pen(Style[LengthProperty.Stroke], Style[LengthProperty.Spacing]) { Icon = Style[LengthProperty.Icon] }));
                     float outset = Typeset.PathOutset + Overhang;
                     return path.IsEmpty ? box : Joined(box, SKRect.Inflate(path.Bounds, outset, outset));
                 }).IfNone(box)
@@ -119,8 +121,36 @@ internal closed record LayoutNode {
 
     internal bool HasSharedColumns => HasSharedMembers || View is View.Grid { Columns.Shared.IsSome: true };
 
+    // --- [MEASUREMENT]
+
+    internal float Basis(PhysicalAxis along, float space) => Sized(along).Based(along.Of(Intrinsic), space, Cascade.Theme);
+
+    internal float Occupied(PhysicalAxis along, float space) {
+        (float basis, float most, float weight, float least, _) = Sized(along).Track(along.Of(Intrinsic), space, Cascade.Theme);
+        return float.Min(most, float.MaxNumber(least, weight > 0f ? space : float.Min(basis, space)));
+    }
+
     internal Lazy<float> Least => s_minimumWidths.GetValue(this, static node => new(
         () => Layouts.Measure(node, PhysicalAxis.Horizontal, float.PositiveInfinity, minimum: true)));
+
+    internal float MinimumWidth {
+        get {
+            Sizing sizing = Sized(PhysicalAxis.Horizontal);
+            return sizing.Definite(Cascade.Theme).IfNone(() => sizing.Limits.Clamped(Least.Value, Cascade.Theme));
+        }
+    }
+
+    internal Option<float> Aspect
+        => (View.BoxSizing.Aspect || View.Style.Role.Bind(_ => Style.Cascaded.Aspect)
+                || View.Case<View.Plotted>().Bind(static plotted => plotted.Plane.Aspect)).Map(static ratio => (float)ratio)
+            || View.Case<View.Image>().Map(static image => image.Rules.NaturalSize(image.Source.Info.Size))
+                .Map(static size => size.Width / size.Height).Filter(static ratio => ratio is > 0f and < float.PositiveInfinity);
+
+    internal float Gap
+        => View.Case<View.Flex>()
+            .Filter(_ => !(View.Style.Role.IsSome && Style.Cascaded.Lengths.ContainsKey(LengthProperty.Gap)))
+            .Map(stack => Cascade.Theme.Points(stack.Gap))
+            .IfNone(() => Style[LengthProperty.Gap]);
 
     // --- [BOUNDS]
 
@@ -131,7 +161,7 @@ internal closed record LayoutNode {
         }
     }
 
-    internal float Inset => View.Style.Role.IsSome ? Style[StyleLength.Inset] : 0f;
+    internal float Inset => View.Style.Role.IsSome ? Style[LengthProperty.Inset] : 0f;
 
     private float Overhang => View.Style.Role.IsSome || View.Traced.IsSome ? Style.Overhang : 0f;
 
@@ -196,9 +226,13 @@ internal closed record LayoutNode {
 
     internal bool Visible => Alpha > 0f;
 
+    internal bool Enabled => !Style.Phase.Has(StyleState.Disabled);
+
+    internal Option<Drop> Drop => View.Behavior.Drop.Filter(_ => Enabled);
+
     internal bool HasBackground => View.Style.Role.IsSome && View.AcceptsBackground && (!Style.Fills.IsEmpty || !Style.Strokes.IsEmpty);
 
-    internal bool ClipsContent => View.Style.Role.IsSome && Style.Cascaded.Clip.Exists(static clip => clip is Clipping.Content);
+    internal bool ClipsContent => View.Style.Role.IsSome && Style.Cascaded.Clips.IfNone(noneValue: false);
     internal bool Clips(View child) => View.Clips(child) || ClipsContent;
 
     private HashSet<StyleState> States => View.Style.States.Union(Live);
@@ -221,7 +255,7 @@ internal closed record LayoutNode {
 
     internal Seq<LayoutNode> Preorder => toSeq(SuperEnumerable.TraverseDepthFirst(this, static held => held.Children));
 
-    internal bool IsHandle => Path.Last == Some(Key.Slot.Handle);
+    internal bool IsHandle => Path.Last == Some(Slots.Handle);
 
     internal Option<Text> TextNode => this is Text text ? Some(text) : None;
 
@@ -251,10 +285,10 @@ internal closed record LayoutNode {
             Option<float> inside = children.Choose(static child => child.Settled.Bind(static held => held.Rounded))
                 .Fold(Option<float>.None, static (radius, next) => Some(radius.Fold(next, float.Max)));
             Rounding rounding = Cascade.Theme.Theme.Rounding;
-            float radius = (View.Style.Role.IsSome, Style.Shape, Style.Cascaded.Lengths.ContainsKey(StyleLength.Radius)) switch {
+            float radius = (View.Style.Role.IsSome, Style.Shape, Style.Cascaded.Lengths.ContainsKey(LengthProperty.Radius)) switch {
                 (false, _, _) => 0f,
                 (true, Shape.Capsule, _) => float.Min(Frame.Width, Frame.Height) / 2f,
-                (true, _, true) => Style[StyleLength.Radius],
+                (true, _, true) => Style[LengthProperty.Radius],
                 (true, _, false) => rounding.Most.Map(Cascade.Theme.Points)
                     .Fold(inside.Map(value => value + Inset).IfNone(() => rounding.Share * Cascade.Theme.Control), float.Min),
             };
@@ -263,7 +297,7 @@ internal closed record LayoutNode {
                 => NodePlace.Absolute(child.View.Style.Transform.Map(turn => child.Turned(turn, child.Frame.Location).MapRect(box)).IfNone(box), Frame.Location);
 
             SKRect ink = Ink(plot);
-            float touch = Style[StyleLength.Reach] + Style.HalfStroke;
+            float touch = Style[LengthProperty.Reach] + Style.HalfStroke;
             (SKRect Reach, SKRect Touch) spilled = children.Filter(child => !Clips(child.View))
                 .Fold((Reach: ink, Touch: SKRect.Inflate(ink, touch, touch)), (held, child) => (
                 Joined(held.Reach, Projected(child, child.SubtreeBounds)),
@@ -283,6 +317,11 @@ internal closed record LayoutNode {
                 Limits: state.Limits.AddOrUpdate(child, axis.Of(state.Next)),
                 Next: axis.With(state.Next, Mirrors && axis == PhysicalAxis.Horizontal ? child.Frame.Right : axis.Of(child.Frame.Location)))).IfNone(state)).Limits;
     }
+
+    internal LayoutNode Moved(PhysicalAxis along, float start)
+        => along.Of(Frame.Location).CompareTo(start) is 0 ? this : this with { Frame = along.Spanned(Frame, start, along.Of(Frame.Size)) };
+
+    internal LayoutNode Shown(Seq<LayoutNode> placed) => this with { Members = placed, Children = placed };
 
     internal LayoutNode WithChildren(Seq<LayoutNode> children)
         => Children == children ? this : this with { Children = children, Members = Corresponding(Members, Children, children) };

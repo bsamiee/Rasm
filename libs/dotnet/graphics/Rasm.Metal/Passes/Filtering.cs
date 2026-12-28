@@ -4,12 +4,16 @@ using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
+using Rasm.Imaging.Painting;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Video;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
@@ -21,7 +25,7 @@ internal sealed record Target(CommandScope Scope, MPSImage Source, MPSImage Dest
 
     internal IO<Unit> Dispatch(KernelDispatch dispatch, Seq<MPSImage> inputs) => Scope.Dispatch(dispatch, Destination, inputs);
 
-    internal IO<MPSImage> Read(PixelPass pass)
+    internal IO<MPSImage> Read(Picture pass)
         => from image in Scope.Image(pass)
            from matched in IO.lift(Fault.Unless((image.Width, image.Height) == ((nuint)Extent.Width, (nuint)Extent.Height),
                MetalReason.Mismatch, (image.Width, image.Height, Extent)))
@@ -33,8 +37,8 @@ internal sealed record Target(CommandScope Scope, MPSImage Source, MPSImage Dest
 internal static class Filtering {
     // --- [PLANNING]
 
-    internal static Work Plan(PixelPass.Filtered pass) {
-        (Func<Target, IO<Unit>> encode, Func<PixelExtent, Fin<PixelExtent>> extent, Seq<PixelPass> lights) = Program(pass.Filter);
+    internal static Work Plan(Picture.Filtered pass) {
+        (Func<Target, IO<Unit>> encode, Func<PixelExtent, Fin<PixelExtent>> extent, Seq<Picture> lights) = Program(pass.Filter);
         return Work.Transform(pass.Input, (pass.Filter, lights), (scope, _, source, destination) => Apply(scope, source, destination, encode),
             (_, source) => extent(source));
     }
@@ -45,7 +49,7 @@ internal static class Filtering {
     private static IO<Unit> Apply(CommandScope scope, MPSImage source, MPSImage destination, Func<Target, IO<Unit>> encode)
         => source.Colored.Bind(extent => encode(new Target(scope, source, destination, extent)));
 
-    private static (Func<Target, IO<Unit>> Encode, Func<PixelExtent, Fin<PixelExtent>> Extent, Seq<PixelPass> Lights) Program(ImageFilter filter)
+    private static (Func<Target, IO<Unit>> Encode, Func<PixelExtent, Fin<PixelExtent>> Extent, Seq<Picture> Lights) Program(ImageFilter filter)
         => filter switch {
             ImageFilter.Gaussian gaussian => Pass(target => Blur(target, gaussian.SigmaX, gaussian.SigmaY, gaussian.Border)),
             ImageFilter.Separable separable => Pass(target => Separate(target, separable)),
@@ -53,7 +57,7 @@ internal static class Filtering {
             ImageFilter.Box box => Pass(target => IO.lift(PixelExtent.Validated(box.Width, box.Height)).Bind(window =>
                 int.IsOddInteger(window.Width) && int.IsOddInteger(window.Height)
                     ? target.Scope.Encode(MPSImageEdgeMode.Clamp, window, static (device, size) => new MPSImageBox(device, (nuint)size.Width, (nuint)size.Height),
-                        target.Source, target.Destination, window)
+                        target.Source, target.Destination)
                     : Separate(target, new ImageFilter.Separable([.. Enumerable.Repeat(1d / window.Width, window.Width)],
                         [.. Enumerable.Repeat(1d / window.Height, window.Height)], WrapMode.Clamp)))),
             ImageFilter.Integral integral => Pass(target => Integral(target, integral.Squares)),
@@ -68,8 +72,8 @@ internal static class Filtering {
                 .Bind(_ => target.Dispatch(Parameters.Of(sharpen.Parameters(new Light_weights { rgb = sharpen.Working.Luminance })).Called("imaging_sharpen", 9L), [target.Source]))),
             ImageFilter.Dilate dilate => Pass(target =>
                 (from probe in IO.lift(Odd(dilate))
-                 from kernel in use(() => new MPSImageDilate(target.Scope.Encoder.Device, (nuint)probe.Width, (nuint)probe.Height, probe.Values))
-                 from dilated in target.Scope.Encode(kernel, target.Source, target.Destination, (long)probe.Width * probe.Height)
+                 from kernel in use(() => new MPSImageDilate(target.Scope.Renderer.Device, (nuint)probe.Width, (nuint)probe.Height, probe.Values))
+                 from dilated in target.Scope.Encode(kernel, target.Source, target.Destination, (UInt128)((ulong)probe.Width << 32 | (uint)probe.Height))
                  select dilated).Bracket()),
             ImageFilter.Crop { Region: var region } => Pass(target => target.Scope.Copy(target.Destination, [(target.Source, region, Point.Empty)]),
                 source => from extent in PixelExtent.Validated(region.Width, region.Height)
@@ -83,9 +87,7 @@ internal static class Filtering {
             ImageFilter.RowMinimum => Pass(static target => target.Scope.Encode(MPSImageEdgeMode.Zero, static device => new MPSImageReduceRowMin(device), target.Source, target.Destination),
                 static source => PixelExtent.Validated(2, source.Height)),
             ImageFilter.Film film => Pass(target => Films.Photographed(target, film)),
-            ImageFilter.FilmDamage damage => Pass(target => Films.Worn(target, damage)),
             ImageFilter.FilmGate gate => Pass(target => Films.Gated(target, gate)),
-            ImageFilter.LightLeak leak => Pass(target => Films.Fogged(target, leak)),
             ImageFilter.NormalScores scores => Pass(target => Sorting.Score(target.Scope, scores, target.Extent, target.Source, target.Destination)),
             ImageFilter.Bloom bloom => Pass(target => {
                 return IO.lift(Fault.Unless(
@@ -123,7 +125,7 @@ internal static class Filtering {
                 from estimate in target.Scope.Image(residual.Estimate)
                 from before in reference.Colored
                 from after in estimate.Colored
-                let denoised = residual.Estimate is PixelPass.Denoised
+                let denoised = residual.Estimate is Picture.Denoised
                 from fitted in IO.lift(Fault.Unless(!denoised || before == after, MetalReason.Mismatch, (before, after)))
                 from restored in target.Scope.Dispatch(
                     Parameters.NoArguments.Called("imaging_residual_restored") with { Constants = [((int)InternalMetalTypes.residual_constant_denoised, denoised.Flag)] },
@@ -159,7 +161,7 @@ internal static class Filtering {
             ImageFilter.Guided guided => Pass(target => Guide(target, guided)),
         };
 
-    private static (Func<Target, IO<Unit>> Encode, Func<PixelExtent, Fin<PixelExtent>> Extent, Seq<PixelPass> Lights) Pass(
+    private static (Func<Target, IO<Unit>> Encode, Func<PixelExtent, Fin<PixelExtent>> Extent, Seq<Picture> Lights) Pass(
         Func<Target, IO<Unit>> encode, Func<PixelExtent, Fin<PixelExtent>>? extent = null, Seq<SignalLight> lights = default)
         => (encode, extent ?? Fin.Succ, lights.Map(ColorKernels.Lit));
 
@@ -186,7 +188,7 @@ internal static class Filtering {
                from blurred in coarse ? target.Scope.Scratch(reduced.Extent, (int)target.Source.FeatureChannels).Map<MPSImage>(static image => image)
                    : IO.pure(target.Destination)
                from filtered in Separate(new Target(target.Scope, reduced.Image, blurred, reduced.Extent), new ImageFilter.Separable(row, column, border))
-               from upsampled in coarse ? target.Scope.Dispatch("cubic_upsample", target.Destination, [blurred]) : IO.pure(unit)
+               from upsampled in coarse ? target.Scope.Dispatch("imaging_cubic_upsample", target.Destination, [blurred]) : IO.pure(unit)
                select upsampled).Bracket();
     }
 
@@ -253,11 +255,11 @@ internal static class Filtering {
                 : Warp(state.Target, state.Extent, Sampling.Lanczos));
 
     private static IO<Unit> Warp(Target target, PixelExtent extent, Sampling sampling)
-        => IO.lift(WarpMaps.Encode(new PixelPass.Warped(
-                new PixelPass.Frame(),
+        => IO.lift(WarpMaps.Encode(new Picture.Warped(
+                new Picture.Frame(),
                 [new WarpSample(
                     new CoordinateMap.Planar(
-                        Matrix3x2.CreateScale(target.Extent.Point(Vector2.One) / extent.Point(Vector2.One)), sampling, (WrapMode.Clamp, WrapMode.Clamp)),
+                        Matrix3x2.CreateScale(target.Extent.Point(Vector2.One) / extent.Point(Vector2.One)), new(sampling, WrapMode.Clamp, WrapMode.Clamp)),
                     Vector4.One)])))
             .Bind(dispatch => target.Dispatch(dispatch, [target.Source]));
 
@@ -306,7 +308,7 @@ internal static class Filtering {
                }).Called("imaging_edge_response") with { WorkUnits = weights.Length }, target.Destination, [target.Source], inlineWeights: weights)
            select responded;
 
-    internal static IO<MPSImage> Structure(Target target, double smoothing, Seq<(Structure_source Kind, PixelPass Picture)> guides = default) {
+    internal static IO<MPSImage> Structure(Target target, double smoothing, Seq<(Structure_source Kind, Picture Picture)> guides = default) {
         const float Faint = 0.01f;
         (int width, int height) = (target.Extent.Width, target.Extent.Height);
         int levels = 32 - BitOperations.LeadingZeroCount((uint)(int.Max(width, height) - 1));

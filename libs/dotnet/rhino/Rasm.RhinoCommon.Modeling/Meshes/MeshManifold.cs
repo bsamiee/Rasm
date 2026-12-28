@@ -14,10 +14,10 @@ public closed record MeshManifold {
     public sealed record Solid(bool Outward) : MeshManifold;
 
     public static IO<MeshManifold> Of(Mesh mesh)
-        => Calls.OnGeometry([mesh], IO.lift(MeshManifold () => {
-            bool manifold = mesh.IsManifold(topologicalTest: true, out bool oriented, out bool boundary);
+        => Operations.Detached(Seq(mesh), static held => IO.lift(MeshManifold () => {
+            bool manifold = held[0].IsManifold(topologicalTest: true, out bool oriented, out bool boundary);
             using VolumeMassProperties? mass = manifold && oriented && !boundary
-                ? VolumeMassProperties.Compute(mesh, volume: true, firstMoments: false, secondMoments: false, productMoments: false)
+                ? VolumeMassProperties.Compute(held[0], volume: true, firstMoments: false, secondMoments: false, productMoments: false)
                 : null;
             return (manifold, boundary, mass?.Volume) switch {
                 (false, _, _) => new NonManifold(),

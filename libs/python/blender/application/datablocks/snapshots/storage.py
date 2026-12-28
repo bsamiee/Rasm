@@ -10,18 +10,18 @@ from expression.extra.result import catch
 from idprop.types import IDPropertyGroup
 import msgspec
 
-from rasm.datablocks.errors import HostReason
-from rasm.datablocks.ids.marks import identifier, Key
-from rasm.records.faults import Fault, joined, Outcome, Reason, typed
+from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.ids.ownership import property_identifier
+from rasm.records.faults import combined, Fault, Outcome, Reason, typed
+from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Host = bpy.types.ID | bpy.types.Node | bpy.types.ViewLayer
-type Holder = Host | bpy.types.PropertyGroup
+type PropertyOwner = bpy.types.ID | bpy.types.Node | bpy.types.ViewLayer
 
 
-class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
-    """MessagePack record with native ID references under one ID property key."""
+class RecordProperty[T](msgspec.Struct, frozen=True, kw_only=True):
+    """Record kept in a custom property as MessagePack, its data-blocks as ID references that follow renames and file loads."""
 
     reference_code: ClassVar[int] = 0
     data_key: ClassVar[str] = ".data"
@@ -31,15 +31,15 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
     enc_hook: Option[Callable[[object], object]] = NOTHING
 
     @staticmethod
-    def keyed[V](namespace: str, key: Key, decoder: msgspec.msgpack.Decoder[V], /, *, enc_hook: Option[Callable[[object], object]] = NOTHING) -> "Stored[V]":
-        """Places a typed record under the supplied namespace's stable property identifier."""
-        return Stored(name=identifier(namespace, key), decoder=decoder, enc_hook=enc_hook)
+    def of[V](namespace: str, key: Identifier, decoder: msgspec.msgpack.Decoder[V], /, *, enc_hook: Option[Callable[[object], object]] = NOTHING) -> "RecordProperty[V]":
+        """Names the custom property a key takes within a namespace."""
+        return RecordProperty(name=property_identifier(namespace, key), decoder=decoder, enc_hook=enc_hook)
 
-    def read(self, host: Holder) -> Outcome[Option[T]]:
+    def read(self, host: PropertyOwner | bpy.types.PropertyGroup) -> Outcome[Option[T]]:
         """Decodes the stored value, returning Nothing until a record is written."""
 
         def unpacked(held: IDPropertyGroup) -> Outcome[T]:
-            return joined(partial(self._decoded, host), typed(IDPropertyGroup, self.name, held.get(self.references_key)), typed(bytes, self.name, held.get(self.data_key)))
+            return combined(typed(IDPropertyGroup, self.name, held.get(self.references_key)), typed(bytes, self.name, held.get(self.data_key))).bind(partial(self._decoded, host))
 
         match self._on(host, lambda owner, name: owner.get(name)):
             case Ok(None):
@@ -49,7 +49,7 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
             case Error() as refused:
                 return refused
 
-    def _decoded(self, host: Holder, references: IDPropertyGroup, data: bytes, /) -> Outcome[T]:
+    def _decoded(self, host: PropertyOwner | bpy.types.PropertyGroup, references: IDPropertyGroup, data: bytes, /) -> Outcome[T]:
         decoder = self.decoder
         extension = decoder.ext_hook if decoder.ext_hook is not None else msgspec.msgpack.Ext
         hook = decoder.dec_hook
@@ -67,7 +67,7 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
         )
         return catch(unpack.decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.OUTSIDE, host, member=self.name))
 
-    def write(self, host: Holder, record: T) -> Outcome[None]:
+    def write(self, host: PropertyOwner | bpy.types.PropertyGroup, record: T) -> Outcome[None]:
         """Encodes a record and replaces the ID property in one native write."""
         references: dict[bpy.types.ID, str] = {}
         hook = self.enc_hook.to_optional()
@@ -83,19 +83,19 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
             group = {self.data_key: data, self.references_key: {index: block for block, index in references.items()}}
             return self._on(host, lambda owner, name: owner.__setitem__(name, group))
 
-        return catch(msgspec.msgpack.encode, exception=TypeError)(record, enc_hook=encoded).map_error(partial(Fault.of, HostReason.REFUSED, host, member=self.name)).bind(stored)
+        return catch(msgspec.msgpack.encode, exception=TypeError)(record, enc_hook=encoded).map_error(partial(Fault.of, BlenderReason.REFUSED, host, member=self.name)).bind(stored)
 
-    def removed(self, host: Holder) -> Outcome[bool]:
+    def remove(self, host: PropertyOwner | bpy.types.PropertyGroup) -> Outcome[bool]:
         """Removes the record, returning whether it existed."""
         return self._on(host, lambda owner, name: owner.pop(name, None) is not None)
 
-    def _on[V](self, host: Holder, operation: Callable[[Holder, str], V], /) -> Outcome[V]:
+    def _on[V](self, host: PropertyOwner | bpy.types.PropertyGroup, operation: Callable[[PropertyOwner | bpy.types.PropertyGroup, str], V], /) -> Outcome[V]:
         try:
             return Ok(operation(host, self.name))
         except (TypeError, ReferenceError) as error:
-            return Error(Fault.of(HostReason.REFUSED, host, error, member=self.name))
+            return Error(Fault.of(BlenderReason.REFUSED, host, error, member=self.name))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Holder", "Host", "Stored"]
+__all__ = ["PropertyOwner", "RecordProperty"]

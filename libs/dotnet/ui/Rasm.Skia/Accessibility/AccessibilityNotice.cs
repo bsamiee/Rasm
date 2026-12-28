@@ -1,6 +1,6 @@
 using LanguageExt.ClassInstances;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
+using Rasm.Editing;
+using Rasm.Editing.Quantities;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Accessibility;
@@ -68,15 +68,15 @@ public closed record AccessibilityNotice {
     }
 
     private static AccessChangeKind Changes(AccessibilityNode prior, AccessibilityNode next, bool spoken, bool reformatted) {
-        bool rewritten = reformatted && next.Value(None).Exists(static held => held is not AccessValue.Text);
+        bool rewritten = reformatted && next.Value().Exists(static held => held is not AccessValue.Text);
         return Differing(static node => node.Role, AccessChangeKind.Role)
             | Differing(static node => node.Spoken.Label, AccessChangeKind.Label)
             | Differing(static node => node.Spoken.Help, AccessChangeKind.Help)
             | Differing(static node => (node.Spoken.Validation, node.Phase.Has(StyleState.Refused)), AccessChangeKind.Validation)
-            | Differing(static node => (node.Value(None), node.Spoken.Chart, node.Selected, node.Phase.Has(StyleState.Mixed)), AccessChangeKind.Value, always: rewritten)
-            | Differing(static node => (node.Secret(), node.TextPattern(None).Map(text => (text with { Selection = None }, node.Value(None)))), AccessChangeKind.Text,
-                always: rewritten && next.TextPattern(None).IsSome)
-            | Differing(static node => (node.RangePattern, node.Spoken.Orientation), AccessChangeKind.Range)
+            | Differing(static node => (node.Value(), node.Spoken.Chart, node.Selected, node.Phase.Has(StyleState.Mixed)), AccessChangeKind.Value, always: rewritten)
+            | Differing(static node => (node.Secret(), node.Text().Pattern.Map(text => (text with { Selection = None }, node.Value()))), AccessChangeKind.Text,
+                always: rewritten && next.Text().Pattern.IsSome)
+            | Differing(static node => (node.Range(), node.Spoken.Orientation), AccessChangeKind.Range)
             | Differing(static node => node.Spoken.Expanded, AccessChangeKind.Expanded)
             | Differing(static node => node.Enabled, AccessChangeKind.Enabled)
             | Differing(static node => (node.Actions, node.Spoken.Shortcut), AccessChangeKind.Actions)
@@ -91,7 +91,7 @@ public closed record AccessibilityNotice {
                 node.Spoken.Collection.Bind(static set => set.SelectedCount),
                 node.Items.Filter(static item => item.Selected).Map(static item => item.FullPath),
                 node.Spoken.Relations.Bind(static relations => relations.ActiveDescendant),
-                node.TextPattern(None).Bind(static text => text.Selection)
+                node.Text().Pattern.Bind(static text => text.Selection)
                     .Map(static selection => (selection.Anchor, selection.Focus, selection.Affinity, selection.Marked, selection.Clauses))), AccessChangeKind.Selection);
 
         AccessChangeKind Differing<T>(Func<AccessibilityNode, T> read, AccessChangeKind kind, bool always = false)

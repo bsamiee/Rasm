@@ -1,7 +1,7 @@
 using System.Drawing;
 using Darkroom.Looks;
-using Darkroom.Output.Delivery;
 using Darkroom.Output;
+using Darkroom.Output.Delivery;
 using Darkroom.Pictures;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
@@ -11,18 +11,17 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Effects;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.Render.Sessions;
-using Rasm.RhinoCommon.Render.Settings;
-using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Storage.Records;
 using Rasm.Traversals;
+using Rhino;
 using Rhino.Display;
 using Rhino.PlugIns;
 using Rhino.Render;
-using Rhino;
 using Xunit;
 
 namespace Darkroom.Tests;
@@ -35,9 +34,9 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    internal static DarkroomState Room(RhinoDoc doc)
+    internal static Workspace Room(RhinoDoc doc)
         => new(doc, EffectCatalog.Standard.Initial, None, LookLibrary.Empty, RenderQueue.Empty, new RunReading(None, Alive: false, None, new RenderFindings([]), []),
-            DeliveryReading.Idle, new PictureReading(None), new DarkroomView());
+            DeliveryReading.Idle, new PictureReading(None), new WorkspaceView());
 
     internal static WorkItem<QueueJob, QueueProgress> Work(WorkStatus status, Seq<QueuedRender> shots, Option<QueueProgress> checkpoint = default) {
         QueueJob job = new(None, 1, shots, OutputCapture.Default, 9);
@@ -66,7 +65,7 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
                 };
             })
             from included in ChannelRequest.Include(doc, toSeq(GuideRole.Items).Map(static RenderChannel (role) => role.Channel))
-            from stamp in DocumentEvents.Stamp(doc)
+            from stamp in DocumentStamp.Of(doc)
             from source in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
             from picture in scene.Run(doc, session =>
                 (from view in session.Camera

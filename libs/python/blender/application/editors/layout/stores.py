@@ -17,19 +17,19 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import Acquisitions, Declaration
 from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.settings.presets import Preset
-from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.scopes import Scoped
-from rasm.datablocks.rna.paths import resolve_path, rna_definition, rooted, Struct
-from rasm.datablocks.rna.properties import annotated
+from rasm.datablocks.rna.definitions import annotated
+from rasm.datablocks.rna.structs import BpyStruct, context_member, resolve_path, rna_definition
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.datablocks.snapshots.storage import Host
+from rasm.datablocks.snapshots.storage import PropertyOwner
 from rasm.editors.layout.buttons import operator_button, OperatorButton
 from rasm.editors.layout.containers import aligned
 from rasm.editors.layout.members import Member
 from rasm.editors.layout.presets import Listing, Offset, snapshot_matches, steps, StoreCommand
 from rasm.editors.layout.rows import ConditionalRow, Keywords, Layout, realized, RowContent, RowDraw
-from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason
-from rasm.records.fields import Retention
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Identifier
+from rasm.records.history import Retention
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -49,11 +49,11 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
     host: Option[Member] = NOTHING
     retention: Option[Callable[[Identity], Outcome[Retention]]] = NOTHING
     presets: Option[Preset[Snapshot]] = NOTHING
-    scope: Option[Scoped[Host]] = NOTHING
+    scope: Option[Scoped[PropertyOwner]] = NOTHING
     fields: Mapping[str, Replacement] = MappingProxyType({})
 
     @property
-    def panel(self) -> Key:
+    def panel(self) -> Identifier:
         """Key of the values popover."""
         return f"{self.attachment.key}_values"
 
@@ -61,7 +61,7 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
         """Preset catalog over the host the context pointer names, matching presets directly via `Descriptor.read` + `Descriptor.equal`."""
 
         def match_presets(attached: Attached[bpy.types.PropertyGroup], context: bpy.types.Context, values: tuple[Snapshot, ...]) -> Outcome[tuple[bool, ...]]:
-            def checked(host: Host) -> Outcome[tuple[bool, ...]]:
+            def checked(host: PropertyOwner) -> Outcome[tuple[bool, ...]]:
                 group = attached.struct(host)
                 return attached.excluded(host, incoming=values).bind(lambda kept: accumulated(snapshot_matches(group, value, kept) for value in values))
 
@@ -103,7 +103,7 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
         """Unsets explicitly set editable form members and runs their updates."""
         inherited = bpy.types.PropertyGroup.bl_rna.properties
 
-        def reset(attached: Attached[bpy.types.PropertyGroup], host: Host) -> Outcome[Option[Done]]:
+        def reset(attached: Attached[bpy.types.PropertyGroup], host: PropertyOwner) -> Outcome[Option[Done]]:
             group = attached.struct(host)
             held = tuple(
                 prop.identifier
@@ -126,30 +126,32 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
 
     def copy_values(self, call: Call[Empty]) -> Outcome[Answer]:
         """Copies the values to the clipboard."""
-        return combined(
-            lambda snapshot, window_manager: snapshot.copied(window_manager),
-            self._held(call.identity, call.context).bind(lambda held: Snapshot.capture(held[0].struct(held[1]))),
-            rooted(bpy.types.WindowManager, call.context),
-        ).map(lambda _: Done())
+        return (
+            combined(self._held(call.identity, call.context).bind(lambda held: Snapshot.capture(held[0].struct(held[1]))), context_member(call.context, bpy.types.WindowManager))
+            .map(lambda snapshot, window_manager: snapshot.copied(window_manager))
+            .map(lambda _: Done())
+        )
 
     def paste_values(self, call: Call[Empty]) -> Outcome[Answer]:
         """Pastes clipboard values over every scope owner, the host alone while no scope is stated."""
         context = call.context
 
-        def pasted(attached: Attached[bpy.types.PropertyGroup], host: Host) -> Outcome[Option[Done]]:
-            return joined(
-                lambda owners, window_manager: Snapshot.pasted(window_manager, tuple(map(attached.struct, owners))),
-                self.scope.map(lambda scope: scope.owners(context)).default_value(Ok((host,))),
-                rooted(bpy.types.WindowManager, context),
-            ).map(lambda outcomes: Some(Done()).filter(lambda _: any(outcome.written for outcome in outcomes)))
+        def pasted(attached: Attached[bpy.types.PropertyGroup], host: PropertyOwner) -> Outcome[Option[Done]]:
+            return (
+                combined(self.scope.map(lambda scope: scope.owners(context)).default_value(Ok((host,))), context_member(context, bpy.types.WindowManager))
+                .bind(lambda owners, window_manager: Snapshot.pasted(window_manager, tuple(map(attached.struct, owners))))
+                .map(lambda outcomes: Some(Done()).filter(lambda _: any(outcome.written for outcome in outcomes)))
+            )
 
         return self._recorded(call.identity, context, pasted)
 
     def restore_values(self, call: Call[Offset]) -> Outcome[Answer]:
         """Restores the value set the offset names in history, older ones positive."""
-        return joined(
-            lambda held, kept: held[0].stepped(held[1], call.properties.offset, datetime.datetime.now(datetime.UTC), kept), self._held(call.identity, call.context), self._kept(call.identity)
-        ).map(concluded)
+        return (
+            combined(self._held(call.identity, call.context), self._kept(call.identity))
+            .bind(lambda held, kept: held[0].stepped(held[1], call.properties.offset, datetime.datetime.now(datetime.UTC), kept))
+            .map(concluded)
+        )
 
     def forget_values(self, call: Call[Offset]) -> Outcome[Answer]:
         """Removes a value set from history."""
@@ -159,7 +161,7 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
         """Keeps the member's value when presets apply."""
         return self._held(call.identity, call.context).bind(lambda held: held[0].toggled(held[1], call.properties.field)).map(lambda _: Done())
 
-    def _held(self, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[Attached[bpy.types.PropertyGroup], Host]]:
+    def _held(self, identity: Identity, context: bpy.types.Context) -> Outcome[tuple[Attached[bpy.types.PropertyGroup], PropertyOwner]]:
         """Binds the attachment and reads the host the context pointer names."""
         return self.attachment.bound(identity).bind(lambda attached: hosted(attached, context).map(lambda host: (attached, host)))
 
@@ -167,10 +169,12 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
         """History retention the store reads, the default while it states none."""
         return self.retention.map(lambda read: read(identity)).default_with(lambda: Ok(Retention()))
 
-    def _recorded(self, identity: Identity, context: bpy.types.Context, write: Callable[[Attached[bpy.types.PropertyGroup], Host], Outcome[Option[Done]]]) -> Outcome[Answer]:
+    def _recorded(self, identity: Identity, context: bpy.types.Context, write: Callable[[Attached[bpy.types.PropertyGroup], PropertyOwner], Outcome[Option[Done]]]) -> Outcome[Answer]:
         """Runs an edit, adding the prior value set to history when it changes a value."""
-        return joined(lambda held, kept: held[0].recorded(held[1], lambda: write(*held), datetime.datetime.now(datetime.UTC), kept), self._held(identity, context), self._kept(identity)).map(
-            lambda change: change.default_value(Unchanged(reason="No value changed"))
+        return (
+            combined(self._held(identity, context), self._kept(identity))
+            .bind(lambda held, kept: held[0].recorded(held[1], lambda: write(*held), datetime.datetime.now(datetime.UTC), kept))
+            .map(lambda change: change.default_value(Unchanged(reason="No value changed")))
         )
 
     # --- [DRAWING]
@@ -186,14 +190,16 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
             identity,
         )
         listing = self.listing(identity).bind(lambda found: realized(found.to_list(), identity))
-        return combined(partial(partial, self.shown, identity), self.attachment.bound(identity), listing, lines)
+        return combined(self.attachment.bound(identity), listing, lines).map(partial(partial, self.shown, identity))
 
-    def shown(self, identity: Identity, attached: Attached[bpy.types.PropertyGroup], listing: RowDraw, lines: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+    def shown(
+        self, identity: Identity, attached: Attached[bpy.types.PropertyGroup], listing: RowDraw, lines: RowDraw, layout: bpy.types.UILayout, holder: BpyStruct, context: bpy.types.Context
+    ) -> None:
         """Draws cached preset catalog, cached locks, clipboard/history buttons, and cached history entries without per-redraw MsgPack decode."""
         commands, found = self.commands, hosted(attached, context)
         listing(layout, holder, context)
 
-        def drawn_locks(host: Host, lock: Command) -> None:
+        def drawn_locks(host: PropertyOwner, lock: Command) -> None:
             kept, group, declared = attached.locks(host), attached.struct(host), annotated(attached.form)
             locks = identity.telemetry.settled(kept).default_value(frozenset())
 
@@ -217,12 +223,12 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
             offset, moment = entry
             line, chosen = layout.row(align=True), {"offset": offset}
             identity.telemetry.faulted(
-                paired(
+                combined(
                     operator_button(
                         line, identity, Placement(commands[StoreCommand.RESTORE], chosen), {"text": f"{moment.astimezone():%X}", "translate": False, "icon": "BACK" if offset > 0 else "FORWARD"}
                     ),
                     operator_button(line, identity, Placement(commands[StoreCommand.FORGET], chosen), {"text": "", "icon": "X"}),
-                )
+                ).outcome
             )
 
         seq.iter(drawn_history)(entries)
@@ -242,7 +248,7 @@ class Store(ConditionalRow, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def hosted(attached: Attached[bpy.types.PropertyGroup], context: bpy.types.Context) -> Outcome[Host]:
+def hosted(attached: Attached[bpy.types.PropertyGroup], context: bpy.types.Context) -> Outcome[PropertyOwner]:
     """Returns the host of the attachment's owner type a layout's context pointer names, absent fault when unset."""
     return option.of_optional(try_downcast(attached.owner, getattr(context, attached.name, None))).to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member=attached.name))
 

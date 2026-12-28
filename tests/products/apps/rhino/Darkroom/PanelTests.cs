@@ -1,10 +1,10 @@
-using Darkroom.Queue.Planning;
 using Darkroom.Queue;
+using Darkroom.Queue.Planning;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Settings;
-using Rasm.Skia.Editing;
+using Rasm.RhinoCommon.Render;
 using Rasm.Skia.Mounting;
 using Rhino;
 using Xunit;
@@ -20,13 +20,13 @@ public sealed class PanelTests(Fixtures fixtures) {
     public async Task DuplicateSelectsTheNewCopyBesideTheOriginal() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         QueuedRender source = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Terrace") };
-        DarkroomState after = await RhinoHost.RunAsync((
+        Workspace after = await RhinoHost.RunAsync((
             from queued in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Queue Terrace", queue => queue.Added(source)))
-            from selected in DarkroomState.Write(doc, view => view with { Entry = Some(source.Id) })
-            let state = DarkroomState.Of(doc)
+            from selected in Workspace.Write(doc, view => view with { Entry = Some(source.Id) })
+            let state = Workspace.Of(doc)
             from shown in state.Read
             let actions = ViewRows.Entries.Face(Assert.Single(shown), source).Actions
-            let duplicate = Assert.Single(actions.OfType<Rasm.Skia.Interfaces.Operation<QueuedRender>>(), static action => action.Name == Some("Duplicate"))
+            let duplicate = Assert.Single(actions.OfType<Rasm.Editing.Fields.Operation<QueuedRender>>(), static action => action.Name == Some("Duplicate"))
             from copied in IO.lift(duplicate.Effect(source)).Flatten()
             from result in state.Read
             select Assert.Single(result)).OnMainThread);
@@ -38,20 +38,20 @@ public sealed class PanelTests(Fixtures fixtures) {
     [Fact]
     public async Task TheDarkroomCommandReselectsTheSameSessionAfterChangingTabs() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        IO<Unit> open = Macro.Of(DarkroomPanel.Open).Run(doc);
-        IO<bool> visible = DarkroomPanel.Definition.Host.Visible(doc, isSelectedTab: true);
+        IO<Unit> open = Macro.Of(FinishingPanel.Interface.Open).Run(doc);
+        IO<bool> visible = FinishingPanel.Definition.Host.Visible(doc, isSelectedTab: true);
         (bool same, PanelState inactive, bool hidden, PanelState reopened, bool selected) = await RhinoHost.RunAsync((
-            from opened in DarkroomPanel.Interface.Show(doc, expand: true)
+            from opened in FinishingPanel.Interface.Show(doc, expand: true)
             from present in visible
             from ready in IO.lift(() => Assert.True(present, "The Darkroom panel did not open"))
             let changes = HostEvent.Of(opened.Session.Changed)
             from closed in RhinoHost.Observed(changes.Choose(static state => state.Layout.Panel != PanelState.Docked ? Some(state.Layout.Panel) : None),
                 IO.lift(() => Rhino.UI.Panels.OpenPanel(Rhino.UI.PanelIds.Layers, makeSelectedPanel: true)))
             from shown in visible
-            from again in DarkroomPanel.Interface.Show(doc)
+            from again in FinishingPanel.Interface.Show(doc)
             from restored in RhinoHost.Observed(changes.Choose(state => state.Layout.Panel != closed ? Some(state.Layout.Panel) : None), open)
             from active in visible
-            from left in DarkroomPanel.Interface.Toggle(doc, PanelState.Closed)
+            from left in FinishingPanel.Interface.Toggle(doc, PanelState.Closed)
             select (ReferenceEquals(opened.Session, again.Session), closed, !shown, restored, active)).OnMainThread);
 
         Assert.True(same);

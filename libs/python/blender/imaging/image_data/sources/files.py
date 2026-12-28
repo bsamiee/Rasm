@@ -14,15 +14,15 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
-
-from rasm.datablocks.errors import attempt, HostReason
-from rasm.datablocks.ids.blocks import kept_block, retained
-from rasm.datablocks.rna.edits import assigned
-from rasm.datablocks.rna.writes import written
 from rasm.image_data.sources.tags import has_colorspace, ImageTag, is_tiled, path_key, Tag
+
+from rasm.datablocks.errors import BlenderReason, bpy_call
+from rasm.datablocks.ids.blocks import build_id
+from rasm.datablocks.rna.writes import assigned, written
 from rasm.rasters.files.buffers import premultiplied
 from rasm.rasters.files.images import ImageFile, opened, read_pixels
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.transactions import commit
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -55,7 +55,7 @@ def loaded[T](path: str, tag: Tag, *, use: Callable[[bpy.types.Image], Outcome[T
                 else None
             )
             if held is None:
-                return retained(consume(image), rollback, scope)
+                return commit(consume(image), rollback, scope)
             rollback.close()
             return consume(held)
 
@@ -72,10 +72,10 @@ def _created[T](path: str, tag: Tag, use: Callable[[bpy.types.Image], Outcome[T]
         return source.bind(lambda _: tag.applied(image)).bind(lambda _: use(image))
 
     if not tiled:
-        return kept_block(_load(bpy.data, path), configured, scope)
+        return build_id(_load(bpy.data, path), configured, scope)
     with bpy.data.temp_data() as data:
         first = _tiled(data, path).map(lambda image: image.filepath_from_user())
-    return kept_block(first.bind(partial(_load, bpy.data)), configured, scope)
+    return build_id(first.bind(partial(_load, bpy.data)), configured, scope)
 
 
 def _tiled(data: bpy.types.BlendData, path: str, /) -> Outcome[bpy.types.Image]:
@@ -83,7 +83,7 @@ def _tiled(data: bpy.types.BlendData, path: str, /) -> Outcome[bpy.types.Image]:
 
 
 def _load(data: bpy.types.BlendData, path: str, /) -> Outcome[bpy.types.Image]:
-    return attempt(path, data.images.load, path)
+    return bpy_call(path, data.images.load, path)
 
 
 def _reading(image: bpy.types.Image, /) -> tuple[object, ...] | None:
@@ -125,7 +125,7 @@ def tiled_path(first: Path, *others: Path) -> Outcome[str]:
             tree = data.node_groups.new(image.name, bpy.types.ShaderNodeTree.__name__)
             node = tree.nodes.new(bpy.types.ShaderNodeTexImage.__name__)
             if not isinstance(node, bpy.types.ShaderNodeTexImage):
-                return Error(Fault.of(HostReason.REFUSED, node))
+                return Error(Fault.of(BlenderReason.REFUSED, node))
 
             def tile_path(tile: bpy.types.UDIMTile) -> str:
                 node.image_user.tile = tile.number
@@ -133,7 +133,7 @@ def tiled_path(first: Path, *others: Path) -> Outcome[str]:
 
             files = frozenset(map(tile_path, image.tiles))
             unmatched = tuple(path for path in (first, *others) if path_key(str(path)) not in files)
-            return Error(Fault.of(HostReason.TAKEN, unmatched, member=first)) if unmatched else Ok(image.filepath)
+            return Error(Fault.of(BlenderReason.TAKEN, unmatched, member=first)) if unmatched else Ok(image.filepath)
 
         return _tiled(data, str(first)).bind(inventory)
 

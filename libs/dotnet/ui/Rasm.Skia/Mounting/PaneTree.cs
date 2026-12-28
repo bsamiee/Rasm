@@ -1,11 +1,12 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using Rasm.Editing;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
@@ -18,7 +19,7 @@ namespace Rasm.Skia.Mounting;
 
 internal sealed record PaneTree {
     private readonly Lazy<Seq<(Seq<Key> Path, LivePicture Live, SKSize Footprint, SKRect Frame, SKRect Clip)>> _pictured;
-    private readonly Lazy<(Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed, Seq<(SKRect Reach, SKRect Bounds)> Sampling)> _hosting;
+    private readonly Lazy<(HashMap<Seq<Key>, BackdropShape> Backed, Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed, Seq<(SKRect Reach, SKRect Bounds)> Sampling)> _hosting;
     private readonly Lazy<(HashMap<Seq<Key>, Scroller> Scrollers, HashMap<Seq<Key>, SKPoint> Shifts)> _scrolling;
     private readonly Lazy<SpatialIndex<PlacedNode>> _spatial;
 
@@ -70,6 +71,8 @@ internal sealed record PaneTree {
     internal Seq<LayoutNode> Transiting => Bearing(NodeTrait.Transiting);
     internal Seq<LayoutNode> Shortcuts => Bearing(NodeTrait.Shortcut);
     internal Seq<Seq<Key>> Highlighted => Bearing(NodeTrait.Highlighted).Map(static layout => layout.Path);
+    internal HashMap<Seq<Key>, BackdropShape> Backed => _hosting.Value.Backed;
+
     internal Seq<BackdropShape> Backdrops => _hosting.Value.Backdrops;
     internal HashMap<Key, (SKRect Frame, SKRect Clip)> Placed => _hosting.Value.Placed;
     internal Seq<(SKRect Reach, SKRect Bounds)> Sampling => _hosting.Value.Sampling;
@@ -106,7 +109,7 @@ internal sealed record PaneTree {
                 from list in At(prefix)
                 from node in list.Layout.View.Case<View.List>()
                 from key in path.At(prefix.Count)
-                from reserved in Layouts.Reserved(list.Layout, node, key)
+                from reserved in Lattice.Reserved(list.Layout, node, key)
                 select NodePlace.Absolute(reserved, list.Frame.Location)).Head).Map(target => ScrollAncestors(path).Fold(
                 (Offsets, Target: target, Moved: Seq<Seq<Key>>()),
                 (held, scroller) => At(scroller.Owner).Map(owner => scroller.Revealing(NodePlace.Absolute(owner.Layout.ContentBox, owner.Frame.Location), held.Target))
@@ -163,7 +166,7 @@ internal sealed record PaneTree {
 
     internal static LayoutNode Fragmented(LayoutPass pass, LayoutNode plot, View overlay, Option<LayoutNode> held) {
         SKRect frame = overlay is View.Plotted && plot.View is View.Plotted ? plot.Data : SKRect.Create(plot.Frame.Size);
-        return Layouts.Framed(pass, Layouts.Built(pass, plot.Inner, plot.Path.Add(Key.Slot.Fragment), overlay, held, Some(frame.Size)), frame)
+        return Layouts.Framed(pass, Layouts.Built(pass, plot.Inner, plot.Path.Add(Slots.Fragment), overlay, held, Some(frame.Size)), frame)
             .Cornered(plot.Plotted(SKPoint.Empty));
     }
 
@@ -186,6 +189,33 @@ internal sealed record PaneTree {
     private static SKRect Painted(Figure figure, PlotFrame plot) {
         using Outline.Traced trace = Outline.Of(path => figure.Edges(path, plot, Pen.Hit));
         return trace.Path.Bounds;
+    }
+
+    internal Seq<Seq<Key>> WithLabel(Seq<Key> path)
+        => path.Cons(Index.Find(path).Bind(static layout => layout.View.Spoken.LabelledBy).Bind(label =>
+            toSeq(toSeq(Index.Keys).Filter(held => held != path && label.Ends(held))
+                .OrderByDescending(held => path.AsSpan().CommonPrefixLength(held.AsSpan()))).Head).ToSeq()).Strict();
+
+    internal Seq<TouchShape> Touching() {
+        return Within(Layout);
+
+        Seq<TouchShape> Within(LayoutNode layout)
+            => layout.View.Behavior switch {
+                _ when !layout.Visible => [],
+                var behavior when layout.HasBackground || behavior.Part.IsSome || behavior.Drop.IsSome || !behavior.Menu.IsEmpty || layout.View is View.Opening
+                    => Frame(layout, TouchKinds(layout)),
+                _ => (layout.View.Hovers ? Frame(layout, Touches.None) : []) + layout.Children.Bind(Within),
+            };
+
+        Seq<TouchShape> Frame(LayoutNode layout, Touches kinds)
+            => Visible(layout.Path).Map(frame => new TouchShape(frame, layout.Corners, kinds)).ToSeq();
+
+        static Touches TouchKinds(LayoutNode layout)
+            => layout.Preorder.Fold(Touches.Press, static (flags, node) =>
+                flags | (!node.View.Behavior.Menu.IsEmpty || node.View is View.Opening { Trigger: Trigger.Secondary or Trigger.Held }
+                    || node.View.Behavior.Part.Exists(static part => part is Part.Press { Secondary.IsSome: true }) ? Touches.Menu : Touches.None)
+                    | (node.View.Behavior.Part.Exists(static part => part is Part.Navigate) ? Touches.Scroll | Touches.Magnify
+                        : node.View is View.Scroll ? Touches.Scroll : Touches.None));
     }
 
     internal Option<SKRect> Bounds(Seq<Key> path) => At(path).Map(static held => Damage.Painted(held.Layout, held.Place));
@@ -228,8 +258,8 @@ internal sealed record PaneTree {
             || (from span in path.Last.Bind(static key => key.Place)
                 from held in At(path.Init)
                 from text in held.Layout.TextNode
-                from runs in text.Typeset.Parts.Find(span)
-                let lines = runs.Map(static run => run.Bounds)
+                from runs in text.Typeset.Groups.Find(span)
+                let lines = runs.Map(static run => run.Box)
                 from laid in lines.Head.Map(first => lines.Tail.Fold(first, SKRect.Union))
                 select held with { Frame = SKRect.Create(held.Frame.Location + text.Origin + laid.Location, laid.Size) });
 
@@ -246,17 +276,24 @@ internal sealed record PaneTree {
         => view.Case<LivePicture>().Bind(static live => live.Rules.Footprint)
             || view.Case<View.Image>().Bind(static image => image.Rules.Footprint);
 
-    private (Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed, Seq<(SKRect Reach, SKRect Bounds)> Sampling) Hosting() {
+    private (HashMap<Seq<Key>, BackdropShape> Backed, Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed,
+        Seq<(SKRect Reach, SKRect Bounds)> Sampling) Hosting() {
         Seq<PlacedNode> hosting = Bearing(NodeTrait.Hosting).Choose(layout => At(layout.Path)).Strict();
         SolvedTheme theme = Layout.Cascade.Theme;
         Seq<(PlacedNode Node, BackdropShape Shape)> backdrops = hosting.Choose(held => held.Layout.Style.Backdrop.Map(backdrop => (held, backdrop switch {
             Backdrop.Blur blur => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground) { Radius = theme.Points(blur.Radius) },
             Backdrop.Glass glass => new BackdropShape(backdrop, held.Frame, held.Layout.Corners,
-                held.Layout.Style.Curve, Colors.Ground) { Spacing = theme.Points(glass.Spacing) },
+                held.Layout.Style.Curve, Colors.Ground) {
+                Spacing = theme.Points(glass.Spacing),
+                Transmission = glass.Sheet.Bind(static sheet => sheet.Tint).Bind(tint => held.Layout.Style.Pigment(tint)),
+            },
             Backdrop.Solid => new BackdropShape(backdrop, held.Frame, held.Layout.Corners, held.Layout.Style.Curve, Colors.Ground),
         }))).Strict();
+        Seq<(Seq<Key> Path, BackdropShape Shape)> placed = backdrops.Map(static held => (held.Node.Layout.Path,
+            Shape: held.Shape with { Frame = held.Node.Place.Transform.MapRect(held.Shape.Frame) })).Strict();
         return (
-            backdrops.Map(static held => held.Shape with { Frame = held.Node.Place.Transform.MapRect(held.Shape.Frame) }).Strict(),
+            toHashMap(placed),
+            placed.Map(static held => held.Shape).Strict(),
             toHashMap(hosting.Choose(static held => held.Layout.View.Case<View.Native>().Map(native =>
                 (native.Control, (held.Place.Transform.MapRect(held.Frame), held.Place.Transform.MapRect(held.Place.Clip)))))),
             backdrops.Choose(static held =>
@@ -355,7 +392,7 @@ internal sealed record Reconciliation(PaneTree Tree, Damage Damage) {
             (true, true) => state.Damaged(Reaching()),
             (false, true) => Inside(state.Damaged(Reaching()) with { Covered = true }) with { Covered = state.Covered },
             (false, false) => Inside((before.Corners != after.Corners || !before.Style.Equals(after.Style)
-                || (before.Children.IsEmpty && after.Children.IsEmpty && !Layouts.VisuallySame(before.View, after.View))) switch {
+                || (before.Children.IsEmpty && after.Children.IsEmpty && !ViewComparison.SameLook(before.View, after.View))) switch {
                     true => state.Damaged([Damage.Painted(before, was), Damage.Painted(after, now)]),
                     false => state,
                 }),

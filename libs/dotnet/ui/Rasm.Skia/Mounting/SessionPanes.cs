@@ -1,13 +1,14 @@
 using System.Globalization;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
@@ -54,22 +55,24 @@ internal sealed class SessionPanes<TState>(
                 : IO.lift(() => edit.From(text)).Bind(value => relaid(next => next with { Queries = next.Queries.AddOrUpdate(key, value) }))) {
             Settable = true, Format = snapshot.Format,
         };
-        Group<TState> Composed(Group<TState> group) => group with { Rows = group.Rows + group.Content(snapshot, view, mount.Theme, query) };
+        Seq<Group<TState>> Composed(Page<TState> page)
+            => (page.Groups + page.Composed.Map(compose => compose(snapshot, view, mount.Theme)).IfNone([]))
+                .Map(group => group with { Rows = group.Rows + group.Content(snapshot, query) });
         Seq<Pane<TState>> visible = Visible(declared, state, view, snapshot);
         Seq<PaneContent> panes = visible.Filter(pane => Opened(snapshot, pane)).Map(pane => {
-            View content = new Form<TState>(snapshot, pane.Groups.Map(Composed)) {
+            View content = new Form<TState>(snapshot, Composed(pane)) {
                 Layout = layout, Relaid = relaid, Arrangement = pane.Arrangement, Style = pane.Style,
             };
             return Kept(pane.Content(state.Hidden ? content.WithState(StyleState.Inactive) : content, state.Spot), layout);
         });
         return state.Hidden ? panes : Received(declared, snapshot,
             Tools(declared, snapshot, mount, state, view, dockEdge, visible, query, Composed) + panes
-            + (toasts.IsEmpty ? Seq<PaneContent>() : Seq(new PaneContent(Key.Slot.Notices, declared.NoticesAt, Tier.Card,
+            + (toasts.IsEmpty ? Seq<PaneContent>() : Seq(new PaneContent(Slots.Notices, declared.NoticesAt, Tier.Card,
                 new Notices(toasts.Map(toast => (toast.Key, Toast: toast.Toast.In(messages, mount.Theme.Host.Format.Culture), toast.Lifetime)), dismissToast))))
             + question.ToSeq()
-            + search.Map(open => new PaneContent(Key.Slot.Search, new Place.Modal(), Tier.Menu, new Menu<TState>(Closing(open.Rows), Closing(snapshot, open.Rows)) {
+            + search.Map(open => new PaneContent(Slots.Search, new Place.Modal(), Tier.Menu, new Menu<TState>(Closing(open.Rows), Closing(snapshot, open.Rows)) {
                 Messages = messages,
-                Query = Some(new Bound<string>(Key.Slot.Search, nameof(Interface<>.Search), Some(open.Query), editSearch) { Settable = true }),
+                Query = Some(new Bound<string>(Slots.Search, nameof(Interface<>.Search), Some(open.Query), editSearch) { Settable = true }),
                 Preview = item => Recording(layout, open.Rows, item),
             })).ToSeq());
     }
@@ -88,7 +91,7 @@ internal sealed class SessionPanes<TState>(
             state => snapshot.Refused.Keys.ToSeq().Head.Match(
                 Some: refused => show(shown => shown with { Focused = Some(refused) }),
                 None: () => IO.lift(() => ignore(answered.TrySetResult(Some(state)))))) with { Emphasis = localized.Emphasis };
-        return (answered, new PaneContent(Key.Slot.Question, new Place.Modal(), Tier.Modal, new View.Flex(PhysicalAxis.Vertical,
+        return (answered, new PaneContent(Slots.Question, new Place.Modal(), Tier.Modal, new View.Flex(PhysicalAxis.Vertical,
             [
                 new View.Text(localized.Title) { Role = TypeRole.Title },
                 .. localized.Groups.IsEmpty ? [] : Seq(new View.Scroll(PhysicalAxis.Vertical,
@@ -105,31 +108,35 @@ internal sealed class SessionPanes<TState>(
     }
 
     private Seq<PaneContent> Tools(Interface<TState> declared, Snapshot<TState> snapshot, Mount mount, SessionState state, SessionView view, Option<UnitPoint> dockEdge,
-        Seq<Pane<TState>> visible, Bound<string> query, Func<Group<TState>, Group<TState>> compose) {
+        Seq<Pane<TState>> visible, Bound<string> query, Func<Page<TState>, Seq<Group<TState>>> compose) {
         SessionLayout layout = state.Layout;
         ToolPanel<TState> panel = new(declared with {
-            Tools = declared.Tools.Map(tool => tool.Key == layout.Tool ? tool with { Groups = tool.Groups.Map(compose).Strict() } : tool),
+            Tools = declared.Tools.Map(tool => tool.Key == layout.Tool ? tool with { Groups = compose(tool).Strict() } : tool),
         }, snapshot, Bounded(new Key.Named(nameof(SessionLayout.Tool)), Some(layout.Tool), static (next, tool) => next with { Tool = tool })) {
             Session = view,
             Query = Some(query),
             Layout = Some(Bounded(new Key.Named(nameof(SessionState.Layout)), Some(layout), static (_, next) => next)),
         };
-        Seq<Row<TState>> switches = visible.Choose(static pane => pane.Open.Map(Row<TState> (open) => open with { Name = pane.Name, Keys = pane.Keys || open.Keys }));
-        Seq<PaneContent> actions = switches.IsEmpty ? [] : [new PaneContent(Key.Slot.Switches, new Place.Beside(), Tier.Strip, new Strip<TState>(switches, snapshot))];
+        Seq<Row<TState>> switches = visible.Choose(static pane => pane.Open.Map(Row<TState> (open) => (open with { Name = pane.Name }).Styled(keys: pane.Keys)));
+        Seq<PaneContent> actions = switches.IsEmpty ? [] : [new PaneContent(Slots.Switches, new Place.Beside(), Tier.Strip, new Toolbar<TState>(switches, snapshot)) {
+            WhileHeld = declared.WhileHeld,
+        }];
         UnitPoint edge = (mount.Stage.Panel.Map(static panel => panel.Edge) || dockEdge)
             .IfNone(() => snapshot.Format.Culture.TextInfo.IsRightToLeft ? UnitPoint.Leading : UnitPoint.Trailing);
         Side side = edge == UnitPoint.Top ? Side.Top : edge == UnitPoint.Bottom ? Side.Bottom
             : edge == UnitPoint.Leading ? Side.Near : Side.Far;
         Seq<PaneContent> Edge(PanelState panel)
             => declared.Collapses
-                ? [new PaneContent(Key.Slot.Edge, new Place.Floating(edge) { Region = Region.Active }, Tier.Strip,
-                    new EdgeHandle(Bounded(new Key.Named(nameof(SessionLayout.Panel)), Some(panel), static (next, value) => next with { Panel = value }), side))]
+                ? [new PaneContent(Slots.Edge, new Place.Floating(edge) { Region = Region.Active }, Tier.Strip,
+                    new EdgeHandle(Bounded(new Key.Named(nameof(SessionLayout.Panel)), Some(panel), static (next, value) => next with { Panel = value }), side)) { WhileHeld = declared.WhileHeld }]
                 : [];
-        Seq<PaneContent> Panel(Place place, Seq<PaneContent> edge) => declared.Tools.IsEmpty ? actions : Kept(new PaneContent(Key.Slot.Tools, place, Tier.Panel, panel), layout).Cons(edge + actions);
+        Seq<PaneContent> Panel(Place place, Seq<PaneContent> edge) => declared.Tools.IsEmpty ? actions : Kept(new PaneContent(Slots.Tools, place, Tier.Panel, panel) {
+            WhileHeld = declared.WhileHeld,
+        }, layout).Cons(edge + actions);
         return layout.Panel.Switch(
             (Declared: declared, Actions: actions, Edge: (Func<PanelState, Seq<PaneContent>>)Edge, Panel: (Func<Place, Seq<PaneContent>, Seq<PaneContent>>)Panel),
             docked: static held => held.Panel(held.Declared.ToolsAt, held.Edge(PanelState.Docked)),
-            undocked: static held => held.Panel(new Place.Floating(UnitPoint.Center) { Movable = true }, []),
+            undocked: static held => held.Panel(held.Declared.UndockedAt, []),
             collapsed: static held => (held.Declared.Tools.IsEmpty, held.Declared.Collapses) switch {
                 (true, _) => held.Actions,
                 (false, true) => held.Edge(PanelState.Collapsed) + held.Actions,
@@ -152,8 +159,8 @@ internal sealed class SessionPanes<TState>(
     private PaneContent Kept(PaneContent content, SessionLayout layout)
         => content.Place switch {
             Place.Floating { Movable: true } floating => content with {
-                Place = layout.Moved.Find(content.Pane).Map(at => (Place)(floating with { At = at })).IfNone(floating),
-                Width = layout.Sized.Find(content.Pane).Bind(static width => Metric.Points.Validated(width).ToOption())
+                Place = layout.Moved.Find(content.Pane).Map(at => (Place)(floating with { At = [at] })).IfNone(floating),
+                Width = layout.Sized.Find(content.Pane).Bind(static width => StyleLength.Validated(width).ToOption())
                     .Map(static width => (Sizing)new Sizing.Fixed(width)).IfNone(content.Width),
                 Relaid = relaid,
             },

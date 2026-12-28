@@ -8,7 +8,6 @@ from expression import Some
 import msgspec
 
 from rasm.compositing.operations.coordinates import FrameSpace
-from rasm.datablocks.ids.marks import Key
 from rasm.nodes.expressions.array_api import ExpressionNamespace, EXPRESSIONS
 from rasm.nodes.expressions.choices import equal, switched
 from rasm.nodes.expressions.terms import Expr, math, rotated, Scalar, Term, vector, xyz
@@ -19,6 +18,7 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
 from rasm.rasters.geometry.apertures import Aperture
 from rasm.rasters.geometry.panoramas import ImagePoint
+from rasm.records.fields import Identifier
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -123,7 +123,7 @@ def confusion(depth: Expr, f_number: Expr, meters: Expr, limit: Scalar) -> Expr:
 
 
 @grouped(kind=bpy.types.CompositorNodeTree, key=Some("chief_ray"))
-def chief_ray(image: Annotated[Expr, bpy.types.NodeSocketColor]) -> Mapping[Key, Expr]:
+def chief_ray(image: Annotated[Expr, bpy.types.NodeSocketColor]) -> Mapping[Identifier, Expr]:
     """Cosine between the scene camera's axis and the ray through each pixel of an image of its frame, sensor fit and shift included."""
     pixel = FrameSpace.of(image, 1.0).fraction
     inverse = inverted(camera_info("Projection Matrix"))

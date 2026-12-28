@@ -20,12 +20,13 @@ from rasm.compositing.effects.entries import added_entry
 from rasm.compositing.effects.inputs import entered
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Entry, Mix
-from rasm.datablocks.ids.blocks import tracked
-from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.trees.editing import new_group
 from rasm.nodes.trees.links import linked_sockets
 from rasm.records.faults import accumulated
+from rasm.records.fields import Identifier
+from rasm.records.transactions import remove_on_exit
 from rasm.render_sessions.previews.rig import CameraPose
 from rasm.render_sessions.previews.runtime import PreviewScene
 from rasm.testing.outcomes import settled
@@ -40,7 +41,9 @@ if TYPE_CHECKING:
 class EffectPlacement(Protocol):
     """Places an installed effect on a supplied scene."""
 
-    def __call__(self, scene: bpy.types.Scene, effect: CompositorEffect, /, *, record: CompositorRecord | None = None, values: Mapping[Key, Value] | None = None) -> bpy.types.SceneCompositorEffect:
+    def __call__(
+        self, scene: bpy.types.Scene, effect: CompositorEffect, /, *, record: CompositorRecord | None = None, values: Mapping[Identifier, Value] | None = None
+    ) -> bpy.types.SceneCompositorEffect:
         """Places an entry initialized from a record or from the current scene."""
         ...
 
@@ -56,7 +59,7 @@ class PreviewSampler:
     @property
     def runtime(self) -> bpy.types.Scene:
         """Reused runtime scene allocated by the preview service."""
-        return settled(self.preview.scene.created(self.identity.manifest.id, bpy.data.scenes.new, "Preview"))
+        return settled(self.preview.scene.acquire(self.identity.manifest.id, lambda: bpy_call("Preview", bpy.data.scenes.new, "Preview")))
 
     def device(self, device: Literal["CPU", "GPU"], /) -> None:
         """Sets compositor device on the source and reused runtime scene."""
@@ -92,7 +95,7 @@ def effect_placement(installed: "Installed", identity: Identity, offered: "Scene
     """Binds the catalog and the installed entry and input operations once."""
     entry, write = installed.symbol(Entry), installed.symbol(entered)
 
-    def placed(scene: bpy.types.Scene, effect: CompositorEffect, /, *, record: CompositorRecord | None = None, values: Mapping[Key, Value] | None = None) -> bpy.types.SceneCompositorEffect:
+    def placed(scene: bpy.types.Scene, effect: CompositorEffect, /, *, record: CompositorRecord | None = None, values: Mapping[Identifier, Value] | None = None) -> bpy.types.SceneCompositorEffect:
         active = settled(offered.placed(identity, scene, effect, entry(settled(effect.seeded(scene)) if record is None else record)))
         return active if values is None else settled(write(identity, active, values).map(lambda _: active))
 
@@ -100,7 +103,7 @@ def effect_placement(installed: "Installed", identity: Identity, offered: "Scene
 
 
 def _alpha_probe(scope: ExitStack, scene: bpy.types.Scene, /) -> bpy.types.SceneCompositorEffect:
-    tree = settled(tracked(scope, bpy.data.node_groups.remove, new_group(bpy.types.CompositorNodeTree, "Alpha Probe")))
+    tree = settled(remove_on_exit(scope, bpy.data.node_groups.remove, new_group(bpy.types.CompositorNodeTree, "Alpha Probe")))
     passthrough_sockets(tree, "Image", bpy.types.NodeSocketColor)
     source = tree.nodes.new(bpy.types.NodeGroupInput.__name__)
     separate = tree.nodes.new(bpy.types.CompositorNodeSeparateColor.__name__)

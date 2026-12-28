@@ -16,7 +16,7 @@ internal import simd
     case text(String)
     case modifiers
 
-    var isKeyboard: Bool { key != nil || text != nil || self == .modifiers }
+    var isKeyboard: Bool { self.key != nil || self.text != nil || self == .modifiers }
 
     var description: String {
         switch self {

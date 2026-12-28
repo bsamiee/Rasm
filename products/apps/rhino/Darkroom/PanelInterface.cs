@@ -1,0 +1,364 @@
+using System.Globalization;
+using System.Runtime.InteropServices;
+using Darkroom.Filmstrips;
+using Darkroom.Grading;
+using Darkroom.Lighting;
+using Darkroom.Output.Delivery;
+using Darkroom.Output.Proofs;
+using Darkroom.Pictures;
+using Darkroom.Queue;
+using Darkroom.Styles;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
+using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.PlugIns;
+using Rasm.RhinoCommon.Render.Content;
+using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Notices;
+using Rasm.RhinoCommon.UI.Views;
+using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Widgets.Hosts;
+using Rasm.Skia;
+using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Input;
+using Rasm.Skia.Layout;
+using Rasm.Skia.Media;
+using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
+using Rasm.Skia.Parts;
+using Rasm.Skia.Styling;
+using Rasm.Storage.Files;
+using Rhino;
+using SkiaSharp;
+using UnitsNet;
+using Wacton.Unicolour;
+
+namespace Darkroom;
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+internal static class PanelInterface {
+    private const string Materials = "MaterialStudio";
+    private static readonly StyleRole s_search = new();
+    private static readonly StyleRole s_render = new(StyleRole.Button);
+    private static readonly StyleSheet s_dock = Rules(Inked(Fraction.MaxValue));
+    private static readonly StyleSheet s_tintedDock = Rules(new ColorValue.Hue(HueRole.Accent));
+
+    internal static TimingCurve.Eased Move { get; } = new(NodaTime.Duration.FromMilliseconds(460), Easing.Validated(0.22d, 0.8d, 0.24d, 1d).ThrowIfFail());
+
+    internal static Key Picture { get; } = new Key.Named(nameof(Picture));
+    internal static Key Render { get; } = new Key.Named(nameof(Render));
+    internal static Key Views { get; } = new Key.Named(nameof(Views));
+    internal static Key Files { get; } = new Key.Named(nameof(Files));
+
+    internal static Key KeyOf(Guid id) => new Key.Named(id.ToString("D"));
+
+    internal static Fin<Guid> IdOf(Key key) => key is Key.Named { Name: var name } && Guid.TryParseExact(name, "D", out Guid id) ? id : Fault.Of(FinishingReason.Missing, key);
+
+    private static IO<Unit> OpenMaterials(RhinoDoc document, CultureInfo culture)
+        => IO.lift(static () => InstalledPlugIns.Identity(Materials).ToOption()).OnMainThread.Bind(plugIn => plugIn.Match(
+            Some: id => InstalledPlugIns.Load(id)
+                .Bind(_ => new Macro(Materials, []).Completed(document)),
+            None: () => Contents.ShowMaterials(document)
+                >> Notify(document, Wording.Write(culture, "Picture.InstallMaterials", ("package", Materials)))));
+
+    internal static IO<Unit> InspectMaterials(RhinoDoc document, Seq<Guid> ids, CultureInfo culture)
+        => IO.lift(() => ids.Filter(id => document.RenderMaterials.Find(id) is not null).Strict()).OnMainThread.Bind(found => found switch {
+            [] => Notify(document, Wording.Write(culture, "Part.MissingMaterials")),
+            _ => Contents.ShowMaterials(document, found),
+        });
+
+    private static IO<Unit> Notify(RhinoDoc document, string message)
+        => new Notice.Toast(document, new ViewportTarget.Active(), message).Show().Map(unit);
+
+    internal static Arrangement.Sheets Sheets { get; } = new(
+        new SKMatrix(0.86f, -0.60f, 0f, 0.19f, 0.36f, 0f, 0.02f, -0.06f, 1f),
+        new StyleLength(470f),
+        Factor.Unit,
+        new Limits(Some(new StyleLength(36f)), Some(new StyleLength(94f)))) {
+        Callout = Side.Far,
+    };
+
+    internal static Arrangement.Gallery Gallery { get; } = new() {
+        Tile = new Sizing.Share(Fraction.Half), Spacing = new StyleLength(4f),
+        RowHeight = Some<Func<int, StyleLength>>(static span => new StyleLength(span is 1 ? 55f : 92f)),
+    };
+
+    internal static Rasm.Editing.Fields.Operation<Workspace> Find { get; } = Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Picture.Search"),
+        static workspace => FinishingPanel.Interface.Show(workspace.Document, expand: true).Bind(static shown => shown.Arrange(static layout => {
+            SessionLayout look = layout with { Tool = Picture };
+            return look with { Queries = look.Queries.TryAdd(look.Query, "") };
+        }) >> shown.Session.Show(static session => session with { Hidden = false, Focused = (session.Layout with { Tool = Picture }).Query })))
+        .Styled(keys: Some<Shortcut>(new Shortcut.Pressed('k') { Modifiers = KeyModifiers.Primary | KeyModifiers.Option })) with {
+        Shown = static workspace => !workspace.RenderingPreview && workspace.View.Naming.IsNone,
+    };
+
+    public static Interface<Workspace> Definition { get; } = new(
+        new Tool<Workspace>(Wording.Write(LocalText.Culture, "Files.Layer.Render"), RenderRows.Render) {
+            Key = Render,
+        },
+        new Tool<Workspace>(Wording.Write(LocalText.Culture, "Picture.Look"), EffectGallery.Groups) {
+            Key = Picture,
+        },
+        new Tool<Workspace>(Wording.Write(LocalText.Culture, "Views.CountTitle"), QueuePlanning.Groups) {
+            Key = Views, Actions = [ViewRows.Settings],
+        },
+        new Tool<Workspace>(Wording.Write(LocalText.Culture, "Files.Title"), FileRows.Groups) {
+            Key = Files, Actions = [FileRows.Export, FileRows.Marked],
+        }) {
+        Start = Some(Picture),
+        Panel = Some(Panel),
+        Panes = [
+            Overlays.Files, Overlays.Wall, Overlays.Tiles, Overlays.Title,
+            Overlays.Words, Overlays.Corner, Overlays.Loupe, Filmstrip.Pane, Overlays.Focus,
+        ],
+        Switcher = new Arrangement.Tabs(),
+        SearchArrangement = Some<Arrangement>(Gallery),
+        Messages = Wording.Catalog,
+        Commands = [
+            Find,
+            Row.Of(static (Workspace workspace) => workspace.View.Plain).Styled(keys: Some<Shortcut>(new Shortcut.Held('\\') { Modifiers = KeyModifiers.None })),
+            Row.Of(static (Workspace workspace) => workspace.View.Loupe).Styled(keys: Some<Shortcut>(new Shortcut.Held('z') { Modifiers = KeyModifiers.Option })),
+        ],
+        Hide = Some<Shortcut>(new Shortcut.Pressed('/') { Modifiers = KeyModifiers.None }),
+        Cancel = static (workspace, session, unhide) => workspace.Cancelled(session, unhide, change => Workspace.Write(workspace.Document, change)),
+        Dropped = Some<Func<Workspace, Seq<FileSystemInfo>, Fin<IO<Unit>>>>(static (workspace, files) =>
+            files.Traverse(static file => FilePath.From(file.FullName)).As().Bind(workspace.Taking)),
+        Theme = static host => host with {
+            Rules = host.Rules.Combine(StyleSheet.Hueless).Combine(s_dock),
+            Metrics = host.Metrics with { Control = 30f, Stated = [(Gap.Row, 0f), (Gap.Inner, 3f), (Gap.Group, 10f), (Gap.Float, 8f), (Gap.Inset, 6f)] },
+            TypeScale = host.TypeScale with {
+                Stated = host.TypeScale.Stated
+                    .AddOrUpdate(TypeRole.Title, new TypeStyle(4, (int)SKFontStyleWeight.Normal, Ink.Strong))
+                    .AddOrUpdate(TypeRole.Heading, TypeRole.Heading.Default with { Weight = (int)SKFontStyleWeight.Medium })
+                    .AddOrUpdate(TypeRole.Figure, TypeRole.Figure.Default with { Step = 11, Weight = (int)SKFontStyleWeight.ExtraLight }),
+            },
+            Rounding = host.Rounding with { Share = 0.1f, Most = new StyleLength(3f) },
+            Timing = host.Timing with {
+                Tone = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(160), Move.Easing),
+                Move = Move,
+            },
+            Tiers = host.Tiers.Map((tier, style) => tier == Tier.Strip || tier == Tier.Tag || tier == Tier.Card
+                ? style.Translucent(Overlays.Glass, new Unicolour(ColourSpace.Rgb, 24d / byte.MaxValue), new Unicolour(ColourSpace.Rgb, 252d / byte.MaxValue))
+                : tier == Tier.Panel ? style with { AccentFloor = host.ColorScheme.Dark ? 8.5d : 4.6d } : style),
+        },
+    };
+
+    // --- [PANEL]
+
+    private static View Panel(SessionView session, Tool<Workspace> page, Option<View> tabs, Option<TextField> search, Form<Workspace> form) {
+        SKSize size = session.Stage.Panel.Map(static panel => panel.Frame.Size).IfNone(session.Stage.Bounds.Size);
+        CultureInfo culture = form.State.Format.Culture;
+        bool look = page.Key == Picture;
+        bool finding = search.Exists(static entry => entry.Value.Value.IsSome);
+        Option<Angle> accent = form.State.Targets.Head.Bind(static workspace => workspace.Picture.Accent)
+            .Filter(_ => !form.State.Held.Exists(static key => key.Within(LightPoint.Warmth.Key)
+                || key.Within(LightPoint.Kelvin.Key) || key.Within(LightPoint.Tint.Key)));
+        bool layers = look && !finding && form.State.Targets.Head.Exists(static workspace =>
+            !workspace.RenderingPreview && !workspace.Walking && workspace.Picture.Frame.IsSome && workspace.View.Held<PictureTool.Layers>().IsSome);
+        bool field = look && !layers && form.State.Targets.Head.Exists(workspace => !workspace.RenderingPreview && workspace.View.Naming.IsNone
+            && (finding || workspace.Picture.Frame.IsSome));
+        bool across = size.Width >= 560f && (session.Stage.PanelAxis == Some(PhysicalAxis.Horizontal)
+            || (session.Panel == PanelState.Undocked && size.Width > size.Height));
+        PhysicalAxis axis = across ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
+        (PhysicalAxis Axis, float Height) layout = (axis, size.Height);
+        Seq<View> header = tabs.Map(static view => view with {
+            BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Controls = 1f })),
+        }).ToSeq();
+        View rail = new View.Flex(PhysicalAxis.Vertical, [
+            .. header,
+            .. header.IsEmpty ? [] : Seq(Rule(PhysicalAxis.Horizontal)),
+            .. search.Filter(_ => field).Map(entry => SearchEntry(culture, entry, form.State)).ToSeq(),
+        ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
+        View body = form.State.Targets.Head.Map(workspace => ViewportStyleEditor.Body(workspace, layout, form).IfNone(() => page.Key switch {
+            var key when key == Views => QueuePlanning.Body(workspace, layout, form),
+            var key when key == Files => FileRows.Body(workspace, layout, form),
+            _ when workspace.RenderingPreview => RenderPanel(workspace, form.State, look ? new Form<Workspace>(form.State, new Group<Workspace>(RenderRows.Rendering(workspace, culture))) {
+                Layout = form.Layout, Relaid = form.Relaid, Pictures = form.Pictures,
+            } : form),
+            _ when !look => RenderPanel(workspace, form.State, new View.Flex(PhysicalAxis.Vertical,
+                workspace.Picture.Frame.IsSome ? form : EmptyPicture(workspace, form.State, look: false),
+                Form.Button(Row.Run<Workspace>(Wording.Write(culture, "Picture.Materials"), workspace => OpenMaterials(workspace.Document, culture)), form.State),
+                new Form<Workspace>(form.State, SceneLightRows.Lights) { Layout = form.Layout, Relaid = form.Relaid, Pictures = form.Pictures }) { Gap = Gap.Group }),
+            _ when finding && workspace.View.Naming.IsNone => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
+            _ when workspace.Picture.Frame.IsNone => RenderPanel(workspace, form.State, EmptyPicture(workspace, form.State, look: true)),
+            _ when layers => new EffectLayers(workspace, form).Grown(),
+            _ => GradePanel.Of(workspace, form, axis),
+        })).IfNone(static () => new View.Layers());
+        return new View.Flex(PhysicalAxis.Vertical, rail, body with { Key = page.Key }) {
+            Gap = Gap.Group,
+            Style = new(StyleRole.Panel) { Tint = accent, Rules = accent.IsSome ? s_tintedDock : StyleSheet.Empty },
+            Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = page.Name },
+        }.Grown();
+    }
+
+    private static View.Flex SearchEntry(CultureInfo culture, TextField search, Snapshot<Workspace> state) {
+        string prompt = Wording.Write(culture, "Picture.Search");
+        string dismiss = Wording.Write(culture, "Picture.CloseSearch");
+        Sizing.Fixed close = new(new StyleLength { Controls = 0.75f });
+        return new View.Flex(PhysicalAxis.Horizontal, [
+            search with {
+                Spoken = search.Spoken with { Shortcut = Find.Keys },
+                Value = search.Value with { Name = prompt, Domain = new Domain<string>.Text(new TextRules { Placeholder = prompt }) },
+                Submitted = Some<Func<string, IO<Unit>>>(text => state.Targets.Head
+                    .Map(workspace => EffectGallery.Submit(workspace, search.Value, text, culture)).IfNone(unitIO)),
+                BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
+            },
+            .. search.Value.Value.Filter(static text => text.Length is 0).Map<View>(_ => new View.Layers {
+                Style = StyleRole.Dismiss,
+                BoxSizing = new BoxSizing(close, close),
+                Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = dismiss },
+                Behavior = Behavior.None with {
+                    Help = new View.Text(dismiss),
+                    Part = new Part.Press(_ => search.Value.Write(EditPhase.Cancel, "") >> state.Targets.Head
+                        .Map(workspace => Workspace.Write(workspace.Document, static view => view with { Preview = None })).IfNone(unitIO)),
+                },
+            }).ToSeq(),
+        ]) {
+            Style = s_search,
+            Align = UnitPoint.Center,
+            BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Controls = 1f })),
+        };
+    }
+
+    private static View.Flex EmptyPicture(Workspace workspace, Snapshot<Workspace> state, bool look) {
+        CultureInfo culture = state.Format.Culture;
+        return new View.Flex(PhysicalAxis.Vertical, [
+            new View.Text(look ? Wording.Write(culture, "Picture.Empty") : Overlays.CameraName(workspace)) {
+                Role = TypeRole.Title,
+                Spoken = Accessible.Derived with { Role = AccessRole.Heading },
+            },
+            new View.Text(Wording.Write(culture, look ? "Picture.EmptyHint" : "Picture.RenderHint")) { Role = TypeRole.Note },
+            .. look ? Seq(Form.Button(Find.Styled(icon: Overlays.IconFor("Looks")) with { Name = Wording.Write(culture, "Picture.Browse") }, state))
+                : [],
+        ]) { Gap = Gap.Inset };
+    }
+
+    private static View RenderPanel(Workspace workspace, Snapshot<Workspace> state, View content) {
+        CultureInfo culture = state.Format.Culture;
+        Option<Rasm.Editing.Fields.Operation<Workspace>> next = Conversions.Present(workspace.Run.InProgress || workspace.CanRender, RenderRows.Primary(workspace, culture));
+        return new View.Flex(PhysicalAxis.Vertical, [
+            new View.Scroll(PhysicalAxis.Vertical, content).Grown(),
+            .. next.Map(operation => {
+                View action = Form.Button(operation, state);
+                return Seq(Rule(PhysicalAxis.Horizontal), action with {
+                    Style = action.Style with { Role = s_render },
+                    BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Controls = 1f })),
+                });
+            }).IfNone([]),
+        ]) { Gap = Gap.Group }.Grown();
+    }
+
+    internal static Sizing.Fixed Fixed(float points) => new(new StyleLength(points));
+
+    internal static View Rule(PhysicalAxis axis) => new View.Layers {
+        Spoken = Accessible.Derived with { Role = AccessRole.Separator },
+        BoxSizing = new BoxSizing(axis.Map(horizontal: Sizing.Fill, vertical: new Sizing.Fixed(new StyleLength { Stems = 1f })),
+            axis.Map(horizontal: new Sizing.Fixed(new StyleLength { Stems = 1f }), vertical: Sizing.Fill)),
+        Style = new(StyleRole.Divider) { Rules = new([(StyleRole.Divider, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(0.15f)))) })]) },
+    };
+
+    // --- [THEME]
+
+    internal static ColorValue.Ink Inked(Fraction opacity) => new(Ink.Strong) { Alpha = opacity };
+
+    private static StyleSheet Rules(ColorValue accent) {
+        StyleLength none = new();
+        ViewStyle clear = ViewStyle.Unpainted with { Lengths = [(LengthProperty.Inset, none), (LengthProperty.Gap, none), (LengthProperty.Extent, none)] };
+        ColorValue ink = new ColorValue.Ink(Ink.Strong);
+        ViewStyle chosen = new() {
+            Fills = Seq<Paint>(new Paint.Solid(accent)),
+            Shape = new Shape.Placed(new Shape.Rounded(), new SKRect(0f, 0.95f, 1f, 1f)),
+            Text = accent,
+            States = [(StyleState.WithoutColor, ViewStyle.Unpainted with {
+                Fills = Seq<Paint>(new Paint.Solid(ink)), Text = ink,
+            })],
+        };
+        ViewStyle focus = new() { Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(0.084f)))) };
+        ViewStyle renderEdge = new() { Strokes = Seq(new Stroke(ink)) };
+        ViewStyle focused = new() {
+            Shape = new Shape.Rounded(),
+            Fills = Seq<Paint>(),
+            Strokes = Seq(new Stroke(accent)),
+            Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1f }), (LengthProperty.Radius, new StyleLength(4f))],
+            States = [(StyleState.WithoutColor, renderEdge)],
+        };
+        ColorValue warning = new ColorValue.Hue(HueRole.Failed);
+        ViewStyle remove = new() {
+            Text = Inked(Fraction.Create(0.92f)),
+            Strokes = Seq(new Stroke(Inked(Fraction.Create(0.31f)))),
+            Lengths = [
+                (LengthProperty.Radius, new StyleLength(5f)), (LengthProperty.Stroke, new StyleLength(1f)),
+                (LengthProperty.Extent, new StyleLength(27f)), (LengthProperty.Icon, new StyleLength(14f)),
+                (LengthProperty.Gap, new StyleLength(5f)), (LengthProperty.Inset, new StyleLength(6f)),
+            ],
+            States = [(StyleState.Hovered, ViewStyle.Unpainted with { Text = warning, Strokes = Seq(new Stroke(warning)) })],
+        };
+        return new([
+            (StyleRole.Panel, new ViewStyle {
+                Lengths = [(LengthProperty.Inset, new StyleLength(16f)), (LengthProperty.Icon, new StyleLength(16f))],
+                Within = [
+                    (StyleRole.TabList, clear with { Lengths = [(LengthProperty.Gap, Gap.Inner)] }),
+                    (StyleRole.Tab, clear with {
+                        Text = new ColorValue.Ink(Ink.Soft),
+                        Lengths = [(LengthProperty.Inset, Gap.Inset)],
+                        States = [(StyleState.Hovered, focus), (StyleState.Chosen, chosen), (StyleState.Focused, focused)],
+                    }),
+                    (StyleRole.ListRow, clear with { States = [(StyleState.Chosen, clear), (StyleState.Hovered, clear)] }),
+                    (StyleRole.Button, clear with {
+                        Lengths = [(LengthProperty.Inset, new StyleLength(3f)), (LengthProperty.Icon, new StyleLength(16f))],
+                        States = [(StyleState.Hovered, focus), (StyleState.Chosen, chosen), (StyleState.Focused, focused), (StyleState.Destructive, remove)],
+                    }),
+                    (s_render, clear with {
+                        Text = ink,
+                        Face = new() { Weight = SKFontStyleWeight.Medium },
+                        Shape = new Shape.Rounded(),
+                        Strokes = Seq(new Stroke(Inked(Fraction.Create(0.31f)))),
+                        Lengths = [(LengthProperty.Radius, new StyleLength(4f)), (LengthProperty.Stroke, new StyleLength(1f))],
+                        States = [
+                            (StyleState.Hovered, renderEdge), (StyleState.Focused, focused), (StyleState.MoreContrast, renderEdge),
+                            (StyleState.Pressed, renderEdge with { Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(0.145f)))) }),
+                        ],
+                    }),
+                    (s_search, new ViewStyle {
+                        Shape = new Shape.Capsule(),
+                        Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(0.052f)))),
+                        Lengths = [(LengthProperty.Inset, new StyleLength(5f))],
+                        States = [(StyleState.HoverWithin, focus), (StyleState.FocusWithin, focused with { Shape = new Shape.Capsule(), Fills = focus.Fills })],
+                        Within = [(StyleRole.Field, clear with { States = [(StyleState.FocusWithin, clear)] })],
+                    }),
+                ],
+            }),
+        ]);
+    }
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+[Guid("4ec27339-5b71-4c7e-91f0-86a34cf050d3")]
+public sealed class FinishingPanel(RhinoDoc document) : DefinedPanel<FinishingPanel>(document), IDefined<HostView.Panel> {
+    internal static PanelDefinition<Workspace> Interface { get; } =
+        new(typeof(FinishingPanel), PanelInterface.Definition, Workspace.Mounted) {
+            Presentation = new(nameof(Darkroom)),
+            Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Layers),
+            Clock = DarkroomPlugIn.Clock, Model = ViewportHandles.Of, ModelRequirements = WidgetNeeds.Keys,
+            Observe = static (doc, shown) => Scopes.Released(OutputProof.Cancel(doc)) >> DeliveryReading.Observe(doc, shown),
+        };
+
+    public static HostView.Panel Definition { get; } = Interface.Panel;
+
+    internal static IO<Unit> Page(Workspace workspace, Key page, Func<WorkspaceView, WorkspaceView>? change = null)
+        => from shown in Interface.Show(workspace.Document, expand: true)
+           from closed in Workspace.Write(workspace.Document, view => {
+               WorkspaceView closed = (workspace with { View = view }).ShutWall().View;
+               return change is null ? closed : change(closed);
+           })
+           from opened in shown.Arrange(layout => layout with { Tool = page })
+           select unit;
+}

@@ -1,5 +1,4 @@
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
@@ -151,12 +150,6 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
             select new CameraPose(frame with { Origin = basis.PointAt(delta.X, delta.Y, delta.Z) }, target, lens(progress));
     }
 
-    public Fin<Seq<CameraPose>> Frames(CameraPose to, int count, Func<double, double> progress) {
-        Func<double, Fin<CameraPose>> at = Toward(to);
-        return Fault.Unless(count > 0 && count <= System.Array.MaxLength, RhinoReason.OutOfRange, count)
-            .Bind(_ => toSeq(MathNet.Numerics.Generate.LinearSpaced(count, 0d, 1d)).Traverse(share => at(progress(share))).As());
-    }
-
     private Point3d Local => (Frame with { Origin = Target }).RemapToPlaneSpace(Frame.Origin, out Point3d local) ? local : Point3d.Unset;
 
     // --- [CAMERAS]
@@ -189,16 +182,13 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
            from located in Fault.Unless(camera.SetCameraLocation(Frame.Origin), RhinoReason.Declined, Frame.Origin)
            select ignore(camera.TargetPoint = Target);
 
-    internal static Fin<CameraPose> Of(ViewportInfo camera)
+    public static Fin<CameraPose> Of(ViewportInfo camera)
         => from frame in Fault.Unless(camera.GetCameraFrame(out Point3d location, out Vector3d x, out Vector3d y, out _), RhinoReason.Invalid, camera.CameraLocation)
                .Map(_ => new Plane(location, x, y))
            from framed in Fault.Unless(camera.IsValidFrustum, RhinoReason.Invalid, camera.FrustumAspect)
            let target = Conversions.Present(camera.TargetPoint).IfNone(() => camera.FrustumCenterPoint(camera.TargetDistance(useFrustumCenterFallback: true)))
            from aimed in Fault.Unless(target.IsValid, RhinoReason.Invalid, target)
            select new CameraPose(frame, target, CameraLens.Of(camera, frame));
-
-    public static IO<Seq<Guid>> Move(RhinoDoc doc, ViewportSet viewports, Func<RhinoViewport, IO<CameraPose>> pose, Redraw redraw)
-        => Viewports.Edit(doc, viewports, viewport => pose(viewport).Bind(next => IO.lift(() => Edit(viewport, next.Write, record: true))), redraw);
 
     internal static Fin<Unit> Edit(RhinoViewport viewport, Func<ViewportInfo, Fin<Unit>> edit, bool record = false) {
         using ViewportInfo camera = new(viewport);

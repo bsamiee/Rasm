@@ -1,5 +1,34 @@
 id: no-unbounded-loop
 snapshots:
+  "#ifdef __cplusplus\nextern \"C\" {\n#endif\n#ifdef __METAL_VERSION__\n#endif\nstatic inline int total(int count) { int held = 0; while (count > 0) { held += count--; } return held; }\n#ifdef __cplusplus\n}\n#endif":
+    labels:
+    - source: while (count > 0) { held += count--; }
+      style: primary
+      start: 122
+      end: 160
+    - source: __METAL_VERSION__
+      style: secondary
+      start: 46
+      end: 63
+    - source: |-
+        #ifdef __METAL_VERSION__
+        #endif
+      style: secondary
+      start: 39
+      end: 70
+    - source: |-
+        #ifdef __cplusplus
+        extern "C" {
+        #endif
+        #ifdef __METAL_VERSION__
+        #endif
+        static inline int total(int count) { int held = 0; while (count > 0) { held += count--; } return held; }
+        #ifdef __cplusplus
+        }
+        #endif
+      style: secondary
+      start: 0
+      end: 203
   "static inline float total(const uint count) { float held = 0.0F; for (uint index = 0U; index < count; ++index) { held += 1.0F; } return held; }":
     labels:
     - source: for (uint index = 0U; index < count; ++index) { held += 1.0F; }
@@ -18,3 +47,21 @@ snapshots:
       style: primary
       start: 63
       end: 99
+  "template <typename Step> static inline uint fold(const uint count, uint state, const Step step) { for (uint index = 0U; index < count; ++index) { state = step(index, state); } return state; }":
+    labels:
+    - source: for (uint index = 0U; index < count; ++index) { state = step(index, state); }
+      style: primary
+      start: 98
+      end: 175
+  "template <typename Step> static inline uint walked(uint at, const Step step) { do { at = step(at); } while (at != 0U); return at; }":
+    labels:
+    - source: do { at = step(at); } while (at != 0U);
+      style: primary
+      start: 79
+      end: 118
+  "template <uint Most, typename Step> static inline uint walked(uint at, const Step step) { while (at != 0U) { at = step(at); } return at; }":
+    labels:
+    - source: while (at != 0U) { at = step(at); }
+      style: primary
+      start: 90
+      end: 125

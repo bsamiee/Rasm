@@ -7,20 +7,20 @@ import bpy
 from expression import NOTHING, Ok, Option
 
 from rasm.addons.lifecycle.identity import Identity
-from rasm.datablocks.ids.blocks import retained
-from rasm.datablocks.rna.conditions import Setting
+from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import Recovery
 from rasm.records.faults import completed, Outcome
+from rasm.records.transactions import commit
 from rasm.scene_editing.cameras.views import render_cameras
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def camera_type(*accepted: str) -> Setting:
+def camera_type(*accepted: str) -> Equals:
     """Returns condition on scene camera type."""
-    return Setting(descriptor=Descriptor(root=bpy.types.Scene, owner=("camera", "data"), prop=bpy.types.Camera.bl_rna.properties["type"]), accepted=accepted)
+    return Equals(descriptor=Descriptor(root=bpy.types.Scene, owner=("camera", "data"), prop=bpy.types.Camera.bl_rna.properties["type"]), accepted=accepted)
 
 
 def required(values: Snapshot, scene: bpy.types.Scene, identity: Identity, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
@@ -44,7 +44,7 @@ def _recovered(cameras: Iterable[bpy.types.Camera], identity: Identity, scope: O
             ).map(lambda _: None)
             for camera in cameras
         )
-        return retained(completed(changes).map(lambda _: None), rollback, scope)
+        return commit(completed(changes).map(lambda _: None), rollback, scope)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

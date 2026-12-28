@@ -1,10 +1,9 @@
 using System.Drawing;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Settings;
-using Rasm.Skia.Editing;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -25,7 +24,7 @@ public closed record CameraSource {
         public Option<Guid> Identity { get; init; }
     }
 
-    public sealed record Rendered(Option<RenderView> View = default) : CameraSource;
+    public sealed record Supplied(Func<RhinoDoc, IO<CameraView>> Camera) : CameraSource;
 
     public static StateReading<Option<(Guid Viewport, CameraView Camera)>> Live(RhinoDoc doc, ViewportTarget target) {
         Atom<Option<(Guid Viewport, CameraView Camera)>> last = Atom(Option<(Guid Viewport, CameraView Camera)>.None);
@@ -39,38 +38,29 @@ public closed record CameraSource {
             .Distinct(static _ => unit, static view => view).Signal().Feed);
     }
 
-    internal static IO<CameraView> Read(RhinoDoc doc, ViewportRef row)
+    public static IO<CameraView> Read(RhinoDoc doc, ViewportRef row)
         => use(() => new ViewInfo(row.Viewport)).Bind(view =>
-            IO.lift(Viewed(view.Viewport, row.Viewport.Size, Viewports.Units(doc, Some(row.Viewport)), Some(FocalBlur.Of(view)))));
+            IO.lift(Viewed(view.Viewport, row.Viewport.Size, Viewports.Units(doc, Some(row.Viewport)), Some(FocalBlur.Of(view))))).Bracket();
 
     public IO<CameraView> Read(RhinoDoc doc)
         => (this switch {
             Port { Target: var target } => Viewports.With(doc, target, row => Read(doc, row)),
             Stored { View: var view } => IO.lift(() => Viewed(view, doc)),
-            Projected { Projection: var projection, Pixels: var pixels } => IO.lift(() => Viewed(projection, pixels, doc.ModelUnits, None)),
+            Projected { Projection: var projection, Pixels: var pixels } => IO.lift(() => Viewed(projection, pixels, doc.ModelUnits)),
             Named { View: var name, Identity: var id } => id.Match(
                 Some: found => NamedViews.Read(doc, found, name, view => IO.lift(() => Viewed(view, doc))),
                 None: () => NamedViews.Read(doc, name, view => IO.lift(() => Viewed(view, doc)))),
-            Rendered { View: var chosen } => chosen.Fold(
-                (from source in use(() => new Rhino.Render.RenderSourceView(doc))
-                 from view in use(Calls.Of(source.GetViewInfo))
-                 from camera in IO.lift(() => Viewed(view, doc))
-                 select camera).Bracket(),
-                (read, view) => view switch {
-                    RenderView.Active or RenderView.Specific => new Port(view.Target).Read(doc),
-                    RenderView.Named named => new Named(named.View).Read(doc),
-                    RenderView.Snapshot => RenderSettingsSource.Within(doc, [view.Chosen], read),
-                }),
+            Supplied { Camera: var camera } => camera(doc),
         }).OnMainThread;
 
-    internal static Fin<CameraView> Viewed(ViewInfo view, RhinoDoc doc) {
+    public static Fin<CameraView> Viewed(ViewInfo view, RhinoDoc doc) {
         ViewportInfo camera = view.Viewport;
         Size pixels = camera.ScreenPort.Size;
         LengthUnit unit = view.ViewType is ViewType.PageView ? doc.PageUnits : doc.ModelUnits;
         return Viewed(camera, pixels is { Width: > 0, Height: > 0 } ? pixels : view.RenderingSize, unit, Some(FocalBlur.Of(view)));
     }
 
-    internal static Fin<CameraView> Viewed(ViewportInfo camera, Size pixels, LengthUnit unit, Option<FocalBlur> blur)
+    public static Fin<CameraView> Viewed(ViewportInfo camera, Size pixels, LengthUnit unit, Option<FocalBlur> blur = default)
         => from pose in CameraPose.Of(camera)
            from window in FrustumWindow.Read(camera)
            select new CameraView(pose, window, pixels, unit) { Blur = blur };
@@ -101,7 +91,7 @@ public closed record CameraFit {
             select camera).OnMainThread;
 
     public IO<Seq<Guid>> Apply(RhinoDoc doc, ViewportSet targets, Redraw redraw)
-        => Viewports.EditResolved(doc, targets, row => (
+        => Viewports.Edit(doc, targets, row => (
             from unlocked in IO.lift(Fault.Unless(!row.ProjectionLocked, RhinoReason.Declined, row.Viewport.Id))
             from fitted in Fit(row)
             from moved in IO.lift(() => CameraPose.Applied(row.Viewport, fitted, record: true))

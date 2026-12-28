@@ -1,7 +1,7 @@
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.Testing;
-using Rasm.Skia.Editing.Properties;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Commands;
@@ -15,9 +15,8 @@ public sealed class CommandDefinitionTests {
 
     [Fact]
     public void AnOptionNamingTwoDerivedLeavesCannotSilentlyChooseOneOfThem() {
-        CommandProperties properties = CommandProperties.Of(Option<Frame>.None, Property.Derived<Frame>());
-        MacroStep.Assign step = new(nameof(Size.Width).ToUpperInvariant(), new ScriptValue.Number(5));
+        CommandDefinition command = new(nameof(Frame), static _ => unitIO, CommandProperties.Of(Option<Frame>.None, Property.Derived<Frame>()));
 
-        Expect.FailedReason(properties.Accepts(step), RhinoReason.Repeated);
+        Expect.FailedReason(command.Accepts(new MacroStep(nameof(Size.Width).ToUpperInvariant(), 5d)), RhinoReason.Repeated);
     }
 }

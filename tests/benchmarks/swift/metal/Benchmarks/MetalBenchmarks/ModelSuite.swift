@@ -42,23 +42,22 @@ extension simd_double4x4 { fileprivate init(translation: SIMD3<Double>) { self.i
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-internal enum ModelSuite {
-    internal static func register() {
-        let resolution = Resolution(width: 1_024, height: 1_024)
-        let styles: KeyValuePairs<String, @Sendable () throws(RenderingError) -> ModelStyle> = [
-            "surfaces": { () throws(RenderingError) in ModelStyle() }, "section": { () throws(RenderingError) in ModelStyle(surface: .plain, section: try section()) },
-            "xray": { () throws(RenderingError) in ModelStyle(layers: [.xray]) }, "glass": { () throws(RenderingError) in ModelStyle(layers: [.glass]) }
-        ]
-        styles.forEach { name, style in
-            registerMetalWorkload("ModelScene.encode", tags: ["style": name, "objects": "\(boxesAcross * boxesAcross)"]) { () async throws(RenderingError) in
-                let output = try resolution.output()
-                let scene = grid(of: try await box(SIMD3(0.25, 0.25, 0), width: 0.5, on: output.device))
-                let (style, poses) = try (style(), [pose(shift: 0), pose(shift: 0.25)])
-                let session = ComputeEffectSession(device: output.device)
-                return WorkloadDescriptor(label: "Model.\(name)", outputTexture: output) { frame, graph throws(RenderingError) in
-                    let textures = EffectTextures(destination: output, session: session)
-                    try scene.encode(style, from: poses[frame], into: textures, in: EffectFrame(covering: output), graph: &graph)
-                }
+internal func registerModels() {
+    let styles: KeyValuePairs<String, (style: @Sendable () throws(RenderingError) -> ModelStyle, share: ClosedRange<Float>)> = [
+        "surfaces": ({ () throws(RenderingError) in ModelStyle() }, 0.2...0.5),
+        "section": ({ () throws(RenderingError) in ModelStyle(surface: .plain, section: try section()) }, 0.05...0.5),
+        "xray": ({ () throws(RenderingError) in ModelStyle(layers: [.xray]) }, 0.2...0.5), "glass": ({ () throws(RenderingError) in ModelStyle(layers: [.glass]) }, 0.2...0.5)
+    ]
+    styles.forEach { name, stated in
+        registerMetalWorkload("ModelScene.encode", tags: ["style": name, "objects": "\(boxesAcross * boxesAcross)"], at: Resolution(width: 1_024, height: 1_024)) { resolution async throws(RenderingError) in
+            let output = try resolution.output()
+            let scene = grid(of: try await box(SIMD3(0.25, 0.25, 0), width: 0.5, on: output.device))
+            let (style, poses) = try (stated.style(), [pose(shift: 0), pose(shift: 0.25)])
+            let session = ComputeEffectSession(device: output.device)
+            return Workload(into: output) { step, graph throws(RenderingError) in
+                try scene.encode(style, from: poses[cycling: step], into: EffectTextures(destination: output, session: session), in: EffectFrame(covering: output), graph: &graph)
+            } answer: { _, picture in
+                [Claim("share of the page the boxes cover, a quarter of it by their size", picture.share { texel in texel.w > 0.004 }, in: stated.share)]
             }
         }
     }

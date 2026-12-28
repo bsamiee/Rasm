@@ -5,7 +5,6 @@
     <PropertyGroup Label="Workspace Paths">
         <RepositoryRoot>$(MSBuildThisFileDirectory)</RepositoryRoot>
         <ArtifactsPath>$([MSBuild]::NormalizePath('$(RepositoryRoot)', '.artifacts', 'dotnet'))</ArtifactsPath>
-        <SixLaborsLicenseFile>$(RepositoryRoot).config/licenses/sixlabors.lic</SixLaborsLicenseFile>
     </PropertyGroup>
 
     <PropertyGroup Label="Target Frameworks and Runtimes">
@@ -16,8 +15,6 @@
         <TargetFramework>$(RepoTargetFramework)</TargetFramework>
         <ToolTargetFramework>net$([System.Version]::Parse($(DotNetRuntimeVersion.Split(`-`)[0])).ToString(2))</ToolTargetFramework>
         <RhinoSdkLine>[9.4.26357.22001-daily, 9.5)</RhinoSdkLine>
-        <RhinoSdkBuild>$(RhinoSdkLine.TrimStart(`[`).Split(`,`)[0].Split(`-`)[0])</RhinoSdkBuild>
-        <RhinoSdkMajor>$([System.Version]::Parse('$(RhinoSdkBuild)').Major)</RhinoSdkMajor>
         <MacOSRuntimeIdentifier>osx-arm64</MacOSRuntimeIdentifier>
         <WindowsRuntimeIdentifiers>win-arm64;win-x64</WindowsRuntimeIdentifiers>
     </PropertyGroup>
@@ -26,8 +23,6 @@
         <NativeIncludeRoot>$(RepositoryRoot)libs/cpp/</NativeIncludeRoot>
         <NativeOutputRoot>$(RepositoryRoot).artifacts/cmake/</NativeOutputRoot>
         <NativeTreeRoot>$(RepositoryRoot).cache/.build/cmake/</NativeTreeRoot>
-        <MetalConfigFile>$(RepositoryRoot).config/metal.cfg</MetalConfigFile>
-        <XcodeConfigFile>$(RepositoryRoot).config/xcode/xcode.xcconfig</XcodeConfigFile>
     </PropertyGroup>
 
     <PropertyGroup Label="Build Output">

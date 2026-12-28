@@ -15,13 +15,13 @@ from rasm.addons.commands.results import Answer
 from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.acquisitions import Classes, Tier
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions
-from rasm.datablocks.ids.marks import Key
-from rasm.datablocks.operators import Operation
+from rasm.datablocks.operators import OperatorFunction
 from rasm.datablocks.rna.conditions import Condition
+from rasm.editors.icons import Icon
 from rasm.editors.layout.buttons import Opens
 from rasm.editors.layout.rows import realized, RowContent, RowDraw
-from rasm.editors.resources.icons import Icon
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.fields import Identifier
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -32,12 +32,12 @@ if TYPE_CHECKING:
 class Shelf(msgspec.Struct, frozen=True, kw_only=True):
     """Asset shelf with editor placement, native catalog state, and click and drag actions."""
 
-    key: Key
+    key: Identifier
     space: "rna_enums.SpaceTypeItems" = "TOPBAR"
     filters: tuple[bpy.types.Property, ...] = ()
     assets: Callable[[bpy.types.AssetRepresentation], bool] | None = None
-    activate: Command | Operation | None = None
-    drag: bool | Command | Operation = True
+    activate: Command | OperatorFunction | None = None
+    drag: bool | Command | OperatorFunction = True
     active: Callable[[bpy.types.Context], bpy.types.AssetWeakReference | None] | None = None
     menu: tuple[RowContent, ...] = ()
     preview: int | None = None

@@ -3,11 +3,13 @@ public import CoreGraphics
 public import CoreText
 internal import EffectsLayout
 internal import Foundation
+internal import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
 internal import SwiftUI
+public import Vector
 internal import VectorLayout
 public import simd
 
@@ -25,14 +27,7 @@ public struct GlyphOutline: Hashable, Sendable {
     }
 
     private func closed(_ contour: [VectorSegment]) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>, source: Int)] {
-        let pieces = contour.enumerated().flatMap { source, segment -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>, source: Int)] in
-            switch segment {
-            case .line(let start, let end): [(start, start * 0.5 + end * 0.5, end, source)]
-            case .quadratic(let start, let control, let end): [(start, control, end, source)]
-            case .cubic(let start, let first, let second, let end):
-                VectorGeometry.quadratics(start, first, second, end, tolerance: cubicTolerance, depth: 12).map { ($0.p0, $0.p1, $0.p2, source) }
-            }
-        }
+        let pieces = contour.enumerated().flatMap { source, segment in segment.quadratics(within: cubicTolerance).map { (p0: $0.p0, p1: $0.p1, p2: $0.p2, source: source) } }
         let edges = pieces.filter { edge in edge.p0 != edge.p2 || edge.p0 != edge.p1 }
         switch (edges.first, edges.last) {
         case (let first?, let last?) where last.p2 != first.p0:
@@ -74,7 +69,7 @@ public struct GlyphOutline: Hashable, Sendable {
             return zip(runs, channels).flatMap { run, channel in
                 run.flatMap { index in
                     let edge = edges[index]
-                    return VectorGeometry.splitQuadraticMonotonic(edge.p0, edge.p1, edge.p2).map { part in vector_arc(start: part.p0, control: part.p1, end: part.p2, placed: channel) }
+                    return VectorSegment.monotonicQuadratics(from: edge.p0, control: edge.p1, to: edge.p2).map { part in vector_arc(start: part.p0, control: part.p1, end: part.p2, placed: channel) }
                 }
             }
         }
@@ -123,7 +118,7 @@ public struct GlyphOutline: Hashable, Sendable {
                 buffers: [
                     .buffer(trees), .buffer(try device.buffer(copying: offsets.dropLast().map { offset in UInt32(offset) }.span, label: "GlyphTreeOffsets")),
                     .value(vector_distance_atlas(tile: SIMD2(UInt32(tile.x), UInt32(tile.y)), columns: UInt32(wide), reach: distanceRange))
-                ]), library: .rendering, grid: .threads(RasterVisualization.grid(bounds.x, bounds.y, outlines.count)))
+                ]), library: .bundle(VectorScene.shaders), grid: .threads(RasterVisualization.grid(bounds.x, bounds.y, outlines.count)))
         return (Self(texture: texture, tile: bounds, columns: wide, glyphCount: outlines.count, distanceRange: distanceRange), pass)
     }
 
@@ -431,7 +426,7 @@ public enum GlyphVisualization: Sendable {
             let viewport = RasterVisualization.extent(target)
             return Pass.render(into: target, load: load) {
                 .draw(
-                    .functions(vertex: "vector_glyph_vertex", fragment: "vector_glyph_fragment", library: .rendering, blendModes: [.premultipliedAlpha]),
+                    .functions(vertex: "vector_glyph_vertex", fragment: "vector_glyph_fragment", library: .bundle(VectorScene.shaders), blendModes: [.premultipliedAlpha]),
                     .primitives(.triangleStrip, vertexCount: 4, instances: copies), vertexBindings: [.buffer(3): .value(viewport)], fragmentBindings: [.buffer(3): .buffer(pixels)],
                     sharedBindings: shared)
             }

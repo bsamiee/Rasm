@@ -3,11 +3,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "rhino/values/buffers.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/geometry.h"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
+#include "rhino/buffers.h"
+#include "rhino/errors.h"
+#include "rhino/geometry.h"
+#include "rhino/identities.h"
+#include "rhino/pixels.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -84,36 +84,33 @@ typedef struct rhino_frame_pass {
     size_t clip_plane_count;
 } rhino_frame_pass;
 
-typedef enum rhino_frame_image_kind : uint32_t {
-    rhino_frame_image_kind_depth,
-    rhino_frame_image_kind_selection,
-    rhino_frame_image_kind_wires_alpha,
-    rhino_frame_image_kind_objects_alpha,
-    rhino_frame_image_kind_wires,
-    rhino_frame_image_kind_specular
-} rhino_frame_image_kind;
-
-typedef struct rhino_frame_image {
-    const rhino_uuid* _Nullable mode;
-    rhino_frame_image_kind kind;
-    int32_t width;
-    int32_t height;
-    int32_t scale;
-    rhino_color mask;
-    rhino_color background;
-    bool inverts_depth;
-    bool ignores_transparency;
-    uint8_t reserved[6];
-} rhino_frame_image;
+typedef enum rhino_frame_mask_kind : uint32_t {
+    rhino_frame_mask_kind_wires_alpha,
+    rhino_frame_mask_kind_objects_alpha,
+    rhino_frame_mask_kind_wires,
+    rhino_frame_mask_kind_specular
+} rhino_frame_mask_kind;
 
 typedef struct rhino_frame_mask {
-    rhino_frame_image_kind kind;
+    rhino_frame_mask_kind kind;
     int32_t scale;
     rhino_color mask;
     rhino_color background;
     bool ignores_transparency;
     uint8_t reserved[7];
 } rhino_frame_mask;
+
+typedef enum rhino_frame_image_kind : uint32_t { rhino_frame_image_kind_depth, rhino_frame_image_kind_selection, rhino_frame_image_kind_mask } rhino_frame_image_kind;
+
+typedef struct rhino_frame_image {
+    const rhino_uuid* _Nullable mode;
+    rhino_frame_mask mask;
+    int32_t width;
+    int32_t height;
+    rhino_frame_image_kind kind;
+    bool inverts_depth;
+    uint8_t reserved[3];
+} rhino_frame_image;
 
 // --- [DRAWING]
 
@@ -151,27 +148,11 @@ typedef struct rhino_frame_projection {
     uint32_t reserved;
 } rhino_frame_projection;
 
-typedef enum rhino_frame_scope_kind : uint32_t { rhino_frame_scope_kind_projection, rhino_frame_scope_kind_nested, rhino_frame_scope_kind_captured } rhino_frame_scope_kind;
-
-typedef union rhino_frame_scope_data {
-    rhino_frame_projection projection;
-    rhino_frame_nested nested;
-    const void* captured;
-} rhino_frame_scope_data;
-
-typedef struct rhino_frame_scope {
-    rhino_frame_scope_kind kind;
-    uint32_t reserved;
-    rhino_frame_scope_data data;
-} rhino_frame_scope;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [READS]
 
-[[gnu::nothrow]] rhino_status rhino_frame_read(void* pipeline, double tolerance, rhino_frame* frame);
-
-[[gnu::nothrow]] rhino_status rhino_frame_inspect(void* pipeline, double tolerance, rhino_frame* frame, rhino_frame_pass* _Nullable pass);
+[[gnu::nothrow]] rhino_status rhino_frame_read(void* pipeline, double tolerance, rhino_frame* frame, rhino_frame_pass* _Nullable pass);
 
 [[gnu::nothrow]] rhino_status rhino_frame_image_read(void* pipeline, const rhino_frame_image* image, rhino_rows pixels);
 
@@ -185,7 +166,7 @@ typedef struct rhino_frame_scope {
 
 // --- [SCOPES]
 
-[[gnu::nothrow]] rhino_status rhino_frame_push(void* pipeline, const rhino_frame_scope* scope, rhino_prior_frame* _Nullable* _Nonnull prior);
+[[gnu::nothrow]] rhino_status rhino_frame_push(void* pipeline, const rhino_frame_projection* projection, rhino_prior_frame* _Nullable* _Nonnull prior);
 
 [[gnu::nothrow]] rhino_status rhino_frame_pop(void* pipeline, rhino_prior_frame* _Nullable prior);
 

@@ -19,6 +19,23 @@ public readonly union StripOffset(double, Interval);
 
 public readonly union EdgeSharpness(SubDEdgeSharpness, Seq<(uint Edge, SubDEdgeSharpness Sharpness)>, (SubDChain Chain, Interval Range));
 
+public readonly union SubDTag(SubDEdgeTag, SubDVertexTag);
+
+[SmartEnum]
+public sealed partial class SubDCleanup {
+    public static readonly SubDCleanup Flip = new(renumbers: false, static (subd, _) => Calls.Accepted(subd.Flip));
+    public static readonly SubDCleanup MergeCoplanarFaces = new(renumbers: true, static (subd, tolerances) =>
+        IO.lift(() => subd.MergeAllCoplanarFaces(tolerances.Absolute, tolerances.Angle)).Map(static _ => unit));
+    public static readonly SubDCleanup PackFaces = new(renumbers: false, static (subd, _) => IO.lift(subd.PackFaces).Map(static _ => unit));
+
+    internal bool Renumbers { get; }
+
+    [UseDelegateFromConstructor]
+    internal partial IO<Unit> Applied(SubD subd, Tolerances tolerances);
+
+    public static implicit operator SubDEdit(SubDCleanup cleanup) => new SubDEdit.Clean(cleanup);
+}
+
 public sealed record SubDEditResult(SubD Value, Seq<ComponentIndex> Added, Option<(bool Complete, Seq<(ComponentIndex Source, ComponentIndex Target)> Pairs)> Correspondence = default) : IDisposable {
     public Option<uint> Affected { get; init; }
 
@@ -63,10 +80,6 @@ public closed record SubDEdit : GeometryEdit<SubD> {
         [Range(1, int.MaxValue)] public int Level { get; init; } = 1;
     }
 
-    public sealed record MergeCoplanar : SubDEdit;
-
-    public sealed record PackFaces : SubDEdit;
-
     public sealed record Offset(double Distance) : SubDEdit {
         public bool Solid { get; init; }
     }
@@ -106,10 +119,6 @@ public closed record SubDEdit : GeometryEdit<SubD> {
 
     public sealed record CullDegenerate : SubDEdit;
 
-    public sealed record Tag(Seq<uint> Edges, SubDEdgeTag Value) : SubDEdit;
-
-    public sealed record TagVertices(Seq<uint> Vertices, SubDVertexTag Value) : SubDEdit;
-
     public sealed record Sharpen(EdgeSharpness By) : SubDEdit {
         public bool PreserveSymmetry { get; init; }
     }
@@ -130,7 +139,9 @@ public closed record SubDEdit : GeometryEdit<SubD> {
 
     public sealed record Interpolate(Seq<(uint Vertex, Point3d To)> Points) : SubDEdit;
 
-    public sealed record Flip : SubDEdit;
+    public sealed record Tag(Seq<uint> At, SubDTag Value) : SubDEdit;
+
+    public sealed record Clean(SubDCleanup Cleanup) : SubDEdit;
 
     // --- [SYMMETRY]
 
@@ -165,8 +176,8 @@ public closed record SubDEdit : GeometryEdit<SubD> {
         Bridge bridge => [bridge.From, bridge.To],
         Weld weld => [weld.Kept, weld.Dropped],
         Sharpen { By: ValueTuple<SubDChain, Interval>(var chain, _) } => [chain],
-        Patch or Extrude or Expand or SplitFace or FanFace or Subdivide or MergeCoplanar or PackFaces or Offset or Separate or Merge or SplitEdge or SpinEdge
-            or MergeConsecutive or CullDegenerate or Tag or TagVertices or Sharpen or Delete or Dissolve or Move or ControlPoints or Interpolate or Flip
+        Patch or Extrude or Expand or SplitFace or FanFace or Subdivide or Offset or Separate or Merge or SplitEdge or SpinEdge
+            or MergeConsecutive or CullDegenerate or Tag or Sharpen or Delete or Dissolve or Move or ControlPoints or Interpolate or Clean
             or Symmetric or ProjectToPlane or DeleteOnPlane or FollowSymmetry => [],
     };
 
@@ -265,7 +276,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
             }),
             Symmetric symmetric => Applied(rhino_subd_edit_kind.symmetry, new() { symmetry = symmetric.Symmetry.Lowered }),
             FollowSymmetry follow => Applied(rhino_subd_edit_kind.follow_symmetry, new() { permit_topology_change = follow.PermitTopologyChange }, Ids(ComponentIndexType.SubdVertex, follow.Moved)),
-            Tag { Edges.IsEmpty: true, Value: SubDEdgeTag.Smooth } when Native.Available => Applied(rhino_subd_edit_kind.remove_creases, default),
+            Tag { At.IsEmpty: true, Value: SubDEdgeTag.Smooth } when Native.Available => Applied(rhino_subd_edit_kind.remove_creases, default),
             Offset offset => Calls.Of(() => staged.Offset(offset.Distance, offset.Solid)).Map(made => new SubDEditResult(made, report ? Every(made) : [])),
             _ when detached => EditSequence<SubD>.Stage.Apply(staged, copy => Staged(conditions, copy, report)).Map(static outcome => outcome.Result),
             Patch patch => IO.lift(() => SubDChain.Sorted(staged, patch.Edges).Bind(chains => patch.Style switch {
@@ -296,16 +307,17 @@ public closed record SubDEdit : GeometryEdit<SubD> {
                 (_, 1) => Calls.Accepted(() => staged.Subdivide(ids)),
                 _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (divide.Faces, divide.Level))),
             })),
-            MergeCoplanar => Unmapped(IO.lift(() => staged.MergeAllCoplanarFaces(conditions.Tolerances.Absolute, conditions.Tolerances.Angle))),
-            PackFaces => Unchanged(IO.lift(staged.PackFaces)),
-            Tag tag when !Tagged(tag.Value) => Invalid(tag.Value),
-            TagVertices tag when tag.Value is SubDVertexTag.Unset || !Enum.IsDefined(tag.Value) => Invalid(tag.Value),
-            Tag tag => Unchanged(Held(ComponentIndexType.SubdEdge, tag.Edges).Bind(ids => ids.IsEmpty
-                ? IO.lift(() => staged.Edges.SetEdgeTags(staged.Edges, tag.Value))
-                : IO.lift(() => staged.Edges.SetEdgeTags(ids, tag.Value)))),
-            TagVertices tag => Unchanged(Held(ComponentIndexType.SubdVertex, tag.Vertices).Bind(ids => ids.IsEmpty
-                ? IO.lift(() => staged.Vertices.SetVertexTags(staged.Vertices, tag.Value))
-                : IO.lift(() => staged.Vertices.SetVertexTags(ids, tag.Value)))),
+            Clean { Cleanup: { Renumbers: true } cleanup } => Unmapped(cleanup.Applied(staged, conditions.Tolerances)),
+            Clean { Cleanup: var cleanup } => Unchanged(cleanup.Applied(staged, conditions.Tolerances)),
+            Tag { Value: null } => IO.fail<SubDEditResult>(Fault.Of(RhinoReason.Missing, nameof(SubDTag))),
+            Tag { Value: SubDEdgeTag value } when !Tagged(value) => Invalid(value),
+            Tag { Value: SubDVertexTag value } when value is SubDVertexTag.Unset || !Enum.IsDefined(value) => Invalid(value),
+            Tag { At: var at, Value: SubDEdgeTag value } => Unchanged(Held(ComponentIndexType.SubdEdge, at).Bind(ids => ids.IsEmpty
+                ? IO.lift(() => staged.Edges.SetEdgeTags(staged.Edges, value))
+                : IO.lift(() => staged.Edges.SetEdgeTags(ids, value)))),
+            Tag { At: var at, Value: SubDVertexTag value } => Unchanged(Held(ComponentIndexType.SubdVertex, at).Bind(ids => ids.IsEmpty
+                ? IO.lift(() => staged.Vertices.SetVertexTags(staged.Vertices, value))
+                : IO.lift(() => staged.Vertices.SetVertexTags(ids, value)))),
             Sharpen sharpen => Unchanged(sharpen.By switch {
                 null => IO.fail<uint>(Fault.Of(RhinoReason.Missing, nameof(EdgeSharpness))),
                 SubDEdgeSharpness { IsZero: true } => IO.lift(staged.ClearEdgeSharpness),
@@ -346,7 +358,6 @@ public closed record SubDEdit : GeometryEdit<SubD> {
                 from settled in IO.lift(() => SettleEvaluation(staged))
                 from solved in Calls.Accepted(() => staged.InterpolateSurfacePoints([.. rows.Map(static row => row.Vertex)], [.. points]))
                 select solved),
-            Flip => Unchanged(Calls.Accepted(staged.Flip)),
         };
     }
 
@@ -375,18 +386,18 @@ public closed record SubDEdit : GeometryEdit<SubD> {
             type = (int)row.Component.ComponentIndexType, id = row.Component.Index, reversed = row.Reversed,
         })];
 
-        rhino_status Apply(void** result, rhino_rows* changes = null, rhino_subd_edit_report* receipt = null) {
+        rhino_status Apply(rhino_subd_edit_report* receipt, rhino_rows changes, void** result, int* refused) {
             fixed (rhino_subd_component* first = rows) {
                 rhino_subd_edit edit = new() { kind = kind, parameters = parameters, components = first, count = (nuint)rows.Length };
-                return detached
-                    ? ModelingNative.rhino_subd_edit_create((void*)Interop.NativeGeometryConstPointer(subject), &edit, changes, receipt, result)
-                    : ModelingNative.rhino_subd_edit_apply((void*)Interop.NativeGeometryNonConstPointer(subject), &edit, default);
+                return ModelingNative.rhino_subd_edit_apply(
+                    (void*)(result is null ? Interop.NativeGeometryNonConstPointer(subject) : Interop.NativeGeometryConstPointer(subject)),
+                    &edit, receipt, changes, result, refused);
             }
         }
 
         return report
-            ? Shapes<SubD>.Reported(result => Native.Rows<rhino_subd_edit_report, rhino_subd_change, rhino_subd_change>(
-                this, static row => row, (receipt, changes) => Apply(result, &changes, receipt), subject)
+            ? Shapes<SubD>.Reported(result => Operations.Refusing(refused => Native.Rows<rhino_subd_edit_report, rhino_subd_change, rhino_subd_change>(
+                this, static row => row, (receipt, changes) => Apply(receipt, changes, result, refused), subject))
                 .Bind(answer => Conversions.Known(answer.Value.correspondence).Map(quality => (answer.Rows, Receipt: answer.Value, Quality: quality))))
                 .Map(static outcome => {
                     (Seq<rhino_subd_change> changes, rhino_subd_edit_report receipt, rhino_subd_correspondence_kind quality) = outcome.Report;
@@ -396,9 +407,9 @@ public closed record SubDEdit : GeometryEdit<SubD> {
                         Affected = Conversions.Present(receipt.has_affected_count, receipt.affected),
                     };
                 })
-            : IO.lift(() => detached
-                    ? Native.Geometry<SubD>(this, result => Apply((void**)result), subject)
-                    : Native.Value<byte>(this, _ => Apply(result: null), subject).Map(_ => subject))
+            : IO.lift(() => Operations.Refusing(refused => detached
+                    ? Native.Geometry<SubD>(this, result => Apply(receipt: null, default, (void**)result, refused), subject)
+                    : Native.Value<byte>(this, _ => Apply(receipt: null, default, result: null, refused), subject).Map(_ => subject)))
                 .Map(static value => new SubDEditResult(value, []));
     }
 }
@@ -445,7 +456,7 @@ public closed record SubDSymmetry {
 
 public static class SubDPreview {
     public static unsafe IO<Unit> Show(RhinoDoc document, Guid subject, Option<SubD> preview)
-        => IO.lift(() => Native.Value<Unit>(subject, _ => ModelingNative.rhino_subd_preview_set(
+        => IO.lift(() => Native.Value<Unit>(subject, _ => ModelingNative.rhino_subd_dynamic_display_set(
                 new() { document = document.RuntimeSerialNumber, id = subject },
                 (void*)preview.Map(static shown => Interop.NativeGeometryConstPointer(shown)).IfNone(nint.Zero)), preview))
             .OnMainThread;

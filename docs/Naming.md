@@ -7,11 +7,12 @@ Names of identifiers, files and folders in every language.
 Names follow these rules in every language:
 - Use the field's documented terms, one word per concept across files and languages
 - Name values and types with nouns. Name an operation that acts with a verb (`write`)
-- Name an operation that only returns a value for its result (`extent`, `rotated`), or with a verb where the language's guide asks for one (C#)
+- Name an operation that only returns a value for its result (`extent`, `rotated`)
 - Write a predicate as an assertion about its subject (`contains`, `fits`)
 - Name a file or folder for its concept, without catch-all words (`utils`, `helpers`, `types`), `src` or `internal`
 - Name a file for its primary declaration, or for the concept its declarations share, in the file casing of its language
 - Leave out words the enclosing package, folder, namespace or type states. A C# type and its namespace, or nested Rust modules, never share one name
+- Keep such a word where the name is read alone, as an import (`render_jobs`) or a C function (`material_bake`)
 - Name the capability callers use. Name the mechanism where callers work with it directly (`Runtime` for a task executor)
 - Qualify a broad word by its kind where its package holds other kinds (`CaptureSession`)
 - Leave out kind suffixes (`-server`, `Plugin`, `Support`), except those the architecture guide lists to separate modules of one concept
@@ -22,8 +23,8 @@ Names follow these rules in every language:
 ## [02]-[TRADE_TERMS]
 
 Trade terms already have a meaning outside this repository. Coined terms have one only here, even when the word is in a dictionary. Before giving a name, find it used with the same meaning in one of these, the first that covers the subject:
-1. Standard or language reference of the field
-2. Documentation of the SDK or host the code calls
+1. Documentation of the SDK or host the code calls
+2. Standard or language reference of the field
 3. Textbook, paper or established library of the field
 
 - Take the word those sources use when yours appears in none of them, or appears there with another meaning
@@ -52,9 +53,9 @@ Repository and product words appear in package IDs, and as the one leading segme
 |  [06]   | Swift      | `Rasm`                                      | None, modules omit it      |
 
 - Packages that only run in a host have the host's name in their ID (`rasm-rhino-<package>`, `rasm-blender-<package>`)
-- C++ namespaces take `<category>::<package>`, shader functions a host finds by name `<package>_<name>`, and C names their library's field
+- C++ namespaces take `<category>::<package>`. C names and shader functions a host finds by name open with the package's word (`material_bake`)
 - Products take their own name as package ID, folder, bundle, command and leading namespace segment. Types inside omit it
-- Environment variables, macros, metadata keys and log fields name their concept
+- Environment variables, macros, metadata keys and log fields name their concept. Variables of a command open with its name (`MAHAK_LIBRARY`)
 
 ## [04]-[CASING]
 
@@ -81,18 +82,19 @@ C# code, RhinoCommon and Grasshopper plug-ins included, takes these forms:
 - `s_camelCase`: private and internal static fields (`s_cache`)
 - `I` prefix for interfaces and `T` prefix for type parameters (`IRenderer`, `TValue`)
 - Acronyms of 2 letters stay capitals and longer ones take word casing (`IOStream`, `HtmlNode`)
-- Files take the name of the type they hold (`RenderQueue.cs`)
+- Files take the name of their primary type (`RenderQueue.cs`), or the term their types share
 - ClangSharp bindings and `LibraryImport` declarations keep the native name, enum members losing the enum's prefix (`rhino_status.done`)
 
 ### [04.2]-[CPP]
 
-C, C++, and MSL take the NL.10 form that capitalizes a project's own types, as variables take their type's name (`const Reader& reader`):
+C++ and MSL take the NL.10 form that capitalizes a project's own types, as variables take their type's name (`const Reader& reader`):
 - `Leading_upper_snake_case`: classes, structs, unions, enums, type aliases, and concepts (`Display_list`, `Same_layout`)
 - `snake_case`: enumerators, functions, variables, data members, namespaces (`draw_list`)
 - `_` suffix: private data members, as a member function and a data member cannot share a name (`count_` behind `count()`)
 - `PascalCase`: template parameters (`Value`, `Allocator`)
 - `UPPER_CASE`: macros alone (`BENCH_NOEXCEPT`)
-- C interfaces open every exported type, enumerator, and function with their library's field, as C has no namespaces (`rhino_point`)
+- Types a C reader sees in a header are `snake_case` (`material_kiln`), those behind `__cplusplus` or `__METAL_VERSION__` keep the C++ form
+- C interfaces open every exported type, enumerator, and function with their package's word, as C has no namespaces (`rhino_point`)
 - C interface enumerators open with their enum's name (`rhino_status_done`), and functions that act end on a verb (`rhino_gumball_frame_read`)
 - C flag enums end on `_flags` and declare `__attribute__((flag_enum))` to bind as `[Flags]` in C# and an option set in Swift
 - Types take no `_t` suffix, as POSIX reserves it

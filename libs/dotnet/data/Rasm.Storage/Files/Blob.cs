@@ -51,6 +51,12 @@ public closed record BlobTarget {
     public sealed record ContentAddressed(string Prefix, DigestKind Digest) : BlobTarget;
 }
 
+public enum PathOutput {
+    File,
+    WithSiblings,
+    RelativeToFolder,
+}
+
 public closed record BlobSource {
     public sealed record Bytes(ReadOnlyMemory<byte> Data) : BlobSource;
 
@@ -62,10 +68,14 @@ public closed record BlobSource {
 
     public sealed record Input(Func<IO<Stream>> Open) : BlobSource;
 
-    public sealed record PathWriter(Func<FilePath, IO<Unit>> Write, Option<FileExtension> Suffix = default) : BlobSource;
+    public sealed record PathWriter(Func<FilePath, IO<Unit>> Write, Option<FileExtension> Suffix = default) : BlobSource {
+        public PathOutput Output { get; init; }
+    }
+
+    internal Fin<Unit> SingleFile => Fault.Unless(this is not PathWriter { Output: PathOutput.WithSiblings }, StorageReason.Unsupported, this);
 
     internal Fin<Func<Stream, IO<Unit>>> Encoder => this switch {
-        Bytes bytes => FilePublication.Writing(bytes.Data),
+        Bytes bytes => Writing(bytes.Data),
         Writer writer => writer.Encode,
         File file => Copy(() => IO.lift(file.Path.OpenRead)),
         Input input => Copy(input.Open),
@@ -73,9 +83,9 @@ public closed record BlobSource {
     };
 
     internal IO<Unit> WriteTo(FilePath path, FileWriteMode mode, Durability durability)
-        => this is PathWriter native
-            ? FilePublication.WritePath(path, native.Write, mode, durability, native.Suffix)
-            : IO.lift(Encoder).Bind(encode => FilePublication.Write(path, encode, mode, durability));
+        => FilePublication.Together([(path, this)], mode, durability);
+
+    internal static Func<Stream, IO<Unit>> Writing(ReadOnlyMemory<byte> data) => stream => IO.liftAsync(env => stream.WriteAsync(data, env.Token).AsTask().ToUnit());
 
     internal static Func<Stream, IO<Unit>> Copy<T>(Func<IO<T>> open) where T : Stream
         => destination => open().Using(source => IO.liftAsync(env => source.CopyToAsync(destination, env.Token).ToUnit()));
@@ -184,7 +194,7 @@ public static class Blob {
 
     internal static Fin<Execution<WriteOutcome<FileReceipt>>> PlanWrite(StoreInterpreter store, Option<Scope> scope, BlobTarget target,
         BlobSource source, BlobHeaders headers, Option<Precondition> when)
-        => Streaming(store, scope, Some(source)).Bind(_ => store.WriteBlob(target,
+        => Streaming(store, scope, Some(source)).Bind(_ => source.SingleFile).Bind(_ => store.WriteBlob(target,
             source switch {
                 BlobSource.PathWriter native => new BlobSource.Writer(destination => CopyNative(target, native, destination)),
                 BlobSource.Input input => new BlobSource.Writer(BlobSource.Copy(input.Open)),
@@ -192,11 +202,9 @@ public static class Blob {
             }, headers, when));
 
     private static IO<Unit> CopyNative(BlobTarget target, BlobSource.PathWriter native, Stream destination)
-        => from root in IO.lift(FolderPath.From(Path.GetTempPath()))
-           let suffix = native.Suffix | (target is BlobTarget.Named named ? FileExtension.From(Path.GetExtension(named.Key)).ToOption() : None)
-           from copied in FilePublication.CapturePath(root, suffix.IfNone(FilePublication.Temporary), Durability.Atomic, native.Write,
-               staged => BlobSource.Copy(() => IO.lift(staged.OpenRead))(destination))
-           select unit;
+        => from path in IO.lift(() => FilePath.From(Path.Join(Path.GetTempPath(), target is BlobTarget.Named named ? Path.GetFileName(named.Key) : Path.GetRandomFileName())))
+           from copied in FileStage.Use(target, stage => stage.Write(path, native).Bind(staged => BlobSource.Copy(() => IO.lift(staged.OpenRead))(destination)))
+           select copied;
 
     public static Operation<long> Scan(Page page, Func<BlobMeta, IO<bool>> continueAfter)
         => new(Replay.Once, (target, scope, _) =>

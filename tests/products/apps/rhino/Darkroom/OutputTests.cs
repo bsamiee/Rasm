@@ -1,21 +1,22 @@
 using CsCheck;
 using Darkroom.Looks;
+using Darkroom.Output;
 using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
-using Darkroom.Output;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using NodaTime;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Files;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.Render.Settings;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
-using Rhino.Render;
 using Rhino;
+using Rhino.Render;
 using Xunit;
 
 namespace Darkroom.Tests;
@@ -63,10 +64,10 @@ public sealed class OutputTests(Fixtures fixtures) {
         Look.Stack match = new(Guid.NewGuid(), "Ink", LookPlace.Document, EffectChain.Validated([film]).ThrowIfFail());
         Look.Stack own = new(Guid.NewGuid(), "Dawn", LookPlace.Document, EffectChain.Empty);
         Look.Stack active = new(Guid.NewGuid(), "Noon", LookPlace.Document, EffectCatalog.Standard.Initial);
-        LookLibrary library = LookLibrary.Validated([.. StandardLooks.All, own, active, match], hasStudioFolder: false).ThrowIfFail();
+        LookLibrary library = new([.. StandardLooks.All, own, active, match], hasStudioFolder: false);
         OutputCapture capture = OutputCapture.Default with { Naming = [NameField.Look, NameField.View] };
         QueuedRender view = QueuedRender.Of(new RenderView.Named("South")) with { Name = Some("Roof"), Look = Some(own.Id) };
-        LookLibrary deleted = library.Applied(new LookEdit.Deleted(own.Id)).ThrowIfFail();
+        LookLibrary deleted = new([.. StandardLooks.All, active, match], hasStudioFolder: false);
 
         Seq<(LookLibrary Looks, Option<Guid> Active)> choices = [(library, Some(active.Id)), (deleted, Some(active.Id)), (deleted, None)];
         Seq<FileOutput> files = await RhinoHost.RunAsync(choices.MapM(row =>
@@ -75,7 +76,7 @@ public sealed class OutputTests(Fixtures fixtures) {
         Assert.Equal(Seq(own.Name, active.Name, match.Name).Map(static name => new Stem.Literal(NamePart.From(name).ThrowIfFail())),
             files.Map(static file => Assert.IsType<Stem.Literal>(file.Stem)));
         Assert.All(files, static file => Assert.Equal(NamePart.Create("Roof"), Assert.Single(file.Scope)));
-        Expect.FailedReason(view.Stack(deleted, match.Effects), DarkroomReason.MissingLook);
+        Expect.FailedReason(view.Stack(deleted, match.Effects), FinishingReason.MissingLook);
     }
 
     [Fact]
@@ -85,7 +86,9 @@ public sealed class OutputTests(Fixtures fixtures) {
         FilePath earlier = FilePath.From(await fixtures.PathAsync(Path.GetFileName(lens.To()))).ThrowIfFail();
         OutputCapture capture = OutputCapture.Default with { Targets = [new OutputTarget.Exr(OutputDepth.Float32)] };
         DeliveryPlan plan = new([
-            new PlannedFile.Print(new KeptGeneration(Guid.NewGuid(), SequenceNumber.MinValue, 1L, DateTime.UnixEpoch), capture.Targets[0], print, 2048),
+            new PlannedFile.Print(new KeptGeneration(Guid.NewGuid(), SequenceNumber.MinValue, 1L, DateTime.UnixEpoch), capture.Targets[0], print, 2048) {
+                Resolution = new(300d, UnitSystem.Millimeters),
+            },
             new PlannedFile.Auxiliary(new OutputExport.StMap(), lens, 1024),
         ], 8192, print.Folder) {
             Key = Guid.NewGuid(),

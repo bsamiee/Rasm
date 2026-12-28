@@ -6,10 +6,10 @@ using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Extensions;
 using GrasshopperIO;
 using GrasshopperIO.DataBase;
-using Rasm.Grasshopper.Documents;
+using Rasm.Editing.Quantities;
+using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Skia.Editing.Quantities;
 
 namespace Rasm.Grasshopper.Widgets;
 
@@ -17,12 +17,7 @@ namespace Rasm.Grasshopper.Widgets;
 
 internal readonly record struct KnobAt(string Port, string Link, string Branch, int Item, int Component);
 
-internal readonly record struct KnobOrdinal(int Display, int Position, int Twig, int Item, int Component) {
-    internal KnobAt Archived => new(Display.ToString(CultureInfo.InvariantCulture), Position.ToString(CultureInfo.InvariantCulture),
-        Twig.ToString(CultureInfo.InvariantCulture), Item, Component);
-}
-
-internal sealed record Knob(KnobAt At, KnobOrdinal Ordinal, string Caption, double Value, Option<Scale> Scale) {
+internal sealed record Knob(KnobAt At, string Caption, double Value, Option<Scale> Scale) {
     internal double Basis { get; init; } = Value;
     internal Func<QuantityFormat, double, Option<string>> Format { get; init; } =
         (format, value) => Scale.Map(scale => format.Write(scale.Notation, value));
@@ -122,8 +117,7 @@ internal sealed record PoseFrame(Document Document, WidgetPose Start, WidgetPose
             };
     }
 
-    internal (Option<double> From, Option<double> To) Values(KnobAt at, KnobOrdinal ordinal)
-        => (Start.Find(at, ordinal), End.Find(at, ordinal));
+    internal (Option<double> From, Option<double> To) Values(KnobAt at) => (Start.Values.Find(at), End.Values.Find(at));
 }
 
 [IoId("64770e14-c1f8-4fec-9154-5318d476e9d6")]
@@ -131,10 +125,8 @@ internal sealed record WidgetPose(HashMap<KnobAt, double> Values, string Text) :
     private static readonly QuantityFormat s_format = new(CultureInfo.InvariantCulture);
 
     internal static WidgetPose Empty { get; } = new(HashMap<KnobAt, double>(), "");
-    private bool Indexed { get; init; }
 
-    public WidgetPose(IReader reader) : this(Restored(reader), reader.String(nameof(Text)))
-        => Indexed = reader.TryRead(nameof(Indexed), !reader.HasItem(nameof(KnobAt.Port)));
+    public WidgetPose(IReader reader) : this(Restored(reader), reader.String(nameof(Text))) { }
 
     // --- [STORAGE]
 
@@ -161,14 +153,12 @@ internal sealed record WidgetPose(HashMap<KnobAt, double> Values, string Text) :
         writer.Integer32Array(nameof(KnobAt.Item), System.Array.ConvertAll(pairs, static pair => pair.Key.Item));
         writer.Integer32Array(nameof(KnobAt.Component), System.Array.ConvertAll(pairs, static pair => pair.Key.Component));
         writer.Number64Array(nameof(Values), System.Array.ConvertAll(pairs, static pair => pair.Value));
-        writer.Boolean(nameof(Indexed), Indexed);
         writer.String(nameof(Text), Text);
     }
 
     private static HashMap<KnobAt, double> Restored(IReader reader) {
-        (string[] Ports, string[] Links, string[] Branches) labels = reader.HasItem(nameof(KnobAt.Port))
-            ? (reader.StringArray(nameof(KnobAt.Port)), reader.StringArray(nameof(KnobAt.Link)), reader.StringArray(nameof(KnobAt.Branch)))
-            : (Ordinals(reader, nameof(KnobOrdinal.Display)), Ordinals(reader, nameof(KnobOrdinal.Position)), Ordinals(reader, nameof(KnobOrdinal.Twig)));
+        (string[] Ports, string[] Links, string[] Branches) labels =
+            (reader.StringArray(nameof(KnobAt.Port)), reader.StringArray(nameof(KnobAt.Link)), reader.StringArray(nameof(KnobAt.Branch)));
         (int[] Items, int[] Components, double[] Values) columns =
             (reader.Integer32Array(nameof(KnobAt.Item)), reader.Integer32Array(nameof(KnobAt.Component)), reader.Number64Array(nameof(Values)));
         return (from sized in Fault.Unless(Seq(labels.Ports.Length, labels.Links.Length, labels.Branches.Length, columns.Items.Length, columns.Components.Length)
@@ -179,9 +169,6 @@ internal sealed record WidgetPose(HashMap<KnobAt, double> Values, string Text) :
                 from unique in Conversions.Unique(rows, static row => row.Key)
                 select toHashMap(unique)).ThrowIfFail();
     }
-
-    private static string[] Ordinals(IReader reader, Name name)
-        => System.Array.ConvertAll(reader.Integer32Array(name), static value => value.ToString(CultureInfo.InvariantCulture));
 
     // --- [DISPLAY]
 
@@ -197,8 +184,6 @@ internal sealed record WidgetPose(HashMap<KnobAt, double> Values, string Text) :
 
     // --- [POSES]
 
-    internal Option<double> Find(KnobAt at, KnobOrdinal ordinal) => Values.Find(Indexed ? ordinal.Archived : at);
-
     internal static WidgetPose Of(Seq<Knob> knobs, Func<Knob, double> value) {
         Seq<(Knob Knob, double Value)> shown = knobs.Map(knob => (Knob: knob, Value: value(knob))).Strict();
         return new(toHashMap(shown.Map(static entry => (entry.Knob.At, entry.Value))),
@@ -212,5 +197,5 @@ internal sealed record WidgetPose(HashMap<KnobAt, double> Values, string Text) :
             Of(knobs, static knob => knob.Ends.Map(static ends => ends.High).IfNone(knob.Value)));
 
     internal static long Frames(Seq<Knob> knobs, WidgetPose start, WidgetPose end)
-        => knobs.Map(knob => knob.Frames(start.Find(knob.At, knob.Ordinal), end.Find(knob.At, knob.Ordinal))).Max(0L);
+        => knobs.Map(knob => knob.Frames(start.Values.Find(knob.At), end.Values.Find(knob.At))).Max(0L);
 }

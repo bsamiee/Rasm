@@ -1,3 +1,4 @@
+internal import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -54,7 +55,7 @@ internal import ShadingLayout
         let fields: [imaging_codec_role: (any MTLTexture)?] = [imaging_codec_role_picture: picture, imaging_codec_role_motion: motion, imaging_codec_role_drag: drag, imaging_codec_role_older: older]
         let coded = coded(at: step)
         return Pass.Plan(
-            size: SIMD2(picture.width, picture.height), reading: fields.mapValues { image in image.map { image in .texture(image) } }, stream: stream, step: step.index, library: .rendering
+            size: SIMD2(picture.width, picture.height), reading: fields.mapValues { image in image.map { image in .texture(image) } }, stream: stream, step: step.index, library: .imaging
         ) { request, storage, bytes, refusal in withUnsafePointer(to: imaging_codec(stream: coded, fields: nil)) { clip in unsafe imaging_codec_plan(clip, request, storage, bytes, refusal) } }
     }
 }

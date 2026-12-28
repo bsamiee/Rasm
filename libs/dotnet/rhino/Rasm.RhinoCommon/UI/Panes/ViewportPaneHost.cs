@@ -2,16 +2,16 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using AppKit;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Eto;
 using Rasm.Eto.Panes;
+using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.RhinoCommon.Viewport.Depth;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rhino;
 using SkiaSharp;
@@ -92,7 +92,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
 
     public IO<Stage> Stage => docked.Hosted.Stage.Bind(measured => area.Map(held => held.Staged(measured)).IfNone(() => IO.pure(measured)));
 
-    public IO<HostAppearance> Appearance => docked.Hosted.Appearance.Bind(platform => RhinoAppearance.Over(platform, doc));
+    public IO<HostAppearance> Appearance => docked.Hosted.Appearance.Bind(platform => HostTheme.Over(platform, doc));
 
     // --- [SIGNALS]
 
@@ -134,7 +134,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
     private IO<bool> Rewritten(HostSignal signal)
         => signal switch {
             HostSignal.Staged { Stage: var measured } => area.Map(held => held.Staged(measured)).IfNone(() => IO.pure(measured)).Bind(stage => Sent(new HostSignal.Staged(stage))),
-            HostSignal.Appeared { Appearance: var platform } => RhinoAppearance.Over(platform, doc).Bind(appeared => Sent(new HostSignal.Appeared(appeared))),
+            HostSignal.Appeared { Appearance: var platform } => HostTheme.Over(platform, doc).Bind(appeared => Sent(new HostSignal.Appeared(appeared))),
             HostSignal.Received or HostSignal.Pointed or HostSignal.Ticked or HostSignal.Closed or HostSignal.Animating => Sent(signal),
         };
 

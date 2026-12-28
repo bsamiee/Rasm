@@ -7,7 +7,6 @@ package enum StorageIdentity: Hashable, Sendable {
     case allocation(ObjectIdentifier)
     case surface(id: IOSurfaceID, plane: Int)
     case heap(ObjectIdentifier)
-    case metalFX(ObjectIdentifier)
 
     struct Subresources: Hashable, Sendable {
         let texture: ObjectIdentifier
@@ -27,7 +26,11 @@ package enum StorageIdentity: Hashable, Sendable {
             self.texture = parent?.texture ?? ObjectIdentifier(texture)
             levels = level..<(level + texture.mipmapLevelCount)
             slices = slice..<(slice + texture.arrayLength * faces)
-            depthPlanes = nil
+        }
+
+        func overlaps(_ other: Self) -> Bool {
+            let sharesDepth = depthPlanes.flatMap { planes in other.depthPlanes.map(planes.overlaps) } ?? true
+            return texture != other.texture || (levels.overlaps(other.levels) && slices.overlaps(other.slices) && sharesDepth)
         }
     }
 
@@ -55,70 +58,75 @@ package enum StorageIdentity: Hashable, Sendable {
         var automaticBacking: AutomaticAllocation?
 
         func overlaps(_ other: Self) -> Bool {
-            switch (automaticBacking, other.automaticBacking, bytes, other.bytes, subresources, other.subresources) {
+            switch (automaticBacking, other.automaticBacking) {
             case _ where storage != other.storage || bytes?.isEmpty == true || other.bytes?.isEmpty == true: false
-            case (let left?, let right?, _, _, _, _) where left != right: left.isAliasable || right.isAliasable
-            case (_, _, let left?, let right?, _, _) where !left.overlaps(right): false
-            case (_, _, _, _, let left?, let right?) where left.texture == right.texture:
-                left.levels.overlaps(right.levels) && left.slices.overlaps(right.slices) && (left.depthPlanes.flatMap { a in right.depthPlanes.map { a.overlaps($0) } } ?? true)
-            default: true
+            case (let left?, let right?) where left != right: left.isAliasable || right.isAliasable
+            default: (bytes.flatMap { range in other.bytes.map(range.overlaps) } ?? true) && (subresources.flatMap { part in other.subresources.map(part.overlaps) } ?? true)
             }
         }
     }
 
-    static func region(of allocation: any MTLAllocation, subresources: Subresources? = nil, bytes: Range<Int>? = nil) -> Region {
-        let root = storage(of: allocation)
-        let rootID = ObjectIdentifier(root)
+    // --- [REGIONS]
+
+    static func regions(of allocation: any MTLAllocation, subresources: Subresources? = nil, bytes: Range<Int>? = nil) -> [Region] {
+        [region(of: allocation, subresources: subresources, bytes: bytes)] + allocation.auxiliaryBuffers.map { region(of: $0) }
+    }
+
+    private static func region(of allocation: any MTLAllocation, subresources: Subresources? = nil, bytes: Range<Int>? = nil) -> Region {
+        let root = allocation.storageRoot
         let resource = root as? any MTLResource
         let texture = subresources ?? (allocation as? any MTLTexture).map(Subresources.init)
         let origin = texture?.texture ?? ObjectIdentifier(allocation)
         switch (root as? any MTLHeap ?? resource?.heap, resource) {
         case (let heap?, let resource?) where resource.storageMode != .memoryless:
-            let heapID = ObjectIdentifier(heap)
+            let storage = Self.heap(ObjectIdentifier(heap))
             switch heap.type {
             case .placement:
                 let start = resource.heapOffset
-                let size = resource.allocatedSize
-                let interval: Range<Int>? =
-                    switch (start, size) {
-                    case (0...heap.size, 1...) where size <= heap.size - start: bytes.map { (start + $0.lowerBound)..<(start + $0.upperBound) } ?? (start..<(start + size))
-                    default: nil
-                    }
-                return Region(storage: .heap(heapID), origin: origin, bytes: interval, subresources: texture)
-            case .automatic: return Region(storage: .heap(heapID), origin: origin, bytes: bytes, subresources: texture, automaticBacking: AutomaticAllocation(resource))
-            default: return Region(storage: .allocation(rootID), origin: origin, bytes: bytes, subresources: texture)
+                let placed = bytes.map { (start + $0.lowerBound)..<(start + $0.upperBound) } ?? (start..<(start + resource.allocatedSize))
+                return Region(storage: storage, origin: origin, bytes: placed, subresources: texture)
+            case .automatic: return Region(storage: storage, origin: origin, bytes: bytes, subresources: texture, automaticBacking: AutomaticAllocation(resource))
+            default: return Region(storage: .allocation(ObjectIdentifier(root)), origin: origin, bytes: bytes, subresources: texture)
             }
-        case (.some, nil): return Region(storage: .heap(rootID), origin: origin)
+        case (.some, nil): return Region(storage: .heap(ObjectIdentifier(root)), origin: origin)
         default:
             let surface = (root as? any MTLTexture).flatMap { texture in texture.iosurface.map { Self.surface(id: IOSurfaceGetID($0), plane: texture.iosurfacePlane) } }
-            return Region(storage: surface ?? .allocation(rootID), origin: origin, bytes: bytes, subresources: texture)
+            return Region(storage: surface ?? .allocation(ObjectIdentifier(root)), origin: origin, bytes: bytes, subresources: texture)
         }
     }
 
-    static func regions(of allocation: any MTLAllocation, subresources: Subresources? = nil, bytes: Range<Int>? = nil) -> [Region] {
-        let auxiliary = (allocation as? any MTLTensor)?.auxiliaryPlanes.compactMap(\.buffer) ?? []
-        return [region(of: allocation, subresources: subresources, bytes: bytes)] + auxiliary.map { region(of: $0) }
-    }
+    // --- [OVERLAPS]
 
     package static func overlaps(_ first: any MTLAllocation, _ second: any MTLAllocation) -> Bool { overlaps(regions(of: first), regions(of: second)) }
 
-    static func overlaps(_ source: [Region], _ target: [Region]) -> Bool { source.contains { region in target.contains(where: region.overlaps) } }
+    package static func overlaps(_ first: [any MTLAllocation], _ second: [any MTLAllocation]) -> Bool { overlaps(first.flatMap { regions(of: $0) }, second.flatMap { regions(of: $0) }) }
+
+    static func overlaps(_ first: [Region], _ second: [Region]) -> Bool { first.contains { region in second.contains(where: region.overlaps) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal func storage(of resource: any MTLAllocation) -> any MTLAllocation {
-    switch resource as? any MTLTexture {
-    case let texture?:
-        switch texture.parent {
-        case let parent?: storage(of: parent)
-        case nil: texture.buffer ?? resource
-        }
-    case nil: (resource as? any MTLTensor)?.buffer ?? resource
-    }
-}
-
 extension MTLAllocation {
+    fileprivate var storageRoot: any MTLAllocation {
+        switch self {
+        case let texture as any MTLTexture: texture.parent?.storageRoot ?? texture.buffer ?? texture
+        case let tensor as any MTLTensor: tensor.buffer ?? tensor
+        default: self
+        }
+    }
+
+    fileprivate var auxiliaryBuffers: [any MTLBuffer] { (self as? any MTLTensor)?.auxiliaryPlanes.compactMap(\.buffer) ?? [] }
+
+    var residentAllocations: [any MTLAllocation] {
+        switch self {
+        case let texture as any MTLTexture where texture.storageMode == .memoryless: []
+        case let pipeline as any MTLComputePipelineState where !pipeline.supportIndirectCommandBuffers: []
+        case let pipeline as any MTLRenderPipelineState where !pipeline.supportIndirectCommandBuffers: []
+        case let tensor as any MTLTensor: [tensor, tensor.storageRoot] + tensor.auxiliaryBuffers
+        default: [(storageRoot as? any MTLResource)?.heap ?? storageRoot]
+        }
+    }
+
     package var owningDevice: (any MTLDevice)? {
         switch self {
         case let resource as any MTLResource: resource.device
