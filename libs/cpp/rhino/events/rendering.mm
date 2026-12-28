@@ -137,11 +137,6 @@ public:
     Rendering_watcher()
         : CRhRdkEventWatcher{false} {}
 
-    ~Rendering_watcher() override {
-        const auto registered = attached() && RhRdkIsAvailable() ? std::optional<CRhRdkEventWatcher&>{*this} : std::nullopt;
-        values::contain([&] { std::ranges::for_each(registered, std::bind_back(&CRhRdkEventWatcher::Enable, false)); });
-    }
-
     using CRhRdkEventWatcher::OnContentListClearing;
 
     // --- [DOCUMENTS]
@@ -369,6 +364,7 @@ private:
                 auto rollback = boost::scope::make_scope_exit([this] noexcept { values::contain([this] { Enable(false); }); });
                 Enable(true);
                 return values::require(IsEnabled(), values::Rhino_error::declined).transform([&] {
+                    keep();
                     close_listener_ = std::move(listener);
                     rollback.set_active(false);
                 });
@@ -416,13 +412,6 @@ public:
     explicit Render_window_watcher(const ON_UUID& subject)
         : subject_{subject} {}
 
-    ~Render_window_watcher() override {
-        values::contain([this] {
-            const auto window = attached() && RhRdkIsAvailable() ? find_window() : std::nullopt;
-            std::ranges::for_each(window, [this](IRhRdkRenderWindow& held) { held.UnregisterEventWatcher(*this); });
-        });
-    }
-
     auto OnRenderWindowEvent(Hints hint) -> void override {
         std::ranges::for_each(render_window_events.encode(hint),
             [this](rhino_event_kind kind) { deliver(kind, [this] { return Event{.id = std::bit_cast<rhino_uuid>(subject_), .document = document_.load(std::memory_order_acquire)}; }); });
@@ -443,6 +432,13 @@ private:
             const auto serial = values::borrowed(window.RenderSession()).transform(&IRhRdkRenderSession::RhinoDocSerialNumber).value_or(CRhinoDoc::NullRuntimeSerialNumber);
             document_.store(Document_origin::from(serial), std::memory_order_release);
             window.RegisterEventWatcher(*this);
+        });
+    }
+
+    auto detach() noexcept -> void override {
+        values::contain([this] {
+            const auto window = attached() && RhRdkIsAvailable() ? find_window() : std::nullopt;
+            std::ranges::for_each(window, [this](IRhRdkRenderWindow& held) { held.UnregisterEventWatcher(*this); });
         });
     }
 

@@ -38,25 +38,14 @@ constexpr auto alias_events = values::Correspondence{
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Close_observer {
-public:
-    Close_observer(std::function<void(CRhinoDoc&)> callback, std::optional<std::uint32_t> document, std::shared_ptr<Watcher> source) noexcept
-        : callback_{std::move(callback)}, document_{document}, source_{std::move(source)} {}
-
-    Close_observer(Close_observer&&) = delete("the observer owns one watcher attachment");
-    auto operator=(Close_observer&&) -> Close_observer& = delete("the observer owns one watcher attachment");
-
-    ~Close_observer() noexcept { values::Protected_region::end(std::move(source_)); }
+struct Close_observer {
+    std::function<void(CRhinoDoc&)> callback;
+    std::optional<std::uint32_t> document;
 
     auto notify(CRhinoDoc& closing) const noexcept -> void {
         const auto serial = closing.RuntimeSerialNumber();
-        values::contain([&] { std::ranges::for_each(values::borrowed(document_.value_or(serial) == serial ? &closing : nullptr), std::cref(callback_)); });
+        values::contain([&] { std::ranges::for_each(values::borrowed(document.value_or(serial) == serial ? &closing : nullptr), std::cref(callback)); });
     }
-
-private:
-    std::function<void(CRhinoDoc&)> callback_;
-    std::optional<std::uint32_t> document_;
-    std::shared_ptr<Watcher> source_;
 };
 
 namespace {
@@ -122,6 +111,7 @@ public:
 
     auto OnCloseDocument(CRhinoDoc& doc) -> void override {
         protect([&] {
+            closing(doc);
             notify_closing(doc);
             deliver(rhino_event_kind_document_closing, [&] { return rhino::events::Event{.document = Document_origin::from(doc)}; });
         });
@@ -129,7 +119,7 @@ public:
 
     auto observe_close(std::function<void(CRhinoDoc&)> callback, std::optional<std::uint32_t> document) -> std::expected<Close_listener, values::Rhino_error> {
         return ensure_attached().transform([&] {
-            Close_listener listener{.observer = std::make_shared<const Close_observer>(std::move(callback), document, shared_from_this())};
+            Close_listener listener{.observer = std::make_shared<const Close_observer>(std::move(callback), document)};
             close_gate_.run([&] {
                 std::erase_if(close_observers_, [](const auto& held) static { return held.expired(); });
                 close_observers_.emplace_back(listener.observer);

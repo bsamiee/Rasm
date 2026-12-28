@@ -1,6 +1,5 @@
 #include "watchers.hpp"
 
-#include <boost/scope/scope_exit.hpp>
 #include <dispatch/dispatch.h>
 
 #include <algorithm>
@@ -87,8 +86,9 @@ struct Subscription {
     auto kinds() const noexcept -> std::uint64_t { return active() ? watch.kinds : 0U; }
 
     auto accepts(rhino_event_kind kind, rhino_headless_flags origin, const Event& event) const noexcept -> bool {
-        return (watch.kinds & bit_for(kind)) != 0U && (std::to_underlying(origin) & ~std::to_underlying(watch.headless)) == 0U
-               && (watch.document == CRhinoDoc::NullRuntimeSerialNumber || event.document.serial == watch.document || event.reported_document == watch.document);
+        const bool heard = watch.document == CRhinoDoc::NullRuntimeSerialNumber ? (std::to_underlying(origin) & ~std::to_underlying(watch.headless)) == 0U
+                                                                                : event.document.serial == watch.document || event.reported_document == watch.document;
+        return heard && (watch.kinds & bit_for(kind)) != 0U;
     }
 
     auto immediate(bool main) const noexcept -> bool { return watch.delivery == rhino_event_delivery_any_thread || (main && watch.delivery == rhino_event_delivery_main_thread); }
@@ -129,21 +129,15 @@ struct Watcher::Notice {
         });
     }
 
-    auto send(bool immediate) const -> void {
-        const auto& document = event.document;
-        const bool headless = document.headless.or_else([&] { return Document_origin::from(document.serial).headless; }).value_or(true);
+    auto send(bool immediate, bool headless_document) const -> void {
         const auto encoded = event.encode(kind);
-        std::ranges::for_each(recipients(immediate, headless), [&encoded](const Subscription& subscription) { subscription.notify(encoded); });
+        std::ranges::for_each(recipients(immediate, headless_document), [&encoded](const Subscription& subscription) { subscription.notify(encoded); });
     }
 };
 
 class Watcher::Queue {
 public:
     static Queue instance;
-
-    auto raising() const noexcept -> bool {
-        return gate_.run([this] noexcept { return depth_ != 0UZ; });
-    }
 
     auto enter(bool main) noexcept -> void {
         gate_.run([this, main] noexcept { depth_ += std::size_t{main}; });
@@ -154,10 +148,19 @@ public:
     }
 
     auto post(std::shared_ptr<const Notice> notice) -> void {
-        change([this, &notice] { pending_.push_back(std::move(notice)); });
+        change([this, &notice] { pending_.push_back({.headless = notice->event.document.headless, .notice = std::move(notice)}); });
+    }
+
+    auto settle(std::uint32_t document, bool headless) noexcept -> void {
+        gate_.run([&] noexcept { std::ranges::for_each(pending_, [&](Pending& entry) noexcept { entry.headless = entry.notice->event.document.serial == document ? headless : entry.headless; }); });
     }
 
 private:
+    struct Pending {
+        std::optional<bool> headless;
+        std::shared_ptr<const Notice> notice;
+    };
+
     auto change(std::invocable auto edit) -> void {
         const bool due = gate_.run([&] {
             std::invoke(edit);
@@ -172,14 +175,16 @@ private:
     auto drain() noexcept -> void {
         const values::Protected_region region;
         gate_.run([this] noexcept { sending_.swap(depth_ == 0UZ ? pending_ : sending_); });
-        std::ranges::for_each(sending_, [](const std::shared_ptr<const Notice>& notice) static noexcept { values::contain([&notice] { notice->send(false); }); });
+        std::ranges::for_each(
+            sending_, [](Pending& entry) static noexcept { entry.headless = entry.headless.or_else([&entry] { return Document_origin::from(entry.notice->event.document.serial).headless; }); });
+        std::ranges::for_each(sending_, [](const Pending& entry) static noexcept { values::contain([&entry] { entry.notice->send(false, entry.headless.value_or(true)); }); });
         sending_.clear();
         change([this] noexcept { scheduled_ = false; });
     }
 
     std::size_t depth_{};
-    std::vector<std::shared_ptr<const Notice>> pending_{};
-    std::vector<std::shared_ptr<const Notice>> sending_{};
+    std::vector<Pending> pending_{};
+    std::vector<Pending> sending_{};
     values::Unfair_lock gate_{};
     bool scheduled_{};
 };
@@ -262,15 +267,17 @@ Watcher::Callback::~Callback() noexcept { Queue::instance.leave(main_); }
 Watcher::~Watcher() = default;
 
 auto Watcher::ensure_attached() -> std::expected<void, values::Rhino_error> {
-    const auto open = [this] {
-        attachment_ = Attachment::attaching;
-        auto retry = boost::scope::make_scope_exit([this] noexcept { attachment_ = Attachment::detached; });
-        return attach().transform([&] {
-            attachment_ = Attachment::attached;
-            retry.set_active(false);
-        });
+    return attached_ ? std::expected<void, values::Rhino_error>{} : attach().transform([this] { attached_ = true; });
+}
+
+auto Watcher::closing(const CRhinoDoc& document) -> void { Queue::instance.settle(document.RuntimeSerialNumber(), document.IsHeadless()); }
+
+auto Watcher::Release::operator()(Watcher* _Nullable source) noexcept -> void {
+    const auto detach = [source] {
+        source->detach();
+        values::post([source] { values::Protected_region::end(std::shared_ptr<Watcher>{source}); });
     };
-    return attachment_ == Attachment::detached && !Queue::instance.raising() ? open() : values::require(attached(), values::Rhino_error::declined);
+    values::contain([&] { values::on_main_thread() ? detach() : values::post(detach); });
 }
 
 auto Watcher::receiving(rhino_event_kind kind) const noexcept -> std::shared_ptr<const Listeners> {
@@ -301,7 +308,7 @@ auto Watcher::deliver_to(std::shared_ptr<const Listeners> listeners, rhino_event
     const auto notice = std::make_shared<const Notice>(std::move(listeners), std::move(event), kind, RhinoApp().IsHeadless(), values::on_main_thread());
     const bool deferred = std::ranges::any_of(notice->recipients(false, notice->event.document.headless.value_or(false)), &Subscription::active);
     values::contain([&] { std::ranges::for_each(values::borrowed(deferred ? &Queue::instance : nullptr), [&notice](Queue& queue) { queue.post(notice); }); });
-    notice->send(true);
+    notice->send(true, notice->event.document.headless.value_or(true));
 }
 
 auto Watcher::vote(const CRhinoDoc& document, std::span<std::int32_t> layers, bool quiet) -> std::optional<int> {

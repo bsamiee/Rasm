@@ -27,7 +27,6 @@
 #include "rhino/identities.hpp"
 #include "rhino/registrations.hpp"
 #include "rhino/slot_map.hpp"
-#include "rhino/threads.hpp"
 
 namespace rhino::events {
 
@@ -109,7 +108,7 @@ public:
                 return source;
             };
             auto held = current.lock();
-            return held ? std::move(held) : remember(std::shared_ptr<Source>{new Source(id...), values::Release_on_main_thread<Source>{}});
+            return held ? std::move(held) : remember(std::shared_ptr<Source>{new Source(id...), Release{}});
         });
     }
 
@@ -129,9 +128,13 @@ protected:
 
     auto interested(rhino_event_kind kind) const noexcept -> bool { return (wanted_.load(std::memory_order_acquire) & bit_for(kind)) != 0U; }
 
+    static auto closing(const CRhinoDoc& document) -> void;
+
     auto ensure_attached() -> std::expected<void, values::Rhino_error>;
 
-    auto attached() const noexcept -> bool { return attachment_ == Attachment::attached; }
+    auto attached() const noexcept -> bool { return attached_; }
+
+    auto keep() -> void { kept_ = shared_from_this(); }
 
     template <std::invocable Work>
     auto protect(Work work) const noexcept -> void {
@@ -141,11 +144,12 @@ protected:
 
     template <std::invocable Make>
     auto deliver(rhino_event_kind kind, Make make) noexcept -> void {
-        protect([&] {
+        const auto raise = [&] {
             auto listeners = receiving(kind);
             auto event = listeners ? std::optional<Event>{std::invoke(std::move(make))} : std::nullopt;
             std::ranges::for_each(event, [&](Event& held) { deliver_to(std::move(listeners), kind, std::move(held)); });
-        });
+        };
+        std::ranges::for_each(interested(kind) ? std::optional{raise} : std::nullopt, [this](const auto& wanted) { protect(wanted); });
     }
 
     auto vote(const CRhinoDoc& document, std::span<std::int32_t> layers, bool quiet) -> std::optional<int>;
@@ -156,9 +160,14 @@ private:
     struct Listeners;
     struct Notice;
     class Queue;
-    enum class Attachment : std::uint8_t { detached, attaching, attached };
+
+    struct Release {
+        static auto operator()(Watcher* _Nullable source) noexcept -> void;
+    };
 
     virtual auto attach() -> std::expected<void, values::Rhino_error> = 0;
+
+    virtual auto detach() noexcept -> void {}
 
     virtual auto unobserved(std::uint64_t) noexcept -> void {}
 
@@ -175,7 +184,8 @@ private:
     static inline constinit const values::Unfair_lock publication{};
     std::atomic<std::uint64_t> wanted_{0U};
     std::shared_ptr<const Listeners> listeners_{};
-    Attachment attachment_{};
+    std::shared_ptr<const Watcher> kept_{};
+    bool attached_{};
 };
 
 template <typename Host>
@@ -184,12 +194,6 @@ public:
     template <typename... Arguments>
     explicit Sdk_watcher(const Arguments&... arguments)
         : Host(arguments...) {}
-
-    ~Sdk_watcher() override {
-        constexpr values::Overloaded unregister_sdk{[](CRhinoEventWatcher& sdk) static { sdk.UnRegister(); }, [](CRhinoEventWatcherEx& sdk) static { sdk.Unregister(); }};
-        const auto registered = attached() ? std::optional<Host&>{*this} : std::nullopt;
-        values::contain([&] { std::ranges::for_each(registered, unregister_sdk); });
-    }
 
 private:
     auto attach() -> std::expected<void, values::Rhino_error> final {
@@ -201,7 +205,10 @@ private:
                 return {};
             }
         };
-        return register_sdk(*this).transform([this] { this->Enable(true); });
+        return register_sdk(*this).transform([this] {
+            keep();
+            this->Enable(true);
+        });
     }
 };
 
@@ -242,7 +249,7 @@ private:
     values::Slot_map<std::shared_ptr<Continuous_main_loop>> loops_;
 };
 
-class Close_observer;
+struct Close_observer;
 
 struct Close_listener {
     std::shared_ptr<const Close_observer> observer{};

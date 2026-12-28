@@ -9,6 +9,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <semaphore>
 #include <span>
@@ -84,6 +85,7 @@ TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the 
     const auto within = [replaced](std::uint32_t document) {
         auto watch = replaced;
         watch.document = document;
+        watch.headless = rhino_headless_flags_none;
         return watch;
     };
     auto application = replaced;
@@ -172,6 +174,58 @@ TEST_CASE_METHOD(test::Headless_document, "A callback still running on another t
     }
     library.ownership.reset();
     CHECK(std::array{gate.releases, posted.releases, opened.releases} == std::array{1U, 1U, 1U});
+}
+
+TEST_CASE_METHOD(test::Headless_document, "A first watch opened inside an event hears the next one, and its source outlives the last session", test::Headless_document::tags) {
+    REQUIRE(ready());
+
+    struct Listener {
+        unsigned events{};
+        unsigned releases{};
+
+        auto receive(const rhino_event&) -> rhino_status {
+            ++events;
+            return rhino_status_done;
+        }
+    };
+
+    struct Opening {
+        const test::Library_session& library;
+        Listener& opened;
+        rhino_handle handle{};
+        unsigned releases{};
+
+        auto receive(const rhino_event&) -> rhino_status {
+            handle = subscribe(library, opened, watch_for(rhino_event_kind_change_object_select_state));
+            return rhino_status_done;
+        }
+    };
+
+    Listener opened;
+    std::weak_ptr<CRhinoEventWatcher> source;
+    {
+        test::Library_session library;
+        REQUIRE(library.opened == rhino_status_done);
+        Opening opening{.library = library, .opened = opened};
+        CHECK(subscribe(library, opening, watch_for(rhino_event_kind_document_closing)).generation != 0U);
+        const auto watcher = rhino::events::Watchers::application();
+        REQUIRE(watcher != nullptr);
+        source = watcher;
+        watcher->OnCloseDocument(*document());
+        CHECK(opening.handle.generation != 0U);
+        const auto* const point = document()->AddPointObject(ON_3dPoint::Origin);
+        REQUIRE(point != nullptr);
+        ON_SimpleArray<const CRhinoObject*> selected;
+        selected.Append(point);
+        document()->SetSelectedObjects(selected, false);
+        REQUIRE(drain_main_queue());
+        CHECK(opened.events == 1U);
+        library.ownership.reset();
+        CHECK(opening.releases == 1U);
+    }
+    CHECK(opened.releases == 1U);
+    REQUIRE(drain_main_queue());
+    CHECK_FALSE(source.expired());
 }
 
 TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent vetoes and discards a vote withdrawn during its callback", test::Headless_document::tags) {
