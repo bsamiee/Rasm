@@ -8,7 +8,7 @@ public import ShadingLayout
 public protocol FieldNumber {}
 
 public protocol FieldRows {
-    associatedtype Row: BitwiseCopyable
+    associatedtype Row: ListedRecord
 
     @unsafe var first: UnsafePointer<Row>? { get }
 }
@@ -157,14 +157,17 @@ extension FieldMember {
 
     @safe public static func picture(_ picture: FieldPicture, at member: KeyPath<Record, field_picture_slot>) -> Self { unsafe Self(.picture(picture), at: member) }
 
-    public static func rows<Rows: FieldRows>(_ rows: [Rows.Row], at member: KeyPath<Record, Rows>) -> Self { Self(.rows(RecordRows(rows), count: rows.count), at: member) }
+    public static func rows<Rows: FieldRows>(_ rows: [Rows.Row], at member: KeyPath<Record, Rows>) -> Self where Rows.Row: BitwiseCopyable {
+        Self(.rows(RecordRows(rows), count: rows.count), at: member)
+    }
 
     public static func varying<Number: FieldNumber>(_ member: KeyPath<Record, Number>, following: Following) -> Self {
         let start = MemoryLayout<Record>.place(of: member)
         return Self(part: RecordLayout(of: Record.self).member(over: start..<(start + MemoryLayout<Number>.size), following: following))
     }
 
-    public static func varying<Rows: FieldRows, Number: FieldNumber>(_ member: KeyPath<Rows.Row, Number>, ofRow index: Int, in rows: KeyPath<Record, Rows>, following: Following) -> Self {
+    public static func varying<Rows: FieldRows, Number: FieldNumber>(_ member: KeyPath<Rows.Row, Number>, ofRow index: Int, in rows: KeyPath<Record, Rows>, following: Following) -> Self
+    where Rows.Row: BitwiseCopyable {
         Self(part: FieldMember<Rows.Row>.varying(member, following: following).part.placed(in: AuthoredRecord.Member.Row(list: MemoryLayout<Record>.place(of: rows), index: index)))
     }
 }

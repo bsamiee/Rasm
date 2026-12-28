@@ -271,7 +271,7 @@ extension RecordLayout.Content {
             let isReal = Vector.Scalar.self is any BinaryFloatingPoint.Type
             return .scalars(isReal ? .real : .integer, width: MemoryLayout<Vector.Scalar>.size, count: Vector.scalarCount, isSigned: isSigned(Vector.Scalar.self), stating: parameter)
         }
-        func rows<Rows: FieldRows>(_: Rows) -> RecordLayout { RecordLayout(of: Rows.Row.self) }
+        func rows<Rows: FieldRows>(_: Rows) -> RecordLayout { Rows.Row.layout }
         let size = prototype.measure.size
         let isPicture = unsafe prototype.zero is field_picture_slot
         switch (prototype.zero, prototype.shape) {

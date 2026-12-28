@@ -83,7 +83,7 @@ typedef struct SUBJECT(pattern) shading_ornament_arc {
 } shading_ornament_arc;
 
 typedef struct shading_ornament_choice {
-    uint32_t choice;
+    uint32_t choice MEANING("Choice of joins for this tile, counted from 1. A zero leaves the tile out");
 } shading_ornament_choice;
 
 ROWS(shading_ornament_corner);

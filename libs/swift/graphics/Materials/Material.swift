@@ -136,7 +136,8 @@ extension MaterialMember {
 
     public static func varying(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Self { followed(.varying(member, following: following)) }
 
-    public static func varying<Rows: FieldRows>(_ member: KeyPath<Rows.Row, some FieldNumber>, ofRow index: Int, in rows: KeyPath<Record, Rows>, following: Following) -> Self {
+    public static func varying<Rows: FieldRows>(_ member: KeyPath<Rows.Row, some FieldNumber>, ofRow index: Int, in rows: KeyPath<Record, Rows>, following: Following) -> Self
+    where Rows.Row: BitwiseCopyable {
         followed(.varying(member, ofRow: index, in: rows, following: following))
     }
 
