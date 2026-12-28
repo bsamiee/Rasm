@@ -77,11 +77,12 @@ def test_every_listed_setting_forms_a_record_within_its_limits(listing: Listing)
     for part in listing.parts.values():
         for setting in part.settings:
             assert msgspec.convert(msgspec.to_builtins(part.preset(setting.name)), part.record) == part.preset(setting.name)
-    laid = listing.stages["material_brick"].preset("handmade", pointing={"mortar": {"sand": {"seed": 7}}})
-    assert msgspec.structs.asdict(laid) | {"pointing": None} == msgspec.structs.asdict(listing.stages["material_brick"].preset("handmade")) | {"pointing": None}
+    clay = listing.stages["material_fired_clay"]
+    laid = clay.preset("handmade", kiln={"kissed": {"band": 0.05}})
+    assert msgspec.structs.asdict(laid) | {"kiln": None} == msgspec.structs.asdict(clay.preset("handmade")) | {"kiln": None}
 
 
 def test_an_unknown_name_is_answered_with_the_names_held(listing: Listing) -> None:
     """Report the settings a stage has where a caller asks for another."""
     with pytest.raises(LookupError, match=r"holds no handmad, but .*handmade"):
-        listing.stages["material_brick"].preset("handmad")
+        listing.stages["material_fired_clay"].preset("handmad")

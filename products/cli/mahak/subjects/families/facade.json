@@ -15,6 +15,9 @@
         "title": "Facade 018A_ambientCG",
         "width": 13.0,
         "missing": "Openings set into a wall, each with its own depth, frame and pane",
-        "formed": [{ "stage": "material_brick", "base": "pressed", "clay": { "body": { "color": [0.24, 0.15, 0.11] } }, "pointing": { "mortar": { "body": { "color": [0.3, 0.26, 0.22] } } } }]
+        "formed": [
+            { "stage": "material_fired_clay", "base": "pressed", "clays": { "red": { "color": [0.204, 0.131, 0.106] } } },
+            { "stage": "material_pointing", "base": "cement", "mortar": { "body": { "color": [0.3, 0.26, 0.22] }, "sand": { "color": [0.378, 0.374, 0.339], "dark": [0.108, 0.097, 0.089], "size": 0.0016, "relief": 0.18 } }, "joint": { "recess": 0.0024, "splay": 0.0016, "feather": 1.8 }, "tooling": 0.52 }
+        ]
     }
 ]

@@ -4,9 +4,7 @@
         "title": "Clay Roof Tiles 02_Poly Haven",
         "width": 4.5,
         "formed": [
-            { "stage": "material_units", "base": "barrel_tiles", "size": [0.163, 0.36] },
-            { "stage": "material_matrix", "base": "clay_terracotta", "body": { "color": [0.33, 0.1, 0.036] } },
-            { "stage": "material_firing", "base": "clamp", "kiln": { "spread": 0.4 } },
+            { "stage": "material_fired_clay", "base": "barrel_tile", "clays": { "red": { "color": [0.24, 0.075, 0.034] } }, "kiln": { "lots": { "red": { "spread": 40.0 } } } },
             { "stage": "material_growth", "base": "soot" }
         ]
     },
