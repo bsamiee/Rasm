@@ -39,8 +39,8 @@ from rasm.nodes.expressions.regions import repeat_zone
 from rasm.nodes.expressions.terms import Expr, Input, math, mixed, vector, xyz
 from rasm.nodes.interfaces.ports import Fixed, Socket
 from rasm.nodes.interfaces.records import item_key
-from rasm.rasters.geometry.apertures import Pupil
-from rasm.rasters.geometry.frames import Raster
+from rasm.rasters.camera.apertures import Pupil
+from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.noise import Specks
 from rasm.records.faults import Outcome, typed
 from rasm.records.fields import NonNegative, Unit

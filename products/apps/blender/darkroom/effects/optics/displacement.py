@@ -35,8 +35,8 @@ from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.interfaces.stock import StockInput
+from rasm.rasters.arithmetic import smoothstep
 from rasm.rasters.color.processors import GRAY
-from rasm.rasters.geometry.arithmetic import smoothstep
 from rasm.rasters.sampling.integration import placement, Population
 from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import combined, Outcome

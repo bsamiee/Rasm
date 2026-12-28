@@ -31,12 +31,12 @@ from rasm.nodes.geometry.fields import POSITION, W
 from rasm.nodes.geometry.sampling import sampled
 from rasm.nodes.interfaces.declarations import Interface, InterfacePanel, record_interface
 from rasm.nodes.interfaces.records import decoded, item_key
+from rasm.rasters.arithmetic import ARRAYS
+from rasm.rasters.camera.apertures import Aperture
+from rasm.rasters.camera.lenses import fringed
 from rasm.rasters.color.processors import WorkingSpace
 from rasm.rasters.files.buffers import located, pixels
-from rasm.rasters.geometry.apertures import Aperture
-from rasm.rasters.geometry.arithmetic import ARRAYS
-from rasm.rasters.geometry.frames import Rectangle
-from rasm.rasters.geometry.lenses import fringed
+from rasm.rasters.frames import Rectangle
 from rasm.rasters.sampling.integration import Estimate, Population, Precision
 from rasm.rasters.sampling.noise import Seed, stream, uniforms
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
