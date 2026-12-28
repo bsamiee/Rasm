@@ -122,7 +122,7 @@ class Sheet(bpy.types.PropertyGroup):
 
 
 class Layering(msgspec.Struct, frozen=True, kw_only=True):
-    """Layered TIFF export of the document a builder makes of the saved frame, its command keyed `export_<key>`."""
+    """Layered TIFF export of the document a builder makes of the saved frame."""
 
     key: Identifier
     document: Callable[[Addon, bpy.types.Scene, Multilayer, Depth], Outcome[Document]]
@@ -147,7 +147,7 @@ class Layering(msgspec.Struct, frozen=True, kw_only=True):
                 .map(lambda _: Finished.wrote((target,)))
             )
 
-        return Operator.of(Sheet, condition=IDLE, invoke=SaveFile[Sheet](extensions=(".tif",)), options=frozenset(), key=f"export_{self.key}")(exported)
+        return Operator.of(Sheet, condition=IDLE, invoke=SaveFile[Sheet](extensions=(".tif",)), options=frozenset(), key=f"export_{self.key}_tiff")(exported)
 
 
 class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
