@@ -46,10 +46,13 @@ public closed record SceneMaterial {
 
     [Description("Number the identity plane shows for this material")] public uint Identity { get; init; }
 
-    internal unsafe material_surface Parameters(PinnedMemory pins, Func<MaterialFormation, MaterialProgram> program) {
+    internal unsafe Fin<material_surface> Parameters(PinnedMemory pins, HashMap<MaterialDesign, MaterialProgram> programs) {
         material_surface shared = new() { texel = material_texel.Unformed, extent = SceneShape.Meters(Extent), identity = Identity };
         return this switch {
-            Formed formed => On(formed, program(formed.Formation)),
+            Formed formed => formed.Formation switch {
+                MaterialProgram program => On(formed, program),
+                MaterialDesign design => programs.Find(design).ToFin(Fault.Of(MetalReason.Missing, design)).Map(held => On(formed, held)),
+            },
             Baked baked => shared with { texel = baked.Shared.Texel, rows = (void*)(nint)baked.Rows.Handle, row_mask = baked.Mask },
             Even even => shared with { texel = even.Values.Texel },
         };
@@ -163,37 +166,39 @@ public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materi
             SceneMaterial.Even => (Option<MaterialSurroundings>.None, Option<(NativeHandle, uint)>.None),
         }).Strict());
 
-    internal unsafe material_shape Parameters(PinnedMemory pins, Func<MaterialFormation, MaterialProgram> program, HashMap<MeshBody, PinnedMesh> meshes,
-        HashMap<SceneForm.Positions, TextureLease> sheets, Vector3 offset, ulong contents) {
-        material_surface[] surfaces = [.. Materials.Map(material => material.Parameters(pins, program))];
-        material_shape shared = new() {
-            surfaces = pins.Of<material_surface>(surfaces),
-            surface_count = (nuint)surfaces.Length,
-            cells = Cells.IfNone(0u),
-            origin = OriginMeters,
-            size = Meters(Size),
-            center = CenterMeters + offset,
-            turn = Turn,
-            contents = contents,
-            @object = Object,
-            cut = Cut,
-        };
-        return Form switch {
-            SceneForm.Plane plane => shared with { form = material_form.plane, thickness = (float)plane.Thickness.Meters },
-            SceneForm.Sphere => shared with { form = material_form.sphere },
-            SceneForm.Cube cube => shared with { form = material_form.cube, rounding = cube.Rounding },
-            SceneForm.Positions positions => shared with { form = material_form.positions, positions = (void*)(nint)sheets[positions].Texture.Handle },
-            SceneForm.Mesh { Body: var body } => shared with { form = material_form.mesh, mesh = pins.Of<mesh_body>(new[] { meshes[Placeless(body)].Body }) },
-            SceneForm.Strands strands => shared with {
-                form = material_form.strands,
-                points = pins.Of(strands.Rows),
-                point_count = (nuint)strands.Rows.Length,
-                segments = pins.Of(strands.Segments),
-                segment_count = (nuint)strands.Segments.Length,
-                fiber = strands.Fiber.Parameters,
-            },
-        };
-    }
+    internal unsafe Fin<material_shape> Parameters(PinnedMemory pins, HashMap<MaterialDesign, MaterialProgram> programs, HashMap<MeshBody, PinnedMesh> meshes,
+        HashMap<SceneForm.Positions, TextureLease> sheets, Vector3 offset, ulong contents)
+        => Materials.Traverse(material => material.Parameters(pins, programs)).As().Bind(Fin<material_shape> (Seq<material_surface> surfaces) => {
+            material_shape shared = new() {
+                surfaces = pins.Of<material_surface>(surfaces.ToArray()),
+                surface_count = (nuint)surfaces.Count,
+                cells = Cells.IfNone(0u),
+                origin = OriginMeters,
+                size = Meters(Size),
+                center = CenterMeters + offset,
+                turn = Turn,
+                contents = contents,
+                @object = Object,
+                cut = Cut,
+            };
+            return Form switch {
+                SceneForm.Plane plane => shared with { form = material_form.plane, thickness = (float)plane.Thickness.Meters },
+                SceneForm.Sphere => shared with { form = material_form.sphere },
+                SceneForm.Cube cube => shared with { form = material_form.cube, rounding = cube.Rounding },
+                SceneForm.Positions positions => sheets.Find(positions).ToFin(Fault.Of(MetalReason.Missing, positions))
+                    .Map(sheet => shared with { form = material_form.positions, positions = (void*)(nint)sheet.Texture.Handle }),
+                SceneForm.Mesh { Body: var body } => meshes.Find(Placeless(body)).ToFin(Fault.Of(MetalReason.Missing, body))
+                    .Map(mesh => shared with { form = material_form.mesh, mesh = pins.Of<mesh_body>(new[] { mesh.Body }) }),
+                SceneForm.Strands strands => shared with {
+                    form = material_form.strands,
+                    points = pins.Of(strands.Rows),
+                    point_count = (nuint)strands.Rows.Length,
+                    segments = pins.Of(strands.Segments),
+                    segment_count = (nuint)strands.Segments.Length,
+                    fiber = strands.Fiber.Parameters,
+                },
+            };
+        });
 }
 
 // --- [CAMERAS]
