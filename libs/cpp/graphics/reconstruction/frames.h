@@ -7,6 +7,7 @@
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "history.h"
 #ifdef __OBJC__
 #import <Metal/Metal.h>
 #endif
@@ -25,13 +26,6 @@ typedef struct reconstruction_size {
     uint32_t width;
     uint32_t height;
 } reconstruction_size;
-
-typedef struct reconstruction_region {
-    uint32_t x;
-    uint32_t y;
-    uint32_t width;
-    uint32_t height;
-} reconstruction_region;
 
 typedef enum __attribute__((enum_extensibility(closed))) reconstruction_color_mode : uint32_t {
     reconstruction_color_mode_perceptual,

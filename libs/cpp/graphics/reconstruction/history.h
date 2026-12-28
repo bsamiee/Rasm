@@ -18,6 +18,13 @@ extern "C" {
 
 enum { frame_motion_constant_objects };
 
+typedef struct reconstruction_region {
+    uint32_t x;
+    uint32_t y;
+    uint32_t width;
+    uint32_t height;
+} reconstruction_region;
+
 typedef struct Object_motion {
     metal_packed_float4x4 previous_from_current MEANING("Where a point of the object stood in the previous frame, in world space");
     uint32_t first MEANING("First number it covers. Rows stand in the order of this number and none covers one of another");
@@ -92,6 +99,7 @@ typedef struct Frame_history {
 } Frame_history;
 
 typedef struct reconstruction_refinement {
+    reconstruction_region part MEANING("Pixels of the picture the view fills, all 0 for the whole");
     packed_float2 jitter PARAMETER(parameter_unit_pixel, -INFINITY, INFINITY, "Pixels of the light the whole picture is moved right and down in this frame");
     uint32_t frame MEANING("Frames gathered since the view, its light or its content last changed. 0 starts anew");
     float samples PARAMETER(parameter_unit_one, 1.0F, 65535.0F, "Samples each pixel of the light holds");
@@ -118,7 +126,7 @@ static_assert(sizeof(History_filter) == 40U && alignof(History_filter) == 4U);
 static_assert(sizeof(History_parameters) == 80U && alignof(History_parameters) == 4U);
 static_assert(sizeof(Frame_history) == 380U && alignof(Frame_history) == 4U);
 static_assert(__builtin_offsetof(Frame_history, motion) == 332U && __builtin_offsetof(Frame_history, frames) == 364U);
-static_assert(sizeof(reconstruction_refinement) == 20U && alignof(reconstruction_refinement) == 4U);
+static_assert(sizeof(reconstruction_refinement) == 36U && alignof(reconstruction_refinement) == 4U);
 static_assert(sizeof(Froxel_grid) == 144U && alignof(Froxel_grid) == 4U);
 static_assert(sizeof(Froxel_history) == 320U && alignof(Froxel_history) == 4U);
 
