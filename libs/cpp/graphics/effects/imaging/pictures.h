@@ -13,7 +13,6 @@
 #include "graphics/imaging/filters/finishing.h"
 #include "graphics/imaging/filters/guided.h"
 #include "graphics/imaging/filters/local_tone.h"
-#include "graphics/imaging/filters/sharpening.h"
 #include "graphics/imaging/painting/hatching.h"
 #include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/imaging/video/glitch.h"

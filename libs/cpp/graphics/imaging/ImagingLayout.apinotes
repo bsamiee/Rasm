@@ -51,7 +51,6 @@ Tags:
     - { Name: Bolt_limit, EnumKind: CFClosedEnum }
     - { Name: Noise_mask_domain_code, EnumKind: CFClosedEnum }
     - { Name: Noise_mask_limit, EnumKind: CFClosedEnum }
-    - { Name: Flame_limit, EnumKind: CFClosedEnum }
     - { Name: Transport_code, EnumKind: CFClosedEnum }
 Enumerators:
     - { Name: sort_view_run, SwiftName: Spans_parameters.viewRun }
@@ -72,7 +71,6 @@ Enumerators:
     - { Name: lens_face_limit, SwiftName: Lens_prescription.maximumFaces }
     - { Name: convolution_tap_limit, SwiftName: Convolution.tapLimit }
     - { Name: imaging_blur_most_reads, SwiftName: imaging_blur_frame.mostReads }
-    - { Name: defocus_reach_limit, SwiftName: Defocus_gather.reachLimit }
     - { Name: film_stock_code_vision3_500t, SwiftName: vision3Tungsten500 }
     - { Name: film_stock_code_vision3_250d, SwiftName: vision3Daylight250 }
     - { Name: film_stock_code_ektachrome_100d, SwiftName: ektachrome100 }

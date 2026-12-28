@@ -7,7 +7,7 @@
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/imaging/procedural/patterns.h"
+#include "graphics/imaging/patterns/ramps.h"
 }
 
 namespace imaging {
