@@ -49,7 +49,7 @@ internal static class QueueSession {
         string name = Overlays.CameraName(workspace, Some(entry));
         string time = workspace.Run.Time(entry).Map(ViewRows.Span).IfNone(static () => Wording.Write(LocalText.Culture, "Views.NoTime"));
         return new(PhysicalAxis.Horizontal, new View.Layers {
-            Style = new(StyleRole.Accent) { Rules = new([(StyleRole.Accent, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(color)) })]) },
+            Style = new(StyleRole.Accent) { Rules = new([(StyleRole.Accent, new ViewStyle { Fills = Seq<Paint>(color) })]) },
             Width = new Sizing.Share(share), Height = Sizing.Fill,
         }) {
             Key = PanelInterface.KeyOf(entry.Id), Align = UnitPoint.Leading,
@@ -61,7 +61,7 @@ internal static class QueueSession {
             Accessibility = new() { Role = AccessibilityRole.Button, Label = name, Help = time },
             Style = new(StyleRole.Well) {
                 Rules = new([(StyleRole.Well, new ViewStyle {
-                Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.12f)))),
+                Fills = Seq<Paint>(PanelInterface.Inked(Fraction.Create(0.12f))),
                 Strokes = selected ? Seq(new Stroke(new ColorValue.Ink(Ink.Strong))) : Seq<Stroke>(),
             })]),
             },

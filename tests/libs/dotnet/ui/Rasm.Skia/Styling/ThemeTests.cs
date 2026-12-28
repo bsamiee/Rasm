@@ -108,7 +108,7 @@ public sealed class ThemeTests(RasterFixture raster) {
     public void ReducedTransparencyMakesAnExplicitlyTranslucentFillOpaque() {
         HostAppearance host = raster.Host with { Choices = [DisplayChoice.LessTransparency] };
         ViewStyle translucent = ViewStyle.Unpainted with {
-            Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(Css.Red) { Alpha = Fraction.Half })),
+            Fills = Seq<Paint>(new ColorValue.Fixed(Css.Red) { Alpha = Fraction.Half }),
         };
         View view = new View.Layers { Style = RasterFixture.Styled(translucent) }.Grown();
         using SKImage captured = raster.Still(view, SKRect.Create(24f, 24f), Solved(host)).Image(raster.Format, 1f).Run();

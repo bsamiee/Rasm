@@ -38,7 +38,7 @@ internal static class PanelLayout {
             Strokes = Seq(new Stroke(PanelInterface.Inked(Fraction.Create(0.31f)))),
             Lengths = [(LengthProperty.Extent, new StyleLength(34f)), (LengthProperty.Radius, new StyleLength(5f))],
             States = [(StyleState.Hovered, new ViewStyle { Strokes = Seq(new Stroke(s_ink)) }),
-                (StyleState.Pressed, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.145f)))) })],
+                (StyleState.Pressed, new ViewStyle { Fills = Seq<Paint>(PanelInterface.Inked(Fraction.Create(0.145f))) })],
         };
         View body = new View.Flex(axis, title.Cons(wide ? sections.Map(static section => section.BoxSizing.Width is Sizing.Fixed ? section
             : new View.Scroll(PhysicalAxis.Vertical, section.Stretched(PhysicalAxis.Horizontal)) {

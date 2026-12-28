@@ -61,18 +61,8 @@ public sealed class PaneRenderer(PaintDevice device, SKImageInfo target, SKSurfa
     private Fin<ResourceLease> Retaining(Func<ResourceLease, Fin<Unit>> draw) {
         lock (_drawGate) {
             _cache.RequireLive();
-            return Try.lift(Drawn).Run();
-        }
-
-        ResourceLease Drawn() {
             ResourceLease lease = new();
-            try {
-                draw(lease).ThrowIfFail();
-                return lease;
-            } catch {
-                lease.Dispose();
-                throw;
-            }
+            return Try.lift(() => draw(lease)).Run().BiMap(Succ: _ => lease, Fail: error => lease.Using(_ => error));
         }
     }
 

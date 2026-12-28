@@ -111,7 +111,7 @@ internal static class Filmstrip {
     private static readonly ViewStyle s_lit = ViewStyle.Unpainted with {
         Opacity = Fraction.MaxValue,
         Text = new ColorValue.Ink(Ink.Strong),
-        Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ink(Ink.Strong) { Alpha = Fraction.Create(0.14f) })),
+        Fills = Seq<Paint>(new ColorValue.Ink(Ink.Strong) { Alpha = Fraction.Create(0.14f) }),
     };
     private static readonly StyleSheet s_film = new([
             (s_surface, ViewStyle.Unpainted with {

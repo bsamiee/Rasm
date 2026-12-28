@@ -145,9 +145,9 @@ internal static class ToneScope {
                 }),
             ],
         }),
-        (s_density, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.52f)))) }),
+        (s_density, ViewStyle.Unpainted with { Fills = Seq<Paint>(PanelInterface.Inked(Fraction.Create(0.52f))) }),
         (s_channel, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Data())), Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1.5f })] }),
-        (s_signal, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Data())) }),
+        (s_signal, ViewStyle.Unpainted with { Fills = Seq<Paint>(new ColorValue.Data()) }),
         (s_sourceLine, Line(0.81f, 1f)),
         (s_reference, Line(0.44f, 0.85f)),
         (s_white, Line(0.38f, 0.85f) with {

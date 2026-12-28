@@ -58,20 +58,20 @@ internal static class Overlays {
     private static readonly ElementStyle s_backdrop = new(s_veil) {
         Rules = new([(s_veil, new ViewStyle {
             Backdrop = new Backdrop.Blur(new StyleLength(40f)) { Saturation = 1.3d },
-            Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground { Alpha = Fraction.Create(0.8f) })),
+            Fills = Seq<Paint>(new ColorValue.Ground { Alpha = Fraction.Create(0.8f) }),
             Lengths = [(LengthProperty.Inset, new StyleLength(34f))],
         })]),
     };
     private static readonly ColorValue s_ink = new ColorValue.Ink(Ink.Strong);
     private static readonly ViewStyle s_pointed = new() {
-        Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground { Alpha = Fraction.Create(0.83f) })),
+        Fills = Seq<Paint>(new ColorValue.Ground { Alpha = Fraction.Create(0.83f) }),
         Opacity = Fraction.MaxValue,
     };
     private static readonly ViewStyle s_focused = new() { Strokes = Seq(new Stroke(s_ink)) };
     internal static Backdrop.Blur Glass { get; } = new(Gap.Group);
     internal static ViewStyle Frost { get; } = ViewStyle.Unpainted with {
         Backdrop = Glass,
-        Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground())),
+        Fills = Seq<Paint>(new ColorValue.Ground()),
         Text = s_ink,
     };
     private static readonly ViewStyle s_active = ViewStyle.Contrasting(s_ink);
@@ -81,12 +81,12 @@ internal static class Overlays {
     };
     private static readonly StyleSheet s_buttons = new([
         (s_tile, ViewStyle.Unpainted with {
-            Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground { Alpha = Fraction.Create(0.575f) })),
+            Fills = Seq<Paint>(new ColorValue.Ground { Alpha = Fraction.Create(0.575f) }),
             Text = s_ink,
             Lengths = [(LengthProperty.Radius, new StyleLength(4f)), (LengthProperty.Stroke, new StyleLength(1f))],
             States = [
                 (StyleState.Hovered, s_pointed),
-                (StyleState.Pressed, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground())) }),
+                (StyleState.Pressed, new ViewStyle { Fills = Seq<Paint>(new ColorValue.Ground()) }),
                 (StyleState.Chosen, s_pointed with { Strokes = Seq(new Stroke(PanelInterface.Inked(Fraction.Create(0.42f)))) }),
                 (StyleState.Focused, s_focused),
             ],

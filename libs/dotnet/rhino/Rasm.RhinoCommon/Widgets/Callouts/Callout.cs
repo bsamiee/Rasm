@@ -351,7 +351,7 @@ internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, 
                    (held, label) => Color(label.Ink).Map(ink => Lettered(label, ink, ground, held).Fold(held, static (all, placed) => all.Add(placed)))).As()
            select (View)new View.Plotted(new PlotPlane.Cartesian(range, range), pins.Somes() + labels.Map(static label => label.Pin)) {
                Width = new Sizing.Fixed(side), Height = new Sizing.Fixed(side),
-               Style = Styled(s_paper, groundShown ? ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(ground))) } : ViewStyle.Unpainted),
+               Style = Styled(s_paper, groundShown ? ViewStyle.Unpainted with { Fills = Seq<Paint>(new ColorValue.Fixed(ground)) } : ViewStyle.Unpainted),
            };
 
     private Fin<Option<Positioned>> Pin(CalloutMark mark)

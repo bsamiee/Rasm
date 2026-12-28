@@ -48,7 +48,7 @@ internal static class EffectRows {
     private static readonly StyleRole s_open = new();
     private static readonly StyleSheet s_openStyle = new([(s_open, ViewStyle.Unpainted with {
         Shape = new Shape.Rounded(),
-        Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.10f)))),
+        Fills = Seq<Paint>(PanelInterface.Inked(Fraction.Create(0.10f))),
         Lengths = [(LengthProperty.Inset, Gap.Inset), (LengthProperty.Radius, new StyleLength(4f))],
     })]);
 

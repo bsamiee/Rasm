@@ -91,7 +91,7 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
     public static ViewStyle Unpainted { get; } = new() { Fills = Seq<Paint>(), Strokes = Seq<Stroke>() };
 
     public static ViewStyle Contrasting(ColorValue fill)
-        => new() { Fills = Seq<Paint>(new Paint.Solid(fill)), Text = new ColorValue.Contrasting(fill, [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]) };
+        => new() { Fills = Seq<Paint>(fill), Text = new ColorValue.Contrasting(fill, [new ColorValue.Ground(), new ColorValue.Ink(Ink.Strong)]) };
 
     public Option<bool> Clips { get; init; }
     public Option<bool> StacksReversed { get; init; }

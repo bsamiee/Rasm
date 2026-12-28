@@ -93,7 +93,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
     View ISlider.Placed(Option<View> label, Seq<View> behind, Option<Key> columns)
         => this with { Label = Label || label, Behind = Behind + behind, SharedColumns = columns || SharedColumns };
 
-    private static StyleSheet Inked(StyleRole role, ColorValue color) => new([(role, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(color)) })]);
+    private static StyleSheet Inked(StyleRole role, ColorValue color) => new([(role, new ViewStyle { Fills = Seq<Paint>(color) })]);
 
     public override View Build(BuildContext context)
         => Value.Measured(context.Format).Match(

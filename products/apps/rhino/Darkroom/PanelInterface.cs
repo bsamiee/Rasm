@@ -55,8 +55,8 @@ internal static class PanelInterface {
             (StyleRole.Grid, Ruled(Inked(Fraction.Create(0.27f)))),
             (StyleRole.Needle, Ruled(Inked(Fraction.Create(0.67f)))),
             (StyleRole.Handle, Ruled(new ColorValue.Ground()) with {
-                Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.MaxValue))),
-                States = [(StyleState.Hovered, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Hue(HueRole.Mark))) })],
+                Fills = Seq<Paint>(Inked(Fraction.MaxValue)),
+                States = [(StyleState.Hovered, ViewStyle.Unpainted with { Fills = Seq<Paint>(new ColorValue.Hue(HueRole.Mark)) })],
             }),
             (StyleRole.Span, Filled(0.55f)),
         ]),
@@ -247,14 +247,14 @@ internal static class PanelInterface {
     internal static View Rule(PhysicalAxis axis) => new View.Layers {
         Accessibility = new() { Role = AccessibilityRole.Separator },
         Width = axis.Map(horizontal: Sizing.Fill, vertical: new Sizing.Fixed(new StyleLength { Stems = 1f })), Height = axis.Map(horizontal: new Sizing.Fixed(new StyleLength { Stems = 1f }), vertical: Sizing.Fill),
-        Style = new(StyleRole.Divider) { Rules = new([(StyleRole.Divider, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(0.15f)))) })]) },
+        Style = new(StyleRole.Divider) { Rules = new([(StyleRole.Divider, new ViewStyle { Fills = Seq<Paint>(Inked(Fraction.Create(0.15f))) })]) },
     };
 
     // --- [THEME]
 
     internal static ColorValue.Ink Inked(Fraction opacity) => new(Ink.Strong) { Alpha = opacity };
 
-    private static ViewStyle Filled(float opacity) => ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(opacity)))) };
+    private static ViewStyle Filled(float opacity) => ViewStyle.Unpainted with { Fills = Seq<Paint>(Inked(Fraction.Create(opacity))) };
 
     private static ViewStyle Ruled(ColorValue ink) => ViewStyle.Unpainted with { Strokes = Seq(new Stroke(ink)), Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1f })] };
 
@@ -263,14 +263,14 @@ internal static class PanelInterface {
         ViewStyle clear = ViewStyle.Unpainted with { Lengths = [(LengthProperty.Inset, none), (LengthProperty.Gap, none), (LengthProperty.Extent, none)] };
         ColorValue ink = new ColorValue.Ink(Ink.Strong);
         ViewStyle chosen = new() {
-            Fills = Seq<Paint>(new Paint.Solid(accent)),
+            Fills = Seq<Paint>(accent),
             Shape = new Shape.Placed(new Shape.Rounded(), new SKRect(0f, 0.95f, 1f, 1f)),
             Text = accent,
             States = [(StyleState.WithoutColor, ViewStyle.Unpainted with {
-                Fills = Seq<Paint>(new Paint.Solid(ink)), Text = ink,
+                Fills = Seq<Paint>(ink), Text = ink,
             })],
         };
-        ViewStyle focus = new() { Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(0.084f)))) };
+        ViewStyle focus = new() { Fills = Seq<Paint>(Inked(Fraction.Create(0.084f))) };
         ViewStyle renderEdge = new() { Strokes = Seq(new Stroke(ink)) };
         ViewStyle focused = new() {
             Shape = new Shape.Rounded(),
@@ -313,16 +313,16 @@ internal static class PanelInterface {
                         Lengths = [(LengthProperty.Radius, new StyleLength(4f)), (LengthProperty.Stroke, new StyleLength(1f))],
                         States = [
                             (StyleState.Hovered, renderEdge), (StyleState.Focused, focused), (StyleState.MoreContrast, renderEdge),
-                            (StyleState.Pressed, renderEdge with { Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(0.145f)))) }),
+                            (StyleState.Pressed, renderEdge with { Fills = Seq<Paint>(Inked(Fraction.Create(0.145f))) }),
                         ],
                     }),
                     (StyleRole.SearchField, new ViewStyle {
                         Shape = new Shape.Capsule(),
-                        Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(0.052f)))),
+                        Fills = Seq<Paint>(Inked(Fraction.Create(0.052f))),
                         Lengths = [(LengthProperty.Inset, new StyleLength(5f)), (LengthProperty.Extent, new StyleLength { Controls = 1f })],
                         States = [(StyleState.HoverWithin, focus), (StyleState.FocusWithin, focused with { Shape = new Shape.Capsule(), Fills = focus.Fills })],
                     }),
-                    (StyleRole.Divider, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(Inked(Fraction.Create(0.15f)))) }),
+                    (StyleRole.Divider, new ViewStyle { Fills = Seq<Paint>(Inked(Fraction.Create(0.15f))) }),
                 ],
             }),
         ]);
