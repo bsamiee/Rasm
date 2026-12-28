@@ -81,6 +81,27 @@ public sealed record Neighbors([property: Range(0d, double.MaxValue)] double Rea
     }
 }
 
+public static class SurfaceParts {
+    extension(Extrusion extrusion) {
+        public Seq<ComponentIndex> Sides => [
+            .. Enumerable.Range(0, extrusion.ProfileCount).Select(static index => new ComponentIndex(ComponentIndexType.ExtrusionWallSurface, index)),
+            .. Conversions.Present(extrusion.IsCappedAtBottom, new ComponentIndex(ComponentIndexType.ExtrusionCapSurface, 0)).ToSeq(),
+            .. Conversions.Present(extrusion.IsCappedAtTop, new ComponentIndex(ComponentIndexType.ExtrusionCapSurface, 1)).ToSeq(),
+        ];
+    }
+
+    extension(SubD subd) {
+        [Description("The face of the SubD that gave this patch of its unpacked Brep")]
+        public Option<ComponentIndex> FaceOf(BrepFace patch) {
+            uint id = patch.ProxyBrepSubDFaceId switch {
+                0 when subd.ClosestPoint(patch.PointAt(patch.Domain(0).Mid, patch.Domain(1).Mid), out Point3d _, out SubDComponentParameter parameter) => parameter.ActiveFaceId,
+                var known => known,
+            };
+            return Conversions.Present(id is not 0u, new ComponentIndex(ComponentIndexType.SubdFace, (int)id));
+        }
+    }
+}
+
 public sealed record PlacedMesh(BoundedObject Body, Mesh Mesh, Seq<Option<ComponentIndex>> Faces) {
     private sealed record Part(Mesh Mesh, Func<int, Option<ComponentIndex>> Name);
 
@@ -90,9 +111,9 @@ public sealed record PlacedMesh(BoundedObject Body, Mesh Mesh, Seq<Option<Compon
     public static IO<Unit> Moved(Mesh mesh, Transform motion)
         => unless(motion.IsIdentity, Calls.Accepted(() => mesh.Transform(motion)) >> when(motion.Determinant < 0d, Turned(mesh)).As()).As();
 
-    public static IO<Seq<PlacedMesh>> Of(Conditions conditions, Seq<BoundedObject> bodies)
+    public static IO<Seq<PlacedMesh>> Of(Conditions conditions, Seq<BoundedObject> bodies, Seq<Guid> divided = default)
         => toSeq(bodies.Map(static body => body.Object.Object).DistinctBy(static item => item.RuntimeSerialNumber))
-            .MapM(item => Scopes.Acquired(Parts(item).Bind(parts => Closed(conditions.Tolerances, parts)).Bracket(), static made => IO.lift(made.Mesh.Dispose))
+            .MapM(item => Scopes.Acquired(Parts(item, divided.Exists(id => id == item.Id)).Bind(parts => Closed(conditions.Tolerances, parts)).Bracket(), static made => IO.lift(made.Mesh.Dispose))
                 .Map(made => (item.RuntimeSerialNumber, made)))
             .Map(static rows => toHashMap(rows))
             .Map(meshes => bodies.Choose(body => meshes.Find(body.Object.Object.RuntimeSerialNumber).Filter(static made => made.Mesh.Faces.Count > 0)
@@ -100,9 +121,9 @@ public sealed record PlacedMesh(BoundedObject Body, Mesh Mesh, Seq<Option<Compon
 
     // --- [PARTS]
 
-    private static IO<Seq<Part>> Parts(RhinoObject item)
-        => IO.lift(() => Rendered(item)).Bind(static parts => parts.MapM(static part => Scopes.Acquired(Calls.Copied(part.Mesh)).Map(copy => part with { Mesh = copy }))).OnMainThread
-            .Bind(parts => parts.IsEmpty ? Tessellated(item) : IO.pure(parts));
+    private static IO<Seq<Part>> Parts(RhinoObject item, bool divided)
+        => IO.lift(() => divided && item.Geometry is SubD or Extrusion ? Seq<Part>() : Rendered(item)).Bind(static parts => parts.MapM(static part => Scopes.Acquired(Calls.Copied(part.Mesh)).Map(copy => part with { Mesh = copy }))).OnMainThread
+            .Bind(parts => parts.IsEmpty ? Tessellated(item, divided) : IO.pure(parts));
 
     private static Seq<Part> Rendered(RhinoObject item)
         => item.Geometry switch {
@@ -111,12 +132,26 @@ public sealed record PlacedMesh(BoundedObject Body, Mesh Mesh, Seq<Option<Compon
             _ => Conversions.Rows(item.GetMeshes(MeshType.Render)).Map(static mesh => Whole(mesh, None)).Strict(),
         };
 
-    private static IO<Seq<Part>> Tessellated(RhinoObject item)
+    private static IO<Seq<Part>> Tessellated(RhinoObject item, bool divided)
         => from source in (from geometry in Scopes.Acquired(Calls.Copied(item.Geometry))
                            from meshing in use(() => item.GetRenderMeshParameters())
                            select (Geometry: geometry, Meshing: meshing)).OnMainThread
-           from meshes in MeshRequest.Tessellate(source.Geometry, MeshType.Render, Some(source.Meshing))
-           select meshes.Map((mesh, index) => Whole(mesh, source.Geometry is Brep brep && brep.Faces.Count == meshes.Count ? Some(brep.Faces[index].ComponentIndex()) : None)).Strict();
+           from parts in source.Geometry switch {
+               SubD subd when divided => use(static () => SubDToBrepOptions.DefaultUnpacked)
+                   .Bind(options => Scopes.Acquired(Calls.Of(() => subd.ToBrep(options))))
+                   .Bind(brep => Patches(brep, source.Meshing, face => subd.FaceOf(face))),
+               Extrusion extrusion when divided => Scopes.Acquired(Calls.Of(() => extrusion.ToBrep(splitKinkyFaces: false)))
+                   .Bind(brep => Patches(brep, source.Meshing, face => extrusion.Sides.Find(side => extrusion.GetBrepFormComponentIndex(side) == face.ComponentIndex()))),
+               Brep brep => Patches(brep, source.Meshing, static face => Some(face.ComponentIndex())),
+               _ => MeshRequest.Tessellate(source.Geometry, MeshType.Render, Some(source.Meshing)).Map(static meshes => meshes.Map(static mesh => Whole(mesh, None)).Strict()),
+           }
+           select parts;
+
+    private static IO<Seq<Part>> Patches(Brep brep, MeshingParameters meshing, Func<BrepFace, Option<ComponentIndex>> name)
+        => MeshRequest.Tessellate(brep, MeshType.Render, Some(meshing)).Bind(meshes => meshes.Count == brep.Faces.Count
+            ? IO.pure(meshes.Map((mesh, index) => Whole(mesh, name(brep.Faces[index]))).Strict())
+            : toSeq(brep.Faces).MapM(face => MeshRequest.Tessellate(face, MeshType.Render, Some(meshing))
+                .Map(parts => parts.Map(mesh => Whole(mesh, name(face))).Strict())).Map(static rows => rows.Flatten().Strict()));
 
     private static Part Whole(Mesh mesh, Option<ComponentIndex> component) => new(mesh, _ => component);
 

@@ -27,11 +27,7 @@ public readonly record struct SurfaceTarget(Guid Object, ComponentIndex Face) {
     internal static Seq<ComponentIndex> FacesOf(GeometryBase shape) => shape switch {
         Brep brep => toSeq(brep.Faces).Map(static face => face.ComponentIndex()),
         SubD subd => toSeq(subd.Faces).Map(static face => face.ComponentIndex()),
-        Extrusion extrusion => [
-            .. Enumerable.Range(0, extrusion.ProfileCount).Select(static index => new ComponentIndex(ComponentIndexType.ExtrusionWallSurface, index)),
-            .. Conversions.Present(extrusion.IsCappedAtBottom, new ComponentIndex(ComponentIndexType.ExtrusionCapSurface, 0)).ToSeq(),
-            .. Conversions.Present(extrusion.IsCappedAtTop, new ComponentIndex(ComponentIndexType.ExtrusionCapSurface, 1)).ToSeq(),
-        ],
+        Extrusion extrusion => extrusion.Sides,
         _ => [],
     };
 

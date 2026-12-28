@@ -150,7 +150,8 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
             let among = open.Filter(static plan => plan.Properties.Exists(SurfaceMeasures.ReadsNeighbors)).Strict()
             let needed = found.Bodies.Filter(body => open.Exists(plan => !plan.Properties.IsEmpty && ReferenceEquals(plan.Wall.Body, body))
                 || (body.Counts && among.Exists(plan => found.Neighbors.Roles(found.Tolerances, plan.Wall.Body.Bounds, body.Bounds) is not NeighborRoles.None))).Strict()
-            from meshes in PlacedMesh.Of(found.Tolerances, needed)
+            from meshes in PlacedMesh.Of(found.Tolerances, needed, open.Filter(static plan => !plan.Wall.Faces.IsEmpty)
+                .Map(static plan => plan.Wall.Body.Object.Object.Id).Distinct().Strict())
             from fresh in needed.IsEmpty ? IO.pure(Seq<MeasuredObject>())
                 : Measured(found, meshes, open.Filter(static plan => !plan.Properties.IsEmpty).Map(static plan => (plan.Wall, plan.Properties)).Strict()).OffMainThread
             from complete in IO.lift(open.Map((plan, index) => (plan.Properties.IsEmpty
