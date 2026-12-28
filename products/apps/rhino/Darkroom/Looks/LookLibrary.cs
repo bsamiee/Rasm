@@ -118,7 +118,7 @@ internal sealed record LookLibrary {
 
     private static IO<Unit> Noticed((Option<Preset<SavedLook>> Before, Option<Preset<SavedLook>> After) change) {
         string message = (change.Before.Map(static held => held.Name), change.After.Map(static held => held.Name)) switch {
-            ({ IsNone: true }, _) => "Notice.Look.ExternalAdd",
+            ( { IsNone: true }, _) => "Notice.Look.ExternalAdd",
             (_, { IsNone: true }) => "Notice.Look.ExternalRem",
             var (before, after) => before == after ? "Notice.Look.ExternalUpd" : "Notice.Look.ExternalRen",
         };

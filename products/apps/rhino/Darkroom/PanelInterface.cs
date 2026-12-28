@@ -89,14 +89,10 @@ internal static class PanelInterface {
     };
 
     internal static Rasm.Skia.Interfaces.Operation<Workspace> Find { get; } = Row.Run<Workspace>(Wording.Write(LocalText.Culture, "Picture.Search"),
-        static workspace => FinishingPanel.Interface.Show(workspace.Document, expand: true).Bind(static shown => shown.Session.Show(static session => {
-            SessionLayout look = session.Layout with { Tool = Picture };
-            return session with {
-                Layout = look with { Queries = look.Queries.TryAdd(look.Query, "") },
-                Hidden = false,
-                Focused = look.Query,
-            };
-        }))) with {
+        static workspace => FinishingPanel.Interface.Show(workspace.Document, expand: true).Bind(static shown => shown.Arrange(static layout => {
+            SessionLayout look = layout with { Tool = Picture };
+            return look with { Queries = look.Queries.TryAdd(look.Query, "") };
+        }) >> shown.Session.Show(static session => session with { Hidden = false, Focused = (session.Layout with { Tool = Picture }).Query }))) with {
         Keys = Some<Shortcut>(new Shortcut.Pressed('k') { Modifiers = KeyModifiers.Primary | KeyModifiers.Option }),
         Shown = static workspace => !workspace.RenderingPreview && workspace.View.Naming.IsNone,
     };
@@ -361,6 +357,6 @@ public sealed class FinishingPanel(RhinoDoc document) : DefinedPanel<FinishingPa
                WorkspaceView closed = (workspace with { View = view }).ShutWall().View;
                return change is null ? closed : change(closed);
            })
-           from opened in shown.Session.Show(state => state with { Layout = state.Layout with { Tool = page } })
+           from opened in shown.Arrange(layout => layout with { Tool = page })
            select unit;
 }

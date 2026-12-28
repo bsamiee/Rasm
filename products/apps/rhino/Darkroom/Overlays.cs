@@ -335,7 +335,8 @@ internal static class Overlays {
                 workspace.Picture.Frame.Filter(_ => grading && (!docked || !workspace.Walking))
                     .Map(_ => FinishingPanel.Interface.Show(workspace.Document, expand: docked).Bind(shown =>
                         Workspace.Write(workspace.Document, view => OpenTool(workspace with { View = view }, tool))
-                        >> shown.Session.Show(static state => state with { Layout = state.Layout with { Tool = PanelInterface.Picture }, Hidden = false }))),
+                        >> shown.Arrange(static layout => layout with { Tool = PanelInterface.Picture })
+                        >> shown.Session.Show(static state => state with { Hidden = false }))),
                 workspace.View.Held<TTool>().IsSome ? [StyleState.Chosen] : [],
                 help: (workspace.Picture.Frame.IsNone, grading, docked && workspace.Walking) switch {
                     (true, _, _) => Some(Wording.Write(culture, "Rail.NeedsPicture")),
