@@ -64,6 +64,7 @@ dotnet_code_quality.CA2241.try_determine_additional_string_formatting_methods_au
 dotnet_diagnostic.IDE0001.severity = error # Owns qualified and `global::` names, and type arguments inference supplies
 dotnet_diagnostic.IDE0002.severity = error # Owns qualified member access
 dotnet_diagnostic.IDE0007.severity = none # No `var` preference is set, and `IDE0008` owns declared types
+dotnet_diagnostic.IDE0010.severity = none # `TNET0201` and `TNET0202` own catch-all arms, which the rule asks for in a switch naming every case
 dotnet_diagnostic.IDE0043.severity = none # `CA2241` owns format string arguments
 dotnet_diagnostic.IDE0055.severity = none # hk step `dotnet-format` checks whitespace per file
 dotnet_diagnostic.IDE0058.severity = none # Keep expression statements with unused values free of discard assignments

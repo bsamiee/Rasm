@@ -1,3 +1,6 @@
+#if RHINO_SHELL
+using System;
+#endif
 using System.Collections.Generic;
 using Rhino;
 using Rhino.FileIO;

@@ -180,9 +180,9 @@ public sealed class RingSection {
         Option<(double Low, double High)> point = ends.FromPoint is -1 or 0
             ? _lines.CrownCut(low, high, ends.FromPoint is 0 ? ends.To : ends.From, Ring.Joint / 2d) : None;
         (double startLow, double startHigh) = ends.FromPoint is 0 ? point.IfNone(from) : from;
-        (double Low, double High) stop = ends.FromPoint is -1 ? point.IfNone(to) : to;
-        Seq<ArcVertex> back = _lines.Traced(high, stop.High, startHigh, tolerance);
-        return MasonryUnit.Of(kind, address, _lines.Traced(low, startLow, stop.Low, tolerance),
+        (double stopLow, double stopHigh) = ends.FromPoint is -1 ? point.IfNone(to) : to;
+        Seq<ArcVertex> back = _lines.Traced(high, stopHigh, startHigh, tolerance);
+        return MasonryUnit.Of(kind, address, _lines.Traced(low, startLow, stopLow, tolerance),
             joints.Map(centers => Stepped(back, ends, centers, point.IsSome, high)).IfNone(back));
     }
 

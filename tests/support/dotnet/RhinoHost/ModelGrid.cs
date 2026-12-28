@@ -1,4 +1,5 @@
 #if CSCHECK
+using CsCheck;
 #endif
 
 using Rasm.RhinoCommon.Units;

@@ -324,12 +324,13 @@ public sealed class ComputeServerTests {
 
     private sealed class Server(Func<Received, (HttpStatusCode Status, string Body)> answer) : IDisposable {
         private readonly Replies _replies = new(answer);
+        private ComputeServer? _client;
 
         public int? CompressAbove { get; init; }
 
         public string? ApiKey { get; init; }
 
-        public ComputeServer Client => field ??= new ComputeServer(s_endpoint) {
+        public ComputeServer Client => _client ??= new ComputeServer(s_endpoint) {
             ApiKey = Optional(ApiKey),
             Client = new HttpClient(_replies, disposeHandler: false),
             CompressAbove = Optional(CompressAbove),
@@ -338,7 +339,7 @@ public sealed class ComputeServerTests {
         public Seq<Received> Received => _replies.Received;
 
         public void Dispose() {
-            Client.Client.Dispose();
+            _client?.Client.Dispose();
             _replies.Dispose();
         }
     }
