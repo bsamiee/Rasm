@@ -376,7 +376,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                 let found = Offsets(new Span<uint>((void*)ranks.Contents, threads))
                 from stored in CommandStream.Shared(Device, nuint.Max(1u, found) * (nuint)sizeof(population_element))
                 from draw in CommandStream.Shared(Device, (nuint)sizeof(population_draw))
-                from prepared in IO.lift(() => ignore(*(population_draw*)draw.Contents = new population_draw { capacity = found }))
+                from prepared in IO.lift(() => ignore(*(population_draw*)draw.Contents = new population_draw { count = found, capacity = found }))
                 from written in Run("population_emit", new MTLSize(tiles, tiles, strata), units, [(stored, 0u), (draw, 2u), (ranks, 3u)])
                 from parted in emission is { clearance: 0f, contact: 0f } || found is 0u
                     ? IO.pure(unit) : Run("population_part", new MTLSize((nint)found, 1, 1), neighbors, [(stored, 0u), (draw, 2u)])
