@@ -210,7 +210,7 @@ struct Patch {
         return missed < held.missed ? Place{metal::rint(offset), missed} : held;
     };
     const auto drawn = [&](const uint index, const float share) {
-        const float2 draw = 2.0F * unit_draws(at, branch(search.seed + pass.draw, index)).xy - 1.0F;
+        const float2 draw = 2.0F * unit_draws(at + int2(pass.origin.x, pass.origin.y), branch(search.seed + pass.draw, index)).xy - 1.0F;
         return scale * share * (draw.x * search.reach * along + draw.y * metal::min(search.aside, search.reach) * across);
     };
     const auto started = [&] {

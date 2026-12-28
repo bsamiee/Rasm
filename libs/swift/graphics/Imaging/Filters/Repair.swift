@@ -19,12 +19,12 @@ extension Patch_search {
 
 extension Picture_repair {
     public init(
-        donors: [Repair_donor], matching patches: (search: Patch_search, widest: Float)? = nil, rounds: UInt32 = 3, stage: Repair_stage = .repair_stage_density, black: Float = 0.002,
-        sampling: metal_sampling_code = .nearest
+        donors: [Repair_donor], matching patches: Patch_search? = nil, widest: Float? = nil, rounds: UInt32 = 3, stage: Repair_stage = .repair_stage_density, black: Float = 0.002,
+        sampling: metal_sampling_code = .nearest, origin: metal_grid_origin = .init()
     ) {
         let repair = Imaging_repair(
             stage: stage, black: black, sampling: sampling, donors: UInt32(clamping: donors.count), donor: (donors.first ?? .init(), donors.dropFirst().first ?? .init()))
-        self.init(repair: repair, search: patches?.search ?? .init(within: 0), searches: patches == nil ? 0 : 1, widest: patches?.widest ?? 0, rounds: rounds)
+        self.init(repair: repair, search: patches ?? .init(within: 0), searches: patches == nil ? 0 : 1, widest: widest ?? 0, rounds: rounds, origin: origin)
     }
 
     public func plan(
