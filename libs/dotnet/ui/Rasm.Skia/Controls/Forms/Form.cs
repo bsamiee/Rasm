@@ -163,13 +163,11 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
 
     private sealed record Drawing(Form<TState> Owner, BuildContext Context, Option<Bound<SessionLayout>> Layout, SessionLayout Saved, Tracks Columns, Search Filter) {
         private FormStyle Style { get; } = Context.Style<FormStyle>();
-        private Snapshot<TState> State => Owner.State;
-        private CultureInfo Culture => Context.Format.Culture;
         private bool Searching => !Filter.Terms.IsEmpty;
 
         private bool Opened(Key key) => Layout.IsNone || Searching || Saved.Unfolded.Contains(key);
 
-        private Drawing Under(Row<TState> row) => this with { Filter = Filter.Unanswered(row, Culture) };
+        private Drawing Under(Row<TState> row) => this with { Filter = Filter.Unanswered(row, Context.Format.Culture) };
 
         internal Option<View> Section(Group<TState> group, Key key) {
             Arrangement arrangement = group.Arrangement.IfNone(Owner.Arrangement);
@@ -182,8 +180,8 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
                     Role = group.Folded || arrangement is Arrangement.Gallery ? TypeRole.Heading : TypeRole.Title,
                     MaxLines = None,
                     Highlight = Filter,
-                    Actions = group.On.Map(on => Form.Control(on, State)).ToSeq()
-                        + (group.Actions.IsEmpty ? [] : Seq<View>(Toolbar<TState>.Horizontal(group.Actions, State))),
+                    Actions = group.On.Map(on => Form.Control(on, Owner.State)).ToSeq()
+                        + (group.Actions.IsEmpty ? [] : Seq<View>(Toolbar<TState>.Horizontal(group.Actions, Owner.State))),
                 }, () => Arranged(group, arrangement, found.IfNone(() => inner.Lines(group.Rows, key)))) {
                 Key = key,
                 Open = Layout.Filter(_ => group.Folded).Map(held => held.Unfolded(key) with { Value = open }),
@@ -192,7 +190,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
 
         private View Arranged(Group<TState> group, Arrangement arrangement, Seq<Line> lines)
             => arrangement switch {
-                Arrangement.Sentence sentence => Noted(new Sentence<TState>(group, sentence, State, lines.Map(static line => (line.Index, line.Face))), lines),
+                Arrangement.Sentence sentence => Noted(new Sentence<TState>(group, sentence, Owner.State, lines.Map(static line => (line.Index, line.Face))), lines),
                 Arrangement.Frames => Noted(Framed(lines), lines),
                 Arrangement.Line when group.Arrangement.IsSome => Evenly(lines.Map(line => (View)new Flex(PhysicalAxis.Vertical, Cells([line]).Flatten())), Gap.Row),
                 Arrangement.Form or Arrangement.Line or Arrangement.Icons or Arrangement.List
@@ -228,7 +226,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
                 Field<TState> field => Fielded(field, index),
                 Command<TState> command => command.Read(new Commands(this)).Map(face => new Line(index, row, face)),
                 Display<TState> display => Under(display).Searching ? None
-                    : State.Targets.Head.Bind(state => display.View(state, None)).Map(face => new Line(index, row, face)),
+                    : Owner.State.Targets.Head.Bind(state => display.View(state, None)).Map(face => new Line(index, row, face)),
                 Group<TState> group => Section(group, group.Key.IfNone(position)).Map(face => new Line(index, row, face)),
             };
 
@@ -238,20 +236,20 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
             Drawing inner = Under(field);
             (View control, Option<View> link) = field.Read(new FieldControls<TState>(Owner with { Filter = inner.Filter, SharedColumns = Columns.Shared }) {
                 Layout = Layout,
-                Actions = Toolbar<TState>.Listed(field.Actions, State) + Layout.Map(held => Pinning(held.Pinned(key))).ToSeq(),
+                Actions = Toolbar<TState>.Listed(field.Actions, Owner.State) + Layout.Map(held => Pinning(held.Pinned(key))).ToSeq(),
             });
             Option<Group<TState>> folded = field.Folded.Filter(Owner.Shown);
             bool open = Opened(key);
             Seq<Line> details = folded.Filter(_ => open).ToSeq().Bind(more => inner.Lines(more.Rows, key)).Strict();
             bool answers = !inner.Searching || field.Arrangement.IsSome || (Owner.Results.IsSome && field.Property.Shape is StateShape.Sequence or StateShape.Choice)
-                || control.Accessibility.Value.Exists(value => inner.Filter.Matches(value, Culture));
+                || control.Accessibility.Value.Exists(value => inner.Filter.Matches(value, Context.Format.Culture));
             return answers || !details.IsEmpty ? Some(Rowed()) : None;
 
             Line Rowed() {
                 FieldRow row = (Style.Rows + DrawnAppearance.Of(field.Appearance).Rows).Fold(new FieldRow(name, control) {
                     Key = key,
                     Help = field.Help,
-                    Refused = State.Refused.Find(key),
+                    Refused = Owner.State.Refused.Find(key),
                     ReplacesLabel = true,
                     Placement = LabelPlacement.Of(field.Kind, Owner.Results || field.Arrangement),
                     Tools = [
@@ -261,12 +259,12 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
                            let chevron = Buttons.Disclosure(open, Some(held.Unfolded(key).Write(EditPhase.Commit, !open)), new Key.Named(nameof(Field<>.Folded)).Under(key), name)
                            select open || more.Rows.Exists(Owner.Configured) ? chevron.WithState(StyleState.Changed) : chevron).ToSeq(),
                         .. field.Action.Filter(action => Owner.Shown(action.Command)).Map(action => {
-                            View button = action.Command.Button(State);
-                            return State.Targets.Exists(action.Active) ? button.WithState(StyleState.Chosen) : new Layers(button) { Style = StyleRole.Actions };
+                            View button = action.Command.Button(Owner.State);
+                            return Owner.State.Targets.Exists(action.Active) ? button.WithState(StyleState.Chosen) : new Layers(button) { Style = StyleRole.Actions };
                         }).ToSeq(),
                     ],
                     Highlight = Filter,
-                    Quiet = State.Held.Exists(active => active != key),
+                    Quiet = Owner.State.Held.Exists(active => active != key),
                 }, static (held, change) => change(held));
                 return new Line(index, field, row.Inline) { Field = row, Details = details };
             }
@@ -274,7 +272,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
 
         private Command<Unit> Pinning(Bound<bool> pinned) {
             bool held = pinned.Value.IfNone(noneValue: false);
-            return Row.Run<Unit>(Readout.Words.Write(Culture, held ? "Unpin" : "Pin"), _ => pinned.Write(EditPhase.Commit, !held)) with {
+            return Row.Run<Unit>(Readout.Words.Write(Context.Format.Culture, held ? "Unpin" : "Pin"), _ => pinned.Write(EditPhase.Commit, !held)) with {
                 Key = new Key.Named(nameof(SessionLayout.Pinned)).Under(pinned.Key),
             };
         }
@@ -288,17 +286,17 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
 
             public override Option<View> Read<T>(Command<TState>.Choose<T> offer) {
                 Drawing inner = Drawing.Under(offer);
-                return (Drawing.Owner.Results || offer.Arrangement).Bind(layout => Choices(offer, Drawing.State, layout is Arrangement.Tabs ? Search.Everything : inner.Filter, Drawing.Culture)
+                return (Drawing.Owner.Results || offer.Arrangement).Bind(layout => Choices(offer, Drawing.Owner.State, layout is Arrangement.Tabs ? Search.Everything : inner.Filter, Drawing.Context.Format.Culture)
                     .ToOption().Map(static entries => entries.Strict()).Filter(static entries => !entries.IsEmpty)
                     .Map<View>(choices => Offered(offer, layout, choices, inner.Filter))) || Button(offer);
             }
 
             private Option<View> Button(Command<TState> command)
-                => !Drawing.Under(command).Searching || command.Arrangement.IsSome ? Some<View>(Toolbar<TState>.Horizontal([command], Drawing.State)) : None;
+                => !Drawing.Under(command).Searching || command.Arrangement.IsSome ? Some<View>(Toolbar<TState>.Horizontal([command], Drawing.Owner.State)) : None;
 
             private CollectionView<(Key Key, T Value)> Offered<T>(Command<TState>.Choose<T> offer, Arrangement layout,
                 Seq<(T Value, Key Key, Item<T> Face, CommandState<TState>.Executable Action)> choices, Search find) where T : notnull {
-                Snapshot<TState> state = Drawing.State;
+                Snapshot<TState> state = Drawing.Owner.State;
                 Key key = offer.Key.IfNone(View.Handle);
                 StateScope<(Key Key, T Value), T> scope = new(static item => Some(item.Value));
                 HashMap<Key, (Item<T> Face, CommandState<TState>.Executable Action)> byKey = toHashMap(choices.Map(static entry => (entry.Key, (entry.Face, entry.Action))));

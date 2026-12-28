@@ -109,9 +109,7 @@ internal sealed record PlotWindow(Interaction.Navigate Navigate, PlotPlane Plane
 }
 
 internal sealed record PlotNavigation(Interaction.Navigate Navigate, PlotFrame Frame, float Extent) {
-    private PlotPlane Start => Frame.Plane;
-
-    private PlotWindow Window => new(Navigate, Start);
+    private PlotWindow Window => new(Navigate, Frame.Plane);
 
     internal CursorShape Cursor => Navigate.Boxed ? CursorShape.Crosshair : CursorShape.Grab;
 
@@ -123,12 +121,12 @@ internal sealed record PlotNavigation(Interaction.Navigate Navigate, PlotFrame F
     // --- [TRACKING]
 
     private Tracking<PlotPlane> Moving(bool discrete)
-        => new(Start, [Tracking<PlotPlane>.Observe(identity, Navigate.Plane.Write)], CursorShape.Grab) {
+        => new(Frame.Plane, [Tracking<PlotPlane>.Observe(identity, Navigate.Plane.Write)], CursorShape.Grab) {
             Step = (_, _, gesture) => Moved(gesture, discrete).Bind(Resolved),
         };
 
     private Tracking<(PlotPlane Plane, Option<Figure.Region> Box)> Boxing() {
-        return new((Start, None), [Tracking<(PlotPlane Plane, Option<Figure.Region> Box)>.Observe(static view => view.Plane, Navigate.Plane.Write)], CursorShape.Crosshair) {
+        return new((Frame.Plane, None), [Tracking<(PlotPlane Plane, Option<Figure.Region> Box)>.Observe(static view => view.Plane, Navigate.Plane.Write)], CursorShape.Crosshair) {
             Step = (start, _, gesture) => gesture is Gesture.Press press ? Some(start with { Box = press.Enclosed(Frame).Bind(Freed) }) : None,
             Released = view => view.Box.Bind(Window.Fitted).Bind(Resolved).Map(static plane => (plane, Option<Figure.Region>.None)).IfNone(view),
             Preview = static view => view.Box.Map(static box => (Figure)box),
@@ -147,19 +145,19 @@ internal sealed record PlotNavigation(Interaction.Navigate Navigate, PlotFrame F
 
     private Option<PlotPlane> Moved(Gesture gesture, bool discrete)
         => gesture switch {
-            Gesture.Press { Clicks: >= 2 } press when !discrete => press.Clicked ? Cycled() : Some(Start),
+            Gesture.Press { Clicks: >= 2 } press when !discrete => press.Clicked ? Cycled() : Some(Frame.Plane),
             Gesture.Press press when !discrete => Panned(press.From, press.At),
             Gesture.Perform perform when discrete => Commanded(perform),
             Gesture.Scroll scroll => Wheeled(scroll, discrete),
             Gesture.Magnify pinched => Frame.At(pinched.About).Bind(about => Window.Zoomed(about, 1d / pinched.Scale)),
-            Gesture.Rotate rotate when Start is PlotPlane.Polar polar && Navigate.Free.Contains(PhysicalAxis.Horizontal)
+            Gesture.Rotate rotate when Frame.Plane is PlotPlane.Polar polar && Navigate.Free.Contains(PhysicalAxis.Horizontal)
                 => polar.Shifted(new Vector2((float)(-Math.IEEERemainder(rotate.Rotation, Math.Tau) / Math.Tau * polar.Angle.Domain.Span), 0f)),
             Gesture.Press or Gesture.Rotate or Gesture.Perform or Gesture.Text or Gesture.EditText => None,
         };
 
     private Option<PlotPlane> Commanded(Gesture.Perform perform) {
         float fine = perform.Convention.Bypasses(perform.Modifiers) ? (float)StepSize.Fine.Factor : 1f;
-        SKPoint center = Frame.Point(Start.Center);
+        SKPoint center = Frame.Point(Frame.Plane.Center);
         return perform.Action.SwitchPartially(
             (Navigation: this, Center: center, Fine: fine),
             @default: static (held, act) => act.Toward.Bind(toward => held.Navigation.Directed(toward, held.Center, held.Fine)),
@@ -169,37 +167,37 @@ internal sealed record PlotNavigation(Interaction.Navigate Navigate, PlotFrame F
     }
 
     private Option<PlotPlane> Directed(Bearing toward, SKPoint center, float fine)
-        => Start.Dimension(toward.Along).Filter(_ => Navigate.Free.Contains(toward.Along)).Bind(axis =>
+        => Frame.Plane.Dimension(toward.Along).Filter(_ => Navigate.Free.Contains(toward.Along)).Bind(axis =>
             toward.Granularity.Distance(Extent * fine, Frame.Pixels(toward.Along)).Match(
                 Some: distance => Panned(center + (SKPoint)(toward.Along.With(Vector2.Zero, toward.Sign) * distance), center),
                 None: () => Ended(toward, axis.Domain)));
 
     private Option<PlotPlane> Ended(Bearing toward, AxisRange domain)
-        => Navigate.Bounds.Bind(bounds => bounds.Dimension(toward.Along)).Bind(bound => Start.Shifted(toward.Along.With(Vector2.Zero,
+        => Navigate.Bounds.Bind(bounds => bounds.Dimension(toward.Along)).Bind(bound => Frame.Plane.Shifted(toward.Along.With(Vector2.Zero,
             Frame.Sign(toward) == MathF.Sign(domain.Span) ? bound.Domain.High - domain.High : bound.Domain.Low - domain.Low)));
 
     private Option<PlotPlane> Wheeled(Gesture.Scroll scroll, bool discrete) {
         PhysicalAxis along = scroll.Along;
-        bool free = Navigate.Free.Contains(along) && Start.Dimension(along).IsSome;
+        bool free = Navigate.Free.Contains(along) && Frame.Plane.Dimension(along).IsSome;
         bool zooms = scroll.Convention.IsCommand(scroll.Modifiers) || (discrete && !scroll.Precise && along == PhysicalAxis.Vertical && free);
-        return scroll.Delta == Vector2.Zero ? Some(Start) : zooms
+        return scroll.Delta == Vector2.Zero ? Some(Frame.Plane) : zooms
             ? Extent > 0f ? Notched(scroll.At, -(double)along.Of(scroll.DeviceDelta) / Extent) : None
             : free ? Panned(scroll.At, scroll.At + (SKPoint)scroll.Delta) : None;
     }
 
     private Option<PlotPlane> Panned(SKPoint from, SKPoint to)
-        => Frame.Delta(from, to).Bind(travel => Start.Shifted(-Navigate.Free.Fold(Vector2.Zero, (held, along) => along.With(held, along.Of(travel)))));
+        => Frame.Delta(from, to).Bind(travel => Frame.Plane.Shifted(-Navigate.Free.Fold(Vector2.Zero, (held, along) => along.With(held, along.Of(travel)))));
 
     private Option<PlotPlane> Notched(SKPoint about, double notches) => Frame.At(about).Bind(at => Window.Zoomed(at, Math.Pow((float)Navigate.Notch, notches)));
 
     private Option<PlotPlane> Cycled() {
         PlotWindow window = Window;
-        return Start != window.Rest ? window.Selected(window.Rest)
+        return Frame.Plane != window.Rest ? window.Selected(window.Rest)
             : from natural in Navigate.Natural
               from factors in window.Movable
                   .Traverse(free => window.Room(free).Map(room => (free.Along, Factor: (float)double.Clamp((double)Frame.Pixels(free.Along)
                       * free.Along.Of(natural) / MathF.Abs(free.Axis.Domain.Span), room.Least, room.Most)))).As()
-              from plane in Start.Scaled(Start.Center, Start.Center, factors.Fold(Vector2.One, static (held, factor) => factor.Along.With(held, factor.Factor)))
+              from plane in Frame.Plane.Scaled(Frame.Plane.Center, Frame.Plane.Center, factors.Fold(Vector2.One, static (held, factor) => factor.Along.With(held, factor.Factor)))
               select plane;
     }
 }

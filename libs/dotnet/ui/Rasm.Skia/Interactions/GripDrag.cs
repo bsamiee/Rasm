@@ -43,8 +43,6 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
         internal (double X, double Y) Travel => (Offset.X + Rate * Delta.X, Offset.Y + Rate * Delta.Y);
     }
 
-    private Grips<T> Grips => Drag.Grips;
-
     private Option<(PhysicalAxis Along, Axis Axis)> Track => Single(Frame.Plane);
 
     private DragStyle Stated => Aim.Owner.Layout.Inner.Sheet.Of<DragStyle>();
@@ -67,7 +65,7 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
 
     private Option<Grip> Aimed {
         get {
-            Seq<Grip> read = Grips.Read(Current).Strict();
+            Seq<Grip> read = Drag.Grips.Read(Current).Strict();
             return Hit.Bind(Find) || Drag.Selected.Lead.Bind(Find) || (read is [var only] ? Some(only) : None);
 
             Option<Grip> Find(Key key) => read.Find(grip => grip.Key == key);
@@ -75,7 +73,7 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
     }
 
     private Seq<Key> Removable
-        => Grips.Read(Current).Map(static grip => grip.Key).Filter(Drag.Selected.Holds) switch {
+        => Drag.Grips.Read(Current).Map(static grip => grip.Key).Filter(Drag.Selected.Holds) switch {
             { IsEmpty: true } => Aimed.Map(static grip => grip.Key).ToSeq(),
             var chosen => chosen,
         };
@@ -88,7 +86,7 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
 
     // --- [ANSWERS]
 
-    internal override bool CanAssign => Aimed.IsSome && (Grips.Adjusted.IsSome || Track.IsSome);
+    internal override bool CanAssign => Aimed.IsSome && (Drag.Grips.Adjusted.IsSome || Track.IsSome);
 
     internal override bool CanPerform(InputAction act)
         => act.SwitchPartially(
@@ -98,13 +96,13 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
             increment: static held => held.Aimed.IsSome,
             decrement: static held => held.Aimed.IsSome,
             reset: static held => held.Drag.Value.Default.Exists(rest => !EqDefault<T>.Equals(rest, held.Current)),
-            delete: static held => held.Grips.Removed.IsSome && !held.Removable.IsEmpty,
+            delete: static held => held.Drag.Grips.Removed.IsSome && !held.Removable.IsEmpty,
             selectAll: static held => held.Drag.Choosing.IsSome);
 
     internal override Option<CursorShape> Cursor(SKPoint at)
         => Hit.IsSome ? Some(Moves)
             : Drag.Encloses.IsSome ? Some(CursorShape.Crosshair)
-            : Drag.Ground || (Grips.Placed.IsSome && Frame.At(at).IsSome ? Some(Moves) : Option<CursorShape>.None);
+            : Drag.Ground || (Drag.Grips.Placed.IsSome && Frame.At(at).IsSome ? Some(Moves) : Option<CursorShape>.None);
 
     internal override Option<Reply> Began(Gesture gesture)
         => gesture switch {
@@ -139,20 +137,20 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
             @default: static (held, act) => act.Toward.Bind(toward => held.This.Walks && !held.Modifiers.HasFlag(KeyModifiers.Primary)
                 ? held.This.Walked(toward, held.Modifiers.HasFlag(KeyModifiers.Shift)) : held.This.Directed(toward, held.Modifiers)),
             press: static held => held.This.Aimed.Filter(_ => held.This.Walks).Bind(grip => held.This.Replied(start => Some(start with {
-                Selection = start.Selection.Pressed(held.This.Grips.Read(start.Value).Map(static read => read.Key), grip.Key, held.Modifiers, clicked: true),
+                Selection = start.Selection.Pressed(held.This.Drag.Grips.Read(start.Value).Map(static read => read.Key), grip.Key, held.Modifiers, clicked: true),
             }))),
             increment: static held => held.This.Shifted(held.This.Leading, held.This.Rising, 1, Granularity.Step, held.Modifiers),
             decrement: static held => held.This.Shifted(held.This.Leading, -held.This.Rising, -1, Granularity.Step, held.Modifiers),
             reset: static held => held.This.Replied(start => held.This.Drag.Value.Default.Map(rest => start with { Value = rest })),
             delete: static held => held.This.Removable is { IsEmpty: false } keys
-                ? held.This.Replied(start => held.This.Grips.Removed.Bind(remove => remove(start.Value, keys)).Map(edit => Edited(start, edit))) : None,
+                ? held.This.Replied(start => held.This.Drag.Grips.Removed.Bind(remove => remove(start.Value, keys)).Map(edit => Edited(start, edit))) : None,
             selectAll: static held => held.This.Drag.Choosing.Bind(_ => held.This.Replied(start => Some(start with {
-                Selection = start.Selection.All(held.This.Grips.Read(start.Value).Map(static grip => grip.Key)),
+                Selection = start.Selection.All(held.This.Drag.Grips.Read(start.Value).Map(static grip => grip.Key)),
             }))));
     }
 
     private Option<Reply> Walked(Bearing toward, bool extend) {
-        Seq<(Key Key, SKRect Frame)> tiles = Framed(Grips.Read(Current).Strict());
+        Seq<(Key Key, SKRect Frame)> tiles = Framed(Drag.Grips.Read(Current).Strict());
         Option<Key> end = (toward.Sign < 0 ? tiles.Head : tiles.Last).Map(static tile => tile.Key);
         return (toward.Granularity != Granularity.Step ? end : Aimed.Match(
                 Some: grip => tiles.Find(tile => tile.Key == grip.Key)
@@ -181,7 +179,7 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
                 grip => by.Distance(Extent(grip.Key), Spacing).Map(distance => Frame.Stepped(grip.At, along, share, distance * (float)modifiers.StepSize.Factor)));
 
     private Option<Reply> Adjusted(Adjustment change, KeyModifiers modifiers, Func<Grip, Option<Vector2>> place)
-        => Aimed.Bind(grip => Replied(start => Grips.Adjusted.Match(
+        => Aimed.Bind(grip => Replied(start => Drag.Grips.Adjusted.Match(
             Some: adjust => adjust(start.Value, grip.Key, change).Map(value => start with { Value = value }),
             None: () => place(grip).Map(to => Moved(start, [grip with { At = to }], modifiers)))));
 
@@ -201,7 +199,7 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
 
     private Option<Reply> Replied(Func<DragState, Option<DragState>> next) => Tracked(CursorShape.Default).Stepped(next);
 
-    private DragState Moved(DragState start, Seq<Grip> targets, KeyModifiers modifiers) => Edited(start, Grips.Moved(start.Value, targets, modifiers));
+    private DragState Moved(DragState start, Seq<Grip> targets, KeyModifiers modifiers) => Edited(start, Drag.Grips.Moved(start.Value, targets, modifiers));
 
     private static DragState Edited(DragState start, GripEdit<T> edit) => start with { Value = edit.Value, Selection = start.Selection.Renamed(edit.Renames) };
 
@@ -211,7 +209,7 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
         return Hit.Match(
             Some: key => (from rest in Drag.Value.Default
                           where press.Clicks >= 2
-                          from grip in Grips.Read(rest).Find(grip => grip.Key == key)
+                          from grip in Drag.Grips.Read(rest).Find(grip => grip.Key == key)
                           select Tracked(Moves, (start, _) => Moved(start, [grip], press.Modifiers)))
                 || Some(Dragging(Moves, Current, key, press)),
             None: () => (Drag.Marquee, press.Clicks) switch {
@@ -223,8 +221,8 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
 
         Option<Tracking<DragState>> Placed()
             => from target in Frame.At(press.From)
-               from place in Grips.Placed
-               let read = Grips.Read(Current).Strict()
+               from place in Drag.Grips.Placed
+               let read = Drag.Grips.Read(Current).Strict()
                let nearest = Frame.Nearest(target, read.Map(static grip => grip.At), float.PositiveInfinity).Bind(index => read.At(index)).Map(static grip => grip.Key)
                from placed in place(Current, target, nearest, press.Modifiers)
                select Dragging(Places, placed.Value, placed.Key, press);
@@ -241,7 +239,7 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
     }
 
     private Tracking<DragState> Enclosing(Marquee marquee) {
-        Seq<(Key Key, SKRect Frame)> tiles = Framed(Grips.Read(Current).Strict());
+        Seq<(Key Key, SKRect Frame)> tiles = Framed(Drag.Grips.Read(Current).Strict());
         Seq<Key> keys = tiles.Map(static tile => tile.Key).Strict();
         return Tracked(CursorShape.Crosshair, (start, press) => {
             (Selection selected, Option<Figure> outline) = marquee.Enclosed(start.Selection, keys, press, tiles, Some(Frame));
@@ -250,9 +248,9 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
     }
 
     private Tracking<DragState> Dragging(CursorShape cursor, T grasped, Key key, Gesture.Press began) {
-        Seq<Grip> read = Grips.Read(grasped).Strict();
+        Seq<Grip> read = Drag.Grips.Read(grasped).Strict();
         Seq<Key> keys = read.Map(static grip => grip.Key).Strict();
-        Seq<Vector2> stops = (Drag.Detents + Drag.Value.Default.Map(Grips.Read).IfNone([]).Map(static grip => grip.At)).Distinct().Strict();
+        Seq<Vector2> stops = (Drag.Detents + Drag.Value.Default.Map(Drag.Grips.Read).IfNone([]).Map(static grip => grip.At)).Distinct().Strict();
         float extent = Extent(key);
         KeyModifiers chosen = began.Convention.Normalize(began.Modifiers);
         Selection clicked = Drag.Selected.Pressed(keys, key, chosen, clicked: true);
@@ -260,10 +258,10 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
         return Tracked(cursor) with { Step = (_, last, gesture) => gesture is Gesture.Press press ? Some(MovedTo(last.Motion, press)) : None };
 
         DragState MovedTo(DragMotion motion, Gesture.Press press) {
-            Option<T> spread = press.Scrolled.Y is not 0f && extent > 0f ? Grips.Spread.Bind(turn => turn(grasped, key, press.Scrolled.Y / extent)) : None;
+            Option<T> spread = press.Scrolled.Y is not 0f && extent > 0f ? Drag.Grips.Spread.Bind(turn => turn(grasped, key, press.Scrolled.Y / extent)) : None;
             DragState start = new(spread.IfNone(grasped), press.Clicked ? clicked : selected);
             return press.Dragged.IsNone ? start
-                : Dragged(start with { Motion = Travelled(motion, press) }, press, key, spread.Map(Grips.Read).IfNone(read).Strict(), stops);
+                : Dragged(start with { Motion = Travelled(motion, press) }, press, key, spread.Map(Drag.Grips.Read).IfNone(read).Strict(), stops);
         }
     }
 
@@ -283,8 +281,8 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
         };
         Seq<Vector2> detents = stops + still.Map(static grip => grip.At);
         Option<Vector2> detent = !free && targets is [var only] ? Frame.Nearest(only.At, detents, reach).Bind(index => detents.At(index)) : None;
-        return (Grips.DraggedOut && !SKRect.Inflate(Frame.Box, reach, reach).Contains(press.At)
-                ? Grips.Removed.Bind(remove => remove(start.Value, moving.Map(static grip => grip.Key))) : None)
+        return (Drag.Grips.DraggedOut && !SKRect.Inflate(Frame.Box, reach, reach).Contains(press.At)
+                ? Drag.Grips.Removed.Bind(remove => remove(start.Value, moving.Map(static grip => grip.Key))) : None)
             .Map(edit => Edited(start, edit))
             .IfNone(() => travel == Vector2.Zero ? start
                 : Moved(start, detent.Map(to => targets.Map(target => target with { At = to })).IfNone(targets), press.Modifiers) with { Detent = detent });
@@ -346,7 +344,7 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
         float notch = Extent(grip.Key);
         KeyModifiers modifiers = scroll.Convention.Normalize(scroll.Modifiers);
         float factor = (float)modifiers.StepSize.Factor;
-        return delta == Vector2.Zero ? Some(start) : Grips.Adjusted.Match(
+        return delta == Vector2.Zero ? Some(start) : Drag.Grips.Adjusted.Match(
             Some: adjust => Steps(scroll.Along) switch {
                 0 => Some(start),
                 var steps => adjust(start.Value, grip.Key, new Adjustment.Step(steps, modifiers.StepSize)).Map(value => start with { Value = value }),

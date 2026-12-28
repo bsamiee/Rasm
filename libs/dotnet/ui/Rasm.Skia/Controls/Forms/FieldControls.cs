@@ -36,33 +36,32 @@ internal sealed record FieldControls<TState>(Form<TState> Form) : FieldReader<TS
 
     internal Option<Bound<SessionLayout>> Layout { get; init; }
     internal Seq<Command<Unit>> Actions { get; init; }
-    private Snapshot<TState> State => Form.State;
 
     public override (View Control, Option<View> Link) Read<T>(Field<TState, T> field) {
         Option<ValueSamples<T>> samples = from held in field.Samples
                                           from picture in held.Picture is StateProjection<TState, ItemPicture> { Read: var read } ? Some(read) : None
-                                          from state in State.Committed.Head
+                                          from state in Form.State.Committed.Head
                                           select new ValueSamples<T>(held.Count, field.Member.Read(state), trial => field.Member.Written(state, trial).Map(picture));
         return new FieldControls {
             Layout = Layout,
             Actions = Actions,
-            Hover = State.Hovered,
+            Hover = Form.State.Hovered,
             Find = Form.Filter,
             Results = Form.Results,
             SharedColumns = Form.SharedColumns,
-        }.Build(field.Member.In(State) with { Presets = field.Presets }, field.Kind, field.Arrangement, Some(Face(field.Face)), field.Drawing, samples,
+        }.Build(field.Member.In(Form.State) with { Presets = field.Presets }, field.Kind, field.Arrangement, Some(Face(field.Face)), field.Drawing, samples,
             Some(() => !Form.Within.Contains(typeof(T)) && Group.Opened<T>() is { IsEmpty: false } opened
                 ? Some<View>(Nested(field, opened)) : None));
     }
 
     public override (View Control, Option<View> Link) Read<T>(Items<TState, T> items) {
-        Option<TState> target = State.Targets.Head;
-        CollectionView<T> list = new(items.Member.In(State), Face(items.Face),
+        Option<TState> target = Form.State.Targets.Head;
+        CollectionView<T> list = new(items.Member.In(Form.State), Face(items.Face),
             items.Identity.IfNone(static () => static item => Item.KeyOf(item))) {
             Key = items.Member.Key,
             Arrangement = items.Arrangement.IfNone(static () => new Arrangement.List()),
             Find = Form.Filter,
-            Hover = State.Hovered,
+            Hover = Form.State.Hovered,
             Holds = target.Map(head => par(items.Holds, head)).IfNone(static () => static _ => true),
             Indexed = Bind(items.Indexed),
             Matched = Bind(items.Matched),
@@ -75,8 +74,8 @@ internal sealed record FieldControls<TState>(Form<TState> Form) : FieldReader<TS
             Carried = Bind(items.Carried),
             Ordered = items.Ordered,
             Removable = items.Removable,
-            Added = items.Added.Bind(command => CommandState.Resolve(command, State, items.Member).Action),
-            Chosen = items.Selected.Bind(selected => selected.Read(new ChosenReader(State))),
+            Added = items.Added.Bind(command => CommandState.Resolve(command, Form.State, items.Member).Action),
+            Chosen = items.Selected.Bind(selected => selected.Read(new ChosenReader(Form.State))),
             Behavior = Behavior.None with { Menu = Actions },
         };
         CollectionView<T> changed = target.ToSeq().Bind(head => DrawnAppearance.Of(items.Appearance).Lists.Choose(change => change is StateProjection<TState, Delegate> { Read: var read } ? read(head) : None))
@@ -88,11 +87,11 @@ internal sealed record FieldControls<TState>(Form<TState> Form) : FieldReader<TS
     }
 
     private Func<T, Item<T>> Face<T>(Func<TState, T, Item<T>> face) where T : notnull
-        => State.Targets.Head.Map(head => par(face, head)).IfNone(static () => Item.Of);
+        => Form.State.Targets.Head.Map(head => par(face, head)).IfNone(static () => Item.Of);
 
     private Form<TState> Nested<T>(Field<TState, T> field, Seq<Group<T>> opened) where T : notnull {
         Seq<Group<TState>> groups = opened.Map(group => group.Under(field.Member)).Strict();
-        return new Form<TState>(State, field.Kind == Some(ControlKind.Summary)
+        return new Form<TState>(Form.State, field.Kind == Some(ControlKind.Summary)
             ? [new Group<TState>(groups.Map(static Row<TState> (group) => group)) { Name = field.Member.Name, Help = field.Member.Help, Folded = true, Key = field.Member.Key }]
             : groups) {
             Filter = Form.Filter,
