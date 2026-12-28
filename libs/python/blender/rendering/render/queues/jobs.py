@@ -16,9 +16,8 @@ from expression.extra.result import catch
 import msgspec
 
 from rasm.blend_files.paths import rewrite_paths
-from rasm.blend_files.session import BlendFile, save_blend
+from rasm.blend_files.session import BlendFile, open_blend, save_blend
 from rasm.datablocks.errors import BlenderReason
-from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import context_member, struct_at
 from rasm.datablocks.rna.writes import write
 from rasm.nodes.trees.links import nested
@@ -30,6 +29,7 @@ from rasm.records.transactions import unwrap
 from rasm.render.capture.frames import source_file
 from rasm.render.capture.results import RENDERS
 from rasm.render.execution.engines import samples
+from rasm.render.execution.preflight import file_audit
 from rasm.render.execution.render import NATIVE_RENDERER, render_scope, RenderCall, Renderer
 from rasm.render.files.nodes import file_output_nodes
 from rasm.render.files.written import native_files, node_files, Written
@@ -284,7 +284,7 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
 
 
 def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: Path, day: datetime.date, part: int, scope: JobScope, /) -> Outcome[tuple[Job, frozenset[str]]]:
-    """Opens the captured file, sets up what the job renders and where it writes, and saves the job's file."""
+    """Opens the captured file, refused for what it lacks on this machine, sets up what the job renders and where it writes, and saves the job's file."""
     addon, file = dispatcher.addon, staging / job_name(part, scope)
 
     def opened(scene: bpy.types.Scene) -> Outcome[tuple[Job, frozenset[str]]]:
@@ -313,7 +313,7 @@ def snapshot_job(dispatcher: Dispatcher, capture: Path, source: Path, staging: P
             ready = hold_scope(held, scene, scope).bind(lambda _: hold_paths(held, scene, source))
             return ready.bind(lambda _: ScenePaths.path(addon, scene, day=day, file=source)).bind(located)
 
-    return call_operator(bpy.ops.wm.open_mainfile, {"filepath": str(capture)}).bind(lambda _: scene_of(scope.scene)).bind(opened)
+    return open_blend(capture).bind(lambda _: file_audit()).bind(lambda _: scene_of(scope.scene)).bind(opened)
 
 
 def scope_effect_outputs(dispatcher: Dispatcher, scene: bpy.types.Scene, /) -> None:
