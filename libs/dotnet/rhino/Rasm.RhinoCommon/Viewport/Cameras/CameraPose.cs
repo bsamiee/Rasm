@@ -198,7 +198,7 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
            select new CameraPose(frame, target, CameraLens.Of(camera, frame));
 
     public static IO<Seq<Guid>> Move(RhinoDoc doc, ViewportSet viewports, Func<RhinoViewport, IO<CameraPose>> pose, Redraw redraw)
-        => Viewports.Edit(doc, viewports, viewport => pose(viewport).Bind(next => IO.lift(() => Edit(viewport, next.Write, record: true))), redraw);
+        => Viewports.Edit(doc, viewports, row => pose(row.Viewport).Bind(next => IO.lift(() => Edit(row.Viewport, next.Write, record: true))), redraw);
 
     internal static Fin<Unit> Edit(RhinoViewport viewport, Func<ViewportInfo, Fin<Unit>> edit, bool record = false) {
         using ViewportInfo camera = new(viewport);

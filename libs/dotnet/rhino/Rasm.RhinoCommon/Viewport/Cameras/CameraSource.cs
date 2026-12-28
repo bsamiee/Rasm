@@ -101,7 +101,7 @@ public closed record CameraFit {
             select camera).OnMainThread;
 
     public IO<Seq<Guid>> Apply(RhinoDoc doc, ViewportSet targets, Redraw redraw)
-        => Viewports.EditResolved(doc, targets, row => (
+        => Viewports.Edit(doc, targets, row => (
             from unlocked in IO.lift(Fault.Unless(!row.ProjectionLocked, RhinoReason.Declined, row.Viewport.Id))
             from fitted in Fit(row)
             from moved in IO.lift(() => CameraPose.Applied(row.Viewport, fitted, record: true))

@@ -218,7 +218,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         Atom<HashMap<Guid, long>> ports = Atom(HashMap<Guid, long>());
         Atom<long> styleVersion = Atom(0L);
         Atom<Option<(Guid Viewport, long Version, ViewportStyleChoice Mode)>> style = Atom(Option<(Guid Viewport, long Version, ViewportStyleChoice Mode)>.None);
-        HostEvent<Unit> styles = (DisplayModes.Switches.In(doc).Signal() + DisplayModes.Changed.Signal()).PerTurn()
+        HostEvent<Unit> styles = (Viewports.ModeSwitched.In(doc).Signal() + DisplayModes.Changed.Signal()).PerTurn()
             .Choose(_ => Some(styleVersion.Swap(static version => version + 1))).Signal();
         HostEvent<Unit> model = (DocumentEvents.ModelChanged(doc) + DocumentEvents.PropertiesChanged.In(doc).Signal()).PerTurn()
             .Choose(_ => Some(plan.Swap(static revision => (revision.Model + 1, revision.Cameras)))).Signal();
