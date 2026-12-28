@@ -329,7 +329,7 @@ internal static class Statistics {
     // --- [NOISE]
 
     [Description("Sizes of grain a part of a picture holds, until one texel is left")]
-    private static int Sizes(Measurement.Noise noise, Size part) => int.Min(noise.Levels, 1 + BitOperations.Log2((2u * (uint)int.Max(part.Width, part.Height)) - 1u));
+    private static int Sizes(Measurement.Noise noise, Size part) => int.Min(noise.Levels, 1 + BitOperations.Log2((uint)int.Max(part.Width, part.Height)));
 
     private static IO<Unit> Profiled(Sample sample, Measurement.Noise noise)
         => (from alike in IO.lift(Fault.Unless(sample.Within.IsNone, ImagingReason.Unsupported, (noise.GetType(), nameof(noise.Within))))
