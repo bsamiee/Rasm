@@ -55,8 +55,9 @@ typedef struct SUBJECT(form) field_branch_bends {
     float displacement PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Sway of a piece at its middle over its length") USUAL(0.0F, 0.6F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that sway each further halving keeps. 0 leaves one bend, 0.5 a smooth wander, 1 a ragged line") USUAL(0.3F, 0.8F);
     uint32_t depth PARAMETER(parameter_unit_one, 0, 12, "Times each piece is halved") USUAL(2, 7);
-    float drift MEANING("Place in a slow change of the bends, which pass from one draw to the next between whole numbers. 0 holds them still");
-    packed_float3 facing MEANING("Direction the bends keep out of, as 0, 0, 1 on a sheet. 0 bends to every side");
+    float drift PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Place in a slow change of the bends, which pass from one draw to the next between whole numbers. 0 holds them still")
+        USUAL(0.0F, 8.0F);
+    packed_float3 facing PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction the bends keep out of, as 0, 0, 1 on a sheet. 0 bends to every side");
     metal_seed_parameters seed;
 } field_branch_bends;
 

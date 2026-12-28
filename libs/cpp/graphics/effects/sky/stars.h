@@ -25,8 +25,8 @@ typedef struct SUBJECT(light) effect_sky_star {
 } effect_sky_star;
 
 typedef struct SUBJECT(light) effect_sky_night {
-    metal_packed_float3x3 turn MEANING("Turn of a star's direction into the scene, as effect_sky_bodies gives it");
-    uint32_t count PARAMETER(parameter_unit_one, 0, effect_sky_most_stars, "Stars in the list given. 0 draws at random as many as the sky holds down to the faintest");
+    metal_packed_float3x3 turn SUPPLIED("Turn of a star's direction into the scene, as effect_sky_bodies gives it");
+    uint32_t count SUPPLIED("Stars in the list given, up to effect_sky_most_stars. 0 draws at random as many as the sky holds down to the faintest");
     float faintest PARAMETER(parameter_unit_one, -1.0F, 10.9F, "Magnitude of the faintest star drawn at random. 6.5 is where the eye ends, with 8,800 stars over the whole sky") USUAL(4.0F, 9.0F);
     float gathered PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those that lie along the Milky Way") USUAL(0.2F, 0.5F);
     float gain PARAMETER(parameter_unit_stop, -16.0F, 16.0F, "Light every star gains") USUAL(0.0F, 6.0F);
@@ -35,7 +35,7 @@ typedef struct SUBJECT(light) effect_sky_night {
     float twinkle PARAMETER(parameter_unit_stop, 0.0F, 8.0F, "Swing of a star's light at the zenith, more toward the horizon") USUAL(0.0F, 2.0F);
     float twinkle_rate PARAMETER(parameter_unit_hertz, 0.0F, 1000.0F, "Swings each second") USUAL(1.0F, 30.0F);
     float twinkle_color PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Parting of the swings of red and blue for each depth of air past the first");
-    float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time as the shutter closes, which twinkling follows");
+    float time SUPPLIED("Seconds on the clock of the picture as the shutter closes, which twinkling follows");
     float shutter PARAMETER(parameter_unit_second, 0.0F, 3600.0F, "Time it was open. The turning Earth draws stars into trails, and twinkling averages out") USUAL(0.0F, 30.0F);
     float airglow PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Light of the upper air overhead, which grows toward the horizon") USUAL(5.0e-5F, 5.0e-4F);
     float zodiacal PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Sunlight on dust between the planets, along their plane a quarter turn from the sun") USUAL(1.0e-4F, 2.0e-4F);

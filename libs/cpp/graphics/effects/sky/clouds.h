@@ -84,8 +84,8 @@ typedef struct SUBJECT(pattern) effect_cloud_streaks {
     float radius PARAMETER(parameter_unit_meter, 1.0F, 20000.0F, "Radius of the widest head") USUAL(50.0F, 1500.0F);
     float roll PARAMETER(parameter_unit_one, 1.0F, 100.0F, "Length of a head along its heading over its width") USUAL(1.0F, 12.0F);
     float heading PARAMETER(parameter_unit_radian, -6.2832F, 6.2832F, "Heading of long heads from x toward z");
-    packed_float2 slant PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Meters crossed along x and z for each meter fallen, as the streak leaves its head") USUAL(-5.0F, 5.0F);
-    packed_float2 bend PARAMETER(parameter_unit_one, -200.0F, 200.0F, "Change of that slope by the end of the fall, wind change over fall speed") USUAL(-20.0F, 20.0F);
+    packed_float2 slant PARAMETER(parameter_unit_one, -100.0F, 100.0F, "Meters crossed along x and z for each meter fallen, as the streak leaves its head") USUAL(-5.0F, 5.0F) LANES("x", "z");
+    packed_float2 bend PARAMETER(parameter_unit_one, -200.0F, 200.0F, "Change of that slope by the end of the fall, wind change over fall speed") USUAL(-20.0F, 20.0F) LANES("x", "z");
     float thinning PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Width at the end of the fall over that of the head") USUAL(0.2F, 2.0F);
     float fading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the matter gone by the end of the fall");
     float strand PARAMETER(parameter_unit_one, 1.0F, 100.0F, "Length of a filament down the fall over its width") USUAL(4.0F, 40.0F);
@@ -98,7 +98,8 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_cloud_grid : uin
 
 typedef struct SUBJECT(form) effect_cloud_volume {
     uint32_t grid MEANING("Number of the texture that holds the cells of the box, x, then height, then z, among those the caller hands over for the clouds, counted from 1");
-    packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width of the box along x and z before its turn. It stands about the middle of the deck, from its base through its depth");
+    packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width of the box along x and z before its turn. It stands about the middle of the deck, from its base through its depth")
+        USUAL(100.0F, 20000.0F) LANES("x", "z");
     float turn PARAMETER(parameter_unit_radian, -6.2832F, 6.2832F, "Turn of the box about its middle, from x toward z");
     float threshold PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Density at the surface, for a grid of densities");
     float softness PARAMETER(parameter_unit_meter, 0.0F, 10000.0F, "Distance over which density rises from nothing to the threshold") USUAL(10.0F, 500.0F);
@@ -109,7 +110,7 @@ typedef struct SUBJECT(pattern) effect_cloud_noise {
     imaging_noise_density density MEANING("Noise over places of its own, one place to each scale in meters");
     float scale PARAMETER(parameter_unit_meter, 1.0F, 1.0e6F, "Meters to one place of the noise") USUAL(500.0F, 200000.0F);
     float softness PARAMETER(parameter_unit_meter, 1.0F, 10000.0F, "Distance over which density rises from half to full") USUAL(50.0F, 1000.0F);
-    uint32_t upright MEANING("1 to stand its picture up along height, 0 to lay it over the ground, where a vortex turns like a storm");
+    uint32_t upright PARAMETER(parameter_unit_one, 0, 1, "1 to stand its picture up along height, 0 to lay it over the ground, where a vortex turns like a storm");
 } effect_cloud_noise;
 
 // --- [EDGE_AND_MATTER]
@@ -148,7 +149,7 @@ typedef struct SUBJECT(light) effect_cloud_matter {
     packed_float3 dust_color COLOR("Share of that light it sends on. The rest turns to heat");
     float rain PARAMETER(parameter_unit_millimeter_per_hour, 0.0F, 500.0F, "Rain that leaves the base, with a rainbow away from the sun") USUAL(0.0F, 50.0F);
     float rain_reach PARAMETER(parameter_unit_meter, 0.0F, 20000.0F, "Depth under the base at which the last of it has dried") USUAL(300.0F, 4000.0F);
-    packed_float2 rain_slant PARAMETER(parameter_unit_one, -20.0F, 20.0F, "Meters the rain crosses along x and z for each meter it falls") USUAL(-2.0F, 2.0F);
+    packed_float2 rain_slant PARAMETER(parameter_unit_one, -20.0F, 20.0F, "Meters the rain crosses along x and z for each meter it falls") USUAL(-2.0F, 2.0F) LANES("x", "z");
 } effect_cloud_matter;
 
 typedef struct SUBJECT(motion) effect_cloud_life {
@@ -156,7 +157,7 @@ typedef struct SUBJECT(motion) effect_cloud_life {
     float staggered PARAMETER(parameter_unit_second, 0.0F, 1.0e6F, "Time between the first birth and the last") USUAL(0.0F, 7200.0F);
     float growing PARAMETER(parameter_unit_second, 0.0F, 1.0e6F, "Time a cloud takes to its full height, 0 for clouds born whole") USUAL(0.0F, 14400.0F);
     float lasting PARAMETER(parameter_unit_second, 0.0F, 1.0e6F, "Time from its birth to its end, the last two fifths spent breaking up. 0 for one that stays") USUAL(600.0F, 14400.0F);
-    uint32_t renewed MEANING("1 where another cloud is born in the place of each that ends");
+    uint32_t renewed PARAMETER(parameter_unit_one, 0, 1, "1 where another cloud is born in the place of each that ends");
 } effect_cloud_life;
 
 // --- [LOOK]
@@ -172,7 +173,7 @@ typedef struct SUBJECT(color) effect_cloud_paint {
     imaging_density_transfer look MEANING("How matter becomes tone. Its step toward the light follows the sun over one billow at 0. Its two textures stay empty, as the colors stand below");
     effect_cloud_ink_rows inks MEANING("Colors from the darkest tone to the lightest, in place of the light the matter scatters. None for matter lit by the sky");
     effect_cloud_ink_rows glow MEANING("Light from the clearest ink to the most solid in place of its color, for matter that shines. None to keep the color");
-    uint32_t blended MEANING("1 to run one ink into the next and thin them at the edge of the matter, 0 for flat colors with a solid edge");
+    uint32_t blended PARAMETER(parameter_unit_one, 0, 1, "1 to run one ink into the next and thin them at the edge of the matter, 0 for flat colors with a solid edge");
     float air PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the air in front drawn over painted matter. 0 keeps every color as it is painted");
     float start PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance from the eye at which the matter starts to show");
     float cutoff PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance from the eye beyond which it is left out, 0 for none");
@@ -202,9 +203,9 @@ typedef struct SUBJECT(form) effect_cloud_deck {
     effect_cloud_matter matter;
     effect_cloud_life life;
     effect_cloud_paint paint;
-    packed_float2 lean PARAMETER(parameter_unit_one, -20.0F, 20.0F, "Meters the body crosses along x and z for each meter it rises, wind change over updraft speed") USUAL(-2.0F, 2.0F);
-    packed_float2 wind PARAMETER(parameter_unit_meter_per_second, -150.0F, 150.0F, "Velocity that carries the deck over the ground along x and z") USUAL(-20.0F, 20.0F);
-    packed_float2 center PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Middle of the group, the box or the vortex, x and z of the scene at time 0");
+    packed_float2 lean PARAMETER(parameter_unit_one, -20.0F, 20.0F, "Meters the body crosses along x and z for each meter it rises, wind change over updraft speed") USUAL(-2.0F, 2.0F) LANES("x", "z");
+    packed_float2 wind PARAMETER(parameter_unit_meter_per_second, -150.0F, 150.0F, "Velocity that carries the deck over the ground along x and z") USUAL(-20.0F, 20.0F) LANES("x", "z");
+    packed_float2 center PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Middle of the group, the box or the vortex, x and z of the scene at time 0") USUAL(-50000.0F, 50000.0F) LANES("x", "z");
     float extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance over which the group weakens to 1/e, 0 for clouds everywhere") USUAL(1000.0F, 100000.0F);
 } effect_cloud_deck;
 
@@ -233,7 +234,7 @@ typedef struct SUBJECT(form) effect_cloud_following {
 typedef struct SUBJECT(form) effect_cloud_drawing {
     const effect_cloud_deck* _Nullable decks MEANING("Decks of the sky, in any order");
     const effect_cloud_following* _Nullable following MEANING("What each deck follows, one for each, null where none follows a field");
-    uint32_t count PARAMETER(parameter_unit_one, 0, effect_cloud_most_decks, "Decks given");
+    uint32_t count SUPPLIED("Decks given, up to effect_cloud_most_decks");
     float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0e7F, "Farthest distance drawn, 0 for as far as the highest deck stands over the horizon") USUAL(20000.0F, 300000.0F);
     uint32_t samples PARAMETER(parameter_unit_one, 1, effect_cloud_most_steps, "Steps along a ray of the view") USUAL(32, 128) SUBJECT(quality);
     uint32_t octaves PARAMETER(parameter_unit_one, 0, 8, "Stages over which scattered light spreads. 0 keeps light scattered once") USUAL(2, 5) SUBJECT(quality);
@@ -242,7 +243,7 @@ typedef struct SUBJECT(form) effect_cloud_drawing {
     uint32_t near_steps PARAMETER(parameter_unit_one, 1, effect_cloud_most_near_steps, "Steps toward a light before that volume takes over") USUAL(3, 6) SUBJECT(quality);
     uint32_t cells PARAMETER(parameter_unit_one, 8, effect_cloud_most_cells, "Cells across that volume, finest near the eye") USUAL(64, 192) SUBJECT(quality);
     uint32_t rays PARAMETER(parameter_unit_one, 0, 1U << 28U, "Rays traced through the ice of each deck for its halos, 0 for a smooth glow") USUAL(0, 1U << 25U) SUBJECT(quality);
-    uint32_t frame MEANING("Index that moves every sample, so frames average");
+    uint32_t frame SUPPLIED("Index that moves every sample, so frames average");
     float share PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Side of the drawn clouds over that of the picture") USUAL(0.25F, 1.0F) SUBJECT(quality);
     float half_life PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time in which half of an earlier picture is forgotten, 0 for a picture of its own") USUAL(0.0F, 0.2F) SUBJECT(quality);
     float deviations PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Deviations an earlier pixel may lie from its neighbors now") USUAL(1.0F, 2.0F) SUBJECT(quality);
