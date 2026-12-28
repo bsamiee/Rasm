@@ -18,7 +18,7 @@ from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.rna.values import length_scale
 from rasm.datablocks.rna.writes import write
 from rasm.image_data.settings import ImageSettings
-from rasm.materials.interchange.materials import install_material, material_document, material_plan, MaterialPlan, THICKNESS
+from rasm.materials.interchange.materials import image_file, install_material, material_document, material_plan, MaterialPlan, THICKNESS
 from rasm.materials.interchange.meshes import bound_meshes, CANDELA, mesh_charts
 from rasm.materials.interchange.preview import author_preview
 from rasm.materials.interchange.trees import float_values, live_tree, LiveTree
@@ -215,7 +215,7 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
         packaged = ar.IsPackageRelativePath(path)
         if packaged and settings["import_textures_mode"] == "IMPORT_NONE":
             raise MaterialXError(path, "Blender leaves the images of this package where they are")
-        return (PackagedImage if packaged else FileImage)(path=path, settings=reading)
+        return PackagedImage(path=path, settings=reading) if packaged else image_file(path, reading)
 
     worn = cache(lambda stage: Receiver(charts=mesh_charts(stage)))
 
@@ -349,10 +349,7 @@ def stage_document(material: object, /) -> tuple[Document, bool]:
             raise MaterialXError(place, "Blender reads one value where this input varies in time")
         match usd.Attribute.Get(attribute):
             case sdf.AssetPath(path=path, resolvedPath=resolved):
-                found = resolved or (shade.UdimUtils.ResolveUdimPath(path, _layer(attribute)) if shade.UdimUtils.IsUdimIdentifier(path) else "")
-                if path and not found:
-                    raise MaterialXError(place, "missing image", path)
-                return found
+                return resolved or (shade.UdimUtils.ResolveUdimPath(path, _layer(attribute)) if shade.UdimUtils.IsUdimIdentifier(path) else "") or path
             case None | bool() | int() | float() | str() as value:
                 return value
             case value:

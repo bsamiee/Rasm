@@ -24,6 +24,7 @@ from rasm.datablocks.rna.values import length_scale
 from rasm.image_data.color import working_space
 from rasm.image_data.images import image_colorspace, read_image
 from rasm.image_data.pixels import read_pixels
+from rasm.image_data.settings import ImageSettings
 from rasm.materials.baking.cycles import Bake, bake_maps
 from rasm.materials.baking.positions import uv_densities
 from rasm.materials.interchange.closures import read_closure, shader_writer
@@ -286,7 +287,7 @@ def import_materialx(
                 return Error(Fault.of(Reason.OUTSIDE, path, tuple(map(titled, found or materials)), member=material_path or "one MaterialX material"))
 
     def planned(node: Node, /) -> Outcome[tuple[str, MaterialPlan]]:
-        scene = Scene(meters_per_unit=meters, white_luminance=white_luminance, receiver=worn, load=lambda file, settings: FileImage(path=file, settings=settings))
+        scene = Scene(meters_per_unit=meters, white_luminance=white_luminance, receiver=worn, load=image_file)
         return material_plan(node.getDocument(), node, scene).map(lambda plan: (titled(node), plan))
 
     def installed(named: tuple[str, MaterialPlan], /) -> Outcome[ImportedMaterial]:
@@ -301,6 +302,15 @@ def import_materialx(
         return build_id(bpy_call(path, bpy.data.materials.new, name), filled)
 
     return bpy_call(path, read_document, path).bind(selected).bind(planned).bind(installed)
+
+
+def image_file(path: str, settings: ImageSettings, /) -> FileImage:
+    """Declares the image at a path, or of every tile that is there, refusing one that is gone so that it costs its own input alone."""
+    file = Path(path)
+    tiles = file.name.replace("<UDIM>", "1[0-9][0-9][0-9]").replace("<UVTILE>", "u*_v*")
+    if not file.is_file() and not any(file.parent.glob(tiles)):
+        raise MaterialXError(path, "The image is missing")
+    return FileImage(path=path, settings=settings)
 
 
 def material_plan(document: Document, material: Node, scene: Scene, /) -> Outcome[MaterialPlan]:
