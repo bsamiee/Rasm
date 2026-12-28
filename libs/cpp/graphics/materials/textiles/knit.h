@@ -7,7 +7,6 @@
 #include "graphics/shading/primitives.h"
 #include "hairs.h"
 #include "yarn.h"
-#include "yarn_order.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -87,7 +86,7 @@ typedef struct ROLE(substance, 0.05F) SUBJECT(pattern) material_knit {
     float easing PARAMETER(parameter_unit_one, 0.5F, 4.0F, "Distance around a hole over which its stitches make room, in wales") USUAL(0.8F, 2.0F);
     uint32_t reverse PARAMETER(parameter_unit_one, 0, 1, "1 shows the back");
 #ifdef __METAL_VERSION__
-    auto chart_repeat() const -> float2 { return float2(metal::max(chart.wales, 1U), yarn_repeat(chart.courses(), stripes.runs.count > 0U ? uint(order_extent(stripes).yarns) : 1U)); }
+    auto chart_repeat() const -> float2 { return float2(metal::max(chart.wales, 1U), yarn_repeat(chart.courses(), stripes.runs.count > 0U ? uint(order_count(stripes)) : 1U)); }
 
     auto loop_length() const -> float { return metal::length(float2(loop.gauge.x, 4.0F * loop.gauge.y * loop.height)); }
 
