@@ -5,6 +5,7 @@ internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import SwiftUI
+public import VectorLayout
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -83,7 +84,7 @@ public struct PlotStroke: Sendable {
 public enum PathVisualization: Sendable {
     public enum Treatment: Sendable {
         case reveal(progress: Float, color: SIMD4<Float>)
-        case pigment(medium: DryMedium, pressureRadius: Float, tilt: SIMD2<Float>, progress: Float = 1)
+        case pigment(medium: vector_medium, color: SIMD4<Float>, pressureRadius: Float, tilt: SIMD2<Float> = .zero, progress: Float = 1)
         case link(
             color: SIMD4<Float>, highlight: SIMD4<Float>, spacing: Float, pulseLength: Float, speed: Float, time: Float, arrow: SIMD2<Float>, reducedMotion: Bool = false, pulseFeather: Float = 1,
             arrowApex: Float = 0.5)
@@ -102,9 +103,9 @@ public enum PathVisualization: Sendable {
             case .reveal(let progress, let color):
                 grown(by: 1)
                 (track.color, track.progress) = (color, RasterVisualization.unit(progress))
-            case .pigment(let medium, let radius, let tilt, let progress):
+            case .pigment(_, let color, let radius, let tilt, let progress):
                 grown(by: 1)
-                (track.color, track.medium, track.tilt) = (medium.color, medium.uniforms, tilt)
+                (track.color, track.tilt) = (color, tilt)
                 (track.pressure_radius, track.progress) = (max(0.001, radius), RasterVisualization.unit(progress))
             case .link(let color, let highlight, let spacing, let pulseLength, let speed, let time, let arrow, let reduced, let feather, let apex):
                 let repeatLength = spacing.isFinite ? max(spacing, 1) : 1
@@ -119,9 +120,18 @@ public enum PathVisualization: Sendable {
             }
             return track
         }
+
+        fileprivate var medium: vector_medium {
+            switch treatment {
+            case .pigment(let medium, _, _, _, _): medium
+            case .reveal, .link: vector_medium()
+            }
+        }
     }
 
-    public static func draw(_ tracks: [Track], into target: any MTLTexture, substrate: DryMedium.Substrate? = nil, load: MTLLoadAction = .load) throws(RenderingError) -> Pass {
+    public static func draw(
+        _ tracks: [Track], into target: any MTLTexture, page: vector_page = vector_page(), heights: (any MTLTexture)? = nil, load: MTLLoadAction = .load
+    ) throws(RenderingError) -> Pass {
         let active = tracks.filter { track in !track.geometry.vertices.isEmpty && track.geometry.length.isFinite }
         let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
         switch active.first {
@@ -138,6 +148,7 @@ public enum PathVisualization: Sendable {
         let marked = points.joined().map { point in shader_stroke_vertex(at: point.lowHalf, radius: point.z, along: point.w) }
         let paths = Pass.Argument.buffer(try target.device.buffer(copying: layout.span, label: "StrokeStyles"))
         let vertices = Pass.Argument.buffer(try target.device.buffer(copying: marked.span, label: "StrokeVertices"))
+        let media = Pass.Argument.buffer(try target.device.buffer(copying: active.map(\.medium).span, label: "StrokeMedia"))
         let marks = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg16Float, width: target.width, height: target.height, mipmapped: false)
         marks.storageMode = .memoryless
         marks.usage = .renderTarget
@@ -145,10 +156,10 @@ public enum PathVisualization: Sendable {
         descriptor.colorAttachments[1].loadAction = .clear
         descriptor.colorAttachments[1].storeAction = .dontCare
         let draw = Pass.RenderCommand.draw(
-            .functions(vertex: "stroke_vertex", fragment: "stroke_fragment", library: .bundle(EffectLibrary.bundle), constants: [0: .bool(substrate != nil)]),
+            .functions(vertex: "stroke_vertex", fragment: "stroke_fragment", library: .bundle(EffectLibrary.bundle)),
             .primitives(.triangleStrip, vertexCount: 4, instances: pieces.count),
             vertexBindings: [.buffer(3): .value(RasterVisualization.extent(target)), .buffer(2): .buffer(try target.device.buffer(copying: pieces.span, label: "StrokePieces"))],
-            fragmentBindings: substrate.map { [.texture(0): .texture($0.height), .buffer(2): $0.page] } ?? [:], sharedBindings: [.buffer(0): paths, .buffer(1): vertices])
+            fragmentBindings: [.texture(0): .texture(heights), .buffer(2): media, .buffer(3): .value(page)], sharedBindings: [.buffer(0): paths, .buffer(1): vertices])
         return .render(descriptor: descriptor, label: "Strokes") { draw }
     }
 }

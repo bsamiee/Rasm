@@ -5,7 +5,8 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/signed_distance.h"
-#include "pigment.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/vector/media.h"
 #include "visualization.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -56,8 +57,9 @@ struct Stroke_coverage {
     const Stroke_coverage held,
     const device shader_stroke_track* const tracks [[buffer(0)]],
     const device shader_stroke_vertex* const vertices [[buffer(1)]],
-    const metal::texture2d<float> height [[texture(0), function_constant(has_dry_substrate)]],
-    constant shader_dry_substrate& substrate [[buffer(2), function_constant(has_dry_substrate)]]) -> Stroke_coverage {
+    const device vector_medium* const media [[buffer(2)]],
+    constant vector_page& page [[buffer(3)]],
+    const metal::texture2d<float> heights [[texture(0)]]) -> Stroke_coverage {
     const device shader_stroke_track& track = tracks[input.track];
     const float2 at = input.position.xy;
     const auto accumulated = [&] {
@@ -66,8 +68,24 @@ struct Stroke_coverage {
         const float2 reached = metal::mix(input.start.zw, input.end.zw, share);
         const float area = Shape_contour::of(capsule(input.start.xy, input.end.xy, input.start.z, input.end.z), at).area();
         const auto pigmented = [&] {
-            const Dry_page page{track.medium, has_dry_substrate ? shader_dry_substrate(substrate) : shader_dry_substrate{}, has_dry_substrate ? height : metal::texture2d<float>()};
-            return area * page.deposit(at, track.tilt, reached.x / track.pressure_radius);
+            const vector_page sheet = page;
+            const vector_medium medium = media[input.track];
+            const float2 heading = safe_normalize(chord);
+            const float whole = track.progress * vertices[track.vertices.y - 1U].along;
+            const float3 reach = sheet.unit * float3(reached.y, whole - reached.y, reached.x);
+            const Pen_place pen{
+                {sheet.unit * at, metal::float2x2(sheet.unit)},
+                reach.x,
+                reach.y,
+                sheet.unit * wedge(heading, at - input.start.xy),
+                reach.z,
+                metal::any(heading != 0.0F) ? metal::precise::atan2(heading.y, heading.x) : 0.0F,
+                reached.x / track.pressure_radius,
+                track.tilt,
+                medium.speed
+            };
+            const Page_place flat = sheet.at(float3(at, 0.0F), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F));
+            return area * medium.hidden(medium.laid(sheet, pen, flat, input.track, heights));
         };
         const auto pulsed = [&] {
             const float2 heading = metal::abs(safe_normalize(chord));

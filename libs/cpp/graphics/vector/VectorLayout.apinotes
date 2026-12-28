@@ -9,6 +9,7 @@ Tags:
     - { Name: vector_paint_kind, EnumKind: CFClosedEnum }
     - { Name: vector_interpolation, EnumKind: CFClosedEnum }
     - { Name: vector_resolve_kind, EnumKind: CFClosedEnum }
+    - { Name: vector_page_space, EnumKind: CFClosedEnum }
 Enumerators:
     - { Name: vector_none, SwiftName: vector_shape.absentIndex }
     - { Name: vector_pixel_steps, SwiftName: vector_view.pixelSteps }
