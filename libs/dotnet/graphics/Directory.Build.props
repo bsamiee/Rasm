@@ -21,6 +21,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Material Interface">
-        <MaterialInterface Include="$(NativeSources)materials/bake.h;$(NativeSources)materials/comparison.h;$(NativeSources)materials/design.h;$(NativeSources)materials/interface.h;$(NativeSources)materials/library.h;$(NativeSources)materials/materials.h;$(NativeSources)materials/sampler.h;$(NativeSources)materials/scene.h;$(NativeSources)materials/search.h;$(NativeSources)materials/spacings.h" />
+        <MaterialInterface Include="$(NativeSources)materials/bake.h;$(NativeSources)materials/comparison.h;$(NativeSources)materials/design.h;$(NativeSources)materials/interface.h;$(NativeSources)materials/library.h;$(NativeSources)materials/materials.h;$(NativeSources)materials/sampler.h;$(NativeSources)materials/scene.h;$(NativeSources)materials/search.h;$(NativeSources)materials/spacings.h;$(NativeSources)materials/unit_lists.h" />
     </ItemGroup>
 </Project>

@@ -114,7 +114,7 @@ public sealed class MaterialProgramTests : IDisposable {
         using TextureLease target = await Target(s_panel.Extent, lanes: 4).RunAsync(token);
         MaterialWindow window = new() { Planes = [new(target.Texture, MaterialPlane.Every(material_property.conductor))] };
         Vector4[] cleared = GC.AllocateArray<Vector4>(s_panel.Extent.Width * s_panel.Extent.Height, pinned: true);
-        await Expect.FailReasonAsync(Encoded(raster, window), MetalReason.Invalid);
+        await Expect.FailReasonAsync(Encoded(raster, window), MetalReason.Unsupported);
         await raster.Write(window).RunAsync(token);
         target.Texture.ReplaceRegion(MTLRegion.Create2D(0, 0, s_panel.Extent.Width, s_panel.Extent.Height), 0,
             Marshal.UnsafeAddrOfPinnedArrayElement(cleared, 0), (nuint)(s_panel.Extent.Width * Marshal.SizeOf<Vector4>()));

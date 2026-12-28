@@ -110,6 +110,9 @@ public sealed unsafe class MaterialProgram : IDisposable {
     [Description("Plans a domain and forms nothing yet. Memory is a share of what is free, a quarter where it is 0")]
     public IO<MaterialRaster> Raster(MaterialDomain domain, float memory = 0f, GpuPace? pace = null) => MaterialRaster.Of(this, domain, memory, pace ?? GpuPace.Shared);
 
+    [Description("The regular patterns its design lays, and the tiles on which they close")]
+    public IO<MaterialSpacings> Spacings => MaterialSpacings.Of(this);
+
     [Description("Forms properties of a domain into memory at once, all stored ones where none is named")]
     public IO<MaterialMaps> Bake(MaterialDomain domain, Seq<material_property> properties = default, Option<IProgress<double>> progress = default)
         => (from raster in use(Raster(domain))

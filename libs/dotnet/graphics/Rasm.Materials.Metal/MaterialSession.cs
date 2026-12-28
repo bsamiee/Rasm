@@ -18,6 +18,9 @@ internal sealed unsafe class MaterialSession : IDisposable {
 
     internal delegate (material_status Status, T Value) WatchedCall<T>(nint address, uint* cancelled, double* share, material_error** error);
 
+    internal delegate (material_status Status, T Value) SecondCall<T>(
+        nint address, material_program* second, material_instance* instance, uint* cancelled, double* share, material_error** error);
+
     private delegate T InstanceCall<T>(material_program* program, material_instance* instance);
 
     private readonly AsyncSemaphore _turn = new(1);
@@ -74,13 +77,21 @@ internal sealed unsafe class MaterialSession : IDisposable {
     internal Fin<Unit> Called(SessionCall call, object subject) => _native.Retained(address => Library.Called((_, error) => (call(address, error), unit), subject));
 
     internal IO<T> Watched<T>(
-        WatchedCall<T> call, object subject, Option<IProgress<double>> progress = default, Seq<TextureLease> targets = default)
+        WatchedCall<T> call, object subject, Option<IProgress<double>> progress = default, Seq<TextureLease> targets = default, Option<MaterialProgram> second = default)
         => MaterialLibrary.Apart(env => {
             using CancellationTokenSource either = CancellationTokenSource.CreateLinkedTokenSource(env.Token, _dropped);
             return NativeCall.Watched(either.Token, progress.ValueUnsafe(), (cancelled, share) =>
                 _native.Retained(address => Library.Called((_, error) => call(address, cancelled, share, error), subject)));
         }).Catch(static error => error.HasReason(MetalReason.Stalled), error => IO.lift(() =>
-            (Program.Pictures.Detached(), targets.Iter(static lease => ignore(lease.Detached())))).Bind(_ => IO.fail<T>(error)));
+            (Program.Cons(second.ToSeq()).Iter(static held => held.Pictures.Detached()), targets.Iter(static lease => ignore(lease.Detached())))).Bind(_ => IO.fail<T>(error)));
+
+    [Description("Compiles another design for one call beside the one that is formed, which stays")]
+    internal IO<T> Beside<T>(MaterialDesign other, SecondCall<T> call, Seq<TextureLease> targets)
+        => (from second in use(IO.lift(() => Program).Bind(shown => shown.With(other)))
+            from design in IO.lift(other.Bound)
+            from value in Watched((address, cancelled, share, error) => Instanced(second, design, Instance, (program, instance) =>
+                call(address, program, instance, cancelled, share, error)), nameof(MaterialDesign), None, targets, second)
+            select value).Bracket();
 
     // --- [EDITING]
 
