@@ -129,15 +129,22 @@ internal import SwiftUI
 }
 
 extension Scatter? {
-    internal func arguments(
-        at time: Double, over extent: SIMD2<Float>, reading content: FieldPicture? = nil, stream: String, on device: any MTLDevice,
-        made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
-    ) throws(RenderingError) -> [Pass.Argument] {
+    internal func lowered(
+        at time: Double, over extent: SIMD2<Float>, reading content: FieldPicture?, stream: String, on device: any MTLDevice, made: (any PictureSource) throws(RenderingError) -> any MTLTexture
+    ) throws(RenderingError) -> (LoweredRecord, [any MTLTexture]) {
         let stated = AuthoredRecord(map { starts in starts.record(at: time, stream: stream) } ?? shading_scatter_settings(), map { starts in starts.members(at: \.self) } ?? [])
         let conditions = FieldConditions(extent: extent, time: time, content: content)
         let lowered = try stated.lowered(under: conditions)
         try RenderingError.require(!lowered.readsContent, .requiredInput)
         let pictures = try lowered.pictures.map { picture throws(RenderingError) in try picture.texture(on: device, made: made) }
+        return (lowered, pictures)
+    }
+
+    internal func arguments(
+        at time: Double, over extent: SIMD2<Float>, reading content: FieldPicture? = nil, stream: String, on device: any MTLDevice,
+        made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
+    ) throws(RenderingError) -> [Pass.Argument] {
+        let (lowered, pictures) = try self.lowered(at: time, over: extent, reading: content, stream: stream, on: device, made: made)
         let chain = lowered.chain.isEmpty ? Data(count: RecordArena.alignment) : lowered.chain
         let usages = pictures.map { picture in PassResourceUsage(resource: picture, access: .read(stages: .dispatch)) }
         return [.bytes(Array(lowered.bytes)), .bytes(Array(chain + RecordRows(pictures.map(\.gpuResourceID)).bytes), accesses: usages), .value(extent)]

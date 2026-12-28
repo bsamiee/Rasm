@@ -1,6 +1,13 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
+#ifndef __METAL_VERSION__
+#include <stddef.h>
+
+#include "data/parameters/vectors.h"
+#include "graphics/scheduling/plan.h"
+#include "graphics/shading/fields/scatter.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,13 +24,44 @@ typedef struct SUBJECT(motion) effect_trails {
     float straying PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "Square radians its heading strays by at random in a second") USUAL(0.0F, 5.0F);
 } effect_trails;
 
-typedef struct effect_trails_step {
+typedef struct SUBJECT(motion) effect_trails_step {
     effect_trails trails;
-    float scale MEANING("Cells one length of the trails takes");
-    float interval MEANING("Seconds of the step");
+    float scale PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Cells one length of the trails takes");
+    float interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Seconds of the step");
     uint32_t seed;
     uint32_t index MEANING("Number of the step, for draws of its own");
+    uint32_t count PARAMETER(parameter_unit_one, 1U, UINT32_MAX, "Number of agents");
 } effect_trails_step;
 
 static_assert(sizeof(effect_trails) == 40U && alignof(effect_trails) == 4U);
-static_assert(sizeof(effect_trails_step) == 56U && __builtin_offsetof(effect_trails_step, scale) == 40U);
+static_assert(sizeof(effect_trails_step) == 60U && __builtin_offsetof(effect_trails_step, scale) == 40U);
+
+#ifndef __METAL_VERSION__
+
+typedef enum __attribute__((enum_extensibility(open))) effect_trails_role : uint32_t {
+    effect_trails_role_density MEANING("Trail left in each cell, kept from step to step"),
+    effect_trails_role_agents MEANING("Position in cells, heading in radians and weight of each agent as four floats, kept with the trail"),
+    effect_trails_role_food MEANING("Optional field that draws the agents, over the same periodic domain"),
+    effect_trails_role_followed MEANING("First picture read by the starting fields, the others in chain order")
+} effect_trails_role;
+
+typedef struct effect_trails_scene {
+    effect_trails_step step;
+    packed_float2 span MEANING("Width and height in points for the fields that place the agents");
+    shading_scatter_settings starts MEANING("Clusters of agents at the start, zero levels for a uniform draw");
+    const void* _Nullable fields MEANING("Field chain followed by the starting clusters");
+} effect_trails_scene;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+[[gnu::nothrow]] MEANING("Seed the agents on an empty trail or advance both by one step. Returns the bytes of scheduling_plan, 0 on refusal") size_t effect_trails_plan(
+    const effect_trails_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

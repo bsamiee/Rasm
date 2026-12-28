@@ -7,17 +7,12 @@ internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import ParametersLayout
 public import Rendering
+internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @DefaultedCodable @MemberwiseInit(.public) public struct TrailAgents: SurfaceEffect, ComputeEffect, FieldSource, Simulated {
     public enum Reading: String, Codable, Hashable, Sendable { case density }
-
-    private struct State: Sendable {
-        let agents: any MTLBuffer
-        let deposits: any MTLBuffer
-        let trails: [any MTLTexture]
-    }
 
     @Init(label: "_") public var trails: effect_trails = .slime
     public var span: EffectLength = .share(1)
@@ -56,44 +51,39 @@ public import Rendering
 
     public func field(_: Reading, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Field {
         let grid = try SimulationSpace(cells: cells, across: .periodic, down: .periodic).grid(in: frame)
-        let (width, height, device, extent) = (grid.cells.x, grid.cells.y, graph.commandQueue.device, frame.bounds.size.extent)
-        let limit = min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride)
-        try RenderingError.require((1...limit).contains(count), .capacity(count, limit: limit))
+        let (size, extent) = (SIMD2(grid.cells.x, grid.cells.y), frame.bounds.size.extent)
+        let scale = frame.points(span) * Double(size.min()) / Double(extent.min())
         let content = try textures.content(for: [food] + (starts?.followed ?? []), in: frame, into: &graph)
+        func plan(_ step: SimulationStep, on stream: Pass.Plan.Stream, reading: [effect_trails_role: Pass.Plan.Resource] = [:], from starts: LoweredRecord? = nil) -> Pass.Plan {
+            let walk = effect_trails_step(
+                trails: trails.held, scale: Float(scale), interval: Float(step.seconds), seed: seed, index: UInt32(truncatingIfNeeded: step.index), count: UInt32(exactly: count) ?? 0)
+            return Pass.Plan(size: size, reading: reading, stream: stream, step: step.index, library: .bundle(EffectLibrary.bundle)) { request, storage, bytes, refusal in
+                let sites = starts.map { starts in unsafe starts.bytes.withUnsafeBytes { data in unsafe data.loadUnaligned(as: shading_scatter_settings.self) } } ?? shading_scatter_settings()
+                return unsafe (starts?.chain ?? Data()).withUnsafeBytes { chain in
+                    var scene = unsafe effect_trails_scene(step: walk, span: extent, starts: sites, fields: chain.isEmpty ? nil : chain.baseAddress)
+                    return unsafe effect_trails_plan(&scene, request, storage, bytes, refusal)
+                }
+            }
+        }
         let grown = try textures.session.solver(Self.self, as: id, of: with { agents in agents.color = .theme(\.accent) }, in: graph).evolve(
-            Self.self, for: (count, seed, starts), over: [width, height], clock: clock, to: frame.context.time, into: &graph,
-            make: { allocator throws(RenderingError) in
-                State(
-                    agents: try allocator.buffer(of: SIMD4<Float>.self, count: count, label: "Trails.Agents"),
-                    deposits: try allocator.buffer(of: UInt32.self, count: width * height, label: "Trails.Deposits"),
-                    trails: try (0..<2).map { _ throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.History") })
-            },
-            step: { state, step, graph throws(RenderingError) in
-                let trod = step.states(in: state.trails)
-                let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
+            Self.self, for: (count, seed, starts), over: [size.x, size.y], clock: clock, to: frame.context.time, into: &graph,
+            make: { allocator throws(RenderingError) in try allocator.stream { stream in plan(.first, on: stream) } },
+            step: { stream, step, graph throws(RenderingError) in
                 switch step.index {
                 case 0:
-                    let births = try starts.arguments(at: frame.context.looped(step).time, over: extent, reading: content, stream: "trail-agents", on: device) { made throws(RenderingError) in
-                        try graph.standing(for: made, in: textures, of: frame.at(step.time))
+                    let (sites, pictures) = try starts.lowered(at: frame.context.looped(step).time, over: extent, reading: content, stream: "trail-agents", on: graph.commandQueue.device) {
+                        made throws(RenderingError) in try graph.standing(for: made, in: textures, of: frame.at(step.time))
                     }
-                    let buffers: [Pass.Argument] = [.buffer(state.agents), .value(seed)] + births
-                    let cleared = try Pass.fields([FieldTarget(.value(0), into: trod.after)], over: FieldBox(SIMD2(1, 1))).passes
-                    return cleared + [EffectLibrary.pass("effect_trails_seed", textures: [trod.after], buffers: buffers, grid: points)]
+                    return [.plan(plan(step, on: stream, reading: try effect_trails_role.followed.resources(following: pictures), from: sites))]
                 default:
                     let fed = try food.map { food throws(RenderingError) in
-                        let fed = try graph.effectTexture(like: trod.after, format: .r16Float, label: "Trails.Food")
+                        let fed = try graph.effectTexture(like: textures.destination, size: size, format: .r16Float, label: "Trails.Food")
                         try graph.write([FieldTarget(food, into: fed)], over: FieldBox(extent), at: step, showing: content, of: textures, in: frame)
                         return fed
                     }
-                    let scale = frame.points(span) * Double(min(width, height)) / Double(extent.min())
-                    let walk = effect_trails_step(trails: trails.held, scale: Float(scale), interval: Float(step.seconds), seed: seed, index: UInt32(truncatingIfNeeded: step.index))
-                    return [
-                        Pass.fill(state.deposits, range: 0..<state.deposits.length, value: 0),
-                        EffectLibrary.pass("effect_trails_walk", textures: [trod.before, fed], buffers: [.buffer(state.agents), .buffer(state.deposits), .value(walk)], grid: points),
-                        EffectLibrary.pass("effect_trails_spread", textures: [trod.after, trod.before], buffers: [.buffer(state.deposits), .value(walk)])
-                    ]
+                    return [.plan(plan(step, on: stream, reading: fed.map { fed in [effect_trails_role.food: .texture(fed)] } ?? [:]))]
                 }
             })
-        return grid.field(of: grown.last.states(in: grown.state.trails), share: grown.share, lanes: 0..<1, unit: parameter_unit_one)
+        return grid.field(of: try grown.state.textures(of: effect_trails_role.density, at: grown.last), share: grown.share, lanes: 0..<1, unit: parameter_unit_one)
     }
 }

@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
@@ -16,17 +17,15 @@ static inline auto limit_speed(const float2 v, const float limit) -> float2 { re
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void effect_poured_seed(device float4* const points [[buffer(0)]], constant effect_poured_step& step [[buffer(1)]], const uint index [[thread_position_in_grid]]) {
+[[kernel]] void effect_poured_seed(device float4* const points [[buffer(0)]], constant effect_poured_step& step [[buffer(1)]]) {
+    const uint index = grid_index().x;
     const float4 spawn(step.spawn);
     points[index] = float4(spawn.xy + unit_draws(index, step.seed).xy * spawn.zw, 0.0F, 0.0F);
 }
 
-[[kernel]] void effect_poured_scatter(const device float4* const points [[buffer(0)]],
-    device metal::atomic_int* const grid [[buffer(1)]],
-    constant effect_poured_step& step [[buffer(2)]],
-    const uint index [[thread_position_in_grid]]) {
+[[kernel]] void effect_poured_scatter(device metal::atomic_int* const grid [[buffer(0)]], const device float4* const points [[buffer(1)]], constant effect_poured_step& step [[buffer(2)]]) {
     const uint2 size(step.cells[0], step.cells[1]);
-    const float4 point = points[index];
+    const float4 point = points[grid_index().x];
     const float2 sample = metal::clamp((point.xy - step.interval * point.zw) / step.cell - 0.5F, 0.0F, float2(size.x - 1U, size.y - 1U));
     const uint2 first = uint2(sample);
     const float2 fraction = sample - float2(first);
@@ -43,10 +42,9 @@ static inline auto limit_speed(const float2 v, const float limit) -> float2 { re
     each(Steps<4U>(), deposit);
 }
 
-[[kernel]] void effect_poured_density(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const device packed_int3* const grid [[buffer(0)]],
-    constant effect_poured_step& step [[buffer(1)]],
-    const uint2 gid [[thread_position_in_grid]]) {
+[[kernel]] void effect_poured_density(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], const device packed_int3* const grid [[buffer(0)]], constant effect_poured_step& step [[buffer(1)]]) {
+    const uint2 gid = grid_position();
     const int3 cell(grid[gid.y * output.get_width() + gid.x]);
     const float mass = float(cell.x) / float(effect_poured_mass);
     const float2 velocity = float2(cell.yz) * (step.liquid.fastest / float(metal::max(1, cell.x)));
@@ -54,24 +52,25 @@ static inline auto limit_speed(const float2 v, const float limit) -> float2 { re
 }
 
 [[kernel]] void effect_poured_move(device float4* const points [[buffer(0)]],
-    constant effect_poured_step& step [[buffer(1)]],
+    const device float4* const previous [[buffer(1)]],
+    constant effect_poured_step& step [[buffer(2)]],
     metal::texture2d<float, metal::access::sample> grid [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> container [[texture(1)]],
-    const uint index [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::sample> container [[texture(1)]]) {
     constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
     const effect_poured liquid = step.liquid;
-    const float4 point = points[index];
+    const uint index = grid_index().x;
+    const float4 point = previous[index];
     const float2 p = point.xy;
     const float2 cell = p / step.cell;
     const float2 pressure = central_difference([&](const float2 at) { return grid.sample(linear, at).a; }, cell, 1.0F);
     const float2 fluid = grid.sample(linear, cell).xy;
     const float2 velocity = limit_speed(metal::mix(point.zw, fluid, liquid.viscosity) + step.interval * (float2(liquid.gravity) - pressure * liquid.pressure / (2.0F * step.cell)), liquid.fastest);
     const float2 proposed = p + step.interval * velocity;
-    const float2 texels(container.get_width(), container.get_height());
+    const float2 texels(step.extent);
     const float side = metal::min(texels.x, texels.y);
     const float2 farthest = (texels - 0.5F) / side;
     const float2 clipped = metal::clamp(proposed, 0.5F / side, farthest);
-    const float clearance = container.sample(linear, clipped * side).r;
+    const float clearance = metal::is_null_texture(container) ? 0.0F : container.sample(linear, clipped * side).r;
     const auto collided = [&] {
         const float2 gradient = safe_normalize(central_difference([&](const float2 at) { return container.sample(linear, at).r; }, clipped * side, 1.0F));
         const float2 resolved = metal::clamp(clipped - clearance * gradient, 0.5F / side, farthest);
@@ -80,10 +79,9 @@ static inline auto limit_speed(const float2 v, const float limit) -> float2 { re
     points[index] = clearance > 0.0F ? collided() : float4(clipped, metal::select(velocity, -liquid.restitution * velocity, (proposed - clipped) * velocity > 0.0F));
 }
 
-[[kernel]] void effect_poured_outline(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::sample> density [[texture(1)]],
-    constant effect_poured_step& step [[buffer(0)]],
-    const uint2 gid [[thread_position_in_grid]]) {
+[[kernel]] void effect_poured_outline(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal::texture2d<float, metal::access::sample> density [[texture(1)]], constant effect_poured_step& step [[buffer(0)]]) {
+    const uint2 gid = grid_position();
     constexpr float farthest = 4.0F;
     const float cell = step.cell * float(metal::min(output.get_width(), output.get_height()));
     const float onset = step.liquid.onset * step.liquid.rest;
