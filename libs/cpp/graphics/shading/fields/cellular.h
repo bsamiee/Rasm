@@ -814,6 +814,13 @@ struct Cellular {
 };
 
 template <int N>
+struct Crack {
+    Dual<N> border;
+    uint identity;
+    uint generation;
+};
+
+template <int N>
 struct Walled_cell {
     Dual<N> face MEANING("Distance to the face of the nearest wall over the spacing, below 0 inside it. Past half the width of the wall it can step");
     Dual<N> covered MEANING("Share of the pixel in walls");
@@ -1003,6 +1010,18 @@ static inline auto integrate_cells(const Cellular<Euclidean_norm, Place<3, 2, tr
         return finish(mean, scale);
     };
     return metal::length(cells.other.from) < radius + diameter.value ? filtered() : finish(center, Dual<2>(1.0F));
+}
+
+template <typename Norm, uint Ranked, typename At>
+static inline auto cracked(const Cells<Norm, Ranked> cells, const At at, const uint generations, const float ratio) -> Crack<At::variables> {
+    constexpr uint most = 8U;
+    return fold(Steps<most>(generations), Crack<At::variables>{INFINITY, 0U, 0U}, [&](const uint generation, const Crack<At::variables> held) {
+        const float frequency = metal::powr(ratio, -float(generation));
+        const auto found = cells.nearest()(at.scaled(frequency).branched(held.identity));
+        const auto gap = found.border() * (1.0F / frequency);
+        const bool nearer = gap.value < held.border.value;
+        return Crack<At::variables>{nearer ? gap : held.border, found.identity(), nearer ? generation : held.generation};
+    });
 }
 
 MEANING("Cells with walls that have a body. Each further set stands in the walls of the one before, its cells smaller by the ratio") template <uint Ranked, typename At>
