@@ -5,6 +5,7 @@ using Grasshopper2.Data.Meta;
 using Grasshopper2.Extensions;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.Types.Assistant;
+using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.Traversals;

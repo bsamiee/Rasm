@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Linq.Expressions;
 using System.Numerics.Tensors;
 using System.Reflection;
@@ -359,7 +358,7 @@ public sealed class DocumentEdit {
                : Recorded(actions, () => parameter.PersistentDataWeak = data, new PersistentDataAction(parameter, gesture))
            select parameter.ParentObject is IDeclaredHost host ? host.Host.Assigned(actions) : unit;
 
-    [Description("Puts the number of a slider back through its grip. The grip keeps the number and writes the data, so data alone would leave the grip behind")]
+    [System.ComponentModel.Description("Puts the number of a slider back through its grip. The grip keeps the number and writes the data, so data alone would leave the grip behind")]
     private static Fin<Unit> Slid(NumberSliderObject slider, ITree data, Guid gesture, ActionList actions)
         => from pear in Conversions.Required(data.LeafCount is 1 ? data.Pears[0] : null, subject: slider.InstanceId)
            from number in pear.Converted<double>(slider.InstanceId)
