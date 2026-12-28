@@ -8,28 +8,29 @@
             {
                 "stage": "material_mounting",
                 "base": "blistered",
-                "thickness": 0.00032,
+                "thickness": 0.00013,
                 "with": [
                     { "stage": "material_units", "base": "wallpaper", "cut": [0, 0, 0], "joint": [0, 0], "size": [0.5, 20], "origin": [-0.125, -0.31] },
-                    { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.178, 0.143, 0.109], "grade": { "formation": 0.098, "floc": 0.0085 }, "mottle": 0.08 } },
-                    { "stage": "material_tearing", "base": "torn_along_grain", "share": 0.088, "depth": 0.86, "sizes": { "least": 0.0002812, "most": 0.036, "exponent": 1.48, "reach": 0.108, "contrast": 0.82, "bare": 0.22 } }
+                    { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.191, 0.162, 0.139], "grade": { "formation": 0.098, "floc": 0.0085 }, "mottle": 0.128 } },
+                    { "stage": "material_tearing", "base": "torn_along_grain", "share": 0.0007, "depth": 0.34, "sizes": { "least": 0.002, "most": 0.062, "exponent": 0.9, "reach": 0.31, "contrast": 0.28, "bare": 0.6 }, "fingering": 1.55, "bevel": 0.0018, "lift": 0.00012 }
                 ]
             },
             {
                 "stage": "material_stain",
                 "base": "rained",
                 "strength": {
-                    "field": { "stage": "field_noise", "wavelength": [0.027, 0.31, 0], "seed": 72, "octaves": { "detail": 3, "roughness": 0.55, "lacunarity": 2 } },
+                    "field": { "stage": "field_noise", "wavelength": [0.023, 0.39, 0], "seed": 46, "octaves": { "detail": 5, "roughness": 0.68, "lacunarity": 2 } },
                     "knots": [
-                        [-0.74, 0.025],
-                        [0.87, 0.29]
+                        [-1.5, 0.002],
+                        [1.5, 0.199]
                     ],
                     "blend": "smooth"
                 },
-                "spacing": 0.027,
-                "raggedness": 0.46,
-                "color": [0.102, 0.06, 0.043],
-                "sizes": { "least": 0.0001094, "most": 0.014, "exponent": 1.14, "reach": 0.042, "contrast": 0.69, "bare": 0.14 }
+                "spacing": 0.056,
+                "raggedness": 0.26,
+                "color": [0.145, 0.096, 0.069],
+                "sizes": { "least": 0.0003, "most": 0.027, "exponent": 1.38, "reach": 0.275, "contrast": 0.31, "bare": 0.024 },
+                "tide": 0.07
             }
         ]
     },
