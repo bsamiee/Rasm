@@ -18,7 +18,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.operators.jobs import JOBS
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult, Report
 from rasm.addons.registration.declarations import Declarations, Keyed
-from rasm.addons.settings.definitions import hosted_annotations, property_definitions, PropertyCallbacks, scoped_form, with_callbacks
+from rasm.addons.settings.definitions import property_definitions, PropertyCallbacks, scoped_form
 from rasm.datablocks.errors import BlenderReason, report
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.values import Value
@@ -68,7 +68,7 @@ class Options[T: bpy.types.PropertyGroup](TypedDict, total=False):
     label: str
     description: str
     condition: Condition | None
-    callbacks: Callable[[Addon], Mapping[str, PropertyCallbacks[T]]] | None
+    callbacks: Mapping[str, PropertyCallbacks[T]] | Callable[[Addon], Mapping[str, PropertyCallbacks[T]]]
     icon: "rna_enums.IconItems | None"
     options: frozenset["rna_enums.OperatorTypeFlagItems"]
     undo_group: str | None
@@ -132,7 +132,8 @@ class OperatorType(Keyed, frozen=True, kw_only=True):
 class Operator[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](OperatorType, frozen=True, kw_only=True):
     """Operator running a function over an optional form of settings.
 
-    The function's name is the key and the first paragraph of its docstring the tooltip, unless stated. `seed` fills settings nobody set when it opens.
+    The function's name is the key and the first paragraph of its docstring the tooltip, unless stated. `callbacks` gives named settings their items, search or update.
+    `seed` fills settings nobody set when it opens.
     A function with nothing to report returns `None`, and the operator has finished. Two functions under one key are refused.
 
     A function that yields the share done runs in steps. A press takes the first one and goes on over the main loop, so everything the
@@ -141,7 +142,7 @@ class Operator[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](OperatorTyp
 
     run: Run[T]
     form: type[T] | None = None
-    callbacks: Callable[[Addon], Mapping[str, PropertyCallbacks[T]]] | None = None
+    callbacks: Mapping[str, PropertyCallbacks[T]] | Callable[[Addon], Mapping[str, PropertyCallbacks[T]]] = MappingProxyType({})
     invoke: Invoke[T] | Callable[[Addon], Invoke[T]] | None = None
     seed: Callable[[T, bpy.types.Event, Addon], Mapping[str, Value]] | None = None
     draw: Draw[T] | None = None
@@ -201,9 +202,8 @@ class Operator[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](OperatorTyp
         groups: tuple[type[bpy.types.PropertyGroup], ...] = ()
         annotations: dict[str, bpy.props._PropertyDeferred] = {}
         if self.form is not None:
-            stated = with_callbacks(self.form, **self.callbacks(addon)) if self.callbacks is not None else self.form
-            scoped, derived = scoped_form(addon, stated, MappingProxyType({}), scope=f"op_{self.key}")
-            groups, annotations = scoped[:-1], hosted_annotations(derived)
+            scoped, derived = scoped_form(addon, self.form, self.callbacks(addon) if callable(self.callbacks) else self.callbacks, scope=f"op_{self.key}")
+            groups, annotations = scoped[:-1], property_definitions(derived)
         base: type[bpy.types.Operator] = type(
             name,
             (bpy.types.Operator,),

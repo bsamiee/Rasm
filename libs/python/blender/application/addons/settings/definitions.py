@@ -195,26 +195,6 @@ def _callback_needs_hosting(callback: object, name: str, /) -> TypeGuard[Callabl
             return callable(callback)
 
 
-def needs_hosting(form: type, /) -> bool:
-    """Whether a class already exposes the property definitions and callbacks Blender can register directly."""
-    declared = vars(form).get("__annotations__", {})
-    return any(
-        declared.get(name) is not definition or any(_callback_needs_hosting(callback, keyword) for keyword, callback in definition.keywords.items())
-        for name, definition in property_definitions(form).items()
-    )
-
-
-def hosted_annotations(form: type, /, *, remap: Mapping[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]] = MappingProxyType({})) -> dict[str, bpy.props._PropertyDeferred]:
-    """Returns fresh hosted property definitions for `form`, remapping pointer/collection targets without mutating `form.__annotations__`."""
-    return {name: hosted(definition, remap=remap) for name, definition in property_definitions(form).items()}
-
-
-def with_callbacks[T: BpyStruct](form: type[T], /, **callbacks: PropertyCallbacks | PropertyCallbacks[T]) -> type[T]:
-    """Return a form whose named properties take the callbacks, leaving the class it derives from as it was."""
-    held = property_definitions(form)
-    return annotated_subclass(form, form.__name__, {name: replaced_keywords(held[name], bound) for name, bound in callbacks.items()})
-
-
 def scoped_form[G: bpy.types.PropertyGroup](
     addon: Addon, form: type[G], callbacks: Mapping[str, PropertyCallbacks[Never]], update: Update | None = None, /, *, scope: str = ""
 ) -> tuple[tuple[type[bpy.types.PropertyGroup], ...], type[G]]:
@@ -257,4 +237,4 @@ def reconciling[T: bpy.types.ID](kind: type[T], write: Callable[[IdReference[T],
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PropertyCallbacks", "Update", "property_definitions", "reconciling", "redeclared", "with_callbacks"]
+__all__ = ["PropertyCallbacks", "Update", "property_definitions", "reconciling", "redeclared"]

@@ -18,8 +18,8 @@ from rasm.addons.addon import Addon
 from rasm.addons.gizmos import Gizmo, GizmoGroup
 from rasm.addons.icons import Icon
 from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.forms import properties
 from rasm.addons.layout.items import Content, Layout, separator
-from rasm.addons.layout.properties import properties
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Invoke, Operator

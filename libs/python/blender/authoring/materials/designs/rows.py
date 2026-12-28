@@ -13,8 +13,7 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Keymap
-from rasm.addons.layout.buttons import Button
-from rasm.addons.layout.progress import JobProgress
+from rasm.addons.layout.buttons import Button, JobProgress
 from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.files import OpenFiles, SaveFile

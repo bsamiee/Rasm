@@ -14,6 +14,7 @@ from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lifecycle.scheduler import CapturedContext
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
+from rasm.addons.screens.areas import AreaQuery
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.operators import call_operator
 from rasm.records.faults import Fault, Outcome, Reason
@@ -105,11 +106,8 @@ class Jobs:
                 call_operator(_ending_name(self.addon), {}, accept=frozenset())
                 if self.running is job:
                     self._queue.popleft().steps.close()
-        for window in bpy.context.window_manager.windows if bpy.context.window_manager is not None else ():
-            for area in window.screen.areas:
-                for region in area.regions:
-                    if region.type == "UI" or area.type == "PROPERTIES":
-                        region.tag_redraw()
+        AreaQuery().redraw(region="UI")
+        AreaQuery(space=bpy.types.SpaceProperties).redraw()
         return Ok(0.0 if self._queue else None)
 
     def close(self, *, edits: bool = False) -> None:

@@ -203,7 +203,7 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         owner: type[PropertyOwner],
         seed: Callable[[Addon], Outcome[Snapshot]] | None = None,
         update: Callable[[Addon], AbstractContextManager[Update]] | None = None,
-        callbacks: Callable[[Addon], Mapping[str, PropertyCallbacks[G]] | AbstractContextManager[Mapping[str, PropertyCallbacks[G]]]] | None = None,
+        callbacks: Mapping[str, PropertyCallbacks[G]] | Callable[[Addon], Mapping[str, PropertyCallbacks[G]] | AbstractContextManager[Mapping[str, PropertyCallbacks[G]]]] = MappingProxyType({}),
         text: bool = False,
     ) -> None:
         """Attach a form to its owner type under a key."""
@@ -213,7 +213,9 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         self.seed: Final = seed
         self.update: Final = update
         self.text: Final = text
-        self._callbacks: Final[Callable[[Addon], Mapping[str, PropertyCallbacks[Never]] | AbstractContextManager[Mapping[str, PropertyCallbacks[Never]]]] | None] = callbacks
+        self._callbacks: Final[Mapping[str, PropertyCallbacks[Never]] | Callable[[Addon], Mapping[str, PropertyCallbacks[Never]] | AbstractContextManager[Mapping[str, PropertyCallbacks[Never]]]]] = (
+            callbacks
+        )
 
     def bound(self, addon: Addon) -> Outcome[Attached[G]]:
         """Resolve the registered property and its form."""
@@ -248,15 +250,11 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
     def declarations(self, addon: Addon) -> Generator[Declarations]:
         """Register the form under the add-on's names and the property holding it, then seed the owners of each file."""
         with ExitStack() as stack:
-
-            def callbacks(build: Callable[[Addon], Mapping[str, PropertyCallbacks[Never]] | AbstractContextManager[Mapping[str, PropertyCallbacks[Never]]]]) -> Mapping[str, PropertyCallbacks[Never]]:
-                answer = build(addon)
-                return stack.enter_context(answer) if _is_scope(answer) else answer
-
+            callbacks = self._callbacks(addon) if callable(self._callbacks) else self._callbacks
             groups, form = scoped_form(
                 addon,
                 self.form,
-                callbacks(self._callbacks) if self._callbacks is not None else MappingProxyType({}),
+                stack.enter_context(callbacks) if _is_scope(callbacks) else callbacks,
                 stack.enter_context(self.update(addon)) if self.update is not None else None,
                 scope=f"{self.owner.__name__}_{self.key}",
             )

@@ -15,8 +15,8 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
 from rasm.addons.drawing.overlays import Overlay
+from rasm.addons.layout.forms import properties
 from rasm.addons.layout.items import Label, Layout
-from rasm.addons.layout.properties import properties
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.panels import Panel
 from rasm.addons.rectangles import Rect

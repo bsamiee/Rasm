@@ -14,9 +14,10 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.forms import properties
 from rasm.addons.layout.items import Layout, separator
 from rasm.addons.layout.presets import PresetList
-from rasm.addons.layout.properties import DataPath, properties, Property
+from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.layout.tables import Table, TableRow
 from rasm.addons.lists import UIList
 from rasm.addons.operators.calls import OperatorCall
@@ -25,7 +26,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.definitions import PropertyCallbacks, with_callbacks
+from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.scopes import Scenes, ViewLayers
@@ -345,7 +346,7 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Command that renders the active layer whole in one of the materials."""
         setups = {setup.ownership.key.upper(): setup for setup in self.materials}
         rows = ((key, label(setup.ownership.key), (inspect.getdoc(type(setup)) or "").partition("\n")[0].removesuffix(".")) for key, setup in setups.items())
-        return Operator.of(with_callbacks(Overriding, setup=PropertyCallbacks(items=enum_items(rows))))(partial(view_layer_override, setups))
+        return Operator.of(Overriding, callbacks={"setup": PropertyCallbacks(items=enum_items(rows))})(partial(view_layer_override, setups))
 
     def declarations(self, _addon: Addon, /) -> Declarations:
         """Registers the materials a layer can show and every command, whichever panels are placed."""

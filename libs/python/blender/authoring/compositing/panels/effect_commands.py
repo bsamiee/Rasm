@@ -25,7 +25,7 @@ from rasm.addons.operators.files import FileHandler, OpenFiles
 from rasm.addons.operators.operator import Call, Draw, Operator, OperatorType
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
-from rasm.addons.settings.definitions import PropertyCallbacks, with_callbacks
+from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.blend_files.assets.libraries import asset_libraries
 from rasm.blend_files.assets.publishing import AssetMetadata, publish_assets
 from rasm.compositing.color.working_space import unmanaged, WorkingSpace
@@ -139,8 +139,8 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def adding(self) -> Operator[Choice]:
         """Command that adds the chosen effect."""
-        form = with_callbacks(Choice, kind=PropertyCallbacks(items=enum_items((effect.kind, effect.title, effect.description) for effect in self.catalog.effects)))
-        return Operator.of(form)(self.add_effect)
+        items = enum_items((effect.kind, effect.title, effect.description) for effect in self.catalog.effects)
+        return Operator.of(Choice, callbacks={"kind": PropertyCallbacks(items=items)})(self.add_effect)
 
     @cached_property
     def opening(self) -> tuple[tuple[CompositorEffect, FromFile, Operator], ...]:

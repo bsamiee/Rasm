@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import datetime
 from functools import cached_property, partial
 from types import MappingProxyType
-from typing import Annotated
+from typing import Annotated, Unpack
 
 import bpy
 from expression import NOTHING, Ok, Option, Some
@@ -14,10 +14,11 @@ import msgspec
 import rna_prop_ui
 
 from rasm.addons.addon import Addon
+from rasm.addons.icons import Icon
 from rasm.addons.layout.buttons import Button
 from rasm.addons.layout.items import Content, drawing, Layout, separator
 from rasm.addons.layout.presets import PresetList, settings_command, step_buttons, StepForm
-from rasm.addons.layout.properties import DataPath, Property
+from rasm.addons.layout.properties import DataPath, NativeOptions, OwnerLookup, Property
 from rasm.addons.lists import UIList
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Draw, Operator
@@ -25,19 +26,28 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import DEFAULT_CONTEXT, Panel
 from rasm.addons.registration.declarations import Declaration, Declarations, declared_by
 from rasm.addons.settings.attachments import Attached, Attachment
-from rasm.addons.settings.definitions import property_definitions
+from rasm.addons.settings.definitions import group_target, property_definitions
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.ids.scopes import Scoped
 from rasm.datablocks.rna.structs import BpyStruct, context_member, path_from_context, property_at, rna_definition
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import PropertyOwner
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
-from rasm.records.fields import Identifier
 from rasm.records.history import Retention
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type HostReader = Callable[[bpy.types.Context, BpyStruct], Option[PropertyOwner]]
+
+
+class PropertyOptions(NativeOptions, total=False):
+    """Options `properties` gives every row."""
+
+    icon: Icon
+    scope: Scoped
+    text: str
+    text_ctxt: str
+    translate: bool
 
 
 class FieldForm(bpy.types.PropertyGroup):
@@ -131,7 +141,7 @@ class Form(msgspec.Struct, frozen=True, dict=True):
 
     def declarations(self, addon: Addon, /) -> Outcome[Declarations]:
         """Acquires what the controls reach."""
-        return self.attachment.bound(addon).map(lambda attached: declared_by(fields(attached.form, self.attachment.key, self.controls)))
+        return self.attachment.bound(addon).map(lambda attached: declared_by(properties(attached.form, controls=self.controls)))
 
     # --- [DRAWING]
 
@@ -139,7 +149,7 @@ class Form(msgspec.Struct, frozen=True, dict=True):
         """Resolves the form, its holder and its controls once."""
 
         def realized(attached: Attached[bpy.types.PropertyGroup], read: HostReader) -> Draw[BpyStruct]:
-            draw = drawing(addon, fields(attached.form, self.attachment.key, self.controls))
+            draw = drawing(addon, properties(attached.form, controls=self.controls))
             return lambda layout, context, data, held: seq.iter(lambda host: draw(layout, context, attached.struct(host), held))(read(context, data).to_list())
 
         return combined(self.attachment.bound(addon), self.host_reader(addon)).map(realized)
@@ -255,25 +265,37 @@ class Form(msgspec.Struct, frozen=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def fields(struct: type[BpyStruct], key: Identifier, controls: Mapping[str, Callable[[DataPath], Content]] = MappingProxyType({}), /) -> tuple[Content, ...]:
-    """Returns a control per visible property a class declares, nested groups as panels and collections as lists over a panel of the selected item."""
+def properties(
+    root: type[BpyStruct] | Attachment[bpy.types.PropertyGroup],
+    /,
+    *names: str,
+    owner: OwnerLookup | None = None,
+    controls: Mapping[str, Callable[[DataPath], Content]] = MappingProxyType({}),
+    **options: Unpack[PropertyOptions],
+) -> tuple[Content, ...]:
+    """Returns the control of each named property, of every visible one a form declares while none is named.
 
-    def field(name: str, definition: bpy.props._PropertyDeferred) -> tuple[Content, ...]:
-        path, nested, target = DataPath(struct, name), f"{key}_{name}", definition.keywords.get("type")
-        title, translation = str(definition.keywords.get("name", name)), str(definition.keywords.get("translation_context", DEFAULT_CONTEXT))
-        folded = partial(Panel, title=title, translation_context=translation, default_closed=True)
-        match definition.function:
-            case _ if name in controls:
-                return (controls[name](path),)
-            case bpy.props.PointerProperty if isinstance(target, type) and issubclass(target, bpy.types.PropertyGroup):
-                return (folded(key=nested, data=path, items=fields(target, nested, controls)),)
-            case bpy.props.CollectionProperty if isinstance(target, type) and issubclass(target, bpy.types.PropertyGroup):
-                listed, item = UIList(key=nested, collection=path), f"{nested}_item"
-                return (listed, folded(key=item, data=listed.selected, items=fields(target, item, controls)))
-            case _:
-                return (Property(path),)
+    A nested group is a panel, and a collection a list over a panel of its selected item. `controls` replaces the control of a property, and `owner` finds the form where neither the drawn data nor the context is one.
+    """
+    form = root if isinstance(root, type) else root.form
+    declared = property_definitions(form)
 
-    return tuple(item for name, definition in property_definitions(struct).items() if "HIDDEN" not in definition.keywords.get("options", ()) for item in field(name, definition))
+    def control(name: str) -> tuple[Content, ...]:
+        path, definition = DataPath(root, name, owner=owner), declared.get(name)
+        if name in controls:
+            return (controls[name](path),)
+        if definition is None or (target := group_target(definition)) is None:
+            return (Property(path, **options),)
+        nested, inner = f"{root.__name__.lower() if isinstance(root, type) else root.key}_{name}", properties(target, controls=controls)
+        title, context = str(definition.keywords.get("name", name)), str(definition.keywords.get("translation_context", DEFAULT_CONTEXT))
+        folded = partial(Panel, title=title, translation_context=context, items=inner, default_closed=True)
+        if definition.function is bpy.props.PointerProperty:
+            return (folded(key=nested, data=path),)
+        listed = UIList(key=nested, collection=path)
+        return listed, folded(key=f"{nested}_item", data=listed.selected)
+
+    visible = (name for name, definition in declared.items() if "HIDDEN" not in definition.keywords.get("options", ()))
+    return tuple(item for name in names or visible for item in control(name))
 
 
 def reset_group(group: bpy.types.PropertyGroup, /) -> bool:
@@ -313,4 +335,4 @@ def _moved(change: Option[object], /) -> OperatorResult:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Form", "custom_properties"]
+__all__ = ["Form", "custom_properties", "properties"]

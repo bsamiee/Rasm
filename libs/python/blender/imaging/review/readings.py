@@ -17,8 +17,8 @@ from rasm.addons.drawing.overlays import Overlay, RedrawTrigger
 from rasm.addons.drawing.shaders import Geometry
 from rasm.addons.drawing.textures import image_texture, TexelEncoding
 from rasm.addons.keymaps import Chord, Keymap
+from rasm.addons.layout.forms import properties
 from rasm.addons.layout.items import Label, Layout
-from rasm.addons.layout.properties import properties
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator

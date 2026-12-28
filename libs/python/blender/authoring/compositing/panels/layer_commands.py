@@ -14,7 +14,7 @@ from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.files import OpenFiles
 from rasm.addons.operators.operator import Call, Operator, OperatorType
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.addons.settings.definitions import PropertyCallbacks, with_callbacks
+from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.compositing.effects.catalog import SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect, Entry
 from rasm.compositing.effects.entries import Toward
@@ -354,7 +354,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 },
             )
 
-        effect = with_callbacks(LayerEffectChoice, kind=PropertyCallbacks(items=enum_items((held.kind, held.title, held.description) for held in self.accepted)))
+        effects = enum_items((held.kind, held.title, held.description) for held in self.accepted)
         suffixes = tuple(sorted({*bpy.path.__dict__["extensions_image"], *bpy.path.__dict__["extensions_movie"]}))
         made: tuple[OperatorType, ...] = (
             *(Operator(run=run) for run in (self.new_stack, self.duplicate_stack, self.remove_stack, self.edit_nested_stack, self.clear_layers, self.add_adjustment_layer)),
@@ -365,7 +365,7 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             Operator(form=NodeKind, run=self.add_node_layer, invoke=Popup.search()),
             Operator(run=self.add_media, invoke=OpenFiles(extensions=lambda _: suffixes)),
             *(Operator(form=LayerTarget, run=run) for run in (self.select_output, self.add_mask, self.edit_layer)),
-            Operator(form=effect, run=self.add_effect_to_layer),
+            Operator(form=LayerEffectChoice, run=self.add_effect_to_layer, callbacks={"kind": PropertyCallbacks(items=effects)}),
         )
         return {operator.key: operator for operator in made}
 

@@ -13,9 +13,10 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.forms import properties
 from rasm.addons.layout.items import Content, Layout
 from rasm.addons.layout.presets import PresetList
-from rasm.addons.layout.properties import DataPath, properties, Property
+from rasm.addons.layout.properties import DataPath, Property
 from rasm.addons.layout.tables import Table
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.lifecycle.resources import Resource

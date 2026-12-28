@@ -15,8 +15,9 @@ import msgspec.inspect
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.forms import properties
 from rasm.addons.layout.items import Content, Layout
-from rasm.addons.layout.properties import DataPath, properties, Property, value_cell
+from rasm.addons.layout.properties import DataPath, Property, value_cell
 from rasm.addons.lists import UIList
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.dialogs import Popup
@@ -26,7 +27,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
-from rasm.addons.settings.definitions import PropertyCallbacks, with_callbacks
+from rasm.addons.settings.definitions import PropertyCallbacks
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord
 from rasm.compositing.effects.entries import PlacedEffect, Toward
 from rasm.compositing.panels.effect_commands import EffectCommands, EffectForm
@@ -74,24 +75,24 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [COMMANDS]
 
-    @cached_property
-    def form(self) -> type[FieldEdit]:
-        """Field edit form, its choices the values the named field's type offers."""
-        return with_callbacks(FieldEdit, choice=PropertyCallbacks[FieldEdit](items=self.offered))
+    @property
+    def callbacks(self) -> Mapping[str, PropertyCallbacks[FieldEdit]]:
+        """Choices of a field edit, the values the named field's type offers."""
+        return {"choice": PropertyCallbacks[FieldEdit](items=self.offered)}
 
     @cached_property
     def choosing(self) -> Operator[FieldEdit]:
         """Command picking a field value through a search popup."""
-        return Operator(form=self.form, run=self.choose_field_value, invoke=Popup.search(), primary="choice")
+        return Operator(form=FieldEdit, callbacks=self.callbacks, run=self.choose_field_value, invoke=Popup.search(), primary="choice")
 
     @cached_property
     def toggling(self) -> Operator[FieldEdit]:
         """Command setting a flag field to the state its button seeds."""
-        return Operator(form=self.form, run=self.choose_field_value, key="toggle_field_value")
+        return Operator(form=FieldEdit, callbacks=self.callbacks, run=self.choose_field_value, key="toggle_field_value")
 
     def dialog_operator(self, run: Callable[[Call[FieldEdit]], Outcome[OperatorResult]], member: str, /) -> Operator[FieldEdit]:
         """Command entering one form member in a dialog."""
-        return Operator(form=self.form, run=run, invoke=Popup.dialog(), draw=lambda layout, _context, properties, _addon: layout.prop(properties, member))
+        return Operator(form=FieldEdit, callbacks=self.callbacks, run=run, invoke=Popup.dialog(), draw=lambda layout, _context, properties, _addon: layout.prop(properties, member))
 
     @cached_property
     def numbering(self) -> Operator[FieldEdit]:
@@ -106,7 +107,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def opening(self) -> Operator[FieldEdit]:
         """Command choosing a field file in the file browser."""
-        return Operator(form=self.form, run=self.open_field_file, invoke=OpenFiles(extensions=lambda _: ()))
+        return Operator(form=FieldEdit, callbacks=self.callbacks, run=self.open_field_file, invoke=OpenFiles(extensions=lambda _: ()))
 
     @cached_property
     def viewers(self) -> Viewers:
