@@ -389,8 +389,8 @@ auto Drainage::steepest_face(std::uint32_t body, std::uint32_t point, bool back)
 auto Drainage::steepest_side(std::uint32_t body, std::uint32_t point) const -> std::optional<Turn_at_point> {
     const auto& held = shape(body);
     const auto along = [&](std::uint32_t corner, std::uint32_t other, std::uint32_t side) {
-        const Eigen::Vector3f fall = held.points[point] - held.points[held.triangles[corner / 3U][other]];
-        return Turn_at_point{.corner = corner, .side = side, .slope = fall.stableNormalized().dot(courses[body].up)};
+        const Eigen::Vector3f descent = held.points[point] - held.points[held.triangles[corner / 3U][other]];
+        return Turn_at_point{.corner = corner, .side = side, .slope = descent.stableNormalized().dot(courses[body].up)};
     };
     const auto sides = held.fan(point)
                        | std::views::transform([&](std::uint32_t corner) {
@@ -945,8 +945,8 @@ auto Drainage::at(std::uint32_t body, std::uint32_t triangle, const Eigen::Vecto
         const float near = strip != absent ? std::max(0.0F, 1.0F - weights[(side + 2U) % 3U] * height / spacing) / spacing : 0.0F;
         const auto carried = [&] {
             const auto edge = edges.sides[triangle][side];
-            const Eigen::Vector3f fall = held.points[channel_end(body, edge, true)] - held.points[channel_end(body, edge, false)];
-            return Flow{.run = (near * runoff[first_slot[strip] + channel_slot(body, edge, places * weights)]) * fall.normalized(), .arriving = 0.0F};
+            const Eigen::Vector3f course = held.points[channel_end(body, edge, true)] - held.points[channel_end(body, edge, false)];
+            return Flow{.run = (near * runoff[first_slot[strip] + channel_slot(body, edge, places * weights)]) * course.normalized(), .arriving = 0.0F};
         };
         return near > 0.0F ? carried() : Flow{};
     };
