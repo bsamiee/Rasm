@@ -9,6 +9,7 @@
 
 static inline auto returned_light(const effect_sky_source body, const float3 sight, const float radius) -> float4 {
     constexpr float least_phase = 1.0e-3F;
+    constexpr float least_whole = 1.0e-5F;
     const float3 toward(body.direction);
     const float3 lit(body.lit);
     const metal::float3x3 frame = basis(toward, float3(body.north));
@@ -16,7 +17,7 @@ static inline auto returned_light(const effect_sky_source body, const float3 sig
     const float facing = metal::sqrt(metal::saturate(1.0F - metal::length_squared(across)));
     const float arriving = metal::max(metal::dot(frame[1] * across.x + frame[0] * across.y - toward * facing, lit), 0.0F);
     const float phase = metal::max(metal::acos(metal::clamp(-metal::dot(lit, toward), -1.0F, 1.0F)), least_phase);
-    const float whole = 1.0F + metal::sin(0.5F * phase) * metal::tan(0.5F * phase) * metal::log(metal::tan(0.25F * phase));
+    const float whole = metal::max(1.0F + metal::sin(0.5F * phase) * metal::tan(0.5F * phase) * metal::log(metal::tan(0.25F * phase)), least_whole);
     const auto pictured = [&] { return float4(shading_air_shares(packed_float3(bilinear(body.face, (0.5F + 0.5F * float2(across.x, -across.y)) * float2(texture_extent(body.face))).rgb))); };
     const float4 drawn = metal::is_null_texture(body.face) ? float4(1.0F) : pictured();
     return drawn * safe_div(2.0F * arriving, (arriving + facing) * whole);
@@ -86,7 +87,7 @@ static inline auto returned_light(const effect_sky_source body, const float3 sig
     };
     const float4 light = dark || !metal::is_null_texture(aurora) ? sight.exposure * lit + above() : sight.exposure * lit;
     const float shown = metal::is_null_texture(cover) ? 1.0F : metal::saturate(cover.sample(smooth, uv).x);
-    output.write(present(ray) ? premultiply(float4(finished(air_seen(light), lens), shown)) : float4(0.0F), position);
+    output.write(present(ray) ? finished(premultiply(float4(air_seen(light), shown)), lens) : float4(0.0F), position);
 }
 
 [[kernel]] void effect_air(metal::texture2d<float, metal::access::write> light [[texture(0)]],
@@ -142,13 +143,14 @@ static inline auto returned_light(const effect_sky_source body, const float3 sig
     const uint2 size = texture_extent(output);
     const float2 uv = shading::sample_position(position) / float2(size);
     const auto layer = [&](const metal::texture2d<float> held, const float4 absent) { return metal::is_null_texture(held) ? absent : held.sample(smooth, uv); };
+    const auto over = [](const float4 near, const float4 far) { return near + (1.0F - near.a) * far; };
     const float4 stood = layer(scene, float4(0.0F));
     const float4 sky = layer(behind, float4(0.0F));
-    const auto stands = [&] { return metal::isfinite(scene_distance(lens, Sky_place::in(lens, position).ray(), depth, position, size)); };
-    const bool solid = metal::is_null_texture(behind) || metal::is_null_texture(depth) || stands();
-    const float4 seen(stood.rgb * layer(transmission, float4(1.0F)).rgb + stood.a * layer(light, float4(0.0F)).rgb, stood.a);
-    const float4 far = solid ? seen + (1.0F - stood.a) * sky : sky;
     const float4 cloud = layer(clouds, float4(0.0F));
-    const float4 color = cloud + (1.0F - cloud.a) * far;
-    output.write(float4(finished(color.rgb, lens), color.a), position);
+    const auto within = [&] {
+        const bool stands = metal::is_null_texture(behind) || metal::isfinite(scene_distance(lens, Sky_place::in(lens, position).ray(), depth, position, size));
+        const float4 seen(stood.rgb * layer(transmission, float4(1.0F)).rgb + stood.a * layer(light, float4(0.0F)).rgb, stood.a);
+        return over(cloud, stands ? over(seen, sky) : sky);
+    };
+    output.write(finished(metal::is_null_texture(depth) ? over(stood, over(cloud, sky)) : within(), lens), position);
 }

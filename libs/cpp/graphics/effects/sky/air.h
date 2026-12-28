@@ -137,7 +137,7 @@ PRESET effect_sky_air effect_sky_air_earth = {
     .matter =
         {{.extinction = 1.3558e-5F, .power = 4.0F, .color = {1.0F, 1.0F, 1.0F}, .thickness = 8000.0F, .phase = {.first = {.alpha = 1.0F}}},
             {.extinction = 1.881e-6F, .spectrum = {0.0662F, 0.4577F, 1.3349F, 0.9186F}, .height = 25000.0F, .thickness = 15000.0F, .profile = effect_sky_profile_layer},
-            {.extinction = 3.996e-6F,
+            {.extinction = 7.0e-5F,
                 .power = 1.3F,
                 .color = {0.92F, 0.913F, 0.905F},
                 .thickness = 1200.0F,

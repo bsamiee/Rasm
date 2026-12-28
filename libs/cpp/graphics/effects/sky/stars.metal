@@ -17,6 +17,7 @@
 [[kernel]] void effect_star_sprites(device effect_sprite* const output [[buffer(0)]],
     const device effect_sky_star* const stars [[buffer(1)]],
     metal::texture2d<float> depths [[texture(0)]],
+    metal::texture2d<float> cover [[texture(1)]],
     constant effect_sky_night& night [[buffer(2)]],
     constant effect_sky_medium& medium [[buffer(3)]],
     constant effect_sky_sight& sight [[buffer(4)]],
@@ -45,9 +46,11 @@
     });
     const float4 passed = Atmosphere{&medium, depths, metal::texture2d<float>{}}.passed(eye, heading);
     const auto shone = [&] {
+        constexpr metal::sampler smooth(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
+        const float shown = metal::is_null_texture(cover) ? 1.0F : metal::saturate(cover.sample(smooth, place).x);
         const float3 swung = night.twinkle > 0.0F ? star_twinkle(night, night.time, branch(seeded(night.seed), index), air_mass(metal::acos(metal::saturate(heading.y)))) : float3(1.0F);
         const float peak = sight.exposure * metal::exp2(night.gain) / (math_tau * night.spread * night.spread);
-        return peak * swung * air_seen(star_light(star, night.color) * passed);
+        return shown * peak * swung * air_seen(star_light(star, night.color) * passed);
     };
     const bool seen = !hidden && metal::any(passed > 0.0F) && present(place) && present(axes);
     output[index] = {

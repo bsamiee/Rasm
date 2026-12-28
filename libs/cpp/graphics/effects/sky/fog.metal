@@ -18,6 +18,5 @@
     const float2 uv = shading::sample_position(position) / float2(size);
     const float4 color = metal::is_null_texture(behind) ? float4(0.0F) : behind.sample(smooth, uv);
     const float distance = metal::is_null_texture(depth) ? INFINITY : scene_distance(lens, sight, depth, position, size);
-    const float4 seen = fog_over(color, sight, place.ray(float2(1.0F, 0.0F)), distance, uv, fog);
-    output.write(float4(finished(seen.rgb, lens), seen.a), position);
+    output.write(finished(fog_over(color, sight, place.ray(float2(1.0F, 0.0F)), distance, uv, fog), lens), position);
 }
