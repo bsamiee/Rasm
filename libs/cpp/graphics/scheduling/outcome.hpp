@@ -27,6 +27,7 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
@@ -58,11 +59,17 @@ enum class Cause : std::uint32_t {
 enum class Fault : std::uint8_t { unknown, out_of_memory, timeout, submissions_refused };
 #endif
 
+struct Detail {
+    const char* key;
+    std::variant<double, std::string> value;
+};
+
 struct Failure {
     Cause cause;
     std::string message{};
     std::string place{};
     std::shared_ptr<const void> underlying{};
+    std::vector<Detail> details{};
 };
 
 struct Rule {
@@ -89,6 +96,10 @@ auto viewed(Item* _Nullable first [[clang::lifetimebound]], std::size_t length) 
     return {first, first != nullptr ? length : 0U};
 #pragma clang unsafe_buffer_usage end
 }
+
+// --- [CANCELLATION]
+
+inline auto stopped(const std::uint32_t* _Nullable cancelled) -> bool { return cancelled != nullptr && __atomic_load_n(cancelled, __ATOMIC_RELAXED) != 0U; }
 
 // --- [FAILURES]
 
@@ -214,6 +225,9 @@ inline auto error_of(const Failure& refusal) -> NSError* {
     details[NSLocalizedDescriptionKey] = @(refusal.message.c_str());
     details[NSLocalizedFailureReasonErrorKey] = refusal.place.empty() ? nil : @(refusal.place.c_str());
     details[NSUnderlyingErrorKey] = (__bridge NSError*)refusal.underlying.get();
+    std::ranges::for_each(refusal.details, [&](const Detail& detail) {
+        details[@(detail.key)] = detail.value.visit<id>(Overloaded{[](double number) static { return @(number); }, [](const std::string& words) static { return @(words.c_str()); }});
+    });
     return [NSError errorWithDomain:@SCHEDULING_ERROR_DOMAIN code:std::to_underlying(refusal.cause) userInfo:details];
 }
 
