@@ -26,7 +26,7 @@
     <ItemGroup Label="Typed Records">
         <RecordHeader Include="$(NativeSources)imaging/camera/aperture.h;$(NativeSources)imaging/camera/exposure.h;$(NativeSources)imaging/camera/lens.h;$(NativeSources)imaging/camera/sensors.h;$(NativeSources)shading/color/spectra.h" Namespace="Rasm.Imaging.Cameras" />
         <RecordHeader Include="$(NativeSources)imaging/painting/glyphs.h;$(NativeSources)imaging/painting/mosaics.h;$(NativeSources)imaging/print/sheet_light.h" Namespace="Rasm.Imaging.Painting" />
-        <RecordHeader Include="$(NativeSources)imaging/film/burn.h;$(NativeSources)imaging/film/frame.h" Namespace="Rasm.Imaging.Film" />
+        <RecordHeader Include="$(NativeSources)imaging/film/burn.h;$(NativeSources)imaging/film/emulsions.h;$(NativeSources)imaging/film/frame.h;$(NativeSources)imaging/film/stocks.h" Namespace="Rasm.Imaging.Film" />
         <RecordHeader Include="$(NativeSources)imaging/video/codecs.h" Namespace="Rasm.Imaging.Video" />
     </ItemGroup>
 

@@ -25,56 +25,22 @@ internal static class Films {
 
     // --- [RECORDS]
 
-    internal static unsafe Fin<Work> Table(ProceduralField.FilmTable table, PixelExtent extent)
-        => Tables(table.Process, table.Working.Parameters()).Map(process => Work.Draw((table, extent), extent, (scope, _, destination) =>
+    internal static unsafe Fin<Work> Table(ProceduralField.FilmTable table, PixelExtent extent) {
+        FilmProcess process = table.Process;
+        Film_tables stages = new() {
+            camera = process.Camera.Parameters(table.Working), print = process.Print.Map(stage => stage.Parameters(table.Working)).IfNone(default(Film_stage)),
+            printing = process.Printing.Parameters(), projection = process.Projection.Parameters(), working = table.Working.Parameters(),
+        };
+        return Work.Draw((table, extent), extent, (scope, _, destination) =>
             scope.Record([new PlannedOperation(BundledNativeLibrary.Export(nameof(Planners.imaging_film_table_plan)),
-                pins => (nint)pins.Of<Film_tables>(new[] { process }), extent,
-                [new((uint)film_role.table, Some<IMTLResource>(destination.Texture), Filled: false)])], table).Map(static _ => unit)));
+                pins => (nint)pins.Of<Film_tables>(new[] { stages }), extent,
+                [new((uint)film_role.table, Some<IMTLResource>(destination.Texture), Filled: false)])], table).Map(static _ => unit));
+    }
 
-    private static Fin<Film_tables> Tables(FilmProcess process, metal_working_gamut working)
-        => from scene in Spectrum(process.SceneSpectrum)
-           from printer in Spectrum(process.PrinterSpectrum)
-           from projector in Spectrum(process.ProjectorSpectrum)
-           select new Film_tables {
-               camera = new Film_stage {
-                   stock = process.Camera.Code(), crystals = process.Crystals.Code(), halation = process.Halation.Code(), crystal_size = process.CrystalSize, halation_size = process.HalationSize,
-                   lamp = new Film_lamp { temperature = Kelvins(process.Illuminant), spectrum = scene }, stops = process.Exposure, seconds = Seconds(process.ExposureTime),
-                   flash = process.Flash, backing = process.Backing, process = Development(process.Negative),
-               },
-               print = new Film_stage {
-                   stock = process.Print.Code(), crystal_size = 1f, halation_size = 1f, lamp = new Film_lamp { spectrum = printer }, stops = process.PrintExposure,
-                   seconds = Seconds(process.PrintTime), flash = process.PrintFlash, backing = 1f, process = Development(process.Positive),
-               },
-               printing = new Film_printing { points = process.PrinterPoints, timing = process.Timing, tracking = process.Tracking, grade = process.Grade, enlargement = process.Enlargement },
-               projection = new Film_projection {
-                   lamp = new Film_lamp { temperature = Kelvins(process.Lamp), spectrum = projector }, adaptation = process.Adaptation, stops = process.Projection, flare = process.Flare,
-                   lens = (float)process.Lens.Micrometers,
-               },
-               working = working,
-           };
-
-    private static Film_process Development(FilmDevelopment development) => new() {
-        image = development.Image.Map(static image => image.Map(exposed: film_image_code.exposed, unexposed: film_image_code.unexposed)).IfNone(film_image_code.published),
-        push = development.Push, seconds = Seconds(development.Time), temperature = Kelvins(development.Temperature), agitation = development.Agitation, inhibition = development.Inhibition,
-        retained_silver = development.RetainedSilver, tint = development.Tint, tone = development.Tone,
-    };
-
-    private static float Seconds(Option<NodaTime.Duration> duration) => duration.Map(static held => (float)held.TotalSeconds).IfNone(0f);
-
-    private static float Kelvins(Option<UnitsNet.Temperature> temperature) => temperature.Map(static held => (float)held.Kelvins).IfNone(0f);
-
-    private static Fin<Film_spectrum> Spectrum(Option<FilmSpectrum> measured)
-        => measured.Match(None: static () => default(Film_spectrum), Some: static held =>
-            Fault.Unless(held.Values.Count is > 1 and <= MediaTypes.film_spectrum_limit && held.Values.ForAll(static sample => float.IsFinite(sample) && sample >= 0f)
-                && held.Values.Exists(static sample => sample > 0f), ImagingReason.Range, held.Values.Count).Map(_ => {
-                    Film_spectrum spectrum = new() { shortest = (float)held.Shortest.Micrometers, interval = (float)held.Interval.Micrometers, count = (uint)held.Values.Count };
-                    held.Values.AsSpan().CopyTo(spectrum.values);
-                    return spectrum;
-                }));
-
-    internal static KernelRecord Grained(PositionalOperation.PictureGrain grain)
-        => KernelRecord.Of(bind => new Picture_grain {
-            scan = grain.Scan.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), stock = grain.Stock.Code(), chroma = grain.Chroma,
+    internal static KernelRecord Grained(PositionalOperation.PictureGrain grain) {
+        return KernelRecord.Of(bind => new Picture_grain {
+            scan = grain.Scan.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), chroma = grain.Chroma,
+            crystals = grain.Stock.Grain.Parameters(), image = (film_image_code)grain.Stock.Image, ceiling = new Vector4(Ceiling(0), Ceiling(1), Ceiling(2), Ceiling(3)),
             grain = new Film_grain {
                 frame = new Film_frame {
                     stage = film_stage_code.camera, index = unchecked((int)grain.Seed.Draw), reel = Reel(grain.Seed), pixel = (float)grain.Pixel.Micrometers, origin = grain.Origin.Parameters(),
@@ -82,6 +48,9 @@ internal static class Films {
                 amount = grain.Amount,
             },
         });
+
+        float Ceiling(int layer) => grain.Stock.Layers.At(layer).Map(static held => held.Curve.Contrast * (held.Curve.Shoulder - held.Curve.Toe)).IfNone(0f);
+    }
 
     private static Fin<Unit> Worn(FilmWear wear) => Fault.Unless(wear.Marks.Count <= (int)Film_damage_limit.populations, ImagingReason.Range, wear.Marks.Count);
 

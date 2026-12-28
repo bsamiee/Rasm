@@ -72,12 +72,6 @@ public static partial class ShaderTypes {
             BlendingSpace.Signal => new Blending_parameters { space = Blending_space_code.signal },
         } with { mode = mode.Code(), white = space.White, luminance = space.Working.Luminance };
 
-    internal static film_stock_code Code(this FilmStock item)
-        => item.Map(vision3Tungsten500: film_stock_code.vision3_500t, vision3Daylight250: film_stock_code.vision3_250d, ektachrome100: film_stock_code.ektachrome_100d,
-            portra400: film_stock_code.portra_400, ektar100: film_stock_code.ektar_100, triX400: film_stock_code.tri_x_400, vision2383: film_stock_code.vision_2383,
-            kodachrome64: film_stock_code.kodachrome_64, threeStrip: film_stock_code.three_strip, dyeTransfer: film_stock_code.dye_transfer, colorInfrared: film_stock_code.color_infrared,
-            instant: film_stock_code.instant, colorPaper: film_stock_code.color_paper, silverPaper: film_stock_code.silver_paper, scanner: film_stock_code.scanner);
-
     internal static film_mark_code Code(this FilmMarkShape item)
         => item.Map(stroke: film_mark_code.stroke, particle: film_mark_code.particle, fiber: film_mark_code.fiber, mold: film_mark_code.mold, water: film_mark_code.water);
 
@@ -375,8 +369,6 @@ public static partial class ShaderTypes {
         => new() { to_xyz = gamut.ToXyz.Packed(), from_xyz = Matrix4x4.Invert(gamut.ToXyz, out Matrix4x4 back) ? back.Packed() : default };
 
     internal static metal_grid_origin Parameters(this Point origin) => new() { x = uint.CreateSaturating(origin.X), y = uint.CreateSaturating(origin.Y) };
-
-    internal static film_stock_code Code(this Option<FilmStock> stock) => stock.Map(static held => held.Code()).IfNone(film_stock_code.none);
 
     [UserMapping]
     private static float Micrometers(UnitsNet.Length value) => (float)value.Micrometers;

@@ -44,7 +44,7 @@ internal static class StandardLooks {
             }),
             Stock(Halation.Default with { Threshold = 0.94f, Radius = ShortSideLength.Create(PixelExtent.Reference.Share(11d)) }, 0.63f),
             Stock(Bloom.Default with { Threshold = 0.7f, Strength = 0.12f, Size = ShortSideLength.Create(0.09f) }),
-            Grain(1f, 1f, FilmStock.Vision3Tungsten500), Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Tungsten)))),
+            Grain(1f, 1f, FilmStock.Vision3_500t), Stock(new ImageFormation(new ToneMapping.FilmPrint(FilmProcess.Tungsten)))),
         Stack("76a155c0-e31f-dc87-1d21-43626873fc49", "Mist",
             Light(0.22f), Warmth(6400d),
             Stock(Bloom.Default with { Threshold = 0.42f, Strength = 0.15f, Size = ShortSideLength.Create(0.21f) }),
