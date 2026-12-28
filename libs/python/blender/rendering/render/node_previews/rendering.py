@@ -3,11 +3,12 @@
 from collections import Counter
 from collections.abc import Hashable, Mapping
 from contextlib import ExitStack, nullcontext
+from dataclasses import dataclass, field
 from functools import cache, partial, reduce
 from itertools import chain, islice
 import os
 from pathlib import Path
-from typing import Final, override
+from typing import Final
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some, try_downcast
@@ -49,7 +50,7 @@ from rasm.render.dependencies import content_fingerprint
 from rasm.render.execution.render import private
 from rasm.render.node_previews.targets import Editor, NODE_PREVIEWS, node_views, NodePreviews, NodeView, PreviewTarget, RenderKind, targets
 from rasm.render.previews.compositor import Staging
-from rasm.render.previews.feeds import PreviewPriority
+from rasm.render.previews.feeds import animation_playing, PreviewPriority
 from rasm.render.previews.revisions import REVISIONS
 from rasm.render.previews.scene import PreviewScene, Readback
 from rasm.render.previews.studio import PreviewLighting
@@ -77,22 +78,15 @@ class Cell(msgspec.Struct, frozen=True, kw_only=True):
     rank: PreviewPriority
 
 
-class Thumbnail(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Thumbnail:
     """Picture of one output, the same as another under one hash of everything both are drawn from."""
 
     key: Hashable
-    size: int
-    revision: int
-    lighting: PreviewLighting
-    view: DisplayView
-
-    @override
-    def __eq__(self, other: object, /) -> bool:
-        return isinstance(other, Thumbnail) and other.key == self.key
-
-    @override
-    def __hash__(self) -> int:
-        return hash(self.key)
+    size: int = field(compare=False)
+    revision: int = field(compare=False)
+    lighting: PreviewLighting = field(compare=False)
+    view: DisplayView = field(compare=False)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -102,8 +96,7 @@ class Thumbnail(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 def wanted_pictures(addon: Addon, preview: PreviewScene, shown: Mapping[Cell, Thumbnail], /) -> Outcome[Mapping[Cell, Thumbnail]]:
     """Returns what the node editors on screen show, those already `shown` while an animation plays that the settings do not follow."""
-    manager, config = bpy.context.window_manager, PyOpenColorIO.GetCurrentConfig()
-    playing = manager is not None and any(window.screen.is_animation_playing for window in manager.windows)
+    config, playing = PyOpenColorIO.GetCurrentConfig(), animation_playing()
 
     def asked(settings: NodePreviews) -> Outcome[Mapping[Cell, Thumbnail]]:
         if playing and not settings.frames:

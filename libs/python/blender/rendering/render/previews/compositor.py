@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from functools import cache, partial
 from itertools import chain
-from typing import Self
+from typing import Final, Self
 
 import bpy
 from expression import Ok, option
@@ -40,6 +40,11 @@ from rasm.render.compositor_effects import add_effect, Enabled
 from rasm.render.execution.render import reads_render
 from rasm.render.previews.studio import CameraPose, PreviewLighting
 from rasm.render.resolution.framing import state_rasters
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+INPUT_IMAGE: Final = Ownership(kind=bpy.types.Image, key="preview_image", persistence=Persistence.RUNTIME)
+INPUT_GROUP: Final = Ownership(kind=bpy.types.CompositorNodeTree, key="preview_input", persistence=Persistence.RUNTIME)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -103,7 +108,7 @@ class Staging(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def compose_preview(addon: Addon, staging: Staging, scene: bpy.types.Scene, release: ExitStack, /, *, image_owner: Ownership[bpy.types.Image], input_key: Identifier) -> Outcome[None]:
+def compose_preview(addon: Addon, staging: Staging, scene: bpy.types.Scene, release: ExitStack, /) -> Outcome[None]:
     """Installs the input, routed entries and optional placement under the preview scene's lifetime."""
     (width, height), pixels = staging.size, staging.pixels
     greater = max(width, height)
@@ -137,33 +142,33 @@ def compose_preview(addon: Addon, staging: Staging, scene: bpy.types.Scene, rele
     with bpy.context.temp_override(scene=scene):
         return (
             state_rasters(release, scene, addon.manifest.id, staging.rasters or (raster, raster))
-            .bind(lambda _: Ok(None) if pixels is None else build_preview_input(addon, pixels, image_owner, input_key).bind(lambda group: add_effect(scene, group, scope=release)).map(lambda _: None))
+            .bind(lambda _: Ok(None) if pixels is None else build_preview_input(addon, pixels).bind(lambda group: add_effect(scene, group, scope=release)).map(lambda _: None))
             .bind(lambda _: accumulated(isolated(held.group).bind(lambda tree: add_effect(scene, tree, scope=release)).bind(lambda entry: copied(held, entry)) for held in staging.entries))
             .bind(lambda _: staging.place(release, addon, staging.source, scene) if staging.place is not None else Ok(None))
         )
 
 
-def build_preview_input(addon: Addon, pixels: NDArray[numpy.float32], image_owner: Ownership[bpy.types.Image], input_key: Identifier, /) -> Outcome[bpy.types.NodeTree]:
+def build_preview_input(addon: Addon, pixels: NDArray[numpy.float32], /) -> Outcome[bpy.types.NodeTree]:
     """Returns the group reading pixels through a runtime image."""
     height, width, _ = pixels.shape
     settings = ImageSettings(colorspace=bpy.data.colorspace.working_space, alpha_mode="PREMUL")
 
     def new_image() -> Outcome[bpy.types.Image]:
         return catch(bpy.data.images.new, exception=RuntimeError)("Preview Input", width=width, height=height, alpha=True, float_buffer=True).map_error(
-            partial(Fault.of, BlenderReason.REFUSED, image_owner.key)
+            partial(Fault.of, BlenderReason.REFUSED, INPUT_IMAGE.key)
         )
 
     def graphed(image: bpy.types.Image) -> Outcome[bpy.types.NodeTree]:
         source = Expr(kind=bpy.types.CompositorNodeImage, members={"image": IdName.of(image)}, socket="Image", socket_type=bpy.types.NodeSocketColor)
         face = Interface(outputs=(Socket(key="image", name="Image", kind=bpy.types.NodeSocketColor),))
         return (
-            (Ok(None) if tuple(image.size) == (width, height) else catch(image.scale, exception=RuntimeError)(width, height).map_error(partial(Fault.of, BlenderReason.REFUSED, image_owner.key)))
+            (Ok(None) if tuple(image.size) == (width, height) else catch(image.scale, exception=RuntimeError)(width, height).map_error(partial(Fault.of, BlenderReason.REFUSED, INPUT_IMAGE.key)))
             .bind(lambda _: write_pixels(image, pixels))
-            .bind(lambda _: NodeGroup.of(input_key, face, {"image": source}, bpy.types.CompositorNodeTree, name="Preview Input"))
+            .bind(lambda _: NodeGroup.of(INPUT_GROUP.key, face, {"image": source}, bpy.types.CompositorNodeTree, name="Preview Input"))
             .bind(lambda group: msgspec.structs.replace(group, saved=Persistence.RUNTIME).install(addon.manifest.id))
         )
 
-    return image_owner.acquire(addon.manifest.id, new_image, fill=lambda image: settings.apply(image).map(lambda _: image)).bind(graphed)
+    return INPUT_IMAGE.acquire(addon.manifest.id, new_image, fill=lambda image: settings.apply(image).map(lambda _: image)).bind(graphed)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

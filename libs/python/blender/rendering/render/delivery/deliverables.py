@@ -26,7 +26,6 @@ from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.operators import call_operator
-from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.structs import BpyStruct, context_member, PropertyCollection
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
@@ -39,7 +38,7 @@ from rasm.records.fields import Identifier
 from rasm.records.progress import continued
 from rasm.render.capture.frames import CompletedRender, RenderOrigin, source_file
 from rasm.render.capture.results import Queued, ResultRead
-from rasm.render.delivery.exports import Encoding, still
+from rasm.render.delivery.exports import Encoding, IDLE, still
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render_jobs.outputs import Fields, NumberKey, Output, OutputName, TextKey
 
@@ -212,7 +211,7 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 yield count / len(files)
             return Finished.of(answers, reports=(("INFO", f"{sum(answer.is_ok() for answer in answers)} files written"),))
 
-        command = Operator.of(icon="EXPORT", condition=~JobRunning(kind="RENDER"), options=frozenset())
+        command = Operator.of(icon="EXPORT", condition=IDLE, options=frozenset())
         return command(deliver_render), command(deliver_cameras)
 
     @cached_property
