@@ -174,7 +174,7 @@ internal sealed class Building {
 
     private IO<Unit> Renewed
         => _asked.ValueIO.Bind(walls => walls.IsEmpty ? Settled(BuildingReading.Empty) : Measured(walls)).OnMainThread
-            | @catch(static error => !error.WasCancelled, error => Told(held => held with { IsMeasuring = false, Refusal = Some(error) }));
+            | @catch(RhinoResults.NotCancelled, error => Told(held => held with { IsMeasuring = false, Refusal = Some(error) }));
 
     private IO<Unit> Measured(Seq<SurfaceTarget> walls)
         => from reached in ObjectForming.Walls(_document, new MaterialTarget.Surfaces(walls))
@@ -246,7 +246,7 @@ internal sealed class Building {
         IO<Seq<ReachedSurface>> unformed = Shared(state, walls.Filter(static wall => wall.Overrides != new MaterialOverrides(wall.Overrides.Usual)).Map(static wall => wall.Placed).Strict());
         return unformed.Bind(shared => shared.IsEmpty ? alone
             : Form(state.Document, shared, (label, edit))
-                | @catch(static error => !error.WasCancelled, error => unformed.Bind(left => unless(left.IsEmpty, alone).As()).Map(_ => Session.Failed(error, nameof(ObjectForming)))));
+                | @catch(RhinoResults.NotCancelled, error => unformed.Bind(left => unless(left.IsEmpty, alone).As()).Map(_ => Session.Failed(error, nameof(ObjectForming)))));
     }
 
     private static IO<Unit> Form(RhinoDoc doc, Seq<ReachedSurface> surfaces, Option<(string Name, IO<Unit> Change)> edit = default)

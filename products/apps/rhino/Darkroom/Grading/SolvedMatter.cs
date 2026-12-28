@@ -174,7 +174,7 @@ internal static class SolvedMatter {
                  from said in IO.lift(() => Said(None))
                  from settled in Settled()
                  select Fin.Succ(made))
-                | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), error => Failed(error).Map(_ => Omitted(error))))
+                | @catch(RhinoResults.NotCancelled, error => Failed(error).Map(_ => Omitted(error))))
             .Ensuring(IO.lift(() => s_states.Value.Find(effect).Exists(static held => held.IsSucc) ? Said(None) : unit));
 
         IO<Unit> Settled() => when(!shown && s_refused.Value.Exists(held => held.Holds(effect, asked)), Returning).As();

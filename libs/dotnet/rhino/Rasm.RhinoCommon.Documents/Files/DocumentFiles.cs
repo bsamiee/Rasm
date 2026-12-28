@@ -200,7 +200,7 @@ public static class DocumentFiles {
                            .Bind(_ => doc.Write(item.Files, item.Mode) | @catch(error => error.Is(Errors.Cancelled) && !caller.Token.IsCancellationRequested,
                                error => IO.fail<Seq<DocumentSave>>(Fault.Of(RhinoReason.Declined, item.Source, inner: error))))))
                        .Map(static written => Fin.Succ(written))
-                       | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.pure(Fin.Fail<Seq<DocumentSave>>(error)))
+                       | @catch(RhinoResults.NotCancelled, static error => IO.pure(Fin.Fail<Seq<DocumentSave>>(error)))
                    from finished in Told(progress with { Result = Some(result) })
                    from unattended in IO.lift(static () => RhinoApp.IsRunningUnattended)
                    from turned in unless(unattended, MainLoop.Turn).As() | @catch(static error => error.Only(RhinoReason.Unavailable), static _ => unitIO)

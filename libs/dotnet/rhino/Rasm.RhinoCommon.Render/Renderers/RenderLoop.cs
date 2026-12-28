@@ -93,7 +93,7 @@ internal sealed class RenderLoop {
     internal static IO<RenderLoop> Started(RenderOpening opening)
         => Scopes.Started<RenderLoop>(ready => Opened(opening).OnMainThread
             .Bind(loop => ready(loop) >> (loop.Rendered.OffMainThread.Ensuring(opening.Ended)
-                | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, opening.Engine.Caption.English))))).Bracket());
+                | @catch(RhinoResults.NotCancelled, error => IO.lift(() => Session.Failed(error, opening.Engine.Caption.English))))).Bracket());
 
     private static IO<RenderLoop> Opened(RenderOpening opening)
         => from now in IO.lift(opening.Engine.Clock.GetCurrentInstant)
@@ -137,7 +137,7 @@ internal sealed class RenderLoop {
 
     private IO<Unit> Rendered
         => Monad.recur(new PassState(_opening.Camera, _opening.Frame(_opening.View)), Turn).As()
-            | @catch(static error => !error.Is(Errors.Cancelled), error => Change((held, _) => held with { Failed = true, Status = Some(error.Message) }) >> IO.fail<Unit>(error));
+            | @catch(RhinoResults.NotCancelled, error => Change((held, _) => held with { Failed = true, Status = Some(error.Message) }) >> IO.fail<Unit>(error));
 
     private K<IO, Next<PassState, Unit>> Turn(PassState state)
         => (from held in _progress.ValueIO

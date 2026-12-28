@@ -111,7 +111,7 @@ internal sealed record ViewportComparison(Guid Owner, Guid Target, Guid Viewport
             select (opened, draft)).OnMainThread;
 
     private static IO<Option<ViewportStyle>> LookOf(Guid mode)
-        => DisplayModes.Style(mode).Map(Some) | @catch(static error => error.IsExpected && !error.IsCancellation, static _ => IO.pure(Option<ViewportStyle>.None));
+        => DisplayModes.Style(mode).Map(Some) | @catch(RhinoResults.Refused, static _ => IO.pure(Option<ViewportStyle>.None));
 
     private static IO<Unit> Updated(RhinoDoc doc, Func<ViewportComparison, ViewportComparison> change, Func<Seq<StyleVariation>, Seq<StyleVariation>> drafts)
         => Workspace.Write(doc, view => view with {

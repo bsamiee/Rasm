@@ -84,7 +84,7 @@ internal sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double R
                .Bind(rows => IO.lift(() => rows.IfNone([]).Filter(held => held.Binding.Read().ToOption().Exists(state => state.Formation == finish.Formation)).Choose(static held => held.Shown).Strict()).OnMainThread)
            from held in shown.MapM(bake => bake.Unpack(document).Map(_ => bake))
            from bake in Of(finish, document, (maps, extent) => held.Choose(bake => bake.Answering(maps, extent)).Head)
-               | @catch(static error => !error.IsCancellation, error => IO.lift(held.Find(static bake => bake.IsAvailable).ToFin(error)))
+               | @catch(RhinoResults.NotCancelled, error => IO.lift(held.Find(static bake => bake.IsAvailable).ToFin(error)))
            select bake;
 
     internal static IO<MaterialBake> Of(MaterialFinish finish, Option<RhinoDoc> document, Func<FinishMaps, PixelExtent, Option<MaterialBake>> standing)

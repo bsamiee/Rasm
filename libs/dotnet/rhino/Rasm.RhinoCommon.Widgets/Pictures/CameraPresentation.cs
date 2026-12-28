@@ -216,7 +216,7 @@ internal sealed class CameraPresentation {
             from retired in Retire(prior.Find(key).ToSeq())
             from loading in key.Complete
                 ? ReadDepth(resident.Value) >> Pending(batch, resident.Value).IterM(picture => Load(picture, resident.Value, unitIO)) >> MainLoop.Post(Trimmed(held => held == key))
-                : Scopes.Forked(Loading(key, batch, page) | @catch(static error => !error.IsCancellation,
+                : Scopes.Forked(Loading(key, batch, page) | @catch(RhinoResults.NotCancelled,
                     static error => IO.lift(() => Session.Failed(error, nameof(CameraPicture))))).Scoped(Some(attempt.Scope)).Map(unit)
             select resident.Value).Scoped(Some(_scope));
 
@@ -242,7 +242,7 @@ internal sealed class CameraPresentation {
 
     private static IO<Unit> ReadDepth(Resident resident)
         => resident.Request.Depth.Filter(_ => resident.Depth.Value.IsNone).Map(read =>
-            (from offered in Scopes.Acquired(read | @catch(static error => !error.IsCancellation, static _ => IO.pure(Option<CameraFrame>.None)))
+            (from offered in Scopes.Acquired(read | @catch(RhinoResults.NotCancelled, static _ => IO.pure(Option<CameraFrame>.None)))
              let compatible = offered.Filter(scene => scene.ReadableOn(resident.Request.Device))
              from declined in IO.lift(() => offered.Filter(_ => compatible.IsNone).Iter(static scene => scene.Dispose()))
              from stored in resident.Depth.Exchange(_ => compatible)
@@ -260,9 +260,9 @@ internal sealed class CameraPresentation {
         => toSeq(batch.DistinctBy(static picture => picture.Frame)).Filter(picture => !resident.Frames.Value[picture.Frame].Result.IsSome).Strict();
 
     private static IO<Unit> Load(CameraPicture picture, Resident resident, IO<Unit> progress)
-        => (Rendered(picture, resident.Request).Scoped(resident.Resources).RetryWhile(picture.Retry, static error => !error.IsCancellation)
+        => (Rendered(picture, resident.Request).Scoped(resident.Resources).RetryWhile(picture.Retry, RhinoResults.NotCancelled)
                 .Map<Fin<CameraFrame>>(static frame => frame)
-            | @catch(static error => !error.IsCancellation, error => IO.lift(() => Session.Failed(error, nameof(CameraPicture))).Map<Fin<CameraFrame>>(_ => error)))
+            | @catch(RhinoResults.NotCancelled, error => IO.lift(() => Session.Failed(error, nameof(CameraPicture))).Map<Fin<CameraFrame>>(_ => error)))
             .Bind(result => resident.Changed(frames => frames.AddOrUpdate(picture.Frame, frames[picture.Frame] with { Result = Some(result) }))) >> progress;
 
     private static IO<CameraFrame> Rendered(CameraPicture picture, Request request)

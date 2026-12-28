@@ -254,7 +254,7 @@ public static class Scripts {
                 engine.SetupScriptContext(open);
                 variables.Iter(engine.SetVariable);
             }) >> IO.lift(() => call(engine)).Flatten())
-                | @catch(static error => error.IsExceptional && !error.Is(Errors.Cancelled),
+                | @catch(static error => error.IsExceptional && RhinoResults.NotCancelled(error),
                     error => IO.fail<T>(Fault.Of(RhinoReason.Raised, engine.GetStackTraceFromException(error.ToException()), inner: error)))
             select result).OnMainThread;
 

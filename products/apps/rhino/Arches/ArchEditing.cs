@@ -188,7 +188,7 @@ internal static class ArchEditing {
 
     private static IO<string> Pushed(Arch arch, QuantityFormat format)
         => arch.Standard.Map(bay => ThrustSolutions.Solve(bay).Map(standing => ThrustSolutions.Sentence(standing, bay).Written(format))
-            | @catch(static error => error.IsExpected && !error.IsCancellation, error => IO.pure(LocalText.Of(ThrustSolutions.Unavailable(bay, error)).Local))).IfNone(static () => IO.pure(LocalText.Of(ArchReason.NoStones.Message).Local))
+            | @catch(RhinoResults.Refused, error => IO.pure(LocalText.Of(ThrustSolutions.Unavailable(bay, error)).Local))).IfNone(static () => IO.pure(LocalText.Of(ArchReason.NoStones.Message).Local))
             .Map(said => $"{ArchState.Titled(arch.Shape)} · {said}");
 
     // --- [STONES]

@@ -189,7 +189,7 @@ public static class Operations {
             (Seq<(int Source, TMade Made)> Made, Seq<(Seq<int> At, Error Error)> Refused) empty = ([], []);
             return cancelToken.Bind(token => rows.Map(static (row, at) => (row.Source, row.Item, At: at)).FoldM(empty, (held, row) =>
                 from next in run(row.Item).Map(made => (Made: held.Made.Add((row.Source, made)), held.Refused))
-                    | @catch(static error => !error.WasCancelled, error => IO.pure((held.Made, Refused: held.Refused.Add((Seq(row.Source), error)))))
+                    | @catch(RhinoResults.NotCancelled, error => IO.pure((held.Made, Refused: held.Refused.Add((Seq(row.Source), error)))))
                 from reported in conditions.Report((row.At + 1d) / rows.Count, token)
                 select next));
         }

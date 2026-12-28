@@ -152,7 +152,7 @@ internal static class QueueChecks {
                 : IO.pure(Seq<CameraView>())).Bind(cameras => IO.lift((cameras + moments.Choose(static moment => moment.Camera)).Distinct()
                     .Traverse(camera => entry.OutputCamera(camera)
                         .Bind(sized => entry.Overscan > 0d ? sized.Overscanned(entry.Overscan).Map(static frame => frame.Padded) : sized)).As()))
-            | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Seq<CameraView>()));
+            | @catch(RhinoResults.Refused, static _ => IO.pure(Seq<CameraView>()));
 
     private static RenderFinding Missing(RhinoDoc doc, string name, QueuedRender entry, RenderFinding finding, int index) {
         string path = (finding.Asset || finding.Owner).IfNone(finding.Reason.Message);
@@ -238,7 +238,7 @@ internal static class QueueInspection {
                        (from plan in QueuePlan.Inspect(doc, views, settings)
                         from found in QueueChecks.Measured(plan, views, target, settings, otherBusy ? Seq(RenderCheck.RhinoIdle) : [])
                         select new Reading(views, target, settings, otherBusy, found.Findings, found.RequiredBytes))
-                       | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), error => IO.pure(new Reading(views, target, settings, otherBusy,
+                       | @catch(RhinoResults.Refused, error => IO.pure(new Reading(views, target, settings, otherBusy,
                            [new RenderFinding(error, Refuses: true) { Jobs = error.FoldM(leaf => leaf is Fault<FinishingReason> fault ? fault.Index.ToSeq() : Seq<int>()).As().Take(1).Strict() }], 0L))))
                from stored in rows.SwapMaybeIO(current => Conversions.Present(
                    current.Revision == prior.Revision && current.Measured != Some(measured), current with { Measured = Some(measured) }))

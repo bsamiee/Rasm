@@ -109,7 +109,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
 
     private IO<Seq<PresetEntry<T>>> Reported(PresetLocation place, IO<Seq<PresetEntry<T>>> read)
         => read.Bind(rows => _held.Exchange(held => held with { Unreachable = held.Unreachable.Remove(place) }).Map(_ => rows))
-            | @catch(Lasting, error =>
+            | @catch(RhinoResults.NotCancelled, error =>
                 from prior in _held.Exchange(held => held with { Unreachable = held.Unreachable.AddOrUpdate(place) })
                 from told in unless(prior.Unreachable.Contains(place), Failed(error)).As()
                 select prior.Listed.Find(place).IfNone([]));
@@ -323,9 +323,9 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
                .Bind(places => Calls.Each(places.Map(place => Scopes.Clear(_watching, place))).Map(unit)))
            from folders in IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1)))
            from relocated in Scopes.Forked(locations.Changed.ReduceIO(unit, (_, _) => folders.Post(unit).Map(static _ => Reduced.Continue(unit))))
-           from watching in Scopes.Forked(folders.Source.ReduceIO(unit, (_, _) => (WatchFolders | @catch(Lasting, Failed)).Map(static _ => Reduced.Continue(unit))))
+           from watching in Scopes.Forked(folders.Source.ReduceIO(unit, (_, _) => (WatchFolders | @catch(RhinoResults.NotCancelled, Failed)).Map(static _ => Reduced.Continue(unit))))
            from started in folders.Post(unit)
-           from finishing in Scopes.Forked(Source.lift(work).ReduceIO(unit, static (_, next) => (next | @catch(Lasting, Failed)).Map(static _ => Reduced.Continue(unit))))
+           from finishing in Scopes.Forked(Source.lift(work).ReduceIO(unit, static (_, next) => (next | @catch(RhinoResults.NotCancelled, Failed)).Map(static _ => Reduced.Continue(unit))))
            select unit;
 
     private Seq<Move> Leaving(uint document) => toSeq(_held.Value.Moves.Filter((key, _) => key.Document == document).Values).Strict();
@@ -363,7 +363,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
            from starting in places.FilterM(place => Live(place).Map(static watch => watch.IsNone))
            from changed in when(!retired.IsEmpty || !starting.IsEmpty,
                Calls.Each(retired.Map(place => Scopes.Clear(_watching, place))
-                   + starting.Map(place => Scopes.Replace(_watching, place, Watch(place)).Map(unit) | @catch(Lasting, Failed))).Map(unit)
+                   + starting.Map(place => Scopes.Replace(_watching, place, Watch(place)).Map(unit) | @catch(RhinoResults.NotCancelled, Failed))).Map(unit)
                >> _held.Exchange(held => held with { Listed = held.Listed.Filter((listed, _) => places.Exists(place => place == listed)) }).Map(unit)
                >> Signalled([])).As()
            select unit;
@@ -378,7 +378,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
                    from started in refresh
                    from ready in publish(snapshot)
                    from watched in changes.ReduceIO(unit, (_, next) => (next.State switch {
-                       LiveState.Live => refresh.Bind(kept => Differences(kept.Before, kept.After, None) is { IsEmpty: false } others ? Signalled(others) : unitIO) | @catch(Lasting, Failed),
+                       LiveState.Live => refresh.Bind(kept => Differences(kept.Before, kept.After, None) is { IsEmpty: false } others ? Signalled(others) : unitIO) | @catch(RhinoResults.NotCancelled, Failed),
                        LiveState.Reconnecting or LiveState.Failed or LiveState.Disposed => next.Cause.Match(Some: Failed, None: static () => unitIO),
                    }).Map(static _ => Reduced.Continue(unit)))
                    select unit;
@@ -389,7 +389,7 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
         => Serialized(folders.MapM(place => Read(place).Bind(rows => Retained(place, rows, Some(settled)))
                 .Map(kept => Differences(kept.Before, kept.After, Some(settled)))))
             .Bind(changes => Signalled(changes.Flatten().Strict()))
-            | @catch(Lasting, error => Failed(error) >> Signalled([]));
+            | @catch(RhinoResults.NotCancelled, error => Failed(error) >> Signalled([]));
 
     private IO<(Option<Seq<PresetEntry<T>>> Before, Seq<PresetEntry<T>> After)> Retained(PresetLocation place, Seq<PresetEntry<T>> current, Option<Guid> settled = default) {
         return _held.Exchange(held => held with { Listed = held.Listed.AddOrUpdate(place, Kept(held)) }).Map(prior => (prior.Listed.Find(place), Kept(prior)));
@@ -412,8 +412,6 @@ public sealed class PresetLibrary<T>(string name, JsonTypeInfo<T> json, StateRea
 
     private IO<TOut> Serialized<TOut>(IO<TOut> work)
         => IO.liftVAsync(scope => _gate.Writer.WriteAsync(unit, scope.Token).ToUnit()).Using(_ => work, _ => IO.lift(() => ignore(_gate.Reader.TryRead(out _))));
-
-    private static bool Lasting(Error error) => !error.IsCancellation && !error.Is(Errors.Cancelled);
 
     private static IO<Unit> Failed(Error error) => IO.lift(() => Session.Failed(error));
 }

@@ -157,7 +157,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
            let document = session.Bind(static found => found.Document)
            let job = session.Bind(static found => found.Job)
            from camera in session.Traverse(static found => found.Camera).As()
-               | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<CameraView>.None))
+               | @catch(RhinoResults.Refused, static _ => IO.pure(Option<CameraView>.None))
            from previous in (from run in session from earlier in job.Bind(static held => held.PreviousCamera) select run.Reframe(earlier)).Traverse(identity).As()
            from workflow in document.Traverse(static doc => EffectList.Workflow(doc)).As()
            from position in IO.lift(PipelinePosition.Of(PostEffectType, Id, toSeq(pipeline.ExecutionOrder()),

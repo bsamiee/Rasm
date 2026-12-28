@@ -85,7 +85,7 @@ public abstract record Prompt<T>(string Text) {
 
     public IO<T> Answer(IO<T> work)
         => Routes.Refusal.Match(
-            Some: refusal => work | @catch(static error => error.IsExpected && !error.IsCancellation && !error.EndsCommand, refusal),
+            Some: refusal => work | @catch(static error => RhinoResults.Refused(error) && !error.EndsCommand, refusal),
             None: () => work);
 
     public IO<T> Run<TGetter>(RhinoDoc doc, Func<TGetter> create, Func<TGetter, Func<Error, IO<Unit>>, IO<GetResult>> get,

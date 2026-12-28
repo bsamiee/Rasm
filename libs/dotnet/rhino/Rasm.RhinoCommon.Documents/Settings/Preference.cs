@@ -182,7 +182,7 @@ public static class Preference {
     public static Preference<TState> Joined<TState>(TState start, params Seq<PreferenceMember<TState>> members) where TState : notnull {
         IO<(TState State, Seq<(Key Setting, Error Reason)> Refused)> recalled = members.FoldM((State: start, Refused: Seq<(Key Setting, Error Reason)>()), static (held, member) =>
             member.Recall(held.State).Map(state => (state, held.Refused))
-                | @catch(static error => !error.IsCancellation, error => IO.pure((held.State, held.Refused.Add((member.Key, error))))));
+                | @catch(RhinoResults.NotCancelled, error => IO.pure((held.State, held.Refused.Add((member.Key, error))))));
         return new(
             recalled.Map(static held => held.State),
             state => Swap(members.Map(member => member.Keep(state))).Map(unit),
@@ -303,7 +303,7 @@ public static class Preference {
                    typed.Key,
                    state => stored.Read.Bind(value => IO.lift(typed.Written(state, value))),
                    state => typed.Read(state).Match(
-                       Some: value => (stored.Read.Map(static _ => true) | @catch(static error => !error.IsCancellation, static _ => IO.pure(value: false)))
+                       Some: value => (stored.Read.Map(static _ => true) | @catch(RhinoResults.NotCancelled, static _ => IO.pure(value: false)))
                            .Bind(readable => readable ? stored.Swap(value) : Exchange(stored.Store(value), unitIO)),
                        None: static () => IO.pure(unitIO)),
                    stored.Signal);

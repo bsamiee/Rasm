@@ -214,7 +214,7 @@ internal sealed record LaidObject {
                    from held in prior.Traverse(chart => files.Find(chart.File)).As()
                    from changed in (from chart in prior from saved in held.Bind(identity) select (chart, saved)).Traverse(pair => Changed(pair.chart, next, program, points, finer, pitch)
                        .Bind(area => area.IsEmpty ? IO.pure(pair.saved) : raster.Maps(properties, Some(area)).Bind(patch => IO.lift(() => pair.saved.With(patch))))).As()
-                       | @catch(static error => error.IsExpected && !error.IsCancellation, static _ => IO.pure(Option<MaterialMaps>.None))
+                       | @catch(RhinoResults.Refused, static _ => IO.pure(Option<MaterialMaps>.None))
                    from written in changed.Match(
                        Some: maps => files.Format.Write(stream, maps.Placement, maps.Values, maps.Properties.Map(property => (property, maps.Stream(property), Some(maps.Range(property)))).Strict()),
                        None: () => raster.Archive(stream, properties, files.Format, window: window))

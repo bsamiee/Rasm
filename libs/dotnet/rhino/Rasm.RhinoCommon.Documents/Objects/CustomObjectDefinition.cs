@@ -401,7 +401,7 @@ public sealed class CustomObjectDefinition<T>(
               from ready in Readied(doc, next)
               from encoded in IO.lift(() => Codec.ToDictionary(ready.State))
               from before in Parts.IsNone ? IO.pure(Seq<ObjectPart>())
-                  : Listed(ready.Conditions, prior) | @catch(static error => error.IsExpected && !error.IsCancellation, static _ => IO.pure(Seq<ObjectPart>()))
+                  : Listed(ready.Conditions, prior) | @catch(RhinoResults.Refused, static _ => IO.pure(Seq<ObjectPart>()))
               from after in Listed(ready.Conditions, ready.State)
               let lineage = new Lineage(FamilyOf(stored), Track(stored), Copies(stored))
               let slack = Unmoved * ready.Conditions.Tolerances.Absolute

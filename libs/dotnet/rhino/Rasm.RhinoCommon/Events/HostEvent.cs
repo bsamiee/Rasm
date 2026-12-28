@@ -37,7 +37,7 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
 
     [Description("Hears the second event where Rhino cannot raise the first, as on Windows for most of what a render raises. An empty event there means silence")]
     public static HostEvent<TArgs> operator |(HostEvent<TArgs> first, HostEvent<TArgs> other)
-        => new(first.Label, deliver => Scopes.Attached(first.Subscribe(deliver)) | @catch(static error => !error.Is(Errors.Cancelled), _ => other.Subscribe(deliver)));
+        => new(first.Label, deliver => Scopes.Attached(first.Subscribe(deliver)) | @catch(RhinoResults.NotCancelled, _ => other.Subscribe(deliver)));
 
     // --- [FILTERS]
 
@@ -94,7 +94,7 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
                 from scope in IO.env
                 from working in Scopes.Acquired(IO.lift(static () => Ref(Option<Owned<ForkIO<Unit>>>.None)), static held => Scopes.Clear(held))
                 let renewed = fun((TArgs args) => (Scopes.Clear(working) >> Scopes.Replace(working, Scopes.Forked(
-                    react(args) | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, Label))))).Map(unit)).Scoped(Some(scope)))
+                    react(args) | @catch(RhinoResults.NotCancelled, error => IO.lift(() => Session.Failed(error, Label))))).Map(unit)).Scoped(Some(scope)))
                 from post in MainLoop.Mailbox<Unit, TArgs>(rows => rows.Find(unit).Traverse(renewed).As().Map(unit), Label)
                 from subscribed in Subscribe(args => ignore(post(unit, args).Run()))
                 select unit)
@@ -132,7 +132,7 @@ public sealed record DocumentEvent<TArgs>(string Label, Func<HeadlessSources, Op
     [Description("Hears the second event where Rhino cannot raise the first")]
     public static DocumentEvent<TArgs> operator |(DocumentEvent<TArgs> first, DocumentEvent<TArgs> other)
         => new(first.Label, (headless, wanted, deliver) => Scopes.Attached(first.Watch(headless, wanted, deliver))
-            | @catch(static error => !error.Is(Errors.Cancelled), _ => other.Watch(headless, wanted, deliver)), first.Document);
+            | @catch(RhinoResults.NotCancelled, _ => other.Watch(headless, wanted, deliver)), first.Document);
 
     public DocumentEvent<TArgs> In(RhinoDoc doc) {
         uint serial = doc.RuntimeSerialNumber;

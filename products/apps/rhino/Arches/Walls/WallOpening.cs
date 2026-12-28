@@ -91,7 +91,7 @@ internal static class WallOpening {
            from enabled in new ViewConduit(doc) { Presence = ConduitPresence.LiveOnly, Looks = looks }.Enable()
            let cut = fun((Arch arch) =>
                from made in trial(arch).Map(static piece => Some(piece))
-                   | @catch(static error => error.IsExpected && !error.IsCancellation, static _ => IO.pure(Option<Brep>.None))
+                   | @catch(RhinoResults.Refused, static _ => IO.pure(Option<Brep>.None))
                from held in shown.SwapIO(_ => made)
                from looked in looks.SwapIO(_ => made.IsSome ? hidden : [])
                select made)

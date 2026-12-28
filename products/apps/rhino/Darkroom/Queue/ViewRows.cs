@@ -201,7 +201,7 @@ internal static class ViewRows {
 
     internal static IO<Unit> Added(Workspace workspace)
         => from native in AnimationSequence.Read(workspace.Document)
-               | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<AnimationSequence>.None))
+               | @catch(RhinoResults.Refused, static _ => IO.pure(Option<AnimationSequence>.None))
            let options = Additions(workspace, native)
            from added in Chosen(workspace, "AddView.Open", options[0], options,
                static option => new Item<(string Name, Option<string> Note, IO<Unit> Run)>(option.Name) { Note = option.Note }, static option => option.Run)

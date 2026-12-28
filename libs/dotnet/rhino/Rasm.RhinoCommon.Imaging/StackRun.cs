@@ -147,7 +147,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
         => Document.Map(doc => (Document: doc, Sights: chain.Sights(context))).Filter(static row => !row.Sights.IsEmpty)
             .Traverse(row => (windowed ? First(row.Document) : ModelSights.Of(row.Document)).Bind(model => model.Seen(row.Sights))).As()
             .Map(found => context with { Sights = found.IfNone([]) })
-            | @catch(static error => !error.Is(Errors.Cancelled), error => Noted(error).Map(_ => context));
+            | @catch(RhinoResults.NotCancelled, error => Noted(error).Map(_ => context));
 
     [Description("One picture in windows sees one model, also where a person edits it between two of them")]
     private IO<ModelSights> First(RhinoDoc doc)
@@ -345,7 +345,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     internal IO<Option<PixelFrame>> Cleaned(FrameSource source)
         => SourceDenoise.Filter(_ => !Rendering).Traverse(denoise => Cleaned(source, denoise)).As().Map(static frame => frame.Flatten())
-            | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled),
+            | @catch(RhinoResults.Refused,
                 static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<PixelFrame>.None));
 
     private IO<Option<PixelFrame>> Cleaned(FrameSource source, Denoise denoise) {

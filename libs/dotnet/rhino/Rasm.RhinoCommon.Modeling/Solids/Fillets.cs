@@ -89,7 +89,7 @@ public sealed record EdgeFillet(Map<int, Law> Radii) : IOperation<Brep, Shapes<B
     private static IO<Rounding> Fitted(Func<Seq<Arris>, IO<Seq<Brep>>> cut, Rounding held, Seq<Arris> more, Option<Error> failed = default) {
         return failed.Match(Some: Refused, None: () => Scopes.Acquired(cut(held.Edges + more))
             .Map(pieces => Calls.Disposed(held.Pieces).Return(held with { Edges = held.Edges + more, Pieces = pieces }))
-            | @catch(static error => !error.WasCancelled, error => Refused(error)));
+            | @catch(RhinoResults.NotCancelled, error => Refused(error)));
 
         IO<Rounding> Refused(Error error) => more switch {
             [var only] => Told(cut, held.Edges, only, error).Map(told => held with { Refused = held.Refused.Add((Seq(only.Edge), told)) }),
@@ -102,7 +102,7 @@ public sealed record EdgeFillet(Map<int, Law> Radii) : IOperation<Brep, Shapes<B
         Seq<Point3d> shared = only.Ends.Filter(end => rounded.Exists(other => other.Ends.Exists(end.Equals))).Strict();
         bool longer = only.Reach > only.Length;
         IO<bool> alone = longer || shared.IsEmpty ? IO.pure(value: false) : (Scopes.Acquired(cut([only])).Map(static _ => true)
-            | @catch(static error => !error.WasCancelled, static _ => IO.pure(value: false))).Bracket();
+            | @catch(RhinoResults.NotCancelled, static _ => IO.pure(value: false))).Bracket();
         return alone.Map<Error>(fits => Fault.Of(longer ? RhinoReason.OutOfRange : fits ? RhinoReason.Mismatched : RhinoReason.Declined,
             Seq<Finding>(new Finding.Located(DefectKind.UnroundedEdges, fits ? shared : [only.Middle])), only.Edge, error));
     }

@@ -141,7 +141,7 @@ internal sealed record LookLibrary {
         string name = Path.GetFileNameWithoutExtension(path.To());
         string said = Wording.Write(LocalText.Culture, "Undo.Look.Kept", ("name", name));
         return from effects in FilePublication.Read<EffectChain>(path, EffectCatalog.Standard.Info)
-                   | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<EffectChain>.None))
+                   | @catch(RhinoResults.NotCancelled, static _ => IO.pure(Option<EffectChain>.None))
                from kept in Kept(doc, said, effects.Match(
                    Some: chain => Saved.Add(Some(doc), name, RenderSettingsSource.Stored, new SavedLook(chain), Some(said)),
                    None: () => Saved.Import(Some(doc), path, RenderSettingsSource.Stored, Some(said))), regraded: true)
@@ -197,7 +197,7 @@ internal sealed record LookLibrary {
                        + effect.Needs.Luts.Map(path => (Path: path, Read: files.Resolve(path).Bind(files.Luts.Read).Map(unit)))
                        + effect.Needs.Clips.Map(path => (Path: path, Read: files.Resolve(path).Bind(files.Clips.Read).Map(unit))))
                    .ChooseM(static file => file.Read.Map(static _ => Option<string>.None)
-                       | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), _ => IO.pure(Some(Path.GetFileName(file.Path)))))
+                       | @catch(RhinoResults.NotCancelled, _ => IO.pure(Some(Path.GetFileName(file.Path)))))
                let missing = (paths + owners.Map(static id => id.ToString("D", CultureInfo.InvariantCulture))).Strict()
                select (Effect: missing.IsEmpty ? effect : effect with { On = false }, Missing: missing))
            from usable in IO.lift(effects.ForAll(static row => row.Missing.IsEmpty)

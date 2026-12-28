@@ -288,6 +288,6 @@ public sealed class CutSolids<T>(CustomObjectDefinition<T> cutters, string name,
     }
 
     private IO<Unit> Settled(RhinoDoc doc, Seq<Guid> solids)
-        => Update(doc, solids) | @catch(static error => error.IsExpected && !error.IsCancellation, error => solids is [_]
+        => Update(doc, solids) | @catch(RhinoResults.Refused, error => solids is [_]
             ? Told(new CutNotice.CutRefused(error)) : solids.IterM(solid => Settled(doc, [solid])));
 }

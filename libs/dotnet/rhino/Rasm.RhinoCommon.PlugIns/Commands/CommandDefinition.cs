@@ -309,7 +309,7 @@ internal sealed record CommandBody(CommandDefinition Definition, HostSession Own
     public bool Allows(RhinoDoc doc) => Answered(doc, Definition.Allowed.Map(static _ => true), refused: false);
 
     private T Answered<T>(RhinoDoc doc, IO<T> work, T refused)
-        => Owner.Run(work | @catch(static error => error.IsExpected && !error.IsCancellation, error =>
+        => Owner.Run(work | @catch(RhinoResults.Refused, error =>
             from told in (error is ManyErrors many ? many.Errors : Seq(error)).IterM(each => Notice.Tell(Definition.Refusal(doc, each)))
             from traced in IO.lift(() => Activity.Current.Failed(error))
             select refused), Definition.EnglishName).IfFail(refused);

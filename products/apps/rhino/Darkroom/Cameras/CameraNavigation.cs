@@ -47,7 +47,7 @@ internal static class CameraNavigation {
     internal static IO<Unit> Start(RhinoDoc doc, string message, IO<Unit> work)
         => IO.lift(() => ignore(Session.StartAsync(
             (work | @catch(static error => error.Is(Errors.Cancelled) || error.HasException<OperationCanceledException>(), static _ => unitIO)
-                  | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), error => Notice.Toast(doc, error.Message))).Bracket(), Wording.Write(LocalText.Culture, message))));
+                  | @catch(RhinoResults.Refused, error => Notice.Toast(doc, error.Message))).Bracket(), Wording.Write(LocalText.Culture, message))));
 
     // --- [SETTINGS]
 

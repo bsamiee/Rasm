@@ -41,7 +41,7 @@ internal sealed class MaterialLooks(HashMap<object, Option<Fin<PictureAppearance
                     rows.Find(tile.Content).Exists(static look => look.IsNone) ? rows.Remove(tile.Content) : rows)).Map(static _ => unit));
 
         IO<(object Content, Fin<PictureAppearance> Look)> One(MaterialTile tile)
-            => (tile.Look(doc).Map(static look => Fin.Succ(look)) | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.pure(Fin.Fail<PictureAppearance>(error))))
+            => (tile.Look(doc).Map(static look => Fin.Succ(look)) | @catch(RhinoResults.NotCancelled, static error => IO.pure(Fin.Fail<PictureAppearance>(error))))
                 .Map(look => (tile.Content, Look: look));
     }
 }

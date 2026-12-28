@@ -230,7 +230,7 @@ internal static class SampleSheet {
     }
 
     private static IO<Seq<PageMark>> Marks(StudioState state, MaterialFinish finish, Sheet sheet)
-        => Marks(state, finish, sheet, None) | @catch(static error => !error.IsCancellation, error => MaterialFiles.LastFormed(state).Bind(last => last.Match(
+        => Marks(state, finish, sheet, None) | @catch(RhinoResults.NotCancelled, error => MaterialFiles.LastFormed(state).Bind(last => last.Match(
             Some: held => Marks(state, finish, sheet, Some(held)),
             None: () => IO.fail<Seq<PageMark>>(error))));
 
@@ -267,7 +267,7 @@ internal static class SampleSheet {
     private static IO<Option<Fin<MaterialPieces>>> Repeat(MaterialFinish finish)
         => finish.Design.Controls<material_units>().IsEmpty ? IO.pure(Option<Fin<MaterialPieces>>.None)
             : MaterialPieces.Of(finish.Design, new LayoutRequest { Tile = Some((finish.Formed, finish.Formed)) }).OffMainThread.Map(static read => Some(Fin.Succ(read)))
-                | @catch(static error => !error.IsCancellation, static error => IO.pure(Some(Fin.Fail<MaterialPieces>(error))));
+                | @catch(RhinoResults.NotCancelled, static error => IO.pure(Some(Fin.Fail<MaterialPieces>(error))));
 
     private static string Heading(StudioState state, MaterialFinish finish, DeliverySettings asked, AgedDesign aged, bool last)
         => LocalText.Write("Shown at {scale}. It repeats every {width}.", ("scale", DeliverySettings.Named(state.Units, asked.Printed)), ("width", state.Units.Format(finish.Width)))

@@ -363,7 +363,7 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
         => Found(reason, subject, job, inner) with { Refuses = true };
 
     private static bool Reported(Error error)
-        => !error.Is(Errors.Cancelled) && !error.IsCancellation && !error.Only(RhinoReason.Exited) && !error.HasException<OutOfMemoryException>();
+        => RhinoResults.NotCancelled(error) && !error.Only(RhinoReason.Exited) && !error.HasException<OutOfMemoryException>();
 
     private static IO<Seq<RenderFinding>> Kept(IO<Seq<RenderFinding>> found, int job)
         => found | @catch(Reported, error => IO.pure(Seq(new RenderFinding(error, Refuses: true) { Jobs = [job] })));

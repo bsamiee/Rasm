@@ -58,12 +58,12 @@ public sealed record RenderWorker(RenderQueue Queue, Seq<RenderProgram> Programs
 
     public required TimeProvider Clock { get; init; }
     public JobFailure Failure { get; init; }
-    [Description("Tries after a frame failed")] [Range(0, int.MaxValue)] public int FrameRetries { get => Failure is JobFailure.Last ? int.Max(1, field) : field; init; }
-    [Description("Tries after a job failed to open, and after the folder of the queue failed to answer")] [Range(0, int.MaxValue)] public int Retries { get; init; } = 3;
+    [Description("Tries after a frame failed")][Range(0, int.MaxValue)] public int FrameRetries { get => Failure is JobFailure.Last ? int.Max(1, field) : field; init; }
+    [Description("Tries after a job failed to open, and after the folder of the queue failed to answer")][Range(0, int.MaxValue)] public int Retries { get; init; } = 3;
     public NodaTime.Duration Delay { get; init; } = NodaTime.Duration.FromSeconds(1);
     public NodaTime.Duration Interval { get; init; } = NodaTime.Duration.FromSeconds(3);
     [Description("How long a machine can stop answering before another takes its job")] public NodaTime.Duration Silence { get; init; } = NodaTime.Duration.FromSeconds(30);
-    [Description("Frames of every job to render before any job goes on")] [Range(0, int.MaxValue)] public int Lead { get; init; }
+    [Description("Frames of every job to render before any job goes on")][Range(0, int.MaxValue)] public int Lead { get; init; }
     public IO<bool> Stays { get; init; } = IO.pure(value: false);
     public Option<FolderPath> Tiles { get; init; }
     public Func<FilePath, DocumentSource> Open { get; init; } = static path => new DocumentSource.Window(path) { Close = OperatingSystem.IsMacOS() };
@@ -289,7 +289,7 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
             let job = after.Find(found => found.Id == opening.Id).IfNone(() => Job)
             let together = Submitted(after).Strict()
             from finished in when(job.Ended, IO.lift(worker.Queue.Model(opening.Submission)).Bind(path => models.At(path)).Bind(doc => On(doc)(job).Finish)
-                | @catch(static error => !error.Is(Errors.Cancelled) && !error.IsCancellation, static error => IO.lift(() => Session.Failed(error)))).As()
+                | @catch(RhinoResults.NotCancelled, static error => IO.lift(() => Session.Failed(error)))).As()
             from tiles in when(job.State is JobState.Finished or JobState.Cancelled, IO.lift(Tiles).Bind(RenderQueue.Removed)).As()
             from model in when(together.Count >= opening.Together && together.ForAll(static found => found.State is JobState.Finished),
                 IO.lift(worker.Queue.Model(opening.Submission)).Bind(static file => IO.lift(() => File.Delete(file.To())))).As()
@@ -309,7 +309,7 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
             }
         });
 
-    private static bool Recoverable(Error error) => !error.Is(Errors.Cancelled) && !error.IsCancellation && !StorageReason.Fenced.IsCauseOf(error);
+    private static bool Recoverable(Error error) => RhinoResults.NotCancelled(error) && !StorageReason.Fenced.IsCauseOf(error);
 
     private IO<WorkOutcome> Outcome(LeaseScope<JsonElement, JsonElement> scope, OpenModel models)
         => Tries > int.Max(worker.Retries, worker.FrameRetries) + 1

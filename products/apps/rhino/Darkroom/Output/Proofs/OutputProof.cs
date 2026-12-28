@@ -178,7 +178,7 @@ internal closed record OutputProof(FilePath Path) {
     private static IO<Unit> Inspected(RhinoDoc doc, Reading file, Option<(FileStamp Stamp, Detail Focus)> shown, CultureInfo culture) {
         return (from announced in Workspace.Write(doc, view => view with { OutputProof = Some<OutputProof>(file) })
                 from result in FileStamp.Of(file.Path).Bind(stamp => stamp.Held(file.Path, Inspected(file, stamp, culture))).Map(static read => Fin.Succ(read))
-                    | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), static error => IO.pure(Fin.Fail<Inspection>(error)))
+                    | @catch(RhinoResults.NotCancelled, static error => IO.pure(Fin.Fail<Inspection>(error)))
                 let focus = shown.Filter(held => result.ToOption().Exists(read => read.Stamp == held.Stamp)).Map(static held => held.Focus)
                 from adopted in Adopted(new Read(file, result) { Focus = focus })
                 select unit)

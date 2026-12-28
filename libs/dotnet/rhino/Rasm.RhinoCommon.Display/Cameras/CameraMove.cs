@@ -212,7 +212,7 @@ public sealed class MotionHandle {
         return Scopes.Forked(_move.FrameRate.Match(
                 Some: rate => Ticks(now => NextStep(rate, now)),
                 None: () => MainLoop.Continuous(Ticks(static _ => MainLoop.Turn)).OnMainThread)
-            | @catch(static error => !error.Is(Errors.Cancelled), error => Failed(scope, error))).Map(unit);
+            | @catch(RhinoResults.NotCancelled, error => Failed(scope, error))).Map(unit);
     }
 
     private IO<Unit> NextStep(double rate, NodaTime.Duration now)

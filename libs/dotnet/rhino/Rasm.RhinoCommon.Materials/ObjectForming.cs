@@ -284,7 +284,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
                              select made).BracketFail()
            from gamma in MaterialBake.Decoding(Some(doc))
            from formed in Together(measured).IterM(set => Settled(doc, set, gamma, offered)
-               | @catch(static error => !error.IsCancellation, error => IO.lift(() => Session.Failed(error, nameof(ObjectForming)))))
+               | @catch(RhinoResults.NotCancelled, error => IO.lift(() => Session.Failed(error, nameof(ObjectForming)))))
            select formed;
 
     private static IO<Seq<ReachedSurface>> Wearers(RhinoDoc doc)

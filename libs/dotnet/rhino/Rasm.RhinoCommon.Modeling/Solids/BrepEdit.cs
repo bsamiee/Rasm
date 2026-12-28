@@ -142,7 +142,7 @@ public closed record BrepEdit : GeometryEdit {
             Vector3d along = Distance * normal + new Vector3d(Placement.M03, Placement.M13, Placement.M23);
             return (from moving in IO.lift(Fault.Unless((Placement.IsIdentity || Placement.IsTranslation) && double.Abs(along * normal) > tolerance,
                         RhinoReason.Unsupported, (nameof(ExtendNeighbors), Distance, Placement)))
-                    from body in Scopes.Acquired(!Placement.IsIdentity || face.IsPlanar(tolerance) ? Swept() : Offset(1d) | @catch(static error => !error.WasCancelled, _ => Offset(-1d)))
+                    from body in Scopes.Acquired(!Placement.IsIdentity || face.IsPlanar(tolerance) ? Swept() : Offset(1d) | @catch(RhinoResults.NotCancelled, _ => Offset(-1d)))
                     from pushed in Scopes.Acquired(new GeometryBoolean(along * normal > 0d ? SetOperation.Union : SetOperation.Difference)
                         .Run<Brep>(conditions, new Operands([brep], [body]))).Bind(static made => made.Only)
                     select pushed).Bracket();

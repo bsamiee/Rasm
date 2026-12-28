@@ -407,14 +407,14 @@ internal static class MixEditor {
     private static Widget Colored(StudioState state, MaterialFinish finish, Seq<Blend> blends)
         => blends.FoldM(finish.Design, static (design, blend) => blend.Alone(design)).As().ToOption()
             .Filter(even => DesignMaterial.Forming.IsSucc && state.Bench.Colors.ForAll(held => held.Design != even)).Map(even => state.Brought(even,
-                blends.MapM(blend => blend.Colored(state.Document, finish)).Map(static rows => toHashMap(rows.Flatten())) | @catch(static error => !error.WasCancelled, static _ => IO.pure(HashMap<Key, Unicolour>())),
+                blends.MapM(blend => blend.Colored(state.Document, finish)).Map(static rows => toHashMap(rows.Flatten())) | @catch(RhinoResults.NotCancelled, static _ => IO.pure(HashMap<Key, Unicolour>())),
                 (bench, colors) => bench with { Colors = Some(new LotColors(even, colors)) })).IfNone(Widget.Empty);
 
     private static Widget Ordered(StudioState state, MaterialFinish finish) {
         SelectedWalls walls = SelectedWalls.Of(state, finish);
         return state.Bench.Order.Exists(held => held.Of == walls) ? Widget.Empty : state.Brought(walls,
             new MaterialTarget.Surfaces(state.Targets).Reached(state.Document).Bind(reached => Placement.Laid(state, finish, reached)).Map(static run => Fin.Succ((run.Orders, run.Left)))
-                | @catch(static error => !error.WasCancelled, static error => IO.pure(Fin.Fail<(Seq<MaterialOrder> Orders, int Left)>(error))),
+                | @catch(RhinoResults.NotCancelled, static error => IO.pure(Fin.Fail<(Seq<MaterialOrder> Orders, int Left)>(error))),
             (bench, found) => bench with { Order = Some(new WallOrder(walls, found)) });
     }
 }

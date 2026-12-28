@@ -139,7 +139,7 @@ internal sealed record KeyPlanSnapshot(KeyPlanSnapshot.Site Model, Option<Camera
     }
 
     private static IO<Option<T>> Available<T>(IO<T> read, bool report = false) where T : notnull
-        => read.Map(Some) | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled),
+        => read.Map(Some) | @catch(RhinoResults.Refused,
             error => report ? IO.lift(() => Session.Failed(error)).Map(static _ => Option<T>.None) : IO.pure(Option<T>.None));
 
     private static IO<Site> ReadSite(RhinoDoc doc)

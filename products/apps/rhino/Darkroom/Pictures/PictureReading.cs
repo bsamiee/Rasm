@@ -116,7 +116,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                         from omitted in grade.Shown == grade.Stack ? IO.pure(lit.Omitted)
                             : prior.Exists(last => (last.Grade.Revision, last.Grade.Stack) == (grade.Revision, grade.Stack)) ? IO.pure(plain.LutOmitted) : Measured(proxy, grade.Stack, static graph => Fin.Succ(Reading.Pure(graph.Omitted.Strict()).As()))
                         select plain with { LutOmitted = omitted, Levels = Some(lit.Levels) })
-                    | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error)).Map(_ => plain with { Levels = None }))
+                    | @catch(RhinoResults.NotCancelled, error => IO.lift(() => Session.Failed(error)).Map(_ => plain with { Levels = None }))
                 select graded);
     }
 

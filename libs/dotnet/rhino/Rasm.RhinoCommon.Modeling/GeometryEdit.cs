@@ -140,7 +140,7 @@ public closed record GeometryEdit : ISingleOperation<GeometryBase, GeometryBase>
 
     private protected Step<T> Modified<T>(Func<T, T?> change, Seq<GeometryBase> guides = default, [CallerArgumentExpression(nameof(change))] string expression = "") where T : GeometryBase
         => new(staged => Calls.OnGeometry(guides, Calls.Of(() => change(staged), expression))
-            | @catch(static error => error.IsExceptional && !error.WasCancelled, error => IO.fail<T>(Fault.Of(RhinoReason.Declined, this, inner: error))), this);
+            | @catch(static error => error.IsExceptional && RhinoResults.NotCancelled(error), error => IO.fail<T>(Fault.Of(RhinoReason.Declined, this, inner: error))), this);
 
     private protected Step<T> Refused<T>(RhinoReason reason) where T : GeometryBase => Step.Then<T>(_ => IO.fail<T>(Fault.Of(reason, this)));
 

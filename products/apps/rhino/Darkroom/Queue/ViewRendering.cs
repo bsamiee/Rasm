@@ -122,7 +122,7 @@ internal static partial class ViewRendering {
                from watched in queue.Changed(settings.Interval).Within(static _ => Signal)
                from working in when(settings.Stays && assigned.IsNone, Start(queue.Folder)).As()
                select working)
-               | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error)))
+               | @catch(RhinoResults.NotCancelled, static error => IO.lift(() => Session.Failed(error)))
            from watching in watch
            from followed in PlugInSettings.Stored.Changed(_ => +watch >> Signal)
            select unit;
@@ -164,7 +164,7 @@ internal static partial class ViewRendering {
                 Report = happened => Reported(queue, happened),
             }.Run;
             return (settings.KeepAwake ? MachinePower.Awake(nameof(Darkroom), work) : work)
-                | @catch(static error => !error.Is(Errors.Cancelled), error => NoticeSender.Notify(settings.Notices, new QueueNotice.Failed(error)));
+                | @catch(RhinoResults.NotCancelled, error => NoticeSender.Notify(settings.Notices, new QueueNotice.Failed(error)));
         }).Ensuring(Signal);
 
     // --- [VIEWS]
@@ -202,7 +202,7 @@ internal static partial class ViewRendering {
         => views.Filter(_ => settings.Notices.Phone && settings.Notices.Topic.IsSome)
             .Choose(static view => from print in toSeq(view.Committed.Values.OrderBy(static frame => frame.Moment.To())).Head from grade in view.Work.Grade select (Print: print, Grade: grade)).Head
             .Traverse(row => (from grade in IO.lift(ViewWork.Decoded(row.Grade)) from picture in KeptFrames.PhonePicture(doc, row.Print, grade) select picture)
-                | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<PushAttachment>.None))).As()
+                | @catch(RhinoResults.NotCancelled, static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<PushAttachment>.None))).As()
             .Bind(static found => s_picture.SwapIO(_ => found.Flatten())).Map(unit);
 
     // --- [NOTICES]

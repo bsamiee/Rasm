@@ -143,7 +143,7 @@ internal sealed class PictureCache : IDisposable {
             toSeq((workspace.ShowsResults ? workspace.Run.AvailablePrints : workspace.Run.Kept).Values).MapM(static kept =>
                 KeptFrames.Metadata(kept, KeptSize.Picture).Map(held => held.Bind(static metadata => metadata.Camera)
                         .Map(camera => (kept.Entry, (Source: kept, Camera: camera))))
-                    | @catch(static error => !error.Is(Errors.Cancelled),
+                    | @catch(RhinoResults.NotCancelled,
                         static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<(Guid, (KeptGeneration Source, CameraView Camera))>.None)))
             .Map(found => workspace with { Picture = workspace.Picture with { Prints = toHashMap(found.Somes()) } }));
 

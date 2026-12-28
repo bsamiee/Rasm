@@ -61,9 +61,11 @@ public static class RhinoResults {
         public IO<Result> ToResult() => effect.Map(static _ => Result.Success).Catch(static error => IO.lift(Ending(error))).As();
     }
 
-    extension(Error error) {
-        public bool WasCancelled => error.CausalChain().Any(static cause => cause.IsCancellation || cause.HasException<OperationCanceledException>());
+    public static bool NotCancelled(Error error) => error.CausalChain().All(static cause => !cause.IsCancellation);
 
+    public static bool Refused(Error error) => error.IsExpected && NotCancelled(error);
+
+    extension(Error error) {
         public bool Only(params Seq<RhinoReason> reasons) => error.Count > 0 && AllMatch(error, reasons);
 
         public bool EndsCommand => Raises(error, static reason => s_endings.Exists(ending => ending.Reason == Some(reason)));
@@ -84,6 +86,6 @@ public static class RhinoResults {
     };
 
     private static Fin<Result> Ending(Error error)
-        => s_endings.Find(ending => ending.Reason.Match(Some: wanted => Raises(error, held => held == wanted), None: () => error.Is(Errors.Cancelled)))
+        => s_endings.Find(ending => ending.Reason.Match(Some: wanted => Raises(error, held => held == wanted), None: () => !NotCancelled(error)))
             .Map(static ending => ending.Status).ToFin(error);
 }

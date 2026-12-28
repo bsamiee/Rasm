@@ -126,7 +126,7 @@ public static class Icons {
                 },
                 None: () => make);
             return icon is IconResource.Host host
-                ? rendered | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() =>
+                ? rendered | @catch(RhinoResults.NotCancelled, error => IO.lift(() =>
                     Optional(ImageResources.SvgResourceFromId(host.Id))
                         .Bind(resource => Optional(fallback(Assets.Rhino).TryGet($"{typeof(ImageResources).Namespace}.Resources.svg.{resource.Item1}", hostSize)))
                         .ToFin(error)))

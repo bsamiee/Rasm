@@ -61,7 +61,7 @@ public sealed record SnapshotRecord<TSubject, TState>(DictionaryCodec<TState> Co
         return from now in Decoded(current)
                from found in toSeq(Enumerable.Range(0, saved.Count)).FoldUntilM(initialState: false,
                    (_, index) => Stored(saved.Get(index)).Map(held => held.Exists(state => comparer.Equals(state, now)))
-                       | @catch(static error => !error.IsCancellation, static _ => IO.pure(value: false)),
+                       | @catch(RhinoResults.NotCancelled, static _ => IO.pure(value: false)),
                    static pair => pair.State).As()
                from reported in unless(found, IO.lift(() => log?.Print(string.Create(CultureInfo.InvariantCulture,
                    $"{Codec.Name} ({saved.Count} snapshots checked): current state not saved\n")))).As()

@@ -119,7 +119,7 @@ internal sealed class ModelScene {
 
     [Description("One refused material, mesh or sky leaves the rest of the view as it is, and the log says why")]
     private static IO<T> Else<T>(IO<T> work, Func<T> otherwise, string subject)
-        => work | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, subject).Return(otherwise())));
+        => work | @catch(RhinoResults.NotCancelled, error => IO.lift(() => Session.Failed(error, subject).Return(otherwise())));
 
     // --- [PASSES]
 

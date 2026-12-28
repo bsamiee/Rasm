@@ -238,7 +238,7 @@ public static unsafe class ObjectGrips {
     private static IO<GripPublication> Written(RhinoDoc doc, Seq<ObjectRevision> owners, GripCommit commit, Func<Fin<GripPublication>> publish)
         => EditTransaction.Rewriting(doc, owners.Map(static owner => owner.Id).Distinct().Strict(), IO.lift(publish)).Bind(made => commit is GripCommit.GroupedCopies
             ? Groups.RemapObjects(doc, new ObjectTarget.Ids(made.Updated)).Map(_ => made)
-                | @catch(static error => !error.WasCancelled, error => IO.pure(made with { Refusal = made.Refusal || Some(error) }))
+                | @catch(RhinoResults.NotCancelled, error => IO.pure(made with { Refusal = made.Refusal || Some(error) }))
             : IO.pure(made));
 
     private static Seq<RhinoObject> HeldFirst(Seq<RhinoObject> owners) => toSeq(owners.OrderBy(static owner => owner is MorphControlObject));
@@ -391,7 +391,7 @@ public static unsafe class ObjectGrips {
         }).Map(static changes => changes.Somes().Strict()))).OnMainThread;
 
     internal static IO<Unit> Reshown(RhinoDoc doc, Guid owner, GripSet set)
-        => when(set is not GripSet.Off, Show(doc, new ObjectTarget.Ids([owner]), set).Map(unit) | @catch(static error => !error.Is(Errors.Cancelled), static _ => unitIO)).As();
+        => when(set is not GripSet.Off, Show(doc, new ObjectTarget.Ids([owner]), set).Map(unit) | @catch(RhinoResults.NotCancelled, static _ => unitIO)).As();
 
     private static bool TurnedOff(RhinoObject owner) {
         owner.GripsOn = false;

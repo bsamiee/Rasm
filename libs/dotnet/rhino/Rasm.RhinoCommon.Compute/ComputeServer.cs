@@ -117,12 +117,12 @@ public sealed class ComputeServer(Uri endpoint) {
                    .SelectMany(alike => alike.Chunk(alike.First().Asked.Joins ? callsPerRequest : 1))).Map(static unit => toSeq(unit)).Strict()
                from room in Requests.Match(
                    Some: static count => IO.pure(count),
-                   None: () => units.Count > 1 ? ActiveChildren | @catch(static error => !error.IsCancellation, static _ => IO.pure(1)) : IO.pure(1))
+                   None: () => units.Count > 1 ? ActiveChildren | @catch(RhinoResults.NotCancelled, static _ => IO.pure(1)) : IO.pure(1))
                from scope in IO.env
                let known = new ConcurrentDictionary<ComputeRequirements, IO<Unit>>()
                let met = fun((ComputeRequirements wanted) => IO.lift(() => known.TryGetValue(wanted, out var shared)
                    ? shared : known.GetOrAdd(wanted, Scopes.Shared(Meets(wanted), scope)))
-                   .Bind(held => held | @catch(static error => !error.IsCancellation, error =>
+                   .Bind(held => held | @catch(RhinoResults.NotCancelled, error =>
                        IO.lift(() => ignore(known.TryRemove(new KeyValuePair<ComputeRequirements, IO<Unit>>(wanted, held)))) >> IO.fail<Unit>(error))))
                from rows in units.MapM(int.Max(room, 1), unit => Settled(unit, met).Bind(answers => answers.MapM(row => Delivered(row.Index, row.Held)).Uninterrupted))
                select toSeq(rows.Flatten().OrderBy(static row => row.Index)).Map(static row => row.Read).Strict();
@@ -170,7 +170,7 @@ public sealed class ComputeServer(Uri endpoint) {
         return (met(wanted) >> Exchanged(HttpMethod.Post, address, json, posts[0].Label)).Bind(reply => asked.Shortens && reply.Status is HttpStatusCode.BadRequest
                     ? IO.lift(() => asked.Encode(asked.RhinoVersion, arg2: true)).Bind(full => Exchanged(HttpMethod.Post, address, full.Json, posts[0].Label))
                     : IO.pure(reply)).Bind(whole => Divided(posts, whole, met))
-            | @catch(static error => !error.IsCancellation, error => IO.pure(posts.Map(post => (post.Index, Fin.Fail<Answer>(error))).Strict()));
+            | @catch(RhinoResults.NotCancelled, error => IO.pure(posts.Map(post => (post.Index, Fin.Fail<Answer>(error))).Strict()));
     }
 
     private IO<Seq<(int Index, Fin<Answer> Held)>> Divided(Seq<Post> posts, Reply reply, Func<ComputeRequirements, IO<Unit>> met)

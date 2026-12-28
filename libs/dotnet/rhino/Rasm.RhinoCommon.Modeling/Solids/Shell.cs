@@ -18,7 +18,7 @@ public closed record Shell : IOperation<Brep, Shapes<Brep>> {
         internal IO<(Seq<Brep> Pieces, Seq<(Seq<int> At, Error Error)> Refused)> Walled(Conditions conditions, Brep brep, Seq<Brep> pieces)
             => toSeq(Thicknesses.AsIterable()).Filter(wall => wall.Value != Thickness).FoldM((Pieces: pieces, Refused: Seq<(Seq<int> At, Error Error)>()), (held, wall) =>
                 Pushed(conditions, brep, held.Pieces, wall.Key, wall.Value).Map(made => (Pieces: made, held.Refused))
-                | @catch(static error => !error.WasCancelled, error => IO.pure((held.Pieces, Refused: held.Refused.Add((Seq(0, wall.Key), error))))));
+                | @catch(RhinoResults.NotCancelled, error => IO.pure((held.Pieces, Refused: held.Refused.Add((Seq(0, wall.Key), error))))));
 
         private IO<Seq<Brep>> Pushed(Conditions conditions, Brep brep, Seq<Brep> pieces, int wall, double thickness)
             => from asked in IO.lift(Fault.Unless(thickness is > 0d and < double.PositiveInfinity && !OpenFaces.Exists(wall.Equals), RhinoReason.OutOfRange, (Face: wall, Thickness: thickness)))
@@ -27,7 +27,7 @@ public closed record Shell : IOperation<Brep, Shapes<Brep>> {
                    .ToFin(Fault.Of(RhinoReason.Missing, (nameof(Hollow), Face: wall))))
                let push = new BrepEdit.PushPull(inner.Face, thickness - Thickness)
                let common = pieces[inner.Piece]
-               from made in Scopes.Acquired(push.Pushed(conditions, common) | @catch(static error => !error.WasCancelled, _ => (push with { ExtendNeighbors = false }).Pushed(conditions, common)))
+               from made in Scopes.Acquired(push.Pushed(conditions, common) | @catch(RhinoResults.NotCancelled, _ => (push with { ExtendNeighbors = false }).Pushed(conditions, common)))
                from replaced in IO.lift(common.Dispose)
                select pieces.Map((piece, at) => at == inner.Piece ? made : piece).Strict();
 
@@ -76,7 +76,7 @@ public closed record Shell : IOperation<Brep, Shapes<Brep>> {
                  select new Shapes<Brep>(walled.Pieces) { Refused = walled.Refused, Findings = Opened(tolerances, walled.Pieces, solid: true) }).BracketFail(),
             Inset inset =>
                 (from held in IO.lift(() => brep.Within(ComponentIndexType.BrepFace, inset.Faces))
-                 from made in Scopes.Acquired(inset.Made(tolerances, brep, held) | @catch(static error => !error.WasCancelled, error => inset.Blamed(tolerances, brep, held, error)))
+                 from made in Scopes.Acquired(inset.Made(tolerances, brep, held) | @catch(RhinoResults.NotCancelled, error => inset.Blamed(tolerances, brep, held, error)))
                  from oriented in brep.IsSolid ? BrepEdit.Outward(made) : IO.pure(made)
                  select new Shapes<Brep>(oriented) { Findings = Opened(tolerances, [oriented], brep.IsSolid) }).BracketFail(),
         };

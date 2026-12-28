@@ -32,17 +32,17 @@ internal sealed record QueueSettings : IDomains<QueueSettings> {
     [Display(Name = "Folder shared with other Macs")] public Option<FolderPath> Folder { get; init; }
     [Display(Name = "Render views other Macs queue")] public bool Stays { get; init; }
     [Display(Name = "When a view fails")] public JobFailure Failure { get; init; }
-    [Display(Name = "Tries at a frame before its view is given up")] [Range(0, int.MaxValue)] public int FrameRetries { get; init; }
-    [Display(Name = "Tries to open a model before a view is given up")] [Range(0, int.MaxValue)] public int Retries { get; init; } = 3;
+    [Display(Name = "Tries at a frame before its view is given up")][Range(0, int.MaxValue)] public int FrameRetries { get; init; }
+    [Display(Name = "Tries to open a model before a view is given up")][Range(0, int.MaxValue)] public int Retries { get; init; } = 3;
     [Display(Name = "Wait before another try")] public NodaTime.Duration Delay { get; init; } = NodaTime.Duration.FromSeconds(1);
     [Display(Name = "Look for new work every")] public NodaTime.Duration Interval { get; init; } = NodaTime.Duration.FromSeconds(3);
     [Display(Name = "Take over a view when its Mac is silent for")] public NodaTime.Duration Silence { get; init; } = NodaTime.Duration.FromSeconds(30);
-    [Display(Name = "Frames of every view to render first, for an estimate")] [Range(0, int.MaxValue)] public int Lead { get; init; } = 2;
+    [Display(Name = "Frames of every view to render first, for an estimate")][Range(0, int.MaxValue)] public int Lead { get; init; } = 2;
     [Display(Name = "Keep this Mac awake while rendering")] public bool KeepAwake { get; init; } = true;
     [Display(Name = "After the last view")] public Option<MachinePower> After { get; init; }
     [Display(Name = "Notices")] public NoticeSettings Notices { get; init; } = NoticeSettings.Default;
     [Display(Name = "Disk space to leave free, in bytes")] public long FreeSpace { get; init; } = 256L << 20;
-    [Display(Name = "Longest side of a kept preview, in pixels")] [Range(1, int.MaxValue)] public int PreviewSide { get; init; } = PixelExtent.Reference.Width;
+    [Display(Name = "Longest side of a kept preview, in pixels")][Range(1, int.MaxValue)] public int PreviewSide { get; init; } = PixelExtent.Reference.Width;
 
     internal static IO<QueueSettings> Read => PlugInSettings.Stored.Read.Map(static settings => settings.Queue);
 
@@ -140,7 +140,7 @@ internal static partial class NoticeSender {
                     select unit);
 
     private static IO<Unit> Reported(IO<Unit> delivery)
-        => delivery | @catch(static error => !error.Is(Errors.Cancelled) && !error.IsCancellation, static error => IO.lift(() => Session.Failed(error)));
+        => delivery | @catch(RhinoResults.NotCancelled, static error => IO.lift(() => Session.Failed(error)));
 
     private static IO<Unit> Posted(QueueNotice notice, string title, string description, Option<(string Caption, IO<Unit> Run)> action, Option<RhinoDoc> document)
         => from posted in Notice.Post(raised => {

@@ -14,7 +14,7 @@ namespace Darkroom.Styles;
 
 internal sealed record StyleEdits(string Name) {
     public Option<StylePalette> Palette { get; init; }
-    [Range(0.25d, 6d)] [Step(0.05d)] public Option<double> Pen { get; init; }
+    [Range(0.25d, 6d)][Step(0.05d)] public Option<double> Pen { get; init; }
     public Option<bool> LinkAmbient { get; init; }
     public ViewportStyle Settings { get; init; } = new();
 }
@@ -38,7 +38,7 @@ internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Ed
             => presets.Find(style => string.Equals(style.Name, Source, StringComparison.Ordinal) && style.Basis == Basis).Match(
                 Some: IO.pure,
                 None: () => VisualStyle.Registered(Basis, Source)
-                    | @catch(static error => error.IsExpected && !error.IsCancellation,
+                    | @catch(RhinoResults.Refused,
                         _ => IO.pure(new VisualStyle(Source, Basis, new ViewportStyle()) { AsRegistered = AsRegistered })))
                 .Map(source => new StyleVariation(Id, source, Edits));
     }
@@ -157,7 +157,7 @@ internal sealed record StyleVariation(Guid Id, VisualStyle Source, StyleEdits Ed
     // --- [SOURCE]
 
     internal IO<StyleVariation> Opened
-        => Source.Whole.Map(whole => this with { Whole = whole }) | @catch(static error => error.IsExpected && !error.IsCancellation, _ => IO.pure(this));
+        => Source.Whole.Map(whole => this with { Whole = whole }) | @catch(RhinoResults.Refused, _ => IO.pure(this));
 
     internal StyleVariation Renewed(VisualStyle source)
         => Source.Basis == source.Basis && Source.AsRegistered == source.AsRegistered ? this with { Source = source, Whole = s_none, Revision = Revision + 1L } : this;

@@ -104,7 +104,7 @@ public sealed class MaterialPreview {
         => request.Match(
             Some: next => Scopes.Replace(_work,
                 from pending in atomIO(HashSet<Guid>())
-                from started in Scopes.Forked(Formed(next, pending) | @catch(static error => !error.IsCancellation,
+                from started in Scopes.Forked(Formed(next, pending) | @catch(RhinoResults.NotCancelled,
                     error => IO.fail<Unit>(error).Ensuring(when(IO.lift(() => _requested.Value == Some(next)), Blank).As().OnMainThread)))
                 select fun((Guid owner) => pending.Value.Contains(owner))).Map(unit),
             None: () => Scopes.Clear(_work).Ensuring(Blank)).Scoped(Some(_scope));

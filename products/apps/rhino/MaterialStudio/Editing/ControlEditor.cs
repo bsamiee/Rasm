@@ -57,7 +57,7 @@ internal static class ControlEditor {
 
     private static Widget Acting(StudioState studio, MaterialFinish finish, Option<string> place, InfluenceProbe probe, Seq<Mesh> meshes, bool repeats)
         => place.Map(at => Widget.Deferred((finish.Design, at), Shown(studio.Document, meshes, repeats, DesignMaterial.Resolve(finish.Design, Some(studio.Document)).Bind(design => probe.Rest(design, at))
-            | @catch(static error => !error.IsCancellation, static _ => IO.pure(Option<MaterialInfluence>.None))), requiredForPresentation: false)).IfNone(Widget.Empty);
+            | @catch(RhinoResults.NotCancelled, static _ => IO.pure(Option<MaterialInfluence>.None))), requiredForPresentation: false)).IfNone(Widget.Empty);
 
     private static IO<(InfluenceProbe Probe, Mesh Mesh)> Own(StudioState studio, MaterialFinish finish, SelectedSurface wall)
         => from reached in new MaterialTarget.Surfaces(wall.Target).Reached(studio.Document)

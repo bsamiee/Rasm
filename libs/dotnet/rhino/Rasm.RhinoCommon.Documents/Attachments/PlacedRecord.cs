@@ -161,7 +161,7 @@ public static class PlacedRecord {
                 IO.lift(() => FilePath.From(block.SourceArchive)).Bind(path => Archives.Use(path,
                     model => IO.lift(() => Matched(model, block, Conversions.Rows(model.Objects).Filter(static item => !item.Attributes.IsInstanceDefinitionObject).Strict())).OnMainThread,
                     Some((File3dm.TableTypeFilter.InstanceDefinition | File3dm.TableTypeFilter.ObjectTable, File3dm.ObjectTypeFilter.Any))))
-                | @catch(static error => !error.IsCancellation, static _ => IO.pure(Seq<(Guid Member, Guid Name)>())))
+                | @catch(RhinoResults.NotCancelled, static _ => IO.pure(Seq<(Guid Member, Guid Name)>())))
             .Bind(named => IO.lift(() => {
                 Seq<(Guid Member, Guid Name)> known = (toSeq(block.GetObjectIds()).Map(static id => (Member: id, Name: id)) + named).Strict();
                 _ = Filed(block.Object(0)).Swap(rows => rows.AddOrUpdateRange(known));

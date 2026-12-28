@@ -151,7 +151,7 @@ public sealed record CommandMenu<TAction>(
     private static IO<(bool Enabled, Option<bool> Marked)> Disabled => IO.pure((false, Option<bool>.None));
 
     private static IO<Unit> State(MenuItem item, IO<(bool Enabled, Option<bool> Marked)> read)
-        => from state in read | @catch(static error => !error.IsCancellation, error => IO.lift(() => Session.Failed(error, item.Text)).Bind(_ => Disabled))
+        => from state in read | @catch(RhinoResults.NotCancelled, error => IO.lift(() => Session.Failed(error, item.Text)).Bind(_ => Disabled))
            from enabled in IO.lift(() => ignore(item.Enabled = state.Enabled))
            from check in item switch {
                RadioMenuItem radio => IO.lift(() => ignore(radio.Checked = state.Marked.Exists(static shown => shown))),

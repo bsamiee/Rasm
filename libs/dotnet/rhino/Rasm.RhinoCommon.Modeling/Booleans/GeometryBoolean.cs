@@ -222,9 +222,9 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
                 from tools in IO.lift(Calls.Each(cutters, static (cutter, at) => cutter.Map(brep => (At: at, Brep: brep)).MapFail(error =>
                     Fault.Contextualize(error, error.Reasons<RhinoReason>().Head.IfNone(RhinoReason.Declined), Seq<Finding>(new Finding.FailedCutters([at]))))))
                 from exact in Scopes.Acquired(cut(solid, tools, tolerance)).Map(static made => (Pieces: made, Raised: false))
-                    | @catch(static error => !error.WasCancelled, error => LooserTolerance.Match(
+                    | @catch(RhinoResults.NotCancelled, error => LooserTolerance.Match(
                         Some: looser => Scopes.Acquired(cut(solid, tools, looser)).Map(static made => (Pieces: made, Raised: true))
-                            | @catch(static again => !again.WasCancelled, _ => IO.fail<(Seq<Brep> Pieces, bool Raised)>(error)),
+                            | @catch(RhinoResults.NotCancelled, _ => IO.fail<(Seq<Brep> Pieces, bool Raised)>(error)),
                         None: () => IO.fail<(Seq<Brep> Pieces, bool Raised)>(error)))
                 from pieces in IO.lift(() => exact.Pieces.Map(piece => (Brep: piece, Sources: Seq(0),
                     Cutters: Reached(exact.Raised ? LooserTolerance.IfNone(tolerance) : tolerance, solid, piece, tools))).Strict())
@@ -299,7 +299,7 @@ public sealed record GeometryBoolean(SetOperation Operation) : IOperation<Operan
             ([], _) => Calls.Copied(solid).Map(static copy => Seq(copy)),
             (_, [var plane, ..]) => InTurn((piece, cutter) => Calls.Many(() => Brep.CreatePlanarDifference(piece, cutter.Brep, plane, tolerance), minimum: 0)),
             ([_], _) => Together(solid, cutters),
-            _ => Together(solid, cutters) | @catch(static error => !error.WasCancelled, _ => InTurn((piece, cutter) => Together(piece, [cutter]))),
+            _ => Together(solid, cutters) | @catch(RhinoResults.NotCancelled, _ => InTurn((piece, cutter) => Together(piece, [cutter]))),
         };
 
         IO<Seq<Brep>> Together(Brep piece, Seq<(int At, Brep Brep)> tools) => Closed(piece, tolerance, BrepBooleans.Cut(SetOperation.Difference, piece, tools, tolerance, ManifoldOnly));

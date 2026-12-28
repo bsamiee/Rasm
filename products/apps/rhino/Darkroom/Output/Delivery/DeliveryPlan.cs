@@ -194,7 +194,7 @@ internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPat
 
         static IO<Option<FrameArchive>> Read(KeptGeneration saved)
             => KeptFrames.Metadata(saved, KeptSize.Print)
-                | @catch(static error => error.IsExpected && !error.IsCancellation && !error.Is(Errors.Cancelled),
+                | @catch(RhinoResults.Refused,
                     static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<FrameArchive>.None));
     }
 

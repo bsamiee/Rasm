@@ -187,7 +187,7 @@ internal sealed class MaterialPainter : ISurfacePainter {
             None: () => Forgotten(HashMap<Guid, ulong>()) >> Scopes.Clear(_former));
 
     private IO<Unit> Reported(IO<Unit> work)
-        => work | @catch(static error => !error.WasCancelled, error => IO.lift(() => Session.Failed(error, nameof(MaterialPainter))) >> Clear);
+        => work | @catch(RhinoResults.NotCancelled, error => IO.lift(() => Session.Failed(error, nameof(MaterialPainter))) >> Clear);
 
     private IO<Unit> Forgotten(HashMap<Guid, ulong> kept)
         => toSeq(_looks.Value.Keys).Filter(view => !kept.ContainsKey(view)).Strict().IterM(view => Scopes.Clear(_looks, view))

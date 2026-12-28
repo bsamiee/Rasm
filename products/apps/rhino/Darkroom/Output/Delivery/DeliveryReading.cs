@@ -120,7 +120,7 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
                let reading = readings.Head.IfNone(Idle)
                from result in quote.Request.IsEmpty ? IO.pure(Idle)
                    : DeliveryPlan.Of(quote.Request).Map(plan => (reading.Plan.Exists(prior => prior.Key == plan.Key) ? reading : Idle) with { Plan = Some(plan) })
-                       | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), static error => IO.pure(Idle with { Failure = Some(error) }))
+                       | @catch(RhinoResults.NotCancelled, static error => IO.pure(Idle with { Failure = Some(error) }))
                from told in live.Preview.SwapMaybeIO(state => Conversions.Present(state.Quote.Exists(held => ReferenceEquals(held, quote)),
                    state with { Quote = Some(quote with { Result = Some(result) }) }))
                select unit;
@@ -202,7 +202,7 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
                     .Map(file => (file.Destination, error))),
             })).Map(_ => Seq(error)));
 
-        static bool Recoverable(Error error) => !error.Is(Errors.Cancelled) && !error.IsCancellation && !StorageReason.Fenced.IsCauseOf(error);
+        static bool Recoverable(Error error) => RhinoResults.NotCancelled(error) && !StorageReason.Fenced.IsCauseOf(error);
     }
 
     private static IO<Unit> Told(RhinoDoc doc, DeliveryPlan plan, bool active = false, Option<Error> failure = default) {
@@ -253,6 +253,6 @@ internal static class DeliveryJournals {
 
     private static IO<Option<PublicationJournal>> Opened(FilePath file)
         => FilePublication.Read(file, PublicationJournal.Codec)
-           | @catch(static error => error.IsExpected && !error.IsCancellation && !error.Is(Errors.Cancelled),
+           | @catch(RhinoResults.Refused,
                static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<PublicationJournal>.None));
 }

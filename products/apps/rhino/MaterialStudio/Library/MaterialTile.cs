@@ -54,7 +54,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
 
     internal static IO<MaterialTile> Of(RhinoDoc doc, PresetEntry<SavedDesign> preset)
         => preset.Value.ToOption().Filter(static saved => saved.IsPhysical).Traverse(saved => SavedDesigns.Opened(doc, preset, saved).Map(static held => Fin.Succ(held))
-                | @catch(static error => !error.IsCancellation, static error => IO.pure(Fin.Fail<(PhysicalMaterial Surface, uint Hash)>(error)))).As()
+                | @catch(RhinoResults.NotCancelled, static error => IO.pure(Fin.Fail<(PhysicalMaterial Surface, uint Hash)>(error)))).As()
             .Map(physical => new MaterialTile(Item.KeyOf(preset.Id), preset.Name, SavedDesigns.Source(preset), (preset.Id, preset.Value.Map(static saved => saved.Text).IfFail(static error => error.Message))) {
                 Terms = [SavedDesigns.Source(preset)], Kept = Some(preset), Id = preset.Id, Physical = physical,
                 Read = physical.IsSome ? None : Some(new Lazy<Fin<MaterialDesign>>(() => SavedDesigns.Read(preset))),
