@@ -310,9 +310,9 @@ struct Strata_point {
 
     auto position() const -> float3 { return origin + float3(along.value, depth.value, strike.value); }
 
-    [[gnu::always_inline]] auto place() const -> Place<3, 3, true> { return {{{{along + origin.x, depth + origin.y, strike + origin.z}}}, pixel, int3(0), 0U, 0U}; }
+    [[gnu::always_inline]] auto place() const -> Place<3, 3, true> { return placed(Dual_vector<3, 3>{{{along + origin.x, depth + origin.y, strike + origin.z}}}, pixel); }
 
-    [[gnu::always_inline]] auto surface(const uint field) const -> Place<2, 3, true> { return {{{{along + origin.x, strike + origin.z}}}, pixel, int2(0), field, 0U}; }
+    [[gnu::always_inline]] auto surface(const uint field) const -> Place<2, 3, true> { return placed(Dual_vector<2, 3>{{{along + origin.x, strike + origin.z}}}, pixel, field); }
 
     auto location() const -> Surface_location {
         const metal::float3x3 axes(along.slope, depth.slope, strike.slope);
@@ -358,7 +358,7 @@ struct Strata_point {
     auto drift(const float reach, const uint field) const -> Dual<3> {
         const auto wave = perlin_noise(field).scaled(safe_div(1.0F, reach));
         const auto flat = surface(0U);
-        return metal::any(bulge.slope != 0.0F) ? wave(Place<3, 3, true>{{{{flat.at[0], flat.at[1], bulge}}}, pixel, int3(0), 0U, 0U}) : wave(flat);
+        return metal::any(bulge.slope != 0.0F) ? wave(placed(Dual_vector<3, 3>{{{flat.at[0], flat.at[1], bulge}}}, pixel)) : wave(flat);
     }
 
     auto blur(const Dual<3> level) const -> Dual<3> {

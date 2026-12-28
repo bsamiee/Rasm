@@ -305,7 +305,7 @@ template <typename Rich>
                 const float open = 1.0F - metal::powr(metal::saturate(through / metal::max(steep * mark.radius * own, FLT_MIN)), 1.0F / easing);
                 const auto sunk = [&] {
                     const float sharp = 1.0F - blunted;
-                    const Place<2, 2, true> pixel{.pixel = metal::float2x2(metal::sqrt(sharp))};
+                    const auto pixel = placed(Dual_vector<2, 2>{}, metal::float2x2(metal::sqrt(sharp)));
                     const Dual<2> sunken = (1.0F - pixel.averaged(crowned(easing, true), inside - sharp * fine * kept)) * (steep * mark.radius * own * kept);
                     const Dual<2> covered = shape_coverage(-inside, 2.0F * grading) * kept;
                     const Dual<2> hollow = sunken + slanted * (own * metal::sqrt((1.0F - kept * kept) * covered.value / (2.0F * easing - 1.0F)));

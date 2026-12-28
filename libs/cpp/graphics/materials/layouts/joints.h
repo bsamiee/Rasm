@@ -249,7 +249,7 @@ inline auto material_pointing::batched(const Surface_state& held) const -> float
             const Dual<2> breadth = max(width, held.gap);
             const Dual<2> x = plane_axis(held.site, float2(1.0F, 0.0F)) / breadth;
             const Dual<2> y = plane_axis(held.site, float2(0.0F, 1.0F)) / breadth;
-            const Place<3, 2, true> path{.at = {{{x, y, held.edge / width}}}, .pixel = metal::float2x2(1.0F)};
+            const auto path = placed(Dual_vector<3, 2>{{{x, y, held.edge / width}}});
             return gradient_noise(branch(seed, 3U))(path) * pressure * (mortar.exposure.recess * mortar.aggregate.packing.volume);
         };
         const Dual<2> drag = pressure.value * mortar.exposure.recess * mortar.aggregate.packing.volume * grain > 0.0F ? tooled() : Dual<2>();

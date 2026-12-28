@@ -980,7 +980,7 @@ template <uint Most = shading_octaves_limit_count>
     const float finest = finest_relief,
     const float span = 0.0F,
     const metal::float2x2 sides = metal::float2x2(0.0F)) -> Relief_bands<> {
-    return self_affine<Most>(Place<3, 2, true>{at, metal::float2x2(1.0F), int3(0), 0U, 0U}, sides, wavelength, hurst, finest, span, gradient_steepness, gradient_noise(seed));
+    return self_affine<Most>(placed(at), sides, wavelength, hurst, finest, span, gradient_steepness, gradient_noise(seed));
 }
 
 template <uint Most = shading_octaves_limit_count>

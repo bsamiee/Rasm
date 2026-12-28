@@ -492,7 +492,7 @@ inline auto material_leaf_form::cut(const Leaf_place& blade, const Leaf_net& vei
         const Leaf_veins larger =
             vein({blade.beside, sqrt(1.0F - blade.run) * (midrib * blade.size)}, pixel) + branches + (cross * rung > 0.0F ? with<&Leaf_veins::nearest>(joined(), INFINITY) : Leaf_veins{});
         const Leaf_net coarse{larger, share, resolved, resolved, sides.between.name, sides.between.name};
-        const Place<2, 2, true> cell{{{{blade.along * (1.0F / mesh), blade.beside * (1.0F / mesh)}}}, metal::float2x2(1.0F), int2(0), branch(seed, 16U + blade.sector), 0U};
+        const auto cell = placed(Dual_vector<2, 2>{{{blade.along, blade.beside}}} * (1.0F / mesh), branch(seed, 16U + blade.sector));
         const auto meshed = [&](const uint generation, const Leaf_net& held) __attribute__((always_inline)) {
             const float kept = metal::powr(ratio, float(generation));
             const auto areole = Cells<>{{}, 1.0F, 0.0F}.nearest()(cell.scaled(1.0F / kept).branched(generation > 0U ? held.areole : 0U));

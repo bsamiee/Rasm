@@ -491,7 +491,7 @@ static inline auto between_lumens(const float3 mean, const float mouth, const fl
     const Dual<3> reach = length(stem.across, stem.through);
     const Dual<3> radial = reach.value > 0.0F ? stem.across / reach : Dual<3>();
     const Dual<3> transverse = reach.value > 0.0F ? stem.through / reach : Dual<3>();
-    const Place<3, 3, true> bark{{{{stem.along, radial * radius, transverse * radius}}}, pixel, int3(0), 0U, 0U};
+    const auto bark = placed(Dual_vector<3, 3>{{{stem.along, radial * radius, transverse * radius}}}, pixel);
     const auto span = [&](const Dual<3> axis) { return length(bark.step(axis, 0), bark.step(axis, 1)); };
     const Dual<3> width = buds.spacing * max(span(along), span(around));
     const Dual<3> seen = smootherstep(saturate(2.0F * (1.0F - width / metal::min(buds.spacing, buds.size))));
@@ -641,7 +641,7 @@ struct Grown_branch {
     const Surface_location at = cut.location();
     const metal::float2x3 pixel(at.dx, at.dy);
     const Dual<3> x = Dual<3>::variable(at.point.x, 0);
-    const Place<1, 3, true> height{{{{x * safe_div(1.0F, stem.sweep_span), Dual<3>()}}}, pixel, int2(0), 0U, 0U};
+    const auto height = placed(x * safe_div(1.0F, stem.sweep_span), pixel);
     const auto strayed = [&](const int axis) { return Dual<3>::variable(cut.point[axis].value, axis) - gradient_noise(branch(field, uint(axis)))(height) * stem.sweep; };
     const Dual<3> y = strayed(1);
     const Dual<3> z = strayed(2);
@@ -660,7 +660,7 @@ struct Grown_branch {
     const Dual<3> reach = max(length(bent.along, dimpled.through), FLT_EPSILON);
     const auto swung = [&]() __attribute__((always_inline)) {
         const Dual<3> layers = dimpled.growth * (1.0F / tree.wood.interlock_span);
-        const Dual<3> drift = perlin_noise(branch(field, 7U))(Place<1, 3, true>{{{{layers, Dual<3>()}}}, pixel, int2(0), 0U, 0U});
+        const Dual<3> drift = perlin_noise(branch(field, 7U))(placed(layers, pixel));
         return cospi(2.0F * (layers + drift) - 0.5F);
     };
     const Dual<3> swing = tree.wood.interlock_span > 0.0F ? swung() : Dual<3>(0.0F);

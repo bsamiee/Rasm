@@ -54,7 +54,7 @@ typedef struct SUBJECT(light) material_flakes {
             const auto sample_flake = [&] {
                 const uint stream = branch(seed, 1U);
                 const auto point = (at * float3(1.0F / size)).coordinates();
-                const auto domain = Place<3, 2, true>{point, metal::float2x2(1.0F), int3(0), 0U, 0U}.branched(seed);
+                const auto domain = placed(point).branched(seed);
                 const auto cells = Cells<>{{}, 1.0F, 0.0F}(domain);
                 const auto face = [&](const float3 from, const uint4 words) {
                     const float4 lean = normal_quantile(unit_draws(pcg(words)));

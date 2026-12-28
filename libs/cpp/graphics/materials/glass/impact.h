@@ -158,7 +158,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
         constexpr float counted_square = 0.05F;
         const float size = counted_square * metal::rsqrt(fragments);
         const auto axis = [&](const float2 heading) { return plane_axis(at, heading) / size; };
-        const Place<2, 2, true> place{{{{axis(float2(1.0F, 0.0F)), axis(float2(0.0F, 1.0F))}}}, metal::float2x2(1.0F), int2(0), branch(key, 5U), 0U};
+        const auto place = placed(Dual_vector<2, 2>{{{axis(float2(1.0F, 0.0F)), axis(float2(0.0F, 1.0F))}}}, branch(key, 5U));
         const auto die = Cells<>{{}, blow.cracks.unevenness, 0.0F}(place);
         const uint name = die.identity();
         const uint beyond = die.nearest_wall().beyond.words.x;

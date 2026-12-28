@@ -118,7 +118,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
         const float compression = skin > 0.0F ? flattened * (1.0F - released.value) : 0.0F;
         const float3 axis = rising * (normal + outward * (alignment * compression)) * -cut_spacing;
         const Surface_location risen = rising * held.stock.moved(-outward, released * (skin * flattened));
-        const Place<3, 2, true> solid{risen.coordinates(), metal::float2x2(1.0F), int3(0), branch(seed, 0U), 0U};
+        const auto solid = placed(risen.coordinates(), branch(seed, 0U));
         const auto even = solid.repeating(risen.tile(), float3(size / cut_spacing));
         const auto bent = irregularity > 0.0F ? even.moved(even.at + gradient_noise(branch(seed, 1U)).vector(0.5F * irregularity)(even)) : even;
         const Cell_walls stated{wall, wall_spread, corner};

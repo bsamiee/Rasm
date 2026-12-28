@@ -220,7 +220,7 @@ struct material_run::Course {
         const Dual<2> dense = min(amount * uneven(wet.site, patch, unevenness, branch(seed, 1U)) * exp(depth * -safe_div(1.0F, reach)), 1.0F);
         const auto laced = [&]() -> Dual<2> {
             const Cells<Euclidean_norm, 1U> holes{{}, 1.0F, sizes};
-            const Place<2, 2, true> level{in_plane(wet.site), metal::float2x2(1.0F), int2(0), branch(seed, 2U), 0U};
+            const auto level = placed(in_plane(wet.site), branch(seed, 2U));
             return walled(holes, Cell_walls{0.0F, spread, corner}.covering(dense.value, sizes), level.repeating(wet.site.tile(), float2(hole))).covered;
         };
         const Dual<2> lace = hole > 0.0F ? laced() : dense;
@@ -379,7 +379,7 @@ MEANING("Drop that hangs by its top from a point that far right and down of here
             const float trail = longest * draw.z;
             const Dual<2> aside = place[1] - float(cell.y) - draw.x;
             const Dual<2> down = (place[0] - float(cell.x)) * span + aside * lean;
-            const Dual<2> stray = perlin_noise(branch(seed, 2U))(Place<2, 2>{{{{down * (1.0F / bend), float(words.x % 4096U) + 0.5F}}}, metal::float2x2(0.0F), int2(0), 0U, 0U});
+            const Dual<2> stray = perlin_noise(branch(seed, 2U))(placed_at<2, false>(Dual_vector<2, 2>{{{down * (1.0F / bend), float(words.x % 4096U) + 0.5F}}}, metal::float2x2(0.0F)));
             const Dual<2> across = aside * pitch - stray * (meander * bend);
             const Dual<2> beyond = down - metal::mix(trail + widest * tail, metal::max(span - widest, trail + widest * tail), draw.y);
             const Dual<2> behind = beyond * (beyond.value < 0.0F ? 1.0F / tail : 1.0F);

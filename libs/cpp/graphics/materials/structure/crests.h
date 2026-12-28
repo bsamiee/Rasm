@@ -163,7 +163,7 @@ inline auto material_crests::reached(const float supply) const -> float {
     return by_reference([&]() __attribute__((always_inline)) -> Crest {
         constexpr uint impulses = 3U;
         const Lattice_repeat cell = Lattice_repeat::fitted(period, float2(wavelength * coherence()));
-        const Place<2, 2, true, true> place{in_plane(at) * (1.0F / cell.pitch), metal::float2x2(1.0F), int2(cell.count), seed, 0U};
+        const auto place = placed(in_plane(at) * (1.0F / cell.pitch), seed).tiled(int2(cell.count));
         const auto local = place.local_place();
         const float2 unit = wavelength / cell.pitch;
         const Dual<2> passed = traveled(at, period, cell.pitch);

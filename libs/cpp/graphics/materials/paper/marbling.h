@@ -109,7 +109,7 @@ struct Floating_paint {
         return {place, color + paint * (open * share), painted + open * share, coats + open * share * thick, open * (1.0F - share)};
     }
 
-    [[gnu::always_inline]] auto bath(const float size, const uint field) const -> Place<2, 2, true> { return Place<2, 2, true>{place, metal::float2x2(1.0F), int2(0), field, 0U}.scaled(1.0F / size); }
+    [[gnu::always_inline]] auto bath(const float size, const uint field) const -> Place<2, 2, true> { return placed(place, field).scaled(1.0F / size); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

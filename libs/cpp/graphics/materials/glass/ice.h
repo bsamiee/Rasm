@@ -185,7 +185,7 @@ static inline auto grown_past(const Surface_state& held, const float3 along) -> 
     const auto loosened = [&]() __attribute__((always_inline)) {
         const Surface_location at = held.stock * into_body;
         const metal::float3x3 frame = growth_frame(growth);
-        const Place<2, 2, true> place{{{{at.along(frame[0]) / breadth, at.along(frame[1]) / breadth}}}, metal::float2x2(1.0F), int2(0), branch(seed, held.element), 0U};
+        const auto place = placed(Dual_vector<2, 2>{{{at.along(frame[0]) / breadth, at.along(frame[1]) / breadth}}}, branch(seed, held.element));
         const auto crystal = Cells<>{{}, disorder, 0.0F}(place);
         const uint key = crystal.identity();
         const float2 parted_by = crystal.nearest_wall().gap.slope;

@@ -183,7 +183,7 @@ inline auto material_glass_lines::operator()(const Dual<2> across, const Dual<2>
     constexpr float grouped = 0.2F;
     const int groups = cells.x > 0 ? metal::max(int(metal::rint(grouped * float(cells.x))), 1) : 0;
     const auto drawn_at = [&](const Dual<2> place, const int count, const uint stream) {
-        return gradient_noise(branch(field, stream)).tiled(int2(count, cells.y))(Place<2, 2, true>{{{{place, along}}}, metal::float2x2(1.0F), int2(0), 0U, 0U});
+        return gradient_noise(branch(field, stream)).tiled(int2(count, cells.y))(placed(Dual_vector<2, 2>{{{place, along}}}));
     };
     const Dual<2> line = drawn_at(across, cells.x, 1U) * (0.5F * height);
     return spread > 0.0F ? line * exp(drawn_at(across * (groups > 0 ? float(groups) / float(cells.x) : grouped), groups, 2U) * spread - 0.5F * spread * spread) : line;

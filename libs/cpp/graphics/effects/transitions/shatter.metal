@@ -137,7 +137,7 @@ struct Broken_pane {
         const auto winding = [&](const uint2 cell) { return uint2((cell.y & 1U) != 0U ? columns - 1U - cell.x : cell.x, cell.y); };
         const uint number = (index % sites * cells.x * cells.y + sites - 1U) / sites;
         const uint2 middle = winding(uint2(number % columns, number / columns));
-        const auto found = Cells<Pane_norm, 1U>{{}, 1.0F - settings.evenness, 0.0F}(Place<2, 2>{Dual_vector<2, 2>::variables(float2(middle) + 0.5F), metal::float2x2(1.0F), int2(0), field, 0U});
+        const auto found = Cells<Pane_norm, 1U>{{}, 1.0F - settings.evenness, 0.0F}(placed_at<2, false>(float2(middle) + 0.5F, metal::float2x2(1.0F), field));
         const auto site = [&](const int2 offset) -> Shard_site {
             const auto drawn = found.site(offset);
             const int2 cell = int2(middle) + offset;

@@ -261,9 +261,29 @@ struct Place {
 
 // --- [DOMAIN_CONSTRUCTION]
 
+template <int Rank, bool Filtered, int L, int N>
+[[gnu::always_inline]] static inline auto placed_at(const Dual_vector<L, N>& point, const metal::matrix<float, 2, N> pixel, const uint stream = 0U) -> Place<Rank, N, Filtered> {
+    return {point, pixel, metal::vec<int, L>(0), stream, 0U};
+}
+
 template <int Rank, bool Filtered, int L>
-[[gnu::always_inline]] static inline auto placed_at(const metal::vec<float, L> point, const metal::matrix<float, 2, L> pixel) -> Place<Rank, L, Filtered> {
-    return {Dual_vector<L, L>::variables(point), pixel, metal::vec<int, L>(0), 0U, 0U};
+[[gnu::always_inline]] static inline auto placed_at(const metal::vec<float, L> point, const metal::matrix<float, 2, L> pixel, const uint stream = 0U) -> Place<Rank, L, Filtered> {
+    return placed_at<Rank, Filtered>(Dual_vector<L, L>::variables(point), pixel, stream);
+}
+
+template <int L, int N>
+[[gnu::always_inline]] static inline auto placed(const Dual_vector<L, N>& point, const metal::matrix<float, 2, N> pixel, const uint stream = 0U) -> Place<L, N, true> {
+    return placed_at<L, true>(point, pixel, stream);
+}
+
+template <int L>
+[[gnu::always_inline]] static inline auto placed(const Dual_vector<L, 2>& point, const uint stream = 0U) -> Place<L, 2, true> {
+    return placed(point, metal::float2x2(1.0F), stream);
+}
+
+template <int N>
+[[gnu::always_inline]] static inline auto placed(const Dual<N>& point, const metal::matrix<float, 2, N> pixel) -> Place<1, N, true> {
+    return placed_at<1, true>(Dual_vector<2, N>{{{point, Dual<N>()}}}, pixel);
 }
 
 template <int L>
