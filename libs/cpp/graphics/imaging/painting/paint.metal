@@ -238,8 +238,8 @@ inline auto paint_matching(const Mixtures mixtures, const float3 color, const ui
 
 // --- [TOOTH]
 
-MEANING("Height over what lies around it, and deviation of what lies there")
-inline auto paint_prominence(const metal::texture2d_array<float, metal::access::read> painting, const uint2 at, const float pixel, const float surroundings) -> float2 {
+MEANING("Height over what lies around it, and deviation of what lies there") inline auto paint_prominence(
+    const metal::texture2d_array<float, metal::access::read> painting, const uint2 at, const float pixel, const float surroundings) -> float2 {
     constexpr uint taps = 8U;
     const uint sheet = painting.get_array_size() - 1U;
     const int2 farthest = int2(texture_extent(painting)) - 1;
@@ -258,10 +258,15 @@ inline auto paint_column(const float prominence, const float depth) -> float {
     return 1.0F - safe_div(prominence * depth, around * around);
 }
 
-MEANING("Share of each pigment that comes to rest at a place. What travels lies as deep as the water, what sank as deep as the paint is when its grains crowd too close to move")
-inline auto paint_resting(
-    const Paints paints, const metal::texture2d_array<float, metal::access::read> painting, const uint2 at, const float cell, const Paint_film film, const float water, const float column, const float drying)
-    -> Paint_film {
+MEANING("Share of each pigment that comes to rest at a place. What travels lies as deep as the water, what sank as deep as the paint is when its grains crowd too close to move") inline auto
+paint_resting(const Paints paints,
+    const metal::texture2d_array<float, metal::access::read> painting,
+    const uint2 at,
+    const float cell,
+    const Paint_film film,
+    const float water,
+    const float column,
+    const float drying) -> Paint_film {
     constexpr float surroundings = 4.0e-4F;
     const float resolved = 1.0F - metal::smoothstep(surroundings, 2.0F * surroundings, cell);
     const auto rested = [&] { return paint_column(paint_prominence(painting, at, cell, surroundings).x, metal::min(crowded * paints.depth(film), water)); };
@@ -285,13 +290,11 @@ inline auto paint_mingling(const float spreading, const float reach) -> float {
     return metal::saturate(share * share);
 }
 
-inline auto quarter_place(const uint2 at, const uint index) -> uint2 { return 2U * at + uint2(index % 2U, index / 2U); }
-
-inline auto quartered(const metal::texture2d_array<float, metal::access::read> finer, const uint2 at, const uint plane) -> float4 {
-    const uint2 extent = texture_extent(finer);
+template <typename Texture, typename... Plane>
+inline auto quartered(const Texture finer, const uint2 at, const Plane... plane) -> float4 {
     return 0.25F * fold(Steps<4U>(), float4(0.0F), [&](const uint index, const float4 total) {
-        const uint2 place = quarter_place(at, index);
-        return metal::all(place < extent) ? total + finer.read(place, plane) : total;
+        const uint2 place = 2U * at + uint2(index % 2U, index / 2U);
+        return metal::all(place < texture_extent(finer)) ? total + finer.read(place, plane...) : total;
     });
 }
 
@@ -359,7 +362,8 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
             };
             return index < count ? raised() : float3(0.0F);
         };
-        const auto rates = collected<imaging_paint_limit_planes>([&](const uint plane) { return metal::float4x3(rate(4U * plane), rate(4U * plane + 1U), rate(4U * plane + 2U), rate(4U * plane + 3U)); });
+        const auto rates =
+            collected<imaging_paint_limit_planes>([&](const uint plane) { return metal::float4x3(rate(4U * plane), rate(4U * plane + 1U), rate(4U * plane + 2U), rate(4U * plane + 3U)); });
         const float3 wanted = goal - current;
         const Paint_film open = held.mapped([&](const uint plane, const float4 parts) { return metal::select(float4(1.0F), float4(0.0F), parts <= 0.0F && wanted * rates[plane] < 0.0F); });
         const auto weighed = [&](const uint plane) {
@@ -536,7 +540,6 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     const uint2 present = metal::min(extent - 2U * at, uint2(2U));
     const float4 surface = quartered(painting, at, sheet);
     output.write(float4(surface.x * 4.0F / float(present.x * present.y), surface.yzw), at, sheet);
-    const float capacity = fold(Steps<4U>(), 0.0F, [&](const uint index, const float total) { return total + 0.25F * held(quarter_place(at, index)).w; });
     const auto passage = [&](const uint axis) {
         const uint2 along = axis == 0U ? uint2(1U, 0U) : uint2(0U, 1U);
         const auto row = [&](const uint side) {
@@ -548,7 +551,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
         };
         return 0.5F * (row(0U) + row(1U));
     };
-    passages.write(float4(passage(0U), passage(1U), 0.0F, capacity), at);
+    passages.write(float4(passage(0U), passage(1U), 0.0F, quartered(finer, at).w), at);
 }
 
 [[kernel]] void imaging_paint_run(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
@@ -579,10 +582,8 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
         const int2 along = axis == 0U ? int2(1, 0) : int2(0, 1);
         const int2 beside = here + ahead * int(pass.stride) * along;
         const int2 owner = ahead > 0 ? here : beside;
-        const auto narrowest = [&] {
-            return fold(Steps<2U>(pass.stride), 1.0F, [&](const uint cell, const float open) { return metal::min(open, passages.read(uint2(owner + int(cell) * along))[axis]); });
-        };
-        const float passage = metal::all(beside >= 0 && beside < extent) ? narrowest() : 0.0F;
+        const auto opened = [&](const int cell) { return passages.read(uint2(owner + cell * along))[axis]; };
+        const float passage = metal::all(beside >= 0 && beside < extent) ? metal::min(opened(0), opened(int(pass.stride) - 1)) : 0.0F;
         const auto exchange = [&] {
             const float4 surface = painting.read(uint2(beside), sheet);
             const float other_depth = safe_div(surface.y, passages.read(uint2(beside)).w);
@@ -653,7 +654,8 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
         carried(float4(0.0F, held.water, 0.0F, 0.0F), sheet, float4(room)).y,
         held.wet,
         held.roughness
-    }.write(output, at);
+    }
+        .write(output, at);
 }
 
 [[kernel]] void imaging_paint_weigh(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],

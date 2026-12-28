@@ -7,6 +7,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #ifdef __METAL_VERSION__
+#include "air.h"
 #include "graphics/shading/fields/noise.h"
 #else
 #include <stddef.h>
@@ -196,32 +197,6 @@ struct Aurora {
 
     // --- [RAY]
 
-    struct Sight {
-        float3 heading;
-        float eye;
-        float radius;
-        float projection;
-
-        auto passing(const float altitude) const -> float {
-            const float rise = altitude - eye;
-            const float outside = rise * (2.0F * radius + rise);
-            const float root = metal::precise::sqrt(metal::max(projection * projection + outside, 0.0F));
-            return projection >= 0.0F ? outside / (root + projection) : root - projection;
-        }
-
-        auto open() const -> bool { return projection >= 0.0F || projection * projection < eye * (2.0F * radius - eye); }
-
-        auto altitude(const float along) const -> float {
-            const float outside = along * (2.0F * projection + along);
-            return eye + outside / (metal::precise::sqrt(radius * radius + outside) + radius);
-        }
-
-        auto over(const float along) const -> float2 {
-            const float across = metal::length(heading.xz);
-            return safe_div(heading.xz, float2(across)) * (radius * metal::precise::atan2(along * across, radius + along * heading.y));
-        }
-    };
-
     template <typename Footprint, typename Heights>
     auto light(const Ray ray, const Footprint footprint, const Heights heights) const -> float4 {
         struct Walk {
@@ -231,14 +206,18 @@ struct Aurora {
 
         constexpr float finest = 250.0F;
         constexpr float slowest = 0x1p-20F;
-        const float radius = record.radius + ray.origin.y;
-        const Sight seen{ray.direction, ray.origin.y, radius, radius * ray.direction.y};
+        const float3 eye(0.0F, ray.origin.y, 0.0F);
+        const Air_level seen = Air_level::of(eye, ray.direction, record.radius);
         const float2 lean(record.lean);
-        const float first = metal::max(seen.passing(float(effect_aurora_lowest)), 0.0F);
-        const float last = seen.passing(float(effect_aurora_highest));
+        const auto above = [&](const float along) { return over_ground(eye + along * ray.direction, record.radius); };
+        const float first = metal::max(seen.crossing(float(effect_aurora_lowest), record.radius).last, 0.0F);
+        const float last = seen.crossing(float(effect_aurora_highest), record.radius).last;
         const float rate = metal::max(metal::length(ray.direction.xz) + metal::length(lean), slowest);
         const Steps<effect_aurora_sample_limit> steps(record.samples);
-        const auto ground = [&](const float along) { return footprint(footprint_uv(seen.over(along) - lean * (seen.altitude(along) - reference))); };
+        const auto ground = [&](const float along) {
+            const float3 level = above(along);
+            return footprint(footprint_uv(level.xz - lean * (level.y - reference)));
+        };
         const auto step = [&](const uint index, const Walk held) {
             const float left = last - held.at;
             const float4 here = ground(held.at);
@@ -250,7 +229,7 @@ struct Aurora {
                 const Steps<effect_aurora_reading_limit> readings(metal::max(metal::ceil(run * rate / half_breadth - 0.01F), 1.0F));
                 const float4 middle = fold(readings, float4(0.0F), [&](const uint reading, const float4 sum) { return sum + ground(held.at + run * (float(reading) + 0.5F) / float(readings.count)); })
                                       / float(readings.count);
-                const float2 ends(seen.altitude(held.at), seen.altitude(held.at + run));
+                const float2 ends(above(held.at).y, above(held.at + run).y);
                 const float low = metal::min(ends.x, 0.5F * (ends.x + ends.y) - finest);
                 const float high = metal::max(ends.y, low + 2.0F * finest);
                 const auto sent = [&](const effect_aurora_electrons electrons) {
@@ -265,7 +244,7 @@ struct Aurora {
             const float3 lines = fold(steps, Walk{first, float3(0.0F)}, step, [&](const Walk held) { return held.at < last; }).light;
             return lines.x * float4(record.light[0]) + lines.y * float4(record.light[1]) + lines.z * float4(record.light[2]);
         };
-        return seen.open() ? traced() : float4(0.0F);
+        return metal::isinf(seen.landing()) ? traced() : float4(0.0F);
     }
 };
 #endif

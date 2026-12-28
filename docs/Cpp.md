@@ -494,7 +494,7 @@ Metal suites build and run on Apple silicon, one case on the GPU at a time:
 `test_package` installs a package with the packages it depends on, moves the result and reads it from a project that knows nothing of this workspace:
 - `find_package` finds the target, and one file per language includes every installed header
 - Shared libraries export the functions their installed C headers declare and no other
-- `CLIENT` names a program the project builds against the package and runs, a `.c` one as C and as C++
+- `CLIENT` names a program the project builds against the package and runs, a `.c` one as C and as C++. A `.cmake` client adds targets of its own
 - On macOS the client loads each library the package installs, and no image from outside the package and the system
 - `FRAMEWORKS` and `NEEDED` name frameworks the client links
 - `RUNTIME` names targets whose link options reach a host application, which can then supply images

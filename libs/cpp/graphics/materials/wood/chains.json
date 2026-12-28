@@ -125,8 +125,8 @@
             ]
         },
         "limed_oak_floor": { "synonyms": ["cerused oak"], "width": 1.0, "stages": [{ "chain": "oak_boards" }, { "stage": "material_tooling", "base": "brushed" }, { "stage": "material_oiling", "base": "clear" }, { "stage": "material_filling", "base": "lime" }, { "stage": "material_pointing", "base": "floor_dirt" }] },
-        "oak_herringbone_floor": { "synonyms": ["herringbone parquet"], "width": 1.0, "stages": [{ "stage": "material_units", "base": "herringbone" }, { "stage": "material_sawing", "base": "plain" }, { "stage": "material_log", "base": "oak", "drying": 0.04 }, { "chain": "hardwaxed_floor_finish" }] },
-        "oak_basketweave_floor": { "synonyms": ["basketweave parquet"], "width": 1.0, "stages": [{ "stage": "material_units", "base": "basket" }, { "stage": "material_sawing", "base": "plain" }, { "stage": "material_log", "base": "oak", "drying": 0.04 }, { "chain": "hardwaxed_floor_finish" }] },
+        "oak_herringbone_floor": { "synonyms": ["herringbone parquet"], "width": 1.0, "stages": [{ "stage": "material_units", "base": "herringbone" }, { "stage": "material_sawing", "base": "plain_shorts" }, { "stage": "material_log", "base": "oak", "drying": 0.04 }, { "chain": "hardwaxed_floor_finish" }] },
+        "oak_basketweave_floor": { "synonyms": ["basketweave parquet"], "width": 1.0, "stages": [{ "stage": "material_units", "base": "basket" }, { "stage": "material_sawing", "base": "plain_shorts" }, { "stage": "material_log", "base": "oak", "drying": 0.04 }, { "chain": "hardwaxed_floor_finish" }] },
         "oak_end_grain_floor": { "synonyms": ["butcher block floor", "wood block paving"], "width": 1.0, "stages": [{ "stage": "material_units", "base": "blocks" }, { "stage": "material_sawing", "base": "end" }, { "stage": "material_log", "base": "oak", "drying": 0.04 }, { "chain": "sanded_floor_finish" }] },
         "oak_end_grain": {
             "synonyms": ["oak cross section"],
@@ -296,13 +296,13 @@
                 { "stage": "material_pointing", "base": "floor_dirt" }
             ]
         },
-        "smoked_oak_chevron_floor": { "synonyms": ["Hungarian point parquet"], "width": 1.0, "stages": [{ "stage": "material_units", "base": "chevron" }, { "stage": "material_sawing", "base": "plain" }, { "stage": "material_log", "base": "oak", "drying": 0.04 }, { "chain": "smoked_floor_finish" }] },
+        "smoked_oak_chevron_floor": { "synonyms": ["Hungarian point parquet"], "width": 1.0, "stages": [{ "stage": "material_units", "base": "chevron" }, { "stage": "material_sawing", "base": "plain_shorts" }, { "stage": "material_log", "base": "oak", "drying": 0.04 }, { "chain": "smoked_floor_finish" }] },
         "rustic_oak_chevron_floor": {
             "synonyms": ["knotty chevron parquet"],
             "width": 1.0,
             "stages": [
                 { "stage": "material_units", "base": "chevron" },
-                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_sawing", "base": "plain_shorts" },
                 { "stage": "material_log", "base": "oak", "stem": "limby", "drying": 0.04 },
                 { "stage": "material_tooling", "base": "bandsawn" },
                 { "stage": "material_greying", "base": "fresh" },
@@ -310,7 +310,7 @@
                 { "stage": "material_pointing", "base": "floor_dirt" }
             ]
         },
-        "smoked_oak_herringbone_floor": { "synonyms": ["fumed oak herringbone"], "width": 1.0, "stages": [{ "stage": "material_units", "base": "herringbone" }, { "stage": "material_sawing", "base": "plain" }, { "stage": "material_log", "base": "oak", "drying": 0.04 }, { "chain": "smoked_floor_finish" }] },
+        "smoked_oak_herringbone_floor": { "synonyms": ["fumed oak herringbone"], "width": 1.0, "stages": [{ "stage": "material_units", "base": "herringbone" }, { "stage": "material_sawing", "base": "plain_shorts" }, { "stage": "material_log", "base": "oak", "drying": 0.04 }, { "chain": "smoked_floor_finish" }] },
         "hammered_oak": {
             "synonyms": ["dimpled oak"],
             "width": 0.5,
@@ -368,7 +368,7 @@
             "width": 1.0,
             "stages": [
                 { "stage": "material_units", "base": "chevron_veneer" },
-                { "stage": "material_sawing", "base": "plain" },
+                { "stage": "material_sawing", "base": "plain_shorts" },
                 { "stage": "material_log", "base": "teak", "drying": 0.04 },
                 { "stage": "material_tooling", "base": "sanded" },
                 { "stage": "material_oiling", "base": "honey" },
@@ -537,6 +537,15 @@
                 { "stage": "material_lashing", "base": "wire" }
             ]
         },
+        "bamboo_rails": {
+            "synonyms": ["bamboo poles", "scaffold poles"],
+            "width": 1.8,
+            "stages": [
+                { "stage": "material_units", "base": "scaffold", "joint": [0.0, 0.809], "angle": 0.0 },
+                { "stage": "material_sawing", "base": "scaffold_culm" },
+                { "stage": "material_culm", "base": "mature" }
+            ]
+        },
         "bamboo_garden_wall": {
             "synonyms": ["split bamboo screen", "lashed bamboo fence"],
             "source": "Split and whole culms tied to rails 0.9 m apart, which show through the gaps",
@@ -547,11 +556,7 @@
                     "share": 1.0,
                     "thickness": 0.04,
                     "leveling": 1.0,
-                    "on": [
-                        { "stage": "material_units", "base": "scaffold", "joint": [0.0, 0.809], "angle": 0.0 },
-                        { "stage": "material_sawing", "base": "scaffold_culm" },
-                        { "stage": "material_culm", "base": "mature" }
-                    ],
+                    "on": { "chain": "bamboo_rails" },
                     "with": [
                         { "stage": "material_units", "base": "culm_fence" },
                         { "stage": "material_sawing", "base": "split_fence_culm" },
@@ -571,11 +576,7 @@
                     "share": 1.0,
                     "thickness": 0.095,
                     "leveling": 1.0,
-                    "on": [
-                        { "stage": "material_units", "base": "scaffold", "joint": [0.0, 0.809], "angle": 0.0 },
-                        { "stage": "material_sawing", "base": "scaffold_culm" },
-                        { "stage": "material_culm", "base": "mature" }
-                    ],
+                    "on": { "chain": "bamboo_rails" },
                     "with": [
                         { "stage": "material_units", "base": "culm_roof" },
                         { "stage": "material_sawing", "base": "gutter" },

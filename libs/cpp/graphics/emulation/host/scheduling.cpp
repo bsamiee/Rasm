@@ -218,7 +218,7 @@ auto Queue::open(id<MTL4CommandQueue>, const Opening& opening) -> std::expected<
 
 auto Queue::device() const -> id<MTLDevice> { return state_->device; }
 
-auto Queue::memory() const -> Memory { return {device(), state_->memory}; }
+auto Queue::memory() const -> Memory { return {.device = device(), .host = state_->memory}; }
 
 auto Queue::usage() const -> scheduling_usage {
     const std::unique_lock held{state_->lock};
@@ -227,7 +227,10 @@ auto Queue::usage() const -> scheduling_usage {
 
 auto Queue::library(const std::string& function) const -> id<MTLLibrary> _Nullable { return emulation::kernel_named(function) ? state_->library : id<MTLLibrary>{}; }
 
-auto Queue::begin(std::span<const Kernel> kernels) const -> void { static_cast<void>(prepare(kernels)); }
+auto Queue::begin(std::span<const Kernel> kernels) const -> void {
+    const std::unique_lock guard{state_->lock};
+    std::ranges::for_each(kernels, [&](const Kernel& kernel) { state_->timings.try_emplace(kernel); });
+}
 
 auto Queue::built(const Kernel& kernel) const -> std::optional<Built> { return library(kernel.name) != nullptr ? std::optional{Built{}} : std::nullopt; }
 
@@ -274,11 +277,12 @@ public:
 
     auto wait() -> std::expected<void, Failure> override { return {}; }
 
-private:
+protected:
     auto perform(std::span<const Pass> passes, Portion portion) -> std::expected<void, Failure> override { return follow(passes, portion); }
 
     auto perform(std::span<const Step> steps, Portion portion) -> std::expected<void, Failure> override { return follow(steps, portion); }
 
+private:
     auto follow(const auto& steps, Portion portion) -> std::expected<void, Failure> {
         return each(steps, [&](const auto& step) { return proceeds(borrowed(submission_.cancelled)).and_then([&] { return take(step); }); }).transform([&] {
             std::ranges::for_each(borrowed(submission_.share), [&](double& into) { std::atomic_ref{into}.store(portion.last, std::memory_order_relaxed); });
@@ -396,8 +400,11 @@ auto texture_of(id<MTLResource> _Nullable resource) -> id<MTLTexture> _Nullable 
 auto buffer_of(id<MTLResource> _Nullable resource) -> id<MTLBuffer> _Nullable { return std::dynamic_pointer_cast<MTLBuffer>(resource.object()); }
 
 auto view_of(id<MTLTexture> whole, std::uint32_t level, std::uint32_t plane) -> id<MTLTexture> _Nullable {
-    return whole.object()->view(
-        level != 0U ? level - 1U : 0U, level != 0U ? 1U : whole.mipmapLevelCount, plane != 0U ? std::optional<std::size_t>{plane - 1U} : std::nullopt, MTLTextureSwizzleChannelsDefault);
+    const auto& texture = whole.object();
+    return texture
+               ? id<MTLTexture>{texture->view(
+                     level != 0U ? level - 1U : 0U, level != 0U ? 1U : whole.mipmapLevelCount, plane != 0U ? std::optional<std::size_t>{plane - 1U} : std::nullopt, MTLTextureSwizzleChannelsDefault)}
+               : id<MTLTexture>{};
 }
 
 auto Transients::open(const Memory& memory, std::span<const Transient> requests) -> std::expected<Transients, Failure> {

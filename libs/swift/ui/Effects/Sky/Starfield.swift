@@ -182,11 +182,6 @@ extension Scatter {
     }
 }
 
-extension metal_cluster_parameters {
-    public static let globular = Self(core: 0.08, falloff: 1.1, flattening: 0, segregation: 0.15, knots: 0, knot_radius: 0.2, edge: 0.35, knot_count: 0)
-    public static let open = Self(core: 0.4, falloff: 1, flattening: 0.4, segregation: 0, knots: 0.35, knot_radius: 0.22, edge: 0.5, knot_count: 4)
-}
-
 extension SurfaceEffect where Self == Starfield {
     public static var starCluster: Self {
         Self(stars: Scatter(spacing: 1.0 / 165, size: 0.001, density: Varying(1, follows: .clusters(), least: 0.05), brightness: -5.5, levels: 7, growth: 0.12, rise: 1.3))

@@ -189,9 +189,8 @@ static inline auto volume_extent(const Volume volume, const Level... level) -> u
     return uint3(volume.get_width(level...), volume.get_height(level...), volume.get_depth(level...));
 }
 
-template <typename Grids>
 struct Grid_reads {
-    const thread Grids& grids;
+    const thread metal::array<metal::texture3d<float>, volume_stored_grids>& grids;
 
     auto operator()(const uint slot, const float3 share) const -> float4 { return grids[slot - 1U].sample(bounded, share, metal::level(0.0F)); }
 
@@ -216,9 +215,6 @@ struct Grid_reads {
         });
     }
 };
-
-template <typename Grids>
-Grid_reads(const thread Grids&) -> Grid_reads<Grids>;
 
 // --- [MATTER]
 
@@ -250,14 +246,13 @@ struct Volume_mixture {
     uint densest MEANING("Row of the filled volume that scatters most there, counted from 1. 0 for none");
 };
 
-template <typename Read>
 struct Volumes {
     const device Volume_matter* matter;
     uint count;
     metal_table_texture glow;
     float2 footprint;
     float3 up;
-    Read read;
+    Grid_reads read;
 
     // --- [FOOTPRINT]
 
@@ -440,8 +435,5 @@ struct Volumes {
         });
     }
 };
-
-template <typename Read>
-Volumes(const device Volume_matter*, uint, metal_table_texture, float2, float3, Read) -> Volumes<Read>;
 
 #endif

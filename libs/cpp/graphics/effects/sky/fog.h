@@ -69,12 +69,7 @@ struct Fog_ray {
         return {metal::max(crossed.first, metal::min(reached.x, reached.y)), metal::min(crossed.last, metal::max(reached.x, reached.y))};
     }
 
-    auto density(const float start, const float end) const -> float {
-#pragma METAL fp math_mode(safe)
-        const float low = (metal::min(start, end) - fog.height) / fog.thickness;
-        const float run = metal::abs(end - start) / fog.thickness;
-        return fog.profile == effect_sky_profile_layer ? effect_sky_layer_density(low, run) : effect_sky_falling_density(low, run);
-    }
+    auto density(const float start, const float end) const -> float { return effect_sky_density({.height = fog.height, .thickness = fog.thickness, .profile = fog.profile}, start, end); }
 
     auto depth(const shading::Ray_interval crossed) const -> float { return fog.extinction * crossed.length() * density(at(crossed.first), at(crossed.last)); }
 

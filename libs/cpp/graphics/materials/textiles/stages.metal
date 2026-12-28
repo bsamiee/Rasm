@@ -3,7 +3,6 @@
 #include "hairs.h"
 #include "knit.h"
 #include "pile.h"
-#include "pilling.h"
 #include "stitching.h"
 #include "weave.h"
 
