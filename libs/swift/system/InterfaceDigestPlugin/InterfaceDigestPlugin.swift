@@ -26,8 +26,9 @@ extension URL {
             @unknown default: []
             }
         }.compactMap { $0 as? SystemLibraryTarget }
-        let script = context.package.directoryURL.appending(path: ".config/cmake/digest.cmake")
-        let root = context.package.directoryURL.appending(path: "libs/cpp", directoryHint: .isDirectory)
+        let tools = URL(filePath: #filePath, directoryHint: .notDirectory).appending(path: "../../../../..", directoryHint: .isDirectory).resolvingSymlinksInPath().standardizedFileURL
+        let script = tools.appending(path: ".config/cmake/digest.cmake")
+        let root = tools.appending(path: "libs/cpp", directoryHint: .isDirectory)
         let byPath = KeyPathComparator(\URL.filePath, comparator: String.StandardComparator.lexical)
         return try native.compactMap { library in
             let files = try FileManager.default.contentsOfDirectory(at: library.directoryURL, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]).filter { file in
