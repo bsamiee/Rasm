@@ -149,7 +149,7 @@ public struct Warp: DrawnEffect {
     }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
-        let measured = steps.flatMap { step in step.maps(in: frame).compactMap(\.measures) }.reduce(PictureWindows.Reach.none) { held, part in held + part }
+        let measured = steps.flatMap { step in step.maps(in: frame).compactMap(\.measures) }.reduce(PictureWindows.Reach.zero) { held, part in held + part }
         return try reach(of: draws(in: frame), in: frame) + measured
     }
 

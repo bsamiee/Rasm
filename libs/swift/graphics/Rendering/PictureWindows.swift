@@ -7,7 +7,7 @@ public struct PictureWindows: Equatable, Sendable {
     public static let atOnce = 1 << 26
 
     public struct Reach: Equatable, Sendable {
-        public static let none = Self(margin: .zero)
+        public static let zero = Self(margin: .zero)
         public static let whole = Self(margin: nil)
 
         public let margin: SIMD2<Int>?

@@ -15,13 +15,13 @@ internal import zlib
     }
 
     public enum Compression: UInt8, Sendable {
-        case none = 0
+        case uncompressed = 0
         case line = 2
         case block = 3
 
         fileprivate var lines: Int {
             switch self {
-            case .none, .line: 1
+            case .uncompressed, .line: 1
             case .block: 16
             }
         }
@@ -103,7 +103,7 @@ extension OpenEXR {
             }
         }
         let bytes = samples.withUnsafeBytes { bytes in unsafe Array(bytes) }
-        let packed = try compression == .none ? bytes : bytes.packed()
+        let packed = try compression == .uncompressed ? bytes : bytes.packed()
         let kept = packed.count < bytes.count ? packed : bytes
         return Int32(lines.lowerBound).stored + Int32(kept.count).stored + kept
     }

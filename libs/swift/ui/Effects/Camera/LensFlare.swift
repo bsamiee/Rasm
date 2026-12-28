@@ -92,7 +92,7 @@ public import SwiftUI
         case (false, nil): return .whole
         case (false, let survey?):
             let reaches = try flares.map { flare throws(RenderingError) in try flare.plan(size: frame.pixels, reading: .expected([.scene, .before]), halved: survey.halvings).reach }
-            return reaches.reduce(PictureWindows.Reach.none, +)
+            return reaches.reduce(PictureWindows.Reach.zero, +)
         }
     }
 

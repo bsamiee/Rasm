@@ -14,7 +14,6 @@ internal import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum MaterialShape: Sendable {
-    case none
     case sheet(across: Int = 1, down: Int = 1)
     case mesh(MaterialScene.Mesh)
 }
@@ -217,9 +216,8 @@ struct ShapeVertices: Sendable {
         triangles = corners.map { corner in UInt32(held.firstIndex(of: corner) ?? 0) }
     }
 
-    init?(_ shape: MaterialShape, over domain: MaterialProgram.Domain) throws(RenderingError) {
+    init(_ shape: MaterialShape, over domain: MaterialProgram.Domain) throws(RenderingError) {
         switch shape {
-        case .none: return nil
         case .sheet(let across, let down):
             try RenderingError.require(across > 0 && down > 0, .parameters)
             let repeats = SIMD2(Float(across), Float(down))

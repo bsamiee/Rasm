@@ -157,7 +157,7 @@ extension Workload {
                 let place = SIMD3<Float>(1.8, 1.2, 1) * SIMD3<Float>.random(in: -1..<1, using: &random)
                 return effect_splat(center: SIMD3<Float>(0, 0, -4.5) + place, opacity: 0.75, axes: simd_float3x3(diagonal: SIMD3(repeating: 0.08)))
             }
-            let harmonics = (0..<(16 * splats.count)).map { index in index % 16 == 0 ? SIMD3<Float>.random(in: 0.3..<0.9, using: &random) : SIMD3(0.05, -0.04, 0.03) }
+            let harmonics = (0..<(16 * splats.count)).map { index in index.isMultiple(of: 16) ? SIMD3<Float>.random(in: 0.3..<0.9, using: &random) : SIMD3(0.05, -0.04, 0.03) }
             let (cloud, surface) = (try ViewportSplats(splats, harmonics: harmonics, degree: 3, on: stage.device), try await stage.surface())
             return { _, graph throws(RenderingError) in try graph.encode(surface.splatted(cloud, into: stage.output, graph: &graph)) }
         }.shows(light: 0.005...2.5, detail: 0.001...3, changed: 0.9...1)

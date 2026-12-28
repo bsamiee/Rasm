@@ -57,7 +57,7 @@ struct FrameFaults: Sendable {
 
 struct SurfaceDemand: Sendable {
     enum Change: Sendable {
-        case none
+        case unchanged
         case look
         case value
         case target
@@ -108,7 +108,7 @@ struct SurfaceDemand: Sendable {
 
     mutating func take(_ change: Change) {
         switch change {
-        case .none: ()
+        case .unchanged: ()
         case .look: invalidate()
         case .value:
             faults.changeValue()

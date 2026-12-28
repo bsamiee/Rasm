@@ -26,7 +26,7 @@ private func shown(_ image: CGImage, in space: PixelColorSpace) async throws -> 
 
 private func tellsWhere(_ file: Data) -> Bool {
     let marks = [Data("GPSLatitude".utf8), Data([0x88, 0x25, 0, 4, 0, 0, 0, 1]), Data([0x25, 0x88, 4, 0, 1, 0, 0, 0])]
-    return marks.contains { mark in file.range(of: mark) != nil }
+    return marks.contains { mark in file.contains(mark) }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

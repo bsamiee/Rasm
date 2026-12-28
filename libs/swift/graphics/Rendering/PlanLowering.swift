@@ -208,7 +208,7 @@ extension TransientPool {
         }
         let isLent = zip(resources, places).map { resource, place in place == nil && resource.source != .previous }
         let passes = try groups.enumerated().map { number, group throws(RenderingError) -> [Pass] in
-            let entering = uses.filter { $1.groups.lowerBound == number }.sorted { $0.key < $1.key }
+            let entering = uses.filter { $1.groups.lowerBound == number }.sorted { left, right in left.key < right.key }
             _ = try entering.filter { index, _ in isLent[index] }.map { index, use throws(RenderingError) in places[index] = try lend(resources[index].content, use.usage, storage: use.storage) }
             let clears = entering.filter { index, _ in resources[index].isZeroed }.compactMap { index, _ in
                 places[index]?.placement.map { placed in Pass.fill(placed.buffer, range: placed.offset..<(placed.offset + resources[index].content.bytes), value: 0) }

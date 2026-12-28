@@ -94,7 +94,7 @@ package final class DesignParts: Sendable {
 
     // --- [KINDS]
 
-    package func know(_ catalog: DesignCatalog) { named.withLock { named in named.catalog = named.catalog + catalog } }
+    package func know(_ catalog: DesignCatalog) { named.withLock { named in named.catalog += catalog } }
 
     package func kind(of stated: JSONValue, by key: String) -> Any.Type? { catalog[stated[key]?.text ?? ""] ?? stated["swift"].flatMap { type in _typeByName(type.text) } }
 

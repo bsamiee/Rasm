@@ -261,7 +261,7 @@ struct VectorRows {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension vector_change {
-    public static let none = Self(bounds: SIMD4(.infinity, .infinity, -.infinity, -.infinity), margin: 0)
+    public static let empty = Self(bounds: SIMD4(.infinity, .infinity, -.infinity, -.infinity), margin: 0)
 
     public var isEmpty: Bool { bounds.x > bounds.z || bounds.y > bounds.w }
 

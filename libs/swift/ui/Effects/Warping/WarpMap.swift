@@ -105,13 +105,13 @@ extension WarpMap {
             self.init(.picture, record, members: members) { head, _ in head.followed(by: placed(size, .rows)).followed(by: RecordRows(texels)) }
         case .picture(let picture):
             let (isContent, isWhole) = (picture.source == .content, picture.part == nil)
-            let measured = isWhole ? PictureWindows.Reach.none : .whole
+            let measured = isWhole ? PictureWindows.Reach.zero : .whole
             self.init(.picture, record, members: members, picture: picture, at: \.plane, measures: isContent ? measured : nil) { head, isHeld in
                 head.followed(by: placed(.zero, isHeld ? isContent && isWhole ? .drawn : .table : .image))
             }
         case .light(let texel):
             let size = cells(texel)
-            self.init(.picture, record, members: members, measures: PictureWindows.Reach.none) { head, _ in head.followed(by: placed(size, .light)) }
+            self.init(.picture, record, members: members, measures: PictureWindows.Reach.zero) { head, _ in head.followed(by: placed(size, .light)) }
         case .field(let field, let texel):
             let size = cells(texel)
             self.init(.picture, record, members: members) { head, _ in head.followed(by: placed(size, .level, Varying(1, follows: field))) }

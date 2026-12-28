@@ -41,10 +41,10 @@ public enum MaterialFormat: CaseIterable, Sendable {
 extension MaterialBake {
     @concurrent public func outcomes(in delivery: MaterialDelivery) async throws(RenderingError) -> [MaterialDelivery.Outcome] { delivery.outcomes(for: try await findings()) }
 
-    @concurrent public func write(to url: URL, on shape: MaterialShape = .sheet(), progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) -> [URL] {
+    @concurrent public func write(to url: URL, on shape: MaterialShape? = .sheet(), progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) -> [URL] {
         let kind = url.pathExtension.lowercased()
         let found = try await findings()
-        let vertices = try ShapeVertices(shape, over: domain)
+        let vertices = try shape.map { shape throws(RenderingError) in try ShapeVertices(shape, over: domain) }
         switch MaterialFormat.allCases.first(where: { format in format.extensions.contains(kind) }) {
         case .gltf?: return try await writeGltf(to: url, on: vertices, from: found, progress: progress)
         case .usd?: return try await writeUsd(to: url, on: vertices, from: found, progress: progress)

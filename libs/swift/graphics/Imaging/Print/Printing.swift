@@ -109,7 +109,7 @@ public import ShadingLayout
         let reading = held.merging(own) { stated, _ in stated }
         let drawn = [imaging_print_role.picture, .toner, .separations, .artwork, .form, .bends].lazy.compactMap { role in reading[role] ?? planes[role] }.first
         let sheets = imaging_print_role.bare_sheet.rawValue..<imaging_print_role.rows.rawValue
-        let shown = planes.filter { role, _ in sheets.contains(role.rawValue) && role != .inks }.first?.value ?? drawn
+        let shown = planes.first { role, _ in sheets.contains(role.rawValue) && role != .inks }?.value ?? drawn
         let extent = SIMD2<Int>(shown?.width ?? 1, shown?.height ?? 1)
         let (columns, rows) = (drawn?.width ?? 1, drawn?.height ?? 1)
         let content = reading[.picture] ?? reading[.toner]

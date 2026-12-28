@@ -169,7 +169,7 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
         groups.flatMap { group in group.unplaced + group.layer.refusals(in: EffectFrame(bounds: group.frame, context: frame.context, budget: frame.budget)) }
     }
 
-    public func reach(in _: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { groups.contains(where: \.readsContent) ? .whole : .none }
+    public func reach(in _: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { groups.contains(where: \.readsContent) ? .whole : .zero }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let target = textures.destination

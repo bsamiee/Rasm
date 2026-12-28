@@ -118,7 +118,9 @@ extension Pass {
 
             public init() {}
 
-            public var allocations: [any MTLAllocation] { kept.withLock { kept in kept.pairs.sorted { $0.key < $1.key }.flatMap { $1.places.compactMap { $0?.resource.allocation } } } }
+            public var allocations: [any MTLAllocation] {
+                kept.withLock { kept in kept.pairs.sorted { left, right in left.key < right.key }.flatMap { _, pair in pair.places.compactMap { $0?.resource.allocation } } }
+            }
 
             public func states(of role: some RawRepresentable<UInt32>, at step: Int? = nil) -> (before: Resource?, current: Resource?) {
                 let pair = kept.withLock { kept in kept.pairs.values.first { pair in pair.places.contains { $0?.role == role.rawValue } } }
@@ -166,8 +168,8 @@ extension Pass {
             reaching: [any MTLResource] = [], asking ask: @escaping @Sendable (UnsafePointer<scheduling_request>, UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>?) -> Int
         ) {
             let read = Dictionary(uniqueKeysWithValues: reading.compactMap { role, resource in resource.map { (role.rawValue, $0) } })
-            let written = Dictionary(uniqueKeysWithValues: writing.map { ($0.rawValue, $1) })
-            let picture = [written, read].firstNonNil { bound in bound.filter { $1.texture != nil }.min { $0.key < $1.key }?.value.texture }
+            let written = Dictionary(uniqueKeysWithValues: writing.map { role, resource in (role.rawValue, resource) })
+            let picture = [written, read].firstNonNil { bound in bound.compactMapValues(\.texture).min { left, right in left.key < right.key }?.value }
             self.size = size ?? picture.map { SIMD2($0.width, $0.height) } ?? .zero
             (self.reading, self.writing, self.making) = (read, written, Set(making.map(\.rawValue)))
             (self.stream, self.step, self.library, self.reaching) = (stream, step, library, reaching)
@@ -254,10 +256,10 @@ final class PreparedResources: Sendable {
     fileprivate func begin(_ made: [Key: Pass.Plan.Resource]) { running.withLock { $0.merge(made) { _, made in made } } }
 
     fileprivate func finish(_ made: [Key: Pass.Plan.Resource]) {
-        Self.finished.withLock { [device, bytes] in
-            var held = $0[device] ?? BoundedCache(costLimit: bytes) { _, resource in (resource.allocation?.allocatedSize ?? 0, false) }
+        Self.finished.withLock { [device, bytes] finished in
+            var held = finished[device] ?? BoundedCache(costLimit: bytes) { _, resource in (resource.allocation?.allocatedSize ?? 0, false) }
             made.forEach { key, resource in held.insert(resource, forKey: key) }
-            $0[device] = held
+            finished[device] = held
         }
         running.withLock { running in made.keys.forEach { running[$0] = nil } }
     }

@@ -176,13 +176,13 @@ public final class MetalSurfaceView<State: Equatable & Sendable>: NSView {
 
     // --- [STATE]
 
-    private func reconcile(_ change: SurfaceDemand.Change = .none) {
+    private func reconcile(_ change: SurfaceDemand.Change = .unchanged) {
         enter(retention.next(isShown: isShown, permitsShaders: budget.permitsShaders, hiddenRetention: configuration.hiddenRetention))
         metalLayer.map { layer in
             configure(layer)
             attach(layer)
         }
-        prepare(again: change != .none)
+        prepare(again: change != .unchanged)
         renderer.update(snapshot, change, on: mount)
         publishStatus()
     }

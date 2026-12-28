@@ -251,7 +251,7 @@ extension Pass.Grid {
             case .indirect, .indirectThreadgroups: .zero
             }
         let permitted: [scheduling_axis_flags] = [.x, .y, .z]
-        return permitted.indices.filter { axis in axes.contains(permitted[axis]) && groups[axis] > 1 }.max { groups[$0] < groups[$1] }.map { ($0, groups[$0]) }
+        return permitted.indices.filter { axis in axes.contains(permitted[axis]) && groups[axis] > 1 }.max { left, right in groups[left] < groups[right] }.map { ($0, groups[$0]) }
     }
 
     fileprivate func part(_ range: Range<Int>, along axis: Int, inGroupsOf group: MTLSize) -> Self {

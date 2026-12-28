@@ -41,7 +41,7 @@ extension DrawnEffect {
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach { try reach(of: draws(in: frame), in: frame) }
 
     internal func reach(of draws: [EffectDraw], in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
-        try draws.map { draw throws(RenderingError) in try draw.reach(in: frame, passes: draws.count) }.reduce(PictureWindows.Reach.none, +)
+        try draws.map { draw throws(RenderingError) in try draw.reach(in: frame, passes: draws.count) }.reduce(PictureWindows.Reach.zero, +)
     }
 
     internal func encode(_ stated: [EffectDraw], _ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {

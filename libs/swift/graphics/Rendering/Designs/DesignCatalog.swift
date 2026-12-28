@@ -11,8 +11,8 @@ public struct DesignCatalog: ExpressibleByDictionaryLiteral, Sendable {
         "field_touches": field_touches.self, "field_value": field_value.self
     ]
 
-    private let types: OrderedDictionary<String, Any.Type>
-    private let files: [URL: Result<any Sendable, RenderingError>]
+    private var types: OrderedDictionary<String, Any.Type>
+    private var files: [URL: Result<any Sendable, RenderingError>]
 
     private init(_ types: OrderedDictionary<String, Any.Type>, files: [URL: Result<any Sendable, RenderingError>] = [:]) { (self.types, self.files) = (types, files) }
 
@@ -20,7 +20,16 @@ public struct DesignCatalog: ExpressibleByDictionaryLiteral, Sendable {
 
     package init(opened files: [URL: Result<any Sendable, RenderingError>]) { self.init([:], files: files) }
 
-    public static func + (left: Self, right: Self) -> Self { Self(left.types.merging(right.types) { first, _ in first }, files: left.files.merging(right.files) { first, _ in first }) }
+    public static func + (left: Self, right: Self) -> Self {
+        var joined = left
+        joined += right
+        return joined
+    }
+
+    public static func += (left: inout Self, right: Self) {
+        left.types.merge(right.types) { first, _ in first }
+        left.files.merge(right.files) { first, _ in first }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

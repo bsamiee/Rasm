@@ -83,7 +83,7 @@ public struct MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
 
     func change(after previous: Self) -> SurfaceDemand.Change {
         let isAnother: Bool = state != previous.state || invalidation != previous.invalidation
-        return program.bundle != previous.program.bundle ? .program : isAnother ? .value : invalidation == .update ? .look : .none
+        return program.bundle != previous.program.bundle ? .program : isAnother ? .value : invalidation == .update ? .look : .unchanged
     }
 }
 

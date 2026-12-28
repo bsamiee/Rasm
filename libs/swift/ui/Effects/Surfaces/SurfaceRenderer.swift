@@ -37,7 +37,7 @@ struct SurfaceSnapshot<State: Equatable & Sendable>: Sendable {
         case (.program, _, _): .program
         case (_, true, _), (.value, _, true): .size
         case (_, false, true): .target
-        case (.none, false, false): isSeen ? .look : .none
+        case (.unchanged, false, false): isSeen ? .look : .unchanged
         case (.look, _, _), (.value, _, _), (.target, _, _), (.size, _, _): stated
         }
     }

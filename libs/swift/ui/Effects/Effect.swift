@@ -297,7 +297,7 @@ public struct ImageEffectChain: ComputeEffect, EffectGroup {
     }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
-        try stages(in: frame).map { stage throws(RenderingError) in try stage.effect.reach(in: stage.frame(frame)) }.reduce(PictureWindows.Reach.none, +)
+        try stages(in: frame).map { stage throws(RenderingError) in try stage.effect.reach(in: stage.frame(frame)) }.reduce(PictureWindows.Reach.zero, +)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -371,7 +371,7 @@ extension ImageEffectChain: SweptEffect {
     internal func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] {
         let stages = stages(in: frame)
         let reaches = try stages.map { stage throws(RenderingError) in try stage.effect.reach(in: stage.frame(frame)) }
-        return try zip(stages, reaches.reductions(PictureWindows.Reach.none, +)).map { stage, before throws(RenderingError) in
+        return try zip(stages, reaches.reductions(PictureWindows.Reach.zero, +)).map { stage, before throws(RenderingError) in
             try stage.effect.swept(in: stage.frame(frame)).map { sweep in
                 EffectSweep(reach: before + sweep.reach) { textures, frame, window, graph throws(RenderingError) in
                     let light = try textures.content()

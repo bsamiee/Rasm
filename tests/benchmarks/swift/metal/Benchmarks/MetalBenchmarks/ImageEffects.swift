@@ -24,8 +24,8 @@ private func strokes(_ count: Int) -> [imaging_warp_stroke] {
         let away = 0.42 * ((Float(index) + 0.5) / Float(count)).squareRoot()
         let way = SIMD2<Float>(cos(turn), sin(turn))
         return imaging_warp_stroke(
-            center: 0.5 + away * way, travel: SIMD2(0.03 * way.y, 0.03 * way.x), radius: 0.11, pressure: index % 3 == 0 ? 0.25 : 0, turn: index % 3 == 1 ? 0.2 : 0, falloff: 2, restored: 0, frozen: 0,
-            resting: 0, reserved: 0)
+            center: 0.5 + away * way, travel: SIMD2(0.03 * way.y, 0.03 * way.x), radius: 0.11, pressure: index.isMultiple(of: 3) ? 0.25 : 0, turn: index % 3 == 1 ? 0.2 : 0, falloff: 2, restored: 0,
+            frozen: 0, resting: 0, reserved: 0)
     }
 }
 
