@@ -12,7 +12,7 @@ static inline auto returned_light(const effect_sky_source body, const float3 sig
     constexpr float least_whole = 1.0e-5F;
     const float3 toward(body.direction);
     const float3 lit(body.lit);
-    const metal::float3x3 frame = basis(toward, float3(body.north));
+    const metal::float3x3 frame = shading::basis(toward, float3(body.north));
     const float2 across = (sight - toward) * metal::float2x3(frame[1], frame[0]) / radius;
     const float facing = metal::sqrt(metal::saturate(1.0F - metal::length_squared(across)));
     const float arriving = metal::max(metal::dot(frame[1] * across.x + frame[0] * across.y - toward * facing, lit), 0.0F);

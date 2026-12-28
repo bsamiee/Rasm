@@ -28,7 +28,7 @@
     const uint index = grid_index().x;
     const effect_sky_star star = stars[index];
     const metal::float3x3 turn = transform(night.turn);
-    const metal::float3x3 frame = basis(turn * float3(star.direction));
+    const metal::float3x3 frame = shading::basis(turn * float3(star.direction));
     const float3 heading = frame[2];
     const auto pixel = [&](const float3 toward) { return (distant(lens.view.camera, toward).point + float2(lens.view.jitter) - float2(lens.corner)) / float2(lens.pitch); };
     const float2 place = pixel(heading);

@@ -50,7 +50,7 @@ constexpr auto unbounded = std::numeric_limits<double>::max();
 constexpr auto infinite = std::numeric_limits<double>::infinity();
 constexpr auto greatest_half = 65504.0F;
 constexpr auto depth_table = plane(scheduling_format_rgba32_float, 256U, 96U);
-constexpr auto scattering_table = plane(scheduling_format_rgba32_float, 48U, 32U);
+constexpr auto scattering_table = plane(scheduling_format_rgba32_float, 48U, 64U);
 constexpr auto light_table = plane(scheduling_format_rgba32_float, 384U, 160U);
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -71,7 +71,7 @@ struct Star_reads {
 
 // --- [WAVELENGTHS]
 
-auto each_wavelength(auto value, auto... rows) -> packed_float4 { return {value(rows.x...), value(rows.y...), value(rows.z...), value(rows.w...)}; }
+auto each_wavelength(auto value, auto... rows) -> packed_float4 { return {value(float{rows.x}...), value(float{rows.y}...), value(float{rows.z}...), value(float{rows.w}...)}; }
 
 auto summed(const packed_float4& light) -> float { return light.x + light.y + light.z + light.w; }
 
@@ -484,6 +484,15 @@ auto lamp_of(const effect_sky_medium& medium, const effect_sky_body& body, doubl
     return {.shape = metal_light_shape_distant, .center = source.direction, .angular_radius = angle, .radiance = {.x = seen.x * spread, .y = seen.y * spread, .z = seen.z * spread}};
 }
 
+auto lamps_of(const effect_sky_scene& scene, metal_light* lights) -> std::uint32_t {
+    const auto lit = drawable(scene).transform([&] {
+        const auto medium = medium_of(scene.air);
+        std::ranges::transform(bodies(scene), lights, [&](const effect_sky_body& body) { return lamp_of(medium, body, double{altitude_of(scene)}, scene.exposure); });
+        return scene.count;
+    });
+    return lit.value_or(0U);
+}
+
 }
 
 }
@@ -494,15 +503,6 @@ extern "C" auto effect_sky_plan(const effect_sky_scene* scene, const scheduling_
     return graphics::scheduling::stated([&] { return graphics::effects::planned(*scene, *request); }, storage, size, refusal);
 }
 
-extern "C" auto effect_sky_lights_read(const effect_sky_scene* scene, metal_light* lights) noexcept -> std::uint32_t {
-    const auto lit = graphics::effects::drawable(*scene).transform([&] {
-        const auto medium = graphics::effects::medium_of(scene->air);
-        std::ranges::transform(graphics::effects::bodies(*scene), lights, [&](const effect_sky_body& body) {
-            return graphics::effects::lamp_of(medium, body, double{graphics::effects::altitude_of(*scene)}, scene->exposure);
-        });
-        return scene->count;
-    });
-    return lit.value_or(0U);
-}
+extern "C" auto effect_sky_lights_read(const effect_sky_scene* scene, metal_light* lights) noexcept -> std::uint32_t { return graphics::effects::lamps_of(*scene, lights); }
 
 extern "C" auto effect_sky_scene_read(const effect_sky_place* place, effect_sky_night* night) noexcept -> effect_sky_scene { return graphics::effects::scene_over(*place, night); }
