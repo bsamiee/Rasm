@@ -75,7 +75,7 @@ public sealed record ViewportCapture(ViewportSet Views) {
 
     public Option<Guid> Mode { get; init; }
 
-    [Description("Drawn in place of the mode as it is registered. An owner is the plug-in whose own version of the mode the definition edits")]
+    [Description("Draws an edited mode with any camera. Outside native capture the draft is registered in memory only until the picture is taken. An owner names the plug-in whose mode is edited")]
     public Option<(DisplayModeDefinition Definition, Option<Guid> Owner)> Style { get; init; }
 
     [Description("Edits of the mode's attributes for this picture alone")]
@@ -84,7 +84,7 @@ public sealed record ViewportCapture(ViewportSet Views) {
     [Description("Leaves out what lies behind the model, so the picture is clear there")]
     public bool Transparent { get; init; }
 
-    [Description("Draws lines, points and text wider in a picture larger than the view, and finer in a smaller one. Only a Mac does")]
+    [Description("Draws lines, points and text wider in a picture larger than the view, and finer in a smaller one")]
     public bool ScaleScreenItems { get; init; } = true;
 
     [Description("Passes of a renderer, its own number without one")]
@@ -156,10 +156,11 @@ public sealed record ViewportCapture(ViewportSet Views) {
     private Seq<Step<DisplayPipelineAttributes>> Edits
         => Transparent ? Steps.Add(Step.Set(static (DisplayPipelineAttributes style) => style.FillMode, DisplayPipelineAttributes.FrameBufferFillMode.Transparent)) : Steps;
 
-    private IO<T> Styled<T>(Guid mode, Func<DisplayModeDescription?, IO<T>> read) {
+    private IO<T> Styled<T>(Guid mode, Func<DisplayModeDescription?, IO<T>> read, Option<int> samples = default) {
         (DisplayModeDefinition definition, Option<Guid> owner) = Style.IfNone(() => (new DisplayModeDefinition(nameof(ViewportCapture), mode) { AsRegistered = true }, None));
-        return Style.IsNone && Edits.IsEmpty ? read(null) : DisplayModes.Preview(definition with {
-            Steps = definition.Steps.Add(Step.Write<DisplayModeDescription>(draft => EditStage.InPlace<DisplayPipelineAttributes>().Apply(draft.DisplayAttributes, Edits).Map(unit))),
+        Seq<Step<DisplayPipelineAttributes>> edits = Edits + samples.Map(static count => Step.Set(static (DisplayPipelineAttributes style) => style.RealtimeRenderPasses, count)).ToSeq();
+        return Style.IsNone && edits.IsEmpty ? read(null) : DisplayModes.Preview(definition with {
+            Steps = definition.Steps.Add(Step.Write<DisplayModeDescription>(draft => EditStage.InPlace<DisplayPipelineAttributes>().Apply(draft.DisplayAttributes, edits).Map(unit))),
         }, read, owner);
     }
 
@@ -206,16 +207,29 @@ public sealed record ViewportCapture(ViewportSet Views) {
             (this with { Views = view, Cameras = [camera], Pixels = None }).Read(doc, tile => tile.Picture((pixels, _) => pixels.Write(picture, tile.Area.Location)).Bind(static written => IO.lift(written)))
                 .Map(_ => picture));
 
-    private IO<Bitmap> Hosted(ViewportRef row, Guid mode, CameraView camera) {
-        IO<Bitmap> taken = (
-            from possible in IO.lift(Fault.Unless(IncludesPlugInDrawing && Style.IsNone, RhinoReason.Unsupported, nameof(ViewportCapture)))
-            from description in use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(mode)))
-            from edited in EditStage.InPlace<DisplayPipelineAttributes>().Apply(description.DisplayAttributes,
-                Edits + Samples.Map(static count => Step.Set(static (DisplayPipelineAttributes style) => style.RealtimeRenderPasses, count)).ToSeq())
-            from bitmap in Calls.Of(() => row.View.CaptureToBitmap(camera.Pixels, edited))
-            select bitmap).Bracket().OnMainThread;
-        return Cameras.IsEmpty ? taken : camera.Within(row, taken);
-    }
+    private IO<Bitmap> Hosted(ViewportRef row, Guid mode, CameraView camera)
+        => (from possible in IO.lift(Fault.Unless(IncludesPlugInDrawing, RhinoReason.Unsupported, nameof(IncludesPlugInDrawing)))
+            from sampled in IO.lift(Fault.Unless(Samples.ForAll(static count => count > 0), RhinoReason.OutOfRange, Samples))
+            from picture in Styled(mode, draft =>
+                from id in draft is null ? IO.pure(mode) : Scopes.Acquired(IO.lift(() => {
+                    draft.InMenu = false;
+                    return Conversions.Present(DisplayModeDescription.AddDisplayMode(draft)).ToFin(Fault.Of(RhinoReason.Declined, mode));
+                }), ModeStore.Delete)
+                from viewport in use(() => new RhinoViewport(row.Viewport) { LockedProjection = false })
+                from shown in DisplayModes.Select(viewport, id)
+                from posed in IO.lift(() => camera.Write(viewport))
+                from settings in use(() => new ViewCaptureSettings(row.View, camera.Pixels, PagePrint.PointsPerInch) {
+                    DrawBackground = !Transparent, DrawGrid = viewport.ConstructionGridVisible, DrawAxis = viewport.ConstructionAxesVisible,
+                    ApplyDisplayModeThicknessScales = true, UsePrintWidths = false,
+                })
+                from bound in IO.lift(() => {
+                    settings.SetViewport(viewport);
+                    settings.Document = row.View.Document;
+                    PagePrint.ScaleItems(settings, ScaleScreenItems ? Enlarged(camera.Pixels, row.Viewport.Size) : 1d);
+                })
+                from bitmap in Calls.Of(() => ViewCapture.CaptureToBitmap(settings))
+                select bitmap, Samples)
+            select picture).Bracket().OnMainThread;
 }
 
 [Description("A part of a view as it is captured. Each layer lies where the part does in the whole picture")]

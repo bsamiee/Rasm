@@ -182,12 +182,16 @@ public sealed record PagePrint {
         settings.OffsetAnchor = ViewCaptureSettings.AnchorLocation.LowerLeft;
         settings.SetOffset(UnitSystem.Millimeters, fromMargin: false,
             Millimeters(x + Reduced.ToPaper(Paper.Printable.Left) + nonzero), Millimeters(y + Reduced.ToPaper(Paper.Printable.Bottom) + nonzero));
+        ScaleItems(settings, ratio);
+        settings.MatchLinetypePatternDefinition = false;
+        return unit;
+    }
+
+    internal static void ScaleItems(ViewCaptureSettings settings, double ratio) {
         settings.WireThicknessScale = ratio;
         settings.PointSizeMillimeters *= ratio;
         settings.ArrowheadSizeMillimeters *= ratio;
         settings.TextDotPointSize *= ratio;
-        settings.MatchLinetypePatternDefinition = false;
-        return unit;
     }
 
     private static double Millimeters(UnitsNet.Length length) => length.Millimeters.ToDouble();
