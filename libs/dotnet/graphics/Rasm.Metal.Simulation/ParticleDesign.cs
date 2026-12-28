@@ -73,7 +73,7 @@ public closed record ParticleSource(ParticleBirth Birth) {
         [Range(-1d, 1d)] public float Inherited { get; init; } = 0.5f;
 
         private static Children Of(simulation_particle_child_source stated, ParticleBirth birth)
-            => new(toSeq(Range(0, 32)).Filter(place => (stated.parents >> place & 1u) is not 0u).Strict(), birth) {
+            => new(toSeq(Range(0, ParticleTypes.simulation_particle_source_limit)).Filter(place => (stated.parents >> place & 1u) is not 0u).Strict(), birth) {
                 Every = stated.occasion is simulation_particle_occasion.flight ? Some(NodaTime.Duration.FromSeconds(stated.every)) : None, Count = stated.count, Inherited = stated.inherited, Seed = stated.seed,
             };
     }
@@ -91,7 +91,8 @@ public closed record ParticleSource(ParticleBirth Birth) {
                     fields => new simulation_particle_shape_source { shape = source.Shape.Record(fields), emission = source.Emission.Parameters(), birth = birth, even = source.Even ? 1u : 0u, seed = Seed }),
                 Grid source => Crumbling(source, source.Moment.Stated<simulation_particle_grid_source>(nameof(simulation_particle_grid_source.moment), 1u, static held => new((float)held.TotalSeconds))),
                 Children source => FollowingRecord.Of((uint)simulation_particle_origin.child, StatedNumber.Within<simulation_particle_child_source>(nameof(simulation_particle_child_source.birth), follows), _ => new simulation_particle_child_source {
-                    parents = source.Parents.Fold(0u, static (held, parent) => held | (1u << parent)), occasion = source.Every.IsSome ? simulation_particle_occasion.flight : simulation_particle_occasion.death, count = source.Count,
+                    parents = source.Parents.Filter(static parent => parent is >= 0 and < ParticleTypes.simulation_particle_source_limit).Fold(0u, static (held, parent) => held | (1u << parent)),
+                    occasion = source.Every.IsSome ? simulation_particle_occasion.flight : simulation_particle_occasion.death, count = source.Count,
                     every = source.Every.Map(static held => (float)held.TotalSeconds).IfNone(0f), inherited = source.Inherited, seed = Seed, birth = birth,
                 }),
             };
@@ -144,10 +145,10 @@ public sealed record ParticleDesign {
     [Description("Another run of the same design")]
     public uint Seed { get; init; }
 
-    [MaxLength(16)] public Seq<ParticleSource> Sources { get; init; }
+    [MaxLength(ParticleTypes.simulation_particle_source_limit)] public Seq<ParticleSource> Sources { get; init; }
 
     [Description("From the first to the last")]
-    [MaxLength(64)] public Seq<ParticleForce> Forces { get; init; }
+    [MaxLength(ParticleTypes.simulation_particle_row_limit)] public Seq<ParticleForce> Forces { get; init; }
 
     [Description("A quantity of the particle that follows it, for its own numbers and those of its look alone. The seed gives another draw of the same particle")]
     public static Field Reading(ParticleQuantity quantity, uint seed = 0u) => Field.Of(new simulation_particle_reading { quantity = quantity, seed = seed });
@@ -173,7 +174,7 @@ public sealed record ParticleDesign {
 [Description("Camera, light and moment particles are drawn for. Their light is in candela a square meter, as a black body gives it, and that of the lamps is taken as it stands")]
 public sealed record ParticleView(Camera Camera) {
     [Description("One look for each source, the last for all that follow")]
-    [MaxLength(16)] public Seq<ParticleLook> Looks { get; init; } = [ParticleLook.Dust];
+    [MaxLength(ParticleTypes.simulation_particle_source_limit)] public Seq<ParticleLook> Looks { get; init; } = [ParticleLook.Dust];
 
     [Description("Camera as the shutter opened. Particles at rest then streak as it moves")] public Option<Camera> Opened { get; init; }
     [Description("Sun, a lamp so far away that its light comes from one direction")] public Option<EffectLamp.Distant> Sun { get; init; }

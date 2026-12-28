@@ -161,7 +161,7 @@ public sealed record FluidSource(SimulationShape Shape) {
         (simulation_mouth mouth, Seq<FieldPart.Following> eddies) = Mouth.Stated();
         simulation_fluid_source moved = new() {
             matter = new simulation_matter { color = Vector3.One }, velocity = velocity.Value.AsVector3(), push = push.Value.X, force = force.Value.AsVector3(), expansion = expansion.Value.X,
-            active = new Vector2((float)Start.TotalSeconds, End.Map(static end => (float)end.TotalSeconds).IfNone(float.PositiveInfinity)), mouth = mouth,
+            active = new Vector2((float)Start.TotalSeconds, End.Map(static end => (float)end.TotalSeconds).IfNone(float.MaxValue)), mouth = mouth,
         };
         (simulation_fluid_source record, Seq<FieldPart.Following> supplied) = Supply.Map(supply => supply.Stated(moved, medium)).IfNone((moved, []));
         return (record, supplied + velocity.Follows + push.Follows + force.Follows + expansion.Follows + StatedNumber.Within<simulation_fluid_source>(nameof(simulation_fluid_source.mouth), eddies));
@@ -250,16 +250,16 @@ public sealed record FluidScene {
 
 public sealed record FluidResolution([property: Description("Side of a velocity cell. An axis shorter than one cell is flat")] UnitsNet.Length Cell) {
     [Description("Cells of what the flow carries along one velocity cell")]
-    [Range(1, 8)] public uint Refinement { get; init; } = 1u;
+    [Range(1, NativeMethods.simulation_most_refinement)] public uint Refinement { get; init; } = 1u;
 
     [Description("Most cells matter crosses in one step")]
     [Range(0.1d, 10d)] public float Courant { get; init; } = 2f;
 
     [Description("Most steps one frame is divided into")]
-    [Range(1, 256)] public uint Steps { get; init; } = 8u;
+    [Range(1, NativeMethods.simulation_most_steps)] public uint Steps { get; init; } = 8u;
 
     [Description("Multigrid cycles that solve the pressure of one step")]
-    [Range(1, 32)] public uint Cycles { get; init; } = 4u;
+    [Range(1, NativeMethods.simulation_most_cycles)] public uint Cycles { get; init; } = 4u;
 
     public PressureSolver Solver { get; init; }
 
