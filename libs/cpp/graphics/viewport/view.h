@@ -94,11 +94,11 @@ static inline auto kept(constant viewport_cut& cut, const float3 point, const fl
 }
 
 template <typename Mark>
-[[gnu::always_inline]] static inline auto facing_planes(const float3 normal, const float sharpness, const Mark mark) -> float4 {
+static inline auto facing_planes(const float3 normal, const float sharpness, const Mark& mark) -> float4 {
     constexpr float least = 1e-3F;
     const float3 facing = metal::abs(normal);
     const float peak = metal::max3(facing.x, facing.y, facing.z);
-    const auto blended = [&]() __attribute__((always_inline)) {
+    const auto blended = [&] {
         const float3 weight = metal::max(metal::select(float3(0.0F), metal::powr(metal::max(facing / peak, FLT_MIN), float3(sharpness)), facing > 0.0F) - least, 0.0F);
         const auto at = [&](const uint axis) { return weight[axis] > 0.0F ? mark(axis) * weight[axis] : float4(0.0F); };
         return (at(0U) + at(1U) + at(2U)) / metal::dot(weight, float3(1.0F));
@@ -146,30 +146,30 @@ struct View {
         });
     }
 
-    auto distance(const float3 point) const thread -> float { return metal::dot(point - origin, forward); }
+    auto distance(const float3 point) const -> float { return metal::dot(point - origin, forward); }
 
-    auto distance(const float4 stored) const thread -> float {
+    auto distance(const float4 stored) const -> float {
         const float reach = distance(stored.xyz);
         return stored.w > 0.0F && metal::isfinite(reach) ? metal::max(reach, FLT_MIN) : INFINITY;
     }
 
-    auto pixels(const float points, const float pixel) const thread -> int { return int(metal::clamp(metal::rint(points / pixel), 1.0F, extent.x + extent.y)); }
+    auto pixels(const float points, const float pixel) const -> int { return int(metal::clamp(metal::rint(points / pixel), 1.0F, extent.x + extent.y)); }
 
-    auto texel(const float3 point) const thread -> float { return metal::length(screen[0]) * metal::mix(1.0F, distance(point), spread); }
+    auto texel(const float3 point) const -> float { return metal::length(screen[0]) * metal::mix(1.0F, distance(point), spread); }
 
-    auto pixel(const float3 point) const thread -> float2 {
+    auto pixel(const float3 point) const -> float2 {
         const float4 clip = projection * float4(point, 1.0F);
         return present(shading::ndc_to_pixel(clip.xy / clip.w, extent), distance(point) > 0.0F);
     }
 
-    auto ray(const float2 at) const thread -> Ray {
+    auto ray(const float2 at) const -> Ray {
         const float3 aside = screen * float3(at, 1.0F);
         return {origin + aside * metal::mix(1.0F, near, spread) + forward * near, metal::normalize(forward + aside * spread)};
     }
 
-    auto toward_eye(const float3 point) const thread -> float3 { return safe_normalize(metal::mix(-forward, origin - point, spread)); }
+    auto toward_eye(const float3 point) const -> float3 { return safe_normalize(metal::mix(-forward, origin - point, spread)); }
 
-    auto steps(const Surface surface) const thread -> metal::float2x3 {
+    auto steps(const Surface surface) const -> metal::float2x3 {
         constexpr float grazing = 1e-4F;
         const float3 lean = surface.normal / metal::max(metal::dot(surface.normal, surface.eye), grazing);
         const float scale = metal::mix(1.0F, distance(surface.position), spread);
