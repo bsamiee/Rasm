@@ -15,8 +15,8 @@ public class SolidBooleanBatchBenchmarks {
     private RhinoBenchHost.Scope? _scope;
     private Seq<(Interval X, Interval Z)> _bricks;
     private Seq<int> _broken;
-    private IO<Partial<SolidBooleanShapes>>? _difference;
-    private Partial<SolidBooleanShapes>? _cut;
+    private IO<SolidBooleanShapes>? _difference;
+    private SolidBooleanShapes? _cut;
     private double _volume;
 
     [Params(150, 600)]
@@ -48,21 +48,21 @@ public class SolidBooleanBatchBenchmarks {
     }
 
     [Benchmark]
-    public Partial<SolidBooleanShapes> Difference() => _cut = DigestValidator.Required(_scope).Run(DigestValidator.Required(_difference));
+    public SolidBooleanShapes Difference() => _cut = DigestValidator.Required(_scope).Run(DigestValidator.Required(_difference));
 
     [IterationCleanup]
     public void Verify() {
-        using Partial<SolidBooleanShapes> cut = DigestValidator.Required(Interlocked.Exchange(ref _cut, value: null));
+        using SolidBooleanShapes cut = DigestValidator.Required(Interlocked.Exchange(ref _cut, value: null));
         Seq<int> whole = toSeq(Range(0, Bricks)).Filter(index => !_broken.Exists(index.Equals) && Reach(_bricks[index]) > Radius).Strict();
-        DigestValidator.Require(nameof(Difference), cut.Refused.Map(static row => row.Source) == _broken
-            && toSeq(cut.Made.Pieces.Filter(static piece => piece.Cutters.IsEmpty).Bind(static piece => piece.Sources).Order()) == whole
-            && cut.Made.Values.ForAll(static piece => piece.IsSolid)
-            && double.Abs(cut.Made.Values.Sum(static piece => piece.GetVolume()) - _volume) <= _volume * 1e-4d);
+        DigestValidator.Require(nameof(Difference), cut.Refused.Bind(static row => row.At) == _broken
+            && toSeq(cut.Pieces.Filter(static piece => piece.Cutters.IsEmpty).Bind(static piece => piece.Sources).Order()) == whole
+            && cut.Values.ForAll(static piece => piece.IsSolid)
+            && double.Abs(cut.Values.Sum(static piece => piece.GetVolume()) - _volume) <= _volume * 1e-4d);
     }
 
     [GlobalCleanup]
     public void Release() {
-        using Partial<SolidBooleanShapes>? remaining = Interlocked.Exchange(ref _cut, value: null);
+        using SolidBooleanShapes? remaining = Interlocked.Exchange(ref _cut, value: null);
         RhinoBenchHost.CloseSession(ref _scope);
     }
 

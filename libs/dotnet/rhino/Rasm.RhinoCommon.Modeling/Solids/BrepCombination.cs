@@ -7,7 +7,7 @@ namespace Rasm.RhinoCommon.Modeling.Solids;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [SmartEnum]
-public sealed partial class BrepCombination : IPartialOperation<Seq<Brep>, Shapes<Brep>> {
+public sealed partial class BrepCombination : IOperation<Seq<Brep>, Shapes<Brep>> {
     public static readonly BrepCombination Joined = new(static (tolerances, breps) =>
         Shapes<Brep>.Mapped(() => (Brep.JoinBreps(breps, tolerances.Absolute, tolerances.Angle, out List<int[]> map), map), minimum: 1));
     public static readonly BrepCombination Appended = new(static (_, breps) => Whole(breps,
@@ -19,17 +19,19 @@ public sealed partial class BrepCombination : IPartialOperation<Seq<Brep>, Shape
     [UseDelegateFromConstructor]
     internal partial IO<Shapes<Brep>> Combined(Tolerances tolerances, Seq<Brep> breps);
 
-    public IO<Shapes<Brep>> Run(Conditions conditions, Seq<Brep> breps) => Attempt(conditions, breps).Bind(static tried => tried.Whole);
+    public IO<Shapes<Brep>> Run(Conditions conditions, Seq<Brep> breps) => Attempt(conditions, breps).Bind(static made => made.Whole);
 
-    public IO<Partial<Shapes<Brep>>> Attempt(Conditions conditions, Seq<Brep> breps)
+    public IO<Shapes<Brep>> Attempt(Conditions conditions, Seq<Brep> breps)
         => Operations.Abandonable(breps, held =>
             from sorted in held.Map(static (brep, source) => (Source: source, Item: brep))
                 .Apart(conditions with { Progress = None }, static brep => IO.lift(() => Calls.Validated<Brep>(brep, nameof(BrepCombination))))
             from made in sorted.Made.IsEmpty && !sorted.Refused.IsEmpty
                 ? IO.pure(new Shapes<Brep>())
                 : Combined(conditions.Tolerances, sorted.Made.Map(static row => row.Made).Strict())
-            select new Partial<Shapes<Brep>>(
-                made with { Sources = made.Sources.Map(owners => owners.Map(owner => sorted.Made[owner].Source).Strict()).Strict() }, sorted.Refused));
+            select made with {
+                Sources = made.Sources.Map(owners => owners.Map(owner => sorted.Made[owner].Source).Strict()).Strict(),
+                Refused = sorted.Refused,
+            });
 
     private static IO<Shapes<Brep>> Whole(Seq<Brep> breps, IO<Brep> combined)
         => combined.Map(made => new Shapes<Brep>(made) { Sources = [toSeq(Range(0, breps.Count))] });

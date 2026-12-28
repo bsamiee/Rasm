@@ -60,7 +60,7 @@ public sealed class LoftTests {
         Point3d crown = new(2, 6, 5);
         using Batch<Shapes<Brep>> facets = await RhinoHost.RunAsync(new Loft.Ruled().Each(ModelGrid.Model, [[foot, head], [foot, head, foot], [head, crown]]));
         Assert.Equal(Seq(0, 2), facets.Made.Map(static row => row.Source));
-        Assert.Equal(Seq(1), facets.Refused.Map(static row => row.Source));
+        Assert.Equal(Seq(1), Assert.Single(facets.Refused).At);
         using Brep body = await RhinoHost.RunAsync(BrepCombination.Joined.Single(ModelGrid.Model, facets.Made.Map(static row => row.Made.Values[0])));
         Assert.Equal(4d * double.Hypot(3d, 2d) + 2d * double.Hypot(3d, 3d), body.GetArea(), 20d * ModelGrid.Model.Absolute);
         Assert.Equal(5, body.Edges.Count(static edge => edge.Valence is EdgeAdjacency.Naked));

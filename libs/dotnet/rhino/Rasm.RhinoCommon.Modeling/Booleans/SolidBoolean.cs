@@ -33,17 +33,15 @@ public sealed record SolidBooleanShapes : Shapes<Brep> {
 
     internal Seq<SolidGroup> Groups { get; }
 
-    internal Seq<(int Source, Error Error)> Refused { get; }
-
     internal SolidBooleanShapes(SolidBoolean operation, Seq<SolidGroup> groups)
         : base(groups.Bind(static group => group.Pieces.Map(static piece => piece.Brep)).Strict()) {
         (_operation, Groups) = (operation, groups);
         Pieces = groups.Bind(static group => group.Pieces.Map(piece =>
             piece with { Sources = Numbered(group.Inputs, piece.Sources), Cutters = Numbered(group.Cutters, piece.Cutters) })).Strict();
-        Refused = groups.Bind(static group => group.Refused.Map(row => (group.Inputs[row.Source], Numbered(group.Cutters, row.Error)))).Strict();
+        Refused = groups.Bind(static group => group.Refused.Map(row => (Seq(group.Inputs[row.Source]), Numbered(group.Cutters, row.Error)))).Strict();
         Sources = Pieces.Map(static piece => piece.Sources).Strict();
         Seq<int> raised = groups.Filter(static group => group.Raised).Bind(static group => group.Inputs).Strict();
-        Seq<int> unused = toSeq(groups.Bind(static group => group.Inputs).Except(Sources.Flatten()).Except(Refused.Map(static row => row.Source))).Strict();
+        Seq<int> unused = toSeq(groups.Bind(static group => group.Inputs).Except(Sources.Flatten()).Except(Refused.Bind(static row => row.At))).Strict();
         Findings = [
             .. operation.LooserTolerance.Filter(_ => !raised.IsEmpty).Map<Finding>(tolerance => new Finding.ToleranceRaised(tolerance, raised)).ToSeq(),
             .. Conversions.Present<Finding>(!unused.IsEmpty, new Finding.Unused(unused)).ToSeq(),
@@ -61,14 +59,14 @@ public sealed record SolidBooleanShapes : Shapes<Brep> {
 
     // --- [REVISIONS]
 
-    public IO<Partial<SolidBooleanShapes>> Updated(Conditions conditions, Operands<Brep> operands) => _operation.Revised(conditions, operands, Some(this));
+    public IO<SolidBooleanShapes> Updated(Conditions conditions, Operands<Brep> operands) => _operation.Revised(conditions, operands, Some(this));
 
     internal Fin<Unit> Released(SolidBooleanShapes into)
         => Claim().ToFin(Fault.Of(RhinoReason.Unavailable, nameof(Updated)))
             .Map(owned => Calls.Disposed(toSeq(owned.AsEnumerable().Except<IDisposable>(into.Values.AsEnumerable(), ReferenceEqualityComparer.Instance))));
 }
 
-public sealed record SolidBoolean(SetOperation Operation) : IPartialOperation<Operands<Brep>, SolidBooleanShapes> {
+public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<Brep>, SolidBooleanShapes> {
     public bool ManifoldOnly { get; init; } = true;
 
     public bool Prepare { get; init; }
@@ -77,11 +75,11 @@ public sealed record SolidBoolean(SetOperation Operation) : IPartialOperation<Op
 
     public Option<Plane> Planar { get; init; }
 
-    public IO<SolidBooleanShapes> Run(Conditions conditions, Operands<Brep> operands) => Attempt(conditions, operands).Bind(static tried => tried.Whole);
+    public IO<SolidBooleanShapes> Run(Conditions conditions, Operands<Brep> operands) => Attempt(conditions, operands).Bind(static made => made.Whole);
 
-    public IO<Partial<SolidBooleanShapes>> Attempt(Conditions conditions, Operands<Brep> operands) => Revised(conditions, operands, None);
+    public IO<SolidBooleanShapes> Attempt(Conditions conditions, Operands<Brep> operands) => Revised(conditions, operands, None);
 
-    internal IO<Partial<SolidBooleanShapes>> Revised(Conditions conditions, Operands<Brep> operands, Option<SolidBooleanShapes> prior)
+    internal IO<SolidBooleanShapes> Revised(Conditions conditions, Operands<Brep> operands, Option<SolidBooleanShapes> prior)
         => (from supported in IO.lift(Fault.Unless(Planar.IsNone || ManifoldOnly, RhinoReason.Unsupported, (Planar, ManifoldOnly)))
             from looser in IO.lift(Fault.Unless(LooserTolerance.ForAll(value => value > conditions.Tolerances.Absolute && value < double.PositiveInfinity),
                 RhinoReason.OutOfRange, (conditions.Tolerances.Absolute, LooserTolerance)))
@@ -95,7 +93,7 @@ public sealed record SolidBoolean(SetOperation Operation) : IPartialOperation<Op
                 Some: at => held[at] with { Inputs = row.First.Inputs, Cutters = row.First.Cutters },
                 None: () => made[row.First.Inputs[0]])).Strict())
             from replaced in IO.lift(() => prior.Match(Some: old => old.Released(whole), None: static () => Fin.Succ(unit)).Bind(_ => fresh.Released(whole)))
-            select new Partial<SolidBooleanShapes>(whole, whole.Refused)).BracketFail();
+            select whole).BracketFail();
 
     // --- [GROUPS]
 
@@ -129,7 +127,7 @@ public sealed record SolidBoolean(SetOperation Operation) : IPartialOperation<Op
             from rows in groups.Map(static (solid, at) => (Source: at, Item: solid)).Apart(conditions, solid => Scopes.Captured(
                 Combined(conditions.Tolerances.Absolute, solid, solid.Inputs.Map(at => usable[at]).Strict(), solid.Cutters.Map(at => usable[inputs + at]).Strict()),
                 static made => made.Pieces.Map(static piece => piece.Brep).AsEnumerable())).BracketFail()
-            let refused = rows.Refused.Map(row => groups[row.Source] with { Refused = groups[row.Source].Inputs.Map((_, at) => (at, row.Error)).Strict() })
+            let refused = rows.Refused.Map(row => groups[row.At[0]] with { Refused = groups[row.At[0]].Inputs.Map((_, at) => (at, row.Error)).Strict() })
             select new SolidBooleanShapes(this, rows.Made.Map(static row => row.Made).Strict() + refused.Strict())).Bracket());
     }
 

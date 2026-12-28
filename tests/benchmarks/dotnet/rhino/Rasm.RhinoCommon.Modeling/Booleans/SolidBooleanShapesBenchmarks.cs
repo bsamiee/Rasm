@@ -17,7 +17,7 @@ public class SolidBooleanShapesBenchmarks {
 
     private RhinoBenchHost.Scope? _scope;
     private Seq<Operands<Brep>> _joints;
-    private Partial<SolidBooleanShapes>? _cut;
+    private SolidBooleanShapes? _cut;
     private int _place;
 
     [Params(45, 180)]
@@ -40,26 +40,26 @@ public class SolidBooleanShapesBenchmarks {
     }
 
     [Benchmark]
-    public Partial<SolidBooleanShapes> Updated() {
+    public SolidBooleanShapes Updated() {
         _place = 1 - _place;
-        return _cut = DigestValidator.Required(_scope).Run(DigestValidator.Required(_cut).Made.Updated(ModelGrid.Model, _joints[_place]));
+        return _cut = DigestValidator.Required(_scope).Run(DigestValidator.Required(_cut).Updated(ModelGrid.Model, _joints[_place]));
     }
 
     [IterationCleanup]
     public void Verify() {
-        Partial<SolidBooleanShapes> cut = DigestValidator.Required(_cut);
+        SolidBooleanShapes cut = DigestValidator.Required(_cut);
         double section = Width * Height;
-        DigestValidator.Require(nameof(Updated), cut.Refused.IsEmpty && cut.Made.Pieces.Count == Stones
+        DigestValidator.Require(nameof(Updated), cut.Refused.IsEmpty && cut.Pieces.Count == Stones
             && toSeq(Range(0, Stones)).ForAll(at => {
                 double length = Length - Joint / 2d * ((at > 0 ? 1 : 0) + (at < Stones - 1 ? 1 : 0))
                     + _place * Shift * (at == Stones / 2 - 1 ? 1d : at == Stones / 2 ? -1d : 0d);
-                return cut.Made.From(at) is [var stone] && stone.IsSolid && double.Abs(stone.GetVolume() - length * section) <= length * section * 1e-6d;
+                return cut.From(at) is [var stone] && stone.IsSolid && double.Abs(stone.GetVolume() - length * section) <= length * section * 1e-6d;
             }));
     }
 
     [GlobalCleanup]
     public void Release() {
-        using Partial<SolidBooleanShapes>? remaining = Interlocked.Exchange(ref _cut, value: null);
+        using SolidBooleanShapes? remaining = Interlocked.Exchange(ref _cut, value: null);
         RhinoBenchHost.CloseSession(ref _scope);
     }
 
