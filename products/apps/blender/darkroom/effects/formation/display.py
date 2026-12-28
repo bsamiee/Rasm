@@ -187,4 +187,4 @@ peak_mapping: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["HDRPeakMapping", "ViewTransform", "current_view", "displayed_frame", "displays", "encoding", "formed_view", "peak_mapping", "reformed", "view_transform"]
+__all__ = ["ViewTransform", "current_view", "displayed_frame", "displays", "encoding", "formed_view", "peak_mapping", "reformed", "view_transform"]

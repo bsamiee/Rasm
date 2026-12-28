@@ -20,6 +20,7 @@ from .effects.finish.video import analog_damage, digital_glitch, jpeg_damage
 from .effects.formation.display import formed_view, peak_mapping, view_transform
 from .effects.formation.film import film_stock
 from .effects.formation.tone import neutral, photoreceptor, tone_curve, tony
+from .effects.grade.cdl import cdl
 from .effects.grade.channel_mixer import channel_mixer
 from .effects.grade.colorspace import convert_colorspace
 from .effects.grade.curves import curves, hue_curves
@@ -27,7 +28,7 @@ from .effects.grade.exposure import exposure, flicker, levels
 from .effects.grade.film_grain import film_grain
 from .effects.grade.gamut_compression import gamut_compression
 from .effects.grade.local_exposure import local_exposure
-from .effects.grade.luts import cdl, lookup
+from .effects.grade.lut import lut
 from .effects.grade.primary import primary_grade
 from .effects.grade.saturation import saturation
 from .effects.grade.sensor_noise import sensor_noise
@@ -95,13 +96,13 @@ effect_chain: Final = EffectChain(
                 white_balance,
                 levels,
                 primary_grade,
-                (cdl,),
+                cdl,
                 tonal_zones,
                 curves,
                 saturation,
                 hue_curves,
                 local_exposure,
-                lookup,
+                lut,
                 sensor_noise,
                 film_grain,
             ),

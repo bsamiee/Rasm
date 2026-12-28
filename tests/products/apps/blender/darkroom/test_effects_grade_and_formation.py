@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 
 import bpy
-from expression import NOTHING
+from expression import NOTHING, Ok
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -192,15 +192,15 @@ def test_primary_grade_runs_log_and_lift_gamma_gain_in_the_color_timing_space(
     assert_pixels_close(out[0, :, :3], expected, rtol=3e-3, atol=2e-3, label="primary-style-vs-ocio")
 
 
-def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(
+def test_cdl_and_lut_match_ocio(
     extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, tmp_path: Path, ocio_config: PyOpenColorIO.Config
 ) -> None:
-    """`CDL` matches OCIO's `CDLTransform` in `ROLE_COLOR_TIMING`, and `Lookup` applies a generated 3D `.cube` LUT accurately through the compositor."""
-    luts_mod = extension.module("effects.grade.luts")
+    """`CDL` matches OCIO's `CDLTransform` in the color timing space, and `LUT` applies a `.cube` file, on its own and between two spaces."""
+    lut_mod = extension.module("effects.grade.lut")
     plane = numpy.tile(numpy.asarray(((0.18, 0.18, 0.18, 1.0), (0.6, 0.25, 0.1, 1.0), (0.05, 0.4, 0.8, 1.0)), dtype=numpy.float32), (4, 1, 1))
 
     slope, offset, power, sat = ((1.15, 0.95, 1.05), (0.02, -0.01, 0.03), (1.1, 0.9, 1.0), 0.85)
-    cdl_entry = place_effect(camera_scene, luts_mod.cdl, values={"slope": slope, "offset": offset, "power": power, "saturation": sat})
+    cdl_entry = place_effect(camera_scene, extension.module("effects.grade.cdl").cdl, values={"slope": slope, "offset": offset, "power": power, "saturation": sat})
     cdl_out = sampler((cdl_entry,), plane)
 
     cdl_xform = PyOpenColorIO.CDLTransform(slope=list(slope), offset=list(offset), power=list(power), sat=sat)
@@ -223,13 +223,17 @@ def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(
         encoding="ascii",
     )
 
-    lookup_entry = place_effect(camera_scene, luts_mod.lookup, record=luts_mod.lookup.record(source=str(cube_path), space=PyOpenColorIO.ROLE_SCENE_LINEAR, lattice=17))
+    remap = numpy.array((0.5, 0.75, 0.25), dtype=numpy.float32)
+    alone = lut_mod.LUT(file=str(cube_path), input_space=linear, output_space=linear)
+    converting = lut_mod.LUT(file=str(cube_path), input_space=timing, output_space=linear)
+    lut_entry = place_effect(camera_scene, lut_mod.lut, record=alone)
     try:
-        lookup_out = sampler((lookup_entry,), plane)
-        expected_lookup = plane[0, :, :3][:, (2, 0, 1)] * numpy.array((0.5, 0.75, 0.25), dtype=numpy.float32)
-        assert_pixels_close(lookup_out[0, :, :3], expected_lookup, rtol=1e-3, atol=2e-3, label="lookup-cube")
+        assert_pixels_close(sampler((lut_entry,), plane)[0, :, :3], plane[0, :, :3][:, (2, 0, 1)] * remap, rtol=1e-3, atol=2e-3, label="lut-cube")
+        settled(lut_mod.lut.revised(addon, camera_scene, lut_entry, lambda _: Ok(converting)))
+        codes = ocio_rgb(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=linear, dst=timing), plane[0, :, :3])
+        assert_pixels_close(sampler((lut_entry,), plane)[0, :, :3], codes[:, (2, 0, 1)] * remap, rtol=1e-3, atol=2e-3, label="lut-between-spaces")
     finally:
-        settled(offered.removed(addon, camera_scene, lookup_entry.name))
+        settled(offered.removed(addon, camera_scene, lut_entry.name))
 
 
 def test_curves_bend_the_values_of_the_grading_space(

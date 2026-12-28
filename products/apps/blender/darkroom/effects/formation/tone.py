@@ -99,8 +99,8 @@ class ToneCurve(StagedEffect, frozen=True, kw_only=True):
     def whitened(self, stops: float, /) -> Outcome[Self]:
         """Returns the record with the chosen curve's scene white in stops from 1.0, refusing a curve without one."""
         match self.curve:
-            case Curve.LOGARITHMIC | Curve.REINHARD | Curve.HABLE as chosen:
-                return Ok(msgspec.structs.replace(self, **{chosen.value: msgspec.structs.replace(self.curves[chosen], white=stops)}))
+            case Curve() as chosen if isinstance(held := self.curves[chosen], Logarithmic | Reinhard | Hable):
+                return Ok(msgspec.structs.replace(self, **{chosen.value: msgspec.structs.replace(held, white=stops)}))
             case curve:
                 return Error(Fault.of(Reason.ABSENT, curve, member="scene white"))
 
@@ -196,4 +196,4 @@ tony: Final = CompositorEffect(Tony, mix=Mix.STRAIGHT, pointwise=True, synonyms=
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Curve", "KhronosPBRNeutral", "Photoreceptor", "ToneCurve", "Tony", "neutral", "photoreceptor", "scene_white", "tone_curve", "tony"]
+__all__ = ["neutral", "photoreceptor", "tone_curve", "tony"]

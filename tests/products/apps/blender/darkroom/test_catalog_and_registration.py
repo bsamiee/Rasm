@@ -77,7 +77,7 @@ def test_catalog_rivals_enforce_exclusivity_for_tones_and_singleton_slots(
     """Duplicate exclusive effects and rival tone mappers reuse a slot. Exposure effects stack independently."""
     display = extension.module("effects.formation.display")
 
-    for effect in (extension.module("effects.grade.luts").cdl, display.view_transform, display.peak_mapping, extension.module("effects.finish.dither").dither):
+    for effect in (display.view_transform, display.peak_mapping, extension.module("effects.finish.dither").dither):
         first = place_effect(camera_scene, effect)
         assert place_effect(camera_scene, effect) == first, effect.kind
         assert tuple(effect.entries(addon, camera_scene)) == (first,), effect.kind
