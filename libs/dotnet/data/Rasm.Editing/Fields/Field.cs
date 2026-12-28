@@ -125,7 +125,7 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
             Renamed = Renamed.Map<Func<TOuter, T, Edit<string>, IO<Unit>>>(renamed => (outer, item, edit) => Owner(outer).Bind(state => renamed(state, item, edit))),
             Viewed = Lift(Viewed),
             Carried = Carried.Map<Func<TOuter, Seq<T>, Func<EditPhase, IO<bool>>>>(carry => (outer, items) =>
-                scope.Read(outer).Map(state => carry(state, items)).IfNone(static () => static _ => IO.pure(false))),
+                scope.Read(outer).Map(state => carry(state, items)).IfNone(static () => static _ => IO.pure(value: false))),
             Selected = Selected.Map(field => field.Under(scope)),
             Added = Added.Map(command => command.Under(scope)),
             Ordered = Ordered,
