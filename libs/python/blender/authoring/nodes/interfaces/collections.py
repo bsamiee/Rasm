@@ -18,8 +18,8 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned, differing
 from rasm.nodes.trees.writes import recalled, remembered, writable_members
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.mappings import grouped
 from rasm.records.transactions import unwrap
-from rasm.records.traversal import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

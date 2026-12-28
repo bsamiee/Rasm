@@ -75,7 +75,7 @@ Each row names the production change that turns its cases red and the metric tha
 - `bench_records_hashes` `test_content_hash`: `content_hash` re-encoding each mapping to order its keys (`wall_ns`, `instructions`)
 - `bench_records_hashes` `test_content_hash_arrays`: `content_hash` widening a whole plane to `float64` in place of chunks (`peak_bytes`, `wall_ns`)
 - `bench_records_hashes` `test_file_hash`: `file_hash` reading the whole file before hashing it (`peak_bytes`)
-- `bench_records_trees` `test_tree_diff`, `test_tree_patched`: `diff` or `patched` finding nodes by scanning rows in place of the keyed index (`wall_ns`)
+- `bench_records_trees` `test_tree_diff`, `test_tree_patched`: `diff` or `patched` finding nodes by scanning rows in place of the keyed index, or `diff` matching siblings by more than one sorted pass (`wall_ns`)
 - `bench_records_trees` `test_tree_updates_from`, `test_tree_reversals`: `updates_from` or `reversals` rebuilding nodes the trees do not share (`wall_ns`, `peak_bytes`)
 - `bench_records_traversal` `test_reachable`: `reachable` testing visits against a sequence in place of a set, quadratic on the lattice (`wall_ns`)
 - `bench_typography_builds`: `constructed` importing the original or compiling features more than once per build (`wall_ns`, `peak_bytes`)

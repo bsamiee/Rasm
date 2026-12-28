@@ -19,7 +19,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
-from rasm.records.traversal import grouped
+from rasm.records.mappings import grouped
 from rasm.records.trees import Node, Tree
 
 if TYPE_CHECKING:

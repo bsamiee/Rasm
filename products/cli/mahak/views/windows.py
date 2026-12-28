@@ -12,7 +12,7 @@ from rasm.mahak.rubric.attributes import TRIALS
 from rasm.mahak.views.frames import Frame, requested, Side
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import CROP, Form, STILL, View
-from rasm.records.traversal import grouped
+from rasm.records.mappings import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

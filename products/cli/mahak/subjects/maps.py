@@ -11,8 +11,8 @@ from rasm.mahak.subjects.captures import Provenance, Route, STILLS
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Positive
 from rasm.records.files import RecordFile
+from rasm.records.mappings import grouped
 from rasm.records.names import words
-from rasm.records.traversal import grouped
 from rasm.textures.materials.channels import map_kind, MapKind
 
 # --- [TYPES] ----------------------------------------------------------------------------

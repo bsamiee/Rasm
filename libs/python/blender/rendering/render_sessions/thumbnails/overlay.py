@@ -11,7 +11,7 @@ from rasm.editors.drawing.text import TextStyle
 from rasm.editors.rectangles import Rect
 from rasm.editors.theme import display_color, Metrics, Spacing
 from rasm.records.faults import Outcome
-from rasm.records.traversal import grouped
+from rasm.records.mappings import grouped
 from rasm.render_sessions.thumbnails.cache import Cell, THUMBNAILS
 from rasm.render_sessions.thumbnails.settings import NODE_PREVIEWS, NodePreviews
 from rasm.render_sessions.thumbnails.targets import Editor

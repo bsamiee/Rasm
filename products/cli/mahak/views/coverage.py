@@ -10,7 +10,7 @@ from rasm.mahak.views.frames import differences, Frame, Side
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import Channel, Form, Shot, View
 from rasm.mahak.views.windows import shared
-from rasm.records.traversal import grouped
+from rasm.records.mappings import grouped
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

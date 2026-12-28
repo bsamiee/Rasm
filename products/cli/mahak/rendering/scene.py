@@ -36,7 +36,7 @@ from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf, srgb_oetf, xyz_to_oklab
 from rasm.rasters.files.buffers import by_rows
 from rasm.records.faults import combined, Outcome
-from rasm.records.traversal import grouped
+from rasm.records.mappings import grouped
 from rasm.textures.materials.channels import MapKind
 from rasm.textures.materials.listing import Listing, Plane
 from rasm.textures.materials.maps import MaterialMaps

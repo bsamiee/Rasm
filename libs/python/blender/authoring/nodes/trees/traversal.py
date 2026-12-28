@@ -9,7 +9,8 @@ from msgspec import Struct
 from rasm.nodes.interfaces.sockets import socket_at
 from rasm.nodes.trees.editing import active_output, group_tree
 from rasm.nodes.trees.links import endpoints, links_of
-from rasm.records.traversal import grouped, reachable
+from rasm.records.mappings import grouped
+from rasm.records.traversal import reachable
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

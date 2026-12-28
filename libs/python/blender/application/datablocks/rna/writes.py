@@ -20,8 +20,8 @@ from rasm.datablocks.rna.paths import rna, RnaPath, Step
 from rasm.datablocks.rna.structs import BpyStruct, defined, is_collection, path_from_id, rna_definition, RnaOwner, struct_at, target_type
 from rasm.datablocks.rna.values import Value
 from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
+from rasm.records.mappings import grouped
 from rasm.records.transactions import unwrap
-from rasm.records.traversal import grouped
 from rasm.records.trees import Node, Tree
 
 # --- [VALUES] ---------------------------------------------------------------------------

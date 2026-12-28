@@ -31,7 +31,7 @@ from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
-from rasm.records.traversal import grouped
+from rasm.records.mappings import grouped
 from rasm.render_sessions.previews.capture import Readback
 from rasm.render_sessions.previews.fingerprints import content_fingerprint
 from rasm.render_sessions.previews.lighting import PreviewLighting

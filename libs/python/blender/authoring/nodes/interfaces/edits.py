@@ -22,8 +22,8 @@ from rasm.nodes.interfaces.sockets import interface_of
 from rasm.nodes.trees.writes import applied_changes, remembered, writable_members
 from rasm.records.faults import accumulated, completed, Fault, Outcome, typed
 from rasm.records.fields import Identifier
+from rasm.records.mappings import grouped
 from rasm.records.transactions import commit, remove_on_exit
-from rasm.records.traversal import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
