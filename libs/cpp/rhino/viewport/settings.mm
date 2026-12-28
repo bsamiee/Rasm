@@ -133,20 +133,20 @@ auto change_settings(Settings& held, CRhinoViewport& viewport, const rhino_viewp
                     return held.apply(field, target, engine.GetMultiSampleMode(), write, request.samples);
                 });
             });
-        case rhino_viewport_flags_model_pose:
-            return values::check(std::bit_cast<ON_Xform>(request.model_pose)).transform([&](const ON_Xform& pose) {
+        case rhino_viewport_flags_model_xform:
+            return values::check(std::bit_cast<ON_Xform>(request.model_xform)).transform([&](const ON_Xform& xform) {
                 ON_Xform prior;
                 viewport.GetModelXform(prior);
                 held.remember(field, viewport, [prior](CRhinoViewport& host) { host.SetModelXform(prior); });
-                viewport.SetModelXform(pose);
+                viewport.SetModelXform(xform);
             });
-        case rhino_viewport_flags_marked_pose:
-            return values::check(std::bit_cast<ON_Xform>(request.marked_pose)).transform([&](const ON_Xform& pose) {
+        case rhino_viewport_flags_marked_object_xform:
+            return values::check(std::bit_cast<ON_Xform>(request.marked_object_xform)).transform([&](const ON_Xform& xform) {
                 ON_Xform prior;
                 int mark{};
                 viewport.GetMarkedObjectXform(&mark, prior);
                 held.remember(field, viewport, [prior, mark](CRhinoViewport& host) { host.SetMarkedObjectXform(mark, prior); });
-                viewport.SetMarkedObjectXform(request.mark, pose);
+                viewport.SetMarkedObjectXform(request.mark, xform);
             });
         case rhino_viewport_flags_frame_rate:
             return pipeline([&](CRhinoDisplayPipeline& target) {
@@ -181,10 +181,6 @@ auto apply_settings(Displays& displays, const rhino_viewport_settings& settings)
             return change_settings(*held, viewport, settings).transform([&] { return std::move(held); });
         });
     });
-}
-
-extern "C" rhino_status rhino_viewport_frame_rate_read(uint32_t document, rhino_uuid viewport, uint32_t* frames_per_second) noexcept {
-    return values::boundary(values::borrowed(frames_per_second), [=] { return viewport_at(document, viewport).and_then(pipeline_of).transform(&CRhinoDisplayPipeline::GetFramesPerSecond); });
 }
 
 }

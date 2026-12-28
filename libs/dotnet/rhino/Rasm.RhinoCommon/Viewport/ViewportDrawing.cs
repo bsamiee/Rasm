@@ -2,6 +2,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rhino;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Viewport;
 
@@ -14,9 +15,9 @@ public sealed record ViewportDrawing {
 
     public Option<int> Samples { get; init; }
 
-    public Option<Transform> ModelPose { get; init; }
+    public Option<Transform> ModelTransform { get; init; }
 
-    public Option<(int Mark, Transform Pose)> MarkedPose { get; init; }
+    public Option<(int Mark, Transform Transform)> MarkedObject { get; init; }
 
     public Option<double> FrameRate { get; init; }
 
@@ -28,8 +29,8 @@ public sealed record ViewportDrawing {
             let flags = (Objects.IsSome ? rhino_viewport_flags.objects : default)
                 | (LevelOfDetail.IsSome ? rhino_viewport_flags.level_of_detail : default)
                 | (Samples.IsSome ? rhino_viewport_flags.samples : default)
-                | (ModelPose.IsSome ? rhino_viewport_flags.model_pose : default)
-                | (MarkedPose.IsSome ? rhino_viewport_flags.marked_pose : default)
+                | (ModelTransform.IsSome ? rhino_viewport_flags.model_xform : default)
+                | (MarkedObject.IsSome ? rhino_viewport_flags.marked_object_xform : default)
                 | (FrameRate.IsSome ? rhino_viewport_flags.frame_rate : default)
                 | (Downgrades.IsSome ? rhino_viewport_flags.downgrade : default)
             let serial = doc.RuntimeSerialNumber
@@ -46,9 +47,9 @@ public sealed record ViewportDrawing {
                     viewport = viewport,
                     objects = pinned,
                     object_count = (nuint)objects.Count,
-                    model_pose = Conversions.Unset(ModelPose),
-                    marked_pose = Conversions.Unset(MarkedPose.Map(static marked => marked.Pose)),
-                    mark = Conversions.Unset(MarkedPose.Map(static marked => marked.Mark)),
+                    model_xform = Conversions.Unset(ModelTransform),
+                    marked_object_xform = Conversions.Unset(MarkedObject.Map(static marked => marked.Transform)),
+                    mark = Conversions.Unset(MarkedObject.Map(static marked => marked.Mark)),
                     level_of_detail = Conversions.Unset(LevelOfDetail),
                     frame_rate = Conversions.Unset(FrameRate),
                     samples = Conversions.Unset(Samples),
@@ -60,5 +61,7 @@ public sealed record ViewportDrawing {
         });
 
     public static unsafe IO<uint> MeasuredRate(RhinoDoc doc, ViewportTarget target)
-        => Viewports.With(doc, target, row => IO.lift(() => Native.Value<uint>(target, rate => HostNative.rhino_viewport_frame_rate_read(doc.RuntimeSerialNumber, row.Id, rate))));
+        => Viewports.With(doc, target, row => IO.lift(() => row.View.DisplayPipeline).Bind(pipeline => IO.lift(() => Native.Value<rhino_frame>(target,
+                frame => HostNative.rhino_frame_read((void*)Interop.NativeNonConstPointer(pipeline), RhinoMath.ZeroTolerance, frame, pass: null), pipeline)
+            .Map(static frame => frame.frames_per_second))));
 }
