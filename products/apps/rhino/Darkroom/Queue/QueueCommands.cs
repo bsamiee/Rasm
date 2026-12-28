@@ -44,7 +44,7 @@ internal static class QueueCommands {
            from quality in RenderQuality.Of(doc)
            from environments in Contents.Rows<RenderEnvironment>(doc)
            from act in new Stages<Menu, Func<RhinoDoc, IO<Unit>>>(menu, static _ =>
-                   Prompt.Choose(Wording.Write(LocalText.Culture, "Queue.Prompt"), IO.fail<StageStep<Menu, Func<RhinoDoc, IO<Unit>>>>(Errors.Cancelled))) {
+                   Prompt.Choose(Wording.Write(LocalText.Culture, "Queue.Prompt"), IO.fail<Next<Menu, Func<RhinoDoc, IO<Unit>>>>(Errors.Cancelled))) {
                Properties = _ => [
                    Property.Of(static (Menu menu) => menu.Draft.Label,
                        static (menu, label) => menu with { Draft = menu.Draft with { Name = Conversions.Present(label) } }) with {
@@ -66,9 +66,9 @@ internal static class QueueCommands {
            from acted in act.Traverse(chosen => chosen(doc)).As()
            select unit;
 
-    private static IO<StageStep<Menu, Func<RhinoDoc, IO<Unit>>>> Changed(RhinoDoc doc, Menu menu, Commit<Menu> commit)
+    private static IO<Next<Menu, Func<RhinoDoc, IO<Unit>>>> Changed(RhinoDoc doc, Menu menu, Commit<Menu> commit)
         => IO.lift(commit.Change(menu)).Bind(next => next.Act.Match(
-               Some: static act => IO.pure<StageStep<Menu, Func<RhinoDoc, IO<Unit>>>>(new StageStep<Menu, Func<RhinoDoc, IO<Unit>>>.Done(act)),
+               Some: static act => IO.pure(Next.Done<Menu, Func<RhinoDoc, IO<Unit>>>(act)),
                None: () => when((next.Queue.Entries, next.Queue.Starts, next.Queue.Priority) != (menu.Queue.Entries, menu.Queue.Starts, menu.Queue.Priority),
                        ViewList.Of(doc).Write(new Commit<ViewList>(Wording.Undo(menu.Queue, next.Queue, None, nameof(ViewList)), queue =>
                            Fault.Unless(queue.Entries == menu.Queue.Entries, RhinoReason.Mismatched, nameof(ViewList))
@@ -87,10 +87,10 @@ internal static class QueueCommands {
            from camera in QueuePlan.Recover(entry.Camera(doc).Map(Some), static _ => Option<CameraView>.None)
            select new Menu(entry, queue, reading) { Camera = camera };
 
-    private static IO<StageStep<Menu, Func<RhinoDoc, IO<Unit>>>> Refreshed(RhinoDoc doc, QueuedRender draft)
+    private static IO<Next<Menu, Func<RhinoDoc, IO<Unit>>>> Refreshed(RhinoDoc doc, QueuedRender draft)
         => from menu in Reload(doc, Some(draft))
            from shown in Shown(menu.Queue)
-           select (StageStep<Menu, Func<RhinoDoc, IO<Unit>>>)new StageStep<Menu, Func<RhinoDoc, IO<Unit>>>.Next(menu) { Undoable = false };
+           select Next.Loop<Menu, Func<RhinoDoc, IO<Unit>>>(menu);
 
     // --- [COMMANDS]
 

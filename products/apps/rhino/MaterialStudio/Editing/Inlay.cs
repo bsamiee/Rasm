@@ -1,6 +1,5 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Materials;
@@ -17,13 +16,14 @@ namespace MaterialStudio.Editing;
 
 internal static class Inlay {
     private static IO<Unit> Lay(StudioState state)
-        => MainLoop.Turn >> (from picked in Prompt.Of("Pick the closed curves and hatches of the drawing", new ObjectRequest(ObjectType.Curve | ObjectType.Hatch) {
-            End = new SelectionEnd.OnEnter(), Scope = Some(SelectionScope.Groups),
-        }).Ask(state.Document)
-                             from drawing in PieceDrawing.Read(state.Document, new ObjectTarget.Ids(picked.Map(static row => row.ObjectId).Distinct().Strict()))
-                             from drawn in IO.lift(Fault.Unless(!drawing.Value.Pieces.IsEmpty, RhinoReason.Missing, nameof(PieceDrawing.Pieces)))
-                             from laid in Written(state, "Lay a Drawing", held => held with { Drawings = [drawing] })
-                             select laid).OnMainThread;
+        => Prompt.FromPanel(state.Document,
+            from picked in Prompt.Of("Pick the closed curves and hatches of the drawing", new ObjectRequest(ObjectType.Curve | ObjectType.Hatch) {
+                Maximum = None, Scope = Some(SelectionScope.Groups),
+            }).Ask(state.Document)
+            from drawing in PieceDrawing.Read(state.Document, new ObjectTarget.Ids(picked.Map(static row => row.ObjectId).Distinct().Strict()))
+            from drawn in IO.lift(Fault.Unless(!drawing.Value.Pieces.IsEmpty, RhinoReason.Missing, nameof(PieceDrawing.Pieces)))
+            from laid in Written(state, "Lay a Drawing", held => held with { Drawings = [drawing] })
+            select laid);
 
     private static IO<Unit> Written(StudioState state, string label, Func<MaterialOverrides, MaterialOverrides> change) {
         Seq<PlacedObject> objects = state.Laid.Map(static row => row.Placed).Strict();

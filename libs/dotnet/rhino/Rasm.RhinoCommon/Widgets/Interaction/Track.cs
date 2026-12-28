@@ -152,7 +152,7 @@ public sealed record Track {
            from trace in offset.IsZero ? IO.pure(curve) :
                Scopes.Acquired(IO.lift(curve.DuplicateCurve)).Bind(held =>
                    Calls.Accepted(() => held.Translate(offset)).Map(_ => held))
-           select Some<GuideConstraint>(new GuideConstraint.OnGeometry(trace));
+           select Some<GuideConstraint>(new GuideGeometry(trace));
 
     // --- [STATIONS]
 

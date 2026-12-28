@@ -74,7 +74,7 @@ public sealed record FrameSample(Unicolour Color, float Stops, Option<UnitsNet.L
                              where at.IsValid && at.X >= 0d && at.X < size.Width && at.Y >= 0d && at.Y < size.Height
                              select new System.Drawing.Point((int)at.X, (int)at.Y)
                 from hits in client.Match(
-                    Some: at => Picks.Find(doc, new PickRequest(new PickRegion.At(at)) {
+                    Some: at => Picks.Find(doc, new PickRequest(at) {
                         PickMode = Some(Rhino.Input.Custom.PickMode.Shaded), SubObjectSelectionEnabled = Some(value: true),
                     }),
                     None: static () => IO.pure(Seq<PickCapture>()))

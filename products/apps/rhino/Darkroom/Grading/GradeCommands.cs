@@ -38,10 +38,10 @@ internal static class GradeCommands {
             return controls.IsEmpty
                 ? IO.fail<(Effect Effect, string Said)>(Error.New(Wording.Write(LocalText.Culture, "Command.NoSettings", ("name", effect.Kind.Name))))
                 : new Stages<Effect<T>, (Effect Effect, string Said)>(effect, _ =>
-                    Prompt.Choose(Wording.Write(LocalText.Culture, "Command.Set"), IO.fail<StageStep<Effect<T>, (Effect, string)>>(Errors.Cancelled)) with { TransparentCommands = false }) {
+                    Prompt.Choose(Wording.Write(LocalText.Culture, "Command.Set"), IO.fail<Next<Effect<T>, (Effect Effect, string Said)>>(Errors.Cancelled)) with { TransparentCommands = false }) {
                     Properties = _ => controls,
                     Changed = static (current, commit) => IO.lift(commit.Change(current))
-                        .Map<StageStep<Effect<T>, (Effect Effect, string Said)>>(next => new StageStep<Effect<T>, (Effect Effect, string Said)>.Done((next, commit.Name))),
+                        .Map(next => Next.Done<Effect<T>, (Effect Effect, string Said)>((next, commit.Name))),
                 }.Ask(Document);
         }
     }
@@ -64,7 +64,7 @@ internal static class GradeCommands {
             ("Move", Editing(run, static (doc, stack, effect) => Prompt.Of(Wording.Write(LocalText.Culture, "Command.Position"),
                 new ValueRequest<int>(new Domain<int>.Measured(Scale.Count.Within(1d, stack.Effects.Count))) {
                     Default = stack.Effects.Map(static (entry, index) => (entry.Id, Position: index + 1)).Find(row => row.Id == effect.Id).Map(static row => row.Position),
-                }).Ask(doc).Map<EffectEdit>(entered => new EffectEdit.Move(effect.Id, entered.Value - 1)))))) { Refusal = Refused },
+                }).Ask(doc).Map<EffectEdit>(entered => new EffectEdit.Move(effect.Id, entered - 1)))))) { Refusal = Refused },
         new("DarkroomLook", static run => Worked(run, "Command.Look",
             ("Restore", Looking(run, static library => library.Stacks, (_, look) => LookLibrary.Apply(run.Document, look))),
             ("Save", Saved(run)),
@@ -117,7 +117,7 @@ internal static class GradeCommands {
 
     private static IO<Coverage> Where(RhinoDoc doc) {
         IO<Seq<ObjRef>> Find(string key, Option<SelectionScope> scope = default) => Prompt.Of(Wording.Write(LocalText.Culture, key),
-            new ObjectRequest(ObjectType.AnyObject) { End = new SelectionEnd.OnEnter(), Scope = scope }).Ask(doc);
+            new ObjectRequest(ObjectType.AnyObject) { Maximum = None, Scope = scope }).Ask(doc);
 
         return Chosen(doc, "Command.Where", [
             .. Coverage.Named.Map(static named => (named.Name, Then: IO.pure(named.Place))),
@@ -177,8 +177,8 @@ internal static class GradeCommands {
     internal static IO<string> Named(RhinoDoc doc, Option<string> current = default, string prompt = "Command.Name")
         => Prompt.Of(Wording.Write(LocalText.Culture, prompt), new ValueRequest<string>(new Domain<string>.Text(new TextRules())) {
             Default = current,
-            Entry = TextEntry.Literal,
-        }).Ask(doc).Map(static entered => entered.Value.Trim());
+            Literal = true,
+        }).Ask(doc).Map(static entered => entered.Trim());
 
     internal static IO<FilePath> Filed(RhinoDoc doc, FileChoice choice, string prompt, string kind, params Seq<string> extensions)
         => Prompt.Of(Wording.Write(LocalText.Culture, prompt), new FileRequest(new FileRules(choice) {

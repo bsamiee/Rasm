@@ -256,7 +256,7 @@ public static class PictureHandles {
                 _ => Widget.Empty,
             }));
 
-        private Guide Planar => new() { Constraint = Some<GuideConstraint>(new GuideConstraint.OnPlane(sheet.Plane)) };
+        private Guide Planar => new() { Constraint = Some<GuideConstraint>(sheet.Plane) };
 
         private Seq<Point3d> SnapsAt(Option<Seq<UnitPoint>> grid)
             => grid.Map(static points => points.Distinct()).IfNone(s_grid).Map(at => sheet.PointAt(at)).Strict();

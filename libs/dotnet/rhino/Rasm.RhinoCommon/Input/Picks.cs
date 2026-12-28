@@ -1,6 +1,8 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
@@ -15,36 +17,119 @@ namespace Rasm.RhinoCommon.Input;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record PickRegion {
-    public sealed record At(System.Drawing.Point Client) : PickRegion;
+[Description("A place on a face of the model, with the plane that touches the face there, its normal outward")]
+public sealed record FaceHit(RhinoObject Object, ComponentIndex Face, Plane Frame) {
+    internal const ObjectType Faced = ObjectType.Brep | ObjectType.Extrusion | ObjectType.Surface | ObjectType.Mesh | ObjectType.SubD;
 
-    public sealed record Area(System.Drawing.Rectangle Client) : PickRegion {
-        public bool Crossing { get; init; }
+    public Option<Plane> Plane { get; init; }
+    public PlacedObject Piece { get => field ?? new(Object, Transform.Identity, []); init; }
+
+    public Point3d At => Frame.Origin;
+    public (Seq<Guid> Path, ComponentIndex Face) Target => (Piece.Path, Face);
+    public Option<Layer> Layer => Optional(Object.Document).Bind(doc => Optional(doc.Layers.FindIndex(Piece.Object.Attributes.LayerIndex)));
+
+    internal Option<FaceHit> Landed(Point3d point, double tolerance)
+        => Conversions.Present(point).Filter(held => At.DistanceTo(held) <= tolerance)
+            .Map(held => this with { Frame = Frame with { Origin = held }, Plane = Plane.Map(plane => plane with { Origin = held }) });
+
+    [Description("Place of the same piece nearest a point, on whichever of its faces that is")]
+    internal Option<FaceHit> Nearest(Point3d near, double tolerance) => Of(Piece, near, tolerance);
+
+    internal static Option<FaceHit> Of(ObjRef reference, Point3d near, double tolerance)
+        => Optional(reference.Object()).Bind(found => found is InstanceObject block
+            ? toSeq(Instances.Placed(block, reference.GeometryComponentIndex).Filter(static piece => piece.Shows()).Choose(piece => Of(piece, near, tolerance))
+                .OrderBy(hit => hit.At.DistanceToSquared(near))).Head
+            : from face in Optional<GeometryBase>(reference.Face()) || Optional<GeometryBase>(reference.Trim()?.Face) || Optional<GeometryBase>(reference.Surface())
+                  || Optional<GeometryBase>(reference.SubD()) || Optional(reference.Geometry())
+              from hit in Sampled(face, near, tolerance, reference.GeometryComponentIndex)
+              select new FaceHit(found, hit.Component, hit.Frame) { Plane = hit.Plane });
+
+    private static Option<FaceHit> Of(PlacedObject piece, Point3d near, double tolerance) {
+        return (piece.Object.ObjectType & Faced) is ObjectType.None || !piece.Placement.TryGetInverse(out Transform local) ? None
+            : Optional(piece.Object.Geometry).Bind(shape => Sampled(shape, local * near, tolerance, ComponentIndex.Unset))
+                .Map(hit => new FaceHit(piece.Owner, hit.Component, Placed(hit.Frame)) { Plane = hit.Plane.Map(Placed), Piece = piece });
+
+        Plane Placed(Plane frame) {
+            (Point3d origin, Vector3d x, Vector3d y) = (piece.Placement * frame.Origin, piece.Placement * frame.XAxis, piece.Placement * frame.YAxis);
+            return piece.Placement.Determinant < 0d ? new Plane(origin, y, x) : new Plane(origin, x, y);
+        }
     }
+
+    internal static Option<Plane> Framed(GeometryBase geometry, Point3d at)
+        => Sampled(geometry, at, None, ComponentIndex.Unset).Map(static hit => hit.Frame);
+
+    private static Option<(Plane Frame, Option<Plane> Plane, ComponentIndex Component)> Sampled(
+        GeometryBase geometry, Point3d at, Option<double> tolerance, ComponentIndex component)
+        => geometry switch {
+            Curve curve when curve.ClosestPoint(at, out double t) && curve.FrameAt(t, out Plane frame)
+                => Sample(frame, None, component),
+            Surface surface when surface.ClosestPoint(at, out double u, out double v) && surface.FrameAt(u, v, out Plane frame)
+                => Sample(Oriented(surface, frame), tolerance.Bind(distance => surface.TryGetPlane(out Plane flat, distance)
+                        ? Some(Oriented(surface, flat) with { Origin = frame.Origin }) : None),
+                    surface is BrepFace face ? ComponentOf(component, face.ComponentIndex()) : component),
+            Brep brep when brep.ClosestPoint(at, out Point3d point, out ComponentIndex nearest, out double _, out double _, 0d, out Vector3d _)
+                    && nearest.ComponentIndexType is ComponentIndexType.BrepFace
+                => Sampled(brep.Faces[nearest.Index], point, tolerance, ComponentOf(component, nearest)),
+            Extrusion extrusion => Extruded(extrusion, at, tolerance, component),
+            SubD subd when subd.ClosestPoint(at, out Point3d _, out SubDComponentParameter parameter)
+                    && subd.Evaluate(parameter, out Point3d point, out Vector3d normal)
+                => Sample(new Plane(point, normal), None, ComponentOf(component, parameter.ActiveFaceId is 0u
+                    ? parameter.ComponentIndex : new ComponentIndex(ComponentIndexType.SubdFace, (int)parameter.ActiveFaceId))),
+            Mesh mesh => Optional(mesh.ClosestMeshPoint(at, 0d)).Bind(hit => Meshed(mesh, hit, tolerance, component)),
+            _ => None,
+        };
+
+    private static Option<(Plane Frame, Option<Plane> Plane, ComponentIndex Component)> Extruded(
+        Extrusion extrusion, Point3d at, Option<double> tolerance, ComponentIndex component) {
+        using Surface? wall = component.ComponentIndexType is ComponentIndexType.ExtrusionWallSurface ? extrusion.WallSurface(component) : null;
+        return Optional(wall).Bind(held => Sampled(held, at, tolerance, component))
+            .IfNone(() => ExtrudedFace(extrusion, at, tolerance, component));
+    }
+
+    private static Option<(Plane Frame, Option<Plane> Plane, ComponentIndex Component)> ExtrudedFace(
+        Extrusion extrusion, Point3d at, Option<double> tolerance, ComponentIndex component) {
+        using Brep? brep = extrusion.ToBrep(splitKinkyFaces: false);
+        ComponentIndex face = extrusion.GetBrepFormComponentIndex(component);
+        return Optional(brep).Bind(held => Sampled(face.ComponentIndexType is ComponentIndexType.BrepFace && face.Index >= 0 && face.Index < held.Faces.Count
+                ? held.Faces[face.Index] : held, at, tolerance, component))
+            .Map(hit => (hit.Frame, hit.Plane, component));
+    }
+
+    private static Option<(Plane Frame, Option<Plane> Plane, ComponentIndex Component)> Meshed(
+        Mesh mesh, MeshPoint hit, Option<double> tolerance, ComponentIndex component) {
+        MeshFace corners = mesh.Faces[hit.FaceIndex];
+        Plane flat = new(mesh.Vertices.Point3dAt(corners.A), mesh.Vertices.Point3dAt(corners.B), mesh.Vertices.Point3dAt(corners.C));
+        Vector3d normal = mesh.NormalAt(hit);
+        return Sample(new Plane(hit.Point, normal.IsValid && !normal.IsZero ? normal : flat.Normal),
+            tolerance.Filter(distance => flat.IsValid && (corners.IsTriangle || double.Abs(flat.DistanceTo(mesh.Vertices.Point3dAt(corners.D))) <= distance))
+                .Map(_ => flat with { Origin = hit.Point }),
+            ComponentOf(component, new ComponentIndex(ComponentIndexType.MeshFace, hit.FaceIndex)));
+    }
+
+    private static Option<(Plane Frame, Option<Plane> Plane, ComponentIndex Component)> Sample(Plane frame, Option<Plane> plane, ComponentIndex component)
+        => Conversions.Present(frame.IsValid, (frame, plane, component));
+
+    private static ComponentIndex ComponentOf(ComponentIndex picked, ComponentIndex nearest)
+        => picked.ComponentIndexType is ComponentIndexType.InvalidType or ComponentIndexType.BrepEdge ? nearest : picked;
+
+    private static Plane Oriented(Surface surface, Plane plane)
+        => surface is BrepFace { OrientationIsReversed: true } ? new Plane(plane.Origin, plane.YAxis, plane.XAxis) : plane;
 }
 
-public sealed record PickRequest(PickRegion Region) {
+[Description("Asks what lies under a point of a viewport, or inside a rectangle of it, in its pixels. Crossing also takes what the rectangle cuts")]
+public sealed record PickRequest {
+    public PickRequest(System.Drawing.Point client) => (Style, Client) = (PickStyle.PointPick, new System.Drawing.Rectangle(client, System.Drawing.Size.Empty));
+
+    public PickRequest(System.Drawing.Rectangle client, bool crossing = false) => (Style, Client) = (crossing ? PickStyle.CrossingPick : PickStyle.WindowPick, client);
+
+    public PickStyle Style { get; }
+    public System.Drawing.Rectangle Client { get; }
     public ViewportTarget Viewport { get; init; } = ViewportTarget.Active;
     public Option<PickMode> PickMode { get; init; }
     public GeometryAttributeFilter Attributes { get; init; }
     public Option<bool> PickGroupsEnabled { get; init; }
     public Option<bool> SubObjectSelectionEnabled { get; init; }
     public Option<Func<ObjRef, int>> Selection { get; init; }
-}
-
-public closed record PickChoice {
-    public sealed record One(int Index, bool Alone) : PickChoice;
-
-    public sealed record All : PickChoice;
-
-    public sealed record OtherSelection : PickChoice;
-
-    internal static Fin<PickChoice> Of(rhino_choice choice)
-        => Conversions.Known(choice.kind).Map<PickChoice>(kind => kind switch {
-            rhino_choice_kind.one or rhino_choice_kind.only => new One(choice.index, Alone: kind is rhino_choice_kind.only),
-            rhino_choice_kind.all => new All(),
-            rhino_choice_kind.other_selection => new OtherSelection(),
-        });
 }
 
 public readonly ref struct PickCandidate {
@@ -73,14 +158,6 @@ public readonly ref struct PickCandidate {
     public bool IgnoresLayerVisibility => _candidate.flags.HasFlag(rhino_pick_flags.ignore_layer_visibility);
 }
 
-public sealed record PickFilterDefinition {
-    public GeometryAttributeFilter ParentAttributes { get; init; }
-    public ObjectType ObjectTypes { get; init; }
-    public Seq<Guid> Objects { get; init; }
-    public Seq<PickStyle> Styles { get; init; }
-    public Option<Func<PickCandidate, bool>> IsAcceptableCandidate { get; init; }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Picks {
@@ -105,7 +182,7 @@ public static class Picks {
             : Option<DetailViewObject>.None;
 
     private static IO<T> Framed<T>(RhinoView view, RhinoViewport viewport, PickRequest request, Func<PickContext, IO<T>> body)
-        => (from frame in IO.lift(() => Frame(viewport, request.Region))
+        => (from frame in IO.lift(() => Frame(viewport, request))
             from mode in request.PickMode.Match(
                 Some: IO.pure,
                 None: () => Scopes.Acquired(IO.lift(() => Optional(viewport.DisplayMode)))
@@ -114,7 +191,7 @@ public static class Picks {
             from context in use(static () => new PickContext())
             from configured in IO.lift(() => {
                 context.View = view;
-                context.PickStyle = frame.Style;
+                context.PickStyle = request.Style;
                 context.PickLine = frame.Ray;
                 context.PickMode = mode;
                 request.PickGroupsEnabled.Iter(enabled => context.PickGroupsEnabled = enabled);
@@ -125,18 +202,12 @@ public static class Picks {
             from value in body(context)
             select value).Bracket();
 
-    private static Fin<(PickStyle Style, Transform Transform, Line Ray)> Frame(RhinoViewport viewport, PickRegion region) {
-        return region switch {
-            PickRegion.At { Client: var client } => At(PickStyle.PointPick, viewport.GetPickTransform(client), new Point2d(client.X, client.Y)),
-            PickRegion.Area { Client: var client, Crossing: var crossing } when Viewports.ContainsPixels(client)
-                => At(crossing ? PickStyle.CrossingPick : PickStyle.WindowPick, viewport.GetPickTransform(client),
-                    new Point2d(client.X + client.Width / 2d, client.Y + client.Height / 2d)),
-            PickRegion.Area { Client: var client } => Fault.Of(RhinoReason.OutOfRange, client),
-        };
-
-        Fin<(PickStyle, Transform, Line)> At(PickStyle style, Transform transform, Point2d client)
-            => Viewports.Sight(viewport, client).Filter(_ => transform.IsValid).Map(ray => (style, transform, ray)).ToFin(Fault.Of(RhinoReason.Declined, region));
-    }
+    private static Fin<(Transform Transform, Line Ray)> Frame(RhinoViewport viewport, PickRequest request)
+        => from covered in Fault.Unless(request.Style is PickStyle.PointPick || Viewports.ContainsPixels(request.Client), RhinoReason.OutOfRange, request.Client)
+           let transform = request.Style is PickStyle.PointPick ? viewport.GetPickTransform(request.Client.Location) : viewport.GetPickTransform(request.Client)
+           from ray in Viewports.Sight(viewport, new Point2d(request.Client.X + request.Client.Width / 2d, request.Client.Y + request.Client.Height / 2d))
+               .Filter(_ => transform.IsValid).ToFin(Fault.Of(RhinoReason.Declined, request.Client))
+           select (transform, ray);
 
     private static IO<T> InViewport<T>(RhinoView view, RhinoViewport viewport, Option<DetailViewObject> detail, IO<T> body)
         => view switch {
@@ -157,16 +228,14 @@ public static class Picks {
             from captured in matching.MapM(PickCapture.Of)
             select captured);
 
-    public static IO<Option<FaceHit>> Face(RhinoViewport viewport, System.Drawing.Point client)
-        => Face(viewport, client, static hit => Some(hit));
+    [Description("The nearest face under a pixel, or the nearest that is accepted, inside blocks too")]
+    public static IO<Option<FaceHit>> Face(RhinoViewport viewport, System.Drawing.Point client, Func<FaceHit, bool>? accept = null)
+        => Face(viewport, client, hit => Conversions.Present(accept?.Invoke(hit) is not false, hit));
 
-    public static IO<Option<FaceHit>> Face(RhinoViewport viewport, System.Drawing.Point client, Func<FaceHit, bool> accept)
-        => Face(viewport, client, hit => Conversions.Present(accept(hit), hit));
-
-    public static IO<Option<FaceHit>> Face(RhinoViewport viewport, System.Drawing.Point client, Func<FaceHit, Option<FaceHit>> accept)
+    internal static IO<Option<FaceHit>> Face(RhinoViewport viewport, System.Drawing.Point client, Func<FaceHit, Option<FaceHit>> accept)
         => IO.lift(() => viewport.Bounds.Contains(client))
             .Bind(inside => inside
-                ? Within(viewport, new PickRequest(new PickRegion.At(client)) { PickGroupsEnabled = false, SubObjectSelectionEnabled = true }, context => Faces(viewport, context, accept))
+                ? Within(viewport, new PickRequest(client) { PickGroupsEnabled = false, SubObjectSelectionEnabled = true }, context => Faces(viewport, context, accept))
                 : IO.pure(Option<FaceHit>.None)).OnMainThread;
 
     private static IO<Option<FaceHit>> Faces(RhinoViewport viewport, PickContext context, Func<FaceHit, Option<FaceHit>> accept)
@@ -197,14 +266,23 @@ public static class Picks {
 
     // --- [CHOICES]
 
-    public static unsafe IO<Option<PickChoice>> Choose(
+    [Description("""
+        The candidates a person takes in Rhino's menu for objects that lie over each other. None where they cancel, an empty choice where they pick elsewhere.
+        Nobody is asked where only one of them shows
+        """)]
+    public static unsafe IO<Option<(Seq<ObjRef> Chosen, bool Asked)>> Choose(
         RhinoDoc doc, ViewportTarget viewport, System.Drawing.Point at, Seq<ObjRef> candidates, bool offersAll = false, Option<int> preferred = default)
         => IO.lift(() => Fault.Unless(Native.Available, RhinoReason.Unavailable, viewport))
             .Bind(_ => Viewports.With(doc, viewport, row => InViewport(row.View, row.Viewport, row.Pending,
                 IO.lift(() => Native.Value<rhino_choice>(candidates.Count,
-                        choice => Chosen(candidates.Map(static candidate => SnapReference.Of(candidate).Lowered), at, row.View.RuntimeSerialNumber, offersAll, preferred, choice),
+                        choice => Chosen(candidates.Map(static candidate => ObjectReference.Of(candidate).Lowered), at, row.View.RuntimeSerialNumber, offersAll, preferred, choice),
                         candidates).Found)
-                    .Bind(static found => IO.lift(found.Traverse(static choice => PickChoice.Of(choice)).As())))))
+                    .Bind(found => IO.lift(found.Traverse(choice => Conversions.Known(choice.kind).Map(kind => (
+                        Chosen: kind switch {
+                            rhino_choice_kind.one or rhino_choice_kind.only => candidates.At(choice.index).ToSeq(),
+                            rhino_choice_kind.all => candidates,
+                            rhino_choice_kind.other_selection => [],
+                        }, Asked: kind is not rhino_choice_kind.only))).As())))))
             .OnMainThread;
 
     private static unsafe rhino_status Chosen(
@@ -220,28 +298,26 @@ public static class Picks {
 
     // --- [FILTERS]
 
-    public static unsafe IO<Unit> Filter(PickFilterDefinition definition)
-        => (from available in IO.lift(() => Fault.Unless(Native.Available, RhinoReason.Unavailable, definition))
-            from registered in definition.IsAcceptableCandidate.Match(
-                Some: predicate => Native.Register(definition, predicate, (session, context, handle) =>
-                    Registered(session, handle, definition, new rhino_pick_filter_callbacks { @on = &Decided, released = &Native.Released, context = context })),
-                None: () => Native.Acquire(definition, (session, handle) => Registered(session, handle, definition, default)))
-            select unit).OnMainThread;
+    [Description("Lets every pick in Rhino take no more than these until the scope ends. What is left out limits nothing")]
+    public static unsafe IO<Unit> Filter(Func<PickCandidate, bool>? accepts = null, GeometryAttributeFilter parentAttributes = default, ObjectType objectTypes = default,
+        Seq<Guid> objects = default, Seq<PickStyle> styles = default) {
+        return (from available in IO.lift(() => Fault.Unless(Native.Available, RhinoReason.Unavailable, nameof(Filter)))
+                from registered in Optional(accepts).Match(
+                    Some: predicate => Native.Register(nameof(Filter), predicate, (session, context, handle) =>
+                        Registered(session, handle, new rhino_pick_filter_callbacks { @on = &Decided, released = &Native.Released, context = context })),
+                    None: () => Native.Acquire(nameof(Filter), (session, handle) => Registered(session, handle, default)))
+                select unit).OnMainThread;
 
-    private static unsafe rhino_status Registered(rhino_session* session, rhino_handle* handle, PickFilterDefinition definition, rhino_pick_filter_callbacks callbacks) {
-        ReadOnlySpan<Guid> objects = definition.Objects.AsSpan();
-        ReadOnlySpan<PickStyle> pickStyles = definition.Styles.AsSpan();
-        fixed (Guid* ids = objects)
-        fixed (PickStyle* styles = pickStyles) {
-            rhino_pick_filter description = new() {
-                attributes = (uint)definition.ParentAttributes,
-                types = definition.ObjectTypes,
-                ids = ids,
-                id_count = (nuint)objects.Length,
-                styles = styles,
-                style_count = (nuint)pickStyles.Length,
-            };
-            return HostNative.rhino_pick_filter_register(session, &description, callbacks, handle);
+        rhino_status Registered(rhino_session* session, rhino_handle* handle, rhino_pick_filter_callbacks callbacks) {
+            ReadOnlySpan<Guid> named = objects.AsSpan();
+            ReadOnlySpan<PickStyle> taken = styles.AsSpan();
+            fixed (Guid* ids = named)
+            fixed (PickStyle* first = taken) {
+                rhino_pick_filter description = new() {
+                    attributes = (uint)parentAttributes, types = objectTypes, ids = ids, id_count = (nuint)named.Length, styles = first, style_count = (nuint)taken.Length,
+                };
+                return HostNative.rhino_pick_filter_register(session, &description, callbacks, handle);
+            }
         }
     }
 

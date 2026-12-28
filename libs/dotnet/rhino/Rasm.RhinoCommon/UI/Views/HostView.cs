@@ -46,12 +46,11 @@ public closed record HostView {
             };
 
         public IO<Unit> Floated(RhinoDoc doc, Option<Panels.FloatPanelMode> unanswered)
-            => (Prompt.Of(
+            => Prompt.Of(
                     Presentation.Caption,
                     new ValueRequest<Panels.FloatPanelMode>(new Domain<Panels.FloatPanelMode>.Offered(toSeq(Enum.GetValues<Panels.FloatPanelMode>()))),
-                    static entered => IO.pure(Some(entered.Value))) with {
-                Accepts = new() { Nothing = new NothingEntry<Option<Panels.FloatPanelMode>>(None, IO.pure(unanswered)) },
-            })
+                    static mode => IO.pure(Some(mode)))
+                .OnEnter(IO.pure(unanswered))
                 .Ask(doc)
                 .Bind(mode => mode.Traverse(chosen => Host.Present(chosen, Some(doc))).As().Map(static _ => unit));
     }

@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rhino.DocObjects;
@@ -10,37 +12,43 @@ namespace Rasm.RhinoCommon.Input.Gumballs;
 
 public enum GumballGripDirections { ControlPolygon, Tangents, Extrapolated }
 
-public enum GumballCompassDirection { East, West, North, South, Normal }
+[Description("""
+    Directions a control point can be dragged along beside the axes of the gumball: across a surface, or along each edge of a SubD vertex, and out along the normal.
+    A direction that is not to be had is unset
+    """)]
+public sealed record GumballDirections {
+    private GumballDirections(Vector3d normal, Seq<Vector3d> along, bool compass) => (Normal, Along, IsCompass) = (normal, along, compass);
 
-public closed record GumballDirections {
-    public sealed record Compass(Vector3d East, Vector3d West, Vector3d North, Vector3d South, Vector3d Normal) : GumballDirections;
+    public Vector3d Normal { get; }
 
-    public sealed record Edges(Vector3d Normal, Seq<Vector3d> Along) : GumballDirections {
-        public Seq<uint> EdgeIds { get; init; }
-        public Option<int> ActiveEdge { get; init; }
-    }
+    [Description("East, west, north and south of a surface, or one for each edge")]
+    public Seq<Vector3d> Along { get; }
 
-    public abstract Vector3d Normal { get; init; }
+    public Seq<uint> EdgeIds { get; private init; }
+    public Option<int> ActiveEdge { get; init; }
+
+    private bool IsCompass { get; }
+
+    public static GumballDirections Compass(Vector3d east, Vector3d west, Vector3d north, Vector3d south, Vector3d normal) => new(normal, Seq(east, west, north, south), compass: true);
+
+    public static GumballDirections Edges(Vector3d normal, Seq<(uint Id, Vector3d Along)> edges)
+        => new(normal, edges.Map(static edge => edge.Along).Strict(), compass: false) { EdgeIds = edges.Map(static edge => edge.Id).Strict() };
 
     public static Option<GumballDirections> Of(GripObject grip, GumballGripDirections policy = GumballGripDirections.ControlPolygon, bool wrap = false) {
         bool evaluated = grip.GetGripDirections(out Vector3d u, out Vector3d v, out Vector3d normal);
         Vector3d n = evaluated ? normal : Vector3d.Unset;
         return (policy is not GumballGripDirections.Tangents && grip.Owner?.Geometry is SubD subd ? Optional(subd.Vertices.Find(grip.SubDComponentId)) : None)
             .Filter(static vertex => vertex is not { IsSmooth: true, EdgeCount: 4, FaceCount: 4 })
-            .Map<GumballDirections>(vertex => {
-                Seq<SubDEdge> edges = toSeq(vertex.Edges).Strict();
-                return new Edges(n, edges.Map(edge => Visible((edge.VertexFrom.Id == vertex.Id ? edge.VertexTo : edge.VertexFrom).ControlNetPoint - vertex.ControlNetPoint)).Strict()) {
-                    EdgeIds = edges.Map(static edge => edge.Id).Strict(),
-                };
-            })
-            .IfNone(() => new Compass(
+            .Map(vertex => Edges(n, toSeq(vertex.Edges).Map(edge => (edge.Id,
+                Visible((edge.VertexFrom.Id == vertex.Id ? edge.VertexTo : edge.VertexFrom).ControlNetPoint - vertex.ControlNetPoint))).Strict()))
+            .IfNone(() => Compass(
                 Toward(grip, 1, 0, evaluated ? u : Vector3d.Unset, policy, wrap), Toward(grip, -1, 0, evaluated ? -u : Vector3d.Unset, policy, wrap),
                 Toward(grip, 0, 1, evaluated ? v : Vector3d.Unset, policy, wrap), Toward(grip, 0, -1, evaluated ? -v : Vector3d.Unset, policy, wrap), n))
             .Available;
     }
 
     public Option<Plane> At(Point3d point) {
-        Seq<Vector3d> axes = Axes.Filter(Usable).Strict();
+        Seq<Vector3d> axes = Along.Add(Normal).Filter(Usable).Strict();
         return Usable(Normal)
             ? axes.Map(along => Vector3d.CrossProduct(Normal, along)).Filter(Usable)
                 .Map(cross => new Plane(point, Vector3d.CrossProduct(cross, Normal), cross)).Find(static plane => plane.IsValid)
@@ -49,23 +57,16 @@ public closed record GumballDirections {
                 || Conversions.Present(new Plane(point, first)));
     }
 
-    internal Option<GumballDirections> Available => Conversions.Present(Axes.Exists(Usable), this);
+    internal Option<GumballDirections> Available => Conversions.Present(Along.Add(Normal).Exists(Usable), this);
 
-    internal Seq<Vector3d> EdgeVectors => this is Edges edges ? edges.Along.Map(Visible).Strict() : [];
+    internal Seq<Vector3d> EdgeVectors => IsCompass ? [] : Along.Map(Visible).Strict();
 
-    internal rhino_gumball_uvn Lowered => this switch {
-        Compass held => new() {
-            east = Visible(held.East), west = Visible(held.West), north = Visible(held.North), south = Visible(held.South), normal = Visible(held.Normal), active_edge = -1,
-        },
-        Edges held => new() {
-            east = Vector3d.Unset, west = Vector3d.Unset, north = Vector3d.Unset, south = Vector3d.Unset, normal = Visible(held.Normal), active_edge = held.ActiveEdge.IfNone(-1),
-        },
-    };
-
-    private Seq<Vector3d> Axes => this switch {
-        Compass held => Seq(held.East, held.West, held.North, held.South, held.Normal),
-        Edges held => held.Along.Add(held.Normal),
-    };
+    internal rhino_gumball_uvn Lowered {
+        get {
+            Vector3d Side(int index) => IsCompass ? Visible(Along[index]) : Vector3d.Unset;
+            return new() { east = Side(0), west = Side(1), north = Side(2), south = Side(3), normal = Visible(Normal), active_edge = ActiveEdge.IfNone(-1) };
+        }
+    }
 
     private static Vector3d Toward(GripObject grip, int r, int s, Vector3d tangent, GumballGripDirections policy, bool wrap) {
         Point3d at = grip.CurrentLocation;
@@ -104,37 +105,35 @@ public enum GumballEdits {
     Split = (int)rhino_gumball_edit_flags.split,
 }
 
-public closed record GumballPick {
-    public sealed record Handle(GumballMode Mode) : GumballPick;
+[Description("What a drag of the gumball did, while it goes on as at its end")]
+public sealed record GumballMove(Transform Moved, GumballFrame Frame, GumballMode Mode) {
+    private const int Normal = 4;
 
-    public sealed record Direction(int Slot, Vector3d Along) : GumballPick {
-        public Option<GumballCompassDirection> Compass { get; init; }
-        public Option<uint> EdgeId { get; init; }
-    }
-}
+    [Description("Which of the directions was dragged, by its place in Along, and the normal after the last of them")]
+    public Option<int> Direction { get; init; }
 
-public closed record GumballMeasurement {
-    public sealed record Displacement(Vector3d World) : GumballMeasurement;
-
-    public sealed record Turn(Angle Angle) : GumballMeasurement;
-
-    public sealed record Ratios(Vector3d Factors) : GumballMeasurement;
-}
-
-public sealed record GumballMove(Transform Moved, GumballFrame Frame, GumballPick By) {
+    [Description("A command the person typed in place of a drag")]
     public Option<string> Command { get; init; }
+
     public bool Relocating { get; init; }
     public bool Resting => !Relocating && Action is GumballAction.Rest && Delta.IsIdentity;
     public required GumballFrame Baseline { get; init; }
     public Transform Prior { get; init; } = Transform.Identity;
     public required Transform Delta { get; init; }
     public Option<Guid> Viewport { get; init; }
-    public Seq<GumballSubject> Subjects { get; init; }
+    public Seq<ObjectReference> Subjects { get; init; }
     public Option<Axes> Extend { get; init; }
     public GumballAction Action { get; init; }
     public GumballEdits Edits { get; init; }
     public Option<Vector3d> Along { get; init; }
-    public Option<GumballMeasurement> Measurement { get; init; }
+
+    [Description("How far the gumball went in the model, in its units, unless it turned or scaled")]
+    public Option<Vector3d> Displacement { get; init; }
+
+    public Option<Angle> Turn { get; init; }
+
+    [Description("How much a scaling stretched along each axis of the frame")]
+    public Option<Vector3d> Factors { get; init; }
 
     public Option<Transform> ObjectTransform => Conversions.Present(!Relocating && Action is GumballAction.Translate or GumballAction.Rotate or GumballAction.Scale, Moved);
 
@@ -145,11 +144,20 @@ public sealed record GumballMove(Transform Moved, GumballFrame Frame, GumballPic
             _ => Transform.PlaneToPlane(Baseline.Plane, plane) * Delta * Transform.PlaneToPlane(plane, Baseline.Plane),
         };
 
-    public Seq<(GumballSubject Subject, Transform Moved)> Transforms(Seq<GumballPlacedFrame> frames)
+    [Description("The same move for each frame about its own origin, as when several objects turn each in place")]
+    public Seq<(ObjectReference Subject, Transform Moved)> Transforms(Seq<GumballRequest> frames)
         => ObjectTransform.ToSeq().Bind(_ => frames.Bind(held => {
             Transform moved = DeltaAt(held.Frame.Plane) * Prior;
             return held.Subjects.Map(subject => (subject, moved));
         }));
+
+    [Description("The transform a gumball's own rules give for going from one frame to another")]
+    public static unsafe IO<Transform> Between(GumballFrame from, GumballFrame to, GumballScaleMode mode)
+        => IO.lift(() => Native.Available ? Native.Value<Transform>(mode, transform => {
+            rhino_gumball_frame first = GumballFrames.Lowered(from);
+            rhino_gumball_frame last = GumballFrames.Lowered(to);
+            return HostNative.rhino_gumball_frame_xform_read(&first, &last, mode, transform);
+        }) : Fault.Of(RhinoReason.Unavailable, mode)).OnMainThread;
 
     internal static Option<Vector3d> Axis(GumballMode mode, Plane basis) => mode switch {
         GumballMode.TranslateX or GumballMode.ScaleX or GumballMode.RotateX or GumballMode.ExtrudeX or GumballMode.CutX => Some(basis.XAxis),
@@ -158,38 +166,45 @@ public sealed record GumballMove(Transform Moved, GumballFrame Frame, GumballPic
         _ => None,
     };
 
-    internal static (GumballAction Action, Option<GumballMeasurement> Measurement) Measure(GumballMode mode, Plane baseline, Plane accepted, Transform delta)
-        => mode switch {
-            GumballMode.None or GumballMode.Menu => (GumballAction.Rest, None),
-            >= GumballMode.TranslateXY and <= GumballMode.TranslateZX when !delta.IsTranslation => MeasuredScale(baseline, delta),
-            >= GumballMode.TranslateFree and <= GumballMode.TranslateZX => (GumballAction.Translate, new GumballMeasurement.Displacement(accepted.Origin - baseline.Origin)),
-            >= GumballMode.ScaleX and <= GumballMode.ScaleZX => MeasuredScale(baseline, delta),
-            GumballMode.RotateX => MeasuredTurn(baseline.YAxis, accepted.YAxis, baseline.XAxis),
-            GumballMode.RotateY => MeasuredTurn(baseline.ZAxis, accepted.ZAxis, baseline.YAxis),
-            GumballMode.RotateZ => MeasuredTurn(baseline.XAxis, accepted.XAxis, baseline.ZAxis),
-            >= GumballMode.ExtrudeX and <= GumballMode.ExtrudeZ => (GumballAction.Extrude, new GumballMeasurement.Displacement(accepted.Origin - baseline.Origin)),
-            >= GumballMode.CutX and <= GumballMode.CutZ => (GumballAction.Cut, new GumballMeasurement.Displacement(accepted.Origin - baseline.Origin)),
+    [Description("With the action and the measure a drag of this kind has between two frames")]
+    internal GumballMove Measured() {
+        Plane start = Baseline.Plane;
+        return Mode switch {
+            GumballMode.None or GumballMode.Menu => this,
+            >= GumballMode.TranslateXY and <= GumballMode.TranslateZX when !Delta.IsTranslation => Scaled(),
+            >= GumballMode.TranslateFree and <= GumballMode.TranslateZX => Shifted(GumballAction.Translate),
+            >= GumballMode.ScaleX and <= GumballMode.ScaleZX => Scaled(),
+            GumballMode.RotateX => Turned(start.YAxis, Frame.Plane.YAxis, start.XAxis),
+            GumballMode.RotateY => Turned(start.ZAxis, Frame.Plane.ZAxis, start.YAxis),
+            GumballMode.RotateZ => Turned(start.XAxis, Frame.Plane.XAxis, start.ZAxis),
+            >= GumballMode.ExtrudeX and <= GumballMode.ExtrudeZ => Shifted(GumballAction.Extrude),
+            >= GumballMode.CutX and <= GumballMode.CutZ => Shifted(GumballAction.Cut),
         };
 
-    private static (GumballAction, Option<GumballMeasurement>) MeasuredScale(Plane basis, Transform delta)
-        => (GumballAction.Scale, new GumballMeasurement.Ratios(new(delta * basis.XAxis * basis.XAxis,
-            delta * basis.YAxis * basis.YAxis, delta * basis.ZAxis * basis.ZAxis)));
+        GumballMove Shifted(GumballAction action) => this with { Action = action, Displacement = Frame.Plane.Origin - start.Origin };
 
-    private static (GumballAction, Option<GumballMeasurement>) MeasuredTurn(Vector3d from, Vector3d to, Vector3d normal)
-        => (GumballAction.Rotate, Conversions.Present(Vector3d.VectorAngle(from, to, normal))
-            .Map<GumballMeasurement>(static angle => new GumballMeasurement.Turn(Angle.FromRadians(double.Ieee754Remainder(angle, Math.Tau)))));
+        GumballMove Scaled() => this with {
+            Action = GumballAction.Scale,
+            Factors = new Vector3d(Delta * start.XAxis * start.XAxis, Delta * start.YAxis * start.YAxis, Delta * start.ZAxis * start.ZAxis),
+        };
 
-    internal static GumballMove Raised(rhino_gumball_drag move, Option<GumballDirections> directions, Seq<GumballSubject> subjects) {
+        GumballMove Turned(Vector3d from, Vector3d to, Vector3d normal) => this with {
+            Action = GumballAction.Rotate,
+            Turn = Conversions.Present(Vector3d.VectorAngle(from, to, normal)).Map(static angle => Angle.FromRadians(double.Ieee754Remainder(angle, Math.Tau))),
+        };
+    }
+
+    internal static GumballMove Raised(rhino_gumball_drag move, Option<GumballDirections> directions, Seq<ObjectReference> subjects) {
         GumballAction action = (GumballAction)move.action;
-        GumballPick pick = move.direction_kind switch {
-            rhino_gumball_direction_kind.none => new GumballPick.Handle(move.mode),
-            rhino_gumball_direction_kind.compass => new GumballPick.Direction(move.direction_slot, move.along) { Compass = Some((GumballCompassDirection)move.direction_slot) },
-            rhino_gumball_direction_kind.edge => new GumballPick.Direction(move.direction_slot, move.along) {
-                EdgeId = directions.Bind(held => held is GumballDirections.Edges edges && move.direction_slot >= 0 && move.direction_slot < edges.EdgeIds.Count
-                    ? Some(edges.EdgeIds[move.direction_slot]) : None),
+        bool rests = action is GumballAction.Rest;
+        bool turned = move.mode is >= GumballMode.RotateX and <= GumballMode.RotateZ;
+        bool scaled = !turned && (action is GumballAction.Scale || move.mode is >= GumballMode.ScaleX and <= GumballMode.ScaleZX);
+        return new(move.xform, GumballFrames.Raised(move.frame), move.mode) {
+            Direction = move.direction_kind switch {
+                rhino_gumball_direction_kind.none => None,
+                rhino_gumball_direction_kind.compass when move.direction_slot is Normal => directions.Map(static held => held.Along.Count),
+                rhino_gumball_direction_kind.compass or rhino_gumball_direction_kind.edge => move.direction_slot,
             },
-        };
-        return new(move.xform, GumballFrames.Raised(move.frame), pick) {
             Relocating = move.relocating,
             Baseline = GumballFrames.Raised(move.baseline),
             Prior = move.prior,
@@ -200,12 +215,9 @@ public sealed record GumballMove(Transform Moved, GumballFrame Frame, GumballPic
             Action = action,
             Edits = (GumballEdits)move.edits,
             Along = Conversions.Present(move.along).Filter(static along => !along.IsZero),
-            Measurement = (action, move.mode) switch {
-                (GumballAction.Rest, _) => None,
-                (_, >= GumballMode.RotateX and <= GumballMode.RotateZ) => Conversions.Present(move.radians).Map<GumballMeasurement>(static radians => new GumballMeasurement.Turn(Angle.FromRadians(radians))),
-                (GumballAction.Scale, _) or (_, >= GumballMode.ScaleX and <= GumballMode.ScaleZX) => Conversions.Present(move.factors).Map<GumballMeasurement>(static factors => new GumballMeasurement.Ratios(factors)),
-                _ => Conversions.Present(move.displacement).Map<GumballMeasurement>(static displacement => new GumballMeasurement.Displacement(displacement)),
-            },
+            Displacement = Conversions.Present(move.displacement).Filter(_ => !rests && !turned && !scaled),
+            Turn = Conversions.Present(move.radians).Filter(_ => !rests && turned).Map(static radians => Angle.FromRadians(radians)),
+            Factors = Conversions.Present(move.factors).Filter(_ => !rests && scaled),
         };
     }
 }

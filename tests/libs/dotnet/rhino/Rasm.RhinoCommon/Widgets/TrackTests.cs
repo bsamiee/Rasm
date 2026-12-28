@@ -75,7 +75,7 @@ public sealed class TrackTests {
     private static DraftingAids Drafting(Plane frame, double spacing, bool snapping) {
         ModelAidSettingsState aids = ModelAidSettings.GetDefaultState();
         aids.GridSnap = snapping;
-        return new DraftingAids(aids, new ConstructionPlane { Plane = frame, SnapSpacing = spacing }, SmartTrackSettings.GetDefaultState());
+        return new DraftingAids(aids, new ConstructionPlane { Plane = frame, SnapSpacing = spacing });
     }
 
     [Fact]

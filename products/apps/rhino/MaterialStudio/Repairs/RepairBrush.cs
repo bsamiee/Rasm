@@ -5,7 +5,6 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
@@ -153,33 +152,34 @@ internal sealed class RepairBrush {
            select toSeq(rows.Map(static row => row.Placed).DistinctBy(static placed => placed.Path)).Strict();
 
     private static IO<Unit> Paint(StudioState state)
-        => MainLoop.Turn >> Pieces(state).Bind(pieces => {
+        => Prompt.FromPanel(state.Document, Pieces(state).Bind(pieces => {
             HashSet<Seq<Guid>> paths = toHashSet(pieces.Map(static placed => placed.Path));
             return new Stages<Repairing, Unit>(state.Bench.Repair, brush => Asked(state.Document, paths, brush)) {
                 Properties = static _ => Property.Derived<Repairing>(),
+                Undoable = Some<Func<Repairing, Repairing, bool>>(static (_, _) => false),
                 Changed = (held, commit) => IO.lift(commit.Change(held)).Bind(next => StudioState.Bring(state.Document, bench => bench with { Repair = next })
-                    .Map(StageStep<Repairing, Unit> (_) => new StageStep<Repairing, Unit>.Next(next) { Undoable = false })),
+                    .Map(_ => Next.Loop<Repairing, Unit>(next))),
             }.Ask(state.Document);
-        }).OnMainThread;
+        }));
 
-    private static Prompt<StageStep<Repairing, Unit>> Asked(RhinoDoc doc, HashSet<Seq<Guid>> paths, Repairing brush)
+    private static Prompt<Next<Repairing, Unit>> Asked(RhinoDoc doc, HashSet<Seq<Guid>> paths, Repairing brush)
         => Prompt.Of(brush.Erases ? "Rub out strokes, or press Enter when done" : "Paint the repair, or press Enter when done", new StrokeRequest(UnitsNet.Length.FromMeters(brush.Width)) {
-            Accepts = hit => paths.Contains(hit.Piece.Path),
+            Point = new PointRequest().OnFaces(hit => paths.Contains(hit.Piece.Path)),
             Straight = brush.Straight,
             Resized = width => StudioState.Bring(doc, bench => bench with { Repair = bench.Repair with { Width = width.Meters.ToDouble() } }),
         }, drawn => Written(doc, drawn.Erases || brush.Erases ? "Erase Repair" : brush.Kind.Title, held => Drawn(held, drawn))
-            .Map(StageStep<Repairing, Unit> (_) => new StageStep<Repairing, Unit>.Next(brush with { Width = drawn.Width.Meters.ToDouble() }) { Undoable = false })) with {
-            Accepts = new() { Nothing = new NothingEntry<StageStep<Repairing, Unit>>(None, IO.pure<StageStep<Repairing, Unit>>(new StageStep<Repairing, Unit>.Done(unit))) },
-        };
+            .Map(_ => Next.Loop<Repairing, Unit>(brush with { Width = drawn.Width.Meters.ToDouble() })))
+            .OnEnter(IO.pure(Next.Done<Repairing, Unit>(unit)));
 
     private static IO<Unit> Along(StudioState state)
-        => MainLoop.Turn >> (from pieces in Pieces(state)
-                             from edges in Prompt.Of("Pick the edges or curves to follow", new ObjectRequest(ObjectType.Curve) { End = new SelectionEnd.OnEnter() }).Ask(state.Document)
-                             from strokes in edges.MapM(edge => IO.lift(() => Conversions.Required(edge.Curve(), subject: edge.ObjectId).Bind(curve => SurfaceStroke.Along(
-                                 Guid.CreateVersion7(), curve, Quantities.As(UnitsNet.Length.FromMeters(state.Bench.Repair.Width), state.Units.Length), state.Units.Tolerances))))
-                             from laid in Written(state.Document, state.Bench.Repair.Kind.Title, held => strokes.FoldM(held, (next, stroke) =>
-                                 Laid(next, new BrushStroke(stroke, pieces.Filter(placed => Touches(placed, stroke)).Strict(), UnitsNet.Length.FromMeters(held.Bench.Repair.Width), Erases: false))).As())
-                             select laid).OnMainThread;
+        => Prompt.FromPanel(state.Document,
+            from pieces in Pieces(state)
+            from edges in Prompt.Of("Pick the edges or curves to follow", new ObjectRequest(ObjectType.Curve) { Maximum = None }).Ask(state.Document)
+            from strokes in edges.MapM(edge => IO.lift(() => Conversions.Required(edge.Curve(), subject: edge.ObjectId).Bind(curve => SurfaceStroke.Along(
+                Guid.CreateVersion7(), curve, Quantities.As(UnitsNet.Length.FromMeters(state.Bench.Repair.Width), state.Units.Length), state.Units.Tolerances))))
+            from laid in Written(state.Document, state.Bench.Repair.Kind.Title, held => strokes.FoldM(held, (next, stroke) =>
+                Laid(next, new BrushStroke(stroke, pieces.Filter(placed => Touches(placed, stroke)).Strict(), UnitsNet.Length.FromMeters(held.Bench.Repair.Width), Erases: false))).As())
+            select laid);
 
     private static bool Touches(PlacedObject placed, SurfaceStroke stroke) {
         BoundingBox box = placed.Object.Geometry.GetBoundingBox(placed.Placement);
@@ -187,13 +187,14 @@ internal sealed class RepairBrush {
     }
 
     private static IO<Unit> Move(StudioState state)
-        => MainLoop.Turn >> (from pieces in Pieces(state)
-                             let paths = toHashSet(pieces.Map(static placed => placed.Path))
-                             from start in Prompt.Of("Point to move the stroke from", new PointRequest().OnFaces(hit => paths.Contains(hit.Piece.Path))).Ask(state.Document)
-                             from end in Prompt.Of("Point to move it to", new PointRequest { Base = Some(start.Point) }.OnFaces(hit => paths.Contains(hit.Piece.Path))).Ask(state.Document)
-                             from hits in IO.lift((start.Face, end.Face).Apply(static (first, last) => (First: first, Last: last)).As().ToFin(Fault.Of(RhinoReason.Missing, nameof(FaceHit))))
-                             from moved in Written(state.Document, "Move Repair", held => Moved(held, hits.First, hits.Last))
-                             select moved).OnMainThread;
+        => Prompt.FromPanel(state.Document,
+            from pieces in Pieces(state)
+            let paths = toHashSet(pieces.Map(static placed => placed.Path))
+            from start in Prompt.Of("Point to move the stroke from", new PointRequest().OnFaces(hit => paths.Contains(hit.Piece.Path))).Ask(state.Document)
+            from end in Prompt.Of("Point to move it to", new PointRequest { Base = Some(start.Point) }.OnFaces(hit => paths.Contains(hit.Piece.Path))).Ask(state.Document)
+            from hits in IO.lift((start.Face, end.Face).Apply(static (first, last) => (First: first, Last: last)).As().ToFin(Fault.Of(RhinoReason.Missing, nameof(FaceHit))))
+            from moved in Written(state.Document, "Move Repair", held => Moved(held, hits.First, hits.Last))
+            select moved);
 
     // --- [CHOOSING]
 

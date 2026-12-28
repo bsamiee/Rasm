@@ -11,7 +11,6 @@ using Rasm.Materials.Designs;
 using Rasm.Materials.Layouts;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
@@ -361,7 +360,8 @@ internal static class Placement {
         => SurfaceTarget.Accepts(hit.Object) && (!face || (hit.Piece.Within.IsEmpty && SurfaceTarget.IsFace(hit.Face)));
 
     internal static IO<Unit> Asked(StudioState state, string prompt, Func<FaceHit, bool> accepts, Func<FaceHit, IO<Unit>> picked)
-        => MainLoop.Turn >> Prompt.Of(prompt, new PointRequest().OnFaces(accepts), pick => IO.lift(pick.Face.ToFin(Fault.Of(RhinoReason.Missing, nameof(FaceHit)))).Bind(picked)).Ask(state.Document);
+        => Prompt.FromPanel(state.Document, Prompt.Of(prompt, new PointRequest().OnFaces(accepts),
+            pick => IO.lift(pick.Face.ToFin(Fault.Of(RhinoReason.Missing, nameof(FaceHit)))).Bind(picked)).Ask(state.Document));
 
     internal static IO<Unit> Sampled(StudioState state, string prompt, Func<RenderMaterial, IO<Unit>> picked)
         => Asked(state, prompt, static _ => true, hit => new SurfaceTarget(hit.Piece.Object.Id, hit.Face).Material(state.Document).Bind(picked));
@@ -392,14 +392,14 @@ internal static class Placement {
         }
 
         IO<Unit> rested = state.Bring(static bench => bench with { Aimed = None });
-        return (from turn in MainLoop.Turn
-                from picked in Prompt.Of(face ? "Pick a face for the material" : "Pick an object for the material", new PointRequest {
-                    Handlers = [PointHandler.MouseMove(move => move.Face.Filter(Accept).Match(Some: hit => Show(hit, At(hit)), None: () => rested))],
-                }.OnFaces(Accept).Previewed(move => move.Face.Filter(Accept).Map(hit => At(hit).Outline(state.Units)).IfNone(Widget.Empty))).Ask(state.Document)
-                from hit in IO.lift(() => picked.Face.Filter(Accept).ToFin(Fault.Of(RhinoReason.Missing, nameof(FaceHit))))
-                from placement in Sized(state, At(hit), next => Show(hit, next))
-                from placed in state.Assign(state.Shown, On(hit).Target, Some(placement))
-                select unit).Ensuring(rested).OnMainThread;
+        return Prompt.FromPanel(state.Document,
+            from picked in Prompt.Of(face ? "Pick a face for the material" : "Pick an object for the material", new PointRequest().OnFaces(Accept)
+                .OnMouseMove((PointPick pick) => pick.Face.Match(Some: hit => Show(hit, At(hit)), None: () => rested))
+                .Previewed(pick => pick.Face.Map(hit => At(hit).Outline(state.Units)).IfNone(Widget.Empty))).Ask(state.Document)
+            from hit in IO.lift(picked.Face.ToFin(Fault.Of(RhinoReason.Missing, nameof(FaceHit))))
+            from placement in Sized(state, At(hit), next => Show(hit, next))
+            from placed in state.Assign(state.Shown, On(hit).Target, Some(placement))
+            select unit).Ensuring(rested).OnMainThread;
     }
 
     private static IO<MaterialPlacement> Sized(StudioState state, MaterialPlacement start, Func<MaterialPlacement, IO<Unit>> show) {
@@ -408,9 +408,8 @@ internal static class Placement {
             true => Prompt.Of("Pick the far end of one repeat, or press Enter for the current size", new PointRequest {
                 Base = Some(start.Frame.Origin),
                 Default = start.Width.Map(width => start.Frame.PointAt(Quantities.As(width, state.Units.Length), 0d)),
-                Guide = new Guide { Constraint = Some<GuideConstraint>(new GuideConstraint.OnPlane(start.Frame)), ProjectsSnaps = true },
-                Handlers = [PointHandler.MouseMove(move => To(move.At).Map(show).IfNone(unitIO))],
-            }.Previewed(move => To(move.At).Map(placement => placement.Outline(state.Units)).IfNone(Widget.Empty)), pick => IO.lift(() => To(pick.Point).ToFin(Fault.Of(RhinoReason.OutOfRange, pick.Point)))).Ask(state.Document),
+                Guide = new Guide { Constraint = Some<GuideConstraint>(start.Frame), ProjectsSnaps = true },
+            }.OnMouseMove((PointPick pick) => To(pick.Point).Map(show).IfNone(unitIO)).Previewed(pick => To(pick.Point).Map(placement => placement.Outline(state.Units)).IfNone(Widget.Empty)), pick => IO.lift(() => To(pick.Point).ToFin(Fault.Of(RhinoReason.OutOfRange, pick.Point)))).Ask(state.Document),
             false => IO.pure(start),
         };
     }

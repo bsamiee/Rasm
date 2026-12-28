@@ -320,7 +320,7 @@ public static class Handles {
 
     public static Handle Point(Bound<Point3d> at, Option<Plane> on = default)
         => Of(new Drag(new PartMotion.Translate(at, Plane.WorldXY, Axes.XYZ)) {
-            Guide = new Guide { Constraint = on.Map(static plane => (GuideConstraint)new GuideConstraint.OnPlane(plane)) },
+            Guide = new Guide { Constraint = on.Map<GuideConstraint>(static plane => plane) },
         });
 
     public static Handle Moving(Bound<Plane> placement, params Seq<Guid> objects)
@@ -493,7 +493,7 @@ public static class Handles {
     // --- [EDITORS]
 
     public static Handle Frame(RhinoDoc doc, Bound<Plane> frame, GumballDirections directions)
-        => Frame(doc, frame, plane => IO.pure(new GumballRequest(new GumballFrame { Plane = plane }, []) { Directions = Some(directions) }));
+        => Frame(doc, frame, plane => IO.pure(new GumballRequest(new GumballFrame { Plane = plane }) { Directions = Some(directions) }));
 
     public static Handle Frame(RhinoDoc doc, Bound<Plane> frame, Func<Plane, IO<GumballRequest>> request)
         => new(new WidgetPart(s_origin) {

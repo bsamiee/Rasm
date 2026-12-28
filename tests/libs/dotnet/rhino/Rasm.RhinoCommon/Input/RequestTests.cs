@@ -9,7 +9,7 @@ namespace Rasm.RhinoCommon.Tests.Input;
 
 public sealed class RequestTests {
     private static IO<GumballMove> Dragged(Func<GumballRequest, GumballRequest> change)
-        => RhinoHost.Headless(doc => Prompt.Of(nameof(GumballMove), change(new GumballRequest(new() { Plane = Plane.WorldXY }, []))).Ask(doc));
+        => RhinoHost.Headless(doc => Prompt.Of(nameof(GumballMove), change(new GumballRequest(new() { Plane = Plane.WorldXY }))).Ask(doc));
 
     [Theory]
     [InlineData(-1d)]
@@ -30,6 +30,6 @@ public sealed class RequestTests {
     public async Task ADragRhinoRunsWholeRefusesDirectionsBeforeOpeningTheNativeTool()
         => await Expect.FailReasonAsync(Dragged(static request => request with {
             Steps = None,
-            Directions = Some<GumballDirections>(new GumballDirections.Compass(Vector3d.XAxis, -Vector3d.XAxis, Vector3d.YAxis, -Vector3d.YAxis, Vector3d.ZAxis)),
+            Directions = Some(GumballDirections.Compass(Vector3d.XAxis, -Vector3d.XAxis, Vector3d.YAxis, -Vector3d.YAxis, Vector3d.ZAxis)),
         }), RhinoReason.Invalid);
 }
