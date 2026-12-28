@@ -1300,7 +1300,7 @@ template <typename Rich, typename... Around>
             };
             return section.distance() < beside ? weighed() : so;
         };
-        const auto sight = [&](const thread Pair& so) {
+        const auto sight = [&](const auto& so) {
             const float needed = metal::min3(cutoff, so.runner_up.order, so.first.order + half_pixel.value);
             return needed < -climb * visibility ? metal::max(needed / visibility + climb - binder.value, 0.0F) : INFINITY;
         };
