@@ -45,13 +45,13 @@
             "regrowth": 0.25,
             "tail": 1.7,
             "meander": 0.2,
-            "lime": { "color": [0.72, 0.71, 0.68], "roughness": 1.0 },
+            "matter": "limescale",
             "dried": 1.0,
             "rim": 0.0001425,
             "crust": 6e-6,
             "seed": 9
         },
-        "shower_mirror": { "synonyms": ["steamed up mirror"], "base": "cold_bottle", "largest": 0.0045, "coverage": 0.6, "contact": 0.85, "runs": 0.055, "run_share": 0.6, "run_length": 0.45, "regrowth": 0.25, "lime": { "color": [0.72, 0.71, 0.68], "roughness": 1.0 }, "rim": 7.028e-5, "crust": 2e-6, "seed": 12 },
+        "shower_mirror": { "synonyms": ["steamed up mirror"], "base": "cold_bottle", "largest": 0.0045, "coverage": 0.6, "contact": 0.85, "runs": 0.055, "run_share": 0.6, "run_length": 0.45, "regrowth": 0.25, "matter": "limescale", "rim": 7.028e-5, "crust": 2e-6, "seed": 12 },
         "drying_mirror": { "base": "shower_mirror", "dried": 0.2 }
     },
     "material_stain": {

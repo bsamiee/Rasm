@@ -297,14 +297,13 @@ inline auto material_growing_years::vigor(const material_needs needs, const Dual
     const material_deposit toned = (hem > 0.0F ? matter.hemmed(margin, shape_coverage(body.inside - hem).value) : matter).parted(skin.seen);
     const Deposit seen = skin.layer.worn(held.surroundings.worn);
     const Surface_state eaten = etching > 0.0F ? held.raised(min(since, fallen_by) * body.covered * -etching) : held;
-    const Surface_state stained_host = stained(eaten, matter, front.beyond(bleed) * territory.share * stain);
-    const Surface_state coated = stained_host.replaced(shade_deposit(held.surface, toned, seen), body.covered, name, stained_host.pores);
+    const Surface_state beside = stained(eaten, matter, front.beyond(bleed) * (1.0F - body.covered) * territory.share * stain);
     const float opened = body.covered.value <= 0.5F ? INFINITY : left.value < 0.5F ? since.value - fallen_by : seen.hiding(matter) > 0.5F ? since.value : INFINITY;
-    const Surface_state grown = seen.laid(coated, matter, body.covered, stained_host)
-                                    .with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * progress * body.covered), metal::min(held.age, opened));
+    const Surface_state grown =
+        seen.laid(beside, toned, body.covered, name).with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * progress * body.covered), metal::min(held.age, opened));
     const auto shed = [&] {
         const Dual<2> fallen = max((1.0F - left) * body.covered * remains - held.surroundings.worn, 0.0F);
-        return grown.strewn(fallen, matter.dried.grains(), -expm1(fallen * -matter.scattering), matter.porosity);
+        return grown.strewn(fallen, matter.face(matter.dried), -expm1(fallen * -matter.scattering), matter.porosity);
     };
     return remains > 0.0F ? shed() : grown;
 }

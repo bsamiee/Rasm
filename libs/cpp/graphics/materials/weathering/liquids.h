@@ -68,7 +68,7 @@ typedef struct ROLE(wear, 0.1F) SUBJECT(age) material_condensation {
     float regrowth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Size drops grew to again in the way of one that ran, over the largest, 0 for a bare way") USUAL(0.0F, 0.5F);
     float tail PARAMETER(parameter_unit_one, 1.0F, 10.0F, "Length of the half a running drop trails over the half it leads with") USUAL(1.0F, 3.0F);
     float meander PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Steepest slope of a run against the way it fell") USUAL(0.0F, 0.4F);
-    material_tone lime MEANING("What the drops leave");
+    material_deposit matter MEANING("What the drops leave, as lime, salt or fat");
     float dried PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the time the largest drops take to dry that has passed. Small ones leave their rings first");
     float rim PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the ring a drop leaves at its edge, thinning out inward") USUAL(0.00001F, 0.0005F);
     float crust PARAMETER(parameter_unit_meter, 0.0F, 0.0005F, "Thickness of that ring") USUAL(0.000001F, 0.00003F);
@@ -212,7 +212,6 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
 
     constexpr float margin = 1.15F;
     constexpr float strewn = 0.75F;
-    constexpr float lime_pores = 0.5F;
     const Surface_location at = held.site;
     const float widest = 0.5F * largest;
     const Cap_shape cap = Cap_shape::meeting(contact);
@@ -294,15 +293,14 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     });
 
     const Dual<2> water = min(wet.water, 1.0F);
-    const Dual<2> ring = min(wet.ring, 1.0F) * (1.0F - held.surroundings.bared(crust));
+    const Deposit ring = Deposit{min(wet.ring, 1.0F) * crust, 0.0F, {}, 0.0F}.worn(held.surroundings.worn);
     const Dual<2> beaded = at.hidden(wet.hidden);
     const Surface_state damp = held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::moisture>(
         water.value > 0.0F ? phase_mixed(held.surface, body.over(held.surface, wet.rise.value, 0.0F), water.value) : held.surface,
         held.height + beaded,
         held.coat + wet.rise + beaded,
         max(held.moisture.field(), water));
-    const auto spotted = [&] { return damp.replaced(lime.grains(), ring, held.constituent, lime_pores).raised(ring * crust).with<&Surface_state::deposit>(metal::max(held.deposit, ring.value)); };
-    return ring.value > 0.0F ? spotted() : damp;
+    return ring.depth.value > 0.0F ? ring.laid(damp, matter, 1.0F, held.constituent) : damp;
 }
 
 // --- [SPILLS]

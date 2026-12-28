@@ -241,8 +241,7 @@ struct Run_course {
         const Dual<2> load = prior + fresh + transported;
         const float elapsed = safe_div(age * prior.value + years.value * fresh.value + exposure * transported, load.value);
         const Dual<2> depth = max(load * (1.0F - exp(held.opened() * (-1.0F / closed)) * slip) * thickness - held.surroundings.worn, 0.0F);
-        const Deposit layer{depth, elapsed, {}, depth.value};
-        const Surface_state dried = layer.laid(held.with<&Surface_state::surface>(shade_deposit(held.surface, matter, layer)), matter, 1.0F, held);
+        const Surface_state dried = Deposit{depth, elapsed, {}, depth.value}.laid(held, matter, 1.0F, held.constituent);
         const Dual<2> running = min((prior + fresh).without_unresolved_variance(), 1.0F);
         const auto wetted = [&](const uint axis) -> Differential { return held.surroundings.runoff[axis].field() + running * (film * face.way[int(axis)]); };
         const auto wet = [&] { return with<&Surface_surroundings::runoff>(held.surroundings, metal::array<Differential, 2>{{wetted(0U), wetted(1U)}}); };

@@ -214,10 +214,8 @@ struct Risen_damp {
         const Dual<2> crumbs = max(saturating_growth(taken.without_unresolved_variance(), clinging) - max(held.surroundings.worn - clung.depth, 0.0F), 0.0F);
         const auto powder = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(held.surface, 1.0F, 1.0F);
         const Surface_state crumbled = held.strewn(crumbs, powder, -expm1(crumbs * -matter.scattering), held.pores);
-        const Surface_state salted = crumbled.strewn(film.depth, matter.fresh.grains(), 0.0F).with<&Surface_state::surface>(shade_deposit(crumbled.surface, matter, film));
-        return film.veiled(salted, matter, 1.0F, crumbled)
-            .with<&Surface_state::constituent, &Surface_state::moisture, &Surface_state::hardness, &Surface_state::age>(film.hiding(matter) > 0.5F ? held.constituent + 1U : held.constituent,
-                max(max(held.moisture.field(), wet), min(brine, 1.0F)),
+        return film.laid(crumbled, matter, 1.0F, held.constituent + uint(film.hiding(matter) > 0.5F), true)
+            .with<&Surface_state::moisture, &Surface_state::hardness, &Surface_state::age>(max(max(held.moisture.field(), wet), min(brine, 1.0F)),
                 held.hardness * (1.0F - wet * soaking) * (1.0F - safe_div(taken, taken + clinging) * softening),
                 metal::min(held.age, dry + safe_div(years * clinging, taken.value, INFINITY)));
     };
