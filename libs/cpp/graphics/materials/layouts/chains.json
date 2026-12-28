@@ -98,27 +98,8 @@
                 { "stage": "material_growth", "base": "moss", "years": { "age": 1.5 }, "cover": { "fronts": { "preference": { "pit": 1.5, "runoff": 0.5, "reach": 0.03 } } } }
             ]
         },
-        "reed_thatch": {
-            "width": 1,
-            "source": "Phragmites communis stems of 3 to 8 mm, https://doi.org/10.1007/s10853-023-08996-1. The exposed length, dry straw colors and unevenness of the cut are estimates.",
-            "stages": [
-                { "stage": "material_units", "base": "slender_culms", "size": [0.077, 0.007], "joint": [0.0005, 0.0003], "depth": 0.0014, "bond": { "base": "raking", "divisions": { "stretchers": { "scatter": [0.3, 0, 0] } } }, "tolerance": { "size": [0.012, 0.0003], "thickness": 0.0004 }, "lap": [0.014, 0] },
-                { "stage": "material_sawing", "base": "sheared" },
-                { "stage": "material_culm", "base": "reed", "skin": [0.268, 0.183, 0.088], "ground": [0.312, 0.214, 0.123], "lining": [0.108, 0.081, 0.049], "stains": { "opacity": 0 } },
-                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.26, 0.28, 0.33] } } },
-                { "stage": "material_face", "swell": { "wavelength": 0.024, "amplitude": 0.0014, "stretch": 4, "direction": 1.48, "hurst": 0.63, "ductility": 0.55 }, "roughness": 0.85, "seed": 4 }
-            ]
-        },
-        "brushed_bitumen": {
-            "width": 3,
-            "source": "Brush-applied bituminous coating on overlapping sheets. Thickness, absorption and brush load estimated.",
-            "stages": [
-                { "stage": "material_units", "base": "sheets", "size": [3, 1], "lap": [0, 0.002], "depth": 0.002 },
-                { "stage": "material_matrix", "base": "mastic", "body": { "color": [0.106, 0.084, 0.073] }, "relief": 0.000185, "pitch": 0.014, "mottle": 0.18, "skin": { "thickness": 0 } },
-                { "stage": "material_application", "base": "brush", "direction": 0, "swing": 0.04, "length": 0.55, "bow": 0.08, "marks": { "base": "bristles", "length": 0.32, "width": 0.003, "depth": 0.00046, "density": 0.58 } },
-                { "stage": "material_face", "swell": { "wavelength": 0.024, "amplitude": 0.00034, "stretch": 24, "direction": 0, "hurst": 0.65, "ductility": 0.6 }, "seed": 42 }
-            ]
-        },
+        "reed_thatch": {"width": 1, "source": "Phragmites communis stems of 3 to 8 mm, https://doi.org/10.1007/s10853-023-08996-1. Overlapping stems bedded in the previous lift, with exposed length, dry colors and packing estimated.", "stages": [{"stage": "material_matrix", "body": {"color": [0.12, 0.079, 0.044], "roughness": 0.78, "ior": 1.52}, "patch": 0.12, "mottle": 0.4, "pitch": 0.024, "relief": 0.0014}, {"stage": "material_embedded_fibers", "base": "long_straw", "color": [0.46, 0.319, 0.154], "aged": [0.186, 0.147, 0.098], "aging": 0.56, "cover": 0.05, "shed": 0.01, "variety": 0.34, "strands": {"length": 0.065, "length_spread": 0.7, "width": 0.0055, "width_spread": 0.38, "depth": 0.0035, "depth_spread": 0.42, "density": 2.4, "density_spread": 0.65, "orientation": 1.57, "orientation_spread": 0.215, "curvature_spread": 1.65}}]},
+        "brushed_bitumen": {"width": 3, "source": "Brush-applied bituminous coating on overlapping sheets. Thickness, absorption and brush load estimated.", "stages": [{"stage": "material_units", "base": "sheets", "size": [3, 1], "lap": [0, 0.005], "depth": 0.005}, {"stage": "material_matrix", "base": "mastic", "body": {"color": [0.045, 0.042, 0.039]}, "relief": 0.000185, "pitch": 0.014, "mottle": 0.055, "skin": {"thickness": 0}}, {"stage": "material_application", "base": "brush", "direction": 0, "swing": 0.04, "length": 0.55, "bow": 0.08, "marks": {"base": "bristles", "length": 0.32, "width": 0.003, "depth": 0.00085, "density": 1.1}, "darkening": 0.37}, {"stage": "material_face", "swell": {"wavelength": 0.016, "amplitude": 0.00041, "stretch": 46, "direction": 0, "hurst": 0.65, "ductility": 0.6}, "seed": 42}]},
         "brick_window_bays": {
             "width": 4.5,
             "source": "Handmade brickwork with worn lime joints and recessed aluminum windows. Bay, brick and reveal dimensions are design choices.",
