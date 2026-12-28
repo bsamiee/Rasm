@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using Rasm.Drafting.Linework;
@@ -234,6 +235,17 @@ public sealed class Linetypes : CurrentTable<Linetype> {
                 row.DeleteAllUserStrings();
             })),
         ]);
+
+    [Description("What an object wears to be drawn in this stroke at its width. The document gains the linetype where it has none of the name")]
+    public static IO<Seq<Step<ObjectAttributes>>> Worn(RhinoDoc doc, StrokeStyle style)
+        => (style.IsContinuous
+            ? IO.pure(BuiltInLinetype.Continuous.Index)
+            : Table.TryFind(doc, Name(style)).Bind(found => found.Match(Some: IO.pure, None: () => Table.Put(doc, Name(style), Standard(style).Edits))).Map(static row => row.Index))
+            .Map(index => Seq(
+                Step.Set(static (ObjectAttributes held) => held.LinetypeSource, ObjectLinetypeSource.LinetypeFromObject),
+                Step.Set(static (ObjectAttributes held) => held.LinetypeIndex, index),
+                Step.Set(static (ObjectAttributes held) => held.PlotWeightSource, ObjectPlotWeightSource.PlotWeightFromObject),
+                Step.Set(static (ObjectAttributes held) => held.PlotWeight, PlotWeight.Of(style.Width).ToHost())));
 
     // --- [TABLES]
 
