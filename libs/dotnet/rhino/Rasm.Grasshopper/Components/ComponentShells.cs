@@ -42,7 +42,7 @@ internal sealed class ModularHost<TDefinition> : ModularComponent, ICustomIoId, 
 
     public ModularHost() : base(s_definition.Named(typeof(TDefinition))) => Host = new ComponentHost(this, s_definition, s_ports, created: true);
 
-    public ModularHost(IReader reader) : base(reader) => Host = new ComponentHost(this, s_definition, s_ports, created: false);
+    public ModularHost(IReader reader) : base(ParameterLayout.Readable(reader)) => Host = new ComponentHost(this, s_definition, s_ports, created: false);
 
     public Guid CustomIoId => s_definition.Id;
 
@@ -94,7 +94,7 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
 
     public VariableHost() : base(s_definition.Named(typeof(TDefinition))) => Host = new ComponentHost(this, s_definition, s_ports, created: true);
 
-    public VariableHost(IReader reader) : base(reader) => Host = new ComponentHost(this, s_definition, s_ports, created: false);
+    public VariableHost(IReader reader) : base(ParameterLayout.Readable(reader)) => Host = new ComponentHost(this, s_definition, s_ports, created: false);
 
     public Guid CustomIoId => s_definition.Id;
 

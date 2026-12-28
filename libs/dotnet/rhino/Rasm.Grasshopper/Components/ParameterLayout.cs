@@ -4,6 +4,7 @@ using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Parameters;
+using Grasshopper2.Parameters.Standard;
 using Grasshopper2.Undo;
 using GrasshopperIO;
 using Rasm.Grasshopper.Parameters;
@@ -16,6 +17,7 @@ namespace Rasm.Grasshopper.Components;
 
 internal sealed class ParameterLayout {
     private const string ShownKey = "Port.Shown";
+    private static readonly Name s_identifier = new("__ioid");
     private readonly HashMap<(Side Side, Name Key), int> _indices;
     private readonly HashMap<Name, Seq<int>> _series;
 
@@ -72,6 +74,28 @@ internal sealed class ParameterLayout {
                 Fail: error => Session.Failed(Fault.Of(RhinoReason.Declined, (owner.Nomen.Name, port.Key), inner: error)))));
 
     // --- [RESTORATION]
+
+    [System.ComponentModel.Description("The archive of a component, with each parameter whose type the plug-in no longer has read as a generic one. Its name and wires stand ready for the input that takes its place, and one that was dropped along with its type leaves the others alone")]
+    internal static IReader Readable(IReader archive) {
+        return archive is GrasshopperIO.DataBase.Node stored && Unknown(stored) is { IsEmpty: false } ? Generic(stored) : archive;
+
+        static Seq<GrasshopperIO.DataBase.Node> Unknown(GrasshopperIO.DataBase.Node component)
+            => from side in Seq("in", "out")
+               from parameters in Optional(component.FindNode(nameof(Component.Parameters))?.FindNode(side)).ToSeq()
+               from parameter in toSeq(parameters.Nodes)
+               where parameter.FindItem(s_identifier) is { Type: GrasshopperIO.DataBase.DataType.Guid128, GetGuid: var id } && GrasshopperIO.IO.ResolveType(id) is null
+               select parameter;
+
+        static GrasshopperIO.DataBase.Node Generic(GrasshopperIO.DataBase.Node component) {
+            GrasshopperIO.DataBase.Node copy = GrasshopperIO.DataBase.Node.Create(component.Name);
+            _ = StoredForm.Added(copy, component);
+            _ = Unknown(copy).Strict().Iter(static parameter => {
+                parameter.RemoveItem(s_identifier);
+                parameter.Guid128(s_identifier, typeof(GenericParameter).GetIoId());
+            });
+            return copy;
+        }
+    }
 
     internal static Unit Matched(Component owner, PortSet ports) {
         ComponentParameters parameters = owner.Parameters;
