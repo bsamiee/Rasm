@@ -361,6 +361,17 @@ inline auto gram_determinant(const long3 moments) -> float {
     whole ? shaped() : void();
 }
 
+[[kernel]] void region_texels(
+    metal::texture2d<uint, metal::access::write> output [[texture(0)]], metal::texture2d<uint, metal::access::read> labels [[texture(2)]], const device Region_piece* pieces [[buffer(3)]]) {
+    const uint2 pixel = grid_position();
+    const uint number = piece_number(labels, labels.read(pixel).x);
+    const auto placed = [&] {
+        const Region_link region = region_place(pieces, number);
+        return uint4(region.piece, as_type<uint2>(int2(region.across, region.down)), 0U);
+    };
+    output.write(number != 0U ? placed() : uint4(0U), pixel);
+}
+
 [[kernel]] void region_frames(metal::texture2d<uint, metal::access::write> charts [[texture(0)]],
     metal::texture2d<float, metal::access::write> locals [[texture(1)]],
     metal::texture2d<uint, metal::access::read> labels [[texture(2)]],
