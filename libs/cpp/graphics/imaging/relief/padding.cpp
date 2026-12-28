@@ -122,9 +122,7 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
     const auto whole = laid_out(asked, request);
     const auto kernels = kernels_for(asked.numbers);
     const auto each_plane = [](auto held) static {
-        std::array<Resource, relief_planes> planes{};
-        std::ranges::transform(std::views::indices(std::uint32_t{relief_planes}), planes.begin(), held);
-        return planes;
+        return [&]<std::uint32_t... Index>(std::integer_sequence<std::uint32_t, Index...>) { return std::array{held(Index)...}; }(std::make_integer_sequence<std::uint32_t, relief_planes>{});
     };
     const auto wanted = [&](std::uint32_t index) { return plan.wants(imaging_padding_role_padded + index); };
     const auto side = [&](imaging_padding_role mask, imaging_padding_role first) {
