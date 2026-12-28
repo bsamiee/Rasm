@@ -319,14 +319,14 @@ public closed record MaterialDomain {
                 slots = program.Library.Address(atlas.Slots.Map(static slots => slots.Names), pins), slot = atlas.Slots.Map(static slots => slots.Slot).IfNone(0u),
                 continuations = pins.Of(atlas.Continuations), continuation_count = (nuint)atlas.Continuations.Length,
                 width = (uint)atlas.Positions.Extent.Width, height = (uint)atlas.Positions.Extent.Height,
-                across = WrapMode.Clamp.Code, down = WrapMode.Clamp.Code, padding = atlas.Padding,
+                across = WrapMode.Clamp, down = WrapMode.Clamp, padding = atlas.Padding,
             },
         };
         return stated with { placement = stated.placement with { origin = OriginMeters, turn = Turn } };
 
         static material_domain Closed(Tile tile, material_domain shown) => shown with {
-            across = tile.Edges.Across.Code,
-            down = tile.Edges.Down.Code,
+            across = tile.Edges.Across,
+            down = tile.Edges.Down,
             overlap = tile.Overlap.Map(static overlap => (float)overlap.Meters).IfNone(shown.overlap),
             feather = tile.Feather.Map(static feather => (float)feather.Meters).IfNone(shown.feather),
             stretch = tile.Stretch.IfNone(shown.stretch),

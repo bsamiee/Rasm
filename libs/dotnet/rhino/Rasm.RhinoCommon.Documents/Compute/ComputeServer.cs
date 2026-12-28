@@ -166,7 +166,7 @@ public sealed class ComputeServer(Uri endpoint) {
                 from fit in held.Exists(known => known == wanted) ? unitIO : Meets(wanted).Bind(_ => met.SwapIO(known => known.Add(wanted))).Map(static _ => unit)
                 from reply in Exchanged(HttpMethod.Post, address, json, posts[0].Label)
                 from whole in asked.Shortens && reply.Status is HttpStatusCode.BadRequest
-                    ? IO.lift(() => asked.Encode(asked.RhinoVersion, true)).Bind(full => Exchanged(HttpMethod.Post, address, full.Json, posts[0].Label))
+                    ? IO.lift(() => asked.Encode(asked.RhinoVersion, arg2: true)).Bind(full => Exchanged(HttpMethod.Post, address, full.Json, posts[0].Label))
                     : IO.pure(reply)
                 from answers in Divided(posts, whole, met)
                 select answers)
@@ -202,7 +202,7 @@ public sealed class ComputeServer(Uri endpoint) {
 
     public IO<bool> KeyAccepted
         => Exchanged(HttpMethod.Get, "validate").Bind(static reply => IO.lift(
-            reply.Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ? false : reply.Accepted ? Fin.Succ(true) : reply.Refusal));
+            reply.Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ? false : reply.Accepted ? Fin.Succ(value: true) : reply.Refusal));
 
     public IO<int> ActiveChildren => Get<int>("activechildren");
 

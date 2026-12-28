@@ -55,7 +55,7 @@ internal static class Lenses {
                 },
                 zone = new Vector2((float)pass.Zone.Before.Meters, (float)pass.Zone.Behind.Meters), strength = pass.Strength,
                 channel_scale = pass.ChannelScale, radius = radius, limit = float.Min(float.Abs(radius), 1f), highlights = pass.Highlights,
-                detail = pass.Detail, highlight_detail = pass.HighlightDetail, border = pass.Border.Code,
+                detail = pass.Detail, highlight_detail = pass.HighlightDetail, border = pass.Border,
             },
             halvings = (uint)pass.Halvings, origin = pass.Window.Corner, whole = pass.Window.Size,
         };

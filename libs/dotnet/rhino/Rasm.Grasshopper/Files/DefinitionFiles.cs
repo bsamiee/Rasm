@@ -125,8 +125,8 @@ public static class DefinitionFiles {
     private static IO<Document> Fresh(DefinitionSource source, Opening opening, Option<(string Path, Option<SessionEntry> Recovery)> stored) {
         Option<bool> fleeting = opening.Missing switch {
             MissingPlugins.Placeholders or MissingPlugins.Ask => None,
-            MissingPlugins.Install => Some(false),
-            MissingPlugins.InstallFleeting => Some(true),
+            MissingPlugins.Install => Some(value: false),
+            MissingPlugins.InstallFleeting => Some(value: true),
         };
         static IO<Unit> Complete(Seq<Fin<RestoreReport>> packages) => IO.lift(packages.Traverse(identity).As()).Map(unit);
         IO<Document> open = (

@@ -52,7 +52,7 @@ public sealed record MaterialCache(string Folder) {
     private static UInt128 Key(UInt128 design, MaterialLibrary library, MaterialDomain.Tile tile, Seq<MaterialProperty> properties)
         => ContentKeys.Of(nameof(MaterialDomain.Tile), hash => hash.Integer(design).Integer(library.Digest).Integer(tile.Extent.Width).Integer(tile.Extent.Height)
             .Rows(Seq(tile.Width, tile.Overlap, tile.Feather), static (rows, length) => rows.Optional(length, static (held, stated) => held.Number(stated.Meters.ToDouble())))
-            .Optional(tile.Stretch, static (held, share) => held.Single(share)).Text(tile.Edges.Across.Key).Text(tile.Edges.Down.Key)
+            .Optional(tile.Stretch, static (held, share) => held.Single(share)).Integer((int)tile.Edges.Across).Integer((int)tile.Edges.Down)
             .Vector(tile.OriginMeters).Matrix(Matrix4x4.CreateFromQuaternion(tile.Turn))
             .Integer(tile.Instance.Identity.Object).Integer(tile.Instance.Identity.Instance).Integer(tile.Instance.Identity.Face)
             .Rows(properties, static (rows, property) => rows.Integer((int)property)));

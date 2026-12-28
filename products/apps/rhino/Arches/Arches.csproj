@@ -23,6 +23,7 @@
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
+        <PackageReference Include="UnitsNet" />
         <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 
@@ -32,6 +33,7 @@
         <ProjectReference Include="../../../../libs/dotnet/construction/Rasm.Masonry/Rasm.Masonry.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/geometry/Rasm.Geometry.Statics/Rasm.Geometry.Statics.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />

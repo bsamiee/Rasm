@@ -245,29 +245,26 @@ public static class Preference {
             None: () => RhinoJson.Decoded(name, () => node.Deserialize<T>(RhinoJson.Options)).Map(static held => (State: held, Refused: Seq<(Key Setting, Error Reason)>()))));
 
     [Description("A value as text that states its version, beside the names of a newer version in the text it takes the place of")]
-    internal static string Encoded<T>(string name, T held, Option<string> stored, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
-        => Versioned(RhinoJson.Options.Stored(held, stored.Bind(text => Migrated(name, text, migrations).ToOption())
-            .Map(node => RhinoJson.Options.Restored(node, held).Unknown).IfNone(static () => [])), migrations.Count + 1)?.ToJsonString(RhinoJson.Options) ?? "null";
-
-    private static JsonNode? Versioned(JsonNode? node, int version)
-        => version is 1 ? node : new JsonObject([
-            KeyValuePair.Create<string, JsonNode?>(Version, version),
+    internal static string Encoded<T>(string name, T held, Option<string> stored, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull {
+        JsonNode? node = RhinoJson.Options.Stored(held, stored.Bind(text => Migrated(name, text, migrations).ToOption())
+            .Map(prior => RhinoJson.Options.Restored(prior, held).Unknown).IfNone(static () => []));
+        return (migrations.IsEmpty ? node : new JsonObject([
+            KeyValuePair.Create<string, JsonNode?>(Version, migrations.Count + 1),
             .. node is JsonObject record ? record.Select(static entry => KeyValuePair.Create(entry.Key, entry.Value?.DeepClone())) : [KeyValuePair.Create(Contents, node)],
-        ]);
+        ]))?.ToJsonString(RhinoJson.Options) ?? "null";
+    }
 
     [Description("The text of an earlier version, taken through each step that followed it. Text that states no version comes from before the first step")]
     private static Fin<JsonNode> Migrated(string name, string text, Seq<Func<JsonNode, Fin<JsonNode>>> migrations)
         => RhinoJson.Decoded(name, () => JsonNode.Parse(text)).BindFail(Fin<JsonNode> (error) => migrations.IsEmpty ? error : JsonValue.Create(text))
-            .Bind(node => RhinoJson.Decoded(name, () => Opened(node)))
+            .Bind(node => RhinoJson.Decoded(name, () => {
+                int version = (node as JsonObject)?[Version]?.GetValue<int>() ?? 1;
+                return (Node: node is JsonObject stated && stated.Remove(Version) && stated[Contents] is { } inner && stated.Remove(Contents) ? inner : node, Version: version);
+            }))
             .Bind(stated => Raised(stated.Node, stated.Version, migrations));
 
     internal static Fin<JsonNode> Raised(JsonNode node, int version, Seq<Func<JsonNode, Fin<JsonNode>>> migrations)
         => migrations.Skip(version - 1).FoldM(node, static (current, step) => step(current)).As();
-
-    private static (JsonNode Node, int Version) Opened(JsonNode node) {
-        int version = (node as JsonObject)?[Version]?.GetValue<int>() ?? 1;
-        return (node is JsonObject stated && stated.Remove(Version) && stated[Contents] is { } inner && stated.Remove(Contents) ? inner : node, version);
-    }
 
     // --- [STORES]
 
@@ -310,7 +307,7 @@ public static class Preference {
                    typed.Key,
                    state => stored.Read.Bind(value => IO.lift(typed.Written(state, value))),
                    state => typed.Read(state).Match(
-                       Some: value => (stored.Read.Map(static _ => true) | @catch(static error => !error.IsCancellation, static _ => IO.pure(false)))
+                       Some: value => (stored.Read.Map(static _ => true) | @catch(static error => !error.IsCancellation, static _ => IO.pure(value: false)))
                            .Bind(readable => readable ? stored.Swap(value) : Exchange(stored.Store(value), unitIO)),
                        None: static () => IO.pure(unitIO)),
                    stored.Signal);

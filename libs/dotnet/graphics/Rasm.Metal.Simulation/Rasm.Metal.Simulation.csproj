@@ -6,6 +6,7 @@
         <Version>0.1.0</Version>
         <Description>Simulate smoke, fire, seas, waves, particles and patterns that grow, in physical units on a Metal GPU, fed by drawn masks and moving pictures and drawn into any picture</Description>
         <InterfaceLibrary>rasm-simulation</InterfaceLibrary>
+        <SupportedPlatforms>macOS</SupportedPlatforms>
         <RecordForm>Followed</RecordForm>
         <RecordFixed>simulation_particle_emission;simulation_ocean_sea;simulation_ocean_swell;simulation_ocean_gain;simulation_reaction_parameters</RecordFixed>
         <RecordUsings>Rasm.Imaging.Shading;Rasm.Metal.Pipelines</RecordUsings>
@@ -40,6 +41,7 @@
         <RecordHeader Include="$(NativeSources)effects/particles/sprites.h;$(NativeSources)simulation/fluids/combustion.h;$(NativeSources)simulation/growth/reaction.h;$(NativeSources)simulation/particles/forces.h;$(NativeSources)simulation/particles/look.h;$(NativeSources)simulation/particles/sources.h;$(NativeSources)simulation/water/ocean.h" Namespace="$(RootNamespace)" />
         <RecordType Include="$(RootNamespace).Medium" Declaration="simulation_medium" />
         <RecordType Include="$(RootNamespace).OceanFoam" Declaration="simulation_foam" />
+        <RecordType Include="$(RootNamespace).ParticleGravity" Declaration="simulation_particle_gravity" />
         <RecordType Include="$(RootNamespace).ParticleSource.Children" Declaration="simulation_particle_child_source" />
         <RecordType Include="$(RootNamespace).ParticleSource.Grid" Declaration="simulation_particle_grid_source" />
         <RecordType Include="Rasm.Imaging.Patterns.Sprites" Declaration="effect_sprites" />

@@ -292,7 +292,7 @@ internal static class Layouts {
         SKRect box = available.Layout.ContentBox;
         AvailableSpace across = available with { Along = PhysicalAxis.Horizontal };
         Seq<LayoutNode> shown = available.Layout.Members.Zip(rule.Frames(box.Size, Sized(available.Layout)), (member, stated) => {
-            SKRect frame = SpatialIndex.Finite(stated) ? stated.Standardized : SKRect.Empty;
+            SKRect frame = Figure.Placeable(stated) ? stated.Standardized : SKRect.Empty;
             LayoutNode wide = Placed(available.Pass, member, PhysicalAxis.Horizontal, across.Flowed(box.Left + frame.Left, frame.Width), frame.Width);
             return Placed(available.Pass, wide, PhysicalAxis.Vertical, box.Top + frame.Top, frame.Height);
         }).Strict();

@@ -31,6 +31,10 @@ internal sealed partial class ArchReason : IFaultReason {
     public static readonly ArchReason DepthClosed = new("Thinner and it is no stone");
     public static readonly ArchReason OrdersDeep = new("Deeper and the inner ring is no stone");
 
+    // --- [DRAWING]
+
+    public static readonly ArchReason SheetSmall = new("No sheet is large enough for that scale");
+
     // --- [GEOMETRY]
 
     public static readonly ArchReason Degenerate = new("Span has no length or runs along its normal");

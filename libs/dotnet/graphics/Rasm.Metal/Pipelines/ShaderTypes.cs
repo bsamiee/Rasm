@@ -248,7 +248,7 @@ public static partial class ShaderTypes {
             luma = source.Luma, chroma = source.Chroma, stops = source.Stops, wraps = source.Wraps, fall = source.Fall, grain = source.Grain,
             layout = source.Divided.IsSome ? imaging_glitch_layout.nested : imaging_glitch_layout.scattered, divided = source.Divided.IfNone(0f), speeds = source.Speeds,
             motion = source.Motion.Map(static motion => motion.Field).IfNone(default(motion_field)), carried = source.Motion.Map(static motion => motion.Seconds).IfNone(0f),
-            wrap = source.Wrap.Code,
+            wrap = source.Wrap,
         };
 
     internal static population_style Parameters(this ShapeStyle source, HashSeed seed, float band)

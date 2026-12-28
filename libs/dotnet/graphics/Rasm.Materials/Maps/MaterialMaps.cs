@@ -319,10 +319,10 @@ public sealed record MaterialMaps {
 
         Vector4 At(int x, int y) => picture[(down(y) * picture.Size.Width) + across(x)];
 
-        static Func<int, int> Folded(WrapMode mode, int size) => mode.Switch<int, Func<int, int>>(size,
-            black: static size => at => int.Clamp(at, 0, size - 1),
-            clamp: static size => at => int.Clamp(at, 0, size - 1),
-            periodic: static size => at => ((at % size) + size) % size,
-            mirror: static size => at => (((at % (2 * size)) + (2 * size)) % (2 * size)) switch { var turn => int.Min(turn, (2 * size) - 1 - turn) });
+        static Func<int, int> Folded(WrapMode mode, int size) => mode switch {
+            WrapMode.Black or WrapMode.Clamp => at => int.Clamp(at, 0, size - 1),
+            WrapMode.Periodic => at => ((at % size) + size) % size,
+            WrapMode.Mirror => at => (((at % (2 * size)) + (2 * size)) % (2 * size)) switch { var turn => int.Min(turn, (2 * size) - 1 - turn) },
+        };
     }
 }

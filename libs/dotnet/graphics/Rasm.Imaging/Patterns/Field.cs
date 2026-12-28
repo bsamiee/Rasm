@@ -63,11 +63,11 @@ public class Field {
         => Pictured(new field_picture {
             place = new field_placement { basis = area.IsSome ? field_basis.frame : field_basis.site, origin = new Vector3(area.Map(static part => part.Low.Vector).IfNone(Vector2.Zero), 0f) },
             extent = new Vector3(area.Map(static part => part.High.Vector - part.Low.Vector).IfNone(Vector2.Zero), 0f), fit = picture_fit.stretched, scale = scale, offset = offset,
-        }, metal_wrap_mode_code.clamp, picture, sampling);
+        }, WrapMode.Clamp, picture, sampling);
 
     [Description("Copies of a picture side by side, each so large, one with its first corner at a place. Lengths count from the corner of what the field is drawn on, in its short sides")]
     public static Field Tiled(Picture picture, Vector2 size, Vector2 corner = default, Option<Sampling> sampling = default)
-        => Pictured(new field_picture { place = new field_placement { origin = new Vector3(corner, 0f) }, extent = new Vector3(size, 0f) }, metal_wrap_mode_code.periodic, Some(picture), sampling);
+        => Pictured(new field_picture { place = new field_placement { origin = new Vector3(corner, 0f) }, extent = new Vector3(size, 0f) }, WrapMode.Periodic, Some(picture), sampling);
 
     public static implicit operator Field(float value) => new Vector4(value);
 
@@ -83,10 +83,14 @@ public class Field {
         return new Vector4(straight.AsVector3() * straight.W, straight.W);
     }
 
-    private static RecordField<field_picture> Pictured(field_picture laid, metal_wrap_mode_code sides, Option<Picture> picture, Option<Sampling> sampling)
+    private static RecordField<field_picture> Pictured(field_picture laid, WrapMode sides, Option<Picture> picture, Option<Sampling> sampling)
         => Of(laid with {
             sides = new[] { sides, sides, sides },
-            sampling = sampling.Map(static held => held.Map(nearest: field_sampling.nearest, linear: field_sampling.linear, cubic: field_sampling.smooth, lanczos: field_sampling.smooth)).IfNone(field_sampling.linear),
+            sampling = sampling.Map(static held => held switch {
+                Sampling.Nearest => field_sampling.nearest,
+                Sampling.Linear => field_sampling.linear,
+                Sampling.Cubic or Sampling.Lanczos => field_sampling.smooth,
+            }).IfNone(field_sampling.linear),
         }).Showing(static (ref field_picture held) => ref held.picture, picture);
 
     // --- [NUMBERS]

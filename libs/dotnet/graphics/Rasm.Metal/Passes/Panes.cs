@@ -54,7 +54,7 @@ internal static class Panes {
                 lamps = pins.Of<metal_light>(pane.Lamps.Map(lamp => Atmospheres.Upright(lamp.Placed(Matrix4x4.CreateScale(canvas.ShortSide)))).ToArray()),
             },
             margin = new Vector4(-glazed.Origin.X, -glazed.Origin.Y, glazed.Origin.X + extent.Width - size.X, glazed.Origin.Y + extent.Height - size.Y),
-            pixel = 1f, encoding = ColorEncoding.Linear(glazed.Working).Stored, reads = 64u, across = pane.Across.Code, down = pane.Down.Code,
+            pixel = 1f, encoding = ColorEncoding.Linear(glazed.Working).Stored, reads = 64u, across = pane.Across, down = pane.Down,
         };
     }
 

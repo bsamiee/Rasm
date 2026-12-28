@@ -17,6 +17,7 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Traversals;
 using Rhino;
+using Rhino.UI;
 using SuperLinq;
 
 namespace Rasm.RhinoCommon.Toolbars;
@@ -67,6 +68,10 @@ public sealed record CommandMenu<TAction>(
                 .Within(_ => menu.Release, Delivery.Posted).Scoped(Some(menu.Scope))
              >> IO.lift(() => menu.Value.Show(owner, at.IfNone(() => owner.PointFromScreen(Mouse.Position)))))
             | @catch(error => IO.fail<Unit>(error).Ensuring(menu.Release))).OnMainThread;
+
+    [Description("Opens the menu at the pointer, over the views of a document its items then act on")]
+    public IO<Unit> PopUp(RhinoDoc doc)
+        => Calls.Of(() => RhinoEtoApp.MainWindowForDocument(doc)).Bind(window => (this with { Document = Some(doc.RuntimeSerialNumber) }).PopUp(window)).OnMainThread;
 
     public IO<Unit> Attach(Control owner)
         => (from menu in Create

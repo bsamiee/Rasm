@@ -152,6 +152,16 @@ public sealed record DrawingMarks(
         Fills = Fills.Filter(static area => area.Fill is not HatchFill.Lined),
     };
 
+    [Description("The least box around lines, fills and text, a letter taken as seven tenths of its height. None where there is nothing")]
+    public Option<SheetBounds> Bounds
+        => (Strokes.Bind(static stroke => stroke.Points) + Fills.Bind(static area => area.Outline) + Labels.Bind(static label => {
+            UnitsNet.Length width = label.Height * label.Text.Length * 0.7m;
+            UnitsNet.Length left = label.At.X - label.Anchor switch { LabelAnchor.Left => UnitsNet.Length.Zero, LabelAnchor.Center => width / 2, LabelAnchor.Right => width };
+            return Seq((X: left, Y: label.At.Y - label.Height / 2), (X: left + width, Y: label.At.Y + label.Height / 2));
+        })).Fold(Option<SheetBounds>.None, static (held, at) => Some(held.Match(
+            Some: box => new SheetBounds(UnitMath.Min(box.Left, at.X), UnitMath.Min(box.Bottom, at.Y), UnitMath.Max(box.Right, at.X), UnitMath.Max(box.Top, at.Y)),
+            None: () => new SheetBounds(at.X, at.Y, at.X, at.Y))));
+
     public DrawingMarks Moved(UnitsNet.Length x, UnitsNet.Length y) => Placed(at => (at.X + x, at.Y + y), identity);
 
     [Description("The same marks enlarged, as by the inverse of a drawing scale for their size in the model. Pens and hatches keep their size on paper")]

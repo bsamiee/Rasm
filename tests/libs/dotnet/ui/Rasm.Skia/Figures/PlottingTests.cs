@@ -36,14 +36,14 @@ public sealed class PlottingTests(RasterFixture ui) {
     [Theory(DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(InvalidStops))]
     public void AlignmentRejectsStopsWithoutAFiniteOrderedInverseBeforeDrawing(Seq<(float Value, float Share)> stops, SkiaReason reason)
-        => Expect.FailedReason(Axis.Aligned.Validated(AxisRange.Unit, stops), reason);
+        => Expect.FailedReason(PlotPlane.Cartesian.Unit.X.Aligned(stops), reason);
 
     [Fact]
     public void AnAlignedAxisInterpolatesBothSidesOfAnUnevenStop()
         => Gen.Int[1, 15].Select(Gen.Int[1, 15]).Sample(static (progressStep, segmentStep) => {
             Axis basis = AxisRange.Validated(0f, 12f).ThrowIfFail();
-            Axis start = Axis.Aligned.Validated(basis, [(0f, 0f), (4f, 0.25f), (12f, 1f)]).ThrowIfFail();
-            Axis end = Axis.Aligned.Validated(basis, [(0f, 0f), (4f, 0.75f), (12f, 1f)]).ThrowIfFail();
+            Axis start = basis.Aligned([(0f, 0f), (4f, 0.25f), (12f, 1f)]).ThrowIfFail();
+            Axis end = basis.Aligned([(0f, 0f), (4f, 0.75f), (12f, 1f)]).ThrowIfFail();
             float progress = progressStep / 16f;
             float segment = segmentStep / 16f;
             float stop = 0.25f + progress / 2f;
@@ -156,7 +156,7 @@ public sealed class PlottingTests(RasterFixture ui) {
     [InlineData(1f, 2f, 3f, 4f, float.PositiveInfinity)]
     [InlineData(float.NegativeInfinity, 2f, 3f, 4f, 5f)]
     public void ABoxSummaryRefusesAQuartileOutOfOrderOrAnInfiniteBound(float minimum, float lower, float median, float upper, float maximum)
-        => Expect.FailedReason(FiveNumberSummary.Validated(minimum, lower, median, upper, maximum), SkiaReason.Order);
+        => Expect.FailedReason(Figure.Box.Validated(0f, minimum, lower, median, upper, maximum), SkiaReason.Order);
 
     [Theory]
     [InlineData(5f)]
@@ -191,7 +191,7 @@ public sealed class PlottingTests(RasterFixture ui) {
     public async Task ReversedLogGraphsPaintBothSidesOfAGapWithoutBridgingIt(int scale) {
         Axis horizontal = Axis.Continuous.Validated(AxisRange.Validated(256f, 1f).ThrowIfFail(), Scale.Free with { Curve = new ScaleCurve.Log(2d) }).ThrowIfFail();
         PlotPlane.Cartesian plane = new(horizontal, AxisRange.Validated(0f, 8f).ThrowIfFail());
-        Figure.Graph graph = new(AxisRange.Validated(0.5f, 512f).ThrowIfFail(), static value => {
+        Figure.Curve graph = new(AxisRange.Validated(0.5f, 512f).ThrowIfFail(), static value => {
             Assert.InRange(value, 1f, 256f);
             return value is >= 4f and <= 16f ? float.NaN : float.Log2(value);
         });

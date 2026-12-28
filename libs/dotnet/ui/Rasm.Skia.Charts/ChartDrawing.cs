@@ -60,12 +60,17 @@ internal sealed class ChartDrawing {
         _color = chart.Color.Map(color => color.Window.Filter(_ => chart.RescalesColor).Bind(color.Axis.WithDomain).Map(axis => color with { Axis = axis }).IfNone(color));
         _chosen = toHashSet(Selection.Of(chart.Chosen).Ordered);
         HashMap<Key, uint> ordinals = toHashMap(toSeq(arranged.OrderBy(held => !Listed(held))).Map(static (held, index) => (held.Key, (uint)index)));
-        _layers = arranged.Map(held => {
-            PlotPlane plane = held.Plane.IfNone(_plane);
-            return new Layer(held, ordinals[held.Key], chart.Shows(held, _visible), plane, held.In(Framed(plane, room)));
-        }).Strict();
+        _layers = _color.Fold(arranged, static (series, color) =>
+            series.Map(held => held.Plotted.Map(figure => held.Replotted(figure.Colored(color.Axis))).IfNone(held))).Map(held => {
+                PlotPlane plane = held.Plane.Map(Following).IfNone(_plane);
+                return new Layer(held, ordinals[held.Key], chart.Shows(held, _visible), plane, held.In(Framed(plane, room)));
+            }).Strict();
         _shown = _layers.Filter(static layer => layer.Shown).Strict();
     }
+
+    private PlotPlane Following(PlotPlane own)
+        => own is PlotPlane.Cartesian ? own.Dimensions.Filter(held => _rest.Dimension(held.Along) == Some(held.Axis)).Fold(own, (plane, held) =>
+            _plane.Dimension(held.Along).Bind(axis => plane.WithDomain(held.Along, axis.Domain)).IfNone(plane)) : own;
 
     private bool Listed(Series series) => series.Legend.IsSome || _chart.Color.IsNone || series.Color.IsSome || series.Value.IsNone;
 
@@ -84,7 +89,7 @@ internal sealed class ChartDrawing {
 
     internal View Build(BuildContext context) {
         Option<Nearest> cursor = Cursor;
-        Seq<Guide> guides = _chart.Guides.IfNone(() => HasAxes ? _plane.Dimensions.Map(static held => new Guide(held.Along)) : []);
+        Seq<AxisGuide> guides = _chart.Guides.IfNone(() => HasAxes ? _plane.Dimensions.Map(static held => new AxisGuide(held.Along)) : []);
         Seq<Positioned> interior = _chart.Backgrounds
             + Covering(Stacked().Cons(_shown.Choose(static layer => layer.Series.LabelAt.Map(at =>
                 new View.Plotted(layer.Plane, Labeled(at, new View.Text(layer.Series.Name) { Role = TypeRole.Label })).Grown()))))
@@ -121,7 +126,7 @@ internal sealed class ChartDrawing {
                 || _chart.Sequence.Bind(static held => held.DisplayRange) || Some(Primary(_rest).Axis.Domain),
         }.Stretched(_primary.Along)).ToSeq()
             + Ruled.Filter(_ => _chart.Ruler).Map(track => new View.Plotted(track, new View.Mark(new Figure.Region()) { Inspect = false, Style = StyleRole.Track }) {
-                Style = StyleRole.Hud, Guides = [new Guide(track.Along)],
+                Style = StyleRole.Hud, Guides = [new AxisGuide(track.Along)],
             }.Stretched(track.Along)).ToSeq();
         Seq<View> panels = Panels(context, cursor);
         View charted = panels.IsEmpty ? plot : new View.Layers(plot.Cons(panels));
@@ -177,7 +182,7 @@ internal sealed class ChartDrawing {
         Option<SKRect> Window() {
             Seq<(PhysicalAxis Along, Axis Axis)> dimensions = layer.Plane.Dimensions.Strict();
             return layer.Plane is PlotPlane.Cartesian or PlotPlane.Track
-                && dimensions.ForAll(static held => !held.Axis.Periodic && held.Axis is not (Axis.Custom or Axis.Aligned { Basis: Axis.Custom }))
+                && dimensions.ForAll(static held => !held.Axis.Periodic && held.Axis is not Axis.Continuous { Mapping.IsSome: true })
                 ? Some(dimensions.Fold(SKRect.Empty, (box, held) => {
                     (float low, float high) = held.Axis.Domain.Widened(_chart.Overscan);
                     return along.IsSome || held.Along == PhysicalAxis.Horizontal ? box with { Left = low, Right = high } : box with { Top = low, Bottom = high };
@@ -274,8 +279,7 @@ internal sealed class ChartDrawing {
             : layer.Marks.Observations.Choose(held => nearest.Data.Find(held.Key).Map(datum => new Reading(layer, held, datum)))).Strict();
 
     private Vector2 OnPlane(Layer layer, Vector2 at, Option<Vector2> pointer)
-        => layer.Series.Plane.Fold(at, (_, alternate) => pointer.Filter(_ => alternate.Aspect != _plane.Aspect)
-            .IfNone(() => _plane.Value(alternate.ProjectedUnit(at))));
+        => layer.Series.Plane.IsNone ? at : pointer.Filter(_ => layer.Plane.Aspect != _plane.Aspect).IfNone(() => _plane.Value(layer.Plane.ProjectedUnit(at)));
 
     private View Read(Nearest nearest, bool linked)
         => _chart.Readout.Map(render => render(_plane, nearest)).IfNone(() => {
@@ -443,22 +447,22 @@ internal sealed class ChartDrawing {
 
     // --- [DESCRIPTION]
 
-    internal Seq<(Series Series, string Summary, Option<FiveNumberSummary> Distribution, Seq<TabularDatum> Rows)> Table
+    internal Seq<(Series Series, string Summary, Option<Figure.Box> Distribution, Seq<(DataPoint Datum, Option<Key> Key, string Formatted)> Rows)> Table
         => _shown.Map(layer => (layer.Series with { Unit = layer.Series.Unit || layer.Plane.Dimension(PhysicalAxis.Vertical).Bind(static axis => axis.Unit) },
-            layer.Spoken.Describe(layer.Series.Name, layer.Plane, _format).Description,
+            layer.Spoken.Describe(layer.Series.Name, layer.Plane, _format),
             layer.Marks.Traced.IsSome ? layer.Spoken.Distribution
-                : FiveNumberSummary.Of(Samples.Immutable([.. layer.Marks.Observations.Choose(static held => held.Value).Map(static value => (float)value)])).ToOption(),
-            layer.Marks.Traced.Map(figure => figure.Tabular(layer.Plane, _format).Map(row => row with { Key = layer.Series.Keys.At(row.Index) }))
-                .IfNone(() => layer.Marks.Observations.Map(static (held, index) => (Of: held, Index: index)).Choose(row => row.Of.Center.Map(at => new TabularDatum(row.Index, at,
-                    row.Of.Value.Map(static value => (float)value), row.Of.Value.Map(value => Written(value)).IfNone(() => layer.Plane.Spoken(at, _format))) { Key = row.Of.Key })))
+                : Figure.Box.Of(0f, Samples.Of(layer.Marks.Observations.Choose(static held => held.Value))).ToOption(),
+            layer.Marks.Traced.Map(figure => figure.Tabular(layer.Plane, _format).Map(row => (row.Datum, layer.Series.Keys.At(row.Datum.Index), row.Formatted)))
+                .IfNone(() => layer.Marks.Observations.Choose((index, held) => held.Center.Map(at => (new DataPoint(index, at) { Intensity = held.Value.Map(static value => (float)value) },
+                    Some(held.Key), held.Value.Map(value => Written(value)).IfNone(() => layer.Plane.Spoken(at, _format))))))
                 .Strict())).Strict();
 
-    private ChartDescription Described(Seq<Guide> guides, Option<Nearest> cursor) {
+    private ChartDescription Described(Seq<AxisGuide> guides, Option<Nearest> cursor) {
         Seq<(PhysicalAxis Along, Axis Axis, Option<string> Title)> axes = _plane.Dimensions.Map(held => (held.Along, held.Axis,
             Title: guides.Filter(guide => guide.Along == held.Along && guide.Axis.IsNone).Choose(static guide => guide.Title).Head || held.Axis.Name))
             + guides.Choose(static guide => guide.Axis.Map(axis => (guide.Along, Axis: axis, Title: guide.Title || axis.Name)));
         Seq<string> notes = _shown.Map(layer => _format.Listed(
-                layer.Spoken.Describe(layer.Series.Name, layer.Plane, _format).Description.Cons(layer.Series.Binned.Map(histogram => Counted(histogram)).IfNone([]))))
+                layer.Spoken.Describe(layer.Series.Name, layer.Plane, _format).Cons(layer.Series.Binned.Map(histogram => Counted(histogram)).IfNone([]))))
             + cursor.Bind(static held => held.Position).Map(at => s_messages.Write(_format.Culture, "Chart.Cursor", ("position", _plane.Spoken(at, _format)))).ToSeq();
         return new(_title, axes, _shown.Map(static layer => (Label: layer.Series.Name, Figure: layer.Spoken, layer.Plane))) {
             Summary = notes.IsEmpty ? None : string.Join("; ", notes),

@@ -218,12 +218,12 @@ public sealed record Macro(string Command, Seq<MacroStep> Steps = default) {
 
     public IO<Unit> Run(RhinoDoc doc, bool fromMenu = false, Option<string> display = default, bool echo = false)
         => from text in IO.lift(() => Text)
-           from open in CommandInvocation.OpenDocument(doc)
-           from accepted in fromMenu ? CommandInvocation.RunFromMenu(open, text) : Calls.Script(open, text, echo, display)
+           from open in RhinoCommands.OpenDocument(doc)
+           from accepted in fromMenu ? RhinoCommands.RunFromMenu(open, text) : Calls.Script(open, text, echo, display)
            select unit;
 
     public IO<Unit> Completed(RhinoDoc doc, Option<string> display = default, bool echo = false)
-        => CommandInvocation.Completed(doc, this, display, echo).Bind(result => IO.lift(result.ToFin(Command)));
+        => RhinoCommands.Completed(doc, this, display, echo).Bind(result => IO.lift(result.ToFin(Command)));
 
     // --- [KEYS]
 
@@ -246,7 +246,7 @@ public sealed record Macro(string Command, Seq<MacroStep> Steps = default) {
 
 public static class Scripts {
     public static IO<T> Python<T>(RhinoDoc doc, HashMap<string, object?> variables, Func<PythonScript, IO<T>> call)
-        => (from open in CommandInvocation.OpenDocument(doc, includeHeadless: true)
+        => (from open in RhinoCommands.OpenDocument(doc, includeHeadless: true)
             from named in IO.lift(variables.Keys.ToSeq().Traverse(static name => Fault.Unless(!string.IsNullOrWhiteSpace(name), RhinoReason.Unqualified, name)).As())
             from engine in Calls.Of(PythonScript.Create)
             from result in (IO.lift(() => {

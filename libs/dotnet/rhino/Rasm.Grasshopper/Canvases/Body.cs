@@ -207,7 +207,7 @@ internal sealed class BodyLayout {
         _ = Blurred();
         return Optional(_canvas).Iter(canvas => {
             _ = Optional(_attributes as IResponsive).Iter(canvas.PopFocus);
-            _ = Session.Run(when(Mouse.Buttons is MouseButtons.None, IO.lift(() => ReferenceEquals(Active(canvas), _responder) ? Activated(canvas, null) : unit)).As());
+            _ = Session.Run(when(Mouse.Buttons is MouseButtons.None, IO.lift(() => ReferenceEquals(Active(canvas), _responder) ? Activated(canvas, responder: null) : unit)).As());
         });
     }
 
@@ -235,7 +235,7 @@ internal sealed class BodyLayout {
     private bool Opened(Canvas canvas) {
         Activate(canvas, _responder);
         bool taken = _layout.Value.Slots.Choose(static row => row.Face.Responder).Exists(held => Takes(held.Responder));
-        if (!taken) Activate(canvas, null);
+        if (!taken) Activate(canvas, responder: null);
         return taken;
 
         bool Takes(Responses target) {

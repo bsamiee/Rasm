@@ -174,9 +174,9 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
         Option<AXNumericDataAxisDescriptor> across = axes.Find(static held => held.Along == PhysicalAxis.Horizontal).Map(static held => held.Axis);
         Option<AXNumericDataAxisDescriptor> up = axes.Find(static held => held.Along == PhysicalAxis.Vertical).Map(static held => held.Axis);
         return new(chart.Title, chart.Summary.ValueUnsafe(), across.IfNone(static () => new AXNumericDataAxisDescriptor("", 0d, 1d, [], static _ => new NSString())), up.ValueUnsafe(),
-            [.. chart.Series.Map(series => new AXDataSeriesDescriptor(series.Label, series.Figure is Figure.Path or Figure.Curve or Figure.Graph,
-                [.. series.Figure.Tabular(series.Plane, format).Map(static datum => new AXDataPoint(AXDataPointValue.CreateValueWithNumber(datum.Value.X),
-                    AXDataPointValue.CreateValueWithNumber(datum.Value.Y), additionalValues: null, datum.Formatted))]))]);
+            [.. chart.Series.Map(series => new AXDataSeriesDescriptor(series.Label, series.Figure.Continuous,
+                [.. series.Figure.Tabular(series.Plane, format).Map(static row => new AXDataPoint(AXDataPointValue.CreateValueWithNumber(row.Datum.Value.X),
+                    AXDataPointValue.CreateValueWithNumber(row.Datum.Value.Y), additionalValues: null, row.Formatted))]))]);
     }
 
     // --- [TEXT]

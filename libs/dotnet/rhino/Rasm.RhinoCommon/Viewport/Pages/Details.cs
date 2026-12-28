@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Skia.Layout;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -33,24 +34,14 @@ public sealed partial class FrameAlignment {
     }
 }
 
-[SmartEnum]
-public sealed partial class PaperAxis {
-    public static readonly PaperAxis Horizontal = new(Vector3d.XAxis);
-    public static readonly PaperAxis Vertical = new(Vector3d.YAxis);
-
-    private readonly Vector3d _direction;
-
-    internal Vector3d Along(Vector3d offset) => _direction * (offset * _direction);
-}
-
 public closed record FrameArrangement {
     public sealed record Grid(Seq<Seq<Guid>> Rows, FrameAlignment Across, FrameAlignment Down) : FrameArrangement {
         public Vector2d Gutter { get; init; }
     }
 
-    public sealed record Align(Seq<Guid> Ids, PaperAxis Axis, FrameAlignment Alignment) : FrameArrangement;
+    public sealed record Align(Seq<Guid> Ids, PhysicalAxis Axis, FrameAlignment Alignment) : FrameArrangement;
 
-    public sealed record Distribute(Seq<Guid> Ids, PaperAxis Axis) : FrameArrangement;
+    public sealed record Distribute(Seq<Guid> Ids, PhysicalAxis Axis) : FrameArrangement;
 
     public Seq<Guid> Members
         => this switch {
@@ -64,9 +55,9 @@ public closed record FrameArrangement {
             Grid { Rows: var rows, Across: var across, Down: var down, Gutter: var gutter } => Cells(region, rows, gutter)
                 .Choose(cell => frames.Find(cell.Item).Map(frame => (Id: cell.Item, Offset: across.Shift(frame, cell.Cell, down)))),
             Align { Ids: var ids, Axis: var axis, Alignment: var alignment } =>
-                ids.Choose(id => frames.Find(id).Map(frame => (Id: id, Offset: axis.Along(alignment.Shift(frame, region))))),
-            Distribute { Ids: var ids, Axis: var axis } => Spaced(axis.Along(region.Diagonal), ids.Choose(id => frames.Find(id)
-                .Map(frame => (Id: id, Origin: axis.Along(region.Min - frame.Min), Width: axis.Along(frame.Diagonal)))).Strict()),
+                ids.Choose(id => frames.Find(id).Map(frame => (Id: id, Offset: Along(axis, alignment.Shift(frame, region))))),
+            Distribute { Ids: var ids, Axis: var axis } => Spaced(Along(axis, region.Diagonal), ids.Choose(id => frames.Find(id)
+                .Map(frame => (Id: id, Origin: Along(axis, region.Min - frame.Min), Width: Along(axis, frame.Diagonal)))).Strict()),
         };
 
     public static BoundingBox Field(SheetBounds field, LengthUnit page)
@@ -74,10 +65,10 @@ public closed record FrameArrangement {
 
     public static BoundingBox Clear(BoundingBox field, BoundingBox keepOut)
         => BoundingBox.Intersection(field, new BoundingBox(keepOut.Min.X, keepOut.Min.Y, field.Min.Z, keepOut.Max.X, keepOut.Max.Y, field.Max.Z)) switch {
-            { IsValid: true } overlap => toSeq(PaperAxis.Items)
+            { IsValid: true } overlap => toSeq(PhysicalAxis.Items)
                 .Bind(axis => Seq(
-                    new BoundingBox(field.Min, field.Max - axis.Along(field.Max - overlap.Min)),
-                    new BoundingBox(field.Min + axis.Along(overlap.Max - field.Min), field.Max)))
+                    new BoundingBox(field.Min, field.Max - Along(axis, field.Max - overlap.Min)),
+                    new BoundingBox(field.Min + Along(axis, overlap.Max - field.Min), field.Max)))
                 .MaxBy(static box => box.Diagonal.X * box.Diagonal.Y),
             _ => field,
         };
@@ -100,6 +91,8 @@ public closed record FrameArrangement {
                     && rows.ForAll(row => (row.Count - 1d) * gutter.X < region.Diagonal.X), RhinoReason.OutOfRange, gutter),
                 Align or Distribute => unit,
             });
+
+    private static Vector3d Along(PhysicalAxis axis, Vector3d offset) => axis.Map(horizontal: new Vector3d(offset.X, 0d, 0d), vertical: new Vector3d(0d, offset.Y, 0d));
 
     private static Seq<(Guid Id, Vector3d Offset)> Spaced(Vector3d extent, Seq<(Guid Id, Vector3d Origin, Vector3d Width)> rows) {
         Vector3d gap = rows.Fold(extent, static (free, row) => free - row.Width) / (rows.Count + 1d);

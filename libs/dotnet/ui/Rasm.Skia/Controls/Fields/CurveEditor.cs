@@ -53,7 +53,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
             View canvas = new Interaction.Drag<Response<double>>(Value, Grips.Curve(along, up).OnLattice().Through(Projected, Unprojected)) {
                 Chosen = Chosen,
             }.Speaking(key => held.Knots.At(key).Map(knot => format.Listed([format.Write(along.Notation, knot.At), format.Write(up.Notation, knot.Value)]))).Drawn(Plane, Behind
-                + Underlay.Map<View>(underlay => new Mark(new Figure.Curve(Plane.X.Domain, underlay) { Fill = Some<Floor>(Plane.Y.Domain.From) }) { Style = StyleRole.Trace }).ToSeq()
+                + Underlay.Map<View>(underlay => new Mark(new Figure.Curve(Plane.X.Domain, underlay) { Fill = Some<Samples>(Plane.Y.Domain.From) }) { Style = StyleRole.Trace }).ToSeq()
                 + Distribution.Bind(spread => Spread(spread, along)).ToSeq()
                 + toSeq(PhysicalAxis.Items).Map<View>(static axis => new Mark(new Figure.Grid(axis)) { Style = StyleRole.Grid })
                 + (Along == Up ? Seq<View>(new Mark(new Figure.Path([Projected(Vector2.Zero), Projected(Vector2.One)])) { Style = StyleRole.GridFine }) : [])
@@ -82,7 +82,7 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
     private Vector2 Unprojected(Vector2 at) => new(Plane.X.Fraction(at.X), Plane.Y.Fraction(at.Y));
 
     private Mark Graphed(Func<double, double> level, Scale along, Scale up, ElementStyle style)
-        => new(new Figure.Graph(Plane.X.Domain, input => Plane.Y.Value(up.Share(level(along.AtShare(Plane.X.Fraction(input))))))) { Style = style };
+        => new(new Figure.Curve(Plane.X.Domain, input => Plane.Y.Value(up.Share(level(along.AtShare(Plane.X.Fraction(input))))))) { Style = style };
 
     // --- [DISTRIBUTION]
 

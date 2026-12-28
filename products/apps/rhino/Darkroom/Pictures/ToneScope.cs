@@ -235,7 +235,7 @@ internal static class ToneScope {
         Scale light = exposure.Domain.Measure.IfNone(CoverageControls.LightStops);
         return new Chart(rows.Map(static row => row.Series)) {
             Plane = plane,
-            Guides = Some(Seq(new Guide(PhysicalAxis.Horizontal) {
+            Guides = Some(Seq(new AxisGuide(PhysicalAxis.Horizontal) {
                 Ticks = toSeq(Range(int.CreateChecked(stops.Low), int.CreateChecked(stops.Span) + 1))
                     .Filter(static stop => stop is not 0).Map(static stop => new Tick(stop, stop % ScopeKind.ContourInterval is 0)),
                 Format = Some<Func<float, string>>(at => exposure.Format.Write(s_stops, at)),
@@ -264,7 +264,7 @@ internal static class ToneScope {
 
         Figure Filled(Samples counts)
             => compact ? new Figure.Bars(centers, counts) { MinimumPixels = Factor.Clamped(1.4f) }
-                : new Figure.Curve(centers, counts) { Fill = Some<Floor>(0f), Interpolation = Interpolation.Monotone };
+                : new Figure.Curve(centers, counts) { Fill = Some<Samples>(0f), Interpolation = Interpolation.Monotone };
 
         Series Lined(string name, ToneHistogram counts) => new(name, new Figure.Curve(centers, counts.Visible) { Interpolation = Interpolation.Monotone }) { Keys = s_bins };
 
@@ -356,7 +356,7 @@ internal static class ToneScope {
                 nearest.Data.Find(s_field).Map(sample => Reading(plane, sample.Index, sample.Value)).IfNone(View.Empty)),
         };
 
-        Guide Guided(PhysicalAxis along, string title) => new(along) {
+        AxisGuide Guided(PhysicalAxis along, string title) => new(along) {
             Title = Words(title),
             References = scope is VideoScope.Vectorscope ? [new ReferenceLine(0f) { Role = s_reference, Label = "" }] : [],
         };

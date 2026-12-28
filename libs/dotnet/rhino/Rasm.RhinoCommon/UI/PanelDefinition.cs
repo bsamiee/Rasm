@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.RhinoCommon.Commands;
@@ -78,7 +79,7 @@ public sealed record PanelDefinition<TState>(Interface<TState> Interface, Func<R
             HeadlessSources.None);
 
     internal Preference<SessionLayout> Layout
-        => Preference.Current(new SessionLayout(Interface.Start.IfNone(() => new Key.Named(Identity.Name))), Some<Key>(new Key.Named(Identity.FullName ?? Identity.Name)));
+        => Preference.Current(new SessionLayout(Interface.Start.IfNone(() => new Key.Named(Identity.Name))), Some<Key>(new Key.Named(Panel.Id.ToString("D", CultureInfo.InvariantCulture))));
 
     // --- [SESSIONS]
 

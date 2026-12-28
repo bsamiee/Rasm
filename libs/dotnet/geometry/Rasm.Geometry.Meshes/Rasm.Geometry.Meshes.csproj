@@ -5,7 +5,7 @@
     <PropertyGroup>
         <Version>0.1.0</Version>
         <Description>Measure the curvature, shelter, thickness, edges, contact and running water of triangle meshes among the meshes around them</Description>
-        <PortableLibrary>rasm-meshes</PortableLibrary>
+        <InterfaceLibrary>rasm-meshes</InterfaceLibrary>
         <RecordForm>Records;Parameters</RecordForm>
     </PropertyGroup>
 
@@ -28,7 +28,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeSources)meshes/*.h" Exclude="$(NativeSources)meshes/body.h" LibraryPath="$(PortableLibrary)" />
+        <BindingHeader Include="$(NativeSources)meshes/*.h" Exclude="$(NativeSources)meshes/body.h" LibraryPath="$(InterfaceLibrary)" />
         <BindingAccess Include="mesh_continuation;mesh_edge;mesh_line_point;mesh_raster;mesh_segment;mesh_site" Access="Public" />
         <BindingRemap Include="System.Drawing.Rectangle" Declaration="mesh_window" />
     </ItemGroup>

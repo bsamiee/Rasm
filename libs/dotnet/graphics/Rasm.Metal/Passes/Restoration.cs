@@ -163,7 +163,7 @@ internal static class Restoration {
         PatchSearch search = repair.Patches.IfNone(static () => new PatchSearch(Reach: 0f));
         Imaging_repair stated = new() {
             stage = repair.Stage.Map(light: Repair_stage.light, photons: Repair_stage.photons, density: Repair_stage.density), black = repair.Black,
-            sampling = repair.Sampling.Code, donors = (uint)repair.Donors.Count,
+            sampling = repair.Sampling, donors = (uint)repair.Donors.Count,
         };
         return new() {
             repair = repair.Donors.Take(InternalMetalTypes.repair_most_donors).Fold((Stated: stated, Slot: 0), static (state, donor) => {
@@ -196,7 +196,7 @@ internal static class Restoration {
             filter = new imaging_restoring_filter {
                 width = taps.Map(static size => (uint)size.Width).IfNone(0u), height = taps.Map(static size => (uint)size.Height).IfNone(0u), noise = filter.Noise, smoothness = filter.Smoothness,
             },
-            overshoot = filter.Overshoot, clipping = filter.Clipping, rounds = (uint)filter.Rounds, across = filter.Border.Code, down = filter.Border.Code,
+            overshoot = filter.Overshoot, clipping = filter.Clipping, rounds = (uint)filter.Rounds, across = filter.Border, down = filter.Border,
             shake = filter.Blur is Vector2 way ? way : Vector2.Zero,
         };
 

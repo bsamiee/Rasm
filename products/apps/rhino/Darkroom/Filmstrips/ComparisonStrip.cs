@@ -1,7 +1,9 @@
+using System.ComponentModel;
 using System.Globalization;
 using Darkroom.Grading;
 using Darkroom.Looks;
 using Darkroom.Pictures;
+using Darkroom.Queue;
 using Darkroom.Styles;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -49,6 +51,8 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
 
     internal Guid Session { get; } = Guid.CreateVersion7();
     public int Page { get; init; }
+    [Description("View a picked look goes to, unset for the document")]
+    public Option<Guid> Target { get; init; }
     internal ComparisonPage Comparison => new(Session, Page);
 
     internal int PageCount(Workspace workspace)
@@ -106,16 +110,20 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0, Option<(K
 
     private Seq<TestBand> LookBands(Workspace workspace, CultureInfo culture) {
         bool edited = workspace.LookChanged;
+        Option<QueuedRender> target = Target.Bind(id => workspace.Queue.Entries.Find(entry => entry.Id == id));
         return new TestBand(new Key.Named(nameof(WorkspaceView.ModelReference)), Wording.Write(culture, "Strip.Model"), Option<EffectChain>.None, Referred(Some(workspace.Picture.SourceId))) {
             Current = workspace.ShowingModel,
-        }.Cons(Conversions.Present(edited, new TestBand(new Key.Named(nameof(Workspace.Stack)), Wording.Write(culture, "Strip.Edits"), Some(workspace.Stack), Referred(None)) {
-            Current = !workspace.ShowingModel,
+        }.Cons(Conversions.Present(edited || target.IsSome, new TestBand(new Key.Named(nameof(Workspace.Stack)), Wording.Write(culture, target.IsSome ? "Views.DocumentLook" : "Strip.Edits"), Some(workspace.Stack),
+            target.Map(view => ViewRows.Dressed(workspace, view.Id, None)).IfNone(unitIO) >> Referred(None)) {
+            Current = !workspace.ShowingModel && target.ForAll(static view => view.Look.IsNone),
         }).ToSeq()) + ComparisonPage.Of(workspace.Looks.Stacks, Page).Map(look => {
-            bool worn = !edited && workspace.BaseLook.Exists(held => held.Id == look.Id);
-            Fin<EffectChain> grade = worn ? workspace.Stack : workspace.Picture.Frame.Match(
+            bool based = !edited && workspace.BaseLook.Exists(held => held.Id == look.Id);
+            bool worn = target.Match(Some: view => view.Look == Some(look.Id), None: () => based);
+            Fin<EffectChain> grade = based ? workspace.Stack : workspace.Picture.Frame.Match(
                 Some: frame => LookLibrary.ForFrame(look, workspace.Stack, frame),
                 None: () => workspace.Looks.Resolve(Some(look.Id), workspace.Stack));
-            return new TestBand(PanelInterface.KeyOf(look.Id), look.DisplayName(culture), grade.Map(Some), when(!worn, LookLibrary.Apply(workspace.Document, look)).As() >> Referred(None)) {
+            return new TestBand(PanelInterface.KeyOf(look.Id), look.DisplayName(culture), grade.Map(Some),
+                when(!worn, target.Map(view => ViewRows.Dressed(workspace, view.Id, Some(look))).IfNone(() => LookLibrary.Apply(workspace.Document, look))).As() >> Referred(None)) {
                 Current = worn && !workspace.ShowingModel,
             };
         });
@@ -190,6 +198,8 @@ internal static class ComparisonStrip {
         int pages = strip.PageCount(workspace);
         return [
             .. Menu(title, state, Laid(workspace, strip, bands, theme.Motion).Bands, hint),
+            .. workspace.Chosen.Filter(_ => strip.Source is StripSource.Looks).Map(entry => Row.Change(Wording.Write(culture, "Strip.ThisView", ("view", entry.Label)), (Workspace held) =>
+                held.Tooled(Some<PictureTool>(new PictureTool.Strip(strip with { Target = Conversions.Present(strip.Target.IsNone, entry.Id) })))).Chosen(strip.Target.IsSome)).ToSeq(),
             .. Pages(culture, ComparisonPage.Clamped(strip.Page, pages), pages, (held, page) => held.Tooled(Some<PictureTool>(new PictureTool.Strip(strip with { Page = page })))),
             .. limits.ToSeq().Bind(scale => Seq(-1, 1).Map(shift => Row.Change(Wording.Write(culture, shift < 0 ? "Strip.Finer" : "Strip.Wider"),
                 (Workspace held) => strip.Zoom(scale, shift).Map(next => held.Tooled(Some<PictureTool>(new PictureTool.Strip(next))))))),

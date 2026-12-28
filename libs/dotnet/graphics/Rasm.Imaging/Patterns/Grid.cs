@@ -61,6 +61,8 @@ public sealed record Grid(
     [Description("Width over which lines and cell edges soften, one pixel when none")]
     public Option<ShortSideLength> Feather { get; init; }
 
+    public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Fault.Unless(Cell > 0f && (float)Aspect > 0f, ImagingReason.Range, (Cell, Aspect))
             .Map(_ => Some<EffectResult>(new EffectResult.Layer(context.Painted(Drawn(context.Canvas, context.Seeded(Seed)), softness: Feather.Pixels(context.Canvas)))));
@@ -133,6 +135,8 @@ public sealed record Stripes(
             0f => EffectNeeds.None,
             _ => Clock.Needs,
         };
+
+    public Option<EffectReach> Reach(EffectContext context) => new EffectReach(0);
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Drawn(context.Canvas, Clock.At(context).Held.TotalSeconds).Map(colors => Some<EffectResult>(new EffectResult.Layer(context.Painted(colors))));

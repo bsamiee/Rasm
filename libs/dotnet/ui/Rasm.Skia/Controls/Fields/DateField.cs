@@ -11,6 +11,7 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
@@ -29,15 +30,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
     public Option<string> Pattern { get; init; }
 
     public override View Build(BuildContext context) {
-        CultureInfo culture = Value.Formatted(context.Format).Culture;
-        CalendarSystem system = culture.DateTimeFormat.Calendar switch {
-            PersianCalendar => CalendarSystem.PersianAstronomical,
-            HijriCalendar => CalendarSystem.IslamicBcl,
-            UmAlQuraCalendar => CalendarSystem.UmAlQura,
-            HebrewCalendar => CalendarSystem.HebrewCivil,
-            JulianCalendar => CalendarSystem.Julian,
-            _ => CalendarSystem.Iso,
-        };
+        CalendarSystem system = Axis.Time.CalendarOf(Value.Formatted(context.Format).Culture);
         return Value switch {
             Bound<LocalDate> date => Dated(date, Clock.Dates, Min, Max),
             Bound<LocalTime> time => Dated(time, Clock.Times(cyclic: MinTime.IsNone && MaxTime.IsNone), Clock.Epoch, Clock.Epoch),

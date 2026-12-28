@@ -24,10 +24,10 @@ public sealed record WindowLayout(string Name) {
     public static IO<Seq<WindowLayout>> Installed => ToolbarCallbacks.Layouts();
 
     public static IO<Unit> Import(RhinoDoc doc, FilePath file)
-        => CommandInvocation.OpenDocument(doc).Bind(open => ToolbarCallbacks.ImportLayout(open, file));
+        => RhinoCommands.OpenDocument(doc).Bind(open => ToolbarCallbacks.ImportLayout(open, file));
 
     public IO<Unit> Restore(RhinoDoc doc)
-        => from open in CommandInvocation.OpenDocument(doc)
+        => from open in RhinoCommands.OpenDocument(doc)
            from layouts in Installed
            from target in IO.lift(Resolve(layouts))
            from restored in !target.BuiltIn && target.Shadowed(layouts)
@@ -38,7 +38,7 @@ public sealed record WindowLayout(string Name) {
            select unit;
 
     public IO<Unit> Save(RhinoDoc doc)
-        => from open in CommandInvocation.OpenDocument(doc)
+        => from open in RhinoCommands.OpenDocument(doc)
            from writable in IO.lift(Fault.Unless(!BuiltIn, RhinoReason.Declined, Name))
            from valid in IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(Name), RhinoReason.Invalid, Name))
            from written in new Macro("SaveWindowLayout", [Name, MacroStep.Enter]) { Entry = MacroEntry.Input, Scripted = true }.Completed(open)
@@ -47,7 +47,7 @@ public sealed record WindowLayout(string Name) {
            select unit;
 
     public IO<Unit> Delete(RhinoDoc doc)
-        => from open in CommandInvocation.OpenDocument(doc)
+        => from open in RhinoCommands.OpenDocument(doc)
            from layouts in Installed
            from target in IO.lift(Resolve(layouts))
            from removable in IO.lift(Fault.Unless(!target.BuiltIn, RhinoReason.Declined, target))
@@ -98,7 +98,7 @@ public static class OpenToolbars {
             .ToFin(Fault.Of(RhinoReason.Unavailable, id)))).OnMainThread;
 
     public static IO<Unit> PopUp(RhinoDoc doc, string name, bool container = false, Option<System.Drawing.Point> at = default)
-        => from open in CommandInvocation.OpenDocument(doc)
+        => from open in RhinoCommands.OpenDocument(doc)
            from resolved in ToolbarCallbacks.ResolvePopUp(name, container)
            from shown in ToolbarCallbacks.PopUp(open, resolved, at)
            select unit;
@@ -137,7 +137,7 @@ public static class OpenToolbars {
                select unit;
     }
 
-    private static IO<Option<RhinoDoc>> Live(Option<RhinoDoc> doc) => doc.Traverse(static held => CommandInvocation.OpenDocument(held)).As();
+    private static IO<Option<RhinoDoc>> Live(Option<RhinoDoc> doc) => doc.Traverse(static held => RhinoCommands.OpenDocument(held)).As();
 }
 
 internal static class ToolbarCallbacks {
