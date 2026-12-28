@@ -67,7 +67,8 @@ public static class Step {
             Option<(Func<T, TValue> Read, Action<T, TValue> Write)> Compiled(Seq<MemberInfo> path) {
                 ParameterExpression value = Expression.Parameter(typeof(TValue));
                 return Assigned(property.Body, value)
-                    .Map(body => s_known.GetOrAdd(path, (property.Compile(), Expression.Lambda<Action<T, TValue>>(body, property.Parameters[0], value).Compile())));
+                    .Map(body => s_known.GetOrAdd(path, static (_, source) => (source.Property.Compile(),
+                        Expression.Lambda<Action<T, TValue>>(source.Body, source.Property.Parameters[0], source.Value).Compile()), (Property: property, Body: body, Value: value)));
             }
 
             static Option<Expression> Assigned(Expression target, Expression value) {
