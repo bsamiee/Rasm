@@ -34,7 +34,7 @@ from rasm.nodes.interfaces.ports import Socket
 from rasm.nodes.trees.editing import group_set
 from rasm.nodes.trees.reconciliation import install_group
 from rasm.nodes.trees.traversal import nested
-from rasm.rasters.geometry.frames import Raster, Rectangle
+from rasm.rasters.frames import Raster, Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit

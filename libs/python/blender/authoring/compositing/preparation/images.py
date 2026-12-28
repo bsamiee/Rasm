@@ -36,7 +36,7 @@ from rasm.rasters.color.processors import color_space
 from rasm.rasters.files.buffers import checked, pixels
 from rasm.rasters.files.images import emitted, Subimage
 from rasm.rasters.files.multilayer import Layer, Multilayer
-from rasm.rasters.geometry.frames import Raster, Rectangle
+from rasm.rasters.frames import Raster, Rectangle
 from rasm.rasters.sampling.integration import Estimate, Precision
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier

@@ -33,7 +33,7 @@ from rasm.editors.drawing.overlays import RedrawSignal
 from rasm.editors.previews import PreviewKey
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.geometry.frames import Raster, Rectangle
+from rasm.rasters.frames import Raster, Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash
 from rasm.render.previews.cache import PreviewCache

@@ -9,7 +9,7 @@ import numpy
 from numpy.typing import NDArray
 from scipy.fft import irfft, next_fast_len, rfft
 
-from rasm.rasters.geometry.frames import Raster
+from rasm.rasters.frames import Raster
 from rasm.records.fields import Count, NonNegative
 
 # --- [TYPES] ----------------------------------------------------------------------------

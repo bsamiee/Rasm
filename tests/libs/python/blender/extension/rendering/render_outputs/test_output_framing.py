@@ -24,7 +24,7 @@ from rasm.datablocks.errors import BlenderReason
 from rasm.rasters.files.buffers import Depth
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
-from rasm.rasters.geometry.frames import Rectangle
+from rasm.rasters.frames import Rectangle
 from rasm.records.faults import Reason
 from rasm.render.errors import OutputReason
 from rasm.render.formats.images import code_step, OutputFormat, rounds_straight

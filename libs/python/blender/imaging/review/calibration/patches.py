@@ -31,8 +31,8 @@ from rasm.editors.theme import Metrics
 from rasm.rasters.color.calibration import Colors, converted_colors
 from rasm.rasters.color.charts import ChartPlacement, PublishedChart
 from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.geometry.frames import Homography, Quad
-from rasm.rasters.geometry.panoramas import PanoramaView
+from rasm.rasters.frames import Homography, Quad
+from rasm.rasters.camera.panoramas import PanoramaView
 from rasm.records.faults import combined, Fault, Outcome
 from rasm.render.previews.queue import PreviewQueue
 from rasm.render.previews.revisions import REVISIONS

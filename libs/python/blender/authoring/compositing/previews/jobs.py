@@ -21,7 +21,7 @@ from rasm.datablocks.snapshots.records import Snapshot
 from rasm.editors.previews import PreviewKey, PREVIEWS
 from rasm.nodes.graphs.topology import Graph
 from rasm.rasters.color.viewing import DisplayView
-from rasm.rasters.geometry.frames import Rectangle
+from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.previews.compositor import RoutedEntry

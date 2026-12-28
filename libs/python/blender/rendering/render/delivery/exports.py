@@ -32,7 +32,7 @@ from rasm.rasters.files.documents import Document, LinearRaw
 from rasm.rasters.files.formats import Compression, Format, Storage
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.rasters.geometry.lenses import Optics
+from rasm.rasters.camera.lenses import Optics
 from rasm.records.faults import combined, converted_value, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.capture.frames import CompletedRender, RenderSource

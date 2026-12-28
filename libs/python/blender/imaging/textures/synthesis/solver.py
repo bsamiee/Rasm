@@ -12,7 +12,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.rasters.geometry.frames import Raster
+from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.noise import rng, Seed
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Count, NonNegative, Positive, Unit

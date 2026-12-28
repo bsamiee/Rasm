@@ -14,8 +14,8 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 from rasm.image_data.sources.tags import Tag
-from rasm.rasters.geometry.frames import Quad, StMap
-from rasm.rasters.geometry.panoramas import PanoramaView
+from rasm.rasters.frames import Quad, StMap
+from rasm.rasters.camera.panoramas import PanoramaView
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
