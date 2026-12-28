@@ -126,30 +126,27 @@ template <typename Layer, typename Read>
 // --- [FLARES]
 
 template <typename Layer>
-[[gnu::always_inline]] static inline auto lamp_measured(const thread imaging_lamp& lamp, const Layer_site<Layer> at) -> float3 {
-    const Site site = at;
-    const float2 source = site.bounds.xy + anchor_point(lamp.anchor).xy;
-    const Steps<uint(effect_flare_lamp_reads)> reads(lamp.radius * site.side() > site.pixel ? float(effect_flare_lamp_reads) : 1.0F);
-    const auto read = [&] {
-        const float4 seen = fold(reads, float4(0.0F), [&](const uint index, const float4 held) {
-            const float2 place = source + lamp.radius * site.side() * fibonacci_point(index, reads.count).disc();
-            return held + (site.contains(place) ? float4(site.linear(at.sample(place)).rgb, 1.0F) : float4(0.0F));
-        });
-        return metal::mix(float3(1.0F), seen.rgb / metal::max(seen.a, 1.0F), seen.a > 0.0F ? lamp.measured : 0.0F);
-    };
-    return float3(lamp.light) * (lamp.measured > 0.0F ? read() : float3(1.0F));
-}
-
-template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const thread effect_flare& record, const Layer_site<Layer> at) -> float4 {
     const Site site = at;
     const device auto* const lamps = site.items<effect_flare_lamp>();
     const device auto* const elements = reinterpret_cast<const device imaging_flare_element*>(lamps + record.lamps);
+    const auto measured = [&](const imaging_lamp lamp) {
+        const float2 source = site.bounds.xy + anchor_point(lamp.anchor).xy;
+        const Steps<uint(effect_flare_lamp_reads)> reads(lamp.radius * site.side() > site.pixel ? float(effect_flare_lamp_reads) : 1.0F);
+        const auto read = [&] {
+            const float4 seen = fold(reads, float4(0.0F), [&](const uint index, const float4 held) {
+                const float2 place = source + lamp.radius * site.side() * fibonacci_point(index, reads.count).disc();
+                return held + (site.contains(place) ? float4(site.linear(at.sample(place)).rgb, 1.0F) : float4(0.0F));
+            });
+            return metal::mix(float3(1.0F), seen.rgb / metal::max(seen.a, 1.0F), seen.a > 0.0F ? lamp.measured : 0.0F);
+        };
+        return float3(lamp.light) * (lamp.measured > 0.0F ? read() : float3(1.0F));
+    };
     const float3 light = fold(Steps<uint(imaging_lamp_limit)>(record.lamps), float3(0.0F), [&](const uint index, const float3 held) {
         const effect_flare_lamp seen = lamps[index];
         const Flare_view view = Flare_view::of(seen.flare, seen.lamp.radius, anchor_point(seen.lamp.anchor).xy / site.pixel, 1.0F, site.texel(), site.extent() / site.pixel);
         const float3 arriving = flare_elements(view, seen.flare.elements, Clear_glass{}, elements + seen.first);
-        return held + (metal::any(arriving > 0.0F) ? arriving * lamp_measured(seen.lamp, at) : float3(0.0F));
+        return held + (metal::any(arriving > 0.0F) ? arriving * measured(seen.lamp) : float3(0.0F));
     });
     return metal::any(light > 0.0F) ? site.shown(site.linear(site.color) + float4(light, 0.0F)) : site.color;
 }
