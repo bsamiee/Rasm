@@ -24,7 +24,7 @@ from expression import Error, Ok
 import msgspec
 
 from rasm.cli.tasks import gathered
-from rasm.mahak.rendering.drawings import Drawing, Files, Job, jobs, Report
+from rasm.mahak.rendering.drawings import Drawing, Files, Job, jobs, most_held, Report
 from rasm.mahak.subjects.sources import Evidence
 from rasm.mahak.views.frames import Factor, Frame
 from rasm.mahak.views.lights import skies
@@ -185,7 +185,18 @@ def ran(*command: str | Path, folder: Path | None = None) -> Outcome[bytes]:
         done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, cwd=folder, check=False)
     except OSError as error:
         return Error(Fault.of(Reason.FAILED, Path(command[0]).name, error))
-    return Ok(done.stdout) if done.returncode == 0 else Error(Fault.of(Reason.FAILED, Path(command[0]).name, refusal(done.returncode, (done.stdout + done.stderr).decode(errors="replace"))))
+    if done.returncode == 0:
+        return Ok(done.stdout)
+    said = refusal(done.returncode, (done.stdout + done.stderr).decode(errors="replace"))
+    return Error(Fault.of(Reason.FAILED, Path(command[0]).name, f"{said}{starved(done.returncode)}"))
+
+
+def starved(status: int, /) -> str:
+    """Says how much memory a tool held that the system ended for want of it, beside what this machine has."""
+    if sys.platform == "win32" or status not in {-signal.SIGKILL, 128 + signal.SIGKILL}:
+        return ""
+    room = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1e9
+    return f" It held {most_held(children=True):.3g} GB of the {room:.3g} GB here. Draw on a machine with more, or with fewer `--pixels`"
 
 
 def refusal(status: int, printed: str, /) -> str:

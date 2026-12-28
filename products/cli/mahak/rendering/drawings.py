@@ -5,6 +5,7 @@ import copy
 from functools import cache
 from itertools import chain, starmap
 from pathlib import Path
+import sys
 from typing import ClassVar, Final, override, Self
 
 from expression import Ok
@@ -23,6 +24,9 @@ from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.programs import Program
 from rasm.textures.materials.surfaces import SurfaceLibrary
 from rasm.textures.materials.texture_sets import Area, TextureSet
+
+if sys.platform != "win32":
+    import resource
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -58,6 +62,7 @@ class Report(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     - `refused`, `faults`: Why nothing was drawn, and why what was drawn is void
     - `motion`: What moves as the camera does, in shares of the mean color and in Oklab lightness
     - `seconds`: Time that forming the surface, building the scene and drawing took
+    - `memory`: Most gigabytes held by the end of each of them, nothing on Windows
     """
 
     pictures: Mapping[str, tuple[int, int]] = {}
@@ -69,6 +74,7 @@ class Report(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     output_transform: str = ""
     settings: Mapping[str, str] = {}
     seconds: Mapping[str, float] = {}
+    memory: Mapping[str, float] = {}
 
 
 # --- [SURFACES]
@@ -147,6 +153,14 @@ class Mapped(Drawing, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def most_held(*, children: bool = False) -> float:
+    """Most gigabytes this process has held, or the largest of those it started. Windows tells neither."""
+    if sys.platform == "win32":
+        return 0.0
+    used = resource.getrusage(resource.RUSAGE_CHILDREN if children else resource.RUSAGE_SELF)
+    return used.ru_maxrss * (1 if sys.platform == "darwin" else 1024) / 1e9
 
 
 @cache

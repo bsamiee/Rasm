@@ -16,7 +16,7 @@ import numpy
 from rasm.datablocks.objects import create_object
 from rasm.mahak.rendering.bodies import Body, Box, CELLS, Extent, sheet, solid
 from rasm.mahak.rendering.cameras import Camera
-from rasm.mahak.rendering.drawings import Job, opened, Report
+from rasm.mahak.rendering.drawings import Job, most_held, opened, Report
 from rasm.mahak.rendering.lighting import lit, located
 from rasm.mahak.rendering.stages import NAMESPACE, square, staged, traced
 from rasm.mahak.rendering.surfaces import coded, formed, plotted, scanned, Surface, TEXELS
@@ -125,12 +125,13 @@ def divided(surface: Surface, body: Body, maps: MaterialMaps, heights: Plane, ca
 def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
     """Draws every lit picture of a window. Its parts share the whole relief, each shading at full resolution the area it sees."""
     first, scene = window.frames[0], staged(NAMESPACE)
-    spent, marks = defaultdict[str, float](float), [perf_counter()]
+    spent, memory, marks = defaultdict[str, float](float), dict[str, float](), [perf_counter()]
 
     def passed(step: str, /) -> None:
-        """Counts the seconds since the last step to this one."""
+        """Counts the seconds since the last step to this one, and the most memory up to here."""
         marks.append(perf_counter())
         spent[step] += marks[-1] - marks[-2]
+        memory[step] = most_held()
 
     split = not surface.tiled and math.prod(surface.shape) > TEXELS
     maps = surface.coarse(surface.samples) if split else surface.fine(surface.extent)[0]
@@ -202,6 +203,7 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
         settings={**{name.removeprefix("use_"): f"{scene.path_resolve(f'cycles.{name}')}" for name in stated}, "parts": f"{max(parts)}"},
         samples=dict(samples),
         seconds=dict(spent),
+        memory=memory,
     )
 
 
