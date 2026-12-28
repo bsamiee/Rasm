@@ -43,7 +43,7 @@ def spaced(source: Source, face: Face, /) -> Outcome[Source]:
             for lookup in source.lookups
             if (features := frozendict({tag: systems for tag, systems in lookup.features.items() if not isinstance(lookup, Adjustment) or tag not in kern}))
         )
-        pairs = _pairs(source, face, stem, blanks, width)
+        marked, bare = _pairs(source, face, stem, blanks, width)
         floor = face.proportions.clearance * source.upem
         widened = tuple(
             Context[ValueRecord | None](input=((blanks, ValueRecord(x_placement=otRound(grow / 2), x_advance=otRound(grow))), ((glyph.name.text,), None)))
@@ -54,7 +54,8 @@ def spaced(source: Source, face: Face, /) -> Outcome[Source]:
             spaced,
             lookups=(
                 *inherited,
-                *((Adjustment(features=kern, flags=LOOKUP_FLAG_IGNORE_MARKS, rules=pairs),) if pairs else ()),
+                *((Adjustment(features=kern, flags=LOOKUP_FLAG_IGNORE_MARKS, rules=marked),) if marked else ()),
+                *((Adjustment(features=kern, rules=bare),) if bare else ()),
                 *((ChainedAdjustment(features=kern, rules=widened),) if widened else ()),
             ),
         )
@@ -98,8 +99,12 @@ def _blanks(source: Source, face: Face, /) -> tuple[str, ...]:
     return tuple(sorted(name for name, glyph in source.named.items() if blank(glyph) and source.bounds(name) is None))
 
 
-def _pairs(source: Source, face: Face, stem: Box, blanks: tuple[str, ...], width: float, /) -> frozendict[tuple[str, ...], ValueRecord]:
-    """Kerning of each letter and ligature that joins nothing after it to the median gap after upright letters, kept the clearance off the next part's first two letters and the next word's first and tightened no further than the clearance between their vowels."""
+def _pairs(source: Source, face: Face, stem: Box, blanks: tuple[str, ...], width: float, /) -> tuple[frozendict[tuple[str, ...], ValueRecord], ...]:
+    """Kerning of each letter and ligature that joins nothing after it to the median gap after upright letters, kept the clearance off the next part's first two letters and the next word's first.
+
+    Returns:
+        The kerning tightened no further than the clearance between the letters' vowels, and the rest of the way for a letter no mark follows.
+    """
     proportions, script = face.proportions, face.script
     letters = tuple(
         drawn
@@ -132,14 +137,20 @@ def _pairs(source: Source, face: Face, stem: Box, blanks: tuple[str, ...], width
     gaps = (starts[0, ~left][:, None, above:] - ends[0, ~right][:, above:]).min(axis=2, initial=math.inf)
     facing = numpy.isfinite(gaps)
     short = measures.middle(tuple(gaps[facing & upright[~left, None]].tolist())) - gaps
-    eased = numpy.where(numpy.abs(short) > proportions.kern_tolerance * source.upem, numpy.maximum(short, numpy.minimum(carried, 0.0)), 0.0)
     before_space = numpy.ceil(clear.max(axis=1, initial=width) - width)
-    kerns = numpy.concatenate(
-        (numpy.where(facing, numpy.ceil(numpy.maximum(eased, numpy.maximum(clear, following))), 0.0), numpy.broadcast_to(before_space[:, None], (len(before_space), len(blanks)))), axis=1
+    even = numpy.where(numpy.abs(short) > proportions.kern_tolerance * source.upem, short, 0.0)
+    marked, bare = (
+        numpy.concatenate(
+            (numpy.where(facing, numpy.ceil(numpy.maximum(eased, numpy.maximum(clear, following))), 0.0), numpy.broadcast_to(before_space[:, None], (len(before_space), len(blanks)))), axis=1
+        )
+        for eased in (numpy.maximum(even, numpy.minimum(carried, 0.0)), even)
     )
     lasts = tuple(glyph.name.text for glyph in letters if not glyph.name.form.left)
     followers = (*(glyph.name.text for glyph in letters if not glyph.name.form.right), *blanks)
-    return frozendict({(lasts[row], followers[column]): ValueRecord(x_placement=value, x_advance=value) for row, column in numpy.argwhere(kerns).tolist() for value in (int(kerns[row, column]),)})
+    return tuple(
+        frozendict({(lasts[row], followers[column]): ValueRecord(x_placement=value, x_advance=value) for row, column in numpy.argwhere(kerns).tolist() for value in (int(kerns[row, column]),)})
+        for kerns in (marked, bare - marked)
+    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -20,7 +20,7 @@ from rasm.fonts.opentype import FontInfo, OpenTypeFont, VerticalMetrics
 from rasm.fonts.sources.lookups import Lookup
 from rasm.fonts.sources.names import Form, GlyphName
 from rasm.fonts.sources.outlines import Box, Outline
-lazy from rasm.fonts.scripts.joining import listed
+lazy from rasm.fonts.scripts.joining import cursive
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -115,7 +115,7 @@ class Glyph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return Role.DIGIT
             case 1, _, "Co":
                 return Role.ORNAMENT
-            case 1, _, "Lo" | "Lm" if listed(head):
+            case 1, _, "Lo" | "Lm" if cursive(head):
                 return Role.LETTER
             case 1, _, _:
                 return Role.SIGN

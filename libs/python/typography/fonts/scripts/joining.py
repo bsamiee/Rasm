@@ -6,6 +6,8 @@ from importlib import resources
 lazy import csv
 lazy import unicodedata
 
+lazy from fontTools.unicodedata import script
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -36,9 +38,14 @@ def _table() -> frozendict[int, tuple[str, str]]:
     return frozendict({int(code, 16): (joining, group) for code, _, joining, group in rows})
 
 
-def listed(code: int, /) -> bool:
-    """Whether Unicode lists a character's joining behavior, as it does for every letter of a cursive script and for no other letter."""
-    return code in _table()
+@cache
+def _cursive() -> frozenset[str]:
+    return frozenset(script(chr(code)) for code, (joining, _) in _table().items() if joining == JoiningType.DUAL) - {"Zyyy", "Zinh"}
+
+
+def cursive(code: int, /) -> bool:
+    """Whether a character's joining behavior is listed or its script joins, as the small letters of Quranic text do not join and go unlisted."""
+    return code in _table() or script(chr(code)) in _cursive()
 
 
 def joining_group(code: int, /) -> str | None:

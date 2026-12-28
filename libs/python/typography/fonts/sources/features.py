@@ -21,7 +21,7 @@ lazy from rasm.fonts.sources.lookups import Adjustment, ChainedAdjustment, Chain
 
 
 class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):
-    """ufo2ft feature writer placing a source's positioning after the attachments ufo2ft writes from its anchors."""
+    """ufo2ft feature writer placing a source's positioning after the marks ufo2ft attaches to letters and before the ones it attaches to marks."""
 
     source: Source
     tableTag: ClassVar[str] = "GPOS"  # ruff: ignore[mixed-case-variable-in-class-scope]
@@ -37,7 +37,7 @@ class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):
         return str(fea)
 
     def write(self, font: Font, feaFile: ast.FeatureFile, compiler: FeatureCompiler | None = None) -> bool:  # ruff: ignore[non-lowercase-parameter-name]
-        """Constructs native attachments before custom positioning under the file's language systems, then stores complete executable feature text on its UFO."""
+        """Constructs native attachments before custom positioning under the file's language systems, marks set on marks last, as a shaper can leave them where a mark moved later stood, then stores complete executable feature text on its UFO."""
         before = frozenset(feaFile.statements)
         CursFeatureWriter(mode=self.mode).write(font, feaFile, compiler=compiler)
         MarkFeatureWriter(mode=self.mode).write(font, feaFile, compiler=compiler)
@@ -49,15 +49,21 @@ class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):
         }
         positioning = tuple(_statements(self.source, (Adjustment, ChainedAdjustment), systems, inherited))
         combined = {block.name for block in positioning if isinstance(block, ast.FeatureBlock)}
-        feaFile.statements = [
-            *(
-                tuple(lookup for lookup in block.statements if isinstance(lookup, ast.LookupBlock))
-                if isinstance(block, ast.FeatureBlock) and block not in before and block.name in combined
-                else (block,)
+        stacks = tuple(block for block in feaFile.statements if isinstance(block, ast.FeatureBlock) and block not in before and block.name == "mkmk")
+
+        def attached(blocks: Iterable[ast.Statement], /) -> Iterator[ast.Statement]:
+            """Attachments ufo2ft wrote, the lookups alone of a feature declared again beside the source's own."""
+            return (
+                *((held for held in block.statements if isinstance(held, ast.LookupBlock)) if isinstance(block, ast.FeatureBlock) and block not in before and block.name in combined else (block,))
+                for block in blocks
             )
-            for block in feaFile.statements
+
+        feaFile.statements = [
+            *attached(block for block in feaFile.statements if block not in stacks),
+            *(block for block in positioning if isinstance(block, ast.LookupBlock)),
+            *attached(stacks),
+            *(block for block in positioning if not isinstance(block, ast.LookupBlock)),
         ]
-        feaFile.statements.extend(positioning)
         classified = GdefFeatureWriter().write(font, feaFile, compiler=compiler)
         font.features.text = feaFile.asFea()
         return classified or len(feaFile.statements) > len(before)
@@ -152,12 +158,16 @@ def _chained[L: (Substitution, Adjustment)](
 
 def _packed[L: (Substitution, Adjustment)](slots: tuple[L, ...], applied: L, /) -> tuple[L, ...]:
     """Adds a change to the first lookup that differs from it in its rules alone and agrees on its glyphs, or as a lookup of its own."""
-    blank = copy.replace(applied, rules=frozendict())
+    blank = msgspec.structs.replace(applied, rules=frozendict())
     at = next(
-        (index for index, held in enumerate(slots) if copy.replace(held, rules=frozendict()) == blank and all(held.rules.get(glyphs, change) == change for glyphs, change in applied.rules.items())),
+        (
+            index
+            for index, held in enumerate(slots)
+            if msgspec.structs.replace(held, rules=frozendict()) == blank and all(held.rules.get(glyphs, change) == change for glyphs, change in applied.rules.items())
+        ),
         len(slots),
     )
-    return (*slots[:at], copy.replace(slots[at], rules=slots[at].rules | applied.rules) if at < len(slots) else applied, *slots[at + 1 :])
+    return (*slots[:at], msgspec.structs.replace(slots[at], rules=slots[at].rules | applied.rules) if at < len(slots) else applied, *slots[at + 1 :])
 
 
 def _splits[A](rules: Iterable[Context[A]], /) -> Iterator[bool]:
