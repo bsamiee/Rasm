@@ -101,11 +101,17 @@ internal sealed class WidgetHistory {
     private readonly Atom<Timeline> _timeline = Atom(new Timeline(default, default, default));
 
     internal IO<Unit> Watch(RhinoDoc document) {
-        IO<Unit> recorded = UndoRecords.Read(document).Bind(records => Change(held => held with { Undoable = records.Undoable }));
+        IO<Unit> recorded = from records in UndoRecords.Read(document)
+                            let standing = toHashSet((records.Undoable + records.Redoable).Map(static entry => entry.SerialNumber)
+                                + records.Open.Map(static open => open.SerialNumber).ToSeq())
+                            from changed in Change(held => held with {
+                                Undoable = records.Undoable,
+                                Before = held.Before.Filter((serial, _) => standing.Contains(serial)),
+                            })
+                            select changed;
         return recorded >> DocumentEvents.UndoRedone.In(document).Within(raised => raised.Change switch {
-            { IsEndRecording: true } or { IsEndUndo: true } or { IsEndRedo: true } => recorded,
+            { IsEndRecording: true } or { IsEndUndo: true } or { IsEndRedo: true } or { IsPurgeRecord: true } => recorded,
             { IsBeginRecording: true } begun => Change(held => held with { Before = held.Before.AddOrUpdate(begun.UndoSerialNumber, held.Current) }),
-            { IsPurgeRecord: true } purged => Change(held => held with { Before = held.Before.Remove(purged.UndoSerialNumber) }) >> recorded,
             _ => unitIO,
         });
 
