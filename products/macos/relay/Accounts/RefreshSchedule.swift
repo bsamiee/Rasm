@@ -32,8 +32,6 @@ nonisolated struct RefreshSchedule: Sendable {
 
     mutating func endRead(at now: Date) { readAt = now }
 
-    func usageSpacing(at now: Date) -> Duration { menu.isVisible ? .seconds(60) : spacing(at: now) }
-
     func next(resets: [Date], retryAt: Date? = nil, changes: [Date], now: Date) -> (wait: Duration, reads: Bool)? {
         func wait(for dates: [Date]) -> Duration? { dates.lazy.filter { $0 > now }.min().map { .seconds($0.timeIntervalSince(now) + 1) } }
         let spacing = spacing(at: now)
@@ -44,7 +42,7 @@ nonisolated struct RefreshSchedule: Sendable {
         return turns.compactMap(\.self).filter { !$0.reads || canRefresh }.min { lhs, rhs in lhs.wait < rhs.wait }
     }
 
-    private func spacing(at now: Date) -> Duration {
+    func spacing(at now: Date) -> Duration {
         switch (menu.isVisible, conditions.savesEnergy ? nil : menu.openedAt.map(now.timeIntervalSince)) {
         case (true, _): Self.spacing.active
         case (false, (..<(15 * 60))?): .seconds(5 * 60)
