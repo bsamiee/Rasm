@@ -392,7 +392,7 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
             const auto& [at, held] = row;
             const auto& [view, placed] = held;
             const auto& scope = placed.scope;
-            const auto role = [&](imaging_measurement_role first) { return imaging_scope_role(static_cast<std::uint32_t>(at), first); };
+            const auto role = [&](imaging_measurement_role base) { return imaging_scope_role(static_cast<std::uint32_t>(at), base); };
             drawn(plan, tallies, view, placed, as_role(role(imaging_measurement_role_drawing), plane(scheduling_format_rgba16_float, view.width, view.height)));
             plan.add({.function = "imaging_scope_tallies", .grid = {scope.columns, scope.rows, 1U}, .cut = scheduling_axis_flags_all},
                 {texture(0U, plan.result(role(imaging_measurement_role_counts), numbers(scope.columns, scope.rows)), scheduling_access_written),
