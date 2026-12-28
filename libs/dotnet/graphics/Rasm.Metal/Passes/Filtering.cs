@@ -388,30 +388,20 @@ internal static class Filtering {
            select responded;
 
     internal static IO<MPSImage> Structure(Target target, double smoothing, Seq<(Structure_source Kind, Picture Picture)> guides = default) {
-        const float Faint = 0.01f;
-        (int width, int height) = (target.Extent.Width, target.Extent.Height);
-        int levels = 32 - BitOperations.LeadingZeroCount((uint)(int.Max(width, height) - 1));
-        return from pictures in guides.MapM(guide => target.Scope.Image(guide.Picture).Map(picture => (guide.Kind, Picture: picture))).As()
-               from structure in (pictures.IsEmpty ? Seq((Kind: Structure_source.picture, Picture: target.Source)) : pictures).Rev()
-                   .FoldM(Option<MPSImage>.None, (under, guide) => Followed(under, guide)).As()
-               select structure.IfNone(target.Source);
+        return from strokes in Read(Structure_source.vectors)
+               from positions in Read(Structure_source.positions)
+               from pictures in Read(Structure_source.picture)
+               from told in IO.lift(Fault.Unless(strokes.Count <= 1 && positions.Count <= 1 && pictures.Count <= 2, ImagingReason.Unsupported, guides.Map(static guide => guide.Kind)))
+               from form in target.Scratch
+               from measured in target.Scope.Record(nameof(Planners.imaging_structure_plan), _ => new imaging_structure { deviation = (float)smoothing, faint = 0.01f }, target.Extent,
+                   ((uint)imaging_structure_role.form, form), [
+                       ((uint)imaging_structure_role.strokes, strokes.Head), ((uint)imaging_structure_role.positions, positions.Head),
+                       ((uint)imaging_structure_role.normals, pictures.Count is 2 ? pictures.Head : None),
+                       ((uint)imaging_structure_role.picture, guides.IsEmpty ? Some(target.Source) : pictures.Last),
+                   ])
+               select (MPSImage)form;
 
-        IO<Option<MPSImage>> Followed(Option<MPSImage> under, (Structure_source Kind, MPSImage Picture) guide)
-            => from tensor in target.Scratch
-               from measured in target.Scope.Dispatch(
-                   new KernelRecord(ShaderFunction.ImagingStructureTensor) with { Constants = [((int)MediaTypes.structure_constant_source, (uint)guide.Kind)] }, tensor, [Some(guide.Picture)])
-               from gathered in toSeq(Range(1, levels)).FoldM(Seq((MPSImage)tensor), (held, level) => Leveled(ShaderFunction.ImagingStructureGather, level, [Some(held[level - 1])]).Map(held.Add)).As()
-               from spread in toSeq(Range(0, levels + 1)).Rev().FoldM(Option<MPSImage>.None, (above, level) =>
-                   Leveled(ShaderFunction.ImagingStructureSpread, level, [Some(gathered[level]), above, None, level == 0 ? under : None]).Map(Some)).As()
-               select spread;
-
-        IO<MPSImage> Leveled(ShaderFunction function, int level, Seq<Option<MPSImage>> read)
-            => from size in IO.lift(PixelExtent.Validated((width + (1 << level) - 1) >> level, (height + (1 << level) - 1) >> level))
-               from image in target.Scope.Scratch(size)
-               from written in target.Scope.Dispatch(KernelRecord.Of(new Imaging_structure_level {
-                   structure = new Imaging_structure { deviation = (float)smoothing, faint = Faint }, level = (uint)level, width = (uint)width, height = (uint)height,
-               }).Called(function), image, read)
-               select (MPSImage)image;
+        IO<Seq<MPSImage>> Read(Structure_source kind) => guides.Filter(guide => guide.Kind == kind).MapM(guide => target.Scope.Image(guide.Picture)).As();
     }
 
     private static IO<Unit> Inked(Target target, ImageFilter.CoherentLines lines) {
