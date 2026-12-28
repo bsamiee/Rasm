@@ -208,6 +208,21 @@ auto specimens() {
                 0x1p-11F,
                 {},
                 "material_sawing/quarter"),
+            observe(
+                @{@"stage" : @"material_culm",
+                    @"base" : @"weathered",
+                    @"splitting" : @1,
+                    @"nodes" : @{@"base" : @"branching", @"spacing" : @0.05}},
+                0x1p-8F,
+                {},
+                "material_poles/fence"),
+            observe(
+                @{@"stage" : @"material_lashing",
+                    @"base" : @"crossed_twine",
+                    @"spacing" : @0.04},
+                0x1p-10F,
+                {},
+                "material_poles/fence"),
             observe(@{@"stage" : @"material_timber", @"base" : @"oak", @"profile" : @"concave"}, 0x1p-13F)
     };
 }

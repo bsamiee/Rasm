@@ -9,7 +9,7 @@
         "formed": [
             { "stage": "material_units", "base": "plank_floor", "size": [1.8, 0.0196] },
             { "stage": "material_sawing", "base": "strip" },
-            { "stage": "material_culm", "base": "carbonized", "ground": [0.66, 0.35, 0.13], "strand": [0.36, 0.15, 0.045], "node": [0.32, 0.135, 0.045] },
+            { "stage": "material_culm", "base": "carbonized", "ground": [0.66, 0.35, 0.13], "strand": [0.36, 0.15, 0.045], "nodes": { "color": [0.32, 0.135, 0.045] } },
             { "stage": "material_coating", "base": "varnish" }
         ]
     },
