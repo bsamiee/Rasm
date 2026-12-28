@@ -79,42 +79,6 @@ public sealed record Planting(Plane Ground, LengthUnit Units, params Seq<(Point3
                    .Bind(rim => Calls.Many(() => Brep.CreatePlanarBreps(rim, tolerances.Absolute))).Bracket()))
            select new Shapes<Brep>(cards.Flatten().Strict()) { Sources = cards.Zip(lines, static (faces, line) => faces.Map(_ => Seq(line.Index))).Flatten().Strict() };
 
-    [Description("One mesh of tapered branches per specimen. Growth takes height, crown and stem diameters, clear stem and specimen number. Stations are in meters, Z up, parents counted from one")]
-    public IO<Shapes<Mesh>> Trees(int sides, Func<UnitsNet.Length, UnitsNet.Length, UnitsNet.Length, UnitsNet.Length, int, Fin<Seq<(System.Numerics.Vector3 Position, float Radius, uint Parent)>>> grow)
-        => from divided in IO.lift(Fault.Unless(sides >= 3, RhinoReason.OutOfRange, sides))
-           let scale = Quantities.As(UnitsNet.Length.FromMeters(1), Units)
-           let ring = toSeq(Enumerable.Range(0, sides)).Map(side => double.SinCosPi(2d * side / sides)).Strict()
-           from trees in Scopes.Transfer(Specimens.Map((row, index) =>
-             IO.lift(() => grow(row.Plant.Height, row.Plant.Crown, row.Plant.Stem, row.Plant.ClearStem, index))
-                 .Bind(stations => Branches(row.At, scale, ring, stations))))
-           select Shapes<Mesh>.Corresponding(trees);
-
-    private IO<Mesh> Branches(Point3d foot, double scale, Seq<(double SinPi, double CosPi)> ring, Seq<(System.Numerics.Vector3 Position, float Radius, uint Parent)> stations) {
-        Seq<(Point3d At, double Radius, uint Parent)> places = stations.Map(station =>
-            (foot + scale * (station.Position.X * Ground.XAxis + station.Position.Y * Ground.YAxis + station.Position.Z * Ground.ZAxis),
-              scale * station.Radius, station.Parent)).Strict();
-        return IO.lift(Calls.Each(places.Filter(static end => end.Parent > 0u), (end, index) =>
-                 from start in places.At((int)(end.Parent - 1u)).ToFin(Fault.Of(RhinoReason.Missing, end.Parent, index))
-                 let plane = new Plane(start.At, end.At - start.At)
-                 from axis in Fault.Unless(plane.IsValid, RhinoReason.Invalid, end.At, index)
-                 select (Plane: plane, Start: start.Radius, end.At, end.Radius)))
-            .Bind(limbs => Scopes.Transfer(static () => new Mesh(), shape => Calls.Of(() => {
-                shape.Vertices.UseDoublePrecisionVertices = true;
-                shape.Vertices.AddVertices(limbs.Bind(limb => ring.Bind(turn => {
-                    Vector3d radial = turn.CosPi * limb.Plane.XAxis + turn.SinPi * limb.Plane.YAxis;
-                    return Seq(limb.Plane.Origin + limb.Start * radial, limb.At + limb.Radius * radial);
-                })));
-                _ = shape.Faces.AddFaces(from branch in Enumerable.Range(0, limbs.Count)
-                                         from side in Enumerable.Range(0, ring.Count)
-                                         let first = 2 * branch * ring.Count
-                                         let here = first + 2 * side
-                                         let next = first + 2 * ((side + 1) % ring.Count)
-                                         select new MeshFace(here, next, next + 1, here + 1));
-                _ = shape.Normals.ComputeNormals();
-                return shape;
-            })));
-    }
-
     // --- [SCATTER]
 
     [Description("Density gives the share to keep at a model point. Each site fits a crown of twice its radius. Neighbours in the Delaunay triangulation take different kinds")]
