@@ -22,6 +22,8 @@ public sealed record FilmPoint(float Across, float Along) {
 
 public sealed partial record FilmMarks {
     [Description("Points a mark of the shape Path runs through")] public Seq<FilmPoint> Points { get; init; }
+
+    [Description("The same marks so many times as often")] public FilmMarks Times(float share) => this with { Density = share * Density };
 }
 
 public sealed partial record FilmStop {
@@ -56,11 +58,11 @@ public sealed record FilmWear : INamedValues<FilmWear> {
     public static FilmWear Default { get; } = new() { Gate = FilmGate.Projector, Marks = [FilmMarks.Dust, FilmMarks.Lint, FilmMarks.Scratches, FilmMarks.Abrasion] };
     public static FilmWear Vintage { get; } = Default with { Damage = FilmDamage.Aged };
     public static FilmWear GateHair { get; } = Default with { Marks = [FilmMarks.Dust, FilmMarks.GateHair] };
-    public static FilmWear Dusty { get; } = new() { Marks = [FilmMarks.Dust with { Density = 42f }, FilmMarks.Lint with { Density = 2.1f }] };
+    public static FilmWear Dusty { get; } = new() { Marks = [FilmMarks.Dust.Times(2.8f), FilmMarks.Lint.Times(6f)] };
     public static FilmWear Damaged { get; } = Default with {
         Damage = FilmDamage.Aged with { FadingCyan = 0.4f, FadingMagenta = 0.1f, FadingYellow = 0.25f, Unevenness = 0.05f },
         Marks = [
-            FilmMarks.Dust with { Density = 30f }, FilmMarks.Lint with { Density = 1.4f }, FilmMarks.Scratches with { Density = 0.54f }, FilmMarks.RunningScratch, FilmMarks.Abrasion,
+            FilmMarks.Dust.Times(2f), FilmMarks.Lint.Times(4f), FilmMarks.Scratches.Times(6f), FilmMarks.RunningScratch, FilmMarks.Abrasion,
             FilmMarks.Cinch, FilmMarks.Chips, FilmMarks.Mold, FilmMarks.Water,
         ],
     };
