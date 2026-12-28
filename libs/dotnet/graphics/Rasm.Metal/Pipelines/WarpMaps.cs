@@ -41,7 +41,7 @@ internal static class WarpMaps {
     [Description("Draws an image a pass holds through a warp into another")]
     internal static IO<Unit> Drawn(CommandScope scope, MPSImage source, MPSImage destination, Warp warp)
         => from moved in IO.lift(from held in TextureLease.Lent(source.Texture)
-                                 from extent in PixelExtent.Validated((int)destination.Width, (int)destination.Height)
+                                 from extent in destination.Dimensions
                                  from picture in Moved(Picture.Of(held, new PixelContent.Values()), warp, extent: Some(extent))
                                  select picture)
            from drawn in scope.Drawn(moved, destination)

@@ -19,6 +19,7 @@ using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Passes;
 
@@ -110,9 +111,9 @@ internal static class PictureOperations {
                 radius = (float)extremum.Radius,
                 shape = extremum.Shape.Map(row: imaging_extremum_shape.row, column: imaging_extremum_shape.column, square: imaging_extremum_shape.square, octagon: imaging_extremum_shape.octagon),
             }, imaging_extremum_role.extreme, [(imaging_extremum_role.picture, input)]),
-            ImageFilter.Dilate dilate => PixelFrame.Row([.. dilate.Probe.Select(Vector4.CreateScalar)], new PixelContent.Values(), dilate.Width).Map(heights => PlannedOperation.Of(nameof(Planners.imaging_extremum_plan),
+            ImageFilter.Dilate dilate => Picture.Table([.. dilate.Probe.Select(Vector4.CreateScalar)], dilate.Width).Map(heights => PlannedOperation.Of(nameof(Planners.imaging_extremum_plan),
                 new imaging_extremum { radius = 1f, shape = imaging_extremum_shape.table, columns = (uint)dilate.Width, rows = (uint)dilate.Height }, imaging_extremum_role.extreme,
-                [(imaging_extremum_role.picture, input), (imaging_extremum_role.table, Picture.Of(heights))])),
+                [(imaging_extremum_role.picture, input), (imaging_extremum_role.table, heights)])),
             ImageFilter.NoiseReduction noise => Restoration.Stated(noise, input, size),
             ImageFilter.Defects defects => Restoration.Stated(defects, input, size),
             ImageFilter.Repair repair => Restoration.Stated(repair, input, size),
@@ -284,7 +285,7 @@ internal static class PictureOperations {
 
     private static Fin<PlannedOperation> Found(
         imaging_sky_role written, imaging_sky asked, Picture input, Seq<(imaging_sky_role Role, PlannedSource Source)> beside, Func<Picture, Fin<IMTLTexture>> textures)
-        => textures(input).Bind(static scene => PixelExtent.Validated((int)scene.Width, (int)scene.Height))
+        => textures(input).Bind(static scene => scene.Dimensions)
             .Map(size => PlannedOperation.Of(nameof(Planners.imaging_sky_plan), asked, written, [(imaging_sky_role.picture, input), .. beside]) with { Size = size });
 }
 

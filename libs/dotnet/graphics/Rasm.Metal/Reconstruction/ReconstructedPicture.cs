@@ -14,6 +14,8 @@ using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
+using Rasm.Traversals;
 
 namespace Rasm.Metal.Reconstruction;
 

@@ -11,6 +11,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
+using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Pipelines;
 

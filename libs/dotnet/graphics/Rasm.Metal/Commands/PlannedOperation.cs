@@ -11,6 +11,7 @@ using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Pictures;
 
 namespace Rasm.Metal.Commands;
 

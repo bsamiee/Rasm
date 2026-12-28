@@ -11,6 +11,7 @@ using Rasm.Imaging.Video;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.Storage.Digests;
 
 namespace Rasm.Metal.Passes;
@@ -50,7 +51,7 @@ internal static class Streams {
 
     internal static Fin<PlannedOperation> Stated(StreamFrame frame, PixelExtent extent, Func<Picture, Fin<IMTLTexture>> textures, Option<double> elapsed = default) {
         double interval = elapsed.IfNone(() => Interval(frame));
-        Option<PixelExtent> given = textures(frame.Picture).Bind(static held => PixelExtent.Validated((int)held.Width, (int)held.Height)).ToOption();
+        Option<PixelExtent> given = textures(frame.Picture).Bind(static held => held.Dimensions).ToOption();
         return frame switch {
             CodedFrame coded => Videos.Stated(coded, interval),
             PlayedFrame played => Videos.Stated(played, given.IfNone(extent), interval),

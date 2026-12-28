@@ -16,6 +16,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Metal.Pictures;
 using Rasm.Storage.Digests;
+using Rasm.Traversals;
 
 namespace Rasm.Metal.Textures;
 

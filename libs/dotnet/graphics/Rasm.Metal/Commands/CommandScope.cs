@@ -106,7 +106,7 @@ internal sealed class CommandScope {
 
     internal IO<MPSImage> Wrap(IMTLTexture texture)
         => IO.lift(() => Fault.Unless(texture.PixelFormat is not MTLPixelFormat.R32Uint, ImagingReason.Unsupported, texture.PixelFormat)
-            .Bind(_ => PixelExtent.Validated((int)texture.Width, (int)texture.Height)).Bind(TexturePool.Bounded).Map(_ => Owned(new MPSImage(texture, texture.PixelFormat switch {
+            .Bind(_ => texture.Dimensions).Bind(TexturePool.Bounded).Map(_ => Owned(new MPSImage(texture, texture.PixelFormat switch {
                 MTLPixelFormat.R32Float or MTLPixelFormat.R16Float => 1u,
                 MTLPixelFormat.RG32Float or MTLPixelFormat.RG16Float => 2u,
                 _ => 4 * texture.ArrayLength,
@@ -335,7 +335,7 @@ internal sealed class CommandScope {
     internal IO<PixelExtent> Extent(Picture picture) => Texture(picture).Bind(static texture => Sized(Some(texture)));
 
     private static IO<PixelExtent> Sized(Option<IMTLTexture> texture)
-        => IO.lift(texture.ToFin(Fault.Of(MetalReason.Missing, nameof(PixelExtent))).Bind(static read => PixelExtent.Validated((int)read.Width, (int)read.Height)));
+        => IO.lift(texture.ToFin(Fault.Of(MetalReason.Missing, nameof(PixelExtent))).Bind(static read => read.Dimensions));
 
     // --- [RUNS]
 

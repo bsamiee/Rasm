@@ -6,6 +6,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Passes;
 
@@ -44,7 +45,7 @@ internal static class ColorMatching {
     private static unsafe Fin<PlannedOperation> Stated(
         Matching.Lattice fit, imaging_match_region[] regions, Imaging_color_move[] anchors, Picture source, Func<Picture, Fin<IMTLTexture>> textures, imaging_match_role written,
         Seq<(imaging_match_role Role, PlannedSource Source)> read)
-        => textures(source).Bind(static scene => PixelExtent.Validated((int)scene.Width, (int)scene.Height)).Map(size => PlannedOperation.Of(nameof(Planners.imaging_match_plan), pins => new imaging_match {
+        => textures(source).Bind(static scene => scene.Dimensions).Map(size => PlannedOperation.Of(nameof(Planners.imaging_match_plan), pins => new imaging_match {
             fit = new imaging_match_fit {
                 rounds = (uint)fit.Rounds, side = (uint)Matching.Lattice.Extent.Height, smoothing = (uint)fit.Smoothing, seed = fit.Seed,
                 adaptation = fit.Adaptation, span = fit.Span, clipping = fit.Clipping, peak = fit.Peak,

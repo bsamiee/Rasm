@@ -48,7 +48,7 @@ internal static class Restoration {
     private static Option<NoiseProfile> Known(ImageFilter.NoiseReduction filter) => filter.Profile.Filter(static held => !held.Sizes.IsEmpty);
 
     internal static Fin<PlannedOperation> Stated(ImageFilter.NoiseReduction filter, Picture input, PixelExtent size)
-        => Known(filter).Traverse(static held => PixelFrame.Row([new Vector4(held.Shot, held.Read, 0f, 1f), .. held.Sizes.Map(static size => new Vector4(size.Light, size.Color, 0f, 1f))], new PixelContent.Values()).Map(Picture.Of)).As()
+        => Known(filter).Traverse(static held => Picture.Table([new Vector4(held.Shot, held.Read, 0f, 1f), .. held.Sizes.Map(static size => new Vector4(size.Light, size.Color, 0f, 1f))])).As()
             .Map(profile => PlannedOperation.Of(nameof(Planners.imaging_noise_plan), Settings(filter), imaging_noise_role.quiet, [(imaging_noise_role.picture, input), (imaging_noise_role.profile, profile)]) with { Size = size.Fitted(s_widest) });
 
     [Description("The noise of a picture, its strength and then its power at each size of grain")]
@@ -124,7 +124,7 @@ internal static class Restoration {
                 Picture.Generated generated => generated.Extent,
                 Picture.Image { Source: PixelSource.Frame { Data.Extent: var extent } } => extent,
                 Picture.Point point => Taps(point.Input),
-                _ => textures(drawn).Bind(static texture => PixelExtent.Validated((int)texture.Width, (int)texture.Height)),
+                _ => textures(drawn).Bind(static texture => texture.Dimensions),
             };
     }
 }

@@ -75,7 +75,7 @@ public sealed class TextureLease : IGpuResource, IDisposable {
     [Description("Lease of a texture its caller owns, which no pool takes back. Kernels take one of two or three dimensions, in any format their shader reads. What the texture stands in can go along, and is disposed of once nothing uses the texture any more")]
     public static TextureLease Lent(IMTLTexture texture, Option<UInt128> digest = default, IDisposable? owner = null)
         => new(new ResourceHold<IMTLTexture>(texture, owner is null ? null : (_, _) => fun(owner.Dispose)()),
-            new TextureShape(PixelExtent.Validated((int)texture.Width, (int)texture.Height).ThrowIfFail(), texture.PixelFormat, texture.Usage), digest);
+            new TextureShape(texture.Dimensions.ThrowIfFail(), texture.PixelFormat, texture.Usage), digest);
 
     public Option<TextureLease> Retain() => _hold.Retained().Map(hold => new TextureLease(hold, Shape, Digest));
 
