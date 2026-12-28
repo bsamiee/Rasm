@@ -70,21 +70,27 @@ struct Operation {
 
 // --- [EXECUTION]
 
+struct Recording {
+    std::vector<Step> steps;
+    std::shared_ptr<const void> retained;
+};
+
 class Executor {
 public:
     explicit Executor(std::shared_ptr<Queue> queue, std::uint64_t prepared_limit = 0U);
 
     auto queue() const -> Queue& { return *queue_; }
 
+    auto steps(std::span<const Operation> operations) const -> std::expected<Recording, Failure>;
     auto prepare(std::span<const Operation> operations) const -> std::expected<double, Failure>;
     auto run(std::span<const Operation> operations, const Submission& submission = {}) const -> std::expected<void, Failure>;
-    auto run(std::span<const Operation> operations, Schedule& schedule) const -> std::expected<std::shared_ptr<const void>, Failure>;
     auto record(std::span<const Operation> operations, scheduling_commands& commands, id<NSObject> _Nullable __strong& retained) const -> std::expected<void, Failure>;
 
 private:
     class Cache;
     class Lowering;
 
+    auto recorded(std::span<const Operation> operations, bool marked) const -> std::expected<Recording, Failure>;
     auto lowered(std::span<const Operation> operations, bool ahead) const -> std::expected<std::shared_ptr<Lowering>, Failure>;
 
     std::shared_ptr<Queue> queue_;
