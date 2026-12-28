@@ -157,15 +157,12 @@ typedef enum material_grain_color : uint32_t {
 } material_grain_color;
 
 typedef struct material_particle_kind {
-    material_constituent body MEANING("Substance of the particle");
+    material_constituent body MEANING("Substance of the particle, light passing through half its width where the substance lets it");
     material_constituent figure MEANING("Substance of the clouds and veins inside it");
     float rise PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Height it stands above the binder worn with it, below 0 for a soft one") USUAL(-0.001F, 0.001F);
     material_grain_color coloring MEANING("Where the color of its body comes from. Its figure keeps its own");
     packed_float3 pale TINT("Color of its palest grain over that of the host, where it takes that");
     packed_float3 dark TINT("Color of its darkest grain over that of the host");
-    packed_float3 clear COLOR("Color light keeps over the depth");
-    float clarity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light that passes through");
-    float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance over which passing light takes that color") USUAL(0.002F, 0.05F);
     float variety PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of tone between particles") USUAL(0.05F, 0.5F);
     float roughness_variety PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of roughness between particles, as one takes a polish its neighbor does not")
         USUAL(0.0F, 0.6F);
@@ -175,11 +172,8 @@ typedef struct material_particle_kind {
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between clouds and between veins, 0 for a particle of one tone") USUAL(0.002F, 0.05F);
     float stretch PARAMETER(parameter_unit_one, 1.0F, 40.0F, "Length of the figure along the particle over its width") USUAL(1.0F, 6.0F);
     float nacre PARAMETER(parameter_unit_micrometer, 0.0F, 2.0F, "Mean thickness of the plates that color its reflection, 0 for none") USUAL(0.3F, 0.6F);
-    float abrasion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the binder's wear depth removed from this mineral under the same traffic") USUAL(0.05F, 0.75F);
 #ifdef __METAL_VERSION__
-    auto surface() const -> metal_surface_properties;
-
-    auto lying(const float3 host, const float place) const -> material_particle_kind;
+    auto lying(const float3 host, const float place) const -> material_constituent;
 #endif
 } material_particle_kind;
 
@@ -334,7 +328,6 @@ struct Particle_finish {
 struct Particle_mineral {
     metal_surface_properties surface;
     Dual<2> relief;
-    Dual<2> abrasion;
     Dual<2> hardness MEANING("Mohs over 10, 0 where its substance states none");
 };
 
@@ -1314,25 +1307,9 @@ inline auto Aggregate_sample::textured(const material_roughness& face) const -> 
     return share.value > 0.0F && face.active() ? face.fields(stock, element, 0.0F, origin)[0] * face.amplitude : Dual<2>();
 }
 
-[[gnu::always_inline]] static inline auto mixed(const material_particle_kind& first, const material_particle_kind& second, const float share) -> material_particle_kind {
-    const float clarity = metal::mix(first.clarity, second.clarity, share);
-    const float through = safe_div(share * second.clarity, clarity);
-    return {
-        .body = mixed(first.body, second.body, share),
-        .clear = metal::mix(float3(first.clear), float3(second.clear), through),
-        .clarity = clarity,
-        .depth = metal::mix(first.depth, second.depth, through)
-    };
-}
-
-[[gnu::always_inline]] inline auto material_particle_kind::surface() const -> metal_surface_properties {
-    return with<&metal_surface_properties::transmission, &metal_surface_properties::scattering, &metal_surface_properties::transmission_depth>(
-        body.surface(), float4(float3(clear), clarity), float4(0.0F), depth);
-}
-
-[[gnu::always_inline]] inline auto material_particle_kind::lying(const float3 host, const float place) const -> material_particle_kind {
+inline auto material_particle_kind::lying(const float3 host, const float place) const -> material_constituent {
     const auto colored = [&] { return with<&material_constituent::color>(body, packed_float3(tinted(host, metal::mix(float3(dark), float3(pale), place)))); };
-    return coloring == material_grain_color_host ? with<&material_particle_kind::body>(*this, colored()) : *this;
+    return coloring == material_grain_color_host ? colored() : body;
 }
 
 inline auto material_aggregate::hardness(const float matrix) const -> float {
@@ -1372,7 +1349,6 @@ inline auto material_aggregate::mineral(const uint element, const float halvings
     const float4 draw = unit_draws(words);
     const float4 own = unit_draws(pcg(words));
     const float2 standard = normal_quantile(own.xy);
-    const material_constituent lying = stone.lying(host, own.z).body;
     const auto figured = [&] {
         const float3 frequency = 1.0F / (stone.pitch * float3(metal::max(stone.stretch, 1.0F), 1.0F, 1.0F));
         const auto field = pattern.fields(found.stock * frequency, words.y, 0.0F, found.origin * frequency);
@@ -1381,25 +1357,22 @@ inline auto material_aggregate::mineral(const uint element, const float halvings
         return max(saturate(2.0F * stone.clouding * draw.z + metal::sqrt(stone.clouding * (1.0F - stone.clouding)) * field[1]), vein);
     };
     const Dual<2> share = stone.pitch > 0.0F ? figured() : Dual<2>();
-    const auto drawn = with<&material_particle_kind::body>(stone, share.value > 0.0F ? mixed<Mixing::intimate>(lying, stone.figure, share.value) : lying);
-    const auto plain = drawn.surface();
+    const material_constituent drawn = mixed<Mixing::intimate>(stone.lying(host, own.z), stone.figure, share.value);
+    const auto plain = with<&metal_surface_properties::roughness>(drawn.filling(dielectric_surface(), found.breadth < INFINITY ? 0.5F * found.breadth : 0.0F), drawn.roughness);
     const auto made = recolored(plain, plain.base.rgb * lognormal(stone.variety, normal_quantile(draw.w)));
     const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::film_weight, &metal_surface_properties::film_thickness>(
         made, metal::saturate(made.roughness * lognormal(stone.roughness_variety, standard.x)), float(stone.nacre > 0.0F), stone.nacre * metal::mix(plates.x, plates.y, draw.y));
     const float firm = stone.body.hardness;
     const Dual<2> hardness = min(mix(firm, stone.figure.hardness > 0.0F ? stone.figure.hardness : firm, share) * lognormal(stone.hardness_variety, standard.y), 1.0F);
-    return {face, stone.rise, stone.abrasion, firm > 0.0F ? hardness : Dual<2>()};
+    return {face, stone.rise, firm > 0.0F ? hardness : Dual<2>()};
 }
 
 [[gnu::always_inline]] inline auto material_aggregate::mean(const Particle_fines& fines, const float3 host) const -> Particle_mineral {
     struct Sum {
-        material_particle_kind kind;
-        Dual<2> relief;
-        Dual<2> abrasion;
-        Dual<2> hardness;
-        float square;
-        Dual<2> weight;
-        Dual<2> firm;
+        Constituent_mixture body;
+        Dual<2> rise;
+        Dual<2> area;
+        float square = 0.0F;
     };
 
     struct Split {
@@ -1414,26 +1387,16 @@ inline auto material_aggregate::mineral(const uint element, const float halvings
         return next;
     });
     const Sum total = fold(kinds(), Sum{}, [&](const uint index, const thread Sum& held) {
-        const material_particle_kind stone = parts.first[index].kind.lying(host, 0.5F);
+        const material_particle_kind stone = parts.first[index].kind;
         const Dual<2> part = fold(sizes, Dual<2>(), [&](const uint size, const Dual<2> sum) { return sum + fines.shares[size].field() * (weight(index, split.rates[size].x) * split.rates[size].y); });
-        const Dual<2> sum = held.weight + part;
-        const float figured = stone.pitch > 0.0F ? stone.clouding : 0.0F;
-        const auto plain = with<&material_particle_kind::body>(stone, mixed(stone.body, stone.figure, figured));
-        const Dual<2> stated = stone.body.hardness > 0.0F ? part : Dual<2>();
-        const float firm = stone.figure.hardness > 0.0F ? plain.body.hardness : stone.body.hardness;
-        return Sum{
-            mixed(held.kind, plain, safe_div(part.value, sum.value)),
-            held.relief + part * stone.rise,
-            held.abrasion + part * stone.abrasion,
-            held.hardness + stated * firm,
-            held.square + stated.value * firm * firm,
-            sum,
-            held.firm + stated
-        };
+        const float figured = part.value * (stone.pitch > 0.0F ? stone.clouding : 0.0F);
+        const Constituent_mixture plain = held.body.joined(stone.lying(host, 0.5F), part.value - figured);
+        const float square = (part.value - figured) * stone.body.hardness * stone.body.hardness + figured * stone.figure.hardness * stone.figure.hardness;
+        return Sum{figured > 0.0F ? plain.joined(stone.figure, figured) : plain, held.rise + part * stone.rise, held.area + part, held.square + square};
     });
-    const Dual<2> hardness = safe_div(total.hardness, total.firm);
-    const float varied = metal::fdim(safe_div(total.square, total.firm.value), hardness.value * hardness.value);
-    return {total.kind.surface(), safe_div(total.relief, total.weight), safe_div(total.abrasion, total.weight), with<&Dual<2>::variance>(hardness, varied)};
+    const material_constituent body = total.body.settled(1.0F);
+    const Dual<2> hardness(body.hardness, float2(0.0F), metal::float2x2(0.0F), metal::fdim(safe_div(total.square, total.body.firm.y), body.hardness * body.hardness));
+    return {body.surface(), safe_div(total.rise, total.area), hardness};
 }
 
 // --- [AGGREGATE_SURFACE]
