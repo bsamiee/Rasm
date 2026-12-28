@@ -16,8 +16,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct effect_layer_bleed {
-    effect_layer_region region MEANING("Outline the ink is laid in");
-    packed_float4 color;
+    simd_float4 color;
     packed_float2 heading MEANING("Unit direction of the fibers of the page, right and down");
     float fiber PARAMETER(parameter_unit_drawing, 0x1p-10F, INFINITY, "Points from one fiber to the next") USUAL(0.5F, 8.0F);
     float length PARAMETER(parameter_unit_one, 1.0F, INFINITY, "Times a fiber is longer than that") USUAL(1.0F, 16.0F);
@@ -30,10 +29,14 @@ typedef struct effect_layer_bleed {
     float settled PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Ink an even page keeps");
     float grain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Ink the hollows of the page keep beyond that, and its hills lose") USUAL(0.0F, 1.0F);
     float depletion PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Ink the middle of a stroke loses to its edge") USUAL(0.0F, 1.0F);
+    effect_layer_outline_source source MEANING("Outline the ink is laid in");
+    float flow MEANING("Points over which regions run together");
+    uint32_t regions PARAMETER(parameter_unit_one, 0U, effect_layer_most_regions, "effect_layer_region rows after the record");
     uint32_t seed;
+    uint32_t reserved[3];
 } effect_layer_bleed;
 
-static_assert(sizeof(effect_layer_bleed) == 144U && alignof(effect_layer_bleed) == 16U && __builtin_offsetof(effect_layer_bleed, fiber) == 88U);
+static_assert(sizeof(effect_layer_bleed) == 96U && alignof(effect_layer_bleed) == 16U && __builtin_offsetof(effect_layer_bleed, fiber) == 24U && __builtin_offsetof(effect_layer_bleed, source) == 68U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,7 +47,7 @@ static inline float effect_layer_bleed_reach(const effect_layer_bleed bleed) {
 }
 #else
 [[gnu::always_inline]] static inline auto drawn(const thread effect_layer_bleed& bleed, const Site at) -> Lit_layer {
-    const Shape_contour contour = region_contour(at, bleed.region);
+    const Shape_contour contour = outline_contour(at, bleed.source, bleed.flow, at.items<effect_layer_region>(), bleed.regions);
     const float width = metal::max(bleed.stroke, at.pixel);
     const float reach = metal::min(bleed.spread, width * bleed.share) * metal::sqrt(metal::saturate(bleed.age));
     const auto soaked = [&] {

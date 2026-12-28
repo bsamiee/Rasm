@@ -6,16 +6,9 @@
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constant uint glyph_look [[function_constant(1)]];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -113,75 +106,17 @@ static inline auto shaded(const shader_glyph_solid record, const Glyph_site site
     return source_over(front, premultiply(record.outline, outline_coverage(site.distance, record.outline_width, pixel)));
 }
 
-// --- [NEON]
-
-static inline auto shaded(const shader_glyph_neon record, const Glyph_site site, const device void* const items) -> float4 {
-    const device shader_tube_break* const breaks = static_cast<const device shader_tube_break*>(items);
-    const float4 crop(record.tile.crop);
-    const float pixel = site.pixel;
-    const float tube = metal::abs(site.distance);
-    const float gap = fold(Steps<shader_most_tube_breaks>(record.breaks), float(INFINITY), [&](const uint index, const float nearest) {
-        const shader_tube_break broken = breaks[index];
-        return metal::min(nearest, metal::distance(site.at, crop.xy + broken.center * crop.zw) - broken.radius);
-    });
-    const auto flickered = [&] {
-        const int tick = int(metal::floor(record.turns));
-        const auto draw = [&](const int index) { return unit_draws(int2(int(ushort(index)), 0), record.seed).x; };
-        return metal::mix(1.0F, metal::mix(draw(tick), draw(tick + 1), smootherstep(metal::fract(record.turns))), record.flicker);
-    };
-    const float power = record.power * (record.flicker > 0.0F ? flickered() : 1.0F);
-    const float open = shape_coverage(-gap, pixel);
-    const float glass = metal::max(record.radius, pixel);
-    const float across = metal::min(tube / glass, 1.0F);
-    const float chord = metal::sqrt((1.0F - across) * (1.0F + across));
-    const float gas = across < 1.0F ? open * record.radius / glass * metal::powr(chord, record.gas_falloff) : 0.0F;
-    const float core = open * outline_coverage(tube, 2.0F * record.radius * record.core_share, pixel);
-    const float bounce = record.wall_halo.radius > 0.0F ? record.wall_light * glow(record.wall_halo, metal::abs(site.field(site.at - record.wall_offset))) : 0.0F;
-    const float bloom = record.bloom_gain * metal::mix(record.bloom_at_break, 1.0F, open) * glow(record.bloom_halo, tube);
-    const auto emitted = [](const float4 color, const float amount) { return color.rgb * (color.a * amount); };
-    const float3 light = power * (emitted(record.wall, bounce) + emitted(record.bloom, bloom) + emitted(record.gas, record.gas_gain * gas) + emitted(record.core, record.core_gain * core));
-    const float filled = metal::saturate((core * record.core.a + gas * record.gas.a * record.gas_opacity) * metal::saturate(power));
-    return float4(light, metal::max(filled, -expm1(-record.luminous_opacity * metal::max3(light.r, light.g, light.b))));
-}
-
-// --- [INK]
-
-static inline auto shaded(const shader_glyph_ink record, const Glyph_site site, const device void* const) -> float4 {
-    const float width = metal::max(record.stroke_width, site.pixel);
-    const float reach = metal::min(record.spread, width * record.bleed_share);
-    const auto soaked = [&] {
-        const float2 at = site.at / record.fiber_scale;
-        const float2 along = at * record.fiber_stretch;
-        const float footprint = site.pixel / record.fiber_scale;
-        const float fibers = 1.0F - metal::abs(perlin_noise(record.seed)(along, footprint * metal::max(record.fiber_stretch.x, record.fiber_stretch.y)).value);
-        const float paper = perlin_noise(branch(record.seed, 1U))(at, footprint).value;
-        const float center = metal::saturate(-2.0F * site.distance / width);
-        const float kept = metal::saturate(record.settled_deposit + record.paper_grain * paper - record.center_depletion * center);
-        return premultiply(record.color, shape_coverage(site.distance - reach * fibers, site.pixel) * record.density * metal::mix(1.0F, kept, record.paper_height));
-    };
-    return site.distance < reach + site.pixel ? soaked() : float4(0.0F);
-}
-
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void glyph_shade(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float> field [[texture(1)]],
-    constant uchar* const record [[buffer(0)]],
+    const constant shader_glyph_solid& record [[buffer(0)]],
     const device void* const items [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
-    const auto styled = [&](const auto style) {
-        const Glyph_field source{style.tile, field};
-        const float4 crop(style.tile.crop);
-        const float2 scale = crop.zw / float2(texture_extent(output));
-        const float2 at = crop.xy + shading::sample_position(gid) * scale;
-        output.write(shaded(style, Glyph_site{source, at, metal::max(scale.x, scale.y), source(at)}, items), gid);
-    };
-    switch (shader_glyph_look(glyph_look)) {
-    case shader_glyph_look_solid:
-        return styled(*reinterpret_cast<constant shader_glyph_solid*>(record));
-    case shader_glyph_look_neon:
-        return styled(*reinterpret_cast<constant shader_glyph_neon*>(record));
-    case shader_glyph_look_ink:
-        return styled(*reinterpret_cast<constant shader_glyph_ink*>(record));
-    }
+    const shader_glyph_solid style = record;
+    const Glyph_field source{style.tile, field};
+    const float4 crop(style.tile.crop);
+    const float2 scale = crop.zw / float2(texture_extent(output));
+    const float2 at = crop.xy + shading::sample_position(gid) * scale;
+    output.write(shaded(style, Glyph_site{source, at, metal::max(scale.x, scale.y), source(at)}, items), gid);
 }

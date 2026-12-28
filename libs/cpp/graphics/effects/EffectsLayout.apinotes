@@ -18,7 +18,6 @@ Tags:
     - { Name: shader_image_pairing, EnumKind: CFClosedEnum }
     - { Name: shader_particle_emitter, EnumKind: CFClosedEnum }
     - { Name: shader_particle_occasion, EnumKind: CFClosedEnum }
-    - { Name: shader_glyph_look, EnumKind: CFClosedEnum }
 Globals:
     - { Name: effect_water_look_sea, SwiftName: effect_water_look.sea }
     - { Name: effect_foil_relief_flat, SwiftName: effect_foil_relief.flat }

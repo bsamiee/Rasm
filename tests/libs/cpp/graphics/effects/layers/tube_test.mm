@@ -37,6 +37,7 @@ constexpr effect_layer_region half{.rectangle = {32.3F, -512, 1024, 2048}, .radi
 template <typename Record>
 struct Rowed {
     Record record;
+    effect_layer_region region{half};
     effect_layer_tube_break broken{};
 };
 
@@ -71,7 +72,7 @@ auto row_sum(const std::vector<std::array<float, 4>>& picture, std::size_t row, 
 TEST_CASE("A lit tube sends the light of its depth of gas, however few pixels it covers", "[gpu][layers]") {
     const auto width = GENERATE(0.3F, 2.0F, 21.0F);
     const auto [falloff, mean] = GENERATE(table<float, double>({{0.0F, 1.0}, {1.0F, std::numbers::pi / 4}, {2.0F, 2.0 / 3}}));
-    const Rowed<effect_layer_tube> tube{.record = {.region = half, .gas = {.x = 1, .y = 0.5F, .z = 0, .w = 0}, .width = width, .falloff = falloff, .power = 1}};
+    const Rowed<effect_layer_tube> tube{.record = {.gas = {1, 0.5F, 0, 0}, .width = width, .falloff = falloff, .power = 1, .source = effect_layer_outline_source_regions, .regions = 1}};
     const auto picture = drawn("effect_layer_tube", tube);
     CAPTURE(width, falloff);
     CHECK_THAT(row_sum(picture, side / 2U, 0U), WithinRel(width * mean, 0.01));
@@ -80,7 +81,7 @@ TEST_CASE("A lit tube sends the light of its depth of gas, however few pixels it
 
 TEST_CASE("A broken tube is dark at the break, where its glass is still seen", "[gpu][layers]") {
     const Rowed<effect_layer_tube> tube{
-        .record = {.region = half, .gas = {.x = 1, .y = 1, .z = 1, .w = 0}, .glass = {.x = 0, .y = 0, .z = 1, .w = 0.5F}, .width = 12, .falloff = 1, .power = 1, .breaks = 1},
+        .record = {.gas = {1, 1, 1, 0}, .glass = {0, 0, 1, 0.5F}, .width = 12, .falloff = 1, .power = 1, .source = effect_layer_outline_source_regions, .regions = 1, .breaks = 1},
         .broken = {.center = {.x = 32.3F, .y = 16}, .radius = 8}
     };
     const auto picture = drawn("effect_layer_tube", tube);
@@ -92,22 +93,25 @@ TEST_CASE("A broken tube is dark at the break, where its glass is still seen", "
 TEST_CASE("Ink starts as the drawn shape and runs no farther than its spread", "[gpu][layers]") {
     constexpr float spread = 6;
     const auto covered = [](float age) {
-        const effect_layer_bleed bleed{
-            .region = half,
-            .color = {.x = 0, .y = 0, .z = 0, .w = 1},
-            .heading = {.x = 1, .y = 0},
-            .fiber = 3,
-            .length = 4,
-            .spread = spread,
-            .stroke = 40,
-            .share = 1,
-            .age = age,
-            .density = 1,
-            .response = 0,
-            .settled = 1,
-            .grain = 0,
-            .depletion = 0,
-            .seed = 7
+        const Rowed<effect_layer_bleed> bleed{
+            .record = {
+                .color = {0, 0, 0, 1},
+                .heading = {.x = 1, .y = 0},
+                .fiber = 3,
+                .length = 4,
+                .spread = spread,
+                .stroke = 40,
+                .share = 1,
+                .age = age,
+                .density = 1,
+                .response = 0,
+                .settled = 1,
+                .grain = 0,
+                .depletion = 0,
+                .source = effect_layer_outline_source_regions,
+                .regions = 1,
+                .seed = 7
+            }
         };
         const auto picture = drawn("effect_layer_bleed", bleed);
         return std::views::indices(side) | std::views::transform([&](NSUInteger row) { return row_sum(picture, row, 3U); }) | std::ranges::to<std::vector>();

@@ -71,7 +71,9 @@ private let foils = reliefs.map { name, relief in
 private let finishes = [
     EffectCase(LayerBody.glitter, ["variant": "glitter"], answer: changes(light: 1.0001...1.8, detail: 0.95...3, touched: 0.002...0.8)),
     EffectCase(LayerBody.metallicCoat, ["variant": "metallicCoat"], answer: changes(light: 0.02...3, touched: 0.2...1, balance: nil)),
-    EffectCase(SpecularSweep(), answer: changes(light: 1.001...1.6, touched: 0.02...0.95, balance: nil))
+    EffectCase(SpecularSweep(), answer: changes(light: 1.001...1.6, touched: 0.02...0.95, balance: nil)),
+    EffectCase(NeonTube(width: 24), answer: changes(light: 1.0005...3, detail: 0.5...4, touched: 0.005...1, balance: nil)),
+    EffectCase(BledInk(outline: .rounded(inset: .share(0.2)), stroke: 40), answer: changes(light: 0.05...0.95, detail: 0.2...2, touched: 0.2...0.8, balance: nil))
 ]
 
 // --- [OUTLINES]
