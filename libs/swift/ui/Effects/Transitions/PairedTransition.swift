@@ -77,16 +77,6 @@ public struct TransitionStage: Sendable {
     }
 }
 
-private struct Lane {
-    enum Content {
-        case guide(Image)
-        case delays([Shader.Argument])
-    }
-
-    let size: CGSize
-    let content: Content
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PictureTransition: PairedTransition, Transition where Geometry: LayerGeometry { public func picture(in _: TransitionStage) -> Self { self } }
@@ -132,21 +122,12 @@ extension PictureTransition {
 
 extension PictureTransition where Geometry: LayerGeometry {
     fileprivate func drawn(in stage: TransitionStage, to destination: Image?, separation: CGFloat, share: TransitionStage.Share) -> InlinePass {
-        let (frame, extent) = (stage.frame, SIMD2<Float>(stage.extent))
+        let extent = SIMD2<Float>(stage.extent)
         let (record, field) = posed(in: stage)
         let sheet = Geometry(of: record).bytes
         let records: [Shader.Argument] = [record.scene.data] + (sheet.isEmpty ? [] : [.data(sheet)])
         let whole = CGSize(width: CGFloat(extent.x.rounded(.up)), height: CGFloat(extent.y.rounded(.up)))
-        let lane: Lane? =
-            switch (stage.changes ? record.waiting(over: extent) : nil, field) {
-            case (let prisms?, _):
-                Lane(
-                    size: prisms,
-                    content: .delays(records + TransitionFieldGrid.arguments(guide?.grid) + [.float3(extent.x, extent.y, Float(frame.context.pixelLength)), .image(field ?? EffectDraw.blank)]))
-            case (nil, let field?): Lane(size: whole, content: .guide(field))
-            case (nil, nil): nil
-            }
-        let image = lane.map { lane in lane.packed(above: destination, in: whole) } ?? destination ?? EffectDraw.blank
+        let image = field.map { field in field.packed(above: destination, in: whole) } ?? destination ?? EffectDraw.blank
         let pictured: Float =
             switch (destination, share) {
             case (.some, _): 1
@@ -157,7 +138,7 @@ extension PictureTransition where Geometry: LayerGeometry {
         let shader = Shader(
             function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: Geometry.view),
             arguments: [.boundingRect] + records + fields + EffectDraw.destinationColorProbes.map(Shader.Argument.color) + [
-                .image(image), .float3(pictured, Float(separation), Float(lane?.size.height ?? 0))
+                .image(image), .float3(pictured, Float(separation), Float(field == nil ? 0 : whole.height))
             ])
         let reach = withUnsafePointer(to: record) { transition in unsafe effect_transition_reach(transition, extent) }
         return .layer(shader, maxSampleOffset: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y) + abs(separation)))
@@ -172,28 +153,12 @@ extension TransitionFieldGrid {
 
 extension effect_transition_scene { internal var data: Shader.Argument { .data(RecordRows([self]).bytes) } }
 
-extension effect_transition {
-    fileprivate func waiting(over extent: SIMD2<Float>) -> CGSize? {
-        let readsLayer = scene.wipe.influence > 0 && scene.wipe.light.x != scene.wipe.light.y
-        let count = effect_transition_counted(prisms.count, extent)
-        return geometry == .prisms && scene.timing.stagger > 0 && !readsLayer ? CGSize(width: CGFloat(max(1, count.x)), height: CGFloat(max(1, count.y))) : nil
-    }
-}
-
-extension Lane {
-    fileprivate func packed(above destination: Image?, in whole: CGSize) -> Image {
-        let picture = destination == nil ? .zero : whole
-        let area = CGRect(origin: .zero, size: size)
-        return Image(size: CGSize(width: max(size.width, picture.width), height: size.height + picture.height), colorMode: .extendedLinear) { context in
-            switch content {
-            case .guide(let field): context.draw(field, in: area)
-            case .delays(let arguments):
-                var shader = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: "effect_prism_delays_view"), arguments: arguments)
-                shader.dithersColor = false
-                context.fill(Path(area), with: .shader(shader), style: FillStyle(antialiased: false))
-            }
+extension Image {
+    fileprivate func packed(above destination: Image?, in size: CGSize) -> Image {
+        Image(size: CGSize(width: size.width, height: size.height * (destination == nil ? 1 : 2)), colorMode: .extendedLinear) { context in
+            context.draw(self, in: CGRect(origin: .zero, size: size))
             switch destination {
-            case let image?: context.draw(image, in: CGRect(origin: CGPoint(x: 0, y: size.height), size: picture))
+            case let image?: context.draw(image, in: CGRect(origin: CGPoint(x: 0, y: size.height), size: size))
             case nil: ()
             }
         }

@@ -53,6 +53,11 @@ struct Fronts {
     auto heading() const -> float2 { return safe_normalize(slope); }
 };
 
+struct Carriage {
+    metal::float2x2 moved MEANING("Shares of the frame from a place to where the first and the second picture hold what stands there") = metal::float2x2(0.0F);
+    float2 trusted MEANING("Weight of each where the motion follows one of them alone") = float2(1.0F);
+};
+
 // --- [SHEETS]
 
 struct Sheet_view {
@@ -62,10 +67,14 @@ struct Sheet_view {
     float4 coat MEANING("What lies over its print wherever it has one, premultiplied") = float4(0.0F);
     bool reverse = false;
     float opacity = 1.0F;
-    float clear MEANING("Share of the light from behind that its own clear parts let through") = 1.0F;
     float sun = 1.0F;
     float sky = 1.0F;
     float shade = 0.0F;
+
+    static auto ways_along(const float2 heading, const float3 along) -> metal::float2x3 {
+        const float3 across(-heading.y, heading.x, 0.0F);
+        return metal::float2x3(heading.x * along - heading.y * across, heading.y * along + heading.x * across);
+    }
 };
 
 struct Sheet_layer {
@@ -113,13 +122,7 @@ static inline auto travel_of(const effect_transition_flow& flow, const uint seed
         };
         return metal::clamp(central_difference(level, float2(0.0F), flow.gradient_width), -1.0F, 1.0F);
     };
-    const auto carried = [&] {
-        const float3 moved = pictures.motion(at.uv);
-        return flow.carried * moved.z * moved.xy * at.meters();
-    };
-    const float2 swayed = rotation(flow.angle)
-                          * ((flow.turbulence > 0.0F ? flow.turbulence * stirred() : float2(0.0F)) + (flow.gradient > 0.0F ? flow.gradient * graded() : float2(0.0F))
-                              + (flow.carried != 0.0F ? carried() : float2(0.0F)));
+    const float2 swayed = rotation(flow.angle) * ((flow.turbulence > 0.0F ? flow.turbulence * stirred() : float2(0.0F)) + (flow.gradient > 0.0F ? flow.gradient * graded() : float2(0.0F)));
     return (metal::any(flow.drift != 0.0F) ? streaked() : float2(0.0F)) - flow.advance * heading + swayed * clearance(at.uv, at.shares(swayed));
 }
 
@@ -130,6 +133,29 @@ static inline auto flowed(const effect_transition_flow& flow, const Transition_l
         return flow.center + at.shares(rotation(time * flow.turn * metal::powr(share, flow.falloff)) * arm);
     };
     return (flow.turn != 0.0F ? swirled() : at.uv) + at.shares(travel * time);
+}
+
+template <typename Pictures>
+static inline auto carried_along(const effect_transition_flow& flow, const Transition_location at, const float time, const Pictures& pictures) -> Carriage {
+    const auto followed = [&](const bool incoming) {
+        const float phase = incoming ? 1.0F - time : time;
+        const float3 way = pictures.motion(at.uv, incoming, phase);
+        const float2 site = at.uv - phase * way.xy;
+        const float2 paired = site + way.xy;
+        const auto trusted = [&] {
+            const float3 back = pictures.motion(paired, !incoming);
+            const float longest = metal::max(metal::length(way.xy), metal::length(back.xy));
+            const float agreed = flow.consistency > 0.0F ? 1.0F - metal::smoothstep(flow.consistency, 2.0F * flow.consistency, metal::length(way.xy + back.xy)) : 1.0F;
+            const float held = flow.longest > 0.0F ? 1.0F - metal::smoothstep(0.5F * flow.longest, flow.longest, longest) : 1.0F;
+            return way.z * back.z * agreed * held * clearance(at.uv, metal::max(metal::abs(way.xy), metal::abs(back.xy)));
+        };
+        const bool inside = metal::all(site == metal::saturate(site)) && metal::all(paired == metal::saturate(paired));
+        return float3(rotation(flow.angle) * (-phase * way.xy * at.meters()), inside && way.z > 0.0F ? trusted() : 0.0F);
+    };
+    const float3 first = followed(false);
+    const float3 second = followed(true);
+    const float trust = metal::max(first.z, second.z);
+    return {metal::float2x2(at.shares(flow.carried * trust * first.xy), at.shares(flow.carried * trust * second.xy)), 1.0F - trust + float2(first.z, second.z)};
 }
 
 // --- [ARRIVAL]
@@ -184,14 +210,6 @@ static inline auto fronts_at(const effect_transition_scene& scene, const Transit
     };
 }
 
-template <typename Pictures>
-[[gnu::always_inline]] static inline auto fronts_seen(const effect_transition_scene& scene, const Transition_location at, const float2 uv, const metal::float2x2 steps, const Pictures& pictures)
-    -> Fronts {
-    constexpr float narrowest = 0x1p-4F;
-    const auto seen = [&] { return with<&Transition_location::uv, &Transition_location::pixel>(at, uv, float2(metal::max(metal::length(steps[0] * at.extent), narrowest))); };
-    return scene.front_count > 0U ? fronts_at(scene, seen(), pictures) : Fronts{};
-}
-
 // --- [PASSAGE]
 
 template <typename Pictures>
@@ -210,6 +228,7 @@ struct Front_passage {
     float lag;
     float bend;
     Front_state opening;
+    Carriage way;
 
     static auto passed(const effect_transition_scene& scene, const Transition_location at, const Fronts fronts, const uint count, const float4 color) -> Held {
         return fold(Steps<effect_transition_limit_fronts>(count), Held{0.0F, 0.0F, color}, [&](const uint index, const Held held) {
@@ -220,33 +239,39 @@ struct Front_passage {
         });
     }
 
-    [[gnu::always_inline]] static auto of(const effect_transition_scene& scene, const Transition_location at, const Fronts fronts, const Pictures& pictures) -> Front_passage {
+    [[gnu::always_inline]] static auto of(const effect_transition_scene& scene, const Transition_location at, const float2 uv, const metal::float2x2 steps, const Pictures& pictures) -> Front_passage {
+        constexpr float narrowest = 0x1p-4F;
         const bool fronted = scene.front_count > 0U;
         const uint last = metal::min(scene.front_count, uint(effect_transition_limit_fronts)) - uint(fronted);
         const effect_transition_front& front = scene.fronts[last];
+        const auto seen = [&] { return with<&Transition_location::uv, &Transition_location::pixel>(at, uv, float2(metal::max(metal::length(steps[0] * at.extent), narrowest))); };
+        const Fronts fronts = fronted ? fronts_at(scene, seen(), pictures) : Fronts{};
         const Held before = passed(scene, at, fronts, last, float4(0.0F));
         const float lag = before.lag + front.lag;
         const auto opened = [&] { return Front_state::at(front, fronts.times(at.progress) - lag, fronts.footprint, float2(scene.timing.ease)); };
-        return {scene, pictures, fronts, at, last, lag, before.bend, fronted ? opened() : Front_state{0.0F, 0.0F, 0.0F, 0.0F}};
+        const Front_state opening = fronted ? opened() : Front_state{0.0F, 0.0F, 0.0F, 0.0F};
+        const auto carried = [&] { return carried_along(scene.flow, with<&Transition_location::uv>(at, uv), opening.changed, pictures); };
+        return {scene, pictures, fronts, at, last, lag, before.bend, opening, fronted && scene.flow.carried != 0.0F ? carried() : Carriage{}};
     }
 
-    auto moved(const float2 uv, const float time, const float shift) const -> float2 {
-        return (scene.front_count > 0U ? flowed(scene.flow, with<&Transition_location::uv>(at, uv), fronts.travel, time) : uv) + at.shares(fronts.heading() * shift);
+    auto moved(const float2 uv, const bool incoming, const float shift) const -> float2 {
+        const auto swept = [&] { return flowed(scene.flow, with<&Transition_location::uv>(at, uv), fronts.travel, opening.changed - float(incoming)); };
+        return (scene.front_count > 0U ? swept() : uv) + way.moved[uint(incoming)] + at.shares(fronts.heading() * shift);
     }
 
     template <typename Picture>
-    auto refracted(const Picture picture, const float2 uv, const metal::float2x2 steps, const float time, const float shift) const -> float4 {
-        const float4 color = picture(moved(uv, time, shift), steps);
-        return shift != 0.0F ? color * metal::min(1.0F, safe_div(picture(moved(uv, time, 0.0F), steps).a, color.a)) : color;
+    auto refracted(const Picture picture, const float2 uv, const metal::float2x2 steps, const bool incoming, const float shift) const -> float4 {
+        const float4 color = picture(moved(uv, incoming, shift), steps);
+        return shift != 0.0F ? color * metal::min(1.0F, safe_div(picture(moved(uv, incoming, 0.0F), steps).a, color.a)) : color;
     }
 
     auto first(const float2 uv, const metal::float2x2 steps, const bool reverse = false) const -> float4 {
-        const float4 seen = refracted(pictures.first, uv, steps, opening.changed, bend);
+        const float4 seen = refracted(pictures.first, uv, steps, false, bend);
         return passed(scene, at, fronts, last, reverse ? backed(seen, scene.stock.back) : seen).color;
     }
 
     auto second(const float2 uv, const metal::float2x2 steps) const -> float4 {
-        return dimmed(refracted(pictures.second, uv, steps, opening.changed - 1.0F, opening.light * scene.fronts[last].refraction), rim_shade());
+        return dimmed(refracted(pictures.second, uv, steps, true, opening.light * scene.fronts[last].refraction), rim_shade());
     }
 
     auto marked(const float4 color) const -> float4 { return opening.marked(scene.fronts[last], opening.light, fronts.grained[last], color); }
@@ -280,15 +305,16 @@ struct Front_passage {
     auto layer(const float2 uv, const metal::float2x2 steps, const Sheet_view seen) const -> Sheet_layer {
         const effect_transition_front& front = scene.fronts[last];
         const float open = opening.changed;
+        const float opacity = seen.opacity * (1.0F - faded(scene.camera.dissolve.leaving, at.progress, 0.0F));
         const float4 bare = first(uv, steps, seen.reverse);
         const float4 print = bare.a * seen.coat + (1.0F - seen.coat.a) * bare;
         const float4 body = dimmed(lit(scene, print, normal(seen), seen.toward, seen.sun, seen.sky), seen.shade);
         const float4 opened = open * float4(opening.stained(front, opening.light) * (1.0F - rim_shade()), 1.0F - opening.light * front.emission.a);
         return {
-            .color = seen.opacity * float4(marked(float4(body.rgb * (1.0F - open), body.a)).rgb, print.a * (1.0F - opened.a)),
-            .passing = 1.0F - seen.opacity * (1.0F - opened - seen.clear * (1.0F - print.a) * (1.0F - open)),
-            .beyond = moved(uv, open - 1.0F, opening.light * front.refraction) - uv,
-            .left = 1.0F - seen.opacity * open
+            .color = opacity * float4(marked(float4(body.rgb * (1.0F - open), body.a)).rgb, print.a * (1.0F - opened.a)),
+            .passing = 1.0F - opacity * (1.0F - opened - (1.0F - print.a) * (1.0F - open)),
+            .beyond = moved(uv, true, opening.light * front.refraction) - uv,
+            .left = 1.0F - opacity * open
         };
     }
 };
@@ -296,14 +322,7 @@ struct Front_passage {
 template <typename Pictures>
 [[gnu::always_inline]] static inline auto sheet_layer(
     const effect_transition_scene& scene, const Transition_location at, const float2 uv, const metal::float2x2 steps, const Sheet_view seen, const Pictures& pictures) -> Sheet_layer {
-    return Front_passage<Pictures>::of(scene, at, fronts_seen(scene, at, uv, steps, pictures), pictures).layer(uv, steps, seen);
-}
-
-template <typename Pictures>
-[[gnu::always_inline]] static inline auto crossed(
-    const effect_transition_scene& scene, const Transition_location at, const float2 first, const float2 second, const metal::float2x2 steps, const float share, const Pictures& pictures) -> float4 {
-    const Sheet_layer sheet = share < 1.0F ? sheet_layer(scene, at, first, steps, {.opacity = 1.0F - share, .clear = 0.0F}, pictures) : Sheet_layer{};
-    return sheet.before([&] { return pictures.second(second + sheet.beyond, steps); });
+    return Front_passage<Pictures>::of(scene, at, uv, steps, pictures).layer(uv, steps, seen);
 }
 
 #endif

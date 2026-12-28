@@ -172,7 +172,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Warping` `DrivenEffect`: `fields_answered` walks the fields of a control at each read of the layer in place of once a pixel (`gpu_ns`)
 - `Transitions` `PictureTransition`: `effect_transition_plan` works out a wipe, a wave or a scatter its look has none of, or builds a pyramid for a picture that nothing shrinks or blurs (`gpu_ns`)
 - `Transitions` `PictureTransition`, `defocus`: `pyramid` builds the full mip chain in place of the levels of the footprint (`gpu_ns`)
-- `Transitions` `PictureTransition`, `morph-by-motion`: `effect_transition_morph` iterates its consistency check (`gpu_ns`)
+- `Transitions` `PictureTransition`, `morph-by-motion`: `carried_along` reads the motion of a picture that nothing carries (`gpu_ns`)
 - `Transitions` `PictureTransition`, `depth`: `sighted` visits 64 depths at every setting (`gpu_ns`)
 - `Transitions` `PictureTransition`, `16-cracks`, `blast` and `crazed-pane`: `effect_shatter_tiles` lists every part in every tile (`gpu_ns`)
 - `Transitions` `PictureParticles`: `sorting` leaves its pieces to be sorted again in each frame (`gpu_ns`)

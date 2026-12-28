@@ -4,7 +4,7 @@
 
 #include "exposure.h"
 #include "fronts.h"
-#include "graphics/shading/camera.h"
+#include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
@@ -16,6 +16,15 @@
 #include "solids.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [CAMERA]
+
+struct Camera_sight {
+    float2 uv;
+    metal::float2x2 steps;
+    float covered = 1.0F;
+    float met = 1.0F;
+};
 
 // --- [PAGE]
 
@@ -98,37 +107,6 @@ struct Page {
         const float around = metal::max(0.5F * (risen.x - risen.y), radius * radius / (distance * distance + radius * radius));
         const float present_roll = ramp(line - first, radius) * metal::smoothstep(0.0F, radius, beside + radius);
         return metal::mix(direct, lamp.depth * present_roll * around, ambient);
-    }
-};
-
-// --- [PANELS]
-
-struct Panel {
-    float3 origin;
-    float3 along;
-    float3 normal;
-    float3 size;
-    float2 heading;
-    float home;
-    float sense;
-
-    auto across() const -> float2 { return float2(-heading.y, heading.x); }
-
-    auto bounds() const -> Solid_bounds { return {origin + 0.5F * (size.x * along - size.z * normal), metal::length(float3(0.5F * size.x, size.y, 0.5F * size.z))}; }
-
-    auto breadth(const float3 direction) const -> float { return size.z + metal::abs(metal::dot(normal, direction)) * size.x; }
-
-    auto cut(const Ray ray) const -> Solid_hit {
-        const Ray local{ray.origin - origin, ray.direction};
-        return Solid_hit{}
-            .between(local, normal, float2(0.0F, size.z), uint2(0U, 1U))
-            .between(local, along, float2(size.x, 0.0F), uint2(1U))
-            .between(local, float3(across(), 0.0F), float2(size.y), uint2(1U));
-    }
-
-    auto source(const float3 point, const uint) const -> float2 {
-        const float3 offset = point - origin;
-        return heading * (home + sense * metal::dot(offset, along)) + across() * metal::dot(offset.xy, across());
     }
 };
 
@@ -226,6 +204,78 @@ struct Funnel_sample {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [CAMERA]
+
+template <typename Pictures>
+[[gnu::always_inline]] static inline auto sighted(const effect_transition_camera& camera, const Transition_location at, const bool incoming, const Pictures& pictures) -> Camera_sight {
+    const float middle = at.excursion();
+    const float phase = at.progress - float(incoming);
+    const float2 meters = at.meters();
+    const float unit = at.side / metal::min(at.extent.x, at.extent.y);
+    const float blur = camera.defocus * middle;
+    const float2 opening = blur > 0.0F ? iris_point(with<&metal_iris_parameters::circumradius>(camera.iris, 1.0F), at.lens) * blur / meters : float2(0.0F);
+    const float pitch = metal::max(camera.mosaic * effect_transition_stepped(middle, camera.mosaic_steps) / unit, 0.0F);
+    const float2 pixel = at.uv * at.extent;
+    const float2 place = pitch > at.pixel.x ? (metal::floor(pixel / pitch) + 0.5F) * pitch / at.extent : at.uv;
+    const float width = metal::max3(at.pixel.x, pitch, blur / unit * at.spread * metal::sqrt(M_PI_F));
+    const float scale = metal::exp2(-camera.zoom * phase);
+    const metal::float2x2 turned = scale * rotation(-camera.roll * phase);
+    const float2 center(camera.center);
+    const float2 arm = turned * ((place - center) * at.extent) / at.extent + center + float2(camera.travel) * phase + opening;
+    const bool mirrored = camera.border == effect_transition_border_mirrored;
+    const float2 shown = mirrored ? 1.0F - metal::abs(2.0F * metal::fract(0.5F * arm) - 1.0F) : metal::saturate(arm);
+    const metal::float2x2 steps(turned[0] * width / at.extent, turned[1] * width / at.extent);
+    const float covered = framed(mirrored ? at.uv : arm, at.extent / at.pixel / (mirrored ? 1.0F : scale));
+    const auto marched = [&] {
+        constexpr uint most = effect_transition_limit_steps;
+        const uint depths = metal::clamp(camera.steps, 1U, most);
+        const float step = 1.0F / float(depths);
+        const auto displaced = [&](const float depth) { return shown + float2(camera.parallax) / meters * phase * (1.0F - depth); };
+        const auto visited = [&](const uint index, const float4 held) {
+            const float depth = metal::min(1.0F, float(index) * step);
+            const float2 reached = displaced(depth);
+            const float stored = metal::all(reached == metal::saturate(reached)) ? pictures.depth(reached, incoming) : -1.0F;
+            const bool valid = stored >= 0.0F && stored <= 1.0F;
+            const float gap = valid ? stored - depth : 0.0F;
+            const bool hit = valid && gap <= 0.0F && gap >= -2.0F * step;
+            const float back = held.w > 0.0F && hit ? step * gap / (held.w - gap) : 0.0F;
+            return hit ? float4(displaced(depth + back), 1.0F, gap) : float4(shown, 0.0F, gap);
+        };
+        return fold(Steps<most + 1U>(depths + 1U), float4(shown, 0.0F, 0.0F), visited, [](const float4 held) { return held.z == 0.0F; });
+    };
+    const float4 found = metal::any(float2(camera.parallax) != 0.0F) ? marched() : float4(shown, 1.0F, 0.0F);
+    return {found.xy, steps, covered, found.z};
+}
+
+template <typename Pictures>
+[[gnu::always_inline]] static inline auto pictured(const effect_transition_scene& scene, const Transition_location at, const Camera_sight first, const Camera_sight second, const Pictures& pictures)
+    -> float4 {
+    const auto passage = Front_passage<Pictures>::of(scene, at, first.uv, first.steps, pictures);
+    const float share = passage.opening.changed;
+    const auto held = [&] {
+        const float4 color = passage.first(first.uv, first.steps);
+        return passage.raised() ? lit(scene, color, passage.normal({}), float3(0.0F, 0.0F, 1.0F), 1.0F, 1.0F) : color;
+    };
+    const effect_transition_dissolve& dissolve = scene.camera.dissolve;
+    const float2 shares = float2((1.0F - share) * (1.0F - faded(dissolve.leaving, at.progress, 0.0F)), 1.0F - (1.0F - share) * (1.0F - faded(dissolve.arriving, at.progress, 0.0F)));
+    const float2 covered = float2(first.covered, second.covered) * (first.met == second.met ? float2(1.0F) : float2(first.met, second.met));
+    const float2 lasting = shares * passage.way.trusted * covered;
+    const float2 weights = metal::any(lasting > 0.0F) ? lasting : covered;
+    const float total = weights.x + weights.y;
+    const float gain = shares.x + shares.y;
+    const float filled = metal::saturate(covered.x + covered.y);
+    const float4 mixed = total > 0.0F ? shading::mixed(weights.y / total, held, [&] { return passage.second(second.uv, second.steps); }) * (filled * gain) : float4(0.0F);
+    const float4 image = passage.marked(mixed) + (1.0F - filled * metal::min(gain, 1.0F)) * scene.frame.surround;
+    const float middle = at.excursion();
+    const float veiled = scene.camera.veil.a * middle;
+    return float4((image.rgb * (1.0F - veiled) + scene.camera.veil.rgb * (veiled * image.a)) * metal::exp2(scene.camera.exposure * middle), image.a);
+}
+
+template <typename Pictures>
+[[gnu::always_inline]] static inline auto drawn(const effect_transition_scene& scene, const effect_transition_scene&, const Transition_location at, const Pictures pictures) -> float4 {
+    return pictured(scene, at, sighted(scene.camera, at, false, pictures), sighted(scene.camera, at, true, pictures), pictures);
+}
+
 // --- [PAGE]
 
 template <typename Pictures>
@@ -243,10 +293,9 @@ template <typename Pictures>
             const bool reverse = part < Page_part::inside;
             return {
                 .normal = reverse ? -front : front,
-                .ways = sheet_ways(page.peel, float3(page.peel * lean.x, -lean.y), float3(-page.peel.y, page.peel.x, 0.0F)),
+                .ways = Sheet_view::ways_along(page.peel, float3(page.peel * lean.x, -lean.y)),
                 .toward = sight.toward(),
                 .reverse = reverse,
-                .opacity = 1.0F - left(scene.camera.dissolve, at.progress),
                 .sky = part == Page_part::inside ? 1.0F - 0.5F * light.shadow : 1.0F,
                 .shade = part == Page_part::flat ? shade(held.left) : 0.0F
             };
@@ -260,78 +309,6 @@ template <typename Pictures>
     };
     const Sheet_layer sheet = fold(Steps<4U>(), Sheet_layer{}, laid, [](const Sheet_layer held) { return held.open(); });
     return sheet.before([&] { return second_behind(scene, at, sight.perspective, 0.0F, sheet, shade(sheet.left), pictures); });
-}
-
-// --- [PANELS]
-
-template <typename Pictures>
-[[gnu::always_inline]] static inline auto drawn(const effect_transition_scene& scene, const effect_transition_panels& settings, const Transition_location at, const Pictures pictures) -> float4 {
-    const effect_transition_light& light = scene.light;
-    const float3 heading(bearing(settings.angle), 0.0F);
-    const float2 whole = extent_along(heading.xy, at.half_size());
-    const Lamp lamp = Lamp::leaving(light, at.progress);
-    const bool swinging = settings.swing > 0.0F;
-    const float leaves = metal::clamp(metal::floor(settings.count), 1.0F, swinging ? 2.0F : float(effect_transition_limit_folds));
-    const float3 size(2.0F * whole.x / leaves, whole.y, metal::max(scene.stock.thickness, at.step().y));
-    const float2 bend = bearing(at.progress * metal::max(settings.swing, 0.5F * M_PI_F));
-    const float deepest = swinging ? 0.0F : size.x * bend.y;
-    const float stacked = whole.x + leaves * size.z * at.progress;
-    const auto hinged = [&](const uint index) -> Panel {
-        const float side = index == 0U && leaves > 1.0F ? -1.0F : 1.0F;
-        const float3 outward = side * heading;
-        return {outward * (whole.x + size.z * at.progress), float3(-outward.xy * bend.x, bend.y), float3(outward.xy * bend.y, bend.x), size, heading.xy, side * whole.x, -side};
-    };
-    const auto folded = [&](const uint index) -> Panel {
-        const float rise = 2.0F * float(index & 1U) - 1.0F;
-        const float start = stacked - (leaves - float(index)) * size.x * bend.x;
-        return {
-            float3(heading.xy * start, -0.5F * (1.0F + rise) * deepest),
-            float3(heading.xy * bend.x, rise * bend.y),
-            float3(-rise * heading.xy * bend.y, bend.x),
-            size,
-            heading.xy,
-            float(index) * size.x - whole.x,
-            1.0F
-        };
-    };
-    const auto among = [&](const Ray ray, const float2 heights, const float widening) {
-        const float2 places(metal::dot(place_at(ray, heights.x), heading.xy), metal::dot(place_at(ray, heights.y), heading.xy));
-        const float2 reached = float2(metal::min(places.x, places.y), metal::max(places.x, places.y)) + float2(-1.0F, 1.0F) * (size.z + widening);
-        const float2 ends = swinging ? float2(0.0F, leaves - 1.0F) : metal::clamp(metal::floor(leaves - (stacked - reached) / metal::max(size.x * bend.x, FLT_EPSILON)), 0.0F, leaves - 1.0F);
-        return [&, ends](const auto initial, const auto step) {
-            return fold(Steps<effect_transition_limit_folds>(ends.y - ends.x + 1.0F), initial, [&](const uint offset, const auto held) {
-                const uint index = uint(ends.x) + offset;
-                return step(swinging ? hinged(index) : folded(index), held);
-            });
-        };
-    };
-    const auto occluded = [&](const float3 point, const float3 normal) {
-        const float3 start = point + normal * at.step().y;
-        return shaded(among({start, lamp.direction}, float2(metal::min(start.z, 0.0F), 0.0F), lamp.travel(metal::max(-start.z, 0.0F)) * lamp.radius + at.step().y), lamp, start, at.step().y);
-    };
-    const Eye_ray sight = Eye_ray::through(scene, at, swinging ? size.x : 0.0F);
-    const Ray falling = sight.falling(1.0F + size.x);
-    const Traced<Panel> found = nearest<Panel>(among(falling, float2(-deepest - size.z, 0.0F), at.step().y), falling);
-    const auto shown = [&] {
-        const float valley = swinging ? 0.0F : metal::saturate(-found.point.z / size.x);
-        const Sheet_view seen{
-            .normal = found.hit.normal,
-            .ways = sheet_ways(heading.xy, found.solid.sense * found.solid.along, float3(found.solid.across(), 0.0F)),
-            .toward = sight.toward(),
-            .reverse = found.hit.face != 0U,
-            .opacity = 1.0F - left(scene.camera.dissolve, at.progress),
-            .sun = 1.0F - occluded(found.point, found.hit.normal),
-            .sky = 1.0F - light.shadow * valley
-        };
-        return printed(at, sight.perspective, found, [&](const float2 uv, const metal::float2x2 steps) { return sheet_layer(scene, at, uv, steps, seen, pictures); });
-    };
-    const Sheet_layer sheet = found.hit.met() ? shown() : Sheet_layer{};
-    return sheet.before([&] {
-        const float depth = settings.recede * (1.0F - at.progress) * (1.0F - at.progress);
-        const float2 place = sight.at(-depth).xy;
-        const float shade = sheet.left * occluded(float3(place, -metal::max(depth, deepest)), float3(0.0F, 0.0F, 1.0F));
-        return metal::all(metal::abs(place) <= at.half_size()) ? second_behind(scene, at, sight.perspective, -depth, sheet, shade, pictures) : bared(scene, at, scene.frame.surround, shade);
-    });
 }
 
 // --- [CURTAIN]
@@ -388,10 +365,9 @@ template <typename Pictures>
         const float sky = groove / metal::length(float2(groove, metal::max(pleat.curve.crest() * pleat.size.x - point.place.y, 0.0F)));
         const Sheet_view view{
             .normal = front.z < 0.0F ? -front : front,
-            .ways = sheet_ways(heading, float3(heading * point.tangent.x, point.tangent.y), float3(-heading.y, heading.x, 0.0F)),
+            .ways = Sheet_view::ways_along(heading, float3(heading * point.tangent.x, point.tangent.y)),
             .toward = sight.toward(),
             .reverse = front.z < 0.0F,
-            .opacity = 1.0F - left(scene.camera.dissolve, at.progress),
             .sky = metal::mix(1.0F, sky, light.shadow)
         };
         return sheet_layer(scene, at, at.frame_uv(source) - steps * at.jitter, steps, view, pictures);
@@ -434,7 +410,7 @@ template <typename Pictures>
         const float swelling = metal::clamp(thickness * runs * lean / metal::max(fallen, bead), -1.0F, 1.0F);
         const float3 normal = metal::normalize(float3(-inward * curve - float2(swelling, 0.0F), metal::sqrt(1.0F - curve * curve) + FLT_EPSILON));
         const metal::float2x2 steps(float2(1.0F, -lean / thinning) * at.pixel.x / at.extent, float2(0.0F, at.pixel.y / (thinning * at.extent.y)));
-        return sheet_layer(scene, at, float2(point.x, under / thinning) / whole - steps * at.jitter, steps, {.normal = normal, .opacity = 1.0F - left(scene.camera.dissolve, at.progress)}, pictures);
+        return sheet_layer(scene, at, float2(point.x, under / thinning) / whole - steps * at.jitter, steps, {.normal = normal}, pictures);
     };
     const Sheet_layer sheet = below >= 0.0F ? film() : Sheet_layer{};
     return sheet.before([&] {
@@ -472,7 +448,7 @@ template <typename Pictures>
 [[gnu::always_inline]] static inline auto drawn(const effect_transition_scene& scene, const effect_transition_genie& settings, const Transition_location at, const Pictures pictures) -> float4 {
     const Funnel_sample source = funneled(settings, at.uv, at.progress);
     const auto beside = [&](const float2 pixels) { return funneled(settings, at.beside(pixels).uv, at.progress).point - source.point; };
-    const float held = framed(source.point, source.scale * at.extent / at.pixel) * (1.0F - left(scene.camera.dissolve, at.progress));
+    const float held = framed(source.point, source.scale * at.extent / at.pixel);
     const metal::float2x2 steps(beside(float2(1.0F, 0.0F)), beside(float2(0.0F, 1.0F)));
     const Sheet_layer sheet = held > 0.0F ? sheet_layer(scene, at, metal::saturate(source.point), steps, {.opacity = held}, pictures) : Sheet_layer{};
     return sheet.before([&] { return bared(scene, at, pictures.second(at.uv + sheet.beyond), 0.0F); });
@@ -491,43 +467,13 @@ template <typename Pictures>
     const float filled = shape_coverage(distance, at.step().x);
     const float4 shade = premultiply(settings.shadow, settings.shadow_feather > 0.0F ? blurred_coverage(distance / at.step().x, settings.shadow_feather / at.step().x) : 0.0F);
     const float2 widths = extent / meters;
-    const float2 uv = 0.5F + (metal::saturate(local / extent) - 0.5F) * widths / metal::max(widths.x, widths.y);
+    const float narrowed = 1.0F / metal::max(widths.x, widths.y);
     const auto shown = [&] {
-        const float4 picture = crossed(scene, at, uv, uv, at.steps() * (1.0F / metal::max(widths.x, widths.y)), arrived(scene.camera.dissolve, at.progress, at.progress), pictures);
+        const Camera_sight sight{0.5F + (metal::saturate(local / extent) - 0.5F) * widths * narrowed, at.steps() * narrowed};
+        const float4 picture = pictured(scene, at, sight, sight, pictures);
         return source_over(shade * picture.a, picture * filled);
     };
     return filled > 0.0F || shade.a > 0.0F ? shown() : float4(0.0F);
-}
-
-// --- [MORPH]
-
-template <typename Pictures>
-[[gnu::always_inline]] static inline auto drawn(const effect_transition_scene& scene, const effect_transition_morph& settings, const Transition_location at, const Pictures pictures) -> float4 {
-    const auto followed = [&](const bool incoming) {
-        const float phase = incoming ? 1.0F - at.progress : at.progress;
-        const float3 travel = pictures.motion(at.uv, incoming, phase);
-        const float2 site = at.uv - phase * travel.xy;
-        const float2 paired = site + travel.xy;
-        const auto accepted = [&] {
-            const float3 back = pictures.motion(paired, !incoming);
-            const float agree = 1.0F - metal::smoothstep(settings.consistency, 2.0F * settings.consistency, metal::length(travel.xy + back.xy));
-            const float held = 1.0F - metal::smoothstep(0.5F * settings.longest, settings.longest, metal::max(metal::length(travel.xy), metal::length(back.xy)));
-            return travel.z * back.z * agree * held * clearance(at.uv, metal::max(metal::abs(travel.xy), metal::abs(back.xy)));
-        };
-        const bool inside = metal::all(site == metal::saturate(site)) && metal::all(paired == metal::saturate(paired));
-        return float3(site, inside && travel.z > 0.0F ? accepted() : 0.0F);
-    };
-    const auto changed = [&](const float2 first, const float2 second, const float share) { return crossed(scene, at, first, second, at.steps(), share, pictures); };
-    const auto plain = [&] { return changed(at.uv, at.uv, arrived(scene.camera.dissolve, at.progress, at.progress)); };
-    const auto guided = [&] {
-        const float3 start = followed(false);
-        const float3 end = followed(true);
-        const float2 weights = float2(1.0F - at.progress, at.progress) * float2(start.z, end.z);
-        const float mass = weights.x + weights.y;
-        const auto resolved = [&] { return shading::mixed(settings.strength * metal::max(start.z, end.z), plain, [&] { return changed(start.xy, end.xy, weights.y / mass); }); };
-        return mass > 0.0F ? resolved() : plain();
-    };
-    return settings.strength > 0.0F ? guided() : plain();
 }
 
 #endif

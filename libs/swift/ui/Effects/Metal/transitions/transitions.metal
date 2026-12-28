@@ -3,10 +3,9 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/effect.h"
-#include "graphics/effects/transitions/flat.h"
 #include "graphics/effects/transitions/letters.h"
-#include "graphics/effects/transitions/prisms.h"
 #include "graphics/effects/transitions/sheets.h"
+#include "graphics/effects/transitions/solids.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/parameter.h"
@@ -108,11 +107,6 @@ struct Packed_lane {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         return float(image.sample(linear, metal::clamp(uv * size, 0.5F, size - 0.5F) / sheet).a);
     }
-
-    auto level(const uint2 cell) const -> float {
-        constexpr metal::sampler nearest(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::nearest);
-        return float(image.sample(nearest, (float2(cell) + 0.5F) / sheet).a);
-    }
 };
 
 template <typename Source>
@@ -142,27 +136,14 @@ struct Layer_pair {
     Value_grid guides;
     Packed_lane lane;
 
-    auto motion(const float2 uv, const bool = false, const float = 0.0F) const -> float3 {
+    auto motion(const float2 uv, const bool incoming, const float = 0.0F) const -> float3 {
         const float4 moved = moves(float2(first.mirrored ? 1.0F - uv.x : uv.x, uv.y));
-        return float3(first.mirrored ? -moved.x : moved.x, moved.yw);
+        return float3((incoming ? -1.0F : 1.0F) * float2(first.mirrored ? -moved.x : moved.x, moved.y), moved.w);
     }
 
     auto depth(const float2, const bool) const -> float { return 1.0F; }
 
-    auto guided(const float2 light, const float2 uv) const -> float {
-        const auto lit = [&] { return (srgb_encoded(float3(luminance(first(uv)))).x - light.x) / (light.y - light.x); };
-        return metal::saturate(light.x != light.y ? lit() : guides.count != 0U ? guides(uv).x : lane.held() ? lane.level(uv) : 0.0F);
-    }
-};
-
-struct Guide_picture {
-    Value_grid grid;
-    metal::texture2d<half> image;
-
-    auto guided(const float2, const float2 uv) const -> float {
-        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        return grid.count != 0U ? grid(uv).x : float(image.sample(linear, uv).a);
-    }
+    auto guided(const float2 uv) const -> float { return guides.count != 0U ? guides(uv).x : lane.held() ? lane.level(uv) : 0.0F; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -173,30 +154,12 @@ template <typename Geometry>
 }
 
 [[gnu::always_inline]] static inline auto changed(
-    const effect_transition_scene& scene, const effect_transition_prisms& settings, const Transition_location place, const Layer_pair<Layer_picture> pictures) -> float4 {
-    constexpr uint samples = effect_transition_prisms::least_taps;
-    constexpr uint card_columns = uint(M_SQRT2_F) + 1U;
+    const effect_transition_scene& scene, const effect_transition_prisms& settings, const Transition_location at, const Layer_pair<Layer_picture> pictures) -> float4 {
     const bool arriving = !pictures.first.local;
     const auto& second = pictures.second;
-    const Transition_location at = located(scene, place);
     const Layer_pair<Layer_picture>::Side back{second.layer, second.destination, second.local, second.mirrored, arriving ? 1.0F - settings.ground.a : 1.0F};
-    const Layer_pair<Layer_picture> faces{pictures.first, back, pictures.moves, pictures.guides, pictures.lane};
-    const effect_transition_prisms card = with<&effect_transition_prisms::turn, &effect_transition_prisms::ground>(settings, M_PI_F, arriving ? float4(0.0F) : settings.ground);
-    const Prism_form form = Prism_form::of(scene, card, at);
-    const auto field = Wipe_field<Layer_pair<Layer_picture>>::of(scene.wipe, scene.frame.seed, at, pictures);
-    const auto delay = [&](const float2 cell, const float2 home) {
-        return pictures.lane.held() ? pictures.lane.level(form.indices(uint2(cell))) : field(with<&Transition_location::uv>(at, at.frame_uv(home)));
-    };
-    const auto shots = Exposures<effect_transition_prisms>::of(scene, at);
-    const auto sample = [&](const uint index, const float4 sum) { return sum + prisms_drawn<card_columns>(scene, card, form, shots(index), faces, delay); };
-    return fold(Steps<samples>(), float4(0.0F), sample) / float(samples);
-}
-
-static inline auto lane_width(const thread effect_transition_prisms& settings, const float2) -> float { return settings.count.x; }
-
-template <typename Geometry>
-static inline auto lane_width(const thread Geometry&, const float2 extent) -> float {
-    return metal::ceil(extent.x);
+    const auto card = with<&effect_transition_prisms::turn, &effect_transition_prisms::ground>(settings, M_PI_F, arriving ? float4(0.0F) : settings.ground);
+    return transition_drawn(scene, card, at, Layer_pair<Layer_picture>{pictures.first, back, pictures.moves, pictures.guides, pictures.lane});
 }
 
 template <typename Geometry>
@@ -220,7 +183,7 @@ template <typename Geometry>
         const float2 seen = (position - bounds.xy) / extent;
         const float2 uv(mirrored ? 1.0F - seen.x : seen.x, seen.y);
         const metal_pixel_encoding pixels{swiftui_display_encoding(gray, red), metal_pixel_alpha_premultiplied};
-        const Packed_lane lane = Packed_lane::above(image, float2(lane_width(geometry, extent), layout.z), extent, pictured > 0.0F);
+        const Packed_lane lane = Packed_lane::above(image, float2(metal::ceil(extent.x), layout.z), extent, pictured > 0.0F);
         const Image_picture whole{image, pixels, scene.frame.surround, fitted_scale(scene.frame.fit, extent, float2(texture_extent(image))), pictured > 0.0F};
         const Image_picture target = lane.held() ? with<&Image_picture::window, &Image_picture::scale>(whole, lane.beneath(extent), float2(1.0F)) : whole;
         const auto page = [&](const float offset) { return Layer_picture{layer, float4(bounds.x, bounds.y + metal::max(offset, 0.0F), extent), pixels, pixel}; };
@@ -236,22 +199,6 @@ template <typename Geometry>
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-[[stitchable]] half4 effect_prism_delays_view(const float2 position,
-    const device void* const record,
-    const int,
-    const device void* const prisms,
-    const int,
-    const device float* const values,
-    const int count,
-    const float2 grid,
-    const float3 frame,
-    const metal::texture2d<half> image) {
-    const device effect_transition_scene& scene = *static_cast<const device effect_transition_scene*>(record);
-    const Transition_location at = located(scene, {.uv = float2(0.5F), .extent = frame.xy, .pixel = float2(frame.z)});
-    const device effect_transition_prisms& settings = *static_cast<const device effect_transition_prisms*>(prisms);
-    return half4(0.0H, 0.0H, 0.0H, half(prism_delay(scene, settings, at, uint2(position), Guide_picture{{values, uint(count), uint2(grid)}, image})));
-}
 
 [[stitchable]] half4 effect_transition_flat_view(const float2 position,
     const SwiftUI::Layer layer,

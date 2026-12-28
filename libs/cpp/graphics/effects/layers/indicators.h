@@ -383,11 +383,9 @@ template <typename Layer>
     struct Pictures {
         Site at;
 
-        auto guided(const float2 light, const float2 uv) const -> float {
-            const auto lit = [&] { return (srgb_encoded(float3(luminance(at.linear(at.color)))).x - light.x) / (light.y - light.x); };
-            const auto pictured = [&] { return at.image.held() ? at.image.sample(uv).r : 0.0F; };
-            return metal::saturate(light.x != light.y ? lit() : pictured());
-        }
+        auto first(const float2) const -> float4 { return at.linear(at.color); }
+
+        auto guided(const float2 uv) const -> float { return at.image.held() ? at.image.sample(uv).r : 0.0F; }
     };
 
     const float inside = record.opacity * Layer_mark::of(at, record.shape).cover;
