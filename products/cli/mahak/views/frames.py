@@ -22,10 +22,6 @@ from rasm.records.faults import Outcome
 from rasm.records.fields import Finite, NonNegative, Positive
 from rasm.records.structs import layered
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_UNNAMED_SHOT: Final = Shot(width=math.inf, elevation=None, form=None, lights=tuple(Light), rate=1.0)
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -64,7 +60,7 @@ class Ruler(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tru
             raise ValueError("both ends of a ruler lie on one pixel")
 
 
-class _FrameBase(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+class _Framing(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     specimen: str = ""
     view: View | None = None
     light: str = ""
@@ -93,7 +89,7 @@ class _FrameBase(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
                 return _UNNAMED_SHOT
 
 
-class Conditions(_FrameBase, frozen=True, kw_only=True, omit_defaults=True):
+class Conditions(_Framing, frozen=True, kw_only=True, omit_defaults=True):
     """Stated physical, lighting, camera, and timing metadata for a capture."""
 
     rig: Rig | None = None
@@ -116,10 +112,10 @@ class Conditions(_FrameBase, frozen=True, kw_only=True, omit_defaults=True):
 
     @property
     def missing_factors(self) -> frozenset[Factor]:
-        """Factors left unstated by this record."""
+        """Only unstated factors can inherit an estimate."""
         return frozenset(factor for factor in Factor if getattr(self, factor) in {None, ""})
 
-    def with_defaults(self, fallback: _FrameBase, /) -> Self:
+    def with_defaults(self, fallback: _Framing, /) -> Self:
         """Fills omitted fields from `fallback`, preserving uncertainty flags."""
         return msgspec.structs.replace(layered(self, fallback), estimated=self.estimated | fallback.estimated & self.missing_factors)
 
@@ -146,7 +142,7 @@ class Conditions(_FrameBase, frozen=True, kw_only=True, omit_defaults=True):
                 return Ok(self)
 
 
-class Frame(_FrameBase, frozen=True, kw_only=True, omit_defaults=True):
+class Frame(_Framing, frozen=True, kw_only=True, omit_defaults=True):
     """Resolved image frame at display resolution, with source crop bounds, gain, and uncertainty sets."""
 
     side: Side
@@ -257,9 +253,11 @@ class Frame(_FrameBase, frozen=True, kw_only=True, omit_defaults=True):
         shot, named, finest = self.shot, self.channel or self.view, self.width * min(1.0, CROP_SIZE / self.columns)
         own = frozenset(Attribute if named is None else named.attributes)
         flat = shot.is_overhead and self.elevation >= 75.0 and self.form is Form.PANEL and not self.is_clip and Factor.WIDTH not in self.unknown
-        widest = math.inf if named is None and self.origin is not None and not self.crop else SCALE_SPAN * self.width
-        near = (view.attributes for view in View if view.shot.is_overhead and not view.shot.rate and finest / SCALE_SPAN <= view.shot.width <= widest)
-        shown = frozenset(own if shot.sheet_repeats else ()).union(*near) if flat else own
+        shown = own
+        if flat:
+            widest = math.inf if named is None and self.origin is not None and not self.crop else SCALE_SPAN * self.width
+            near = (view.attributes for view in View if view.shot.is_overhead and not view.shot.rate and finest / SCALE_SPAN <= view.shot.width <= widest)
+            shown = frozenset(own if shot.sheet_repeats else ()).union(*near)
         lost = (Attribute.MOTION, shot.rate > 0.0 and not self.is_clip), (Attribute.COLOR, self.gray is not None)
         return shown.difference(attribute for attribute, gone in lost if gone)
 
@@ -291,14 +289,12 @@ class Frame(_FrameBase, frozen=True, kw_only=True, omit_defaults=True):
         return self.width, self.width * self.rows / self.columns
 
     @property
-    def is_oblique(self) -> bool:
-        """Whether the camera views a flat panel at an oblique elevation below 90 degrees."""
+    def _is_oblique(self) -> bool:
         return self.form is Form.PANEL and self.elevation < 90.0
 
     @property
-    def horizon_offset(self) -> float:
-        """Meters above frame center where an oblique perspective view reaches the horizon cutoff."""
-        return math.inf if self.distance is None or not self.is_oblique else self.distance * math.tan(math.radians(self.elevation)) * (1.0 - 1.0 / 4.0)
+    def _horizon_offset(self) -> float:
+        return math.inf if self.distance is None or not self._is_oblique else self.distance * math.tan(math.radians(self.elevation)) * (1.0 - 1.0 / 4.0)
 
     @property
     def footprint(self) -> tuple[float, float, float, float]:
@@ -308,10 +304,10 @@ class Frame(_FrameBase, frozen=True, kw_only=True, omit_defaults=True):
             case Form.OBJECT, _:
                 every = 2.0 * max(across, down)
                 return every, every, every, every
-            case _, float(distance) if self.is_oblique:
+            case _, float(distance) if self._is_oblique:
                 turn = math.radians(self.elevation)
                 height, back = distance * math.sin(turn), distance * math.cos(turn)
-                top = min(down, self.horizon_offset)
+                top = min(down, self._horizon_offset)
                 far, near = (height / (height - edge * math.cos(turn)) for edge in (top, -down))
                 return far * across, far * (back + top * math.sin(turn)) - back, far * across, back - near * (back - down * math.sin(turn))
             case _:
@@ -320,13 +316,13 @@ class Frame(_FrameBase, frozen=True, kw_only=True, omit_defaults=True):
     @property
     def horizon_rows(self) -> int:
         """Top pixel rows lying beyond the oblique horizon cutoff."""
-        seen = self.horizon_offset if self.bounds is None and Factor.WIDTH not in self.unknown else math.inf
+        seen = self._horizon_offset if self.bounds is None and Factor.WIDTH not in self.unknown else math.inf
         return max(0, math.ceil(self.rows * max(0.5 - seen / self.extent[1], 0.0)))
 
     @property
     def pitch(self) -> float | None:
         """Uniform pixel pitch in meters per pixel, or None for oblique, object, or unscaled views."""
-        return None if self.is_oblique or self.form is Form.OBJECT or Factor.WIDTH in self.unknown else self.width / self.columns
+        return None if self._is_oblique or self.form is Form.OBJECT or Factor.WIDTH in self.unknown else self.width / self.columns
 
     def position(self, x: float, y: float, /) -> tuple[float, float] | None:
         """Material coordinates in meters for a pixel point `(x, y)` from the top-left corner."""
@@ -388,6 +384,7 @@ class Frame(_FrameBase, frozen=True, kw_only=True, omit_defaults=True):
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+_UNNAMED_SHOT: Final = Shot(width=math.inf, elevation=None, form=None, lights=tuple(Light), rate=1.0)
 STANDARD_LIGHTS: Final = tuple(Conditions(light=light) for light in Light)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

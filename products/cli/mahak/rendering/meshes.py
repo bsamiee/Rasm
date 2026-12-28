@@ -37,23 +37,23 @@ class SurfaceMesh(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True
     bottom: NDArray[numpy.float64] | None = None
 
     @cached_property
-    def vertex_indices(self) -> NDArray[numpy.int32]:
-        """2D grid of vertex indices matching `points`."""
+    def _vertex_indices(self) -> NDArray[numpy.int32]:
         return numpy.arange(self.points.size // 3, dtype=numpy.int32).reshape(self.points.shape[:2])
 
     @cached_property
     def quads(self) -> NDArray[numpy.int32]:
         """Front-face quad vertex indices in row-major order."""
-        index = self.vertex_indices
+        index = self._vertex_indices
         return numpy.stack((index[:-1, :-1], index[1:, :-1], index[1:, 1:], index[:-1, 1:]), -1).reshape(-1, 4)
 
     @cached_property
-    def side_quads(self) -> NDArray[numpy.int32]:
-        """Perimeter quads connecting front and back faces of a thick slab."""
-        index = self.vertex_indices
+    def _side_quads(self) -> NDArray[numpy.int32]:
+        if not self.depth or self.bottom is not None:
+            return numpy.empty((0, 4), numpy.int32)
+        index = self._vertex_indices
         around = numpy.concatenate((index[0, :-1], index[:-1, -1], index[-1, :0:-1], index[:0:-1, 0]))
         near = numpy.stack((around, numpy.roll(around, -1)), -1)
-        return numpy.column_stack((near, near[:, ::-1] + index.size))[: len(near) * (self.depth > 0.0 and self.bottom is None)]
+        return numpy.column_stack((near, near[:, ::-1] + index.size))
 
     @cached_property
     def mesh(self) -> bpy.types.Mesh:
@@ -64,10 +64,10 @@ class SurfaceMesh(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True
                 vertices, faces = points, self.quads
             case None:
                 vertices = numpy.vstack((points, points - (0.0, 0.0, self.depth)))
-                faces = numpy.vstack((self.quads, self.quads[:, ::-1] + len(points), self.side_quads))
+                faces = numpy.vstack((self.quads, self.quads[:, ::-1] + len(points), self._side_quads))
             case bottom:
                 inside = bottom[1:-1, 1:-1]
-                vertices, index = numpy.vstack((points, inside.reshape(-1, 3))), self.vertex_indices.copy()
+                vertices, index = numpy.vstack((points, inside.reshape(-1, 3))), self._vertex_indices.copy()
                 index[1:-1, 1:-1] = numpy.arange(len(points), len(vertices)).reshape(inside.shape[:2])
                 faces = numpy.vstack((self.quads, index.ravel()[self.quads[:, ::-1]]))
         unwrap(write_mesh(mesh, vertices, faces))
@@ -75,19 +75,18 @@ class SurfaceMesh(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True
         return mesh
 
     @property
-    def inner_slices(self) -> tuple["slice[int, int, None]", "slice[int, int, None]"]:
-        """Row and column slices excluding the mirrored outer margin."""
+    def _inner_slices(self) -> tuple["slice[int, int, None]", "slice[int, int, None]"]:
         rows, columns = self.points.shape[:2]
         return slice(self.margin, rows - self.margin), slice(self.margin, columns - self.margin)
 
     @property
     def normals(self) -> Plane:
         """Front-face vertex displacement normals, including rounded rim transitions."""
-        return member_values(self.mesh, "vertex_normals", "vector", numpy.float32)[: self.vertex_indices.size].reshape(self.points.shape)
+        return member_values(self.mesh, "vertex_normals", "vector", numpy.float32)[: self._vertex_indices.size].reshape(self.points.shape)
 
     def displaced_points(self, heights: Plane, /) -> NDArray[numpy.float64]:
         """Inner surface points displaced along vertex normals by `heights`."""
-        points = self.points[self.inner_slices]
+        points = self.points[self._inner_slices]
         rows, columns = points.shape[:2]
         match self.bottom:
             case None:
@@ -95,7 +94,7 @@ class SurfaceMesh(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True
             case _:
                 axes = (numpy.linspace(-0.5, count - 0.5, size) for count, size in zip(heights.shape[:2], (rows, columns), strict=True))
                 samples = map_coordinates(heights[..., 0], numpy.meshgrid(*axes, indexing="ij"), order=1, mode="nearest")
-        return points + self.normals[self.inner_slices] * samples[..., None]
+        return points + self.normals[self._inner_slices] * samples[..., None]
 
     def uv_coords(self, extent: Extent, /) -> Plane:
         """Normalized UV coordinates of every grid vertex over `extent`."""
@@ -111,7 +110,7 @@ class SurfaceMesh(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True
         if self.depth:
             back = corners[:, ::-1].copy()
             back[..., 0] += int(separate_back)
-            corners = numpy.vstack((corners, back, chart[self.side_quads % len(chart)]))
+            corners = numpy.vstack((corners, back, chart[self._side_quads % len(chart)]))
         layers = self.mesh.uv_layers
         layer = unwrap(present(self.mesh, name, layers.get(name) or layers.new(name=name)))
         layer.uv.foreach_set("vector", corners.ravel())
@@ -131,7 +130,7 @@ class SurfaceMesh(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True
     def cell_extent(self, box: Box, /) -> Extent:
         """Physical bounds in meters covered by inner cell indices `box`."""
         x, y = self.places
-        rows, columns = self.inner_slices
+        rows, columns = self._inner_slices
         (left, right), (top, bottom) = box
         return (float(x[columns][left]), float(x[columns][right])), (float(y[rows][top]), float(y[rows][bottom]))
 

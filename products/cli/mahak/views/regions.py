@@ -63,11 +63,13 @@ def plan_regions(
     piece: tuple[int, int] = (0, 1),
 ) -> tuple[SurfaceRegion, ...]:
     """Plans surface regions matching `opposite` frames, standard views, and contest squares."""
-    (at, pieces), named, places = piece, {held.light: held for held in lights}, sorted({frame.place for frame in opposite})
+    (at, pieces), named, places = piece, {held.light: held for held in lights}, {place: rank for rank, place in enumerate(sorted({frame.place for frame in opposite}))}
 
     def default_light(frame: Frame, /) -> Frame:
-        first = next(named[light] for light in (*frame.shot.lights, *named) if light in named)
-        return frame.with_rig(first.lighting) if {Factor.LIGHT, Factor.LAMPS} <= frame.unknown else frame
+        if {Factor.LIGHT, Factor.LAMPS} <= frame.unknown:
+            first = next(named[light] for light in chain(frame.shot.lights, named) if light in named)
+            return frame.with_rig(first.lighting)
+        return frame
 
     def follow(frame: Frame, /) -> Frame:
         reduced = min(1.0, (pixels or 8192) / max(frame.size))
@@ -89,7 +91,7 @@ def plan_regions(
     plain = standard_frames(side, views, lights, thickness=thickness, pixels=pixels)
     match opposite, squares:
         case (_, *_), _:
-            asked = (frame for frame in opposite if places.index(frame.place) % pieces == at)
+            asked = (frame for frame in opposite if places[frame.place] % pieces == at)
         case _, (_, *_):
             asked = (frame for frame in plain if frame.place % pieces == at)
         case _:
@@ -118,12 +120,14 @@ def place_regions(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float,
         yield held if (held.distance, held.pitch) != (None, None) else copy.replace(held, distance=held.form.distance_factor * max(held.extent))
 
     def field(view: View | None, place: int, size: tuple[float, float], /) -> tuple[tuple[float, float], tuple[float, float]]:
+        if bounds is not None:
+            return (0.0, 0.0), bounds
         half = math.pow(10.0, 0.5 * math.ceil(2.0 * math.log10(max(size))))
         left, scale = _VIEW_OFFSETS.get(view, (0.5 * half, half))
         broad, deep = 8.0 * max(scale, size[0] / 4.0), 8.0 * max(scale, size[1] / 2.0)
-        return ((8.0 * left, place * deep), (broad - size[0], deep - size[1])) if bounds is None else ((0.0, 0.0), bounds)
+        return (8.0 * left, place * deep), (broad - size[0], deep - size[1])
 
-    def build_regions(view: View | None, place: int, held: tuple[Frame, ...], /) -> Iterator[SurfaceRegion]:
+    def regions_at(view: View | None, place: int, held: tuple[Frame, ...], /) -> Iterator[SurfaceRegion]:
         whole = held[0].shot.sheet_repeats > 0
         left, far, right, near = (max(lengths) for lengths in zip(*(frame.footprint for frame in held), strict=True))
         size = left + right, far + near
@@ -132,7 +136,7 @@ def place_regions(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float,
         if share < 1.0 and not whole:
             fitting = share * (1.0 - 1e-9)
             narrower = (copy.replace(frame, width=fitting * frame.width, distance=frame.distance and fitting * frame.distance) for frame in held)
-            yield from build_regions(view, place, tuple(narrower)) if share * SCALE_SPAN >= 1.0 else ()
+            yield from regions_at(view, place, tuple(narrower)) if share * SCALE_SPAN >= 1.0 else ()
             return
         start = numpy.random.default_rng([seed, (*View, None).index(view)]).random(2)
         shares = numpy.full(2, 0.5) if whole else numpy.modf(start + place * numpy.array((0.7548776662466927, 0.5698402909980532)))[0]
@@ -159,8 +163,10 @@ def place_regions(frames: Iterable[Frame], seed: int, /, *, bounds: tuple[float,
             )
 
     places = grouped(((frame.view, frame.place), own) for frame in frames for own in size_frame(frame))
-    held = tuple(region for (view, place), group in places.items() for region in build_regions(view, place, group))
-    for region in held:
-        joined = frozenset(reachable((region,), lambda own: filter(own.overlaps, held)))
-        first = next(at for at, other in enumerate(held, 1) if other in joined)
-        yield copy.replace(region, frames=tuple(copy.replace(frame, specimen=f"{sample} {first}") for frame in region.frames))
+    held = tuple(region for (view, place), group in places.items() for region in regions_at(view, place, group))
+    specimens = dict[SurfaceRegion, str]()
+    for first, region in enumerate(held, 1):
+        if region not in specimens:
+            joined = reachable((region,), lambda own: filter(own.overlaps, held))
+            specimens.update(dict.fromkeys(joined, f"{sample} {first}"))
+        yield copy.replace(region, frames=tuple(copy.replace(frame, specimen=specimens[region]) for frame in region.frames))

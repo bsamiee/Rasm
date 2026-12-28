@@ -30,12 +30,12 @@ from rasm.textures.materials.illumination import Lamp
 
 
 def locate_region_skies(region: SurfaceRegion, folder: Path, /) -> SurfaceRegion:
-    """Rewrites photographed sky paths on every frame in `region` to resolve under `folder`."""
+    """Photographed skies travel with a job under their file names."""
     return msgspec.structs.replace(region, frames=tuple(msgspec.structs.replace(frame, rig=locate_sky(folder, frame.rig)) for frame in region.frames))
 
 
 def apply_lighting(scene: bpy.types.Scene, frame: Frame, /) -> tuple[Lamp, ...]:
-    """Places `frame`'s rig in `scene`, scaled to match `frame.white`, and returns native shader lamps."""
+    """The native shader and Cycles share a white-card exposure."""
     slope = frame.slope or 0.0
     placed = _place_rig(scene, frame.rig, slope, 0.5 * math.hypot(*frame.extent), numpy.divide(frame.white, _measure_white_card(frame.rig, slope)))
     turn = Matrix.Rotation(math.radians(90.0 - slope), 3, "X")
@@ -48,8 +48,12 @@ def apply_lighting(scene: bpy.types.Scene, frame: Frame, /) -> tuple[Lamp, ...]:
         right, up, out = turn @ Vector(direction)
         return right, up, out
 
-    sky = () if placed.sky is None else (to_lamp(placed.sky.color, math.pi * placed.strength, placed.sky.temperature if isinstance(placed.sky, OvercastSky) else None),)
-    return (*sky, *(to_lamp(held.light.color, held.irradiance, held.light.temperature, rotate(held.light.direction)) for held in placed.lights))
+    lamps = tuple(to_lamp(held.light.color, held.irradiance, held.light.temperature, rotate(held.light.direction)) for held in placed.lights)
+    match placed.sky:
+        case None:
+            return lamps
+        case sky:
+            return to_lamp(sky.color, math.pi * placed.strength, sky.temperature if isinstance(sky, OvercastSky) else None), *lamps
 
 
 @cache

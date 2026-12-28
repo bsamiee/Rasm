@@ -5,7 +5,7 @@ set -euo pipefail
 
 job=$1
 unit=${2:-}
-command -v clang++ >/dev/null || exec env --chdir="${PRJ_ROOT:-${PWD}}" flakenv exec -- bash "${BASH_SOURCE[0]}" "${job}"
+command -v clang++ >/dev/null || exec env --chdir="${PRJ_ROOT:-${PWD}}" flakenv exec -- bash "${BASH_SOURCE[0]}" "$@"
 cd -- "${job}"
 lower=(bash graphics/emulation/lower.sh)
 flags=(-I. -O2)

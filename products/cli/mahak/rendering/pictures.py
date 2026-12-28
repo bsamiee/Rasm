@@ -48,7 +48,7 @@ class _RenderedImage(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=Tr
         return " ".join((str(self.file), *(f"({fault})" for fault in self.faults)))
 
 
-class _DrawTarget(msgspec.Struct, frozen=True, kw_only=True):
+class _SubjectDrawing(msgspec.Struct, frozen=True, kw_only=True):
     subject: str
     drawing: Drawing
 
@@ -58,8 +58,8 @@ class _DrawTarget(msgspec.Struct, frozen=True, kw_only=True):
         return f"{re.sub(r'[^\w+.]+', '-', '-'.join(filter(None, words)))}.png"
 
     async def render(self, renderer: Renderer, frames: tuple[Frame, ...], folder: Path, seed: int, /) -> tuple[Outcome[_RenderedImage], ...]:
-        asked = tuple(map(self._validate_bounds, frames))
-        alike = grouped(((frame.view, frame.width), frame) for fitting in asked for frame in fitting.map(lambda frame: (frame,)).default_value(()))
+        asked = tuple(map(self._fit, frames))
+        alike = grouped(((fitting.ok.view, fitting.ok.width), fitting.ok) for fitting in asked if isinstance(fitting, Ok))
         regions = tuple(region for group in alike.values() for region in place_regions(group, seed, bounds=self.drawing.bounds))
 
         def copy_outputs(held: Evidence, /) -> Outcome[tuple[Outcome[_RenderedImage], ...]]:
@@ -77,7 +77,7 @@ class _DrawTarget(msgspec.Struct, frozen=True, kw_only=True):
         evidence = await renderer.render(self.drawing, regions)
         return (await evidence.abind(lambda held: to_thread.run_sync(copy_outputs, held))).default_with(lambda faults: (Error(faults),))
 
-    def _validate_bounds(self, frame: Frame, /) -> Outcome[Frame]:
+    def _fit(self, frame: Frame, /) -> Outcome[Frame]:
         match self.drawing.bounds:
             case None if frame.shot.sheet_repeats:
                 return Error(Fault.of(Reason.OUTSIDE, self.subject, frame.view, member="views of a stated width, as it has no end"))
@@ -100,9 +100,9 @@ async def draw(
     machines: Machines | None = None,
     folders: Folders,
 ) -> AsyncGenerator[Outcome[_RenderedImage]]:
-    """Draw subjects square on at any width, or as a study views them. A picture is drawn once for all its pixels follow from.
+    """Draw subjects square on at any width, or as a study views them. Repeated requests reuse cached pictures.
 
-    Without subjects it draws the request the current folder holds and prints the path of each finished window, which is
+    Without subjects it draws the request the current folder holds and prints the path of each finished region, which is
     how another machine draws.
 
     Args:
@@ -118,9 +118,9 @@ async def draw(
     Yields:
         Every picture asked for as its subject is done, or the faults that left it undrawn.
     """
-    chosen, looked, drawing = selection or Selection(), sources or Sources(), machines or Machines()
+    chosen, catalog_sources, pool = selection or Selection(), sources or Sources(), machines or Machines()
     if not subjects:
-        if isinstance(answered := await to_thread.run_sync(run_worker, Path(), drawing.blender), Error):
+        if isinstance(answered := await to_thread.run_sync(run_worker, Path(), pool.blender), Error):
             yield answered
         return
     if not (width or chosen.view):
@@ -135,12 +135,12 @@ async def draw(
             *(copy.replace(frame, columns=chosen.pixels or frame.columns, rows=chosen.pixels or frame.rows) for frame in stills),
         )
 
-    def load_targets() -> tuple[Outcome[tuple[_DrawTarget, ...]], ...]:
-        with looked.open_catalog(folders.cache) as catalog:
-            return tuple(named.bind(_resolve_targets) for named in chain.from_iterable(map(catalog.resolve_all, subjects)))
+    def load_targets() -> tuple[Outcome[tuple[_SubjectDrawing, ...]], ...]:
+        with catalog_sources.open_catalog(folders.cache) as catalog:
+            return tuple(named.bind(_drawings) for named in chain.from_iterable(map(catalog.resolve_all, subjects)))
 
     lights = await to_thread.run_sync(chosen.resolve_lights, folders.cache)
-    match combined(lights.map(requested_frames), await drawing.open_renderer(folders.cache)).outcome:
+    match combined(lights.map(requested_frames), await pool.open_renderer(folders.cache)).outcome:
         case Error(faults):
             yield Error(faults)
             return
@@ -149,7 +149,7 @@ async def draw(
     for refused in (outcome for outcome in read if isinstance(outcome, Error)):
         yield refused
     targets = chain.from_iterable(outcome.default_value(()) for outcome in read)
-    for group in batched(targets, drawing.workers, strict=False):
+    for group in batched(targets, pool.workers, strict=False):
         for outcome in chain.from_iterable(await gathered(*(target.render(renderer, frames, output, chosen.seed) for target in group))):
             yield outcome
 
@@ -161,12 +161,12 @@ def _square_frame(across: float, stated: Conditions, /, *, pixels: int, thicknes
     return Frame.from_conditions(Side.CANDIDATE, copy.replace(stated, setting=setting, width=across, thickness=slab, backdrop=grid), (pixels, pixels))
 
 
-def _resolve_targets(subject: Subject, /) -> Outcome[tuple[_DrawTarget, ...]]:
-    def to_targets(held: Evidence | Mapping[str, Drawing], /) -> Outcome[tuple[_DrawTarget, ...]]:
+def _drawings(subject: Subject, /) -> Outcome[tuple[_SubjectDrawing, ...]]:
+    def to_targets(held: Evidence | Mapping[str, Drawing], /) -> Outcome[tuple[_SubjectDrawing, ...]]:
         match held:
             case Evidence():
                 return Error(Fault.of(Reason.OUTSIDE, "draw", subject.word, member="a design or a map set"))
             case drawings:
-                return Ok(tuple(_DrawTarget(subject="-".join(filter(None, (subject.name, name))), drawing=drawing) for name, drawing in drawings.items()))
+                return Ok(tuple(_SubjectDrawing(subject="-".join(filter(None, (subject.name, name))), drawing=drawing) for name, drawing in drawings.items()))
 
     return subject.source.load(subject.name).bind(to_targets)

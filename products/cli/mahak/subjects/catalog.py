@@ -12,7 +12,8 @@ from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 
-from rasm.mahak.rendering.prints import Edition, PressSource, PrintDesign
+from rasm.mahak.rendering.press import PressSource
+from rasm.mahak.rendering.prints import Edition, PrintDesign
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Capture, CAPTURE_MANIFEST, Entry, load_captures, media_files, recognize_media
 from rasm.mahak.subjects.designs import DESIGN_STAGES, MaterialDesign
@@ -41,16 +42,16 @@ class Catalog(Lookup, frozen=True, kw_only=True):
     def resolve_all(self, word: str, /) -> tuple[Outcome[Subject], ...]:
         """Resolves a specifier (path, title, JSON, list, or preset chain) into one outcome per subject."""
         if word.lstrip().startswith(("{", "[")):
-            return _load_entries(self, Ok(word.encode()), Place(path=(self.folder / "design").resolve(), word=word))
+            return _entries(self, Ok(word.encode()), Place(path=(self.folder / "design").resolve(), word=word))
         name, said = _split_specifier(self.folder, word)
         match self.locate(name):
             case Ok(path):
                 return _recognize(self, Place.from_path(path, said.removeprefix("#")))
             case Error((Fault(reason=Reason.ABSENT) as lost,)):
-                hinted = copy.replace(lost, cause=lost.cause or (None if self.library or Path(name).suffix else "A title needs the --library that holds it"))
+                hinted = lost if lost.cause or self.library or Path(name).suffix else copy.replace(lost, cause="A title needs the --library that holds it")
                 if re.fullmatch(r"[\w-]+(?:/[\w-]+)?(?:\s*\+\s*[\w-]+(?:/[\w-]+)?)*", name) is None:
                     return (Error((hinted,)),)
-                laid = _load_entry(self, {"formed": tuple(map(_parse_stage_spec, name.split("+")))}, name, Place(path=self.folder, word=word, said=said.removeprefix("#")))
+                laid = _entry(self, {"formed": tuple(map(_stage, name.split("+")))}, name, Place(path=self.folder, word=word, said=said.removeprefix("#")))
                 return (laid.map_error(lambda refused: (hinted, *refused)),)
             case Error() as refused:
                 return (refused,)
@@ -68,15 +69,14 @@ class Catalog(Lookup, frozen=True, kw_only=True):
 
 
 def _recognize(catalog: Catalog, place: Place, /) -> tuple[Outcome[Subject], ...]:
-    recognizers: tuple[Callable[[Catalog, Place], tuple[Outcome[Subject], ...]], ...] = (_recognize_document, recognize_maps, recognize_media, _recognize_folder)
-    return next(filter(None, (recognizer(catalog, place) for recognizer in recognizers)), ())
+    return _recognize_document(catalog, place) or recognize_maps(catalog, place) or recognize_media(catalog, place) or _recognize_folder(catalog, place)
 
 
 def _recognize_document(catalog: Catalog, place: Place, /) -> tuple[Outcome[Subject], ...]:
     if place.path.suffix.lower() == ".wif":
-        return (_load_material(copy.replace(catalog, folder=place.path.parent), place.path, place).map(lambda subject: copy.replace(subject, name=place.path.stem)),)
+        return (_material(copy.replace(catalog, folder=place.path.parent), place.path, place).map(lambda subject: copy.replace(subject, name=place.path.stem)),)
     documents = (path for path in (place.path, place.path / COMPARISON_LIST, place.path / CAPTURE_MANIFEST) if path.is_file() and not media_files((path,)))
-    return next((_load_entries(catalog, read_bytes(path), copy.replace(place, path=path)) for path in documents), ())
+    return next((_entries(catalog, read_bytes(path), copy.replace(place, path=path)) for path in documents), ())
 
 
 def _recognize_folder(catalog: Catalog, place: Place, /) -> tuple[Outcome[Subject], ...]:
@@ -89,7 +89,7 @@ def _recognize_folder(catalog: Catalog, place: Place, /) -> tuple[Outcome[Subjec
     return tuple(chain.from_iterable(_recognize(catalog, Place.from_path(path, place.said)) for path in inner)) or (Error(nothing),)
 
 
-def _load_entries(catalog: Catalog, content: Outcome[bytes], place: Place, /) -> tuple[Outcome[Subject], ...]:
+def _entries(catalog: Catalog, content: Outcome[bytes], place: Place, /) -> tuple[Outcome[Subject], ...]:
     path, near = place.path, copy.replace(catalog, folder=place.path.parent)
     title, (chosen, _, said) = path.parent.name if path.name in {COMPARISON_LIST, CAPTURE_MANIFEST} else path.stem, place.said.partition("#")
 
@@ -102,12 +102,12 @@ def _load_entries(catalog: Catalog, content: Outcome[bytes], place: Place, /) ->
         if len(rows) != 1:
             return Error(Fault.of(Reason.INVALID, path, f"{len(rows)} rows are named {name}"))
         called = copy.replace(place, word=f"{portable_path(path)}#{place.said or name}", said=said)
-        return _load_entry(near, rows[0], f"{title}/{name}", called, title).map_error(partial(scope_faults, f"{title}/{name}"))
+        return _entry(near, rows[0], f"{title}/{name}", called, title).map_error(partial(scope_faults, f"{title}/{name}"))
 
     def dispatch(held: tuple[dict[str, object], ...] | dict[str, object], /) -> tuple[Outcome[Subject], ...]:
         match held:
             case dict():
-                return (_load_entry(near, held, str(held.get("name") or title), place),)
+                return (_entry(near, held, str(held.get("name") or title), place),)
             case ():
                 return (Error(Fault.of(Reason.ABSENT, path, member="row")),)
             case several:
@@ -117,7 +117,7 @@ def _load_entries(catalog: Catalog, content: Outcome[bytes], place: Place, /) ->
     return content.bind(decode).map(dispatch).default_with(lambda faults: (Error(faults),))
 
 
-def _load_entry(catalog: Catalog, row: Mapping[str, object], name: str, place: Place, family: str = "", /) -> Outcome[Subject]:
+def _entry(catalog: Catalog, row: Mapping[str, object], name: str, place: Place, family: str = "", /) -> Outcome[Subject]:
     own = {key: value for key, value in row.items() if key in Entry.__struct_fields__}
     design = {key: value for key, value in row.items() if key not in own}
     formed = not design.keys().isdisjoint(DESIGN_STAGES)
@@ -131,7 +131,7 @@ def _load_entry(catalog: Catalog, row: Mapping[str, object], name: str, place: P
             case Entry(candidate="", captures=()) if formed and near.provenance != Provenance():
                 return Error(Fault.of(Reason.OUTSIDE, name, "a `provenance`, which Mahak states itself once it draws them", member="the stages of a design alone"))
             case Entry(candidate="", captures=()) if formed:
-                found = _load_design(catalog, {**design, **({"source": entry.source} if entry.source else {})}, place)
+                found = _design(catalog, {**design, **({"source": entry.source} if entry.source else {})}, place)
             case Entry(candidate="") if not formed and (entry.captures or not family):
                 called = copy.replace(near, provenance=layered(near.provenance, Provenance(specimen=entry.name)))
                 found, variant = load_captures(called, place, entry.captures or (Capture(),)), ""
@@ -145,16 +145,16 @@ def _load_entry(catalog: Catalog, row: Mapping[str, object], name: str, place: P
     return converted_value(Entry, name, own).bind(build)
 
 
-def _load_design(catalog: Catalog, document: Mapping[str, object], place: Place, /) -> Outcome[Subject]:
+def _design(catalog: Catalog, document: Mapping[str, object], place: Place, /) -> Outcome[Subject]:
     stages = (stage for key in DESIGN_STAGES if isinstance(rows := document.get(key), (list, tuple)) for stage in rows)
     if any(isinstance(stage, Mapping) and stage.get("stage") == "print" for stage in stages):
         edition = converted_value(Edition, place.word, document)
         chosen = edition.bind(lambda held: held.select_variant(place.said)) if place.said else edition
         return chosen.map(lambda held: Subject(word=place.word, source=PrintDesign(document=held, lookup=catalog, press=catalog.press), medium=Medium.PRINT))
-    return _load_material(catalog, document, place)
+    return _material(catalog, document, place)
 
 
-def _load_material(catalog: Catalog, document: Path | Mapping[str, object], place: Place, /) -> Outcome[Subject]:
+def _material(catalog: Catalog, document: Path | Mapping[str, object], place: Place, /) -> Outcome[Subject]:
     row = {} if isinstance(document, Path) else document
     variants = {str(name): edits for name, edits in held.items()} if isinstance(held := row.get("variants"), Mapping) else {}
 
@@ -169,10 +169,10 @@ def _load_material(catalog: Catalog, document: Path | Mapping[str, object], plac
     return pieces.map(lambda held: Subject(word=place.word, source=MaterialDesign(held, catalog), medium=Medium.MATERIAL))
 
 
-def _parse_stage_spec(word: str, /) -> Mapping[str, str]:
+def _stage(word: str, /) -> Mapping[str, str]:
     name, _, preset = word.strip().partition("/")
     if preset:
-        return {"stage": name if name.startswith("material_") else f"material_{name}", "base": preset}
+        return {"stage": f"material_{name.removeprefix('material_')}", "base": preset}
     return {"stage": name} if name.startswith("material_") else {"chain": name}
 
 

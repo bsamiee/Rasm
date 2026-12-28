@@ -33,13 +33,14 @@ class Matching(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def of(cls, frames: Iterable[Frame], called: Mapping[str, str] = {}, /) -> Self:
-        """Pairs candidate and reference frames by view, light, channel, setting, filename, and condition agreement."""
+        """The closest available track wins. Source order breaks ties."""
         sides = grouped((frame.side, frame) for frame in frames)
         made, real = (group_tracks(sides.get(side, ())) for side in Side)
 
-        def paired(held: Mapping[int, int], row: tuple[int, ...], /) -> Mapping[int, int]:
+        def paired(held: tuple[dict[int, int], frozenset[int]], row: tuple[int, ...], /) -> tuple[dict[int, int], frozenset[int]]:
+            partners, used = held
             *_, own, other = row
-            return held if own in held or other in held.values() else {**held, own: other}
+            return held if own in partners or other in used else ({**partners, own: other}, used | {other})
 
         def unlike(own: Frame, other: Frame, /) -> Iterator[tuple[int, ...]]:
             view, light, channel, setting, place, moving, crop = (first != second for first, second in zip(own.track_key, other.track_key, strict=True))
@@ -62,13 +63,13 @@ class Matching(msgspec.Struct, frozen=True, kw_only=True):
                     yield copy.replace(near, rate=slower, gray=gray), copy.replace(frame, gray=gray)
 
         ranked = sorted((*apart, at, nth) for at, own in enumerate(made) for nth, other in enumerate(real) for apart in unlike(own[0], other[0]))
-        partners = reduce(paired, ranked, dict[int, int]())
+        partners, used = reduce(paired, ranked, (dict[int, int](), frozenset[int]()))
         met = tuple((made[own], real[other], made[own][0].differences(real[other][0])) for own, other in partners.items())
         beside = (pair for own, other, apart in met if not apart for pair in timed(own, other))
         return cls(
             pairs=tuple(align_frame_pair(own, other) for own, other in beside if (own.source != other.source or not own.source) and not own.differences(other)),
             apart=tuple((own[0], other[0], apart) for own, other, apart in met if apart),
-            alone=tuple(track[0] for at, track in enumerate(real) if at not in partners.values()),
+            alone=tuple(track[0] for at, track in enumerate(real) if at not in used),
         )
 
 
@@ -81,7 +82,7 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def of(cls, medium: Medium, matching: Matching, called: Mapping[str, str] = {}, /) -> Self:
-        """Summarizes attribute coverage and missing evidence for `matching`."""
+        """An attribute stays open until at least one matched view can settle it."""
 
         def titled(frame: Frame, /) -> str:
             return "/".join(frame.names) or ("the clip" if frame.is_clip else called.get(frame.source, "a picture"))
@@ -126,10 +127,10 @@ def group_tracks(frames: Iterable[Frame], /) -> tuple[tuple[Frame, ...], ...]:
 
     def animate(track: tuple[Frame, ...], /) -> tuple[Frame, ...]:
         shot, start, lasts = track[0].shot, track[0].time, track[-1].time - track[0].time
-        if not lasts or (shot.light_sweep_deg, shot.zoom_ratio) == (0.0, 1.0) or len({(frame.rig, frame.width) for frame in track}) > 1:
+        if not lasts or (shot.light_sweep_deg, shot.end_width_ratio) == (0.0, 1.0) or len({(frame.rig, frame.width) for frame in track}) > 1:
             return track
         shares = ((frame, (frame.time - start) / lasts) for frame in track)
-        return tuple(copy.replace(frame, rig=frame.rig.turned(math.radians(shot.light_sweep_deg * share)), width=frame.width * shot.zoom_ratio**share) for frame, share in shares)
+        return tuple(copy.replace(frame, rig=frame.rig.turned(math.radians(shot.light_sweep_deg * share)), width=frame.width * shot.end_width_ratio**share) for frame, share in shares)
 
     return tuple(animate(tuple(sorted(track, key=lambda frame: (frame.time, frame.index)))) for track in grouped((frame.track_key, frame) for frame in frames).values())
 

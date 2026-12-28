@@ -1,19 +1,22 @@
 """Procedural material designs packaged for drawing workers."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import cache
 from itertools import chain
 from pathlib import Path
 from typing import Final
 
-from expression import Ok
+from expression import Error, Ok
 import msgspec
 
-from rasm.mahak.rendering.drawings import Drawing, pack_library
+from rasm.mahak.rendering.drawings import Drawing, LIBRARY_STEM
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.sources import Lookup, Provenance, Route
-from rasm.records.faults import combined, keyed, Outcome
+from rasm.records.faults import combined, Fault, keyed, Outcome, Reason
+from rasm.records.files import atomic_write, copy_files
 from rasm.records.hashes import content_hash, file_hash
 from rasm.textures.materials.designs import Design
+from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import stated
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -41,10 +44,10 @@ class MaterialDesign(msgspec.Struct, frozen=True):
         return f"design of {' or '.join(told)}{f' in {len(self.pieces)} variants' if len(self.pieces) > 1 else ''}"
 
     def load(self, subject: str, /) -> Outcome[Mapping[str, Drawing]]:
-        """Builds one worker drawing per variant."""
-        return keyed((name, self._build_drawing(subject, *piece)) for name, piece in self.pieces.items())
+        """Each variant keeps its own input and revision in the study."""
+        return keyed((name, self._drawing(subject, *piece)) for name, piece in self.pieces.items())
 
-    def _build_drawing(self, subject: str, written: str, design: Design, /) -> Outcome[Drawing]:
+    def _drawing(self, subject: str, written: str, design: Design, /) -> Outcome[Drawing]:
         native, places = design.library.native, {image.place: image.path for image in design.images if image.path}
 
         def assemble(pictures: Mapping[str, Path], library: tuple[str, Mapping[str, Path]], /) -> Outcome[Drawing]:
@@ -60,7 +63,7 @@ class MaterialDesign(msgspec.Struct, frozen=True):
 
             return combined(moved, keyed((name, file_hash(file)) for file, name in names.items())).map(build)
 
-        return combined(keyed((path, self.lookup.locate(path)) for path in places.values()), pack_library(design.library)).bind(assemble)
+        return combined(keyed((path, self.lookup.locate(path)) for path in places.values()), _library_files(design.library)).bind(assemble)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -68,3 +71,39 @@ class MaterialDesign(msgspec.Struct, frozen=True):
 
 def _design_stages(design: Design, /) -> tuple[Mapping[str, object], ...]:
     return tuple(chain.from_iterable(msgspec.convert(design.document.get(part, ()), tuple[dict[str, object], ...]) for part in DESIGN_STAGES))
+
+
+def open_materials(home: Path, source: Path | None, revision: str, materials: str, remember: Callable[[str], Outcome[object]], /) -> Outcome[MaterialLibrary]:
+    """Resumes a study with its cached library, or records the digest of a new build."""
+    build = "`nx run-many -t build -p rasm-materials rasm-meshes -c release` makes one, and --source takes its path"
+    if revision:
+        return Error(Fault.of(Reason.OUTSIDE, "--revision", f"a material, whose library is known by its content. {build}", member="the source of a press alone"))
+    if materials and (home / materials).is_dir():
+        return MaterialLibrary.open(path=home / materials / LIBRARY_STEM)
+
+    def retain(held: tuple[str, Mapping[str, Path]], /) -> Outcome[MaterialLibrary]:
+        (own, files), target = held, home / held[0]
+        if materials not in {"", own}:
+            return Error(Fault.of(Reason.ABSENT, home, f"This study was drawn by it. --source with {own} draws it anew", member=f"material library {materials}"))
+        stored = Ok(target) if target.is_dir() else atomic_write(target, lambda stage: copy_files((file, stage / name) for name, file in files.items()), overwrite=False)
+        found = stored.or_else_with(lambda faults: Ok(target) if target.is_dir() else Error(faults)).bind(lambda path: MaterialLibrary.open(path=path / LIBRARY_STEM))
+        return found.bind(lambda library: remember(own).map(lambda _: library))
+
+    if source is None or source.is_dir():
+        library = MaterialLibrary.open().map_error(lambda faults: Fault.of(Reason.UNMET, "a material", f"{faults[0].message}. {build}", member="a built material library"))
+    else:
+        path = source.with_suffix("") if source.suffix in {".so", ".dylib", ".dll", ".json", ".metallib"} else source
+        library = MaterialLibrary.open(path=path.with_name(path.name.removeprefix("lib")))
+    return library.bind(_library_files).bind(retain)
+
+
+@cache
+def _library_files(library: MaterialLibrary, /) -> Outcome[tuple[str, Mapping[str, Path]]]:
+    binary, *shaders = library.native.files
+    base, meshes = binary.stem.removeprefix("lib"), "rasm-meshes"
+    measuring = next((folder for folder in (binary.parent, binary.parent.with_name(meshes)) if (folder / f"{meshes}.json").is_file()), binary.parent)
+    files = {
+        **{file.name.replace(base, LIBRARY_STEM): file for file in (binary, *shaders, binary.with_name(f"{base}.json"))},
+        **{name: measuring / name for name in (binary.name.replace(base, meshes), f"{meshes}.json")},
+    }
+    return keyed((name, file_hash(file)) for name, file in files.items()).map(lambda held: (content_hash(MaterialLibrary, held).hex(), files))

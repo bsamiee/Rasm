@@ -1,4 +1,4 @@
-"""Subject provenance, evidence records, source protocol, and path lookup."""
+"""Track where a subject came from and what a judge can see."""
 
 from collections.abc import Iterator, Mapping
 import copy
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 
 class Route(StrEnum):
-    """Production route of a source; unstated routes count as synthetic."""
+    """Only photographs and scans count as direct recordings."""
 
     PICTURE = auto()
     PHOTOGRAPH = auto()
@@ -44,12 +44,12 @@ class Route(StrEnum):
 
     @property
     def recorded(self) -> bool:
-        """Whether this route is a direct optical recording (photograph or scan)."""
+        """A recorded reference admits a discrimination test."""
         return self in {Route.PHOTOGRAPH, Route.SCAN}
 
 
 class Provenance(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
-    """Recorded origin and rendering metadata of a source."""
+    """An empty field withholds the claim about the source."""
 
     route: Route = Route.PICTURE
     producer: str = ""
@@ -62,14 +62,14 @@ class Provenance(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, 
 
     @classmethod
     def common(cls, *found: Self) -> Self:
-        """Intersection of routes, settings, and populated fields across multiple provenances."""
+        """Differing routes lose their recording claim. Only shared settings survive."""
         routes, shared = {origin.route for origin in found}, set.intersection(*(set(origin.settings.items()) for origin in found))
         texts = {name: dict.fromkeys(getattr(origin, name) for origin in found) for name in cls.__struct_fields__ if name not in {"route", "settings"}}
-        return cls(route=routes.pop() if len(routes) == 1 else Route.PICTURE, settings=dict(sorted(shared)), **{name: ", ".join(held) for name, held in texts.items() if all(held)})
+        return cls(route=next(iter(routes)) if len(routes) == 1 else Route.PICTURE, settings=dict(sorted(shared)), **{name: ", ".join(held) for name, held in texts.items() if all(held)})
 
 
 class Anchor(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
-    """Calibration anchor naming an original, applied degradation, JND difference, and affected attributes."""
+    """The difference from the original is in just noticeable differences."""
 
     original: Name
     loss: Name
@@ -84,7 +84,7 @@ class _Source(Protocol):
 
 
 class Evidence(msgspec.Struct, frozen=True, kw_only=True):
-    """Captured or rendered frames with backing paths, content identity, provenance, and diagnostics."""
+    """Frames stay in capture order. A clip can supply many from one file."""
 
     frames: tuple[tuple[Frame, Path], ...]
     identity: str
@@ -96,15 +96,15 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def rasters(self) -> Mapping[str, str]:
-        """Mapping from frame source ID to local file path."""
+        """Frames cut from the same source share their original file."""
         return {frame.source: str(path) for frame, path in self.frames}
 
     def load(self, _subject: str, /) -> "Outcome[Evidence]":
-        """Returns this evidence unchanged."""
+        """Captured frames need no drawing."""
         return Ok(self)
 
     def describe(self, medium: Medium, /) -> str:
-        """Summary of files, physical width certainty, and views represented."""
+        """Each clip counts once, regardless of its duration."""
         files, settings = grouped((path, frame) for frame, path in self.frames), self.provenance.settings
         (first, *rest), held = files, tuple(shown for shown, *_ in files.values())
         filmed = Clip.plays(first)
@@ -115,8 +115,9 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
             (sum(Factor.WIDTH in frame.unknown for frame in held if medium.uses_physical_scale), f"of unknown width{scanned}"),
             (sum(Factor.WIDTH in frame.estimated for frame in held), "with estimated width"),
         )
+        more = f" and {len(rest)} more" if rest else ""
         parts = (
-            f"clip of {len(files)} pictures from {first.name}" if held[0].is_clip and not filmed else f"{kind} {first.name}{f' and {len(rest)} more' if rest else ''}",
+            f"clip of {len(files)} pictures from {first.name}" if held[0].is_clip and not filmed else f"{kind} {first.name}{more}",
             width_range_text(held),
             *(ground if count == len(held) else f"{count} {ground}" for count, ground in grounds if count),
             views and f"showing {views}",
@@ -127,13 +128,13 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def merge(cls, parts: "tuple[Evidence, ...]", /) -> "Evidence":
         """Combines multiple specimen pieces under the first piece's provenance and merged diagnostics."""
-        motion = grouped(chain.from_iterable(part.motion.items() for part in parts))
+        motion = grouped(item for part in parts for item in part.motion.items())
         return cls(
-            frames=tuple(chain.from_iterable(part.frames for part in parts)),
+            frames=tuple(frame for part in parts for frame in part.frames),
             identity=parts[0].identity if len(parts) == 1 else content_hash(cls, *(part.identity for part in parts)).hex(),
             provenance=copy.replace(parts[0].provenance, input="\n".join(dict.fromkeys(part.provenance.input for part in parts))),
-            faults=tuple(dict.fromkeys(chain.from_iterable(part.faults for part in parts))),
-            omitted=tuple(chain.from_iterable(part.omitted for part in parts)),
+            faults=tuple(dict.fromkeys(fault for part in parts for fault in part.faults)),
+            omitted=tuple(gap for part in parts for gap in part.omitted),
             motion={name: max(shares) for name, shares in motion.items()},
         )
 
@@ -152,7 +153,7 @@ class SubjectSpec(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True,
 
 
 class Subject(SubjectSpec, frozen=True, kw_only=True):
-    """Resolved subject with its portable specifier, source implementation, and base folder."""
+    """Relative references start in the subject's folder."""
 
     word: str
     source: _Source
@@ -169,13 +170,13 @@ class Place(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def from_path(cls, path: Path, said: str = "", /) -> Self:
-        """Inspects `path`, listing non-hidden direct children when it is a directory."""
+        """A file names itself. A directory names its visible children in path order."""
         files = sorted(file for file in path.iterdir() if not file.name.startswith(".")) if path.is_dir() else (path,)
         return cls(path=path, word="#".join(filter(None, (portable_path(path), said))), files=tuple(files), said=said)
 
 
 class Lookup(msgspec.Struct, frozen=True, kw_only=True):
-    """Search context for locating paths, library titles, and default capture overrides."""
+    """A local path takes precedence over every library."""
 
     cache: Path
     folder: Path = Path()
@@ -186,7 +187,7 @@ class Lookup(msgspec.Struct, frozen=True, kw_only=True):
     provenance: Provenance = Provenance()
 
     def locate(self, name: str, /) -> Outcome[Path]:
-        """Locates `name` relative to `folder`, under `library` roots, or by library folder title."""
+        """A library title must be unique across all search roots."""
         path = Path(name).expanduser()
 
         def candidates() -> Iterator[Iterator[Path]]:

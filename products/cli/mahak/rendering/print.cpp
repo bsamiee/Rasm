@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <deque>
 #include <exception>
 #include <expected>
@@ -16,7 +17,7 @@
 #include <ranges>
 #include <span>
 #include <string>
-#include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -154,10 +155,12 @@ auto sheet_proof(std::size_t at) -> std::pair<imaging_print_proof, imaging_warp_
     auto proof = *sheet.proof;
     proof.impression = sheet.impression;
     const imaging_warp_brushing drawing{.work = {.count = static_cast<std::uint32_t>(sheet.strokes.size())}, .strokes = sheet.strokes.data()};
-    const auto detail = sheet.pictures.empty() && drawing.work.count > 0U ? imaging_warp_strokes_detail(&drawing) : 0.0F;
-    const auto extent = [&](float length) { return detail > 0.0F ? static_cast<std::uint32_t>(std::ceil(detail * length / std::min(sheet.size.x, sheet.size.y))) : 1U; };
-    proof.columns = sheet.pictures.empty() ? extent(sheet.size.x) : sheet.pictures.front().columns;
-    proof.rows = sheet.pictures.empty() ? extent(sheet.size.y) : sheet.pictures.front().rows;
+    const auto stroke_extent = [&] {
+        const auto detail = drawing.work.count > 0U ? imaging_warp_strokes_detail(&drawing) : 0.0F;
+        const auto extent = [&](float length) { return detail > 0.0F ? static_cast<std::uint32_t>(std::ceil(detail * length / std::min(sheet.size.x, sheet.size.y))) : 1U; };
+        return std::pair{extent(sheet.size.x), extent(sheet.size.y)};
+    };
+    std::tie(proof.columns, proof.rows) = sheet.pictures.empty() ? stroke_extent() : std::pair{sheet.pictures.front().columns, sheet.pictures.front().rows};
     proof.process.size = sheet.size;
     proof.process.place = sheet.place;
     proof.process.stock = face != std::ranges::end(sheets) ? face->proof->process.stock : proof.process.stock;
@@ -177,7 +180,8 @@ auto load_sheet_tables(std::size_t at, const std::filesystem::path& folder) -> s
         auto tables = images.supplied | std::views::filter([&](const Supplied& table) { return (wanted >> table.role & 1U) != 0U; });
         const auto file = [&](const Supplied& table) { return folder / std::format("{}-{}.table", at, table.role); };
         const bool cached = std::ranges::all_of(tables, [&](const Supplied& table) { return read_image(file(table), *table.image); });
-        return cached ? std::expected<void, std::string>{} : run_plan(plan, images).transform([&] { std::ranges::for_each(tables, [&](const Supplied& table) { write_image(file(table), *table.image); }); });
+        return cached ? std::expected<void, std::string>{}
+                      : run_plan(plan, images).transform([&] { std::ranges::for_each(tables, [&](const Supplied& table) { write_image(file(table), *table.image); }); });
     };
     const auto [proof, job] = sheet_proof(at);
     const auto render_strokes = [&]() -> std::expected<void, std::string> {
@@ -196,7 +200,9 @@ auto evaluate_sheet(std::span<const Image_set> given, std::size_t at, const Samp
     const auto& sheet = sheets[at];
     const Sample_window reverse_window{.center = {-window.center.x, window.center.y}, .texel = window.texel, .columns = window.columns, .rows = window.rows};
     const std::array neighbors{
-        Adjacent_sheet{.sheet = sheet.beneath, .window = window, .planes = {{imaging_print_role_reflectance, imaging_print_role_beneath}, {imaging_print_role_surface, imaging_print_role_beneath_relief}}},
+        Adjacent_sheet{
+            .sheet = sheet.beneath, .window = window, .planes = {{imaging_print_role_reflectance, imaging_print_role_beneath}, {imaging_print_role_surface, imaging_print_role_beneath_relief}}
+        },
         Adjacent_sheet{.sheet = sheet.back, .window = reverse_window, .planes = {{imaging_print_role_passed, imaging_print_role_back}}}
     };
     std::deque<Image_set> owned_neighbors{};
@@ -204,7 +210,8 @@ auto evaluate_sheet(std::span<const Image_set> given, std::size_t at, const Samp
     const auto bind_neighbor = [&](const Adjacent_sheet& neighbor) {
         return evaluate_sheet(given, neighbor.sheet - 1U, neighbor.window, role_mask(neighbor.planes | std::views::transform(&Plane_transfer::source_role))).transform([&](Image_set made) {
             const auto& held = owned_neighbors.emplace_back(std::move(made));
-            std::ranges::transform(neighbor.planes, std::back_inserter(images.supplied), [&](const Plane_transfer& plane) { return Supplied{.role = plane.target_role, .image = &held[plane.source_role]}; });
+            std::ranges::transform(
+                neighbor.planes, std::back_inserter(images.supplied), [&](const Plane_transfer& plane) { return Supplied{.role = plane.target_role, .image = &held[plane.source_role]}; });
         });
     };
     auto proof = sheet_proof(at).first;
@@ -217,15 +224,15 @@ auto evaluate_sheet(std::span<const Image_set> given, std::size_t at, const Samp
 
 // --- [ANSWERS]
 
-auto write_error(std::span<char> reason, std::string_view text) -> std::uint32_t {
-    *std::ranges::copy(text.substr(0U, reason.size() - 1U), reason.begin()).out = '\0';
+auto write_error(std::span<char> reason, const char* text) -> std::uint32_t {
+    std::snprintf(reason.data(), reason.size(), "%s", text);
     return 1U;
 }
 
 template <typename Work>
 auto handle_call(std::span<char> reason, Work work) noexcept -> std::uint32_t try {
     const auto outcome = std::invoke(work);
-    return outcome ? 0U : write_error(reason, outcome.error());
+    return outcome ? 0U : write_error(reason, outcome.error().c_str());
 } catch (const std::exception& caught) {
     return write_error(reason, caught.what());
 }

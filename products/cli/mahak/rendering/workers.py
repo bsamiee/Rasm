@@ -24,7 +24,7 @@ from expression import Error, Ok
 import msgspec
 
 from rasm.cli.tasks import gathered
-from rasm.mahak.rendering.drawings import build_jobs, Drawing, FileBundle, Job, peak_memory_gb, Report
+from rasm.mahak.rendering.drawings import Drawing, FileBundle, Job, peak_memory_gb, Report
 from rasm.mahak.subjects.sources import Evidence
 from rasm.mahak.views.frames import Factor, Frame
 from rasm.mahak.views.lights import sky_files
@@ -57,7 +57,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     async def open(cls, words: tuple[str, ...], workers: int, folder: Path, blender: Path | None = None, /) -> Outcome[Self]:
-        """Handshakes with the local or remote worker, verifying matching render code and Blender version."""
+        """The worker build is part of every view cache key."""
         here = str(Path(sys.executable).with_name("mahak")), "draw", *(() if blender is None else ("--blender", str(blender)))
         program, most, side = (("mahak", "draw"), 6, workers) if words else (here, 1024, 1)
         asked = cls(program=program, words=words, most=most, limiter=CapacityLimiter(side), folder=folder)
@@ -70,30 +70,33 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
         def cache_targets(region: SurfaceRegion, /) -> Iterator[tuple[Path, SurfaceRegion, Frame]]:
             ground = self.folder / "views" / content_hash(SurfaceRegion, drawing.name, copy.replace(region, frames=()), render_code_digest(), self.blender).hex()
             for frame in region.frames:
-                yield ground / content_hash(Frame, _render_key_frame(frame)).hex(), region, frame
+                yield ground / content_hash(Frame, _render_frame(frame)).hex(), region, frame
 
         async def retry_batches(files: FileBundle, work: Mapping[Path, FileBundle], /, *, spare: bool = True) -> Outcome[tuple[str, ...]]:
             sent = accumulated(await gathered(*(self._dispatch(files, dict(batch), arrived) for batch in batched(work.items(), self.most))))
+            if sent.is_ok():
+                return sent
             left = {folder: held for folder, held in work.items() if folder not in arrived}
             progressed = len(left) < len(work)
-            return await retry_batches(files, left, spare=progressed) if sent.is_error() and (spare or progressed) else sent
+            return await retry_batches(files, left, spare=progressed) if spare or progressed else sent
 
         def prepare_work(scratch: Path, /) -> Outcome[tuple[FileBundle, Mapping[Path, FileBundle]]]:
             def plan_missing(held: Mapping[Path, tuple[Path, Report]], /) -> Outcome[tuple[FileBundle, Mapping[Path, FileBundle]]]:
-                work = dict[Path, SurfaceRegion]()
-                for (ground, region), rows in grouped(((place.parent, region), (place.name, frame)) for place, region, frame in pictures if place not in held).items():
-                    frames = {name: copy.replace(_render_key_frame(frame), source=name) for name, frame in rows}
-                    folder = ground / content_hash(Job, ground.name, tuple(frames)).hex()
-                    if not (folder / _REPORT_FILE).is_file():
-                        work[folder] = copy.replace(region, frames=tuple(frames.values()))
+                missing = grouped(((place.parent, region), (place.name, frame)) for place, region, frame in pictures if place not in held)
+                jobs = ((ground, region, {name: copy.replace(_render_frame(frame), source=name) for name, frame in rows}) for (ground, region), rows in missing.items())
+                work = {
+                    folder: copy.replace(region, frames=tuple(frames.values()))
+                    for ground, region, frames in jobs
+                    if not ((folder := ground / content_hash(Job, ground.name, tuple(frames)).hex()) / _REPORT_FILE).is_file()
+                }
                 seen = sky_files((frame.rig for region in work.values() for frame in region.frames), self.folder)
-                return combined(seen, build_jobs(drawing, work, scratch)).map(lambda skies, bundles: ({**drawing.files, **skies}, bundles))
+                return combined(seen, drawing.jobs(work, scratch)).map(lambda skies, bundles: ({**bundles[0], **skies}, bundles[1]))
 
-            return _load_cached_reports(place.parent for place, _, _ in pictures).bind(plan_missing)
+            return _cached_reports(place.parent for place, _, _ in pictures).bind(plan_missing)
 
         def collect_evidence() -> Outcome[Evidence]:
             refused = {folder.parent: report.refused for folder, report in arrived.items()}
-            return _load_cached_reports(place.parent for place, _, _ in pictures).map(lambda held: _assemble_evidence(drawing, pictures, held, refused))
+            return _cached_reports(place.parent for place, _, _ in pictures).map(lambda held: _evidence(drawing, pictures, held, refused))
 
         pictures = tuple(chain.from_iterable(map(cache_targets, regions)))
         with tempfile.TemporaryDirectory() as scratch:
@@ -114,7 +117,7 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
         def describe_failure(faults: Faults, /) -> Faults:
             match faults[0]:
                 case Fault(cause=subprocess.CalledProcessError(cmd=(*_, str(script)), returncode=status, output=printed)):
-                    said = _format_failure(status, str(printed or "").replace(script, "the drawing script"))
+                    said = _failure(status, str(printed or "").replace(script, "the drawing script"))
                 case Fault(cause=ConnectionError() | EOFError() | tarfile.TarError() | zlib.error() as cut):
                     said = f"The connection was lost before all of a window had arrived. {cut}"
                 case Fault(reason=Reason.FAILED, cause=OSError() as refused):
@@ -141,7 +144,7 @@ def run_worker(folder: Path, blender: Path | None = None, /) -> Outcome[None]:
     asked = folder.resolve()
     read = RecordFile(path=asked / _REQUEST_FILE, decoder=msgspec.json.Decoder(str)).found().bind(partial(present, asked, "drawing request, and no subject was named"))
     other = Fault.of(Reason.UNMET, "the Mahak of the drawing machine", "Install the same one on both", member="the drawing code of the one that asks")
-    return read.filter_with(lambda code: code == render_code_digest(), lambda _: other).bind(lambda _: _find_blender(blender)).bind(partial(_execute_request, asked))
+    return read.filter_with(lambda code: code == render_code_digest(), lambda _: other).bind(lambda _: _blender(blender)).bind(partial(_execute_request, asked))
 
 
 def _execute_request(folder: Path, program: str, /) -> Outcome[None]:
@@ -160,7 +163,7 @@ def _execute_request(folder: Path, program: str, /) -> Outcome[None]:
             target = out / job.name
             target.mkdir()
             said = run_command(program, "--background", "--factory-startup", "--console-crash-handler", "--python-exit-code", "1", "--python-expr", add, "--python", _SCENE_SCRIPT, "--", job, target)
-            lost = Report(refused=said.map(lambda printed: _format_failure(0, printed.decode(errors="replace"))).map_error(lambda faults: faults[0].message).merge())
+            lost = Report(refused=said.map(lambda printed: _failure(0, printed.decode(errors="replace"))).map_error(lambda faults: faults[0].message).merge())
             emit(job.name, _read_report(target).default_value(lost), target / _REPORT_FILE)
 
     return combined(run_command(program, "--version"), run_command("bash", script, folder) if script.is_file() else Ok(b"")).map(run_jobs)
@@ -174,7 +177,7 @@ def run_command(*command: str | Path, folder: Path | None = None) -> Outcome[byt
         return Error(Fault.of(Reason.FAILED, Path(command[0]).name, error))
     if done.returncode == 0:
         return Ok(done.stdout)
-    said = _format_failure(done.returncode, (done.stdout + done.stderr).decode(errors="replace"))
+    said = _failure(done.returncode, (done.stdout + done.stderr).decode(errors="replace"))
     return Error(Fault.of(Reason.FAILED, Path(command[0]).name, f"{said}{_oom_hint(done.returncode)}"))
 
 
@@ -185,18 +188,19 @@ def _oom_hint(status: int, /) -> str:
     return f" It held {peak_memory_gb(children=True):.3g} GB of the {room:.3g} GB here. Draw on a machine with more, or with fewer `--pixels`"
 
 
-def _format_failure(status: int, printed: str, /) -> str:
+def _failure(status: int, printed: str, /) -> str:
     lines, number = printed.strip().splitlines(), -status if status < 0 else status - 128
     crash = lines.index("# backtrace") if "# backtrace" in lines else len(lines)
     excerpt = dict.fromkeys((*[line for line in lines[:crash] if "error" in line.casefold()][:8], *lines[:crash][-8:], *lines[crash:]))
-    ending = f"was ended by {signal.Signals(number).name}, {signal.strsignal(number)}" if number in signal.valid_signals() else f"ended with status {status}"
+    name = next((item.name for item in signal.Signals if item == number), str(number))
+    ending = f"was ended by {name}, {signal.strsignal(number)}" if number in signal.valid_signals() else f"ended with status {status}"
     return "\n".join((f"It {ending}{'.' if excerpt else ' and printed nothing.'}", *filter(None, excerpt)))[:8000]
 
 
-def _find_blender(blender: Path | None, /) -> Outcome[str]:
+def _blender(blender: Path | None, /) -> Outcome[str]:
     places = (str(blender),) if blender is not None else tuple(filter(None, (os.environ.get("BLENDER_BIN"), "blender", "/Applications/Blender.app/Contents/MacOS/Blender")))
     absent = Fault.of(Reason.ABSENT, "this machine", f"Looked for {', '.join(places)}", member="Blender")
-    return next(map(Ok, filter(None, map(shutil.which, places))), Error(absent))
+    return next((Ok(path) for place in places if (path := shutil.which(place))), Error(absent))
 
 
 @cache
@@ -239,7 +243,7 @@ def render_code_digest() -> str:
 # --- [CACHE]
 
 
-def _render_key_frame(frame: Frame, /) -> Frame:
+def _render_frame(frame: Frame, /) -> Frame:
     return copy.replace(frame, source="", content="", specimen="", unknown=frozenset[Factor](), estimated=frozenset[Factor]())
 
 
@@ -258,14 +262,14 @@ def _store_region(source: Path, target: Path, /) -> Outcome[Report]:
     return _read_report(source).bind(move_if_valid)
 
 
-def _load_cached_reports(grounds: Iterable[Path], /) -> Outcome[Mapping[Path, tuple[Path, Report]]]:
+def _cached_reports(grounds: Iterable[Path], /) -> Outcome[Mapping[Path, tuple[Path, Report]]]:
     def read_ground(folder: Path, /) -> Outcome[tuple[tuple[Path, tuple[Path, Report]], ...]]:
         return _read_report(folder).map(lambda report: tuple((folder.with_name(name), (folder / f"{name}.png", report)) for name in report.pictures))
 
     return completed(read_ground(path.parent) for ground in dict.fromkeys(grounds) for path in ground.glob(f"*/{_REPORT_FILE}")).map(lambda rows: dict(chain.from_iterable(rows)))
 
 
-def _assemble_evidence(drawing: Drawing, pictures: Iterable[tuple[Path, SurfaceRegion, Frame]], held: Mapping[Path, tuple[Path, Report]], refused: Mapping[Path, str], /) -> Evidence:
+def _evidence(drawing: Drawing, pictures: Iterable[tuple[Path, SurfaceRegion, Frame]], held: Mapping[Path, tuple[Path, Report]], refused: Mapping[Path, str], /) -> Evidence:
     def unique_joined(values: Iterable[str], /) -> str:
         return ", ".join(sorted(dict.fromkeys(filter(None, values))))
 

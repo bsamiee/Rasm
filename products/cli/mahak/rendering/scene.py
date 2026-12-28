@@ -1,8 +1,8 @@
 """Blender worker script: shades a surface on a mesh and renders lit views and channel maps."""
 
-from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import lru_cache
+from itertools import pairwise, starmap
 import math
 from pathlib import Path
 import sys
@@ -20,6 +20,7 @@ from rasm.mahak.rendering.drawings import Job, open_surface, peak_memory_gb, Rep
 from rasm.mahak.rendering.lighting import apply_lighting, locate_region_skies
 from rasm.mahak.rendering.meshes import Box, Extent, flat_mesh, GRID_CELLS, specimen_mesh, SurfaceMesh
 from rasm.mahak.rendering.surfaces import encode_channel, encode_srgb, mapped_surface, MAX_TEXELS, procedural_surface, Surface
+from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.regions import SurfaceRegion
 from rasm.mahak.views.shots import Form
 from rasm.materials.surfaces.fields import Medium, SurfaceFields
@@ -46,14 +47,17 @@ _RULING_SPACING: Final = 0.01
 # --- [GEOMETRY]
 
 
-def _build_mesh(surface: Surface, region: SurfaceRegion, maps: MaterialMaps, /) -> tuple[SurfaceMesh, Medium]:
+def _geometry(surface: Surface, region: SurfaceRegion, maps: MaterialMaps, /) -> tuple[SurfaceMesh, Medium]:
     first, across = region.frames[0], region.size
     whole = surface.body or (specimen_mesh(across[0], first.thickness) if first.form is Form.OBJECT else None)
     crossed = Medium.of(maps, first.thickness if whole is None else whole.depth)
     medium = crossed if not crossed.dispersion or _needs_dispersion(region, maps, crossed, whole) else msgspec.structs.replace(crossed, dispersion=0.0)
     margin = 0.0 if first.shot.sheet_repeats else max(0.25 * max(across), 4.0 * medium.depth)
-    samples = (min(region.texels[0], 2 * GRID_CELLS), min(region.texels[1], 2 * GRID_CELLS)) if surface.tiled else surface.samples
-    return whole or flat_mesh(across, across if surface.tiled else surface.covered, samples, margin, medium.depth), medium
+    if whole is not None:
+        return whole, medium
+    spans, texels = (across, region.texels) if surface.tiled else (surface.covered, surface.shape)
+    samples = min(texels[0], 2 * GRID_CELLS), min(texels[1], 2 * GRID_CELLS)
+    return flat_mesh(across, spans, samples, margin, medium.depth), medium
 
 
 def _add_backdrop(scene: bpy.types.Scene, span: float, depth: float, /) -> None:
@@ -80,19 +84,6 @@ def _needs_dispersion(region: SurfaceRegion, maps: MaterialMaps, medium: Medium,
 # --- [RENDERING]
 
 
-def _apply_material(body: SurfaceMesh, medium: Medium, layers: Mapping[str, SurfaceFields], /) -> None:
-    (_, first), *over = layers.items()
-    terms = {**first.outputs(1.0, layers=((shader_attribute(name), fields) for name, fields in over)), "volume": medium.shader()}
-    method = "BOTH" if any(fields.bumped for fields in layers.values()) else "DISPLACEMENT"
-    body.mesh.materials.append(unwrap(install_surface(SCENE_NAMESPACE, terms, SCENE_NAMESPACE, method=method)))
-
-
-def _surface_layer(body: SurfaceMesh, name: str, maps: MaterialMaps, extent: Extent, illumination: Illumination, /) -> SurfaceFields:
-    chart = f"{name} places"
-    body.write_uv_layer(chart, extent)
-    return SurfaceFields.from_maps(maps, name=name, uv_map=chart, illumination=illumination)
-
-
 def _camera_tiles(surface: Surface, body: SurfaceMesh, maps: MaterialMaps, heights: Plane, camera: SceneCamera, /) -> Iterable[tuple[Box, Box]]:
     inside = float(maps["subsurface_radius_scale"][..., :3].max()) * (maps["subsurface_color"][..., 3].max() > 0.0)
     points = body.displaced_points(heights)
@@ -104,90 +95,109 @@ def _camera_tiles(surface: Surface, body: SurfaceMesh, maps: MaterialMaps, heigh
     return camera.partition_tiles(visible, points, max_cells, (across, down))
 
 
-def _render_views(surface: Surface, region: SurfaceRegion, out: Path, /) -> Report:
-    first, scene = region.frames[0], create_scene(SCENE_NAMESPACE)
-    spent, memory, marks = defaultdict[str, float](float), dict[str, float](), [perf_counter()]
-
-    def mark_step(step: str, /) -> None:
-        marks.append(perf_counter())
-        spent[step] += marks[-1] - marks[-2]
-        memory[step] = peak_memory_gb()
-
-    split = not surface.tiled and math.prod(surface.shape) > MAX_TEXELS
-    maps = surface.coarse(surface.samples) if split else surface.sample_fine(surface.extent)[0]
-    heights = None if first.form is Form.OBJECT or surface.tiled else surface.mesh_relief(maps)
-    mark_step("forming")
-    body, medium = _build_mesh(surface, region, maps)
-    unwrap(create_object(SCENE_NAMESPACE, body.mesh, scene.collection))
-    if (
-        (cover := maps.sampled("sheet_coverage")) is not None
-        and cover.any()
-        and (lifted := unwrap(sheet_mesh(maps, body.points, body.normals, body.quads, body.uv_coords(surface.extent), SCENE_NAMESPACE))) is not None
-    ):
-        unwrap(create_object(SCENE_NAMESPACE, lifted, scene.collection))
-    if first.backdrop is not None:
-        _add_backdrop(scene, max(region.size), first.backdrop + body.depth)
-    ground, limits = medium.face(maps), [maps.surveyed.limits]
+def _shader(
+    surface: Surface, region: SurfaceRegion, body: SurfaceMesh, medium: Medium, maps: MaterialMaps, heights: Plane | None, mark: Callable[[str, MaterialMaps | None], None], /
+) -> Callable[[Box | None, tuple[Lamp, ...]], None]:
+    ground = medium.face(maps)
     behind = None if surface.back is None else medium.face(surface.back())
     if behind is not None:
         body.write_face_mask("back", numpy.zeros(1, numpy.bool), back=True)
-        limits.append(behind.surveyed.limits)
+        mark("building", behind)
 
     @lru_cache(maxsize=1)
     def sample_tile(cells: Box, /) -> tuple[MaterialMaps, Extent]:
         area = body.cell_extent(cells)
         held, reach = surface.sample_fine(area)
-        limits.append(held.surveyed.limits)
-        mark_step("forming")
+        mark("forming", held)
         body.write_face_mask("near", body.cells_within(area))
         return medium.face(held), reach
 
-    @lru_cache(maxsize=1)
-    def shade_tile(cells: Box | None, lamps: tuple[Lamp, ...], /) -> None:
-        body.mesh.materials.clear()
-        bpy.data.orphans_purge(do_recursive=True)
-        illumination = Illumination(lamps, surface.response)
-        base = _surface_layer(body, "ground", ground, surface.extent, illumination)
+    def layer(name: str, sampled: MaterialMaps, extent: Extent, illumination: Illumination, /) -> SurfaceFields:
+        chart = f"{name} places"
+        body.write_uv_layer(chart, extent)
+        return SurfaceFields.from_maps(sampled, name=name, uv_map=chart, illumination=illumination)
+
+    def layers(cells: Box | None, illumination: Illumination, /) -> Iterator[tuple[str, SurfaceFields]]:
+        base = layer("ground", ground, surface.extent, illumination)
         if heights is not None:
             chart, _ = uv_frame(base.uv_map)
             relief = image_texture(ImagePlane("mesh height", (heights,)), chart, members={"extension": "EXTEND", "interpolation": "Linear"})
             base = msgspec.structs.replace(base, mesh_height=relief["Red"])
-        layers = {"ground": base}
+        yield "ground", base
         if cells is not None:
-            detail = _surface_layer(body, "near", *sample_tile(cells), illumination)
-            layers["near"] = msgspec.structs.replace(detail, mesh_height=value_or(base.mesh_height, base.outermost))
+            detail = layer("near", *sample_tile(cells), illumination)
+            yield "near", msgspec.structs.replace(detail, mesh_height=value_or(base.mesh_height, base.outermost))
         if behind is not None:
-            layers["back"] = _surface_layer(body, "back", behind, ((0.0, region.size[0]), (0.0, region.size[1])), illumination)
-        _apply_material(body, medium, layers)
-        mark_step("building")
+            yield "back", layer("back", behind, ((0.0, region.size[0]), (0.0, region.size[1])), illumination)
 
-    taken, parts, samples = tuple(frame for frame in region.frames if frame.channel is None), list[int](), defaultdict[str, float](float)
-    scene.render.use_persistent_data = len(taken) > 1
-    for camera, frames in grouped((SceneCamera.from_frame(frame, region), frame) for frame in taken).items():
+    @lru_cache(maxsize=1)
+    def shade(cells: Box | None, lamps: tuple[Lamp, ...], /) -> None:
+        body.mesh.materials.clear()
+        bpy.data.orphans_purge(do_recursive=True)
+        (_, first), *over = layers(cells, Illumination(lamps, surface.response))
+        terms = {**first.outputs(1.0, layers=((shader_attribute(name), fields) for name, fields in over)), "volume": medium.shader()}
+        method = "BOTH" if first.bumped or any(fields.bumped for _, fields in over) else "DISPLACEMENT"
+        body.mesh.materials.append(unwrap(install_surface(SCENE_NAMESPACE, terms, SCENE_NAMESPACE, method=method)))
+        mark("building", None)
+
+    return shade
+
+
+def _render_views(surface: Surface, region: SurfaceRegion, out: Path, /) -> Report:
+    first, scene = region.frames[0], create_scene(SCENE_NAMESPACE)
+    events: list[tuple[str, float, float, Mapping[str, Plane]]] = [("", perf_counter(), 0.0, {})]
+
+    def mark(step: str, sampled: MaterialMaps | None = None, /) -> None:
+        limits = sampled.surveyed.limits if sampled is not None else {}
+        events.append((step, perf_counter(), peak_memory_gb(), limits))
+
+    split = not surface.tiled and math.prod(surface.shape) > MAX_TEXELS
+    maps = surface.coarse(surface.samples) if split else surface.sample_fine(surface.extent)[0]
+    heights = None if first.form is Form.OBJECT or surface.tiled else surface.mesh_relief(maps)
+    mark("forming", maps)
+    body, medium = _geometry(surface, region, maps)
+    unwrap(create_object(SCENE_NAMESPACE, body.mesh, scene.collection))
+    if (coverage := maps.sampled("sheet_coverage")) is not None and coverage.any():
+        sheet = unwrap(sheet_mesh(maps, body.points, body.normals, body.quads, body.uv_coords(surface.extent), SCENE_NAMESPACE))
+        if sheet is not None:
+            unwrap(create_object(SCENE_NAMESPACE, sheet, scene.collection))
+    if first.backdrop is not None:
+        _add_backdrop(scene, max(region.size), first.backdrop + body.depth)
+    shade = _shader(surface, region, body, medium, maps, heights, mark)
+
+    def expose(camera: SceneCamera, frames: tuple[Frame, ...], /) -> tuple[int, Mapping[str, float]]:
         camera.attach_to(scene)
         canvases = {frame.source: numpy.empty((frame.rows, frame.columns, 3), numpy.uint8) for frame in frames}
-        shares = tuple(_camera_tiles(surface, body, maps, value_or(heights, maps.outermost), camera)) if split else ((((0, camera.size[0]), (0, camera.size[1])), None),)
-        parts.append(len(shares))
-        for part, cells in shares:
+        tiles = tuple(_camera_tiles(surface, body, maps, value_or(heights, maps.outermost), camera)) if split else ((((0, camera.size[0]), (0, camera.size[1])), None),)
+
+        def draw(part: Box, cells: Box | None, frame: Frame, /) -> float:
             (left, right), (top, bottom) = part
-            for frame in frames:
-                lamps = apply_lighting(scene, frame)
-                shade_tile(cells, lamps)
-                light, counts = render_region(scene, part)
-                canvases[frame.source][top:bottom, left:right] = encode_srgb(light)
-                samples[frame.source] += float(counts.sum()) / (frame.rows * frame.columns)
-                mark_step("drawing")
+            shade(cells, apply_lighting(scene, frame))
+            light, counts = render_region(scene, part)
+            canvases[frame.source][top:bottom, left:right] = encode_srgb(light)
+            share = float(counts.sum()) / (frame.rows * frame.columns)
+            mark("drawing")
+            return share
+
+        samples = grouped((frame.source, draw(part, cells, frame)) for part, cells in tiles for frame in frames)
         for name, codes in canvases.items():
             unwrap(write_codes(out / f"{name}.png", codes))
+        return len(tiles), {name: sum(values) for name, values in samples.items()}
+
+    taken = tuple(frame for frame in region.frames if frame.channel is None)
+    scene.render.use_persistent_data = len(taken) > 1
+    cameras = grouped((SceneCamera.from_frame(frame, region), frame) for frame in taken)
+    exposures = tuple(starmap(expose, cameras.items()))
+    timings = grouped((step, end - start) for (_, start, _, _), (step, end, _, _) in pairwise(events))
     stated = "device", "samples", "max_bounces", "adaptive_threshold", "adaptive_min_samples", "use_denoising"
     return msgspec.structs.replace(
-        surface.report(maps, limits),
-        pictures={frame.source: (frame.columns, frame.rows) for frame in taken},
+        surface.report(maps, (limits for *_, limits in events if limits)),
+        pictures={frame.source: frame.size for frame in taken},
         output_transform="sRGB",
-        settings={**{name.removeprefix("use_"): f"{scene.path_resolve(f'cycles.{name}')}" for name in stated}, "parts": f"{max(parts)}"},
-        samples=dict(samples),
-        seconds=dict(spent),
-        memory=memory,
+        settings={**{name.removeprefix("use_"): f"{scene.path_resolve(f'cycles.{name}')}" for name in stated}, "parts": str(max(count for count, _ in exposures))},
+        samples={source: count for _, counts in exposures for source, count in counts.items()},
+        seconds={step: sum(durations) for step, durations in timings.items()},
+        memory={step: peak for step, _, peak, _ in events if step},
     )
 
 

@@ -1,4 +1,4 @@
-"""Procedural, print, and mapped surface evaluation, display encoding, and validity checks."""
+"""Sample physical surfaces at mesh and shading resolution."""
 
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from functools import cache, partial
@@ -11,7 +11,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.mahak.rendering.drawings import MapSetDrawing, Report
-from rasm.mahak.rendering.meshes import Box, Extent, GRID_CELLS, specimen_mesh, SurfaceMesh
+from rasm.mahak.rendering.meshes import Extent, GRID_CELLS, specimen_mesh, SurfaceMesh
 from rasm.mahak.views.regions import SurfaceRegion
 from rasm.mahak.views.shots import Channel, Form
 from rasm.materials.baking.positions import UnwrappedMesh
@@ -35,7 +35,7 @@ MAX_TEXELS: Final = 2**23
 
 
 class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Evaluated surface backing a rendered region, supporting tiled fine sampling and coarse surroundings."""
+    """Shape counts texels across and down. The covered area is in meters."""
 
     shape: tuple[int, int]
     covered: tuple[float, float]
@@ -44,7 +44,7 @@ class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     body: SurfaceMesh | None = None
     back: Callable[[], MaterialMaps] | None = None
     plots: Mapping[Channel, str]
-    baked: Callable[[Box, Collection[str]], MaterialMaps]
+    baked: Callable[[Window, Collection[str]], MaterialMaps]
     coarse: Callable[[tuple[int, int]], MaterialMaps]
     report: Callable[[MaterialMaps, Iterable[Mapping[str, Plane]]], Report] = lambda *_: Report()
 
@@ -63,7 +63,7 @@ class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         spans = zip(cells, self.shape, self.covered, strict=True)
         columns, rows = ((max(math.floor(first * count / span) - 1, 0), min(math.ceil(last * count / span) + 1, count), span / count) for (first, last), count, span in spans)
         across, down = ((first * texel, last * texel) for first, last, texel in (columns, rows))
-        return self.baked((columns[:2], rows[:2]), ()), (across, down)
+        return self.baked(Window(columns[0], rows[0], columns[1] - columns[0], rows[1] - rows[0]), ()), (across, down)
 
     def mesh_relief(self, maps: MaterialMaps, /) -> Plane | None:
         """Downsamples full-resolution height to the vertex grid when `maps` is not already at that resolution."""
@@ -79,7 +79,7 @@ class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 for band in Window.cut((high, wide), (max(1, MAX_TEXELS * high // (rows * columns)), wide)):
                     top, bottom = (edge * rows / high for edge in (band.top, band.top + band.height))
                     first, last = math.floor(top), math.ceil(bottom)
-                    held = self.baked(((0, columns), (first, last)), ("coat_height",))
+                    held = self.baked(Window(0, first, columns, last - first), ("coat_height",))
                     height = numpy.broadcast_to(held.outermost, (last - first, columns, 1))
                     heights[band.texels()] = unwrap(reduced(height, (0.0, top - first, columns, bottom - top), (wide, band.height)))
                 return heights
@@ -87,7 +87,7 @@ class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def channel_planes(self) -> dict[Channel, Plane]:
         """Evaluates standalone color, roughness, and height planes for map inspection."""
         columns, rows = self.shape
-        maps, lanes = self.baked(((0, columns), (0, rows)), self.plots.values()), {Channel.COLOR: numpy.s_[..., :3]}
+        maps, lanes = self.baked(Window(0, 0, columns, rows), self.plots.values()), {Channel.COLOR: numpy.s_[..., :3]}
         held = {channel: maps.values[name][lanes.get(channel, numpy.s_[..., 0])] for channel, name in self.plots.items()}
         return {channel: numpy.broadcast_to(plane, (rows, columns, *plane.shape[2:])) for channel, plane in held.items()}
 
@@ -98,13 +98,13 @@ class Surface(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 def procedural_surface(evaluator: SurfaceLibrary | Program, region: SurfaceRegion, /) -> Surface:
-    """Builds a `Surface` backed by a native material `Program` or print `SurfaceLibrary`."""
+    """Objects sample both faces of the mesh. Flat surfaces sample in meters."""
     (x, y), (columns, rows), first = region.origin, region.texels, region.frames[0]
     angle = math.radians(first.slope or 0.0)
     up = 0.0, math.sin(angle), math.cos(angle)
     given = () if first.slope is None else (Supply(numpy.array([[up]], numpy.float32), ("facing",), basis="object"),)
 
-    def make_raster(pitch: float, shape: tuple[int, int], right: float = 0.0, down: float = 0.0, /) -> Raster:
+    def raster(pitch: float, shape: tuple[int, int], right: float = 0.0, down: float = 0.0, /) -> Raster:
         return unwrap(create_raster(Tile(shape, pitch=pitch, across="clamp", down="clamp", given=given), origin=(x + right, y + down)))
 
     def sample_coarse(size: tuple[int, int], /) -> MaterialMaps:
@@ -113,11 +113,11 @@ def procedural_surface(evaluator: SurfaceLibrary | Program, region: SurfaceRegio
             return _apply_normals(unwrap(whole.maps(shading, reduction=step)))
         pitch = max(region.size) / GRID_CELLS
         wide, high = (max(1, round(span / pitch)) for span in region.size)
-        return _apply_normals(unwrap(make_raster(pitch, (high, wide)).maps(shading)))
+        return _apply_normals(unwrap(raster(pitch, (high, wide)).maps(shading)))
 
     def measure_motion() -> dict[str, float]:
         def color(pitch: float, side: int, shift: float, /) -> Plane:
-            return unwrap(make_raster(pitch, (side, side), shift).maps("color"))["color"][..., :3]
+            return unwrap(raster(pitch, (side, side), shift).maps("color"))["color"][..., :3]
 
         means = numpy.array([color(0.064 / side, side, 0.0).mean((0, 1)) for side in (256, 64, 16)])
         shifted = [xyz_to_oklab(color(region.pitch, 64, shift * region.pitch / 16.0) @ BT709_RGB_TO_XYZ.T)[..., 0] for shift in range(16)]
@@ -126,15 +126,20 @@ def procedural_surface(evaluator: SurfaceLibrary | Program, region: SurfaceRegio
     create_raster = partial(evaluator.raster, pace=_EVAL_PACE) if isinstance(evaluator, Program) else evaluator.raster
     match evaluator, first.form:
         case Program(), Form.OBJECT:
-            body, build_face = _build_object_surface(evaluator, region, up)
+            body, face_raster = _object_surface(evaluator, region, up)
             whole, rough, back = (
-                build_face(0, columns),
-                lambda _: _apply_normals(unwrap(build_face(0, GRID_CELLS).maps(shading))),
-                lambda: _apply_normals(unwrap(build_face(1, GRID_CELLS).maps(shading))),
+                face_raster(0, columns),
+                lambda _: _apply_normals(unwrap(face_raster(0, GRID_CELLS).maps(shading))),
+                lambda: _apply_normals(unwrap(face_raster(1, GRID_CELLS).maps(shading))),
             )
         case _:
-            body, whole, rough, back = None, make_raster(region.pitch, (rows, columns)), sample_coarse, None
+            body, whole, rough, back = None, raster(region.pitch, (rows, columns)), sample_coarse, None
     shading = *OpenPBR.properties(whole.listing), "slope", "coat_slope", "color"
+
+    def bake(window: Window, names: Collection[str], /) -> MaterialMaps:
+        maps = unwrap(whole.maps(names or shading, window=window))
+        return maps if names else _apply_normals(maps)
+
     return Surface(
         body=body,
         response=evaluator.library.native.functions["material_lamp_response"] if isinstance(evaluator, Program) else evaluator.image.shading_lamp_response,
@@ -142,17 +147,17 @@ def procedural_surface(evaluator: SurfaceLibrary | Program, region: SurfaceRegio
         shape=region.texels,
         covered=region.size,
         plots={Channel.COLOR: "color", Channel.ROUGHNESS: "joined_roughness", Channel.HEIGHT: "coat_height"},
-        baked=lambda area, names: unwrap(whole.maps(names, window=_to_texel_window(area))) if names else _apply_normals(unwrap(whole.maps(shading, window=_to_texel_window(area)))),
+        baked=bake,
         coarse=rough,
         report=lambda maps, limits: Report(faults=tuple(_surface_faults(maps, tuple(limits))), motion=measure_motion() if first.is_clip and first.index in {None, 0} else {}),
     )
 
 
 def mapped_surface(files: Iterable[Path], spans: tuple[float, float, float], /, *, tiled: bool) -> Surface:
-    """Builds a `Surface` from staged texture map files and physical spans `(width, height, relief)`."""
+    """Width, height and peak-to-valley relief are in meters."""
     across, down, relief = spans
     read = unwrap(TextureSet.read(files, size=(across, down)).bind(lambda held: held.maps(depth=relief)))
-    maps = msgspec.structs.replace(read, limits={name: read.reach(name) for name in read.values}, uv_map=None if tiled else "")
+    maps = msgspec.structs.replace(read.surveyed, uv_map=None if tiled else "")
     rows, columns = maps.extent
 
     def sample_coarse(size: tuple[int, int], /) -> MaterialMaps:
@@ -164,12 +169,12 @@ def mapped_surface(files: Iterable[Path], spans: tuple[float, float, float], /, 
         covered=(across, down),
         tiled=tiled,
         plots={channel: name for channel, name in MapSetDrawing.plots if name in maps.values},
-        baked=lambda area, _: maps.window(_to_texel_window(area)),
+        baked=lambda area, _: maps.window(area),
         coarse=sample_coarse,
     )
 
 
-def _build_object_surface(program: Program, region: SurfaceRegion, up: tuple[float, float, float], /) -> tuple[SurfaceMesh, Callable[[int, int], Raster]]:
+def _object_surface(program: Program, region: SurfaceRegion, up: tuple[float, float, float], /) -> tuple[SurfaceMesh, Callable[[int, int], Raster]]:
     across = region.size[0]
     body = specimen_mesh(across, region.frames[0].thickness)
     chart = body.write_uv_layer("object", ((0.0, across), (0.0, across)), separate_back=True)
@@ -192,7 +197,7 @@ def _build_object_surface(program: Program, region: SurfaceRegion, up: tuple[flo
             *(Supply(plane, ("convexity",), radius, basis="object") for radius, plane in zip(radii, unwrap(places.curvature(radii)), strict=True)),
         )
 
-    def build_face(face: int, side: int, /) -> Raster:
+    def face_raster(face: int, side: int, /) -> Raster:
         atlas = unwrap(mesh.atlas((side, side), corner=(float(face), 0.0)))
         points, charts = numpy.empty((side, side, 4), numpy.float32), numpy.empty((side, side), numpy.uint32)
         for part in Window.cut(atlas.shape, (GRID_CELLS, side)):
@@ -200,15 +205,10 @@ def _build_object_surface(program: Program, region: SurfaceRegion, up: tuple[flo
             points[band], _, charts[band] = unwrap(atlas.texels(msgspec.structs.astuple(part)).position_sites())
         return unwrap(program.raster(Atlas(points, charts, atlas.pitch, given=object_fields(face)), origin=(x + 0.5 * across, y + 0.5 * across), pace=_EVAL_PACE))
 
-    return body, build_face
+    return body, face_raster
 
 
 # --- [TEXELS]
-
-
-def _to_texel_window(area: Box, /) -> Window:
-    (left, right), (top, bottom) = area
-    return Window(left, top, right - left, bottom - top)
 
 
 def _apply_normals(maps: MaterialMaps, /) -> MaterialMaps:
@@ -234,7 +234,7 @@ def encode_srgb(light: Plane, /) -> NDArray[numpy.uint8]:
     return numpy.rint(255.0 * srgb_oetf(numpy.clip(light, 0.0, 1.0))).astype(numpy.uint8)
 
 
-# --- [VALIDATION]
+# --- [PHYSICAL_LIMITS]
 
 
 def _surface_faults(maps: MaterialMaps, limits: tuple[Mapping[str, Plane], ...], /) -> Iterator[str]:

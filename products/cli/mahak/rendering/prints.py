@@ -1,27 +1,21 @@
-"""Print editions, plate images, stroke fields, and native press source packaging."""
+"""Edit an edition and lay its pictures and strokes on the sheets of a print."""
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import ExitStack
+from collections.abc import Callable, Mapping, Sequence
 import copy
-from functools import cached_property, partial, reduce
-import io
-from itertools import chain
+from functools import reduce
 from pathlib import Path
 import re
-import shutil
-import tarfile
 import tempfile
 from typing import Final
 
 from expression import Error, Ok
-from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.mahak.rendering.drawings import Drawing
-from rasm.mahak.rendering.workers import run_command
+from rasm.mahak.rendering.press import PressSource
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.sources import Lookup, Provenance, Route
 from rasm.rasters.color.processors import REC709_SCENE
@@ -30,66 +24,13 @@ from rasm.rasters.lettering import Cartouches
 from rasm.records.faults import combined, completed, Fault, keyed, named, Outcome, Reason
 from rasm.records.fields import Finite, Name, Positive
 from rasm.records.hashes import content_hash, file_hash
-from rasm.records.iterables import grouped, reachable
+from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_HOSTS: Final = tuple(map(Path(__file__).with_name, ("print.cpp", "print.metal")))
 _PROOF: Final = "imaging_print_proof"
-_EMULATION: Final = Path("graphics/emulation")
-_LIMITS: Final = "limits.cpp"
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-# --- [SOURCES]
-
-
-class PressSource(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Native C++/Metal source snapshot at one revision for compiling print press surfaces."""
-
-    revision: str
-    folder: Path
-    source: Path
-
-    @cached_property
-    def channel_listing(self) -> Outcome[bytes]:
-        """Generated JSON listing of texel properties from `texel.h`."""
-        return self.run_listing(Path("/dev/stdout"), self.folder / "graphics/materials/texel.h", self.folder / "graphics/shading")
-
-    @cached_property
-    def _kernels(self) -> Mapping[str, Path]:
-        named_kernel = re.compile(r'(?:INSTANTIATE|host_name)\("(\w+)"|kernel[^\]]*\]\]\s*(?:void|auto)\s+(\w+)')
-        return {hit[1] or hit[2]: file for file in sorted(self.folder.rglob("*.metal")) for hit in named_kernel.finditer(file.read_text())}
-
-    def collect_sources(self, host: Path, /) -> Mapping[str, bytes]:
-        """Collects headers, C++ units, referenced Metal kernels, and lowering scripts reached from `host`."""
-
-        def reached(file: Path, /) -> Iterator[Path]:
-            text, planned = file.read_text(encoding="utf-8"), file.suffix not in {".h", ".metal"}
-            included = (folder / hit[1] for hit in re.finditer(r'^\s*#\s*(?:include|import)\s+["<]([^">]+)[">]', text, re.MULTILINE) for folder in (file.parent, self.folder, self.folder / _EMULATION))
-            shaded = (self._kernels[hit[1]] for hit in re.finditer(r'"(\w+)"', text) if planned and hit[1] in self._kernels)
-            behind = (file.with_name(f"{unit}.cpp") for unit in (file.stem, "darwin", "linux", "windows"))
-            return map(Path.resolve, filter(Path.is_file, chain(included, shaded, behind)))
-
-        tools = (file for file in (self.folder / _EMULATION).iterdir() if file.suffix in {".sh", ".awk", ".sed", ".rsp"})
-        files = (file for file in chain(tools, reachable((host.resolve(),), reached)) if file.is_relative_to(self.folder))
-        return {str(file.relative_to(self.folder)): file.read_bytes() for file in sorted(files)}
-
-    def _run_tool(self, *command: str | Path) -> Outcome[bytes]:
-        enter, place = ((), self.folder) if shutil.which("flakenv") is None else (("flakenv", "exec", "--dev-shell", "default", "--", "env", f"--chdir={self.folder}"), self.source)
-        return run_command(*enter, *command, folder=place).map_error(lambda faults: Fault.of(Reason.INVALID, "design", faults[0].cause))
-
-    def generate_limits(self, files: Iterable[str], /) -> Outcome[bytes]:
-        """Generates the compiled C++ limits unit for all non-emulation headers in `files`."""
-        unit, headers = self.folder / _LIMITS, (name for name in files if name.endswith(".h") and not Path(name).is_relative_to(_EMULATION))
-        return self.run_listing(unit, ";".join(headers)).map(lambda _: unit.read_bytes())
-
-    def run_listing(self, out: Path, *headers: Path | str) -> Outcome[bytes]:
-        """Runs the native parameter listing script to emit JSON, preset headers, or limit checks."""
-        return self._run_tool("bash", self.folder / "data/parameters/listing/listing.sh", out, ".", *headers)
-
-
-# --- [EDITIONS]
 
 
 class _Variant(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
@@ -111,7 +52,7 @@ class Edition(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, for
         return self.formed + self.weathered
 
     def select_variant(self, name: str, /) -> "Outcome[Edition]":
-        """Applies the dotted-path edits of variant `name` and returns a concrete single-sheet edition."""
+        """Edits run in declaration order. A selected edition has no remaining variants."""
 
         def patch(held: object, steps: Sequence[str], value: object, /) -> object:
             match held, steps:
@@ -144,20 +85,18 @@ class PrintDesign(msgspec.Struct, frozen=True, kw_only=True):
     press: Callable[[], Outcome[PressSource]]
 
     def describe(self, _medium: Medium, /) -> str:
-        """Summarizes print stages and edition sheet count."""
+        """Formed stages precede weathering in the study plan."""
         stages = " + ".join("/".join(str(stage[key]) for key in ("stage", "base") if key in stage) for stage in self.document.stages)
         count = len(self.document.variants)
         return f"design of {stages}{f' on {count} sheets' if count > 1 else ''}"
 
     def load(self, subject: str, /) -> Outcome[Mapping[str, Drawing]]:
-        """Compiles one worker drawing per sheet variant in this edition."""
+        """One drawing per variant, or one unnamed drawing for the edition."""
         pieces = {name: self.document.select_variant(name) for name in self.document.variants} or {"": Ok(self.document)}
-        return combined(keyed(pieces.items()), self.press()).bind(
-            lambda held, source: keyed((name, _compile_print(copy.replace(self, document=piece), source, subject)) for name, piece in held.items())
-        )
+        return combined(keyed(pieces.items()), self.press()).bind(lambda held, source: keyed((name, _impression(copy.replace(self, document=piece), source, subject)) for name, piece in held.items()))
 
 
-class _PrintImage(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, tag="picture", tag_field="stage"):
+class _Plate(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, tag="picture", tag_field="stage"):
     file: Name
     role: Name = "picture"
     width: Positive | None = None
@@ -178,9 +117,9 @@ class _PrintImage(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fiel
         return plane.bind(self.cartouches.inscribed) if self.cartouches else plane
 
 
-class _PrintSheet(msgspec.Struct, frozen=True, kw_only=True):
+class _Sheet(msgspec.Struct, frozen=True, kw_only=True):
     look: Mapping[str, object]
-    pictures: tuple[_PrintImage, ...]
+    pictures: tuple[_Plate, ...]
     strokes: tuple[Mapping[str, object], ...]
     size: tuple[float, float]
     impression: int
@@ -198,51 +137,30 @@ class _PrintSheet(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def open_press_source(scope: ExitStack, source: Path, revision: str = "", /) -> Outcome[PressSource]:
-    """Stages a temporary snapshot of the C++/Metal include tree at `revision` (or working tree) for `scope`."""
-    folder, git = Path(scope.enter_context(tempfile.TemporaryDirectory())).resolve(), partial(run_command, "git", folder=source)
-
-    def extract_tar(content: bytes, /) -> None:
-        with tarfile.open(fileobj=io.BytesIO(content)) as archive:
-            archive.extractall(folder, filter="data")
-
-    def copy_tree(_: bytes, /) -> Outcome[object]:
-        return catch(shutil.copytree, exception=OSError)(source, folder, dirs_exist_ok=True).map_error(partial(Fault.of, Reason.UNREADABLE, source))
-
-    described = git("describe", "--always", "--abbrev=12", "--exclude=*", revision or "--dirty").default_value(b"")
-    held = git("archive", revision).map(extract_tar) if revision else copy_tree(described)
-    return held.map(lambda _: PressSource(revision=described.decode().strip(), folder=folder, source=source))
-
-
-def _compile_print(design: PrintDesign, source: PressSource, subject: str, /) -> Outcome[Drawing]:
+def _impression(design: PrintDesign, source: PressSource, subject: str, /) -> Outcome[Drawing]:
     try:
-        held = _parse_sheets(design.document.stages)
+        held = _sheets(design.document.stages)
     except (ValueError, msgspec.ValidationError) as error:
         return Error(Fault.of(Reason.INVALID, subject, error))
 
-    def emit_looks() -> Outcome[str]:
+    def emit_presets() -> Outcome[str]:
         with tempfile.TemporaryDirectory(dir=source.folder) as scratch:
             header, out = Path(scratch, "design.h"), Path(scratch, "looks.h")
             header.write_bytes(b'#include "graphics/imaging/print/proof.h"\n#include "graphics/imaging/warping/strokes.h"\n')
             strokes = {f"sheet{at}_stroke{index}": stroke for at, sheet in enumerate(held) for index, stroke in enumerate(sheet.strokes)}
             header.with_suffix(".json").write_bytes(msgspec.json.encode({_PROOF: {f"sheet{at}": sheet.look for at, sheet in enumerate(held)}, "imaging_warp_stroke": strokes}))
-            return source.run_listing(out, header).map(lambda _: re.sub(r"^#(?:pragma|include) .*\n", "", out.read_text(encoding="utf-8"), flags=re.MULTILINE))
+            return source.listing(out, header).map(lambda _: re.sub(r"^#(?:pragma|include) .*\n", "", out.read_text(encoding="utf-8"), flags=re.MULTILINE))
 
-    def load_image(picture: _PrintImage, /) -> Outcome[tuple[str, NDArray[numpy.float16]]]:
+    def load_image(picture: _Plate, /) -> Outcome[tuple[str, NDArray[numpy.float16]]]:
         return design.lookup.locate(picture.file).bind(lambda path: combined(file_hash(path), picture.read(path)).map(lambda digest, plane: (f"{picture.file} {digest.hex()[:12]}", plane)))
 
-    def build_drawing(listing: bytes, stated: str, limits: bytes, read: tuple[tuple[tuple[str, NDArray[numpy.float16]], ...], ...], /) -> Drawing:
-        library = {**reached, _LIMITS: limits}
+    def drawing(stated: str, read: tuple[tuple[tuple[str, NDArray[numpy.float16]], ...], ...], /) -> Drawing:
         planes = tuple(tuple(plane for _, plane in pictures) for pictures in read)
         rows = ", ".join(sheet.c_initializer(at, own) for at, (sheet, own) in enumerate(zip(held, planes, strict=True)))
         files = {
-            **library,
+            **source.files,
             **{f"{picture.role}{at}": plane.tobytes() for at, (sheet, own) in enumerate(zip(held, planes, strict=True)) for picture, plane in zip(sheet.pictures, own, strict=True)},
-            **{host.name: host.read_bytes() for host in _HOSTS},
-            "build.sh": Path(__file__).with_name("print.sh").read_bytes(),
             "job.h": f"{stated}const Print_sheet sheets[] = {{{rows}}};\n".encode(),
-            "units.txt": "".join(f"{unit}\n" for unit in (*(host.name for host in _HOSTS), *library) if Path(unit).suffix in {".cpp", ".metal"}).encode(),
-            "listing.json": listing,
         }
         name, pictures = content_hash(Drawing, files).hex(), ", ".join(dict.fromkeys(label for own in read for label, _ in own))
         origin = Provenance(
@@ -255,17 +173,17 @@ def _compile_print(design: PrintDesign, source: PressSource, subject: str, /) ->
         )
         return Drawing(name=name, provenance=origin, files=files, bounds=held[-1].size)
 
-    reached = {name: content for host in _HOSTS for name, content in source.collect_sources(host).items()}
-    return combined(source.channel_listing, emit_looks(), source.generate_limits(reached), completed(completed(map(load_image, sheet.pictures)) for sheet in held)).map(build_drawing)
+    pictures = completed(completed(map(load_image, sheet.pictures)) for sheet in held)
+    return combined(emit_presets(), pictures).map(drawing)
 
 
-def _parse_sheets(stages: Sequence[Mapping[str, object]], before: tuple[_PrintSheet, ...] = (), face: tuple[float, float] | None = None, /) -> tuple[_PrintSheet, ...]:
-    def parse_nested(key: str, held: tuple[_PrintSheet, ...], size: tuple[float, float] | None = None, /) -> tuple[_PrintSheet, ...]:
-        return _parse_sheets(msgspec.convert(look[key], tuple[dict[str, object], ...]), held, size) if key in look else held
+def _sheets(stages: Sequence[Mapping[str, object]], before: tuple[_Sheet, ...] = (), face: tuple[float, float] | None = None, /) -> tuple[_Sheet, ...]:
+    def parse_nested(key: str, held: tuple[_Sheet, ...], size: tuple[float, float] | None = None, /) -> tuple[_Sheet, ...]:
+        return _sheets(msgspec.convert(look[key], tuple[dict[str, object], ...]), held, size) if key in look else held
 
     match grouped((msgspec.convert(stage.get("stage"), str), stage) for stage in stages):
         case {"print": ({"stage": _, **look},), **inputs} if inputs.keys() <= {"picture", "stroke"}:
-            pictures = msgspec.convert(inputs.get("picture", ()), tuple[_PrintImage, ...])
+            pictures = msgspec.convert(inputs.get("picture", ()), tuple[_Plate, ...])
             strokes = tuple(msgspec.convert(stage.get("stroke"), dict[str, object]) for stage in inputs.get("stroke", ()))
         case _:
             raise ValueError("a print takes pictures, strokes and exactly one print stage")
@@ -280,7 +198,7 @@ def _parse_sheets(stages: Sequence[Mapping[str, object]], before: tuple[_PrintSh
     behind = parse_nested("back", under, size)
     return (
         *behind,
-        _PrintSheet(
+        _Sheet(
             look={**{key: value for key, value in look.items() if key not in {"on", "back", "impression"}}, "sheet": sheet},
             pictures=pictures,
             strokes=strokes,

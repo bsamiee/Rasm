@@ -33,10 +33,10 @@ class SceneCamera(msgspec.Struct, frozen=True, kw_only=True):
 
     @classmethod
     def from_frame(cls, frame: Frame, region: SurfaceRegion, /) -> Self:
-        """Constructs a camera matching `frame` over `region`."""
+        """Offsets are measured from the surface center in meters."""
         (wide, high), (right, down) = region.size, region.target
         return cls(
-            size=(frame.columns, frame.rows),
+            size=frame.size,
             width=frame.width,
             elevation=math.radians(frame.elevation),
             target=(right - 0.5 * wide, 0.5 * high - down),
@@ -45,24 +45,22 @@ class SceneCamera(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     @property
-    def direction(self) -> tuple[float, float, float]:
-        """Unit vector pointing from target toward the camera."""
+    def _direction(self) -> tuple[float, float, float]:
         return 0.0, -math.cos(self.elevation), math.sin(self.elevation)
 
     def attach_to(self, scene: bpy.types.Scene, /) -> None:
-        """Creates and assigns this camera as `scene.camera` and sets render resolution."""
+        """Horizontal sensor fit preserves the stated width at any aspect ratio."""
         data = bpy.data.cameras.new("camera")
         data.type, data.sensor_fit = "PERSP" if self.nearness else "ORTHO", "HORIZONTAL"
         data.ortho_scale, data.angle = self.width, 2.0 * math.atan(0.5 * self.width / self.away)
         data.clip_start, data.clip_end = 0.01 * self.away, 100.0 * self.away
         held = unwrap(create_object("camera", data, scene.collection))
-        held.location, held.rotation_euler = Vector((*self.target, 0.0)) + self.away * Vector(self.direction), (0.5 * math.pi - self.elevation, 0.0, 0.0)
+        held.location, held.rotation_euler = Vector((*self.target, 0.0)) + self.away * Vector(self._direction), (0.5 * math.pi - self.elevation, 0.0, 0.0)
         scene.camera, (scene.render.resolution_x, scene.render.resolution_y) = held, self.size
 
     # --- [TILING]
 
-    def project(self, points: NDArray[numpy.float64], /) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
-        """Projects 3D surface points into pixel coordinates `(x, y)` from top-left."""
+    def _project(self, points: NDArray[numpy.float64], /) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
         across, along, up = points[..., 0] - self.target[0], points[..., 1] - self.target[1], points[..., 2]
         sine, cosine = math.sin(self.elevation), math.cos(self.elevation)
         scale = self.size[0] / self.width / (1.0 - self.nearness * (up * sine - along * cosine))
@@ -71,12 +69,12 @@ class SceneCamera(msgspec.Struct, frozen=True, kw_only=True):
     def visible_cells(self, points: NDArray[numpy.float64], /) -> NDArray[numpy.bool]:
         """Boolean mask of grid quads facing toward the camera."""
         normal = numpy.cross(points[1:, 1:] - points[:-1, :-1], points[:-1, 1:] - points[1:, :-1])
-        sight = numpy.add(self.direction, self.nearness * numpy.subtract((*self.target, 0.0), points[1:, 1:]))
+        sight = numpy.add(self._direction, self.nearness * numpy.subtract((*self.target, 0.0), points[1:, 1:]))
         return numpy.asarray((normal * sight).sum(-1) > 0.0, numpy.bool)
 
     def partition_tiles(self, visible: NDArray[numpy.bool], points: NDArray[numpy.float64], max_cells: float, margin: tuple[int, int], /) -> Iterator[tuple[Box, Box]]:
         """Recursively splits the viewport into `(pixel_box, cell_box)` tiles bounded by `max_cells`."""
-        corners = numpy.stack(self.project(points))
+        corners = numpy.stack(self._project(points))
         around = corners[:, :-1, :-1], corners[:, 1:, :-1], corners[:, :-1, 1:], corners[:, 1:, 1:]
         lows, highs = reduce(numpy.minimum, around), reduce(numpy.maximum, around)
 
@@ -104,10 +102,9 @@ class SceneCamera(msgspec.Struct, frozen=True, kw_only=True):
 
         def subdivide(part: Box, /) -> Iterator[tuple[Box, Box]]:
             box = cell_bounds(part)
-            match tuple(split_halves(part)) if cell_count(box) > 0.5 * max_cells else ():
-                case ():
-                    yield part, expand_margin(box)
-                case pairs:
-                    yield from chain.from_iterable(map(subdivide, min(pairs, key=lambda pair: sum(cell_count(cell_bounds(half)) for half in pair))))
+            if cell_count(box) > 0.5 * max_cells and (pairs := tuple(split_halves(part))):
+                yield from chain.from_iterable(map(subdivide, min(pairs, key=lambda pair: sum(cell_count(cell_bounds(half)) for half in pair))))
+                return
+            yield part, expand_margin(box)
 
         yield from subdivide(((0, self.size[0]), (0, self.size[1])))

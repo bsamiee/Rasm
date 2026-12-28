@@ -39,8 +39,8 @@ class Channel(FieldEnum):
     attributes: tuple[Attribute, ...]
 
 
-class Shot(msgspec.Struct, frozen=True, kw_only=True):
-    """Camera, lighting, and timing specification of a standard view."""
+class Shot(msgspec.Struct, frozen=True, kw_only=True, rename={"end_width_ratio": "zoom_ratio"}):
+    """Width is in meters. A moving camera ends at a fraction of its initial field width."""
 
     width: float = 0.0
     sheet_repeats: int = 0
@@ -52,7 +52,7 @@ class Shot(msgspec.Struct, frozen=True, kw_only=True):
     places: int = 1
     seconds: float = 0.0
     rate: float = 0.0
-    zoom_ratio: float = 1.0
+    end_width_ratio: float = 1.0
     light_sweep_deg: float = 0.0
     mirrored: bool = False
     pixels: tuple[int, int] = (STILL_SIZE, STILL_SIZE)
@@ -90,7 +90,7 @@ class View(FieldEnum):
         (Attribute.SHINE, Attribute.MOTION, Attribute.HISTORY),
         Shot(width=0.1, lights=(Light.RAKING,), seconds=6.0, rate=60.0, light_sweep_deg=360.0, pixels=(CROP_SIZE, CROP_SIZE)),
     )
-    APPROACH = "approach", (Attribute.MOTION,), Shot(width=4.0, lights=(Light.SUN,), seconds=6.0, rate=60.0, zoom_ratio=0.025, pixels=(CROP_SIZE, CROP_SIZE))
+    APPROACH = "approach", (Attribute.MOTION,), Shot(width=4.0, lights=(Light.SUN,), seconds=6.0, rate=60.0, end_width_ratio=0.025, pixels=(CROP_SIZE, CROP_SIZE))
     SAMPLES = "samples", (Attribute.VARIETY,), Shot(width=1.0, lights=(Light.OVERCAST,), places=4, pixels=(CROP_SIZE, CROP_SIZE))
     MAPS = "maps", (Attribute.COLOR, Attribute.RELIEF, Attribute.SHINE, Attribute.FORMATION), Shot(width=1.0, channels=tuple(Channel), pixels=(CROP_SIZE, CROP_SIZE))
 
