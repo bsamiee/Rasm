@@ -26,8 +26,8 @@
 #include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/operations.hpp"
 #include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 
 #pragma clang assume_nonnull begin

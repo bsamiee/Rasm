@@ -22,8 +22,6 @@
 #include "graphics/shading/vectors.h"
 #include "paints.h"
 #include "paths.h"
-#include "planes.hpp"
-#include "tiles.hpp"
 
 namespace {
 
