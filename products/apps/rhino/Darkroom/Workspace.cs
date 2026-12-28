@@ -132,8 +132,8 @@ internal sealed record Workspace(
     public Option<QueuedRender> Chosen => View.Entry.Bind(id => Queue.Entries.Find(entry => entry.Id == id));
 
     public QueuedRender Now
-        => View.Region.Fold(Chosen.IfNone(() => View.Size.Fold(Queue.Draft(new RenderView.Active()), static (draft, size) => draft with { Size = size })),
-            static (entry, area) => entry with { Region = new RenderRegion.Share(area) });
+        => View.Region.Fold(Chosen.IfNone(() => View.Size.Fold(Queue.Draft(RenderView.Active), static (draft, size) => draft with { Size = size })),
+            static (entry, area) => entry with { Region = Some<RenderRegion>(new RenderRegion.Share(area)) });
 
     public Option<SunWindow> Sun {
         get => Chosen.Bind(static entry => entry.Series).Bind(static series => series.Sun);
@@ -205,7 +205,7 @@ internal sealed record Workspace(
         return session switch {
             _ when View.Plain => new PictureKind.Graded(EffectChain.Empty),
             _ when session.Hidden || View.CornerHeld || Walking => graded,
-            _ when session.Tool == PanelInterface.Views => Run.Findings.Found.Filter(static finding => finding.Asset.IsSome)
+            _ when session.Tool == PanelInterface.Views => Run.Findings.Filter(static finding => finding.Asset.IsSome)
                 .Bind(static finding => finding.Objects).Distinct().Strict() switch {
                 { IsEmpty: true } => graded,
                     var missing => new PictureKind.Isolated(stack, new CoverageSource.Objects(missing), DimOutside: false, s_missing,

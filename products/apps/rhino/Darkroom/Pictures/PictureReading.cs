@@ -294,7 +294,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 PlanRevision = plan.Value,
                 PlanPorts = ports.Value,
                 Tolerance = Some(tolerances),
-                Active = state.Filter(static item => item.State.Status is RenderStatus.Waiting or RenderStatus.Initializing or RenderStatus.Rendering or RenderStatus.Paused),
+                Active = state.Filter(static item => item.State.Runs),
                 Stopped = stopped.Filter(item => item.Id == result.SourceId),
                 Reaches = cache.Reaches(result.SourceId, result.Revision, stack),
             };

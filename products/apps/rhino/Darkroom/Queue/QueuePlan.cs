@@ -127,7 +127,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
                Some: series => moments.MapM(Environment.ProcessorCount, found).Bind(rendered => KeptFrames.Shot(series, rendered.Somes())).Map(Some),
                None: () => KeptFrames.Shot(doc, kept)))
            let files = fun((RenderedView print, KeptGeneration kept) => placed.IsSome ? IO.lift(output.Files(print with { Shot = shot(kept) }, stack, entry.Print)) : IO.pure(Seq<StagedFile>()))
-           select new JobPlan(job with { Closes = job.Start is not RenderStart.Region { Output: RegionOutput.Viewport } }, placed, (moment, view) =>
+           select new JobPlan(job with { Closes = job.Region.IsNone || job.Output is not RegionOutput.Viewport }, placed, (moment, view) =>
                from tried in attempt(moment)
                from kept in KeptFrames.Capture(view, entry.Id, moment.Position, side, stack, Optional(retention).Map(static held => held.Stamp), tried)
                from recorded in record(kept)

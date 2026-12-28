@@ -22,14 +22,14 @@ internal closed record FrameRatio {
 
         public Size Pixels => Resolution.Pixels(Sides);
 
-        public RenderSize.Fixed RenderSize => new(Pixels) { Print = Some(Resolution) };
+        public RenderSize RenderSize => new(Pixels) { Print = Some(Resolution) };
     }
 
     public static Seq<FrameRatio> Formats { get; } = Seq((3, 2), (16, 9), (2, 1), (1, 1), (4, 5), (9, 16))
         .Map<FrameRatio>(static sides => new Proportion(sides.Item1, sides.Item2)).Strict();
 
-    public static Seq<RenderSize.Fixed> Presets(double aspect)
-        => Seq(2160, 4320, 5760).Map(width => new RenderSize.Fixed(Extent(width, aspect)));
+    public static Seq<RenderSize> Presets(double aspect)
+        => Seq(2160, 4320, 5760).Map(width => new RenderSize(Extent(width, aspect)));
 
     public static Size Extent(int width, double aspect)
         => new(width, int.Max(1, int.CreateSaturating(double.Round(width / aspect, MidpointRounding.AwayFromZero))));

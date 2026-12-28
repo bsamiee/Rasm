@@ -41,7 +41,7 @@ internal sealed record DocumentGrade(EffectChain Stack, Option<Guid> ActiveLook)
 
     internal static IO<DocumentGrade> Read(RenderSettingsSource target)
         => RenderSettingsSource.Read(target, static settings =>
-            from stack in EffectList.State<GradeEffect, EffectChain>(new RenderSettingsSource.Detached(settings))
+            from stack in EffectList.State<GradeEffect, EffectChain>((RenderSettingsSource)settings)
             from active in IO.lift(() => Active.Read(settings))
             select new DocumentGrade(stack, active.Flatten())).OnMainThread;
 

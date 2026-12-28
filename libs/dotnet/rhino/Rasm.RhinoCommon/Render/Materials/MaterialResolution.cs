@@ -41,14 +41,10 @@ public sealed record SceneView(CameraView Camera) {
     public Option<Guid> Viewport { get; init; }
 
     public static IO<SceneView> Of(RhinoDoc doc, RenderJob job)
-        => (job with { Overscan = 0d }).Inspect(doc, (size, settings) =>
-            from view in IO.lift(RenderView.Of(settings))
-            from viewport in Viewports.With(doc, job.Start is RenderStart.Region region ? region.Viewport : view.Target, static row => IO.pure(Some(row.Id)))
-                | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<Guid>.None))
-            from opening in job.Camera.Match(Some: IO.pure, None: () => view.Camera(doc))
-            from camera in job.Start.Opening(doc, Some(opening))
-            from framed in IO.lift(camera.In(doc.ModelUnits).Sized(size).Bind(held => held.Overscanned(job.Overscan)))
-            select new SceneView(framed.Padded) { Viewport = viewport });
+        => from opening in job.Opening(doc)
+           from viewport in Viewports.With(doc, opening.Viewport, static row => IO.pure(Some(row.Id)))
+               | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<Guid>.None))
+           select new SceneView(opening.Camera) { Viewport = viewport };
 
     [Description("Every detail of a layout page, those in perspective included")]
     public static IO<Seq<SceneView>> Printed(RhinoDoc doc, RhinoPageView page, PagePrint print)

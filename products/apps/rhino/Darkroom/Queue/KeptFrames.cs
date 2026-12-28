@@ -338,11 +338,11 @@ internal static class RenderPreview {
                    .Bind(safe => IO.lift(area.Of(prior.Camera.Pixels, safe))).Bracket())
                from cropped in IO.lift(prior.Camera.Cropped(region))
                let tile = entry with {
-                   View = new RenderView.Active(),
+                   View = RenderView.Active,
                    SourceId = None,
                    Framing = None,
-                   Size = new RenderSize.Fixed(region.Size),
-                   Region = new RenderRegion.Full(),
+                   Size = new RenderSize(region.Size),
+                   Region = None,
                    Overscan = 0d,
                    Series = entry.Series.Filter(static series => !series.Moves),
                }
@@ -371,8 +371,7 @@ internal static class RenderPreview {
            select unit;
 
     private static IO<Unit> Accept(RhinoDoc doc, RenderJob job, QueueSettings settings)
-        => RenderFindings.Of(new RenderPlan(doc, [job], []) { Reserve = settings.FreeSpace })
-            .Bind(static findings => IO.lift(findings.Accepted));
+        => new RenderPlan(doc, [job]) { Reserve = settings.FreeSpace }.Check().Bind(static found => IO.lift(RenderFinding.Accepted(found)));
 
     private static IO<Unit> ShowPrint(RhinoDoc doc, KeptGeneration kept, Option<EffectChain> grade = default, Option<KeptGeneration> replaced = default)
         => Workspace.Write(doc, view => view with {

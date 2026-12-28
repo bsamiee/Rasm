@@ -176,7 +176,7 @@ internal closed record OutputExport {
         => toSeq(stack.Effects.OfType<Effect<LensProfile>>()).Filter(static lens => lens.Runs).Strict();
 
     internal static IO<CameraView> MapCamera(RhinoDoc doc)
-        => from extent in RenderFraming.Extent.Read(doc)
+        => from extent in RenderSize.Rendering.Read(doc)
            from view in RenderView.Rendering(doc)
            from sized in IO.lift(view.Sized(extent))
            select sized;
@@ -217,7 +217,7 @@ internal closed record OutputExport {
                "{0:+0.00;-0.00} to {1:+0.00;-0.00} stops: {2:0.###} {3:0.###} {4:0.###}", band.Low, band.High, band.Color.X, band.Color.Y, band.Color.Z).Local))).OnMainThread
            select printed;
 
-    private static IO<PixelExtent> Framed(RhinoDoc doc) => RenderFraming.Extent.Read(doc).Bind(static size => IO.lift(PixelExtent.Validated(size.Width, size.Height)));
+    private static IO<PixelExtent> Framed(RhinoDoc doc) => RenderSize.Rendering.Read(doc).Bind(static size => IO.lift(PixelExtent.Validated(size.Width, size.Height)));
 
     // --- [COMMANDS]
 
