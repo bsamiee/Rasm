@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
+#include <expected>
 #include <format>
 #include <functional>
 #include <iterator>
@@ -86,6 +88,8 @@ auto tokens(std::string_view place) -> std::vector<std::string> {
     return place.starts_with(opening) ? variant() : split(place);
 }
 
+auto index_in(std::span<const std::string> steps) -> std::optional<std::size_t> { return steps.empty() ? std::nullopt : index_of(steps.back()); }
+
 auto place_of(std::span<const std::string> steps) -> std::string {
     return std::ranges::fold_left(steps, std::string{}, [](const std::string& held, const std::string& token) static { return joined(held, token); });
 }
@@ -98,7 +102,7 @@ auto nested(std::span<const std::string> steps, glz::generic value) -> glz::gene
     });
 }
 
-auto found(const glz::generic& root, std::span<const std::string> steps) -> std::optional<const glz::generic&> {
+auto found(const glz::generic& root [[clang::lifetimebound]], std::span<const std::string> steps) -> std::optional<const glz::generic&> {
     return std::ranges::fold_left(steps, std::optional<const glz::generic&>{root}, [](std::optional<const glz::generic&> held, const std::string& token) static {
         return held.and_then([&](const glz::generic& value) -> std::optional<const glz::generic&> {
             const auto* const rows = value.get_if<glz::generic::array_t>();
@@ -169,80 +173,66 @@ auto each_step(Document& held, const std::function<void(Step&)>& visit) -> void 
 
 // --- [RENAMING]
 
-auto retitle(std::string& held, const std::string& before, const std::string& after) -> void { held = held == before ? after : held; }
-
-auto rename_key(auto& rows, const std::string& before, const std::string& after) -> void {
-    auto held = rows.extract(before);
-    std::ranges::for_each(borrowed(held.empty() ? nullptr : &held), [&](auto& row) {
-        row.key() = after;
-        rows.insert(std::move(row));
-    });
-}
-
-auto rename_field(Step& step, const std::string& before, const std::string& after) -> void {
-    each_source(step, [&](Source& held) { retitle(held.name, before, after); });
-}
-
-auto rename_surface(Step& step, const std::string& before, const std::string& after) -> void {
-    std::ranges::for_each(std::array{&step.on, &step.with} | std::views::filter([](const std::optional<Input>* input) static { return input->has_value(); }),
-        [&](std::optional<Input>* input) { retitle((*input)->surface, before, after); });
-    each_control(step.record,
-        [&](const std::string&, const material_parameter& parameter, Control& control) { retitle(control.name, before, parameter.kind == material_parameter_kind_surface ? after : before); });
-}
-
-auto rename_chain(Document& document, const std::string& before, const std::string& after) -> void {
-    rename_key(document.chains, before, after);
-    each_step(document, [&](Step& step) { retitle(step.chain, before, after); });
-}
-
-auto rename_outer_field(Document& document, const std::string& before, const std::string& after) -> void {
-    const auto rename = [&](Step& step) { rename_field(step, before, after); };
-    rename_key(document.fields, before, after);
-    each_step(document.formed, rename);
-    each_step(document.weathered, rename);
-    each_step(document.fields, rename);
-    std::ranges::for_each(
-        document.chains | std::views::values | std::views::filter([&](const Chain& chain) { return !chain.fields.contains(before); }), [&](Chain& chain) { each_step(chain, rename); });
-}
-
-auto renamed(Document& document, std::span<const std::string> steps, const std::string& before, const std::string& after) -> void {
+auto rename(Document& document, std::span<const std::string> steps, const std::string& before, const std::string& after) -> void {
     const auto chain = steps.size() > 1U && steps.front() == "chains" ? document.chains.find(steps[1]) : document.chains.end();
-    const bool inside = chain != document.chains.end();
     const auto spot = step_at(document, steps);
-    const auto within = [&](const std::function<void(Step&)>& visit) {
-        const auto body = [&] {
-            each_step(document.formed, visit);
-            each_step(document.weathered, visit);
-            each_step(document.fields, visit);
-        };
-        inside ? each_step(chain->second, visit) : body();
-    };
-    const auto chain_field = [&] {
-        rename_key(chain->second.fields, before, after);
-        each_step(chain->second, [&](Step& step) { rename_field(step, before, after); });
-        each_step(document, [&](Step& step) {
-            std::ranges::for_each(borrowed(step.chain == chain->first ? &step : nullptr), [&](Step& laid) {
-                rename_key(laid.handed, before, after);
-                retitle(laid.repeat.field, before, after);
-            });
-        });
-    };
-    const auto entry = [&] {
-        std::ranges::for_each(spot, [&](const Spot& held) {
-            each_control(held.step.get().record, [&](const std::string&, const material_parameter& parameter, Control& control) {
-                const bool listed = parameter.kind == material_parameter_kind_entry && parameter.part == steps[steps.size() - 2U];
-                retitle(control.name, before, listed ? after : before);
-            });
-        });
-    };
-    const auto surface = [&] { within([&](Step& step) { rename_surface(step, before, after); }); };
+    const bool inside = chain != document.chains.end();
     const bool whole = spot && spot->used == steps.size();
     const bool drawn = whole && spot->step.get().record.definition != nullptr && spot->step.get().record.definition->role == material_role_field;
-    steps.size() == 2U && steps.front() == "chains"   ? rename_chain(document, before, after)
-    : steps.size() == 2U && steps.front() == "fields" ? rename_outer_field(document, before, after)
-    : inside && drawn && steps.size() == 4U           ? chain_field()
-    : whole                                           ? surface()
-                                                      : entry();
+    const auto title = [&](std::string& held) { held = held == before ? after : held; };
+    const auto key = [&](auto& rows) {
+        auto held = rows.extract(before);
+        std::ranges::for_each(borrowed(held.empty() ? nullptr : &held), [&](auto& row) {
+            row.key() = after;
+            rows.insert(std::move(row));
+        });
+    };
+    const auto controls = [&](Step& step, auto names) {
+        each_control(
+            step.record, [&](const std::string&, const material_parameter& parameter, Control& control) { std::ranges::for_each(borrowed(names(parameter) ? &control.name : nullptr), title); });
+    };
+    const auto field = [&](Step& step) { each_source(step, [&](Source& held) { title(held.name); }); };
+    const auto surface = [&](Step& step) {
+        const auto input = [&](Input& held) { title(held.surface); };
+        std::ranges::for_each(step.on, input);
+        std::ranges::for_each(step.with, input);
+        controls(step, [](const material_parameter& parameter) static { return parameter.kind == material_parameter_kind_surface; });
+    };
+    const auto handed = [&](Step& step) {
+        std::ranges::for_each(borrowed(step.chain == chain->first ? &step : nullptr), [&](Step& laid) {
+            key(laid.handed);
+            title(laid.repeat.field);
+        });
+    };
+    const auto body = [&](const std::function<void(Step&)>& visit) {
+        each_step(document.formed, visit);
+        each_step(document.weathered, visit);
+        each_step(document.fields, visit);
+    };
+    const auto entries = [&](const Spot& held) {
+        controls(held.step, [&](const material_parameter& parameter) { return parameter.kind == material_parameter_kind_entry && parameter.part == steps[steps.size() - 2U]; });
+    };
+    const auto chains = [&] {
+        key(document.chains);
+        each_step(document, [&](Step& step) { title(step.chain); });
+    };
+    const auto fields = [&] {
+        key(document.fields);
+        body(field);
+        std::ranges::for_each(
+            document.chains | std::views::values | std::views::filter([&](const Chain& held) { return !held.fields.contains(before); }), [&](Chain& held) { each_step(held, field); });
+    };
+    const auto chain_fields = [&] {
+        key(chain->second.fields);
+        each_step(chain->second, field);
+        each_step(document, handed);
+    };
+    steps.size() == 2U && steps.front() == "chains"   ? chains()
+    : steps.size() == 2U && steps.front() == "fields" ? fields()
+    : inside && drawn && steps.size() == 4U           ? chain_fields()
+    : !whole                                          ? static_cast<void>(std::ranges::for_each(spot, entries))
+    : inside                                          ? each_step(chain->second, surface)
+                                                      : body(surface);
 }
 
 // --- [DECODING]
@@ -320,45 +310,43 @@ auto parsed(std::string_view text) -> std::expected<glz::generic, Refusal> {
 
 // --- [ENCODING]
 
-auto steps_json(const std::vector<Step>& held) -> glz::generic {
-    return held | std::views::transform([](const Step& step) static { return json_of(step); }) | std::ranges::to<glz::generic::array_t>();
+auto step_json(const Step& held) -> glz::generic { return json_of(held); }
+
+auto steps_json(const std::vector<Step>& held) -> glz::generic { return held | std::views::transform(step_json) | std::ranges::to<glz::generic::array_t>(); }
+
+auto named_json(const auto& rows, auto json) -> std::optional<glz::generic> {
+    glz::generic::object_t made{};
+    std::ranges::for_each(rows, [&](const auto& row) { made[row.first] = json(row.second); });
+    return made.empty() ? std::nullopt : std::optional{glz::generic(std::move(made))};
 }
 
-auto fields_json(const std::map<std::string, Step>& held) -> glz::generic {
+auto chain_json(const Chain& held) -> glz::generic {
     glz::generic::object_t made{};
-    std::ranges::for_each(held, [&](const auto& row) { made[row.first] = json_of(row.second); });
+    set(made, "fields", named_json(held.fields, step_json));
+    made["stages"] = steps_json(held.stages);
+    return made;
+}
+
+auto variant_json(const Variant& held) -> glz::generic {
+    glz::generic::object_t made{};
+    made["edits"] = glz::generic(held.edits);
+    set(made, "approved", held.approved ? std::optional{glz::generic(true)} : std::nullopt);
     return made;
 }
 
 auto document_json(const Document& held) -> glz::generic {
     glz::generic::object_t made{};
-    const auto chains = [&] {
-        glz::generic::object_t rows{};
-        std::ranges::for_each(held.chains, [&](const auto& row) {
-            glz::generic::object_t chain{};
-            set(chain, "fields", row.second.fields.empty() ? std::nullopt : std::optional{fields_json(row.second.fields)});
-            chain["stages"] = steps_json(row.second.stages);
-            rows[row.first] = glz::generic(std::move(chain));
-        });
-        return glz::generic(std::move(rows));
-    };
-    const auto variants = [&] {
-        glz::generic::object_t rows{};
-        std::ranges::for_each(held.variants, [&](const auto& row) {
-            glz::generic::object_t variant{};
-            variant["edits"] = glz::generic(row.second.edits);
-            set(variant, "approved", row.second.approved ? std::optional{glz::generic(true)} : std::nullopt);
-            rows[row.first] = glz::generic(std::move(variant));
-        });
-        return glz::generic(std::move(rows));
-    };
     made["formed"] = steps_json(held.formed);
     set(made, "weathered", held.weathered.empty() ? std::nullopt : std::optional{steps_json(held.weathered)});
-    set(made, "fields", held.fields.empty() ? std::nullopt : std::optional{fields_json(held.fields)});
-    set(made, "chains", held.chains.empty() ? std::nullopt : std::optional{chains()});
-    set(made, "variants", held.variants.empty() ? std::nullopt : std::optional{variants()});
+    set(made, "fields", named_json(held.fields, step_json));
+    set(made, "chains", named_json(held.chains, chain_json));
+    set(made, "variants", named_json(held.variants, variant_json));
     set(made, "source", text_json(held.source));
     return made;
+}
+
+auto standing(const Document& document, std::span<const std::string> steps) -> std::optional<glz::generic> {
+    return found(document_json(document), steps).transform([](const glz::generic& held) static { return held; });
 }
 
 // --- [BUILDING]
@@ -645,7 +633,6 @@ auto stage_place(const std::vector<Step>& held, const std::string& name, const s
 
 auto whole_place(const Document& document, std::string_view stated) -> std::string {
     const auto steps = tokens(stated);
-    const auto json = stated.contains("[]") ? document_json(document) : glz::generic{};
     const auto opened_at = [&](const std::string& word) {
         const auto formed = stage_place(document.formed, word, "formed");
         const auto place = formed.empty() ? stage_place(document.weathered, word, "weathered") : formed;
@@ -653,7 +640,7 @@ auto whole_place(const Document& document, std::string_view stated) -> std::stri
         return part || (place.empty() && !document.fields.contains(word)) ? word : place.empty() ? joined("fields", word) : place;
     };
     return std::ranges::fold_left(steps, std::string{}, [&](const std::string& held, const std::string& token) {
-        const auto rows = token == "[]" ? found(json, tokens(held)) : std::nullopt;
+        const auto rows = token == "[]" ? standing(document, tokens(held)) : std::nullopt;
         return held.empty() ? opened_at(token) : token == "[]" ? indexed(held, rows && rows->is_array() ? rows->get_array().size() : 0UZ) : joined(held, token);
     });
 }
@@ -664,8 +651,7 @@ auto unique_name(const std::string& wanted, const auto& taken) -> std::string {
 
 auto part_of(const Catalog& catalog, const Document& whole, const std::string& place) -> std::expected<Document, Refusal> {
     const auto steps = tokens(place);
-    const auto json = document_json(whole);
-    const auto held = found(json, steps);
+    const auto held = standing(whole, steps);
     const bool chain = steps.size() == 2U && steps.front() == "chains";
     const bool field = steps.size() >= 2U && steps[steps.size() - 2U] == "fields";
     const auto local = steps.size() > 2U && steps.front() == "chains" ? whole.chains.find(steps[1]) : whole.chains.end();
@@ -739,29 +725,29 @@ struct Editor {
     }
 
     auto retitle_key(const Change& wanted, std::span<const std::string> steps) -> std::expected<void, Refusal> {
-        const auto json = document_json(document);
+        const auto at = steps.first(steps.size() - 1U);
         const auto* const after = wanted.value.get_if<std::string>();
-        const auto holder = found(json, steps.first(steps.size() - 2U));
-        const auto& before = steps[steps.size() - 2U];
-        const bool plain = after != nullptr && !after->empty() && !after->contains('.') && !after->contains('[');
-        const auto rename = [&] { return accepted().transform([&] { renamed(document, steps.first(steps.size() - 1U), before, *after); }); };
-        return !holder || !member(*holder, before)           ? refused(material_refusal_absent, place_of(steps.first(steps.size() - 1U)), "does not stand in the design")
-               : !plain                                      ? refused(material_refusal_unfit, wanted.place, "takes a name without a dot or bracket")
-               : *after != before && member(*holder, *after) ? refused(material_refusal_repeated, wanted.place, std::format("is \"{}\", which another has", *after))
-                                                             : rename();
+        const auto beside = [&] {
+            auto other = at | std::ranges::to<std::vector>();
+            other.back() = *after;
+            return standing(document, other);
+        };
+        return !standing(document, at)                ? refused(material_refusal_absent, place_of(at), "does not stand in the design")
+               : after == nullptr || !is_name(*after) ? refused(material_refusal_unfit, wanted.place, "takes a name without a dot or bracket")
+               : *after != at.back() && beside()      ? refused(material_refusal_repeated, wanted.place, std::format("is \"{}\", which another has", *after))
+                                                      : accepted().transform([&] { rename(document, at, at.back(), *after); });
     }
 
     auto retitle_value(const Change& wanted, std::span<const std::string> steps) -> std::expected<void, Refusal> {
-        const auto json = document_json(document);
-        const auto held = found(json, steps);
+        const auto held = standing(document, steps);
         const auto before = held && held->is_string() ? held->get_string() : std::string{};
         const auto* const after = wanted.value.get_if<std::string>();
         const auto* const changed = after != nullptr && !before.empty() && *after != before ? after : nullptr;
         return write(wanted, steps).transform([&] {
             std::ranges::for_each(borrowed(changed), [&](const std::string& title) {
                 auto place = steps.first(steps.size() - 1U) | std::ranges::to<std::vector>();
-                retitle(place.back(), before, title);
-                renamed(document, place, before, title);
+                place.back() = place.back() == before ? title : place.back();
+                rename(document, place, before, title);
             });
         });
     }
@@ -786,18 +772,12 @@ struct Editor {
 
     auto text(const material_edit& edit, const std::string& place) -> std::expected<void, Refusal> {
         const auto held = viewed(static_cast<const char*>(edit.value), edit.count);
-        const auto steps = tokens(place);
-        const auto known = document.fields | std::views::keys | std::ranges::to<std::set<std::string>>();
         return parsed({held.data(), held.size()})
             .transform_error([&](Refusal refusal) {
                 refusal.place = place;
                 return refusal;
             })
-            .and_then([&](const glz::generic& value) { return change({.place = place, .value = value}); })
-            .transform([&] {
-                std::ranges::for_each(
-                    document.fields | std::views::keys | std::views::filter([&](const std::string& name) { return !known.contains(name); }), [&](const std::string& name) { added.push_back(name); });
-            });
+            .and_then([&](const glz::generic& value) { return change({.place = place, .value = value}); });
     }
 
     auto lanes(const material_edit& edit, const std::string& place) -> std::expected<void, Refusal> {
@@ -811,8 +791,7 @@ struct Editor {
 
     auto node(const material_edit& edit, const std::string& place) -> std::expected<void, Refusal> {
         const auto& given = *static_cast<const material_node*>(edit.value);
-        const auto json = document_json(document);
-        const auto held = found(json, tokens(place));
+        const auto held = standing(document, tokens(place));
         const auto surface = surface_names();
         const auto taken = [&](const char* key, std::uint32_t number) -> std::optional<glz::generic> {
             const auto name = surface(number);
@@ -821,10 +800,9 @@ struct Editor {
         };
         return importer(surface).step(given, place).and_then([&](const Step& step) {
             auto made = json_of(step).get_object();
-            const auto known = document.fields.size();
             set(made, "on", taken("on", given.before));
             set(made, "with", taken("with", given.second));
-            return change({.place = place, .value = glz::generic(std::move(made))}).transform([&] { added.insert(added.end(), document.fields.size() > known ? 1U : 0U, tokens(place).back()); });
+            return change({.place = place, .value = glz::generic(std::move(made))});
         });
     }
 
@@ -846,7 +824,7 @@ struct Editor {
 
     auto listed(const std::string& place, const glz::generic& value) -> std::expected<void, Refusal> {
         const auto steps = tokens(place);
-        return change({.place = place, .value = value, .inserts = !steps.empty() && index_of(steps.back()).has_value()});
+        return change({.place = place, .value = value, .inserts = index_in(steps).has_value()});
     }
 
     auto design(const material_design& given, const std::string& place) -> std::expected<void, Refusal> {
@@ -861,22 +839,17 @@ struct Editor {
                    | std::views::keys
                    | std::ranges::to<std::vector<std::string>>();
         };
-        const auto chain_json = [](const Chain& chain) static {
-            glz::generic::object_t made{};
-            made["fields"] = fields_json(chain.fields);
-            made["stages"] = steps_json(chain.stages);
-            return glz::generic(std::move(made));
+        const auto part_names = [&](std::string_view list, const auto& mine, const auto& theirs, auto json) {
+            std::ranges::for_each(apart(mine, theirs, json), [&](const std::string& name) { rename(part, std::array{std::string{list}, name}, name, unique_name(name, mine)); });
         };
-        std::ranges::for_each(apart(document.fields, part.fields, [](const Step& step) static { return json_of(step); }),
-            [&](const std::string& name) { rename_outer_field(part, name, unique_name(name, document.fields)); });
-        std::ranges::for_each(apart(document.chains, part.chains, chain_json), [&](const std::string& name) { rename_chain(part, name, unique_name(name, document.chains)); });
+        part_names("fields", document.fields, part.fields, step_json);
+        part_names("chains", document.chains, part.chains, chain_json);
         document.fields.merge(std::map{part.fields});
         document.chains.merge(std::map{part.chains});
         auto stages = steps_json(part.formed).get_array();
         stages.append_range(steps_json(part.weathered).get_array());
-        const auto json = document_json(document);
-        const auto held = found(json, steps);
-        const auto first = steps.empty() ? std::optional<std::size_t>{} : index_of(steps.back());
+        const auto held = standing(document, steps);
+        const auto first = index_in(steps);
         const auto count = held && held->is_array() ? held->get_array().size() : 0UZ;
         const auto list = first ? place_of(std::span{steps}.first(steps.size() - 1U)) : place;
         const auto insert = [&] { return each(std::views::indices(stages.size()), [&](std::size_t index) { return listed(indexed(list, first.value_or(count) + index), stages[index]); }); };
@@ -884,16 +857,15 @@ struct Editor {
     }
 
     auto transfer(const std::string& from, const std::string& place, bool moves) -> std::expected<void, Refusal> {
-        const auto json = document_json(document);
         const auto origin = tokens(from);
         const auto target = tokens(place);
-        const auto held = found(json, origin);
-        const auto source_index = origin.empty() ? std::optional<std::size_t>{} : index_of(origin.back());
-        const auto target_index = target.empty() ? std::optional<std::size_t>{} : index_of(target.back());
+        const auto held = standing(document, origin);
+        const auto source_index = index_in(origin);
+        const auto target_index = index_in(target);
         const bool shares = !origin.empty() && !target.empty() && place_of(std::span{origin}.first(origin.size() - 1U)) == place_of(std::span{target}.first(target.size() - 1U));
         const bool shifts = shares && source_index && target_index && *target_index <= *source_index;
         const bool renames = moves && shares && !source_index && !target_index;
-        auto value = held ? *held : glz::generic{};
+        auto value = held.value_or(glz::generic{});
         auto* const titled = moves ? nullptr : value.get_if<glz::generic::object_t>();
         std::ranges::for_each(borrowed(titled), [](glz::generic::object_t& rows) static { rows.erase(std::string_view{"name"}); });
         const auto drop = [&] {
@@ -1020,9 +992,14 @@ struct Editor {
     auto apply(const material_edit& edit) -> std::expected<void, Refusal> {
         const auto place = whole_place(document, edit.place);
         const bool bare = edit.kind == material_edit_kind_update || edit.kind == material_edit_kind_keep || edit.kind == material_edit_kind_restore;
+        const auto known = document.fields | std::views::keys | std::ranges::to<std::set<std::string>>();
+        const auto count = [&] {
+            const bool grew = document.fields.size() > known.size();
+            added.append_range(document.fields | std::views::keys | std::views::filter([&](const std::string& name) { return grew && !known.contains(name); }));
+        };
         return !magic_enum::enum_contains(edit.kind) ? refused(material_refusal_malformed, place, "names no kind of edit")
                : !bare && edit.value == nullptr      ? refused(material_refusal_malformed, place, "was given no value")
-                                                     : edited(edit, place);
+                                                     : edited(edit, place).transform(count);
     }
 };
 
@@ -1053,11 +1030,21 @@ auto differences(const glz::generic& one, const glz::generic& other, const std::
     keyed ? objects() : records ? lists() : leaf();
 }
 
-auto opened(std::shared_ptr<const Catalog> catalog, std::shared_ptr<const void> host, Document document) -> std::expected<std::unique_ptr<material_design>, Refusal> {
-    return built(*catalog, document).transform([&](Built made) { return std::make_unique<material_design>(std::move(catalog), std::move(host), std::move(document), std::move(made)); });
-}
+// --- [BOUNDARY]
 
-constexpr auto kept = [](material_design* _Nullable* _Nonnull into) static { return [into](std::unique_ptr<material_design> made) { *into = made.release(); }; };
+auto opened(std::shared_ptr<const Catalog> catalog,
+    std::shared_ptr<const void> host,
+    material_design* _Nullable* _Nonnull into,
+    const material_error* _Nullable* _Nullable error,
+    std::invocable auto read) noexcept -> material_status {
+    return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
+        return std::invoke(read).and_then([&](Document document) {
+            return built(*catalog, document).transform([&](Built made) {
+                *into = std::make_unique<material_design>(std::move(catalog), std::move(host), std::move(document), std::move(made)).release();
+            });
+        });
+    }));
+}
 
 }
 
@@ -1193,54 +1180,41 @@ material_design::material_design(
 
 // --- [INTERFACE]
 
-using graphics::materials::answered;
 using graphics::materials::catalog_of;
 using graphics::materials::Document;
-using graphics::materials::kept;
-using graphics::materials::Refusal;
+using graphics::materials::host_of;
+using graphics::materials::opened;
 
 auto material_design_read(const material_library* library, const char* text, size_t size, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
-    return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
+    const auto catalog = catalog_of(*library);
+    return opened(catalog, host_of(*library), design, error, [&] {
         const auto held = viewed(text, size);
-        const auto catalog = catalog_of(*library);
         Document made{};
-        return graphics::materials::parsed({held.data(), held.size()})
-            .and_then([&](const glz::generic& value) { return graphics::materials::decoded(*catalog, made, value); })
-            .and_then([&] { return graphics::materials::opened(catalog, graphics::materials::host_of(*library), std::move(made)); })
-            .transform(kept(design));
-    }));
+        return graphics::materials::parsed({held.data(), held.size()}).and_then([&](const glz::generic& value) { return graphics::materials::decoded(*catalog, made, value); }).transform([&] {
+            return std::move(made);
+        });
+    });
 }
 
 auto material_design_create(const material_library* library, const material_graph* graph, material_design* _Nullable* _Nonnull design, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
-    return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
-        const auto catalog = catalog_of(*library);
-        return graphics::materials::document_of(*catalog, *graph)
-            .and_then([&](Document made) { return graphics::materials::opened(catalog, graphics::materials::host_of(*library), std::move(made)); })
-            .transform(kept(design));
-    }));
+    const auto catalog = catalog_of(*library);
+    return opened(catalog, host_of(*library), design, error, [&] { return graphics::materials::document_of(*catalog, *graph); });
 }
 
 auto material_design_edit(
     const material_design* design, const material_edit* edits, size_t count, material_design* _Nullable* _Nonnull changed, const material_error* _Nullable* _Nullable error) noexcept
     -> material_status {
-    return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
+    return opened(design->catalog, design->host, changed, error, [&] {
         graphics::materials::Editor editor{.catalog = *design->catalog, .graph = design->graph, .document = design->document};
-        return each(viewed(edits, count), [&](const material_edit& edit) {
-            return editor.apply(edit);
-        }).and_then([&] {
-              return graphics::materials::opened(design->catalog, design->host, std::move(editor.document));
-          }).transform(kept(changed));
-    }));
+        return each(viewed(edits, count), [&](const material_edit& edit) { return editor.apply(edit); }).transform([&] { return std::move(editor.document); });
+    });
 }
 
 auto material_design_lift(const material_design* design, const char* place, material_design* _Nullable* _Nonnull part, const material_error* _Nullable* _Nullable error) noexcept -> material_status {
-    return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
-        return graphics::materials::part_of(*design->catalog, design->document, graphics::materials::whole_place(design->document, place))
-            .and_then([&](Document made) { return graphics::materials::opened(design->catalog, design->host, std::move(made)); })
-            .transform(kept(part));
-    }));
+    return opened(
+        design->catalog, design->host, part, error, [&] { return graphics::materials::part_of(*design->catalog, design->document, graphics::materials::whole_place(design->document, place)); });
 }
 
 auto material_design_graph_read(const material_design* design) noexcept -> const material_graph* { return &design->graph.graph; }
