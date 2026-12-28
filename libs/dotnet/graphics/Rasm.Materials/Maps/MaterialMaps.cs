@@ -154,8 +154,10 @@ public sealed record MaterialMaps {
 
     // --- [STATEMENTS]
 
-    [Description("Properties these maps state, varying or the same everywhere")]
-    public Seq<material_property> Properties => toSeq(Planes).Map(static plane => plane.Channel.Property) + Values.Properties;
+    [Description("Properties these maps state, varying or the same everywhere. A part of a wider one is listed where the rest of that one is not stated")]
+    public Seq<material_property> Properties => toSeq(Planes).Map(static plane => plane.Channel.Property) + toSeq(MaterialListing.Current.Channels)
+        .Filter(channel => !channel.Derived && Values.Includes(channel.Property) && (Widest(channel).Property == channel.Property || !Values.Includes(Widest(channel).Property)))
+        .Map(static channel => channel.Property);
 
     [Description("Whether these maps say what a property is. A derived one needs the property it shows, and no other source that was found to vary and is not held here. A source nobody states is as an unformed surface has it")]
     public bool States(material_property property)

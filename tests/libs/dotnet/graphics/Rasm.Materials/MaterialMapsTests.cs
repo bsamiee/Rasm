@@ -70,6 +70,14 @@ public sealed class MaterialMapsTests {
         Assert.Equal([0.5f, 0.5f, float.MaxValue, float.MaxValue, float.MaxValue, float.MaxValue, 0.5f, 0.5f], Read(wall, material_property.contact));
     }
 
+    [Fact]
+    public void FacesThatStateOnlyTheShareOfTheirMetalKeepIt() {
+        static MaterialMaps Face(float metal) => MaterialMaps.Of(MaterialValues.Empty.With(material_property.base_metalness, [metal])).ThrowIfFail();
+
+        Assert.Equal([0f, 1f], Read(MaterialMaps.Laid(PixelExtent.Validated(2, 1).ThrowIfFail(), new MapPlacement.Unwrapped(), [(new(0, 0, 1, 1), Face(0f)), (new(1, 0, 1, 1), Face(1f))]).ThrowIfFail(),
+            material_property.base_metalness));
+    }
+
     // --- [SIZE]
 
     [Fact]
