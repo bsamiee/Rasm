@@ -118,7 +118,7 @@ public sealed class StoredFormTests {
             static Node Leaves(Node archive) => Assert.Single(Assert.IsType<Node>(archive.FindNode(nameof(IParameter<>.PersistentData))).Nodes, static node => node.Name.IsIndexed);
 
             StoredForm<DeepJoint> newer = StoredForm.Of<Joint>().Then(static joint => Fin.Succ(new DeepJoint(joint.Width, 0)));
-            AbstractParameter parameter = TypeDefinition.Assistant<Joint>().Map(static type => type.Parameter(new Nomen(nameof(Joint), ""), Access.Item)).ValueUnsafe().ThrowIfFail();
+            AbstractParameter parameter = Assert.Single(TypeDefinition.Assistant<Joint>().ToSeq()).Parameter(new Nomen(nameof(Joint), ""), Access.Item).ThrowIfFail();
             parameter.PersistentDataWeak = Garden.TreeFromList([new Joint(4), new Joint(4), new Joint(4)]);
             Node archive = Node.Create();
             parameter.Store(archive);
