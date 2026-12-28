@@ -179,9 +179,9 @@ auto Growth::forked(std::uint32_t number) && -> Growth {
             const auto left = 1.0F - (static_cast<float>(place) / static_cast<float>(fork.size() - 1U));
             station.radius = radius * left * left;
             station.arrival = anchor.arrival + (pace * (station.distance - anchor.distance));
-            station.parent = static_cast<std::uint32_t>(place > 1 ? first + static_cast<std::size_t>(place) - 1U : root + 1U);
+            station.parent = static_cast<std::uint32_t>(place > 0 ? first + static_cast<std::size_t>(place) : root + 1U);
         });
-        return fork | std::views::drop(1) | std::ranges::to<std::vector>();
+        return fork;
     };
     const auto fork = parent.count > 1U && channel.fork_length > 0.0F && draws.steady(number, Use::chance) < channel.chance ? made() : std::vector<field_branch_station>{};
     branches.push_back({.first = rows.size(), .count = fork.size()});
