@@ -20,19 +20,18 @@ public sealed class AppearanceTests {
                     GeneralSettings.MiddleMousePopupToolbar = saved.Toolbar;
                     GeneralSettings.MiddleMouseMode = saved.Mode;
                 }))
-            let macro = new MiddleMouseAction.Script("! _Zoom _Extents")
-            let toolbar = new MiddleMouseAction.Toolbar(nameof(AppearanceTests))
-            from script in OpenToolbars.MiddleMouse.Write(macro)
-            from changed in Scopes.Owned(OpenToolbars.MiddleMouse.Held(toolbar))
+            let macro = "! _Zoom _Extents"
+            from script in OpenToolbars.MiddleMouse.Write((MiddleMouseMode.RunMacro, macro))
+            from changed in Scopes.Owned(OpenToolbars.MiddleMouse.Held((MiddleMouseMode.PopupToolbar, nameof(AppearanceTests))))
             from shown in IO.lift(() => {
                 Assert.Equal(MiddleMouseMode.PopupToolbar, GeneralSettings.MiddleMouseMode);
-                Assert.Equal(toolbar.Name, GeneralSettings.MiddleMousePopupToolbar);
-                Assert.Equal(macro.Text, GeneralSettings.MiddleMouseMacro);
+                Assert.Equal(nameof(AppearanceTests), GeneralSettings.MiddleMousePopupToolbar);
+                Assert.Equal(macro, GeneralSettings.MiddleMouseMacro);
             })
             from restored in changed.Release
             from active in IO.lift(() => {
                 Assert.Equal(MiddleMouseMode.RunMacro, GeneralSettings.MiddleMouseMode);
-                Assert.Equal(macro.Text, GeneralSettings.MiddleMouseMacro);
+                Assert.Equal(macro, GeneralSettings.MiddleMouseMacro);
             })
             select unit));
 
