@@ -81,6 +81,8 @@ extension ChartPicture {
 }
 
 extension PictureLayer {
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { unsafe colors.refusals + edge.refusals + chart_scaled.refusals(of: sizing, at: \.sizing) }
+
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
         let shown = picture.columns ?? 0..<picture.texture.width
         try RenderingError.require(shown.lowerBound >= 0 && !shown.isEmpty && shown.count <= picture.texture.width, .parameters)

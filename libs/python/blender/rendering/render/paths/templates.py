@@ -35,7 +35,7 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.records.files import nearest_folder
 from rasm.records.transactions import commit, unwrap
@@ -270,13 +270,7 @@ def _root(folder: Path | str | None, variable: str | None, source: Path | None, 
 
     match folder, variable:
         case _, str(name):
-            return (
-                option
-                .of_optional(bpy.data.project)
-                .bind(lambda project: project_path_variable(project, name))
-                .to_result_with(lambda: Fault.of(Reason.ABSENT, "Blender project path variable", member=name))
-                .bind(partial(below, name))
-            )
+            return present("Blender project path variable", name, option.of_optional(bpy.data.project).bind(lambda project: project_path_variable(project, name))).bind(partial(below, name))
         case None, _:
             held = context_member(bpy.context, bpy.types.Preferences).map(lambda preferences: preferences.filepaths.render_output_directory)
         case given, _:

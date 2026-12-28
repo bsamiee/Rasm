@@ -145,6 +145,14 @@ public closed record FluidSupply(FluidMatter Matter) {
     [Description("What lies inside gains this matter every second. The temperature is a rise in kelvins, none where it is left out")]
     public sealed record Added(FluidMatter Matter) : FluidSupply(Matter);
 
+    [Description("The whole shape gives so much every second, whatever its size, as a burner or a chimney is measured. What a mask and the walls leave of the shape gives all of it. "
+        + "The matter states shares of these flows, the color of the smoke, and a rise in kelvins a second")]
+    public sealed record Total(MassFlow Fuel = default, MassFlow Smoke = default, MassFlow Products = default)
+        : FluidSupply(new FluidMatter { Fuel = 1f, Smoke = Density.FromKilogramsPerCubicMeter(1), Products = 1f }) {
+        [Description("A burner of so much power")]
+        public static Total Burner(Power power, FluidFuel fuel) => new(Fuel: MassFlow.FromKilogramsPerSecond(power.Watts / fuel.Heat.JoulesPerKilogram));
+    }
+
     internal (simulation_fluid_source Record, Seq<FollowedNumber> Follows) Stated(simulation_fluid_source source, FluidMedium medium) {
         (simulation_matter matter, Seq<FollowedNumber> follows, bool smokes) = Matter.Stated(
             FollowedNumbers.Place<simulation_fluid_source>(nameof(simulation_fluid_source.matter)), this is Toward ? medium.Temperature : UnitsNet.Temperature.FromKelvins(0));
@@ -152,6 +160,12 @@ public closed record FluidSupply(FluidMatter Matter) {
         return (this switch {
             Toward { Rates: var rates } => given with { rates = rates.Record, supply = simulation_supply.toward },
             Added => given with { rates = new simulation_matter_rates { temperature = 1f, fuel = 1f, smoke = smokes ? 1f : 0f, products = 1f }, supply = simulation_supply.added },
+            Total total => given with {
+                rates = new simulation_matter_rates {
+                    temperature = 1f, fuel = (float)total.Fuel.KilogramsPerSecond, smoke = (float)total.Smoke.KilogramsPerSecond, products = (float)total.Products.KilogramsPerSecond,
+                },
+                supply = simulation_supply.total,
+            },
         }, follows);
     }
 }

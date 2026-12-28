@@ -39,8 +39,14 @@ public sealed class KeyTests {
     }
 
     [Fact]
-    public void ASavedPathIsReadByItsEscapedIdentifier()
-        => Assert.Equal(@"#/#handle/#3/a\/b", new Key.Named("a/b").Under(new Key.Ordinal(3).Under(new Key.Slot("handle"))).Identifier, StringComparer.Ordinal);
+    public void APrintedPathKeepsOneEscapedIdentifierAcrossReads() {
+        Key path = new Key.Named("a/b").Under(new Key.Ordinal(3).Under(new Key.Slot("handle")));
+        string first = path.Identifier;
+
+        Assert.Equal(@"#/#handle/#3/a\/b", first, StringComparer.Ordinal);
+        Assert.Contains(first, path.ToString(), StringComparison.Ordinal);
+        Assert.Same(first, path.Identifier);
+    }
 
     [Fact]
     public void AnOrdinalMatchRequiresEveryAncestorSegment() {

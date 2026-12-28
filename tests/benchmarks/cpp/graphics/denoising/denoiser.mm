@@ -22,22 +22,36 @@ namespace {
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
+auto plane_of(id<MTLDevice> device, Extent extent, bool copied) -> id<MTLTexture> _Nullable {
+    MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:extent.width height:extent.height mipmapped:NO];
+    descriptor.storageMode = MTLStorageModeShared;
+    descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    const auto row = extent.width * sizeof(Texel);
+    return copied ? picture_of(device, extent) : [[device newBufferWithLength:row * extent.height options:MTLResourceStorageModeShared] newTextureWithDescriptor:descriptor offset:0U bytesPerRow:row];
+}
+
 auto cleaned(benchmark::State& state, denoising_quality quality) -> void {
     @autoreleasepool {
         constexpr auto level = 0.5F;
         constexpr auto spread = 0.25F;
         const auto extent = extent_of(state);
+        const bool copied = state.range(2) != 0;
         const id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         std::mt19937 engine{extent.width};
         std::uniform_real_distribution<float> light{level - spread, level + spread};
-        const auto even = [&](Texel paint) { return picture_of(device, extent, [paint](std::uint32_t, std::uint32_t) { return paint; }); };
-        const id<MTLTexture> image = picture_of(device, extent, [&](std::uint32_t, std::uint32_t) {
+        const auto drawn_on = [&](const std::function<Texel(std::uint32_t, std::uint32_t)>& texel) {
+            const id<MTLTexture> plane = plane_of(device, extent, copied);
+            write_texels(plane, texel);
+            return plane;
+        };
+        const auto even = [&](Texel paint) { return drawn_on([paint](std::uint32_t, std::uint32_t) { return paint; }); };
+        const id<MTLTexture> image = drawn_on([&](std::uint32_t, std::uint32_t) {
             const auto drawn = light(engine);
             return Texel::of(drawn, drawn, drawn);
         });
         const id<MTLTexture> albedo = even(Texel::of(level, level, level));
         const id<MTLTexture> normal = even(Texel::of(0, 0, 1));
-        const id<MTLTexture> output = picture_of(device, extent);
+        const id<MTLTexture> output = plane_of(device, extent, copied);
         const denoising_request request{
             .image = image,
             .output = output,
@@ -73,7 +87,12 @@ auto cleaned(benchmark::State& state, denoising_quality quality) -> void {
 auto register_benchmarks() -> void {
     record_gpu_context();
     const auto add = [](const char* name, denoising_quality quality, Extent extent) static {
-        benchmark::RegisterBenchmark(name, cleaned, quality)->ArgNames({"width", "height"})->Args({extent.width, extent.height})->UseRealTime()->Unit(benchmark::kMillisecond);
+        benchmark::RegisterBenchmark(name, cleaned, quality)
+            ->ArgNames({"width", "height", "copied"})
+            ->Args({extent.width, extent.height, 0})
+            ->Args({extent.width, extent.height, 1})
+            ->UseRealTime()
+            ->Unit(benchmark::kMillisecond);
     };
     add("denoising/view", denoising_quality_fast, {.width = 1920U, .height = 1080U});
     add("denoising/still", denoising_quality_high, {.width = 7680U, .height = 4320U});

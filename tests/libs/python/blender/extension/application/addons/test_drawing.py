@@ -74,7 +74,7 @@ def test_image_no_editor_has_shown_is_drawn_with_its_straight_alpha(tmp_path: Pa
     assert_pixels_close(drawn, numpy.broadcast_to(texel * (*(texel[3],) * 3, 1.0), (4, 4, 4)).astype(numpy.float32), atol=2.0 / 255.0, label="straight-alpha")
 
 
-def test_depth_read_through_a_shared_buffer_outlasts_the_next_read() -> None:
+def test_depth_capture_owns_pixels_after_native_buffer_reuse() -> None:
     """Two reads of a crop through one buffer, larger than either, each keep their own depth, the top row first."""
     surface = Offscreen(width=3, height=2)
     with surface.opened() as target, pixel_projection(settled(target)) as framebuffer:
@@ -99,12 +99,10 @@ def test_depth_read_through_a_shared_buffer_outlasts_the_next_read() -> None:
 @pytest.mark.parametrize(
     "text, drawn",
     [
-        ("سلام", "\N{ARABIC LETTER MEEM ISOLATED FORM}\N{ARABIC LIGATURE LAM WITH ALEF FINAL FORM}\N{ARABIC LETTER SEEN INITIAL FORM}"),
-        ("سَم", "\N{ARABIC LETTER MEEM FINAL FORM}\N{ARABIC LETTER SEEN INITIAL FORM}\N{ARABIC FATHA}"),
-        ("نور (EV)", "(EV) \N{ARABIC LETTER REH ISOLATED FORM}\N{ARABIC LETTER WAW FINAL FORM}\N{ARABIC LETTER NOON INITIAL FORM}"),
+        ("سَلام (EV)", "(EV) \N{ARABIC LETTER MEEM ISOLATED FORM}\N{ARABIC LIGATURE LAM WITH ALEF FINAL FORM}\N{ARABIC LETTER SEEN INITIAL FORM}\N{ARABIC FATHA}"),
         ("Lens نور (EV)", "Lens \N{ARABIC LETTER REH ISOLATED FORM}\N{ARABIC LETTER WAW FINAL FORM}\N{ARABIC LETTER NOON INITIAL FORM} (EV)"),
     ],
-    ids=["joined", "marked", "bracketed", "within Latin"],
+    ids=["right to left", "within Latin"],
 )
 def test_text_is_drawn_in_visual_order(text: str, drawn: str) -> None:
     """Letters join and run from right to left, a mark after its letter, with brackets turned in right-to-left text alone."""

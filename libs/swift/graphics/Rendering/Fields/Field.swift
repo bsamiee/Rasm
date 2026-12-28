@@ -50,9 +50,7 @@ public struct Field: Hashable, Sendable {
         }
     }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.node === rhs.node || lhs.node.digest == rhs.node.digest && lhs.node.designed == rhs.node.designed && lhs.record == rhs.record
-    }
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.node === rhs.node || lhs.node.digest == rhs.node.digest && lhs.node.designed == rhs.node.designed && lhs.record == rhs.record }
 
     public func hash(into hasher: inout Hasher) { hasher.combine(node.digest) }
 }
@@ -99,7 +97,7 @@ extension Field {
         _ figures: [field_figure], picture: FieldPicture? = nil, at place: field_placement = .init(basis: .site, origin: .init(), turn: .init()), joined: Float = 0, depth: Int = 0
     ) -> Self {
         let record = unsafe field_shape(figures: .init(), picture: .init(), place: place, joined: joined, depth: UInt32(max(0, depth)))
-        let pictures: [FieldMember<field_shape>] = picture.map { picture in unsafe [.picture(picture, at: \.picture)] } ?? []
+        let pictures: [FieldMember<field_shape>] = unsafe picture.map { picture in unsafe [.picture(picture, at: \.picture)] } ?? []
         return unsafe Self(AuthoredRecord(record, [.rows(figures, at: \.figures)] + pictures))
     }
 
@@ -111,9 +109,9 @@ extension Field {
         return unsafe Self(stroke, .rows(waypoints, at: \.waypoints))
     }
 
-    public static func stroke(
-        along stations: [field_branch_station], reading: field_stroke_reading = .place, width: Float = 1, reach: Float = .infinity
-    ) -> Self { stroke(stations.map(field_branch_waypoint), reading: reading, width: width, reach: reach) }
+    public static func stroke(along stations: [field_branch_station], reading: field_stroke_reading = .place, width: Float = 1, reach: Float = .infinity) -> Self {
+        stroke(stations.map(field_branch_waypoint), reading: reading, width: width, reach: reach)
+    }
 }
 
 // --- [COMBINATIONS]

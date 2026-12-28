@@ -106,7 +106,7 @@ internal sealed class ViewportArea : IDisposable {
 
     private IO<bool> Sent(HostSignal signal) => _answer(signal);
 
-    private IO<Unit> Restaged => _host.Stage.Bind(Staged).Bind(stage => Sent(new HostSignal.Staged(stage))).Map(static _ => unit);
+    private IO<Unit> Restaged => _host.Stage.Bind(Staged).Bind(stage => Sent(stage)).Map(static _ => unit);
 
     internal IO<Unit> Aimed
         => from subjects in _subjects
@@ -137,27 +137,21 @@ internal sealed class ViewportArea : IDisposable {
            select unit;
 
     private IO<Unit> Laid(Seat seat, LuminanceRange shades, Option<CameraSample> camera)
-        => (from picture in OperatingSystem.IsMacOS() ? Pictured(seat, camera) : IO.pure(Option<(ImageSource Source, SKRect Frame)>.None)
-            from laid in _host.Beneath(seat.Key, new Underlay {
-                Tones = Some(camera.Bind(static sample => sample.Tones).Match<ToneField>(
-                    Some: grid => grid with { Outside = Some(shades) },
-                    None: () => new ToneField.Uniform(shades))),
-                Picture = picture,
-            })
-            select laid).Bracket();
+        => IO.lift(() => new Underlay(
+                Some(camera.Bind(static sample => sample.Tones).Match<ToneField>(Some: grid => grid with { Outside = Some(shades) }, None: () => new ToneField.Uniform(shades))),
+                OperatingSystem.IsMacOS() ? Pictured(seat, camera) : None))
+            .Transferring(underlay => _host.Beneath(seat.Key, underlay), static underlay => IO.lift(underlay.Dispose));
 
     [SupportedOSPlatform("macos")]
-    private static IO<Option<(ImageSource Source, SKRect Frame)>> Pictured(Seat seat, Option<CameraSample> camera)
-        => Scopes.Acquired(IO.lift(() =>
-                from sample in camera
-                from surface in sample.Surface
-                from view in seat.Handle.Bind(Viewports.Viewed)
-                let frame = surface.Frame
-                let size = new SKSize((float)view.Bounds.Width, (float)view.Bounds.Height)
-                from held in surface.Picture.Retain()
-                from source in MetalImages.Backed(held.Texture, held, surface.ColorSpace).ToOption()
-                select (Source: source, Frame: SKRect.Create(frame.Left * size.Width, frame.Top * size.Height, frame.Width * size.Width, frame.Height * size.Height))),
-            static picture => IO.lift(() => picture.Iter(static held => held.Source.Dispose())));
+    private static Option<(ImageSource Source, SKRect Frame)> Pictured(Seat seat, Option<CameraSample> camera)
+        => from sample in camera
+           from surface in sample.Surface
+           from view in seat.Handle.Bind(Viewports.Viewed)
+           let frame = surface.Frame
+           let size = new SKSize((float)view.Bounds.Width, (float)view.Bounds.Height)
+           from held in surface.Picture.Retain()
+           from source in MetalImages.Backed(held.Texture, held, surface.ColorSpace).ToOption()
+           select (Source: source, Frame: SKRect.Create(frame.Left * size.Width, frame.Top * size.Height, frame.Width * size.Width, frame.Height * size.Height));
 
     private static LuminanceRange Shaded(RhinoView view) {
         using DisplayModeDescription? display = view.ActiveViewport.DisplayMode;

@@ -44,7 +44,7 @@ from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile, read_file
 from rasm.rasters.files.luts import LutFormat, LutOutput
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import Enabled
 from rasm.render.execution.render import private
@@ -263,7 +263,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
 
         def found(scene: bpy.types.Scene) -> Outcome[OperatorResult]:
-            entry = option.of_optional(scene.compositor_effects.get(settings.entry)).to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=settings.entry))
+            entry = present(scene.compositor_effects, settings.entry, scene.compositor_effects.get(settings.entry))
             placed = SceneEffects(scene, chain.catalog, addon.manifest.id).find(settings.entry)
             return combined(entry, placed).bind(chain.check).bind(partial(configured, scene))
 

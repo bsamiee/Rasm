@@ -1,16 +1,41 @@
 using System.Numerics;
 using MathNet.Numerics;
 using Rasm.Editing;
-using Rasm.Editing.Fields;
 using Rasm.Skia.Figures;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Sessions;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.Input;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+internal closed record TextEditCommand {
+    internal sealed record Move(CaretDirection Direction, TextGranularity By, bool Extend) : TextEditCommand;
+
+    internal sealed record Select(TextSelection Wanted) : TextEditCommand {
+        internal bool Fits(TextSelection text) => string.Equals(Wanted.Text, text.Text, StringComparison.Ordinal);
+
+        internal TextSelection Within(TextSelection text, Option<TextLayout> layout) => text.WithGraphemeRange(Wanted.Anchor, Wanted.Focus, Wanted.Affinity, layout);
+    }
+
+    internal sealed record Delete(CaretDirection Direction, TextGranularity By) : TextEditCommand;
+
+    internal sealed record Paste(string Text) : TextEditCommand;
+
+    internal sealed record Assign(string Text) : TextEditCommand;
+
+    internal sealed record Undo : TextEditCommand;
+
+    internal sealed record Redo : TextEditCommand;
+
+    internal sealed record Settle(bool Commit) : TextEditCommand;
+
+    internal sealed record Suggest(string Text) : TextEditCommand;
+}
 
 internal closed record Gesture(KeyModifiers Modifiers = KeyModifiers.None) {
     internal sealed record Press(SKPoint From, Option<SKPoint> Dragged, PointerButton Button, int Clicks) : Gesture {
@@ -86,7 +111,6 @@ internal closed record Gesture(KeyModifiers Modifiers = KeyModifiers.None) {
 
     internal sealed record EditText(TextEditCommand Command) : Gesture;
 
-    public KeyModifiers Modifiers { get; init => field = value.Canonical; } = Modifiers.Canonical;
     internal ModifierConvention Convention { get; init; } = ModifierConvention.Current;
     internal Option<PaneTree> Tree { get; init; }
 

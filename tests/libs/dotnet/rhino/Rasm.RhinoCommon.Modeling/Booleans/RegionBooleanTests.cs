@@ -15,6 +15,7 @@ public sealed class RegionBooleanTests {
         (Seq<int> boundaries, Seq<int> points) = Assert.Single(selected.Regions);
         Assert.Equal(Seq(0), points);
         Assert.Equal([0, 1], boundaries.Order());
+        Assert.Equal((2, 2), (selected.Values.Count, selected.Sources.Count));
         Assert.Equal([0, 1], selected.Sources.Flatten().Order());
         Assert.All(boundaries, index => {
             int source = Assert.Single(selected.Sources[index]);

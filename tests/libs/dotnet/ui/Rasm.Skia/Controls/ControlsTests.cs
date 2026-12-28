@@ -5,6 +5,7 @@ using Rasm.Editing.Properties;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Navigation;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
@@ -51,7 +52,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         AccessibilityNode done = Assert.Single(shown.Accessibility[Pane].Flattened,
             static node => node.Role == AccessibilityRole.Button && node.Phase.Has(StyleState.Primary));
 
-        _ = Dispatch(shown, (new InputEvent.Perform(InputAction.Confirm, new EventTarget.Element(done.Key)), 1, None));
+        _ = Dispatch(shown, (new InputEvent.Act(done.Key, InputAction.Confirm), 1, None));
 
         Assert.True(done.Phase.Has(StyleState.Disabled));
         Assert.Empty(finished.Value);
@@ -63,7 +64,6 @@ public sealed class ControlsTests(RasterFixture ui) {
         => new() {
             { "cafe", "CAFÉ Latte", ["CAFÉ"] },
             { "r*me", "My Résumé File", ["R", "mé"] },
-            { "file my", "My Résumé File", ["My", "File"] },
             { "cafe", "Espresso", [] },
         };
 

@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from enum import auto, Enum
-from functools import partial, reduce
+from functools import reduce
 import itertools
 import math
 from typing import Annotated, Final, Self
@@ -23,7 +23,7 @@ from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import struct_at
 from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.links import successors
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, present, Reason
 from rasm.records.iterables import grouped, reachable
 from rasm.render.previews.studio import PreviewLighting, PreviewMesh
 
@@ -100,11 +100,8 @@ class Editor(msgspec.Struct, frozen=True, kw_only=True):
     def held(self) -> Outcome[bpy.types.NodeTree]:
         """Resolves the group of the editor's modifier."""
         return self.item.resolve().bind(
-            lambda item: (
-                option
-                .of_optional(try_downcast(bpy.types.NodesModifier, item.modifiers.get(self.modifier)))
-                .bind(lambda found: option.of_optional(found.node_group))
-                .to_result_with(partial(Fault.of, Reason.ABSENT, item.modifiers, member=self.modifier))
+            lambda item: present(
+                item.modifiers, self.modifier, option.of_optional(try_downcast(bpy.types.NodesModifier, item.modifiers.get(self.modifier))).bind(lambda found: option.of_optional(found.node_group))
             )
         )
 

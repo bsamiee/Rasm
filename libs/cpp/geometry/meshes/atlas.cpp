@@ -181,9 +181,9 @@ auto celled(const Atlas& atlas, std::span<const std::uint32_t> items, const Prog
         const Eigen::Vector2f low = corners.rowwise().minCoeff();
         const Eigen::Vector2f high = corners.rowwise().maxCoeff();
         std::ranges::for_each(std::views::iota(place(low.y(), atlas.rows()), place(high.y(), atlas.rows()) + 1U), [&](std::uint32_t row) {
-            const auto cells = std::views::iota(place(low.x(), atlas.columns()), place(high.x(), atlas.columns()) + 1U)
-                               | std::views::transform([&](std::uint32_t column) { return std::size_t{row} * atlas.columns() + column; })
-                               | std::views::filter([&](std::size_t cell) { return std::invoke(meets, corners, atlas.cell(cell)); });
+            auto cells = std::views::iota(place(low.x(), atlas.columns()), place(high.x(), atlas.columns()) + 1U)
+                         | std::views::transform([&](std::uint32_t column) { return std::size_t{row} * atlas.columns() + column; })
+                         | std::views::filter([&](std::size_t cell) { return std::invoke(meets, corners, atlas.cell(cell)); });
             std::ranges::for_each(cells, std::ref(visit));
         });
     };
@@ -230,7 +230,7 @@ auto laid(const std::shared_ptr<const Shape>& shape, const mesh_raster& raster, 
                 atlas->borders = std::move(limits);
                 return std::move(atlas);
             },
-            binned(
+            celled(
                 *atlas, seen, progress.part(0.2), [&](std::uint32_t triangle) { return atlas->texels(triangle); }, touches_cell),
             celled(*atlas, borders, progress.part(0.1), border_corners, [](const Eigen::Matrix<float, 2, 3>&, const mesh_window&) static { return true; }));
     };

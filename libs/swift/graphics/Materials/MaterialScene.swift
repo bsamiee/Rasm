@@ -47,6 +47,18 @@ public enum MaterialSurface: Sendable {
     }
 }
 
+extension MaterialSurface: Equatable {
+    public static func == (one: Self, other: Self) -> Bool {
+        switch (one, other) {
+        case (.uniform(let texel), .uniform(let second)): identical(texel, second)
+        case (.baked(let maps), .baked(let others)): maps == others
+        case (.program(let program, let extent, let corner, let texels, let environment, let instance), .program(let second, let width, let origin, let count, let surroundings, let copy)):
+            program === second && (extent, corner, texels) == (width, origin, count) && environment == surroundings && instance == copy
+        case (.uniform, _), (.baked, _), (.program, _): false
+        }
+    }
+}
+
 // --- [LIGHTING]
 
 @safe public final class Studio: Sendable {
@@ -290,12 +302,15 @@ public enum MaterialSurface: Sendable {
         public var reflections: (any MTLTexture)?
         public var changes: (any MTLTexture)?
         public var identities: (any MTLTexture)?
+        public var follows: (any MTLTexture)?
+        public var cleaned: (picture: any MTLTexture, denoiser: Denoiser)?
 
-        @unsafe fileprivate func record(in library: MaterialLibrary) throws(RenderingError) -> material_picture {
+        @unsafe fileprivate func record(in library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> material_picture {
             try unsafe material_picture(
                 radiance: library.opaque(radiance), reflected: reflected.map(library.opaque), normals: normals.map(library.opaque), diffuse: diffuse.map(library.opaque), specular: specular.map(library.opaque), depths: depths.map(library.opaque),
                 motions: motions.map(library.opaque), roughness: roughness.map(library.opaque), reflections: reflections.map(library.opaque), changes: changes.map(library.opaque),
-                identities: identities.map(library.opaque))
+                identities: identities.map(library.opaque), follows: follows.map(library.opaque), cleaned: cleaned.map { cleaned throws(RenderingError) in try library.opaque(cleaned.picture) },
+                cleaning: arena.stored(cleaned.map { cleaned in unsafe unsafeBitCast(cleaned.denoiser.cleaning, to: material_cleaning.self) }))
         }
     }
 
@@ -344,8 +359,9 @@ public enum MaterialSurface: Sendable {
 
     @concurrent public func render(_ shots: [material_shot], by studio: Studio? = nil, into picture: Picture, pace: scheduling_pace = scheduling_pace()) async throws(RenderingError) {
         try studio?.library.require(library)
-        defer { withExtendedLifetime((self, studio, picture)) {} }
-        let record = try unsafe picture.record(in: library)
+        let arena = RecordArena()
+        defer { withExtendedLifetime((self, studio, picture, arena)) {} }
+        let record = try unsafe picture.record(in: library, arena: arena)
         try await AtomicCell.stopping { signal throws(RenderingError) in
             try withUnsafePointer(to: record) { record throws(RenderingError) in
                 try unsafe library.runtime.settled { error in unsafe library.runtime.scene_render(handle, studio?.handle, shots, shots.count, record, pace, signal, error) }
@@ -356,10 +372,10 @@ public enum MaterialSurface: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension material_view: NativeRecord {}
+extension material_view: NativeRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {}
 
 extension MaterialLibrary {
     public var rigs: OrderedDictionary<String, Preset> { stages[String(describing: material_light_rig.self)]?.presets ?? [:] }
 
-    public func supports(_ method: material_method) -> Bool { withExtendedLifetime(self) { unsafe runtime.method_supports(handle, method) } }
+    public var drawsScenes: Bool { withExtendedLifetime(self) { unsafe runtime.scene_supported(handle) } }
 }

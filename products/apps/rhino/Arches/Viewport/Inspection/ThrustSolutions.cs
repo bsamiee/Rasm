@@ -9,6 +9,7 @@ using Rasm.Geometry.Statics;
 using Rasm.Masonry;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.Traversals;
 
 namespace Arches.Viewport.Inspection;
 
@@ -17,45 +18,32 @@ namespace Arches.Viewport.Inspection;
 internal static class ThrustSolutions {
     private sealed record Section(ArchShape Shape, ArchRing Ring, Option<WallLoad> Wall, Complex Gravity, bool UnsupportedWall);
 
-    private sealed class Computations<TKey, T>(SemaphoreSlim workers, Func<TKey, CancellationToken, T> calculate, Action updated)
-        where TKey : notnull where T : notnull {
+    private sealed class Computations<TKey, T>(SemaphoreSlim workers, Func<TKey, CancellationToken, T> calculate) where TKey : notnull where T : notnull {
         private readonly ICache<TKey, T> _recent = new ConcurrentLruBuilder<TKey, T>().WithCapacity(64).Build();
 
         internal Option<T> Known(TKey key) => _recent.TryGet(key, out T? result) ? Some(result) : None;
 
-        internal IO<T> Load(TKey key) => Known(key).Map(static held => IO.pure(held)).IfNone(() => IO.liftAsync(env => ComputedAsync(key, env.Token)));
+        internal IO<T> Load(TKey key)
+            => Known(key).Map(static held => IO.pure(held)).IfNone(() => IO.liftAsync(env => workers.WaitAsync(env.Token).ToUnit()).Using(
+                _ => IO.liftAsync(env => Task.Run(() => _recent.GetOrAdd(key, held => {
+                    T made = calculate(held, env.Token);
+                    env.Token.ThrowIfCancellationRequested();
+                    return made;
+                }), env.Token)),
+                _ => IO.lift(() => ignore(workers.Release()))));
 
         internal Widget Draw(TKey key, Func<T, Widget> draw, Func<Widget>? waiting = null)
             => Widget.Deferred(key, Load(key), draw, Known(key), waiting, requiredForPresentation: false);
-
-        private async Task<T> ComputedAsync(TKey key, CancellationToken token) {
-            await workers.WaitAsync(token).ConfigureAwait(false);
-            try {
-                return await Known(key).Map(static held => Task.FromResult(held)).IfNone(() => Task.Run(() => Stored(key, calculate(key, token), token), token)).ConfigureAwait(false);
-            } finally {
-                workers.Release();
-            }
-        }
-
-        private T Stored(TKey key, T result, CancellationToken token) {
-            token.ThrowIfCancellationRequested();
-            _recent.AddOrUpdate(key, result);
-            updated();
-            return result;
-        }
     }
-
-    public static Atom<long> Updated { get; } = Atom(0L);
 
     private static readonly ConditionalWeakTable<Arch, Lazy<Option<Section>>> s_inputs = [];
     private static readonly Computations<Section, Fin<RingStability>> s_solved = new(new SemaphoreSlim(int.Max(1, Environment.ProcessorCount - 1)),
-        static (section, token) => Try.lift(() => Assess(section, token)).Run(),
-        static () => ignore(Updated.Swap(static revision => revision + 1L)));
+        static (section, token) => Try.lift(() => Assess(section, token)).Run());
 
     private static readonly ParameterSpan s_crowns = ParameterSpan.Validated(0.004d, 0.5d).ThrowIfFail();
 
     private static readonly Computations<Seq<Section>, Seq<Detent>> s_thinnest = new(new SemaphoreSlim(1),
-        static (section, token) => Try.lift(() => Thinnest(section, token)).Run().IfFail(Seq<Detent>()), static () => { });
+        static (section, token) => Try.lift(() => Thinnest(section, token)).Run().IfFail(Seq<Detent>()));
 
     // --- [SECTIONS]
 

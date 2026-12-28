@@ -4,10 +4,9 @@ from contextlib import ExitStack
 
 import bpy
 
-from rasm.render.view_layers.collections import split_layers
 from rasm.render.view_layers.freestyle import Freestyle
 from rasm.render.view_layers.passes import add_used_passes
-from rasm.render.view_layers.selection import rename_layers
+from rasm.render.view_layers.selection import rename_layers, split_layers
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------

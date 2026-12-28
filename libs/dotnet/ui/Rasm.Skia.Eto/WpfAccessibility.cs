@@ -5,6 +5,7 @@ using System.Windows.Automation.Peers;
 using Eto.Forms;
 using Rasm.Editing;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using SkiaSharp;
 
@@ -42,7 +43,7 @@ internal static class WpfAccessibility {
             return notices.Iter(notice => ignore(Posted(notice, prior)));
         }
 
-        internal bool Send(InputEvent input) => input is InputEvent.FocusRequested ? (focused(), sent(input)).Item2 : sent(input);
+        internal bool Send(InputEvent input) => input is InputEvent.Act { Action: InputAction act } && act == InputAction.Focus ? (focused(), sent(input)).Item2 : sent(input);
 
         internal System.Collections.Generic.List<AutomationPeer> Children(Seq<AccessibilityNode> nodes)
             => [.. nodes.Choose(PeerForNode)];

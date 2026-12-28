@@ -48,48 +48,46 @@ extension LayerStyle {
     public static func fill(carrying pull: CGFloat, opacity: Float = 1) -> Self { Self(style: .over, ink: .content(pull: pull), opacity: opacity) }
 
     public static func shadow(_ color: EffectColor = .theme(\.shadow), radius: CGFloat = 16, offset: CGSize = CGSize(width: 0, height: 4), spread: CGFloat = 0, opacity: Float = 0.35) -> Self {
-        Self(style: effect_layer_style_shadow.placed(radius: radius, offset: offset, spread: spread), ink: .even(color), opacity: opacity)
+        Self(style: effect_layer_style.shadow.placed(radius: radius, offset: offset, spread: spread), ink: .even(color), opacity: opacity)
     }
 
     public static func lifted(_ height: CGFloat, color: EffectColor = .theme(\.shadow), opacity: Float = 1) -> Self {
-        var style = effect_layer_style_lifted
+        var style = effect_layer_style.lifted
         style.height = Float(max(height, 0))
         return Self(style: style, ink: .even(color), opacity: opacity)
     }
 
     public static func glow(_ color: EffectColor = .theme(\.accent), radius: CGFloat = 18, spread: CGFloat = 0, opacity: Float = 0.6) -> Self {
-        Self(style: effect_layer_style_glow.placed(radius: radius, spread: spread), ink: .even(color), opacity: opacity)
+        Self(style: effect_layer_style.glow.placed(radius: radius, spread: spread), ink: .even(color), opacity: opacity)
     }
 
     public static func innerShadow(_ color: EffectColor = .theme(\.shadow), radius: CGFloat = 8, offset: CGSize = CGSize(width: 0, height: 2), spread: CGFloat = 0, opacity: Float = 0.35) -> Self {
-        Self(style: effect_layer_style_inner_shadow.placed(radius: radius, offset: offset, spread: spread), ink: .even(color), opacity: opacity)
+        Self(style: effect_layer_style.innerShadow.placed(radius: radius, offset: offset, spread: spread), ink: .even(color), opacity: opacity)
     }
 
     public static func innerGlow(_ color: EffectColor = .theme(\.primaryInk), radius: CGFloat = 12, spread: CGFloat = 0, opacity: Float = 0.5) -> Self {
-        Self(style: effect_layer_style_inner_glow.placed(radius: radius, spread: spread), ink: .even(color), opacity: opacity)
+        Self(style: effect_layer_style.innerGlow.placed(radius: radius, spread: spread), ink: .even(color), opacity: opacity)
     }
 
     public static func satin(_ color: EffectColor = .theme(\.shadow), radius: CGFloat = 14, offset: CGSize = CGSize(width: 6, height: 6), opacity: Float = 0.3) -> Self {
-        Self(style: effect_layer_style_satin.placed(radius: radius, offset: offset), ink: .even(color), opacity: opacity)
+        Self(style: effect_layer_style.satin.placed(radius: radius, offset: offset), ink: .even(color), opacity: opacity)
     }
 
     public static func rim(
         _ color: EffectColor = .theme(\.primaryInk), width: CGFloat = 5, facing angle: Angle = .degrees(-135), opacity: Float = 0.7, mode: Blending_mode_code = .blending_mode_code_normal
     ) -> Self {
-        var style = effect_layer_style_rim.placed(radius: width)
+        var style = effect_layer_style.rim.placed(radius: width)
         style.facing = angle.direction
         return Self(style: style, ink: .even(color), opacity: opacity, mode: mode)
     }
 
-    public static func wall(_ color: EffectColor = .theme(\.surface), by offset: CGSize, foot: Float = effect_layer_style_wall.foot, radius: CGFloat = 0, opacity: Float = 1) -> Self {
-        var style = effect_layer_style_wall.placed(radius: radius, offset: offset)
+    public static func wall(_ color: EffectColor = .theme(\.surface), by offset: CGSize, foot: Float = effect_layer_style.wall.foot, radius: CGFloat = 0, opacity: Float = 1) -> Self {
+        var style = effect_layer_style.wall.placed(radius: radius, offset: offset)
         style.foot = min(max(foot, 0), 1)
         return Self(style: style, ink: .even(color), opacity: opacity)
     }
 
-    public static func stroke(_ line: RegionLine, color: EffectColor = .theme(\.border), opacity: Float = 1) -> Self {
-        Self(style: .over, ink: .even(color), opacity: opacity, line: line)
-    }
+    public static func stroke(_ line: RegionLine, color: EffectColor = .theme(\.border), opacity: Float = 1) -> Self { Self(style: .over, ink: .even(color), opacity: opacity, line: line) }
 }
 
 extension effect_layer_style {
@@ -151,9 +149,8 @@ extension LayerStyle {
         (row.ink, row.first_color, row.pull) = (source, UInt32(tones.count), Float(max(pull, 0)))
         row.blending = space.blending(mode)
         return LoweredStyles(
-            styles: held.styles + [row], lines: held.lines + [drawn?.line].compactMap(\.self),
-            knots: held.knots + curve.map { knot in field_knot(at: knot.x, value: SIMD4(repeating: knot.y)) }, colors: tones + regions.map { color in color.displayP3(in: context) },
-            reach: max(held.reach, effect_layer_style_reach(row, drawn?.line ?? effect_layer_line(), lean)))
+            styles: held.styles + [row], lines: held.lines + [drawn?.line].compactMap(\.self), knots: held.knots + curve.map { knot in field_knot(at: knot.x, value: SIMD4(repeating: knot.y)) },
+            colors: tones + regions.map { color in color.displayP3(in: context) }, reach: max(held.reach, effect_layer_style_reach(row, drawn?.line ?? effect_layer_line(), lean)))
     }
 }
 

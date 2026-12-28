@@ -1,10 +1,8 @@
 using System.ComponentModel;
-using System.Globalization;
 using NodaTime;
 using NodaTime.Text;
 using Rasm.Drafting.Annotation;
 using Rasm.Drafting.Linework;
-using Rasm.Unicode;
 using UnitsNet;
 
 namespace Rasm.Drafting.Sheets;
@@ -207,7 +205,6 @@ public sealed record TitleBlockForm {
 
     internal DrawingMarks Marks(TitleBlock block, StyleMetrics style) {
         StrokeStyle thin = style.Lines.Narrow;
-        UnitsNet.Length margin = style.LineThickness * 4;
         return new(
             ((StrokeStyle)style.Lines.Wide, new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, Width, Height).Outline).Cons(Cells.Map(cell => (thin, cell.Area.Outline))),
             Cells.Bind(cell => {
@@ -215,13 +212,8 @@ public sealed record TitleBlockForm {
                     .Filter(static row => row.Caption.IsSome || row.Text.IsSome).Strict();
                 UnitsNet.Length pitch = cell.Area.Height / int.Max(1, rows.Count);
                 return rows.Map((row, index) => (row.Caption, row.Text, Top: cell.Area.Top - pitch * index)).Bind(row =>
-                    row.Caption.Map(caption => Label(caption, row.Top - pitch / 5, UnitMath.Min(style.Height * 0.7m, pitch / 4))).ToSeq()
-                    + row.Text.Map(text => Label(text, row.Top - pitch * (row.Caption.IsSome ? 0.65m : 0.5m), UnitMath.Min(style.Height, pitch / 2))).ToSeq());
-
-                (string Text, (UnitsNet.Length X, UnitsNet.Length Y) At, UnitsNet.Length Height, LabelAnchor Anchor) Label(string text, UnitsNet.Length y, UnitsNet.Length height)
-                    => new Bidi(text, CultureInfo.InvariantCulture).ParagraphDirection(0) is TextDirection.RightToLeft
-                        ? (text, (cell.Area.Right - margin, y), height, LabelAnchor.Right)
-                        : (text, (cell.Area.Left + margin, y), height, LabelAnchor.Left);
+                    row.Caption.Map(caption => style.Written(caption, cell.Area, row.Top - pitch / 5, UnitMath.Min(style.Height * 0.7m, pitch / 4))).ToSeq()
+                    + row.Text.Map(text => style.Written(text, cell.Area, row.Top - pitch * (row.Caption.IsSome ? 0.65m : 0.5m), UnitMath.Min(style.Height, pitch / 2))).ToSeq());
             }));
     }
 }

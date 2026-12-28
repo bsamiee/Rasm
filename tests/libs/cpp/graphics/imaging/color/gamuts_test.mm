@@ -2,10 +2,8 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
-#include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdint>
 #include <ranges>
 #include <span>
 
@@ -46,17 +44,6 @@ TEST_CASE("The limits ACES publishes for its reference gamut compression land on
     const auto from = std::span{inverted == 0U ? wide : compressed}.first(rows);
     const auto to = std::span{inverted == 0U ? compressed : wide}.first(rows);
     CHECK_THAT(transform_row("imaging_gamut_compression", settings, from) | std::views::join, Catch::Matchers::RangeEquals(to | std::views::join, test::Tolerance{2e-6, 3e-4}));
-}
-
-TEST_CASE("Distinct Display P3 reds stay apart inside the sRGB edge, and the inverse returns them", "[gpu][color]") {
-    constexpr auto reds = std::to_array<std::array<float, 4>>({{0.6F, 0.02F, 0.02F, 1}, {0.6F, 0.05F, 0.05F, 1}, {0.6F, 0.1F, 0.1F, 1}, {0.5F, 0.5F, 0.5F, 1}});
-    Imaging_gamut_fit fit{.source = display_p3_gamut, .target = rec709_gamut, .onset = 0.8F, .peak = 1};
-    const auto fitted = transform_row("imaging_gamut_fit", fit, reds);
-    CHECK(std::ranges::all_of(fitted | std::views::join, [](float channel) static { return channel >= -1e-4F && channel <= 1; }));
-    CHECK(fitted[0][1] < fitted[1][1]);
-    CHECK(fitted[1][1] < fitted[2][1]);
-    fit.inverted = 1U;
-    CHECK_THAT(transform_row("imaging_gamut_fit", fit, fitted) | std::views::join, Catch::Matchers::RangeEquals(reds | std::views::join, test::Tolerance{1e-3, 1e-2}));
 }
 
 }

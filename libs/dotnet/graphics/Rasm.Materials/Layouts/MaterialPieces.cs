@@ -114,7 +114,7 @@ public sealed record LayoutWall {
     [Description("""
         Outline of each of its faces with the openings in it, in meters on the wall. Omit for the whole box.
         Faces that meet at a corner stand side by side as the bond runs on, and overlap by what a unit shows on both. It is cut at each face and ordered once.
-        Overlapping outlines are for a list alone, as a bake leaves the strip they share empty
+        In a bake, outlines that overlap are one face
         """)]
     public Seq<ArcPolygon> Outlines { get; init; }
 
@@ -259,7 +259,7 @@ public sealed record MaterialPiece {
     Middle of the joint between two pieces, in meters on their face. Lines meet where joints cross, and a bed ends where the piece above or below it does.
     None stands at an edge of the wall. Across the border of one repeat the second piece stands a repeat further on, so one piece can be on both sides
     """)]
-public sealed record LayoutJoint(MaterialPiece First, MaterialPiece Second, VectorSubpath Line, [property: Description("0 where the two pieces touch")] double Width) {
+public sealed record LayoutJoint(MaterialPiece First, MaterialPiece Second, CircularArc Line, [property: Description("0 where the two pieces touch")] double Width) {
     [Description("As bed or perpend. None where the design names none")]
     public Option<LayoutEntry> Kind { get; init; }
 }
@@ -305,8 +305,16 @@ public sealed record MaterialPieces(Seq<MaterialPiece> Pieces, MaterialOrder Ord
     [Description("Pieces of one face as closed curves, in meters. The space between two of them is a joint")]
     public VectorPath Drawing(int face = 0) => new(Pieces.Filter(piece => piece.Face == face).Bind(static piece => VectorPath.Of(piece.Outline).Subpaths).Strict());
 
-    [Description("Joints of one face as the lines through their middles, in meters. A drawing at a small scale and a hatch show a joint so")]
-    public VectorPath Middles(int face = 0) => new(Joints.Filter(joint => joint.First.Face == face).Map(static joint => joint.Line).Strict());
+    [Description("Sides of the pieces of one face that no saw made, as open paths in meters. A joint lies between two of them. Around a piece nobody cut the path ends where it began")]
+    public Seq<Seq<ArcVertex>> Edges(int face = 0)
+        => Pieces.Filter(piece => piece.Face == face).Bind(static piece => piece.Outline.Shell.Cons(piece.Outline.Holes)).Bind(static ring => toSeq(Enumerable.Range(0, ring.Count)).Find(at => ring[at].IsCut).Match(
+            Some: at => (ring.Skip(at + 1) + ring.Take(at + 1)).Fold((Ended: Seq<Seq<ArcVertex>>(), Open: Seq<ArcVertex>()), static (held, vertex) => vertex.IsCut
+                ? (held.Ended.Add(held.Open.Add(vertex)), []) : (held.Ended, held.Open.Add(vertex))).Ended.Filter(static path => path.Count > 1),
+            None: () => [ring.Add(ring[0])])).Strict();
+
+    [Description("Joints of one face as the lines through their middles, in meters, a bed as one line past the perpends that meet it. A drawing at a small scale and a hatch show a joint so. The tolerance is how far parts of one line may lie from it")]
+    public Seq<Seq<ArcVertex>> Middles(int face = 0, double tolerance = 2e-4)
+        => CircularArc.Joined(Joints.Filter(joint => joint.First.Face == face).Map(static joint => joint.Line), tolerance).Map(static line => Seq(new ArcVertex(line.Start, line.Bulge), new ArcVertex(line.End))).Strict();
 }
 
 [Description("One way to start the rows of a wall, with the cuts it makes on the first face and the units it takes on all of them. A wall takes it by its two landings")]
@@ -453,14 +461,10 @@ internal static unsafe class LayoutReading {
         }
     }
 
-    private static LayoutJoint Joint(material_set_joint joint, Seq<MaterialPiece> pieces, FrozenDictionary<uint, LayoutEntry> names) {
-        (Complex start, Complex end, double bulge) = (Planar(joint.from), Planar(joint.to), joint.bulge);
-        double radius = Complex.Abs(end - start) * (1d + bulge * bulge) / (4d * double.Abs(bulge));
-        VectorSegment line = bulge is 0d ? new VectorSegment.Line(end) : new VectorSegment.Arc(radius, radius, 0d, Large: double.Abs(bulge) > 1d, Sweep: bulge > 0d, end);
-        return new(pieces[(int)joint.units[0]], pieces[(int)joint.units[1]], new VectorSubpath(start, [line]), joint.width) {
+    private static LayoutJoint Joint(material_set_joint joint, Seq<MaterialPiece> pieces, FrozenDictionary<uint, LayoutEntry> names)
+        => new(pieces[(int)joint.units[0]], pieces[(int)joint.units[1]], CircularArc.Between(Planar(joint.from), Planar(joint.to), joint.bulge), joint.width) {
             Kind = Entry(names, joint.joint),
         };
-    }
 
     private static Complex Planar(Vector2 place) => new(place.X, place.Y);
 }

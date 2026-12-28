@@ -331,7 +331,7 @@ static_assert(sizeof(vector_room) == 48U && sizeof(vector_totals) == 128U && siz
 static_assert(sizeof(vector_tile_range) == 16U && alignof(vector_tile_range) == 8U);
 static_assert(sizeof(vector_placed) == 104U && alignof(vector_placed) == 8U && __builtin_offsetof(vector_placed, tiles) == 72U);
 static_assert(sizeof(vector_strip) == 20U && sizeof(vector_tile) == 16U && sizeof(vector_segment) == 32U && sizeof(vector_edge) == 44U && sizeof(vector_crowded_tile) == 12U);
-static_assert(sizeof(vector_found) == 40U && sizeof(vector_query_part) == 28U);
+static_assert(sizeof(vector_found) == 44U && sizeof(vector_query_part) == 28U);
 static_assert(sizeof(vector_reference) == 8U && sizeof(vector_tile_list) == 16U && sizeof(vector_row_shapes) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

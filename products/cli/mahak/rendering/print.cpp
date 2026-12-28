@@ -251,12 +251,11 @@ extern "C" auto surface_form(const surface* held, const surface_window* window, 
             .rows = window->rows
         };
         return formed(held->given, top, shown, bits(planes)).and_then([&](const Images& images) -> std::expected<void, std::string> {
-            float caliper = proof.process.stock.weight / proof.process.stock.density;
-            float hanging = 1.0F - paper.contact;
+            float caliper = proof.process.stock.grade.weight / proof.process.stock.grade.density;
             std::vector asked(std::from_range, borrowed(lanes, count));
             const Bindings bindings{
                 .textures = {&images[planes[0]], &images[planes[1]], &images[planes[2]], &images[planes[3]]},
-                .buffers = {&caliper, &hanging, &count, asked.data(), values},
+                .buffers = {&caliper, &count, asked.data(), values},
                 .grid = {window->columns, window->rows, 1U}
             };
             return graphics::emulation::dispatch(*graphics::emulation::kernel_named("print_texels"), bindings) ? std::expected<void, std::string>{}

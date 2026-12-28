@@ -44,8 +44,9 @@ extension Frame_motion {
                 return imaging_camera_turned(lens, simd_slerp(simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), turn, share).vector)
             }
             var traveled = self
-            (traveled.previous.view_to_world.rows.0, traveled.previous.view_to_world.rows.1, traveled.previous.view_to_world.rows.2) =
-                (current.camera.view_to_world.rows.0, current.camera.view_to_world.rows.1, current.camera.view_to_world.rows.2)
+            (traveled.previous.view_to_world.rows.0, traveled.previous.view_to_world.rows.1, traveled.previous.view_to_world.rows.2) = (
+                current.camera.view_to_world.rows.0, current.camera.view_to_world.rows.1, current.camera.view_to_world.rows.2
+            )
             return (traveled, poses)
         default: return (self, [])
         }
@@ -68,9 +69,7 @@ extension imaging_motion_blur {
         let reading = measures.merging([.scene: scene]) { _, light in light }.mapValues { texture in texture.map { Pass.Plan.Resource.texture($0) } }
         return Pass.Plan(reading: reading, writing: [.picture: .texture(picture)], library: .imaging) { [record] request, storage, size, refusal in
             unsafe poses.withUnsafeBufferPointer { poses in
-                unsafe withUnsafePointer(to: imaging_motion_blur_scene(blur: record, poses: poses.baseAddress)) { scene in
-                    unsafe imaging_motion_blur_plan(scene, request, storage, size, refusal)
-                }
+                unsafe withUnsafePointer(to: imaging_motion_blur_scene(blur: record, poses: poses.baseAddress)) { scene in unsafe imaging_motion_blur_plan(scene, request, storage, size, refusal) }
             }
         }
     }

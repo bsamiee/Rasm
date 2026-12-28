@@ -79,7 +79,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
     internal IO<CameraView> SourceCamera(RhinoDoc doc)
         => (View switch {
             RenderView.Named named => new CameraSource.Named(named.View) { Identity = SourceId },
-            RenderView.Specific => SourceId.Map<CameraSource>(id => new CameraSource.Port(new ViewportTarget.Id(id)))
+            RenderView.Specific => SourceId.Map<CameraSource>(id => new CameraSource.Port(id))
                 .IfNone(() => View.Camera),
             RenderView.Active or RenderView.Snapshot => View.Camera,
         }).Read(doc);
@@ -149,7 +149,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
     internal IO<RenderView> Source(RhinoDoc doc)
         => SourceId.Match(Some: id => View switch {
             RenderView.Named named => NamedViews.Read(doc, id, named.View, static row => IO.pure<RenderView>(new RenderView.Named(row.Name))),
-            RenderView.Specific => Viewports.With(doc, new ViewportTarget.Id(id), static row => IO.pure<RenderView>(new RenderView.Specific(row.Viewport.Name))).OnMainThread,
+            RenderView.Specific => Viewports.With(doc, id, static row => IO.pure<RenderView>(new RenderView.Specific(row.Viewport.Name))).OnMainThread,
             RenderView.Active or RenderView.Snapshot => IO.pure(View),
         }, None: () => IO.pure(View));
 

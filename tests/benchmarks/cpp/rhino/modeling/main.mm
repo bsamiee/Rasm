@@ -28,7 +28,6 @@
 #include "rhino/errors.hpp"
 #include "rhino/geometry.h"
 #include "rhino/geometry.hpp"
-#include "rhino/modeling/cages.h"
 #include "rhino/modeling/meshes.h"
 #include "rhino/modeling/morphs.h"
 #include "rhino/modeling/subds.h"
@@ -133,7 +132,7 @@ auto measured(benchmark::State& state, std::invocable auto apply, std::invocable
         std::ranges::generate(points, [&engine] { return std::bit_cast<rhino_point>(sampled_point(engine)); });
         auto moved = points;
         return measured(
-            state, [&] { return rhino_morph_points_apply(caged.morph.get(), moved.data(), moved.size()); }, [&] { std::ranges::copy(points, moved.begin()); })
+            state, [&] { return rhino_morph_apply(caged.morph.get(), {}, nullptr, moved.data(), moved.size()); }, [&] { std::ranges::copy(points, moved.begin()); })
             .transform([&] {
                 return std::ranges::count_if(std::views::zip(points, moved), [&caged](const auto& pair) {
                     const auto& [source, placed] = pair;
@@ -159,7 +158,7 @@ auto measured(benchmark::State& state, std::invocable auto apply, std::invocable
         ON_Mesh moved{flat};
         constexpr rhino_morph_settings settings{.tolerance = 0.001, .preserve_structure = false, .quick_preview = false, .reserved = {}};
         return measured(
-            state, [&] { return rhino_morph_geometry_apply(caged.morph.get(), settings, &moved); }, [&] { moved = flat; })
+            state, [&] { return rhino_morph_apply(caged.morph.get(), settings, &moved, nullptr, 0U); }, [&] { moved = flat; })
             .transform([&] { return std::ranges::count_if(std::views::indices(count), [&](int index) { return caged.places(flat.Vertex(index), moved.Vertex(index)); }); });
     });
     verify(state, static_cast<std::ptrdiff_t>(count), matched);

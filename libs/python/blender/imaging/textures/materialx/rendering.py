@@ -291,15 +291,9 @@ def read_texture(path: Path, layer: str, width: int, encoding: str | None, targe
         if spec.deep or spec.depth != 1:
             return Error(Fault.of(Reason.OUTSIDE, path, spec.depth, member="flat two-dimensional texture"))
 
-        encoded = (
-            (
-                spec.get_string_attribute("colorInteropID")
-                or spec.get_string_attribute("oiio:ColorSpace")
-                or (target if config.filepathOnlyMatchesDefaultRule(str(path)) else config.getColorSpaceFromFilepath(str(path))[0])
-            )
-            if encoding is not None and not encoding
-            else encoding
-        )
+        ruled = target if config.filepathOnlyMatchesDefaultRule(str(path)) else config.getColorSpaceFromFilepath(str(path))[0]
+        tagged = spec.get_string_attribute("colorInteropID") or spec.get_string_attribute("oiio:ColorSpace") or ruled
+        encoded = tagged if encoding is not None and not encoding else encoding
         numeric = encoded is None or named_space(config, encoded).filter(PyOpenColorIO.ColorSpace.isData).is_some()
         indices = tuple(spec.channelindex(selected.qualified(channel)) for channel in selected.channels)
         count, alpha = min(width, len(indices)), spec.alpha_channel
@@ -333,19 +327,19 @@ def limited_octaves(nodes: Iterable[Node], context: GenContext, /) -> Outcome[No
     """
 
     def counted(node: Node, port: Input, /) -> Outcome[tuple[int, str]]:
-        place = f"{node.getActiveSourceUri()}:{node.getNamePath()}"
-        match port.getValue():
-            case int(count) if not _connected(port):
-                return Ok((max(count, 0) * (2 - context.getTypeDesc(node.getType()).getSize() % 2), place))
-            case _:
-                return Error(Fault.of(Reason.OUTSIDE, place, port.getNodeName() or port.getNodeGraphString() or port.getValueString(), member="a constant count of octaves"))
+        place, held = f"{node.getActiveSourceUri()}:{node.getNamePath()}", option.of_optional(port.getInterfaceInput()).default_value(port)
+        if isinstance(count := held.getValue(), int) and not _connected(held):
+            return Ok((max(count, 0) * (2 - context.getTypeDesc(node.getType()).getSize() % 2), place))
+        return Error(Fault.of(Reason.OUTSIDE, place, held.getNodeName() or held.getNodeGraphString() or held.getValueString(), member="a constant count of octaves"))
 
-    def summed(counts: tuple[tuple[int, str], ...], /) -> Outcome[None]:
-        octaves = sum(count for count, _ in counts)
-        return Ok(None) if octaves <= _MOST_OCTAVES else Error(Fault.of(Reason.OUTSIDE, max(counts)[1], octaves, member=f"at most {_MOST_OCTAVES} octaves of noise for one pixel"))
+    def stated(node: Node, /) -> Input | None:
+        return next((port for owner in (node, node.getNodeDef()) if owner is not None and (port := owner.getInput("octaves")) is not None), None)
 
-    stated = ((node, next((port for owner in (node, node.getNodeDef()) if owner is not None and (port := owner.getInput("octaves")) is not None), None)) for node in nodes)
-    return completed(counted(node, option.of_optional(port.getInterfaceInput()).default_value(port)) for node, port in stated if port is not None).bind(summed)
+    counts = completed(counted(node, port) for node in nodes if (port := stated(node)) is not None)
+    return counts.filter_with(
+        lambda held: sum(count for count, _ in held) <= _MOST_OCTAVES,
+        lambda held: Fault.of(Reason.OUTSIDE, max(held)[1], sum(count for count, _ in held), member=f"at most {_MOST_OCTAVES} octaves of noise for one pixel"),
+    ).map(lambda _: None)
 
 
 def _texture_definition(node: Node, target: str, /) -> NodeDef | None:
@@ -388,13 +382,11 @@ def expand_graph(source: Document, library: Document, context: GenContext, paths
     implementations: dict[str, bool] = {}
 
     def compound(node: Node) -> bool:
-        implementation = node.getImplementation(target)
-        if not isinstance(implementation, NodeGraph) or (definition := node.getNodeDef(target)) is None:
+        implementation, definition = node.getImplementation(target), node.getNodeDef(target)
+        if not isinstance(implementation, NodeGraph) or definition is None:
             return False
         name = implementation.getNamePath()
-        if name not in implementations:
-            implementations[name] = prepared(implementation)
-        if not implementations[name]:
+        if not (implementations[name] if name in implementations else implementations.setdefault(name, prepared(implementation))):
             return False
         for port in definition.getActiveInputs():
             if port.hasValueString() and not port.hasDefaultGeomPropString() and node.getActiveInput(port.getName()) is None:
@@ -415,7 +407,7 @@ def bind_texture_node(node: Node, context: GenContext, register: Callable[[Path,
     if definition is None:
         return Ok(None)
 
-    graph = node.getParent()
+    graph, place = node.getParent(), node.getNamePath()
     declaration = graph.getDeclaration(target) if isinstance(graph, NodeGraph) else None
 
     def authored(port: Input) -> Input:
@@ -425,41 +417,37 @@ def bind_texture_node(node: Node, context: GenContext, register: Callable[[Path,
         return option.of_optional(port.getInterfaceInput()).default_with(lambda: (declaration.getActiveInput(port.getInterfaceName()) if declaration is not None else None) or port)
 
     ports = {port.getName(): authored(port) for port in definition.getActiveInputs()}
-
-    def value(name: str) -> str:
-        return ports[name].getValueString() if name in ports else ""
-
     files = {name: port for name, port in ports.items() if port.getType() == FILENAME_TYPE_STRING}
     default = ports.get("default")
     if not files or default is None:
         return Ok(None)
     if any(map(_connected, files.values())):
-        return Error(Fault.of(Reason.OUTSIDE, node.getNamePath(), member="static texture filenames"))
+        return Error(Fault.of(Reason.OUTSIDE, place, member="static texture filenames"))
     if not any(file.getValueString() for file in files.values()):
         node.addInput("in", node.getType()).copyContentFrom(node.getActiveInput("default") or default)
         seq.iter(node.removeInput)(port.getName() for port in node.getInputs() if port.getName() != "in")
         node.removeAttribute(node.NODE_DEF_ATTRIBUTE)
         node.setCategory("dot")
         return Ok(None)
-    samplers = tuple((name, ports[name]) for name in ("uaddressmode", "vaddressmode", "filtertype", "layer") if name in ports)
-    if any(_connected(port) for _, port in samplers):
-        return Error(Fault.of(Reason.OUTSIDE, node.getNamePath(), member="static texture address and filter modes"))
-    if value("filtertype") == "cubic":
-        return Error(Fault.of(Reason.OUTSIDE, node.getNamePath(), "cubic", member="Metal texture filters"))
-    width = context.getTypeDesc(node.getType()).getSize()
-    if "constant" in {value("uaddressmode"), value("vaddressmode")}:
+    samplers = {name: ports[name] for name in ("uaddressmode", "vaddressmode", "filtertype", "layer") if name in ports}
+    settings, width = {name: port.getValueString() for name, port in samplers.items()}, context.getTypeDesc(node.getType()).getSize()
+    if any(map(_connected, samplers.values())):
+        return Error(Fault.of(Reason.OUTSIDE, place, member="static texture address and filter modes"))
+    if settings.get("filtertype") == "cubic":
+        return Error(Fault.of(Reason.OUTSIDE, place, "cubic", member="Metal texture filters"))
+    if "constant" in {settings.get("uaddressmode"), settings.get("vaddressmode")}:
         colors = tuple(numpy.asarray(default.getValue(), dtype=numpy.float32).ravel())
         if _connected(default) or not any(colors == (level,) * min(width, 3) + (1.0,) * max(width - 3, 0) for level in (0.0, 1.0)):
-            return Error(Fault.of(Reason.OUTSIDE, node.getNamePath(), default.getValueString(), member="opaque black or white Metal border"))
-        samplers = (*samplers, ("default", default))
-    for name, port in samplers:
-        if (authored_port := node.getInput(name)) is not None and authored_port.hasInterfaceName():
-            authored_port.copyContentFrom(port)
+            return Error(Fault.of(Reason.OUTSIDE, place, default.getValueString(), member="opaque black or white Metal border"))
+        samplers["default"] = default
+    for name, port in samplers.items():
+        if (stated := node.getInput(name)) is not None and stated.hasInterfaceName():
+            stated.copyContentFrom(port)
 
     def bound(name: str, file: Input) -> Outcome[None]:
         filename = file.getValueString()
         if not filename or UDIM_TOKEN in filename or UV_TILE_TOKEN in filename:
-            return Error(Fault.of(Reason.ABSENT, node.getNamePath(), filename, member=f"resolved {name}"))
+            return Error(Fault.of(Reason.ABSENT, place, filename, member=f"resolved {name}"))
         encoding = file.getActiveColorSpace() if node.isColorType() else None
         space = None if encoding in {"data", "none", "raw"} else encoding
 
@@ -470,31 +458,26 @@ def bind_texture_node(node: Node, context: GenContext, register: Callable[[Path,
             port.setValueString(resource)
             port.setColorSpace("data")
 
-        return register(Path(filename), value("layer"), width, space).map(install)
+        return register(Path(filename), settings.get("layer", ""), width, space).map(install)
 
     return completed(starmap(bound, files.items())).map(lambda _: None)
 
 
 def linearize_literals(nodes: Iterable[Node], config: PyOpenColorIO.Config, working_name: str, /) -> Outcome[None]:
     """Converts authored color literal inputs on `nodes` from their active color space into `working_name`."""
-
-    @cache
-    def literal_processor(encoding: str) -> Outcome[PyOpenColorIO.CPUProcessor]:
-        return space_processor(config, encoding, working_name)
+    converting = cache(lambda encoding: space_processor(config, encoding, working_name))
 
     def linearized(port: Input) -> Outcome[None]:
-        match port.getValue():
-            case Color3() | Color4() as color:
-                channels = [color[index] for index in range(len(color))]
-            case _:
-                return Error(Fault.of(Reason.INVALID, port.getNamePath(), port.getValueString()))
+        if not isinstance(color := port.getValue(), Color3 | Color4):
+            return Error(Fault.of(Reason.INVALID, port.getNamePath(), port.getValueString()))
+        channels = [color[index] for index in range(len(color))]
 
         def apply(processor: PyOpenColorIO.CPUProcessor) -> None:
             if not processor.isNoOp():
                 port.setValueString(", ".join(map(str, (*processor.applyRGB(channels[:3]), *channels[3:]))))
             port.setColorSpace("data")
 
-        return literal_processor(port.getActiveColorSpace()).map(apply)
+        return converting(port.getActiveColorSpace()).map(apply)
 
     inputs = (option.of_optional(port.getInterfaceInput()).default_value(port) for node in nodes for port in node.getInputs())
     literals = {port.getNamePath(): port for port in inputs if port.isColorType() and port.hasValueString() and port.getActiveColorSpace() not in {"", "none", "data", "raw"}}

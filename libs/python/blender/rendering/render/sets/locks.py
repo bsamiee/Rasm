@@ -17,7 +17,7 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Outcome, present
 from rasm.records.fields import Identifier
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -71,8 +71,7 @@ class Locking(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Toggles a key's lock on the holder its button drew, in the holder scene's lock store."""
         store, pointer = self.stored(call.addon), call.addon.identifier(self.owner)
         return (
-            held_owner(getattr(call.context, pointer, None))
-            .to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member=pointer))
+            present("bpy.context", pointer, held_owner(getattr(call.context, pointer, None)))
             .bind(lambda owner: locked_store(store, owner[0]).bind(lambda locks: store.write(owner[0], locks.toggled(owner[1], call.properties.key))))
             .map(lambda _: Finished())
         )

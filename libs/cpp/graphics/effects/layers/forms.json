@@ -1,0 +1,1 @@
+{ "effect_layer_section": { "smooth": { "edge": 2.5, "roundness": 0.5 }, "round": { "edge": 2.0, "roundness": 0.5 }, "chamfer": { "edge": 1.0, "roundness": 1.0 }, "ogee": { "edge": 2.0, "fillet": 0.5, "roundness": 1.0 } } }

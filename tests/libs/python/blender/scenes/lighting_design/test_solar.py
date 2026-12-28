@@ -1,10 +1,11 @@
-"""Where the sun stands by NREL's algorithm, the days of a site, and the paths and moments of a study."""
+"""NREL SPA sun positions, refraction cutoffs, polar days, sun paths, and DST studies."""
 
-from collections import Counter
 import datetime
+from itertools import pairwise
 import math
 
 from hypothesis import given, strategies
+import msgspec
 import numpy
 import pytest
 
@@ -14,7 +15,94 @@ from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
+# --- [SITES]
+
+
+@pytest.mark.parametrize("zone", ["", "Mars/Olympus", "Invalid/Timezone"])
+def test_site_refuses_unknown_iana_time_zones(zone: str) -> None:
+    """Site rejects time zone keys absent from the IANA database."""
+    with pytest.raises(ValueError, match=r"No time zone found|ZoneInfo keys"):
+        Site(zone=zone)
+
+
+@pytest.mark.parametrize("raw", [{"latitude": 2.0}, {"latitude": -2.0}, {"longitude": 4.0}, {"north": -4.0}])
+def test_site_bounds_latitude_longitude_and_north_on_decode(raw: dict[str, float]) -> None:
+    """Decoding a Site enforces Inclination [-pi/2, pi/2] and Bearing [-pi, pi]."""
+    with pytest.raises(msgspec.ValidationError, match="Expected"):
+        msgspec.convert(raw, Site)
+
+
 # --- [POSITIONS]
+
+
+@pytest.mark.parametrize(
+    "moment, expected_declination_deg",
+    [
+        (datetime.datetime(2024, 3, 20, 3, 6, tzinfo=datetime.UTC), 0.0),
+        (datetime.datetime(2024, 6, 20, 20, 51, tzinfo=datetime.UTC), 23.436),
+        (datetime.datetime(2024, 9, 22, 12, 44, tzinfo=datetime.UTC), 0.0),
+        (datetime.datetime(2024, 12, 21, 9, 20, tzinfo=datetime.UTC), -23.436),
+    ],
+)
+def test_equatorial_declination_matches_equinoxes_and_solstices(moment: datetime.datetime, expected_declination_deg: float) -> None:
+    """Solar declination is 0 deg at equinoxes and +/-23.436 deg at solstices."""
+    declination, _ = SunPosition.equatorial(0.0, numpy.array([moment.timestamp()]))
+    assert math.degrees(float(declination[0])) == pytest.approx(expected_declination_deg, abs=0.05)
+
+
+@pytest.mark.parametrize(
+    "rotation, elevation, expected",
+    [(0.0, 0.0, (0.0, 1.0, 0.0)), (math.pi / 2.0, 0.0, (1.0, 0.0, 0.0)), (math.pi, 0.0, (0.0, -1.0, 0.0)), (-math.pi / 2.0, 0.0, (-1.0, 0.0, 0.0)), (0.0, math.pi / 2.0, (0.0, 0.0, 1.0))],
+)
+def test_sun_position_toward_maps_clockwise_from_plus_y_with_plus_z_up(rotation: float, elevation: float, expected: tuple[float, float, float]) -> None:
+    """Rotation 0 points along +Y (north), +pi/2 along +X (east), and elevation +pi/2 along +Z (zenith)."""
+    vector = SunPosition.toward(numpy.array(rotation), numpy.array(elevation))
+    assert tuple(vector.tolist()) == pytest.approx(expected, abs=1e-12)
+
+
+@given(
+    latitude=strategies.floats(min_value=-math.pi / 2.0, max_value=math.pi / 2.0, allow_nan=False, allow_infinity=False),
+    north=strategies.floats(min_value=-math.pi, max_value=math.pi, allow_nan=False, allow_infinity=False),
+    declination=strategies.floats(min_value=-0.41, max_value=0.41, allow_nan=False, allow_infinity=False),
+    hour=strategies.floats(min_value=-math.pi, max_value=math.pi, allow_nan=False, allow_infinity=False),
+)
+def test_sun_position_obeys_unit_vector_and_spherical_astronomy_law(latitude: float, north: float, declination: float, hour: float) -> None:
+    """Every position yields a unit vector, obeys sin(el) = sin(phi)sin(dec) + cos(phi)cos(dec)cos(H), and shifts rotation by north."""
+    site = Site(latitude=latitude, north=north)
+    position = SunPosition.of(site, numpy.array([declination]), numpy.array([hour]))
+    vector = position.vectors[0]
+    expected_sin_el = math.sin(latitude) * math.sin(declination) + math.cos(latitude) * math.cos(declination) * math.cos(hour)
+    assert math.hypot(*vector.tolist()) == pytest.approx(1.0, abs=1e-12)
+    assert math.sin(float(position.elevation[0])) == pytest.approx(expected_sin_el, abs=1e-12)
+    assert float(position.rotation[0]) == pytest.approx(float(position.azimuth[0]) - north, abs=1e-12)
+
+
+@pytest.mark.parametrize("latitude", [math.pi / 2.0, -math.pi / 2.0])
+def test_sun_position_is_pole_safe_with_continuous_unwrapped_azimuth(latitude: float) -> None:
+    """At exact geographic poles, 24 hourly positions stay finite with continuous unwrapped azimuth."""
+    site = Site(latitude=latitude)
+    start = datetime.datetime(2024, 6, 21, 0, 0, tzinfo=datetime.UTC).timestamp()
+    seconds = start + 3600.0 * numpy.arange(24, dtype=numpy.float64)
+    position = SunPosition.at(site, seconds)
+    assert numpy.all(numpy.isfinite(position.azimuth))
+    assert numpy.all(numpy.isfinite(position.elevation))
+    assert numpy.all(numpy.abs(numpy.diff(position.azimuth)) < math.pi)
+    assert numpy.allclose(numpy.linalg.norm(position.vectors, axis=-1), 1.0, atol=1e-12)
+
+
+def test_apparent_refraction_applies_above_horizon_cutoff_and_vanishes_below() -> None:
+    """Refraction raises elevation strictly above -0.83337 deg, matches Reda & Andreas (2004) Eq. 16 at 0 deg, and equals zero below cutoff."""
+    below = numpy.radians(numpy.array([-30.0, -5.0, -0.84]))
+    above = numpy.radians(numpy.array([-0.5, 0.0, 5.0, 45.0]))
+    elevations = numpy.concatenate((below, above))
+    geometric = SunPosition(azimuth=numpy.zeros_like(elevations), elevation=elevations, north=0.0)
+    apparent = geometric.apparent()
+    deltas = numpy.degrees(apparent.elevation - geometric.elevation)
+    assert numpy.all(deltas[: len(below)] == 0.0)
+    assert numpy.all(deltas[len(below) :] > 0.0)
+    assert deltas[len(below)] > deltas[-1]
+    expected_zero = (1013.25 / 1010.0) * (283.0 / 285.0) * (1.02 / (60.0 * math.tan(math.radians(10.3 / 5.11))))
+    assert deltas[len(below) + 1] == pytest.approx(expected_zero, abs=1e-4)
 
 
 def test_apparent_position_matches_nrel_reference_for_elevated_observer() -> None:
@@ -29,91 +117,120 @@ def test_apparent_position_matches_nrel_reference_for_elevated_observer() -> Non
     assert math.degrees(geometric.elevation.item()) == pytest.approx(39.872046, abs=0.0003)
 
 
-@given(latitude=strategies.floats(-math.pi / 2.0, math.pi / 2.0), longitude=strategies.floats(-math.pi, math.pi), seconds=strategies.floats(0.0, 4.0e9))
-def test_a_declination_and_hour_angle_stand_the_sun_where_an_observer_sees_it(latitude: float, longitude: float, seconds: float) -> None:
-    """Yearly paths read the sun from the middle of the Earth, which parallax moves by less than 9 seconds of arc."""
-    site, moment = Site(latitude=latitude, longitude=longitude), numpy.array([seconds])
-    seen, drawn = SunPosition.at(site, moment), SunPosition.of(site, *SunPosition.equatorial(longitude, moment))
-    assert numpy.linalg.norm(seen.vectors - drawn.vectors) < math.radians(9.0 / 3600.0)
-
-
-@pytest.mark.parametrize("latitude, hourly", [(math.pi / 2.0, 15.0), (-math.pi / 2.0, -15.0)])
-def test_the_sun_circles_a_pole_at_an_even_pace(latitude: float, hourly: float) -> None:
-    """Azimuth runs on past a half turn, so a keyed sun never spins back."""
-    seconds = datetime.datetime(2024, 6, 21, tzinfo=datetime.UTC).timestamp() + 3600.0 * numpy.arange(48, dtype=numpy.float64)
-    assert numpy.degrees(numpy.diff(SunPosition.at(Site(latitude=latitude), seconds).azimuth)) == pytest.approx(hourly, abs=0.01)
-
-
-@pytest.mark.parametrize("north, expected", [(0.0, (1.0, 0.0, 0.0)), (math.pi / 2.0, (0.0, 1.0, 0.0))])
-def test_a_sun_in_the_east_stands_where_the_scene_has_its_east(north: float, expected: tuple[float, float, float]) -> None:
-    """East is +X of a scene whose +Y points north, and +Y of one turned a quarter clockwise."""
-    assert SunPosition(azimuth=numpy.array(math.pi / 2.0), elevation=numpy.array(0.0), north=north).vectors == pytest.approx(expected, abs=1e-12)
-
-
-def test_air_lifts_the_sun_on_the_horizon_and_leaves_one_that_has_set() -> None:
-    """Equation 42 of Reda and Andreas gives half a degree at 0, where the sun has set below -0.8334."""
-    elevation = numpy.radians(numpy.array([-0.84, 0.0]))
-    lifted = SunPosition(azimuth=numpy.zeros(2), elevation=elevation, north=0.0).apparent().elevation - elevation
-    assert numpy.degrees(lifted) == pytest.approx((0.0, 0.4811), abs=1e-3)
-
-
 # --- [DAYS]
 
 
-def test_site_refuses_a_time_zone_nobody_knows() -> None:
-    """A name missing from the IANA database reads as an invalid site, also from a file."""
-    with pytest.raises(ValueError, match="No time zone found"):
-        Site(zone="Mars/Olympus")
+def test_solar_day_mid_latitude_equinox_matches_sunrise_noon_sunset_physics() -> None:
+    """At London on the vernal equinox, sunrise < noon < sunset, daylight is ~12h08m, and noon peaks above +/-1h."""
+    site = Site(latitude=math.radians(51.5074), longitude=math.radians(-0.1278), zone="Europe/London")
+    day = settled(SolarDay.of(site, datetime.date(2024, 3, 20)))
+    assert isinstance(day.light, Daylight)
+    assert day.light.sunrise < day.noon < day.light.sunset
+    assert day.noon.date() == datetime.date(2024, 3, 20)
+    daylight_hours = (day.light.sunset - day.light.sunrise).total_seconds() / 3600.0
+    assert daylight_hours == pytest.approx(12.13, abs=0.1)
+    stamps = numpy.array([(day.noon - datetime.timedelta(hours=1)).timestamp(), day.noon.timestamp(), (day.noon + datetime.timedelta(hours=1)).timestamp()])
+    elevations = SunPosition.at(site, stamps).elevation
+    assert elevations[1] > elevations[0]
+    assert elevations[1] > elevations[2]
+    horizon_el = numpy.degrees(SunPosition.at(site, numpy.array([day.light.sunrise.timestamp(), day.light.sunset.timestamp()])).elevation)
+    assert horizon_el == pytest.approx((-0.8333, -0.8333), abs=0.1)
 
 
 @pytest.mark.parametrize(
-    "latitude, longitude, zone, date, minutes",
-    [(51.5074, -0.1278, "Europe/London", datetime.date(2024, 3, 20), (362.3, 727.8, 1094.3)), (-36.8485, 174.7633, "Pacific/Auckland", datetime.date(2024, 6, 15), (452.0, 741.5, 1030.9))],
-    ids=["London", "Auckland"],
+    "latitude_deg, date, expected",
+    [
+        (78.22, datetime.date(2024, 6, 21), Polar.DAY),
+        (78.22, datetime.date(2024, 12, 21), Polar.NIGHT),
+        (90.0, datetime.date(2024, 6, 21), Polar.DAY),
+        (90.0, datetime.date(2024, 12, 21), Polar.NIGHT),
+        (-77.85, datetime.date(2024, 12, 21), Polar.DAY),
+        (-77.85, datetime.date(2024, 6, 21), Polar.NIGHT),
+    ],
 )
-def test_a_day_has_the_sunrise_noon_and_sunset_of_its_own_date(latitude: float, longitude: float, zone: str, date: datetime.date, minutes: tuple[float, float, float]) -> None:
-    """NOAA's solar equations give these minutes of the local day, also where the sun rises on the day before by UTC."""
-    day = settled(SolarDay.of(Site(latitude=math.radians(latitude), longitude=math.radians(longitude), zone=zone), date))
+def test_solar_day_classifies_arctic_and_antarctic_polar_extremes(latitude_deg: float, date: datetime.date, expected: Polar) -> None:
+    """High-latitude summer and winter solstices resolve to Polar.DAY and Polar.NIGHT."""
+    day = settled(SolarDay.of(Site(latitude=math.radians(latitude_deg)), date))
+    assert day.light is expected
+
+
+@pytest.mark.parametrize("latitude_deg, longitude_deg, zone", [(-36.8485, 174.7633, "Pacific/Auckland"), (-14.2756, -170.7020, "Pacific/Pago_Pago")])
+def test_solar_day_handles_international_date_line_longitudes(latitude_deg: float, longitude_deg: float, zone: str) -> None:
+    """Sites on both sides of the +/-180 deg meridian find noon on the requested local calendar date."""
+    target = datetime.date(2024, 6, 15)
+    site = Site(latitude=math.radians(latitude_deg), longitude=math.radians(longitude_deg), zone=zone)
+    day = settled(SolarDay.of(site, target))
     assert isinstance(day.light, Daylight)
-    moments = day.light.sunrise, day.noon, day.light.sunset
-    assert {moment.date() for moment in moments} == {date}
-    assert [moment.hour * 60.0 + moment.minute + moment.second / 60.0 for moment in moments] == pytest.approx(minutes, abs=1.0)
+    assert day.noon.date() == target
+    assert day.light.sunrise < day.noon < day.light.sunset
 
 
-@pytest.mark.parametrize("latitude, expected", [(78.22, Polar.DAY), (-90.0, Polar.NIGHT)])
-def test_a_june_solstice_has_no_night_in_the_north_and_no_day_in_the_south(latitude: float, expected: Polar) -> None:
-    """A day without a crossing says which side of the horizon the sun keeps to."""
-    assert settled(SolarDay.of(Site(latitude=math.radians(latitude)), datetime.date(2024, 6, 21))).light is expected
+# --- [PATHS]
+
+
+@pytest.mark.parametrize("year, expected_days", [(2025, 365), (2024, 366)])
+def test_sun_paths_shapes_unit_vectors_and_quad_faces(year: int, expected_days: int) -> None:
+    """Analemmas span 24 hours by leap-aware day count, all vectors have unit norm, and sky-band faces index valid quads."""
+    site = Site(latitude=math.radians(40.0), longitude=math.radians(-74.0))
+    paths = SunPaths.of(site, year)
+    assert paths.analemmas.shape == (24, expected_days, 3)
+    assert numpy.allclose(numpy.linalg.norm(paths.analemmas, axis=-1), 1.0, atol=1e-12)
+    assert numpy.allclose(numpy.linalg.norm(paths.sky_band, axis=-1), 1.0, atol=1e-12)
+    rows, cols, _ = paths.sky_band.shape
+    faces = paths.faces
+    assert faces.shape == ((rows - 1) * (cols - 1), 4)
+    assert int(faces.min()) == 0
+    assert int(faces.max()) == rows * cols - 1
+    assert numpy.all(faces[:, 0] != faces[:, 2])
+
+
+def test_sun_paths_arcs_distinguish_cyclic_daytime_loops_from_open_horizon_crossings() -> None:
+    """At the equator, midday analemmas never set (cyclic=True), dawn/dusk loops split into open arcs, and every arc point stays above horizon."""
+    paths = SunPaths.of(Site(), 2025)
+    arcs = paths.arcs
+    cyclic = tuple(piece for piece, is_cyclic in arcs if is_cyclic)
+    opened = tuple(piece for piece, is_cyclic in arcs if not is_cyclic)
+    assert len(cyclic) >= 10
+    assert opened
+    assert all(len(piece) > 1 and numpy.all(piece[:, 2] >= 0.0) for piece, _ in arcs)
 
 
 # --- [STUDIES]
 
 
-def test_the_paths_of_a_leap_year_are_a_band_of_quads_and_arcs_that_open_at_the_horizon() -> None:
-    """At 50 degrees north the sun of 9 to 15 o'clock never sets, and that of the five hours on either side does in winter."""
-    paths = SunPaths.of(Site(latitude=math.radians(50.0)), 2024)
-    assert paths.analemmas.shape == (24, 366, 3)
-    corners = paths.sky_band.reshape(-1, 3)[paths.faces]
-    assert numpy.linalg.norm(corners - numpy.roll(corners, 1, axis=1), axis=-1).max() < math.radians(2.0)
-    assert corners[..., 2].min() == pytest.approx(0.0, abs=1e-12)
-    assert Counter(closed for _, closed in paths.arcs) == {True: 7, False: 10}
-    assert all(points[:, 2].min() >= 0.0 for points, _ in paths.arcs)
-
-
 @pytest.mark.parametrize(
-    "start, step, expected",
+    "start, step, expected, elapsed",
     [
-        ("2024-03-09T09:00", datetime.timedelta(days=1), ["2024-03-09T09:00:00-05:00", "2024-03-10T09:00:00-04:00"]),
-        ("2024-11-03T00:30", datetime.timedelta(hours=1), ["2024-11-03T00:30:00-04:00", "2024-11-03T01:30:00-04:00", "2024-11-03T01:30:00-05:00"]),
+        (datetime.datetime.combine(datetime.date(2024, 3, 9), datetime.time(9, 0)), datetime.timedelta(days=1), ((3, 9, 9, 0, 0), (3, 10, 9, 0, 0), (3, 11, 9, 0, 0)), (23, 24)),
+        (datetime.datetime.combine(datetime.date(2024, 11, 2), datetime.time(9, 0)), datetime.timedelta(days=1), ((11, 2, 9, 0, 0), (11, 3, 9, 0, 0), (11, 4, 9, 0, 0)), (25, 24)),
+        (datetime.datetime.combine(datetime.date(2024, 3, 10), datetime.time(1, 0)), datetime.timedelta(hours=1), ((3, 10, 1, 0, 0), (3, 10, 3, 0, 0), (3, 10, 4, 0, 0)), (1, 1)),
+        (
+            datetime.datetime.combine(datetime.date(2024, 11, 3), datetime.time(0, 30)),
+            datetime.timedelta(hours=1),
+            ((11, 3, 0, 30, 0), (11, 3, 1, 30, 0), (11, 3, 1, 30, 1), (11, 3, 2, 30, 0)),
+            (1, 1, 1),
+        ),
     ],
-    ids=["days", "hours"],
 )
-def test_a_study_steps_days_by_the_clock_and_hours_by_the_time_that_passes(start: str, step: datetime.timedelta, expected: list[str]) -> None:
-    """New York keeps 9 o'clock through a day of 23 hours, and shows half past one twice when clocks go back."""
-    study = Study(site=Site(zone="America/New_York"), start=datetime.datetime.fromisoformat(start), step=step, frames=len(expected))
-    assert [moment.isoformat() for moment in settled(study.moments())] == expected
+def test_study_daily_steps_keep_wall_clock_and_subday_steps_keep_elapsed_time(
+    start: datetime.datetime, step: datetime.timedelta, expected: tuple[tuple[int, int, int, int, int], ...], elapsed: tuple[int, ...]
+) -> None:
+    """Daily steps keep local time through 23h/25h days; hourly steps traverse missing and repeated hours in UTC."""
+    moments = settled(Study(site=Site(zone="America/New_York"), start=start, step=step, frames=len(expected)).moments())
+    assert tuple((m.month, m.day, m.hour, m.minute, m.fold) for m in moments) == expected
+    assert tuple(b.astimezone(datetime.UTC) - a.astimezone(datetime.UTC) for a, b in pairwise(moments)) == tuple(datetime.timedelta(hours=hours) for hours in elapsed)
 
 
-def test_a_study_past_the_last_year_of_the_calendar_is_refused() -> None:
-    """No clock shows the year after 9999."""
-    refused(Study(start=datetime.datetime.fromisoformat("9999-12-31T12:00"), step=datetime.timedelta(days=1), frames=2).moments(), Reason.OUTSIDE)
+def test_study_past_the_last_year_of_the_calendar_is_refused() -> None:
+    """Stepping past datetime.MAXYEAR is a fault."""
+    study = Study(start=datetime.datetime.combine(datetime.date(9999, 12, 31), datetime.time(12, 0)), step=datetime.timedelta(days=1), frames=3)
+    assert len(refused(study.moments(), Reason.OUTSIDE)) == 1
+
+
+def test_study_positions_honors_refraction_flag() -> None:
+    """One position per frame, each higher where the air bends the light."""
+    site = Site(latitude=math.radians(40.0), longitude=math.radians(-74.0), zone="America/New_York")
+    start = datetime.datetime.combine(datetime.date(2024, 6, 21), datetime.time(10, 0))
+    geometric, apparent = (settled(Study(site=site, start=start, step=datetime.timedelta(hours=2), frames=3, refraction=bent).positions()) for bent in (False, True))
+    assert geometric.elevation.shape == (3,)
+    assert numpy.all(apparent.elevation > geometric.elevation)

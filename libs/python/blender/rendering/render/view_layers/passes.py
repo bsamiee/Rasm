@@ -28,7 +28,7 @@ from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.links import links_of, nested, socket_at
 from rasm.rasters.files.cryptomatte import Matte
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.iterables import reachable
 from rasm.records.names import label
@@ -298,9 +298,7 @@ def add_used_passes(scene: bpy.types.Scene, /, *, layers: Iterable[bpy.types.Vie
     @functools.cache
     def shader_passes(tree: bpy.types.ShaderNodeTree) -> Outcome[tuple[tuple[str, str], ...]]:
         return accumulated(
-            option
-            .of_optional(node.inputs)
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, node, member="inputs"))
+            present(node, "inputs", node.inputs)
             .bind(lambda sockets: socket_at(sockets, "Color"))
             .map(lambda socket: (node.aov_name, "COLOR" if any(link.is_valid and not link.is_muted for link in links_of(socket)) else "VALUE"))
             for node in tree.nodes
@@ -387,14 +385,12 @@ def _topmost(item: bpy.types.Object, /) -> bpy.types.Object:
     return item if item.parent is None else _topmost(item.parent)
 
 
-def located_matte(scene: bpy.types.Scene, matte: Matte, layer: Option[str] = NOTHING) -> Outcome[tuple[bpy.types.ViewLayer, CryptomatteKind]]:
+def located_matte(scene: bpy.types.Scene, matte: Matte, layer: str | None = None) -> Outcome[tuple[bpy.types.ViewLayer, CryptomatteKind]]:
     """Resolves the matte's native namespace, or a routed file's known layer and bare pass name."""
     owner, _, bare = matte.name.rpartition(".")
     absent = partial(Fault.of, Reason.ABSENT, matte.file.path, member=matte.name)
     return (
-        layer
-        .map(lambda name: layer_of(scene, name))
-        .default_with(lambda: layer_of(scene, owner).map_error(lambda _: absent()))
+        (layer_of(scene, owner).map_error(lambda _: absent()) if layer is None else layer_of(scene, layer))
         .filter_with(lambda held: owner in {"", held.name}, lambda _: absent())
         .bind(lambda held: CryptomatteKind.named(bare).to_result_with(absent).map(lambda entity: (held, entity)))
     )

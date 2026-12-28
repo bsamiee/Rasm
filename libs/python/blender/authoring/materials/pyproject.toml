@@ -17,6 +17,7 @@ dependencies = [
     "opencolorio",
     "openimageio",
     "rasm-blender-addons",
+    "rasm-blender-blend-files[addon]",
     "rasm-blender-datablocks",
     "rasm-blender-image-data",
     "rasm-blender-nodes",

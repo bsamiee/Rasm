@@ -70,7 +70,7 @@ class CapturedContext:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class _Steps:
-    steps: Generator[float, None, Outcome[object]]
+    steps: Generator[float, None, Outcome[object] | None]
 
     @property
     def title(self) -> str:
@@ -80,8 +80,8 @@ class _Steps:
         try:
             next(self.steps)
         except StopIteration as ended:
-            answer: Outcome[object] = ended.value
-            return answer.map(lambda _: NOTHING)
+            answer: Outcome[object] | None = ended.value
+            return Ok(NOTHING) if answer is None else answer.map(lambda _: NOTHING)
         return Ok(Some(self))
 
     def close(self) -> None:
@@ -189,10 +189,10 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         self._discard(continued)
         return _INTERVAL
 
-    def run(self, steps: Generator[float, None, Outcome[object]], /) -> Outcome[None]:
+    def run(self, steps: Generator[float, None, Outcome[object] | None], /) -> Outcome[None]:
         """Take the steps of a generator on the main loop, the first inside the call where Blender takes changes now.
 
-        In background, where no main loop runs, they all run inside the call. Another file, undo and disabling the add-on close the generator, and its faults are logged.
+        In background, where no main loop runs, they all run inside the call. Another file, undo and disabling the add-on close the generator, as its owner can. Its faults are logged.
 
         Returns:
             The fault of a step that ran inside the call, or of a scheduler that takes no work.

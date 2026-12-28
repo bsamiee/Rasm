@@ -75,6 +75,9 @@ public sealed record Glass : IEffect<Glass> {
     [Description("Lamps the glass mirrors. The middle of the pane stands upright at the origin, seen along the second axis of the world, and its short side is a meter long"), MaxLength(32)]
     public Seq<EffectLamp> Lamps { get; init; }
 
+    public Option<EffectReach> Reach(EffectContext context)
+        => context.Reads.Bind(reads => reads(new ImageFilter.Glazed(this, context.Canvas, Point.Empty, context.Working)).ToOption());
+
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         ColorEncoding light = ColorEncoding.Linear(context.Working);
         return Fault.Unless(

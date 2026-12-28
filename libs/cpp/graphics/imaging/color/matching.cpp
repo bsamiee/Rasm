@@ -26,10 +26,8 @@ namespace {
 using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::each_row;
-using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::includes;
-using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -37,6 +35,7 @@ using scheduling::Resource;
 using scheduling::sized;
 using scheduling::supplies;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -50,9 +49,6 @@ auto firsts(std::span<const imaging_match_region> regions, std::uint32_t imaging
 // --- [REFUSALS]
 
 auto carried(const imaging_match& match, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    constexpr double most_rounds = 256.0;
-    constexpr double longest_table = 128.0;
-    constexpr double most_smoothing = 64.0;
     const auto& fit = match.fit;
     const auto regions = borrowed(match.regions, match.region_count);
     const auto referred = [&] {
@@ -69,13 +65,7 @@ auto carried(const imaging_match& match, const scheduling_request& request) -> s
         .and_then(referred)
         .and_then([&] { return within("regions.references", firsts(regions, &imaging_match_region::references).back(), 0.0, imaging_match_references); })
         .and_then([&] { return within("anchor_count", borrowed(match.anchors, match.anchor_count).size(), firsts(regions, &imaging_match_region::anchors).back(), greatest_finite); })
-        .and_then([&] {
-            return every(within("fit.rounds", fit.rounds, 1.0, most_rounds),
-                within("fit.side", fit.side, 2.0, longest_table),
-                within("fit.smoothing", fit.smoothing, 0.0, most_smoothing),
-                within("fit.span", fit.span, least_normal, greatest_finite),
-                within("fit.peak", fit.peak, least_normal, greatest_finite));
-        });
+        .and_then([&] { return within_limits(match, fit.rounds, fit.side, fit.smoothing, fit.span, fit.peak); });
 }
 
 // --- [TABLES]

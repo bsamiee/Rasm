@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using Metal;
 using ObjCRuntime;
 using Rasm.Imaging.Pixels;
@@ -41,9 +42,14 @@ internal sealed class CommandResources(TexturePool textures, Action finished) {
             || Optional(_read.GetValueOrDefault(key)).Map(static held => held.Texture)
             || textures.Contents.Found(key).Map(found => Rented(_read[key] = found));
 
-    internal IMTLTexture Made(TextureKey key, TextureLease texture, Seq<TextureKey> ancestors = default, HashMap<UInt128, UInt128> stamps = default) {
-        _made[key] = new CachedTexture(texture, ancestors, stamps);
-        return Own(texture);
+    internal IMTLTexture Made(TextureKey key, TextureLease texture, Seq<TextureKey> ancestors, HashMap<UInt128, UInt128> stamps) => Made(key, new CachedTexture(texture, ancestors, stamps));
+
+    [Description("A texture the CPU has filled, which is kept for reuse whatever becomes of these commands")]
+    internal IMTLTexture Filled(TextureKey key, TextureLease texture) => Made(key, new CachedTexture(texture, [], []) { Filled = true });
+
+    private IMTLTexture Made(TextureKey key, CachedTexture made) {
+        _made[key] = made;
+        return Own(made.Texture);
     }
 
     // --- [SCRATCH]
@@ -72,9 +78,11 @@ internal sealed class CommandResources(TexturePool textures, Action finished) {
 
     private Unit Released(bool published) {
         Seq<Fin<Unit>> releases = toSeq(_owners).Map(static owner => Try.lift(owner.Dispose).Run()).Strict();
-        Fin<Unit> settled = Try.lift(() => published
-            ? textures.Contents.Settled(toSeq(_read.Keys).Strict(), toSeq(_made).Map(static made => (made.Key, made.Value)).Strict(), _observed)
-            : toSeq(_made.Values).Iter(static made => made.Texture.Dispose())).Run();
+        Fin<Unit> settled = Try.lift(() => {
+            Seq<(TextureKey Key, CachedTexture Made)> made = toSeq(_made).Map(static row => (row.Key, row.Value)).Strict();
+            made.Filter(row => !published && !row.Made.Filled).Iter(static row => row.Made.Texture.Dispose());
+            return textures.Contents.Settled(published ? toSeq(_read.Keys).Strict() : [], made.Filter(row => published || row.Made.Filled).Strict(), published ? _observed : []);
+        }).Run();
         return releases.Add(settled).Add(Try.lift(finished).Run()).Traverse(identity).As().Map(static _ => unit).ThrowIfFail();
     }
 }

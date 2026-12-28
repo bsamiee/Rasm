@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "outcome.hpp"
 #include "plan.hpp"
@@ -462,7 +463,7 @@ private:
     auto timed(const Queue& queue, const Section& section, scheduling_pass stated) const -> std::expected<double, Failure>;
 
     auto lasting(const Operation& operation, const scheduling_resource& content, MTLTextureUsage usage) const -> std::expected<id<MTLResource>, Failure> {
-        return operation.allocate ? operation.allocate(content, shape_of(content, usage)) : allocated(memory_, content, usage);
+        return operation.allocate ? operation.allocate(content, shape_of(content, usage | MTLTextureUsageShaderRead)) : allocated(memory_, content, usage);
     }
 
     static auto bound(const Operation& operation, std::uint32_t role) -> std::optional<Bound&> {
@@ -724,7 +725,7 @@ auto Queue::Lowering::share() -> std::expected<void, Failure> {
             });
         };
         const auto open = [&] { return requests.empty() ? std::expected<Transients, Failure>{} : Transients::open(memory_, requests); };
-        return (known ? std::expected<Transients, Failure>{*std::move(known)} : open()).transform(place);
+        return data::outcomes::present(std::move(known), open).transform(place);
     });
 }
 

@@ -1,4 +1,8 @@
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using Grasshopper2.Data;
+using Grasshopper2.Data.Meta;
+using Grasshopper2.Parameters;
 using GrasshopperIO;
 using GrasshopperIO.DataBase;
 using Rasm.RhinoCommon.Documents;
@@ -79,6 +83,44 @@ public sealed record StoredForm<T>(Func<IWriter, Name, T, Fin<Unit>> Encode, Fun
             : StoredForm.Numbered(reader, name).Bind(Fin<Envelope<T, StoredValue>> (stored) => stored > Version
                 ? new Envelope<T, StoredValue>.Newer(new StoredValue(reader, name, stored))
                 : Decoded(reader, name, stored).Map<Envelope<T, StoredValue>>(static value => new Envelope<T, StoredValue>.Decoded(value)));
+}
+
+internal sealed record StoredTree<T>(Tree<T> Read, Node Data) where T : notnull {
+    private static readonly Name s_type = new("τ");
+    private static readonly Name s_nulls = new("νκ");
+
+    internal static Option<StoredTree<T>> Open(Parameter<T> owner, IReader reader, Func<Tree<T>, Tree<T>> opened) {
+        Option<Node> data = Optional(reader.FindReader(nameof(owner.PersistentData)) as Node);
+        owner.PersistentData = opened(data.Filter(_ => owner.PersistentData.PathCount is 0).Bind(static node => Optional(Garden.ReadTree<T>(node))).IfNone(owner.PersistentData));
+        return data.Filter(static node => TypeDefinition.Assistant<T>().IsSome && (!node.HasItem(s_type) || node.Type(s_type) is not { } stored || stored == typeof(T)))
+            .Map(node => new StoredTree<T>(owner.PersistentData, node));
+    }
+
+    internal Unit Restore(IWriter writer, Tree<T> tree)
+        => Optional((writer as Node)?.FindNode(nameof(Parameter<>.PersistentData))).Iter(written => (
+            from branch in toSeq(written.Nodes).Filter(static branch => branch.Name.IsIndexed).Strict()
+            from at in Conversions.Present(Read.Paths.Index(tree.Paths[branch.Name.Index])).ToSeq()
+            from stored in Optional(Data.FindNode(branch.Name.WithIndex(at))).ToSeq()
+            select (branch.Name, Leaves: Merged(branch, tree.Twigs[branch.Name.Index], stored, Read.Twigs[at]))).Strict().Iter(row => {
+                written.RemoveNode(row.Name);
+                _ = StoredForm.Added(written.EmitNode(row.Name), row.Leaves);
+            }));
+
+    private static Node Merged(Node written, Twig<T> twig, Node stored, Twig<T> read) {
+        return ReferenceEquals(twig, read) ? stored : Joined([.. Enumerable.Range(0, int.Min(twig.LeafCount, read.LeafCount)).Select(leaf => (twig[leaf], read[leaf]) switch {
+            (null, null) => true,
+            ( { } next, { } prior) => EqualityComparer<T>.Default.Equals(next.Item, prior.Item) && MetaData.Equals(next.Meta, prior.Meta),
+            _ => false,
+        })]);
+
+        Node Joined(ImmutableArray<bool> kept) {
+            bool Kept(Name name) => name.IsIndexed && name.Index < kept.Length && kept[name.Index];
+            Node joined = Node.Create(written.Name);
+            _ = (toSeq(written.Items).Filter(item => !Kept(item.Name) && item.Name != s_nulls) + toSeq(stored.Items).Filter(item => Kept(item.Name))).Iter(joined.AddItem);
+            _ = (toSeq(written.Nodes).Filter(node => !Kept(node.Name)) + toSeq(stored.Nodes).Filter(node => Kept(node.Name))).Iter(joined.AddNode);
+            return joined;
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

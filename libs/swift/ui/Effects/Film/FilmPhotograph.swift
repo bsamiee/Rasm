@@ -28,6 +28,8 @@ extension FilmPhotograph: ComputeEffect {
         }
     }
 
+    public func sourceTime(at time: Double) -> Double { sceneTime(at: time) }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (light, encoding) = try textures.working(.linear, in: frame, into: &graph)
         let film = try textures.session.resources(of: Self.self, for: (light.width, light.height), in: graph) { allocator throws(RenderingError) in
@@ -40,7 +42,7 @@ extension FilmPhotograph: ComputeEffect {
         }
         let (process, seconds, scene) = (photograph.process, photograph.seconds, sceneTime(at: frame.context.time))
         let last = graph.isPrepared(film) ? nil : film.shown.withLock(\.self)
-        let isHeld = last.map { last in last.scene == scene && ((stop?.stood(at: seconds) ?? 0) > 0 || gauge.rate != 0 && last.seconds != seconds) } ?? false
+        let isHeld = last.map { last in last.scene == scene && last.seconds != seconds } ?? false
         let before = last.flatMap { last in identical(last.process, process) ? last.seconds : nil } ?? .infinity
         try graph.encode(isHeld ? [] : ImagePresentation.copy(light, into: film.scene))
         try graph.encode(photograph.plan(reading: [.scene: .texture(film.scene)], writing: [.picture: .texture(picture)], stream: film.stream, after: before))

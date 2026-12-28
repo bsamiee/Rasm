@@ -3,12 +3,56 @@ using System.Globalization;
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
 using Rasm.Drafting.Sheets;
+using Rasm.Unicode;
 using UnitsNet;
 using UnitsNet.Units;
 
 namespace Rasm.Drafting.Annotation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+public sealed partial class LetteringForm {
+    public static readonly LetteringForm TypeA = new(QuantityValue.FromTerms(1, 14), QuantityValue.FromTerms(10, 14), QuantityValue.FromTerms(21, 14));
+    public static readonly LetteringForm TypeB = new(QuantityValue.FromTerms(1, 10), QuantityValue.FromTerms(7, 10), QuantityValue.FromTerms(15, 10));
+
+    public QuantityValue StrokeRatio { get; }
+    public QuantityValue LowercaseRatio { get; }
+    public QuantityValue LineSpacingRatio { get; }
+
+    public static Clause Source { get; } = Publication.Iso3098.At("Tables 1 and 2");
+}
+
+public sealed record Lettering {
+    private Lettering(SizeTable<UnitsNet.Length> height, SizeTable<UnitsNet.Length> titleHeight, LetteringForm form) => (Height, TitleHeight, Form) = (height, titleHeight, form);
+
+    public SizeTable<UnitsNet.Length> Height { get; }
+    public SizeTable<UnitsNet.Length> TitleHeight { get; }
+    public LetteringForm Form { get; }
+    public Option<Clause> Source { get; private init; }
+
+    public static Seq<UnitsNet.Length> Series { get; } = Seq(1.8m, 2.5m, 3.5m, 5m, 7m, 10m, 14m, 20m).Map(static height => UnitsNet.Length.FromMillimeters(height)).Strict();
+
+    // --- [PUBLISHED]
+
+    public static readonly Lettering As1100 = new(
+        new(UnitsNet.Length.FromMillimeters(2.5m), (UnitsNet.Length.FromMillimeters(594), UnitsNet.Length.FromMillimeters(3.5m))),
+        new(UnitsNet.Length.FromMillimeters(5), (UnitsNet.Length.FromMillimeters(594), UnitsNet.Length.FromMillimeters(7))),
+        LetteringForm.TypeB) { Source = Publication.As1100Part101.At("Table 4.1") };
+    public static readonly Lettering AsmeY14 = new(
+        UnitsNet.Length.FromInches(0.12m),
+        new(UnitsNet.Length.FromInches(0.12m), (UnitsNet.Length.FromInches(17), UnitsNet.Length.FromInches(0.24m))),
+        LetteringForm.TypeB) { Source = Publication.AsmeY14Part2.At("Table I-1") };
+    public static readonly Lettering Ncs = new(
+        UnitsNet.Length.FromInches(QuantityValue.FromTerms(3, 32)), UnitsNet.Length.FromInches(QuantityValue.FromTerms(7, 32)),
+        LetteringForm.TypeB) { Source = Publication.Ncs.At("UDS 4.2, Graphic Conventions for Text and Notes") };
+
+    [MethodShape]
+    public static Fin<Lettering> Validated(SizeTable<UnitsNet.Length> height, SizeTable<UnitsNet.Length> titleHeight, LetteringForm form)
+        => Seq(height, titleHeight).Bind(static table => table.Value.Cons(table.Larger.Map(static row => row.Value)))
+            .Map(static (size, index) => Fault.Unless(SheetBounds.Positive(size), DraftingReason.Range, size, index)).Traverse(static held => held).As()
+            .Map(_ => new Lettering(height, titleHeight, form));
+}
 
 public sealed record StyleMetrics {
     public StyleMetrics(SheetSize size, DrawingScale scale, Option<DraftingConvention> convention = default)
@@ -18,8 +62,8 @@ public sealed record StyleMetrics {
         Option<DimensionMetrics> dimensions) {
         (Size, Scale, Convention, Lines) = (size, scale, convention, convention.Lines.At(size));
         (Height, Form) = (height.IfNone(convention.Lettering.Height.At(size)), form.IfNone(convention.Lettering.Form));
-        LineThickness = Height / Form.Divisor;
-        BaselineSpacing = LineThickness * Form.Pitch;
+        LineThickness = Height * Form.StrokeRatio;
+        BaselineSpacing = Height * Form.LineSpacingRatio;
         Dimensions = dimensions.IfNone(() => DimensionMetrics.From(convention.Dimensions, Lines.Stroke(LineRole.Dimension).Width, Height, LineThickness, BaselineSpacing));
     }
 
@@ -32,7 +76,7 @@ public sealed record StyleMetrics {
     public UnitsNet.Length LineThickness { get; }
     public UnitsNet.Length BaselineSpacing { get; }
     public UnitsNet.Length TitleHeight => Convention.Lettering.TitleHeight.At(Size);
-    public UnitsNet.Length LowercaseHeight => LineThickness * Form.Lowercase;
+    public UnitsNet.Length LowercaseHeight => Height * Form.LowercaseRatio;
     public UnitsNet.Length DescenderHeight => Height - LowercaseHeight;
     public UnitsNet.Length CharacterSpacing => LineThickness * 2;
     public UnitsNet.Length WordSpacing => LineThickness * 6;
@@ -58,24 +102,22 @@ public sealed record StyleMetrics {
 
     // --- [PRECISION]
 
-    public int DecimalPlaces(LengthUnit unit, int maximum = 8)
-        => Enumerable.Range(0, int.Max(0, maximum))
-            .TakeWhile(digits => UnitsNet.Length.From(QuantityValue.FromPowerOfTen(1, -digits), unit) > Resolution)
-            .Count();
+    public int DecimalPlaces(LengthUnit unit, int maximum = 8) => Steps(int.Max(0, maximum), unit, static digits => QuantityValue.FromPowerOfTen(1, -digits));
 
-    public int FractionalDenominator(LengthUnit unit, int maxPower = 8)
-        => 1 << Enumerable.Range(0, int.Clamp(maxPower, 0, 30))
-            .TakeWhile(power => UnitsNet.Length.From(QuantityValue.FromTerms(1, 1 << power), unit) > Resolution)
-            .Count();
+    public int FractionalDenominator(LengthUnit unit, int maxPower = 8) => 1 << Steps(int.Clamp(maxPower, 0, 30), unit, static power => QuantityValue.FromTerms(1, 1 << power));
 
     public UnitsNet.Length PrecisionStep(LengthUnit unit, bool fractional = false, int maximum = 8)
-        => fractional
-            ? UnitsNet.Length.From(QuantityValue.FromTerms(1, FractionalDenominator(unit, maximum)), unit)
-            : UnitsNet.Length.From(QuantityValue.FromPowerOfTen(1, -DecimalPlaces(unit, maximum)), unit);
+        => UnitsNet.Length.From(fractional ? QuantityValue.FromTerms(1, FractionalDenominator(unit, maximum)) : QuantityValue.FromPowerOfTen(1, -DecimalPlaces(unit, maximum)), unit);
 
-    // --- [KEYS]
+    private int Steps(int most, LengthUnit unit, Func<int, QuantityValue> size) => Enumerable.Range(0, most).TakeWhile(step => UnitsNet.Length.From(size(step), unit) > Resolution).Count();
 
-    [Description("Area on paper for a sample in a legend")]
+    // --- [MARKS]
+
+    internal (string Text, (UnitsNet.Length X, UnitsNet.Length Y) At, UnitsNet.Length Height, LabelAnchor Anchor) Written(string text, SheetBounds area, UnitsNet.Length y, UnitsNet.Length height)
+        => new Bidi(text, CultureInfo.InvariantCulture).ParagraphDirection(0) is TextDirection.RightToLeft
+            ? (text, (area.Right - LineThickness * 4, y), height, LabelAnchor.Right)
+            : (text, (area.Left + LineThickness * 4, y), height, LabelAnchor.Left);
+
     public SheetBounds Swatch => new(UnitsNet.Length.Zero, UnitsNet.Length.Zero, BaselineSpacing * 4, BaselineSpacing * 2);
 
     [Description("One row for each name, downward from the origin. Marks state in their key what they show. Give a name in another language to put it in the legend")]
@@ -99,27 +141,29 @@ public sealed record StyleMetrics {
                     toSeq(Enumerable.Range(0, divisions + 1)).Map(at => (
                         string.Create(CultureInfo.InvariantCulture, $"{(each * at).Value}") + (at == divisions ? $" {UnitsNet.Length.GetAbbreviation(each.Unit, CultureInfo.InvariantCulture)}" : ""),
                         (step * at, height + Height), Height, LabelAnchor.Center)),
-                    toSeq(Enumerable.Range(0, divisions)).Filter(int.IsEvenInteger)
-                        .Map<(HatchFill, Seq<(UnitsNet.Length X, UnitsNet.Length Y)>)>(at => (HatchFill.Tinted.Solid, new SheetBounds(step * at, UnitsNet.Length.Zero, step * (at + 1), height).Outline)));
+                    toSeq(Enumerable.Range(0, divisions)).Filter(int.IsEvenInteger).Map<(HatchFill, Seq<(UnitsNet.Length X, UnitsNet.Length Y)>)>(at => (
+                        HatchFill.Tinted.Solid, new SheetBounds(step * at, UnitsNet.Length.Zero, step * (at + 1), height).Outline)));
             }).As();
 
     // --- [PLACEMENT]
 
+    [Description("Where the arrows and text of one dimension go. Its text reads as the practice says, or as you state for this one")]
     public (bool ArrowsOutside, bool TextOutside, Angle TextAngle, UnitsNet.Length TextOffset, UnitsNet.Length TailExtension) PlaceDimension(
-        UnitsNet.Length modelSpan, (UnitsNet.Length Width, UnitsNet.Length Height) paperText, Angle lineAngle) {
+        UnitsNet.Length modelSpan, (UnitsNet.Length Width, UnitsNet.Length Height) paperText, Angle lineAngle, Option<ReadingDirection> reading = default) {
         UnitsNet.Length span = QuantityValue.IsFinite(modelSpan.Value)
             ? Scale.ToPaper(UnitsNet.Length.From(QuantityValue.Abs(modelSpan.Value), modelSpan.Unit))
             : UnitsNet.Length.Zero;
         Angle axis = ReadableAngle(lineAngle);
         UnitsNet.Length width = SheetBounds.Positive(paperText.Width) ? paperText.Width : UnitsNet.Length.Zero;
         UnitsNet.Length height = SheetBounds.Positive(paperText.Height) ? paperText.Height : UnitsNet.Length.Zero;
-        (Angle textAngle, UnitsNet.Length offset, UnitsNet.Length label) = Convention.Dimensions.Unidirectional
-            ? (Angle.Zero, UnitsNet.Length.Zero, axis.Degrees switch {
+        (Angle textAngle, UnitsNet.Length offset, UnitsNet.Length label) = reading.IfNone(Convention.Dimensions.Reading) switch {
+            ReadingDirection.Aligned => (axis, height / 2 + Dimensions.TextGap, width),
+            ReadingDirection.Unidirectional => (Angle.Zero, UnitsNet.Length.Zero, axis.Degrees switch {
                 var degrees when degrees == QuantityValue.Zero => width,
                 var degrees when degrees == 90 => height,
                 _ => width * double.Abs(double.Cos(axis.Radians.ToDouble())) + height * double.Abs(double.Sin(axis.Radians.ToDouble())),
-            })
-            : (axis, height / 2 + Dimensions.TextGap, width);
+            }),
+        };
         UnitsNet.Length gap = Dimensions.TextGap * 2;
         UnitsNet.Length arrows = Dimensions.ArrowLength * (Dimensions.Start.Shape.InwardReach + Dimensions.End.Shape.InwardReach);
         (bool arrowsOutside, bool textOutside) = (span >= arrows + label + gap, span >= label + gap, span >= arrows + gap) switch {

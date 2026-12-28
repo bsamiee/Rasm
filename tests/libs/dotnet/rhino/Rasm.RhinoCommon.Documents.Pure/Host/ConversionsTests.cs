@@ -17,12 +17,16 @@ public sealed class ConversionsTests {
             Expect.FailedReason(Conversions.Whole(FromNanoseconds(span + 1), FromNanoseconds(step)), RhinoReason.OutOfRange);
         });
 
+    [Fact]
+    public void AWholeCountReachesTheLargestIntegerButCannotWrapPastIt() {
+        Assert.Equal(int.MaxValue, Conversions.Whole(FromNanoseconds(int.MaxValue), Epsilon).ThrowIfFail());
+        Expect.FailedReason(Conversions.Whole(FromNanoseconds(int.MaxValue) + Epsilon, Epsilon), RhinoReason.OutOfRange);
+    }
+
     [Theory]
-    [InlineData((long)int.MaxValue, 1L, int.MaxValue)]
-    [InlineData(int.MaxValue + 1L, 1L, null)]
-    [InlineData(-3L, 1L, null)]
-    [InlineData(-2L, -1L, null)]
-    [InlineData(1L, 0L, null)]
-    public void AWholeCountNeitherWrapsNorTakesANegativeSpanOrAStepOfNoLength(long span, long step, int? count)
-        => Assert.Equal(Optional(count), Conversions.Whole(FromNanoseconds(span), FromNanoseconds(step)).ToOption());
+    [InlineData(-3L, 1L)]
+    [InlineData(-2L, -1L)]
+    [InlineData(1L, 0L)]
+    public void AWholeCountRefusesANegativeSpanAndANonPositiveStep(long span, long step)
+        => Expect.FailedReason(Conversions.Whole(FromNanoseconds(span), FromNanoseconds(step)), RhinoReason.OutOfRange);
 }

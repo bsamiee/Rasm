@@ -5,6 +5,7 @@ internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import ShadingLayout
+internal import SimulationLayout
 internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -15,28 +16,17 @@ private let liquidGrids = [(particles: 1_024, cellSize: 8), (particles: 4_096, c
 
 private let growth = EffectCase(Reaction(space: SimulationSpace(cells: 1_080)), at: .running, answer: changes(light: 0.1...2, detail: 0.1...1.5, touched: 0.3...1, balance: nil))
 
+private let smoke = [(cells: 128, refinement: 1), (cells: 256, refinement: 2)].map { row in
+    var plume = simulation_fluid_source.plain
+    (plume.matter.smoke, plume.matter.temperature, plume.rates.smoke, plume.rates.temperature) = (0.02, 330, 20, 20)
+    let fluid = Fluid(sources: [Shaped(in: CGRect(x: 0.4, y: 0.8, width: 0.2, height: 0.1), plume)], space: SimulationSpace(cells: row.cells, across: .open, down: .open), refinement: row.refinement)
+    return EffectCase(fluid, ["cells": "\(row.cells)", "refinement": "\(row.refinement)"], at: .running, answer: changes(light: 0.3...2, detail: 0.3...1.5, touched: 1e-3...0.9, balance: nil))
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal func registerSimulation() {
-    registerEffects([growth])
-
-    [FieldSimulation.Fluid().pressureIterations, 80].forEach { pressureIterations in
-        registerMetalWorkload("FieldSimulation.fluid", tags: ["iterations": "\(pressureIterations)"], at: fieldResolution) { resolution async throws(RenderingError) in
-            let surfaces = try sharedSurfaces(resolution)
-            let forces = try resolution.textures(on: surfaces.device, velocity2DTexture)
-            let session = ComputeEffectSession(device: surfaces.device)
-            let fluid = FieldSimulation.Fluid(damping: 0.25, dissipation: 0.35, buoyancy: 0.1, swirl: 0.2, pressureIterations: pressureIterations)
-            return Workload(into: surfaces.output) { step, graph throws(RenderingError) in
-                try FieldSimulation.fluid(
-                    fluid, deltaTime: 1 / 60, force: forces[cycling: step], injection: surfaces.natural[cycling: step], destination: surfaces.output, session: session, into: &graph)
-            } answer: { step, picture in
-                let added = 1 - exp(-fluid.injectionRate / 60)
-                let kept = (1 - added) * exp(-fluid.dissipation / 60)
-                let filled = added * (1 - pow(kept, Float(step + 1))) / (1 - kept)
-                return [Claim("dye against what \(step + 1) steps leave", picture.mean().w / filled, in: 0.9...1.1)]
-            }
-        }
-    }
+    registerEffects([growth] + smoke)
 
     [Float(0.25), 1].forEach { speed in
         registerMetalWorkload("Waves.field", tags: ["speed": "\(speed)"], at: fieldResolution) { resolution async throws(RenderingError) in

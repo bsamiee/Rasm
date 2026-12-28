@@ -23,24 +23,26 @@ public struct ImageColorStep: Sendable {
     fileprivate let bytes: Data
     fileprivate let reads: [any MTLTexture]
     fileprivate let alpha: (input: metal_pixel_alpha, output: metal_pixel_alpha)
+    fileprivate let refusals: [RenderingError.Refusal]
 
     internal init<Record: BitwiseCopyable>(
-        _ function: String, _ record: Record, rows: Data = Data(), attaching handles: [(WritableKeyPath<Record, metal_table_texture>, (any MTLTexture)?)] = [], reading held: [any MTLTexture] = [],
-        in space: imaging_working_space = .stored, alpha: (input: metal_pixel_alpha, output: metal_pixel_alpha) = (.straight, .straight)
+        _ function: String, _ record: Record, rows: RecordRows = RecordRows(), attaching handles: [(WritableKeyPath<Record, metal_table_texture>, (any MTLTexture)?)] = [],
+        reading held: [any MTLTexture] = [], in space: imaging_working_space = .stored, alpha: (input: metal_pixel_alpha, output: metal_pixel_alpha) = (.straight, .straight)
     ) {
-        let body = AuthoredRecord(Pass.attach(record, handles)).followed(by: rows).bytes
+        let authored = AuthoredRecord(Pass.attach(record, handles)).followed(by: rows)
+        let body = authored.bytes
         let padding = Data(count: RecordArena.aligned(body.count) - body.count)
         var header = imaging_color_step()
         (header.stride, header.space) = (UInt32(MemoryLayout<imaging_color_step>.stride + body.count + padding.count), space)
-        (self.function, reads, self.alpha) = (function, handles.compactMap(\.1) + held, alpha)
-        bytes = Data(of: [header]) + body + padding
+        (self.function, reads, self.alpha, refusals) = (function, handles.compactMap(\.1) + held, alpha, authored.refusals)
+        bytes = RecordRows([header]).bytes + body + padding
     }
 
     public init(_ step: ColorStep) throws(RenderingError) {
         let record = step.authored
         try RenderingError.require(record.members.isEmpty && record.controls.isEmpty, .parameters)
         let form = imaging_color_step_alpha(step.code)
-        (function, reads, alpha) = (step.code.function, [], (form, form))
+        (function, reads, alpha, refusals) = (step.code.function, [], (form, form), record.refusals)
         bytes = record.bytes + Data(count: RecordArena.aligned(record.bytes.count) - record.bytes.count)
     }
 
@@ -55,6 +57,10 @@ public struct ImageColorProgram: Sendable {
     private let reads: [any MTLTexture]
 
     public init(_ steps: [ImageColorStep], on device: any MTLDevice, alpha: metal_pixel_alpha = .premultiplied, outputAlpha: metal_pixel_alpha? = nil) throws(RenderingError) {
+        switch steps.lazy.flatMap(\.refusals).first {
+        case let refusal?: throw .refused(refusal)
+        case nil: ()
+        }
         let encoded = try Self.convertingAlpha(in: steps, from: alpha, to: outputAlpha ?? alpha)
         reads = Array(encoded.lazy.flatMap(\.reads).uniqued(on: { ObjectIdentifier($0) }))
         try RenderingError.require(reads.allSatisfy { texture in texture.device === device }, .sameDevice)
@@ -98,8 +104,8 @@ extension ImageColorStep {
     public static func depth(metersPerUnit scale: Float) throws(RenderingError) -> Self { try depth(shading_camera_depth(scale: scale, offset: 0, empty: .infinity, reciprocal: 0)) }
 
     public static func cube(
-        _ volume: any MTLTexture, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: Lut_interpolation_code = .lut_interpolation_code_tetrahedral,
-        keepingTone tone: Float = 0, color: Float = 0, extended: Bool = true, in space: imaging_working_space = .display
+        _ volume: any MTLTexture, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: Lut_interpolation_code = .lut_interpolation_code_tetrahedral, keepingTone tone: Float = 0,
+        color: Float = 0, extended: Bool = true, in space: imaging_working_space = .display
     ) throws(RenderingError) -> Self {
         try RenderingError.require(volume.textureType == .type3D && volume.height == volume.width && volume.depth == volume.width, .textureType(.type3D))
         var record = Cube_parameters(size: volume.width, minimum: minimum, maximum: maximum, interpolation: interpolation, keptTone: tone, keptColor: color, isExtended: extended)

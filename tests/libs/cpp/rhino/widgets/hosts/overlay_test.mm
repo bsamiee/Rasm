@@ -7,8 +7,9 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
-#include <limits>
+#include <format>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -120,17 +121,20 @@ TEST_CASE("Releasing one of two attachments keeps the focused list and its press
     REQUIRE(release(*state, first).has_value());
     CHECK(overlay->focused() == chosen);
     CHECK(list->interaction.pressed.has_value());
+    CHECK_THAT(stops_of(*overlay, ON_nil_uuid), Catch::Matchers::RangeEquals({chosen}));
     REQUIRE(release(*state, *second).has_value());
     CHECK_FALSE(overlay->focus);
     CHECK_FALSE(list->interaction.pressed);
+    CHECK(stops_of(*overlay, ON_nil_uuid).empty());
 }
 
 TEST_CASE("Tab stops offer the chosen choice, else the first enabled one, and every enabled action", "[rhino][overlay]") {
     const auto [current, locked, action, expected] = GENERATE(table<double, std::optional<std::uint32_t>, rhino_part_flags, std::vector<std::uint32_t>>(
-        {{1.0, std::nullopt, rhino_part_flags_none, {1U, 2U}},
+        {{1.0, std::nullopt, rhino_part_flags_disabled, {1U}},
             {1.0, 1U, rhino_part_flags_disabled, {0U}},
             {0.5, std::nullopt, rhino_part_flags_disabled, {0U}},
-            {0.5, 0U, rhino_part_flags_disabled, {1U}}}));
+            {0.5, 0U, rhino_part_flags_disabled, {1U}},
+            {1.0, std::nullopt, rhino_part_flags_none, {1U, 2U}}}));
     CAPTURE(current, locked.has_value(), locked.value_or(0U));
     ON::Begin();
     CRhinoViewport viewport;
@@ -187,47 +191,53 @@ TEST_CASE("Right drag orbits unless the frontmost grip offers a secondary action
 
 // --- [ENTRIES]
 
-TEST_CASE("Text entry stops at the unlocked fields of the labels that found room, in points", "[rhino][entry]") {
+TEST_CASE("Entry positions count only editable fields on accepted labels and follow viewport scale", "[rhino][entry]") {
     ON::Begin();
     CRhinoViewport viewport;
     const std::array grips{test::Placed_primitive{}, test::Placed_primitive{.origin = {1.0, 0.0, 0.0}}};
     const auto list = grips_at(viewport, grips, {.components = {{}, {.flags = rhino_component_flags_locked}, {}}});
     auto& layout = list->evaluations.emplace_back(std::move(list->measurements.back()));
-    const auto label = [](std::uint32_t part, std::vector<std::uint32_t> components, Verdict verdict) static {
-        const auto field = [](std::uint32_t component) static { return Field{.component = component, .format = 0U, .box = ON_BoundingBox{ON_3dPoint{8.0, 12.0, 0.0}, ON_3dPoint{16.0, 20.0, 0.0}}}; };
-        return Candidate{.anchor = {.fields = std::move(components) | std::views::transform(field) | std::ranges::to<std::vector>()}, .part = part, .verdict = verdict};
+    const ON_BoundingBox box{ON_3dPoint{8.0, 12.0, 0.0}, ON_3dPoint{16.0, 20.0, 0.0}};
+    const auto label = [&box](std::uint32_t part, const std::vector<std::uint32_t>& components, Verdict verdict) {
+        const auto field = [&box](std::uint32_t component) { return Field{.component = component, .format = 0U, .box = box}; };
+        return Candidate{.anchor = {.fields = components | std::views::transform(field) | std::ranges::to<std::vector>()}, .part = part, .verdict = verdict};
     };
-    layout.candidates = {label(0U, {0U, 1U}, Verdict::accepted), label(0U, {0U}, Verdict::refused), label(0U, {2U}, Verdict::accepted), label(1U, {0U}, Verdict::accepted)};
+    layout.candidates = {label(1U, {0U}, Verdict::accepted), label(0U, {0U}, Verdict::refused), label(0U, {0U, 1U}, Verdict::accepted), label(0U, {2U}, Verdict::accepted)};
     layout.labeled = Label_key{.refreshes = layout.refreshes, .model = ON_Xform::IdentityTransformation};
     layout.published = std::make_shared<const List_snapshot>(list->snapshot());
-    layout.dpi = 2.0;
     const auto [state, overlay, host] = attach(list, {.viewport = layout.viewport});
-    const auto fields = overlay->fields({.list = list->handle, .part = 0U});
-    REQUIRE_THAT(fields | std::views::transform(&Field::component), Catch::Matchers::RangeEquals(std::array{0U, 2U}));
-    CHECK(fields.back().box.Min() == ON_3dPoint{4.0, 6.0, 0.0});
-    CHECK(fields.back().box.Max() == ON_3dPoint{8.0, 10.0, 0.0});
+    const auto fields = [&] { return overlay->fields({.list = list->handle, .part = 0U}); };
+    const auto first = fields();
+    REQUIRE_THAT(first | std::views::transform(&Field::component), Catch::Matchers::RangeEquals(std::array{0U, 2U}));
+    CHECK(first.back().box.Min() == box.Min());
+    layout.dpi = 2.0;
+    const auto scaled = fields();
+    REQUIRE(scaled.size() == 2U);
+    CHECK(scaled.back().box.Max() == ON_3dPoint{8.0, 10.0, 0.0});
+    layout.candidates.back().verdict = Verdict::refused;
+    CHECK(fields().size() == 1U);
+    Rows empty{};
+    empty.scale = 1.0;
+    auto removed = prepare_list_parts(std::move(empty));
+    REQUIRE(removed.has_value());
+    define(*list, *std::move(removed), since);
+    CHECK(fields().empty());
 }
 
-TEST_CASE("A typed percentage is a share of a stated whole, else a place between the limits, else a share of the value, unless its field shows percent", "[rhino][entry]") {
-    constexpr auto infinity = std::numeric_limits<double>::infinity();
-    const auto [limits, whole, factor, suffix, expected] = GENERATE_COPY(table<rhino_interval, double, double, const wchar_t*, double>(
-        {{{-32.0, 64.0}, 7.0, 1.0, L"", 2.59}, {{-32.0, 64.0}, 0.0, 1.0, L"", 3.52}, {{-infinity, infinity}, 0.0, 1.0, L"", 2.96}, {{-1.0, 2.0}, 0.0, 100.0, L"%", 0.37}}));
-    CAPTURE(limits.t0, limits.t1, whole, factor);
-    Rows rows{};
-    rows.strings = {{range_key({}), ON_wString{}}, {range_key({.count = 1U}), ON_wString{suffix}}};
-    rows.components = {{.range = limits, .whole = whole}};
-    rows.formats = {{.factor = factor, .suffix = {.count = 1U}, .kind = rhino_format_kind_number}};
-    List list{values::Registration{test::display_callbacks}, {}, {}, std::make_shared<const Rows>(std::move(rows))};
-    list.values = {{.initial = 8.0}};
-    const auto parsed = parse_value(list, *list.rows, 0U, 0U, ON_wString{L"37%"}, std::nullopt);
-    REQUIRE(parsed.has_value());
-    CHECK_THAT(*parsed, Catch::Matchers::WithinAbs(expected, ON_ZERO_TOLERANCE));
-}
-
-TEST_CASE("Escape in a typed value gives back the value its press found and says so once", "[rhino][entry]") {
+TEST_CASE("A typed percentage is a share of the stated whole, else a point in the entire interval, unless percent is the display unit", "[rhino][entry]") {
+    const auto [limits, whole, factor, suffix, expected] = GENERATE(table<rhino_interval, double, double, const wchar_t*, rhino_interval>(
+        {{{-32.0, 64.0}, 0.0, 1.0, L"", {-32.0, 64.0}}, {{12.0, 52.0}, 0.0, 10.0, L"", {12.0, 52.0}}, {{-32.0, 64.0}, 7.0, 1.0, L"", {0.0, 7.0}}, {{-1.0, 2.0}, 0.0, 100.0, L"%", {0.0, 1.0}}}));
+    const auto percent = GENERATE(0, 37, 100);
+    CAPTURE(limits.t0, limits.t1, whole, factor, percent);
     ON::Begin();
     CRhinoViewport viewport;
-    const auto list = grips_at(viewport, std::array{test::Placed_primitive{}}, {.components = {{.range = {.t0 = -1.0, .t1 = 2.0}}}, .values = {0.25}});
+    const double initial = std::lerp(limits.t0, limits.t1, 0.375);
+    const auto list = grips_at(viewport, std::array{test::Placed_primitive{}}, {.components = {{.range = limits, .whole = whole}}, .values = {initial}});
+    Rows rows = *list->rows;
+    rows.strings.insert_or_assign(range_key({.count = 1U}), ON_wString{suffix});
+    rows.formats.front().suffix = {.count = 1U};
+    rows.formats.front().factor = factor;
+    define(*list, std::move(rows), since);
     unsigned cancellations{};
     const rhino_display_callbacks callbacks{
         .on =
@@ -247,12 +257,12 @@ TEST_CASE("Escape in a typed value gives back the value its press found and says
     REQUIRE((held && target));
     const auto entry = std::make_shared<Entry>(overlay, *target, *std::move(held), Field{.component = 0U, .format = 0U, .box = {}}, contact, std::shared_ptr<Pointer_drag>{});
     overlay->entry = entry;
-    entry->SetText(L"1.5");
+    entry->SetText(std::format(L"{}%", percent).c_str());
     entry->OnTextChanged();
-    CHECK_THAT(list->values.front().current, Catch::Matchers::WithinAbs(1.5, 0.0));
+    CHECK_THAT(list->values.front().current, Catch::Matchers::WithinAbs(std::lerp(expected.t0, expected.t1, percent / 100.0), ON_ZERO_TOLERANCE));
     entry->OnEditCanceled();
-    CHECK_THAT(list->values.front().current, Catch::Matchers::WithinAbs(0.25, 0.0));
     CHECK(cancellations == 1U);
+    CHECK_THAT(list->values.front().current, Catch::Matchers::WithinAbs(initial, 0.0));
 }
 
 }

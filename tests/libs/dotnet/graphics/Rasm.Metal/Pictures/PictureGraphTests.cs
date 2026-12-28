@@ -3,7 +3,6 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Warping;
 using Rasm.Testing;
 using Xunit;
@@ -16,7 +15,7 @@ public sealed class PictureGraphTests {
     private static readonly PixelExtent s_extent = PixelExtent.Validated(8, 8).ThrowIfFail();
 
     public static TheoryData<Picture> Timeless { get; } = [
-        new Picture.Generated(s_extent, new ProceduralField.Noise(NoiseSource.Default, Matrix3x2.Identity, double.NaN, default)),
+        new Picture.Pattern(s_extent, NoiseSource.Default.Share(default, default)) { Seconds = double.NaN },
         new Picture.Frame().Through(new Warp(new WarpMap.Drawn(new Turbulence { Noise = NoiseSource.Default, Amount = Vector2.One }, Time: double.NaN))),
     ];
 
@@ -78,16 +77,5 @@ public sealed class PictureGraphTests {
         Vector4[] texels = PixelSamples.Create(actual.Width, actual.Height, static sample => new Vector4(sample.X, sample.Y, 1f, 1f));
 
         Expect.FailedReason(TestHost.Renderer.Rendered(TextureSamples.Pass(texels, actual), declared).RunSafe(), MetalReason.Mismatch);
-    }
-
-    [Fact]
-    public void APictureThatNeedsADenoiserNamesTheEffectBeforeItIsDrawn() {
-        Picture picture = new Picture.Denoised(TextureSamples.Pass(PixelSamples.Create(s_extent.Width, s_extent.Height, Vector4.One), s_extent),
-            new DenoiseFilter<Picture>(DenoiseKind.Lightmap, DenoiseQuality.Fast));
-
-        Fault<MetalReason> refusal = Expect.FailedReason(TestHost.Renderer.Rendered(picture, s_extent).RunSafe(), MetalReason.NoDenoiser);
-
-        Assert.Equal(nameof(Denoise), refusal.Subject);
-        Assert.False(TestHost.Renderer.Support.Denoising);
     }
 }

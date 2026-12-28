@@ -54,26 +54,28 @@ typedef enum effect_layer_ink : uint32_t {
 } effect_layer_ink;
 
 typedef struct SUBJECT(light) effect_layer_style {
-    packed_float4 color MEANING("Linear Rec.709 and opacity, a factor on the ink of regions and content. A shadow from lamps shows it where light is missing, black for the light alone");
-    packed_float2 offset MEANING("Points right and down from the shape to its copy");
-    packed_float2 facing MEANING("Direction right and down from which the style is lit. It shows on the side turned that way, 0 for all around");
+    packed_float4 color PARAMETER(
+        parameter_unit_one, 0.0F, INFINITY, "Linear Rec.709 and opacity, a factor on the ink of regions and content. A shadow from lamps shows it where light is missing, black for the light alone")
+        USUAL(0.0F, 1.0F);
+    packed_float2 offset PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Points right and down from the shape to its copy") USUAL(-16.0F, 16.0F);
+    packed_float2 facing PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction right and down from which the style is lit. It shows on the side turned that way, 0 for all around");
     float height PARAMETER(parameter_unit_drawing,
         0.0F,
         INFINITY,
         "Points the shape stands above what it shades. Above 0 each lamp throws a copy and sets its offset, its softness and the color of the light that is left. Neighboring rows on one side hide a "
         "lamp once") USUAL(0.0F, 64.0F);
-    float spread MEANING("Points the copy grows before it fades, or shrinks below 0") USUAL(-16.0F, 16.0F);
+    float spread PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Points the copy grows before it fades, or shrinks below 0") USUAL(-16.0F, 16.0F);
     float radius PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Points over which the edge of the copy fades") USUAL(0.0F, 64.0F);
     float falloff PARAMETER(parameter_unit_one, 0.01F, 16.0F, "Power on the share, above 1 to gather it near the shape") USUAL(0.5F, 3.0F);
     float noise PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the style broken into grains of a pixel");
-    uint32_t seed;
+    uint32_t seed SEED("Draw of its grains");
     uint32_t first_knot MEANING("First of the field_knot rows that bend the share, from 0 where the style ends to 1 at its fullest");
     uint32_t knot_count MEANING("Knots of that curve, 0 for none");
     uint32_t line MEANING("effect_layer_line row this style draws along the copy, counted from 1. 0 fills the copy");
     effect_layer_style_measure measure;
     effect_layer_style_side side;
     effect_layer_style_copies copies MEANING("What is drawn of the shape and its copy");
-    Blending_parameters blending;
+    Blending_parameters blending MEANING("How it mixes with what lies beneath it");
     effect_layer_ink ink;
     uint32_t first_color MEANING("First of the premultiplied colors the regions take in order");
     float pull PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Farthest the content of a region is carried into a joint") USUAL(0.0F, 64.0F);
@@ -81,27 +83,6 @@ typedef struct SUBJECT(light) effect_layer_style {
 } effect_layer_style;
 
 static_assert(sizeof(effect_layer_style) == 128U && alignof(effect_layer_style) == 4U && __builtin_offsetof(effect_layer_style, blending) == 80U);
-
-// --- [PRESETS]
-
-PRESET effect_layer_style effect_layer_style_shadow = {.color = {0.0F, 0.0F, 0.0F, 0.35F}, .offset = {0.0F, 4.0F}, .radius = 16.0F, .falloff = 1.0F};
-PRESET effect_layer_style effect_layer_style_lifted = {.color = {0.0F, 0.0F, 0.0F, 1.0F}, .height = 12.0F, .falloff = 1.0F, .side = effect_layer_style_side_around};
-PRESET effect_layer_style effect_layer_style_gobo = {.color = {0.0F, 0.0F, 0.0F, 1.0F}, .height = 320.0F, .falloff = 1.0F, .side = effect_layer_style_side_over};
-PRESET effect_layer_style effect_layer_style_glow = {
-    .color = {1.0F, 1.0F, 1.0F, 0.6F}, .radius = 18.0F, .falloff = 1.0F, .measure = effect_layer_style_measure_distance, .side = effect_layer_style_side_around
-};
-PRESET effect_layer_style effect_layer_style_inner_shadow = {.color = {0.0F, 0.0F, 0.0F, 0.35F}, .offset = {0.0F, 2.0F}, .radius = 8.0F, .falloff = 1.0F, .side = effect_layer_style_side_within};
-PRESET effect_layer_style effect_layer_style_inner_glow = {
-    .color = {1.0F, 1.0F, 1.0F, 0.5F}, .radius = 12.0F, .falloff = 1.0F, .measure = effect_layer_style_measure_distance, .side = effect_layer_style_side_within
-};
-PRESET effect_layer_style effect_layer_style_satin = {
-    .color = {0.0F, 0.0F, 0.0F, 0.3F}, .offset = {6.0F, 6.0F}, .radius = 14.0F, .falloff = 1.0F, .side = effect_layer_style_side_within, .copies = effect_layer_style_copies_mirrored
-};
-PRESET effect_layer_style effect_layer_style_rim = {
-    .color = {1.0F, 1.0F, 1.0F, 0.7F}, .facing = {-0.70710678F, -0.70710678F}, .radius = 5.0F, .falloff = 1.0F, .measure = effect_layer_style_measure_distance, .side = effect_layer_style_side_within
-};
-
-PRESET effect_layer_style effect_layer_style_wall = {.color = {0.0F, 0.0F, 0.0F, 1.0F}, .offset = {8.0F, 8.0F}, .falloff = 1.0F, .copies = effect_layer_style_copies_swept, .foot = 0.38F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

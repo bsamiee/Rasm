@@ -1,13 +1,16 @@
+using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using CoreGraphics;
 using CoreImage;
+using Egami.Colors;
 using Foundation;
 using ImageIO;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using UniformTypeIdentifiers;
+using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Files;
 
@@ -23,17 +26,16 @@ internal static class AppleFiles {
 
     // --- [READING]
 
-    internal static IO<OpenedImage> Image(ImageBytes bytes, string name)
+    internal static IO<OpenedImage> Image(ImageBytes bytes, string name, Option<FileMetadata> known)
         => from original in Opened(bytes)
-           from metadata in Described(original, name)
+           from metadata in known.Match(Some: IO.pure, None: () => Described(original, name))
            from expands in IO.lift(() => {
                using NSDictionary options = new CIImageInitializationOptions { AuxiliaryHdrGainMap = true }.Dictionary;
                using CIImage? gain = original.Image(options);
                return gain is not null;
            })
-           select new OpenedImage(metadata, IO.pure(Seq<string>()), reading => reading.Layer.Match(
-               Some: static layer => IO.fail<PixelStream>(Fault.Of(ImagingReason.NoSamples, layer)),
-               None: () => reading.Values ? Pixels(original, name, expanded: false).Map(static pixels => pixels.As(new PixelContent.Values())) : Pixels(original, name, expands))) {
+           select OpenedImage.Flat(metadata, reading => reading.Values
+               ? Pixels(original, name, expanded: false).Map(static pixels => pixels.As(new PixelContent.Values())) : Pixels(original, name, expands)) with {
                Standard = Some(Pixels(original, name, expanded: false)).Filter(_ => expands),
            };
 
@@ -48,7 +50,7 @@ internal static class AppleFiles {
            let encoding = expanded || image.ContentHeadroom > 1f ? ColorEncoding.Linear(gamut) : new ColorEncoding(gamut, Transfer.Gamma.Srgb)
            from space in use(IO.lift(() => AppleColorSpaces.Of(encoding)))
            from extent in IO.lift(PixelExtent.Validated((int)image.Extent.Width, (int)image.Extent.Height))
-           let content = new PixelContent.Colors(AlphaConvention.Associated, encoding)
+           let content = new PixelContent.Colors(AlphaConvention.Associated, encoding) { Headroom = float.Max(1f, image.ContentHeadroom) }
            select PixelStream.Declared(extent, content) with { Read = region => image.ToFrame(content, space, region) };
 
     private static IO<FileMetadata> Described(Original original, string name)
@@ -59,8 +61,8 @@ internal static class AppleFiles {
             let exif = properties[ImageIO.CGImageProperties.ExifDictionary] as NSDictionary
             select FileMetadata.Of(
                 Text(tiff?[ImageIO.CGImageProperties.TIFFSoftware]),
-                [(Text(exif?[ImageIO.CGImageProperties.ExifDateTimeOriginal]), Text(exif?[ImageIO.CGImageProperties.ExifOffsetTimeOriginal])),
-                    (Text(tiff?[ImageIO.CGImageProperties.TIFFDateTime]), Text(exif?[ImageIO.CGImageProperties.ExifOffsetTime]))],
+                [(Text(exif?[ImageIO.CGImageProperties.ExifDateTimeOriginal]), Text(exif?[ImageIO.CGImageProperties.ExifOffsetTimeOriginal]).Bind(FileMetadata.Zoned)),
+                    (Text(tiff?[ImageIO.CGImageProperties.TIFFDateTime]), Text(exif?[ImageIO.CGImageProperties.ExifOffsetTime]).Bind(FileMetadata.Zoned))],
                 Optional(properties[ImageIO.CGImageProperties.DPIWidth] as NSNumber).Map(static width => width.DoubleValue),
                 Text(tiff?[ImageIO.CGImageProperties.TIFFImageDescription]).ToSeq().Bind(FileMetadata.Fielded))).Bracket();
 
@@ -74,8 +76,10 @@ internal static class AppleFiles {
 
     // --- [WRITING]
 
-    internal static IO<Unit> Written(ImageFile.Heic file, FileMetadata metadata, Stream stream)
-        => Encoded(file.Pixels, UTTypes.Heic, file.Quality, metadata, stream, (image, properties, _, share) =>
+    [Description("Linear light of 1 is reference white to ImageIO, and shows at the luminance BT.2408 gives that")]
+    internal static IO<Unit> Written(ImageFile.Heic file, FileMetadata metadata, Stream stream) {
+        (PixelStream pixels, IO<FileMetadata> levelled) = file.Pixels.Metered(metadata, file.Depth == OutputDepth.UInt10 ? Some(DynamicRange.High.WhiteLuminance) : None);
+        return Encoded(pixels, file.Quality, metadata, levelled.Map(RasterFiles.Levels), stream, (image, properties, _, share) =>
             from data in use(static () => new NSMutableData())
             from destination in use(IO.lift(() => Optional(CGImageDestination.Create(data, UTTypes.Heic.Identifier, 1)).ToFin(Fault.Of(ImagingReason.Unsupported, UTTypes.Heic.Identifier))))
             from added in IO.lift(() => {
@@ -85,9 +89,10 @@ internal static class AppleFiles {
             })
             from closed in IO.lift(() => Fault.Unless(destination.Close(), ImagingReason.Refused, UTTypes.Heic.Identifier))
             select (NSData)data);
+    }
 
     internal static IO<Unit> Written(ImageFile.GainMap file, FileMetadata metadata, Stream stream)
-        => Encoded(file.Pixels, UTTypes.Heic, file.Quality, metadata, stream, (image, properties, encoding, share) =>
+        => Encoded(file.Pixels, file.Quality, metadata, IO.pure(Option<HdrMetadata>.None), stream, (image, properties, encoding, share) =>
             from light in use(() => new CIImage(image))
             from standard in file.Standard.Match(
                 Some: stated => Shown(stated).Bind(static shown => use(() => new CIImage(shown.Image))),
@@ -105,17 +110,17 @@ internal static class AppleFiles {
                 .Bind(format => Optional(context.GetHeifRepresentation(tagged, (CIFormat)format, display, options)).ToFin(Fault.Of(ImagingReason.Refused, file.Container)))))
             select encoded);
 
-    private static IO<Unit> Encoded(PixelStream pixels, UTType type, int quality, FileMetadata metadata, Stream stream,
+    private static IO<Unit> Encoded(PixelStream pixels, int quality, FileMetadata metadata, IO<Option<HdrMetadata>> levelled, Stream stream,
         Func<CGImage, NSMutableDictionary, ColorEncoding, float, IO<NSData>> encode)
-        => (from ranged in IO.lift(Fault.Unless(quality >= JpegCodec.Qualities.Low && quality <= JpegCodec.Qualities.High, ImagingReason.Range, quality))
-            from shown in Shown(pixels)
+        => (from shown in Shown(pixels)
             from properties in Properties(metadata)
             from data in encode(shown.Image, properties, shown.Encoding, (float)(quality / JpegCodec.Qualities.High))
-            from encoded in use(data.AsStream)
-            from written in IO.liftAsync(environment => encoded.CopyToAsync(stream, environment.Token).ToUnit())
+            from levels in levelled
+            from file in IO.lift(() => levels.Match(Some: held => HeifFiles.Levelled(data.ToArray(), held), None: () => Fin.Succ(data.ToArray())))
+            from written in ImageFile.Sent(stream, file)
             select written)
             .Bracket()
-            | @catch(static error => error.IsExceptional, error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, (type.Identifier, pixels.Extent), inner: error)));
+            | @catch(static error => error.IsExceptional, error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, (UTTypes.Heic.Identifier, pixels.Extent), inner: error)));
 
     private static IO<(CGImage Image, ColorEncoding Encoding)> Shown(PixelStream pixels)
         => from encoding in IO.lift(pixels.Content.Encoding.ToFin(Fault.Of(ImagingReason.Unsupported, pixels.Content)))

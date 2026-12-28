@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated, ClassVar, Final
 
 import bpy
-from expression import Ok, option, Some
+from expression import Ok, Some
 import msgspec
 import PyOpenColorIO
 
@@ -40,12 +40,10 @@ from rasm.nodes.trees.chains import Chain
 from rasm.nodes.trees.editing import select_node
 from rasm.rasters.color.calibration import Calibration, Colors
 from rasm.rasters.color.charts import PublishedChart
-from rasm.records.faults import combined, Fault, Outcome
+from rasm.records.faults import combined, Fault, Outcome, present, Reason
 from rasm.records.names import label
 from rasm.records.transactions import commit
-from rasm.review.calibration.editing import ChartEditing
-from rasm.review.calibration.patches import PlacedChart
-from rasm.review.errors import ReviewReason
+from rasm.review.calibration.editing import ChartEditing, PlacedChart
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -118,7 +116,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             form=Calibrating,
             owner=bpy.types.Scene,
             seed=self.seed,
-            callbacks=lambda addon: {name: PropertyCallbacks[Calibrating](poll=partial(self.charts.charting.sampled, addon)) for name in ("source", "image")},
+            callbacks=lambda addon: {name: PropertyCallbacks[Calibrating](poll=partial(self.charts.sampled, addon)) for name in ("source", "image")},
         )
 
     # --- [FITS]
@@ -135,12 +133,11 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         target_space = reference_space if target is Aim.REFERENCE else linear
 
         def held(image: bpy.types.Image | None, role: str) -> Outcome[tuple[bpy.types.Image, PlacedChart]]:
-            return (
-                option.of_optional(image).to_result_with(lambda: Fault.of(ReviewReason.CHOSEN, role)).bind(lambda found: self.charts.charting.record(addon, found).map(lambda record: (found, record)))
-            )
+            stated = present("Calibration", f"{role} image", image)
+            return stated.bind(lambda found: self.charts.record(addon, found).map(lambda record: (found, record)))
 
         def samples(image: bpy.types.Image, chart: PlacedChart) -> Outcome[Colors]:
-            return chart.sampled(config).bind(lambda found: found.to_result_with(lambda: Fault.of(ReviewReason.SAMPLED, image.name)))
+            return chart.sampled(config).bind(lambda found: found.to_result_with(partial(Fault.of, Reason.UNMET, image.name, member="samples of its chart")))
 
         def aimed(chart: PublishedChart) -> Outcome[Colors]:
             match target:
@@ -149,7 +146,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case Aim.IMAGE:
                     return (
                         held(chosen.image, "target")
-                        .filter_with(lambda pair: pair[1].placement.chart is chart, lambda pair: Fault.of(ReviewReason.MATCHED, f"{chart.name}, got {pair[1].placement.chart.name}"))
+                        .filter_with(lambda pair: pair[1].placement.chart is chart, lambda pair: Fault.of(Reason.OUTSIDE, "Calibration target", pair[1].placement.chart.name, member=chart.name))
                         .bind(lambda pair: samples(*pair))
                     )
 
@@ -164,7 +161,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 effective = kept if chosen.gain else msgspec.structs.replace(kept, color_matrix=tuple(map(tuple, kept.matrix.tolist())), exposure=0.0)
                 return Calibrated(chosen=chosen, calibration=effective, fit=fit)
 
-            return normalized.bind(lambda found: found.to_result_with(lambda: Fault.of(ReviewReason.LIT, image.name))).map(finished)
+            return normalized.bind(lambda found: found.to_result_with(partial(Fault.of, Reason.UNMET, image.name, member="a lit neutral patch in both charts"))).map(finished)
 
         def fitted(pair: tuple[bpy.types.Image, PlacedChart]) -> Outcome[Calibrated]:
             image, record = pair

@@ -1,6 +1,7 @@
 #include "followed_rows.hpp"
 
 #include <format>
+#include <iterator>
 #include <string_view>
 
 #include "data/outcomes/borrowed.hpp"
@@ -20,6 +21,11 @@ using scheduling::valid;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto aligned(std::size_t length) -> std::size_t { return scheduling::aligned(length, field_alignment); }
+
+auto place_of(std::span<const field_picture_slot> known, const field_picture_slot& slot) -> std::size_t {
+    const auto same = [&](const field_picture_slot& other) { return other.texture == slot.texture && other.path == slot.path && other.content == slot.content && other.form == slot.form; };
+    return static_cast<std::size_t>(std::ranges::distance(known.begin(), std::ranges::find_if(known, same)));
+}
 
 auto reason_of(field_refusal refusal) -> std::string_view {
     switch (refusal) {
@@ -142,6 +148,24 @@ auto content_of(const field_picture_slot& slot) -> scheduling_resource {
         return {.kind = scheduling_resource_kind_volume};
     }
     __builtin_verbose_trap("simulation", "a picture has a form no case names");
+}
+
+// --- [PICTURES]
+
+auto pictures_in(const Rows& rows, std::vector<field_picture_slot> known) -> std::vector<field_picture_slot> {
+    std::ranges::for_each(rows.pictures, [&](const Rows::Picture& picture) { known.append_range(std::views::repeat(picture.slot, place_of(known, picture.slot) < known.size() ? 0 : 1)); });
+    return known;
+}
+
+Bound_pictures::Bound_pictures(scheduling::Plan& plan, std::uint32_t role, std::vector<field_picture_slot> known)
+    : known_{std::move(known)} {
+    std::ranges::transform(known_, std::views::iota(role), std::back_inserter(bound_), [&](const field_picture_slot& slot, std::uint32_t place) { return plan.supplied(place, content_of(slot)); });
+}
+
+auto Bound_pictures::handles(const Rows& rows, std::size_t record) const -> std::vector<scheduling::Handle> {
+    return rows.pictures
+           | std::views::transform([&](const Rows::Picture& picture) { return scheduling::Handle{.record = record, .offset = picture.offset, .texture = bound_[place_of(known_, picture.slot)]}; })
+           | std::ranges::to<std::vector>();
 }
 
 // --- [REFUSALS]

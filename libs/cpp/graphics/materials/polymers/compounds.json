@@ -25,7 +25,8 @@
         "epdm_red": { "source": "Highlight MERL blue-rubber", "color": [0.135, 0.044, 0.028], "ior": 1.47, "roughness": 0.433, "hardness": 0.05 },
         "polyurethane": { "source": "Highlight MERL polyurethane-foam", "color": [0.72, 0.62, 0.36], "free_path": [0.002, 0.0016, 0.001], "ior": 1.5, "roughness": 0.778, "hardness": 0.05 },
         "polyurethane_charcoal": { "base": "polyurethane", "source": "Color of packing foam, assumed", "color": [0.045, 0.046, 0.05], "free_path": [0.0, 0.0, 0.0] },
-        "cellulose": { "source": "refractiveindex.info cellulose Sultanova", "color": [0.55, 0.34, 0.03], "free_path": [0.002, 0.0015, 0.0007], "ior": 1.4701, "roughness": 0.8, "hardness": 0.05 }
+        "cellulose": { "source": "refractiveindex.info cellulose Sultanova", "color": [0.55, 0.34, 0.03], "free_path": [0.002, 0.0015, 0.0007], "ior": 1.4701, "roughness": 0.8, "hardness": 0.05 },
+        "soap_lather": { "source": "Light goes 1.5 + 0.14 / e bubbles far before it turns about, e the share of liquid, read from a search summary of lecture slides. At 2 mm and 0.05. Color assumed", "color": [0.93, 0.94, 0.94], "free_path": [0.0086, 0.0086, 0.0086], "ior": 1.333, "roughness": 0.02 }
     },
     "material_flakes": {
         "molded_aluminum": { "source": "Reflectance of aluminium in shading/surfaces/substances.h. Cover, size and lie assumed", "base": "aluminum", "size": 3e-5, "cover": 0.32, "tilt": 0.077, "seed": 25 },
@@ -58,7 +59,78 @@
         "epdm_red": { "source": "Highlight MERL blue-rubber", "body": "epdm_red", "haze": 0.919, "haze_spread": 0.397 },
         "polyurethane": { "source": "Highlight MERL polyurethane-foam", "body": "polyurethane", "haze": 0.976, "haze_spread": 1.0 },
         "polyurethane_charcoal": { "base": "polyurethane", "body": "polyurethane_charcoal" },
-        "cellulose": { "body": "cellulose" }
+        "cellulose": { "body": "cellulose" },
+        "soap_lather": { "synonyms": ["soap foam"], "body": "soap_lather" }
+    },
+    "material_foaming": {
+        "flexible_slab": {
+            "source": "Cells of a cut mattress foam and their walls, assumed. Openings a third as wide as the cells, arXiv 2410.02887",
+            "size": 0.0009,
+            "sizes": 0.5,
+            "randomness": 0.9,
+            "wall": 0.09,
+            "wall_spread": 0.5,
+            "corner": 0.3,
+            "depth": 0.6,
+            "spread": 0.6,
+            "easing": 1.0,
+            "stretch": 1.23,
+            "irregularity": 0.05,
+            "openings": [
+                { "name": "opening", "share": 0.5, "size": 0.0003, "least": 0.5, "depth": 0.9, "spread": 0.5, "easing": 0.7, "evenness": 0.2, "seed": 2 },
+                { "name": "film", "share": 0.2, "size": 0.0005, "least": 0.6, "depth": -0.3, "spread": 0.3, "easing": 1.5, "seed": 3 }
+            ],
+            "glow": 1.0,
+            "seed": 1
+        },
+        "molded_seat": {
+            "base": "flexible_slab",
+            "source": "Cells of 0.40 mm in the mean, Polymers 14(1) 163. About 6 mm of denser foam before an even density, Microscopy and Microanalysis 2014, taken as three times the depth stated here. Walls, openings and films as in the slab",
+            "size": 0.0004,
+            "openings": [
+                { "name": "opening", "size": 0.000133 },
+                { "name": "film", "size": 0.00022 }
+            ],
+            "closing": 0.97,
+            "skin": 0.002
+        },
+        "integral_skin": { "base": "closed_cell_rubber", "source": "Skin of 0.3 to 3 mm on armrests and steering wheels, its density falling smoothly into the core, CN 111518252. Cells assumed", "size": 0.0004, "depth": 0.5, "closing": 1.0, "skin": 0.001, "seed": 8 },
+        "reticulated": {
+            "source": "Openings of 445 um at 45 ppi over cells 3 to 5 times as wide, arXiv 2410.02887. Width of the struts assumed",
+            "size": 0.0018,
+            "sizes": 0.2,
+            "randomness": 0.7,
+            "wall": 0.12,
+            "wall_spread": 0.3,
+            "corner": 0.35,
+            "depth": 1.0,
+            "spread": 0.2,
+            "easing": 0.7,
+            "turn": 1.5708,
+            "stretch": 1.19,
+            "openings": [{ "name": "opening", "share": 0.9, "size": 0.00055, "least": 0.6, "depth": 1.0, "spread": 0.1, "easing": 0.6, "evenness": 0.5, "seed": 6 }],
+            "glow": 2.0,
+            "seed": 5
+        },
+        "cellulose_sponge": { "source": "Assumed", "size": 0.003, "sizes": 1.0, "randomness": 1.0, "wall": 0.22, "wall_spread": 1.1, "corner": 0.4, "nested": 3, "ratio": 0.45, "depth": 1.0, "spread": 0.7, "easing": 0.8, "turn": 1.3, "stretch": 2.46, "irregularity": 0.2, "glow": 1.6, "seed": 2 },
+        "closed_cell_rubber": { "source": "Assumed", "size": 0.0005, "sizes": 0.5, "randomness": 0.9, "wall": 0.18, "wall_spread": 0.4, "corner": 0.45, "depth": 0.45, "spread": 0.5, "easing": 1.0, "closing": 0.35, "glow": 0.6, "seed": 6 },
+        "closed_cell_metal": { "source": "Assumed", "size": 0.0045, "sizes": 0.9, "randomness": 0.95, "wall": 0.11, "wall_spread": 0.6, "corner": 0.35, "nested": 2, "ratio": 0.4, "depth": 0.4, "spread": 0.35, "easing": 0.8, "stretch": 1.23, "irregularity": 0.15, "glow": 1.4, "seed": 4 },
+        "suds": {
+            "base": "closed_cell_rubber",
+            "synonyms": ["lather"],
+            "source": "A cap leaves its border at 30 degrees, as Plateau has films meet. Sizes estimated",
+            "size": 0.007,
+            "sizes": 1.0,
+            "wall": 0.03,
+            "corner": 0.26,
+            "nested": 2,
+            "ratio": 0.4,
+            "depth": -0.134,
+            "spread": 0.3,
+            "closing": 0.0,
+            "glow": 0.0,
+            "seed": 9
+        }
     },
     "material_strands": {
         "crazes": {

@@ -216,7 +216,7 @@ auto note_key(device metal::atomic_uint* const keys, const uint key) -> void {
     const auto sampled = [&](const float2 offset, const float level) { return prepared.height(heights, own.at + offset * texel, float(own.page.level) + level); };
     const float4 sky = sky_view(
         safe_div(height_slope(height), texel), settings.slices, [&](const float2 along, const float tangent) { return horizon_slope(sampled, texel, settings, height(int2(0)), along, tangent); });
-    output.write(supplied_at(supplies, table, own.at).sky(float4(raster_up(sky.xyz), sky.w)), own.stored);
+    output.write(supplied_at(supplies, table, own.at).sky(sky), own.stored);
 }
 
 [[kernel]] void material_pages_curved(const metal::texture2d<float, metal::access::write> output [[texture(0)]],

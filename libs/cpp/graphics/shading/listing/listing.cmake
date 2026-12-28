@@ -1,9 +1,7 @@
-include("${CMAKE_CURRENT_LIST_DIR}/../../emulation/lower.cmake")
-set(listing_script "${CMAKE_CURRENT_LIST_DIR}/listing.sh")
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 function(package_listing output)
+    find_program(script_shell bash HINTS ENV ProgramFiles ENV LOCALAPPDATA PATH_SUFFIXES Git/bin Programs/Git/bin REQUIRED)
     set(program "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
     get_filename_component(include "${program}/../../.." ABSOLUTE)
     cmake_parse_arguments(PARSE_ARGV 1 listing "" "INTERFACE_DIGEST;DIGEST" "EXPORTS;PACKAGES;FROM")

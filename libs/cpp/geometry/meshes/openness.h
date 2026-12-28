@@ -36,13 +36,11 @@ static_assert(sizeof(mesh_openness) == 28U && sizeof(mesh_thickness) == 12U);
 // --- [OPENNESS]
 
 [[gnu::nothrow]] MEANING("Mean open direction with the share of the searched directions left open, weighed as they strike the place, and 1 where no chart lies. Received compares what arrives with a "
-                         "surface facing the "
-                         "center in the open. Texels are never joined across a crease or seam. Null for what is not wanted") mesh_status
+                         "surface facing the center in the open. Texels are never joined across a crease or seam. Null for what is not wanted") mesh_status
 mesh_openness_measure(const mesh_places* places, const mesh_openness* openness, const uint32_t* _Nullable cancelled, double* _Nullable share, packed_float4* _Nullable open, float* _Nullable received);
 
-[[gnu::nothrow]]
-MEANING("Windows of an atlas in which bodies added, taken away, moved or reshaped between two scenes can change the openness by more than its error. Measured again in the second scene and "
-        "written over the first result, they give the whole of the second. Count gives how many there are, also past the capacity") mesh_status
+[[gnu::nothrow]] MEANING("Windows of an atlas in which bodies added, taken away, moved or reshaped between two scenes can change the openness by more than its error. Measured again in the second "
+                         "scene and written over the first result, they give the whole of the second. Count gives how many there are, also past the capacity") mesh_status
 mesh_openness_changes_find(const mesh_atlas* atlas,
     const mesh_scene* before,
     const mesh_scene* after,

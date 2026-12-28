@@ -86,19 +86,15 @@ typedef struct rhino_text_run {
     uint8_t reserved[3];
 } rhino_text_run;
 
-typedef struct rhino_text_corners {
-    rhino_point corners[4];
-} rhino_text_corners;
-
-typedef struct rhino_dimension_display {
+typedef struct rhino_annotation_display {
     rhino_line lines[3];
     rhino_arc arcs[2];
-    rhino_text_corners text;
+    rhino_point text[4];
     uint32_t line_count;
     uint32_t arc_count;
     bool has_text;
     uint8_t reserved[7];
-} rhino_dimension_display;
+} rhino_annotation_display;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -108,19 +104,13 @@ typedef struct rhino_dimension_display {
 
 [[gnu::nothrow]] rhino_status rhino_missing_fonts_read(uint32_t document, uint32_t* missing, rhino_rows names);
 
-[[gnu::nothrow]] rhino_status rhino_dimension_layer_read(uint32_t document, rhino_uuid* layer);
-
-[[gnu::nothrow]] rhino_status rhino_dimension_layer_set(uint32_t document, rhino_uuid layer);
+[[gnu::nothrow]] rhino_status rhino_dimension_layer_set(uint32_t document, const rhino_uuid* _Nullable next, rhino_uuid* layer);
 
 [[gnu::nothrow]] rhino_status rhino_annotation_runs_read(const ON_Geometry* annotation, rhino_rows runs);
 
 [[gnu::nothrow]] rhino_status rhino_annotation_runs_write(ON_Geometry* annotation, const rhino_text_run* _Nullable runs, size_t count, int32_t* refused);
 
-[[gnu::nothrow]] rhino_status rhino_dimension_display_read(const ON_Geometry* dimension, const ON_DimStyle* style, double scale, rhino_dimension_display* display);
-
-[[gnu::nothrow]] rhino_status rhino_annotation_text_corners_read(const ON_Geometry* annotation, rhino_text_corners* corners);
-
-[[gnu::nothrow]] rhino_status rhino_hatch_loop_count(const ON_Geometry* hatch, int32_t* count);
+[[gnu::nothrow]] rhino_status rhino_annotation_display_read(const ON_Geometry* annotation, const ON_DimStyle* _Nullable style, double scale, rhino_annotation_display* display);
 
 #pragma clang assume_nonnull end
 

@@ -23,14 +23,19 @@ struct ParticleSystemTests {
         expectNoDifference(Self.system(.init()).animationWindows(in: frame), [])
     }
 
-    @Test func aStoreHoldsWhatLivesAtOnceWithItsChildren() {
-        let family = ParticleSystem(sources: [.stream(rate: 10, of: Self.birth), .children(5, of: 0, birth: Self.birth), .children(1, of: 0, each: .flight, every: 0.5, birth: Self.birth)])
-        #expect(family.most() >= 30 + 150 + 180)
+    @Test func aStoreHoldsTheBurstsThatLiveAtOnce() {
+        #expect(Self.system(.init(burst: 50, start: 1), .init(burst: 50, start: 2)).most() >= 100)
+    }
+
+    @Test func aLifeOfLessThanNothingLeavesABurstUndrawn() {
+        let system = ParticleSystem(sources: [.burst(.init(burst: 1), of: .init(life: -2 ... -1, radius: 0.001...0.001))])
+        expectNoDifference(system.passes(context: .idle, budget: .full).count, 0)
     }
 
     @Test(arguments: [.reduced, .disabled] as [Motion.Policy]) func aStillSkyIsDrawnForAPersonWhoAskedForLessMotionAndABurstIsNot(_ policy: Motion.Policy) {
         let still = EffectBudget.resolve(motionPolicy: policy)
         let drawn = [EffectBudget.full, still].map { budget in [ParticleSystem.snow, .celebration(at: 0)].map { system in system.passes(context: .idle, budget: budget).count } }
         expectNoDifference(drawn, [[1, 1], [1, 0]])
+        #expect(!EffectBudget.resolve(motionPolicy: policy, load: .critical).permitsShaders)
     }
 }

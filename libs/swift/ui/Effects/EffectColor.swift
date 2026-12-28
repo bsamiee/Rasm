@@ -51,3 +51,5 @@ extension EffectColor {
         }
     }
 }
+
+extension BinaryFloatingPoint { internal var unit: Self { Swift.min(Swift.max(self, 0), 1) } }

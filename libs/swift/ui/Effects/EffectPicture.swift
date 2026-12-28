@@ -119,7 +119,7 @@ extension effect_placement {
         }
         var placement = self
         placement.chain = chain.isEmpty ? 0 : UInt32(start)
-        let head = Data(elements: [placement]) + Data(elements: rows)
+        let head = RecordRows([placement]).bytes + RecordRows(rows).bytes
         return parts.reduce(head + Data(count: start - head.count) + chain) { bytes, part in bytes + part.texels }
     }
 }
@@ -134,6 +134,13 @@ extension FieldPicture {
             return (grid.texels, grid.width, grid.height)
         case (.made, _), (.content, _), (.texture, _), (.file, _), (.image, _): return numbers()
         }
+    }
+}
+
+extension [Image?] {
+    internal var shared: (picture: FieldPicture?, refusal: RenderingError?) {
+        let shown = compactMap(\.self)
+        return (shown.first.map(FieldPicture.image), shown.allSatisfy { image in image == shown.first } ? nil : .distinctImages)
     }
 }
 
@@ -164,7 +171,7 @@ extension PassGraph {
         let content = try read.map { source throws(RenderingError) in try FieldPicture.texture(lightened(source, in: frame.context), holds: .color) }
         let (size, margin) = (frame.bounds.size.extent, frame.margin)
         let box = FieldBox(size + margin.lowHalf + margin.highHalf, at: -margin.lowHalf)
-        let passes = try Pass.fields([FieldTarget(field, into: target)], over: box, extent: size, time: frame.context.time, content: content) { made throws(RenderingError) in
+        let passes = try Pass.fields([FieldTarget(field, into: target)], over: box, extent: size, time: frame.context.looped(frame.context.time), content: content) { made throws(RenderingError) in
             try standing(for: made, in: textures, of: frame)
         }.passes
         try EffectLibrary.encode(passes, into: &self, label: "Effects.Field")

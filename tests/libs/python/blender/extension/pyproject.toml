@@ -5,14 +5,12 @@ name    = "rasm-extension-tests"
 version = "0.1.0"
 
 dependencies = [
-    "colour-science",                  # Independent colorimetry of graded plates
     "expression",
     "msgspec",
     "numpy",
     "opencolorio",
     "openimageio",
     "pytest",
-    "rasm-bindings",
     "rasm-blender-addons[telemetry]",
     "rasm-blender-blend-files[addon]",
     "rasm-blender-compositing[drawn]",
@@ -30,5 +28,4 @@ dependencies = [
     "rasm-render-jobs",
     "rasm-testing[arrays,ocio]",       # Seeded plates, array digests, the session OCIO config, and settled outcomes
     "rasm-textures",
-    "rasm-visual-effects",             # Library whose place a case takes, as none runs outside a Mac
 ]

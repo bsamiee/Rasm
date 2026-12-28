@@ -104,15 +104,15 @@ internal static class Films {
     }
 
     internal static unsafe PlannedOperation Planned(ImageFilter.Photographed film)
-        => Planned(nameof(Planners.imaging_film_plan), pins => (nint)pins.Of<Film_photograph>(new[] { Stated(pins, film) }), film.Run, (uint)film_role.scene, (uint)film_role.heat, (uint)film_role.picture);
+        => Planned(nameof(Planners.imaging_film_plan), pins => (nint)pins.Of<Film_photograph>(new[] { Stated(pins, film) }), film.Run,
+            [(uint)film_role.scene, .. film.Held.AsIterable().Map(static row => (uint)row.Key)], (uint)film.Wanted);
 
     internal static unsafe PlannedOperation Planned(ImageFilter.Burned film)
         => Planned(nameof(Planners.imaging_film_burn_plan), pins => (nint)pins.Of<Imaging_film_burning>(new[] { Stated(film) }), film.Run,
-            (uint)imaging_film_burn_role.picture, (uint)imaging_film_burn_role.heat, (uint)imaging_film_burn_role.transmitted);
+            [(uint)imaging_film_burn_role.picture, .. film.Held.AsIterable().Map(static row => (uint)row.Key)], (uint)film.Wanted);
 
-    private static PlannedOperation Planned(string planner, Func<PinnedMemory, nint> record, FilmRun run, uint scene, uint heat, uint wanted)
-        => new(BundledNativeLibrary.Export(planner), record, run.Extent,
-            [new PlannedResource(scene, None, Filled: true), .. run.Heat.Map(_ => new PlannedResource(heat, None, Filled: true)).ToSeq()]) { Wanted = 1UL << (int)wanted };
+    private static PlannedOperation Planned(string planner, Func<PinnedMemory, nint> record, FilmRun run, Seq<uint> held, uint wanted)
+        => new(BundledNativeLibrary.Export(planner), record, run.Extent, held.Map(static role => new PlannedResource(role, None, Filled: true)).Strict()) { Wanted = 1UL << (int)wanted };
 
     // --- [WORN_PICTURES]
 
@@ -148,11 +148,11 @@ internal static class Films {
 
     // --- [PHOTOGRAPHS]
 
-    internal static IO<Unit> Photographed(Target target, ImageFilter.Photographed film, Option<film_role> wanted = default)
+    internal static IO<Unit> Photographed(Target target, ImageFilter.Photographed film)
         => (from drawings in Drawings(target.Scope, film.Run.Drawings)
-            from drawn in target.Scope.Record(nameof(Planners.imaging_film_plan), pins => Stated(pins, film), (wanted.IfNone(film.Transmits ? film_role.transmitted : film_role.picture), target.Destination), [
-                (film_role.scene, target.Source), (film_role.exposed, film.Before), (film_role.transmitted, film.Passed), (film_role.guide, film.Run.Guide), (film_role.drawings, drawings),
-                (film_role.heat, film.Run.Heat),
+            from drawn in target.Scope.Record(nameof(Planners.imaging_film_plan), pins => Stated(pins, film), (film.Wanted, target.Destination), [
+                (film_role.scene, target.Source), (film_role.guide, film.Run.Guide), (film_role.drawings, drawings),
+                .. film.Held.AsIterable().Map(static row => (row.Key, new PlannedSource(row.Value))),
             ], Some(target.Extent))
             select drawn).Bracket();
 
@@ -167,7 +167,7 @@ internal static class Films {
             },
             seconds = run.Time.TotalSeconds, first = film.First, starting = film.Starting, origin = run.Origin.Parameters(), width = (uint)run.Extent.Width, height = (uint)run.Extent.Height,
             stop = Pinned(pins, film.Sticks.Map(static held => held.Parameters())), burn = Pinned(pins, film.Burn.Map(static held => held.Parameters())),
-            finish = new Film_finish { color = film.Color }, straight = pass.Before.IsSome.Flag,
+            finish = new Film_finish { color = film.Color }, straight = pass.Straight.Flag,
             camera = Strip(pins, film.Camera, film.CameraGrain, run.Reel), print = Strip(pins, film.Print, film.PrintGrain, run.Reel),
             taking = Passage(pins, film.Camera), showing = Passage(pins, film.Print),
             leaks = pins.Of<Light_leak>(film.Leaks.Map(leak => leak.Parameters(negative, pass.Working)).ToArray()), leak_count = (nuint)film.Leaks.Count,
@@ -188,18 +188,11 @@ internal static class Films {
 
     // --- [BURNS]
 
-    internal static Fin<PixelExtent> Cells { get; } = PixelExtent.Validated(InternalMetalTypes.imaging_film_burn_cells, InternalMetalTypes.imaging_film_burn_planes * InternalMetalTypes.imaging_film_burn_cells);
+    internal static Fin<PixelExtent> Cells { get; } = PixelExtent.Validated(FilmTypes.imaging_film_burn_cells, FilmTypes.imaging_film_burn_planes * FilmTypes.imaging_film_burn_cells);
 
-    internal static IO<Unit> Heated(Target target, ImageFilter film)
-        => film switch {
-            ImageFilter.Photographed photograph => Photographed(target, photograph, film_role.heat),
-            ImageFilter.Burned burned => Burned(target, burned, imaging_film_burn_role.heat),
-            _ => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, film.GetType())),
-        };
-
-    internal static IO<Unit> Burned(Target target, ImageFilter.Burned film, imaging_film_burn_role wanted = imaging_film_burn_role.transmitted)
-        => target.Scope.Record(nameof(Planners.imaging_film_burn_plan), _ => Stated(film), (wanted, target.Destination), [
-            (imaging_film_burn_role.picture, target.Source), (imaging_film_burn_role.heat, film.Run.Heat),
+    internal static IO<Unit> Burned(Target target, ImageFilter.Burned film)
+        => target.Scope.Record(nameof(Planners.imaging_film_burn_plan), _ => Stated(film), (film.Wanted, target.Destination), [
+            (imaging_film_burn_role.picture, target.Source), .. film.Held.AsIterable().Map(static row => (row.Key, new PlannedSource(row.Value))),
         ], Some(target.Extent));
 
     private static Imaging_film_burning Stated(ImageFilter.Burned film)
@@ -211,7 +204,7 @@ internal static class Films {
 
 public static class FilmExposures {
     extension(FilmProcess process) {
-        [Description("Light of a spectral render as the layers of this film record it. Each slice of the texture holds one wavelength, the first and the step between two as stated: the reflectance of what is seen, or radiant exposure in J/(m² µm). Light the layers recorded before can be added. ImageFilter.Photographed develops the picture once it is told that it is layered")]
+        [Description("Light of a spectral render as the layers of this film record it. Each slice of the texture holds one wavelength, the first and the step between two as stated: the reflectance of what is seen, or radiant exposure in J/(m² µm). Light the layers recorded before can be added. ImageFilter.Photographed develops the picture once it is told that it is layered, or straight where it holds it as film_role.exposed")]
         public Fin<Picture> Exposed(IGpuResource slices, UnitsNet.Length shortest, UnitsNet.Length interval, bool radiant = false, Option<Picture> before = default)
             => process.Table(Gamut.StandardRgb).Map(table => new KernelRun(KernelRecord.Kernel(new Film_exposure {
                 light = radiant ? film_light_code.radiance : film_light_code.reflectance, shortest = (float)shortest.Micrometers, interval = (float)interval.Micrometers,

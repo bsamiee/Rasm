@@ -25,7 +25,7 @@ from rasm.nodes.expressions.values import Expr
 from rasm.nodes.geometry.evaluation import attach_modifier
 from rasm.nodes.geometry.fields import transform_geometry
 from rasm.nodes.groups.definitions import node_group
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.records.names import label
 from rasm.textures.materials.listing import Plane
 
@@ -48,7 +48,7 @@ class Receiver(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     - `item`: The object, whose nearest face a drawn curve lies on
     - `frame`: Matrix from the world to the space the design is formed in, in meters
     - `unit`: Meters of one length of the scene
-    - `attributes`: Planes of the attributes painted on it, by name
+    - `painted`: Plane of what is painted on it under a name, `None` where nothing is
     - `pixels`: How an image is read whose pixels stand in no file
     - `strokes`: How the places along drawn curves are read, with whether they move with the material
     """
@@ -56,7 +56,7 @@ class Receiver(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     item: bpy.types.Object | None = None
     frame: NDArray[numpy.float64] = msgspec.field(default_factory=lambda: numpy.eye(4))
     unit: float = 1.0
-    attributes: Mapping[str, Plane] = {}
+    painted: Callable[[str], Plane | None] = dict[str, Plane]().get
     pixels: Callable[[bpy.types.Image], Outcome[Plane]] = read_plane
     strokes: Callable[[bpy.types.Object, bool], Outcome[tuple[Mapping[str, object], ...]]] | None = None
 
@@ -85,7 +85,7 @@ def picture_of(source: bpy.types.Image | str, folder: Path, receiver: Receiver |
     """
     match source:
         case str():
-            return Ok(source if receiver is None else receiver.attributes.get(source))
+            return Ok(source if receiver is None else receiver.painted(source))
         case image if image.source == "FILE" and image.type != "MULTILAYER" and image.filepath and not (image.is_dirty or image.packed_files or image.is_multiview):
             file = Path(bpy.path.abspath(image.filepath, library=image.library)).absolute()
             return Ok(str(file.relative_to(folder) if file.is_relative_to(folder) else file)) if file.is_file() else (receiver or Receiver()).pixels(image)
@@ -144,11 +144,7 @@ def read_strokes(source: bpy.types.Object, receiver: Receiver, namespace: str, /
             attach_modifier(group, holder, namespace, {"source": source}, scope=scratch)
             .bind(lambda _: evaluated_depsgraph(scene.view_layers[0]))
             .bind(lambda graph: Geometry.of(holder, graph, attributes=("position", "radius", "opacity", "cyclic"), components=("CURVE",)))
-            .bind(
-                lambda held: (
-                    option.of_optional(held.components.get("CURVE")).filter(lambda drawn: "position" in drawn.attributes).to_result_with(lambda: Fault.of(Reason.ABSENT, source, member="drawn curves"))
-                )
-            )
+            .bind(lambda held: present(source, "drawn curves", option.of_optional(held.components.get("CURVE")).filter(lambda drawn: "position" in drawn.attributes)))
             .map(partial(_waypoints, source, receiver, relative=relative))
         )
 

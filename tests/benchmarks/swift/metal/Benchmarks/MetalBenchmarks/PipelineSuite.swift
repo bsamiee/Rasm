@@ -59,7 +59,7 @@ private struct Compiler: Sendable {
     }
 }
 
-private let chartPasses = ["chart_scaled_colors": "scale", "viewport_terrain_mapped": "terrain", "viewport_measured": "measure"]
+private let chartPasses = ["chart_scaled_colors": "scale", "viewport_terrain_drawn": "terrain", "viewport_measured": "measure"]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -9,19 +9,50 @@ namespace Rasm.Masonry.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ArchProfileTests {
-    private static readonly Seq<(ArchType Kind, double Rise)> s_nearlySingular = [
-        (ArchType.CamberedJack, 1e-9), (ArchType.CamberedJack, 1e-7), (ArchType.CamberedJack, 1e-6), (ArchType.CamberedJack, 1e-4),
-        (ArchType.PseudoElliptical, 0.5 - 1e-12), (ArchType.PseudoElliptical, 0.5 - 1e-6),
-    ];
+    public static TheoryData<string, double> Proportions
+        => new() {
+            { nameof(ArchType.Semicircular), 0.5 },
+            { nameof(ArchType.Segmental), double.Sqrt(3d) / 6d },
+            { nameof(ArchType.Horseshoe), double.Sqrt(0.5) },
+            { nameof(ArchType.PointedHorseshoe), (double.Sqrt(2d) + double.Sqrt(17d)) / 6d },
+            { nameof(ArchType.LobedHorseshoe), double.Sqrt(0.5) },
+            { nameof(ArchType.Equilateral), double.SinPi(1d / 3d) },
+            { nameof(ArchType.Lancet), 1d },
+            { nameof(ArchType.Drop), double.Sqrt(55d) / 10d },
+            { nameof(ArchType.ThreeCenteredOgee), double.SinPi(1d / 3d) },
+            { nameof(ArchType.FourCenteredOgee), double.SinPi(1d / 3d) },
+            { nameof(ArchType.ReverseOgee), 1d / 3d },
+            { nameof(ArchType.Tented), double.SinPi(1d / 3d) },
+            { nameof(ArchType.BasketHandle), (3d - double.Sqrt(3d)) / 4d },
+            { nameof(ArchType.Depressed), 1d / 3d },
+            { nameof(ArchType.PseudoElliptical), 1d / 3d },
+            { nameof(ArchType.Tudor), double.CosPi(1d / 8d) - 0.5 },
+            { nameof(ArchType.PanjOHaft), double.Sqrt(4.25 - 2d * double.Sqrt(2d)) - double.Sqrt(0.5) },
+            { nameof(ArchType.Keel), (1d + double.Sqrt(3d)) / 4d },
+            { nameof(ArchType.Trefoil), 0.5 },
+            { nameof(ArchType.Quatrefoil), 0.5 / (1d + 2d * double.SinPi(1d / 12d)) },
+            { nameof(ArchType.Cinquefoil), 0.5 },
+            { nameof(ArchType.Multifoil), 0.5 },
+            { nameof(ArchType.Catenary), 0.5 },
+            { nameof(ArchType.Parabolic), 0.5 },
+            { nameof(ArchType.Elliptical), 1d / 3d },
+            { nameof(ArchType.Flat), 0d },
+            { nameof(ArchType.CamberedJack), 1d / 96d },
+        };
+
+    [Theory]
+    [MemberData(nameof(Proportions))]
+    public void BothHalvesMeetAtTheTraditionalRise(string type, double proportion)
+        => Expect.Close(new Complex(0d, proportion), ArchShape.First(ArchType.Get(type)).Profile.Line.At(1d), 1e-9);
 
     public static TheoryData<string> Types => [.. ArchType.Items.Select(static type => type.Key)];
 
     [Theory]
     [MemberData(nameof(Types))]
-    public void EveryTypeRunsFromFootToFootThroughItsRiseAtBothLimitsAndWhereItsCentersRunOff(string type) {
+    public void EveryTypeStaysConstructibleAndFiniteAtBothLimitsOfItsRise(string type) {
         ArchType kind = ArchType.Get(type);
         Seq<double> rises = kind.Rises.Match(
-            Some: range => Seq(range.Low, double.Min(range.High, 20d)) + s_nearlySingular.Filter(row => row.Kind == kind).Map(static row => row.Rise),
+            Some: static range => Seq(range.Low, double.Min(range.High, 20d)),
             None: () => Seq(kind.Start));
         Assert.All(rises, rise => {
             ArchShape shape = ArchShape.First(kind).Taking(kind, rise);
@@ -38,15 +69,67 @@ public sealed class ArchProfileTests {
         });
     }
 
+    public static TheoryData<string, double, double, MasonryReason> Limits
+        => new() {
+            { nameof(ArchType.Semicircular), 0.5, 0.4, MasonryReason.HalfCircleMissed },
+            { nameof(ArchType.Segmental), 0.5, 0.5001, MasonryReason.HalfCirclePassed },
+            { nameof(ArchType.Segmental), -0.5, -0.5001, MasonryReason.HalfCirclePassed },
+            { nameof(ArchType.Segmental), 0.02, 0d, MasonryReason.Sunk },
+            { nameof(ArchType.Segmental), -0.02, -0.0199, MasonryReason.Sunk },
+            { nameof(ArchType.Horseshoe), 0.5, 0.4999, MasonryReason.HalfCircleMissed },
+            { nameof(ArchType.PointedHorseshoe), double.Sqrt(5d / 12d), 0.645, MasonryReason.NothingReturns },
+            { nameof(ArchType.LobedHorseshoe), 0.5, 0.4999, MasonryReason.LobeUnfooted },
+            { nameof(ArchType.Drop), 0.5, 0.4999, MasonryReason.HalfCircleMissed },
+            { nameof(ArchType.ThreeCenteredOgee), 0.5, 0.4999, MasonryReason.HaunchSinks },
+            { nameof(ArchType.ThreeCenteredOgee), 0.5 / double.TanPi(1d / 8d), 1.2072, MasonryReason.HaunchStraightens },
+            { nameof(ArchType.FourCenteredOgee), 0.5, 0.4999, MasonryReason.HaunchSinks },
+            { nameof(ArchType.FourCenteredOgee), 0.5 / double.TanPi(1d / 8d), 1.2072, MasonryReason.HaunchStraightens },
+            { nameof(ArchType.ReverseOgee), 0.04, 0.0399, MasonryReason.Sunk },
+            { nameof(ArchType.ReverseOgee), 0.5, 0.5001, MasonryReason.HaunchFolds },
+            { nameof(ArchType.Depressed), 0.04, 0.0399, MasonryReason.Sunk },
+            { nameof(ArchType.Depressed), 0.5, 0.5001, MasonryReason.HalfEllipse },
+            { nameof(ArchType.PseudoElliptical), 0.14, 0.1399, MasonryReason.CentersMiss },
+            { nameof(ArchType.PseudoElliptical), 0.5, 0.5001, MasonryReason.HalfEllipse },
+            { nameof(ArchType.Tudor), 0.25, 0.2499, MasonryReason.CrownLevel },
+            { nameof(ArchType.Catenary), 0.05, 0.0499, MasonryReason.Sunk },
+            { nameof(ArchType.Parabolic), 0.05, 0.0499, MasonryReason.Sunk },
+            { nameof(ArchType.Elliptical), 0.05, 0.0499, MasonryReason.Sunk },
+            { nameof(ArchType.CamberedJack), 1d / 12d, 0.0834, MasonryReason.CamberPassed },
+        };
+
+    [Theory]
+    [MemberData(nameof(Limits), DisableDiscoveryEnumeration = true)]
+    public void TheCrownStopsAtTheLastConstructibleRiseAndOnePastItIsRefusedByItsReason(string type, double limit, double past, MasonryReason reason) {
+        ArchType kind = ArchType.Get(type);
+        Expect.FailedReason(ArchShape.Of(kind, past), reason);
+        Expect.Close(new Complex(0d, double.Abs(limit)), ArchShape.Of(kind, limit).ThrowIfFail().Profile.Line.At(1d), 1e-9);
+    }
+
     [Fact]
-    public void AShapeItsTypeCannotTakeIsRefusedByTheReasonOfThatLimit() {
-        Expect.FailedReason(ArchShape.Of(ArchType.Segmental, 0.51), MasonryReason.HalfCirclePassed);
-        Expect.FailedReason(ArchShape.Of(ArchType.Semicircular, 0.4), MasonryReason.HalfCircleMissed);
-        Expect.FailedReason(ArchShape.Of(ArchType.Equilateral, 0.5), MasonryReason.RiseFixed);
-        Expect.FailedReason(ArchShape.Of(ArchType.Catenary, double.NaN), MasonryReason.RiseMissing);
-        Expect.FailedReason(ArchShape.Of(ArchType.Semicircular, 0.5, ArchCrown.Pointed), MasonryReason.CrownFixed);
-        Expect.FailedReason(ArchShape.Of(ArchType.Semicircular, 0.5, lobes: 3), MasonryReason.LobesFixed);
-        Expect.FailedReason(ArchShape.Of(ArchType.Multifoil, 0.5, lobes: 1), MasonryReason.LobesFew);
+    public void TooFewLobesAreNamedBeforeTheRiseThatFollowsFromThem()
+        => Expect.FailedReason(ArchShape.Of(ArchType.Multifoil, 0.5, lobes: 1), MasonryReason.LobesFew);
+
+    [Theory]
+    [InlineData(0d)]
+    [InlineData(1e-9)]
+    [InlineData(1e-7)]
+    [InlineData(1e-6)]
+    [InlineData(1e-4)]
+    public void CamberedJackStaysValidAcrossVanishingCambers(double camber) {
+        ArchProfile profile = ArchShape.Of(ArchType.CamberedJack, camber).ThrowIfFail().Profile;
+        Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) + 0.5), 1e-9);
+        Assert.Equal(0d, Complex.Abs(profile.Line.At(2d) - 0.5), 1e-9);
+        Assert.Equal(camber, profile.Line.At(1d).Imaginary, 1e-14);
+    }
+
+    [Theory]
+    [InlineData(0.5 - 1e-12)]
+    [InlineData(0.5 - 1e-6)]
+    [InlineData(0.5)]
+    public void FiveCenteredPseudoEllipseRemainsFiniteNearTheHalfCircle(double rise) {
+        ArchProfile profile = ArchShape.Of(ArchType.PseudoElliptical, rise).ThrowIfFail().Profile;
+        Assert.Equal(rise, profile.Line.At(1d).Imaginary, 1e-9);
+        Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) + 0.5), 1e-9);
     }
 
     [Fact]
@@ -104,13 +187,11 @@ public sealed class ArchProfileTests {
         }, iter: 32);
 
     [Theory]
+    [InlineData(nameof(ArchType.BasketHandle), 2)]
     [InlineData(nameof(ArchType.Depressed), 2)]
     [InlineData(nameof(ArchType.PseudoElliptical), 3)]
     [InlineData(nameof(ArchType.PanjOHaft), 2)]
-    [InlineData(nameof(ArchType.Kofteh), 3)]
-    [InlineData(nameof(ArchType.KashaniThird), 2)]
-    [InlineData(nameof(ArchType.Shabdari), 2)]
-    [InlineData(nameof(ArchType.Sasanian), 2)]
+    [InlineData(nameof(ArchType.Tudor), 2)]
     public void ChangingCompassCentersLeavesNoCornerBetweenTheSpringingAndTheCrown(string type, int centers) {
         Seq<CircularArc> half = ArchShape.First(ArchType.Get(type)).Profile.Line.Arcs;
         Assert.Equal(centers, half.Count);

@@ -71,9 +71,6 @@ public sealed class ResolvedStyleTests {
         return line;
     }
 
-    private static (int Drawn, int Plotted, PlotWeight Weight, string Line, int Material, int Hatch) Look(ResolvedStyle style)
-        => (style.DrawColor.ToArgb(), style.PlotColor.ToArgb(), style.PlotWeight, style.Linetype.PatternString(millimeters: true), style.Material.Index, style.Section.HatchIndex);
-
     // --- [NESTING]
 
     [Fact]
@@ -115,31 +112,6 @@ public sealed class ResolvedStyleTests {
                 Assert.Equal((Color.Crimson.ToArgb(), Color.Navy.ToArgb(), PlotWeight.FromHost(0.7), rows.Dashed),
                     (style.DrawColor.ToArgb(), style.PlotColor.ToArgb(), style.PlotWeight, style.Linetype.Index));
                 Assert.Equal((RhinoMath.UnsetIntIndex, Color.Crimson.ToArgb()), (style.Section.HatchIndex, style.Section.BoundaryColor.ToArgb()));
-            })
-            select unit));
-
-    [Fact]
-    public async Task APieceTakenOutOfItsBlocksWearsWhatItWoreInside()
-        => await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from rows in IO.lift(() => Rows(doc))
-            from poche in use(() => new SectionStyle { HatchIndex = rows.Pattern })
-            from line in use(static () => Lined("Made for one bay"))
-            from nested in Nested(doc, Edge, static () => ByParent(), () => {
-                ObjectAttributes held = new() {
-                    LayerIndex = rows.Joinery,
-                    LinetypeSource = ObjectLinetypeSource.LinetypeFromObject,
-                    SectionAttributesSource = ObjectSectionAttributesSource.FromObject,
-                };
-                held.SetCustomLinetype(line);
-                held.SetCustomSectionStyle(poche);
-                return held;
-            }, () => ByParent(rows.Site))
-            from inside in ResolvedStyle.Of(doc, nested.Piece).Map(Look)
-            from exploded in Instances.Explode(doc, new ObjectTarget.Ids([nested.House]), nested: true)
-            from alone in ResolvedStyle.Of(doc, Assert.IsType<CurveObject>(doc.Objects.FindId(Assert.Single(exploded)))).Map(Look)
-            from compared in IO.lift(() => {
-                Assert.Equal(inside, alone);
-                Assert.Equal((line.PatternString(millimeters: true), rows.Pattern), (inside.Line, inside.Hatch));
             })
             select unit));
 

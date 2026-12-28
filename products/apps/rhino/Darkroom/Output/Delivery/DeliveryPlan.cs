@@ -136,6 +136,8 @@ internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPat
 
     internal OutputCapture Capture => Request.Capture;
     internal DeliverySize Size => DeliverySize.Of(Files);
+    internal Seq<Seq<PlannedFile.Print>> Series => toSeq(Files.OfType<PlannedFile.Print>()
+        .GroupBy(static file => (file.View, file.Output.Recipe), static (_, files) => toSeq(files).Strict())).Strict();
 
     internal Fin<EffectChain> Grade(PlannedFile file)
         => file is PlannedFile.Print { Output.UsesGrade: false } ? EffectChain.Empty
@@ -190,8 +192,8 @@ internal sealed record DeliveryPlan(DeliveryRequest Request, Guid Key, FolderPat
             Option<Seq<RenderChannel>> channels = archive.Map(static held => FrameSource.ChannelsFor(held.Guides));
             return parts.Map<PlannedFile>(part => new PlannedFile.Print(saved, part.Target, (stem, new OutputName(output.Scope, output.Version, part.Parts, number, part.Extension)),
                     folder[stem, part.Extension], extent.Map(size => part.Target.EstimatedBytes(size, grade.IfNone(EffectChain.Empty), channels)).IfNone(0L)) {
-                    Resolution = resolution, Extent = extent, PaperWidth = width, Channels = channels,
-                }) + archive.Filter(held => request.Capture.ExportStMap && grade.Exists(look => OutputExport.HasLensMap(held.Camera, look)))
+                Resolution = resolution, Extent = extent, PaperWidth = width, Channels = channels,
+            }) + archive.Filter(held => request.Capture.ExportStMap && grade.Exists(look => OutputExport.HasLensMap(held.Camera, look)))
                     .Map(held => LensMap(folder, stem, output, held.Camera, number, Some(saved), Some(held.Window))).ToSeq();
         }
     }

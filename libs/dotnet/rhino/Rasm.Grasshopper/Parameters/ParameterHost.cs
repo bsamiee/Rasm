@@ -30,18 +30,19 @@ internal interface IDefaultPin<out T> where T : notnull {
 internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, GrasshopperIO.ICustomIoId, IDeclaredParameter, IBakeAware
     where TMarker : IDefined<ObjectDefinition> where T : notnull {
     private static readonly ParameterDefinition<T> s_definition = (ParameterDefinition<T>)ObjectDeclaration<TMarker>.Definition;
-    private static readonly FrozenSet<string> s_modifierKeys = (s_definition.Modifiers.Map(static modifier => modifier.Key) + s_definition.Settings.Map(static setting => setting.Port.Key))
+    private static readonly FrozenSet<string> s_valueNames = (s_definition.Modifiers.Map(static modifier => modifier.Key) + s_definition.Settings.Bind(static setting => setting.Port.Key.Cons(setting.Port.Formerly)))
         .Map(static key => key.ToString())
         .ToFrozenSet(StringComparer.InvariantCultureIgnoreCase);
 
     private readonly ConditionalWeakTable<Tree<T>, StrongBox<BoundingBox>> _gripBounds = [];
+    private readonly Option<StoredTree<T>> _stored;
 
     public ParameterHost() : base(s_definition.Label, s_definition.Access) => Initialize();
 
     public ParameterHost(Nomen nomen, Access access) : base(nomen, access) => Initialize();
 
     public ParameterHost(GrasshopperIO.IReader reader) : base(reader) {
-        _ = AcceptedValues<T>.Renamed(reader, PersistentData).Iter(tree => PersistentData = tree);
+        _stored = StoredTree<T>.Open(this, reader, identity);
         ModifyNameAndInfo(info: s_definition.Label.Info);
         AttachDefinition();
     }
@@ -52,7 +53,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
     }
 
     private void AttachDefinition() {
-        _ = Conversions.Present(s_modifierKeys.Count > 0, CustomValues).Iter(values => {
+        _ = Conversions.Present(s_valueNames.Count > 0, CustomValues).Iter(values => {
             values.ValueChanged += ModifierChanged;
             values.ValueDeleted += ModifierChanged;
         });
@@ -60,6 +61,11 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
     }
 
     public Guid CustomIoId => s_definition.Id;
+
+    public override void Store(GrasshopperIO.IWriter writer) {
+        base.Store(writer);
+        _ = _stored.Iter(stored => stored.Restore(writer, PersistentData));
+    }
 
     // --- [COLLECTION]
 
@@ -133,6 +139,8 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     bool IDeclaredParameter.HasActiveModifiers => s_definition.Modifiers.Exists(On);
 
+    FrozenSet<string> IDeclaredParameter.ValueNames => s_valueNames;
+
     protected override void AppendCustomModifiers(InputPanel panel) {
         base.AppendCustomModifiers(panel);
         _ = Conversions.Present(!s_definition.Modifiers.IsEmpty, s_definition.Modifiers).Iter(modifiers => {
@@ -181,7 +189,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
     private bool On(ParameterModifier<T> modifier) => CustomValues.Get(modifier.Key.ToString(), @default: false);
 
     private void ModifierChanged(object? sender, KeyValueEventArgs args)
-        => _ = Conversions.Present(args.Key is { } key && s_modifierKeys.Contains(key), unit).Iter(_ => {
+        => _ = Conversions.Present(args.Key is { } key && s_valueNames.Contains(key), unit).Iter(_ => {
             ClearModifierIcons();
             FoundingObject?.Attributes?.InvalidateLayout();
             OnLayoutChanged();
@@ -221,8 +229,9 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
 internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, IDefaultPin<T> where TMarker : IDefined<ObjectDefinition> where T : notnull {
     private static readonly PinDefinition<T> s_definition = (PinDefinition<T>)ObjectDeclaration<TMarker>.Definition;
+    private static readonly GrasshopperIO.Name s_value = new(nameof(Fallback));
 
-    private static readonly StoredForm<T> s_storage = TypeDefinition.Declared<T>().Map(static type => type.Storage).IfNone(StoredForm.Of<T>);
+    private readonly Option<StoredTree<T>> _stored;
 
     public PinHost() : base(s_definition.Label) {
         _ = s_definition.Code.Iter(code => FallbackName = code);
@@ -231,12 +240,10 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
     }
 
     public PinHost(GrasshopperIO.IReader reader) : base(reader) {
-        _ = AcceptedValues<T>.Renamed(reader, PersistentData).Iter(tree => PersistentData = tree);
         ModifyNameAndInfo(info: s_definition.Label.Info);
-        _ = Optional(PersistentData).Filter(static tree => tree.ItemCount is 0).Iter(_ =>
-            LoadNewPersistentData(reader.HasItemOrNode(nameof(PersistentData))
-                ? s_storage.Read(reader, nameof(PersistentData)).IfFail(static error => Session.Failed(error).Return(s_definition.Fallback))
-                : s_definition.Fallback));
+        _stored = StoredTree<T>.Open(this, reader, tree => tree.ItemCount > 0 ? tree : Garden.TreeFromList([reader.HasItemOrNode(s_value)
+            ? StoredForm.Of<T>().Read(reader, s_value).IfFail(static error => Session.Failed(error).Return(s_definition.Fallback))
+            : s_definition.Fallback]));
         _ = s_definition.Bind(this);
     }
 
@@ -267,8 +274,9 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
     public override void Store(GrasshopperIO.IWriter writer) {
         _ = Optional(TypeAssistant).Filter(static assistant => assistant.ZupportsReadWrite).Match(
             Some: static _ => unit,
-            None: () => s_storage.Write(writer, nameof(PersistentData), toSeq(PersistentData.NonNullItems).Head.IfNone(Fallback)).IfFail(static error => Session.Failed(error)));
+            None: () => StoredForm.Of<T>().Write(writer, s_value, toSeq(PersistentData.NonNullItems).Head.IfNone(Fallback)).IfFail(static error => Session.Failed(error)));
         base.Store(writer);
+        _ = _stored.Iter(stored => stored.Restore(writer, PersistentData));
     }
 }
 
@@ -296,7 +304,4 @@ internal static class AcceptedValues<T> where T : notnull {
 
     internal static ITree Held(ITree value)
         => value is null or Tree<T> ? value : Gathering.Map<ITree>(assistant => assistant.Taken(value, new ConversionRecord(), CancellationToken.None)).IfNone(value);
-
-    internal static Option<Tree<T>> Renamed(GrasshopperIO.IReader reader, Tree<T> held)
-        => held.PathCount is 0 ? Optional(reader.FindReader(nameof(Parameter<>.PersistentData))).Bind(static node => Optional(Garden.ReadTree<T>(node))) : None;
 }

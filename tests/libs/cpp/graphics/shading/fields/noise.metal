@@ -16,17 +16,13 @@ constant uint probe_case [[function_constant(0)]];
 typedef enum shading_pattern_case : uint32_t {
     shading_pattern_case_gradient,
     shading_pattern_case_gradient_volume,
-    shading_pattern_case_fbm,
     shading_pattern_case_octaves,
     shading_pattern_case_eroded,
     shading_pattern_case_ridged,
-    shading_pattern_case_turbulence,
-    shading_pattern_case_white,
     shading_pattern_case_wavelets,
     shading_pattern_case_phasor,
     shading_pattern_case_threshold,
     shading_pattern_case_distance,
-    shading_pattern_case_smooth_distance,
     shading_pattern_case_border,
     shading_pattern_case_triangular_border
 } shading_pattern_case;
@@ -102,18 +98,12 @@ static inline auto with_pattern(const shading_pattern_case pattern, const Then t
             const auto depth = at.at[1] * 0.25F + 0.3F;
             return noise(Place<3, 2, decltype(at)::filtered, decltype(at)::repeats>{{{{at.at[0], at.at[1], depth}}}, at.pixel, int3(at.period, 0), at.stream, at.phase});
         }));
-    case shading_pattern_case_fbm:
-        return then(fbm(seed, cascade(metal_fractal_code_fbm, 0.0F, 0.0F, 0.0F).spectrum));
     case shading_pattern_case_octaves:
         return then(swell.octaves(cascade(metal_fractal_code_fbm, 0.0F, 0.0F, 0.0F)));
     case shading_pattern_case_eroded:
         return then(swell.octaves(cascade(metal_fractal_code_fbm, 0.0F, 0.0F, 2.0F)));
     case shading_pattern_case_ridged:
         return then(swell.octaves(cascade(metal_fractal_code_ridged_multifractal, 1.0F, 2.0F, 0.0F)));
-    case shading_pattern_case_turbulence:
-        return then(swell.octaves(cascade(metal_fractal_code_turbulence, 0.0F, 0.0F, 0.0F)));
-    case shading_pattern_case_white:
-        return then(white_noise(seed));
     case shading_pattern_case_wavelets:
         return then(gabor_noise(wavelets, seed));
     case shading_pattern_case_phasor:
@@ -122,8 +112,6 @@ static inline auto with_pattern(const shading_pattern_case pattern, const Then t
         return then(swell.shaped(smooth_step(0.05F, 0.25F)));
     case shading_pattern_case_distance:
         return then(Cells<>{{}, 1.0F, 0.0F}.distance());
-    case shading_pattern_case_smooth_distance:
-        return then(Cells<>{{}, 1.0F, 0.0F}.softened(0.18F));
     case shading_pattern_case_border:
         return then(Cells<>{{}, 1.0F, 0.2F}.border());
     case shading_pattern_case_triangular_border:
@@ -233,33 +221,15 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
     output[index] = {here.identity(), found(point + float2(3 * period, -2 * period)).identity(), packed_float2(point + here.first.from)};
 }
 
-[[kernel]] void tile_probe(device packed_float3* output [[buffer(0)]],
-    const device packed_float2* points [[buffer(1)]],
-    constant packed_float4& tile [[buffer(2)]],
-    constant packed_float2& reach [[buffer(3)]],
-    uint index [[thread_position_in_grid]]) {
-    const metal::float2x2 sides(float4(tile).xy, float4(tile).zw);
-    const metal_octaves_parameters octaves{.detail = 3.0F, .roughness = 0.6F, .lacunarity = 2.0F};
-    const auto laid = [&](const auto pattern, const float2 at) { return pattern.repeating(sides, float2(reach))(at).value; };
-    const auto drawn = [&](const float2 at) {
-        return float3(laid(fbm(5U, octaves), at),
-            laid(gabor_noise(Wavelets<>{3.0F, 0.2F, 8U, {0.4F}}, 5U), at),
-            laid(Cells<>{{}, 1.0F, 0.0F}.difference().octaves(Octaves<metal_fractal_code_fbm, 2U>{octaves}), at));
-    };
-    const float2 point = float2(points[index / 3U]);
-    output[index] = packed_float3(drawn(point + (index % 3U == 1U ? sides[0] : index % 3U == 2U ? sides[1] : float2(0.0F))));
-}
-
 // --- [BOOLEAN_MODEL]
 
 [[kernel]] void boolean_probe(device float* output [[buffer(0)]],
     const device packed_float2* points [[buffer(1)]],
     constant float& share [[buffer(2)]],
     constant float& pixel [[buffer(3)]],
-    constant uint& staggered [[buffer(4)]],
     uint index [[thread_position_in_grid]]) {
     constexpr uint visits = 64U;
-    const Boolean_model law{.share = share, .size = 1.0F, .least = 0.5F, .ratio = 1.0F, .levels = staggered != 0U ? 1U : 16U, .staggered = staggered != 0U, .scatter = 0.25F};
+    const Boolean_model law{.share = share, .size = 1.0F, .least = 0.5F, .ratio = 1.0F, .levels = 16U};
     const auto beside = [](const Dual<2> held, const Dual<2> drawn) { return held + (1.0F - held) * drawn; };
     const auto painted = [&](const Dual<2> held, const Boolean_element<2> disc) { return beside(held, shape_coverage(length(disc.local) - 1.0F)); };
     const auto merged = [&](const Dual<2> held, const Dual<2> drawn, const Boolean_level level) { return beside(held, drawn * level.seen + level.covered()); };

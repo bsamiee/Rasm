@@ -96,12 +96,8 @@ internal sealed record Outlet(Seq<Port> Ports, Func<EnvIO, object?, Fin<Iteratio
 
     private static Outlet Distributed(Outlet item, Type type)
         => item with {
-            Solved = (_, value) => Conversions.Cast<IEnumerable>(value, type).Map(sequence => toSeq(sequence.Cast<object?>()).Strict())
-                .Map(rows => new IterationResult(at =>
-                    from matched in Fault.Unless(rows.Count == at.Iterations.Count, RhinoReason.Mismatched, (type, at.Iterations.Count, rows.Count))
-                    from written in at.Iterations.Zip(rows).Traverse(row => item.Solved(row.First.Environment, row.Second).Bind(result => result.Write(row.First))
-                        .MapFail(error => Fault.Of(RhinoReason.Failed, type, row.First.Index, error))).As()
-                    select unit)),
+            Solved = (environment, value) => Conversions.Cast<IEnumerable>(value, type)
+                .Map(rows => IterationResult.Over(toSeq(rows.Cast<object?>()).Map(row => item.Solved(environment, row)).Strict())),
         };
 
     // --- [ITEMS]

@@ -592,12 +592,6 @@ COMPOSITES: Final[Mapping[type[bpy.types.Node], Composite]] = MappingProxyType({
     bpy.types.ShaderNodeLayerWeight: Composite(_weighed, frozenset(("Blend",))),
 })
 
-CONTENTS: Final[Mapping[type[bpy.types.Node], type[ColorRamp | CurvePoints]]] = MappingProxyType({
-    bpy.types.ShaderNodeValToRGB: ColorRamp,
-    **dict.fromkeys((bpy.types.ShaderNodeFloatCurve, bpy.types.ShaderNodeRGBCurve, bpy.types.ShaderNodeVectorCurve), CurvePoints),
-})
-"""Ramp or curves a composite is written out from."""
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = ()

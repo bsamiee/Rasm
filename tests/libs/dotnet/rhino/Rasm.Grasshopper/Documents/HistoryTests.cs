@@ -2,8 +2,10 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Eto.Drawing;
 using Grasshopper2.Data;
+using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
+using Grasshopper2.SpecialObjects;
 using Grasshopper2.Undo.Actions;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Tests.Components;
@@ -19,59 +21,106 @@ public sealed class HistoryTests {
 
     // --- [FAILED_EDITS]
 
-    public static TheoryData<Func<IParameter, DocumentEdit>, RhinoReason> BrokenEdits
-        => new() {
-            { static input => DocumentEdit.Splice(input), RhinoReason.Invalid },
-            { static input => DocumentEdit.Retype(input), RhinoReason.Invalid },
-            { static input => DocumentEdit.Connect(new Relay(), input), RhinoReason.Invalid },
-            { static input => DocumentEdit.Set(new ObjectQuery(input), static (Relay owner) => owner.UserName, "oak"), RhinoReason.Mismatched },
-        };
-
-    [Theory]
-    [MemberData(nameof(BrokenEdits), DisableDiscoveryEnumeration = true)]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public async Task AnEditWithARefusedPartRestoresTheOthersAndKeepsTheRedoBranch(Func<IParameter, DocumentEdit> broken, RhinoReason reason)
-        => _ = Expect.FailedReason(await FailedAsync(broken, TestContext.Current.CancellationToken), reason);
+    [Fact]
+    public Task APropertyChangeAcrossMixedOwnersRollsBackTheFirstAssignmentAndIdentifiesTheIncompatibleObject()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<Subtraction>()
+            let relay = new Relay { UserName = "inlet" }
+            from placed in IO.lift(() => Assert.True(graph.Document.Objects.Add(relay)))
+            from refused in graph.Document.Edit(("Rename", "Inputs"),
+                DocumentEdit.Set(Seq(relay.InstanceId, graph.Component.InstanceId), static (Relay owner) => owner.UserName, "edited")).Try().Run().As()
+            from observed in IO.lift(() => {
+                Assert.Equal((graph.Component.InstanceId, typeof(Relay)), Expect.FailedReason(refused, RhinoReason.Mismatched).Subject);
+                Assert.Equal("inlet", relay.UserName);
+                Assert.Empty(graph.Document.Undo.CentralUndoSequence);
+            })
+            select unit).Bracket().OnMainThread);
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public async Task AnEditCancelledPartwayRestoresWhatItChangedAndKeepsTheRedoBranch() {
-        using CancellationTokenSource source = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        Fin<EditResult> failed = await FailedAsync(_ => DocumentEdit.Of((_, _) => RhinoHost.CancelBeforeResume(source)), source.Token);
-        Assert.True(failed.RequireFailure().Single<Error>().Is(Errors.Cancelled));
+    public Task AnObjectAlreadyInAnotherDocumentCannotBeStolenByASecondPlacement()
+        => RhinoHost.RunAsync((
+            from owner in RelayGraph.Of(1)
+            from other in GrasshopperHost.Inert
+            from failed in other.Edit(("Transfer", nameof(Relay)), DocumentEdit.Place(owner[0], PointF.Empty)).Try().Run().As()
+            from observed in IO.lift(() => {
+                Assert.Equal(owner[0].InstanceId, Expect.FailedReason(failed, RhinoReason.Declined).Subject);
+                Assert.Same(owner[0], owner.Document.Objects.Find(owner[0].InstanceId));
+                Assert.Null(other.Objects.Find(owner[0].InstanceId));
+            })
+            select unit).Bracket().OnMainThread);
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public async Task CancellationAfterAssignmentRestoresTheLastSolvableInputsWithoutAnUndoStep() {
+        (Fin<EditResult> failure, Seq<double> difference, int history) = await RhinoHost.RunAsync((
+            from graph in Definition.With<Subtraction>(Garden.TreeFromList([17d]), Garden.TreeFromList([3d]))
+            from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
+            from cancelled in IO.liftVAsync(() => graph.Document.Edit(("Change", "Balance"),
+                DocumentEdit.SetData(graph.Component.Parameters.Input(0), Garden.TreeFromList([50d])),
+                DocumentEdit.Of((_, actions) => {
+                    IParameter input = graph.Component.Parameters.Input(1);
+                    actions.Add(new PersistentDataAction(input, Guid.NewGuid()));
+                    return IO.lift(() => ignore(input.PersistentDataWeak = Garden.TreeFromList([19d]))) >> RhinoHost.CancelBeforeResume(source);
+                })).RunAsync(source.Token)).Try().Run().As()
+            from solved in Definition.Solved<double>(graph)
+            select (cancelled, solved, graph.Document.Undo.CentralUndoSequence.Count())).Bracket());
+        Assert.True(failure.RequireFailure().Single<Error>().Is(Errors.Cancelled));
+        Assert.Equal((Seq(14d), 0), (difference, history));
     }
 
-    private static Task<Fin<EditResult>> FailedAsync(Func<IParameter, DocumentEdit> broken, CancellationToken token)
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task ARefusedLastWireRollsBackTheEarlierRenameAndKeepsTheRedoBranch()
         => RhinoHost.RunAsync((
-            from graph in Definition.With<Subtraction>()
-            let input = graph.Component.Parameters.Input(0)
-            let relay = new Relay { UserName = "pine" }
-            from built in graph.Document.Edit(("Place", "Stock"),
-                DocumentEdit.Place(relay, PointF.Empty), DocumentEdit.Connect(relay, input), DocumentEdit.SetData(relay, Garden.TreeFromList([17d])))
-            from renamed in graph.Document.Edit(("Rename", "Stock"), DocumentEdit.Rename(relay, "ash"))
-            from undone in IO.lift(graph.Document.Undo.Undo).OnMainThread
-            from failed in IO.liftVAsync(() => graph.Document.Edit(("Change", "Stock"),
-                DocumentEdit.Rename(relay, "oak"), DocumentEdit.SetData(relay, Garden.TreeFromList([50d])), broken(input)).RunAsync(token)).Try().Run().As()
+            from graph in RelayGraph.Of(Seq("source", "target").Map(static name => new Relay { UserName = name }).Strict(), (0, 1))
+            from other in RelayGraph.Of(1)
+            from changed in graph.Document.Edit(("Rename", "Target"), DocumentEdit.Rename(graph[1], "saved"))
+            from undone in IO.lift(graph.Document.Undo.Undo)
+            from refused in graph.Document.Edit(("Extend", "Chain"), DocumentEdit.Rename(graph[0], "edited"), DocumentEdit.Connect(graph[1], other[0])).Try().Run().As()
             from observed in IO.lift(() => {
-                Assert.Equal("pine", relay.UserName);
-                Assert.Equal(17d, Assert.Single(relay.PersistentDataWeak.NonNullItems));
-                Assert.True(Definition.Wired(relay, graph.Component.Parameters.Input(0)));
+                _ = Expect.FailedReason(refused, RhinoReason.Invalid);
+                Assert.Equal(("source", "target"), (graph[0].UserName, graph[1].UserName));
                 graph.Document.Undo.Redo();
-                Assert.Equal("ash", relay.UserName);
-            }).OnMainThread
-            select failed).Bracket());
+                Assert.Equal("saved", graph[1].UserName);
+            })
+            select unit).Bracket().OnMainThread);
 
     // --- [RECORDS]
+
+    [Fact]
+    public Task ReplayingAGroupRestoresExactlyItsMembersAndTheirReverseMembership()
+        => RhinoHost.RunAsync((
+            from graph in RelayGraph.Of(3)
+            let members = new ObjectQuery(Seq(graph[2].InstanceId, graph[0].InstanceId, graph[2].InstanceId))
+            let parents = members.Related(Relationship.Groups)
+            from grouped in graph.Document.Edit(("Group", "Pair"), DocumentEdit.Group(members, "bay"))
+            let bay = Assert.IsType<GroupObject>(Assert.Single(grouped.Placed))
+            from observed in IO.lift(() => {
+                Assert.Same(bay, Assert.Single(parents.Find(graph.Document)));
+                Assert.Empty(graph.Document.Objects.ContainingGroups(graph[1].InstanceId));
+                graph.Document.Undo.Undo();
+                Assert.Empty(parents.Find(graph.Document));
+                Assert.Null(graph.Document.Objects.Find(bay.InstanceId));
+                graph.Document.Undo.Redo();
+                Assert.Equal(bay.InstanceId, Assert.Single(parents.Find(graph.Document)).InstanceId);
+                Assert.Equal([0, 2], new ObjectQuery(Seq(bay.InstanceId)).Related(Relationship.Content).Find(graph.Document).Map(member => graph.At(member.InstanceId)).Order());
+            })
+            select unit).Bracket().OnMainThread);
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task WithdrawingAnEarlierRecordKeepsTheLaterEditUndoableAndRedoable()
         => RhinoHost.RunAsync((
-            from graph in RelayGraph.Of(2)
-            let history = graph.Document.Undo
-            from earlier in graph.Document.Edit(("Rename", "Left"), DocumentEdit.Rename(graph[0], "width"))
+            from document in GrasshopperHost.Inert
+            let left = new Relay { UserName = "left" }
+            let right = new Relay { UserName = "right" }
+            let history = document.Undo
+            from built in document.Edit(("Build", "Pair"), DocumentEdit.Place(left, PointF.Empty), DocumentEdit.Place(right, new PointF(200, 0)))
+            let placement = history.FirstUndo
+            from earlier in document.Edit(("Rename", "Left"), DocumentEdit.Rename(left, "width"))
             let rename = history.FirstUndo
-            from later in graph.Document.Edit(("Rename", "Right"), DocumentEdit.Rename(graph[1], "height"))
+            from later in document.Edit(("Rename", "Right"), DocumentEdit.Rename(right, "height"))
             let last = history.FirstUndo
             from refused in earlier.Withdraw
             let retained = last.Parent
@@ -79,11 +128,14 @@ public sealed class HistoryTests {
             from observed in IO.lift(() => {
                 Assert.False(refused);
                 Assert.Same(rename, retained);
-                Assert.Equal([last], history.CentralUndoSequence);
+                Assert.False(history.Root.IsDescendantNode(rename));
+                Assert.Same(last, history.FirstUndo);
+                Assert.Equal(("width", "height"), (left.UserName, right.UserName));
                 history.Undo();
-                Assert.Equal(("width", null), (graph[0].UserName, graph[1].UserName));
+                Assert.Equal("right", right.UserName);
+                Assert.Same(placement, history.FirstUndo);
                 history.Redo();
-                Assert.Equal(("width", "height"), (graph[0].UserName, graph[1].UserName));
+                Assert.Equal(("width", "height"), (left.UserName, right.UserName));
             })
             select unit).Bracket().OnMainThread);
 
@@ -105,32 +157,55 @@ public sealed class HistoryTests {
 
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task RestoringARecordMovesTheCursorOnceThroughACompoundEditAndRefusesAnotherDocumentsRecord()
+    public Task RestoringAcrossACompoundEditKeepsEveryActionWithItsOwnerOnBothSidesOfTheCursor()
         => RhinoHost.RunAsync((
-            from graph in RelayGraph.Of(2)
-            from other in GrasshopperHost.Inert
-            let history = graph.Document.Undo
-            from named in graph.Document.Edit(("Rename", "Pair"), DocumentEdit.Rename(graph[0], "first"), DocumentEdit.Rename(graph[1], "last"))
+            from document in GrasshopperHost.Inert
+            let left = new Relay { UserName = "first" }
+            let right = new Relay { UserName = "last" }
+            let history = document.Undo
+            from placed in document.Edit(("Build", "Pair"), DocumentEdit.Place(left, PointF.Empty), DocumentEdit.Place(right, new PointF(200, 0)))
             let pair = history.FirstUndo
-            from changed in graph.Document.Edit(("Rename", "First"), DocumentEdit.Rename(graph[0], "saved"))
+            from changed in document.Edit(("Rename", "First"), DocumentEdit.Rename(left, "saved"))
             let rename = history.FirstUndo
-            from connected in graph.Document.Edit(("Connect", "Pair"), DocumentEdit.Connect(graph[0], graph[1]))
+            from connected in document.Edit(("Connect", "Pair"), DocumentEdit.Connect(left, right))
             let connection = history.FirstUndo
-            from refused in history.Restore(other.Undo.Root).Try().Run().As()
             from reverted in history.Restore(rename)
             from actions in history.Actions
             from split in IO.lift(() => {
-                Assert.Same(other.Undo.Root, Expect.FailedReason(refused, RhinoReason.Missing).Subject);
+                Assert.Equal("first", left.UserName);
+                Assert.Empty(right.Inputs.Forwards);
                 Assert.Same(pair, history.FirstUndo);
-                Assert.Equal(("first", Seq<int>()), (graph[0].UserName, graph.Sources(1)));
                 Assert.Equal([pair, pair, rename, connection], actions.Map(static row => row.Node));
-                Assert.Equal([0, 1, 0], actions.Take(3).Map(row => graph.At(Assert.IsType<RenameAction>(row.Action).Id)));
-                Assert.IsType<ConnectAction>(actions[3].Action);
+                Assert.Equal([left.InstanceId, right.InstanceId], actions.Take(2).Map(static row => Assert.IsType<CreateObjectAction>(row.Action).InstanceId));
+                Assert.Equal(left.InstanceId, Assert.IsType<RenameAction>(actions[2].Action).Id);
+                WireData wire = Assert.IsType<ConnectAction>(actions[3].Action).Wire;
+                Assert.Equal((left.InstanceId, right.InstanceId), (wire.Source, wire.Target));
             })
             from restored in history.Restore(connection)
             from final in IO.lift(() => {
+                Assert.Equal("saved", left.UserName);
+                Assert.True(Definition.Wired(left, right));
                 Assert.Same(connection, history.FirstUndo);
-                Assert.Equal(("saved", Seq(0)), (graph[0].UserName, graph.Sources(1)));
+            })
+            select unit).Bracket().OnMainThread);
+
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task RestoringAForeignNodeReportsThatNodeAndLeavesTheRedoBranchAvailable()
+        => RhinoHost.RunAsync((
+            from document in GrasshopperHost.Inert
+            from other in GrasshopperHost.Inert
+            let relay = new Relay()
+            from placed in document.Edit(("Place", "Relay"), DocumentEdit.Place(relay, PointF.Empty))
+            from foreign in other.Edit(("Place", "Other"), DocumentEdit.Place(new Relay(), PointF.Empty))
+            let node = other.Undo.FirstUndo
+            from undone in IO.lift(document.Undo.Undo)
+            from refused in document.Undo.Restore(node).Try().Run().As()
+            from observed in IO.lift(() => {
+                Assert.Same(node, Expect.FailedReason(refused, RhinoReason.Missing).Subject);
+                Assert.Empty(document.Objects.Forwards);
+                document.Undo.Redo();
+                Assert.IsType<Relay>(document.Objects.Find(relay.InstanceId));
             })
             select unit).Bracket().OnMainThread);
 }

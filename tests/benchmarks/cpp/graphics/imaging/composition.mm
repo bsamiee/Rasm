@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <ranges>
 #include <span>
@@ -26,6 +28,10 @@ extern "C" {
 namespace bench::imaging {
 
 namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr std::array<std::int64_t, 2> stack_heights{1, 8};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -145,6 +151,37 @@ auto titled(const benchmark::State& state) -> Work {
     };
 }
 
+auto stacked(const benchmark::State& state, Blending_mode_code mode) -> Work {
+    struct Stack {
+        std::vector<Layer_parameters> pictures;
+        imaging_layers layers;
+    };
+
+    constexpr auto opacity = 0.75F;
+    constexpr auto ground = 0.2F;
+    constexpr auto light = 0.8F;
+    const auto count = static_cast<std::size_t>(state.range(2));
+    const auto stack = std::make_shared<Stack>(Stack{
+        .pictures = std::vector(count,
+            Layer_parameters{
+                .picture = {.handle = 1U},
+                .blending = {.mode = mode, .space = blending_space_code_scene_linear, .white = 1.0F, .grey = 0.18F, .luminance = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
+                .opacity = opacity,
+                .alpha = pixel_alpha_composition_mode_code_src_over,
+                .crop_middle = {0.5F, 0.5F},
+                .crop_size = {1.0F, 1.0F}
+            })
+    });
+    stack->layers = {.layers = stack->pictures.data(), .layer_count = stack->pictures.size()};
+    const auto left = (light - ground) * std::pow(1.0F - opacity, static_cast<float>(count));
+    return {
+        .plan = {imaging_layers_plan, std::shared_ptr<const imaging_layers>{stack, &stack->layers}},
+        .given = {{.role = imaging_layers_role_ground, .content = evenly(Texel::of(ground, ground, ground))}, {.role = imaging_layers_role_laid, .content = evenly(Texel::of(light, light, light))}},
+        .wanted = imaging_layers_role_picture,
+        .expected = unchanged(Texel::of(light - left, light - left, light - left))
+    };
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -152,7 +189,10 @@ auto titled(const benchmark::State& state) -> Work {
 auto register_composition() -> void {
     const auto frame = std::span{frames}.first(1U);
     register_plan("imaging/masks/selection", selected, frame);
-    register_plan("imaging/color/layers", titled, frame);
+    register_plan("imaging/color/titles", titled, frame);
+    const Parameter pictures{.name = "pictures", .values = stack_heights};
+    register_plan("imaging/color/layers/normal", std::bind_back(stacked, blending_mode_code_normal), frame, pictures);
+    register_plan("imaging/color/layers/luminosity", std::bind_back(stacked, blending_mode_code_luminosity), frame, pictures);
 }
 
 }

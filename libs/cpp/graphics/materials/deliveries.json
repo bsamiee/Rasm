@@ -12,10 +12,7 @@
                 "haze_anisotropy": [{ "fidelity": "approximated", "reason": "The core and its haze share one direction" }],
                 "haze_within": [{ "fidelity": "approximated", "reason": "The flash inside figured wood or nacre tints the body here, and no longer moves as you walk past" }],
                 "emission": [{ "fidelity": "approximated", "reason": "The picture says how the light spreads, and not how bright it is" }],
-                "height": [
-                    { "when": "covered", "fidelity": "dropped", "reason": "A set moves the surface once, to the top of the coat. The body beneath keeps its relief in its normal map" },
-                    { "fidelity": "kept" }
-                ]
+                "height": [{ "when": "covered", "fidelity": "dropped", "reason": "A set moves the surface once, to the top of the coat. The body beneath keeps its relief in its normal map" }, { "fidelity": "kept" }]
             }
         },
         "open_pbr": {
@@ -41,6 +38,7 @@
                 "haze_roughness": [{ "as": "specular_roughness", "fidelity": "kept" }],
                 "haze_anisotropy": [{ "as": "specular_roughness_anisotropy", "conversion": "surface_stretch_anisotropy", "fidelity": "kept" }],
                 "haze_within": [{ "as": "base_color", "fidelity": "approximated", "reason": "The flash inside figured wood or nacre tints the body here, and no longer moves as you walk past" }],
+                "haze_lean": [{ "fidelity": "dropped", "reason": "The flash inside the body tints it here and stays still, so its lean has nothing to turn" }],
                 "retroreflection": [{ "fidelity": "dropped", "reason": "OpenPBR 1.1 sends no light back to the lamp. Version 1.2 adds it" }],
                 "geometry_opacity": [{ "as": "geometry_opacity", "fidelity": "kept" }],
                 "transmission": [{ "as": "transmission_color", "fidelity": "kept" }],
@@ -90,6 +88,7 @@
                 "wall_roughness": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_depth": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_share": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
+                "wall_from": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "spread_slope": [{ "fidelity": "dropped", "reason": "Relief beneath a waxy surface looks as sharp here as the surface itself" }]
             }
         },
@@ -125,6 +124,7 @@
                 "haze_roughness": [{ "as": "roughness", "fidelity": "approximated", "reason": "One wider highlight stands for the sharp core and the haze around it" }],
                 "haze_anisotropy": [{ "fidelity": "dropped", "reason": "Highlights are round here, so the haze has no direction" }],
                 "haze_within": [{ "as": "diffuseColor", "fidelity": "approximated", "reason": "The flash inside figured wood or nacre tints the body here, and no longer moves as you walk past" }],
+                "haze_lean": [{ "fidelity": "dropped", "reason": "The flash inside the body tints it here and stays still, so its lean has nothing to turn" }],
                 "retroreflection": [{ "fidelity": "dropped", "reason": "Light is never sent back to the lamp here" }],
                 "geometry_opacity": [{ "as": "opacity", "fidelity": "kept" }],
                 "transmission": [{ "as": "opacity", "fidelity": "approximated", "reason": "Clear parts turn see-through, and light passes without bending or taking a color" }],
@@ -177,6 +177,7 @@
                 "wall_roughness": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_depth": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_share": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
+                "wall_from": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "spread_slope": [{ "fidelity": "dropped", "reason": "Relief beneath a waxy surface looks as sharp here as the surface itself" }]
             }
         },
@@ -215,6 +216,7 @@
                 "haze_roughness": [{ "as": "metallicRoughnessTexture", "fidelity": "approximated", "reason": "One wider highlight stands for the sharp core and the haze around it" }],
                 "haze_anisotropy": [{ "as": "anisotropyTexture", "extension": "KHR_materials_anisotropy", "fidelity": "approximated", "reason": "The core and its haze share one direction" }],
                 "haze_within": [{ "as": "baseColorTexture", "fidelity": "approximated", "reason": "The flash inside figured wood or nacre tints the body here, and no longer moves as you walk past" }],
+                "haze_lean": [{ "fidelity": "dropped", "reason": "The flash inside the body tints it here and stays still, so its lean has nothing to turn" }],
                 "retroreflection": [{ "as": "retroreflectionTexture", "extension": "KHR_materials_retroreflection", "fidelity": "kept" }],
                 "geometry_opacity": [{ "as": "baseColorTexture", "fidelity": "kept" }],
                 "transmission": [
@@ -291,6 +293,7 @@
                 "wall_roughness": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_depth": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "wall_share": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
+                "wall_from": [{ "fidelity": "dropped", "reason": "A crack, a cleft or a cut edge inside a clear body catches no light here" }],
                 "spread_slope": [{ "fidelity": "dropped", "reason": "Relief beneath a waxy surface looks as sharp here as the surface itself" }]
             }
         }

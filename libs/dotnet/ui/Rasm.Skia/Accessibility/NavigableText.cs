@@ -1,5 +1,5 @@
 using Rasm.Editing.Quantities;
-using Rasm.Skia.Input;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Text;
 using Rasm.Traversals;
 using Rasm.Typography;
@@ -28,7 +28,7 @@ public sealed class NavigableText(AccessibilityNode node, Option<TextSession> en
 
     // --- [EDITS]
 
-    public Option<InputEvent> Assign(string text) => Writable ? Some<InputEvent>(new InputEvent.Assign(node.FullPath, text)) : None;
+    public Option<InputEvent> Assign(string text) => Writable ? node.Act(text) : None;
 
     public Option<InputEvent> Insert(string text)
         => Session.Filter(_ => Writable).Map<InputEvent>(session => new InputEvent.Inserted(text) { Field = session.Field, Revision = session.Revision });
@@ -43,11 +43,8 @@ public sealed class NavigableText(AccessibilityNode node, Option<TextSession> en
             select TextSelection.ClampRange(content, selection.Anchor, selection.Focus)).IfNone((0, 0));
 
     public Option<InputEvent> Select((int Start, int End) range, Option<CaretAffinity> affinity = default)
-        => Selectable
-            ? Some<InputEvent>(new InputEvent.SelectText(node.FullPath, range.Start, range.End) {
-                Revision = Session.Map(static session => session.Revision),
-                Affinity = affinity || Selection.Map(static selection => selection.Affinity),
-            }) : None;
+        => Content.Filter(_ => Selectable).Bind(content => node.Act(new TextSelection(content)
+            .WithGraphemeRange(range.Start, range.End, affinity || Selection.Map(static selection => selection.Affinity))));
 
     // --- [RANGES]
 

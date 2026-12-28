@@ -6,18 +6,16 @@ using Grasshopper2.Data;
 using Grasshopper2.Display;
 using Grasshopper2.Doc;
 using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Files;
 using Rasm.Grasshopper.Parameters;
-using Rasm.Grasshopper.Solutions;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
-using Rhino;
-using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Widgets;
@@ -38,17 +36,6 @@ internal sealed class WidgetProbe : IDefined<ObjectDefinition> {
             static port => port with {
                 Placement = new Placement.Viewport(new ViewportWidget<WidgetState>(new WidgetDefinition<WidgetState>(static _ => Widget.Empty), TimeProvider.System)),
             }),
-    };
-}
-
-internal sealed class Lantern : IDefined<ObjectDefinition> {
-    internal static Atom<Seq<int>> Lit { get; } = Atom(Seq<int>());
-
-    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
-        new(0x6be1d0f4, 0x92a7, 0x4c3e, 0xa8, 0x5b, 0x1f, 0x70, 0xc6, 0x3d, 0x9e, 0x24),
-        static (int level) => new Previewed<int>(level, new Func<RhinoDoc, IO<Unit>>(_ => Scopes.Acquired(
-            Lit.SwapIO(held => held.Add(level)), _ => Lit.SwapIO(held => held.Filter(other => other != level)).Map(unit)).Map(unit)))) {
-        KeepsIterations = true,
     };
 }
 
@@ -82,35 +69,20 @@ public sealed class WidgetTests(Fixtures fixtures) {
             return unit;
         });
 
-    // --- [PREVIEWS]
-
     [Fact]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task AKeptPanelHoldsItsPreviewWhileItsNeighborIsReplacedAndBothLeaveWithAHiddenComponent() {
-        RhinoDoc model = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync(RhinoHost.Native(
-            from graph in Definition.With<Lantern>(Garden.TreeFromList([1, 2]))
-            let lit = HostEvent.Of(Lantern.Lit)
-            from seen in IO.lift(static () => Atom(Seq<Seq<int>>()))
-            from watched in lit.Subscribe(levels => ignore(seen.Swap(held => held.Add(levels))))
-            from activated in IO.lift(() => {
-                graph.Document.Display.Enabled = true;
-                graph.Document.Display.DrawMeshes = true;
-                graph.Document.State = DocumentState.Active;
-            })
-            from first in RhinoHost.Observed(lit.Choose(static levels => Conversions.Present(levels == Seq(1, 2), unit)),
-                DocumentSolutions.Solve(graph.Document, model, SolutionMode.Headless).Map(unit))
-            from second in RhinoHost.Observed(lit.Choose(static levels => Conversions.Present(levels == Seq(1, 3), unit)),
-                IO.lift(() => graph.Component.Parameters.Input(0).PersistentDataWeak = Garden.TreeFromList([1, 3]))
-                    >> DocumentSolutions.Solve(graph.Document, model, SolutionMode.Headless).Map(unit))
-            from hidden in RhinoHost.Observed(lit.Choose(static levels => Conversions.Present(levels.IsEmpty, unit)),
-                IO.lift(() => graph.Component.Display = ObjectDisplay.Hidden).Map(unit))
+    public Task WireframeAndBoundingBoxStylesDropWidgetFacesWhileOtherStylesFollowTheDocument()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<WidgetProbe>(Garden.TreeFromList([2]), Garden.TreeFromList<WidgetState>([new(2)]))
             from observed in IO.lift(() => {
-                Assert.Equal<Seq<int>>([[1], [1, 2], [1, 2, 3], [1, 3]], seen.Value.Take(4));
-                Assert.Empty(model.Objects.GetObjectList(ObjectType.AnyObject));
-            })
-            select unit));
-    }
+                graph.Document.Display.DrawMeshes = true;
+                Assert.All(Enum.GetValues<ObjectDisplayStyle>(), style => {
+                    graph.Component.DisplayStyle = style;
+                    WidgetPreview preview = WidgetPreview.Of(graph.Component, graph.Document.Display, DisplayRules.Empty);
+                    Assert.Equal(style is not (ObjectDisplayStyle.Wireframe or ObjectDisplayStyle.BoundingBox or ObjectDisplayStyle.BoundingBoxCorners), preview.Meshes);
+                    Assert.Equal((graph.Document.Display.DrawWires, style), (preview.Wires, preview.Style));
+                });
+            }).OnMainThread
+            select unit).Bracket());
 
     // --- [ASSIGNMENTS]
 
@@ -139,6 +111,22 @@ public sealed class WidgetTests(Fixtures fixtures) {
             })
             select unit).Bracket());
 
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public Task UndoingALinkAssignmentRestoresEachStoredValueAndRedoReappliesTheOverride()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<WidgetProbe>(Garden.TreeFromList([2]), Garden.TreeFromList<WidgetState>([new(2), new(7)]))
+            let link = Assert.Single(Assert.IsType<ModularComponent>(graph.Component, exactMatch: false).ModularInputs.OptionalParameters)
+            from shown in graph.Document.Edit(("Show", link.Nomen.Name), DocumentEdit.ShowParameter(graph.Component, link, shown: true))
+            from assigned in graph.Document.Edit(("Set", link.Nomen.Name), DocumentEdit.SetData(link, Garden.TreeFromList([17d])))
+            from overridden in Definition.Solved<double>(graph)
+            from undone in graph.Document.Undo()
+            from original in Definition.Solved<double>(graph)
+            from redone in graph.Document.Redo()
+            from again in Definition.Solved<double>(graph)
+            from observed in IO.lift(() => Assert.Equal((Seq(34d, 14d), Seq(4d, 14d), Seq(34d, 14d)), (overridden, original, again)))
+            select unit).Bracket());
+
     // --- [POSES]
 
     [Fact]
@@ -147,22 +135,34 @@ public sealed class WidgetTests(Fixtures fixtures) {
             new Knob(new("Shape", "Value", "{8;3}", 2, 0), "Height", 2.5d, None),
             new Knob(new("Shape", "Value", "{8;3}", 1, 1), "Width", 7d, None),
         ], static knob => knob.Value);
-        WidgetPose restored = new(((GrasshopperIO.IReader)GrasshopperIO.DataBase.Node.Create(nameof(WidgetPose), pose)).FindReader(nameof(WidgetPose)));
+        WidgetPose restored = new(Assert.IsType<GrasshopperIO.IReader>(
+            ((GrasshopperIO.IReader)GrasshopperIO.DataBase.Node.Create(nameof(WidgetPose), pose)).FindReader(nameof(WidgetPose)), exactMatch: false));
         Assert.Equal(pose, restored);
         Assert.Equal(Some(7d), restored.Values.Find(new KnobAt("Shape", "Value", "{8;3}", 1, 1)));
     }
 
-    public static TheoryData<Scale, double, double, double> Midpoints
-        => new() {
-            { Scale.Free, 350d, 10d, 180d },
-            { Scale.Free with { Curve = new ScaleCurve.Periodic(360d) }, 350d, 10d, 0d },
-            { Scale.Free with { Curve = new ScaleCurve.Periodic(360d) }, 0d, 360d, 180d },
-            { Scale.Free with { Curve = new ScaleCurve.Log() }, 1d, 100d, 10d },
-            { Scale.Count, 0d, 3d, 2d },
-        };
+    [Fact]
+    public void PeriodicPosesTurnTheShortWayAndKeepWholeTurns() {
+        Scale turn = Scale.Free with { Curve = new ScaleCurve.Periodic(360d) };
+        Assert.Equal(20d, PoseFrame.Delta(turn, 350d, 10d));
+        Assert.Equal(360d, PoseFrame.Delta(turn, 0d, 360d));
+        Assert.Equal(-340d, PoseFrame.Delta(Scale.Free, 350d, 10d));
+        Assert.Equal(0d, PoseFrame.Measured(turn, 350d, 10d, 0.5d));
+        Assert.Equal([0d, 0.5d, 1d, 1d, 0d], Seq(PoseFrame.At(0L, 5L), PoseFrame.At(2L, 5L), PoseFrame.At(4L, 5L), PoseFrame.At(9L, 5L), PoseFrame.At(3L, 1L)));
+    }
 
-    [Theory]
-    [MemberData(nameof(Midpoints), DisableDiscoveryEnumeration = true)]
-    public void HalfwayBetweenTwoPosesFollowsTheScaleAndTurnsAPeriodTheShortWay(Scale scale, double start, double end, double middle)
-        => Assert.Equal(middle, PoseFrame.Measured(scale, start, end, 0.5d), precision: 9);
+    [Fact]
+    public void MeasuredPosesBlendAlongTheScaleCurveAndSettleOnItsStep() {
+        Assert.Equal(10d, PoseFrame.Measured(Scale.Free with { Curve = new ScaleCurve.Log() }, 1d, 100d, 0.5d), 9);
+        Assert.Equal(1.5d, PoseFrame.Measured(Scale.Free, 0d, 3d, 0.5d));
+        Assert.Equal(2d, PoseFrame.Measured(Scale.Count, 0d, 3d, 0.5d));
+    }
+
+    [Fact]
+    public void EasedPoseProgressKeepsExactEndsAndShapesTheInterior() {
+        ViewportWidget<WidgetState> eased = new(new WidgetDefinition<WidgetState>(static _ => Widget.Empty), TimeProvider.System) { Easing = Easing.EaseIn };
+        Assert.Equal([0d, 0.3d, 1d], Seq(0d, 0.3d, 1d).Map((eased with { Easing = Easing.Linear }).Eased));
+        Assert.Equal([0d, 1d], Seq(0d, 1d).Map(eased.Eased));
+        Assert.True(eased.Eased(0.5d) < 0.5d);
+    }
 }

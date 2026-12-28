@@ -9,7 +9,11 @@ auto bench::register_benchmarks() -> void {
     imaging::register_analysis();
     imaging::register_camera();
     imaging::register_composition();
+    imaging::register_film();
     imaging::register_filters();
+    imaging::register_painting();
+    imaging::register_patterns();
     imaging::register_print();
+    imaging::register_video();
     imaging::register_warping();
 }

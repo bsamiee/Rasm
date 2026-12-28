@@ -1,5 +1,6 @@
 public import CoreGraphics
 public import EffectsLayout
+public import Foundation
 internal import MemberwiseInit
 public import Rendering
 public import ShadingLayout
@@ -10,6 +11,7 @@ internal import simd
 
 @MemberwiseInit(.public) public struct LayerMaterial: Equatable, Sendable {
     public var surface: metal_surface_properties
+    public var tile: Data = Data()
     public var color: EffectColor? = nil
     public var colorShare: Float = 1
     public var glints: SIMD2<Float> = .zero
@@ -87,39 +89,77 @@ extension LayerMaterial {
     }
 
     public func coated(_ color: SIMD3<Float> = .one, share: Float = 1, roughness: Float = 0, index: Float = 1.5) -> Self {
-        var coated = self
-        coated.surface.coat = SIMD4(simd_clamp(color, .zero, .one), min(max(share, 0), 1))
-        (coated.surface.coat_roughness, coated.surface.coat_ior) = (min(max(roughness, 0), 1), max(index, 1))
-        return coated
+        let coat = SIMD4(simd_clamp(color, .zero, .one), min(max(share, 0), 1))
+        return changing(\.coat) { lane, _ in coat[lane] }.changing(\.coat_roughness) { _, _ in min(max(roughness, 0), 1) }.changing(\.coat_ior) { _, _ in max(index, 1) }
     }
 
     public func filmed(_ micrometers: Float, share: Float = 1, index: Float = 1.333) -> Self {
-        var filmed = self
-        (filmed.surface.film_weight, filmed.surface.film_thickness, filmed.surface.film_ior) = (min(max(share, 0), 1), max(micrometers, 0), max(index, 1))
-        return filmed
+        changing(\.film_weight) { _, _ in min(max(share, 0), 1) }.changing(\.film_thickness) { _, _ in max(micrometers, 0) }.changing(\.film_ior) { _, _ in max(index, 1) }
     }
 
     public func brushed(_ share: Float, turned angle: Angle = .zero) -> Self {
-        var brushed = self
         let narrowing = (1 - min(max(share, 0), 1)) * (1 - min(max(share, 0), 1))
-        brushed.surface.anisotropy = (1 - narrowing) / (1 + narrowing) * Angle(radians: 2 * angle.radians).direction
-        return brushed
+        let moment = (1 - narrowing) / (1 + narrowing) * Angle(radians: 2 * angle.radians).direction
+        return changing(\.anisotropy) { lane, _ in moment[lane] }
+    }
+
+    private func changing<Value>(_ property: KeyPath<metal_surface_properties, Value>, _ change: (_ lane: Int, _ held: Float) -> Float) -> Self {
+        let stride = MemoryLayout<Float>.stride
+        let first = (MemoryLayout<metal_surface_properties>.offset(of: property) ?? 0) / stride
+        let lanes = first..<(first + MemoryLayout<Value>.size / stride)
+        var changed = self
+        withUnsafeMutableBytes(of: &changed.surface) { bytes in
+            lanes.forEach { lane in unsafe bytes.storeBytes(of: change(lane - first, bytes.load(fromByteOffset: lane * stride, as: Float.self)), toByteOffset: lane * stride, as: Float.self) }
+        }
+        changed.tile.change(lanes) { lane, held in change(lane - first, held) }
+        return changed
     }
 }
 
 // --- [RECORDS]
 
 extension LayerMaterial {
-    internal func record(in context: EffectContext) -> metal_surface_properties {
+    internal func drawn(in context: EffectContext, frosted: Float) -> Self {
         let paint = color?.sRGB(in: context) ?? .zero
-        let painted = { (held: SIMD4<Float>) in SIMD4(simd_mix(held.lowHalf3, SIMD3(paint.x, paint.y, paint.z), SIMD3(repeating: min(max(paint.w * colorShare, 0), 1))), held.w) }
-        var record = surface
-        (record.base, record.conductor, record.transmission) = (painted(surface.base), painted(surface.conductor), painted(surface.transmission))
-        return record
+        let share = min(max(paint.w * colorShare, 0), 1)
+        let painted = { (lane: Int, held: Float) in lane < 3 ? held + (paint[lane] - held) * share : held }
+        var whole = self
+        whole.tile = refusal == nil ? tile : Data(count: MemoryLayout<metal_surface_tile>.size)
+        let colored = share > 0 ? whole.changing(\.base, painted).changing(\.conductor, painted).changing(\.transmission, painted) : whole
+        return frosted > 0 ? colored.changing(\.roughness) { _, held in max(held, frosted) } : colored
     }
+
+    internal var refusal: RenderingError? { tile.isEmpty || tile.grid != nil ? nil : .refused(.init(.malformed, at: "tile", stating: "The cells of a material do not fill the tile their record states")) }
+
+    internal var steepest: Float { tile.grid?.steepest ?? 0 }
 }
 
-extension SIMD4<Float> { fileprivate var lowHalf3: SIMD3<Float> { SIMD3(x, y, z) } }
+extension Data {
+    fileprivate var grid: metal_surface_tile? {
+        let size = MemoryLayout<metal_surface_tile>.size
+        let held: metal_surface_tile? = count < size ? nil : withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: metal_surface_tile.self) }
+        return held.flatMap { held in
+            let lane = Double(MemoryLayout<UInt32>.size) + Double(MemoryLayout<Float16>.size) * Double(held.columns) * Double(held.rows)
+            let isWhole = min(held.columns, held.rows, held.lanes) > 0 && held.lanes <= metal_surface_tile_lanes && min(held.extent.x, held.extent.y) > 0
+            return isWhole && Double(size) + Double(held.lanes) * lane == Double(count) ? held : nil
+        }
+    }
+
+    fileprivate mutating func change(_ places: Range<Int>, _ change: (_ place: Int, _ held: Float) -> Float) {
+        let (size, stride) = (MemoryLayout<metal_surface_tile>.size, MemoryLayout<Float16>.stride)
+        let lanes = grid.map { held in Int(held.lanes) } ?? 0
+        let numbers = withUnsafeBytes { bytes in (0..<lanes).map { lane in unsafe Int(bytes.loadUnaligned(fromByteOffset: size + lane * MemoryLayout<UInt32>.stride, as: UInt32.self)) } }
+        let varying = numbers.enumerated().filter { _, place in places.contains(place) }
+        let first = size + lanes * MemoryLayout<UInt32>.stride
+        varying.forEach { lane, place in
+            withUnsafeMutableBytes { bytes in
+                Swift.stride(from: first + lane * stride, to: bytes.count, by: lanes * stride).forEach { offset in
+                    unsafe bytes.storeBytes(of: Float16(change(place, Float(bytes.loadUnaligned(fromByteOffset: offset, as: Float16.self)))), toByteOffset: offset, as: Float16.self)
+                }
+            }
+        }
+    }
+}
 
 extension metal_refractive_index {
     internal func index(at wavelength: Float) -> Float {
@@ -135,4 +175,4 @@ extension metal_refractive_index {
     }
 }
 
-extension metal_surface_properties: NativeRecord {}
+extension metal_surface_properties: NativeRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {}

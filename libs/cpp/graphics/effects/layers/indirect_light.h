@@ -30,8 +30,8 @@ typedef struct SUBJECT(light) effect_indirect_light {
     float surface PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that takes the color of what it falls on. 0 for dust in the air, 1 for paint");
     float spill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that shows where the picture is clear");
     float elevation PARAMETER(parameter_unit_radian, 0.01F, 1.57079633F, "Angle above the picture at which light meets its relief") USUAL(0.2F, 1.2F);
-    shading_color_encoding source MEANING("How the picture is stored");
-    shading_color_encoding destination MEANING("How the result is stored");
+    shading_color_encoding source SUPPLIED("How the picture is stored");
+    shading_color_encoding destination SUPPLIED("How the result is stored");
     uint32_t spacing PARAMETER(parameter_unit_pixel, 1, 64, "Pixels between the places light is gathered at") USUAL(1, 4);
     float interval PARAMETER(
         parameter_unit_pixel, 0.0F, __FLT_MAX__, "Longest first piece of a ray. A source narrower than twice this can fall between two rays and flicker as it moves. 0 for the spacing")
@@ -67,20 +67,6 @@ typedef struct effect_indirect_light_level {
 static_assert(sizeof(effect_indirect_light) == 92U && alignof(effect_indirect_light) == 4U);
 static_assert(__builtin_offsetof(effect_indirect_light, tint) == 24U && __builtin_offsetof(effect_indirect_light, source) == 64U && __builtin_offsetof(effect_indirect_light, rays) == 84U);
 static_assert(sizeof(effect_indirect_light_level) == 20U && alignof(effect_indirect_light_level) == 4U);
-
-// --- [PRESETS]
-
-PRESET effect_indirect_light effect_indirect_light_glow = {
-    .threshold = 0.55F, .knee = 0.25F, .shade = 1.0F, .reach = 256.0F, .falloff = 0.01F, .tint = {1.0F, 1.0F, 1.0F}, .spill = 1.0F, .elevation = 0.6F, .spacing = 2U, .rays = 16U, .steps = 16U
-};
-
-PRESET effect_indirect_light effect_indirect_light_neon = {
-    .threshold = 0.8F, .knee = 0.2F, .shade = 1.0F, .reach = INFINITY, .falloff = 0.001F, .tint = {1.0F, 1.0F, 1.0F}, .surface = 1.0F, .elevation = 0.35F, .spacing = 1U, .rays = 32U, .steps = 32U
-};
-
-PRESET effect_indirect_light effect_indirect_light_bounce = {
-    .shade = 1.0F, .opacity = 1.0F, .reach = 28.0F, .falloff = 0.04F, .tint = {0.35F, 0.35F, 0.35F}, .occlusion = 0.45F, .surface = 1.0F, .elevation = 0.6F, .spacing = 2U, .rays = 8U, .steps = 4U
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

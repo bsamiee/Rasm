@@ -41,30 +41,36 @@ private actor ClipWriter {
     }
 
     nonisolated let pool: CVMutablePixelBuffer.Pool
+    private let light: ClipEncoding.Light
     private let writer: AVAssetWriter
     private let pictures: Pictures
     private let track: Track?
+    private var levels: ClipEncoding.Levels?
     private var failure: RenderingError?
 
     init(
-        _ encoding: ClipEncoding, as container: AVFileType, to file: URL, laid layout: ClipEncoding.Layout, over timeline: ImageTimeline, in contract: PixelContract, sounds: [ClipSound]
+        _ encoding: ClipEncoding, as container: AVFileType, to file: URL, laid layout: ClipEncoding.Layout, over timeline: ImageTimeline, sounds: [ClipSound]
     ) async throws(RenderingError) {
-        let settings = try encoding.pictureSettings(of: layout, over: timeline, in: contract)
-        let mixed = try await ClipSound.mixed(sounds, over: timeline)
-        let heard = mixed.map { mixed in encoding.sound.settings(mixed.format) }
+        let settings = try encoding.pictureSettings(of: layout, over: timeline)
+        let mix = try await ClipSound.mix(sounds, over: timeline, in: file.deletingLastPathComponent())
+        let heard = mix.map { mix in encoding.sound.settings(mix.format) }
+        let played: (reader: AVAssetReader, output: AVAssetReaderAudioMixOutput)? =
+            switch mix {
+            case let mix?: try await mix.reader(until: timeline.shown(timeline.count))
+            case nil: nil
+            }
         let writer = try RenderingError.bridging(as: RenderingError.unwritten) { try AVAssetWriter(outputURL: file, fileType: container) }
         try Self.require(writer.canApply(outputSettings: settings, forMediaType: .video), "codec", "A \(file.pathExtension) file holds no \(encoding.codec) with these settings")
         try Self.require(heard.map { heard in writer.canApply(outputSettings: heard, forMediaType: .audio) } ?? true, "sound", "A \(file.pathExtension) file holds no sound with these settings")
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
-        (input.mediaTimeScale, writer.movieTimeScale) = (timeline.interval.timescale, timeline.interval.timescale)
+        (input.mediaTimeScale, writer.movieTimeScale) = (ImageTimeline.ticksPerSecond, ImageTimeline.ticksPerSecond)
         let pictures: Pictures =
             encoding.stereo == nil
             ? .single(writer.inputPixelBufferReceiver(for: input, pixelBufferAttributes: layout.buffers))
             : .eyes(writer.inputTaggedPixelBufferGroupReceiver(for: input, pixelBufferAttributes: layout.buffers))
         track = try RenderingError.bridging(as: RenderingError.unwritten) {
-            let track = mixed.map { mixed in
-                Track(
-                    reader: mixed.reader, samples: mixed.reader.outputProvider(for: mixed.output), receiver: writer.inputReceiver(for: AVAssetWriterInput(mediaType: .audio, outputSettings: heard)))
+            let track = played.map { reader, output in
+                Track(reader: reader, samples: reader.outputProvider(for: output), receiver: writer.inputReceiver(for: AVAssetWriterInput(mediaType: .audio, outputSettings: heard)))
             }
             try track?.reader.start()
             try writer.start()
@@ -75,7 +81,7 @@ private actor ClipWriter {
         case let pool?: self.pool = pool
         case nil: throw .unwritten(writer.error as NSError?)
         }
-        (self.writer, self.pictures) = (writer, pictures)
+        (self.writer, self.pictures, light) = (writer, pictures, layout.light)
     }
 
     private static func require(_ holds: Bool, _ control: String, _ text: @autoclosure () -> String) throws(RenderingError) {
@@ -87,7 +93,9 @@ private actor ClipWriter {
 
     // --- [SAMPLES]
 
-    func append(_ buffers: [CVReadOnlyPixelBuffer], at time: CMTime) async throws(RenderingError) {
+    func append(_ shown: [(pixels: CVReadOnlyPixelBuffer, levels: ClipEncoding.Levels?)], at time: CMTime) async throws(RenderingError) {
+        let buffers = shown.map(\.pixels)
+        levels = shown.compactMap(\.levels).reduce(levels) { brightest, levels in levels.joined(with: brightest) }
         try await answering {
             switch pictures {
             case .single(let receiver): try await buffers.async.forEach { buffer async throws(any Error) in try await receiver.append(buffer, with: time) }
@@ -135,9 +143,33 @@ private actor ClipWriter {
         writer.endSession(atSourceTime: end)
         await writer.finishWriting()
         switch writer.status {
-        case .completed: ()
+        case .completed: try await describeLight()
         default: throw .unwritten(writer.error as NSError?)
         }
+    }
+
+    private func describeLight() async throws(RenderingError) {
+        let measured = light.isMeasured ? light.described(by: levels) : [:]
+        try await RenderingError.bridging(as: RenderingError.unwritten) {
+            switch measured.isEmpty {
+            case true: ()
+            case false:
+                let movie = try AVMutableMovie(url: writer.outputURL, options: nil, error: ())
+                try await movie.loadTracks(withMediaType: .video).async.forEach { track async throws(any Error) in
+                    try await track.load(.formatDescriptions).forEach { description throws(any Error) in track.replaceFormatDescription(description, with: try description.stating(measured)) }
+                }
+                try movie.writeHeader(to: writer.outputURL, fileType: writer.outputFileType, options: .addMovieHeaderToDestination)
+            }
+        }
+    }
+}
+
+extension CMFormatDescription {
+    fileprivate func stating(_ facts: [Extensions.Key: Data]) throws(any Error) -> CMFormatDescription {
+        var stated = extensions
+        [.verbatimSampleDescription, .verbatimISOSampleEntry].forEach { (key: Extensions.Key) in stated[key] = nil }
+        facts.forEach { key, value in stated[key] = .data(value as CFData) }
+        return try CMFormatDescription(videoCodecType: mediaSubType, width: Int(dimensions.width), height: Int(dimensions.height), extensions: stated)
     }
 }
 
@@ -151,12 +183,12 @@ private struct Lane: Sendable {
 
 extension ImagingQueue {
     public func export(
-        to url: URL, as encoding: ClipEncoding = ClipEncoding(), over timeline: ImageTimeline, width: Int, height: Int, sounds: [ClipSound] = [], within memory: PixelBudget = .memory,
-        pace: scheduling_pace = scheduling_pace_shared, progress: (@Sendable (Double) async -> Void)? = nil, draw: (ImageFrame) async throws(RenderingError) -> GPUSubmission?
+        to url: URL, as encoding: ClipEncoding = ClipEncoding(), over timeline: ImageTimeline, width: Int, height: Int, sounds: [ClipSound] = [], headroom: Float = 1,
+        within memory: PixelBudget = .memory, pace: scheduling_pace = scheduling_pace_shared, progress: (@Sendable (Double) async -> Void)? = nil, draw: (ImageFrame) async throws(RenderingError) -> GPUSubmission?
     ) async throws(RenderingError) {
         try timeline.requireFrames()
         let container = try encoding.container(of: url)
-        let layout = try encoding.layout(width: width, height: height, in: colorContract)
+        let layout = try encoding.layout(width: width, height: height, in: colorContract.covering(headroom: headroom))
         let eyes: [ImageFrame.Eye?] = encoding.stereo == nil ? [nil] : ImageFrame.Eye.allCases
         let bytes = MemoryLayout<SIMD4<Float16>>.stride * eyes.count
         try memory.admit(width: width, height: height, bytesPerPixel: bytes)
@@ -166,7 +198,7 @@ extension ImagingQueue {
         _ = try await deliver(to: url.deletingLastPathComponent()) { staging async throws(RenderingError) in
             let file = staging.appending(component: url.lastPathComponent)
             let textures = try (0..<depth).map { _ throws(RenderingError) in try eyes.map { _ throws(RenderingError) in try makeTexture(width: width, height: height) } }
-            let writer = try await ClipWriter(encoding, as: container, to: file, laid: layout, over: timeline, in: colorContract, sounds: sounds)
+            let writer = try await ClipWriter(encoding, as: container, to: file, laid: layout, over: timeline, sounds: sounds)
             async let played: Void = writer.play()
             let written = await Result { () async throws(RenderingError) in
                 try await write(timeline, into: textures, to: writer, laid: layout, progress: progress) { lane async throws(RenderingError) in
@@ -216,7 +248,9 @@ extension ImagingQueue {
         try RenderingError.checkCancellation()
     }
 
-    private func pixels(of texture: any MTLTexture, as layout: ClipEncoding.Layout, from pool: CVMutablePixelBuffer.Pool) async throws(RenderingError) -> CVReadOnlyPixelBuffer {
+    private func pixels(
+        of texture: any MTLTexture, as layout: ClipEncoding.Layout, from pool: CVMutablePixelBuffer.Pool
+    ) async throws(RenderingError) -> (pixels: CVReadOnlyPixelBuffer, levels: ClipEncoding.Levels?) {
         let picture = try picture(rendered: texture).image()
         let mapped = try layout.highlights.map { mapping throws(RenderingError) in try colorContract.mapHighlights(picture, using: mapping) } ?? picture
         let image = try mapped.fitted(longestSide: layout.longestSide).image
@@ -226,17 +260,18 @@ extension ImagingQueue {
             case .straight: .unpremultiplied
             case .opaque: .none
             }
-        return try await ImagingContextCache.renders.run(on: .global(qos: .userInitiated)) { [ciContext] () throws(RenderingError) -> CVReadOnlyPixelBuffer in
+        return try await ImagingContextCache.renders.run(on: .global(qos: .userInitiated)) { [ciContext] () throws(RenderingError) -> (pixels: CVReadOnlyPixelBuffer, levels: ClipEncoding.Levels?) in
             try RenderingError.bridging(as: RenderingError.renderFailed) {
                 var buffer = try pool.makeMutablePixelBuffer()
                 buffer.attachments.update(from: layout.tags)
-                try buffer.withUnsafeBuffer { pixels in
+                let levels = try buffer.withUnsafeBuffer { pixels -> ClipEncoding.Levels? in
                     let destination = CIRenderDestination(pixelBuffer: pixels)
                     (destination.isFlipped, destination.colorSpace, destination.alphaMode, destination.isDithered) = (true, layout.space, alpha, layout.isDithered)
                     let bounds = CGRect(x: 0, y: 0, width: layout.width, height: layout.height)
                     _ = try ciContext.startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted()
+                    return layout.light.isMeasured ? ciContext.calculateHDRStats(for: CIImage(cvPixelBuffer: pixels)).map(ClipEncoding.Levels.init(of:)) : nil
                 }
-                return CVReadOnlyPixelBuffer(buffer)
+                return (CVReadOnlyPixelBuffer(buffer), levels)
             }
         }
     }

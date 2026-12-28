@@ -38,7 +38,7 @@ targets.wheel.sources      = { "." = "rasm/solvers" }
 configuration = "xcode"
 exports       = ["simulation_"]
 headers       = ["graphics/simulation", "graphics/effects", "graphics/shading"]
-platform      = "darwin-arm64"
+platforms     = ["darwin-arm64"]
 projects      = ["rasm-simulation"]
 
 [tool.uv]

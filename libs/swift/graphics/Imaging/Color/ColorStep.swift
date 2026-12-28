@@ -37,9 +37,7 @@ public struct ColorTable: Equatable, Sendable {
         let count = bytes.count / MemoryLayout<SIMD4<Float>>.stride
         self.init(
             width: width,
-            texels: unsafe Array(unsafeUninitializedCapacity: count) { texels, held in
-                held = unsafe bytes.copyBytes(to: UnsafeMutableRawBufferPointer(texels)) / MemoryLayout<SIMD4<Float>>.stride
-            })
+            texels: unsafe Array(unsafeUninitializedCapacity: count) { texels, held in held = unsafe bytes.copyBytes(to: UnsafeMutableRawBufferPointer(texels)) / MemoryLayout<SIMD4<Float>>.stride })
     }
 
     fileprivate init(knots curves: [[SIMD3<Float>]], periods: [Float?]) {
@@ -52,7 +50,7 @@ public struct ColorTable: Equatable, Sendable {
 
     package var bytes: Data {
         let stride = MemoryLayout<Step_table>.stride + texels.count * MemoryLayout<SIMD4<Float>>.stride
-        return Data(of: [Step_table(stride: UInt32(stride), width: UInt32(width), height: UInt32(width == 0 ? 0 : texels.count / width), reserved: 0)]) + Data(of: texels)
+        return RecordRows([Step_table(stride: UInt32(stride), width: UInt32(width), height: UInt32(width == 0 ? 0 : texels.count / width), reserved: 0)]).bytes + RecordRows(texels).bytes
     }
 }
 
@@ -75,7 +73,7 @@ public struct ColorStep: Equatable, Sendable {
     private init(_ code: imaging_color_step_code, in space: imaging_working_space = .light, _ body: AuthoredRecord) { (self.code, self.space, self.body) = (code, space, body) }
 
     public init<Record: ColorStepRecord & BitwiseCopyable>(_ record: Record, in space: imaging_working_space = .light, tables: [ColorTable] = [], _ members: [FieldMember<Record>] = []) {
-        self.init(Record.code, in: space, AuthoredRecord(record, members).followed(by: tables.reduce(into: Data()) { bytes, table in bytes += table.bytes }))
+        self.init(Record.code, in: space, AuthoredRecord(record, members).followed(by: RecordRows(bytes: tables.reduce(into: Data()) { bytes, table in bytes += table.bytes })))
     }
 
     public func share(_ share: Float) -> Self {
@@ -117,8 +115,8 @@ extension ColorStep {
         let power = simd_max(gamma, SIMD3(repeating: .leastNormalMagnitude))
         let scale = SIMD3<Float>((0..<3).map { index in pow(max(gain[index], 0), 1 / power[index]) })
         let record = Primary_parameters(
-            offset: .init(.zero), anchor: 0, scale: .init(scale), black: 0, white: 1, power: .init(power), luminance: .luminance, saturation: saturation, vibrance: vibrance,
-            clamp_black: -.infinity, clamp_white: .infinity, lift: .init(lift), preserve_hue: preserveHue)
+            offset: .init(.zero), anchor: 0, scale: .init(scale), black: 0, white: 1, power: .init(power), luminance: .luminance, saturation: saturation, vibrance: vibrance, clamp_black: -.infinity,
+            clamp_white: .infinity, lift: .init(lift), preserve_hue: preserveHue)
         return Self(record, members)
     }
 
@@ -130,8 +128,7 @@ extension ColorStep {
         slope: SIMD3<Float> = .one, offset: SIMD3<Float> = .zero, power: SIMD3<Float> = .one, saturation: Float = 1, clamped: Bool = false, in space: imaging_working_space = .logarithm,
         _ members: FieldMember<Cdl_parameters>...
     ) -> Self {
-        let record = Cdl_parameters(
-            forward: 1, clamps: clamped ? 1 : 0, slope: .init(slope), offset: .init(offset), power: .init(power), saturation: saturation, luma: .luminance)
+        let record = Cdl_parameters(forward: 1, clamps: clamped ? 1 : 0, slope: .init(slope), offset: .init(offset), power: .init(power), saturation: saturation, luma: .luminance)
         return Self(record, in: space, members)
     }
 
@@ -194,14 +191,11 @@ extension ColorStep {
     public static func cube(
         _ cube: ColorCube, keepingTone tone: Float = 0, color: Float = 0, extended: Bool = true, in space: imaging_working_space = .display, _ members: FieldMember<Cube_parameters>...
     ) -> Self {
-        let record = Cube_parameters(
-            size: cube.size, minimum: cube.minimum, maximum: cube.maximum, interpolation: cube.interpolation, keptTone: tone, keptColor: color, isExtended: extended)
+        let record = Cube_parameters(size: cube.size, minimum: cube.minimum, maximum: cube.maximum, interpolation: cube.interpolation, keptTone: tone, keptColor: color, isExtended: extended)
         return Self(record, in: space, tables: [cube.table], members)
     }
 
-    public static func gradient(
-        _ gradient: ColorGradient, lightness: ClosedRange<Float> = 0...1, offset: Float = 0, samples: Int = 256, _ members: FieldMember<Ramp_parameters>...
-    ) -> Self {
+    public static func gradient(_ gradient: ColorGradient, lightness: ClosedRange<Float> = 0...1, offset: Float = 0, samples: Int = 256, _ members: FieldMember<Ramp_parameters>...) -> Self {
         let count = min(max(samples, 2), 4096)
         let sampled = (0..<count).compactMap { index in gradient.color(at: Double(index) / Double(count - 1))?.linearRGBA(.sRGB) }
         let colors = sampled.isEmpty ? [.zero] : sampled
@@ -228,29 +222,27 @@ extension ColorStep {
         return Self(Affine_parameters(simd_double3x3(rows: [red, green, blue].map { row in SIMD3<Double>(row + correction) }), offset: black))
     }
 
-    public static func whiteBalance(neutral: PerceptualColor) -> Self {
-        Self(Affine_parameters(Gamut.sRGB.fromXYZ * neutral.adaptation() * Gamut.sRGB.toXYZ))
-    }
+    public static func whiteBalance(neutral: PerceptualColor) -> Self { Self(Affine_parameters(Gamut.sRGB.fromXYZ * neutral.adaptation() * Gamut.sRGB.toXYZ)) }
 
     public static func selective(
         turns: Float = 0, chroma: Float = 1, density: Float = 0, stops: Float = 0, tint: PerceptualColor = .clear, within field: Field? = nil, in hue: Imaging_hue_space = .imaging_hue_space_perceived,
         showing view: Imaging_selective_view = .imaging_selective_view_graded, style: Grading_style_parameters = .linear, _ members: FieldMember<Imaging_selective_grade>...
     ) -> Self {
         let record = Imaging_selective_grade(
-            tint: tint.linearRGBA(.sRGB), turn: turns, chroma: chroma, density: density, stops: stops, space: hue, shown: view, fields: 0, canvas: .pixels,
-            light: .init(rgb: .luminance), style: style, outside: 0)
+            tint: tint.linearRGBA(.sRGB), turn: turns, chroma: chroma, density: density, stops: stops, space: hue, shown: view, fields: 0, canvas: .pixels, light: .init(rgb: .luminance), style: style,
+            outside: 0)
         return Self(record, members + (field.map { field in [.varying(\.outside, following: Following(field.inverted))] } ?? []))
     }
 
     public static func inks(
-        _ hues: [Float: Ink_change] = [:], whites: Ink_change = .init(), neutrals: Ink_change = .init(), blacks: Ink_change = .init(), reach: Float = 3, relative: Float = 0,
-        monochrome: Float = 0, response: SIMD3<Float> = Gamut.sRGB.luminanceWeights, _ members: FieldMember<Selective_color_parameters>...
+        _ hues: [Float: Ink_change] = [:], whites: Ink_change = .init(), neutrals: Ink_change = .init(), blacks: Ink_change = .init(), reach: Float = 3, relative: Float = 0, monochrome: Float = 0,
+        response: SIMD3<Float> = Gamut.sRGB.luminanceWeights, _ members: FieldMember<Selective_color_parameters>...
     ) -> Self {
         let ordered = hues.sorted { left, right in left.key < right.key }
         let families = ColorTable([ordered.map { hue in SIMD4(hue.value.ink.x, hue.value.ink.y, hue.value.ink.z, hue.value.black) }, ordered.map { hue in SIMD4(hue.key, 0, 0, 0) }])
         let record = Selective_color_parameters(
-            families: .init(), count: UInt32(ordered.count), whites: whites, neutrals: neutrals, blacks: blacks, luminance: .luminance, middle: 0.18, reach: reach,
-            response: .init(response), monochrome: monochrome, relative: relative, reserved: 0)
+            families: .init(), count: UInt32(ordered.count), whites: whites, neutrals: neutrals, blacks: blacks, luminance: .luminance, middle: 0.18, reach: reach, response: .init(response),
+            monochrome: monochrome, relative: relative, reserved: 0)
         return Self(record, tables: [families], members)
     }
 
@@ -258,7 +250,7 @@ extension ColorStep {
         let (moving, held) = moves.partitioned { move in identical(move.from, move.to) }
         let room = max(Int(Imaging_color_moves_limit.imaging_color_moves_limit_rows.rawValue) - held.count, 1)
         return moving.chunks(ofCount: room).map { chunk in
-            Self(.color_moves, AuthoredRecord(Imaging_color_moves(count: UInt32(held.count + chunk.count), share: share), members).followed(by: Data(of: held + chunk)))
+            Self(.color_moves, AuthoredRecord(Imaging_color_moves(count: UInt32(held.count + chunk.count), share: share), members).followed(by: RecordRows(held + chunk)))
         }
     }
 
@@ -354,18 +346,18 @@ extension ColorStep: Codable {
 
     private static let records = Dictionary(
         uniqueKeysWithValues: ([
-            Affine_parameters.self, Range_parameters.self, Imaging_exposure.self, Primary_parameters.self, Cdl_parameters.self, Wheels_parameters.self, Tone_parameters.self,
-            Rgb_curve_parameters.self, Hue_curve_parameters.self, Imaging_selective_grade.self, Imaging_color_moves.self, Selective_color_parameters.self, Ramp_parameters.self,
-            Cube_parameters.self, Channel_curve_parameters.self, Night_sight.self, Gamut_compression_parameters.self, Imaging_gamut_fit.self, Eetf_parameters.self, Aces_parameters.self,
-            Imaging_transfer.self, Tone_curve_sigmoid_parameters.self, Tone_curve_rational_parameters.self, Tone_curve_segmented_parameters.self, Tone_curve_logarithmic_parameters.self,
-            Tone_curve_parameters.self, Color_fill.self, imaging_screen_key.self, Threshold_matte.self, Quantized.self, Channels_parameters.self, Film_parameters.self, Lens_vignette.self
+            Affine_parameters.self, Range_parameters.self, Imaging_exposure.self, Primary_parameters.self, Cdl_parameters.self, Wheels_parameters.self, Tone_parameters.self, Rgb_curve_parameters.self,
+            Hue_curve_parameters.self, Imaging_selective_grade.self, Imaging_color_moves.self, Selective_color_parameters.self, Ramp_parameters.self, Cube_parameters.self,
+            Channel_curve_parameters.self, Night_sight.self, Gamut_compression_parameters.self, Imaging_gamut_fit.self, Eetf_parameters.self, Aces_parameters.self, Imaging_transfer.self,
+            Tone_curve_sigmoid_parameters.self, Tone_curve_rational_parameters.self, Tone_curve_segmented_parameters.self, Tone_curve_logarithmic_parameters.self, Tone_curve_parameters.self,
+            Color_fill.self, imaging_screen_key.self, Threshold_matte.self, Quantized.self, Channels_parameters.self, Film_parameters.self, Lens_vignette.self
         ] as [any (ColorStepRecord & BitwiseCopyable).Type]).map { record in (record.function, record) })
 
     public init(from decoder: any Decoder) throws(any Error) {
         let stated = try decoder.container(keyedBy: CodingKeys.self)
         let function = try stated.decode(String.self, forKey: .function)
         func body<Record: ColorStepRecord & BitwiseCopyable>(of _: Record.Type) throws(any Error) -> AuthoredRecord {
-            AuthoredRecord(try stated.decode(Record.self, forKey: .record)).followed(by: try stated.decode(Data.self, forKey: .tables))
+            AuthoredRecord(try stated.decode(Record.self, forKey: .record)).followed(by: RecordRows(bytes: try stated.decode(Data.self, forKey: .tables)))
         }
         let whole = [Self.gamutCheck, .withoutNegatives].first { step in step.code.function == function }
         let step: (code: imaging_color_step_code, body: AuthoredRecord) =
@@ -404,25 +396,25 @@ extension ColorStep: Codable {
 
 // --- [RECORDS] -------------------------------------------------------------------------
 
-extension Affine_parameters: ColorStepRecord { public static let code = imaging_color_step_code.affine }
-extension Range_parameters: ColorStepRecord { public static let code = imaging_color_step_code.range }
+extension Affine_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.affine }
+extension Range_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.range }
 extension Imaging_exposure: ColorStepRecord { public static let code = imaging_color_step_code.exposure }
 extension Primary_parameters: ColorStepRecord { public static let code = imaging_color_step_code.primary }
-extension Cdl_parameters: ColorStepRecord { public static let code = imaging_color_step_code.cdl }
-extension Wheels_parameters: ColorStepRecord { public static let code = imaging_color_step_code.wheels }
+extension Cdl_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.cdl }
+extension Wheels_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.wheels }
 extension Tone_parameters: ColorStepRecord { public static let code = imaging_color_step_code.tone }
-extension Rgb_curve_parameters: ColorStepRecord { public static let code = imaging_color_step_code.rgb_curve }
-extension Hue_curve_parameters: ColorStepRecord { public static let code = imaging_color_step_code.hue_curve }
+extension Rgb_curve_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.rgb_curve }
+extension Hue_curve_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.hue_curve }
 extension Imaging_selective_grade: ColorStepRecord { public static let code = imaging_color_step_code.selective_grade }
 extension Imaging_color_moves: ColorStepRecord { public static let code = imaging_color_step_code.color_moves }
 extension Selective_color_parameters: ColorStepRecord { public static let code = imaging_color_step_code.selective_color }
 extension Ramp_parameters: ColorStepRecord { public static let code = imaging_color_step_code.ramp }
 extension Cube_parameters: ColorStepRecord { public static let code = imaging_color_step_code.cube }
-extension Channel_curve_parameters: ColorStepRecord { public static let code = imaging_color_step_code.channel_curve }
+extension Channel_curve_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.channel_curve }
 extension Night_sight: ColorStepRecord { public static let code = imaging_color_step_code.night_sight }
 extension Gamut_compression_parameters: ColorStepRecord { public static let code = imaging_color_step_code.gamut_compression }
 extension Imaging_gamut_fit: ColorStepRecord { public static let code = imaging_color_step_code.gamut_fit }
-extension Eetf_parameters: ColorStepRecord { public static let code = imaging_color_step_code.eetf }
+extension Eetf_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.eetf }
 extension Aces_parameters: ColorStepRecord { public static let code = imaging_color_step_code.aces }
 extension Imaging_transfer: ColorStepRecord { public static let code = imaging_color_step_code.transfer }
 extension Tone_curve_sigmoid_parameters: ColorStepRecord { public static let code = imaging_color_step_code.tone_curve_sigmoid }
@@ -434,7 +426,7 @@ extension Color_fill: ColorStepRecord { public static let code = imaging_color_s
 extension imaging_screen_key: ColorStepRecord { public static let code = imaging_color_step_code.screen_key }
 extension Threshold_matte: ColorStepRecord { public static let code = imaging_color_step_code.threshold_matte }
 extension Quantized: ColorStepRecord { public static let code = imaging_color_step_code.quantized }
-extension Channels_parameters: ColorStepRecord { public static let code = imaging_color_step_code.channels }
+extension Channels_parameters: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.channels }
 extension Film_parameters: ColorStepRecord { public static let code = imaging_color_step_code.film }
 extension Lens_vignette: ColorStepRecord { public static let code = imaging_color_step_code.lens_vignette }
 
@@ -443,11 +435,9 @@ extension Lens_vignette: ColorStepRecord { public static let code = imaging_colo
 extension Threshold_matte {
     package init(at threshold: Float, softness: Float, foreground: PerceptualColor, background: PerceptualColor) {
         self.init(
-            foreground: foreground.linearRGBA(.sRGB, premultiplied: true), background: background.linearRGBA(.sRGB, premultiplied: true), threshold: min(max(threshold, 0), 1),
-            softness: min(max(softness, 0), 1), luminance: .luminance)
+            foreground: foreground.linearRGBA(.sRGB, premultiplied: true), background: background.linearRGBA(.sRGB, premultiplied: true), threshold: threshold, softness: softness,
+            luminance: .luminance)
     }
 }
 
 extension imaging_color_step_code { internal var function: String { unsafe String(cString: imaging_color_step_name(self)) } }
-
-extension Data { internal init(of values: [some BitwiseCopyable]) { self = values.withUnsafeBytes { bytes in unsafe Data(bytes) } } }

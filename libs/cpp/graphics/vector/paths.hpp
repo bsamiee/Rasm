@@ -8,7 +8,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <expected>
 #include <functional>
 #include <iterator>
 #include <numbers>
@@ -18,9 +17,6 @@
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/traversal.hpp"
-#include "graphics/scheduling/plan.h"
-#include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/vectors.h"
@@ -49,8 +45,10 @@ inline auto seed_at(packed_float2 place) -> std::uint32_t {
     return mixed_word(mixed_word(across) ^ down);
 }
 
-MEANING("Seed of a path with these curves. One that states none keeps the draws of the place it starts at")
-inline auto seed_of(const vector_path& path, std::span<const vector_curve> curves) -> std::uint32_t { return path.seed != 0U || curves.empty() ? path.seed : seed_at(curves.front().start); }
+MEANING("Seed of a path with these curves. One that states none keeps the draws of the place it starts at") inline auto seed_of(const vector_path& path, std::span<const vector_curve> curves)
+    -> std::uint32_t {
+    return path.seed != 0U || curves.empty() ? path.seed : seed_at(curves.front().start);
+}
 
 inline auto met(simd_double2 one, simd_double2 other) -> bool { return std::is_eq(one.x <=> other.x) && std::is_eq(one.y <=> other.y); }
 
@@ -211,16 +209,6 @@ struct Outlined_paths {
     std::vector<std::uint32_t> before;
 };
 
-struct Limit {
-    scheduling::Control_name control;
-    double value;
-    double least;
-    double most;
-
-    Limit(scheduling::Control_name named, auto stated, auto low, auto high)
-        : control{named}, value{static_cast<double>(stated)}, least{static_cast<double>(low)}, most{static_cast<double>(high)} {}
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto packed(simd_double2 at) -> packed_float2 { return {static_cast<float>(at.x), static_cast<float>(at.y)}; }
@@ -239,10 +227,6 @@ inline auto outlined(const vector_paths& paths) -> Outlined_paths {
     const auto drawn = vector_paths_outline(paths, made.curves.data(), made.contours.data(), made.before.data());
     made.curves.resize(drawn.curve_count);
     return made;
-}
-
-inline auto limited(std::span<const Limit> limits, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
-    return data::outcomes::each(limits, [row](const Limit& limit) { return scheduling::within(limit.control, limit.value, limit.least, limit.most, row); });
 }
 
 inline auto closed_pieces(std::span<const vector_curve> contour, double flatness) -> std::vector<Quadratic> {

@@ -118,37 +118,6 @@ struct Application_sample {
     float3 tone MEANING("Color over that of the untouched face, linear Rec.709") = 1.0F;
 };
 
-struct Application_patch {
-    Strand_guide path;
-    Dual<2> edge MEANING("Meters inside the patch before it frays") = -INFINITY;
-    float order = 0.0F;
-    uint key = 0U;
-    uint day = 0U;
-};
-
-struct Application_lane {
-    Dual<2> load;
-    Dual<2> ridge;
-    Dual<2> firm MEANING("Pressure over that of the load, where the tool was pressed in or came back");
-    bool back MEANING("Under the edge that came back");
-    float way MEANING("1 where the tool ran along the path of its patch and -1 where it came back");
-};
-
-struct Application_cover {
-    Application_patch dominant;
-    Dual<2> imprint MEANING("Matter of the pass that shows most");
-    Dual<2> shown MEANING("Matter of every pass where it shows");
-    Dual<2> ridge;
-    Dual<2> load MEANING("Matter of every pass, what lies under later ones too");
-    Dual<2> second MEANING("Part of it in the second color");
-    Dual<2> firm;
-    Dual<2> cover;
-    Dual<2> clear MEANING("Share of the next pass down that later ones left") = 1.0F;
-    Dual<2> reached;
-    float power;
-    metal::float3x3 crossing = metal::float3x3(0.0F);
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [MARKS]
@@ -156,11 +125,6 @@ struct Application_cover {
 static inline auto leveling_response(const float leveling, const float wavelength) -> float {
     const float ratio = safe_div(leveling, wavelength);
     return metal::exp(-(ratio * ratio) * (ratio * ratio));
-}
-
-static inline auto shape_stipple(const Dual<2> standard, const float peaking) -> Dual<2> {
-    const float level = metal::exp(peaking * standard.value);
-    return peaking == 0.0F ? standard : standard.mapped((level - 1.0F) / peaking, level, peaking * level);
 }
 
 [[gnu::always_inline]] inline auto material_application::marked(const Strand_guide along, const float leveling, const uint key) const -> Application_sample {
@@ -175,7 +139,8 @@ static inline auto shape_stipple(const Dual<2> standard, const float peaking) ->
             return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(laid_down, metal::max(laid_down.variance - lost.variance, 0.0F), laid_down.slope_covariance - lost.slope_covariance);
         };
         const Dual<2> lumps = leveling <= 0.0F ? lumps_over(1.0F) : level > 1.0F ? lumps_over(level).without_unresolved_variance() : flowed();
-        return shape_stipple(lumps, peaking) * relief;
+        const float swell = metal::exp(peaking * lumps.value);
+        return (peaking == 0.0F ? lumps : lumps.mapped((swell - 1.0F) / peaking, swell, peaking * swell)) * relief;
     };
     const auto drawn = [&] { return with<&material_strands::seed>(marks, branch(marks.seed, key)).relief<material_strand_visits / 2U>(along); };
     const Dual<2> grooves = marks.active() ? drawn() : Dual<2>();
@@ -206,6 +171,37 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
         return with<&Application_sample::closed, &Application_sample::tone>(hand, saturate(pressure * burnish) * hand.cover * flat, color * (1.0F + darkening * heaviest));
     };
     const auto worked = [&] {
+        struct Patch {
+            Strand_guide path;
+            Dual<2> edge MEANING("Meters inside the patch before it frays") = -INFINITY;
+            float order = 0.0F;
+            uint key = 0U;
+            uint day = 0U;
+        };
+
+        struct Lane {
+            Dual<2> load;
+            Dual<2> ridge;
+            Dual<2> firm MEANING("Pressure over that of the load, where the tool was pressed in or came back");
+            bool back MEANING("Under the edge that came back");
+            float way MEANING("1 where the tool ran along the path of its patch and -1 where it came back");
+        };
+
+        struct Cover {
+            Patch dominant;
+            Dual<2> imprint MEANING("Matter of the pass that shows most");
+            Dual<2> shown MEANING("Matter of every pass where it shows");
+            Dual<2> ridge;
+            Dual<2> load MEANING("Matter of every pass, what lies under later ones too");
+            Dual<2> second MEANING("Part of it in the second color");
+            Dual<2> firm;
+            Dual<2> cover;
+            Dual<2> clear MEANING("Share of the next pass down that later ones left") = 1.0F;
+            Dual<2> reached;
+            float power;
+            metal::float3x3 crossing = metal::float3x3(0.0F);
+        };
+
         constexpr uint deepest = 12U;
         constexpr uint2 most(6U, 18U);
         constexpr float later = 256.0F;
@@ -214,13 +210,14 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
         const bool bordering = path == material_application_path_border && area.field != 0U;
         const float straying = overlap / (1.0F - overlap);
 
-        const Repeating_lattice lattice = repeating(spacings()[0], period);
+        const Pattern_period tile = period.on(at);
+        const Repeating_lattice lattice = repeating(spacings()[0], tile);
         const float2 fitted(metal::length(lattice.cell[0]), metal::length(lattice.cell[1]));
         const float2 size = fitted / (1.0F - overlap);
         const float2 half_size = 0.5F * size;
         const metal::float2x2 base = rotation(lattice.cell[0] / fitted.x);
         const metal::float2x2 sides(base[0] * size.x, base[1] * size.y);
-        const Lattice_repeat days = Lattice_repeat::fitted(period, float2(day));
+        const Lattice_repeat days = Lattice_repeat::fitted(tile, float2(day));
         const auto day_at = [&](const float2 point) { return metal::select(float2(0.0F), metal::floor(point / days.pitch), days.pitch > 0.0F); };
         const float2 today = day_at(at.point.xy);
 
@@ -244,7 +241,7 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
         const float2 first = metal::ceil(place - around);
         const uint2 count = metal::min(uint2(metal::max(metal::floor(place + around) - first + 1.0F, 0.0F)), most);
 
-        const auto patch_at = [&](const uint index) __attribute__((always_inline)) -> Application_patch {
+        const auto patch_at = [&](const uint index) __attribute__((always_inline)) -> Patch {
             const float2 cell = first + float2(index % count.x, index / count.x);
             const uint4 words = hashed(int4(lattice.wrapped(int2(cell)), 0, 0), seed);
             const float4 draws = unit_draws(words);
@@ -268,7 +265,7 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
             return {guide, own < missed || inside.value <= 0.0F ? Dual<2>(-INFINITY) : edge, order, words.y, metal::any(days.pitch > 0.0F) ? days.key(worked_on, seed, 1U).x : 0U};
         };
         const auto over = fold(Steps<most.x * most.y>(count.x * count.y), Ranking<deepest>{}, [&](const uint index, const auto held) {
-            const Application_patch next = patch_at(index);
+            const Patch next = patch_at(index);
             return next.edge.value > -border ? held.met(-next.order, index) : held;
         });
 
@@ -282,7 +279,7 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
         const float deep = (circling ? M_PI_4_F : 1.0F) * size.x * size.y / (fitted.x * fitted.y);
         const float heaped = build < 1.0F ? (1.0F - metal::powr(build, deep)) / (1.0F - build) : deep;
         const float thinned = push > 0.0F && !circling ? pressed * push / size.x * -expm1(-size.x / push) : 0.0F;
-        const auto run_at = [&](const Application_patch patch) __attribute__((always_inline)) -> Application_lane {
+        const auto run_at = [&](const Patch patch) __attribute__((always_inline)) -> Lane {
             const Dual<2> from = circling ? patch.path.across : patch.path.across * ((patch.key & 1U) == 0U ? 1.0F : -1.0F) + half_size.y;
             const float lane = metal::clamp(metal::floor(from.value / step), 0.0F, lanes - 1.0F);
             const auto drawn = [&](const float index) { return unit_draws(patch.key, 2U, uint(index)).xyz; };
@@ -326,7 +323,7 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
             const auto square = [](const float2 v) { return float3(v * v, v.x * v.y); };
             return metal::float3x3(square(frame[0]), square(frame[1]), float3(2.0F * frame[0] * frame[1], metal::dot(frame[0], frame[1].yx)));
         };
-        const auto painted = [&](const Application_cover below, const Application_patch patch) __attribute__((always_inline)) -> Application_cover {
+        const auto painted = [&](const Cover below, const Patch patch) __attribute__((always_inline)) -> Cover {
             const Surface_location local = patch.path.location();
             const auto streaked = [&](const float spacing, const uint field) {
                 const float wave = spacing / patch_distance;
@@ -334,7 +331,7 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
             };
             const auto frayed = [&] { return patch.edge + rough(local, 5.7F * fade, brownian, branch(patch.key, 1U)) * (fade / farthest_deviation); };
             const Dual<2> inside = shape_coverage(fade > 0.0F && metal::abs(patch.edge.value) < border ? -frayed() : -patch.edge, fade);
-            const Application_lane run = run_at(patch);
+            const Lane run = run_at(patch);
             const Dual<2> reaching = compliance > 0.0F ? run.load + (ground.height - ground.plane) * (1.0F / compliance) : run.load;
             const bool thirsty = dry * streak > 0.0F && reaching.value < dry;
             const Dual<2> held = thirsty ? max(run.load, dry) : run.load;
@@ -352,7 +349,7 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
             const Strand_guide taken = !circling && (run.way < 0.0F) != run.back ? Strand_guide{-patch.path.along, -patch.path.across, false} : patch.path;
             const Strand_guide crossed = foremost ? below.dominant.path : taken;
             return {
-                .dominant = foremost ? with<&Application_patch::path, &Application_patch::key>(patch, taken, run.back ? branch(patch.key, 4U) : patch.key) : below.dominant,
+                .dominant = foremost ? with<&Patch::path, &Patch::key>(patch, taken, run.back ? branch(patch.key, 4U) : patch.key) : below.dominant,
                 .imprint = max(below.imprint, amount),
                 .shown = below.shown + amount,
                 .ridge = below.ridge + run.ridge * added,
@@ -366,11 +363,11 @@ inline auto material_application::spacings() const -> metal::array<Pattern_steps
                 .crossing = below.crossing + projection(crossed.metric()) * (foremost ? below.power : power)
             };
         };
-        const Application_cover passes = fold(
+        const Cover passes = fold(
             Steps<deepest>(),
-            Application_cover{},
-            [&](const uint rank, const Application_cover held) __attribute__((always_inline)) { return over.order(rank) < INFINITY ? painted(held, patch_at(over.visit(rank))) : held; },
-            [](const Application_cover held) { return held.clear.value > 0.0F; });
+            Cover{},
+            [&](const uint rank, const Cover held) __attribute__((always_inline)) { return over.order(rank) < INFINITY ? painted(held, patch_at(over.visit(rank))) : held; },
+            [](const Cover held) { return held.clear.value > 0.0F; });
 
         const Dual<2> gaps = missed == 0.0F ? 1.0F - passes.reached : Dual<2>();
         const Dual<2> filled = gaps.value > 0.0F && area.field != 0U ? gaps * positive_share(area(at)) : gaps;

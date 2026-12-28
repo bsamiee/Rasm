@@ -44,8 +44,8 @@ internal static class ArchParts {
                     : run));
             }),
         }) with {
-            Appearance = (handle.Appearance is HandlePaint.Directed { Axis.IsNone: true }
-                ? new HandlePaint.Paint(GuideDrawing.Active) : handle.Appearance) with { Feedback = (GuideDrawing.Caught, GuideDrawing.Fault) },
+            Paint = handle.Paint | Some<WidgetPaint>(GuideDrawing.Active),
+            Feedback = (GuideDrawing.Caught, GuideDrawing.Fault),
         })
             .Map(handle => ArchParameters.Incremented(state, handle)));
 
@@ -101,7 +101,7 @@ internal static class ArchParts {
         => grip with { Rank = rank, Style = grip.Style with { PickboxRadius = pickbox, Reveal = WidgetReveal.Near(near) } };
 
     private static Handle Quiet(Handle handle, int rank, double pickbox, double near)
-        => (handle with { Appearance = new HandlePaint.Paint(GuideDrawing.Ink) }).Gripped(grip => Near(grip, rank, pickbox, near));
+        => (handle with { Paint = Some<WidgetPaint>(GuideDrawing.Ink) }).Gripped(grip => Near(grip, rank, pickbox, near));
 
     private static Scalar Fits(WidgetPart grip, Arch arch, double share, double points) => share * arch.Length >= points * new Scalar.PointAt(grip);
 
@@ -231,8 +231,10 @@ internal static class ArchParts {
     }
 
     private static Seq<Handle> Piers(Bound<double> pier, Arch arch, WidgetState<ArchState> _)
-        => (arch.Row.Rail.IsNone ? Some(Handles.Along(pier, new Ray3d(arch.Span.End, arch.Span.Frame.XAxis)))
+        => (arch.Row.Rail.IsNone ? Some(Handles.Along(pier, new Ray3d(PierStart(arch), arch.Span.Frame.XAxis)))
             : RowTracks(arch).Pier.Map(curve => Handles.Of(new PartMotion.Along(pier, curve)))).ToSeq().Map(static handle => Quiet(handle, 2, 12d, 90d));
+
+    private static Point3d PierStart(Arch arch) => arch.Stood.At(arch.PierBay).Map(static bay => bay.Span.End).IfNone(arch.Span.End);
 
     private static (Option<Track> Bays, Option<Track> Pier) RowTracks(Arch arch)
         => s_rowTracks.GetValue(arch, static held => new(() => held.Row.Rail
@@ -243,10 +245,10 @@ internal static class ArchParts {
         int count = arch.Row.Bays;
         double Foot(Point3d point) => curve.ClosestPoint(point, out double parameter)
             ? parameter <= curve.Domain.T0 ? 0d : curve.GetLength(new Interval(curve.Domain.T0, parameter)) : 0d;
-        double first = Foot(arch.Span.End);
-        double second = arch.Stood.At(arch.Row.Lead + 1).Map(bay => Foot(bay.Span.Start)).IfNone(first);
+        double first = Foot(PierStart(arch));
+        double second = arch.Stood.At(arch.PierBay + 1).Map(bay => Foot(bay.Span.Start)).IfNone(first);
         double gap = count > 1 ? double.Max(second - first, 0d) : arch.Pier;
-        double minimum = arch.Ring.Map(static ring => 2d * ring.Foot).IfNone(0d);
+        double minimum = double.Min(arch.PierLimit, arch.Pier);
         double maxPier = count > 1 ? (length - count * Rhino.RhinoMath.ZeroTolerance) / (count - 1d) : 0d;
         int maxBays = gap > 0d ? int.Min(arch.RowCapacity, int.CreateSaturating(1d + length / gap)) : arch.RowCapacity;
         int divisions = int.Log2(arch.RowCapacity) + 2;
@@ -308,7 +310,7 @@ internal static class ArchParts {
         return RingPart(jamb, (value, arch, _, state) => {
             Point3d front = arch.Span.At((side + 1d) / 2d);
             Plane plane = new(front, arch.Inward, side * arch.Span.Frame.XAxis);
-            Point3d back = arch.AtDepth(state.Value.Depth)(front);
+            Point3d back = arch.Back(front);
             Handle Grip(Bound<double> target) => Cornered(new PartMotion.Rotate(target, plane), back, 4, 11d, 100d);
             return Handles.Paired(KeyModifiers.Primary, [Grip(value)], [Grip(state.Of(paired))]);
         }) with {
@@ -509,8 +511,7 @@ internal static class ArchParts {
                 });
             }));
         }) with {
-            Matched = Matches(static (_, other) => Caught(other.Span.Start,
-                other.AtDepth(other.Ring.Map(static ring => ring.Depth).IfNone(0d))(other.Span.Start), 3d)),
+            Matched = Matches(static (_, other) => Caught(other.Span.Start, other.Back(other.Span.Start), 3d)),
             Follows = static state => state.Arch.OutwardDepth != state.Placed.OutwardDepth ? "on the other side" : new Readout(),
         },
         Typed(ArchParameters.KeyProjection) with { Offered = static state => state.Arch.Ring.Exists(static ring => int.IsOddInteger(ring.Count)) },

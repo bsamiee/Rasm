@@ -22,20 +22,20 @@ internal import SwiftUI
 
     internal func filter(in frame: EffectFrame, averagesRedAlone isScalar: Bool = false, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights) -> imaging_guided_filter {
         imaging_guided_filter(
-            radius: max(1, Int((frame.points(radius) / Double(frame.context.pixelLength)).rounded())), tolerance: max(0.02, tolerance), reduction: max(0, reduction), color: max(color, 0),
-            black: max(black, 0), averagesRedAlone: isScalar, luminance: luminance)
+            radius: Int((frame.points(radius) / Double(frame.context.pixelLength)).rounded()), tolerance: tolerance, reduction: reduction, color: color, black: black, averagesRedAlone: isScalar,
+            luminance: luminance)
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let filter = filter(in: frame)
-        let record = Imaging_guided(guide: filter.guide, tolerance: filter.tolerance * filter.tolerance, radius: Float(max(frame.points(radius), 0)))
-        return EffectDraw(record, reach: .square(record.radius), spread: .zero, dithers: true, refusal: guide == nil ? nil : .textureInputs)
+        let record = Imaging_guided(guide: filter.guide, tolerance: filter.tolerance * filter.tolerance, radius: Float(frame.points(radius)))
+        return EffectDraw(record, reach: .square(record.held.radius), spread: .zero, dithers: true, refusal: guide == nil ? nil : .textureInputs)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let guide = guide ?? textures.picture
-        let filter = filter(in: frame, luminance: frame.context.luminance(of: source))
+        let filter = filter(in: frame, luminance: frame.context.luminance(of: source)).held
         switch frame.points(radius) {
         case ...0: try EffectDraw.unchanged.encode(textures, in: frame, into: &graph)
         default:
@@ -48,6 +48,4 @@ internal import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EffectContext {
-    internal func luminance(of picture: any MTLTexture) -> SIMD3<Float> { destination.stored(in: picture.pixelFormat).linear.gamut.luminanceWeights }
-}
+extension EffectContext { internal func luminance(of picture: any MTLTexture) -> SIMD3<Float> { destination.stored(in: picture.pixelFormat).linear.gamut.luminanceWeights } }

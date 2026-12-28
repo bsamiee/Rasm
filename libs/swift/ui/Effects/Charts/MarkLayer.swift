@@ -44,9 +44,7 @@ internal import simd
         public var opacity: ChartChannel = .number(1)
         public var count: Int? = nil
 
-        public static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.across == rhs.across && lhs.up == rhs.up && lhs.color == rhs.color && lhs.opacity == rhs.opacity && lhs.count == rhs.count
-        }
+        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.across == rhs.across && lhs.up == rhs.up && lhs.color == rhs.color && lhs.opacity == rhs.opacity && lhs.count == rhs.count }
     }
 
     @MemberwiseInit(.public) public struct Cushions: Equatable, Sendable {
@@ -96,7 +94,15 @@ extension MarkLayer.Rows {
     }
 }
 
+extension MarkLayer.Crowding: Ranged { public func refusals(in _: Void) -> [RenderingError.Refusal] { record.refusals + cells.refusals + colors.refusals } }
+
 extension MarkLayer {
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
+        let scales = ([rows] + [earlier].compactMap(\.self)).flatMap(\.channels).flatMap(\.scale.refusals)
+        let numbers = unsafe chart_marks.refusals(of: outlineWidth, at: \.outline_width) + chart_marks.refusals(of: progress, at: \.progress)
+        return scales + shapes.flatMap(\.refusals) + crowding.refusals + numbers
+    }
+
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
         let states = [rows, earlier ?? rows]
         let count = states.map(\.rows).max() ?? 0
@@ -112,11 +118,12 @@ extension MarkLayer {
         let beneath = try crowding.flatMap { crowding in crowding.colors.map { colors in (crowding.cells, colors) } }.map { cells, colors throws(RenderingError) -> [Pass] in
             try page.isNumbered ? [] : binned.map { binned throws(RenderingError) in try page.colored(binned, as: cells, on: colors, graph: &graph) } ?? []
         }
-        let (figures, buffers) = (shapes.isEmpty ? [.disk] : shapes, answers + states.flatMap(\.columns).flatMap(\.buffers))
+        let (figures, buffers) = ((shapes.isEmpty ? [.disk] : shapes).map(\.held), answers + states.flatMap(\.columns).flatMap(\.buffers))
         nonisolated(unsafe) let record = unsafe chart_marks(
             frame: page.geometry, page: page.placement, rows: states[0].record(channels.prefix(4), on: page.frame), earlier: states[1].record(channels.suffix(4), on: page.frame),
             lattice: binned?.lattice ?? chart_lattice(), crowding: crowding?.record ?? chart_crowding(), outline: outline.sRGB(in: page.context), outline_width: outlineWidth,
-            progress: earlier == nil ? 1 : held(progress, in: 0...1), shapes: UInt32(figures.count), count: UInt32(count))
+            progress: earlier == nil ? 1 : progress, shapes: UInt32(figures.count), count: UInt32(count)
+        ).held
         let seen = try graph.buffer(of: SIMD4<UInt32>.self, count: count / 4 + 1, label: "Chart.MarksSeen")
         let corners = try graph.buffer(of: SIMD4<UInt32>.self, count: 1, label: "Chart.MarkCorners")
         let writing: [chart_marks_role: Pass.Plan.Resource] = [.rows: .buffer(seen), .counts: .buffer(corners)]
@@ -174,6 +181,12 @@ extension BarLayer.Rows {
 }
 
 extension BarLayer {
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
+        let scales = ([rows] + [earlier].compactMap(\.self)).flatMap(\.channels).flatMap(\.scale.refusals)
+        let numbers = unsafe chart_bars.refusals(of: outlineWidth, at: \.outline_width) + chart_bars.refusals(of: progress, at: \.progress)
+        return scales + edge.refusals + glow.refusals + numbers + (cushions.map { cushions in unsafe chart_bars.refusals(of: cushions.ambient, at: \.ambient) } ?? [])
+    }
+
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
         let states = [rows, earlier ?? rows]
         let (channels, answers) = try page.channels(states.flatMap(\.channels), graph: graph)
@@ -186,8 +199,8 @@ extension BarLayer {
         let record = unsafe chart_bars(
             frame: page.geometry, page: page.placement, rows: rows.record(channels.prefix(2), on: page.frame), earlier: states[1].record(channels.suffix(2), on: page.frame),
             cushions: raised?.gpuAddress ?? 0, edge: edge, light: packed_float3(simd_normalize(cushions?.light ?? SIMD3(0, 0, 1))), ambient: cushions?.ambient ?? 1,
-            outline: outline.sRGB(in: page.context),
-            outline_width: outlineWidth, progress: earlier == nil ? 1 : held(progress, in: 0...1), follow: follow, glow: glow)
+            outline: outline.sRGB(in: page.context), outline_width: outlineWidth, progress: earlier == nil ? 1 : progress, follow: follow, glow: glow
+        ).held
         let read = (answers + states.flatMap(\.columns).flatMap(\.buffers) + [raised].compactMap(\.self)).map { buffer in
             PassResourceUsage(resource: buffer, access: .read(stages: [.vertex, .fragment]))
         }

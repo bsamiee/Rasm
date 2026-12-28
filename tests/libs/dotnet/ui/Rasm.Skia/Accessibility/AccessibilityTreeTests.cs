@@ -1,12 +1,13 @@
 using System.Globalization;
+using System.Numerics;
 using Rasm.Editing;
-using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Figures;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
@@ -25,6 +26,18 @@ namespace Rasm.Skia.Tests.Accessibility;
 public sealed class AccessibilityTreeTests(RasterFixture raster) {
 
     // --- [PROJECTION]
+
+    [Fact]
+    public void ADeepLeafKeepsItsCompleteAddressAfterProjection() {
+        Key leaf = new Key.Named("leaf");
+        Seq<Key> ancestors = toSeq(Range(0, 300)).Map(static depth => (Key)new Key.Ordinal((uint)depth));
+        View nested = ancestors.Rev().Fold((View)new View.Text("Deep leaf") { Key = leaf },
+            static (inner, ancestor) => new View.Layers(inner) { Key = ancestor });
+
+        AccessibilityTree tree = raster.Open(new View.Layers(nested), new SKSize(300f, 100f)).Accessibility[RasterFixture.Pane];
+
+        Assert.Equal(Some("Deep leaf"), tree.Find(new Key.Path([RasterFixture.Pane, .. ancestors, leaf])).Bind(static node => node.Properties.Label));
+    }
 
     [Fact]
     public void AWideRowProjectsEverySiblingWithoutDeepeningTheStack() {
@@ -72,34 +85,10 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         Assert.Equal(Some("guide"), spoken.Properties.Label);
         Assert.Contains(InputAction.Press, spoken.Actions);
 
-        (_, Dispatch action) = mount.Receive(RasterFixture.Pane, new InputEvent.Perform(InputAction.Press, new EventTarget.Element(spoken.Key)), NodaTime.Duration.Zero);
+        (_, Dispatch action) = mount.Receive(RasterFixture.Pane, new InputEvent.Act(spoken.Key, InputAction.Press), NodaTime.Duration.Zero);
         await action.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(1, activated.Value);
-    }
-
-    [Fact]
-    public async Task ACommandOfAMenuIsANamedActionAndRunsWithTheMenuClosed() {
-        Atom<int> removed = Atom(0);
-        Mount mount = raster.Open(new View.Layers(new View.Text("Brick bond")) {
-            Key = new Key.Named("row"),
-            Accessibility = new() { Role = AccessibilityRole.ListItem },
-            Behavior = Behavior.None with {
-                Menu = [
-                    new Command<Unit>.Run(_ => Fin.Succ(removed.SwapIO(static count => count + 1).Map(static _ => unit))) { Name = "Remove" },
-                    new Command<Unit>.Run(static _ => Fin.Fail<IO<Unit>>(Errors.Closed)) { Name = "Restore" },
-                ],
-            },
-        }, new SKSize(300f, 100f));
-        AccessibilityNode spoken = Assert.Single(mount.Accessibility[RasterFixture.Pane].Flattened, static node => node.Role == AccessibilityRole.ListItem);
-        (Key command, string name) = Assert.Single(spoken.NamedActions.AsEnumerable());
-
-        (Mount next, Dispatch answer) = mount.Receive(RasterFixture.Pane, Assert.Single(spoken.Invoke(command).ToSeq()), NodaTime.Duration.Zero);
-        await answer.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal("Remove", name);
-        Assert.Equal(1, removed.Value);
-        Assert.Empty(next.Laid.Openings.Open);
     }
 
     // --- [SPEECH]
@@ -127,6 +116,14 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
         Assert.True(button.Properties.Label.IsNone);
     }
 
+    [Fact]
+    public void PrintingARangeIncludesItsBoundsWithoutReenteringTheRange() {
+        string printed = new AccessibilityRange(4d, -17d, 93d).ToString();
+
+        Assert.Contains("17", printed, StringComparison.Ordinal);
+        Assert.Contains("93", printed, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(7d, 5d, 13d, "25‰")]
     [InlineData(5d, 5d, 5d, "0‰")]
@@ -138,44 +135,20 @@ public sealed class AccessibilityTreeTests(RasterFixture raster) {
     }
 
     [Fact]
-    public void AGripOnAPlotSpeaksItsPlaceInTheUnitsOfTheAxisWithoutStatingIt() {
+    public void SpokenAxesKeepTheirUnitsAndDecimalSeparator() {
+        QuantityFormat german = new(CultureInfo.GetCultureInfo("de-DE"));
         PlotPlane.Track track = new(PhysicalAxis.Horizontal, new Axis.Continuous(AxisRange.Validated(0f, 100f).ThrowIfFail(), new Notation.Number(1) { Suffix = " mm" }));
-        Bound<float> bound = new(new Key.Named("stop"), "Stop", Some(25.5f), static _ => unitIO) { Settable = true };
-        View plot = Slid(bound, track);
-
-        AccessibilityTree tree = raster.Open(new View.Layers(plot), new SKSize(300f, 100f)).Accessibility[RasterFixture.Pane];
-        AccessibilityNode grip = Assert.Single(tree.Flattened, static node => node.Role == AccessibilityRole.Slider);
-
-        Assert.Equal(Some("25.5 mm"), grip.Properties.Value);
-        Assert.Equal((25.5d, 0d, 100d), Assert.Single(grip.Properties.Range.Map(static range => (range.Value, range.Min, range.Max)).ToSeq()));
-    }
-
-    [Fact]
-    public async Task ANumberOutsideTheRangeIsRefusedWithItsLimitsAndTheRefusalIsAnnouncedOnce() {
-        Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
-        Bound<float> bound = new(new Key.Named("stop"), "Stop", Some(0.5f), edit => edits.SwapIO(held => held.Add(edit)).Map(static _ => unit)) {
-            Settable = true,
-            Domain = new Domain<float>.Measured(Scale.Percent),
-        };
-        Mount before = Shown(bound);
-        AccessibilityNode grip = Assert.Single(before.Accessibility[RasterFixture.Pane].Flattened, static node => node.Role == AccessibilityRole.Slider);
-
-        (_, Dispatch answer) = before.Receive(RasterFixture.Pane, Assert.Single(grip.Assign(1.5d).ToSeq()), NodaTime.Duration.Zero);
-        await answer.Effects.MapM(identity).RunAsync(TestContext.Current.CancellationToken);
-        Error reason = Assert.Single(edits.Value).Change(0.5f).Match(Succ: static _ => Errors.None, Fail: identity);
-        Mount after = Shown(bound with { Refused = Some(reason) });
-
-        Assert.Contains("100", reason.Message, StringComparison.Ordinal);
-        AccessibilityNotice.Announced said = Assert.Single(AccessibilityNotice.Between(before.Accessibility[RasterFixture.Pane], after.Accessibility[RasterFixture.Pane])
-            .OfType<AccessibilityNotice.Announced>());
-        Assert.Equal((reason.Message, LiveRegion.Assertive), (said.Text, said.Live));
-
-        Mount Shown(Bound<float> held) => raster.Open(new View.Layers(Slid(held, PlotPlane.Track.Unit(PhysicalAxis.Horizontal))).Showing(held), new SKSize(300f, 100f));
-    }
-
-    private static View Slid(Bound<float> held, PlotPlane plane)
-        => new Interaction.Drag<float>(held, Grips.Along(PhysicalAxis.Horizontal, Lens.identity<float>())).Drawn(plane) with {
+        Axis share = new Axis.Continuous(AxisRange.Unit, new Notation.Number(2));
+        Bound<float> stop = new(new Key.Named("stop"), "Stop", Some(25.5f), static _ => unitIO) { Settable = true };
+        View slider = new Interaction.Drag<float>(stop, Grips.Along(PhysicalAxis.Horizontal, Lens.identity<float>())).Drawn(track) with {
             Width = RasterFixture.Fixed(200f),
             Height = RasterFixture.Fixed(20f),
         };
+
+        Mount shown = RasterFixture.Show(raster.Over(new Stage(SKRect.Create(300f, 100f), 1f), (raster.Host with { Format = german }).Solved().ThrowIfFail()),
+            new View.Layers(slider), NodaTime.Duration.Zero);
+
+        Assert.Equal(Some("25,5 mm"), Assert.Single(shown.Accessibility[RasterFixture.Pane].Flattened, static node => node.Role == AccessibilityRole.Slider).Properties.Value);
+        Assert.Equal("0,50; 0,25", new PlotPlane.Cartesian(share, share).Spoken(new Vector2(0.5f, 0.25f), german));
+    }
 }

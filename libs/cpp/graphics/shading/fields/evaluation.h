@@ -29,7 +29,7 @@
     APPLY(scatter) \
     APPLY(ornament)
 
-#define FIELD_KIND(name) field_kind_##name,
+#define FIELD_KIND(name) field_kind_##name RECORD(field_##name),
 #define FIELD_TYPE_AFTER(name) , field_##name
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -84,20 +84,17 @@ struct Field_textures {
         return with<&Field_site::point, &Field_site::dx, &Field_site::dy>(at, float3(corner + 0.5F * size, 0.0F), float3(size.x, 0.0F, 0.0F), float3(0.0F, size.y, 0.0F));
     }
 
-    auto picture(const uint slot) const -> Texture_picture {
-        const auto bound = [&]() -> Texture_picture { return pictures[slot - 1U]; };
-        return slot != 0U && pictures != nullptr ? bound() : Texture_picture{};
+    template <typename Held>
+    auto bound(const uint slot) const -> Held {
+        const auto found = [&]() -> Held { return reinterpret_cast<const device Held*>(pictures)[slot - 1U]; };
+        return slot != 0U && pictures != nullptr ? found() : Held{};
     }
 
-    auto layers(const uint slot) const -> Texture_layers {
-        const auto bound = [&]() -> Texture_layers { return reinterpret_cast<const device Texture_layers*>(pictures)[slot - 1U]; };
-        return slot != 0U && pictures != nullptr ? bound() : Texture_layers{};
-    }
+    auto picture(const uint slot) const -> Texture_picture { return bound<Texture_picture>(slot); }
 
-    auto volume(const uint slot) const -> Texture_volume {
-        const auto bound = [&]() -> Texture_volume { return reinterpret_cast<const device Texture_volume*>(pictures)[slot - 1U]; };
-        return slot != 0U && pictures != nullptr ? bound() : Texture_volume{};
-    }
+    auto layers(const uint slot) const -> Texture_layers { return bound<Texture_layers>(slot); }
+
+    auto volume(const uint slot) const -> Texture_volume { return bound<Texture_volume>(slot); }
 
     auto placed(const Field_site at, const field_basis basis) const -> Field_site {
         const float2 whole = metal::max(size, FLT_MIN);

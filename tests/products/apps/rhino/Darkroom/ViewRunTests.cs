@@ -31,22 +31,32 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
     // --- [CHECKS]
 
     [Fact]
-    public async Task ARunWithoutRoomForItsPicturesAndPreviewsIsRefusedWithTheBytesItLacks() {
+    public async Task ARunThatOnlyKeepsItsPicturesCountsEachPictureAndPreviewWithoutAnExportFolder() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        ViewList queue = ViewList.Empty.Added(
-            Studio.Shot("Hall") with { Size = new RenderSize.Fixed(new Size(1024, 768)) },
-            Studio.Shot("Stair") with { Size = new RenderSize.Fixed(new Size(512, 384)) });
+        QueuedRender view = Studio.Shot("Hall") with { Size = new RenderSize.Fixed(new Size(1024, 768)) };
+        ViewList queue = new([view], OutputCapture.Default with { Targets = [] });
         QueueSettings settings = new() { PreviewSide = 256, FreeSpace = long.MaxValue / 2 };
 
-        RenderFindings found = await RhinoHost.RunAsync((
+        (QueuePlan plan, long single, long pair, long larger, RenderFindings found) = await RhinoHost.RunAsync((
             from views in ViewSet.Of(doc, queue)
-            from plan in QueuePlan.Inspect(doc, views, settings)
-            from findings in QueueChecks.Find(plan, views, queue.Target, settings)
-            select findings).OnMainThread);
+            from planned in QueuePlan.Inspect(doc, views, settings)
+            from alone in planned.RequiredStorage(views, settings)
+            let doubled = views with { Entries = [view, view with { Id = Guid.NewGuid() }] }
+            from both in QueuePlan.Inspect(doc, doubled, settings)
+            from twice in both.RequiredStorage(doubled, settings)
+            from wider in planned.RequiredStorage(views, settings with { PreviewSide = 512 })
+            from findings in QueueChecks.Find(planned, views, queue.Target, settings)
+            select (planned, alone.Kept, twice.Kept, wider.Kept, findings)).OnMainThread);
 
+        Assert.True(Assert.Single(plan.Entries).Job.Output.IsNone);
+        Assert.Empty(plan.Checked.Outputs);
+        long bytes = GradedFrame.BytesPerPixel;
+        Assert.Equal((1024 * 768 + 256 * 192) * bytes, single);
+        Assert.Equal(2 * single, pair);
+        Assert.Equal((1024 * 768 + 512 * 384) * bytes, larger);
         (_, long free, long needed) = Assert.IsType<(FolderPath, long, long)>(Expect.FailedReason(found.Accepted, RhinoReason.Unwritable).Subject);
-        Assert.Equal(settings.FreeSpace + (1024 * 768 + 512 * 384 + 2 * 256 * 192) * (long)GradedFrame.BytesPerPixel, needed);
-        Assert.Equal((2L, needed - free), Assert.Single(new RunReading(None, found, queue.Entries.Map(static entry => entry.Id)).SpaceShortage.ToSeq()));
+        Assert.Equal(settings.FreeSpace + single, needed);
+        Assert.Equal((1L, needed - free), Assert.Single(new RunReading(None, found, [view.Id]).SpaceShortage.ToSeq()));
     }
 
     [Fact]
@@ -114,7 +124,7 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task ViewsSavedToAFolderReopenWithTheirModelTheirOwnLooksAndTheNamesOfTheirFiles() {
+    public async Task AnUnattendedJobReopensItsOwnModelAndDeliversOnlyTheEnabledViewsWithTheirAssignedLooks() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         (FolderPath folder, OutputCapture capture) = await studio.PlacedAsync(new OutputTarget.Png());
         EffectChain bright = EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(EffectSamples.Entry(new SceneExposure(1f)))).ThrowIfFail();
@@ -123,7 +133,7 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
             capture with { Naming = [NameField.View, NameField.Look] });
         RenderQueue queue = RenderQueue.In(folder);
 
-        (bool held, Seq<(Seq<NamePart> Scope, Seq<Effect> Films)> plans) = await RhinoHost.RunAsync((
+        (bool held, bool delivers, Seq<(Seq<NamePart> Scope, Seq<Effect> Films)> plans) = await RhinoHost.RunAsync((
             from added in IO.lift(() => doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5)))
             from saved in LookLibrary.Save(doc, look)
             from listed in ViewList.Of(doc).Write(new Commit<ViewList>("List the views", _ => views))
@@ -134,14 +144,15 @@ public sealed class ViewRunTests(Studio studio, Fixtures fixtures) {
             from reopened in new DocumentSource.Read(model).Use(copy =>
                 from planned in jobs.MapM(job => QueuePlan.Inspect(copy, job.Work.Alone, new QueueSettings()))
                 select (Held: copy.Objects.FindId(added) is not null, Views: planned.Bind(static plan => plan.Entries).Strict()))
-            select (reopened.Held, reopened.Views.Map(static view => (Assert.Single(view.Job.Output.ToSeq()).Scope, view.Grade.Effects)).Strict())).OnMainThread);
+            select (reopened.Held, jobs.ForAll(static job => job.Work.Delivers), reopened.Views.Map(static view => (Assert.Single(view.Job.Output.ToSeq()).Scope, view.Grade.Effects)).Strict())).OnMainThread);
 
         Assert.True(held);
+        Assert.True(delivers);
         Assert.Equal(Seq((Seq(NamePart.Create("Roof"), NamePart.Create("Evening")), bright.Effects), (Seq(NamePart.Create("Court")), EffectCatalog.Standard.Initial.Effects)), plans);
     }
 
     [Fact]
-    public async Task AStoppedSunStudyGoesOnAtItsFirstMissingMinuteWithoutReplacingTheFirstPicture() {
+    public async Task AStoppedSunStudyReopensAtTheFirstMissingMinuteWithoutReplacingItsFirstPrint() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         (FolderPath folder, OutputCapture capture) = await studio.PlacedAsync(new OutputTarget.Png());
         QueuedRender draft = Assert.Single(await fixtures.TakeAsync(Studio.Prints(Studio.Shot("Noon") with { Size = new RenderSize.Fixed(new Size(64, 48)) })));

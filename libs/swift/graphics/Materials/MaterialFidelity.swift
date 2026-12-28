@@ -67,7 +67,8 @@ struct MaterialFindings: Sendable {
         .coat_slope_covariance: (.coat, 3, false), .fuzz: (.fuzz, 3, true), .fuzz_roughness: (.fuzz, 3, true), .fuzz_lean: (.fuzz, 3, false),
         .thin_film_thickness: (.thin_film_weight, 0, true), .thin_film_ior: (.thin_film_weight, 0, true), .emission: (.emission, 3, true), .glint_roughness: (.glint_density, 0, false),
         .coarse_glint_density: (.glint_density, 0, false), .coarse_glint_roughness: (.coarse_glint_density, 0, false), .coarse_glint_share: (.coarse_glint_density, 0, false),
-        .fluorescence: (.fluorescence, 3, true), .fluorescence_band: (.fluorescence, 3, true), .wall: (.wall_depth, 0, false), .wall_share: (.wall_depth, 0, false)
+        .fluorescence: (.fluorescence, 3, true), .fluorescence_band: (.fluorescence, 3, true), .wall: (.wall_depth, 0, false), .wall_share: (.wall_depth, 0, false),
+        .wall_from: (.wall_depth, 0, false)
     ]
 
     let channels: [material_property: MaterialLibrary.Channel]

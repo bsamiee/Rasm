@@ -19,13 +19,13 @@
 
 #include "data/outcomes/requirements.hpp"
 #include "realtime.h"
-#include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
 #include "rhino/registrations.hpp"
 #include "rhino/slot_map.hpp"
+#include "rhino/threads.hpp"
 #include "rhino/views.h"
 #include "sessions.h"
 

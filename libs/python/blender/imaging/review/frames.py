@@ -24,8 +24,9 @@ from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.areas import EditorArea
 from rasm.addons.screens.image_editor import image_editors, image_shown, shown_image
+from rasm.datablocks.ids.references import IdReference
 from rasm.image_data.color import image_editor_view, working_space
-from rasm.image_data.images import source_file
+from rasm.image_data.images import read_image, source_file
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.analysis.scopes import Clipping, stop_contours
 from rasm.rasters.color.processors import basis
@@ -33,7 +34,7 @@ from rasm.rasters.color.viewing import captured_scene_source, converted_image, D
 from rasm.rasters.files.buffers import fitted, rgba
 from rasm.rasters.files.images import ImageFile, read_codes, read_file
 from rasm.rasters.files.multilayer import Multilayer
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Outcome, present
 from rasm.records.files import make_folder, read_with, remove_folder
 from rasm.records.hashes import ContentHash
 from rasm.render.capture.frames import CompletedRender
@@ -109,11 +110,14 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return Ok(self)
         return combined(fitted(self.linear, size, exact=True), plane(self.before), plane(None if self.finished is None else self.finished.pixels)).map(joined)
 
+    def file(self, *, effects: bool = True) -> ImageFile:
+        """Returns the picture in the working space, or ahead of its effects."""
+        return ImageFile(pixels=rgba(self.linear if effects or self.before is None else self.before), colorspace=self.working)
+
     def shown(self, view: DisplayView, /, *, effects: bool = True) -> Outcome[ImageFile]:
         """Returns the picture in display colors, as an editor shows it through a view, or ahead of its effects."""
-        if effects and self.finished is not None:
-            return Ok(self.finished)
-        return view.image(self.config, rgba(self.linear if effects or self.before is None else self.before), self.working)
+        held = self.file(effects=effects)
+        return Ok(self.finished) if effects and self.finished is not None else view.image(self.config, held.pixels, held.colorspace)
 
     def clipping(self) -> Option[Clipping]:
         """Finds the pixels with a channel at the lowest or highest code of the file, Nothing for a file without integer codes."""
@@ -159,12 +163,20 @@ class PictureFile(msgspec.Struct, frozen=True, kw_only=True):
         return read_with(Path.stat, path).map(lambda status: cls(path=path, modified=status.st_mtime_ns, size=status.st_size, space=space))
 
 
-type Picture = ContentHash | int | PictureFile
+class PackedPicture(msgspec.Struct, frozen=True, kw_only=True):
+    """Image packed in the blend file, as it was last packed, its colors in `space`."""
+
+    image: IdReference[bpy.types.Image]
+    size: int
+    space: str
+
+
+type Picture = ContentHash | int | PictureFile | PackedPicture
 type Place = tuple[int, int | None, int]
 
 
 class FrameSource(msgspec.Struct, frozen=True, kw_only=True):
-    """What a frame is made from: a stored render by its key, a render in a slot by its number, or a file."""
+    """What a frame is made from: a stored render by its key, a render in a slot by its number, a file, or an image packed in the blend file."""
 
     picture: Picture
     working: str
@@ -178,7 +190,7 @@ class FrameSource(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Reads the picture each Image Editor shows, whether a slot, the history or a file holds it.
+    """Reads the picture each Image Editor shows, whether a slot, the history, a file or the blend file holds it.
 
     `limit` is how many bytes of frames stay once no editor shows them, so two pictures looked at in turn are read once each.
     """
@@ -239,7 +251,7 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @staticmethod
     def view(context: bpy.types.Context, /) -> Outcome[DisplayView]:
         """Reads the view the context's Image Editor shows its picture through now."""
-        image = shown_image(context.space_data).to_result_with(partial(Fault.of, Reason.ABSENT, context.space_data, member="image"))
+        image = present(context.space_data, "image", shown_image(context.space_data))
         return image.bind(lambda held: image_editor_view(context, held, PyOpenColorIO.GetCurrentConfig()))
 
     def shown(self, addon: Addon, context: bpy.types.Context, /) -> Option[tuple[Place, FrameSource, Frame]]:
@@ -259,21 +271,28 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.pictures.result(addon, source).default_with(lambda: self.decoded(addon, source, codes=codes))
 
     def source(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[tuple[Place, FrameSource]]]:
-        """Finds what to read for the picture the context's Image Editor shows, Nothing for one no render or file holds."""
+        """Finds what to read for the picture the context's Image Editor shows, Nothing for data and for pixels painted since they were saved."""
 
         def held(place: Place) -> Outcome[Picture | None]:
             match HISTORY[addon].shown(context), context.space_data, place:
                 case Some(render), _, _:
                     return Ok(render.key)
                 case _, bpy.types.SpaceImageEditor(image=bpy.types.Image() as image, image_user=user), (_, int(), _):
-                    return _picture_file(image, user)
+                    return _saved_picture(image, user)
                 case _, _, (_, _, number):
                     return Ok(number)
 
         def sourced(place: Place) -> Outcome[Option[tuple[Place, FrameSource]]]:
-            return held(place).bind(lambda picture: Ok(NOTHING) if picture is None else FrameSource.of(picture).map(lambda source: Some((place, source))))
+            return held(place).bind(_source).map(lambda found: found.map(lambda source: (place, source)))
 
         return self.place(addon, context).map(sourced).default_value(Ok(NOTHING))
+
+    @staticmethod
+    def sourced(addon: Addon, image: bpy.types.Image, /) -> Outcome[Option[FrameSource]]:
+        """Finds what to read for an image no editor has to show, a render result standing for the render in its active slot."""
+        slot = image.render_slots.active
+        rendered = HISTORY[addon].key(image).to_optional() or (None if slot is None else RENDERS[addon].number(slot))
+        return (_saved_picture(image) if rendered is None else Ok(rendered)).bind(_source)
 
     # --- [WORK]
 
@@ -300,7 +319,7 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def filed(file: PictureFile) -> Outcome[Frame]:
             def read(held: Multilayer) -> Outcome[ImageFile]:
                 if any(layer.name for layer in held.layers):
-                    return CompletedRender.stored(held, config, space=Some(file.space or PyOpenColorIO.ROLE_SCENE_LINEAR)).read()
+                    return CompletedRender.stored(held, config, space=file.space or PyOpenColorIO.ROLE_SCENE_LINEAR).read()
                 return read_file(file.path, config, colorspace=file.space)
 
             def opened(held: ImageFile) -> Outcome[Frame]:
@@ -311,13 +330,15 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         match source.picture:
             case PictureFile() as file:
                 return filed(file)
+            case PackedPicture(image=image, space=space):
+                pixels = image.resolve().bind(lambda held: read_image(held, config, working=source.working))
+                return pixels.bind(lambda plane: framed(plane, None, light=scene_referred(config, space)))
             case int() as number:
                 with RENDERS[addon].read(number) as slot:
                     written = Ok(_written_codes(addon, number).codes.to_optional())
                     return slot.map(lambda completed: msgspec.structs.replace(completed, codes=written)).bind(rendered)
             case key:
-                missing = partial(Fault.of, Reason.ABSENT, "Render history", member="that render")
-                return HISTORY[addon].stored.get(key).to_result_with(missing).bind(lambda render: HISTORY[addon].completed(render, config)).bind(rendered)
+                return present("Render history", "that render", HISTORY[addon].stored.get(key)).bind(HISTORY[addon].completed).bind(rendered)
 
     # --- [REGISTRATION]
 
@@ -357,13 +378,23 @@ def _in_editors[R](context: bpy.types.Context, ask: Callable[[bpy.types.Context]
     return accumulated(map(answered, editors)).map(lambda rows: dict(chain.from_iterable(row.to_list() for row in rows)))
 
 
-def _picture_file(image: bpy.types.Image, user: bpy.types.ImageUser, /) -> Outcome[PictureFile | None]:
-    """Finds the color file that holds what an editor shows of an image, `None` for painted, packed and data images."""
-    if image.type == "MULTILAYER":
-        path = Path(image.filepath_from_user(image_user=user))
-        return PictureFile.of(path) if path.is_file() and not image.packed_files else Ok(None)
+def _source(picture: Picture | None, /) -> Outcome[Option[FrameSource]]:
+    return Ok(NOTHING) if picture is None else FrameSource.of(picture).map(Some)
+
+
+def _saved_picture(image: bpy.types.Image, user: bpy.types.ImageUser | None = None, /) -> Outcome[PictureFile | PackedPicture | None]:
+    """Finds the file, or the pack in the blend file, that holds the colors an editor shows of an image, `None` for data and for pixels painted since."""
     settings = image.colorspace_settings
-    return Ok(None) if settings.is_data else source_file(image, image_user=user).map(lambda held: PictureFile.of(held, settings.name)).default_value(Ok(None))
+    match image:
+        case bpy.types.Image(type="MULTILAYER"):
+            path = Path(image.filepath_from_user(image_user=user))
+            return PictureFile.of(path) if path.is_file() and not image.packed_files else Ok(None)
+        case _ if settings.is_data:
+            return Ok(None)
+        case bpy.types.Image(source="FILE", is_dirty=False, is_multiview=False, packed_file=bpy.types.PackedFile(size=size)):
+            return Ok(PackedPicture(image=IdReference.of(image), size=size, space=settings.name))
+        case _:
+            return source_file(image, image_user=user).map(lambda held: PictureFile.of(held, settings.name)).default_value(Ok(None))
 
 
 def _written_codes(addon: Addon, number: int, /) -> RenderFiles:
@@ -382,4 +413,4 @@ WRITTEN_CODES: Final = Resource[Path](made=_codes_folder)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PICTURE", "Frame", "FrameSource", "Frames", "PictureFile"]
+__all__ = ["PICTURE", "Frame", "FrameSource", "Frames", "PackedPicture", "PictureFile"]

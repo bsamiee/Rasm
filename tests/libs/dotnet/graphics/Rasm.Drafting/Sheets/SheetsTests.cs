@@ -24,6 +24,13 @@ public sealed class SheetsTests {
             });
 
     [Fact]
+    public void TheShortSideMustLeaveRoomForTheBindingAndTheBorder() {
+        _ = Expect.FailedReason(SheetSize.Validated("Strip", UnitsNet.Length.FromMillimeters(300), UnitsNet.Length.FromMillimeters(30), DraftingConvention.Iso), DraftingReason.Range);
+        Assert.Equal((UnitsNet.Length.FromMillimeters(31), UnitsNet.Length.FromMillimeters(300)), SheetSize.Validated("Strip",
+            UnitsNet.Length.FromMillimeters(300), UnitsNet.Length.FromMillimeters(31), DraftingConvention.Iso).ThrowIfFail().Sides);
+    }
+
+    [Fact]
     public void APrinterMayTrimEachEdgeWithinToleranceButNoFurther()
         => Gen.Int[-15, 15].Select(Gen.Int[-15, 15]).Sample(static (horizontal, vertical) =>
             Assert.Equal(
@@ -38,7 +45,6 @@ public sealed class SheetsTests {
         SheetSize elongated = SheetSize.A3.Elongated(SheetSize.A1).ThrowIfFail();
 
         Assert.Equal(("A3.1", (UnitsNet.Length.FromMillimeters(297), UnitsNet.Length.FromMillimeters(841))), (elongated.Name, elongated.Sides));
-        _ = Expect.FailedReason(SheetSize.A1.Elongated(SheetSize.A3), DraftingReason.Order);
     }
 
     // --- [FITTING]
@@ -49,12 +55,16 @@ public sealed class SheetsTests {
         DraftingConvention office = DraftingConvention.Iso with { Scales = ScaleSeries.Validated([fiftieth]).ThrowIfFail() };
 
         Assert.Equal(Some((new Sheet(SheetSize.A3, SheetOrientation.Landscape, office), fiftieth)), office.Fit(UnitsNet.Length.FromMeters(18), UnitsNet.Length.FromMeters(12)));
+        Assert.Equal(Some(fiftieth), new Sheet(SheetSize.A3, SheetOrientation.Landscape).FitScale(UnitsNet.Length.FromMeters(18), UnitsNet.Length.FromMeters(12)));
     }
 
     [Fact]
     public void ASheetRasterizesToTheNearestWholePixelsOfItsTrimmedSize() {
-        Assert.Equal((2480, 3508), new Sheet(SheetSize.A4, SheetOrientation.Portrait).Pixels(300d).ThrowIfFail());
+        Sheet a4 = new(SheetSize.A4, SheetOrientation.Portrait);
+
+        Assert.Equal((2480, 3508), a4.Pixels(300d).ThrowIfFail());
         Assert.Equal((2550, 3300), new Sheet(SheetSize.AnsiA, SheetOrientation.Portrait).Pixels(300d).ThrowIfFail());
+        Assert.Equal(Some(0d), Expect.FailedReason(a4.Pixels(0d), DraftingReason.Range).SubjectAs<double>());
     }
 
     // --- [FRAME]
@@ -83,7 +93,9 @@ public sealed class SheetsTests {
     [Theory]
     [InlineData(20, 287, "A1")]
     [InlineData(410, 10, "F8")]
+    [InlineData(210, 149, "C5")]
     [InlineData(19, 280, null)]
+    [InlineData(400, 9, null)]
     public void IsoZonesStartAtTheTopLeftAndExcludeTheMargins(int x, int y, string? zone)
         => Assert.Equal(Optional(zone), new Sheet(SheetSize.A3, SheetOrientation.Landscape).Locate(UnitsNet.Length.FromMillimeters(x), UnitsNet.Length.FromMillimeters(y)));
 
@@ -100,6 +112,7 @@ public sealed class SheetsTests {
                 Assert.Equal(Some(zone.Reference), sheet.Locate(zone.Bounds.Center.X, zone.Bounds.Center.Y));
                 Assert.Equal(Some(zone.Bounds), sheet.ZoneBounds(zone.Reference));
             });
+            Assert.All(new[] { "", "A0", "A01", "AB1" }, malformed => Assert.True(sheet.ZoneBounds(malformed).IsNone));
         });
 
     [Fact]

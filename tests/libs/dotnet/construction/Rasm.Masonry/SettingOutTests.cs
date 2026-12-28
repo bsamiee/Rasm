@@ -82,7 +82,11 @@ public sealed class SettingOutTests {
         Assert.Equal(height, Assert.Single(marks.OfType<Mark.Measure>()).To.Imaginary, 1e-9);
         Mark.Trace[] rest = [.. marks.OfType<Mark.Trace>().Where(static trace => trace.Line is MarkLine.Extension)];
         Assert.Equal(height > 0d ? 1 : 0, rest.Length);
-        Assert.All(rest, static trace => Expect.Close(new Complex(-0.5, 0d), trace.Through[^1], 1e-9));
+        Assert.All(rest, trace => {
+            Expect.Close(trace.Whole ? new Complex(0.5, 0d) : widest.Through[0], trace.Through[0], 1e-9);
+            Expect.Close(new Complex(-0.5, 0d), trace.Through[^1], 1e-9);
+            Assert.All(trace.Through, static point => Assert.True(Complex.IsFinite(point)));
+        });
     }
 
     [Theory]

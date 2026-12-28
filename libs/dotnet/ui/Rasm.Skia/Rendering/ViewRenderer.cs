@@ -60,7 +60,7 @@ public sealed record ViewRenderer {
     [Description("What the views show after these events, and the work the events ask for")]
     public (ViewRenderer Next, IO<Unit> Work) Send(params Seq<InputEvent> events)
         => events.Fold((Next: this, Work: unitIO), static (held, input) => held.Next.Stepped(
-            held.Next._mount.Received(held.Next._shown, input, None, held.Next._mount.Laid.LastTick), held.Work));
+            held.Next._mount.Received(held.Next._shown, input, held.Next._mount.Laid.LastTick), held.Work));
 
     [Description("What the views show at this time, for the frames of a moving view")]
     public (ViewRenderer Next, IO<Unit> Work) At(NodaTime.Duration time) => Stepped(_mount.Advance(time), unitIO);

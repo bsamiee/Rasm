@@ -125,10 +125,8 @@ def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: 
             if settings["generate_materialx_network"]:
                 author_document(prim, document)
             kept = tuple(dict.fromkeys(losses))
-            prim.SetCustomDataByKey(
-                _LOSSES,
-                msgspec.json.encode([(TextureReason(fault.reason).name, *map(str, (fault.subject, fault.member, fault.cause))) for fault in kept if isinstance(fault.reason, TextureReason)]).decode(),
-            )
+            rows = tuple((fault.reason.name, fault.subject, fault.member, None if fault.cause is None else str(fault.cause)) for fault in kept if isinstance(fault.reason, TextureReason))
+            prim.SetCustomDataByKey(_LOSSES, msgspec.json.encode(rows).decode())
             return kept
 
         outcomes = {path: bpy_call(path, written, path, *material) for path, material in held.items()}
@@ -249,7 +247,7 @@ def import_hook(addon: Addon, scene: bpy.types.Scene, settings: Mapping[str, obj
 
     def told(source: object, /) -> tuple[Fault, ...]:
         """Reads what the material lost when it was written."""
-        rows = msgspec.json.decode(shade.Material.GetPrim(source).GetCustomDataByKey(_LOSSES) or "[]", type=tuple[tuple[str, str, str, str], ...])
+        rows = msgspec.json.decode(shade.Material.GetPrim(source).GetCustomDataByKey(_LOSSES) or "[]", type=tuple[tuple[str, str, str | None, str | None], ...])
         return tuple(fault for name, subject, member, cause in rows if name in TextureReason.__members__ for fault in Fault.of(TextureReason[name], subject, cause, member=member))
 
     def completed(context: HookContext, /) -> bool:

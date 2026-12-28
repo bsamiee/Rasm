@@ -130,15 +130,14 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
 }
 
 [[gnu::always_inline]] inline auto material_panel_substance::sheeted(const Laid_ply ply, const Surface_state start) const -> Surface_state {
-    const Wood_sample sheet = wood.grown(start, veneer.cut(start));
+    const Surface_state sheet = wood.grown(start, veneer.cut(start));
     const auto checked = [&] {
         const Lumen_sample crack = checks.opened(start.stock, ply.ply.thickness, start.element);
         const float mouth = lumen_mouth(1.0F - metal::abs(start.stock.normal().z), 1.0F);
-        const auto face = sheet.state.surface;
-        return Wood_sample::celled(sheet.state.with<&Surface_state::surface>(with_lumens(face, lumen_light(face.base.rgb, mouth), mouth, crack.share.value)), sheet.solid, sheet.pore.crossed(crack))
-            .raised(-crack.depth);
+        const auto lumened = with_lumens(sheet.surface, lumen_light(sheet.surface.base.rgb, mouth), mouth, crack.share.value);
+        return Wood_sample::met(sheet).split(crack).in(sheet.with<&Surface_state::surface>(lumened)).raised(-crack.depth);
     };
-    return checks.spacing * checks.width * checks.depth * (ply.ply.thickness - checks.thinnest) > 0.0F ? checked() : sheet.state;
+    return checks.spacing * checks.width * checks.depth * (ply.ply.thickness - checks.thinnest) > 0.0F ? checked() : sheet;
 }
 
 // --- [MATS]
@@ -156,7 +155,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
         const Surface_location at = deeper ? under.seat(start.stock, ply.turn, ply.top) : start.stock;
         const float scale = metal::exp2(mat.ply.coarsening);
         const auto strands = with<&material_strands::length, &material_strands::width, &material_strands::seed>(cut_to, cut_to.length * scale, cut_to.width * scale, branch(cut_to.seed, mat.index));
-        const Strand_guide guide = straight_guide(at, 0.0F).closing(start.period, rotation(mat.turn));
+        const Strand_guide guide = straight_guide(at, 0.0F, start.period);
         const Strand_sample flake = strands.sampled<4U * material_strand_visits>(guide);
         const auto exposed = [&] {
             const float4 draw = unit_draws(flake.element, wood.seed);
@@ -166,7 +165,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
             const float pith = flakes.distance > 0.0F ? flakes.distance * (0.5F + draw.z) : wood.stem.radius * metal::sqrt(draw.z);
             const auto section = metal::transpose(lean) * Dual_vector<2, 2>{{{across, at.along(float3(0.0F, 0.0F, 1.0F))}}};
             const Wood_cut cut{{{{along + lengths * strands.length * draw.y, section[0], section[1]}}}, flake.element, at.outward, pith};
-            const Surface_state sliced = wood.grown(start, cut).state;
+            const Surface_state sliced = wood.grown(start, cut);
             const float3 toned = reflectance_scaled(sliced.surface.base.rgb, float3(lognormal(flakes.shade, normal_quantile(draw.w))));
             const float torn = metal::min(flakes.splintering, 0.5F * flake.half_length)
                                * unit_draws(int2(int(metal::floor(across.value / (bundles * wood.grain.fibers.bundle))), int(along.value > 0.0F)), flake.element).x;
@@ -196,8 +195,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
     const float3 toned = reflectance_scaled(float3(fibers.body.solved().color), float3(metal::exp(fibers.contrast * matted.value) * safe_div(density.value, fibers.face_density, 1.0F)));
     const float3 sawn = toned * (1.0F - end_shade * random * (1.0F - upright) * (1.0F - solid.value));
     const auto surface = with<&metal_surface_properties::diffuse_roughness>(recolored(fibers.body.surface(), sawn), 1.0F);
-    return Wood_sample::celled(start.with<&Surface_state::surface, &Surface_state::constituent>(surface, uint(material_wood_grain)), solid, Lumen_sample{})
-        .raised((1.0F - solid) * matted * fibers.fuzz);
+    return Wood_sample{solid}.in(start.with<&Surface_state::surface, &Surface_state::constituent>(surface, uint(material_wood_grain))).raised((1.0F - solid) * matted * fibers.fuzz);
 }
 
 // --- [PANEL]

@@ -25,7 +25,7 @@ internal static class ArchWidget {
             Fill = GuideDrawing.Wash(GuideDrawing.Ground.With(new ColorModifier.Mix(GuideDrawing.Ink, 0.045d)), 0.94d, 0.87d),
             FontSize = Some<Scalar>(11.5d), Weight = Font.FontWeight.Normal, Inset = new Vector2d(9d, 5d), Gap = 20d,
             Corners = Corners.Round(5f).ThrowIfFail(), Shadow = new WidgetShadow(new Vector2d(0d, -4d), 12d, 0.15d),
-            Reveal = WidgetReveal.Engaged, Leave = ArchMotion.Leaving,
+            Reveal = WidgetReveal.Engaged, Leave = ArchPreview.Leaving,
             States = HashMap(
                 (WidgetStyleState.Pressed, new WidgetStyle { Stroke = WidgetStyleSheet.Tint(GuideDrawing.Active, 0.77d) }),
                 (WidgetStyleState.Faulted, new WidgetStyle { Stroke = Some<WidgetPaint>(GuideDrawing.Fault), Width = Some<Scalar>(1.35d) })),
@@ -33,8 +33,8 @@ internal static class ArchWidget {
         ((WidgetRole.Caught, Option<uint>.None), new WidgetStyle { Ink = Some<WidgetPaint>(GuideDrawing.Caught), Stroke = Some<WidgetPaint>(GuideDrawing.Caught) })));
 
     public static WidgetDefinition<ArchState> Definition { get; } = Over(ArchParts.Controls) with {
-        Echo = Some<(TimingCurve, Func<ArchState, ArchState, Widget>)>((ArchMotion.Leaving, ArchMotion.Echo)),
-        Transforming = Some(ArchMotion.Transforming),
+        Echo = Some<(TimingCurve, Func<ArchState, ArchState, Widget>)>((ArchPreview.Leaving, ArchPreview.Echo)),
+        Transforming = Some(ArchPreview.Transforming),
     };
 
     public static WidgetDefinition<ArchState> Prompted { get; } = Over(ArchParts.Placement);

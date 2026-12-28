@@ -10,7 +10,6 @@ using Rasm.Skia.Eto;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Sessions;
 using Rasm.Traversals;
-using static Rasm.Editing.Store;
 
 namespace Rasm.RhinoCommon.UI;
 
@@ -67,7 +66,7 @@ public static class HostedGroups {
            let reset = Reset(groups)
            from host in use(ViewportPaneHost.Open(control.Host, scope.Document))
            from appearance in host.Appearance
-           from store in Scoped(tracked, appearance.Format)
+           from store in use(tracked.Open(appearance.Format))
            from layout in IO.lift(() => scope.Settings.Map(node => Preference.Of(node,
                new Key.Named(nameof(SessionLayout)), new SessionLayout(new Key.Named(scope.Identity.Name))).State))
            from actions in commands.MapM(identity)

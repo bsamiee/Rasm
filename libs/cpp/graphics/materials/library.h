@@ -111,7 +111,7 @@ typedef struct material_parameter {
 } material_parameter;
 
 typedef struct material_entry {
-    const char* place MEANING("Record inside the stage, as veins[0], empty for the stage itself");
+    const char* place MEANING("Record inside the stage, as veins[0], empty for the stage itself. In a preset of a part also a control that names an entry of a list around the part, as kind");
     const char* _Nullable name MEANING("What a design or preset calls it");
     const char* _Nullable base MEANING("Preset it stands on");
     const char* _Nullable source MEANING("Where its values come from");

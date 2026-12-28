@@ -44,7 +44,9 @@ public struct ParticleSource: Equatable, Sendable {
 
     public init<Record: ParticleRecord & BitwiseCopyable>(_ source: Record, _ members: FieldMember<Record>...) where Record.Kind == simulation_particle_origin { row = ParticleRow(source, members) }
 
-    public init<Record: ShapedParticleSource & BitwiseCopyable>(from outline: Outline, in region: CGRect, _ source: Record, _ members: FieldMember<Record>...) { self.init(from: outline, in: region, source, members) }
+    public init<Record: ShapedParticleSource & BitwiseCopyable>(from outline: Outline, in region: CGRect, _ source: Record, _ members: FieldMember<Record>...) {
+        self.init(from: outline, in: region, source, members)
+    }
 
     internal init<Record: ShapedParticleSource & BitwiseCopyable>(from outline: Outline, in region: CGRect, _ source: Record, _ members: [FieldMember<Record>]) {
         (row, place) = (ParticleRow(source, members), (outline, region))
@@ -55,22 +57,21 @@ public struct ParticleSource: Equatable, Sendable {
     internal var emission: simulation_particle_emission? { row.stated(as: simulation_particle_shape_source.self)?.emission }
     internal var isGrid: Bool { row.type == simulation_particle_origin.grid.rawValue }
     internal var birth: simulation_particle_birth {
-        row.stated(as: simulation_particle_shape_source.self)?.birth ?? row.stated(as: simulation_particle_grid_source.self)?.birth ?? row.stated(as: simulation_particle_child_source.self)?.birth ?? .init()
+        row.stated(as: simulation_particle_shape_source.self)?.birth ?? row.stated(as: simulation_particle_grid_source.self)?.birth ?? row.stated(as: simulation_particle_child_source.self)?.birth
+            ?? .init()
     }
 
     internal func cells(over bounds: SIMD2<Float>) -> Double? {
         var laid = row
-        laid.record = placed(over: bounds, after: 0).record
+        laid.record = placed(over: bounds, after: 0, in: .idle).record
         return laid.stated(as: simulation_particle_grid_source.self).map { grid in
             let extent = grid.shape.extent
             return [extent.x, extent.y].map { half in max(1, Double(2 * half / grid.width).rounded()) }.reduce(1, *)
         }
     }
 
-    internal func placed(over bounds: SIMD2<Float>, after lead: Double) -> (type: UInt32, record: AuthoredRecord) {
-        let begun = emission.map { emission in
-            emission.isUnderway ? row.record : row.record.setting(\simulation_particle_shape_source.emission.start, to: Float(Double(emission.start) + lead))
-        }
+    internal func placed(over bounds: SIMD2<Float>, after lead: Double, in context: EffectContext) -> (type: UInt32, record: AuthoredRecord) {
+        let begun = emission.map { emission in row.record.setting(\simulation_particle_shape_source.emission, to: emission.begun(after: lead, in: context)) }
         let record = begun ?? row.record
         return (row.type, place.map { place in Self.record(record, from: place.outline, in: place.region.standardized, over: bounds) } ?? record)
     }
@@ -102,9 +103,7 @@ public struct ParticleLook: Equatable, Sendable {
     private let strength: Float
     private let record: AuthoredRecord
 
-    public init(
-        _ look: simulation_particle_look, colors: [[EffectColor]]? = nil, covers: Bool = false, fadeStart: Double = 1, _ members: FieldMember<simulation_particle_look>...
-    ) {
+    public init(_ look: simulation_particle_look, colors: [[EffectColor]]? = nil, covers: Bool = false, fadeStart: Double = 1, _ members: FieldMember<simulation_particle_look>...) {
         (self.colors, self.covers, self.fadeStart, strength) = (colors, covers, fadeStart, look.opacity)
         record = AuthoredRecord(look, members)
     }
@@ -121,8 +120,7 @@ public struct ParticleLook: Equatable, Sendable {
             }
             let paint = Self.fade(Self.families(of: inks.map(Self.ramp)), from: Float(fadeStart))
             let lit = record.driven(by: FieldControl(\simulation_particle_look.light, following: Following(paint, lane: .each)))
-            return covers
-                ? lit.driven(by: FieldControl(\simulation_particle_look.opacity, following: Following(paint, lane: .w))) : lit.setting(\simulation_particle_look.opacity, to: 0)
+            return covers ? lit.driven(by: FieldControl(\simulation_particle_look.opacity, following: Following(paint, lane: .w))) : lit.setting(\simulation_particle_look.opacity, to: 0)
         } ?? record
     }
 
@@ -196,8 +194,32 @@ extension simulation_particle_emission {
 
     internal func births(within span: Double) -> Double {
         let pulses = isPulsed ? (span / Double(on + off)).rounded(.up) + 1 : 1
-        let given = Double(burst) * pulses + Double(rate) * min(span, Double(length))
+        let given = Double(burst) * pulses + Double(rate) * min(span, Double(length), isPulsed ? Double(on) * pulses : .infinity)
         return most > 0 ? min(given, Double(most)) : given
+    }
+
+    internal func begun(after lead: Double, in context: EffectContext) -> Self {
+        var again = self
+        switch (context.loop, context.overlap) {
+        case (_, _) where isUnderway: ()
+        case (let seconds?, let overlap?):
+            let first = lead + overlap + Double(start)
+            let shortest = 1e-3
+            switch (isPulsed, Double(start) < seconds) {
+            case (true, true) where start == 0 && length == .infinity:
+                let period = Double(on) + Double(off)
+                let fitted = seconds / max(1, (seconds / period).rounded())
+                (again.on, again.off) = (on * Float(fitted / period), off * Float(fitted / period))
+                again.start = Float(first + seconds - fitted * ((overlap + seconds) / fitted).rounded(.down))
+            case (true, _): again.start = Float(first + seconds)
+            case (false, true):
+                let lasting = min(max(min(end ?? .infinity, seconds) - Double(start), shortest), seconds - shortest)
+                (again.start, again.length, again.on, again.off, again.most) = (Float(first), .infinity, Float(lasting), Float(seconds - lasting), 0)
+            case (false, false): (again.rate, again.burst) = (0, 0)
+            }
+        case (nil, _), (_, nil): again.start = Float(Double(start) + lead)
+        }
+        return again
     }
 }
 

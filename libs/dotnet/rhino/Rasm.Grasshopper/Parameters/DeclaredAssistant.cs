@@ -124,9 +124,12 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
         => definition.Storage.Write(writer, location, instance).Match(Succ: static _ => true, Fail: static error => Session.Failed(error).Return(anything: false));
 
     public override bool Read(IReader reader, Name location, out T instance)
-        => Answered(definition.Storage.Read(reader, location).Match(
-            Succ: static held => (true, held),
-            Fail: error => (Session.Failed(error).Return(anything: false), Result<T>.Fail(error.Message, location.ToString()).Value)), out instance);
+        => Answered(Stored(reader, location).Match(Some: static held => (true, held), None: () => (false, Result<T>.Fail(nameof(Read), location.ToString()).Value)), out instance);
+
+    bool ITypeAssistant.Read(IReader reader, Name location, out object? instance) => (instance = Stored(reader, location).Map(static object (held) => held).ValueUnsafe()) is not null;
+
+    private Option<T> Stored(IReader reader, Name location)
+        => definition.Storage.Read(reader, location).Match(Succ: static held => Some(held), Fail: static error => Session.Failed(error).Return(Option<T>.None));
 
     // --- [HOST]
 

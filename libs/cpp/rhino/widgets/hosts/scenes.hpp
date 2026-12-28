@@ -16,11 +16,11 @@
 
 #include "data/outcomes/requirements.hpp"
 #include "rhino/boundary.hpp"
-#include "rhino/callbacks.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/slot_map.hpp"
+#include "rhino/threads.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/lists/display_lists.h"
@@ -166,7 +166,7 @@ auto add_host(Scene& state, std::invocable<rhino_handle> auto make) -> std::expe
             const bool attached = state.open() && std::ranges::all_of(host->lists(), [&state](rhino_handle list) { return state.lists.find(list).has_value(); });
             return data::outcomes::require(attached, values::Rhino_error::missing)
                 .transform_error([&host](values::Rhino_error error) noexcept {
-                    values::Protected_region::end(std::move(host));
+                    values::Protected_region::retire(std::move(host));
                     return error;
                 })
                 .transform([&host] { return std::move(host); });

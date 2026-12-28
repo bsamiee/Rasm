@@ -10,8 +10,8 @@ namespace Rasm.RhinoCommon.Documents.Tests.Objects;
 
 public sealed class ObjectTargetTests {
     [Fact]
-    public async Task AnObjectThatMatchesBothOfTwoFiltersIsReachedOnce() {
-        (Seq<Guid> matching, Seq<Guid> hidden) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+    public async Task OverlappingLayerAndTypeFiltersExecuteTheEditOncePerMatchingObject() {
+        (Seq<Guid> matching, Seq<Guid> edited, Seq<Guid> hidden) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from attributes in use(doc.CreateDefaultAttributes)
             from other in use(doc.CreateDefaultAttributes)
             from moved in IO.lift(() => { other.LayerIndex = doc.Layers.Add(); })
@@ -19,11 +19,13 @@ public sealed class ObjectTargetTests {
             let both = doc.Objects.AddPoint(Point3d.Origin, attributes)
             let byType = doc.Objects.AddPoint(new Point3d(0, 2, 0), other)
             let outside = doc.Objects.AddLine(Point3d.Origin, new Point3d(0, 0, 3), other)
-            from hidden in new ObjectTarget.All(
+            from edited in new ObjectTarget.All(
                 new ObjectEnumeratorSettings { LayerIndexFilter = attributes.LayerIndex }, new ObjectEnumeratorSettings { ObjectTypeFilter = ObjectType.Point })
                 .Each(doc, found => doc.Objects.Hide(found.Id, ignoreLayerMode: false))
-            select (Seq(onLayer, both, byType), hidden)));
+            let hidden = Seq(onLayer, both, byType, outside).Filter(id => doc.Objects.FindId(id).IsHidden).Strict()
+            select (Seq(onLayer, both, byType), edited, hidden)));
 
+        Assert.Equal<Guid>(matching.Order(), edited.Order());
         Assert.Equal<Guid>(matching.Order(), hidden.Order());
     }
 

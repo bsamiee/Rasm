@@ -14,7 +14,7 @@ namespace Rasm.Imaging.Tests.Effects;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class EffectNeedsTests {
-    private static readonly FlareScene s_dark = new() { Lamps = [new FlareSource.Sun()], Elements = [] };
+    private static readonly FlareScene s_dark = new() { Lamps = [new FlareSource(new LampPlace.Sun())], Elements = [] };
 
     public static TheoryData<IEffect> Idle => new() {
         new SceneExposure(),
@@ -40,7 +40,7 @@ public sealed class EffectNeedsTests {
         EffectChain chain = EffectSamples.Chain(s_dark with { Elements = [FlareElement.Glow] });
 
         Assert.Equal<PlaneRole>([PlaneRole.Depth], chain.Needs.Guides);
-        Assert.Equal(s_dark.Lamps[0], Expect.FailedReason(
+        Assert.Equal(s_dark.Lamps[0].Place, Expect.FailedReason(
             chain.Graph(new Picture.Frame(), EffectSamples.Context(), EffectFiles.Create()).RunSafe(), ImagingReason.Missing).Subject);
     }
 
@@ -49,7 +49,7 @@ public sealed class EffectNeedsTests {
         Guid light = Guid.NewGuid();
         Guid owner = Guid.NewGuid();
         Effect rays = EffectSamples.Entry(FlareScene.Beams with {
-            Lamps = [new FlareSource.Light(light) { Foremost = true }],
+            Lamps = [new FlareSource(new LampPlace.Light(light)) { Foremost = true }],
             From = new CoverageSource.Objects([owner]),
         }) with { Where = new CoverageSource.Subject() };
         Effect suppressed = EffectSamples.Entry(GeometryOutline.Default) with { Mix = 0f };

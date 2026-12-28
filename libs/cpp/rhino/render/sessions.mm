@@ -28,7 +28,6 @@
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
-#include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
@@ -292,13 +291,10 @@ auto control(const rhino_uuid& id, IRhRdkRenderSession& session, rhino_render_se
 
 extern "C" rhino_status rhino_render_sessions_read(const rhino_render_session_request* request, rhino_rows sessions) noexcept {
     return values::boundary(
-        [](const rhino_rows& receiver, const rhino_render_session_request& asked) static {
-            return values::require_main_thread()
-                .and_then([] static { return require_rdk(values::Rhino_error::missing); })
-                .and_then([&asked] { return matching_sessions(asked); })
-                .transform([&receiver](const auto& rows) { values::deliver(receiver, rows); });
+        sessions,
+        [](const rhino_render_session_request& asked) static {
+            return values::require_main_thread().and_then([] static { return require_rdk(values::Rhino_error::missing); }).and_then([&asked] { return matching_sessions(asked); });
         },
-        values::receiver_of(sessions),
         borrowed(request));
 }
 

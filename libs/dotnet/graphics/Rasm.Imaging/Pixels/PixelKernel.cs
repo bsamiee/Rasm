@@ -250,9 +250,11 @@ public closed record KernelOutput {
     public sealed record Updated(KernelResource Prior) : KernelOutput;
 }
 
-[Description("Planner a native library exports, which divides one operation into kernels of the library beside it. What it reads and writes takes the numbers its roles have")]
+[Description("Planner a native library exports, which divides one operation into kernels. What it reads and writes takes the numbers its roles have")]
 public sealed record KernelPlan(
-    Assembly Library, nint Planner, [property: Description("Size of the picture the operation is about")] PixelExtent Size,
+    [property: Description("Assembly whose metallib of the same name holds the kernels the plan names")] Assembly Library,
+    [property: Description("Address of a function with the signature of scheduling_planner, in a library that stays loaded")] nint Planner,
+    [property: Description("Size of the picture the operation is about")] PixelExtent Size,
     [property: Description("Address of the settings the planner reads, and what keeps them in place until they are read")] Func<(nint Address, IDisposable Owner)> Record) {
     public Seq<(uint Role, KernelResource Resource)> Reads { get; init; } = [];
 

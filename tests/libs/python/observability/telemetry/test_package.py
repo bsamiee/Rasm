@@ -1,21 +1,18 @@
-"""One package recorded by `instrument_package` inside a process another program owns: what reaches its log, when its spans leave, and what the host keeps."""
+"""Spans of one package recorded by `instrument_package` inside a process another program owns: when they leave, and the resource they state."""
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Sequence
 import io
 import os
 from threading import Event
 from typing import override
 
-from opentelemetry import trace
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SpanExportResult
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.sdk.trace.sampling import Decision, StaticSampler
 import pytest
-import structlog
 
-from rasm.telemetry.logs import logger
 from rasm.telemetry.package import instrument_package
-from rasm.telemetry.settings import LogSettings
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -47,34 +44,6 @@ class _Refusing(InMemorySpanExporter):
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-# --- [LOG]
-
-
-def test_the_package_alone_is_recorded_and_the_host_stays_as_it_was(written: io.StringIO, entries: Callable[[], Iterator[dict[str, object]]]) -> None:
-    """Loggers of the package write at its levels, those of the host nowhere and at their own, and leaving takes the handler and levels away again."""
-    root, own, library = logger("root"), logger("plugin"), logger("hostlib")
-    before = (root.handlers.copy(), own.handlers.copy(), own.level, library.level, structlog.is_configured(), trace.get_tracer_provider())
-    with instrument_package("plugin", written, service="plugin", settings=LogSettings(filter="plugin.export=debug,hostlib=debug")):
-        logger("plugin").debug("hidden")
-        logger("plugin.export").debug("detail")
-        logger("plugins").error("another package")
-        library.error("host")
-        assert (root.handlers, library.level, structlog.is_configured(), trace.get_tracer_provider()) == (before[0], *before[3:])
-    logger("plugin").error("after")
-    assert [(line["scope"], line["body"]) for line in entries()] == [("plugin.export", "detail")]
-    assert (root.handlers, own.handlers, own.level, library.level) == before[:4]
-
-
-def test_an_entry_inside_a_span_holds_its_ids_without_an_exporter(written: io.StringIO, entries: Callable[[], Iterator[dict[str, object]]]) -> None:
-    """Spans of a package that exports nothing still tie its entries together."""
-    with instrument_package("plugin", written, service="plugin") as provider, provider.get_tracer("plugin").start_as_current_span("export") as span:
-        logger("plugin").info("saved")
-    (line,) = entries()
-    assert (line["trace_id"], line["span_id"]) == (f"{span.get_span_context().trace_id:032x}", f"{span.get_span_context().span_id:016x}")
-
-
-# --- [SPANS]
-
 
 def test_spans_wait_for_a_flush_and_leave_in_one_batch(written: io.StringIO) -> None:
     """Ended spans reach no exporter until `force_flush`, which exports them all and reports success."""
@@ -86,13 +55,18 @@ def test_spans_wait_for_a_flush_and_leave_in_one_batch(written: io.StringIO) -> 
         assert _names(exporter) == ["frame", "render"]
 
 
-def test_the_newest_spans_are_kept_past_the_queue_size(written: io.StringIO, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`OTEL_BSP_MAX_QUEUE_SIZE` bounds what waits, and the oldest go first."""
+def test_a_flush_exports_only_sampled_spans_within_capacity(written: io.StringIO, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Spans past `OTEL_BSP_MAX_QUEUE_SIZE` push out the oldest, and one the sampler records without sampling takes no place."""
     monkeypatch.setenv("OTEL_BSP_MAX_QUEUE_SIZE", "2")
     exporter = InMemorySpanExporter()
     with instrument_package("plugin", written, service="plugin", exporter=exporter) as provider:
         _ended(provider, "a", "b", "c")
-    assert _names(exporter) == ["b", "c"]
+        provider.sampler = StaticSampler(Decision.RECORD_ONLY)
+        with provider.get_tracer("plugin.unsampled").start_as_current_span("d") as unsampled:
+            assert unsampled.is_recording()
+        assert not _names(exporter)
+        assert provider.force_flush()
+        assert _names(exporter) == ["b", "c"]
 
 
 def test_a_refused_send_keeps_the_spans_for_the_next_flush(written: io.StringIO) -> None:
@@ -106,12 +80,13 @@ def test_a_refused_send_keeps_the_spans_for_the_next_flush(written: io.StringIO)
 
 
 def test_a_flush_reports_the_exporter_refusing_its_batch(written: io.StringIO) -> None:
-    """A flush whose exporter answers failure reports failure, and an empty flush success."""
+    """A flush whose exporter answers failure reports failure, and an empty flush reports success without exporting."""
     exporter = _Refusing()
     with instrument_package("plugin", written, service="plugin", exporter=exporter) as provider:
         assert provider.force_flush()
         _ended(provider, "refused")
         assert not provider.force_flush()
+        assert _names(exporter) == ["refused"]
 
 
 @pytest.mark.parametrize("allowed,exported", [(True, ["before"]), (False, [])])

@@ -17,6 +17,9 @@
 #include <vector>
 
 #include "appearance.hpp"
+#include "data/outcomes/lookup.hpp"
+
+using data::outcomes::find;
 
 namespace test::appearance {
 
@@ -35,12 +38,6 @@ static_assert(std::is_trivially_copyable_v<Appearance> && sizeof(Appearance) % s
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Held>
-auto found(const std::map<std::string, Held>& listed, const std::string& name) -> std::optional<const Held&> {
-    const auto at = listed.find(name);
-    return at != listed.end() ? std::optional<const Held&>{at->second} : std::nullopt;
-}
-
 auto statistics_of(const std::vector<std::optional<float>>& row) -> Appearance {
     std::array<float, statistic_count> values{};
     std::ranges::transform(row, values.begin(), [](const std::optional<float>& value) static { return value.value_or(unmeasured); });
@@ -55,9 +52,9 @@ auto row_of(const Appearance& surface) -> std::vector<std::optional<float>> {
 }
 
 auto Reference_library::reference(const std::string& preset) const -> std::optional<Appearance> {
-    return found(pairings, preset).and_then([&](const Pairing& pairing) {
-        const auto shine = pairing.shine.and_then([&](const std::string& name) { return found(surfaces, name); });
-        return found(surfaces, pairing.look).transform([&](const Appearance& look) { return trusted(look, shine); });
+    return find(pairings, preset).and_then([&](const Pairing& pairing) {
+        const auto shine = pairing.shine.and_then([&](const std::string& name) { return find(surfaces, name); });
+        return find(surfaces, pairing.look).transform([&](const Appearance& look) { return trusted(look, shine); });
     });
 }
 

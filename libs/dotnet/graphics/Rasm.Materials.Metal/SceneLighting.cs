@@ -83,7 +83,7 @@ public sealed record LampMask(float Width, float Height) {
     internal static LampMask Of(StudioCard card) {
         float distance = SceneLamp.Radius * card.Distance;
         float side = 2f * distance * float.Tan(0.5f * (float)card.Size.Radians);
-        return new LampMask(side, side / card.Aspect) { Position = distance * SceneLamp.Around(card.Azimuth, card.Elevation) }.Aimed(Vector3.Zero, Vector3.UnitY);
+        return new LampMask(side, side / card.Aspect) { Position = distance * card.Toward }.Aimed(Vector3.Zero, Vector3.UnitY);
     }
 
     internal static LampMask Of(light_mask mask) {
@@ -129,12 +129,6 @@ public sealed record SceneLamp(LampShape Shape, [property: Description("Light ea
 
     private static readonly Func<(UnitsNet.Angle Beam, float Blend), PixelFrame> s_cone = memoUnsafe<(UnitsNet.Angle Beam, float Blend), PixelFrame>(Cone);
 
-    internal static Vector3 Around(UnitsNet.Angle azimuth, UnitsNet.Angle elevation) {
-        (float right, float back) = float.SinCos((float)azimuth.Radians);
-        (float up, float level) = float.SinCos((float)elevation.Radians);
-        return new(level * right, up, level * back);
-    }
-
     internal static SceneLamp Of(StudioLamp lamp, float distance) {
         float half = 0.5f * (float)lamp.Size.Radians;
         (float sine, float wide) = (float.Sin(half), float.Tan(half));
@@ -150,8 +144,8 @@ public sealed record SceneLamp(LampShape Shape, [property: Description("Light ea
             StudioEmitter.Rectangle => new LampShape.Rectangle(across, up),
             StudioEmitter.Bulb => new LampShape.Sphere(distance * sine),
             StudioEmitter.Sun => new LampShape.Distant(lamp.Size / 2),
-        }, Shining(lamp.Light, lamp.Stops) / seen) {
-            Position = distance * Around(lamp.Azimuth, lamp.Elevation),
+        }, lamp.Light / seen) {
+            Position = distance * lamp.Toward,
             Beam = lamp.Coned ? new LightPicture(s_cone((lamp.Beam, lamp.Blend))) : 0f,
             Edge = float.Clamp(lamp.Edge - 1f, -1f, 0.5f),
             Fade = upright ? fade : -fade,
@@ -161,9 +155,6 @@ public sealed record SceneLamp(LampShape Shape, [property: Description("Light ea
 
         static float Slant(float side) => float.Sqrt(1f + side * side);
     }
-
-    internal static Vector3 Shining(Vector3 color, float stops)
-        => Vector3.Dot(Gamut.StandardRgb.Luminance, color) switch { > 0f and var luminance => float.Exp2(stops) / luminance * color, _ => Vector3.Zero };
 
     private static PixelFrame Cone((UnitsNet.Angle Beam, float Blend) cone) {
         float edge = float.Cos(0.5f * (float)cone.Beam.Radians);
@@ -273,7 +264,7 @@ public sealed unsafe record SceneLighting(SceneSurroundings Surroundings, params
 
     [Description("A named studio setup around a subject one unit across, its front toward +z and its top toward +y, before the photographer's backdrop unless it states an even light of its own. A white card that faces the key sends back a radiance of 1. Cards of the setup hold light back, and what a pale one returns is left out")]
     public static SceneLighting Of(StudioRig rig)
-        => new(rig.Sky.Level > 0f ? SceneSurroundings.Backdrop.Even(SceneLamp.Shining(rig.Sky.Light, float.Log2(rig.Sky.Level))) : new SceneSurroundings.Backdrop(),
+        => new(rig.Sky.Level > 0f ? SceneSurroundings.Backdrop.Even(rig.Sky.Light) : new SceneSurroundings.Backdrop(),
             rig.Lamps.Map(lamp => SceneLamp.Of(lamp, SceneLamp.Radius * rig.Distance)).Strict()) { Masks = rig.Cards.Map(static card => LampMask.Of(card)).Strict() };
 
     [Description("Every lamp and mask turned about the middle, under surroundings that stand still. A quarter turn about +x brings the front of a setup from +z to -y and its top to +z")]

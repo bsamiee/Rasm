@@ -107,6 +107,7 @@
     "InputAction.Confirm": "تأكيد",
     "InputAction.Cancel": "إلغاء",
     "InputAction.ShowMenu": "إظهار القائمة",
+    "InputAction.Focus": "تركيز",
     "InputAction.ScrollToVisible": "التمرير إلى العنصر",
     "InputAction.Increment": "زيادة",
     "InputAction.Decrement": "تقليل",

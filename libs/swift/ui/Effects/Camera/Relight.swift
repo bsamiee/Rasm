@@ -3,7 +3,6 @@ public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,15 +22,22 @@ internal import simd
     public var light: (any MTLTexture)? = nil
     public var shadowRays: Int = 1
 
+    private var record: Relighting {
+        Relighting(
+            view: .init(), level: .init(level), retained: retained, ambient: .init(ambient), discontinuity: discontinuity, shadow_bias: shadowBias, roughness: roughness, lamps: 0,
+            rays: UInt32(clamping: shadowRays))
+    }
+
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { record.refusals + present.refusals + lamps.flatMap(\.refusals) }
+
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         try textures.destination.requireExtent(of: [depth, normals, albedo, light].compactMap(\.self))
-        let record = try Relighting(
-            view: camera.view(of: depth), level: .init(level), retained: min(max(retained, 0), 1), ambient: .init(simd_max(ambient, .zero)), discontinuity: max(discontinuity, 0),
-            shadow_bias: max(shadowBias, 0), roughness: min(max(roughness, 0), 1), lamps: 0, rays: UInt32(clamping: shadowRays))
+        let view = try camera.view(of: depth)
+        let record = record.held.with { record in record.view = view }
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in
-            [.plan(record.plan(of: input, depth: depth, normals: normals, albedo: albedo, light: light, estimating: present, under: lamps, into: output))]
+            [.plan(record.plan(of: input, depth: depth, normals: normals, albedo: albedo, light: light, estimating: present.held, under: lamps.map(\.held), into: output))]
         }
     }
 }

@@ -18,7 +18,7 @@ enum { simulation_source_cells = 1 << 15 };
     APPLY(grid) \
     APPLY(child)
 
-#define SIMULATION_PARTICLE_ORIGIN(name) simulation_particle_origin_##name,
+#define SIMULATION_PARTICLE_ORIGIN(name) simulation_particle_origin_##name RECORD(simulation_particle_##name##_source),
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

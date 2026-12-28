@@ -100,15 +100,6 @@ extension ImagingQueue {
     }
 }
 
-extension ImageTimeline {
-    func requireFrames() throws(RenderingError) {
-        switch count {
-        case 1...: ()
-        default: throw .refused(RenderingError.Refusal(.invalid, at: "timeline", stating: "The timeline holds no frame. Its span and its frames per second have to be above 0"))
-        }
-    }
-}
-
 extension URL {
     fileprivate func numbered(_ count: Int) -> [String] {
         let digits = max(4, String(count).count)

@@ -32,7 +32,7 @@ public sealed record ConstructionPlaneState(string Name) : NamedState(Table, Nam
     [Description("Changes the plane and its grid before they are stored")]
     public Func<ConstructionPlane, IO<Unit>> Stage { get; init; } = static _ => unitIO;
 
-    public ViewportSet Viewports { get; init; } = new ViewportTarget.Active();
+    public ViewportSet Viewports { get; init; } = ViewportTarget.Active;
 
     protected override IO<Unit> SaveCore(RhinoDoc doc) => ConstructionPlanes.Saved(doc, this);
 
@@ -71,7 +71,7 @@ public static class ConstructionPlanes {
 
     [Description("Finds the named plane a viewport works on")]
     public static IO<Option<ConstructionPlaneState>> Current(RhinoDoc doc, Guid viewport)
-        => Viewports.With(doc, new ViewportTarget.Id(viewport), row =>
+        => Viewports.With(doc, viewport, row =>
             from plane in IO.lift(row.Viewport.ConstructionPlane)
             from tolerances in Tolerances.Read(doc, Viewports.SpaceIn(row.Viewport))
             from found in IO.lift(() => Conversions.Rows(doc.NamedConstructionPlanes).Find(stored => tolerances.Matches(stored.Plane, plane)).Map(static stored => new ConstructionPlaneState(stored.Name)))
@@ -137,8 +137,8 @@ public static class ConstructionPlanes {
     public static IO<Unit> Write(RhinoViewport viewport, ConstructionPlane plane, bool record = false)
         => (IO.lift(Validated(plane)) >> ShowZAxis(viewport, plane.ShowZAxis)
             >> (record ? IO.lift(() => viewport.PushConstructionPlane(plane)) : IO.lift(() => viewport.SetConstructionPlane(plane)))
-            >> ViewportLook.Grid.Write(viewport, plane.ShowGrid)
-            >> ViewportLook.Axes.Write(viewport, plane.ShowAxes)).OnMainThread;
+            >> IO.lift(() => { viewport.ConstructionGridVisible = plane.ShowGrid; })
+            >> IO.lift(() => { viewport.ConstructionAxesVisible = plane.ShowAxes; })).OnMainThread;
 
     public static IO<Seq<Guid>> Write(RhinoDoc doc, ViewportSet viewports, ConstructionPlane plane, Redraw redraw)
         => Viewports.Edit(doc, viewports, row => Write(row.Viewport, plane), redraw);

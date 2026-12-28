@@ -151,20 +151,6 @@ struct Terrain {
     }
 };
 
-struct Written_surface {
-    metal::texture2d<float, metal::access::write> positions;
-    metal::texture2d<float, metal::access::write> normals;
-    metal::texture2d<uint, metal::access::write> identities;
-
-    auto operator()(const viewport::Surface surface, const uint2 pixel) const thread->void {
-        const bool held = surface.coverage > 0.0F;
-        const simd_uint2 name = viewport_identity_packed(surface.identity);
-        positions.write(held ? float4(surface.position, surface.coverage) : float4(0.0F), pixel);
-        write_bound(normals, held ? float4(surface.normal, 0.0F) : float4(0.0F), pixel);
-        write_bound(identities, held ? uint4(name, 0U, 0U) : uint4(0U), pixel);
-    }
-};
-
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -172,17 +158,6 @@ struct Written_surface {
 [[kernel]] void viewport_terrain_ceiling(const metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal::texture2d<float, metal::access::read> heights [[texture(1)]]) {
     const uint2 pixel = grid_position();
     output.write(float4(Height_cell::read(heights, pixel).bounds().y), pixel);
-}
-
-[[kernel]] void viewport_terrain_mapped(const metal::texture2d<float, metal::access::write> positions [[texture(0)]],
-    const metal::texture2d<float, metal::access::write> normals [[texture(1)]],
-    const metal::texture2d<uint, metal::access::write> identities [[texture(2)]],
-    const metal::texture2d<float, metal::access::read> heights [[texture(3)]],
-    const constant viewport_terrain& settings [[buffer(0)]]) {
-    const uint2 pixel = grid_position();
-    const Terrain terrain{settings, heights, {}};
-    const float2 point = shading::sample_position(pixel) * float2(terrain.extent()) / float2(texture_extent(positions));
-    Written_surface{positions, normals, identities}(terrain.surface(point, terrain.ground.plane.normal()), pixel);
 }
 
 [[kernel]] void viewport_terrain_drawn(const metal::texture2d<float, metal::access::write> positions [[texture(0)]],
@@ -193,10 +168,20 @@ struct Written_surface {
     const constant viewport_terrain& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const Terrain terrain{settings, heights, ceilings};
-    const Ray ray = world_ray(terrain.ground.camera, shading::sample_position(pixel));
-    const float3 met = metal::any(ray.direction != 0.0F) ? terrain.crossing(ray, INFINITY) : float3(NAN);
-    const auto surface = [&] { return terrain.surface(met.yz, -ray.direction); };
-    Written_surface{positions, normals, identities}(present(met) ? surface() : viewport::Surface{}, pixel);
+    const float2 at = shading::sample_position(pixel);
+    const auto mapped = [&] { return terrain.surface(at * float2(terrain.extent()) / float2(texture_extent(positions)), terrain.ground.plane.normal()); };
+    const auto seen = [&] {
+        const Ray ray = world_ray(terrain.ground.camera, at);
+        const float3 met = metal::any(ray.direction != 0.0F) ? terrain.crossing(ray, INFINITY) : float3(NAN);
+        const auto surface = [&] { return terrain.surface(met.yz, -ray.direction); };
+        return present(met) ? surface() : viewport::Surface{};
+    };
+    const viewport::Surface surface = metal::is_null_texture(ceilings) ? mapped() : seen();
+    const bool held = surface.coverage > 0.0F;
+    const simd_uint2 name = viewport_identity_packed(surface.identity);
+    positions.write(held ? float4(surface.position, surface.coverage) : float4(0.0F), pixel);
+    write_bound(normals, held ? float4(surface.normal, 0.0F) : float4(0.0F), pixel);
+    write_bound(identities, held ? uint4(name, 0U, 0U) : uint4(0U), pixel);
 }
 
 [[kernel]] void viewport_terrain_exposed(const viewport::Exposure_textures given,

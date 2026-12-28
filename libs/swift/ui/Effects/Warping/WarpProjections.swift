@@ -83,9 +83,9 @@ extension Warp {
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let record = Warp_shake(
-                amplitude: travel, rotation: Float(turn.radians), zoom: zoom, sway: sway, tremor: tremor, tremble: min(max(0, tremble), 1), coupling: min(max(0, coupling), 1),
-                roughness: min(max(0, roughness), 1), lacunarity: min(max(1, lacunarity), 8), octaves: max(1, octaves), seed: seed)
-            return [WarpMap(Warp_homography(map: .init(), matrix: warp_shake_at(record, frame.context.time, frame.bounds.size.extent)))]
+                amplitude: travel, rotation: Float(turn.radians), zoom: zoom, sway: sway, tremor: tremor, tremble: tremble, coupling: coupling, roughness: roughness, lacunarity: lacunarity,
+                octaves: octaves, seed: seed)
+            return [WarpMap(Warp_homography(map: .init(), matrix: warp_shake_at(record.held, frame.context.time, frame.bounds.size.extent)), refusals: record.refusals)]
         }
     }
 }
@@ -108,8 +108,8 @@ extension Warp {
         fileprivate func layout(extent: SIMD2<Float>) -> shading_camera_lens? {
             func lens(_ kind: shading_camera_projection, factor: Float = 0, sweep: Angle = .zero, panini: SIMD2<Float> = .zero, size: SIMD2<Float> = .zero) -> shading_camera_lens {
                 shading_camera_lens(
-                    kind: kind, width: UInt32(min(extent.x.rounded(.up), Float(UInt32.max).nextDown)), height: UInt32(min(extent.y.rounded(.up), Float(UInt32.max).nextDown)), center: .zero, size: size,
-                    factor: factor, sweep: Float(sweep.radians), panini: panini, distortion: .init())
+                    kind: kind, width: UInt32(min(extent.x.rounded(.up), Float(UInt32.max).nextDown)), height: UInt32(min(extent.y.rounded(.up), Float(UInt32.max).nextDown)), center: .zero,
+                    size: size, factor: factor, sweep: Float(sweep.radians), panini: panini, distortion: .init())
             }
             func spanning(_ angle: Angle, _ lens: shading_camera_lens, over side: KeyPath<shading_camera_lens, UInt32> = \.width) -> shading_camera_lens {
                 shading_camera_spanning(lens, Float(angle.radians), Float(lens[keyPath: side]))
@@ -181,8 +181,8 @@ extension Warp {
             let radius = simd_length(extent) / 2
             func projection(center: SIMD2<Float>, scale: SIMD2<Float>, isBent: Bool) -> shading_camera_lens {
                 shading_camera_lens(
-                    kind: .rectilinear, width: UInt32(max(1, extent.x.rounded(.up))), height: UInt32(max(1, extent.y.rounded(.up))),
-                    center: SIMD2(center.x, -center.y), size: extent / radius * scale, factor: 0, sweep: 0, panini: .zero, distortion: isBent ? lens : .init())
+                    kind: .rectilinear, width: UInt32(max(1, extent.x.rounded(.up))), height: UInt32(max(1, extent.y.rounded(.up))), center: SIMD2(center.x, -center.y), size: extent / radius * scale,
+                    factor: 0, sweep: 0, panini: .zero, distortion: isBent ? lens : .init())
             }
             let shown = projection(center: window.center, scale: window.scale, isBent: direction == .correct)
             let held = projection(center: .zero, scale: .one, isBent: direction == .distort)

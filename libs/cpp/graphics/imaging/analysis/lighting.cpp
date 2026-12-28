@@ -42,6 +42,7 @@ using scheduling::Resource;
 using scheduling::sized;
 using scheduling::supplies;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -460,7 +461,7 @@ auto accepted(const imaging_lighting& lighting, const scheduling_request& reques
         })
         .and_then([&] { return supplies(request, imaging_light_role_scene, "scene"); })
         .and_then([&] { return within("facings", shaped ? 1.0 : 0.0, includes(request.wanted, imaging_light_role_facings) ? 1.0 : 0.0, 1.0); })
-        .and_then([&] { return every(within("likeness", lighting.likeness, 0.001F, 1.0F), within("settling", lighting.settling, 0.0F, 60.0F)); });
+        .and_then([&] { return within_limits(lighting, lighting.likeness, lighting.settling); });
 }
 
 auto scene_rows(const Light_weights& light, std::uint32_t width, std::uint32_t height) -> std::array<Imaging_measured, imaging_light_row_count> {

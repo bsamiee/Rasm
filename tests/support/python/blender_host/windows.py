@@ -64,10 +64,10 @@ class Window:
         assert preferences is not None
         return int(preferences.inputs.drag_threshold * preferences.system.ui_scale)
 
-    def send(self, kind: "rna_enums.EventTypeItems", value: "rna_enums.EventValueItems" = "NOTHING", /, *, dx: int = 0) -> None:
-        """Send a key or pointer event to the middle of the first 3D View, or `dx` pixels to its right."""
+    def send(self, kind: "rna_enums.EventTypeItems", value: "rna_enums.EventValueItems" = "NOTHING", /, *, dx: int = 0, dy: int = 0) -> None:
+        """Send a key or pointer event to the middle of the first 3D View, or `dx` pixels to the right of it and `dy` above."""
         _, region = self.area()
-        self.native.event_simulate(type=kind, value=value, x=region.x + region.width // 2 + dx, y=region.y + region.height // 2)
+        self.native.event_simulate(type=kind, value=value, x=region.x + region.width // 2 + dx, y=region.y + region.height // 2 + dy)
 
     @staticmethod
     def step(interval: float = 0.0, /) -> None:

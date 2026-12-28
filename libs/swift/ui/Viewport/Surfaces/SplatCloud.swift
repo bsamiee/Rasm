@@ -57,9 +57,7 @@ public struct SplatCloud: Sendable {
 }
 
 extension SplatCloud: Equatable {
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.splats === rhs.splats && lhs.harmonics === rhs.harmonics && (lhs.count, lhs.degree, lhs.origin) == (rhs.count, rhs.degree, rhs.origin)
-    }
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.splats === rhs.splats && lhs.harmonics === rhs.harmonics && (lhs.count, lhs.degree, lhs.origin) == (rhs.count, rhs.degree, rhs.origin) }
 }
 
 @MemberwiseInit(.public) public struct ModelCloud: Equatable, Sendable {

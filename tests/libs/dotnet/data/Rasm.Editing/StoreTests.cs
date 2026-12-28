@@ -68,7 +68,7 @@ public sealed class StoreTests {
     public void DisposingAnEditorWritesAccumulatedStepsButDropsTheLastPreview()
         => Gen.Int[-3, 3].Array[1, 8].Where(static steps => steps.Sum() is not 0).Sample(static steps => {
             StateSource<Level> source = StateSource.Held(new Level(0d, 10));
-            StateSource<Level> deferred = StateSource.Deferred(source);
+            StateSource<Level> deferred = source.Deferred();
             Property<Level, int> number = Property.Of(static (Level state) => state.Channel);
             using (Store<Level> store = deferred.Open(s_invariant).Run()) {
                 Snapshot<Level> snapshot = store.Now.Run();
@@ -84,7 +84,7 @@ public sealed class StoreTests {
     [Fact]
     public void RetryingAPartlyAcceptedEditDoesNotReplayTheSuccessfulPrefix() {
         StateSource<int> source = StateSource.Held(1);
-        StateSource<int> pending = StateSource.Deferred(source);
+        StateSource<int> pending = source.Deferred();
         Commit<int> increment = new("Add", static value => value + 1);
         Commit<int> doubleSmall = new("Double", static value => value <= 2 ? value * 2 : Fault.Of(EditingReason.Range, value));
         _ = (pending.Write(increment) >> pending.Write(doubleSmall) >> source.Write(increment)).Run();
@@ -98,7 +98,7 @@ public sealed class StoreTests {
     [Fact]
     public async Task ADeferredRefusalCannotReappearAsAnAcceptedCommitAfterTheSourceChanges() {
         StateSource<int> source = StateSource.Held(3);
-        StateSource<int> deferred = StateSource.Deferred(source);
+        StateSource<int> deferred = source.Deferred();
         Commit<int> refusedAtThree = new(nameof(ADeferredRefusalCannotReappearAsAnAcceptedCommitAfterTheSourceChanges),
             static value => value < 3 ? value * 2 : Fault.Of(EditingReason.Range, value));
 
@@ -113,7 +113,7 @@ public sealed class StoreTests {
     public void RetryingAfterOneTargetRefusesCannotApplyTheEditTwiceToAnotherTarget() {
         StateSource<int> first = StateSource.Held(1);
         StateSource<int> last = StateSource.Held(2);
-        StateSource<int> draft = StateSource.Deferred(StateSource.Merged([first, last]));
+        StateSource<int> draft = StateSource.Merged([first, last]).Deferred();
         Commit<int> raise = new("Raise", static value => value < 3 ? value + 1 : Fault.Of(EditingReason.Range, value));
         _ = (draft.Write(raise) >> last.Write(raise)).Run();
 
@@ -128,7 +128,7 @@ public sealed class StoreTests {
     public void DiscardRestoresEachTargetEvenWhenTheirEditedValuesCoincide() {
         StateSource<Level> first = StateSource.Held(new Level(1d, 2));
         StateSource<Level> other = StateSource.Held(new Level(3d, 2));
-        StateSource<Level> source = StateSource.Revertible(StateSource.Merged([first, other]));
+        StateSource<Level> source = StateSource.Merged([first, other]).Revertible();
         _ = source.Write(new Commit<Level>("Mute", static level => level with { Gain = 0d })).Run();
         Assert.Equal<double>([0d, 0d], source.Read.Run().Map(static level => level.Gain));
         _ = source.Discard.Run();
@@ -153,7 +153,7 @@ public sealed class StoreTests {
                 return resume.Task.WaitAsync(env.Token);
             }).Bind(_ => held.Targets),
         };
-        StateSource<int> source = deferred ? StateSource.Deferred(slow) : StateSource.Revertible(slow);
+        StateSource<int> source = deferred ? slow.Deferred() : slow.Revertible();
         Task<Unit> first = source.Write(new Commit<int>("Add", static value => value + 1)).RunAsync(token).AsTask();
         using CancellationTokenSource cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
         using EnvIO scope = EnvIO.New(token: cancel.Token);
@@ -208,7 +208,7 @@ public sealed class StoreTests {
         StateSource<int> number = StateSource.Held(7);
         StateSource<int> other = StateSource.Held(23);
         StateSource<(int Number, int Other)> joined = StateSource.Join(
-            StateSource.Revertible(number), StateSource.Revertible(other), static (left, right) => (left, right), static pair => pair);
+            number.Revertible(), other.Revertible(), static (left, right) => (left, right), static pair => pair);
 
         _ = joined.Write(new Commit<(int Number, int Other)>("Raise", static pair => (pair.Number + 3, pair.Other))).Run();
         Assert.Equal(10, Assert.Single(number.Read.Run()));

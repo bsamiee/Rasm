@@ -89,18 +89,15 @@ public sealed record PropertyHandle<TState, T>(Property<TState, T> Member, Func<
                 : Widget.Empty);
 }
 
-public closed record HandlePaint {
-    public sealed record Directed(Option<Axes> Axis = default) : HandlePaint;
-    public sealed record Paint(WidgetPaint Color) : HandlePaint;
-    public sealed record Ramp(Seq<GradientStop> Stops) : HandlePaint;
-
-    public (ColorBinding Captured, ColorBinding Refused) Feedback { get; init; } = (WidgetStyleSheet.Captured, WidgetStyleSheet.Refused);
-}
-
 public sealed record Handle(WidgetPart Grip) {
     public Seq<Graduation> Graduations { get; init; }
     public Func<Primitive.Ruler, Primitive.Ruler> Rule { get; init; } = static ruler => ruler;
-    public HandlePaint Appearance { get; init; } = new HandlePaint.Directed();
+    [Description("Axis the handle moves along, whose color it takes where no paint is stated")]
+    public Option<Axes> Axis { get; init; }
+    public Option<WidgetPaint> Paint { get; init; }
+    [Description("Colors along the line the handle moves on, the first one on its grip where no paint is stated")]
+    public Seq<GradientStop> Ramp { get; init; }
+    public (ColorBinding Captured, ColorBinding Refused) Feedback { get; init; } = (WidgetStyleSheet.Captured, WidgetStyleSheet.Refused);
     public Readout Follows { get; init; } = new();
     public Seq<WidgetPart> Beside { get; init; }
     public Option<ScalarPoint> Middle { get; init; }
@@ -195,7 +192,7 @@ public sealed record Handle(WidgetPart Grip) {
         bool Matches(Bound bound) => field.Exists(held => held.Key == bound.Key);
         Seq<(GraduatedTrack Track, Primitive.Ruler Ruler, WidgetPaint Feedback)> tracks = drag.Motions
             .Map((motion, index) => GraduatedTrack.Along(this, motion, parent + drag.Motions.Take(index))
-                .Map(track => (track, Rule(Divided(track.Ticks, motion)), Feedback(track))))
+                .Map(track => (track, Rule(Divided(track.Ticks, motion)), Marked(track))))
             .Choose(static track => track).Strict();
         Option<(GraduatedTrack Track, Primitive.Ruler Ruler, WidgetPaint Feedback)> primary = tracks.Filter(row => Matches(row.Track.Binding)).Last;
         Option<Primitive.Ruler> snapped = tracks.Map(static row => row.Ruler).Filter(ruler => ruler.SnapTo.Exists(Matches) && !ruler.Graduations.IsEmpty).Last;
@@ -211,7 +208,7 @@ public sealed record Handle(WidgetPart Grip) {
                 Style = primary.Map(static row => new WidgetStyle {
                     States = HashMap((WidgetStyleState.Pressed, new WidgetStyle { Fill = row.Feedback, Stroke = row.Feedback })),
                 }).IfNone(WidgetStyle.Empty)
-                    .Combine(Appearance is HandlePaint.Directed { Axis.IsNone: true } ? WidgetStyle.Empty : new WidgetStyle { Stroke = Paint, Reveal = WidgetReveal.Always })
+                    .Combine(Axis.IsNone && Paint.IsNone && Ramp.IsEmpty ? WidgetStyle.Empty : new WidgetStyle { Stroke = Stroke, Reveal = WidgetReveal.Always })
                     .Combine(Grip.Style),
                 Readout = Grip.Readout.Map(readout => primary.Map(row => row.Track.Reading(readout, next)).IfNone(readout + next)),
             },
@@ -226,7 +223,7 @@ public sealed record Handle(WidgetPart Grip) {
     }
 
     private Seq<WidgetPart> Guided(GraduatedTrack track, Primitive.Ruler ticks, WidgetPaint feedback) {
-        WidgetStyle held = Handles.Held with { Stroke = Paint };
+        WidgetStyle held = Handles.Held with { Stroke = Stroke };
         WidgetStyle loud = Pressed(feedback) with { Reveal = WidgetReveal.Held };
         (Scalar from, Scalar to) = ticks.Drawn.IfNone((track.From, track.To));
         return [
@@ -246,7 +243,7 @@ public sealed record Handle(WidgetPart Grip) {
         Seq<WidgetPart> Named() {
             Scalar accepted = 1d - track.Refused;
             Scalar caught = track.Caught * accepted;
-            WidgetStyle accent = Pressed(Appearance.Feedback.Captured) with { Ink = Some<WidgetPaint>(Appearance.Feedback.Captured) };
+            WidgetStyle accent = Pressed(Feedback.Captured) with { Ink = Some<WidgetPaint>(Feedback.Captured) };
             return [
                 Guide(WidgetRole.Detent, Handles.Engaged, None, track.Detents.Map(mark => track.Bar(mark.At * track.Side, 4.5d))),
                 Guide(WidgetRole.Caught, accent with { Reveal = WidgetReveal.Engaged }, caught, track.Bar(track.Value, 4.5d)),
@@ -262,36 +259,27 @@ public sealed record Handle(WidgetPart Grip) {
     }
 
     private Primitive Colored(Primitive primitive)
-        => (Appearance, primitive) switch {
-            (HandlePaint.Ramp ramp, Primitive.Path { Closed: false, Through.Count: > 1 } path) =>
-                path with { Fill = new Gradient(path.Through[0], path.Through[path.Through.Count - 1], GradientType.Linear, ramp.Stops) },
-            (HandlePaint.Ramp ramp, Primitive.Ruler { Track.Ends: var ends } ruler) => ruler with {
-                Stroke = new Gradient(ends.Start, ends.End, GradientType.Linear, ramp.Stops),
-            },
+        => (Ramp.IsEmpty, primitive) switch {
+            (false, Primitive.Path { Closed: false, Through.Count: > 1 } path) =>
+                path with { Fill = new Gradient(path.Through[0], path.Through[^1], GradientType.Linear, Ramp) },
+            (false, Primitive.Ruler { Track.Ends: var ends } ruler) => ruler with { Stroke = new Gradient(ends.Start, ends.End, GradientType.Linear, Ramp) },
             _ => primitive,
         };
 
-    private WidgetPaint Paint
-        => Appearance switch {
-            HandlePaint.Directed directed => WidgetStyleSheet.Directed(directed.Axis),
-            HandlePaint.Paint paint => paint.Color,
-            HandlePaint.Ramp ramp => new WidgetPaint.Ramp(0d, ramp.Stops),
-        };
+    private WidgetPaint Stroke => Paint.IfNone(() => Ramp.IsEmpty ? WidgetStyleSheet.Directed(Axis) : new WidgetPaint.Ramp(0d, Ramp));
 
-    private WidgetPaint Feedback(GraduatedTrack track) {
-        return Paint switch {
+    private WidgetPaint Marked(GraduatedTrack track) {
+        return Stroke switch {
             WidgetPaint.Fixed { Color: var color } => Marked(0d, [new GradientStop(0d, color)]),
             WidgetPaint.Hsv hsv => Marked(0d, [new GradientStop(0d, hsv)]),
             WidgetPaint.Ramp { Stops.IsEmpty: false } ramp => Marked(ramp.At, ramp.Stops),
-            WidgetPaint.Ramp or WidgetPaint.Shifted => Paint,
+            WidgetPaint.Ramp or WidgetPaint.Shifted => Stroke,
         };
 
         WidgetPaint Marked(Scalar at, Seq<GradientStop> stops) {
             Scalar end = stops.Tail.Fold(stops[0].Position, static (high, stop) => high.Max(stop.Position));
             Scalar position = track.Refused.Choose(end + 2d, track.Caught.Choose(end + 1d, at.Min(end)));
-            return new WidgetPaint.Ramp(position, [
-                .. stops, new GradientStop(end + 1d, Appearance.Feedback.Captured), new GradientStop(end + 2d, Appearance.Feedback.Refused),
-            ]);
+            return new WidgetPaint.Ramp(position, [.. stops, new GradientStop(end + 1d, Feedback.Captured), new GradientStop(end + 2d, Feedback.Refused)]);
         }
     }
 }
@@ -314,6 +302,12 @@ public static class Handles {
             .Offering(handles.Map(static handle => handle.Value));
 
     // --- [MOTIONS]
+
+    extension<TState, T>(Property<TState, T> setting) where TState : notnull where T : notnull {
+        [Description("Lets a setting be dragged along a line of its object, or along a curve of it from the lowest value to the highest")]
+        public PropertyHandle<TState, T> Along(Func<TState, Either<Ray3d, Curve>> line, double share = 1d)
+            => new(setting, (value, state) => [Handles.Along(value, line(state.Value), share)]);
+    }
 
     public static Handle Of(Drag drag)
         => new(new WidgetPart(s_origin) {

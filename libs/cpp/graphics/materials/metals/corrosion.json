@@ -689,14 +689,14 @@
             "supply": 0.5
         },
         "salt_fogged_gray": {
-            "source": "FHWA-HRT-11-046, eight gray paints on blasted steel after 2,160 hours of frost, ultraviolet light and salt fog. Films of 0.14 to 0.55 mm (table 9), and 0.7 to 15.9 mm of creep from a cut after 4,320 to 6,840 hours (table 16). Blisters of 5 to 6 mm stay closed (figure 44). Chloride follows from 0.05% brine at 1.5 ml an hour on 80 cm2, the rate a fog cabinet is set to. Sulfur, waits, the share of black rust a wet cut holds and the rust fed through closed paint are estimates",
+            "source": "FHWA-HRT-11-046, eight gray paints on blasted steel after 2,160 hours of frost, ultraviolet light and salt fog. Films of 0.14 to 0.55 mm (table 9), and 0.7 to 15.9 mm of creep from a cut after 4,320 to 6,840 hours (table 16). Rust run estimated at four film thicknesses to each side and eighty down the face. Chloride follows from 0.05% brine at 1.5 ml an hour on 80 cm2, the rate a fog cabinet is set to. Sulfur, waits, the share of black rust a wet cut holds and the rust fed through closed paint are estimates",
             "paint": {
                 "coats": [{ "name": "color", "base": "enamel", "film": { "thickness": 0.00025, "coats": 1, "roughness": 0.35 }, "pigments": { "base": "white", "colorants": { "ivory_black": { "share": 0.019 } }, "chalking": 0.05 }, "cracks": { "loss": 0.0 }, "blisters": { "share": 0.0 }, "loss": { "age": 0.0 } }],
                 "loss": { "fronts": { "sites": { "spacing": 0.01, "delay": 0.3, "speed": 0.025, "speed_spread": 0.6, "raggedness": 0.03, "generations": 1 }, "seed": 91 }, "age": 0.2464, "holding": 1.0, "holding_spread": 1.0, "edge": 0.5, "seed": 92 },
                 "undercoat": 1.0
             },
             "corrosion": { "system": { "base": "underfilm_steel", "outer": { "black_rust": { "share": 2.0, "forming": 0.05 } } }, "climate": { "base": "marine", "temperature": 309.0, "humidity": 0.8, "sulfur": 150.0, "chloride": 320.0, "rain": 0.38 }, "age": 0.2464 },
-            "leaks": { "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 0.2464, "run": { "length": 0.03, "width": 0.0015, "filling": 0.1, "drip": 0.0006, "gathering": 0.3 }, "thickness": 3e-5, "hanging": 0.0 },
+            "leaks": { "base": "rust", "sources": { "sites": { "spacing": 0.0 } }, "age": 0.2464, "run": { "length": 0.02, "width": 0.001, "filling": 0.1, "drip": 0.0006, "gathering": 0.3 }, "thickness": 3e-5, "hanging": 0.0 },
             "supply": 0.4
         },
         "weathered_in_place": {

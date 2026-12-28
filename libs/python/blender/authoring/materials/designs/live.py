@@ -1,6 +1,6 @@
 """Changes of a design shown on what wears it as an artist makes them: the active object at once and coarse, then whole, then every other one."""
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 import math
@@ -39,7 +39,7 @@ class LiveDesigns:
     Opening a file forms nothing. The active object is formed once somebody edits a design, its paint or its mesh, or once
     it becomes active and shows an older state of its designs. A coarse bake runs to its end, so that a control
     somebody drags keeps showing, and a full one gives way to the next change. Every other object that shows an older
-    state of what was edited follows. None makes an undo step, and an undo forms the design that came back.
+    state of what was edited follows, and those `form` is asked for. None makes an undo step, and an undo forms the design that came back.
     """
 
     addon: Addon
@@ -47,6 +47,7 @@ class LiveDesigns:
     _object: int = -1
     _edited: bool = False
     _changed: set[int] = field(default_factory=set)
+    _asked: set[int] = field(default_factory=set)
     _noticed: bool = False
     _deaf: bool = False
     _quiet: float = 0.0
@@ -74,6 +75,11 @@ class LiveDesigns:
             self._edited, self._changed = not activated and (edited or self._edited), self._changed | spread
             self._ask(_WAIT if reshaped else 0.0)
         return Ok(None)
+
+    def form(self, items: Iterable[bpy.types.Object], /) -> None:
+        """Has objects show their designs whether or not they show a bake yet, the active one first and those that wait for a press of Bake left out."""
+        self._asked.update(item.session_uid for item in items)
+        self._ask(0.0)
 
     def revert(self) -> Outcome[None]:
         """Forms the designs an undo brought back, on an object somebody edited or baked before."""
@@ -128,7 +134,7 @@ class LiveDesigns:
             while self._occupied() or time.monotonic() < self._quiet:
                 yield _WAIT
             self._noticed, item = False, bpy.context.active_object
-            if item is not None and (self._edited or any(design.formed for design in _live_designs(item))):
+            if item is not None and (self._edited or item.session_uid in self._asked or any(design.formed for design in _live_designs(item))):
                 yield from self._formed(item, active=True)
             done = set() if item is None else {item.session_uid}
             while not self._noticed and (other := self._stale(done)) is not None:
@@ -136,14 +142,21 @@ class LiveDesigns:
                 yield from self._formed(other, active=False)
             if not self._noticed:
                 self._changed.clear()
+                self._asked.clear()
 
     def _stale(self, done: set[int], /) -> bpy.types.Object | None:
-        """The next object an edit reached, those that wait for a press of Bake left out."""
-        reached = (item for item in wearers(bpy.context) if item.session_uid not in done)
-        return next((item for item in reached if any(block.session_uid in self._changed for design in _live_designs(item) for block in design.reads)), None)
+        """The next object somebody asked for, or that shows a bake of its designs an edit reached since."""
+
+        def waits(item: bpy.types.Object, /) -> bool:
+            designs, asked = _live_designs(item), item.session_uid in self._asked
+            reached = any(design.formed for design in designs) and any(block.session_uid in self._changed for design in designs for block in design.reads)
+            return bool(designs) and (asked or reached)
+
+        layer = bpy.context.view_layer
+        return next((item for item in (() if layer is None else layer.objects) if item.session_uid not in done and waits(item)), None)
 
     def _formed(self, item: bpy.types.Object, /, *, active: bool) -> Generator[float]:
-        """Shows the full bake where the object does not show it yet, on the active one after a coarse bake and a rest. An object on several tiles stays coarse until somebody presses Bake.
+        """Shows the full bake where the object does not show it yet, on the active one and those asked for after a coarse bake. An object on several tiles stays coarse until somebody presses Bake.
 
         Yields:
             Seconds to the next step.
@@ -159,13 +172,12 @@ class LiveDesigns:
                 self.message = faults[0].message
             case Ok((bake, full, coarse)):
                 self.message, shows = "", self.shows(item)
-                if active:
-                    self._bake = bake
-                    if shows not in {full, coarse}:
-                        yield from self._baking(bake.draft, coarse, whole=True)
-                    rested = time.monotonic() + _REST
-                    while shows != full and not self._noticed and time.monotonic() < rested:
-                        yield _WAIT
+                self._bake = bake if active else self._bake
+                if (active or item.session_uid in self._asked) and shows not in {full, coarse}:
+                    yield from self._baking(bake.draft, coarse, whole=True)
+                rested = time.monotonic() + (_REST if active else 0.0)
+                while shows != full and not self._noticed and time.monotonic() < rested:
+                    yield _WAIT
                 if shows != full and not self._noticed and len(bake.tiles) == 1:
                     yield from self._baking(bake, full, whole=False)
 

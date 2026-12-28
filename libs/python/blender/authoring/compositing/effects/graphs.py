@@ -7,20 +7,19 @@ from types import MappingProxyType
 from typing import Annotated, Final, Self
 
 import bpy
-from expression import Ok, option
+from expression import Ok
 import msgspec
 import OpenImageIO
 import PyOpenColorIO
 
 from rasm.compositing.color import transforms
-from rasm.compositing.color.transforms import associated_color, converted_color, pointwise_color
+from rasm.compositing.color.transforms import converted_color, pointwise_color, reassociated
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, Mix, ResultOverBase, stated
 from rasm.compositing.operations.blending import mixed_back
 from rasm.compositing.operations.coordinates import FrameSpace, PixelGrid, uv_mapped
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.values import length_scale, Value
-from rasm.nodes.expressions.simplification import substituted
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
 from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.interfaces.controls import controls, item_key, replace_controls
@@ -28,7 +27,7 @@ from rasm.nodes.interfaces.panels import Interface, InterfacePanel
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.links import nested
 from rasm.rasters.frames import Raster, Rectangle
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.files.nodes import output_ports, OutputPorts, render_layer, render_layers
@@ -195,7 +194,7 @@ def effect_group[R: CompositorRecord](effect: CompositorEffect[R], entry: Entry[
     """
     scene, request = context.scene, entry.record.requested
     layers = (layer.name for layer in (*rendered_layers(scene), *(scene.view_layers if request is None else ())))
-    layer = option.of_optional(context.view_layer or next(layers, None)).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="view layer"))
+    layer = present(scene, "view layer", context.view_layer or next(layers, None))
 
     def enabled(name: str) -> Outcome[tuple[str, PassRequest | None]]:
         if request is None:
@@ -234,16 +233,16 @@ def _built[R: CompositorRecord](effect: CompositorEffect[R], entry: Entry[R], co
         blend = None if entry.blend is None else replace_controls(entry.blend, reads, Entry.blend)
         return sockets, Entry(replace_controls(entry.record, reads), blend=blend)
 
-    def output(key: Identifier, expression: Expr, alpha: Expr, *, association: Identifier) -> Outcome[Expr]:
+    def output(key: Identifier, expression: Expr, *, association: Identifier) -> Outcome[Expr]:
         converted = Ok(expression) if space is None else matrix(key, space, linear, expression)
-        return converted.map(lambda term: associated_color(association, term, alpha["Alpha"], black=substituted(term, source, (0.0, 0.0, 0.0, 0.0), "black"))) if straight else converted
+        return converted.map(lambda term: reassociated(association, term, source)) if straight else converted
 
     def mixing(held: Entry[R], graphed: Expr | ResultOverBase) -> Outcome[Expr]:
         match graphed:
             case ResultOverBase(result=result, base=background):
-                sides = output("space_out", result, entering, association="color"), output("space_base", background, original, association="color_base")
+                sides = output("space_out", result, association="color"), output("space_base", background, association="color_base")
             case result:
-                sides = output("space_out", result, entering, association="color"), Ok(original)
+                sides = output("space_out", result, association="color"), Ok(original)
 
         def finished(color: Expr, background: Expr) -> Outcome[Expr]:
             alpha = original["Alpha"].keyed(item_key(COLOR_RESULT.key, "alpha_split"))

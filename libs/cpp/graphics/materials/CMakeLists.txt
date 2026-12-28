@@ -11,15 +11,15 @@ include(listing.cmake)
 # --- [PATHS] ----------------------------------------------------------------------------
 
 file(GLOB_RECURSE portable CONFIGURE_DEPENDS "*.cpp")
-list(FILTER portable EXCLUDE REGEX "/(looks|processor)/")
+list(FILTER portable EXCLUDE REGEX "/processor/")
 file(GLOB_RECURSE metal_host CONFIGURE_DEPENDS "*.mm")
 set(shared_host ${metal_host})
 list(FILTER shared_host EXCLUDE REGEX "/(opening|recording|scene)\\.mm$")
 get_target_property(relief rasm-imaging SOURCE_SET_kernels)
-list(FILTER relief INCLUDE REGEX "/(relief/(erosion|heights|outlines|regions|sky_view|transport)|filters/distance_transform)\\.metal$")
+list(FILTER relief INCLUDE REGEX "/(relief/|filters/distance_transform[.])")
 get_target_property(preparation rasm-shading SOURCE_SET_kernels)
-list(FILTER preparation INCLUDE REGEX "/fields/preparation\\.metal$")
 get_target_property(ordering rasm-scheduling-abi SOURCE_SET_kernels)
+get_target_property(reconstruction rasm-reconstruction SOURCE_SET_kernels)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -61,15 +61,15 @@ set_source_files_properties(processor/refusals.cpp PROPERTIES SKIP_LINTING ON CO
 if(TARGET rasm-scheduling)
     include(metallib)
     target_sources(${PROJECT_NAME} PRIVATE ${metal_host})
-    target_link_libraries(${PROJECT_NAME} PRIVATE rasm-reconstruction-frames rasm-scheduling)
+    target_link_libraries(${PROJECT_NAME} PRIVATE $<COMPILE_ONLY:rasm-denoising> rasm-reconstruction-frames rasm-scheduling)
     target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
     material_stages(stages ${kernels})
     target_metallib(
         ${PROJECT_NAME}
         LISTING material_listing
         INTERFACE interface.h ${stages}
-        SOURCES ${kernels} ${ordering} ${relief} ${preparation}
-        INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging rasm-viewport
+        SOURCES ${kernels} ${ordering} ${relief} ${preparation} ${reconstruction}
+        INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging rasm-reconstruction rasm-viewport
         OPTIONS -mllvm -inline-threshold=1000000
     )
 endif()

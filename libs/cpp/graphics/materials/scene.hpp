@@ -165,9 +165,11 @@ struct material_path_view {
     uint32_t round MEANING("Dispatches this sample already took");
     uint32_t rounds MEANING("Dispatches the sample may take");
     uint32_t mask_count;
+    uint32_t surfaces MEANING("1 to gather what the picture shows in place of its light, its color and its normal");
+    uint32_t reserved;
     uint64_t formed MEANING("Bit of every row formed at the pixels of this picture, 0 to read all from the maps");
     DEVICE_POINTER(light_mask) masks MEANING("Masks of the rig, which hide the surroundings behind them");
 };
 
 static_assert(sizeof(material_part) == sizeof(material_texel) + 80U && alignof(material_part) == 16U && sizeof(material_shape_instance) == 120U && sizeof(material_triangles) == 64U);
-static_assert(sizeof(material_path) == 136U && sizeof(material_path_view) == 424U && alignof(material_path_view) == 8U && __builtin_offsetof(material_path_view, view) == 48U);
+static_assert(sizeof(material_path) == 136U && sizeof(material_path_view) == 432U && alignof(material_path_view) == 8U && __builtin_offsetof(material_path_view, view) == 48U);

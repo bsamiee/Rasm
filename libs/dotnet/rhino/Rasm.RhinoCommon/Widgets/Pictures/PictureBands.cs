@@ -1,8 +1,10 @@
+using System.ComponentModel;
 using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
@@ -16,19 +18,27 @@ namespace Rasm.RhinoCommon.Widgets.Pictures;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("One of several pictures side by side, and what choosing it does. A choice that failed says why in its place")]
 public sealed record PictureBand(Key Id, string Label, Fin<IO<Unit>> Pick) {
     public bool Current { get; init; }
+
+    [Description("Without one the model shows through, and the pointer reaches its objects. The label then chooses the band")]
     public Option<CameraPicture> Picture { get; init; }
 }
 
+[Description("Pictures from one camera beside each other across a view, each showing its own part of the same frame. The one under the pointer widens")]
 public sealed record PictureBands(Key Key, CameraView Camera, Seq<PictureBand> Bands) {
     private static readonly TimingCurve.Eased s_fill = new(NodaTime.Duration.FromMilliseconds(300), Easing.Validated(0.22d, 0.8d, 0.24d, 1d).ThrowIfFail());
     private static readonly TimingCurve s_follow = new TimingCurve.Decay(NodaTime.Duration.FromSeconds(double.Log(0.5d) / (60d * double.Log(0.8d))));
 
-    public required (string Loading, string Failed) Unavailable { get; init; }
+    public (string Loading, string Failed) Unavailable { get; init; } = (LocalText.Of("Loading").Local, LocalText.Of("Unavailable").Local);
+
+    [Description("Band that widens over all others, as after a choice. Filled waits until it covers them")]
     public Option<Key> Filling { get; init; }
+
+    [Description("Camera of the viewport the bands lie over. They cover the part of the frame it sees, and nothing where it stands elsewhere")]
     public Option<(CameraView Viewer, Tolerances Tolerance)> Over { get; init; }
-    public (float Left, float Width) Region { get; init; } = (0f, 1f);
+
     public Unicolour Shade { get; init; } = new(ColourSpace.Rgb, 0d, 0d, 0d);
     public Unicolour Ink { get; init; } = new(ColourSpace.Rgb, 1d, 1d, 1d);
     public Option<Unicolour> Chosen { get; init; }
@@ -57,12 +67,11 @@ public sealed record PictureBands(Key Key, CameraView Camera, Seq<PictureBand> B
         Option<(float Origin, float Width, float Scale)> frame =
             from over in Over
             from window in over.Viewer.VisibleWindow(Camera, over.Tolerance)
-            from session in state.Session
-            let stage = session.Stage
-            let pixels = stage.Scale * stage.Active.Map(static region => region.Frame.Width).IfNone(stage.Bounds.Width)
-            let width = pixels * Region.Width * ((float)window.High.X - (float)window.Low.X)
+            let scale = state.Session.Map(static session => session.Stage.Scale).IfNone(1f)
+            let pixels = over.Viewer.Pixels.Width * scale
+            let width = pixels * ((float)window.High.X - (float)window.Low.X)
             where width is > 0f and < float.PositiveInfinity
-            select (pixels * float.FusedMultiplyAdd((float)window.Low.X, Region.Width, Region.Left), width, stage.Scale);
+            select (pixels * (float)window.Low.X, width, scale);
         Seq<(PictureBand Band, float Left, float Right)> spans = Bands.Zip(
             frame.Map(bounds => layout.PixelSpans(bounds.Origin, bounds.Width)).IfNone(layout.Spans),
             static (band, span) => (band, span.Start, span.End)).Strict();
@@ -80,19 +89,17 @@ public sealed record PictureBands(Key Key, CameraView Camera, Seq<PictureBand> B
     private Widget Pictured(PictureBand band, UnitRect crop) {
         Rectangle3d area = Camera.Sheet.Cropped(crop);
         return band.Pick.Match(
-            Succ: pick => {
-                StateEdit click = new((_, _) => pick);
-                return band.Picture.Match(
-                    Some: picture => new WidgetPart(picture with { Clip = Some(crop), Unavailable = Some(Unavailable) }) {
-                        Input = Filling.IsSome ? new PartInput.Passive() : new PartInput.Press(click) { Key = band.Id },
-                    },
-                    None: () => Filling.IsSome ? Widget.Empty : area.Pick(click, band.Id));
-            },
+            Succ: _ => band.Picture.Map<Widget>(picture => new WidgetPart(picture with { Clip = Some(crop), Unavailable = Some(Unavailable) }) {
+                Input = Filling.IsSome ? new PartInput.Passive() : Choosing(band),
+            }).IfNone(Widget.Empty),
             Fail: error => new WidgetPart(area.Outline(), new Primitive.Label(Unavailable.Failed, area.Center)) {
                 Input = new PartInput.Passive(), Tooltip = error.Message,
                 Role = WidgetRole.Content, Style = new WidgetStyle { Fill = Some<WidgetPaint>(Shade), OccludedOpacity = 1d },
             });
     }
+
+    private static PartInput Choosing(PictureBand band)
+        => band.Pick.Match<PartInput>(Succ: pick => new PartInput.Press(new StateEdit((_, _) => pick)) { Key = band.Id }, Fail: static _ => new PartInput.Passive());
 
     // --- [RULER]
 
@@ -142,7 +149,7 @@ public sealed record PictureBands(Key Key, CameraView Camera, Seq<PictureBand> B
             return new WidgetPart(new Primitive.Label(band.Label, At(area.Width * (left + right) / 2d, baseline + (2d * gap + up / 2d) * point)) {
                 Along = Some(upright ? plane.YAxis : plane.XAxis),
             }) {
-                Role = WidgetRole.Content, Style = lettering,
+                Role = WidgetRole.Content, Style = lettering, Input = Choosing(band),
                 Shown = Some((area.Width * (right - left) > (across + 2d * gap) * point) * (area.Height > baseline + (up + 4d * gap) * point)),
             };
         }

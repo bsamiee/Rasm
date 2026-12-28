@@ -699,12 +699,12 @@ struct Lowering {
         });
         std::ranges::for_each(members_of(type, field_member_kind_authored), [&](const field_member& at) { store(bytes, held + at.offset, List{}); });
         std::ranges::for_each(members_of(type, field_member_kind_made), [&](const field_member& at) {
-            const auto asked = type.made(plan.record.data(), nullptr);
+            const auto required = type.made(plan.record.data(), nullptr);
             const std::size_t first = bytes.size();
-            const bool there = asked.reason == 0U && asked.bytes != 0UZ;
+            const bool there = required.reason == 0U && required.bytes != 0UZ;
             listed_at(at, stored_at<List>(record, at.offset).count);
-            bytes.resize(first + (there ? asked.bytes : 0UZ));
-            const auto made = there ? type.made(plan.record.data(), std::span{bytes}.subspan(first).data()) : asked;
+            bytes.resize(first + (there ? required.bytes : 0UZ));
+            const auto made = there ? type.made(plan.record.data(), std::span{bytes}.subspan(first).data()) : required;
             align(bytes);
             chain.refused = chain.refused.or_else([&] { return made.reason != 0U ? std::optional{Refused{.cause = field_refusal_record, .field = field + 1UZ, .made = made}} : std::nullopt; });
         });

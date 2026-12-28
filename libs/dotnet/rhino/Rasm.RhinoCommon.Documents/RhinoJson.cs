@@ -4,7 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Values;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Storage.Serialization;
 using Rhino;
@@ -16,6 +16,10 @@ namespace Rasm.RhinoCommon.Documents;
 file sealed record Coordinate(UnitsNet.Angle Latitude, UnitsNet.Angle Longitude);
 
 file sealed record CustomUnit(string Name, double MetersPerUnit);
+
+file sealed record EmittedColor(Color? Diffuse = null, UnitsNet.Temperature? Temperature = null, ColorFilter? Filter = null);
+
+file sealed record EmittedPower(UnitsNet.Power? Power = null, UnitsNet.LuminousFlux? Flux = null, UnitsNet.LuminousIntensity? Intensity = null);
 
 file sealed class ColorJson : JsonConverter<Color> {
     private static readonly ColorConverter s_names = new();
@@ -60,11 +64,45 @@ file sealed class LengthUnitJson : JsonConverter<LengthUnit> {
     }
 }
 
+file sealed class LightColorJson : JsonConverter<LightColor> {
+    public override LightColor Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => JsonSerializer.Deserialize<EmittedColor>(ref reader, options) switch {
+            { Diffuse: { } diffuse } => diffuse,
+            { Temperature: { } temperature } => temperature,
+            { Filter: { } filter } => filter,
+            _ => throw new JsonException($"{nameof(LightColor)} holds no color"),
+        };
+
+    public override void Write(Utf8JsonWriter writer, LightColor value, JsonSerializerOptions options)
+        => JsonSerializer.Serialize(writer, value switch {
+            Color diffuse => new EmittedColor(Diffuse: diffuse),
+            UnitsNet.Temperature temperature => new EmittedColor(Temperature: temperature),
+            ColorFilter filter => new EmittedColor(Filter: filter),
+        }, options);
+}
+
+file sealed class LightPowerJson : JsonConverter<LightPower> {
+    public override LightPower Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => JsonSerializer.Deserialize<EmittedPower>(ref reader, options) switch {
+            { Power: { } power } => power,
+            { Flux: { } flux } => flux,
+            { Intensity: { } intensity } => intensity,
+            _ => throw new JsonException($"{nameof(LightPower)} holds no power"),
+        };
+
+    public override void Write(Utf8JsonWriter writer, LightPower value, JsonSerializerOptions options)
+        => JsonSerializer.Serialize(writer, value switch {
+            UnitsNet.Power power => new EmittedPower(Power: power),
+            UnitsNet.LuminousFlux flux => new EmittedPower(Flux: flux),
+            UnitsNet.LuminousIntensity intensity => new EmittedPower(Intensity: intensity),
+        }, options);
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RhinoJson {
     public static JsonSerializerOptions Options { get; } = new JsonSerializerOptions(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver())) {
-        Converters = { new ColorJson(), new UnicolourJson(), new LengthUnitJson(), new GeoCoordinateJson() },
+        Converters = { new ColorJson(), new LengthUnitJson(), new GeoCoordinateJson(), new LightColorJson(), new LightPowerJson() },
     }.WithCases();
 
     public static JsonTypeInfo<T> Info<T>() => (JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));

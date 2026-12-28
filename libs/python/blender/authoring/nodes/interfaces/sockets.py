@@ -26,7 +26,7 @@ from rasm.nodes.settings.curves import EDITORS
 from rasm.nodes.trees.declarations import writable_members
 from rasm.nodes.trees.editing import new_group, new_node, tree_class
 from rasm.nodes.trees.links import interface_sockets, socket_at
-from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, present
 from rasm.records.fields import Identifier
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -267,7 +267,7 @@ def _declared(source: NodeInput, /) -> Socket:
         return (
             catch(tree.links.new, exception=RuntimeError)(inlet.outputs[-1], target, handle_dynamic_sockets=True)
             .map_error(partial(Fault.of, BlenderReason.REFUSED, source.node))
-            .bind(lambda _: option.of_optional(next(interface_sockets(tree), None)).to_result_with(partial(Fault.of, Reason.ABSENT, source.node, member=source.input)))
+            .bind(lambda _: present(source.node, source.input, next(interface_sockets(tree), None)))
         )
 
     with ExitStack() as scratch:

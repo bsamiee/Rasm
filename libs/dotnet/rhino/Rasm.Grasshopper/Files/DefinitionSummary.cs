@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using Grasshopper2.Components.Standard;
 using Grasshopper2.Doc;
 using Grasshopper2.Framework;
@@ -53,7 +52,7 @@ public sealed record DefinitionSummary(PluginRequirements Requirements, Seq<(Gui
         => folder.Files([FileExtension.Create(DocumentIO.G2ZipExtension)], scope).Bind(files => IO.liftAsync(environment => Task.Run(() => toSeq(files.AsParallel().AsOrdered()
             .WithCancellation(environment.Token).Select(file => (File: file, Summary: Summarised(file, contents))).ToArray()), environment.Token)));
 
-    private static Fin<DefinitionSummary> Summarised(FilePath path, FileContents contents)
+    internal static Fin<DefinitionSummary> Summarised(FilePath path, FileContents contents)
         => ArchiveFiles.Loaded(path, entry => s_entries.Exists(row => contents.HasFlag(row.Part) && StringComparer.OrdinalIgnoreCase.Equals(row.Entry, entry))).Bind(Of);
 
     // --- [ARCHIVES]
@@ -103,6 +102,8 @@ public sealed record DefinitionSummary(PluginRequirements Requirements, Seq<(Gui
            from item in Stored(content).Prepend(new StoredObject(content.Guid128("id"), content.Guid128("__ioid"), blob, content))
            select item;
 
+    internal static PluginRequirements Required(Node definition) => InstalledPlugins.Combined(toSeq(Stored(definition)).Choose(Supplier));
+
     private static Option<PluginRequirement> Supplier(StoredObject item)
         => Optional(item.Blob.FindItem("pId")).Map(id => new PluginRequirement(id.GetGuid, item.Blob.FindItem("pName")?.GetString, version: null, core: false, [item.Type]));
 
@@ -125,12 +126,10 @@ public sealed record DefinitionSummary(PluginRequirements Requirements, Seq<(Gui
                 : [];
 
     private static Option<string> CustomText(Node content, string key)
-        => TryReadValue(owner: null, content.FindNode(nameof(IDocumentObject.CustomValues)), key, out object? held)
-            ? Optional(held as string).Filter(static text => !string.IsNullOrWhiteSpace(text))
-            : None;
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
-    private static extern bool TryReadValue(KeyedValues? owner, GrasshopperIO.IReader? reader, string key, out object? value);
+        => (from values in Optional(content.FindNode(nameof(IDocumentObject.CustomValues)))
+            from row in toSeq(values.Items).Find(item => item is { Name.Label: "Key", Value.RawData: string name } && string.Equals(name, key, StringComparison.Ordinal))
+            from held in Optional(values.FindItem(new("Val", row.Name.Index))?.RawData as string)
+            select held).Filter(static text => !string.IsNullOrWhiteSpace(text));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

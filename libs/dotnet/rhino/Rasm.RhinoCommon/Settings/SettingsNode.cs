@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Text;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using LanguageExt.ClassInstances;
 using Microsoft.Extensions.Configuration;
@@ -28,6 +27,8 @@ internal delegate bool SettingRead<T>(SettingValue entry, bool isDefault, out T?
 internal sealed record SettingAccess<T>(
     Type NativeType, Func<SettingValue, bool, Fin<Option<T>>> Read,
     Action<SettingValue, bool, T> Write, Action<PersistentSettings, string, Func<T, bool>> Guard) where T : notnull {
+    internal Func<SettingValue, Fin<Seq<(Key Setting, Error Reason)>>> Refused { get; init; } = static _ => Fin.Succ(Seq<(Key Setting, Error Reason)>());
+
     internal SettingValue? Find(PersistentSettings settings, string name) => settings.TryGetSettingsValue(NativeType, name, legacyKeyList: null);
 
     internal Fin<Option<T>> ReadFrom(PersistentSettings settings, string name, bool rest = false)
@@ -116,7 +117,7 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
 
     public IO<Option<T>> Default<T>(Key key) where T : notnull {
         string name = key.Identifier;
-        SettingAccess<T> access = SettingAccess.Of(text => Preference.Decoded<T>(name, None, text));
+        SettingAccess<T> access = SettingAccess.Of<T>(name, None);
         return Existing.Bind(found => IO.lift(() => found.Traverse(settings => access.ReadFrom(settings, name, rest: true)).As().Map(static value => value.Bind(identity)))).OnMainThread;
     }
 
@@ -129,7 +130,7 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
 
     internal Preference<Option<T>> Stored<T>(
         string name, Option<T> fallback, Option<Func<T, bool>> rule, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull {
-        SettingAccess<T> access = SettingAccess.Of(text => Preference.Decoded(name, fallback, text, migrations));
+        SettingAccess<T> access = SettingAccess.Of(name, fallback, migrations);
         ConditionalWeakTable<SettingValue, SettingValue> registered = [];
         IO<PersistentSettings> opened = fallback.Match(
             Some: value => Created.Map(settings => {
@@ -148,7 +149,9 @@ public sealed record SettingsNode : StoreAddress, IConfigurationSource {
         return new(
             read.Bind(found => IO.lift(() => found.Traverse(settings => access.ReadFrom(settings, name)).As().Map(static value => value.Bind(identity)))).OnMainThread,
             value => opened.Bind(settings => Write(settings, name, access, value)).OnMainThread,
-            Saved);
+            Saved,
+            refused: Some(read.Bind(found => IO.lift(() => found.Bind(settings => Optional(access.Find(settings, name))).Traverse(entry => access.Refused(entry)).As()
+                .Map(static held => held.IfNone([])))).OnMainThread));
     }
 
     // --- [WRITES]
@@ -337,19 +340,29 @@ internal static class SettingAccess {
             static (entry, rest, value, rule) => entry.SetRectangle(rest, value, rule, setChangedFlag: !rest)),
     }.ToFrozenDictionary();
 
-    public static SettingAccess<T> Of<T>(Func<string, Fin<T>> decode) where T : notnull
-        => s_types.GetValueOrDefault(typeof(T)) is SettingAccess<T> typed ? typed : Encoded(decode);
+    public static SettingAccess<T> Of<T>(string name, Option<T> fallback, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
+        => s_types.GetValueOrDefault(typeof(T)) is SettingAccess<T> typed ? typed : Encoded(name, fallback, migrations);
 
-    private static SettingAccess<T> Encoded<T>(Func<string, Fin<T>> decode) where T : notnull {
-        Fin<T> Read(string key, string text) => typeof(T).IsEnum
-            ? Enum.TryParse(typeof(T), text, out object? value) ? Conversions.Cast<T>(value, key) : Fault.Of(RhinoReason.Unreadable, (key, text))
-            : decode(text);
+    private static SettingAccess<T> Encoded<T>(string name, Option<T> fallback, Seq<Func<JsonNode, Fin<JsonNode>>> migrations) where T : notnull {
         return new(
             typeof(string),
-            (entry, rest) => s_text.Read(entry, rest).Bind(found => found.Bind(Conversions.Present).Traverse(text => Read(entry.Name, text)).As()),
-            (entry, rest, value) => s_text.Write(entry, rest,
-                typeof(T).IsEnum ? Enum.Format(typeof(T), value, rest ? "D" : "G") : JsonSerializer.Serialize(value, RhinoJson.Options)),
-            (node, key, check) => s_text.Guard(node, key, text => Read(key, text).Exists(check)));
+            (entry, rest) => Found(entry, rest).Map(static found => found.Map(static read => read.State)),
+            (entry, rest, value) => s_text.Write(entry, rest, typeof(T).IsEnum
+                ? Enum.Format(typeof(T), value, rest ? "D" : "G")
+                : Preference.Encoded(name, value, rest ? None : s_text.Read(entry, false).IfFail(static _ => None), migrations)),
+            (node, key, check) => s_text.Guard(node, key, text => Read(text).Exists(read => check(read.State)))) {
+            Refused = entry => Found(entry, false).Map(static found => found.Map(static read => read.Refused).IfNone([])),
+        };
+
+        Fin<Option<(T State, Seq<(Key Setting, Error Reason)> Refused)>> Found(SettingValue entry, bool rest)
+            => s_text.Read(entry, rest).Bind(found => found.Bind(Conversions.Present).Traverse(text => Read(text)).As());
+
+        Fin<(T State, Seq<(Key Setting, Error Reason)> Refused)> Read(string text)
+            => typeof(T).IsEnum
+                ? Enum.TryParse(typeof(T), text, out object? value)
+                    ? Conversions.Cast<T>(value, name).Map(static held => (State: held, Refused: Seq<(Key Setting, Error Reason)>()))
+                    : Fault.Of(RhinoReason.Unreadable, (name, text))
+                : Preference.Decoded(name, fallback, text, migrations);
     }
 
     private static KeyValuePair<Type, object> Typed<T>(

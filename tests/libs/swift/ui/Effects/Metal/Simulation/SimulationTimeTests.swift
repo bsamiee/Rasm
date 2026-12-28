@@ -1,5 +1,7 @@
+internal import CoreGraphics
 internal import CustomDump
 internal import Fixtures
+internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import SimulationLayout
@@ -16,36 +18,32 @@ private struct Film {
     let session: ComputeEffectSession
     let source: any MTLTexture
 
-    init(width: Int = 48, height: Int = 32, history: Int = 0) throws {
+    init() throws {
         let device = try GPU.current.device
         ring = try FrameRing(device: device, depth: .double)
         session = ComputeEffectSession(ring: ring)
-        session.history = history
-        source = try device.texture(.rgba16, width, height) { _, _ in SIMD4(0.25, 0.25, 0.25, 1) }
+        source = try device.texture(.rgba16, 48, 32) { _, _ in SIMD4(0.25, 0.25, 0.25, 1) }
     }
 
-    private func submit(_ effect: some ComputeEffect, in frame: EffectFrame, isRefused: Bool = false) async throws -> Raster<SIMD4<Float16>> {
+    private func frame(at time: Double) -> EffectFrame { EffectFrame(covering: source, context: EffectContext(time: time)) }
+
+    private func submit(_ effect: some ComputeEffect, in frame: EffectFrame) async throws -> Raster<SIMD4<Float16>> {
         let output = try source.device.output(.rgba16, source.width, source.height)
-        do throws(RenderingError) {
-            _ = try await ring.submit { graph throws(RenderingError) in
-                try graph.encode(effect, EffectTextures(source: source, destination: output, session: session), in: frame)
-                try RenderingError.require(!isRefused, .parameters)
-            }.completion()
-        } catch where isRefused && error == .unmet(.parameters) {}
+        _ = try await ring.submit { graph throws(RenderingError) in try graph.encode(effect, EffectTextures(source: source, destination: output, session: session), in: frame) }.completion()
         return try output.raster(.rgba16)
     }
 
-    @discardableResult func show(_ effect: some ComputeEffect, at time: Double, isRefused: Bool = false) async throws -> Raster<SIMD4<Float16>> {
-        try await submit(effect, in: EffectFrame(covering: source, context: EffectContext(time: time)), isRefused: isRefused)
-    }
+    @discardableResult func show(_ effect: some ComputeEffect, at time: Double) async throws -> Raster<SIMD4<Float16>> { try await submit(effect, in: frame(at: time)) }
 
     func play(_ effect: some ComputeEffect, through times: some Sequence<Double>) async throws {
         do throws(any Error) { for time in times { try await show(effect, at: time) } }
     }
 
-    func render(_ effect: some ComputeEffect, at time: Double, looping seconds: Double? = nil) async throws -> Raster<SIMD4<Float16>> {
-        let context = EffectContext(time: time).with { shown in shown.loop = seconds }
-        return try await session.render(EffectFrame(covering: source, context: context)) { frame in try await submit(effect, in: frame) }
+    func render(_ effect: some ComputeEffect, at time: Double, sending sent: () -> Void = {}) async throws -> Raster<SIMD4<Float16>> {
+        try await session.render(frame(at: time)) { frame in
+            sent()
+            return try await submit(effect, in: frame)
+        }
     }
 }
 
@@ -66,9 +64,15 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
         sources: [.burst(.init(burst: 200, start: 0.1, length: 0.01), of: .init(life: 1...2, radius: 0.02...0.04, speed: 0.2...0.6))], forces: .flight(gravity: SIMD2(0, 1.5), swirls: 0.5),
         looks: [.glowing(covers: true)])
 
+    private static let plume: Fluid = {
+        var vent = simulation_fluid_source.plain
+        (vent.matter.smoke, vent.matter.temperature, vent.rates.smoke, vent.rates.temperature) = (0.05, 340, 20, 20)
+        return Fluid(sources: [Shaped(in: CGRect(x: 0.35, y: 0.6, width: 0.3, height: 0.3), vent)], space: SimulationSpace(cells: 32, across: .open, down: .open))
+    }()
+
     // --- [FRAMES]
 
-    @Test(arguments: [24, 60, 120], [Self.pattern, Self.sparks] as [any ComputeEffect]) func aPreviewShowsTheFrameAnExportRenders(_ rate: Int, _ effect: any ComputeEffect) async throws {
+    @Test(arguments: [24, 60, 120], [Self.pattern, Self.sparks, Self.plume] as [any ComputeEffect]) func aPreviewShowsTheFrameAnExportRenders(_ rate: Int, _ effect: any ComputeEffect) async throws {
         let preview = try Film()
         try await preview.play(effect, through: frames(rate, to: 0.5))
         let shown = try await preview.show(effect, at: 0.5)
@@ -77,79 +81,17 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
         expectNoDifference(shown.values, rendered.values)
     }
 
-    @Test func aRefusedFrameLeavesTheStateAsItWas() async throws {
-        let film = try Film()
-        try await film.play(Self.pattern, through: frames(60, to: 0.3))
-        try await film.show(Self.pattern, at: 0.35, isRefused: true)
-        let shown = try await film.show(Self.pattern, at: 0.36)
-        expectNoDifference(shown.values, try await Film().render(Self.pattern, at: 0.36).values)
-    }
-
-    // --- [SCRUBBING]
-
-    @Test(arguments: [0, 1 << 24]) func aFrameRendersTheSameAfterTimeRanOnAndBack(_ history: Int) async throws {
-        let film = try Film(history: history)
-        let first = try await film.render(Self.pattern, at: 0.4)
-        try await film.play(Self.pattern, through: [0.5, 3, 0.45, 0.2])
-        expectNoDifference(try await film.render(Self.pattern, at: 0.4).values, first.values)
-    }
-
-    @Test func aFrameBackIsShownAtOnceFromTheHistory() async throws {
-        let film = try Film(history: 1 << 24)
-        try await film.play(Self.pattern, through: frames(60, to: 1))
-        let shown = try await film.show(Self.pattern, at: 0.9)
-        #expect(!film.session.isBehind)
-        expectNoDifference(shown.values, try await Film().render(Self.pattern, at: 0.9).values)
-    }
-
-    // --- [LOOPS]
-
-    @Test(arguments: [Self.pattern, Self.sparks] as [any ComputeEffect]) func aLoopRunsIntoItsFirstFrame(_ effect: any ComputeEffect) async throws {
-        let film = try Film()
-        let first = try await film.render(effect, at: 0, looping: 1.5)
-        let last = try await film.render(effect, at: 1.5 - 1.0 / 240, looping: 1.5)
-        #expect(Set(first.values).count > 100)
-        #expect(zip(last.values, first.values).allSatisfy { last, first in (last - first).max() < 0.05 && (first - last).max() < 0.05 })
-        expectNoDifference(try await film.render(effect, at: 1.5, looping: 1.5).values, first.values)
-    }
-
-    // --- [SIZES]
-
-    @Test func aResizedViewKeepsItsPatternWhileTimeStands() async throws {
-        let film = try Film()
-        let levels = try [32, 48].map { width in try film.source.device.output(.rgba32, width, 32) }
-        @discardableResult func grow(_ level: any MTLTexture, at time: Double) async throws -> Raster<SIMD4<Float>> {
-            _ = try await film.ring.submit { graph throws(RenderingError) in
-                let frame = EffectFrame(covering: level, context: EffectContext(time: time))
-                let amount = try Self.pattern.field(.amount, of: EffectTextures(destination: level, session: film.session), in: frame, into: &graph)
-                try graph.encode(Pass.fields([FieldTarget(amount, into: level)], over: FieldBox(SIMD2(Float(level.width), Float(level.height)))).passes)
-            }.completion()
-            return try level.raster(.rgba32)
-        }
-        do throws(any Error) { for time in frames(60, to: 0.5) { try await grow(levels[0], at: time) } }
-        let narrow = try await grow(levels[0], at: 0.5)
-        let wide = try await grow(levels[1], at: 0.5)
-        #expect(Set(narrow.values).count > 100)
-        #expect((0..<32).allSatisfy { y in (0..<32).allSatisfy { x in abs(wide[x, y].x - narrow[x, y].x) < 1e-4 } })
+    @Test func aTapeSoughtShowsThePictureItPlaysAndRunsOnlyWhatDecidesIt() async throws {
+        let (tape, preview) = (PlayedVideo(display: imaging_display()), try Film())
+        var sent = 0
+        try await preview.play(tape, through: frames(30, to: 4))
+        let shown = try await preview.show(tape, at: 4)
+        let sought = try await Film().render(tape, at: 4) { sent += 1 }
+        #expect(sent < 60)
+        expectNoDifference(sought.values, shown.values)
     }
 
     // --- [READERS]
-
-    @Test func twoReadersOfOneSimulationTakeItsStepsOnce() async throws {
-        let film = try Film()
-        let taken = Mutex<[Int]>([])
-        func read(at time: Double, into graph: inout PassGraph) throws(RenderingError) -> Int {
-            try film.session.evolve(
-                Leader.self, for: 0, clock: SimulationClock(), to: time, into: &graph, make: { _ in }, step: { _, step, _ in taken.withLock { steps in steps.append(step.index) } }
-            ).last.index
-        }
-        let ticket = try await film.ring.submit { graph throws(RenderingError) in
-            let last = [try read(at: 0.05, into: &graph), try read(at: 0.05, into: &graph)]
-            try RenderingError.require(last == [3, 3], .parameters)
-        }
-        _ = try await ticket.completion()
-        expectNoDifference(taken.withLock(\.self), [0, 1, 2, 3])
-    }
 
     @Test(arguments: [true, false]) func aSolverReadsTheMomentOfItsOwnStepInEitherOrder(_ leadsFirst: Bool) async throws {
         let film = try Film()

@@ -384,14 +384,6 @@
         },
         "flattened": { "source": "The same sheet rolled flat, EMMA 557", "strands": { "ways": [{ "name": "bonds", "section": "rolled_strand", "path": "drawn_strand", "width": 0.004191, "thickness": 0.0021, "pitch": 0.0117221, "wavelength": 0.05334, "advance": 0.5, "sway": 0.9063 }] } }
     },
-    "material_heat_tint": {
-        "steel_weld": {
-            "source": "The law of stainless held for the seconds an arc takes to pass, 1700 K at the toe. The excess falls by 2.72 over 6.4 mm on 9.5 mm plate of 304L, read on its back (Metals 2025, 15:1371, table 8). Thin sheet carries it further",
-            "base": "stainless",
-            "heat": { "temperature": 1700.0, "ambient": 298.0, "reach": 0.0064, "beyond": 0.0 },
-            "hold": 8.0
-        }
-    },
     "material_weld": {
         "gas_metal_arc": {
             "crown": "crown",
@@ -408,12 +400,12 @@
             "swelling": 0.035,
             "reach": 0.06
         },
-        "gas_tungsten_arc": { "crown": "flat_crown", "ripple": "low_scallop", "tint": { "base": "steel_weld", "heat": { "reach": 0.0045 }, "hold": 3.0 }, "width": 0.005, "shield": 0.0022, "origin": 0.05, "pitch": 0.001, "hand": 0.15, "bow": 0.55, "wander": 6e-5, "swelling": 0.015, "reach": 0.05 },
+        "gas_tungsten_arc": { "crown": "flat_crown", "ripple": "low_scallop", "tint": { "base": "steel_weld", "growth": { "heat": { "reach": 0.0045 }, "hold": 3.0 } }, "width": 0.005, "shield": 0.0022, "origin": 0.05, "pitch": 0.001, "hand": 0.15, "bow": 0.55, "wander": 6e-5, "swelling": 0.015, "reach": 0.05 },
         "titanium_tube": {
             "source": "A closed run round a thin tube, the gas gone while the metal was still hot. The toe stood at the melting point. Sizes and reach are estimates",
             "synonyms": ["orbital weld", "TIG titanium exhaust weld"],
             "base": "gas_tungsten_arc",
-            "tint": { "base": "titanium", "heat": { "temperature": 1941.0, "reach": 0.005, "beyond": 0.0 } },
+            "tint": { "base": "titanium", "growth": { "heat": { "temperature": 1941.0, "reach": 0.005, "beyond": 0.0 } } },
             "width": 0.004,
             "shield": 0.003,
             "hand": 0.08,
@@ -422,7 +414,7 @@
         "stick": {
             "crown": "crown",
             "ripple": "scallop",
-            "tint": { "base": "steel_weld", "heat": { "reach": 0.008 }, "hold": 14.0 },
+            "tint": { "base": "steel_weld", "growth": { "heat": { "reach": 0.008 }, "hold": 14.0 } },
             "spatter": { "share": 0.02, "size": 0.0026, "least": 0.15, "depth": -0.325, "spread": 0.4, "easing": 0.6, "seed": 7 },
             "thrown": 0.03,
             "width": 0.011,

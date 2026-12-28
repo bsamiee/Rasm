@@ -20,7 +20,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { warp_most_maps = 32, warp_most_rows = 1024, warp_most_answers = 8 };
+enum { warp_most_maps = 32, warp_most_rows = 1024, warp_most_waves = 64, warp_most_answers = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -139,7 +139,7 @@ typedef struct SUBJECT(form) Warp_waves {
     float turn PARAMETER(parameter_unit_radian, -1000.0F, 1000.0F, "Turn of the motion of a ring away from its spokes");
     float radius PARAMETER(parameter_unit_short_side, 0.0F, 100.0F, "Short sides at which rings end, 0 for bands");
     metal_wave_profile_code profile;
-    uint32_t count PARAMETER(parameter_unit_one, 0, warp_most_rows, "Waves added together") USUAL(1, 12);
+    uint32_t count PARAMETER(parameter_unit_one, 0, warp_most_waves, "Waves added together") USUAL(1, 12);
     metal_seed_parameters seed;
 } Warp_waves;
 
@@ -485,7 +485,7 @@ static inline auto warp_moved(const Warp_waves waves, const Warp_site site) -> W
     const float2 offset = site.offset_from(float2(waves.center));
     const bool rings = waves.radius > 0.0F;
     const float reach = metal::length(offset);
-    const Steps<uint(warp_most_rows)> steps(waves.count);
+    const Steps<uint(warp_most_waves)> steps(waves.count);
     const auto rippled = [&] {
         const uint field = seeded(waves.seed);
         const float2 spoke = safe_normalize(offset);

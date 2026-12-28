@@ -45,14 +45,18 @@ public sealed partial class Metric {
 }
 
 public abstract record TypeDefinition(Guid Id) {
-    internal sealed record Installation(Type Host, Seq<(object Subject, Func<Fin<Unit>> Add)> Steps);
+    internal sealed record Installation(Type Host, Seq<(object Subject, Func<Fin<Unit>> Add)> Steps, Seq<object> Installed = default);
 
     internal static class Binding<TMarker> where TMarker : IDefined<TypeDefinition> {
         private static readonly Atom<Option<Installation>> s_plan = Atom(Option<Installation>.None);
-        private static readonly Atom<int> s_done = Atom(0);
         internal static TypeDefinition Definition { get; } = TMarker.Definition;
 
         private static Fin<Installation> Plan => s_plan.Value.Match<Fin<Installation>>(Some: static ready => ready, None: Definition.Prepare<TMarker>);
+
+        private static Fin<Installation> Added(Installation plan, (object Subject, Func<Fin<Unit>> Add) step)
+            => Try.lift(step.Add).Run().MapFail(error => Fault.Of(RhinoReason.Declined, (step.Subject, plan.Installed), inner: error))
+                .Map(_ => plan with { Steps = plan.Steps.Tail, Installed = plan.Installed.Add(step.Subject) })
+                .Map(static next => fun(() => s_plan.Swap(_ => Some(next)))().Return(next));
 
         internal static Fin<Unit> Check() {
             lock (s_registration) {
@@ -62,11 +66,7 @@ public abstract record TypeDefinition(Guid Id) {
 
         internal static Fin<(Type Host, Guid Id)> Register() {
             lock (s_registration) {
-                return Plan.Map(static prepared => ignore(s_plan.Swap(_ => Some(prepared))).Return(prepared))
-                    .Bind(static plan => plan.Steps.Skip(s_done.Value).FoldM(s_done.Value, (done, step) => Try.lift(step.Add).Run()
-                        .MapFail(error => Fault.Of(RhinoReason.Declined, (step.Subject, Installed: plan.Steps.Take(done).Map(static item => item.Subject).Strict()), inner: error))
-                        .Map(static _ => s_done.Swap(static count => count + 1))).As()
-                        .Map(_ => (plan.Host, Definition.Id)));
+                return Plan.Bind(static plan => plan.Steps.FoldM(plan, Added).As()).Map(static plan => (plan.Host, Definition.Id));
             }
         }
     }
@@ -206,7 +206,7 @@ internal static class DerivedDefaults<T> where T : notnull {
 
     internal static Option<KeyForm> Keyed { get; } = ShapeArchive.Keyed(typeof(T));
 
-    internal static Option<ITypeAssistant> KeyAssistant => Keyed.Bind(static keyed => Optional(TypeAssistantServer.FindByType(keyed.KeyType)));
+    internal static Option<ITypeAssistant> KeyAssistant => Keyed.Bind(static keyed => Optional(TypeAssistantServer.FindByType(keyed.Shape.Type)));
 
     // --- [IDENTITY]
 
@@ -236,7 +236,7 @@ internal static class DerivedDefaults<T> where T : notnull {
     internal static Option<TextForm<T>> Text(Seq<Preset<T>> presets)
         => Keyed.Map(static keyed => new TextForm<T>(
                 value => KeyAssistant.Bind(key => keyed.Key(value).ToOption().Map(key.Format)).IfNone(() => Worded(value)),
-                (constructor, text, existing) => KeyAssistant.ToFin(Fault.Of(RhinoReason.Missing, keyed.KeyType))
+                (constructor, text, existing) => KeyAssistant.ToFin(Fault.Of(RhinoReason.Missing, keyed.Shape.Type))
                     .Bind(key => key.Parse(
                         key.Constructors.Contains(constructor, StringComparer.OrdinalIgnoreCase) ? constructor : null,
                         text,
@@ -261,7 +261,9 @@ internal static class DerivedDefaults<T> where T : notnull {
 
     internal static Seq<Preset<T>> Presets { get; } = s_shape switch {
         StateShape.Choice { Items: var items } => items.Choose(static item => item.Item is T value ? Some(new Preset<T>(item.Identifier, item.Name, value)) : None).Strict(),
-        StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
+        StateShape.Cases cases => cases.Instances.Choose(item => item is T value
+            ? cases.Unmarshal(item).Bind(row => cases.Variants.At(row.Index)).Map(variant => new Preset<T>(variant.Identifier, variant.Name, value)) : None).Strict(),
+        StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
     };
 
     internal static T Copied(T value)
@@ -275,7 +277,7 @@ internal static class DerivedDefaults<T> where T : notnull {
         => from low in Domain.Number(lowest).Filter(double.IsFinite)
            from high in Domain.Number(highest).Filter(high => double.IsFinite(high) && high >= low)
            let standard = UiNumber.Standard(decimal.CreateSaturating(low), decimal.CreateSaturating(high))
-           let limits = Type.GetTypeCode(Keyed.Map(static keyed => keyed.KeyType).IfNone(typeof(T))) is >= TypeCode.SByte and <= TypeCode.UInt64 ? standard.WithDecimals(0) : standard
+           let limits = Type.GetTypeCode(Keyed.Map(static keyed => keyed.Shape.Type).IfNone(typeof(T))) is >= TypeCode.SByte and <= TypeCode.UInt64 ? standard.WithDecimals(0) : standard
            select new Func<Parameter<T>, Control>(parameter => Slider(parameter, limits));
 
     private static SliderControl Slider(Parameter<T> parameter, UiNumber limits) {
@@ -323,7 +325,7 @@ internal static class DerivedDefaults<T> where T : notnull {
 
     // --- [SHAPES]
 
-    private static string Named(T value) => s_shape.Named(value).IfNone(() => Worded(value));
+    internal static string Named(T value) => s_shape.Named(value).IfNone(() => Worded(value));
 
     private static string Worded(object value)
         => Optional(TypeAssistantServer.FindByValue(value)).Filter(static assistant => assistant.Type != typeof(T)).Map(assistant => assistant.Format(value))

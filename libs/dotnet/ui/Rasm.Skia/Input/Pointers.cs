@@ -3,6 +3,7 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Motion;
@@ -13,6 +14,26 @@ using SkiaSharp;
 namespace Rasm.Skia.Input;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed record Stylus(Fraction Pressure, Vector2 Tilt, bool Eraser) {
+    public Vector2 Tilt { get; init => field = InputCoordinates.Finite(value); } = InputCoordinates.Finite(Tilt);
+}
+
+[SmartEnum]
+public sealed partial class CursorShape {
+    public static readonly CursorShape Default = new();
+    public static readonly CursorShape Pointer = new();
+    public static readonly CursorShape Text = new();
+    public static readonly CursorShape Crosshair = new();
+    public static readonly CursorShape Move = new();
+    public static readonly CursorShape Grab = new();
+    public static readonly CursorShape Grabbing = new();
+    public static readonly CursorShape ColumnResize = new();
+    public static readonly CursorShape RowResize = new();
+    public static readonly CursorShape NotAllowed = new();
+
+    public static CursorShape Resizing(PhysicalAxis along) => along.Map(horizontal: ColumnResize, vertical: RowResize);
+}
 
 internal sealed record Pointers {
     internal static Pointers Idle { get; } = new();
@@ -31,17 +52,9 @@ internal sealed record Pointers {
 
     internal Option<Seq<Key>> Pressed => Capture.Map(static capture => capture.Hit);
 
-    internal Option<PointerCapture.Tracking> Tracking
-        => Capture.Bind(static capture => capture switch {
-            PointerCapture.Tracking tracking => Some(tracking),
-            PointerCapture.Handle or PointerCapture.Pane => Option<PointerCapture.Tracking>.None,
-        });
+    internal Option<PointerCapture.Tracking> Tracking => Capture.Bind(static capture => Optional(capture as PointerCapture.Tracking));
 
-    internal Option<PointerCapture.Pane> Grip
-        => Capture.Bind(static capture => capture switch {
-            PointerCapture.Pane grip => Some(grip),
-            PointerCapture.Tracking or PointerCapture.Handle => Option<PointerCapture.Pane>.None,
-        });
+    internal Option<PointerCapture.Pane> Grip => Capture.Bind(static capture => Optional(capture as PointerCapture.Pane));
 
     internal Option<Track> ActiveTrack => Tracking.Map(static tracking => tracking.Track);
 

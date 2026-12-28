@@ -9,10 +9,10 @@ import bpy
 import numpy
 from numpy.typing import NDArray
 
-from rasm.materials.interchange.values import frame_axis, PortValue, ReadNode
+from rasm.materials.interchange.values import bitangent_of, PortValue, ReadNode
 from rasm.materials.surfaces.closures import conductor_colors, stretch_gain
 from rasm.materials.surfaces.inputs import arithmetic, product, value_or
-from rasm.materials.surfaces.normals import geometry_normal, tangent_normal
+from rasm.materials.surfaces.normals import geometry_normal, tangent_normal, uv_frame
 from rasm.nodes.expressions.simplification import simplified
 from rasm.nodes.expressions.values import broadcast, Expr, Input, mix, vector_math, vector_rotate
 from rasm.textures.materialx.documents import length_units
@@ -164,16 +164,6 @@ def _disney(node: ReadNode, /) -> Terms:
 # --- [LOBES]
 
 
-def _diffuse(node: ReadNode, /) -> Terms:
-    """Reads light a surface scatters where it falls."""
-    return {**node.named(base_color="color", base_diffuse_roughness="roughness", geometry_normal="normal"), "specular_weight": 0.0}
-
-
-def _translucent(node: ReadNode, /) -> Terms:
-    """Reads light a sheet scatters on its other side."""
-    return {**node.named(subsurface_color="color", geometry_normal="normal"), "specular_weight": 0.0, "subsurface_weight": 1.0, "geometry_thin_walled": 1.0}
-
-
 def _subsurface(node: ReadNode, /) -> Terms:
     """Reads light that enters and leaves elsewhere."""
     return {
@@ -190,11 +180,6 @@ def _sheen(node: ReadNode, /) -> Terms:
     if node.terms["mode"] != "zeltner":
         node.told("its look", _FIBERS)
     return {**node.named(fuzz_color="color", fuzz_roughness="roughness", geometry_normal="normal"), "base_weight": 0.0, "specular_weight": 0.0, "fuzz_weight": 1.0}
-
-
-def _dielectric(node: ReadNode, /) -> Terms:
-    """Reads what a clear surface reflects, what it lets through, or both."""
-    return _clear(node, node.terms["tint"], node.terms["ior"])
 
 
 def _conductor(node: ReadNode, /) -> Terms:
@@ -228,7 +213,7 @@ def _highlight(node: ReadNode, /) -> Terms:
     return {
         "specular_roughness": product(arithmetic("SQRT", x) if even else arithmetic("POWER", product(x, y), 0.25), stretch_gain(stretch)),
         "specular_roughness_anisotropy": stretch,
-        "geometry_tangent": frame_axis("bitangent") if crossed else node.terms["tangent"],
+        "geometry_tangent": bitangent_of("") if crossed else node.terms["tangent"],
         "geometry_normal": node.terms["normal"],
         **_filmed(node, "thinfilm_thickness", "thinfilm_ior"),
     }
@@ -241,7 +226,7 @@ def _turned(tangent: Input, turn: Input, normal: Input, /) -> Input:
     """Turns a tangent counterclockwise about the normal."""
     if turn == 0.0:
         return tangent
-    return vector_rotate(value_or(tangent, frame_axis("tangent")), turn, value_or(normal, geometry_normal()))
+    return vector_rotate(value_or(tangent, uv_frame("")[1]), turn, value_or(normal, geometry_normal()))
 
 
 def _cut(opacity: Input, threshold: Input, /) -> Input:
@@ -308,17 +293,18 @@ def _toward(node: ReadNode, share: str, /) -> Input:
 MODELS: Final[Mapping[str, Callable[[ReadNode], Terms]]] = MappingProxyType({
     OPENPBR: _open_pbr,
     "UsdPreviewSurface": _preview,
-    "burley_diffuse_bsdf": _diffuse,
+    **dict.fromkeys(
+        ("burley_diffuse_bsdf", "oren_nayar_diffuse_bsdf"), lambda node: node.named(base_color="color", base_diffuse_roughness="roughness", geometry_normal="normal") | {"specular_weight": 0.0}
+    ),
     "conductor_bsdf": _conductor,
-    "dielectric_bsdf": _dielectric,
+    "dielectric_bsdf": lambda node: _clear(node, node.terms["tint"], node.terms["ior"]),
     "disney_principled": _disney,
     "generalized_schlick_bsdf": _schlick,
     "gltf_pbr": _gltf,
-    "oren_nayar_diffuse_bsdf": _diffuse,
     "sheen_bsdf": _sheen,
     "standard_surface": _standard,
     "subsurface_bsdf": _subsurface,
-    "translucent_bsdf": _translucent,
+    "translucent_bsdf": lambda node: node.named(subsurface_color="color", geometry_normal="normal") | {"specular_weight": 0.0, "subsurface_weight": 1.0, "geometry_thin_walled": 1.0},
 })
 """Readers by MaterialX category, each answering lengths in Blender units, films in micrometers and light by the scene's white."""
 

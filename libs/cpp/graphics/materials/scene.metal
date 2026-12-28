@@ -178,6 +178,8 @@ struct Shown_surface {
     Shading_point at;
     Hit hit;
     float3 passed;
+
+    auto reflectance(const int part) const -> float3 { return hit.missed() ? float3(0.0F) : passed * at.texel.reflectances()[part]; }
 };
 
 struct Path_segment {
@@ -374,12 +376,13 @@ auto make_shading_point(const device material_part& part, const Patch patch, con
     const auto parted = [&] {
         const float4 met = row_at(part, patch.place, material_property_wall / 4U);
         const float4 reach = row_at(part, patch.place, material_property_wall_depth / 4U);
-        return with<&material_texel::wall, &material_texel::wall_lean, &material_texel::wall_roughness, &material_texel::wall_depth, &material_texel::wall_share>(texel,
+        return with<&material_texel::wall, &material_texel::wall_lean, &material_texel::wall_roughness, &material_texel::wall_depth, &material_texel::wall_share, &material_texel::wall_from>(texel,
             packed_float2(met.xy),
             met[material_property_wall_lean % 4U],
             met[material_property_wall_roughness % 4U],
             reach[material_property_wall_depth % 4U],
-            reach[material_property_wall_share % 4U]);
+            reach[material_property_wall_share % 4U],
+            reach[material_property_wall_from % 4U]);
     };
     const bool walks = traced && (part.sheet == 0U || texel.surface.thickness <= 0.0F);
     return {lit_surface(texel.surface.transmission.a > 0.0F ? parted() : texel, patch.plane, toward, {}, walks), with<&Patch::place>(patch, body)};
@@ -415,7 +418,7 @@ auto shown_point(const Formed_rows formed, const device material_tables& tables,
 [[gnu::always_inline]] auto fiber_response(const metal_fiber optics, const thread Shading_point& at, const Passage passage) {
     const float4 color = at.texel.surface.base;
     const auto spread = Microfacets{at.texel.base_slope_covariance}.tensor(at.texel.frame);
-    const Fiber fiber{optics, Fiber::absorbing(color.rgb * color.a, optics.spread), at.patch.plane.across, at.texel.outward};
+    const Fiber fiber{optics, Fiber::absorbing(color.rgb * color.a, optics.spread), at.patch.plane.across, at.texel.outward, at.texel.surface.metamerism};
     return Scattering_response{viewed(fiber, with<&Passage::variance>(passage, passage.variance + spread))};
 }
 
@@ -553,15 +556,19 @@ struct Scene {
         return with<&material_path::radiance, &material_path::reflected>(path, float3(path.radiance) + kept.radiance, float3(path.reflected) + kept.mirrored);
     }
 
-    auto lit(const Ray ray, const thread Shading_point& at, const float opacity) const -> Seen_light {
+    auto lit(const Ray ray, const thread Shading_point& at, const uint part, const float opacity) const -> Seen_light {
         const bool opens = view->round == 0U;
         const auto shone = [&] {
             const uint before = view->round * material_shaded_lamps;
             const Environment sky{opens ? view->environment : with<&metal_environment::gain>(view->environment, float3(0.0F))};
             const Masked_room room{sky, Masks{view->masks, opens ? view->mask_count : 0U}, at.patch.point};
             const Surroundings around{room, Lamps<material_shaded_lamps>{lights + before, metal::subsat(view->light_count, before)}, at.patch.point};
-            const Lit_surface surface = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&metal_surface_properties::emission>(at.texel.surface, float4(0.0F)));
-            return surface.lit(around, -ray.direction, view->exterior_ior, view->white_luminance) * float3(opacity);
+            const auto strand = [&] { return fiber_response(tables->parts[part].fiber, at, at.texel.passage(-ray.direction, view->exterior_ior)).response.lit(around); };
+            const auto layers = [&] {
+                const Lit_surface surface = opens ? at.texel : with<&Lit_surface::surface>(at.texel, with<&metal_surface_properties::emission>(at.texel.surface, float4(0.0F)));
+                return surface.lit(around, -ray.direction, view->exterior_ior, view->white_luminance);
+            };
+            return (at.is_strand() ? strand() : layers()) * float3(opacity);
         };
         const auto beyond = [&] {
             const float3 glare = lamps().balanced(ray.origin, ray.direction, float2(0.0F, INFINITY), INFINITY, 0.0F, true, [](const float) { return float3(1.0F); });
@@ -812,10 +819,9 @@ struct Scene {
             const uint piece = part.objects != nullptr ? part.objects[touched.primitive] : 0U;
             return touched.missed() ? uint4(0U) : uint4(viewport_identity_packed({named.object + piece, part.material, named.cut}), 0U, 0U);
         };
-        const auto reflectance = [&](const int part) { return float4(found ? shown.passed * at.texel.reflectances()[part] : float3(0.0F), 1.0F); };
         put(planes[guide_normals], [&] { return float4(at.texel.frame[2], 0.0F); });
-        put(planes[guide_diffuse], [&] { return reflectance(0); });
-        put(planes[guide_specular], [&] { return reflectance(1); });
+        put(planes[guide_diffuse], [&] { return float4(shown.reflectance(0), 1.0F); });
+        put(planes[guide_specular], [&] { return float4(shown.reflectance(1), 1.0F); });
         put(planes[guide_depths], [&] { return float4(found ? camera.depth.stored(now.depth) : camera.depth.empty); });
         put(planes[guide_motions], moved);
         put(planes[guide_roughness], [&] { return float4(metal::sqrt(metal::sqrt(at.texel.variance()))); });
@@ -1214,6 +1220,11 @@ template <bool Traces>
         steps.write(step, pixel);
         parts.write(seen ? hit.part : ~0U, pixel);
     };
+    const auto surfaced = [&] {
+        const Shown_surface seen = scene.shown(ray, hit, scene.seen(hit, ray.origin, ray.direction), key);
+        const float3 color = metal::min(seen.reflectance(0) + seen.reflectance(1), 1.0F);
+        Gathered_light{picture, reflected}.gather(view.frame, true, target, {color, seen.hit.missed() ? float3(0.0F) : seen.at.texel.frame[2]}, float(!seen.hit.missed()));
+    };
     const auto guided = [&] {
         const Shading_point front = scene.seen(hit, ray.origin, ray.direction);
         const Shown_surface mapped = scene.shown(ray, hit, front, key);
@@ -1224,9 +1235,9 @@ template <bool Traces>
         const Shading_point at = shown();
         const float covered = hit.missed() ? 0.0F : Traces ? 1.0F : at.texel.surface.opacity;
         const bool opens = view.round == 0U;
-        Gathered_light{picture, reflected}.gather(view.frame, opens, target, scene.lit(ray, at, covered), covered * float(opens));
+        Gathered_light{picture, reflected}.gather(view.frame, opens, target, scene.lit(ray, at, hit.part, covered), covered * float(opens));
     };
-    !metal::is_null_texture(places) ? pointed() : metal::is_null_texture(picture) ? guided() : lit();
+    !metal::is_null_texture(places) ? pointed() : metal::is_null_texture(picture) ? guided() : view.surfaces != 0U ? surfaced() : lit();
 }
 
 INSTANTIATE("material_shaded", kernel, shaded, true);

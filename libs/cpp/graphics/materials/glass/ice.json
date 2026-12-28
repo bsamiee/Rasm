@@ -18,23 +18,7 @@
         "black_ice": {
             "matrix": "ice",
             "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 0.009, "skin": 0.1, "onset": 0.2, "apart": 0.7, "content": { "clouds": { "size": 0.2, "stretch": 0.4, "contrast": 1.2, "hurst": 0.6 } } },
-            "inclusions": [
-                {
-                    "bodies": {
-                        "grading": {
-                            "sieves": [
-                                { "opening": 0.017, "passing": 1.0 },
-                                { "opening": 0.00212, "passing": 0.0 }
-                            ]
-                        },
-                        "shape": "ball",
-                        "volume": 0.00084,
-                        "clustering": { "reach": [0.21, 0.21, 0.21], "contrast": 2.2 }
-                    },
-                    "shallowest": 0.03,
-                    "deepest": 0.4
-                }
-            ],
+            "inclusions": [{ "base": "bubbles", "bodies": { "grading": { "sieves": { "[0]": { "opening": 0.017 }, "[1]": { "opening": 0.00212 } } }, "volume": 0.00084, "clustering": { "reach": [0.21, 0.21, 0.21], "contrast": 2.2 } }, "shallowest": 0.03, "deepest": 0.4 }],
             "clefts": [
                 {
                     "cracks": {
@@ -99,23 +83,7 @@
             "synonyms": ["clear ice block", "sculpture ice"],
             "matrix": "ice",
             "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 0.012, "skin": 0.05, "onset": 0.04, "content": { "clouds": { "size": 0.05, "stretch": 0.4, "contrast": 1.2, "hurst": 0.6 } } },
-            "inclusions": [
-                {
-                    "bodies": {
-                        "grading": {
-                            "sieves": [
-                                { "opening": 0.00505, "passing": 1.0 },
-                                { "opening": 0.000958, "passing": 0.0 }
-                            ]
-                        },
-                        "shape": "ball",
-                        "volume": 0.002,
-                        "clustering": { "reach": [0.07, 0.07, 0.07], "contrast": 1.8 }
-                    },
-                    "shallowest": 0.2,
-                    "deepest": 0.9
-                }
-            ],
+            "inclusions": [{ "base": "bubbles", "bodies": { "grading": { "sieves": { "[0]": { "opening": 0.00505 }, "[1]": { "opening": 0.000958 } } }, "volume": 0.002, "clustering": { "reach": [0.07, 0.07, 0.07], "contrast": 1.8 } }, "shallowest": 0.2, "deepest": 0.9 }],
             "clefts": [{ "base": "healed_crack", "cracks": { "network": { "attitude": { "strike": 0.7, "lean": 0.45 }, "spacing": 0.16, "length": 0.22, "depth": 0.12, "share": 0.3, "aperture": 0.0002 } }, "depth": 0.07, "air": 0.35, "hackle": 0.024, "contrast": 1.3 }],
             "faces": [{ "swell": { "base": "melt", "amplitude": 0.000248, "wavelength": 0.09 }, "roughness": 0.04 }, { "swell": { "base": "melt", "amplitude": 0.000331, "wavelength": 0.12 } }],
             "thickness": 0.12
@@ -124,24 +92,7 @@
             "source": "Carte, Proc. Phys. Soc. 77, 757 (1961), six bubbles per cubic millimeter at 0.5 mm/min. Six spheres of the nominal tube diameter of 120 um occupy 0.543 percent. Spread, cracks and clear skin of a fifth of the side estimated",
             "matrix": "ice",
             "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 1.0, "skin": 0.008, "onset": 0.002, "closing": 0.5, "content": { "clouds": { "size": 0.012, "stretch": 0.4, "contrast": 1.6, "hurst": 0.6 } } },
-            "inclusions": [
-                {
-                    "bodies": {
-                        "grading": {
-                            "sieves": [
-                                { "opening": 0.00018, "passing": 1.0 },
-                                { "opening": 0.00006, "passing": 0.0 }
-                            ]
-                        },
-                        "shape": "ball",
-                        "volume": 0.00543,
-                        "clustering": { "reach": [0.0168, 0.0168, 0.0168], "contrast": 2.2 },
-                        "seed": 1
-                    },
-                    "shallowest": 0.3,
-                    "deepest": 0.7
-                }
-            ],
+            "inclusions": [{ "base": "bubbles", "bodies": { "grading": { "sieves": { "[0]": { "opening": 0.00018 }, "[1]": { "opening": 0.00006 } } }, "volume": 0.00543, "clustering": { "reach": [0.0168, 0.0168, 0.0168], "contrast": 2.2 }, "seed": 1 }, "shallowest": 0.3, "deepest": 0.7 }],
             "clefts": [
                 {
                     "base": "healed_crack",
@@ -174,24 +125,7 @@
                 "second": "white_ice",
                 "share": 0.065
             },
-            "inclusions": [
-                {
-                    "bodies": {
-                        "grading": {
-                            "sieves": [
-                                { "opening": 0.0036, "passing": 1.0 },
-                                { "opening": 0.0009, "passing": 0.0 }
-                            ]
-                        },
-                        "shape": "ball",
-                        "volume": 0.0011,
-                        "clustering": { "reach": [0.14, 0.14, 0.14], "contrast": 2.0 }
-                    },
-                    "stretch": 2.0,
-                    "direction": 1.1,
-                    "deepest": 0.04
-                }
-            ],
+            "inclusions": [{ "base": "bubbles", "bodies": { "grading": { "sieves": { "[0]": { "opening": 0.0036 }, "[1]": { "opening": 0.0009 } } }, "volume": 0.0011, "clustering": { "reach": [0.14, 0.14, 0.14], "contrast": 2.0 } }, "stretch": 2.0, "direction": 1.1, "deepest": 0.04 }],
             "clefts": [
                 {
                     "base": "healed_crack",
@@ -211,37 +145,12 @@
             "zoning": { "layers": { "attitude": "along_face" }, "second": "white_ice", "share": 0.16, "content": { "clouds": { "size": 0.03, "stretch": 1.4, "contrast": 1.1, "hurst": 0.4 } } },
             "inclusions": [
                 {
-                    "bodies": {
-                        "grading": {
-                            "sieves": [
-                                { "opening": 0.0029, "passing": 1.0 },
-                                { "opening": 0.000417, "passing": 0.0 }
-                            ]
-                        },
-                        "shape": { "base": "ball", "elongation": 0.714 },
-                        "volume": 0.0529,
-                        "clustering": { "reach": [0.07, 0.07, 0.07], "contrast": 1.0 },
-                        "seed": 10
-                    },
+                    "base": "bubbles",
+                    "bodies": { "grading": { "sieves": { "[0]": { "opening": 0.0029 }, "[1]": { "opening": 0.000417 } } }, "shape": { "base": "ball", "elongation": 0.714 }, "volume": 0.0529, "clustering": { "reach": [0.07, 0.07, 0.07], "contrast": 1.0 }, "seed": 10 },
                     "shallowest": 0.02,
                     "deepest": 0.5
                 },
-                {
-                    "base": "stones",
-                    "bodies": {
-                        "grading": {
-                            "sieves": [
-                                { "opening": 0.00158, "passing": 1.0 },
-                                { "opening": 0.000227, "passing": 0.0 }
-                            ]
-                        },
-                        "volume": 0.0006,
-                        "clustering": { "reach": [0.168, 0.168, 0.168], "contrast": 2.6 }
-                    },
-                    "matter": { "color": [0.2, 0.16, 0.11] },
-                    "shallowest": 0.02,
-                    "deepest": 0.4
-                }
+                { "base": "stones", "bodies": { "grading": { "sieves": { "[0]": { "opening": 0.00158 }, "[1]": { "opening": 0.000227 } } }, "volume": 0.0006, "clustering": { "reach": [0.168, 0.168, 0.168], "contrast": 2.6 } }, "matter": { "color": [0.2, 0.16, 0.11] }, "shallowest": 0.02, "deepest": 0.4 }
             ],
             "faces": [{ "swell": { "base": "melt", "amplitude": 0.00165, "wavelength": 0.14 }, "roughness": 0.22 }, { "swell": { "base": "melt", "amplitude": 0.00248, "wavelength": 0.2 } }],
             "thickness": 0.35
@@ -327,6 +236,7 @@
             "filling": 0.8,
             "source": "Chosen for touring blades on a lake"
         },
+        "old_skates": { "base": "skates", "strokes": { "width": 0.0022, "depth": -0.00012, "displaced": 0.0, "density": 0.05, "seed": 29 }, "filling": 0.35, "source": "Chosen for the cuts of the day before, melted lower and wider and half filled with hoar" },
         "hockey": {
             "strokes": { "length": 1.6, "length_spread": 1.6, "width": 0.0032, "width_spread": 0.35, "depth": -0.00022, "depth_spread": 0.8, "curvature_spread": 0.35, "orientation_spread": 3.1416, "density": 0.14, "density_spread": 1.4, "taper": 0.35, "displaced": 0.25, "effaced": 0.3, "seed": 21 },
             "splinters": [0.9, 0.92, 0.94],

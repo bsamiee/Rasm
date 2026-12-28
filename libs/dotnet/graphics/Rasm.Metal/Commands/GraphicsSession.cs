@@ -127,7 +127,7 @@ internal sealed unsafe class GraphicsSession : IDisposable {
     [Description("Shaders of another library, read once for this GPU. None for those of this one")]
     internal static Fin<Option<GraphicsShaders>> Shaders(MetalRenderer renderer, Assembly library)
         => library == typeof(GraphicsSession).Assembly ? Option<GraphicsShaders>.None
-            : Of(renderer).Bind(session => renderer.Opened((typeof(GraphicsShaders), library), _ => session.Shaders(library))).Map(static shaders => Some(shaders));
+            : Of(renderer).Bind(session => renderer.Opened((renderer.Pipelines, library), _ => session.Shaders(library))).Map(static shaders => Some(shaders));
 
     private Fin<GraphicsShaders> Shaders(Assembly library)
         => Try.lift(() => Native.Retained(session => {

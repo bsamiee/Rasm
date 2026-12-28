@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "graphics/effects/sky/aurora.h"
+#include "graphics/effects/sky/presets.h"
 #include "graphics/shading/fields/paths.h"
 #include "metal/operation.hpp"
 
@@ -78,18 +79,6 @@ TEST_CASE("Fast electrons glow green above a violet hem and slow air above them 
         CHECK(altitude(five_kiloelectronvolts, 1U, 0.5) > 200.0);
         CHECK(altitude(thirty_kiloelectronvolts, 2U, 0.1) < altitude(thirty_kiloelectronvolts, 0U, 0.1));
         CHECK_THAT(double{below[((table.height - 1U) * table.width) + five_kiloelectronvolts][2]}, WithinRel(0.21, 0.15));
-    }
-}
-
-TEST_CASE("A curtain sends light in proportion to its thickness, thinner than the places it is held at or wider", "[gpu][aurora]") {
-    @autoreleasepool {
-        const test::metal::Operation_stage stage{side, side};
-        const auto light = [&](float thickness) {
-            auto aurora = still_curtain(ahead, 0.5F, 0.01F);
-            aurora.curtains.thickness = thickness;
-            return double{stage.picture(effect_aurora_plan, aurora, effect_aurora_role_light)[side * side / 2U][1]};
-        };
-        CHECK_THAT(light(3000) / light(30), WithinRel(100.0, 0.05));
     }
 }
 

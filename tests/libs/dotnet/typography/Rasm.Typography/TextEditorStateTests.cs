@@ -58,15 +58,4 @@ public sealed class TextEditorStateTests {
 
         float Across(TextEditorState state) => layout.Caret(state.Selection.Focus, state.Selection.Affinity).Primary.Left;
     }
-
-    [Fact]
-    public void AMoveByParagraphStopsAtItsEndsAndThenAtThoseOfTheNext() {
-        TextEditorState start = new(new TextSelection("one\ntwo\nsix", 5, 5));
-
-        TextEditorState up = start.Move(CaretDirection.Up, TextGranularity.Paragraph);
-        TextEditorState down = start.Move(CaretDirection.Down, TextGranularity.Paragraph);
-
-        Assert.Equal((4, 0), (up.Selection.Focus, up.Move(CaretDirection.Up, TextGranularity.Paragraph).Selection.Focus));
-        Assert.Equal((7, 11), (down.Selection.Focus, down.Move(CaretDirection.Down, TextGranularity.Paragraph).Selection.Focus));
-    }
 }

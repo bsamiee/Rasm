@@ -178,16 +178,6 @@ struct Lacquer {
     Microfacets facets;
     Interface interface;
 
-    // --- [MONTE_CARLO_FITS]
-
-    static constexpr constant Rational<8U, 4U> freed{
-        {{1.2398F, {3, 0, 3}}, {-0.19796F, {3, 0, 2}}, {0.00867F, {3, 0, 0}}, {0.6508F, {2, 3, 1}}, {-0.92135F, {2, 2, 1}}, {3.33891F, {0, 2, 3}}, {-0.76761F, {0, 2, 2}}, {0.09188F, {0, 1, 0}}},
-        {{1.0F, {3, 0, 3}}, {0.00844F, {1, 0, 2}}, {2.41575F, {0, 2, 1}}, {0.22054F, {0, 1, 0}}}
-    };
-    static constexpr constant Rational<4U, 4U> mean_trapped{
-        {{0.05824F, {0, 0, 0}}, {-0.05141F, {0, 0, 1}}, {1.9348F, {0, 1, 1}}, {-1.88778F, {0, 1, 3}}}, {{1.0F, {0, 2, 1}}, {-0.31409F, {0, 4, 2}}, {0.44452F, {0, 1, 0}}, {0.55884F, {0, 0, 1}}}
-    };
-
     static auto trapped_energy(const float index, const float alpha_beneath, const float leaned) -> float {
         return index < 1.0F ? dielectric_fresnel(leaned, index) : 1.0F - rational(freed, float3(leaned, alpha_beneath, 1.0F / index));
     }
@@ -214,6 +204,17 @@ struct Lacquer {
     }
 
     auto evaluate(const float3 view, const float3 light, const float radius) const -> Scattered { return facets.mirrored(view, light, radius, interface); }
+
+private:
+    // --- [MONTE_CARLO_FITS]
+
+    static constexpr constant Rational<8U, 4U> freed{
+        {{1.2398F, {3, 0, 3}}, {-0.19796F, {3, 0, 2}}, {0.00867F, {3, 0, 0}}, {0.6508F, {2, 3, 1}}, {-0.92135F, {2, 2, 1}}, {3.33891F, {0, 2, 3}}, {-0.76761F, {0, 2, 2}}, {0.09188F, {0, 1, 0}}},
+        {{1.0F, {3, 0, 3}}, {0.00844F, {1, 0, 2}}, {2.41575F, {0, 2, 1}}, {0.22054F, {0, 1, 0}}}
+    };
+    static constexpr constant Rational<4U, 4U> mean_trapped{
+        {{0.05824F, {0, 0, 0}}, {-0.05141F, {0, 0, 1}}, {1.9348F, {0, 1, 1}}, {-1.88778F, {0, 1, 3}}}, {{1.0F, {0, 2, 1}}, {-0.31409F, {0, 4, 2}}, {0.44452F, {0, 1, 0}}, {0.55884F, {0, 0, 1}}}
+    };
 };
 
 template <typename Lobe>
@@ -245,10 +246,69 @@ static inline auto fuzz_layer(const float weight, const float3 color, const floa
 
 // --- [SUBSTRATES]
 
+MEANING("Axis from its parts to the right and down, whose length is the sine of its lean") static inline auto leaned_axis(const float2 lean) -> float3 {
+    return safe_normalize(float3(lean, metal::sqrt(metal::saturate(1.0F - metal::length_squared(lean)))));
+}
+
+struct Flashing {
+    float share MEANING("Light from inside the body that leaves in the lobe of its fibers or layers") = 0.0F;
+    float3 color = float3(0.0F);
+    float3 spared MEANING("Light the body still gets") = float3(1.0F);
+};
+
+struct Inner_flash {
+    float3 color;
+    float3 edge;
+    float3 axis;
+    float index;
+
+    auto frame() const -> metal::float3x3 { return basis(axis, float3(1.0F, 0.0F, 0.0F)); }
+
+    MEANING("Squared sine in air of light that meets the layers at a cosine, with which their order falls") auto level(const float cosine) const -> float {
+        return index * index * (1.0F - cosine * cosine);
+    }
+
+    MEANING("Color over that head on, for even light from all around where no level is given") auto tinted(const float level = 0.5F) const -> float3 {
+        return metal::mix(float3(1.0F), edge, metal::saturate(level / (1.0F - conductor_edge_cosine * conductor_edge_cosine)));
+    }
+
+    MEANING("Light the body still gets over what it gets head on, as the flash took the rest") auto spared(const float3 tint) const -> float3 {
+        return metal::saturate(safe_div(1.0F - color * tint, 1.0F - color, float3(1.0F)));
+    }
+
+    auto leaving(const float share, const float3 tint) const -> Flashing { return {metal::saturate(share), color * tint, spared(tint)}; }
+};
+
+struct Leaning_pile {
+    float3 color;
+    float3 axis;
+    float alpha;
+    float share;
+
+    // --- [LEAST_SQUARES_FITS]
+
+    static constexpr constant float2 deepening = float2(0.07F, 0.21F);
+
+    MEANING("Light a body of leaning fibers sends back in a direction over its mean. It reaches deeper where their tips face it than on the other side, and loses there what a deeper way absorbs, so "
+            "white stays white") auto
+    shaded(const float3 direction) const -> float3 {
+        const auto shading = [&] {
+            const auto sides = [&](const float3 toward) {
+                const float along = metal::dot(toward, axis);
+                return metal::fma(alpha * alpha - 1.0F, along * along, 1.0F);
+            };
+            const float opened = sides(float3(-direction.xy, direction.z)) / sides(direction);
+            return metal::powr(color, metal::powr(float3(opened), share * metal::fma(color, float3(deepening.y), float3(deepening.x))) - 1.0F);
+        };
+        return share > 0.0F ? shading() : float3(1.0F);
+    }
+};
+
 struct Substance {
     float3 tint;
     float3 buried;
-    float3 hazed;
+    Inner_flash flash;
+    Leaning_pile pile;
     float3 depth;
     float4 indices;
     Conductor conductor;
@@ -280,12 +340,39 @@ struct Substance {
 
     auto bent(const float3 direction) const -> float3 { return refracted(direction, float3(0.0F, 0.0F, 1.0F), index); }
 
-    template <typename... View>
-    auto hazing(const View... view) const -> float {
-        const Microfacets lobe = facets.broad;
-        const auto freed = [&] { return (1.0F - lobe.visible(bent(view)...).lost) * (1.0F - bends() * Lacquer::trapped_energy(index, lobe.alpha(bent(view)...), facets.core.leaned(view)...)); };
-        return metal::any(hazed > 0.0F) ? metal::saturate(freed()) : 0.0F;
+    // --- [LEAST_SQUARES_FITS]
+
+    static constexpr constant float2 straying = float2(8.0F, 2.8F);
+
+    // --- [FLASH]
+
+    auto flashing() const -> Flashing {
+        const auto shining = [&] {
+            const float alpha = facets.broad.alpha();
+            const float strayed = metal::exp(-straying.x * bends() * metal::length_squared(flash.axis.xy) / metal::fma(straying.y, alpha, 1.0F));
+            return flash.leaving(strayed * (1.0F - facets.broad.visible().lost) * (1.0F - bends() * Lacquer::trapped_energy(index, alpha)), flash.tinted());
+        };
+        return metal::any(flash.color > 0.0F) ? shining() : Flashing{};
     }
+
+    auto flashing(const float3 view) const -> Flashing {
+        const auto shining = [&] {
+            const float3 seen = bent(view);
+            const float3 local = seen * flash.frame();
+            const float3 turned = metal::reflect(-seen, flash.axis);
+            const float rising = metal::max(turned.z, 0.0F);
+            const float alpha = facets.broad.alpha(local);
+            const float width = 2.0F * index * alpha;
+            const float beyond = metal::fdim(index * metal::length(turned.xy), 1.0F);
+            const float reached = (1.0F - beyond * metal::rsqrt(metal::fma(width, width, beyond * beyond))) * metal::min(safe_div(rising, seen.z, 1.0F), 1.0F);
+            const float leaned = Microfacets::leaned(refraction_cosine(rising, 1.0F / index), facets.core.alpha(view));
+            return flash.leaving(reached * (1.0F - facets.broad.visible(local).lost) * (1.0F - bends() * Lacquer::trapped_energy(index, alpha, leaned)), flash.tinted(flash.level(local.z)));
+        };
+        const Flashing seen = metal::any(flash.color > 0.0F) ? shining() : Flashing{};
+        return with<&Flashing::spared>(seen, seen.spared * pile.shaded(view));
+    }
+
+    // --- [ENERGY]
 
     [[gnu::noinline]] auto reflectance(const float cosine) const -> float3 {
         const auto dielectric = [&] { return tint * mixed(transmitting * walled, [&] { return interface(cosine); }, [&] { return wall(cosine).reflected; }); };
@@ -333,17 +420,18 @@ struct Substance {
         return clear() > 0.0F ? crossed() : Energy{};
     }
 
-    auto energy(const Visible_facets at, const float3 buried_seen, const thread Energy& glass, const float hazing) const -> Energy {
+    auto energy(const Visible_facets at, const float3 buried_seen, const thread Energy& glass, const thread Flashing& seen) const -> Energy {
         const float met = 1.0F - at.lost;
         const float3 mirrored = met * reflectance(at.cosine);
         const float3 entered = (1.0F - conducting) * interface.entered(at);
-        const float3 flashed = hazing * entered * hazed;
+        const float3 flashed = seen.share * entered * seen.color;
+        const float3 spared = seen.spared * flash.spared(flash.tinted());
         return glass
                + Energy{
                    .mirrored = mirrored + flashed,
                    .spread = facets.alpha() * mirrored + metal::min(index * facets.broad.alpha(), 1.0F) * flashed,
-                   .upward = entered * (opaque.albedo + interior.reflected + buried_seen + (1.0F - hazing) * hazed) + at.lost * repeated(),
-                   .downward = entered * interior.transmitted,
+                   .upward = entered * (spared * (opaque.albedo + interior.reflected + buried_seen) + (1.0F - seen.share) * flash.color) + at.lost * repeated(),
+                   .downward = entered * spared * interior.transmitted,
                };
     }
 };
@@ -353,7 +441,7 @@ struct Base_lobes {
     metal::float3x3 frame;
     float3 view;
     float retroreflection;
-    float hazing;
+    Flashing flash;
     float3 remaining;
     Glints glints;
     float3 body;
@@ -371,100 +459,13 @@ struct Base_lobes {
 
     auto average() const -> Energy {
         const Visible_facets around = substance.facets.visible();
-        return substance.energy(around, substance.buried, substance.crossing(around), substance.hazing());
+        return substance.energy(around, substance.buried, substance.crossing(around), substance.flashing());
     }
 
     auto mirrored_share(const float3 direction) const -> float {
         const float3 local = direction * frame;
         const Visible_facets at = substance.facets.visible(local);
-        return substance.energy(at, substance.buried, substance.crossing(at, local), substance.hazing(local)).mirrored_share();
-    }
-
-    auto returning() const -> float3 { return float3(-view.xy, view.z); }
-
-    auto flashed() const -> float3 { return hazing * entered * substance.hazed; }
-
-    auto turned_flash(const float cosine) const -> float3 { return Conductor{float3(1.0F), substance.conductor.edge}(cosine); }
-
-    auto faced() const -> float3 { return metal::fdim(outgoing.mirrored, flashed()); }
-
-    auto respread(const float3 light) const -> float3 {
-        const float3 facing(light.xy, metal::abs(light.z));
-        const float above = float(light.z > 0.0F);
-        const Visible_facets at = substance.facets.visible(facing);
-        const auto lit_body = [&] {
-            const float3 returned = substance.interior.reflected + substance.opaque(view, facing) + remaining * (1.0F - substance.hazing(facing));
-            return substance.interface.entered(at) * metal::mix(substance.interior.transmitted, returned, above);
-        };
-        const auto solid = [&] { return strayed.reflected * substance.crossing(at, facing).upward; };
-        const float3 upward = repeated * at.lost + (substance.clear() > 0.0F ? solid() : float3(0.0F));
-        return metal::mix(strayed.transmitted, upward, above) + (metal::any(body > 0.0F) ? body * lit_body() : float3(0.0F));
-    }
-
-    auto sparkling(const Microfacets facets, const float3 joined, const float radius) const -> float {
-        const float3 half_vector = safe_normalize(joined);
-        return metal::any(glints.flakes.density > 0.0F) ? glints(facets.distribution(half_vector), half_vector, radius) : 1.0F;
-    }
-
-    auto turned(const Microfacets facets, const float3 seen, const float3 light, const float radius) const -> Scattered {
-        const Scattered reflected = facets.mirrored(seen, light, radius, [&](const float cosine) { return substance.reflectance(cosine); });
-        const float flashing = sparkling(facets, seen + light, radius);
-        return {flashing * reflected.value, reflected.density, flashing * reflected.mirrored};
-    }
-
-    auto flashed(const float3 inside, const float3 light, const float radius) const -> Scattered {
-        const float3 color = entered * substance.hazed * substance.interface.entered(substance.facets.visible(light));
-        const Scattered seen =
-            substance.facets.broad.mirrored(substance.bent(view), inside, radius, [&](const float cosine) { return color * turned_flash(refraction_cosine(cosine, 1.0F / substance.index)); });
-        return {seen.value, luminance(flashed()) * seen.density};
-    }
-
-    auto mirrored(const float3 light, const float radius) const -> Scattered {
-        const auto within = [&] {
-            const float index = substance.index;
-            const float3 inside = substance.bent(light);
-            return flashed(inside, light, radius / index) * safe_div(light.z, index * index * inside.z, 1.0F);
-        };
-        const auto lobe = [&](const float3 seen) { return substance.facets.over([&](const Microfacets facets) { return turned(facets, seen, light, radius); }); };
-        const Scattered seen = mixed(retroreflection, [&] { return lobe(view); }, [&] { return with<&Scattered::mirrored>(lobe(returning()), float3(0.0F)); });
-        const Scattered face{seen.value, luminance(faced()) * seen.density, seen.mirrored};
-        return hazing > 0.0F ? face + within() : face;
-    }
-
-    auto transmitted(const Hazy_facets facets, const float3 light) const -> Scattered {
-        const bool dispersed = metal::any(substance.indices != substance.index);
-        const Steps<wavelength_lanes> lanes(dispersed ? wavelength_lanes : 1U);
-        return fold(lanes, Scattered{}, [&](const uint lane, const Scattered sum) {
-            const float index = substance.indices[lane];
-            const float3 joined = safe_normalize(view + index * light);
-            const float3 normal = joined * metal::copysign(1.0F, joined.z);
-            const float cosine = metal::dot(view, normal);
-            const float2 response = facets.refracted(view, light, normal, index);
-            const float3 passed = (1.0F - substance.interface(cosine, index / substance.index)) * substance.through(cosine);
-            const float3 color = dispersed ? substance.interface.light.colors[int(lane)] : float3(1.0F);
-            return sum + Scattered{response.x * color * passed, response.y / float(lanes.count)};
-        });
-    }
-
-    auto walled(const Microfacets facets, const float3 light, const float radius) const -> Scattered {
-        return facets.mirrored(view, float3(light.xy, -light.z), radius, [&](const float cosine) {
-            return mixed(substance.walled, [&] { return (1.0F - substance.interface(cosine)) * substance.through(cosine); }, [&] { return substance.wall(cosine).transmitted; });
-        });
-    }
-
-    auto passed(const float3 light, const float radius) const -> Scattered {
-        const Inner_wall inner = substance.inner;
-        const auto seen = [&](const float3 toward, const float added) {
-            const auto solid = [&] { return transmitted(substance.bent_facets(added), toward); };
-            const auto wall = [&] { return substance.wall_facets(added).over([&](const Microfacets facets) { return walled(facets, toward, radius); }); };
-            return toward.z < 0.0F ? mixed(substance.parallel(), solid, wall) : Scattered{};
-        };
-        const auto met = [&] {
-            const Scattered both = seen(light, 0.0F) * inner.open() + seen(inner.turned(light), inner.variance) * (inner.share * inner.passed);
-            return with<&Scattered::density>(both, safe_div(both.density, inner.whole()));
-        };
-        const Scattered crossed = inner.share > 0.0F ? met() : seen(light, 0.0F);
-        return {substance.clear() * crossed.value, luminance(outgoing.passed) * crossed.density};
+        return substance.energy(at, substance.buried, substance.crossing(at, local), substance.flashing(local)).mirrored_share();
     }
 
     auto evaluate(const float3 toward, const float radius = 0.0F) const -> Scattered {
@@ -489,9 +490,11 @@ struct Base_lobes {
         };
         const auto within = [&] {
             const float3 seen = substance.bent(view);
+            const metal::float3x3 layers = substance.flash.frame();
+            const metal::float3x3 grain = frame * layers;
             const Microfacets facets = substance.facets.broad;
-            const Mirror_lobe lobe = Mirror_lobe::about(frame * float3(-seen.xy, seen.z), normal(), facets.tensor(frame), facets.alpha(seen));
-            const auto response = responding<4U>(flashed() * turned_flash(view.z), metamerism, Steady{}, [&](const Incidence at) {
+            const Mirror_lobe lobe = Mirror_lobe::about(frame * metal::reflect(-seen, layers[2]), grain[2], facets.tensor(grain), facets.alpha(seen * layers));
+            const auto response = responding<4U>(flashed(), metamerism, Steady{}, [&](const Incidence at) {
                 const float3 inside = at.inside * frame;
                 return flashed(inside, refracted(inside, float3(0.0F, 0.0F, 1.0F), 1.0F / substance.index), at.radius).value;
             });
@@ -530,12 +533,12 @@ struct Base_lobes {
         };
         const float3 scattered = side(1.0F, outgoing.upward, 1.0F - safe_div(spread, outgoing.upward), 1.0F - glow_passed) + side(-1.0F, outgoing.downward, float3(1.0F), glow_passed);
         const float3 softer = metal::any(spread > 0.0F) ? around.received(Mirror_lobe::lambertian(softened), Cosine_response{spread, metamerism}).radiance : float3(0.0F);
-        const float3 flash = hazing > 0.0F ? within() : float3(0.0F);
+        const float3 inner = flash.share > 0.0F ? within() : float3(0.0F);
         const bool shines = metal::any(faced() > 0.0F);
         const float3 mirroring = shines && retroreflection < 1.0F ? (1.0F - retroreflection) * mirror(view) : float3(0.0F);
         const float3 returned = shines && retroreflection > 0.0F ? retroreflection * mirror(returning()) : float3(0.0F);
         const float3 beyond = metal::any(outgoing.passed > 0.0F) ? mixed(substance.parallel(), solid, wall) : float3(0.0F);
-        return {scattered + softer + flash + mirroring + returned + beyond, mirroring};
+        return {scattered + softer + inner + mirroring + returned + beyond, mirroring};
     }
 
     auto sample(const float3 random) const -> float3 {
@@ -544,8 +547,12 @@ struct Base_lobes {
             const Choice within = chosen(above.rest, safe_div(luminance(flashed()), luminance(outgoing.mirrored)));
             const Choice back = chosen(within.rest, retroreflection);
             const auto face = [&] { return substance.facets.drawn(back.rest).reflection(metal::select(view, returning(), bool3(back.first)), random.yz); };
-            const auto flash = [&] { return refracted(substance.facets.broad.reflection(substance.bent(view), random.yz), float3(0.0F, 0.0F, 1.0F), 1.0F / substance.index); };
-            return within.first ? flash() : face();
+            const auto flashing = [&] {
+                const metal::float3x3 layers = substance.flash.frame();
+                const float3 inside = layers * substance.facets.broad.reflection(substance.bent(view) * layers, random.yz);
+                return float(inside.z > 0.0F) * refracted(inside, float3(0.0F, 0.0F, 1.0F), 1.0F / substance.index);
+            };
+            return within.first ? flashing() : face();
         };
         const auto crossing = [&] {
             const Inner_wall inner = substance.inner;
@@ -560,6 +567,97 @@ struct Base_lobes {
         };
         return frame * (above.first ? mirror() : crossing());
     }
+
+private:
+    auto returning() const -> float3 { return float3(-view.xy, view.z); }
+
+    auto flashed() const -> float3 { return flash.share * entered * flash.color; }
+
+    auto faced() const -> float3 { return metal::fdim(outgoing.mirrored, flashed()); }
+
+    auto respread(const float3 light) const -> float3 {
+        const float3 facing(light.xy, metal::abs(light.z));
+        const float above = float(light.z > 0.0F);
+        const Visible_facets at = substance.facets.visible(facing);
+        const auto lit_body = [&] {
+            const Flashing seen = substance.flashing(facing);
+            const float3 returned = metal::mix(substance.interior.transmitted, substance.interior.reflected + substance.opaque(view, facing), above);
+            return substance.interface.entered(at) * (flash.spared * seen.spared * returned + above * (1.0F - seen.share) * remaining);
+        };
+        const auto solid = [&] { return strayed.reflected * substance.crossing(at, facing).upward; };
+        const float3 upward = repeated * at.lost + (substance.clear() > 0.0F ? solid() : float3(0.0F));
+        return metal::mix(strayed.transmitted, upward, above) + (metal::any(body > 0.0F) ? body * lit_body() : float3(0.0F));
+    }
+
+    auto sparkling(const Microfacets facets, const float3 joined, const float radius) const -> float {
+        const float3 half_vector = safe_normalize(joined);
+        return metal::any(glints.flakes.density > 0.0F) ? glints(facets.distribution(half_vector), half_vector, radius) : 1.0F;
+    }
+
+    auto turned(const Microfacets facets, const float3 seen, const float3 light, const float radius) const -> Scattered {
+        const Scattered reflected = facets.mirrored(seen, light, radius, [&](const float cosine) { return substance.reflectance(cosine); });
+        const float flashing = sparkling(facets, seen + light, radius);
+        return {flashing * reflected.value, reflected.density, flashing * reflected.mirrored};
+    }
+
+    auto flashed(const float3 inside, const float3 light, const float radius) const -> Scattered {
+        const metal::float3x3 layers = substance.flash.frame();
+        const float3 leaving = substance.bent(view);
+        const float3 from = leaving * layers;
+        const float3 to = inside * layers;
+        const float slant = safe_div(metal::max(from.z, to.z) * inside.z, to.z * metal::max(leaving.z, inside.z));
+        const float3 color = slant * entered * substance.flash.color * substance.interface.entered(substance.facets.visible(light));
+        const Scattered seen = substance.facets.broad.mirrored(from, to, radius, [&](const float cosine) { return color * substance.flash.tinted(substance.flash.level(cosine)); });
+        return {seen.value, luminance(flashed()) * seen.density};
+    }
+
+    auto mirrored(const float3 light, const float radius) const -> Scattered {
+        const auto within = [&] {
+            const float index = substance.index;
+            const float3 inside = substance.bent(light);
+            return flashed(inside, light, radius / index) * safe_div(light.z, index * index * inside.z, 1.0F);
+        };
+        const auto lobe = [&](const float3 seen) { return substance.facets.over([&](const Microfacets facets) { return turned(facets, seen, light, radius); }); };
+        const Scattered seen = mixed(retroreflection, [&] { return lobe(view); }, [&] { return with<&Scattered::mirrored>(lobe(returning()), float3(0.0F)); });
+        const Scattered face{seen.value, luminance(faced()) * seen.density, seen.mirrored};
+        return flash.share > 0.0F ? face + within() : face;
+    }
+
+    auto transmitted(const Hazy_facets facets, const float3 light) const -> Scattered {
+        const bool dispersed = metal::any(substance.indices != substance.index);
+        const Steps<wavelength_lanes> lanes(dispersed ? wavelength_lanes : 1U);
+        return fold(lanes, Scattered{}, [&](const uint lane, const Scattered sum) {
+            const float index = substance.indices[lane];
+            const float3 joined = safe_normalize(view + index * light);
+            const float3 normal = joined * metal::copysign(1.0F, joined.z);
+            const float cosine = metal::dot(view, normal);
+            const float2 response = facets.refracted(view, light, normal, index);
+            const float3 passed = (1.0F - substance.interface(cosine, index / substance.index)) * substance.through(cosine);
+            const float3 color = dispersed ? substance.interface.light.colors[int(lane)] : float3(1.0F);
+            return sum + Scattered{response.x * color * passed, response.y / float(lanes.count)};
+        });
+    }
+
+    auto walled(const Microfacets facets, const float3 light, const float radius) const -> Scattered {
+        return facets.mirrored(view, float3(light.xy, -light.z), radius, [&](const float cosine) {
+            return mixed(substance.walled, [&] { return (1.0F - substance.interface(cosine)) * substance.through(cosine); }, [&] { return substance.wall(cosine).transmitted; });
+        });
+    }
+
+    auto passed(const float3 light, const float radius) const -> Scattered {
+        const Inner_wall inner = substance.inner;
+        const auto seen = [&](const float3 toward, const float added) {
+            const auto solid = [&] { return transmitted(substance.bent_facets(added), toward); };
+            const auto wall = [&] { return substance.wall_facets(added).over([&](const Microfacets facets) { return walled(facets, toward, radius); }); };
+            return toward.z < 0.0F ? mixed(substance.parallel(), solid, wall) : Scattered{};
+        };
+        const auto met = [&] {
+            const Scattered both = seen(light, 0.0F) * inner.open() + seen(inner.turned(light), inner.variance) * (inner.share * inner.passed);
+            return with<&Scattered::density>(both, safe_div(both.density, inner.whole()));
+        };
+        const Scattered crossed = inner.share > 0.0F ? met() : seen(light, 0.0F);
+        return {substance.clear() * crossed.value, luminance(outgoing.passed) * crossed.density};
+    }
 };
 
 struct Base {
@@ -570,18 +668,6 @@ struct Base {
     auto flesh() const -> Medium<> { return extinguishing(1.0F / metal::max(surface.subsurface_radius.rgb, FLT_EPSILON), scattering_albedo(surface.subsurface.rgb, surface.subsurface_radius.a)); }
 
     auto glass() const -> Medium<> { return extinguishing(tint_depth() * safe_div(1.0F, surface.transmission_depth), metal::saturate(surface.scattering.rgb)); }
-
-    auto tint_depth() const -> float3 { return -metal::log(metal::max(surface.transmission.rgb, FLT_MIN)); }
-
-    auto fleshy() const -> float { return (1.0F - surface.transmission.a) * surface.subsurface.a; }
-
-    MEANING("Light from inside the body that keeps its way as it leaves into this index. A rough face scatters the more of it the more it bends it, so a film of like index gives it back") auto flash(
-        const float outside) const -> float {
-        constexpr float scattered = 7.5F;
-        return surface.haze.a * surface.haze_within * metal::exp(-scattered * surface.roughness * surface.roughness * metal::abs(surface.ior / outside - 1.0F));
-    }
-
-    auto entered(const Passage passage) const -> float { return float(passage.walked) * (1.0F - surface.thin_wall) * fleshy() * (1.0F - flash(passage.ior)); }
 
     [[gnu::always_inline]] auto substance(const Passage passage) const -> Substance {
         const float thin = surface.thin_wall;
@@ -604,10 +690,16 @@ struct Base {
         const float3 opaque = surface.base.rgb * (surface.base.a * (1.0F - surface.transmission.a - fleshy()));
         const float flashed = flash(passage.ior);
         const float kept = 1.0F - flashed;
+        const float3 diffuse = opaque + leaf.reflected + body.reflected;
         return {
             .tint = surface.specular.rgb,
             .buried = kept * body.reflected * float(passage.walked),
-            .hazed = flashed * surface.haze.rgb * (opaque + leaf.reflected + body.reflected),
+            .flash = {.color = flashed * surface.haze.rgb * diffuse, .edge = float3(surface.edge), .axis = leaned_axis(surface.haze_lean), .index = surface.ior},
+            .pile =
+                {.color = metal::clamp(diffuse, FLT_MIN, 1.0F),
+                    .axis = leaned_axis(surface.fuzz_lean),
+                    .alpha = metal::max(surface.fuzz_roughness * surface.fuzz_roughness, slimmest_fiber * slimmest_fiber),
+                    .share = metal::any(surface.fuzz_lean != 0.0F) ? surface.fuzz.a * (1.0F - surface.coat.a) : 0.0F},
             .depth = surface.transmission_depth > 0.0F ? medium.extinction() * thickness : tint_depth() * metal::mix(0.5F, 1.0F, walled),
             .indices = metal::select(indices, 1.0F / indices, bool4(within)),
             .conductor = {surface.conductor.rgb, float3(surface.edge)},
@@ -637,7 +729,7 @@ struct Base {
         const Visible_facets around = held.facets.visible();
         const Energy glass = held.crossing(at, view);
         const Energy usual = held.crossing(around);
-        const float hazing = held.hazing(view);
+        const Flashing seen = held.flashing(view);
         const float3 crossing = (1.0F - held.conducting) * held.interface.entered(at);
         const float3 reach = surface.subsurface_radius.rgb;
         const float3 spreading = float(metal::any(passage.softened != 0.0F)) * (1.0F - surface.thin_wall) * safe_div(reach, float3(metal::max3(reach.x, reach.y, reach.z)));
@@ -647,21 +739,34 @@ struct Base {
             .frame = frame,
             .view = view,
             .retroreflection = surface.retroreflection,
-            .hazing = hazing,
-            .remaining = held.hazed * safe_div(1.0F - hazing, 1.0F - held.hazing()),
+            .flash = seen,
+            .remaining = held.flash.color * safe_div(1.0F - seen.share, 1.0F - held.flashing().share),
             .glints = passage.glints,
             .body = safe_div(crossing, held.interface.entered(around)),
             .repeated = held.repeated() * safe_div(at.lost, around.lost),
             .strayed = {safe_div(glass.upward, usual.upward), glass.downward},
             .softened = passage.softened,
-            .spread = spreading * crossing * held.interior.reflected,
+            .spread = spreading * crossing * held.interior.reflected * seen.spared * held.flash.spared(held.flash.tinted()),
             .entered = crossing,
             .metamerism = surface.metamerism,
             .glow = {surface.fluorescence.rgb, surface.fluorescence.a, surface.fluorescence_band.x, surface.fluorescence_band.y * metal::rsqrt(half_height_variance)},
             .glow_passed = 0.5F * surface.thin_wall,
-            .outgoing = held.energy(at, float3(0.0F), glass, hazing) + own,
+            .outgoing = held.energy(at, float3(0.0F), glass, seen) + own,
         };
     }
+
+private:
+    auto tint_depth() const -> float3 { return -metal::log(metal::max(surface.transmission.rgb, FLT_MIN)); }
+
+    auto fleshy() const -> float { return (1.0F - surface.transmission.a) * surface.subsurface.a; }
+
+    MEANING("Light from inside the body that keeps its way as it leaves into this index. A rough face scatters the more of it the more it bends it, so a film of like index gives it back") auto flash(
+        const float outside) const -> float {
+        constexpr float scattered = 7.5F;
+        return surface.haze.a * surface.haze_within * metal::exp(-scattered * surface.roughness * surface.roughness * metal::abs(surface.ior / outside - 1.0F));
+    }
+
+    auto entered(const Passage passage) const -> float { return float(passage.walked) * (1.0F - surface.thin_wall) * fleshy() * (1.0F - flash(passage.ior)); }
 };
 
 // --- [LAYER_STACKS]
@@ -974,7 +1079,8 @@ Response(Lobes, metal::float3x3, float) -> Response<Lobes>;
         const auto upright = basis(metal::mix(frame[2], coat_frame[2], surface.coat.a), frame[0]);
         const auto directions = [&](const metal::float3x3 axes, const Microfacets slopes) {
             const auto local = metal::transpose(upright) * axes;
-            return (slopes.tensor(local) + Dual<3>::outer(local[2], 2.0F * local[2])) * (0.5F / (1.0F + slopes.mean_variance()));
+            const float3 grown = local * leaned_axis(surface.fuzz_lean);
+            return (slopes.tensor(local) + Dual<3>::outer(grown, 2.0F * grown)) * (0.5F / (1.0F + slopes.mean_variance()));
         };
         const auto bare = [&] { return directions(frame, Microfacets::rough(surface.roughness, surface.anisotropy, base_detail)); };
         const auto fibers = mixed(surface.coat.a, bare, [&] { return directions(coat.frame, coat.lobe.facets); });

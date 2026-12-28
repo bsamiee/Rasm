@@ -28,6 +28,7 @@ members = [
     "rasm-bench-cli",
     "rasm-bench-fonts",
     "rasm-bench-records",
+    "rasm-bench-telemetry",
     "rasm-bindings",
     "rasm-cli",
     "rasm-cli-tests",
@@ -7753,9 +7754,21 @@ name = "rasm-bench-records"
 version = "0.1.0"
 source = { virtual = "tests/benchmarks/python/data/records" }
 dependencies = [
+    { name = "expression" },
     { name = "numpy" },
+    { name = "pytest" },
     { name = "rasm-records" },
     { name = "rasm-testing" },
+]
+
+[[package]]
+name = "rasm-bench-telemetry"
+version = "0.1.0"
+source = { virtual = "tests/benchmarks/python/observability/telemetry" }
+dependencies = [
+    { name = "msgspec" },
+    { name = "rasm-telemetry" },
+    { name = "rasm-testing", extra = ["telemetry"] },
 ]
 
 [[package]]
@@ -7809,6 +7822,8 @@ dependencies = [
     { name = "cyclopts" },
     { name = "expression" },
     { name = "msgspec" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-sdk" },
     { name = "platformdirs" },
     { name = "pytest" },
     { name = "rasm-cli" },
@@ -7848,7 +7863,7 @@ dependencies = [
     { name = "pytest" },
     { name = "rasm-fonts" },
     { name = "rasm-records" },
-    { name = "rasm-testing", extra = ["fonts"] },
+    { name = "rasm-testing", extra = ["bench", "fonts"] },
 ]
 
 [[package]]
@@ -7982,8 +7997,7 @@ dependencies = [
     { name = "opentelemetry-proto" },
     { name = "opentelemetry-sdk" },
     { name = "pytest" },
-    { name = "rasm-records" },
-    { name = "rasm-telemetry", extra = ["configuration", "faults", "otlp-http", "process"] },
+    { name = "rasm-telemetry", extra = ["configuration", "otlp-http", "process"] },
     { name = "rasm-testing", extra = ["telemetry"] },
     { name = "structlog" },
 ]
@@ -8008,6 +8022,8 @@ arrays = [
     { name = "numpy" },
 ]
 bench = [
+    { name = "memray", marker = "sys_platform != 'win32'" },
+    { name = "psutil" },
     { name = "pytest-benchmark" },
     { name = "pytest-memray", marker = "sys_platform != 'win32'" },
 ]

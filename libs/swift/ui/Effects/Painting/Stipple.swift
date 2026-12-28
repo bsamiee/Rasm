@@ -25,7 +25,7 @@ internal import SwiftUI
         (ink ?? .light(drawing.ink, opacity: drawing.inking), paper ?? .light(drawing.paper, opacity: drawing.covering))
     }
 
-    private var pace: SimulationClock? { clock ?? motion.map { _ in SimulationClock(stepsPerSecond: 24) } }
+    internal var pace: SimulationClock? { clock ?? motion.map { _ in SimulationClock(stepsPerSecond: 24) } }
     public var drivers: EffectDriver { pace == nil ? [] : .clock }
     public var authoredColors: [EffectColor] { [colors.ink, colors.paper] }
 
@@ -52,7 +52,7 @@ internal import SwiftUI
         case let clock?:
             shown = try textures.streamed(
                 Self.self, for: (light.pixelFormat, placed.dots, placed.jitter, placed.seed), like: light, by: clock, reading: [motion?.drawn].compactMap(\.self), in: frame, into: &graph
-            ) { step, picture, stream, read in
+            ) { step, picture, stream, read, _ in
                 let moved = motion.map { motion in motion.read(read.first, over: light) }.map { moved in (picture: moved.picture, field: moved.field ?? motion_field()) }
                 return placed.plan(of: light, along: form, stamp: stamp, moved: moved, interval: Float(step.seconds), into: picture, on: stream, step: step.index)
             }.picture

@@ -1,8 +1,6 @@
 """Memory, processor counters and Cycles timings of a session that times benchmarks."""
 
 from collections.abc import Generator
-import ctypes
-import os
 import sys
 
 import bpy
@@ -12,6 +10,7 @@ import pytest
 
 from rasm.blender_host.cycles_log import CyclesMetrics, parse_cycles_log
 from rasm.blender_host.plugin import METRICS
+from rasm.testing.bench import darwin_counters
 
 if sys.platform != "win32":
     import resource
@@ -20,16 +19,6 @@ if sys.platform != "win32":
 
 _RENDERS = pytest.StashKey[dict[str, tuple[CyclesMetrics, ...]]]()
 _UNDO = pytest.StashKey[int]()
-_COUNTERS = {"phys_footprint_bytes": 28, "instructions": 29, "cycles": 30, "pcycles": 39, "energy_nj": 40}
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class _RusageInfoV6(ctypes.Structure):
-    """Darwin SDK struct rusage_info_v6: `ri_uuid`, then its counters and reserved words in header order, 64 bits each."""
-
-    _fields_ = (("ri_uuid", ctypes.c_uint8 * 16), ("counters", ctypes.c_uint64 * 56))
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -41,16 +30,11 @@ def _resident_peak_bytes() -> int:
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
 
 
-def _darwin_counters() -> dict[str, float | None]:
-    """Return what Darwin counted for the process, by the place of each counter after `ri_uuid`, or nothing elsewhere."""
-    if sys.platform != "darwin":
-        return {}
-    info = _RusageInfoV6()
-    if ctypes.CDLL("/usr/lib/libSystem.B.dylib").proc_pid_rusage(os.getpid(), 6, ctypes.byref(info)):
-        return {}
-    counted = {name: int(info.counters[place]) for name, place in _COUNTERS.items()}
-    cycles, performance = counted.pop("cycles"), counted.pop("pcycles")
-    return {**counted, "pcore_ratio": performance / cycles if cycles else None}
+def _session_counters() -> dict[str, float | None]:
+    """Return what Darwin counted for the session, with the share of its cycles performance cores ran, or nothing elsewhere."""
+    counters = darwin_counters()
+    kept = {name: counters[name] for name in ("phys_footprint_bytes", "instructions", "energy_nj") if name in counters}
+    return {**kept, "pcore_ratio": counters["pcycles"] / counters["cycles"] if counters["cycles"] else None} if counters else {}
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
@@ -86,7 +70,7 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
     """Write the render timings of each case, and add what the process used to the session's record."""
     config = session.config
     (config.getoption("--blender-artifacts") / "metrics.json").write_bytes(msgspec.json.encode({"render": config.stash[_RENDERS]}))
-    config.stash[METRICS] = {"ru_maxrss_bytes": _resident_peak_bytes(), "undo_memory_bytes": config.stash[_UNDO], **_darwin_counters()}
+    config.stash[METRICS] = {"ru_maxrss_bytes": _resident_peak_bytes(), "undo_memory_bytes": config.stash[_UNDO], **_session_counters()}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

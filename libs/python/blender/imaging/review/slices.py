@@ -38,13 +38,12 @@ from rasm.addons.theme import CLEAR, display_color
 from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
 from rasm.compositing.effects.declaration import EffectScale
 from rasm.compositing.effects.entries import PlacedEffect
-from rasm.compositing.previews.effects import EffectTiles
-from rasm.compositing.previews.tiles import Tiled, TileEdit
+from rasm.compositing.previews import EffectTiles, Tiled, TileEdit
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.nodes.interfaces.sockets import Socket
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.render.capture.results import RENDERS
@@ -348,7 +347,7 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
     @cached_property
     def opening(self) -> Operator:
         """Command opening the comparison in an accepted editor."""
-        return Operator.of(key=self.key, invoke=self._modal, icon="ARROW_LEFTRIGHT")(self.compare)
+        return Operator.of(key=self.key, invoke=self._modal(), icon="ARROW_LEFTRIGHT")(self.compare)
 
     @cached_property
     def sessions(self) -> Resource[dict[int, SliceComparison[K]]]:
@@ -400,37 +399,37 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
         overlays = tuple(Overlay(area=AreaQuery(space=space), read=reading, draw=lambda state, canvas: state[0].drawn(state[1], canvas), respect_overlays=False) for space in self.spaces)
         return (self.opening, *overlays, *triggered(addon, self.refreshes, refreshed))
 
-    def _modal(self, addon: Addon, /) -> Modal[SliceComparison[K]]:
-        sessions = self.sessions[addon]
+    def _modal(self) -> Modal[SliceComparison[K]]:
+        def began(call: Call, _travel: Travel) -> Outcome[SliceComparison[K]]:
+            sessions = self.sessions[call.addon]
 
-        def began(context: bpy.types.Context, _travel: Travel) -> Outcome[SliceComparison[K]]:
             def opened(at: EditorArea, target: AreaRef) -> Outcome[SliceComparison[K]]:
                 if target.address in sessions:
                     return Error(Fault.of(BlenderReason.TAKEN, "Comparison", member="editor region"))
                 with at.override:
                     session = SliceComparison[K](at=at, target=target, scene=at.window.scene, view=self, origin=_shown_in(bpy.context))
-                    loaded = self.read(addon, bpy.context).bind(session.loaded)
+                    loaded = self.read(call.addon, bpy.context).bind(session.loaded)
                 match loaded:
                     case Ok():
                         sessions[target.address] = session
                         session.redraw()
                         return Ok(session)
                     case Error(faults):
-                        return Error((*faults, *released(session).swap().default_value(())))
+                        return Error((*faults, *released(call, session).swap().default_value(())))
 
             def within(at: EditorArea) -> Outcome[SliceComparison[K]]:
-                return at.region_ref.to_result_with(partial(Fault.of, Reason.ABSENT, "Comparison", member="window and area")).bind(partial(opened, at))
+                return present("Comparison", "window and area", at.region_ref).bind(partial(opened, at))
 
-            accepted = EditorArea.current(context).filter_with(lambda at: isinstance(at.area.spaces.active, self.spaces), lambda at: Fault.of(Reason.OUTSIDE, at.area, member="comparison editor"))
+            accepted = EditorArea.current(call.context).filter_with(lambda at: isinstance(at.area.spaces.active, self.spaces), lambda at: Fault.of(Reason.OUTSIDE, at.area, member="comparison editor"))
             return accepted.bind(EditorArea.within).bind(within)
 
-        def released(session: SliceComparison[K]) -> Outcome[None]:
-            sessions.pop(session.target.address, None)
+        def released(call: Call, session: SliceComparison[K]) -> Outcome[None]:
+            self.sessions[call.addon].pop(session.target.address, None)
             session.textures.clear()
             session.redraw()
-            return Ok(None) if self.release is None else self.release(addon, session.scene, session.target)
+            return Ok(None) if self.release is None else self.release(call.addon, session.scene, session.target)
 
-        def status(layout: bpy.types.UILayout, session: SliceComparison[K]) -> None:
+        def status(layout: bpy.types.UILayout, _context: bpy.types.Context, session: SliceComparison[K], _addon: Addon) -> None:
             visible, index, iface = session.visible, session.highlighted, bpy.app.translations.pgettext_iface
             if index is not None and 0 <= index < len(visible):
                 layout.label(text=visible[index].label, translate=False)
@@ -440,9 +439,9 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
             layout.label(text=iface("Hover to expand · Tab or arrows to focus"))
             layout.label(text=iface("{keys}Enter / Click to apply · {pages}Esc / RMB to close").format(keys=keys, pages=pages), translate=False)
 
-        tick = Tick[SliceComparison[K]](interval=1.0 / 60.0, body=lambda _ctx, session, _elapsed: Ok(Some(session)))
+        tick = Tick[SliceComparison[K]](interval=1.0 / 60.0, body=lambda _call, session, _elapsed: Ok(Some(session)))
         return Modal[SliceComparison[K]](
-            begin=began, tick=tick, event=lambda context, session, event: Ok((session, session.step(context, event))), status=status, release=released, use_cursor_region=True, asks=True
+            begin=began, tick=tick, event=lambda call, session, event: Ok((session, session.step(call.context, event))), status=status, release=released, use_cursor_region=True, asks=True
         )
 
 

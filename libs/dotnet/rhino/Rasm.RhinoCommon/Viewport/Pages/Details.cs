@@ -151,7 +151,9 @@ public static class Details {
                     model.Settings.PageUnits, use(() => new ViewportInfo(detail.Geometry.Viewport))))),
         };
 
-    public static IO<Seq<DetailHatch>> Hatches(RhinoDoc doc, Guid detail)
+    public static IO<Seq<DetailHatch>> Hatches(RhinoDoc doc, Guid detail) => Seen(doc, detail).Map(static seen => seen.Hatches);
+
+    internal static IO<(Seq<DetailHatch> Hatches, Seq<string> SectionStyles)> Seen(RhinoDoc doc, Guid detail)
         => (from found in ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, detail)
             let viewport = found.Geometry.Viewport.Id
             from pieces in IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
@@ -164,10 +166,12 @@ public static class Details {
             from cut in planes.IsEmpty
                 ? IO.pure(Seq<(PlacedObject Piece, ClippingPlaneObject Plane, Seq<Brep> Fills, ResolvedStyle Style)>())
                 : ClippingPlanes.FillsStyled(doc, new ObjectTarget.Ids(planes), viewport)
-            let filled = cut.Filter(static row => row.Style.Visible).Map(static row =>
+            let worn = cut.Filter(static row => row.Style.Visible).Strict()
+            let filled = worn.Map(static row =>
                 (Id: row.Piece.Owner.Id, PatternIndex: row.Style.Section.HatchIndex, SectionPen: Some(PlotWeight.FromHost(row.Style.Section.HatchPatternPlotWeightMillimeters))))
-            select (drawn + filled).Distinct().Choose(row => Optional(doc.HatchPatterns.FindIndex(row.PatternIndex))
-                .Map(pattern => new DetailHatch(row.Id, pattern, row.SectionPen, FollowsPaper(doc, pattern)))).Strict()).Bracket().OnMainThread;
+            select ((drawn + filled).Distinct().Choose(row => Optional(doc.HatchPatterns.FindIndex(row.PatternIndex))
+                .Map(pattern => new DetailHatch(row.Id, pattern, row.SectionPen, FollowsPaper(doc, pattern)))).Strict(),
+                worn.Map(static row => row.Style.Section.Name).Distinct().Strict())).Bracket().OnMainThread;
 
     internal static Seq<ClippingPlaneObject> Cutting(RhinoDoc doc, DetailViewObject detail)
         => detail.Viewport.DisplayMode is { DisplayAttributes.UseSectionStyles: true }
@@ -218,8 +222,7 @@ public static class Details {
             from area in IO.lift(() => frame.IfRight(static boundary => boundary.GetBoundingBox(accurate: true)))
             from valid in IO.lift(Fault.Unless(area.IsValid && area.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, area))
             from detail in Calls.Of(() => page.AddDetailView(title, new Point2d(area.Min), new Point2d(area.Max), projection))
-            let target = new ViewportTarget.Detail(detail.Id, page.MainViewport.Id)
-            from fitted in fit.Traverse(camera => camera.Apply(doc, target, new Redraw.Silent())).As()
+            from fitted in fit.Traverse(camera => camera.Apply(doc, (ViewportTarget)detail.Id, new Redraw.Silent())).As()
             from configured in Written(doc, detail.Id, state.IfNone(static () => new DetailState()), frame.ToOption())
             select detail.Id, new Redraw.AllViews())).OnMainThread;
 

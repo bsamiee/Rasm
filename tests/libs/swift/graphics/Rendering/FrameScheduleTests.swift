@@ -135,8 +135,9 @@ struct FrameScheduleTests {
         try await frames.recover()
         frames.time.advance(by: .seconds(20))
         frames.finish(try frames.send(), driver)
-        let recovered = await Result { () async throws(RenderingError) in try await frames.recover() }
-        #expect(recovered.map { _ in true } == expected)
+        let recovered = await Result { () async throws(RenderingError) in try await frames.recover() }.map { _ in true }
+        let acquired = Result { () throws(RenderingError) in try frames.schedule.tryAcquire() != nil }
+        #expect([recovered, acquired] == [expected, expected])
         frames.time.advance(by: .seconds(40))
         try await frames.recover()
         #expect(try frames.schedule.tryAcquire() != nil)

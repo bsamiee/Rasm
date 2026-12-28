@@ -26,12 +26,10 @@ auto View::matches(const View& other) const -> bool {
 
 auto document_of(const View& view) -> std::optional<const CRhinoDoc&> { return borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(view.document)); }
 
-auto output_pass(const CRhinoDisplayPipeline& pipeline) -> bool { return pipeline.RequiresCompleteDraw() || pipeline.InViewCapture() || CRhinoPrintInfo::GetActiveDrawPrintInfo() != nullptr; }
-
 auto screen_pipeline_of(const CRhinoViewport& viewport) -> std::optional<CRhinoDisplayPipeline&> {
     return borrowed(viewport.DisplayPipeline()).and_then([&](CRhinoDisplayPipeline& pipeline) {
         const auto active = rhino::viewport::active_viewport_of(pipeline);
-        return borrowed(active && &*active == &viewport && !output_pass(pipeline) ? &pipeline : nullptr);
+        return borrowed(active && &*active == &viewport && !viewport::output_pass(pipeline) ? &pipeline : nullptr);
     });
 }
 

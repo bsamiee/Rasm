@@ -229,7 +229,14 @@ public closed partial record StateShape {
     public Option<StateShape> Key { get; init; }
 
     public Type Type => Source.Type;
-    internal bool IsNamed => !Implemented(Type, typeof(INamedValues<>)).IsEmpty;
+
+    [Description("The record that offers named values, or the one an optional value may hold")]
+    internal Option<IDomains> Naming
+        => this switch {
+            Record when !Implemented(Type, typeof(INamedValues<>)).IsEmpty => Seeded().Bind(static held => held is IDomains named ? Some(named) : None),
+            Maybe { Inner: Record inner } => inner.Naming,
+            Value or Choice or Record or Cases or Sequence or Mapping or Maybe => None,
+        };
 
     public sealed override string ToString() => Type.Name;
 
@@ -279,6 +286,7 @@ public closed partial record StateShape {
             Cases cased => cased.Unmarshal(value).Bind(row => cased.Variants.At(row.Index)).Map(static held => held.Name),
             Maybe { Inner: var inner } => inner.Read(new Held(value)).Match(Some: inner.Named, None: static () => Some(nameof(None))),
             Record when value is IDomains { Title: { IsSome: true } title } => title,
+            Record { Naming.IsSome: true } => Some(Worded(Type.Name)),
             Value or Record or Sequence or Mapping => None,
         };
 

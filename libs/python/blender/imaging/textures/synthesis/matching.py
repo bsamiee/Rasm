@@ -20,7 +20,6 @@ from rasm.textures.synthesis.exemplars import Exemplar, Placement, Scan
 
 _SHRUNK: Final = 4
 _SEARCHED: Final = 4
-_UNSEEN: Final = 4.0
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -68,7 +67,8 @@ class Features(msgspec.Struct, frozen=True, eq=False):
     def along(self, properties: Plane, /) -> Plane:
         """Properties side by side as a scan holds them, along the compared axes."""
         parts = numpy.split(properties, numpy.cumsum([channel.lanes for channel in self.channels])[:-1], axis=-1)
-        return (numpy.concatenate(list(starmap(_told, zip(self.channels, parts, strict=True))), axis=-1, dtype=numpy.float32) - self.mean) @ self.basis
+        told = numpy.concatenate(list(starmap(_told, zip(self.channels, parts, strict=True))), axis=-1, dtype=numpy.float32)
+        return numpy.asarray((told - self.mean) @ self.basis, numpy.float32)
 
     def apart(self, one: Plane, other: Plane, both: NDArray[numpy.bool], /) -> Plane:
         """Distance of two patches at texels both cover, heights up to one shift, and more than any mismatch at the others."""
@@ -142,7 +142,8 @@ class Candidates(msgspec.Struct, frozen=True, eq=False, dict=True):
 
     def window(self, number: int, row: int, column: int, shape: tuple[int, int], /) -> NDArray[numpy.intp]:
         """Oriented texels of a window whose top left one lies at a row and column."""
-        return (number * self.shape[0] + row + numpy.arange(shape[0])[:, None]) * self.shape[1] + column + numpy.arange(shape[1])
+        rows, columns = numpy.ogrid[: shape[0], : shape[1]]
+        return (number * self.shape[0] + row + rows) * self.shape[1] + column + columns
 
     def placed(self, number: int, row: int, column: int, shape: tuple[int, int], origin: tuple[int, int], datum: float, /) -> Placement:
         """Lays the middle of a window of a raster on that of a window of the target."""
@@ -213,7 +214,7 @@ class Candidates(msgspec.Struct, frozen=True, eq=False, dict=True):
 def distance(one: Plane, other: Plane, both: NDArray[numpy.bool] | None = None, /) -> Plane:
     """Distance of features, and more than any mismatch where not `both` are there."""
     apart = numpy.linalg.norm(one - other, axis=-1)
-    return apart if both is None else numpy.where(both, apart, _UNSEEN)
+    return apart if both is None else numpy.where(both, apart, 4.0)
 
 
 def spacing(values: Plane, usable: NDArray[numpy.bool], /) -> tuple[tuple[float, float], tuple[float | None, float | None]]:
@@ -251,7 +252,7 @@ def _told(channel: Channel, values: Plane, /) -> Plane:
 
 def _shrunk(plane: Plane | NDArray[numpy.bool], times: int, /) -> Plane:
     rows, columns, lanes = plane.shape[0] // times, plane.shape[1] // times, plane.shape[2]
-    return plane if times == 1 else plane[: rows * times, : columns * times].reshape(rows, times, columns, times, lanes).mean(axis=(1, 3), dtype=numpy.float32)
+    return numpy.asarray(plane, numpy.float32) if times == 1 else plane[: rows * times, : columns * times].reshape(rows, times, columns, times, lanes).mean(axis=(1, 3), dtype=numpy.float32)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

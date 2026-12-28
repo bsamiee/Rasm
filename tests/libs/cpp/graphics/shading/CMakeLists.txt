@@ -1,7 +1,5 @@
 project(rasm-shading-tests LANGUAGES C CXX OBJCXX)
 
-include("${CMAKE_SOURCE_DIR}/libs/cpp/graphics/shading/listing/listing.cmake")
-
 # --- [TESTS] ----------------------------------------------------------------------------
 
 set_source_files_properties(math.metal fields/noise.metal PROPERTIES LANGUAGE C SKIP_PRECOMPILE_HEADERS ON)

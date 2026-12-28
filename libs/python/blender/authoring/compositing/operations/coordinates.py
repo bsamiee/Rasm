@@ -149,51 +149,6 @@ class FrameSpace(msgspec.Struct, frozen=True, kw_only=True):
         """Converts a length or 2D size over the greater frame side to stored pixels per axis."""
         return vector_math("MULTIPLY", length, self.scale)
 
-    def placement(
-        self,
-        position: Input[float] | tuple[float, ...],
-        rotation: Input[float],
-        scale: Input[float] | tuple[float, ...],
-        skew: Input[float] | tuple[float, ...],
-        pivot: Input[float] | tuple[float, ...],
-    ) -> Expr:
-        """Builds scale, X and Y shear, and rotation about pivot, then translation."""
-        pivot_point = vector_math("MULTIPLY", pivot, self.extent)
-        scale_x, scale_y, skew_x, skew_y = (
-            term[axis] if isinstance(term, Expr) else Expr(kind=bpy.types.ShaderNodeSeparateXYZ, inputs=(("Vector", term),), socket=axis) for term in (scale, skew) for axis in AXES[:2]
-        )
-        horizontal, vertical = combine_matrix({(1, 2): math("TANGENT", skew_x)}), combine_matrix({(2, 1): math("TANGENT", skew_y)})
-        turn = combine_transform(rotation=Expr(kind=bpy.types.FunctionNodeEulerToRotation, inputs=(("Euler", combine_xyz(z=rotation)),), socket="Rotation"))
-        linear_part = turn @ (vertical @ (horizontal @ combine_transform(scale=combine_xyz(scale_x, scale_y, 1.0))))
-        shift = vector_math("SUBTRACT", vector_math("MULTIPLY_ADD", position, self.extent, pivot_point), transform_direction(pivot_point, linear_part))
-        return combine_transform(translation=shift) @ linear_part
-
-    def placed(self, source: Input[float], forward: Expr) -> Expr:
-        """Places the displayed rectangle through rotate, scale, rotate, and translate nodes of the matrix's SVD."""
-        basis = combine_transform(scale=combine_xyz(self.scale["X"], self.scale["Y"], 1.0))
-        pixel = basis @ (forward @ invert_matrix(basis))
-        planar = combine_matrix({**{(row, column): separate_matrix(pixel, row, column) for column in range(1, 3) for row in range(1, 3)}, (3, 3): 0.0})
-        decomposed = Expr.of(bpy.types.FunctionNodeMatrixSVD, planar, socket="S", socket_type=bpy.types.NodeSocketVector)
-        reflection = math("SIGN", Expr.of(bpy.types.FunctionNodeMatrixDeterminant, pixel))
-        center = vector_math("SCALE", self.extent, 0.5)
-        location = dimensions(source).at("Location", bpy.types.NodeSocketVector)
-
-        def rotated_image(image: Expr, side: Literal["U", "V"], direction: float) -> Expr:
-            factor = decomposed.at(side, bpy.types.NodeSocketMatrix)
-            angle = math("ARCTAN2", separate_matrix(factor, 2, 1), separate_matrix(factor, 1, 1)) * direction
-            return Expr(kind=bpy.types.CompositorNodeRotate, inputs=(("Image", image), ("Angle", angle)), socket="Image", socket_type=bpy.types.NodeSocketColor)
-
-        def translated(image: Input[float], offset: Expr) -> Expr:
-            return Expr(kind=bpy.types.CompositorNodeTranslate, inputs=(("Image", image), ("X", offset["X"]), ("Y", offset["Y"])), socket="Image", socket_type=bpy.types.NodeSocketColor)
-
-        unrotated = rotated_image(translated(source, vector_math("SCALE", location, -1.0)), "V", -1.0)
-        stretched = Expr(
-            kind=bpy.types.CompositorNodeScale, inputs=(("Image", unrotated), ("X", decomposed["X"]), ("Y", decomposed["Y"] * reflection)), socket="Image", socket_type=bpy.types.NodeSocketColor
-        )
-        shifted = vector_math("MULTIPLY_ADD", vector_math("SUBTRACT", forward @ center, center), self.scale, location)
-        image = translated(rotated_image(stretched, "U", 1.0), shifted)
-        return switch(invert_matrix(pixel).at("Invertible", bpy.types.NodeSocketBool), (0.0, 0.0, 0.0, 0.0), image)
-
 
 class Placement(msgspec.Struct, frozen=True, kw_only=True):
     """Where a picture lies in the frame: scaled, sheared and turned about a pivot, then moved."""
@@ -205,12 +160,43 @@ class Placement(msgspec.Struct, frozen=True, kw_only=True):
     pivot: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Point that stays in place, in frame fractions")] = (0.5, 0.5)
 
     def matrix(self, space: FrameSpace, /) -> Expr:
-        """Transform of positions over the greater frame side, inside a graph."""
-        return space.placement(self.position, self.rotation, self.scale, self.skew, self.pivot)
+        """Transform of positions over the greater frame side, inside a graph: scale, shear and turn about the pivot, then the shift."""
+        pivot_point = vector_math("MULTIPLY", self.pivot, space.extent)
+        scale_x, scale_y, skew_x, skew_y = (
+            term[axis] if isinstance(term, Expr) else Expr(kind=bpy.types.ShaderNodeSeparateXYZ, inputs=(("Vector", term),), socket=axis) for term in (self.scale, self.skew) for axis in AXES[:2]
+        )
+        horizontal, vertical = combine_matrix({(1, 2): math("TANGENT", skew_x)}), combine_matrix({(2, 1): math("TANGENT", skew_y)})
+        turn = combine_transform(rotation=Expr(kind=bpy.types.FunctionNodeEulerToRotation, inputs=(("Euler", combine_xyz(z=self.rotation)),), socket="Rotation"))
+        linear_part = turn @ (vertical @ (horizontal @ combine_transform(scale=combine_xyz(scale_x, scale_y, 1.0))))
+        shift = vector_math("SUBTRACT", vector_math("MULTIPLY_ADD", self.position, space.extent, pivot_point), transform_direction(pivot_point, linear_part))
+        return combine_transform(translation=shift) @ linear_part
 
     def placed(self, image: Expr, space: FrameSpace, /) -> Expr:
-        """Image laid in the frame, transparent past its edges, inside a graph."""
-        return space.placed(image, self.matrix(space))
+        """Image laid in the frame, transparent past its edges, inside a graph. Its matrix runs as a turn, a scale, a second turn and a shift, each a node on the image."""
+        matrix = self.matrix(space)
+        basis = combine_transform(scale=combine_xyz(space.scale["X"], space.scale["Y"], 1.0))
+        pixel = basis @ (matrix @ invert_matrix(basis))
+        planar = combine_matrix({**{(row, column): separate_matrix(pixel, row, column) for column in range(1, 3) for row in range(1, 3)}, (3, 3): 0.0})
+        decomposed = Expr.of(bpy.types.FunctionNodeMatrixSVD, planar, socket="S", socket_type=bpy.types.NodeSocketVector)
+        reflection = math("SIGN", Expr.of(bpy.types.FunctionNodeMatrixDeterminant, pixel))
+        center = vector_math("SCALE", space.extent, 0.5)
+        location = dimensions(image).at("Location", bpy.types.NodeSocketVector)
+
+        def turned(held: Expr, side: Literal["U", "V"], direction: float) -> Expr:
+            factor = decomposed.at(side, bpy.types.NodeSocketMatrix)
+            angle = math("ARCTAN2", separate_matrix(factor, 2, 1), separate_matrix(factor, 1, 1)) * direction
+            return Expr(kind=bpy.types.CompositorNodeRotate, inputs=(("Image", held), ("Angle", angle)), socket="Image", socket_type=bpy.types.NodeSocketColor)
+
+        def moved(held: Input[float], offset: Expr) -> Expr:
+            return Expr(kind=bpy.types.CompositorNodeTranslate, inputs=(("Image", held), ("X", offset["X"]), ("Y", offset["Y"])), socket="Image", socket_type=bpy.types.NodeSocketColor)
+
+        unrotated = turned(moved(image, vector_math("SCALE", location, -1.0)), "V", -1.0)
+        stretched = Expr(
+            kind=bpy.types.CompositorNodeScale, inputs=(("Image", unrotated), ("X", decomposed["X"]), ("Y", decomposed["Y"] * reflection)), socket="Image", socket_type=bpy.types.NodeSocketColor
+        )
+        shifted = vector_math("MULTIPLY_ADD", vector_math("SUBTRACT", matrix @ center, center), space.scale, location)
+        laid = moved(turned(stretched, "U", 1.0), shifted)
+        return switch(invert_matrix(pixel).at("Invertible", bpy.types.NodeSocketBool), (0.0, 0.0, 0.0, 0.0), laid)
 
 
 class WarpSampling(msgspec.Struct, frozen=True, kw_only=True):

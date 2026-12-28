@@ -45,15 +45,7 @@ public closed record UndoPurge {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class UndoRecords {
-    private sealed class CustomEvent(Option<HostSession> owner, string description, Delivery delivery, Option<IDisposable> payload) {
-        internal Option<HostSession> Owner { get; } = owner;
-
-        internal string Description { get; } = description;
-
-        internal Delivery Delivery { get; } = delivery;
-
-        internal Option<IDisposable> Payload { get; } = payload;
-
+    private sealed record CustomEvent(Option<HostSession> Owner, string Description, Delivery Delivery, Option<IDisposable> Payload) {
         internal Atom<Option<uint>> Record { get; } = Atom(Option<uint>.None);
 
         internal bool Stands(uint record) => Record.Value == Some(record) && Owner.ForAll(static owner => owner.IsLive);
@@ -145,7 +137,7 @@ public static class UndoRecords {
 
     public static unsafe IO<UndoState> Read(RhinoDoc doc)
         => IO.lift(() => (doc.IsLive && Native.Available
-                ? Native.Value<rhino_undo_records>(doc.RuntimeSerialNumber, records => DocumentNative.rhino_undo_records_read(doc.RuntimeSerialNumber, records))
+                ? Native.Value<rhino_undo_records>(doc.RuntimeSerialNumber, records => DocumentNative.rhino_undo_records_cull(doc.RuntimeSerialNumber, int.MaxValue, nuint.MaxValue, records))
                     .Map(static records => Some(records.bytes))
                 : Fin.Succ(Option<ulong>.None))
             .Map(bytes => new UndoState(

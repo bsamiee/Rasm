@@ -133,8 +133,10 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
         inks: tuple[tuple[Component, ProcessInk], ...] = (("Red", process.cyan), ("Green", process.magenta), ("Blue", process.yellow), ("Alpha", process.black))
 
         def registered(channel: Component, ink: ProcessInk) -> Expr:
+            """Separation under a shifted plate, which prints nothing of the picture where it has no coverage."""
             shift = vector_math("SCALE", ink.registration, math("DIVIDE", 1.0, self.print_width))
-            return uv_mapped(plates, frame.sampled((frame.point - shift) / frame.extent), extension=("Extend", "Extend"))[channel]
+            shifted = uv_mapped(plates, frame.sampled((frame.point - shift) / frame.extent), extension=("Extend", "Extend"))
+            return mix(source["Alpha"] > 0.0, plates[channel], shifted[channel])
 
         coverage = tuple(printed(registered(channel, ink), instance, ink.dot_gain, phase=ink.phase, scale=ink.scale, turn=ink.angle) for instance, (channel, ink) in enumerate(inks))
         overprint = reduce(lambda stock, layer: mix(layer[0], stock, layer[1].color, blend="MULTIPLY"), zip(coverage, (ink for _, ink in inks), strict=True), self.paper)

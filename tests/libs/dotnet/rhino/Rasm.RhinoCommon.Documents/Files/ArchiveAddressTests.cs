@@ -50,12 +50,14 @@ public sealed class ArchiveAddressTests(Fixtures fixtures) {
         byte[] before = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
         DocumentSet<int> looks = new("Looks", RhinoJson.Info<int>(), new SchemaRange(Maximum: 5));
 
-        (Seq<Stored<Unit>> page, DocumentEntry<int> found) = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(IO.pure(Instant.MinValue), store =>
-            from page in store.Run(Document.List("Looks", new Page(Prefix: "plan-", After: "plan-0", Limit: 2)))
+        (Seq<Stored<Unit>> first, Seq<Stored<Unit>> next, DocumentEntry<int> found) = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(IO.pure(Instant.MinValue), store =>
+            from first in store.Run(Document.List("Looks", new Page(Prefix: "plan-", After: "other", Limit: 2)))
+            from next in store.Run(Document.List("Looks", new Page(Prefix: "plan-", After: "plan-0", Limit: 2)))
             from found in store.Run(looks.Read("plan-X"))
-            select (page, found)));
+            select (first, next, found)));
 
-        Assert.Equal(["plan-X", "plan-a"], page.Map(static row => row.Key));
+        Assert.Equal(["plan-0", "plan-X"], first.Map(static row => row.Key));
+        Assert.Equal(["plan-X", "plan-a"], next.Map(static row => row.Key));
         Stored<EncodedBytes> raw = Assert.IsType<DocumentEntry<int>.Newer>(found).Raw;
         EncodedBytes content = raw.Value;
         Assert.Equal((Some(6), Newer), (raw.SchemaVersion, Encoding.UTF8.GetString(content.Bytes.Span)));

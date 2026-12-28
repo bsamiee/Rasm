@@ -35,10 +35,10 @@ inline auto distance_at(const metal::texture2d<float, metal::access::read> dista
     const uint2 position = grid_position();
     const imaging_glare glare = parameters;
     const float texel = level.texel;
-    const float2 scale = float2(texture_extent(wider)) / float2(texture_extent(output));
-    const float4 beyond = cubic_bspline(wider, shading::sample_position(position) * scale, scale != 1.0F);
+    const float2 scale = float2(texture_extent(wider)) / float2(level.whole);
+    const float4 beyond = cubic_bspline(wider, (float2(level.origin) + shading::sample_position(position)) * scale, scale != 1.0F);
     const float4 gathered = level.widest != 0U ? lane_share(imaging_glare_moved(glare, 2.0F * texel, true)) * beyond : beyond;
-    output.write(texel > 1.0F ? metal::fma(lane_share(imaging_glare_moved(glare, texel, false)), finer.read(position), gathered) : gathered, position);
+    output.write(level.joins != 0U ? metal::fma(lane_share(imaging_glare_moved(glare, texel, false)), finer.read(position), gathered) : gathered, position);
 }
 
 [[kernel]] void imaging_glare_join(metal::texture2d<float, metal::access::write> output [[texture(0)]],

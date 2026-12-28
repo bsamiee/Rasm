@@ -46,7 +46,7 @@ public static class Notice {
     public static IO<Unit> Toast(
         RhinoDoc doc, string text, Option<ViewportSet> views = default, Option<int> height = default, Option<System.Drawing.PointF> at = default)
         => (from valid in IO.lift(() => Fault.Unless(at.IsNone || height.IsSome, RhinoReason.Unsupported, (at, height)))
-            from rows in Viewports.Resolve(doc, views.IfNone(static () => new ViewportTarget.Active()))
+            from rows in Viewports.Resolve(doc, views.IfNone(static () => ViewportTarget.Active))
             let said = LocalText.Of(text).Local
             from shown in IO.lift(() => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Traverse(view => height.Match(
                 Some: tall => at.Match<Fin<uint>>(Some: place => view.ShowToast(said, tall, place), None: () => view.ShowToast(said, tall)),

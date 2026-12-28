@@ -6,7 +6,7 @@ from functools import partial, reduce
 from itertools import count, islice, starmap
 from math import prod
 from types import MappingProxyType
-from typing import Final, Literal, overload, TYPE_CHECKING
+from typing import Final, TYPE_CHECKING
 
 import bpy
 from expression import Error, Ok, option
@@ -15,7 +15,7 @@ import msgspec.structs
 import numpy
 from numpy.typing import ArrayLike, NDArray
 
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.evaluation.geometry import Geometry
 from rasm.datablocks.ids.ownership import Persistence
@@ -32,9 +32,9 @@ from rasm.nodes.interfaces.socket_types import base_socket
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.settings.contents import EditorSettings
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, Fault, Outcome, present, Reason, typed
 from rasm.records.fields import Identifier
-from rasm.records.transactions import commit
+from rasm.records.transactions import commit, remove_on_exit
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -52,33 +52,16 @@ type Samples = NDArray[numpy.float32 | numpy.int32 | numpy.bool_]
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@overload
 def evaluate_fields(
-    namespace: str,
-    columns: Mapping[str, ArrayLike],
-    *roots: Expr,
-    native: Literal[False] = False,
-    column_types: Mapping[str, type[bpy.types.NodeSocket]] = MappingProxyType({}),
-    size: int | None = None,
-) -> Outcome[tuple[NDArray[numpy.float32], ...]]: ...
-
-
-@overload
-def evaluate_fields(
-    namespace: str, columns: Mapping[str, ArrayLike], *roots: Expr, native: bool, column_types: Mapping[str, type[bpy.types.NodeSocket]] = MappingProxyType({}), size: int | None = None
-) -> Outcome[tuple[Samples, ...]]: ...
-
-
-def evaluate_fields(
-    namespace: str, columns: Mapping[str, ArrayLike], *roots: Expr, native: bool = False, column_types: Mapping[str, type[bpy.types.NodeSocket]] = MappingProxyType({}), size: int | None = None
+    namespace: str, columns: Mapping[str, ArrayLike], *roots: Expr, column_types: Mapping[str, type[bpy.types.NodeSocket]] = MappingProxyType({}), size: int | None = None
 ) -> Outcome[tuple[Samples, ...]]:
-    """Evaluate point fields, broadcasting input columns across the inferred or supplied point count."""
+    """Evaluates fields over points into one array each, in the type of the field, broadcasting input columns across the inferred or supplied point count."""
     try:
         held = tuple((name, *_column(values, column_types.get(name))) for name, values in columns.items())
         extent = next(iter(numpy.broadcast_shapes(*(plane.shape[:1] for _, _, plane in held))), 0) if size is None else numpy.broadcast_shapes((size,))[0]
         buffers = tuple((name, kind, numpy.broadcast_to(plane, (extent, *plane.shape[1:])).ravel()) for name, kind, plane in held)
         if extent == 0:
-            return Ok(tuple(numpy.empty((0, *dimensions), dtype=dtype if native else numpy.float32) for root in roots for _, _, dimensions, dtype in (STORED_ATTRIBUTES[root.socket_type],)))
+            return Ok(tuple(numpy.empty((0, *dimensions), dtype=dtype) for root in roots for _, _, dimensions, dtype in (STORED_ATTRIBUTES[root.socket_type],)))
     except (KeyError, TypeError, ValueError) as error:
         return Error(Fault.of(Reason.INVALID, columns.keys(), error))
 
@@ -101,16 +84,14 @@ def evaluate_fields(
         def attributed(name: str, socket: type[bpy.types.NodeSocket], buffer: Samples, /) -> Outcome[None]:
             kind, member, _, _ = STORED_ATTRIBUTES[socket]
             found = option.of_optional(attributes.get(name)).default_with(lambda: attributes.new(name, kind, "POINT"))
-            return (
-                struct_at(found, "data", bpy.types.bpy_prop_collection)
-                .to_result_with(partial(Fault.of, Reason.ABSENT, found, member="data"))
-                .bind(lambda data: catch(data.foreach_set, exception=TypeError)(member, buffer).map_error(partial(Fault.of, BlenderReason.REFUSED, found)))
+            return present(found, "data", struct_at(found, "data", bpy.types.bpy_prop_collection)).bind(
+                lambda data: catch(data.foreach_set, exception=TypeError)(member, buffer).map_error(partial(Fault.of, BlenderReason.REFUSED, found))
             )
 
         def read(found: Geometry, /) -> Outcome[tuple[Samples, ...]]:
             held = {} if (cloud := found.components.get("POINTCLOUD")) is None else cloud.attributes
-            rows = (option.of_optional(held.get(name)).to_result_with(partial(Fault.of, Reason.ABSENT, holder, member=name)) for name, _ in outputs)
-            return accumulated(rows).map(lambda columns: tuple(numpy.array(column.values, None if native else numpy.float32) for column in columns))
+            rows = (present(holder, name, held.get(name)) for name, _ in outputs)
+            return accumulated(rows).map(lambda columns: tuple(numpy.array(column.values) for column in columns))
 
         interface = Interface(inputs=(GEOMETRY_SOCKET,), outputs=(msgspec.structs.replace(GEOMETRY_SOCKET, key=RESULT),))
         return (
@@ -149,16 +130,12 @@ def attach_modifier(
 ) -> Outcome[bpy.types.NodesModifier]:
     """Attach a Geometry Nodes modifier with values by group input key."""
 
-    def attached(resources: ExitStack, tree: bpy.types.GeometryNodeTree, /) -> Outcome[bpy.types.NodesModifier]:
-        def bound(modifier: bpy.types.NodesModifier, /) -> Outcome[bpy.types.NodesModifier]:
-            resources.callback(owner.modifiers.remove, modifier)
-            return write(modifier, {"node_group": tree}).bind(lambda _: KeyedTree.of(tree, namespace).write(modifier, inputs, scope=resources)).map(lambda _: modifier)
-
-        created = catch(owner.modifiers.new, exception=RuntimeError)(name or group.name, "NODES").map_error(partial(Fault.of, BlenderReason.REFUSED, owner))
-        return created.bind(partial(typed, bpy.types.NodesModifier, owner)).bind(bound)
-
     def use(tree: bpy.types.NodeTree, resources: ExitStack, /) -> Outcome[bpy.types.NodesModifier]:
-        return typed(bpy.types.GeometryNodeTree, group.name, tree).bind(partial(attached, resources))
+        made = (
+            typed(bpy.types.GeometryNodeTree, group.name, tree).bind(lambda _: bpy_call(owner, owner.modifiers.new, name or group.name, "NODES")).bind(partial(typed, bpy.types.NodesModifier, owner))
+        )
+        filled = remove_on_exit(resources, owner.modifiers.remove, made).bind(lambda modifier: write(modifier, {"node_group": tree}).map(lambda _: modifier))
+        return filled.bind(lambda modifier: KeyedTree.of(tree, namespace).write(modifier, inputs, scope=resources).map(lambda _: modifier))
 
     match group:
         case bpy.types.GeometryNodeTree():

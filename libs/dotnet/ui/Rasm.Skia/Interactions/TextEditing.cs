@@ -1,4 +1,5 @@
 using Rasm.Editing;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Sessions;
@@ -75,7 +76,7 @@ internal sealed record FlowSelection(Interaction.Select Select, HitTarget Aim, L
                     : Some(held.This.Flow.Selected).Filter(static copied => copied.Length > 0).Map(static copied => Interaction.Carried(IO.pure<DataTransfer>(copied))),
                 selectAll: static held => held.This.Spanning.Stepped(static current => Some(TextPress.Whole(current.Text)))),
             Gesture.EditText { Command: TextEditCommand.Move move } => Moved(move.Direction, move.By, move.Extend),
-            Gesture.EditText { Command: TextEditCommand.Selection selection } when !Select.Secret && selection.Matches(0)
+            Gesture.EditText { Command: TextEditCommand.Select selection } when !Select.Secret
                 => Some(selection.Within(new TextSelection(Text.Written.Content), Some(Text.Typeset)))
                     .Bind(local => Spanning.Stepped(current => Some(current.WithRange(At + local.Anchor, At + local.Focus, local.Affinity)))),
             Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Text or Gesture.EditText => None,
@@ -87,7 +88,10 @@ internal sealed record FlowSelection(Interaction.Select Select, HitTarget Aim, L
         (int start, int end) = Flow.Range;
         int focus = TextSelection.Clamp(Flow.Text, Flow.Focus);
         Option<TextGeometry> slice = Slices.Find(held => focus >= held.Start && focus <= held.End);
-        (int low, int high) = slice.Map(static held => (held.Start, held.End)).IfNone(() => TextBoundaries.ParagraphAt(Flow.Text, focus));
+        (int low, int high) = slice.Map(static held => (held.Start, held.End)).IfNone(() => TextBoundaries.ParagraphAt(Flow.Text, focus) switch {
+            var (start, end) when end > start && Breaks(end - 1) => (start, end - 1),
+            var line => line,
+        });
         Option<(TextGeometry Text, TextCaret Caret)> caret = slice.Map(held => (held, held.CaretAt(focus, Flow.Affinity)));
         bool sideways = direction is not (CaretDirection.Up or CaretDirection.Down);
         bool forward = direction is CaretDirection.Forward or CaretDirection.Down
@@ -118,8 +122,10 @@ internal sealed record FlowSelection(Interaction.Select Select, HitTarget Aim, L
 
         (int, CaretAffinity) Crossed()
             => forward
-                ? high < Flow.Length ? (high + 1, CaretAffinity.Leading) : (high, CaretAffinity.Trailing)
-                : (int.Max(0, low - 1), CaretAffinity.Leading);
+                ? high < Flow.Length ? (high + (Breaks(high) ? 2 : 1), CaretAffinity.Leading) : (high, CaretAffinity.Trailing)
+                : (int.Max(0, low - (low > 1 && Breaks(low - 2) ? 2 : 1)), CaretAffinity.Leading);
+
+        bool Breaks(int offset) => Flow.Text.AsSpan(offset).StartsWith("\r\n", StringComparison.Ordinal);
     }
 }
 
@@ -192,10 +198,9 @@ internal sealed record TextEntry(Interaction.Enter Enter, HitTarget Aim) {
     private Option<Reply> Commanded(TextEditorState state, TextEditCommand command) {
         return command switch {
             TextEditCommand.Move move => Drafted((draft, laid) => draft.Move(move.Direction, move.By, move.Extend, laid, Height)),
-            TextEditCommand.Selection selection when !Secret && selection.Matches(state.Revision)
-                => Drafted((draft, laid) => string.Equals(draft.Selection.Text, state.Selection.Text, StringComparison.Ordinal)
-                    ? draft.Select(selection.Within(draft.Selection, laid)) : draft),
-            TextEditCommand.Selection => None,
+            TextEditCommand.Select selection when !Secret && selection.Fits(state.Selection)
+                => Drafted((draft, laid) => selection.Fits(draft.Selection) ? draft.Select(selection.Within(draft.Selection, laid)) : draft),
+            TextEditCommand.Select => None,
             TextEditCommand when !Settable => None,
             TextEditCommand.Delete delete => Drafted((draft, laid) => draft.Delete(delete.Direction, delete.By, laid, Height)),
             TextEditCommand.Paste paste => Preview(state, state.FinishComposition().Commit(paste.Text)),

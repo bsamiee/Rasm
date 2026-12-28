@@ -27,12 +27,12 @@ public enum WindowShape { Point, Rectangle, SolidRectangle }
 
 public enum MouseEventKind { Move, EndMove, Down, EndDown, Up, EndUp, DoubleClick, Enter, Hover, Leave }
 
-public sealed record ViewFrame(ViewportTarget Viewport, Plane ConstructionPlane) {
+public sealed record ViewFrame(Guid Viewport, Plane ConstructionPlane) {
     public Vector3d Direction { get; init; }
     public Space Space { get; init; } = Space.Model;
     public Option<uint> ParentView { get; init; }
 
-    public static ViewFrame Of(RhinoViewport viewport) => new(new ViewportTarget.Id(viewport.Id), viewport.ConstructionPlane()) {
+    public static ViewFrame Of(RhinoViewport viewport) => new(viewport.Id, viewport.ConstructionPlane()) {
         Direction = -viewport.CameraZ, Space = Viewports.SpaceIn(Some(viewport)),
         ParentView = Optional(viewport.ParentView).Map(static view => view.RuntimeSerialNumber),
     };

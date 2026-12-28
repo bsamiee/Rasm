@@ -125,34 +125,56 @@ TEST_CASE_METHOD(shading::Probes, "Nearest sampling selects the texel of each bo
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "A box averages each texel by the share it covers, repeats the edge past it, and reads all of a wide one", "[gpu][shading][sampling]") {
+TEST_CASE_METHOD(shading::Probes, "Windows and box averages read the texels their offsets name and repeat the edge past it", "[gpu][shading][sampling]") {
+    constexpr int width = 5;
+    constexpr int height = 4;
+    constexpr auto edged = [](int x, int y) static {
+        const auto at = static_cast<float>((std::clamp(y, 0, height - 1) * width) + std::clamp(x, 0, width - 1));
+        return std::array{at, at * at, 20 - at, 1.0F};
+    };
+    const auto image = shading::crossed([edged](int y, int x) { return edged(x, y); }, std::views::indices(height), std::views::indices(width));
+    const auto places = shading::crossed([](int x, int y) static { return std::array{x, y}; }, std::views::iota(-3, width + 3), std::views::iota(-3, height + 3));
+    const auto windows = texture_probe<std::array<float, 4>>("neighbor_probe", places.size() * 9U, MTLSizeMake(width, height, 1), image, places);
+    std::ranges::for_each(std::views::indices(windows.size()), [&](std::size_t at) {
+        const auto [x, y] = places[at / 9U];
+        const auto tap = static_cast<int>(at % 9U);
+        CAPTURE(x, y, tap);
+        CHECK(windows[at] == edged(x + (tap % 3) - 1, y + (tap / 3) - 1));
+    });
+    const auto boxes = shading::crossed([](float x, float y, float across, float down) static { return std::array{x, y, across, down}; },
+        std::array{0.0F, 0.75F, 2.5F, 4.875F},
+        std::array{0.5F, 3.625F},
+        std::array{0.5F, 1.0F, 3.25F},
+        std::array{1.0F, 2.75F});
+    const auto averages = texture_probe<std::array<float, 4>>("area_probe", boxes.size(), MTLSizeMake(width, height, 1), image, boxes);
+    std::ranges::for_each(std::views::zip(boxes, averages), [&](const auto& entry) {
+        const auto& [box, average] = entry;
+        CAPTURE(box);
+        const auto share = [](double center, double span, int texel) static { return std::max(std::min(center + (span / 2), texel + 1.0) - std::max(center - (span / 2), double(texel)), 0.0) / span; };
+        const auto reached = std::views::iota(-3, width + 3);
+        const auto summed = [&](std::size_t channel) {
+            return std::ranges::fold_left(
+                shading::crossed([&](int x, int y) { return share(double(box[0]), double(box[2]), x) * share(double(box[1]), double(box[3]), y) * double(edged(x, y)[channel]); }, reached, reached),
+                0.0,
+                std::plus{});
+        };
+        CHECK_THAT(average, RangeEquals(std::array{summed(0), summed(1), summed(2), 1.0}, Tolerance{0, 5e-6}));
+    });
+}
+
+TEST_CASE_METHOD(shading::Probes, "A box past the texels one read walks still averages all it covers", "[gpu][shading][sampling]") {
     constexpr int width = 160;
     constexpr int height = 96;
-    constexpr auto level = [](int x, int y) static { return std::array{double(std::clamp(x, 0, width - 1)) / width, double(std::clamp(y, 0, height - 1)) / height}; };
     const auto image = shading::crossed(
-        [level](int y, int x) {
-            const auto [along, up] = level(x, y);
-            return std::array{float(along * along), float(up * up), float(along * up), 1.0F};
+        [](int y, int x) static {
+            const double across = (x + 0.5) / width;
+            const double down = (y + 0.5) / height;
+            return std::array{float(across * across), float(down * down), float(across * down), 1.0F};
         },
         std::views::indices(height),
         std::views::indices(width));
-    constexpr std::array boxes{std::array{2.5F, 0.5F, 1.0F, 2.75F}, std::array{0.75F, 3.625F, 3.25F, 1.0F}, std::array{159.875F, 95.5F, 0.5F, 2.75F}, std::array{80.0F, 48.0F, 160.0F, 96.0F}};
-    const auto averages = texture_probe<std::array<float, 4>>("area_probe", boxes.size(), MTLSizeMake(width, height, 1), image, boxes);
-    std::ranges::for_each(std::views::zip(boxes, averages), [&](const auto& row) {
-        const auto& [box, average] = row;
-        CAPTURE(box);
-        const auto weighed = [&](std::size_t axis, int power) {
-            const double middle = double(box[axis]);
-            const double span = double(box[axis + 2]);
-            const auto part = [&](int texel) {
-                const double shared = std::max(std::min(middle + span / 2, texel + 1.0) - std::max(middle - span / 2, double(texel)), 0.0) / span;
-                return shared * std::pow(level(texel, texel)[axis], power);
-            };
-            return std::ranges::fold_left(std::views::iota(-4, width + 4) | std::views::transform(part), 0.0, std::plus{});
-        };
-        const double wide = double(box[2]) > 31 ? 2e-3 : 5e-6;
-        CHECK_THAT(average, RangeEquals(std::array{weighed(0, 2), weighed(1, 2), weighed(0, 1) * weighed(1, 1), 1.0}, Tolerance{wide}));
-    });
+    const auto averages = texture_probe<std::array<float, 4>>("area_probe", 1, MTLSizeMake(width, height, 1), image, std::array{std::array<float, 4>{0.5F * width, 0.5F * height, width, height}});
+    CHECK_THAT(averages.front(), RangeEquals(std::array{1.0 / 3, 1.0 / 3, 0.25, 1.0}, Tolerance{2e-3}));
 }
 
 TEST_CASE_METHOD(shading::Probes, "Signed-lobe reconstruction clears negative alpha and retains straight color on overshoot", "[gpu][shading][sampling]") {

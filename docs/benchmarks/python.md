@@ -37,12 +37,18 @@ tests/
 
 Passes of `rasm.testing.bench` run outside timed rounds, and cases merge their results into `benchmark.extra_info`, where finite numbers become counts:
 
-| [INDEX] | [PASS]   | [METRICS]                                | [HOSTS]     |
-| :-----: | :------- | :--------------------------------------- | :---------- |
-|  [01]   | `traced` | `peak_bytes`                             | All         |
-|  [02]   | `waited` | `resident_peak_bytes` of a child process | Not Windows |
+| [INDEX] | [PASS]      | [METRICS]                                | [HOSTS]     |
+| :-----: | :---------- | :--------------------------------------- | :---------- |
+|  [01]   | `counted`   | `instructions`                           | Darwin      |
+|  [02]   | `traced`    | `peak_bytes`                             | All         |
+|  [03]   | `allocated` | `alloc_count`                            | Not Windows |
+|  [04]   | `written`   | `written_bytes`                          | Not Windows |
+|  [05]   | `waited`    | `resident_peak_bytes` of a child process | Not Windows |
 
-- Keep a benchmark where a person or a queue waits on the operation and its time decides a change. Steps of an operation already timed belong to a profile
+- Time operations a person, a render or a queue waits on, work asked for once included, and library calls such operations make by the thousand
+- Leave out codecs and drives the code only hands data to. A codec call whose threads, bands or parts our code chooses has a case
+- Steps of an operation already timed take a case where its input hides them, as the drawn probe font has no curves
+- Skipped benchmarks fail the run, as a report names none of them
 - Give a round enough calls to take 20 µs or more, as the gate ignores 500 ns of the time one call takes
 - Report a metric a named change moves, as each one more raises the pairs of rounds a run needs
 - `digest` in `extra_info` takes `digest_bytes` of the checked result
@@ -69,29 +75,43 @@ Passes of `rasm.testing.bench` run outside timed rounds, and cases merge their r
 ## [05]-[BREAKS]
 
 Each row names the production change that turns its cases red and the metric that change moves:
-- `bench_records_hashes`: `content_hash` widening a whole image in place of chunks, or converting its samples twice (`peak_bytes`, `wall_ns`)
+- `bench_records_faults`: `accumulated` or `completed` reading results through an effect builder, or in one more pass (`wall_ns`, `alloc_count`)
+- `bench_records_hashes` `test_content_hash_image`: `content_hash` widening a whole image in place of chunks, or converting its samples twice (`peak_bytes`, `wall_ns`)
+- `bench_records_hashes` `test_content_hash_records`: `content_hash` ordering the keys of a record in Python, or encoding it more than once (`wall_ns`, `instructions`)
+- `bench_records_iterables`: `reachable` testing visits against a sequence, or copying what it has seen at each node, quadratic on the lattice (`wall_ns`)
+- `bench_telemetry_logs`: log file opened, locked or flushed more than once per entry, or an entry walked again for each of its fields (`wall_ns`)
 - `bench_fonts_builds`: `built` importing the original, shaping a line or compiling features more than once per build (`wall_ns`, `peak_bytes`)
 - `bench_fonts_checks`: check measuring outlines or pieces per glyph pair in place of once per glyph (`wall_ns`)
+- `bench_fonts_outlines` `test_line_outlined`: open `OpenTypeFont` building its HarfBuzz font or drawing a glyph again for each line (`wall_ns`)
+- `bench_fonts_outlines` `test_outline_union`, `test_outline_groups`, `test_outline_gap`: a boolean per glyph pair, also where extents never meet (`wall_ns`, `instructions`)
+- `bench_fonts_outlines` `test_outline_restroked`: fit measuring the mark again at each width it tries (`wall_ns`, `instructions`)
 - `bench_cli_application`: `--version` loading telemetry, results or arrays at start, or a command loading more before its first line (`wall_ns`, `resident_peak_bytes`)
+- `bench_cli_application` `command=emit-lines=65536`: results encoded or written line by line in place of together (`wall_ns`)
 
 ### [05.1]-[BLENDER]
 
 Suites of single packages measure operations that can run outside Blender. Fixture setup, reference calculations and output inspection stay outside the timed operation.
 
-| [INDEX] | [MODULE]                   | [REGRESSION THE CASE EXPOSES]                                                   |
-| :-----: | :------------------------- | :------------------------------------------------------------------------------ |
-|  [01]   | `bench_rasters_apertures`  | A clipped pixel forces the entire diffraction pupil to refine its area estimate |
-|  [02]   | `bench_rasters_comparison` | A review applies the display transform again for each difference metric         |
-|  [03]   | `bench_rasters_film`       | Film transforms evaluate each lattice point separately                          |
-|  [04]   | `bench_rasters_metering`   | Before-and-after histograms rescan a plate for individual channels or bins      |
-|  [05]   | `bench_rasters_temporal`   | Reconstructing a frame copies both neighbors before motion compensation         |
-|  [06]   | `bench_render_jobs_queue`  | Polling a live queue revisits each job for every frame in its forecast          |
+| [INDEX] | [MODULE]                   | [REGRESSION THE CASE EXPOSES]                                                                       |
+| :-----: | :------------------------- | :-------------------------------------------------------------------------------------------------- |
+|  [01]   | `bench_lighting_solar`     | Sun paths of a year compute their positions one at a time                                           |
+|  [02]   | `bench_rasters_apertures`  | A clipped pixel forces the entire diffraction pupil to refine its area estimate                     |
+|  [03]   | `bench_rasters_charts`     | A chart scans the photograph for each patch, or a panorama view builds its rotation for each sample |
+|  [04]   | `bench_rasters_comparison` | A review applies the display transform again for each difference metric                             |
+|  [05]   | `bench_rasters_files`      | Passes decode parts nobody asked for or in bands of one thread, or layers compress on one thread    |
+|  [06]   | `bench_rasters_film`       | Film transforms evaluate each lattice point separately                                              |
+|  [07]   | `bench_rasters_metering`   | Exposure sorts every sample to trim a few, or histograms rescan a plate for single channels or bins |
+|  [08]   | `bench_rasters_temporal`   | Reconstructing a frame copies both neighbors before motion compensation                             |
+|  [09]   | `bench_render_jobs_queue`  | Polling a live queue revisits each job for every frame in its forecast                              |
 
 The installed suites use Blender data and the host graphics context. The viewport cases time draw submission. Framebuffer readback runs after the draw.
 
 | [INDEX] | [MODULE]                  | [OPERATION]                                                                          |
 | :-----: | :------------------------ | :----------------------------------------------------------------------------------- |
-|  [01]   | `bench_extension_panels`  | Redraw a sidebar of thirty panels and a sorted list over ten thousand objects        |
-|  [02]   | `bench_extension_routing` | Split one view layer into separate EXR files while retaining the other layers’ nodes |
-|  [03]   | `bench_darkroom_stacks`   | Remove a middle grade from a populated compositor stack                              |
-|  [04]   | `bench_darkroom_loupe`    | Move the image loupe between two regions of the plate                                |
+|  [01]   | `bench_extension_canvas`  | Redraw a counted vectorscope over an image, its geometry already on the GPU          |
+|  [02]   | `bench_extension_images`  | Copy a 4K float image out of Blender once, its rows turned by a view                 |
+|  [03]   | `bench_extension_panels`  | Redraw a sidebar of thirty panels and a sorted list over ten thousand objects        |
+|  [04]   | `bench_extension_routing` | Split one view layer into separate EXR files while retaining the other layers’ nodes |
+|  [05]   | `bench_darkroom_stacks`   | Remove a middle grade from a populated compositor stack                              |
+|  [06]   | `bench_darkroom_previews` | Plan the pictures a look browser lacks, reading the scene once for all of them       |
+|  [07]   | `bench_darkroom_loupe`    | Move the image loupe between two regions of the plate                                |

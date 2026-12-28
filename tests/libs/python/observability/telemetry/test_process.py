@@ -4,6 +4,7 @@ from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager, ExitStack
 from datetime import timedelta
 import functools
+import gzip
 import io
 import logging
 import os
@@ -24,6 +25,8 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTrace
 from opentelemetry.sdk.logs import LogRecordProcessor
 from opentelemetry.sdk.logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 from opentelemetry.sdk.trace import SpanProcessor
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 import pytest
 import structlog
 
@@ -175,18 +178,33 @@ def test_entries_are_exported_and_sdk_diagnostics_are_not(scope: Scope, tmp_path
     assert _bodies(tmp_path) == [("suite.part", "frame late"), ("suite.part", "schedule adjusted"), ("opentelemetry.sdk.trace", "exporter down")]
 
 
-@pytest.mark.parametrize("variable,address", [("OTEL_EXPORTER_OTLP_ENDPOINT", "{base}"), ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "{base}/v1/traces")])
-def test_an_endpoint_alone_exports_spans(scope: Scope, hosted: Hosted, monkeypatch: pytest.MonkeyPatch, variable: str, address: str) -> None:
-    """A stated OTLP endpoint receives each span on leaving, with no variable naming an exporter."""
+@pytest.mark.parametrize(
+    "variables,path,headers,encoding",
+    [
+        ({"OTEL_EXPORTER_OTLP_ENDPOINT": "{base}"}, "/v1/traces", {}, None),
+        (
+            {"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "{base}/env/traces", "OTEL_EXPORTER_OTLP_TRACES_HEADERS": "x-from-env=yes", "OTEL_EXPORTER_OTLP_TRACES_COMPRESSION": "gzip"},
+            "/env/traces",
+            {"x-from-env": "yes"},
+            "gzip",
+        ),
+    ],
+)
+def test_an_endpoint_alone_exports_spans(scope: Scope, hosted: Hosted, monkeypatch: pytest.MonkeyPatch, variables: dict[str, str], path: str, headers: dict[str, str], encoding: str | None) -> None:
+    """A stated OTLP endpoint receives each span on leaving, with no variable naming an exporter, by the path, headers, and codec its variables state."""
     base, received = hosted(lambda _: Answer())
     monkeypatch.delenv("OTEL_TRACES_EXPORTER")
-    monkeypatch.setenv(variable, address.format(base=base))
-    with scope(shutdown_timeout=timedelta(seconds=5)), trace.get_tracer("suite").start_as_current_span("render"):
-        pass
+    for name, template in variables.items():
+        monkeypatch.setenv(name, template.format(base=base))
+    with scope(shutdown_timeout=timedelta(seconds=5)), trace.get_tracer("probe").start_as_current_span("render.frame", attributes={"frame": 7}) as span:
+        context = span.get_span_context()
     (request,) = received
-    envelope = ExportTraceServiceRequest.FromString(request.body)
-    assert request.path == "/v1/traces"
-    assert [span.name for resource in envelope.resource_spans for held in resource.scope_spans for span in held.spans] == ["render"]
+    assert (request.method, request.path, request.headers.get("content-encoding")) == ("POST", path, encoding)
+    assert headers.items() <= request.headers.items()
+    envelope = ExportTraceServiceRequest.FromString(request.body if encoding is None else gzip.decompress(request.body))
+    (wired,) = (sent for resource in envelope.resource_spans for held in resource.scope_spans for sent in held.spans)
+    assert (wired.name, int.from_bytes(wired.trace_id, "big"), int.from_bytes(wired.span_id, "big")) == ("render.frame", context.trace_id, context.span_id)
+    assert {attribute.key: attribute.value.int_value for attribute in wired.attributes} == {"frame": 7}
 
 
 def test_a_process_that_may_export_nothing_goes_on_in_the_trace_it_was_started_in(scope: Scope, hosted: Hosted, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -199,6 +217,16 @@ def test_a_process_that_may_export_nothing_goes_on_in_the_trace_it_was_started_i
         logging.getLogger("suite").info("joined")
     line = msgspec.json.decode((tmp_path / "suite.log").read_bytes(), type=dict[str, object])
     assert (line["trace_id"], tuple(received)) == ("4bf92f3577b34da6a3ce929d0e0e4736", ())
+
+
+def test_otel_sdk_disabled_leaves_providers_recording_and_exporting_nothing(scope: Scope, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Setting `OTEL_SDK_DISABLED=true` prevents spans from recording or reaching attached span processors."""
+    monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
+    exported = InMemorySpanExporter()
+    with scope(span_processors=(SimpleSpanProcessor(exported),)), trace.get_tracer("suite").start_as_current_span("skipped") as span:
+        valid = span.get_span_context().is_valid
+    assert not valid
+    assert not exported.get_finished_spans()
 
 
 def test_unwritable_log_folder_raises_oserror(tmp_path: Path) -> None:

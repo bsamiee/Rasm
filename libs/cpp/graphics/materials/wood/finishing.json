@@ -90,16 +90,54 @@
             }
         }
     },
+    "material_fracture_network": {
+        "drying_checks": {
+            "source": "Splits along the grain that end inside the wood, each generation finer than the one before and filling the wood between: side of a log of 1806 at the Hermitage, Tennessee, seen in 1999, HABS TN-52-B-2, one of 7 mm along its whole length and lesser ones of 2 to 3 mm, 12 to 27 mm apart and 0.1 to 0.5 m long. Stray and taper estimated",
+            "walls": { "amplitude": 0.0015, "wavelength": 0.12, "hurst": 0.8 },
+            "spacing": 0.1,
+            "length": 1.5,
+            "depth": 0.03,
+            "closing": 0.5,
+            "turn": 0.02,
+            "spread": 0.7,
+            "share": 0.8,
+            "aperture": 0.007,
+            "aperture_spread": 0.4,
+            "scaling": 1.0,
+            "sheets": 3,
+            "ratio": 0.4,
+            "taper": 0.5,
+            "seed": 62
+        },
+        "end_blocks": {
+            "source": "End of a log of the same cabin, broken into rounded blocks of 8 to 15 mm. Width and depth of the cracks estimated",
+            "walls": { "amplitude": 0.0004, "wavelength": 0.012, "hurst": 0.8 },
+            "spacing": 0.024,
+            "length": 0.024,
+            "depth": 0.012,
+            "closing": 0.5,
+            "turn": 0.1,
+            "spread": 0.5,
+            "share": 1.0,
+            "aperture": 0.0014,
+            "aperture_spread": 0.5,
+            "scaling": 0.5,
+            "finest": 0.012,
+            "division": 0.9,
+            "rounding": 0.18,
+            "taper": 0.3,
+            "seed": 63
+        }
+    },
     "material_greying": {
         "silver": {
             "source": "Oak over two years on a rack in Prague, 45 degrees to the south, which gets 1.6 of open daylight and 0.37 m of rain: 1.4 CIELAB units off five dates, and one brown for five species. Forests 9(9) 557 2018. Erosion of Douglas-fir over 16 years on a wall to the south in Wisconsin at 1.45 of that light, 1.4 mm of its soft wood and 0.5 of its dense: Wood Handbook, chapter 16",
-            "checks": { "pitch": 0.03, "height": 0.055, "width": 0.0004, "spread": 1.0 },
+            "checks": { "base": "drying_checks", "spacing": 0.06, "length": 0.14, "depth": 0.004, "aperture": 0.001 },
             "color": [0.56, 0.48, 0.414],
             "roughness": 0.82,
             "browned": [0.264, 0.113, 0.051],
             "mildew": [0.045, 0.043, 0.04],
             "mildew_share": 0.09,
-            "opening": 4.0,
             "years": 8.0,
             "brightness": 1.6,
             "rain": 0.37,
@@ -117,27 +155,30 @@
         "north": { "synonyms": ["shaded side"], "base": "south", "brightness": 0.48, "rain": 0.07, "mildew_share": 0.36 },
         "sheltered": { "synonyms": ["under an eave"], "base": "silver", "years": 10.0, "brightness": 0.32, "rain": 0.0 },
         "of_its_place": {
-            "source": "Mildew by how fast a side dries, from the walls in Portugal and the rack in Prague. Checks between 0.1 mm after half a year near Vancouver, JMMP 2(4) 67 2018, and 2.5 mm on logs of 1806 at the Hermitage, Tennessee, seen in 1999, HABS TN-52-B-2, growing by the power 0.57 of the days of rain",
+            "source": "Mildew by how fast a side dries, from the walls in Portugal and the rack in Prague. The lesser checks between 0.1 mm after half a year near Vancouver, JMMP 2(4) 67 2018, and 2.5 mm on the logs of drying_checks, growing by the power 0.57 of the days of rain",
             "base": "silver",
             "checks": {
-                "width": {
+                "base": "drying_checks",
+                "aperture": {
                     "field": { "stage": "material_setting", "base": "years" },
                     "lane": "z",
                     "knots": [
                         [0.0, 0.0],
-                        [84.0, 0.0001],
-                        [900.0, 0.0004],
-                        [4500.0, 0.001],
-                        [22800.0, 0.0025]
+                        [84.0, 0.00025],
+                        [900.0, 0.001],
+                        [4500.0, 0.0027],
+                        [22800.0, 0.007]
                     ]
-                },
-                "height": {
+                }
+            },
+            "blocks": {
+                "base": "end_blocks",
+                "aperture": {
                     "field": { "stage": "material_setting", "base": "years" },
                     "lane": "z",
                     "knots": [
-                        [84.0, 0.02],
-                        [900.0, 0.055],
-                        [22800.0, 0.25]
+                        [4500.0, 0.0],
+                        [22800.0, 0.0014]
                     ]
                 }
             },
@@ -157,7 +198,7 @@
         "fresh": {
             "source": "Months on resinous wood, which reddens before rain bleaches it, their number estimated. Checks after six near Vancouver: JMMP 2(4) 67 2018",
             "base": "silver",
-            "checks": { "pitch": 0.04, "height": 0.02, "width": 0.0001 },
+            "checks": { "aperture": 0.00025 },
             "roughness": 0.7,
             "patch": 0.12,
             "unevenness": 0.4,
@@ -165,7 +206,8 @@
             "lifetime": 0.8,
             "washing": 0.11
         },
-        "seasoned": { "source": "Fresh color, split along the rays by drying", "checks": { "pitch": 0.045, "height": 0.16, "width": 0.0011, "spread": 1.4 }, "mildew": [0.05, 0.035, 0.025], "opening": 6.0 }
+        "seasoned": { "source": "Fresh color, split along the grain by drying and its ends broken into blocks", "checks": { "base": "drying_checks", "length": 0.6, "aperture": 0.003 }, "blocks": "end_blocks", "mildew": [0.05, 0.035, 0.025] },
+        "centuries": { "synonyms": ["old log cabin", "hewn log"], "source": "Checks and ends of the cabin of 1806. Its light, rain and damp are those of the south wall", "base": "south", "checks": "drying_checks", "blocks": "end_blocks", "years": 193.0 }
     },
     "material_fixings": { "stud_rows": { "spacing": [0.6, 0.0], "margin": [0.0, 0.025], "stray": 0.003, "supported": 1, "seed": 61 }, "joist_rows": { "base": "stud_rows", "spacing": [0.4, 0.0], "margin": [0.0, 0.02] } },
     "material_stamping": {
@@ -196,5 +238,5 @@
         "orbital_sander": { "base": "sanding_block", "tool": { "grit": { "grooves": { "length": 0.006, "curvature": 400.0, "curvature_spread": 100.0, "orientation_spread": 3.1416 }, "pad": 0.125 }, "bridging": 0.02 } }
     },
     "material_abrasion": { "wire_brushed": { "passes": ["wire_on_wood"], "load": 1.0, "seed": 1 }, "block_sanded": { "passes": ["sanding_block"], "load": 1.0, "seed": 2 }, "orbital_sanded": { "passes": ["orbital_sander"], "load": 1.0, "seed": 3 } },
-    "material_fading": { "sunned_pine": { "undyed": [0.52, 0.26, 0.1], "years": 3.0, "brightness": 0.17, "filtered": 0.5, "lightfastness": [3.6, 3.6, 3.6], "unevenness": 0.1, "reach": 0.6, "seed": 54 } }
+    "material_fading": { "sunned_pine": { "undyed": [0.52, 0.26, 0.1], "years": 3.0, "brightness": 0.17, "filtered": 0.5, "lightfastness": [3.6, 3.6, 3.6], "unevenness": 0.1, "patch": 0.6, "seed": 54 } }
 }

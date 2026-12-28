@@ -44,7 +44,9 @@ auto digest(const Range& values) noexcept -> std::uint64_t {
     return digest(std::as_bytes(std::span{values}));
 }
 
-inline auto record_digest(benchmark::State& state, std::uint64_t hash) -> void { state.counters["digest"] = benchmark::Counter{static_cast<double>(hash & ((1ULL << 52U) - 1U))}; }
+inline auto record_digest(benchmark::State& state, std::uint64_t hash) -> void {
+    state.counters["digest"] = benchmark::Counter{static_cast<double>(hash & ((1ULL << 52U) - 1U)), benchmark::Counter::kAvgThreads};
+}
 
 // --- [VERIFICATION]
 

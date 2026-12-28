@@ -106,6 +106,7 @@
         "pallet_wrap": {
             "source": "Hand film of 11.7 um wound with half its width over the last turn. Cling, pockets, reach over an edge and grit assumed",
             "base": "stretch_wrap",
+            "tension": "wound_film",
             "laps": { "width": 0.5, "advance": 0.17, "lean": 0.06, "stray": 0.025, "bead": 6e-5, "cling": 0.6 },
             "contact": { "following": 0.6, "air": [{ "share": 0.4, "size": 0.03, "hurst": 1.0, "border": 0.004 }], "lift": 0.0002, "drawing": 0.05, "grains": { "share": 0.006, "size": 0.005, "least": 0.3, "depth": -0.06, "spread": 0.6, "easing": 2.0, "seed": 11 } },
             "soiling": 0.25,
@@ -115,6 +116,7 @@
         "shrink_wrap": {
             "source": "The film below drawn down on a carton. Pockets, reach over an edge and dust assumed",
             "base": "shrink_film",
+            "tension": "shrunk_box",
             "contact": { "following": 0.4, "air": [{ "share": 0.55, "size": 0.05, "hurst": 1.0, "border": 0.004, "seed": 1 }], "lift": 0.0003, "drawing": 0.06, "grains": { "share": 0.002, "size": 0.004, "least": 0.3, "depth": -0.05, "spread": 0.6, "easing": 2.0, "seed": 12 } },
             "loose": 0,
             "seed": 12

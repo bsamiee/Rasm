@@ -6,11 +6,17 @@ version = "0.1.0"
 
 dependencies = [
     "expression",
+    "msgspec",
+    "numpy",
+    "opencolorio",
     "pytest",
     "rasm-blender-addons",
     "rasm-blender-datablocks",
     "rasm-blender-host[addons,bench]",
+    "rasm-blender-image-data",
     "rasm-blender-render",
+    "rasm-blender-review",
+    "rasm-rasters",
     "rasm-records",
-    "rasm-testing",
+    "rasm-testing[arrays]",
 ]

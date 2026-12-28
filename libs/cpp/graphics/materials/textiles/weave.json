@@ -51,6 +51,84 @@
             "count_spread": 0.2,
             "crimp": 0.5,
             "compression": 0.35
+        },
+        "seersucker": { "yarn": { "base": "cable_cotton", "color": [0.8, 0.82, 0.84], "diameter": 0.000242, "ply_twist": -420.0, "twist": 640.0 }, "pitch": 0.000787, "crimp": 0.54, "compression": 0.2 },
+        "double_cloth_warp": { "yarn": { "base": "cable_cotton", "looseness": 0.3, "color": [0.02, 0.032, 0.075], "diameter": 0.000223, "ply_twist": -660.0, "twist": 840.0 }, "pitch": 0.000294, "crimp": 0.5, "compression": 0.35, "bloom": 0.5 },
+        "double_cloth_weft": { "yarn": { "base": "cable_cotton", "looseness": 0.3, "color": [0.02, 0.032, 0.075], "diameter": 0.000203, "ply_twist": -660.0, "twist": 840.0 }, "pitch": 0.000145, "crimp": 0.5, "compression": 0.35, "bloom": 0.5 },
+        "darning_wool": { "yarn": { "base": "worsted", "color": [0.27, 0.016, 0.02], "diameter": 0.0006, "looseness": 0.5 }, "pitch": 0.0009, "count_spread": 0.12, "crimp": 0.5, "compression": 0.3 }
+    },
+    "material_yarn_order": {
+        "royal_stewart": {
+            "source": "Counts of no. 3958 in the Scottish Register of Tartans, 424 threads to a sett, checked against its picture on Commons. The two pivots, red 144 and white 8, are entered at half, as each meets its own copy",
+            "runs": [
+                { "dye": "red", "count": 72 },
+                { "dye": "blue", "count": 16 },
+                { "dye": "black", "count": 24 },
+                { "dye": "yellow", "count": 8 },
+                { "dye": "black", "count": 8 },
+                { "dye": "white", "count": 8 },
+                { "dye": "black", "count": 8 },
+                { "dye": "green", "count": 32 },
+                { "dye": "red", "count": 16 },
+                { "dye": "black", "count": 8 },
+                { "dye": "red", "count": 8 },
+                { "dye": "white", "count": 4 }
+            ],
+            "mirrored": 1
+        },
+        "black_watch": {
+            "source": "Counts of the modern Black Watch sett, 300 threads, checked against a drawing of the same count on Commons. The two pivots, blue 24 and blue 4, are entered at half, as each meets its own copy",
+            "runs": [
+                { "dye": "blue", "count": 12 },
+                { "dye": "black", "count": 4 },
+                { "dye": "blue", "count": 4 },
+                { "dye": "black", "count": 4 },
+                { "dye": "blue", "count": 4 },
+                { "dye": "black", "count": 20 },
+                { "dye": "green", "count": 24 },
+                { "dye": "black", "count": 6 },
+                { "dye": "green", "count": 24 },
+                { "dye": "black", "count": 20 },
+                { "dye": "blue", "count": 22 },
+                { "dye": "black", "count": 4 },
+                { "dye": "blue", "count": 2 }
+            ],
+            "mirrored": 1
+        },
+        "four_and_four": {
+            "synonyms": ["four dark four light", "shepherd check"],
+            "runs": [
+                { "dye": "white", "count": 4 },
+                { "dye": "black", "count": 4 }
+            ]
+        }
+    },
+    "field_shape": {
+        "palmette": {
+            "figures": [
+                { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.045, 0.0], "[1]": [0.0, 0.06], "[2]": [0.0, 0.0] } }, "second": [2.0, 1.0, 11.0, 0.0] } },
+                { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.005273, -0.0] } }, "first": [0.002953, 0.003187, 2.0, 0.0] } },
+                { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.003234, -0.006] } }, "first": [0.003516, 0.003375, 2.0, 0.0] } },
+                { "base": "joined" },
+                { "base": "petal", "shape": { "first": [0.021094, 0.0, 0.014414, 0.009375], "second": [0.00123, 0.00123, 0.0, 0.0] } },
+                { "base": "joined" },
+                { "base": "petal", "shape": { "first": [0.014414, 0.009375, 0.009844, 0.016875], "second": [0.00123, 0.00123, 0.0, 0.0] } },
+                { "base": "joined" },
+                { "base": "petal", "shape": { "first": [0.009844, 0.016875, 0.005625, 0.024375], "second": [0.00123, 0.00123, 0.0, 0.0] } },
+                { "base": "joined" },
+                { "base": "petal", "shape": { "first": [0.005625, 0.024375, 0.001055, 0.029531], "second": [0.00123, 0.00123, 0.0, 0.0] } },
+                { "base": "joined" },
+                { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.045, 0.0], "[1]": [0.0, 0.06], "[2]": [0.0225, 0.03] } }, "second": [2.0, 1.0, 8.0, 0.0] } },
+                { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.004922, -0.009375] } }, "first": [0.003656, 0.003187, 2.0, 0.0] } },
+                { "base": "joined" },
+                { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.005977, -0.002812] } }, "first": [0.003938, 0.003187, 2.0, 0.0] } },
+                { "base": "joined" },
+                { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.0, -0.003281] } }, "first": [0.002109, 0.003281, 2.0, 0.0] } },
+                { "base": "joined" },
+                { "base": "petal", "shape": { "first": [0.000703, 0.015469, 0.001055, 0.010312], "second": [0.001148, 0.001641, 0.0, 0.0] } },
+                { "base": "joined" }
+            ],
+            "depth": 2
         }
     },
     "material_weave": {
@@ -95,9 +173,9 @@
         "seersucker": {
             "source": "Cotton of 20 tex in two plies, 12.7 ends and 11.4 picks a cm, puckered stripes of 5 mm beside flat ones of 8 mm, crimps of 8.3, 49.8 and 7.1 percent (Matusiak, Autex Research Journal, 10.2478/aut-2022-0023, read in extract). Peaks 5.4 mm apart along a puckered stripe and a deviation of 0.462 mm by optical profilometer in the same yarns (Matusiak, PMC13566725)",
             "synonyms": ["crinkle stripe", "milk and sugar"],
-            "warp": { "yarn": { "base": "cable_cotton", "color": [0.8, 0.82, 0.84], "diameter": 0.000242, "ply_twist": -420.0, "twist": 640.0 }, "pitch": 0.000787, "crimp": 0.54, "compression": 0.2 },
-            "weft": { "yarn": { "base": "cable_cotton", "color": [0.8, 0.82, 0.84], "diameter": 0.000242, "ply_twist": -420.0, "twist": 640.0 }, "pitch": 0.000877, "crimp": 0.46, "compression": 0.2 },
-            "creel": [{ "name": "slack", "yarn": { "base": "cable_cotton", "color": [0.8, 0.82, 0.84], "diameter": 0.000242, "ply_twist": -420.0, "twist": 640.0 }, "pitch": 0.000787, "crimp": 0.54, "compression": 0.2, "slack": 0.38, "pucker": 0.0054 }],
+            "warp": "seersucker",
+            "weft": { "base": "seersucker", "pitch": 0.000877, "crimp": 0.46 },
+            "creel": [{ "name": "slack", "base": "seersucker", "slack": 0.38, "pucker": 0.0054 }],
             "ends": {
                 "runs": [
                     { "dye": "blue", "count": 10 },
@@ -149,7 +227,7 @@
             "seed": 1
         },
         "patola": {
-            "source": "Double ikat of Gujarat from the 1800s, silk, clevelandart.org/art/1926.30, CC0. Read from its scan: ends 0.525 mm and picks 0.45 mm apart, steps of 8 or 9 threads, single threads off by 0.5 to 1.5 mm, dye 0.3 to 0.8 mm under a tie, the colors of bare silk, red and indigo, leaves 52 mm wide in a drop repeat of 148 by 54 mm and outlines of 4 mm. Its leaves are drawn as plain lozenges and its yellow is left out. Yarn diameters, twist and the strength of the indigo over red are estimates",
+            "source": "Double ikat of Gujarat from the 1800s, silk, clevelandart.org/art/1926.30, CC0. Read from its scan: ends 0.525 mm and picks 0.45 mm apart, steps of 8 or 9 threads, single threads off by 0.5 to 1.5 mm, dye 0.3 to 0.8 mm under a tie, the colors of bare silk, yellow, red and indigo, leaves 52 mm wide in a drop repeat of 148 by 54 mm with outlines of 4 mm, flowers above and beside the leaves of every other column, and yellow flecks 7 to 12 mm wide, 6.3 mm to both sides in a leaf, 22.5 mm beside a flower and 16.5 mm below one. Its leaves are drawn as plain lozenges. Yarn diameters, twist and the strength of the indigo over red are estimates",
             "synonyms": ["double ikat", "patan patola"],
             "warp": { "yarn": "patola", "pitch": 0.000525, "crimp": 0.5, "compression": 0.35, "bloom": 0.2 },
             "weft": { "yarn": { "base": "patola", "diameter": 0.00038, "dyeing": { "bundle": 9 } }, "pitch": 0.00045, "crimp": 0.5, "compression": 0.35, "bloom": 0.2 },
@@ -222,18 +300,8 @@
             "source": "IS 1265, variety 2: 204 to 215 tex at 1.05 mm both ways",
             "warp": "tweed",
             "weft": "tweed",
-            "ends": {
-                "runs": [
-                    { "dye": "white", "count": 4 },
-                    { "dye": "black", "count": 4 }
-                ]
-            },
-            "picks": {
-                "runs": [
-                    { "dye": "white", "count": 4 },
-                    { "dye": "black", "count": 4 }
-                ]
-            },
+            "ends": "four_and_four",
+            "picks": "four_and_four",
             "ground": "twill",
             "hairs": "wool",
             "dyes": [
@@ -246,43 +314,11 @@
         },
         "donegal": { "warp": { "yarn": "flecked_wool", "pitch": 0.00105, "crimp": 0.5, "compression": 0.3 }, "weft": { "yarn": "flecked_wool", "pitch": 0.00115, "crimp": 0.5, "compression": 0.3 }, "ground": "plain", "hairs": "wool", "distortion": 0.0002, "distortion_reach": [0.02, 0.02], "seed": 1 },
         "royal_stewart": {
-            "source": "Counts of no. 3958 in the Scottish Register of Tartans, 424 threads to a sett, checked against its picture on Commons. The two pivots, red 144 and white 8, are entered at half, as each meets its own copy",
+            "source": "The sett of material_yarn_order/royal_stewart in worsted",
             "warp": "worsted",
             "weft": "worsted",
-            "ends": {
-                "runs": [
-                    { "dye": "red", "count": 72 },
-                    { "dye": "blue", "count": 16 },
-                    { "dye": "black", "count": 24 },
-                    { "dye": "yellow", "count": 8 },
-                    { "dye": "black", "count": 8 },
-                    { "dye": "white", "count": 8 },
-                    { "dye": "black", "count": 8 },
-                    { "dye": "green", "count": 32 },
-                    { "dye": "red", "count": 16 },
-                    { "dye": "black", "count": 8 },
-                    { "dye": "red", "count": 8 },
-                    { "dye": "white", "count": 4 }
-                ],
-                "mirrored": 1
-            },
-            "picks": {
-                "runs": [
-                    { "dye": "red", "count": 72 },
-                    { "dye": "blue", "count": 16 },
-                    { "dye": "black", "count": 24 },
-                    { "dye": "yellow", "count": 8 },
-                    { "dye": "black", "count": 8 },
-                    { "dye": "white", "count": 8 },
-                    { "dye": "black", "count": 8 },
-                    { "dye": "green", "count": 32 },
-                    { "dye": "red", "count": 16 },
-                    { "dye": "black", "count": 8 },
-                    { "dye": "red", "count": 8 },
-                    { "dye": "white", "count": 4 }
-                ],
-                "mirrored": 1
-            },
+            "ends": "royal_stewart",
+            "picks": "royal_stewart",
             "ground": "twill",
             "hairs": "wool",
             "dyes": [
@@ -296,45 +332,11 @@
             "seed": 1
         },
         "black_watch": {
-            "source": "Counts of the modern Black Watch sett, 300 threads, checked against a drawing of the same count on Commons. The two pivots, blue 24 and blue 4, are entered at half, as each meets its own copy",
+            "source": "The sett of material_yarn_order/black_watch in worsted",
             "warp": "worsted",
             "weft": "worsted",
-            "ends": {
-                "runs": [
-                    { "dye": "blue", "count": 12 },
-                    { "dye": "black", "count": 4 },
-                    { "dye": "blue", "count": 4 },
-                    { "dye": "black", "count": 4 },
-                    { "dye": "blue", "count": 4 },
-                    { "dye": "black", "count": 20 },
-                    { "dye": "green", "count": 24 },
-                    { "dye": "black", "count": 6 },
-                    { "dye": "green", "count": 24 },
-                    { "dye": "black", "count": 20 },
-                    { "dye": "blue", "count": 22 },
-                    { "dye": "black", "count": 4 },
-                    { "dye": "blue", "count": 2 }
-                ],
-                "mirrored": 1
-            },
-            "picks": {
-                "runs": [
-                    { "dye": "blue", "count": 12 },
-                    { "dye": "black", "count": 4 },
-                    { "dye": "blue", "count": 4 },
-                    { "dye": "black", "count": 4 },
-                    { "dye": "blue", "count": 4 },
-                    { "dye": "black", "count": 20 },
-                    { "dye": "green", "count": 24 },
-                    { "dye": "black", "count": 6 },
-                    { "dye": "green", "count": 24 },
-                    { "dye": "black", "count": 20 },
-                    { "dye": "blue", "count": 22 },
-                    { "dye": "black", "count": 4 },
-                    { "dye": "blue", "count": 2 }
-                ],
-                "mirrored": 1
-            },
+            "ends": "black_watch",
+            "picks": "black_watch",
             "ground": "twill",
             "hairs": "wool",
             "dyes": [
@@ -356,35 +358,7 @@
             "weft": { "yarn": { "base": "filament_silk", "color": [0.34, 0.005, 0.02], "diameter": 0.00022 }, "pitch": 0.000279, "crimp": 0.75, "compression": 0.4, "bloom": 0.2 },
             "ground": "satin",
             "pattern": "sateen",
-            "figure": {
-                "field": {
-                    "stage": "field_shape",
-                    "figures": [
-                        { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.045, 0.0], "[1]": [0.0, 0.06], "[2]": [0.0, 0.0] } }, "second": [2.0, 1.0, 11.0, 0.0] } },
-                        { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.005273, -0.0] } }, "first": [0.002953, 0.003187, 2.0, 0.0] } },
-                        { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.003234, -0.006] } }, "first": [0.003516, 0.003375, 2.0, 0.0] } },
-                        { "base": "joined" },
-                        { "base": "petal", "shape": { "first": [0.021094, 0.0, 0.014414, 0.009375], "second": [0.00123, 0.00123, 0.0, 0.0] } },
-                        { "base": "joined" },
-                        { "base": "petal", "shape": { "first": [0.014414, 0.009375, 0.009844, 0.016875], "second": [0.00123, 0.00123, 0.0, 0.0] } },
-                        { "base": "joined" },
-                        { "base": "petal", "shape": { "first": [0.009844, 0.016875, 0.005625, 0.024375], "second": [0.00123, 0.00123, 0.0, 0.0] } },
-                        { "base": "joined" },
-                        { "base": "petal", "shape": { "first": [0.005625, 0.024375, 0.001055, 0.029531], "second": [0.00123, 0.00123, 0.0, 0.0] } },
-                        { "base": "joined" },
-                        { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.045, 0.0], "[1]": [0.0, 0.06], "[2]": [0.0225, 0.03] } }, "second": [2.0, 1.0, 8.0, 0.0] } },
-                        { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.004922, -0.009375] } }, "first": [0.003656, 0.003187, 2.0, 0.0] } },
-                        { "base": "joined" },
-                        { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.005977, -0.002812] } }, "first": [0.003938, 0.003187, 2.0, 0.0] } },
-                        { "base": "joined" },
-                        { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.0, -0.003281] } }, "first": [0.002109, 0.003281, 2.0, 0.0] } },
-                        { "base": "joined" },
-                        { "base": "petal", "shape": { "first": [0.000703, 0.015469, 0.001055, 0.010312], "second": [0.001148, 0.001641, 0.0, 0.0] } },
-                        { "base": "joined" }
-                    ],
-                    "depth": 2
-                }
-            },
+            "figure": { "field": { "stage": "field_shape", "base": "palmette" } },
             "rise": 0.06,
             "seed": 1
         },
@@ -402,35 +376,7 @@
             },
             "ground": { "base": "squared", "columns": 8, "squares": ["x.x.x.x.", ".xxxxxxx", ".x.x.x.x", "xxx.xxxx", "xxxxxx.x", "x.xxxxxx", "xxxx.xxx", "xxxxxxx.", "xx.xxxxx", "xxxxx.xx"], "threading": [1, 2, 3, 4, 5, 6, 7, 8], "treadling": [1, 2, 3, 4, 1, 5, 3, 6, 1, 7, 3, 8, 1, 9, 3, 10] },
             "pattern": { "base": "squared", "columns": 8, "squares": ["x.x.x.x.", "x.......", ".x.x.x.x", "...x....", "......x.", ".x......", "....x...", ".......x", "..x.....", ".....x.."], "threading": [1, 2, 3, 4, 5, 6, 7, 8], "treadling": [1, 2, 3, 4, 1, 5, 3, 6, 1, 7, 3, 8, 1, 9, 3, 10] },
-            "figure": {
-                "field": {
-                    "stage": "field_shape",
-                    "figures": [
-                        { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.05, 0.0], "[1]": [0.0, 0.066], "[2]": [0.0, 0.0] } }, "second": [2.0, 1.0, 11.0, 0.0] } },
-                        { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.005859, -0.0] } }, "first": [0.003281, 0.003506, 2.0, 0.0] } },
-                        { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.003594, -0.0066] } }, "first": [0.003906, 0.003713, 2.0, 0.0] } },
-                        { "base": "joined" },
-                        { "base": "petal", "shape": { "first": [0.023438, 0.0, 0.016016, 0.010313], "second": [0.001359, 0.001359, 0.0, 0.0] } },
-                        { "base": "joined" },
-                        { "base": "petal", "shape": { "first": [0.016016, 0.010313, 0.010938, 0.018563], "second": [0.001359, 0.001359, 0.0, 0.0] } },
-                        { "base": "joined" },
-                        { "base": "petal", "shape": { "first": [0.010938, 0.018563, 0.00625, 0.026813], "second": [0.001359, 0.001359, 0.0, 0.0] } },
-                        { "base": "joined" },
-                        { "base": "petal", "shape": { "first": [0.00625, 0.026813, 0.001172, 0.032484], "second": [0.001359, 0.001359, 0.0, 0.0] } },
-                        { "base": "joined" },
-                        { "base": "tiled", "shape": { "frame": { "rows": { "[0]": [0.05, 0.0], "[1]": [0.0, 0.066], "[2]": [0.025, 0.033] } }, "second": [2.0, 1.0, 8.0, 0.0] } },
-                        { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.005469, -0.010313] } }, "first": [0.004063, 0.003506, 2.0, 0.0] } },
-                        { "base": "joined" },
-                        { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.006641, -0.003094] } }, "first": [0.004375, 0.003506, 2.0, 0.0] } },
-                        { "base": "joined" },
-                        { "base": "oval", "shape": { "frame": { "rows": { "[2]": [-0.0, -0.003609] } }, "first": [0.002344, 0.003609, 2.0, 0.0] } },
-                        { "base": "joined" },
-                        { "base": "petal", "shape": { "first": [0.000781, 0.017016, 0.001172, 0.011344], "second": [0.001269, 0.001813, 0.0, 0.0] } },
-                        { "base": "joined" }
-                    ],
-                    "depth": 2
-                }
-            },
+            "figure": { "field": { "stage": "field_shape", "base": "palmette" } },
             "dyes": [
                 { "name": "gold", "color": [0.62, 0.4, 0.1] },
                 { "name": "bronze", "color": [0.28, 0.15, 0.06] },
@@ -491,11 +437,11 @@
         "double_cloth": {
             "source": "Two plain cloths that change places, 34 ends of 17 tex and 69 picks of 14 tex a cm, both in two plies: sample 3c of Badrov and others, Polymers 14, 4561, Table 3. Colors and the size of the squares are authored",
             "synonyms": ["interchanging double weave", "pocket cloth"],
-            "warp": { "yarn": { "base": "cable_cotton", "looseness": 0.3, "color": [0.02, 0.032, 0.075], "diameter": 0.000223, "ply_twist": -660.0, "twist": 840.0 }, "pitch": 0.000294, "crimp": 0.5, "compression": 0.35, "bloom": 0.5 },
-            "weft": { "yarn": { "base": "cable_cotton", "looseness": 0.3, "color": [0.02, 0.032, 0.075], "diameter": 0.000203, "ply_twist": -660.0, "twist": 840.0 }, "pitch": 0.000145, "crimp": 0.5, "compression": 0.35, "bloom": 0.5 },
+            "warp": "double_cloth_warp",
+            "weft": "double_cloth_weft",
             "creel": [
-                { "name": "back_warp", "yarn": { "base": "cable_cotton", "looseness": 0.3, "color": [0.55, 0.47, 0.35], "diameter": 0.000223, "ply_twist": -660.0, "twist": 840.0 }, "pitch": 0.000294, "crimp": 0.5, "compression": 0.35, "bloom": 0.5, "layer": 1 },
-                { "name": "back_weft", "yarn": { "base": "cable_cotton", "looseness": 0.3, "color": [0.55, 0.47, 0.35], "diameter": 0.000203, "ply_twist": -660.0, "twist": 840.0 }, "pitch": 0.000145, "crimp": 0.5, "compression": 0.35, "bloom": 0.5, "layer": 1 }
+                { "name": "back_warp", "base": "double_cloth_warp", "yarn": { "color": [0.55, 0.47, 0.35] }, "layer": 1 },
+                { "name": "back_weft", "base": "double_cloth_weft", "yarn": { "color": [0.55, 0.47, 0.35] }, "layer": 1 }
             ],
             "ends": { "runs": [{ "count": 1 }, { "yarn": "back_warp", "count": 1 }] },
             "picks": { "runs": [{ "count": 1 }, { "yarn": "back_weft", "count": 1 }] },
@@ -524,6 +470,17 @@
             "distortion": 0.00022,
             "distortion_reach": [0.012, 0.0028],
             "seed": 1
+        },
+        "darning": {
+            "source": "Plain weave run in by needle over a hole, warp first. Its wool, spacing and unevenness are estimates",
+            "synonyms": ["stocking darn", "web darn"],
+            "warp": "darning_wool",
+            "weft": { "base": "darning_wool", "pitch": 0.00085 },
+            "ground": "plain",
+            "hairs": "wool",
+            "distortion": 0.0002,
+            "distortion_reach": [0.006, 0.003],
+            "seed": 4
         }
     }
 }

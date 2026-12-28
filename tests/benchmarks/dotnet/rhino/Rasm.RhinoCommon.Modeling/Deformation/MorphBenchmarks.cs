@@ -32,7 +32,7 @@ public class MorphBenchmarks {
             select (Guide: guide, Rail: rail), (path, cancellation) => {
                 Random random = new(325);
                 Seq<Point3d> points = toSeq(Enumerable.Range(0, Points)).Map(index => new Point3d(Length * (index + 0.5d) / Points, Offset(index), Offset(index))).Strict();
-                _flow = new Morph.Along(path.Guide, path.Rail, new Spacing.Count(Stations)).Points(ModelGrid.Model, points);
+                _flow = new Morph.Along(path.Guide, path.Rail, new Spacing.Count(Stations)).With(ModelGrid.Model, prepared => prepared.Points(points));
                 ulong expected = Digest(RhinoBenchHost.Run(_flow, cancellation), path.Rail, points);
                 _verify = _flow.Bind(moved => IO.lift(() => DigestValidator.RequireEqual(nameof(Along), expected, Digest(moved, path.Rail, points))));
 

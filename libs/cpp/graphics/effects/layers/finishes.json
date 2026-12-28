@@ -1,0 +1,12 @@
+{
+    "effect_foil_relief": {
+        "flat": { "grain": 1.0 },
+        "etched": { "lines": [36.0, 36.0], "waves": 0.25, "grain": 1.0 },
+        "liquid": { "clouds": 0.35, "grain": 9.0 },
+        "cracked_ice": { "facets": 1.0, "grain": 7.5 },
+        "spiral": { "arms": 3.0, "winding": 3.0, "core": 0.015, "fading": 3.0, "waves": 0.3, "grain": 1.0 },
+        "rings": { "arms": -2.0, "circles": 20.0, "waves": 0.3, "grain": 1.0 },
+        "lattice": { "grain": 1.0, "tiles": [24.0, 40.0], "tiled": 0.6 },
+        "sunburst": { "arms": 24.0, "core": 0.1, "waves": 0.44, "grain": 1.0 }
+    }
+}

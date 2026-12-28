@@ -19,8 +19,8 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/materials/answers.hpp"
 #include "graphics/materials/interface.h"
+#include "graphics/materials/limits/answers.hpp"
 #include "graphics/materials/limits/stages.hpp"
 #include "graphics/scheduling/pace.h"
 
@@ -28,6 +28,7 @@ namespace {
 
 using material::Answer;
 using material::answered;
+using material::design_of;
 using material::finished;
 using material::library;
 using material::made_by;
@@ -169,14 +170,13 @@ auto look_of(const material_stage& stage, const material_preset& preset) -> Subj
     const auto stages = listed<material_library_stages_read, material_stage>();
     const auto& ground =
         *std::ranges::find_if(stages, [](const material_stage& held) static { return held.role == material_role_substance && held.preset_count > 0U && held.presets->field_count == 0U; });
-    const bool joins = stage.role == material_role_join;
-    std::vector nodes(joins ? 3U : 1U, *ground.presets->node);
-    nodes.back() = *preset.node;
-    nodes.back().before = joins ? 1U : 0U;
-    nodes.back().second = joins ? 2U : 0U;
-    const material_graph graph{.nodes = nodes.data(), .count = nodes.size(), .fields = preset.fields, .field_count = preset.field_count};
+    const auto laid = [](const material_stage& held, const material_preset& look, std::string_view input) static {
+        return std::format(R"({{"stage": "{}", "base": "{}"{}}})", held.name, look.name, input);
+    };
+    const auto below = laid(ground, *ground.presets, {});
+    const auto steps = stage.role == material_role_join ? std::format("{}, {}", below, laid(stage, preset, std::format(R"(, "with": {})", below))) : laid(stage, preset, {});
     CAPTURE(stage.name, preset.name);
-    auto design = made_by<material_design, material_design_destroy>([&](material_design** made, const material_error** error) { return material_design_create(&library(), &graph, made, error); });
+    auto design = design_of(std::format(R"({{"formed": [{}]}})", steps));
     const auto& read = *material_design_graph_read(design.get());
     return subject_of(preset.name, std::move(design), span_of(read.nodes, read.count).back());
 }
@@ -186,8 +186,7 @@ auto looks(const material_stage& stage) -> std::vector<Subject> {
 }
 
 auto laid_in(const material_stage& stage, const material_chain& chain) -> std::optional<Subject> {
-    auto design = made_by<material_design, material_design_destroy>(
-        [&](material_design** made, const material_error** error) { return material_design_read(&library(), chain.text, std::string_view{chain.text}.size(), made, error); });
+    auto design = design_of(chain.text);
     const auto& graph = *material_design_graph_read(design.get());
     const auto nodes = span_of(graph.nodes, graph.count);
     const auto node = std::ranges::find(nodes, std::string_view{stage.name}, [](const material_node& held) static { return std::string_view{held.stage}; });

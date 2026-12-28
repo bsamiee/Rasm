@@ -73,7 +73,7 @@ inline auto material_scaled_skin::operator()(const Surface_state held) const -> 
         const Skin_place skin = anatomy.mapped(held.stock, branch(seed, 0U));
         const Row_element member = scales.rows.nearest(skin, scales.corner, scales.overlap, branch(seed, 1U), [&](const float2 center, const float own) {
             const float2 away = safe_div(center - float2(anatomy.nape, 0.0F), float2(scales.crown), float2(INFINITY));
-            return metal::exp2(scales.spread * triangular_quantile(own) * M_LOG2E_F * metal::sqrt(6.0F) + scales.pearl * metal::exp(-metal::length_squared(away)));
+            return metal::exp2(scales.spread * triangular_draw(own) * M_LOG2E_F + scales.pearl * metal::exp(-metal::length_squared(away)));
         });
         const Dual<2> pixel = skin.pixel;
         const float2 half_extent = member.half_extent;

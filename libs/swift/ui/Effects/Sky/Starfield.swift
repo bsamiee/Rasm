@@ -96,40 +96,36 @@ internal import simd
     }
 
     private func record(in frame: EffectFrame, colors: Int) -> effect_star_field {
-        func finite(_ value: Double) -> Float { Float(value).isFinite ? Float(value) : 0 }
-        func bounded(_ value: Double, _ range: ClosedRange<Float> = 0...Float.greatestFiniteMagnitude) -> Float { min(max(finite(value), range.lowerBound), range.upperBound) }
-        let time = frame.context.time.isFinite ? frame.context.time : 0
-        let exposure = Double(bounded(shutter))
-        func drifted(_ seconds: Double) -> SIMD2<Float> { SIMD2(finite(Double(drift.x) * seconds), finite(Double(drift.y) * seconds)) }
+        let time = frame.context.time
+        let exposure = max(0, shutter)
+        func drifted(_ seconds: Double) -> SIMD2<Float> { SIMD2(Float(Double(drift.x) * seconds), Float(Double(drift.y) * seconds)) }
         var field = effect_star_field()
-        field.stars = placement(in: frame.bounds.size).record(at: time, travel: drifted(time), zoom: flight.isFinite && flight != 0 ? flight * time : nil, stream: Self.stream)
-        field.stars.variation = pointwiseMax(field.stars.variation, SIMD2(abs(finite(radiusVariationStops)), abs(finite(brightnessVariationStops))))
-        field.stars.separation = positionJitter.map { jitter in (1 - bounded(jitter, 0...1)) * field.stars.spacing } ?? field.stars.separation
+        field.stars = placement(in: frame.bounds.size).record(at: time, travel: drifted(time), zoom: flight == 0 ? nil : flight * time, stream: Self.stream)
+        field.stars.variation = pointwiseMax(field.stars.variation, SIMD2(Float(radiusVariationStops), Float(brightnessVariationStops)))
+        field.stars.separation = positionJitter.map { jitter in (1 - Float(min(max(jitter, 0), 1))) * field.stars.spacing } ?? field.stars.separation
         field.clusters = clusters?.record(in: frame.bounds.size, at: time) ?? field.clusters
         field.cluster = clusters?.shape ?? field.cluster
-        (field.spread.halo, field.spread.halo_radius, field.spread.halo_falloff) = (bounded(halo, 0...1), bounded(haloRadius), bounded(haloFalloff, 1.01...8))
-        (field.spread.spikes, field.spread.spike_length) = (bounded(spikes, 0...(1 - field.spread.halo)), bounded(rayLength))
-        (field.spread.spike_width, field.spread.spike_count) = (bounded(rayWidth, .ulpOfOne...Float.greatestFiniteMagnitude), Float(min(max(0, points), Int(effect_star_most_spikes))))
-        (field.spread.spike_angle, field.spread.floor) = (finite(rotation.radians.remainder(dividingBy: 2 * .pi)), bounded(floor, .leastNormalMagnitude...Float.greatestFiniteMagnitude))
-        (field.streak, field.flight, field.shutter, field.crowding) = (drifted(exposure), finite(flight * exposure), Float(exposure), bounded(crowding))
-        field.zenith = .init(x: 0, y: finite(view.radians), z: finite(zenith.radians))
-        field.extinction = .init(x: bounded(Double(airOpacity.x)), y: bounded(Double(airOpacity.y)), z: bounded(Double(airOpacity.z)))
-        (field.twinkle, field.twinkle_rate, field.twinkle_color) = (abs(finite(twinkle)), abs(finite(twinklesPerSecond)), bounded(twinkleColor, 0...1))
-        (field.colors, field.gas_colors, field.gas) = (UInt32(colors - 1), 1, nebula.map { stops in finite(exp2(stops)) } ?? 0)
-        (field.dust, field.dimming) = (bounded(dust), bounded(dimming, 0...1))
-        field.reddening = .init(x: bounded(Double(extinction.x)), y: bounded(Double(extinction.y)), z: bounded(Double(extinction.z)))
+        (field.spread.halo, field.spread.halo_radius, field.spread.halo_falloff) = (Float(halo), Float(haloRadius), Float(haloFalloff))
+        (field.spread.spikes, field.spread.spike_length) = (Float(min(spikes, 1 - halo)), Float(rayLength))
+        (field.spread.spike_width, field.spread.spike_count) = (Float(rayWidth), Float(points))
+        (field.spread.spike_angle, field.spread.floor) = (Float(rotation.radians.remainder(dividingBy: 2 * .pi)), Float(floor))
+        (field.streak, field.flight, field.shutter, field.crowding) = (drifted(exposure), Float(flight * exposure), Float(shutter), Float(crowding))
+        (field.zenith, field.extinction, field.reddening) = (.init(x: 0, y: Float(view.radians), z: Float(zenith.radians)), .init(airOpacity), .init(extinction))
+        (field.twinkle, field.twinkle_rate, field.twinkle_color) = (Float(twinkle), Float(twinklesPerSecond), Float(twinkleColor))
+        (field.colors, field.gas_colors, field.gas) = (UInt32(colors - 1), 1, nebula.map { stops in Float(exp2(stops)) } ?? 0)
+        (field.dust, field.dimming) = (Float(dust), Float(dimming))
         return field
     }
 
     private func members(of field: effect_star_field, in frame: EffectFrame) -> [FieldMember<effect_star_field>] {
         let side = Float(min(frame.bounds.width, frame.bounds.height))
         func clouds(_ use: UInt32) -> Field {
-            let wavelength = Float(max(cloudSize.isFinite ? cloudSize : 0, 0.001)) * side
+            let wavelength = Float(max(cloudSize, 0.001)) * side
             var noise = field_noise()
             noise.place = field_placement(basis: .site, origin: .init(x: Float(frame.bounds.width) / 2, y: Float(frame.bounds.height) / 2, z: 0), turn: .init())
             noise.wavelength = .init(x: wavelength, y: wavelength, z: 0)
             (noise.basis, noise.seed) = (.perlin, field.stars.seed.use(use).hashed)
-            noise.octaves = metal_octaves_parameters(detail: Float(max(cloudOctaves.isFinite ? cloudOctaves : 1, 1) - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
+            noise.octaves = metal_octaves_parameters(detail: Float(cloudOctaves - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
             return Field(noise)
         }
         func gathered(_ clouds: Field, over range: ClosedRange<Float>, following alignment: Double, power: Double = 1) -> Following {
@@ -150,7 +146,8 @@ internal import simd
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let colors = colors(in: frame.context)
         let field = record(in: frame, colors: colors.count)
-        return EffectDraw(field, members: members(of: field, in: frame), colors: colors, reach: .zero, dithers: true)
+        return EffectDraw(
+            field, members: members(of: field, in: frame), colors: colors, reach: .zero, dithers: true, refusal: frame.refusal(of: field, by: effect_star_field_fits))
     }
 
     private func placement(in size: CGSize) -> Scatter {

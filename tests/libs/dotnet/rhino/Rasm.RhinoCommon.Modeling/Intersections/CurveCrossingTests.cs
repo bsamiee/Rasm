@@ -1,5 +1,7 @@
+using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Intersections;
+using Rhino;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Intersections;
@@ -8,21 +10,22 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Intersections;
 
 public sealed class CurveCrossingTests {
     [Fact]
-    public async Task BoxCrossingKeepsEachPointPairedWithItsCurveParameter() {
-        using Brep box = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep();
-        using LineCurve through = new(new Point3d(-8, 2, 1), new Point3d(16, 2, 1)) { Domain = new Interval(-7, 5) };
-        CurveEvents crossed = await RhinoHost.RunAsync(new CurveCrossing(box).Run(ModelGrid.Model, through));
-        Assert.All(crossed.Events, static hit => Assert.False(hit.Overlaps));
-        Assert.Collection(crossed.Events.OrderBy(static hit => hit.Domain.T0),
-            static entry => {
-                Assert.Equal(-3d, entry.Domain.T0, ModelGrid.Model.Absolute);
-                RhinoHost.PointsClose(new Point3d(0, 2, 1), entry.OnCurve.Start, ModelGrid.Model.Absolute);
-            },
-            static exit => {
-                Assert.Equal(1d, exit.Domain.T0, ModelGrid.Model.Absolute);
-                RhinoHost.PointsClose(new Point3d(8, 2, 1), exit.OnCurve.Start, ModelGrid.Model.Absolute);
-            });
-    }
+    public Task BoxCrossingKeepsEachPointPairedWithItsCurveParameter()
+        => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (x, y, z) => {
+            using Brep box = Assert.IsType<Brep>(new BoundingBox(0, 0, 0, x, y, z).ToBrep());
+            using LineCurve through = new(new Point3d(-x, y / 3d, z / 4d), new Point3d(2d * x, y / 3d, z / 4d)) { Domain = new Interval(-7, 5) };
+            CurveEvents crossed = await RhinoHost.RunAsync(new CurveCrossing(box).Run(ModelGrid.Model, through));
+            Assert.All(crossed.Events, static hit => Assert.False(hit.Overlaps));
+            Assert.Collection(crossed.Events.OrderBy(static hit => hit.Domain.T0),
+                entry => {
+                    Assert.Equal(-3d, entry.Domain.T0, 4d * ModelGrid.Model.Absolute / x);
+                    RhinoHost.PointsClose(new Point3d(0, y / 3d, z / 4d), entry.OnCurve.Start, ModelGrid.Model.Absolute);
+                },
+                exit => {
+                    Assert.Equal(1d, exit.Domain.T0, 4d * ModelGrid.Model.Absolute / x);
+                    RhinoHost.PointsClose(new Point3d(x, y / 3d, z / 4d), exit.OnCurve.Start, ModelGrid.Model.Absolute);
+                });
+        });
 
     [Fact]
     public async Task AnOverlapKeepsBothParameterDomainsAndIsNearestOnlyInsideItsSpan() {
@@ -31,7 +34,7 @@ public sealed class CurveCrossingTests {
         CurveEvents events = await RhinoHost.RunAsync(new CurveCrossing(second).Run(ModelGrid.Model, first));
         Point3d query = new(5, 1, 0);
         _ = Expect.FailedReason(events.Nearest(first, query, Some(new Interval(7, 10))), RhinoReason.Missing);
-        _ = Expect.FailedReason(events.Nearest(first, new Point3d(double.NaN, 1, 0)), RhinoReason.Invalid);
+        Assert.All(Seq(double.NaN, double.PositiveInfinity, RhinoMath.UnsetValue), x => Expect.FailedReason(events.Nearest(first, new Point3d(x, 1, 0)), RhinoReason.Invalid));
         CurveEvent span = events.Nearest(first, query, Some(new Interval(16, 18))).ThrowIfFail().Event;
         Interval other = Assert.IsType<Interval>(Assert.Single(span.Other.ToSeq()).Value);
         Assert.Equal(11d, span.Domain.T0, ModelGrid.Model.Absolute);

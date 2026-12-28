@@ -40,7 +40,7 @@ targets.wheel.sources      = { "." = "rasm/visual_effects" }
 configuration = "xcode"
 exports       = ["chart_", "effect_", "field_", "graphics_", "imaging_", "reconstruction_", "scheduling_", "shading_", "vector_", "viewport_"]
 headers       = ["graphics/charts:graphics/effects:graphics/imaging:graphics/reconstruction:graphics/scheduling:graphics/session:graphics/shading:graphics/vector:graphics/viewport"]
-platform      = "darwin-arm64"
+platforms     = ["darwin-arm64"]
 projects      = ["rasm-graphics"]
 
 [tool.uv]

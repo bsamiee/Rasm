@@ -4,23 +4,19 @@
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "marks.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 #endif
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum { material_spot_sizes = 6 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -45,29 +41,6 @@ struct Matrix_face {
     Dual<2> clearance MEANING("Meters to a strip or a wall the bodies set in it stop at") = FLT_MAX;
 };
 #endif
-
-typedef struct ROLE(finish, 0.05F) SUBJECT(pattern) material_spots {
-    packed_float3 color COLOR("Color of the palest spot, linear Rec.709");
-    packed_float3 dark COLOR("Color of the darkest spot, linear Rec.709");
-    float metalness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a spot that reflects as metal in the color of the palest");
-    float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground a spot hides, 0 leaving its relief alone");
-    float opening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the solid ground a spot opens to liquids, a pit as deep as it goes");
-    float size PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Diameter of the largest spot across the way it ran") USUAL(0.0003F, 0.006F);
-    float share PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Area all of them take") USUAL(0.0F, 0.6F);
-    float relief PARAMETER(parameter_unit_one, -2.0F, 2.0F, "Rise of a spot over its radius, a pit below 0") USUAL(-0.6F, 0.6F);
-    float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the outline over the radius") USUAL(0.0F, 0.3F);
-    float grading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius over which a spot fades out");
-    float running PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Further length of a spot over its width where the melt ran");
-    float fall PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the melt ran in");
-    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Thickness of film a spot needs before it forms, 0 for none");
-    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of a spot");
-    uint32_t halvings PARAMETER(parameter_unit_one, 0, material_spot_sizes, "Halvings from the largest spot to the smallest, each size taking an equal share");
-    uint32_t seed SEED("Draw of the spots");
-#ifdef __METAL_VERSION__
-    auto settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude = 1.0F) const -> Surface_state;
-#endif
-    STAGE
-} material_spots;
 
 typedef struct SUBJECT(relief) material_skin {
     packed_float3 tint TINT("Its color over that of the matter, black where it keeps that color");
@@ -108,72 +81,6 @@ typedef struct ROLE(substance, 0.1F) SUBJECT(form) material_matrix {
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-MEANING("Opened to liquids over a share of the solid face, by pits as deep as the mean over the texel says") [[gnu::always_inline]] static inline auto hollowed(
-    const Surface_state held, const Dual<2> share, const Dual<2> sunk) -> Surface_state {
-    const Dual<2> pores = mix(held.pores, 1.0F, share);
-    return held.with<&Surface_state::pores, &Surface_state::pore_depth>(pores, safe_div(held.pore_depth * held.pores * (1.0F - share) + sunk, pores));
-}
-
-// --- [SPOTS]
-
-[[gnu::always_inline]] inline auto material_spots::settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude) const -> Surface_state {
-    constexpr float least = 0.5F;
-    constexpr float outline = 0.74F;
-    constexpr float widest = 2.0F;
-
-    struct Spot_sample {
-        Dual<2> cover;
-        float tone = 0.0F;
-        Dual<2> rise;
-    };
-
-    const float2 down = bearing(fall);
-    const auto run = [&](const float3 step) { return float3(metal::dot(step.xy, down) / (1.0F + running), wedge(down, step.xy), step.z); };
-    const Surface_location at = metal::float3x3(run(float3(1.0F, 0.0F, 0.0F)), run(float3(0.0F, 1.0F, 0.0F)), run(float3(0.0F, 0.0F, 1.0F))) * held.stock;
-    const auto formed = [&] {
-        const Dual<2> reach = saturate((held.coat - held.height) * (2.0F / depth) - 1.0F);
-        return reach * (reach * (3.0F - 2.0F * reach));
-    };
-    const Dual<2> retained = depth > 0.0F ? kept * formed() : kept;
-    const auto scattered = [&] {
-        const float stray = metal::min(widest * raggedness, 1.0F - 0.5F * grading);
-        const Dual<2> ragged = raggedness > 0.0F ? max(rough(at, size, outline, branch(seed, 1U)) * raggedness, -stray) : Dual<2>();
-        const auto painted = [&](const Spot_sample before, const Boolean_element<2> spot) {
-            const Dual<2> distance = length(spot.local) + ragged;
-            const Dual<2> cover = shape_coverage((distance - 1.0F) * spot.radius, grading * spot.radius);
-            const Dual<2> crown = max(1.0F - squared(distance), 0.0F) * (relief * spot.radius);
-            const bool higher = metal::abs(crown.value) > metal::abs(before.rise.value);
-            return Spot_sample{max(before.cover, cover), cover.value > before.cover.value ? cover.value * spot.draw.y : before.tone, higher ? crown : before.rise};
-        };
-        const auto joined = [&](const Spot_sample before, const Spot_sample drawn, const Boolean_level level) {
-            const Dual<2> lost = level.covered();
-            const Dual<2> open = 1.0F - before.cover;
-            return Spot_sample{
-                before.cover + open * (lost + level.seen * drawn.cover),
-                before.tone + open.value * (0.5F * lost.value + level.seen * drawn.tone),
-                before.rise + drawn.rise * level.seen + level.bowls(relief)
-            };
-        };
-        const Boolean_model law{.share = -log1p(-share), .size = size, .least = least, .levels = metal::min(halvings, uint(material_spot_sizes)) + 1U, .stray = stray + 0.5F * grading};
-        return boolean_fold<2>(law, at, seed, Spot_sample{}, painted, joined);
-    };
-    const auto spotted = [&] {
-        const Spot_sample found = scattered();
-        const Dual<2> area = found.cover * retained;
-        const Dual<2> rise = found.rise * retained * amplitude;
-        const float hidden = area.value * opacity;
-        const float3 tint = metal::mix(float3(dark), float3(color), safe_div(found.tone, found.cover.value));
-        const auto spot = with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(
-            held.surface, float4(tint, 1.0F), float4(tint, metalness), float3(1.0F), roughness);
-        return hollowed(held, area * opening, max(-rise, 0.0F) * opening).with<&Surface_state::surface>(hidden > 0.0F ? phase_mixed(held.surface, spot, hidden) : held.surface).raised(rise);
-    };
-    return share * size * retained.value > 0.0F ? spotted() : held;
-}
-
-[[gnu::always_inline]] inline auto material_spots::operator()(const Surface_state held) const -> Surface_state { return settled(held, 1.0F); }
-
-// --- [MATRIX]
 
 inline auto material_matrix::crest() const -> float { return farthest_deviation * relief * (skin.thickness > 0.0F ? 1.0F - skin.leveling : 1.0F); }
 

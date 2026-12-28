@@ -33,7 +33,6 @@
 #include "overlay.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
-#include "rhino/callbacks.hpp"
 #include "rhino/document/documents.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.h"
@@ -334,7 +333,9 @@ public:
 
     auto excludes(const CRhinoViewport& viewport) const -> bool override { return settings_.has(rhino_conduit_flags_exclusive) && shows(viewport); }
 
-    auto participates(const CRhinoDisplayPipeline& pipeline) const -> bool override { return !settings_.has(rhino_conduit_flags_live_only) || pipeline.SelectionMap() || !output_pass(pipeline); }
+    auto participates(const CRhinoDisplayPipeline& pipeline) const -> bool override {
+        return !settings_.has(rhino_conduit_flags_live_only) || pipeline.SelectionMap() || !viewport::output_pass(pipeline);
+    }
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) -> bool override {
         const values::Protected_region region;
@@ -345,7 +346,7 @@ public:
             const auto viewless = [&] {
                 const auto* const document = pipeline.GeometrySource();
                 const bool same = settings_.document == CRhinoDoc::NullRuntimeSerialNumber || (document != nullptr && document->RuntimeSerialNumber() == settings_.document);
-                return output_pass(pipeline) && same && settings_.space == ON::active_space::no_space && (ConstantBinding() || IsBound(pipeline, true) || IsBound(pipeline.VP(), true));
+                return viewport::output_pass(pipeline) && same && settings_.space == ON::active_space::no_space && (ConstantBinding() || IsBound(pipeline, true) || IsBound(pipeline.VP(), true));
             };
             const auto active = held && participates(pipeline) && (port ? shows(*port) : viewless()) ? borrowed(m_pChannelAttrs) : std::nullopt;
             std::ranges::for_each(active, [&](CChannelAttributes& attrs) { return std::invoke(work, port, attrs); });
@@ -627,14 +628,14 @@ private:
             const auto shows = channel == CSupportChannels::SC_VIEWEXTENTS ? &Host::extends : &Host::shows;
             const bool exclusive = port && std::ranges::any_of(state.hosts.entries() | std::views::values, [&](const auto& host) { return host->excludes(*port); });
             const auto showing = [&](const Host& host) {
-                return port ? host.participates(pipeline) && (!exclusive || host.excludes(*port)) && std::invoke(shows, host, *port) : output_pass(pipeline) && host.outputs(pipeline);
+                return port ? host.participates(pipeline) && (!exclusive || host.excludes(*port)) && std::invoke(shows, host, *port) : viewport::output_pass(pipeline) && host.outputs(pipeline);
             };
             for_lists(state, showing, [&](List& list) { attrs.m_BoundingBox.Union(bounds_of(list, pipeline, now)); });
         });
     }
 
     static auto print(Scene& owner, CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> void {
-        const auto captured = borrowed(output_pass(pipeline) ? &owner : nullptr);
+        const auto captured = borrowed(viewport::output_pass(pipeline) ? &owner : nullptr);
         std::ranges::for_each(
             captured, [&](Scene& state) { for_lists(state, [&](const Host& host) { return host.outputs(pipeline); }, [&](List& list) { return draw(list, state, pipeline, {}, now); }); });
     }
@@ -928,7 +929,7 @@ auto read_presentation(const Scene& state, rhino_handle handle, std::uint32_t do
 
 auto release(Scene& state, rhino_handle handle) -> std::expected<void, values::Rhino_error> {
     const auto retire_and_redraw = [](const auto& retired) {
-        values::Protected_region::end(retired);
+        values::Protected_region::retire(retired);
         values::contain([&] {
             const values::Protected_region region;
             redraw(*retired);
@@ -944,7 +945,7 @@ auto release(Scene& state, rhino_handle handle) -> std::expected<void, values::R
                 const auto live = [&state](rhino_handle other) { return state.lists.find(other).has_value(); };
                 const auto serves = [&live](const std::shared_ptr<Host>& host) { return host->acts_alone() || std::ranges::any_of(host->lists(), live); };
                 const auto idle = [&](rhino_handle host) { return !state.hosts.copy(host).transform(serves).value_or(false); };
-                std::ranges::for_each(attached | std::views::filter(idle), [&state](rhino_handle host) { return state.hosts.take(host).transform(values::Protected_region::end); });
+                std::ranges::for_each(attached | std::views::filter(idle), [&state](rhino_handle host) { return state.hosts.take(host).transform(values::Protected_region::retire); });
                 retire_and_redraw(list);
             });
         });

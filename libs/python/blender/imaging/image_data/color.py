@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Annotated, Final, Literal
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, Ok
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -21,7 +21,7 @@ from rasm.rasters.color.authoring import ConfigBuild
 from rasm.rasters.color.colorimetry import WhitePoint
 from rasm.rasters.color.processors import called, color_space, WorkingSpace
 from rasm.rasters.color.viewing import DisplayView
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, present, Reason
 from rasm.records.fields import Name
 from rasm.records.files import atomic_write, copy_files, make_folder, remove_folder
 
@@ -206,7 +206,7 @@ def bundled_config() -> Outcome[Path]:
     override = (Path(root) for root in (os.environ.get("BLENDER_SYSTEM_DATAFILES", ""),) if root)
     roots = (Path(root) / "datafiles" for kind in ("LOCAL", "SYSTEM") if (root := bpy.utils.resource_path(kind)))
     files = (directory / _FOLDER / _FILE for directory in chain(override, roots))
-    return option.of_optional(next(filter(Path.is_file, files), None)).to_result_with(lambda: Fault.of(Reason.ABSENT, _FOLDER, member=_FILE))
+    return present(_FOLDER, _FILE, next(filter(Path.is_file, files), None))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

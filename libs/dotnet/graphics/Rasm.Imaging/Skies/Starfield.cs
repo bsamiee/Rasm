@@ -63,8 +63,6 @@ public sealed record StarInstrument(
     [Description("Distance from the middle of the spread to the first dark ring in texels, in light of 550 nanometers")]
     internal double Airy => 1.21967d * 550e-9d / Aperture.Meters.ToDouble() * Resolution / (2d * Field.Radians.ToDouble());
 
-    internal double Fringe => 2d * double.Sqrt((1d - Obstruction) / ((1d + Obstruction) * double.Pi * double.Pi * double.Pi));
-
     internal Fin<Unit> Valid => Fault.Unless(Edges is 0 or >= 3 && Resolution >= 16 && Vanes * VaneWidth.Meters < Aperture.Meters, ImagingReason.Range, (Edges, Resolution, Vanes, VaneWidth, Aperture));
 }
 
@@ -323,18 +321,4 @@ public sealed record Starfield : IEffect<Starfield> {
               select Some<EffectResult>(new EffectResult.Layer(context.Field(field).Converted(ColorEncoding.Linear(context.Working), context.Encoding)) {
                   AddsLight = true, Backdrop = SkyExposure is 0f ? None : Some(input.Exposed(SkyExposure)),
               });
-
-    [Description("Farthest the light of a level's brightest star shows from its place")]
-    public double Reach(PointScatter stars, int level, double pixel) {
-        double size = stars.Largest(level);
-        double light = double.Tau * size * size * stars.Brightest(level);
-        double width = double.Hypot(size, pixel);
-        double lit = Points * 0.5d * double.Pi * SpikeLength * double.Sqrt(double.Tau) * SpikeWidth * size;
-        double core = width * double.Sqrt(2d * double.Log(Above((1d - Halo - Spikes) / (double.Tau * width * width)))) + pixel;
-        double halo = HaloRadius * double.Sqrt(double.Pow(Above(Halo * (HaloFalloff - 1d) / (double.Pi * HaloRadius * HaloRadius)), 1d / HaloFalloff) - 1d);
-        double spike = lit > 0d ? SpikeLength * double.Sqrt(Above(Spikes / lit) - 1d) : 0d;
-        return Instrument.Map(held => double.Min(held.Field / View, held.Fringe * double.Sqrt(light / Floor)) + pixel).IfNone(double.Max(core, double.Max(halo, spike)));
-
-        double Above(double height) => double.Max(1d, light * height / Floor);
-    }
 }

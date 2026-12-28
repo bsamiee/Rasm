@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using CsCheck;
 using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -12,8 +13,6 @@ using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Modeling;
-using Rasm.RhinoCommon.Modeling.Deformation;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Components;
@@ -84,42 +83,50 @@ internal sealed class Dialed : IDefined<ObjectDefinition> {
     };
 }
 
+internal readonly union Extent(double, Point3d);
+
 internal sealed class Reach : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x29d37958, 0x15be, 0x44d8, 0xb4, 0x6b, 0x80, 0xac, 0x7b, 0x95, 0x20, 0x81),
-        static StretchReach (StretchReach extent) => extent switch {
+        static Extent (Extent extent) => extent switch {
             Point3d end => end.DistanceTo(Point3d.Origin),
             double distance => new Point3d(0, 0, distance),
         });
 }
 
-internal sealed class Girth : IDefined<ObjectDefinition> {
+internal sealed record Even(double Share);
+
+internal sealed record Beside(Curve Edge, double Reach = 0.5);
+
+internal readonly union Fade(Even, Beside);
+
+internal sealed class Fading : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
-        new(0x5d0c1b7e, 0x93a4, 0x4f62, 0x8e, 0x17, 0x2b, 0xc9, 0x40, 0xd6, 0x7f, 0x35),
-        static (GeometricPrimitive shape) => shape is Revolution { Primitive: TruncatedCone cone } turned
-            ? cone.Height * (cone.BottomRadius - cone.TopRadius) * turned.Angles.Length : 0d);
+        new(0x83f5c20e, 0x6a1b, 0x4d79, 0xb0, 0x3c, 0xe7, 0x14, 0x9f, 0x52, 0x8d, 0x26),
+        static (Fade fade) => fade switch {
+            Even { Share: var share } => share,
+            Beside { Reach: var reach } => reach,
+        });
+}
+
+internal closed record Swing {
+    public static Swing Level { get; } = new Plain(nameof(Level));
+
+    private sealed record Plain(string Name) : Swing { public override string ToString() => Name; }
+
+    internal sealed record Angle(double Radians) : Swing;
 }
 
 internal sealed class Bend : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0xb01725c7, 0x5072, 0x4b50, 0xa1, 0x23, 0xf0, 0x03, 0x2d, 0xf4, 0x23, 0xbb),
-        static (BendExtent extent) => extent is BendExtent.Angle angle ? 2d * angle.Radians : extent == BendExtent.Spine ? -1d : 1d);
+        static (Swing swing) => swing is Swing.Angle angle ? 2d * angle.Radians : -1d);
 }
 
 internal sealed class Reciprocal : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x4a3e3d36, 0x8b90, 0x42a3, 0xad, 0x8a, 0x3f, 0x49, 0x78, 0x61, 0xa1, 0xed),
         static (Seq<double> values) => values.Map(static value => Fault.Unless(value != 0, RhinoReason.Invalid, value).Map(_ => 1d / value)));
-}
-
-internal sealed class Rods : IDefined<ObjectDefinition> {
-    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
-        new(0x5b1d0a7e, 0x3c42, 0x4f0e, 0x9a, 0x61, 0x7d, 0x28, 0xe4, 0x13, 0x5c, 0x90),
-        static (Seq<double> lengths) => new Shapes<Curve>(
-            lengths.Filter(static length => length > 0d).Map(static Curve (length) => new LineCurve(Point3d.Origin, new Point3d(length, 0, 0))).Strict()) {
-            Refused = lengths.Map(static (length, at) => (Source: at, Length: length)).Filter(static row => row.Length <= 0d)
-                .Map<(Seq<int> At, Error Error)>(static row => (Seq(row.Source), Fault.Of(RhinoReason.OutOfRange, row.Length))).Strict(),
-        });
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -130,7 +137,7 @@ public sealed class PortTests {
     // --- [INPUTS]
 
     [Fact]
-    public Task ADelegateRestrictsItsInputsToTextEvenWhereItsMethodAcceptsAnyObject()
+    public Task ADelegateRestrictsBothInputsToTextEvenWhenItsMethodAcceptsAnyObject()
         => RhinoHost.RunAsync((
             from solved in DocumentSolutions.Solve<MatchingText>([Garden.TreeFromList(["A", "B"]), Garden.TreeFromList(["A", "b"])])
             from matches in IO.lift(solved.Output<bool>())
@@ -141,13 +148,14 @@ public sealed class PortTests {
             select unit).Bracket());
 
     [Fact]
-    public Task ARuleOnOneRecordsCountStopsOnlyItsIterationAndLeavesAnotherRecordsCountAlone()
+    public Task ARejectedFrameStopsOnlyItsIterationAndLeavesSignedGridCountsAlone()
         => RhinoHost.RunAsync((
             from solved in DocumentSolutions.Solve<Spacing>([Garden.TreeFromList([3, 0, 4]), Garden.TreeFromList([-2, 19, -7])])
             from gaps in IO.lift(solved.Output<int>())
             from observed in IO.lift(() => {
                 Assert.Equal([-5, -11], gaps.NonNullItems);
                 Assert.Contains(nameof(Frame), Assert.Single(Definition.Messages(solved.Report, MessageLevel.Error)).Text, StringComparison.Ordinal);
+                _ = Expect.FailedReason(solved.Report.Valid(), RhinoReason.Unfinished);
             })
             select unit).Bracket());
 
@@ -184,17 +192,21 @@ public sealed class PortTests {
             select unit).Bracket());
 
     [Fact]
-    public Task AUnitPinScalesAVolumeByTheCubeOfItsLengthUnit()
-        => RhinoHost.RunAsync((
-            from graph in Definition.With<Capacity>(Garden.TreeFromList([2_500_000d]))
-            let units = new Grasshopper2.Parameters.Standard.UnitSystemPin()
-            from pinned in graph.Document.Edit(("Measure", "Capacity"),
-                DocumentEdit.Place(units, PointF.Empty),
-                DocumentEdit.SetData(units, Garden.TreeFromList([new Grasshopper2.Parameters.Standard.UnitSystem(Rhino.UnitSystem.Millimeters)])),
-                DocumentEdit.Pin(units, graph.Component))
-            from litres in Definition.Solved<double>(graph)
-            from observed in IO.lift(() => Assert.Equal(2.5, Assert.Single(litres), precision: 9))
-            select unit).Bracket());
+    public Task AUnitPinScalesVolumeByTheCubeOfTheLengthConversion()
+        => Gen.Int[1, 1000].Select(Gen.OneOf(
+            (System: Rhino.UnitSystem.Millimeters, PerLitre: 1_000_000d),
+            (System: Rhino.UnitSystem.Centimeters, PerLitre: 1_000d))).SampleAsync(static async (litres, scale) => {
+                Seq<double> measured = await RhinoHost.RunAsync((
+                    from graph in Definition.With<Capacity>(Garden.TreeFromList([litres * scale.PerLitre]))
+                    let units = new Grasshopper2.Parameters.Standard.UnitSystemPin()
+                    from pinned in graph.Document.Edit(("Measure", "Capacity"),
+                        DocumentEdit.Place(units, PointF.Empty),
+                        DocumentEdit.SetData(units, Garden.TreeFromList([new Grasshopper2.Parameters.Standard.UnitSystem(scale.System)])),
+                        DocumentEdit.Pin(units, graph.Component))
+                    from solved in Definition.Solved<double>(graph)
+                    select solved).Bracket());
+                Assert.Equal(litres, Assert.Single(measured), precision: 9);
+            });
 
     [Fact]
     public Task AnAttachedPinSuppliesTheAllowanceUntilTheAttachmentIsUndone()
@@ -205,12 +217,14 @@ public sealed class PortTests {
             from attached in graph.Document.Edit(("Attach", nameof(Allowance)), DocumentEdit.Pin(Assert.IsType<IPin>(pin, exactMatch: false), graph.Component))
             from pinned in Definition.Solved<int>(graph)
             from undone in graph.Document.Undo()
-            from plain in Definition.Solved<int>(graph)
-            from observed in IO.lift(() => Assert.Equal((Seq(16), Seq(21)), (pinned, plain)))
+            from unpinned in Definition.Solved<int>(graph)
+            from redone in graph.Document.Redo()
+            from reattached in Definition.Solved<int>(graph)
+            from observed in IO.lift(() => Assert.Equal((Seq(16), Seq(21), Seq(16)), (pinned, unpinned, reattached)))
             select unit).Bracket());
 
     [Fact]
-    public Task ADigitInsertedInTheMiddleKeepsItsNeighborsBetweenBothLimitsUntilItIsUndone()
+    public Task InsertingAMiddleDigitPreservesItsNeighboursAndBothLimitsThroughUndoAndRedo()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Dialed>(Garden.TreeFromList([2]), Garden.TreeFromList([7]))
             let digits = graph.Component
@@ -220,25 +234,28 @@ public sealed class PortTests {
             from expanded in Definition.Solved<int>(graph)
             from undone in graph.Document.Undo()
             from original in Definition.Solved<int>(graph)
+            from redone in graph.Document.Redo()
+            from replayed in Definition.Solved<int>(graph)
             from observed in IO.lift(() => {
+                Assert.Equal([Access.Item, Access.Item, Access.Item], digits.Parameters.Inputs.Select(static input => Assert.IsType<IParameter<int>>(input, exactMatch: false).Access));
                 Assert.Equal((digits.InstanceId, Side.Input, 0), Expect.FailedReason(below, RhinoReason.Declined).Subject);
                 Assert.Equal((digits.InstanceId, Side.Input, 3), Expect.FailedReason(above, RhinoReason.Declined).Subject);
-                Assert.Equal((Seq(257), Seq(27)), (expanded, original));
+                Assert.Equal((Seq(257), Seq(27), Seq(257)), (expanded, original, replayed));
             })
             select unit).Bracket());
 
     // --- [CASES]
 
     [Fact]
-    public Task APointOnItsSocketOfAUnionAnswersOnTheSocketOfALengthAlone()
-        => RhinoHost.RunAsync((
-            from solved in DocumentSolutions.Solve<Reach>([Garden.ITreeEmpty(), Garden.TreeFromList([new Point3d(3, 4, 12)])])
-            from length in IO.lift(solved.Output<double>())
-            from observed in IO.lift(() => {
-                Assert.Equal(13d, Assert.Single(length.AllItems), precision: 12);
-                Assert.True(solved.Component.Parameters.Output(1).State.Data.Tree() is null or { ItemCount: 0 });
-            })
-            select unit).Bracket());
+    public Task APointPayloadProducesOnlyItsLengthOnTheOtherUnionPort()
+        => ModelGrid.Point.SampleAsync(static async point => {
+            double distance = await RhinoHost.RunAsync((
+                from solved in DocumentSolutions.Solve<Reach>([Garden.ITreeEmpty(), Garden.TreeFromList([point])])
+                from inspected in IO.lift(() => Assert.True(solved.Component.Parameters.Output(1).State.Data.Tree() is null or { ItemCount: 0 }))
+                from length in IO.lift(solved.Output<double>())
+                select Assert.Single(length.AllItems)).Bracket());
+            Assert.Equal(double.Sqrt(point.X * point.X + point.Y * point.Y + point.Z * point.Z), distance, tolerance: ModelGrid.Model.Absolute);
+        });
 
     [Fact]
     public Task SupplyingBothUnionAlternativesIsAnErrorInsteadOfChoosingTheFirst()
@@ -249,39 +266,41 @@ public sealed class PortTests {
             select unit).Bracket());
 
     [Fact]
-    public Task ARecordInsideARecordCaseIsBuiltFromASocketPerMemberAndTheRestKeepTheirDefaults()
-        => RhinoHost.RunAsync((
-            from graph in Definition.With<Girth>()
-            from filled in graph.Document.Edit(("Fill", "Cone"),
-                Filled(graph.Component, "Plane", Garden.TreeFromList([Plane.WorldXY])),
-                Filled(graph.Component, "Height", Garden.TreeFromList([4d])),
-                Filled(graph.Component, "BottomRadius", Garden.TreeFromList([3d])),
-                Filled(graph.Component, "TopRadius", Garden.TreeFromList([1d])))
-            from girths in Definition.Solved<double>(graph)
-            from observed in IO.lift(() => Assert.Equal([8d * double.Tau], girths))
-            select unit).Bracket());
-
-    [Fact]
-    public Task ChoosingACaseShowsItsSocketBeforeTheNextSolveAndOneUndoBringsTheFormerCaseBack()
+    public Task ChoosingACaseUpdatesVisibilityBeforeSolvingAndOneUndoRestoresThePriorAngle()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Bend>()
             let inputs = Assert.IsType<ModularComponent>(graph.Component, exactMatch: false).ModularInputs
             let chooser = Assert.Single(inputs.AllParameters.OfType<IParameter<int>>())
             let radians = Assert.Single(inputs.AllParameters.OfType<IParameter<double>>())
             let shown = fun(() => inputs.IsVisible(inputs.IndexOf(radians)))
-            from angled in graph.Document.Edit(("Choose", nameof(BendExtent.Angle)),
-                DocumentEdit.SetData(chooser, Garden.TreeFromList([chooser.Presets[nameof(BendExtent.Angle)].Value])),
+            from angled in graph.Document.Edit(("Choose", nameof(Swing.Angle)),
+                DocumentEdit.SetData(chooser, Garden.TreeFromList([chooser.Presets[nameof(Swing.Angle)].Value])),
                 DocumentEdit.SetData(radians, Garden.TreeFromList([0.25])))
             let first = shown()
             from angle in Definition.Solved<double>(graph)
-            from straightened in graph.Document.Edit(("Choose", nameof(BendExtent.Spine)),
-                DocumentEdit.SetData(chooser, Garden.TreeFromList([chooser.Presets[nameof(BendExtent.Spine)].Value])))
+            from straightened in graph.Document.Edit(("Choose", nameof(Swing.Level)),
+                DocumentEdit.SetData(chooser, Garden.TreeFromList([chooser.Presets[nameof(Swing.Level)].Value])))
             let second = shown()
             from spine in Definition.Solved<double>(graph)
             from undone in graph.Document.Undo()
             let third = shown()
             from again in Definition.Solved<double>(graph)
             from observed in IO.lift(() => Assert.Equal(((true, Seq(0.5)), (false, Seq(-1d)), (true, Seq(0.5))), ((first, angle), (second, spine), (third, again))))
+            select unit).Bracket());
+
+    [Fact]
+    public Task AnEmptySocketOfARecordCaseNamesTheDefaultThatAppliesOnceTheCaseIsSupplied()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<Fading>()
+            let inputs = toHashMap(toSeq(graph.Component.Parameters.Inputs).Map(static input => (Wire.Keyed(input).Label, input)))
+            from filled in graph.Document.Edit(("Fill", "Edge"), DocumentEdit.SetData(inputs["fade_Beside_Edge"],
+                Garden.TreeFromList<Curve>([new LineCurve(Point3d.Origin, new Point3d(1, 0, 0))])))
+            from faded in Definition.Solved<double>(graph)
+            from observed in IO.lift(() => {
+                Assert.Equal(0, inputs["fade_Beside_Reach"].PersistentDataWeak.ItemCount);
+                Assert.EndsWith("0.5 when empty.", inputs["fade_Beside_Reach"].Nomen.Info, StringComparison.Ordinal);
+                Assert.Equal([0.5], faded);
+            })
             select unit).Bracket());
 
     // --- [OUTPUTS]
@@ -299,20 +318,4 @@ public sealed class PortTests {
                 Assert.Equal(["0", "2"], Definition.Messages(solved.Report, MessageLevel.Warning).Map(static warning => warning.Info));
             })
             select unit).Bracket());
-
-    [Fact]
-    public Task APartialResultWritesWhatWasMadeAndWarnsAtEachRefusedInput()
-        => RhinoHost.RunAsync((
-            from solved in DocumentSolutions.Solve<Rods>([Garden.TreeFromList([0d, 4d, -1d, 2d])])
-            from rods in IO.lift(solved.Output<GeometryBase>())
-            from observed in IO.lift(() => {
-                Assert.Equal([4d, 2d], rods.AllItems.Select(static rod => Assert.IsType<LineCurve>(rod).GetLength()));
-                Assert.Equal(["0", "2"], Definition.Messages(solved.Report, MessageLevel.Warning).Map(static warning => warning.Info));
-            })
-            select unit).Bracket());
-
-    // --- [SETUP]
-
-    private static DocumentEdit Filled(Component component, string member, ITree data)
-        => DocumentEdit.SetData(Assert.Single(component.Parameters.Inputs, input => Wire.Keyed(input) == $"shape_Revolution_Primitive_TruncatedCone_{member}"), data);
 }

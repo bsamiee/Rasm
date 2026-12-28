@@ -35,10 +35,6 @@ typedef struct effect_sky_bodies {
 
 static_assert(sizeof(effect_sky_place) == 40U && alignof(effect_sky_place) == 8U && sizeof(effect_sky_bodies) == 2U * sizeof(effect_sky_body) + 40U);
 
-// --- [PRESETS]
-
-PRESET effect_sky_place effect_sky_place_standard = {.pressure = 101000.0F, .temperature = 283.0F, .delay = 69.2F};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] MEANING("Sun, moon and stars as they stand over a place at a time, within 0.02 degrees from 1900 to 2100, with y up") effect_sky_bodies effect_sky_bodies_read(

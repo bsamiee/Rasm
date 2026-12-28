@@ -4,12 +4,14 @@
 #include <mach-o/loader.h>
 #include <malloc/_malloc_type.h>
 #include <malloc/malloc.h>
+#include <os/lock.h>
 #include <pthread.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -18,6 +20,7 @@
 #include <span>
 #include <tuple>
 
+#include "counters.hpp"
 #include "heap.hpp"
 
 extern "C" {
@@ -41,7 +44,11 @@ struct Tracing {
     static inline constinit pthread_once_t prepared = PTHREAD_ONCE_INIT;
     static inline constinit pthread_key_t resized{};
     static inline constinit std::array<Image, 2> allocators{};
+    static inline constinit std::atomic<std::uint64_t> contended{};
+    static std::array<std::atomic<std::uint64_t>, 4> sends __asm__("_bench_objc_sends");
 };
+
+[[gnu::used]] constinit std::array<std::atomic<std::uint64_t>, 4> Tracing::sends{};
 
 class Resizing {
 public:
@@ -67,6 +74,8 @@ struct Interposition {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ALLOCATIONS]
 
 auto image_of(std::uintptr_t address) noexcept -> Image {
     Dl_info info{};
@@ -110,6 +119,25 @@ auto resize(auto... arguments) noexcept(noexcept(Function(arguments...))) -> dec
     return Function(arguments...);
 }
 
+// --- [CONTENTION]
+
+auto count_contention(bool waits) noexcept -> void { Tracing::contended.fetch_add(waits ? 1U : 0U, std::memory_order_relaxed); }
+
+extern "C" {
+static auto lock_mutex(pthread_mutex_t* const mutex) -> int {
+    const int tried = pthread_mutex_trylock(mutex);
+    count_contention(tried == EBUSY);
+    return tried == EBUSY ? pthread_mutex_lock(mutex) : tried;
+}
+}
+
+template <auto Acquire>
+auto lock_unfair(os_unfair_lock_t lock, auto... flags) noexcept -> void {
+    const bool taken = os_unfair_lock_trylock(lock);
+    count_contention(!taken);
+    (taken ? +[](os_unfair_lock_t, decltype(flags)...) static {} : Acquire)(lock, flags...);
+}
+
 }
 
 auto bench::attach() noexcept -> void {
@@ -120,7 +148,42 @@ auto bench::attach() noexcept -> void {
     std::atomic_ref{malloc_logger}.store(&logged, std::memory_order_release);
 }
 
+auto bench::events() noexcept -> Counters {
+    const auto read = [](const std::atomic<std::uint64_t>& count) static noexcept { return static_cast<double>(count.load(std::memory_order_relaxed)); };
+    const auto& [retain, release, autorelease, msg_send] = Tracing::sends;
+    return {.lock_contention = read(Tracing::contended), .objc_retain = read(retain), .objc_release = read(release), .objc_autorelease = read(autorelease), .objc_msg_send = read(msg_send)};
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+__asm__(R"(
+.macro counted function, slot
+.text
+.p2align 2
+counted_\function:
+    adrp x16, _bench_objc_sends@PAGE
+    add x16, x16, _bench_objc_sends@PAGEOFF
+    add x16, x16, #(8 * \slot)
+    mov x17, #1
+    stadd x17, [x16]
+    b _\function
+.section __DATA,__interpose,interposing,no_dead_strip
+.p2align 3
+.quad counted_\function, _\function
+.endm
+
+.irp function, objc_retain, objc_retainAutoreleasedReturnValue, objc_claimAutoreleasedReturnValue, objc_storeStrong
+counted \function, 0
+.endr
+counted objc_release, 1
+.irp function, objc_autorelease, objc_autoreleaseReturnValue
+counted \function, 2
+.endr
+.irp function, objc_msgSend, objc_msgSendSuper2, objc_alloc, objc_alloc_init
+counted \function, 3
+.endr
+.text
+)");
 
 namespace {
 
@@ -131,7 +194,10 @@ namespace {
     Interposition<&system_reallocarrayf>{.replacement = resize<&system_reallocarrayf>},
     Interposition<&malloc_zone_realloc>{.replacement = resize<&malloc_zone_realloc, 1UZ>},
     Interposition<&malloc_type_realloc>{.replacement = resize<&malloc_type_realloc>},
-    Interposition<&malloc_type_zone_realloc>{.replacement = resize<&malloc_type_zone_realloc, 1UZ>}
+    Interposition<&malloc_type_zone_realloc>{.replacement = resize<&malloc_type_zone_realloc, 1UZ>},
+    Interposition<&pthread_mutex_lock>{.replacement = lock_mutex},
+    Interposition<&os_unfair_lock_lock>{.replacement = lock_unfair<&os_unfair_lock_lock>},
+    Interposition<&os_unfair_lock_lock_with_flags>{.replacement = lock_unfair<&os_unfair_lock_lock_with_flags>}
 };
 static_assert(sizeof(interpositions) == std::tuple_size_v<decltype(interpositions)> * 2U * sizeof(void*));
 

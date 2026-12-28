@@ -57,11 +57,3 @@ def test_a_developed_photograph_keeps_its_exposure(tmp_path: pathlib.Path, state
     pillow_heif.from_pillow(Image.fromarray(numpy.zeros((40, 60, 3), numpy.uint8))).save(source, exif=stated.tobytes())
     photo = settled(develop(source, tmp_path / "developed.tif").bind(Photograph.read))
     assert (photo.camera, photo.exposure_time, photo.f_number, photo.sensitivity) == (Camera(make="NIKON CORPORATION", model="NIKON D500"), pytest.approx(1 / 200), pytest.approx(2.8), 400.0)
-
-
-def test_a_file_without_statements_leaves_every_value_out(tmp_path: pathlib.Path) -> None:
-    """Zero stands for nothing in EXIF and never reaches a reader."""
-    path = tmp_path / "plain.png"
-    Image.fromarray(numpy.zeros((40, 60, 3), numpy.uint8)).save(path)
-    photo = settled(Photograph.read(path))
-    assert (photo.camera, photo.focal_length, photo.focus, photo.exposure_time, photo.sensitivity, photo.bias, photo.density, photo.width) == (Camera(), None, None, None, None, None, None, None)

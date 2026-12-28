@@ -37,8 +37,8 @@ extension Warp {
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let record = Warp_polar(
-                map: .init(), center: center.vector, held: held, radius: max(0, radius), turn: Float(turn.radians), falloff: max(0, falloff), arms: max(0, arms), arm_angle: Float(armAngle.radians),
-                swell: min(max(-1, swell), 1), mirrors: mirrors, mirror_angle: Float(mirrorAngle.radians), zoom: zoom, power: power, spiral: spiral, repeat: max(0, repetition), unrolling: unrolling)
+                map: .init(), center: center.vector, held: held, radius: radius, turn: Float(turn.radians), falloff: falloff, arms: arms, arm_angle: Float(armAngle.radians), swell: swell,
+                mirrors: mirrors, mirror_angle: Float(mirrorAngle.radians), zoom: zoom, power: power, spiral: spiral, repeat: repetition, unrolling: unrolling)
             return [WarpMap(record)]
         }
     }
@@ -104,8 +104,9 @@ extension Warp {
             let gain = Float(strength)
             let travel = SIMD2(Float(velocity.dx), Float(velocity.dy)) * (Float(pressure) * gain / side)
             let stroke = Warp_stroke(
-                center: frame.context.interaction.location(resting: center).vector, travel: mode == .push ? travel : .zero, radius: Float(max(Double(frame.context.pixelLength), frame.points(radius))) / side,
-                pressure: mode == .pinch ? -gain : 0, turn: mode == .twirl ? -Float(turn.radians) * gain : 0, falloff: Float(max(1, falloff)), restored: 0, frozen: 0, resting: 0, reserved: 0)
+                center: frame.context.interaction.location(resting: center).vector, travel: mode == .push ? travel : .zero,
+                radius: Float(max(Double(frame.context.pixelLength), frame.points(radius))) / side, pressure: mode == .pinch ? -gain : 0, turn: mode == .twirl ? -Float(turn.radians) * gain : 0,
+                falloff: Float(falloff), restored: 0, frozen: 0, resting: 0, reserved: 0)
             return [WarpMap(CollectionOfOne(stroke))]
         }
     }
@@ -115,8 +116,6 @@ extension Warp {
 
 extension Warp {
     @MemberwiseInit(.public) public struct Waves: WarpStep {
-        public static let counts: ClosedRange<UInt32> = 1...UInt32(warp_most_rows)
-
         public var center: UnitPoint = .center
         public var share: Varying = 1
         public var profile: metal_wave_profile_code = .sine
@@ -138,13 +137,11 @@ extension Warp {
         internal func record(at time: Double) -> Warp_waves {
             Warp_waves(
                 map: .init(), center: center.vector, wavelength: SIMD2(wavelength.lowerBound, wavelength.upperBound), amplitude: SIMD2(amplitude.lowerBound, amplitude.upperBound), amount: amount,
-                direction: Float(direction.radians), spread: Float(spread.radians), phase: Float(phase - time * cyclesPerSecond), decay: max(0, decay), turn: Float(turn.radians), radius: max(0, radius),
-                profile: profile, count: min(count, Self.counts.upperBound), seed: metal_seed_parameters(seed: seed, stream: "wave-warp"))
+                direction: Float(direction.radians), spread: Float(spread.radians), phase: Float(phase - time * cyclesPerSecond), decay: decay, turn: Float(turn.radians), radius: radius,
+                profile: profile, count: count, seed: metal_seed_parameters(seed: seed, stream: "wave-warp"))
         }
 
-        public func maps(in frame: EffectFrame) -> [WarpMap] {
-            Self.counts.lowerBound <= count && wavelength.lowerBound > 0 ? [WarpMap(record(at: frame.context.time))] : []
-        }
+        public func maps(in frame: EffectFrame) -> [WarpMap] { count > 0 && wavelength.lowerBound > 0 ? [WarpMap(record(at: frame.context.time))] : [] }
     }
 
     @MemberwiseInit(.public) public struct Turbulence: WarpStep {
@@ -158,8 +155,7 @@ extension Warp {
         public var drivers: EffectDriver { noise.isMoving ? .clock : [] }
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
-            let record = Warp_turbulence(
-                map: .init(), noise: noise.layout(cell: cell, time: frame.context.time, seed: metal_seed_parameters(seed: seed, stream: "turbulence")), amount: amount)
+            let record = Warp_turbulence(map: .init(), noise: noise.layout(cell: cell, time: frame.context.time, seed: metal_seed_parameters(seed: seed, stream: "turbulence")), amount: amount)
             return [WarpMap(record)]
         }
     }
@@ -171,7 +167,7 @@ extension Warp {
         public var share: Varying = 1
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
-            let record = Warp_edges(map: .init(), band: min(max(band, .leastNormalMagnitude), 0.5), curl: Float(frame.points(curl)) / frame.bounds.size.extent.min(), pinch: pinch)
+            let record = Warp_edges(map: .init(), band: band, curl: Float(frame.points(curl)) / frame.bounds.size.extent.min(), pinch: pinch)
             return [WarpMap(record)]
         }
     }

@@ -43,11 +43,10 @@ targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/textures" }
 
 [tool.hatch.build.hooks.custom]
-beside        = ["looks", "looks.json"]
-configuration = "xcode"
+configuration = { darwin = "xcode", linux = "release" }
 folder        = "materials/shaders"
 headers       = ["graphics/materials", "graphics/shading"]
-platform      = "darwin-arm64"
+platforms     = ["darwin-arm64", "linux-x86_64"]
 projects      = ["rasm-materials", "rasm-meshes"]
 
 [tool.uv]

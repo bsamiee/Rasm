@@ -16,7 +16,8 @@ enum : uint32_t { viewport_normal_most_samples = 256U };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) viewport_measure_role : uint32_t {
-    viewport_measure_role_scene MEANING("What can hide a part, as positions or as depths, whichever the part itself is given by") = viewport_surface_roles,
+    viewport_measure_role_scene MEANING("Positions of what can hide a part") = viewport_surface_roles,
+    viewport_measure_role_scene_depths MEANING("Its depths as the camera codes them, read where no positions are bound"),
     viewport_measure_role_picture MEANING("Number in red and coverage in green")
 } viewport_measure_role;
 

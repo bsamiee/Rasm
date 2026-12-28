@@ -5,8 +5,8 @@ using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using Rasm.Editing;
 using Rasm.Editing.Quantities;
-using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
@@ -96,7 +96,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     // --- [ELEMENT]
 
-    protected override string? GetAcceleratorKeyCore() => Node.Properties.Shortcut.Map(static shortcut => shortcut.Spelled).ValueUnsafe();
+    protected override string? GetAcceleratorKeyCore() => Node.Properties.Shortcut.Map(static shortcut => shortcut.Spell()).ValueUnsafe();
 
     protected override string GetAccessKeyCore() => "";
 
@@ -179,7 +179,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     protected override bool IsRequiredForFormCore() => Node.Properties.Required;
 
-    protected override void SetFocusCore() => ignore(Node.Focus.Exists(Send));
+    protected override void SetFocusCore() => ignore(Node.Act(InputAction.Focus).Exists(Send));
 
     public override object? GetPattern(PatternInterface patternInterface)
         => (patternInterface switch {
@@ -229,7 +229,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
     void IRangeValueProvider.SetValue(double value) {
         RequireEnabled();
-        ignore(Send(Node.Assign(value).IfNone(static () => throw new InvalidOperationException(nameof(IRangeValueProvider.IsReadOnly)))));
+        ignore(Send(Node.Act(value).IfNone(static () => throw new InvalidOperationException(nameof(IRangeValueProvider.IsReadOnly)))));
         if (!Range.Exists(range => range.Accepts(value))) throw new ArgumentOutOfRangeException(nameof(value));
     }
 
@@ -319,7 +319,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
         if (axis == PhysicalAxis.Horizontal && amount is ScrollAmount.LargeIncrement or ScrollAmount.LargeDecrement) {
             Along(axis).Bind(range => range.LargeStep.Map(step =>
                 double.Clamp(range.Value + (amount is ScrollAmount.LargeIncrement ? step : -step), range.Min, range.Max)))
-                .Iter(value => ignore(Send(new InputEvent.Assign(path, value))));
+                .Iter(value => ignore(Node.Act(value).Exists(Send)));
             return;
         }
 
@@ -330,7 +330,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
             ScrollAmount.LargeDecrement => Some(InputAction.PageUp),
             ScrollAmount.NoAmount => Option<InputAction>.None,
         };
-        ignore(action.Bind(Node.Perform).Exists(Send));
+        ignore(action.Bind(act => Node.Act(act)).Exists(Send));
     }
 
     void IScrollProvider.SetScrollPercent(double horizontalPercent, double verticalPercent) {
@@ -344,7 +344,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
 
         double wanted = axis.Map(horizontal: horizontalPercent, vertical: verticalPercent);
         if (wanted != ScrollPatternIdentifiers.NoScroll)
-            ignore(Send(new InputEvent.ScrollPosition(Node.FullPath, Fraction.Clamped((float)(wanted / 100d)))));
+            ignore(Along(axis).Bind(range => Node.Act(double.Lerp(range.Min, range.Max, wanted / 100d))).Exists(Send));
 
         static bool ScrollPercent(double percent) => percent is ScrollPatternIdentifiers.NoScroll or (>= 0d and <= 100d);
     }
@@ -471,7 +471,7 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
         ignore(Send(text.Select(span, affinity).Filter(_ => current).IfNone(static () => throw new InvalidOperationException(nameof(ITextRangeProvider.Select)))));
     }
 
-    internal void ShowText() => ignore(CanScrollIntoView && Send(new InputEvent.Perform(InputAction.ScrollToVisible, new EventTarget.Element(path))));
+    internal void ShowText() => ignore(CanScrollIntoView && Send(new InputEvent.Act(path, InputAction.ScrollToVisible)));
 
     internal void ShowText((int Start, int End) span, Option<CaretAffinity> affinity, bool alignToTop) {
         Seq<SKRect> rects = Text.Rectangles(span, affinity);
@@ -483,7 +483,8 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
                                           horizontal: alignToTop ? bounds.Left - viewport.Left : bounds.Right - viewport.Right,
                                           vertical: alignToTop ? bounds.Top - viewport.Top : bounds.Bottom - viewport.Bottom)
                                       let offset = double.Clamp(scroll.Range.Value + delta, scroll.Range.Min, scroll.Range.Max)
-                                      select (InputEvent)new InputEvent.Assign(scroll.Node.FullPath, offset);
+                                      from request in scroll.Node.Act(offset)
+                                      select request;
         scrolled.Match(Some: input => ignore(Send(input)), None: ShowText);
     }
 
@@ -508,13 +509,13 @@ internal sealed class WpfElementPeer(WpfAccessibility.Surface surface, Key path)
     }
 
     void IVirtualizedItemProvider.Realize()
-        => ignore(Node.Virtualized && Send(new InputEvent.Perform(InputAction.ScrollToVisible, new EventTarget.Element(Node.FullPath))));
+        => ignore(Node.Virtualized && Send(new InputEvent.Act(Node.FullPath, InputAction.ScrollToVisible)));
 
     // --- [ACTIONS]
 
     private void Acted(InputAction act) {
         RequireEnabled();
-        ignore(Send(Node.Perform(act).IfNone(() => throw new InvalidOperationException(act.Name))));
+        ignore(Send(Node.Act(act).IfNone(() => throw new InvalidOperationException(act.Name))));
     }
 
     private void RequireEnabled() {

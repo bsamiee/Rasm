@@ -208,6 +208,10 @@ public sealed record VectorSubpath(Complex Start, Seq<VectorSegment> Segments, b
            from segments in CurveSegments.Of(curve, tolerance)
            select Ended(samples[0].Position.Planar, segments, Complex.Abs((samples[^1].Position - samples[0].Position).Planar) <= tolerance);
 
+    [Description("Open path of straight and circular sides, which its last vertex ends")]
+    public static VectorSubpath Of(Seq<ArcVertex> path)
+        => new(path[0].Position, CurveSegments.Of(path.Zip(path.Tail, static (from, to) => CircularArc.Between(from.Position, to.Position, from.Bulge))));
+
     public static VectorSubpath Of(ArcChain chain) => Ended(chain.Start, CurveSegments.Of(chain.Arcs), chain.IsClosed);
 
     private static VectorSubpath Ended(Complex start, Seq<VectorSegment> segments, bool closed)

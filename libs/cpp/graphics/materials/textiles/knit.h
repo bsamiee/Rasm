@@ -387,7 +387,7 @@ inline auto material_knit::spacings() const -> metal::array<Pattern_steps, 3> {
     const auto stood = [&](const float height) { return height * float2(-loop.skew, 1.0F); };
     const float2 repeat = chart_repeat();
     const float2 across(repeat.x * loop.gauge.x, 0.0F);
-    const Pattern_steps dyes = dye_steps(yarn.dyeing, loop.gauge.y);
+    const Pattern_steps dyes = yarn.dyeing.steps(loop.gauge.y);
     const float drawn = loop.gauge.x / loop_length();
     const uint turn = fold(
         Steps<field_rows_limit>(cables.count), 1U, [&](const uint index, const uint held) { return yarn_repeat(yarn_repeat(held, 2U * cables.first[index].courses), cables.first[index].returning); });
@@ -412,10 +412,9 @@ inline auto material_knit::operator()(const Surface_state held) const -> Surface
     const float packing = 0.5F * yarn.fiber.roundness * yarn.fiber.roundness;
     const metal::float2x2 lattice = Dual<2>::diagonal(fabric.repeat) * fabric.tile.inverse;
     const auto dyed = [&](const float2 stitch, const int home, const float width) {
+        const metal::float2x2 way(fabric.place(float2(1.0F / loop_length, 0.0F)), fabric.place(float2(0.0F, 1.0F)));
         const float2 place = fabric.place(stitch);
-        const float span = width * loop_length / gauge.x;
-        const float3 stretched = dyed_along(yarn.dyeing, yarn.color, stretches, place, span, as_type<uint>(home), seed);
-        return bathed(yarn.dyeing, stretched, held.stock, place, metal::float2x2(fabric.place(float2(1.0F / loop_length, 0.0F)), fabric.place(float2(0.0F, 1.0F))), float(home), span, seed);
+        return yarn.dyeing(yarn.color, (stretches.inverse * place).x, held.stock, place, way, float(home), width * loop_length / gauge.x, seed);
     };
 
     const auto near = [&](const float2 point, const metal::float2x2 footprint) {

@@ -72,8 +72,8 @@ typedef struct mesh_places {
     float detail PARAMETER(parameter_unit_meter,
         0.0F,
         __FLT_MAX__,
-        "Width of the smallest thing whose effect counts. Texels are measured no farther apart, closer where the values change by more "
-        "than the error, and joined between. 0 goes by the values alone") USUAL(0.0F, 0.1F);
+        "Width of the smallest thing whose effect counts. Texels are measured no farther apart, closer where the values change by more than the error, and joined between. 0 goes by the values alone")
+        USUAL(0.0F, 0.1F);
 } mesh_places;
 
 static_assert(sizeof(mesh_edge) == 16U && sizeof(mesh_placement) == 64U && sizeof(mesh_site) == 20U && sizeof(mesh_window) == 16U && sizeof(mesh_places) == 56U);
@@ -86,14 +86,17 @@ static_assert(sizeof(mesh_edge) == 16U && sizeof(mesh_placement) == 64U && sizeo
 
 // --- [SHAPES]
 
-[[gnu::nothrow]]
-MEANING("Prepares each mesh to be measured in any number of scenes, from a copy of its rows. Rows a shape still in use holds give that shape again, so equal meshes and unchanged ones cost "
-        "nothing. Refused gives the index of the mesh whose rows are invalid. In every call that takes them, another thread sets cancelled above 0 to end the work, and reads in share how much of "
-        "it is done, from 0 to 1, both as atomic values") mesh_status
+[[gnu::nothrow]] MEANING("Prepares each mesh to be measured in any number of scenes, from a copy of its rows. Rows a shape still in use holds give that shape again, so equal meshes and unchanged "
+                         "ones cost nothing. Refused gives the index of the mesh whose rows are invalid. In every call that takes them, another thread sets cancelled above 0 to end the work, and "
+                         "reads in share how much of it is done, from 0 to 1, both as atomic values") mesh_status
 mesh_shapes_create(const mesh_body* _Nullable bodies, size_t count, const uint32_t* _Nullable cancelled, double* _Nullable share, size_t* _Nullable refused, mesh_shape* _Nullable* _Nullable shapes);
 
 [[gnu::nothrow]] MEANING("Edges between places, and the three edges of each triangle, from each corner to the next. Both live as long as the shape") mesh_status mesh_shape_edges_read(
     const mesh_shape* shape, const uint32_t* _Nullable cancelled, double* _Nullable share, const mesh_edge* _Nullable* _Nonnull edges, size_t* count, const uint32_t* _Nullable* _Nonnull sides);
+
+[[gnu::nothrow]] MEANING("Areas in m² of the parts of each triangle nearest its first, second and third corner, one row for each triangle. Summed over the corners at a vertex, or at all that share a "
+                         "place, they are the area around it") mesh_status
+mesh_shape_areas_read(const mesh_shape* shape, const uint32_t* _Nullable cancelled, double* _Nullable share, packed_float3* _Nullable areas);
 
 [[gnu::nothrow]] MEANING("Once for each shape given. Scenes and atlases keep what they use of it") void mesh_shape_destroy(mesh_shape* _Nullable shape);
 
@@ -121,8 +124,7 @@ mesh_sites_find(const mesh_scene* scene,
 
 [[gnu::nothrow]]
 MEANING("Points in meters and unit normals, unit tangents along rising u with the sign of the bitangent in the fourth lane, unit gravity to the right and down the texture with the normal against up, "
-        "and "
-        "the identity of the part under each place, which stays the same while other parts change. Points, normals and gravity hold the coverage in the fourth lane. Null for what is not wanted")
+        "and the identity of the part under each place, which stays the same while other parts change. Points, normals and gravity hold the coverage in the fourth lane. Null for what is not wanted")
 mesh_status
 mesh_sites_read(const mesh_places* places,
     mesh_space space,

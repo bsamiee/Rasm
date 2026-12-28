@@ -39,8 +39,6 @@ extension hatch_family {
     public static let dots = Self.lines.with { family in (family.dashes, family.lengths) = (2, (0, -1, 0, 0, 0, 0)) }
 }
 
-func held(_ value: Float, in range: ClosedRange<Float>) -> Float { min(max(value, range.lowerBound), range.upperBound) }
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ColorScale {
@@ -55,14 +53,14 @@ extension ColorScale {
         every interval: Float, from origin: Float = 0, heavyEvery count: Float = 5, widths: SIMD2<Float> = SIMD2(1, 1.8), ink: EffectColor = .light(SIMD4(0.08, 0.08, 0.1, 1)), banding: Float = 0.5
     ) -> Self {
         var contoured = self
-        (contoured.scale.origin, contoured.scale.interval, contoured.scale.banding) = (origin, interval, held(banding, in: 0...1))
-        (contoured.lines, contoured.ink) = (chart_isolines(origin: origin, interval: interval, every: max(1, count), widths: widths, ink: .zero), ink)
+        (contoured.scale.origin, contoured.scale.interval, contoured.scale.banding) = (origin, interval, banding)
+        (contoured.lines, contoured.ink) = (chart_isolines(origin: origin, interval: interval, every: count, widths: widths, ink: .zero), ink)
         return contoured
     }
 
     var authoredColors: [EffectColor] { stops.map(\.color) + [missing.color, missing.ink] + [ink].compactMap(\.self) }
 
-    func knots(in context: EffectContext) -> [field_knot] { stops.map { stop in field_knot(at: stop.share, value: stop.color.sRGB(in: context).faded(by: held(opacity, in: 0...1))) } }
+    func knots(in context: EffectContext) -> [field_knot] { stops.map { stop in field_knot(at: stop.share, value: stop.color.sRGB(in: context).faded(by: opacity)) } }
 
     func isolines(in context: EffectContext) -> chart_isolines? { lines.map { lines in lines.with { drawn in drawn.ink = ink?.sRGB(in: context) ?? lines.ink } } }
 
@@ -79,14 +77,14 @@ extension ColorScale {
         tinted tints: (any MTLTexture)? = nil, into target: any MTLTexture, laid laying: chart_scaled, resolving context: EffectContext
     ) throws(RenderingError) -> Pass {
         let isRising = zip(stops, stops.dropFirst()).allSatisfy { former, latter in former.share <= latter.share }
-        try RenderingError.require(!stops.isEmpty && isRising && scale.lowest.isFinite && scale.highest.isFinite, .parameters)
-        let knots = knots(in: context)
+        try RenderingError.require(isRising && (scale.highest - scale.lowest).isFinite, .parameters)
+        let knots = stops.isEmpty ? [field_knot(at: 0, value: SIMD4<Float>.zero)] : knots(in: context)
         var record = unsafe laying
         unsafe (record.scale, record.colors, record.lines) = (scale, field_response(of: knots, blend: blend), isolines(in: context) ?? laying.lines)
         unsafe (record.missing, record.hatch, record.hatch_ink) = (missing.color.sRGB(in: context), missing.hatch, missing.ink.sRGB(in: context))
-        unsafe (record.value, record.coverage, record.smoothing) = (lane, coverage, held(smoothing, in: 0...1))
+        unsafe (record.value, record.coverage, record.smoothing) = (lane, coverage, smoothing)
         unsafe record.tones = light?.levels ?? laying.tones
-        nonisolated(unsafe) let scaled = unsafe record
+        nonisolated(unsafe) let scaled = unsafe record.held
         let reading: [chart_scaled_role: (any MTLTexture)?] = [.values: values, .labels: labels, .tones: light?.picture, .tints: tints]
         return .plan(
             Pass.Plan(reading: reading.mapValues { texture in texture.map { texture in .texture(texture) } }, writing: [.picture: .texture(target)], library: .bundle(EffectLibrary.bundle)) {
@@ -99,7 +97,13 @@ extension ColorScale {
     }
 }
 
-extension SIMD4<Float> { func faded(by share: Float) -> Self { Self(x, y, z, w * share) } }
+extension ColorScale: Ranged {
+    public func refusals(in _: Void) -> [RenderingError.Refusal] {
+        unsafe scale.refusals + (lines?.refusals ?? []) + missing.hatch.refusals + chart_scaled.refusals(of: smoothing, at: \.smoothing)
+    }
+}
+
+extension SIMD4<Float> { func faded(by share: Float) -> Self { Self(x, y, z, w * min(max(share, 0), 1)) } }
 
 extension field_response {
     init(of knots: [field_knot], blend: field_blend) { self = unsafe Self(knots: field_knot_rows(first: nil, count: UInt32(knots.count), offset: 0), blend: blend, measure: .value) }

@@ -384,7 +384,7 @@ def _codes_file(scene: bpy.types.Scene, folder: Path, files: tuple[Written, ...]
         case _ if render.use_multiview and render.image_settings.views_format == "INDIVIDUAL":
             return Error(Fault.of(Reason.UNMET, scene, member="one written file for all camera views"))
         case _:
-            return save_render(scene, folder / f"preview{render.file_extension}").bind(lambda path: finish(Written.scene(scene, ((path, NOTHING),))).map(lambda _: path))
+            return save_render(scene, folder / f"preview{render.file_extension}").bind(lambda path: finish(Written.scene(scene, ((path, None),))).map(lambda _: path))
 
 
 def _lossless_file(scene: bpy.types.Scene, path: Path, files: tuple[Written, ...], /) -> Outcome[Path]:
@@ -394,7 +394,7 @@ def _lossless_file(scene: bpy.types.Scene, path: Path, files: tuple[Written, ...
             file.format.layered
             and file.depth is Depth.FLOAT
             and file.format.values.items() >= {"exr_codec": "ZIP", "use_exr_interleave": False, "color_management": "FOLLOW_SCENE"}.items()
-            and file.view.is_none()
+            and file.view is None
             and Path(file.path).is_file()
         ):
             return _copied(file, path)
@@ -418,7 +418,7 @@ def _renamed(_scene: bpy.types.Scene, file: Written, _addon: Addon, /) -> Outcom
             for name, layer in zip(names, layers, strict=True)
         )
 
-    return Multilayer.rewritten(Path(file.path), file.display.to_optional(), channels).map(lambda _: None)
+    return Multilayer.rewritten(Path(file.path), file.display, channels).map(lambda _: None)
 
 
 @contextmanager

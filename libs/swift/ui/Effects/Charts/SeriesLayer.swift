@@ -132,6 +132,8 @@ extension ChartPage {
 // --- [LINES] ---------------------------------------------------------------------------
 
 extension SeriesLayer {
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { lines.flatMap(\.style.refusals) + bands.flatMap(\.colors.scale.refusals) + paper.tooth.refusals }
+
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] { lines.isEmpty ? [] : try drawn(on: page, graph: &graph) }
 
     private func drawn(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
@@ -181,7 +183,7 @@ extension SeriesLayer {
         unsafe record.colors = field_response(of: knots, blend: band.colors.blend)
         return unsafe page.pass(
             "chart_band_vertex", "chart_band_fragment", .primitives(.triangleStrip, vertexCount: 4),
-            bindings: [.buffer(0): .value(record), .buffer(1): .buffer(buckets), .buffer(2): .array(knots, accesses: [])], label: "Chart.Band")
+            bindings: [.buffer(0): .value(record.held), .buffer(1): .buffer(buckets), .buffer(2): .array(knots, accesses: [])], label: "Chart.Band")
     }
 
     public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {
@@ -234,15 +236,16 @@ extension WaveformLayer {
         let scale = frame.across.scale
         func bucket(_ value: Float) -> Double { Double(scale.coordinate(of: value) / reduced.plan.size - reduced.plan.first) }
         let across = ChartAxis(from: bucket(scale.lowest), to: bucket(scale.highest))
+        let head = min(max(playhead, 0), 1)
         let (past, ahead) = (played.sRGB(in: page.context), remaining.sRGB(in: page.context))
         func layer(from low: ChartColumn, to high: ChartColumn, colored colors: (SIMD4<Float>) -> SIMD4<Float>) -> BarLayer {
-            let stops = [(0, past), (playhead, past), (playhead, ahead), (1, ahead)].map { share, color in ColorScale.Stop(share: held(share, in: 0...1), color: .light(colors(color))) }
+            let stops = [(0, past), (head, past), (head, ahead), (1, ahead)].map { share, color in ColorScale.Stop(share: share, color: .light(colors(color))) }
             let edge = chart_edge(corners: SIMD4(repeating: Float(bar) / 2), gap: SIMD2(Float(gap), 0), least: SIMD2(0, Float(page.pixel)))
             return BarLayer(
                 BarLayer.Rows(across: (low: .rows, high: ChartColumn.rows.shifted(by: 1)), up: (low: low, high: high), color: ChartChannel(.number(0), scale: across.scale, stops: stops)),
                 follow: .across, edge: edge)
         }
-        let quiet = 1 - held(contrast, in: 0...1)
+        let quiet = 1 - contrast
         let height = MemoryLayout<chart_sample>.offset(of: \.up) ?? 0
         switch (try column(\.least, plus: height), try column(\.most, plus: height), try column(\.root_mean_square)) {
         case (let least?, let most?, let loudness?):

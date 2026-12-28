@@ -37,6 +37,7 @@ from rasm.records.history import Retention
 from rasm.records.transactions import commit
 from rasm.render.capture.results import RENDERS
 from rasm.render.capture.slots import added_slot
+from rasm.render.execution.preflight import preflight
 from rasm.render.execution.render import NATIVE_RENDERER, render_scope, RenderCall, Renderer
 from rasm.render.files.controls import FileOutputs, PassRouting
 from rasm.render.files.written import Written
@@ -149,7 +150,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             with call.context.temp_override(scene=scene, view_layer=layer), ExitStack() as held, ExitStack() as rollback:
                 read = combined(self.override.read(addon, scene), Snapshot.capture(scene, owned=addon.owns), ScenePaths.path(addon, scene))
                 ready = read.bind(partial(overridden, held)).bind(lambda path: outputs.set_up(scene, path, scope=held).bind(lambda _: slotted(rollback, path)))
-                return commit(ready.bind(lambda _: render(scene, part)).map(lambda _: Finished()), rollback)
+                return commit(ready.bind(lambda _: preflight(scene)).bind(lambda _: render(scene, part)).map(lambda _: Finished()), rollback)
 
         def within(scene: bpy.types.Scene) -> Outcome[Finished]:
             return (context_member(call.context, bpy.types.ViewLayer) if chosen is None else layer_of(scene, chosen)).bind(partial(started, scene))

@@ -1,12 +1,16 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.Numerics;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Filters;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Reconstruction;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("Cleans the grain of a rendered view by a trained network, which its colors and normals guide. The noise of a camera or a film is for NoiseRemoval")]
 public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEffect<Denoise> {
     public DenoisePasses Guides { get; init; } = DenoisePasses.AlbedoNormal;
     public GuidePrefilter Prefilter { get; init; } = GuidePrefilter.Accurate;
@@ -14,36 +18,38 @@ public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEf
     [Description("Denoiser memory budget in MiB. Leave unset to use the device default")]
     public Option<uint> MemoryBudgetMiB { get; init; }
 
-    [Description("Factor that brings the light near 1, measured in each picture when unset. Pictures cleaned in windows share one")]
+    [Description("Factor that brings the light near 1. Measured in each picture when unset")]
     public Option<float> InputScale { get; init; }
 
-    [Description("Largest image to filter before restoring fine detail. Leave unset to denoise at native resolution")]
-    public Option<PixelExtent> Resolution { get; init; }
+    [Description("Times the picture is made smaller each way before it is cleaned. Its fine detail is averaged with what lies beside it and put back. 1 cleans every pixel, and more takes less time")]
+    [Range(1, 8)] public int Reduction { get; init; } = 1;
 
-    public static Denoise Default { get; } = new(DenoiseQuality.Fast) {
-        Prefilter = GuidePrefilter.Fast,
-        Resolution = PixelExtent.Validated(PixelExtent.Reference.Width / 6, PixelExtent.Reference.Height / 6).ThrowIfFail(),
-    };
+    public static Denoise Default { get; } = new(DenoiseQuality.Fast) { Prefilter = GuidePrefilter.Fast };
 
     public EffectNeeds Needs => new() { OptionalGuides = Guides.Roles };
 
     public Option<EffectReach> Reach(EffectContext context)
-        => InputScale.Filter(_ => Resolution.IsNone).Bind(_ => context.Denoiser).Bind(reach => reach(Guides.Roles.IsEmpty ? GuidePrefilter.None : Prefilter).ToOption());
+        => context.Denoiser.Bind(reach => reach(Guides.Roles.IsEmpty ? GuidePrefilter.None : Prefilter).ToOption()).Map(reach => reach * Reduction);
+
+    public Option<Func<PixelStream, IRenderer, IO<Denoise>>> Measuring()
+        => InputScale.IsSome ? None : Some<Func<PixelStream, IRenderer, IO<Denoise>>>((picture, _) => Scale(picture).Map(scale => this with { InputScale = scale }));
+
+    [Description("Factor that brings a picture to middle gray, by the log mean of blocks of 16 pixels as the denoiser takes it from a picture in one piece")]
+    private static IO<float> Scale(PixelStream picture)
+        => from size in IO.lift(PixelExtent.Validated((picture.Extent.Width + 15) / 16, (picture.Extent.Height + 15) / 16))
+           from blocks in IO.lift(picture.Reduced(size))
+           from means in blocks.Read(blocks.Window)
+           let luminance = picture.Content.Encoding.Map(static stated => stated.Gamut).IfNone(Gamut.StandardRgb).Luminance
+           select (float)double.Exp2(-Enumerable.Range(0, size.Width * size.Height).Select(index => Vector3.Dot(luminance, means[index].AsVector3()))
+               .Where(static mean => mean is > 1e-8f and < float.PositiveInfinity).Select(static mean => double.Log2(mean / Metering.MiddleGray)).DefaultIfEmpty().Average());
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
-        PixelExtent size = Resolution.Map(context.Extent.Fitted).IfNone(context.Extent);
-        Picture Scaled(Picture plane) => size == context.Extent ? plane : new Picture.Filtered(plane, new ImageFilter.Scale(size, Sampling.Linear));
-        Picture Filtered() {
-            Picture source = Scaled(input);
-            HashMap<PlaneRole, Picture> found = context.Guides.Intersect(Guides.Roles);
-            Picture filtered = new Picture.Denoised(source, new DenoiseFilter<Picture>(DenoiseKind.Beauty, Quality) {
-                Guides = found.Find(PlaneRole.Albedo).Map(albedo => (Scaled(albedo), found.Find(PlaneRole.Normal).Map(Scaled))), Prefilter = Prefilter, MemoryBudgetMiB = MemoryBudgetMiB,
-                InputScale = InputScale.IfNone(size == context.Extent ? 0f : float.Exp2((float)-context.Exposure)),
-            });
-            return size == context.Extent ? filtered : new Picture.Filtered(input, new ImageFilter.Residual(source, filtered));
-        }
-
-        return context.Rendering ? Option<EffectResult>.None : Some<EffectResult>(Filtered());
+        HashMap<PlaneRole, Picture> found = context.Guides.Intersect(Guides.Roles);
+        return context.Rendering ? Option<EffectResult>.None
+            : context.Smaller(input, Reduction, smaller => new Picture.Denoised(smaller(input), new DenoiseFilter<Picture>(DenoiseKind.Beauty, Quality) {
+                Guides = found.Find(PlaneRole.Albedo).Map(albedo => (smaller(albedo), found.Find(PlaneRole.Normal).Map(smaller))), Prefilter = Prefilter, MemoryBudgetMiB = MemoryBudgetMiB,
+                InputScale = InputScale.IfNone(0f),
+            })).Map(static cleaned => Some<EffectResult>(cleaned));
     }
 }
 

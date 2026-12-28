@@ -3,6 +3,7 @@ using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
+using Rasm.Imaging.Shading;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Reconstruction;
 using Rasm.Testing;
@@ -49,8 +50,9 @@ public sealed class ScalerTests(TestHost host) {
 
     private static Picture Plane(PixelExtent extent, Vector4 value) => TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => value), extent).Opaque;
 
-    private static ViewReconstruction.Temporal Still() => new(Plane(s_low, new(0.5f, 0.5f, 0.5f, 1f)), Plane(s_low, new(0f, 0f, 0f, 1f))) {
-        DepthReversed = false, Exposure = Some(Plane(PixelExtent.Validated(1, 1).ThrowIfFail(), Vector4.One)),
+    private static ViewReconstruction.Temporal Still() => new(
+        Plane(s_low, new(0.5f, 0.5f, 0.5f, 1f)), Plane(s_low, new(0f, 0f, 0f, 1f)), ShadingTypes.shading_camera_view_of(Matrix4x4.Identity, Matrix4x4.CreateScale(1f, 1f, -1f))) {
+        Exposure = Some(Plane(PixelExtent.Validated(1, 1).ThrowIfFail(), Vector4.One)),
     };
 
     [Theory]
@@ -65,7 +67,7 @@ public sealed class ScalerTests(TestHost host) {
             sample.X < s_low.Width / 2 ? new(0.5f, 0.25f, 0.625f, 1f) : new(0.625f, 0.375f, 0.5f, 1f)), s_low).Opaque;
         ViewReconstruction.Temporal still = Still();
         Option<TemporalDenoiseGuides> guides = denoised
-            ? Some(new TemporalDenoiseGuides(current, still.Motion, Plane(s_low, new(0f, 0f, 1f, 1f)), still.Depth, (Matrix4x4.Identity, Matrix4x4.Identity)))
+            ? Some(new TemporalDenoiseGuides(current, still.Motion, Plane(s_low, new(0f, 0f, 1f, 1f)), still.Depth))
             : None;
         using IMTLTexture input = TextureSamples.Texture(host.Device, s_low, PixelSamples.Create(s_low.Width, s_low.Height, static _ => Vector4.Zero));
         using IMTLTexture output = TextureSamples.Texture(host.Device, s_high, PixelSamples.Create(s_high.Width, s_high.Height, static _ => Vector4.Zero));
@@ -92,7 +94,9 @@ public sealed class ScalerTests(TestHost host) {
         Picture turned = Plane(s_low.Transposed, new(0f, 0f, 0f, 1f));
         Picture temporal = new Picture.Reconstructed(Plane(s_low, new(0.5f, 0.25f, 0.75f, 1f)), s_high, wrongDepth ? still with { Depth = turned } : still with { Motion = turned });
 
-        await Expect.FailReasonAsync(TestHost.Renderer.Rendered(temporal, s_high), MetalReason.Invalid);
+        Fault<MetalReason> refused = await Expect.FailReasonAsync(TestHost.Renderer.Rendered(temporal, s_high), MetalReason.Invalid);
+
+        Assert.Contains(wrongDepth ? "depth" : "motion", $"{refused.Subject}", StringComparison.Ordinal);
     }
 
     [Fact]
@@ -109,7 +113,7 @@ public sealed class ScalerTests(TestHost host) {
         PixelFrame accepted = await Rendered(widest).RunAsync(TestContext.Current.CancellationToken);
 
         Expect.Close(teal, accepted.View.Span[widest.Height / 2, widest.Width / 2], 0.03f);
-        await Expect.FailReasonAsync(Rendered(wider), MetalReason.Invalid);
-        await Expect.FailReasonAsync(Rendered(narrower), MetalReason.Invalid);
+        Assert.Contains("output", $"{(await Expect.FailReasonAsync(Rendered(wider), MetalReason.Invalid)).Subject}", StringComparison.Ordinal);
+        Assert.Contains("output", $"{(await Expect.FailReasonAsync(Rendered(narrower), MetalReason.Invalid)).Subject}", StringComparison.Ordinal);
     }
 }

@@ -96,7 +96,7 @@ auto Reaction::open(const simulation_domain& domain, float cell) -> std::expecte
 auto Reaction::scene(const simulation_reaction_scene& stated, double frame) const -> std::expected<Scene, Failure> {
     return Bodies::of(stated).and_then([&](Bodies bodies) {
         Scene made{.parameters = stated.parameters, .bodies = std::move(bodies), .pictures = {stated.raised, stated.rates, stated.pace, stated.grain}};
-        made.needs = made.bodies.needs(made.pictures, stated.passing != 0U);
+        made.needs = made.bodies.needs({{stated.raised, "raised"}, {stated.rates, "rates"}, {stated.pace, "pace"}, {stated.grain, "grain"}}, stated.passing != 0U);
         auto call = called(made, frame, frame);
         return Plan::accepted(call.record, Plan::operation(call.record, call.resources).request).transform([&] { return std::move(made); });
     });

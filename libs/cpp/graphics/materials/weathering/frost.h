@@ -60,6 +60,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/section.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -73,6 +74,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
 inline auto material_frost::operator()(const Surface_state held) const -> Surface_state {
     constexpr float densest = 1.0F - 0x1p-10F;
     constexpr float hours_a_year = 8766.0F;
+    constexpr float thinnest = 1.0e-6F;
 
     struct Branch {
         Dual<2> along;
@@ -100,15 +102,7 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
         const float2 lean = bearing(angle);
         const auto ridged = [&](const Dual<2> offset, const float spacing, const Dual<2> left) {
             const Dual<2> width = left * (0.5F * breadth * spacing);
-            const Dual<2> radius = length(gradient(offset)) * 0.5F;
-            const auto integrated = [&] {
-                const Dual<2> middle = (max(offset - radius, -width) + min(offset + radius, width)) * 0.5F;
-                const Dual<2> span = min(min(width, radius), (width + radius - abs(offset)) * 0.5F);
-                const Dual<2> share = radius.value > 0.0F ? span / radius : Dual<2>(1.0F);
-                const Dual<2> section = 1.0F - (squared(middle) + squared(span) * (1.0F / 3.0F)) / squared(width);
-                return max(section, 0.0F) * share * frequency_clamp(pixel / spacing);
-            };
-            return width.value > 0.0F && metal::abs(offset.value) < width.value + radius.value ? integrated() : Dual<2>();
+            return width.value > 0.0F ? crowned(2.0F)(offset / width).without_unresolved_variance() * frequency_clamp(pixel / spacing) : Dual<2>();
         };
         const auto unresolved = [&](const Dual<2> offset, const float spacing, const float gap, const float level) {
             return hidden(offset, (16.0F / 3.0F) * level * level / (breadth * spacing * gap), frequency_clamp(pixel / spacing));
@@ -152,7 +146,9 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
             return phase_mixed(held.surface, ice, stopped);
         };
         const auto crystal = held.surface.thickness * held.surface.transmission.a > 0.0F ? seen_through() : held.surface.thin_wall > 0.0F ? sheeted() : solid();
-        return held.replaced(crystal, front.covered * (1.0F - (1.0F - dusted) * (1.0F - feathered)), held.constituent, matter.porosity).raised((grown.ridge + grown.hidden) * thin * (height * front.covered));
+        const Dual<2> rise = ((grown.ridge + grown.hidden) * thin * height + thinnest) * front.covered;
+        const Dual<2> cover = front.covered * ((1.0F - (1.0F - dusted) * (1.0F - feathered)) * (1.0F - held.surroundings.bared(rise.value)));
+        return held.strewn(max(rise - held.surroundings.worn, 0.0F), crystal, cover, matter.porosity);
     };
     return metal::min3(hours, growth.sites.spacing, growth.sites.speed) > 0.0F ? crystallized() : held;
 }
@@ -189,7 +185,8 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
     const Dual<2> left = max(taken.without_unresolved_variance() * crumbs - held.surroundings.worn, 0.0F);
     const auto broken = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
         held.surface, metal::mix(held.surface.roughness, metal::max(roughness, held.surface.roughness), bared), metal::mix(held.surface.diffuse_roughness, 1.0F, bared));
-    return held.with<&Surface_state::surface, &Surface_state::hardness, &Surface_state::deposit>(broken, held.hardness * (1.0F - softening * bared), held.deposit * (1.0F - bared)).strewn(left, broken);
+    return held.with<&Surface_state::surface, &Surface_state::hardness, &Surface_state::deposit>(broken, held.hardness * (1.0F - softening * bared), held.deposit * (1.0F - bared))
+        .strewn(left, broken);
 }
 
 #endif

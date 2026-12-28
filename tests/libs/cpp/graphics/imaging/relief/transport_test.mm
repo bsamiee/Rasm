@@ -16,7 +16,7 @@
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/imaging/relief/measurement.h"
+#include "graphics/imaging/relief/heights.h"
 }
 
 namespace imaging {

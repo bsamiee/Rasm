@@ -1,9 +1,11 @@
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 
@@ -34,18 +36,16 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
     public static ValueSet Fields<T>(string owner, T record, Seq<string> prefix = default, Option<Guid> target = default)
         => Keyed(owner.Cons(prefix), JsonSerializer.SerializeToNode(record, RhinoJson.Options), target);
 
-    public Fin<T> Recalled<T>(string owner, T current, Seq<string> prefix = default, Option<Guid> target = default)
+    [Description("The values of an owner laid over its current ones. One that cannot be read or lies outside its limits keeps what it is, with the reason")]
+    public Fin<(T State, Seq<(Key Setting, Error Reason)> Refused)> Recalled<T>(string owner, T current, Seq<string> prefix = default, Option<Guid> target = default) where T : notnull
         => toSeq(Entries.AsIterable())
             .Filter(entry => entry.Key.Target == target && string.Equals(entry.Key.Owner, owner, StringComparison.Ordinal) && entry.Key.Path.Take(prefix.Count) == prefix)
             .Map(entry => (entry.Key.Path.Skip(prefix.Count), entry.Value))
             .Strict() switch {
-                [] => current,
-                var rows => RhinoJson.Decoded(owner, () => Recalled(owner, current, Grown(rows))).Bind(identity),
+                [] => Fin.Succ<(T State, Seq<(Key Setting, Error Reason)> Refused)>((current, [])),
+                var rows => RhinoJson.Decoded(owner, () => RhinoJson.Options.Restored(Merged(JsonSerializer.SerializeToNode(current, RhinoJson.Options), Grown(rows)), current))
+                    .Map(static read => (read.State, read.Refused)),
             };
-
-    internal static Fin<T> Recalled<T>(string owner, T current, JsonNode? overlay)
-        => RhinoJson.Decoded(owner, () =>
-            Merged(JsonSerializer.SerializeToNode(current, RhinoJson.Options), overlay).Deserialize<T>(RhinoJson.Options));
 
     // --- [TEXT]
 
@@ -191,7 +191,9 @@ public sealed record ValueBinding : Monoid<ValueBinding> {
             let replace = fun((T expected, ValueSet expectedSet, T replacement) => state.Write(new Commit<T>(owner, held =>
                 Same(owner, target, held, expected, expectedSet) ? replacement : Fault.Of(RhinoReason.Mismatched, (owner, target)))))
             select (current, fun((ValueSet incoming) =>
-                from next in incoming.Recalled(owner, prior, target: target)
+                from read in incoming.Recalled(owner, prior, target: target)
+                from whole in read.Refused.IsEmpty ? Fin.Succ(unit) : Fault.Of(RhinoReason.Unreadable, (owner, target), inner: Error.Many(read.Refused.Map(static row => row.Reason)))
+                let next = read.State
                 let after = ValueSet.Fields(owner, next, target: target)
                 let diff = current.Diff(after)
                 let restore = state.Read.Bind(values => values switch {

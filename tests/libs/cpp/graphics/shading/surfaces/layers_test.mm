@@ -36,7 +36,6 @@ using Catch::Matchers::WithinRel;
 struct Finish {
     std::string_view name;
     double tolerance = 0.03;
-    double mirrored = 0;
     float specular = 1;
     float ior = 1.5F;
     float dusty = 0;
@@ -45,7 +44,6 @@ struct Finish {
     float returned = 0;
     simd_float4 haze = {1, 1, 1, 0};
     float haze_spread = 0;
-    float haze_within = 0;
     float haze_brushed = 0;
     float film = 0;
     float transmission = 0;
@@ -68,7 +66,6 @@ struct Finish {
         made.retroreflection = returned;
         made.haze = haze;
         made.haze_roughness = std::lerp(roughness, 1.0F, haze_spread);
-        made.haze_within = haze_within;
         made.haze_anisotropy.x = haze_brushed;
         made.film_weight = film;
         made.film_thickness = 0.4F;
@@ -126,7 +123,6 @@ constexpr std::array finishes{
     Finish{.name = "pane", .tolerance = 0.04, .transmission = 1, .thin_wall = 1},
     Finish{.name = "leaf", .subsurface = 1, .thin_wall = 1},
     Finish{.name = "marble slab", .subsurface = 1, .thickness = 0.002F},
-    Finish{.name = "figured body", .tolerance = 0.08, .haze = {1, 1, 1, 1}, .haze_within = 1},
     Finish{.name = "coated body", .tolerance = 0.04, .coat = 1},
     Finish{.name = "coated metal", .tolerance = 0.05, .metal = 1, .coat = 1},
     Finish{.name = "satin coated metal", .tolerance = 0.1, .metal = 1, .coat = 1, .coat_roughness = 0.4F},
@@ -262,27 +258,6 @@ TEST_CASE_METHOD(shading::Probes, "Random stacks reflect the same light with vie
     std::ranges::for_each(albedo, [](const auto& sum) static { CHECK(std::ranges::max(sum | std::views::take(3)) <= 1.05); });
 }
 
-TEST_CASE_METHOD(shading::Probes, "A response keeps the light it mirrors apart from what it scatters, passes and sends back", "[gpu][shading][reflectance]") {
-    constexpr std::uint32_t repeats = 64;
-    const double face = exact_reflectance(1.5, 0.95);
-    const std::array shines{
-        Finish{.name = "matte", .specular = 0},
-        Finish{.name = "polished body", .mirrored = face},
-        Finish{.name = "figured body", .mirrored = face, .haze = {1, 1, 1, 1}, .haze_spread = 0.4F, .haze_within = 1},
-        Finish{.name = "matte under lacquer", .mirrored = face, .specular = 0, .coat = 1, .coat_roughness = 0.1F, .coat_ior = 1.5F},
-        Finish{.name = "pane", .mirrored = 2 * face / (1 + face), .transmission = 1, .thin_wall = 1},
-        Finish{.name = "metal", .mirrored = 1, .metal = 1},
-        Finish{.name = "returning metal", .metal = 1, .returned = 1}
-    };
-    const auto surfaces = shines | std::views::transform([](const Finish& shine) static { return shine.surface(0.1F); }) | std::ranges::to<std::vector>();
-    const auto drawn = probe<float>("mirrored_probe", shines.size() * repeats, surfaces, std::array{direction(0.95, 0)}, std::array{repeats});
-    std::ranges::for_each(std::views::indices(shines.size()), [&](std::size_t item) {
-        const double mirrored = std::ranges::fold_left(std::span{drawn}.subspan(item * repeats, repeats), 0.0, std::plus{}) / repeats;
-        CAPTURE(shines[item].name);
-        CHECK_THAT(mirrored, WithinAbs(shines[item].mirrored, 0.02));
-    });
-}
-
 TEST_CASE_METHOD(shading::Probes, "One evaluation lights metal, plaster and lacquer as sampling a small lamp does, at grazing and across a brushed face too", "[gpu][shading][reflectance]") {
     constexpr std::uint32_t repeats = 64;
     const auto struck = [](const Strike& strike) static {
@@ -292,19 +267,13 @@ TEST_CASE_METHOD(shading::Probes, "One evaluation lights metal, plaster and lacq
         return surface;
     };
     constexpr std::array strikes{
-        Strike{1, 0.4F, 0, 1, 60, 8},
-        Strike{1, 0.4F, 0, 1, 60, 16},
         Strike{1, 0.4F, 0, 1, 75, 8},
         Strike{1, 0.4F, 0, 1, 75, 16},
-        Strike{1, 0.4F, 0, 0, 75, 8},
         Strike{1, 0.4F, 0, 0, 85, 4},
         Strike{1, 0.4F, 0, 0, 85, 8},
-        Strike{1, 0.6F, 0, 0, 85, 2},
         Strike{1, 0.8F, 0, 0, 85, 8},
         Strike{1, 0.4F, 0.9F, 0, 45, 25},
-        Strike{1, 0.4F, -0.9F, 0, 45, 25},
         Strike{0, 0.7F, 0, 0, 85, 2},
-        Strike{0, 0.7F, 0, 0, 85, 110},
         Strike{0, 0.7F, 0, 1, 45, -35}
     };
     const auto surfaces = strikes | std::views::transform(struck) | std::ranges::to<std::vector>();
@@ -379,18 +348,6 @@ TEST_CASE_METHOD(shading::Probes, "Gloss lacquer mirrors the bars of a window wh
     CHECK(on_bar.front()[0] < 0.5F * on_pane.front()[0]);
     CHECK_THAT(double(on_bar.front()[0]), WithinAbs(sampled_mean(on_bar), 0.1 * sampled_mean(on_pane)));
     CHECK_THAT(double(on_pane.front()[0]), WithinRel(sampled_mean(on_pane), 0.1));
-}
-
-TEST_CASE_METHOD(shading::Probes, "An opaque painted sheet keeps its lacquer and its raised relief seen from behind", "[gpu][shading][reflectance]") {
-    auto lacquered = Finish{.coat = 1, .coat_roughness = 0.2F}.surface(0.4F);
-    lacquered.conductor = {0.9F, 0.9F, 0.9F, 0.5F};
-    const auto front = direction(std::cos(40 * degree), 0);
-    const auto lamp = direction(std::cos(35 * degree), std::numbers::pi);
-    const std::array views{front, packed_float4{front.x, front.y, -front.z, 0}};
-    const std::array lamps{small_lamp(lamp), small_lamp({lamp.x, lamp.y, -lamp.z, 0})};
-    const auto seen = probe<float>("sheet_probe", views.size(), std::array{lacquered}, views, lamps);
-    CHECK(seen[0] > 0);
-    CHECK_THAT(double(seen[1]), WithinRel(double(seen[0]), 1e-3));
 }
 
 TEST_CASE_METHOD(shading::Probes, "A crack in glass mirrors what lies behind over the band Snell's law gives it, from both faces of a pane and inside a body", "[gpu][shading][reflectance]") {

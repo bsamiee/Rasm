@@ -71,9 +71,7 @@ public enum LayerOutline: Equatable, Sendable {
 
     public static func joined(_ regions: [SurfaceRegion], flow: EffectLength) -> Self { .figures(regions.map(LayerFigure.region), flow: flow) }
 
-    public static func rounded(_ corners: LayerCorners = .theme, inset: EffectLength = 0, smoothness: CGFloat = 1) -> Self {
-        .figures([.rounded(corners, inset: inset, smoothness: smoothness)])
-    }
+    public static func rounded(_ corners: LayerCorners = .theme, inset: EffectLength = 0, smoothness: CGFloat = 1) -> Self { .figures([.rounded(corners, inset: inset, smoothness: smoothness)]) }
 
     public static func path(_ path: Path, drawnIn size: CGSize? = nil, growth: EffectLength = 0, flow: EffectLength = 0) -> Self {
         .figures([.path(PathOutline(path, drawnIn: size, growth: growth))], flow: flow)
@@ -137,12 +135,12 @@ extension Collection<LayerEdge> {
 }
 
 extension LayerEdge {
-    internal func rows(after head: Data = Data(), followedBy rest: Data = Data()) -> Data {
+    internal func rows(after head: RecordRows = RecordRows(), followedBy rest: RecordRows = RecordRows()) -> RecordRows {
         let stride = MemoryLayout<effect_layer_side>.stride
-        let written = head.count + regions.count * MemoryLayout<effect_layer_region>.stride + rest.count
+        let written = head.bytes.count + regions.count * MemoryLayout<effect_layer_region>.stride + rest.bytes.count
         let place = (written + stride - 1) / stride
-        let rows = head + Data(elements: regions.map { region in region.counting(sidesFrom: place) }) + rest
-        return sides.isEmpty ? rows : rows + Data(count: place * stride - written) + Data(elements: sides)
+        let rows = head + RecordRows(regions.map { region in region.counting(sidesFrom: place) }) + rest
+        return sides.isEmpty ? rows : rows + RecordRows(bytes: Data(count: place * stride - written)) + RecordRows(sides)
     }
 
     internal func widest(in frame: EffectFrame) -> EffectFrame {
@@ -181,9 +179,7 @@ extension LayerFigure {
     }
 
     fileprivate func edges(in frame: EffectFrame) -> [LayerEdge] {
-        let placed = { (regions: [SurfaceRegion]) in
-            regions.filter(\.isDrawable).map { region in LayerEdge(source: .regions, regions: [region.record(isRTL: frame.context.isRTL)]) }
-        }
+        let placed = { (regions: [SurfaceRegion]) in regions.filter(\.isDrawable).map { region in LayerEdge(source: .regions, regions: [region.record(isRTL: frame.context.isRTL)]) } }
         let whole = CGRect(origin: .zero, size: frame.bounds.size)
         return switch self {
         case .region(let region): placed([region])

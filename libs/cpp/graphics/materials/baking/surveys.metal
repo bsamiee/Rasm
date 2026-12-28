@@ -1,6 +1,5 @@
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/imaging/relief/heights.h"
-#include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/forming.h"
 #include "graphics/materials/loss.h"
 #include "graphics/materials/sampling/pages.h"
@@ -25,25 +24,19 @@ auto supplied_under(constant Material_supply* const rows, const Relief_domain do
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void material_sky(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
-    constant Relief_sky_view& settings [[buffer(0)]],
+[[kernel]] void material_supplied(metal::texture2d<float, metal::access::read_write> map [[texture(0)]],
+    constant float2& measured [[buffer(0)]],
     constant Relief_domain& domain [[buffer(1)]],
     constant metal_grid_origin* raster [[buffer(2)]],
     constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_has_supplies)]]) {
     const uint2 pixel = grid_position();
-    output.write(supplied_under(supplies, domain, raster, pixel).sky(sky_view(heights, domain, settings, pixel)), pixel);
-}
-
-[[kernel]] void material_curvature(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
-    constant Relief_curvature& settings [[buffer(0)]],
-    constant Relief_domain& domain [[buffer(1)]],
-    constant metal_grid_origin* raster [[buffer(2)]],
-    constant Material_supply* supplies [[buffer(material_supplies_buffer), function_constant(material_has_supplies)]]) {
-    const uint2 pixel = grid_position();
-    const auto [convexity, axis] = principal_curvature(relief_dual(heights, domain, shading::sample_position(pixel), settings.radius), domain.texel_size);
-    output.write(float4(supplied_under(supplies, domain, raster, pixel).convexity(convexity, settings.radius), axis), pixel);
+    const float4 relief = map.read(pixel);
+    const auto known = supplied_under(supplies, domain, raster, pixel);
+    const auto opened = [&] {
+        const float4 sky = known.sky(float4(raster_up(relief.xyz), relief.w));
+        return float4(raster_up(sky.xyz), sky.w);
+    };
+    map.write(measured.x > 0.0F ? opened() : float4(known.convexity(relief.xy, measured.y), relief.zw), pixel);
 }
 
 [[kernel]] void material_surrounded(metal::texture2d<float, metal::access::sample> sky [[texture(0)]],
@@ -94,7 +87,7 @@ auto supplied_under(constant Material_supply* const rows, const Relief_domain do
             const auto over = [&]() -> Opening {
                 const float4 found = sky.read(nearest(windowed, region.measured, sky));
                 const float2 rate = 0.5F * central_difference([&](const float2 at) { return domain_sample(sky, region.measured, at, 0.0F).w; }, windowed, 1.0F);
-                return {found.xyz, seat.seen(Dual<2>(found.w, rate))};
+                return {raster_up(found.xyz), seat.seen(Dual<2>(found.w, rate))};
             };
             return metal::is_null_texture(sky) ? Opening{held.surroundings.sky, held.surroundings.visibility} : material_has_points ? paged() : over();
         }();
@@ -104,7 +97,7 @@ auto supplied_under(constant Material_supply* const rows, const Relief_domain do
             const auto lanes = spread(runoff);
             return metal::array<Differential, 2>{{lanes[0], lanes[1]}};
         };
-        const auto surrounded = [&](const Dual<2> loose, const Dual<2> water, const Dual<2> worn) -> Surface_surroundings {
+        const auto surrounded = [&](const Dual<2> loose, const Dual<2> water, const Dual<2> worn, const float laid) -> Surface_surroundings {
             return with<&Surface_surroundings::sky,
                 &Surface_surroundings::visibility,
                 &Surface_surroundings::shapes,
@@ -123,14 +116,17 @@ auto supplied_under(constant Material_supply* const rows, const Relief_domain do
                 loose,
                 water,
                 worn,
-                metal::is_null_texture(washed) ? held.surroundings.washed : carried()[region.lane & 3U],
+                !metal::is_null_texture(washed) ? carried()[region.lane & 3U]
+                : laid > 0.0F                   ? laid
+                                                : held.surroundings.washed,
                 metal::is_null_texture(regions) ? held.surroundings.region : named());
         };
         const auto weathered = [&] {
             const auto levels = spread(ground);
             const auto formed = [&] { return seat.seen(image_duals(heights, region.measured, windowed)[0]); };
             const Dual<2> worn = max((metal::is_null_texture(unworn) ? formed() : spread(unworn)[0]) - levels[0], 0.0F);
-            const Surface_state left = held.with<&Surface_state::surroundings>(surrounded(max(levels[1], 0.0F), max(levels[2], 0.0F), before != nullptr ? worn : held.surroundings.worn));
+            const Surface_state left =
+                held.with<&Surface_state::surroundings>(surrounded(max(levels[1], 0.0F), max(levels[2], 0.0F), before != nullptr ? worn : held.surroundings.worn, levels[3].value));
             return before != nullptr ? left : lowered(left, worn);
         };
         const auto wetted = [&](const Surface_state left) {
@@ -138,7 +134,7 @@ auto supplied_under(constant Material_supply* const rows, const Relief_domain do
             return left.with<&Surface_state::surroundings, &Surface_state::moisture>(with<&Surface_surroundings::matter>(left.surroundings, values_of(lanes).rgb), saturate(lanes[3]));
         };
         const bool has_erosion = !metal::is_null_texture(ground);
-        const Surface_state left = has_erosion ? weathered() : held.with<&Surface_state::surroundings>(surrounded(held.surroundings.loose, held.surroundings.water, held.surroundings.worn));
+        const Surface_state left = has_erosion ? weathered() : held.with<&Surface_state::surroundings>(surrounded(held.surroundings.loose, held.surroundings.water, held.surroundings.worn, 0.0F));
         states[texel.index] = metal::is_null_texture(soil) ? left : wetted(left);
     };
     (reached != nullptr && reached[texel.index] == 0U) ? void() : surround();

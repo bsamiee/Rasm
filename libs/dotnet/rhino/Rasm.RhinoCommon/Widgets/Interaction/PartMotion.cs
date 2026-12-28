@@ -134,7 +134,7 @@ public closed record PartMotion {
         => By.Rows.Map(rows => rows.Map((row, index) => {
             double value = scope.Component(By, index);
             Option<TrackMapping> mapping = Map(row, index);
-            return (Index: index, Mapping: mapping, Value: value, Amount: mapping.Map(map => map.Forward(scope, value)).IfNone(value));
+            return (Index: index, Mapping: mapping, Value: value, Amount: mapping.Map(map => map.Forward(value).Value(scope)).IfNone(value));
         }).Strict());
 
     private Plane Stated(ScalarScope scope) => Origin.Map(origin => Frame with { Origin = origin.Value(scope) }).IfNone(() => Frame);
@@ -233,10 +233,10 @@ public closed record PartMotion {
               from values in BoundComponents.Of(moved)
               select values
             : from held in Held(scope)
-              let seeds = held.Zip(near).Map(pair => pair.First.Mapping.Map(map => map.Forward(scope, pair.Second)).IfNone(pair.Second))
+              let seeds = held.Zip(near).Map(pair => pair.First.Mapping.Map(map => map.Forward(pair.Second).Value(scope)).IfNone(pair.Second))
               from amounts in Solved(scope, Stated(scope), held.Map(static row => row.Amount), start, end, snapped, seeds, basis)
               from values in held.TraverseM(row => amounts.At(row.Index).Match(
-                  Some: amount => Conversions.Present(row.Mapping.Map(map => map.Reverse(scope, amount)).IfNone(amount))
+                  Some: amount => Conversions.Present(row.Mapping.Map(map => map.Reverse(amount).Value(scope)).IfNone(amount))
                       .ToFin(Fault.Of(RhinoReason.OutOfRange, (By.Key, row.Index, amount))),
                   None: () => row.Value)).As()
               select values;

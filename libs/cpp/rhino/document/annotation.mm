@@ -49,6 +49,7 @@
 using data::outcomes::all;
 using data::outcomes::borrowed;
 using data::outcomes::build_from;
+using data::outcomes::decode_optional;
 using data::outcomes::each;
 using data::outcomes::filled;
 using data::outcomes::present;
@@ -170,14 +171,9 @@ auto font_metrics_of(const ON_Font& face, values::Text_rows& texts) -> std::expe
 
 extern "C" rhino_status rhino_font_metrics_read(const rhino_typeface* typeface, rhino_rows metrics) noexcept {
     return values::boundary(
-        [](const rhino_typeface& stated, const rhino_rows& receiver) static {
-            values::Text_rows texts;
-            return resolve_font(stated).and_then([&texts](const ON_Font& face) { return font_metrics_of(face, texts); }).transform([&receiver](const rhino_font_metrics& row) {
-                values::deliver(receiver, std::views::single(row));
-            });
-        },
-        borrowed(typeface),
-        values::receiver_of(metrics));
+        metrics,
+        [](values::Text_rows& texts, const rhino_typeface& stated) static { return resolve_font(stated).and_then([&texts](const ON_Font& face) { return font_metrics_of(face, texts); }); },
+        borrowed(typeface));
 }
 
 // --- [SHAPING]
@@ -557,15 +553,17 @@ auto text_mesh(const ON_Font& font, rhino_text text, const rhino_text_mesh_param
 
 extern "C" rhino_status rhino_text_mesh_create(const rhino_typeface* typeface, rhino_text text, const rhino_text_mesh_parameters* parameters, rhino_rows mesh) noexcept {
     return values::boundary(
-        [text](const rhino_typeface& stated, const rhino_text_mesh_parameters& layout, const rhino_rows& receiver) {
-            std::array made{std::make_unique<ON_Mesh>()};
-            return resolve_font(stated).and_then([&](const ON_Font& font) { return text_mesh(font, text, layout, *made.front()); }).and_then([&](const rhino_glyph_mesh_metrics& metrics) {
-                return values::deliver(receiver, std::views::single(metrics), std::span{made});
+        mesh,
+        [text](const rhino_typeface& stated, const rhino_text_mesh_parameters& layout) {
+            auto made = std::make_unique<ON_Mesh>();
+            return resolve_font(stated).and_then([&](const ON_Font& font) { return text_mesh(font, text, layout, *made); }).transform([&made](const rhino_glyph_mesh_metrics& metrics) {
+                values::Geometry_rows<rhino_glyph_mesh_metrics, ON_Mesh> answer{.rows = {metrics}};
+                answer.geometry.push_back(std::move(made));
+                return answer;
             });
         },
         borrowed(typeface),
-        borrowed(parameters),
-        values::receiver_of(mesh));
+        borrowed(parameters));
 }
 
 // --- [TEXT_CONTENT]
@@ -722,34 +720,23 @@ auto write_runs(ON_Annotation& target, std::span<const rhino_text_run> rows, std
     return rows.empty() ? clear() : write();
 }
 
-auto text_corners(const ON_Annotation& annotation) -> std::expected<rhino_text_corners, values::Rhino_error> {
-    std::array<ON_3dPoint, 4> corners{};
-    return require(annotation.GetText3dCorners(corners.data()), values::Rhino_error::declined).transform([&corners] { return std::bit_cast<rhino_text_corners>(corners); });
-}
-
 }
 
 extern "C" rhino_status rhino_annotation_runs_read(const ON_Geometry* annotation, rhino_rows runs) noexcept {
-    return values::boundary(
-        [annotation](const rhino_rows& receiver) {
-            return values::as<ON_Annotation>(annotation).and_then([&receiver](const ON_Annotation& held) {
-                values::Text_rows texts;
-                return traverse(text_runs_of(held), [&texts](const ON_TextRun& run) { return text_run_record(run, texts); }).transform([&receiver](const auto& rows) {
-                    values::deliver(receiver, rows);
-                });
-            });
-        },
-        values::receiver_of(runs));
+    return values::boundary(runs, [annotation](values::Text_rows& texts) {
+        return values::as<ON_Annotation>(annotation).and_then([&texts](const ON_Annotation& held) {
+            return traverse(text_runs_of(held), [&texts](const ON_TextRun& run) { return text_run_record(run, texts); });
+        });
+    });
 }
 
 extern "C" rhino_status rhino_annotation_runs_write(ON_Geometry* annotation, const rhino_text_run* _Nullable runs, size_t count, int32_t* refused) noexcept {
     return values::boundary(
-        [annotation, runs, count](std::int32_t& named) { return build_from(std::bind_back(write_runs, std::ref(named)), as_mutable<ON_Annotation>(annotation), values::elements_of(runs, count)); },
+        [runs, count](ON_Geometry& lent, std::int32_t& named) {
+            return build_from(std::bind_back(write_runs, std::ref(named)), present(ON_Annotation::Cast(&lent), values::Rhino_error::mismatched), values::elements_of(runs, count));
+        },
+        borrowed(annotation),
         values::cleared(refused, -1));
-}
-
-extern "C" rhino_status rhino_annotation_text_corners_read(const ON_Geometry* annotation, rhino_text_corners* corners) noexcept {
-    return values::boundary(borrowed(corners), [annotation] { return values::as<ON_Annotation>(annotation).and_then(text_corners); });
 }
 
 // --- [MISSING_FONTS]
@@ -810,10 +797,11 @@ extern "C" rhino_status rhino_missing_fonts_read(uint32_t document, uint32_t* mi
             return document_at(document).and_then([&receiver](CRhinoDoc& found) {
                 const auto census = missing_census(found);
                 values::Text_rows texts;
-                return traverse(census.names, [&texts](const std::wstring& name) { return texts.try_view(name); }).transform([&](const auto& encoded) {
-                    values::deliver(receiver, encoded);
-                    return census.count;
-                });
+                return traverse(census.names, [&texts](const std::wstring& name) {
+                    return texts.try_view(name);
+                }).and_then([&receiver](const auto& encoded) {
+                      return values::answer(receiver, encoded);
+                  }).transform([&census] { return census.count; });
             });
         },
         values::receiver_of(names));
@@ -830,11 +818,36 @@ auto dimension_layer_of(const CRhinoDoc& document, const ON_UUID& layer) -> std:
                                                          : std::expected<ON_UUID, values::Rhino_error>{layer};
 }
 
+}
+
+extern "C" rhino_status rhino_dimension_layer_set(uint32_t document, const rhino_uuid* _Nullable next, rhino_uuid* layer) noexcept {
+    return values::boundary(borrowed(layer), [document, stated = borrowed(next)] {
+        return document_at(document).and_then([stated](CRhinoDoc& found) {
+            CRhinoDocProperties& properties = found.Properties();
+            const auto assign = [&](const rhino_uuid& wanted) {
+                const auto id = std::bit_cast<ON_UUID>(wanted);
+                const bool used = !ON_UuidIsNil(id);
+                return (used ? dimension_layer_of(found, id) : std::expected<ON_UUID, values::Rhino_error>{properties.DimensionLayerId()}).transform([&](const ON_UUID& kept) {
+                    properties.SetUseDimensionLayer(used, kept);
+                    return used;
+                });
+            };
+            return decode_optional(stated, assign).transform([&](std::optional<bool>) {
+                return std::bit_cast<rhino_uuid>(properties.UseDimensionLayer() ? dimension_layer_of(found, properties.DimensionLayerId()).value_or(ON_nil_uuid) : ON_nil_uuid);
+            });
+        });
+    });
+}
+
+// --- [DISPLAY]
+
+namespace {
+
 auto line_record(const ON_Line& line) -> rhino_line { return {.from = std::bit_cast<rhino_point>(line.from), .to = std::bit_cast<rhino_point>(line.to)}; }
 
 auto arc_record(const ON_Arc& arc) -> rhino_arc { return {.plane = values::plane_record(arc.plane), .radius = arc.radius, .angle_radians = std::bit_cast<rhino_interval>(arc.DomainRadians())}; }
 
-struct Dimension_drawing {
+struct Drawing {
     std::array<ON_3dPoint, 4> text{};
     std::array<ON_Line, 3> lines{};
     std::array<ON_Arc, 2> arcs{};
@@ -843,24 +856,30 @@ struct Dimension_drawing {
     bool has_text{};
 };
 
-auto drawing_of(const ON_Dimension& dimension, const ON_DimStyle& style, double scale) -> std::expected<Dimension_drawing, values::Rhino_error> {
-    const auto drawn_by = [&dimension](auto draw) {
-        Dimension_drawing seed{};
-        seed.has_text = dimension.GetTextRect(seed.text.data());
-        return filled(seed, values::Rhino_error::declined, draw);
+auto drawing_of(const ON_Annotation& annotation, std::optional<const ON_DimStyle&> style, double scale) -> std::expected<Drawing, values::Rhino_error> {
+    const auto dimension = borrowed(ON_Dimension::Cast(&annotation));
+    Drawing seed{};
+    seed.has_text = dimension ? dimension->GetTextRect(seed.text.data()) : annotation.GetText3dCorners(seed.text.data());
+    const auto drawn_by = [&](auto draw) {
+        return build_from(
+            [&](const ON_DimStyle& stated, double factor) { return filled(seed, values::Rhino_error::declined, [&](Drawing& drawn) { return std::invoke(draw, stated, factor, drawn); }); },
+            present(style, values::Rhino_error::invalid),
+            values::positive(scale));
     };
-    return borrowed(ON_DimAngular::Cast(&dimension))
+    return borrowed(ON_DimAngular::Cast(&annotation))
         .transform([&](const ON_DimAngular& angular) {
-            return drawn_by([&](Dimension_drawing& drawn) {
-                return angular.GetDisplayLines(nullptr, &style, scale, drawn.text.data(), drawn.lines.data(), drawn.lined.data(), drawn.arcs.data(), drawn.arced.data(), 2, 2);
+            return drawn_by([&angular](const ON_DimStyle& stated, double factor, Drawing& drawn) {
+                return angular.GetDisplayLines(nullptr, &stated, factor, drawn.text.data(), drawn.lines.data(), drawn.lined.data(), drawn.arcs.data(), drawn.arced.data(), 2, 2);
             });
         })
         .or_else([&] {
-            return borrowed(ON_DimOrdinate::Cast(&dimension)).transform([&](const ON_DimOrdinate& ordinate) {
-                return drawn_by([&](Dimension_drawing& drawn) { return ordinate.GetDisplayLines(&style, scale, drawn.text.data(), drawn.lines.data(), drawn.lined.data(), 3); });
+            return borrowed(ON_DimOrdinate::Cast(&annotation)).transform([&](const ON_DimOrdinate& ordinate) {
+                return drawn_by([&ordinate](const ON_DimStyle& stated, double factor, Drawing& drawn) {
+                    return ordinate.GetDisplayLines(&stated, factor, drawn.text.data(), drawn.lines.data(), drawn.lined.data(), 3);
+                });
             });
         })
-        .value_or(std::unexpected{values::Rhino_error::mismatched});
+        .value_or(filled(seed, values::Rhino_error::declined, &Drawing::has_text));
 }
 
 template <typename Row, std::size_t Count, typename Record, std::regular_invocable<const Row&> Encode>
@@ -870,49 +889,21 @@ auto encode_drawn(const std::array<Row, Count>& rows, const std::array<bool, Cou
     return static_cast<std::uint32_t>(std::ranges::distance(records.begin(), written.out));
 }
 
-auto dimension_display(const ON_Dimension& dimension, const ON_DimStyle& style, double scale) -> std::expected<rhino_dimension_display, values::Rhino_error> {
-    return drawing_of(dimension, style, scale).transform([](const Dimension_drawing& drawn) static {
-        rhino_dimension_display display{};
-        display.text = std::bit_cast<rhino_text_corners>(drawn.text);
-        display.has_text = drawn.has_text;
-        display.line_count = encode_drawn(drawn.lines, drawn.lined, std::span{display.lines}, line_record);
-        display.arc_count = encode_drawn(drawn.arcs, drawn.arced, std::span{display.arcs}, arc_record);
-        return display;
+auto display_of(const Drawing& drawn) -> rhino_annotation_display {
+    rhino_annotation_display display{};
+    std::ranges::transform(drawn.text, std::ranges::begin(display.text), [](const ON_3dPoint& corner) static { return std::bit_cast<rhino_point>(corner); });
+    display.has_text = drawn.has_text;
+    display.line_count = encode_drawn(drawn.lines, drawn.lined, std::span{display.lines}, line_record);
+    display.arc_count = encode_drawn(drawn.arcs, drawn.arced, std::span{display.arcs}, arc_record);
+    return display;
+}
+
+}
+
+extern "C" rhino_status rhino_annotation_display_read(const ON_Geometry* annotation, const ON_DimStyle* _Nullable style, double scale, rhino_annotation_display* display) noexcept {
+    return values::boundary(borrowed(display), [annotation, style, scale] {
+        return values::as<ON_Annotation>(annotation).and_then([=](const ON_Annotation& held) { return drawing_of(held, borrowed(style), scale); }).transform(display_of);
     });
-}
-
-}
-
-extern "C" rhino_status rhino_dimension_layer_read(uint32_t document, rhino_uuid* layer) noexcept {
-    return values::boundary(borrowed(layer), [document] {
-        return document_at(document).transform([](const CRhinoDoc& found) {
-            const CRhinoDocProperties& properties = found.Properties();
-            return std::bit_cast<rhino_uuid>(properties.UseDimensionLayer() ? dimension_layer_of(found, properties.DimensionLayerId()).value_or(ON_nil_uuid) : ON_nil_uuid);
-        });
-    });
-}
-
-extern "C" rhino_status rhino_dimension_layer_set(uint32_t document, rhino_uuid layer) noexcept {
-    return values::boundary([document, layer] {
-        return document_at(document).and_then([decoded = std::bit_cast<ON_UUID>(layer)](CRhinoDoc& found) {
-            CRhinoDocProperties& properties = found.Properties();
-            const bool used = !ON_UuidIsNil(decoded);
-            return (used ? dimension_layer_of(found, decoded) : std::expected<ON_UUID, values::Rhino_error>{properties.DimensionLayerId()}).transform([&properties, used](const ON_UUID& kept) {
-                properties.SetUseDimensionLayer(used, kept);
-            });
-        });
-    });
-}
-
-extern "C" rhino_status rhino_dimension_display_read(const ON_Geometry* dimension, const ON_DimStyle* style, double scale, rhino_dimension_display* display) noexcept {
-    return values::boundary(borrowed(display),
-        [dimension, style, scale] { return build_from(dimension_display, values::as<ON_Dimension>(dimension), present(style, values::Rhino_error::invalid), values::positive(scale)); });
-}
-
-// --- [HATCHES]
-
-extern "C" rhino_status rhino_hatch_loop_count(const ON_Geometry* hatch, int32_t* count) noexcept {
-    return values::boundary(borrowed(count), [hatch] { return values::as<ON_Hatch>(hatch).transform([](const ON_Hatch& found) static { return static_cast<std::int32_t>(found.LoopCount()); }); });
 }
 
 }

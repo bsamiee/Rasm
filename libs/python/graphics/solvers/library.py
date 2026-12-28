@@ -12,7 +12,7 @@ from rasm.solvers.simulations import Simulation
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SHIPPED: Final = Path(__file__).with_name("simulation")
+SHIPPED: Final = Path(__file__).with_name("rasm-simulation")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

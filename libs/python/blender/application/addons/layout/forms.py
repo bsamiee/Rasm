@@ -32,7 +32,7 @@ from rasm.datablocks.ids.scopes import Scoped
 from rasm.datablocks.rna.structs import BpyStruct, context_member, path_from_context, property_at, rna_definition
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import PropertyOwner
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Outcome, present
 from rasm.records.history import Retention
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -207,7 +207,7 @@ class Form(msgspec.Struct, frozen=True, dict=True):
         def located(read: HostReader) -> Outcome[PropertyOwner]:
             pointer = getattr(context, self.pointer, None)
             host = Some(pointer) if isinstance(pointer, self.attachment.owner) else read(context, context)
-            return host.to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member=self.attachment.owner))
+            return present("bpy.context", self.attachment.owner, host)
 
         return combined(self.attachment.bound(addon), self.host_reader(addon).bind(located)).outcome
 

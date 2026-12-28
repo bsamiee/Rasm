@@ -24,22 +24,10 @@ private func shown(_ image: CGImage, in space: PixelColorSpace) async throws -> 
     return try await CIContext(options: [.workingFormat: CIFormat.RGBAf.rawValue]).floatPixels(of: picture, in: picture.extent, colorSpace: space.cgColorSpace)
 }
 
-private func exifTags(in file: Data) -> Set<Int> {
-    let mark = Data("Exif\0\0".utf8)
-    let blocks = file.ranges(of: mark).map { range in Data(file[range.upperBound...]) }
-    return Set(
-        blocks.flatMap { block in
-            let isLittle = block.starts(with: "II".utf8)
-            func number(at offset: Int, _ count: Int) -> Int {
-                let bytes = block.dropFirst(offset).prefix(count)
-                return (isLittle ? Array(bytes.reversed()) : Array(bytes)).reduce(0) { value, byte in value << 8 | Int(byte) }
-            }
-            let directory = number(at: 4, 4)
-            return (0..<number(at: directory, 2)).map { entry in number(at: directory + 2 + 12 * entry, 2) }
-        })
+private func tellsWhere(_ file: Data) -> Bool {
+    let marks = [Data("GPSLatitude".utf8), Data([0x88, 0x25, 0, 4, 0, 0, 0, 1]), Data([0x25, 0x88, 4, 0, 1, 0, 0, 0])]
+    return marks.contains { mark in file.range(of: mark) != nil }
 }
-
-private func tellsWhere(_ file: Data) -> Bool { exifTags(in: file).contains(0x8825) || file.range(of: Data("GPSLatitude".utf8)) != nil }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -77,7 +65,7 @@ private func tellsWhere(_ file: Data) -> Bool { exifTags(in: file).contains(0x88
 
     @Test func anHDRPictureIsSharedWithItsHighlightsAndColorsAndWithoutItsPlace() async throws {
         let folder = try TemporaryFolder.current.url
-        let (whole, exported, rewritten) = (folder.appending(path: "whole.jpg"), folder.appending(path: "exported.jpg"), folder.appending(path: "rewritten.jpg"))
+        let files = ["whole", "exported", "rewritten", "again"].map { name in folder.appending(path: "\(name).jpg") }
         let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
         let (light, green) = (SIMD4<Float>(4, 4, 4, 1), SIMD4<Float>(0, 0.6, 0, 1))
         let pixels = Raster(width: 64, height: 32) { x, _ in x < 32 ? light : green }.values.withUnsafeBytes { bytes in unsafe Data(bytes) }
@@ -86,25 +74,17 @@ private func tellsWhere(_ file: Data) -> Bool { exifTags(in: file).contains(0x88
         func encoding(keepingPlace: Bool) -> ImageEncoding {
             ImageEncoding(quality: 1, range: .isoGainMap(base: CGColorSpace(name: CGColorSpace.displayP3)), metadata: .preserve(location: keepingPlace))
         }
-        try await revision.export(to: whole, as: encoding(keepingPlace: true))
-        try await revision.export(to: exported, as: encoding(keepingPlace: false))
-        try ImageSource.file(whole).rewrite(to: rewritten, removingLocation: true)
-        let files = [whole, exported, rewritten]
-        let bytes = try files.map { file in try Data(contentsOf: file) }
-        expectNoDifference(bytes.map(tellsWhere), [true, false, false])
-        expectNoDifference(bytes.map { file in file.range(of: Data("Bridge".utf8)) != nil }, [true, true, true])
-        expectNoDifference(bytes.map { file in "Display P3".data(using: .utf16BigEndian).flatMap { name in file.range(of: name) } != nil }, [true, true, true])
-        expectNoDifference(try files.map { file in try ImageSource.file(file).properties().auxiliaryKinds.contains(.isoGainMap) }, [true, true, true])
+        try await revision.export(to: files[0], as: encoding(keepingPlace: true))
+        try await revision.export(to: files[1], as: encoding(keepingPlace: false))
+        try await ImageSource.file(files[0]).rewrite(to: files[2], removingLocation: true)
+        try await ImageSource.file(files[0]).revision().export(to: files[3])
+        expectNoDifference(try files.map { file in try tellsWhere(Data(contentsOf: file)) }, [true, false, false, true])
+        expectNoDifference(try files.map { file in try ImageSource.file(file).properties().auxiliaryKinds.contains(.isoGainMap) }, Array(repeating: true, count: files.count))
         func colors(in file: URL) async throws -> [SIMD4<Float>] {
             let pixels = try await shown(ImageSource.file(file).decode(longestSide: 64, range: .edr(headroom: 4)), in: .extendedLinearDisplayP3)
             return [pixels[16].snapped(to: light, within: 0.4), pixels[48].snapped(to: green, within: 0.03)]
         }
-        let read = try await [colors(in: whole), colors(in: exported), colors(in: rewritten)]
-        expectNoDifference(read, Array(repeating: [light, green], count: read.count))
-        let again = folder.appending(path: "again.jpg")
-        try await ImageSource.file(whole).revision().export(to: again)
-        expectNoDifference(try ImageSource.file(again).properties().auxiliaryKinds.contains(.isoGainMap), true)
-        let shown = try await colors(in: again)
-        expectNoDifference(shown, [light, green])
+        let read = try await [colors(in: files[0]), colors(in: files[1]), colors(in: files[2]), colors(in: files[3])]
+        expectNoDifference(read, Array(repeating: [light, green], count: files.count))
     }
 }

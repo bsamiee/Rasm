@@ -107,7 +107,7 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
     def fit(cls, samples: tuple[tuple[Rgb, Rgb], ...]) -> Outcome[Self]:
         """Returns the Cheung 2004 3x3 linear fit via `scipy.linalg.lstsq`, refusing rank-deficient or ill-conditioned fits with `RANK_DEFICIENT`."""
         return PolynomialCalibration.fit(samples, terms=cls.terms).bind(
-            lambda poly: catch(lambda: msgspec.convert({"color_matrix": poly.coefficients.tolist()}, cls), exception=ValueError)().map_error(
+            lambda poly: catch(lambda: msgspec.convert({"color_matrix": poly.coefficients.tolist()}, cls), exception=msgspec.ValidationError)().map_error(
                 functools.partial(Fault.of, RasterReason.RANK_DEFICIENT, cls)
             )
         )

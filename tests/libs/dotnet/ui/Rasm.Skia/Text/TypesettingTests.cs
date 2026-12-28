@@ -2,7 +2,6 @@ using System.Globalization;
 using CsCheck;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
-using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
@@ -50,7 +49,8 @@ public sealed class TypesettingTests(RasterFixture raster) {
     public void CaseStylingDrawsTheDottedCapitalIInATurkishHost() {
         CultureInfo turkish = CultureInfo.GetCultureInfo("tr-TR");
         HostAppearance host = raster.Host with { Format = new QuantityFormat(turkish) };
-        Theme declared = Theme.Of(host);
+        Theme basis = Theme.Of(host);
+        Theme declared = basis with { TypeScale = basis.TypeScale with { TextStyle = basis.TypeScale.TextStyle with { Size = 16f } } };
         SolvedTheme theme = (declared with {
             TypeScale = declared.TypeScale.Styled(TypeRole.Body, static style => style with { TextStyle = style.TextStyle with { Case = TextCase.Upper } }),
         }).Solved(host).ThrowIfFail();
@@ -65,6 +65,8 @@ public sealed class TypesettingTests(RasterFixture raster) {
         using SKPixmap expectedPixels = reference.PeekPixels();
         using SKPixmap undottedPixels = undotted.PeekPixels();
 
+        Assert.Equal(16f, theme.Typed(TypeRole.Body).Size);
+        Assert.Equal(18f, theme.Typed(TypeRole.Heading).Size);
         Assert.Equal(expectedPixels.GetPixelSpan().ToArray(), actualPixels.GetPixelSpan().ToArray());
         Assert.False(expectedPixels.GetPixelSpan().SequenceEqual(undottedPixels.GetPixelSpan()));
     }

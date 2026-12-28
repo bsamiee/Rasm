@@ -36,10 +36,8 @@ public sealed record EdgeChain(Brep Brep, Seq<(int Trim, bool Reversed)> Trims) 
                 .Map(_ => new rhino_edge_chain_link { trim = link.Trim, reversed = link.Reversed })))
             .Bind(links => Evaluated(links, normalized, mode))));
 
-    private unsafe Fin<Seq<EdgeChainSample>> Evaluated(Seq<rhino_edge_chain_link> links, Seq<double> normalized, EdgeTangentMode mode) {
-        rhino_edge_chain_refusal refusal = new() { link = -1, sample = -1 };
-        rhino_edge_chain_refusal* named = &refusal;
-        Fin<Seq<EdgeChainSample>> sampled = Native.Rows<rhino_edge_chain_sample, EdgeChainSample>((Trims.Count, normalized.Count, mode),
+    private unsafe Fin<Seq<EdgeChainSample>> Evaluated(Seq<rhino_edge_chain_link> links, Seq<double> normalized, EdgeTangentMode mode)
+        => Native.Refusing(refused => Native.Rows<rhino_edge_chain_sample, EdgeChainSample>((Trims.Count, normalized.Count, mode),
             static sample => new EdgeChainSample(
                 sample.point, sample.tangent, sample.binormal, sample.isocurve, sample.surface_tangent, sample.normal, sample.normal_curvature,
                 (sample.du, sample.dv), (sample.duu, sample.duv, sample.dvv), new Point2d(sample.uv.X, sample.uv.Y), sample.face, sample.edge),
@@ -47,16 +45,14 @@ public sealed record EdgeChain(Brep Brep, Seq<(int Trim, bool Reversed)> Trims) 
                 fixed (rhino_edge_chain_link* first = links.AsSpan())
                 fixed (double* parameters = normalized.AsSpan()) {
                     return ModelingNative.rhino_edge_chain_evaluate((ON_Geometry*)Interop.NativeGeometryConstPointer(Brep), first, (nuint)links.Count,
-                        (rhino_tangent_direction)mode, parameters, (nuint)normalized.Count, *samples, named);
+                        (rhino_tangent_direction)mode, parameters, (nuint)normalized.Count, *samples, refused);
                 }
-            }, Brep);
-        (int link, int sample) = (refusal.link, refusal.sample);
-        return sampled.MapFail(error => (error, link, sample) switch {
-            (Fault<RhinoReason> fault, >= 0, _) => fault with { Subject = Trims[link], Index = link },
-            (Fault<RhinoReason> fault, _, >= 0) => fault with { Subject = normalized[sample], Index = sample },
-            _ => error,
-        });
-    }
+            }, Brep)).MapFail(error => error switch {
+                Fault<RhinoReason> fault => fault.Index.Match<Error>(
+                    Some: at => at < links.Count ? fault with { Subject = Trims[at] } : fault with { Subject = normalized[at - links.Count], Index = at - links.Count },
+                    None: () => fault),
+                _ => error,
+            });
 }
 
 public sealed record EdgeRadii(Brep Brep, Map<int, Law> Radii);

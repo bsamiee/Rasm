@@ -1,11 +1,11 @@
 #pragma once
 
+#include "alloys.h"
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/interlacing.h"
 #include "graphics/materials/structure/section.h"
 #include "graphics/shading/primitives.h"
-#include "heat.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -40,7 +40,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(joints) material_weld {
     material_section crown MEANING("Section across the bead over its width, dipping beside it where the toes are undercut");
     material_section ripple MEANING("Section of one ripple along the bead over the distance between ripples");
     material_alloy filler MEANING("Metal of the bead and its drops, as solder or bronze, that of the plate where none is stated");
-    material_heat_tint tint MEANING("Color the arc left beside the bead, its heat falling off from the toe");
+    material_tarnish tint MEANING("Color the arc left beside the bead, its heat falling off from the toe");
     material_marks spatter MEANING("Drops thrown on the plate, their depth below 0, crowded beside the bead");
     float thrown PARAMETER(parameter_unit_meter, 0.0001F, 1.0F, "Distance from the bead over which those drops thin out by 2.72") USUAL(0.01F, 0.05F);
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Width of the bead, 0 for no weld") USUAL(0.002F, 0.02F);
@@ -218,9 +218,8 @@ inline auto material_weld::spacings() const -> metal::array<Pattern_steps, 1> { 
         const float bright = metal::exp(-safe_div(across.value * across.value, shield * shield, INFINITY));
         const float outside = metal::max(toe.value, 0.0F) / swollen.value;
         const auto heated = [&](const Surface_state plain) {
-            const material_heat arc = with<&material_heat::beyond>(tint.heat, outside);
-            const material_tarnish film = with<&material_tarnish::thickness>(tint.film, tint.film.thickness * (1.0F - bright));
-            return with<&material_heat_tint::heat, &material_heat_tint::film>(tint, arc, film).over(plain, 0.0F);
+            const auto arc = with<&material_film_growth::heat>(tint.growth, with<&material_heat::beyond>(tint.growth.heat, outside));
+            return with<&material_tarnish::thickness, &material_tarnish::growth>(tint, tint.thickness * (1.0F - bright), arc).over(plain, 0.0F);
         };
         const Dual<2> bead = max(added, 0.0F);
         const bool thrown_clear = drops.rise.value > bead.value;

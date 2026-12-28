@@ -144,8 +144,7 @@ def bound_meshes(stage: object, prim_map: Mapping[object, Iterable[bpy.types.ID]
 
     materials, _ = shade.MaterialBindingAPI.ComputeBoundMaterials(list(sites))
     bindings = grouped((material.GetPath(), prim) for prim, material in zip(sites.values(), materials, strict=True) if material)
-    worn = cache(lambda material: shared(bindings[material]) if material in bindings else BoundMeshes(stage=stage, world_scale=None))
-    return worn
+    return cache(lambda material: shared(bindings[material]) if material in bindings else BoundMeshes(stage=stage, world_scale=None))
 
 
 def world_scale(stage: object, paths: tuple[object, ...], /) -> float | None:

@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
@@ -10,19 +9,8 @@ namespace Rasm.Materials.Forming;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Length or angle that moves a pattern. Its numbers are in the unit of the record")]
-public sealed record SpacingControl(
-    [property: Description("As an edit takes it: formed[0].boards.size[1]")] string Place,
-    parameter_unit Unit, double Value, double Least, double Most) {
-    internal material_spacing_number Number { get; init; }
-}
-
-[Description("What a tile does to a pattern")]
-public sealed record SpacingFit(
-    [property: Description("Share the distances between its lines change by, across and along them, below 0 for closer")] Vector2 Spacing,
-    [property: Description("Radians those lines turn, across and along them")] Vector2 Lean,
-    [property: Description("Both as one share, 0 where the pattern closes as designed")] double Change,
-    [property: Description("Sides where the tile cuts it, as nothing within its stretch brings the pattern round there")] pattern_side_flags Cuts);
+[Description("Length or angle that moves a pattern")]
+public sealed record SpacingControl([property: Description("As an edit takes it: formed[0].boards.size[1]")] string Place, parameter_unit Unit, material_spacing_number Number);
 
 [Description("Value of a control that closes a pattern")]
 public sealed record SpacingValue(string Place, double Value, [property: Description("Share the pattern then still changes by, 0 where it closes as designed")] double Change) {
@@ -50,13 +38,11 @@ public sealed unsafe class MaterialSpacing {
     internal MaterialSpacing(MaterialSpacings all, Seq<MaterialStep> steps, material_spacing row) {
         (_all, Step, Place, Pattern, Steps) = (all, steps[(int)row.node], MaterialLibrary.Text(row.place), (int)row.pattern, row.steps);
         Controls = toSeq(new ReadOnlySpan<material_spacing_control>(row.controls, checked((int)row.control_count)).ToArray()).Map(static control =>
-            new SpacingControl(MaterialLibrary.Text(control.place), control.unit, control.number.value, control.number.least, control.number.most) { Number = control.number }).Strict();
+            new SpacingControl(MaterialLibrary.Text(control.place), control.unit, control.number)).Strict();
     }
 
-    public SpacingFit Fit(MaterialDomain.Tile tile) {
-        material_spacing_fit fit = _all.Library.Table->spacing_fit_read(Steps, _all.Sides(tile));
-        return new(fit.spacing, fit.lean, fit.change, fit.cuts);
-    }
+    [Description("What a tile does to the pattern")]
+    public material_spacing_fit Fit(MaterialDomain.Tile tile) => _all.Library.Table->spacing_fit_read(Steps, _all.Sides(tile));
 
     [Description("For each control, the value nearest its own that leaves this pattern the least to change")]
     public Seq<SpacingValue> Closing(MaterialDomain.Tile tile)

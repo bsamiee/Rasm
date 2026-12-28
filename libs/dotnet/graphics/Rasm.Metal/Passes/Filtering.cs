@@ -39,7 +39,7 @@ internal static class Filtering {
     internal static Work Plan(Picture.Filtered pass) {
         (Func<Target, IO<Unit>> encode, Func<PixelExtent, Fin<PixelExtent>> extent) = Program(pass.Filter);
         return Work.Transform(pass.Input, pass.Filter, (scope, _, source, destination) => source.Colored.Bind(extent => encode(new Target(scope, source, destination, extent))),
-            (_, source) => extent(source), stable: pass.Filter is not (ImageFilter.Hatched { Motion.IsSome: true } or ImageFilter.Stippled { Dots.Following: true }));
+            (_, source) => extent(source), stable: pass.Filter is not (ImageFilter.Hatched { Lead.Motion.IsSome: true } or ImageFilter.Stippled { Lead.Motion.IsSome: true } or ImageFilter.Painted { Lead.Motion.IsSome: true }));
     }
 
     private static (Func<Target, IO<Unit>> Encode, Func<PixelExtent, Fin<PixelExtent>> Extent) Program(ImageFilter filter)
@@ -66,10 +66,9 @@ internal static class Filtering {
                 static source => source.Transposed),
             ImageFilter.CumulativeSum sum => Pass(target => IO.lift(Fault.Unless(sum.Axis is 0 or 1, ImagingReason.Range, sum.Axis)).Bind(_ =>
                 Answered(target, imaging_measurement_role.sums, new imaging_running_sum { upright = (uint)sum.Axis, exclusive = sum.Exclusive.Flag }))),
-            ImageFilter.Photographed film => Pass(target => Films.Photographed(target, film)),
+            ImageFilter.Photographed film => Pass(target => Films.Photographed(target, film), source => film.Wanted is film_role.heat ? Films.Cells : source),
             ImageFilter.Worn film => Pass(target => Films.Worn(target, film)),
-            ImageFilter.Burned burned => Pass(target => Films.Burned(target, burned)),
-            ImageFilter.Heated { Film: var film } => Pass(target => Films.Heated(target, film), static _ => Films.Cells),
+            ImageFilter.Burned film => Pass(target => Films.Burned(target, film), source => film.Wanted is imaging_film_burn_role.heat ? Films.Cells : source),
             ImageFilter.Captured captured => Pass(target => Sensors.Captured(target, captured)),
             ImageFilter.NormalScores => Pass(static target => Answered(target, imaging_measurement_role.scores)),
             ImageFilter.Residual residual => Pass(target =>
@@ -140,7 +139,12 @@ internal static class Filtering {
             ImageFilter.Photographed film => Bounded(Films.Planned(film)),
             ImageFilter.Burned film => Bounded(Films.Planned(film)),
             ImageFilter.NoiseReduction noise => Restoration.Planned(noise).Bind(Bounded),
+            ImageFilter.Defects defects => Restoration.Planned(defects).Bind(Bounded),
+            ImageFilter.Repair repair => Restoration.Planned(repair).Bind(Bounded),
+            ImageFilter.Deblurred blurred => Restoration.Planned(blurred).Bind(Bounded),
             ImageFilter.Worn worn => Films.Reach(worn),
+            ImageFilter.Glazed glazed => Bounded(Panes.Planned(glazed)),
+            ImageFilter.Glare glare => Lenses.Planned(glare).Bind(Bounded),
             _ => Fault.Of(ImagingReason.Unsupported, filter.GetType()),
         };
 
@@ -254,21 +258,6 @@ internal static class Filtering {
         => WarpMaps.Drawn(target.Scope, target.Source, target.Destination, new Warp { Sampler = new(sampling, WrapMode.Clamp, WrapMode.Clamp), Taps = 256 });
 
     // --- [EDGES]
-
-    internal static IO<MPSImage> Structure(Target target, double smoothing, Seq<(Structure_source Kind, Picture Picture)> guides = default) {
-        (Seq<Picture> strokes, Seq<Picture> positions, Seq<Picture> pictures) = (Of(Structure_source.vectors), Of(Structure_source.positions), Of(Structure_source.picture));
-        return from told in IO.lift(Fault.Unless(strokes.Count <= 1 && positions.Count <= 1 && pictures.Count <= 2, ImagingReason.Unsupported, guides.Map(static guide => guide.Kind)))
-               from form in target.Scratch
-               from measured in target.Scope.Record(nameof(Planners.imaging_structure_plan), _ => new imaging_structure { deviation = (float)smoothing, faint = MediaTypes.imaging_structure_faint },
-                   (imaging_structure_role.form, form), [
-                       (imaging_structure_role.strokes, strokes.Head), (imaging_structure_role.positions, positions.Head),
-                       (imaging_structure_role.normals, pictures.Head.Filter(_ => pictures.Count is 2)),
-                       (imaging_structure_role.picture, guides.IsEmpty ? new PlannedSource(target.Source) : new PlannedSource(pictures.Last)),
-                   ])
-               select (MPSImage)form;
-
-        Seq<Picture> Of(Structure_source kind) => guides.Filter(guide => guide.Kind == kind).Map(static guide => guide.Picture).Strict();
-    }
 
     private static IO<Unit> Guide(Target target, ImageFilter.Guided guided)
         => target.Scope.Record(nameof(Planners.imaging_guided_filter_plan), _ => new imaging_guided_filter {

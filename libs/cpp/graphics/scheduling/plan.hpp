@@ -74,6 +74,8 @@ struct Reach {
     std::uint16_t down{};
 };
 
+inline constexpr auto stands_whole = std::numeric_limits<std::uint32_t>::max();
+
 struct Reads {
     std::vector<Resource> resources{};
     std::vector<Record> records{};
@@ -225,10 +227,16 @@ public:
                 return scheduling_argument{.kind = scheduling_argument_kind_record, .slot = slot, .stage = stage, .size = record.bytes.size(), .bytes = record.bytes.data()};
             });
         });
+        const auto matching = static_cast<std::uint16_t>(reads.reach.empty() ? 0U : 1U);
         std::ranges::for_each(reads.handles, [&](const Handle& handle) {
             std::ranges::transform(reads.records[handle.record].stages, std::back_inserter(arguments), [&](scheduling_stage stage) {
                 return scheduling_argument{
-                    .kind = scheduling_argument_kind_handle, .slot = slots[handle.record], .resource = std::to_underlying(handle.texture), .stage = stage, .offset = handle.offset
+                    .kind = scheduling_argument_kind_handle,
+                    .slot = slots[handle.record],
+                    .resource = std::to_underlying(handle.texture),
+                    .stage = stage,
+                    .reach = {matching, matching},
+                    .offset = handle.offset
                 };
             });
         });
@@ -477,13 +485,15 @@ private:
 
     static constexpr auto counted_from_one(std::uint16_t texels) -> std::uint16_t { return static_cast<std::uint16_t>(texels + 1U); }
 
-    static constexpr auto spacing(const scheduling_resource& resource, std::uint32_t level = 1U) -> std::uint32_t { return std::max(resource.step, 1U) << (std::max(level, 1U) - 1U); }
+    static constexpr auto spacing(const scheduling_resource& resource, std::uint32_t level = 1U) -> std::uint32_t {
+        return resource.step == stands_whole ? 1U : std::max(resource.step, 1U) << (std::max(level, 1U) - 1U);
+    }
 
     auto reads_picture(std::uint32_t made) const -> bool {
         const auto selection = selected();
         return std::ranges::any_of(std::views::zip(resources_, selection.places | std::views::drop(1)), [&](const auto& row) {
             const auto& [resource, place] = row;
-            return place != 0U && resource.source == scheduling_source_caller && resource.kind != scheduling_resource_kind_buffer && resource.role != made;
+            return place != 0U && resource.source == scheduling_source_caller && resource.kind != scheduling_resource_kind_buffer && resource.role != made && resource.step != stands_whole;
         });
     }
 
@@ -500,8 +510,9 @@ private:
                     const auto& step = steps_[index];
                     std::uint32_t decided = step.counted != 0U ? whole : 0U;
                     touches(step, [&](std::uint32_t resource, scheduling_access access) { decided = access != scheduling_access_read ? std::max(decided, margins[resource]) : decided; });
-                    std::ranges::for_each(
-                        arguments_of(step) | std::views::filter([](const scheduling_argument& argument) static { return argument.resource != 0U && argument.access == scheduling_access_read; }),
+                    std::ranges::for_each(arguments_of(step) | std::views::filter([&](const scheduling_argument& argument) {
+                        return argument.resource != 0U && argument.access == scheduling_access_read && resources_[argument.resource - 1U].step != stands_whole;
+                    }),
                         [&](const scheduling_argument& argument) {
                             const auto texels = std::span{argument.reach}[axis];
                             const auto pixels = spacing(resources_[argument.resource - 1U], argument.level);
@@ -616,6 +627,11 @@ private:
 
 constexpr auto plane(scheduling_format format, std::uint32_t width, std::uint32_t height) -> scheduling_resource { return {.format = format, .extent = {width, height, 1U}}; }
 
+constexpr auto standing_whole(scheduling_resource content) -> scheduling_resource {
+    content.step = stands_whole;
+    return content;
+}
+
 constexpr auto buffer(std::uint64_t bytes, bool zeroed = false) -> scheduling_resource { return {.kind = scheduling_resource_kind_buffer, .bytes = bytes, .zeroed = zeroed ? 1U : 0U}; }
 
 constexpr auto as_role(std::uint32_t role, scheduling_resource content) -> scheduling_resource {
@@ -630,16 +646,20 @@ constexpr auto forgetting(scheduling_resource content, double pictures) -> sched
     return content;
 }
 
+inline auto until_faded(double share, double bits) -> double { return share < 1.0 ? bits / -std::log2(share) : std::numeric_limits<double>::infinity(); }
+
 constexpr auto any_size(scheduling_resource content) -> scheduling_resource {
     std::ranges::fill(content.extent, 0U);
     return content;
 }
 
+constexpr auto step_at(const scheduling_resource& content, std::uint32_t level) -> std::uint32_t { return content.step == stands_whole ? content.step : std::max(content.step, 1U) << level; }
+
 constexpr auto halved(scheduling_resource content, std::uint32_t times = 1U) -> scheduling_resource {
     const auto last = (1U << times) - 1U;
     content.extent[0] = (content.extent[0] + last) >> times;
     content.extent[1] = (content.extent[1] + last) >> times;
-    content.step = std::max(content.step, 1U) << times;
+    content.step = step_at(content, times);
     return content;
 }
 

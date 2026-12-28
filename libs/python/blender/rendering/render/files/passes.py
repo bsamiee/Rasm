@@ -24,7 +24,7 @@ from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.socket_types import base_socket, DATA_TYPES
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
 from rasm.records.transactions import commit
@@ -99,7 +99,7 @@ class FileSocket(msgspec.Struct, frozen=True, kw_only=True):
     name: str
     term: Expr
     socket_type: type[bpy.types.NodeSocket]
-    dimensions: Option[int]
+    dimensions: int | msgspec.UnsetType
     output: Output
 
 
@@ -145,19 +145,14 @@ def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, 
     def enabled(name: str) -> bool:
         return name not in files.outputs or files.outputs[name] is not None
 
-    def sourced(expr: Expr, socket_key: Identifier, name: str, socket_type: type[bpy.types.NodeSocket], output: Output, dimensions: Option[int] = NOTHING) -> FileSocket:
+    def sourced(expr: Expr, socket_key: Identifier, name: str, socket_type: type[bpy.types.NodeSocket], output: Output, dimensions: int | msgspec.UnsetType = msgspec.UNSET) -> FileSocket:
         return FileSocket(key=socket_key, name=name, term=expr, socket_type=socket_type, dimensions=dimensions, output=files.outputs.get(name) or output)
 
     def oriented(name: str) -> Outcome[Expr]:
         read = outputs[name]
         match spaces.get(name), files.nuke:
             case VectorSpace.CAMERA, nuke:
-                return (
-                    option
-                    .of_optional(scene.camera)
-                    .to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member="camera"))
-                    .map(lambda held: turned(read, NUKE_AXES[VectorSpace.CAMERA] if nuke else (1, 2, 3), Some(held)))
-                )
+                return present(scene, "camera", scene.camera).map(lambda held: turned(read, NUKE_AXES[VectorSpace.CAMERA] if nuke else (1, 2, 3), Some(held)))
             case VectorSpace() as space, True:
                 return Ok(turned(read, NUKE_AXES[space], NOTHING))
             case None, True if name == "Vector":
@@ -167,7 +162,7 @@ def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, 
 
     def passed(name: str, socket: bpy.types.NodeSocket) -> Outcome[FileSocket]:
         carrier = base_socket(type(socket))
-        dimensions = Descriptor.resolve(socket, "default_value", bpy.types.FloatProperty).map(lambda member: Some(member.prop.array_length)) if carrier is bpy.types.NodeSocketVector else Ok(NOTHING)
+        dimensions = Descriptor.resolve(socket, "default_value", bpy.types.FloatProperty).map(lambda member: member.prop.array_length) if carrier is bpy.types.NodeSocketVector else Ok(msgspec.UNSET)
         classed = Output.MATTE if _cryptomatte_rank(name) else Output.DATA if files.data or carrier is not bpy.types.NodeSocketColor else Output.BEAUTY
         return combined(oriented(name), dimensions).map(lambda expr, dim: sourced(expr, key(type(live), socket.identifier), name, carrier, classed, dim))
 
@@ -251,7 +246,7 @@ def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], spli
                 name=name,
                 label=source.name,
                 socket_type=DATA_TYPES[source.socket_type],
-                vector_socket_dimensions=source.dimensions.default_value(msgspec.UNSET),
+                vector_socket_dimensions=source.dimensions,
                 override_node_format=override if not layered else msgspec.UNSET,
                 save_as_render=False if override else msgspec.UNSET,
                 format=data if override else msgspec.UNSET,

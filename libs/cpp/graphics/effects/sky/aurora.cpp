@@ -24,11 +24,11 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::every;
-using scheduling::greatest_finite;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -78,24 +78,10 @@ auto curtains_of(const effect_aurora& aurora, const effect_aurora_drawing& drawi
 
 auto drawable(const effect_aurora& aurora, bool painted) -> std::expected<void, scheduling_refusal> {
     const auto& axis = aurora.axis;
-    const auto& curtains = aurora.curtains;
     const auto length = std::hypot(axis.x, axis.y, axis.z);
     return every(within("way_count", static_cast<double>(data::outcomes::borrowed(aurora.way, aurora.way_count).size()), painted ? 0.0 : 2.0, static_cast<double>(field_tree_leaf_limit) / 2.0),
-        within("curtains.thickness", double{curtains.thickness}, 1.0, 1.0e+6),
-        within("curtains.count", curtains.count, 1.0, effect_aurora_curtain_limit),
-        within("curtains.spacing", double{curtains.spacing}, 0.0, greatest_finite),
-        within("curtains.fast.flux", double{curtains.fast.flux}, 0.0, greatest_finite),
-        within("curtains.fast.energy", double{curtains.fast.energy}, 0.1F, 100.0),
-        within("curtains.slow.flux", double{curtains.slow.flux}, 0.0, greatest_finite),
-        within("curtains.slow.energy", double{curtains.slow.energy}, 0.1F, 100.0),
-        within("curtains.folds.length", double{curtains.folds.length}, 1.0, greatest_finite),
-        within("curtains.curls.length", double{curtains.curls.length}, 1.0, greatest_finite),
-        within("curtains.ray_length", double{curtains.ray_length}, 1.0, greatest_finite),
         within("axis.y", length > 0.0F ? double{axis.y / length} : 1.0, 0.05, 1.0 + 1.0e-6),
-        within("radius", double{aurora.radius}, 1.0e+5, 1.0e+9),
-        within("exposure", double{aurora.exposure}, 0.0, greatest_finite),
-        within("samples", aurora.samples, 8.0, effect_aurora_sample_limit),
-        within("resolution", aurora.resolution, 256.0, 8192.0));
+        within_limits(aurora));
 }
 
 // --- [PASSES]

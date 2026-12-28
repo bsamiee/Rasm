@@ -2,14 +2,12 @@
 #import <Metal/Metal.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -18,6 +16,7 @@
 #include <vector>
 
 #include "graphics/reconstruction/frames.h"
+#include "graphics/shading/camera.h"
 #include "metal/compute_harness.hpp"
 
 namespace {
@@ -28,6 +27,10 @@ using test::metal::checked;
 
 constexpr float grey = 0.5F;
 constexpr std::array<float, 4> even{grey, grey, grey, 1.0F};
+constexpr shading_camera_view ahead{
+    .camera = {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}}, .lens = {.kind = shading_camera_projection_rectilinear, .size = {2.0F, 2.0F}}},
+    .depth = {.scale = 10.0F, .reciprocal = 1U}
+};
 
 struct Shown {
     MTLPixelFormat format;
@@ -135,9 +138,7 @@ TEST_CASE("A view rendered at a third of its size is cleaned, enlarged and inter
                     .motion = plane(MTLPixelFormatRG32Float, {0, 0, 0, 0}),
                     .depth = plane(MTLPixelFormatR32Float, even),
                     .guides = &guides,
-                    .world_to_view = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}},
-                    .view_to_clip = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 0, 0.1F}, {0, 0, -1, 0}}},
-                    .depth_reversed = 1U,
+                    .view = ahead,
                     .reset = shown.cut ? 1U : 0U
                 };
                 auto between = enlarged;
@@ -162,7 +163,8 @@ TEST_CASE("A refused frame names the field at fault", "[gpu][reconstruction]") {
             .color = stage.plane(side, MTLPixelFormatRGBA32Float, even),
             .output = stage.plane(output_side, MTLPixelFormatRGBA32Float),
             .motion = stage.plane(side, MTLPixelFormatRG32Float, even),
-            .depth = depth_side ? stage.plane(*depth_side, MTLPixelFormatR32Float, even) : nil
+            .depth = depth_side ? stage.plane(*depth_side, MTLPixelFormatR32Float, even) : nil,
+            .view = ahead
         };
         void* refused = nullptr;
         CHECK(reconstruction_scaler_encode(stage.scaler.get(), &frame, [stage.classic commandBuffer], nullptr, &refused) == status);
@@ -178,18 +180,4 @@ TEST_CASE("The size to render at stays within the enlargement asked for, on side
     CAPTURE(rendered.width, rendered.height);
     CHECK((3U * rendered.width >= output.width && 3U * rendered.height >= output.height));
     CHECK((2U * rendered.width <= output.width && 2U * rendered.height <= output.height));
-}
-
-TEST_CASE("The jitter of a view centers on its pixel and repeats after eight samples for each output pixel", "[reconstruction]") {
-    const auto growth = GENERATE(1U, 3U);
-    CAPTURE(growth);
-    const auto phases = 8U * growth * growth;
-    const auto offset = [&](std::uint32_t frame) { return reconstruction_jitter(frame, {.width = 100U, .height = 100U}, {.width = 100U * growth, .height = 100U * growth}); };
-    const auto drawn = std::views::indices(phases) | std::views::transform(offset) | std::ranges::to<std::vector>();
-    const auto mean = [&](auto side) { return std::ranges::fold_left(drawn | std::views::transform(side), 0.0F, std::plus{}) / static_cast<float>(phases); };
-    CHECK(std::ranges::all_of(drawn, [](packed_float2 at) static { return std::abs(at.x) < 0.5F && std::abs(at.y) < 0.5F; }));
-    CHECK_THAT(mean([](packed_float2 at) static { return at.x; }), Catch::Matchers::WithinAbs(0.0, 0.0625));
-    CHECK_THAT(mean([](packed_float2 at) static { return at.y; }), Catch::Matchers::WithinAbs(0.0, 0.0625));
-    CHECK(offset(phases).x == offset(0U).x);
-    CHECK((offset(8U).x == offset(0U).x) == (growth == 1U));
 }

@@ -14,6 +14,18 @@ namespace Rasm.Imaging.Patterns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("A sun behind a cloud. Its light comes through where the cloud is thin and gathers around the place it stands")]
+public sealed record Backlight([property: Description("Place of the sun in the picture")] UnitPoint Place) {
+    [Description("Light added around the sun, over the light an even spread sends to the eye")]
+    [Range(0d, 64d), Usual(0d, 4d)] public float Light { get; init; } = 2f;
+
+    [Description("How closely that light gathers around the sun")]
+    [Range(-0.99d, 0.99d), Usual(0.5d, 0.9d)] public float Gathering { get; init; } = 0.75f;
+
+    [Description("How far the eye stands before the cloud. A nearer eye sees a smaller glow")]
+    [Range(0d, double.PositiveInfinity, MinimumIsExclusive = true)] public ShortSideLength Distance { get; init; } = ShortSideLength.Create(1f);
+}
+
 public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, int Seed = 0) : IEffect<NoiseTexture> {
     private static readonly NoiseSource s_mist = NoiseSource.Default with {
         ScaleX = ShortSideLength.Create(PixelExtent.Reference.Across(0.6f)),
@@ -118,6 +130,9 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
         SourceHeight = ShortSideLength.Create(0.62f),
     };
 
+    [Description("Mist that the sun behind it shines through")]
+    public static NoiseTexture SunlitMist { get; } = Mist with { Sun = new Backlight(new UnitPoint(Fraction.Clamped(0.68f), Fraction.Clamped(0.28f))) };
+
     public NoiseSource Noise { get; init; } = NoiseSource.Default with { ScaleX = ShortSideLength.Create(1f / 5f), ScaleY = ShortSideLength.Create(1f / 5f) };
     public FieldPlacement Placement { get; init; } = FieldPlacement.Default;
     [Description("Noise whose level the warp moves the pattern by")]
@@ -137,6 +152,9 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
     [Range(0d, 1d)]
     public float Risen { get; init; }
     [Description("Light of the colors in stops")] public float Level { get; init; }
+    [Description("Distance wind has carried the cloud to the right for each distance it rose, as it shears smoke")]
+    [Usual(-2d, 2d)] public float Lean { get; init; }
+    public Option<Backlight> Sun { get; init; }
     [Description("Height over which the cloud thins to clear")] public Option<ShortSideLength> SourceHeight { get; init; }
     public EffectClock Clock { get; init; } = EffectClock.Default;
     public Option<VortexField> VortexShape { get; init; }
@@ -155,13 +173,15 @@ public sealed record NoiseTexture([property: Usual(0d, 0.5d)] float Warp = 0f, i
            from valid in Fault.Unless(
                Contrast is >= 0f and < float.PositiveInfinity && Extinction.ForAll(static value => value is >= 0f and < float.PositiveInfinity)
                && Cooling is >= 0f and <= 1f && Lit is >= 0f and <= 1f && Risen is >= 0f and <= 1f
-               && float.IsFinite(Warp) && float.IsFinite(Shadow) && float.IsFinite(Level),
-               ImagingReason.Range, (Contrast, Extinction, Cooling, Warp, (Shadow, Lit, Risen, Level)))
+               && float.IsFinite(Warp) && float.IsFinite(Lean) && float.IsFinite(Shadow) && float.IsFinite(Level),
+               ImagingReason.Range, (Contrast, Extinction, Cooling, (Warp, Lean), (Shadow, Lit, Risen, Level)))
            from colors in context.Ramp(Colors)
            from glow in Incandescence.Traverse(emission => emission.Glow(context.Working, radiance: 4f * Cooling)).As()
            let lighting = double.SinCos(Lighting.Radians)
            select Some<EffectResult>(new EffectResult.Layer(context.Field(new ProceduralField.DensityLayer(
                Noise, Bend, Warp, Clock.At(context).Held.TotalSeconds, context.Frame(Placement), context.Seeded(Seed), colors, glow, context.Encoding,
                VortexShape, Envelope, Extinction, Contrast, new Vector2((float)lighting.Cos * Noise.ScaleX, (float)lighting.Sin * Noise.ScaleY), Shadow, Lit, Risen, Level,
-               SourceHeight.Share))) { AddsLight = Incandescence.IsSome });
+               SourceHeight.Share) {
+               Lean = Lean, Backlight = Sun.Map(sun => (new Vector3(Vector2.Transform(context.Canvas.Point(sun.Place.Vector), Placement.Frame(context.Canvas)), sun.Distance), sun.Light, sun.Gathering)),
+           })) { AddsLight = Incandescence.IsSome });
 }

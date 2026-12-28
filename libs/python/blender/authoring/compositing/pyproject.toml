@@ -19,7 +19,7 @@ dependencies = [
     "openimageio",
     "psdtags",
     "rasm-blender-addons",
-    "rasm-blender-blend-files",
+    "rasm-blender-blend-files[addon]",
     "rasm-blender-datablocks",
     "rasm-blender-image-data",
     "rasm-blender-nodes",

@@ -94,19 +94,13 @@ public final class VectorScene: Sendable {
         using library: PipelineLibrary
     ) async throws(RenderingError) -> Tables {
         let held = drawing.merging(kept) { drawing, _ in drawing }
-        let results = try await run(plan(over: Tables(kept: held, counts: counts), using: library), label: "VectorTables", on: ring)
+        let results = try await plan(over: Tables(kept: held, counts: counts), using: library).run(label: "VectorTables", on: ring)
         let made = Tables.roles.reduce(into: [vector_picture_role: Pass.Plan.Resource]()) { made, role in made[role] = results?[role] }
         switch results?[vector_picture_role.counts]?.buffer {
         case let found?:
             return try await prepare(drawing, keeping: made, counts: found.rows(of: UInt32.self), on: ring, using: library)
         case nil: return Tables(kept: held.merging(made) { _, made in made }, counts: counts)
         }
-    }
-
-    private func run(_ plan: Pass.Plan, label: String, on ring: FrameRing) async throws(RenderingError) -> Pass.Plan.Results? {
-        var results: Pass.Plan.Results?
-        _ = try await ring.submit(label: label) { graph throws(RenderingError) in results = try graph.encode(plan) }.completion()
-        return results
     }
 
     private func plan(
@@ -157,7 +151,7 @@ public final class VectorScene: Sendable {
 
         public func hits(at points: [SIMD2<Float>], within reach: Float = 0, upTo count: Int = 1, in view: Int = 0, on ring: FrameRing) async throws(RenderingError) -> [[vector_hit]] {
             let query = vector_query(view: UInt32(clamping: view), point_count: UInt32(clamping: points.count), hit_count: UInt32(clamping: count), reach: reach)
-            let results = try await points.isEmpty ? nil : scene.run(scene.plan(over: tables, asking: query, at: points, using: library), label: "VectorQuery", on: ring)
+            let results = try await points.isEmpty ? nil : scene.plan(over: tables, asking: query, at: points, using: library).run(label: "VectorQuery", on: ring)
             let found = results?[vector_picture_role.hits]?.buffer?.rows(of: vector_hit.self) ?? []
             return found.chunks(ofCount: max(count, 1)).map { hits in Array(hits.prefix { hit in hit.copy != vector_shape.absent }) }
         }
@@ -177,7 +171,15 @@ public final class VectorScene: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MTLBuffer {
-    fileprivate func rows<Row: BitwiseCopyable>(of _: Row.Type) -> [Row] { unsafe Array(UnsafeRawBufferPointer(start: contents(), count: length).bindMemory(to: Row.self)) }
+    func rows<Row: BitwiseCopyable>(of _: Row.Type) -> [Row] { unsafe Array(UnsafeRawBufferPointer(start: contents(), count: length).bindMemory(to: Row.self)) }
+}
+
+extension Pass.Plan {
+    func run(label: String, on ring: FrameRing) async throws(RenderingError) -> Results? {
+        var results: Results?
+        _ = try await ring.submit(label: label) { graph throws(RenderingError) in results = try graph.encode(self) }.completion()
+        return results
+    }
 }
 
 extension MTLTexture { fileprivate func allows(_ stated: MTLTextureUsage) -> Bool { usage.isEmpty || usage.contains(stated) } }

@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable
 from typing import Annotated, Final, override
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, Ok
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -29,7 +29,7 @@ from rasm.nodes.interfaces.sockets import Socket
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.color.processors import GRAY, Stops
 from rasm.rasters.sampling.noise import Seed, stream
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier, NonNegative, Unit
 from rasm.render.compositor_effects import Enabled
 from rasm.render.view_layers.passes import PassRequest
@@ -144,12 +144,7 @@ def gain(addon: Addon, scene: bpy.types.Scene, *, enabled: Enabled = Enabled.REN
 
     with bpy.context.temp_override(scene=scene):
         layer = bpy.context.view_layer
-        return (
-            option
-            .of_optional(layer)
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member=bpy.types.ViewLayer))
-            .bind(lambda selected: evaluate_frames(selected, (SceneFrame.of(scene),), read).map(lambda values: values[0]))
-        )
+        return present(scene, bpy.types.ViewLayer, layer).bind(lambda selected: evaluate_frames(selected, (SceneFrame.of(scene),), read).map(lambda values: values[0]))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

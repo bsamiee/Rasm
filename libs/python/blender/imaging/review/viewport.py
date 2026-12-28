@@ -15,7 +15,7 @@ import msgspec
 from rasm.addons.rectangles import Rect
 from rasm.datablocks.errors import BlenderReason
 from rasm.rasters.frames import Rectangle
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, present, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -81,7 +81,7 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def for_render(cls, engine: bpy.types.RenderEngine, depsgraph: bpy.types.Depsgraph, /) -> Outcome[Self]:
         """Resolves the full frame of the view a render engine is rendering."""
-        camera = option.of_optional(engine.camera_override).to_result_with(partial(Fault.of, Reason.ABSENT, engine, member="camera_override"))
+        camera = present(engine, "camera_override", engine.camera_override)
         return camera.bind(lambda held: cls.of(held, depsgraph, engine=engine))
 
     @classmethod

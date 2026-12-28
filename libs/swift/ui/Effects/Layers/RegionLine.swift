@@ -51,9 +51,7 @@ extension RegionLine {
         return Self(covering: wave, opacity: opacity, colors: colors)
     }
 
-    public static func waves(
-        _ count: Double, toward angle: Angle, softness: Float = 0.5, opacity: ClosedRange<Float> = 0...1, colors: ColorGradient? = nil, cyclesPerSecond: Double = 0
-    ) -> Self {
+    public static func waves(_ count: Double, toward angle: Angle, softness: Float = 0.5, opacity: ClosedRange<Float> = 0...1, colors: ColorGradient? = nil, cyclesPerSecond: Double = 0) -> Self {
         let slope = min(max(softness, 0), 0.5)
         var wave = effect_layer_wave()
         (wave.turns, wave.heading, wave.drift) = (SIMD4(0, 0, Float(count), 0), angle.direction, -1)
@@ -92,23 +90,8 @@ extension LayerStyle {
 // --- [WAVES]
 
 extension effect_layer_line {
-    public static let solid = effect_layer_line_solid
-    public static let glow = effect_layer_line_glow
-    public static let rotating = effect_layer_line_rotating
-    public static let aurora = effect_layer_line_aurora
-    public static let sheen = effect_layer_line_sheen
-    public static let ring = effect_layer_line_ring
-    public static let chromatic = effect_layer_line_chromatic
-    public static let dashed = effect_layer_line_dashed
-    public static let breathing = effect_layer_line_breathing
-    public static let brackets = effect_layer_line_brackets
-    public static let snap = effect_layer_line_snap
-    public static let neon = effect_layer_line_neon
-    public static let shimmer = effect_layer_line_shimmer
-    public static let beam = effect_layer_line_beam
-
     public static func ants(dash: CGFloat) -> Self {
-        var line = effect_layer_line_ants
+        var line: Self = .ants
         line.wave.turns.z = Float(1 / (2 * max(dash, .ulpOfOne)))
         return line
     }

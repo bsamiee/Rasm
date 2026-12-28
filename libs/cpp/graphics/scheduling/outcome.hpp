@@ -20,7 +20,6 @@
 #include <numeric>
 #include <optional>
 #include <ranges>
-#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -82,13 +81,6 @@ struct Rule {
 constexpr auto aligned(std::size_t length, std::size_t alignment) -> std::size_t { return std::saturating_add(length, (alignment - length % alignment) % alignment); }
 
 // --- [BOUNDARY_CONVERSIONS]
-
-template <typename Item>
-auto viewed(Item* _Nullable first [[clang::lifetimebound]], std::size_t length) -> std::span<Item> {
-#pragma clang unsafe_buffer_usage begin
-    return {first, first != nullptr ? length : 0U};
-#pragma clang unsafe_buffer_usage end
-}
 
 template <typename Object>
 auto filled(Object _Nullable object) -> std::optional<Object> {

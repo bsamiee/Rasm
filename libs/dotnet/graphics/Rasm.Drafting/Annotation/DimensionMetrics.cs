@@ -51,38 +51,40 @@ public sealed partial class Terminator {
     }
 }
 
+public enum ReadingDirection {
+    Aligned,
+    Unidirectional,
+}
+
 public sealed record DimensionRule {
     private DimensionRule(
-        Terminator terminator, bool unidirectional, QuantityValue extensionLineWidths,
+        Terminator terminator, ReadingDirection reading, QuantityValue extensionLineWidths,
         Option<UnitsNet.Length> firstOffset = default, Option<UnitsNet.Length> spacing = default)
-        => (Terminator, Unidirectional, ExtensionLineWidths, FirstOffset, Spacing) = (terminator, unidirectional, extensionLineWidths, firstOffset, spacing);
+        => (Terminator, Reading, ExtensionLineWidths, FirstOffset, Spacing) = (terminator, reading, extensionLineWidths, firstOffset, spacing);
 
     public Terminator Terminator { get; }
-    [Description("Every text reads from the bottom of the sheet and breaks its line. Without it a text stands along and above its line")]
-    public bool Unidirectional { get; }
+    [Description("An aligned text stands along and above its line, a unidirectional one reads from the bottom of the sheet and breaks it")]
+    public ReadingDirection Reading { get; }
     public QuantityValue ExtensionLineWidths { get; }
     public Option<UnitsNet.Length> FirstOffset { get; }
     public Option<UnitsNet.Length> Spacing { get; }
     public Option<Clause> Source { get; private init; }
 
-    public static readonly DimensionRule Iso129 = new(Terminator.ClosedArrow, unidirectional: false, 8) { Source = Publication.Iso129.At("5.4") };
+    public static readonly DimensionRule Iso129 = new(Terminator.ClosedArrow, ReadingDirection.Aligned, 8) { Source = Publication.Iso129.At("5.4") };
     public static readonly DimensionRule AsmeY14 = new(
-        Terminator.SlenderArrow, unidirectional: true, 8, UnitsNet.Length.FromMillimeters(10), UnitsNet.Length.FromMillimeters(6)) {
-        Source = Publication.AsmeY14Part5.At("1.7.1.2"),
-    };
+        Terminator.SlenderArrow, ReadingDirection.Unidirectional, 8, UnitsNet.Length.FromMillimeters(10), UnitsNet.Length.FromMillimeters(6)) { Source = Publication.AsmeY14Part5.At("1.7.1.2") };
     public static readonly DimensionRule Ncs = new(
-        Terminator.Oblique, unidirectional: false, 8,
-        UnitsNet.Length.FromInches(QuantityValue.FromTerms(9, 16)), UnitsNet.Length.FromInches(QuantityValue.FromTerms(3, 8))) {
-        Source = Publication.Ncs.At("UDS 4.2, Dimensions"),
-    };
+        Terminator.Oblique, ReadingDirection.Aligned, 8,
+        UnitsNet.Length.FromInches(QuantityValue.FromTerms(9, 16)), UnitsNet.Length.FromInches(QuantityValue.FromTerms(3, 8))) { Source = Publication.Ncs.At("UDS 4.2, Dimensions") };
 
     [MethodShape]
     public static Fin<DimensionRule> Validated(
-        Terminator terminator, bool unidirectional, QuantityValue extensionLineWidths,
+        Terminator terminator, ReadingDirection reading, QuantityValue extensionLineWidths,
         Option<UnitsNet.Length> firstOffset = default, Option<UnitsNet.Length> spacing = default)
-        => (Fault.Unless(QuantityValue.IsFinite(extensionLineWidths) && extensionLineWidths >= QuantityValue.Zero, DraftingReason.Range, extensionLineWidths),
+        => (Fault.Unless(Enum.IsDefined(reading), DraftingReason.Range, reading),
+            Fault.Unless(QuantityValue.IsFinite(extensionLineWidths) && extensionLineWidths >= QuantityValue.Zero, DraftingReason.Range, extensionLineWidths),
             Fault.Unless(firstOffset.ForAll(SheetBounds.Measured) && spacing.ForAll(SheetBounds.Measured), DraftingReason.Range, (firstOffset, spacing)))
-            .Apply((_, _) => new DimensionRule(terminator, unidirectional, extensionLineWidths, firstOffset, spacing)).As();
+            .Apply((_, _, _) => new DimensionRule(terminator, reading, extensionLineWidths, firstOffset, spacing)).As();
 }
 
 [Description("Lengths on paper of the dimensions of one style. A style refuses a negative one")]

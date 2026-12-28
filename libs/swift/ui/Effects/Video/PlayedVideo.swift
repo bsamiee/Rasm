@@ -40,15 +40,19 @@ internal import ShadingLayout
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let (light, encoding) = try textures.working(in: shading_color_encoding(primaries: .rec709, transfer: .linear), of: frame, into: &graph)
         try RenderingError.require(drives.count <= Self.driving.count, .capacity(drives.count, limit: Self.driving.count))
-        let shown = try textures.streamed(Self.self, for: light.pixelFormat, like: light, by: frames, reading: drives, in: frame, into: &graph) { step, picture, stream, drives in
+        let stated = { @Sendable (drives: [any MTLTexture], step: SimulationStep, picture: any MTLTexture, stream: Pass.Plan.Stream?) -> Pass.Plan in
             let time = frame.context.looped(step.time)
             return with { [changes] video in changes?(&video, time) }.plan(of: light, drivenBy: drives, at: time, step, into: picture, on: stream)
         }
+        let shown = try textures.streamed(
+            Self.self, for: light.pixelFormat, like: light, by: frames, reading: drives, decidedBy: { step in try? stated(drives.map { _ in light }, step, light, nil).decidingPictures }, in: frame,
+            into: &graph
+        ) { step, picture, stream, drives, _ in stated(drives, step, picture, stream) }
         try textures.present(shown.picture, as: encoding, in: frame, into: &graph)
     }
 
     private func plan(
-        of light: any MTLTexture, drivenBy drives: [any MTLTexture], at time: Double, _ step: SimulationStep, into picture: any MTLTexture, on stream: Pass.Plan.Stream
+        of light: any MTLTexture, drivenBy drives: [any MTLTexture], at time: Double, _ step: SimulationStep, into picture: any MTLTexture, on stream: Pass.Plan.Stream?
     ) -> Pass.Plan {
         var played = imaging_video()
         (played.path, played.display) = (path, imaging_display_fitted(display, Float(light.width), Float(light.height)))

@@ -3,7 +3,7 @@ using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.Editing;
 using Rasm.Skia.Benchmarks.Sessions;
-using Rasm.Skia.Input;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Sessions;
 using SkiaSharp;
 

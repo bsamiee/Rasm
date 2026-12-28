@@ -1,4 +1,4 @@
-#include "graphics/effects/scene.h"
+#include "graphics/effects/seen_scene.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/filtered.h"

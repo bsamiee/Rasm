@@ -20,7 +20,7 @@ typedef struct Measured {
 #define FLOAT(number) {.value = (float)(number), .single = true}
 #define LANE(type, place, lane) {.value = (double)((const type*)&(place))[lane], .single = _Generic((type)0, float: true, default: false)}
 #define TRUTH(holds) {.truth = (holds) ? "true" : "false"}
-#define SCALAR_TYPE(type) {.value = sizeof(type) * 8, .scalar = _Generic((type)0, float: "float", double: "float", default: (type)-1 < (type)1 ? "int" : "uint")}
+#define SCALAR_TYPE(type) {.value = sizeof(type) * 8, .scalar = _Generic((type)0, _Float16: "float", float: "float", double: "float", default: (type)-1 < (type)1 ? "int" : "uint")}
 
 static int precision(const float number, const int digits) {
     char text[32];

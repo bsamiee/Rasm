@@ -76,7 +76,7 @@ public class ShownWidgetBenchmarks {
            select (redraw, DisplayBenchHarness.Audited(document, nameof(RedrawToOverlay), verify));
 
     private IO<Seq<ShownWidget>> Shown(RhinoDoc doc, RhinoView view, BoundingBox scene) {
-        WidgetHost.Overlay host = new() { Document = Some(doc), In = new ViewportTarget.Id(view.MainViewport.Id) };
+        WidgetHost.Overlay host = new() { Document = Some(doc), In = ViewportTarget.Of(view) };
         int columns = (int)double.Ceiling(double.Sqrt(Widgets));
         Vector3d cell = scene.Diagonal / columns;
         return toSeq(Range(0, Widgets)).MapM(index => {

@@ -15,7 +15,9 @@
 #include <vector>
 
 #include "graphics/imaging/relief/erosion.h"
-#include "graphics/imaging/relief/measurement.h"
+#include "graphics/imaging/relief/heights.h"
+#include "graphics/imaging/relief/regions.h"
+#include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/bake.h"
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
@@ -110,6 +112,8 @@ struct Domain {
     auto hold(scheduling::Storing& storing) -> void;
 
     auto covers_all() const -> bool { return bounds.positions == nullptr && bounds.slots == nullptr; }
+
+    auto continued() const -> std::uint32_t { return static_cast<std::uint32_t>(bounds.continuation_count); }
 
     auto nearest_bytes() const -> double { return bounds.positions != nullptr ? 3.0 * sizeof(std::uint16_t) : 0.0; }
 

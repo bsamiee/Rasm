@@ -19,25 +19,25 @@ extension Patch_search {
 
 extension Picture_repair {
     public init(
-        donors: [Repair_donor], matching patches: (search: Patch_search, widest: Float)? = nil, rounds: UInt32 = 3, stage: Repair_stage = .repair_stage_density, black: Float = 0.002,
-        sampling: metal_sampling_code = .nearest
+        donors: [Repair_donor], matching patches: Patch_search? = nil, widest: Float? = nil, rounds: UInt32 = 3, stage: Repair_stage = .repair_stage_density, black: Float = 0.002,
+        sampling: metal_sampling_code = .nearest, origin: metal_grid_origin = .init()
     ) {
         let repair = Imaging_repair(
             stage: stage, black: black, sampling: sampling, donors: UInt32(clamping: donors.count), donor: (donors.first ?? .init(), donors.dropFirst().first ?? .init()))
-        self.init(repair: repair, search: patches?.search ?? .init(within: 0), searches: patches == nil ? 0 : 1, widest: patches?.widest ?? 0, rounds: rounds)
+        self.init(repair: repair, search: patches ?? .init(within: 0), searches: patches == nil ? 0 : 1, widest: widest ?? 0, rounds: rounds, origin: origin)
     }
 
     public func plan(
         of picture: any MTLTexture, marked holes: any MTLTexture, from donors: [(picture: any MTLTexture, motion: (any MTLTexture)?)] = [], within allowed: (any MTLTexture)? = nil,
-        into repaired: any MTLTexture, evidence: (any MTLTexture)? = nil
+        reading held: [imaging_repair_role: any MTLTexture] = [:], into repaired: any MTLTexture, keeping findings: [imaging_repair_role: any MTLTexture] = [:]
     ) -> Pass.Plan {
         let (first, second) = (donors.first, donors.dropFirst().first)
         let reading: [imaging_repair_role: (any MTLTexture)?] = [
             .picture: picture, .holes: holes, .first: first?.picture, .second: second?.picture, .first_motion: first?.motion, .second_motion: second?.motion, .allowed: allowed
         ]
-        let writing: [imaging_repair_role: (any MTLTexture)?] = [.repaired: repaired, .evidence: evidence]
         return Pass.Plan(
-            imaging_repair_plan, self, reading: reading.mapValues { $0.map { .texture($0) } }, writing: writing.compactMapValues { $0.map { .texture($0) } }, library: .imaging)
+            imaging_repair_plan, self, reading: reading.merging(held.mapValues(Optional.some)) { given, _ in given }.mapValues { $0.map { .texture($0) } },
+            writing: findings.merging([.repaired: repaired]) { _, repaired in repaired }.mapValues { .texture($0) }, library: .imaging)
     }
 }
 

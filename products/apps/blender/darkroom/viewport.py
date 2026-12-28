@@ -24,7 +24,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.review.viewport import viewport_camera
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -95,9 +95,7 @@ def set_view_style(call: Call[Styled]) -> Outcome[OperatorResult]:
         return history.pop(key, EditorState()).applied(at).bind(lambda _: style.applied(at)).map(shown)
 
     return EditorArea.current(call.context).bind(
-        lambda at: at.ref.to_result_with(lambda: Fault.of(Reason.ABSENT, at.area, member="viewport")).bind(
-            lambda key: EditorState.of(bpy.types.SpaceView3D, Style[call.properties.style].settings).bind(partial(applied, at, key))
-        )
+        lambda at: present(at.area, "viewport", at.ref).bind(lambda key: EditorState.of(bpy.types.SpaceView3D, Style[call.properties.style].settings).bind(partial(applied, at, key)))
     )
 
 

@@ -11,12 +11,15 @@ namespace bench {
 
 enum class Budget : std::uint8_t { latency, ceiling, zero_tolerance, instructions };
 
-enum class Sampling : std::uint8_t { sampled, context };
+enum class Polarity : std::uint8_t { lower, higher };
+
+enum class Sampling : std::uint8_t { sampled, exact, context };
 
 enum class Unit : std::uint8_t { nanoseconds, nanojoules, bytes };
 
 struct Metric {
     Budget budget{Budget::latency};
+    Polarity polarity{Polarity::lower};
     Sampling sampling{Sampling::sampled};
     std::optional<Unit> unit{};
 };

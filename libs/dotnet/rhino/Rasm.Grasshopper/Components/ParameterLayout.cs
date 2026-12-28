@@ -42,9 +42,10 @@ internal sealed class ParameterLayout {
 
     internal Seq<int> Repeated(Name key) => _series.Find(key).IfNone([]);
 
+    internal Seq<int> Inlets(Port port) => port.Placement is Placement.Repeated ? Repeated(port.Key) : _indices.Find((Side.Input, port.Key)).ToSeq();
+
     internal Seq<IParameter> Attached(Port port, Side side)
-        => port.Placement is Placement.Repeated ? Repeated(port.Key).Map(index => Inputs[index])
-            : _indices.Find((side, port.Key)).Map(index => side is Side.Input ? Inputs[index] : Outputs[index]).ToSeq();
+        => side is Side.Input ? Inlets(port).Map(index => Inputs[index]) : _indices.Find((side, port.Key)).Map(index => Outputs[index]).ToSeq();
 
     // --- [CREATION]
 
@@ -138,6 +139,8 @@ internal sealed class ParameterLayout {
     private static IParameter Replacing(IParameter former, AbstractParameter created) {
         AbstractParameter.SiphonProperties(former, created, StateAspects.Name | StateAspects.Display | StateAspects.Modifiers | StateAspects.Expression
             | (former.PersistentDataWeak.PathCount > 0 ? StateAspects.Data : StateAspects.None));
+        _ = Optional(created as IDeclaredParameter).Iter(declared => toSeq(declared.ValueNames).Filter(former.CustomValues.IsDefined).Iter(name => created.CustomValues.Set(name, value: false)));
+        created.CustomValues.Transfer(former.CustomValues, "*");
         created.InstanceId = former.InstanceId;
         _ = created.Inputs.Mimic(former.Inputs);
         _ = created.Outputs.Mimic(former.Outputs);
@@ -145,7 +148,7 @@ internal sealed class ParameterLayout {
     }
 
     internal static void Describe(Port port, IParameter parameter, bool created = false) {
-        parameter.ModifyNameAndInfo(port.Nomen.Name, parameter.Kind is Kind.Output ? port.Nomen.Info : port.Wire.Explained(port.Nomen.Info));
+        parameter.ModifyNameAndInfo(port.Nomen.Name, parameter.Kind is Kind.Output ? port.Nomen.Info : port.Explained);
         parameter.FallbackName = port.Code;
         parameter.Requirement = port.Requirement;
         Access access = parameter.Access;

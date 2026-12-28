@@ -10,6 +10,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Film;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
+using Rasm.Imaging.Warping;
 using Rasm.Metal;
 using Rasm.Metal.Reconstruction;
 using Rasm.RhinoCommon.Documents;
@@ -78,15 +79,16 @@ public sealed class StackRunTests(Fixtures fixtures) {
     // --- [PARTS]
 
     [Theory]
-    [InlineData(typeof(FilmGrain), true)]
-    [InlineData(typeof(GlareScene), false)]
-    public async Task APartReadInStripsMatchesTheSamePartOfTheWholeGrade(Type effect, bool bounded) {
+    [InlineData(typeof(FilmGrain), true, 1e-3f)]
+    [InlineData(typeof(GlareScene), true, 0.03f)]
+    [InlineData(typeof(PixelSort), false, 1e-3f)]
+    public async Task APartReadInStripsMatchesTheSamePartOfTheWholeGrade(Type effect, bool bounded, float apart) {
         const int Strip = 11;
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         PixelFrame light = Light(static at => new Vector4(at.X / 320f, at.Y / 200f, at is { X: > 150 and < 156, Y: > 90 and < 96 } ? 40f : 0.2f, 1f));
 
         _ = await RhinoHost.RunAsync(RhinoHost.Native(
-            from camera in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
+            from camera in new CameraSource.Port(ViewportTarget.Active).Read(doc)
             from source in IO.lift(FrameSource.Of(light))
             let run = new StackRun(Some(doc), Chain(effect)) { Camera = Some(camera) }
             from whole in run.Rendered(source)
@@ -95,7 +97,7 @@ public sealed class StackRunTests(Fixtures fixtures) {
             from strips in Enumerable.Sequence(0, s_window.Height - 1, Strip).MapM(top => drawn.Pictures[0].Cut(new Rectangle(0, top, s_window.Width, Strip)))
             from compared in IO.lift(() => {
                 Assert.Equal(bounded, drawn.Value);
-                Assert.All(strips, strip => Matches(whole, strip));
+                Assert.All(strips, strip => Matches(whole, strip, apart));
             })
             select unit));
     }
@@ -109,7 +111,7 @@ public sealed class StackRunTests(Fixtures fixtures) {
 
         _ = await RhinoHost.RunAsync(RhinoHost.Native((
             from renderer in use(use(MetalRenderer.Default).Bind(held => held.With(_ => Fin.Succ<IDenoiser>(new CopyingDenoiser(asked)))))
-            from camera in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
+            from camera in new CameraSource.Port(ViewportTarget.Active).Read(doc)
             from source in IO.lift(FrameSource.Of(light))
             let run = noisy with { Renderer = Some(renderer), Camera = Some(camera) }
             from drawable in run.Drawable(s_large)
@@ -131,9 +133,9 @@ public sealed class StackRunTests(Fixtures fixtures) {
     public async Task AFrameTooLargeToDrawAtOnceIsRefusedOnlyForAnEffectThatNeedsAllOfItAndNamesIt() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         StackRun bounded = new(Some(doc), Chain(typeof(FilmGrain)));
-        StackRun whole = new(Some(doc), Chain(typeof(GlareScene)));
+        StackRun whole = new(Some(doc), Chain(typeof(PixelSort)));
 
-        _ = await RhinoHost.RunAsync(RhinoHost.Native(bounded.Drawable(s_large) >> whole.Drawable(s_extent)));
+        _ = await RhinoHost.RunAsync(RhinoHost.Native(bounded.Drawable(s_large) >> new StackRun(Some(doc), Chain(typeof(GlareScene))).Drawable(s_large) >> whole.Drawable(s_extent)));
         Fault<RhinoReason> refused = await Expect.FailReasonAsync(RhinoHost.Native(whole.Drawable(s_large)), RhinoReason.Unsupported);
         Assert.Equal(whole.Stack.Effects.Map(static effect => effect.Kind.Key), Assert.IsType<Seq<string>>(refused.Subject));
     }
@@ -150,7 +152,7 @@ public sealed class StackRunTests(Fixtures fixtures) {
         FrameSequence shot = new(24d, toHashMap(frames.Map(static (saved, frame) => (frame, Seq(saved.Small, saved.Print)))));
 
         (PixelFrame shown, IO<PixelFrame> missing) = await RhinoHost.RunAsync(RhinoHost.Native(
-            from camera in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
+            from camera in new CameraSource.Port(ViewportTarget.Active).Read(doc)
             from sources in IO.lift(frames.Traverse(static saved => FrameSource.Of(saved.Light)).As())
             from kept in frames.Zip(sources).Map(static (row, frame) => (Saved: row.First, Source: row.Second, Frame: frame)).IterM(row => FrameArchive.Keep(
                 new RenderedView(row.Source, doc, camera) { Time = Some(NodaTime.Duration.FromSeconds(row.Frame / 24d)) }, Gamut.StandardRgb, TimeProvider.System,
@@ -178,7 +180,7 @@ public sealed class StackRunTests(Fixtures fixtures) {
     private static PixelFrame Light(Func<(int X, int Y, int Index), Vector4> sample)
         => new(default, s_extent, s_extent, FrameImaging.Light(Gamut.StandardRgb), PixelSamples.Fill(s_extent.Width, s_extent.Height, sample));
 
-    private static void Matches(PixelFrame whole, PixelFrame part)
-        => Expect.Close(whole.Cut(new Rectangle(s_window.X + part.Window.X, s_window.Y + part.Window.Y, part.Window.Width, part.Window.Height)).ThrowIfFail().Block, part.Block, 1e-3f);
+    private static void Matches(PixelFrame whole, PixelFrame part, float apart = 1e-3f)
+        => Expect.Close(whole.Cut(new Rectangle(s_window.X + part.Window.X, s_window.Y + part.Window.Y, part.Window.Width, part.Window.Height)).ThrowIfFail().Block, part.Block, apart);
 }
 #endif

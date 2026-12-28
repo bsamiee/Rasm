@@ -38,7 +38,7 @@ from rasm.materials.designs.commands import (
 )
 from rasm.materials.designs.definitions import LIBRARY, Offered, shared_definitions
 from rasm.materials.designs.live import LIVE, live_updates
-from rasm.materials.designs.materials import MaterialDesign
+from rasm.materials.designs.materials import is_shared, MaterialDesign
 from rasm.materials.designs.nodes import GroupNode, InputSocket, OutputNode, StageNode
 from rasm.materials.designs.trees import design_trees, DesignTree
 from rasm.records.faults import Outcome
@@ -159,7 +159,7 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
     if tree is not None:
         press(row, add_design_step, "Add Step")
         press(row, edit_material_design, "Edit Nodes")
-        if tree.library is not None or tree.users > 1:
+        if tree.library is not None or tree.users > 1 or (design is not None and is_shared(design.material, context.active_object)):
             press(layout, vary_material_design, "Vary on This Object")
         shown(tree)
     if design is not None:

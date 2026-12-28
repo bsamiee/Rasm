@@ -29,6 +29,13 @@ typedef struct material_search_entry {
     const char* _Nullable text MEANING("Its design as design_read takes it, null for a material that has a name alone");
 } material_search_entry;
 
+typedef struct material_likeness {
+    Appearance_measurement picture MEANING("Picture or colors to look like");
+    Appearance_comparison comparison MEANING("What tells two pictures apart");
+    float color PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Weight of the colors") USUAL(0.0F, 4.0F);
+    float texture PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Weight of the patterns, which colors stated without a picture leave out") USUAL(0.0F, 4.0F);
+} material_likeness;
+
 // --- [ANSWERS]
 
 typedef enum material_answer_kind : uint32_t {
@@ -59,7 +66,9 @@ typedef struct material_search_match {
     const material_answer* _Nullable answers MEANING("One for each word, in their order");
     size_t entry MEANING("Entry of the caller, counted from 1, 0 for a look of the library");
     float width MEANING("Meters a picture spans to show it, 0 where nothing states it");
-    float score MEANING("Mean worth of its answers, each by the weight of its word. 1 where every word names it");
+    float score MEANING("Mean worth of its answers, each by the weight of its word. 1 where every word names it and it looks as asked for");
+    float distance MEANING("How far its look lies from the one asked for, 0 for the same and 1 for two unrelated materials, below 0 where nobody compared them");
+    uint32_t reserved;
 } material_search_match;
 
 typedef struct material_word {
@@ -94,6 +103,15 @@ typedef struct material_search_match_list {
             material_matches* _Nullable* _Nonnull matches, \
             const material_error* _Nullable* _Nullable error), \
         MEANING("Ranks what answers the words of a text. A text without words gives every look and entry in order. The matches outlive the search")) \
+    OPERATION(matches_rank, \
+        material_status, \
+        (const material_matches* matches, \
+            const Appearance_measurement* _Nullable const* looks MEANING("Look of each match in their order, null for one nobody measured"), \
+            const material_likeness* likeness, \
+            float least MEANING("As search_find takes it"), \
+            material_matches* _Nullable* _Nonnull ranked, \
+            const material_error* _Nullable* _Nullable error), \
+        MEANING("Ranks matches by how alike they look to a picture, which weighs as much as a word that names a single material, beside the words they answer")) \
     OPERATION(matches_read, material_search_match_list, (const material_matches* matches), MEANING("Reads the list without copying it. It lives as long as the matches")) \
     OPERATION(matches_destroy, void, (material_matches* _Nullable matches)) \
     OPERATION(search_destroy, void, (material_search* _Nullable search)) \

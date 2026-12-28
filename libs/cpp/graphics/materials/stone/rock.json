@@ -1330,7 +1330,7 @@
             ]
         },
         "limestone_crinoidal": {
-            "source": "Crinoidal limestone, stems and loose rings filling over half of it, which is what makes an encrinite, in a softer lime mud with clay. Stems 4.0 to 12.4 mm wide as measured in Mississippi Geology 16, no. 2, plate 6. Colors mixed from measured mineral spectra, USGS splib06a. Share of clay, pores of the mud, middles of the rings and the rest are designed",
+            "source": "Crinoidal limestone, stems and loose rings filling over half of it, which is what makes an encrinite, in a softer lime mud with clay. Stems 4.0 to 12.4 mm wide, the wide ones in discs of 1.4 to 2.7 mm, as measured in Mississippi Geology 16, no. 2, plate 6. Colors mixed from measured mineral spectra, USGS splib06a. Depth of the grooves between discs, share of clay, pores of the mud, middles of the rings and the rest are designed",
             "layering": { "beds": { "thickness": 0.15, "variation": 0.6, "correlation": 0.2, "extent": 30.0, "doublings": 3, "seed": 5 }, "attitude": { "lean": 1.5708 }, "seed": 53 },
             "minerals": [
                 { "name": "mud", "body": { "base": "dense", "color": [0.627, 0.545, 0.43], "hardness": 0.3 } },
@@ -1367,7 +1367,7 @@
                                 { "opening": 0.004, "passing": 0.0 }
                             ]
                         },
-                        "shape": { "flatness": 0.95, "elongation": 0.2, "roundness": 0.6, "raggedness": 0.02, "fraying": 0.574 },
+                        "shape": { "flatness": 0.95, "elongation": 0.2, "roundness": 0.6, "raggedness": 0.02, "fraying": 0.574, "rings": 0.37, "rib_depth": 0.08 },
                         "volume": 0.15,
                         "film": 0.0005,
                         "alignment": 1.0
@@ -1896,6 +1896,29 @@
         "ashlar": { "source": "https://law.resource.org/pub/in/bis/S03/is.1597.2.1992.pdf", "bond": "running", "tolerance": "ashlar", "edge": "arrised", "size": [0.897, 0.297], "joint": [0.003, 0.003], "depth": 0.02, "cut": [4.0, 4.0, 4.0], "turns": 2, "seed": 17 },
         "chamfered_ashlar": { "base": "ashlar", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.2.1992.pdf", "edge": { "width": 0.025, "depth": 0.025, "fullness": 1.0 }, "depth": 0.03 },
         "paving": { "base": "ashlar", "size": [0.463, 0.368], "joint": [0.002, 0.002], "depth": 0.004, "bond": "uneven" },
+        "flags": {
+            "base": "paving",
+            "source": "PavingExpert, Natural Stone Paving: old flags 18 to 36 inches wide with lengths that vary, here courses of two feet. studies/evidence/masonry/ground.md [03]: riven flags with joints of 9 to 15 mm. How far they settled is an estimate",
+            "tolerance": { "tilt": [0.004, 0.004], "turn": 0.002, "thickness": 0.0015, "wander": 0.0012 },
+            "edge": "handled",
+            "size": [0.738, 0.588],
+            "joint": [0.012, 0.012],
+            "depth": 0.02,
+            "seed": 73
+        },
+        "setts": {
+            "base": "ashlar",
+            "source": "studies/evidence/masonry/ground.md [03]: granite setts of 100 mm with joints of 10 to 15 mm, their coarse faces 2 mm between high and low. How round their heads wore is an estimate",
+            "tolerance": "squared",
+            "edge": "hammer_dressed",
+            "crown": { "rise": [0.004, 0.004], "fullness": 2.5, "share": 1.0, "rolls": 1 },
+            "size": [0.1, 0.1],
+            "joint": [0.0125, 0.0125],
+            "depth": 0.03,
+            "turns": 4,
+            "seed": 79
+        },
+        "kerb": { "base": "ashlar", "source": "Edinburgh, Road construction details, 11002: natural stone kerbs of 150 by 300 mm to EN 1343. Their length and joints are estimates", "bond": "stack", "tolerance": "squared", "edge": "hammer_dressed", "size": [0.894, 0.15], "joint": [0.006, 0.0], "seed": 83 },
         "random_ashlar": { "base": "ashlar", "bond": "random_ashlar", "size": [0.594, 0.394], "joint": [0.006, 0.006], "seed": 23 },
         "snecked": { "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "bond": "snecked", "tolerance": "squared", "edge": "hammer_dressed", "size": [0.09, 0.09], "joint": [0.01, 0.01], "depth": 0.03, "cut": [4.0, 4.0, 4.0], "turns": 2, "seed": 31 },
         "coursed_rubble": { "base": "snecked", "source": "https://law.resource.org/pub/in/bis/S03/is.1597.1.1992.pdf", "bond": "coursed_rubble", "size": [0.39, 0.19], "seed": 37 },
@@ -1955,6 +1978,87 @@
                 { "stage": "material_dressing", "base": "split", "depth": 0.0, "margin": { "blades": [{ "base": "boaster", "lay": { "direction": 1.5708 } }], "width": 0.025, "depth": 0.03, "shoulder": 0.08 } },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.06, 0.06, 0.06] } } },
                 { "stage": "material_pointing", "base": "cement", "mortar": { "matrix": { "body": { "color": [0.27, 0.25, 0.22] } } }, "joint": { "recess": 0.031, "splay": 0.0, "hollow": 0.0 }, "smear": 0.0 }
+            ]
+        },
+        "sandstone_flags": {
+            "width": 3.0,
+            "source": "PavingExpert, Natural Stone Paving. A century of feet took 0.2 mm by the preset of foot traffic",
+            "synonyms": ["York stone paving", "flagstones", "stone footway", "riven paving"],
+            "stages": [
+                { "stage": "material_units", "base": "flags" },
+                { "stage": "material_rock", "base": "sandstone_split", "splitting": { "walls": { "amplitude": 0.0014 } } },
+                { "stage": "material_shade_variation", "base": "slight" },
+                { "stage": "material_pointing", "base": "sanded" },
+                { "stage": "material_abrasion", "base": "trodden", "years": 100.0 }
+            ]
+        },
+        "broken_flags": {
+            "width": 3.0,
+            "source": "Sandstone flags after a root and a wheel: about one in sixteen cracked across, and as many lifted at one side by 20 mm, at which East Sussex repairs a footway. The shares are choices. Hand the chain another field for either",
+            "synonyms": ["cracked paving", "root lifted flag", "trip in a footway"],
+            "fields": {
+                "cracked": { "stage": "material_identity", "source": "element", "seed": 6 },
+                "loose": { "stage": "field_combination", "operation": "above", "first": { "stage": "material_identity", "source": "element", "seed": 7 }, "other": 0.94, "share": 1.0 },
+                "lifted": { "stage": "field_combination", "operation": "product", "first": "loose", "second": { "stage": "material_piece_side", "base": "upper" }, "second_lane": "y", "share": 1.0 }
+            },
+            "stages": [
+                { "chain": "sandstone_flags" },
+                {
+                    "stage": "material_fractures",
+                    "base": "joints",
+                    "network": {
+                        "spacing": 0.6,
+                        "length": 0.9,
+                        "finest": 0.0,
+                        "aperture": 0.0015,
+                        "arrest": 1.0,
+                        "share": {
+                            "field": "cracked",
+                            "knots": [
+                                [0.06, 1.0],
+                                [0.0601, 0.0]
+                            ],
+                            "blend": "linear"
+                        }
+                    },
+                    "chips": { "size": 0.008, "gathering": 0.002 }
+                },
+                {
+                    "stage": "material_displacement",
+                    "height": {
+                        "field": "lifted",
+                        "knots": [
+                            [0.0, 0.0],
+                            [1.0, 0.02]
+                        ],
+                        "blend": "linear"
+                    }
+                }
+            ]
+        },
+        "granite_setts": {
+            "width": 1.8,
+            "source": "studies/evidence/masonry/ground.md [03]: granite setts of 100 mm on a mortar bed. Fifty years of tires wore their heads",
+            "synonyms": ["sett paving", "granite cubes", "Belgian block", "sett channel", "gutter setts"],
+            "stages": [
+                { "stage": "material_units", "base": "setts" },
+                { "stage": "material_granite", "base": "charcoal_gneiss" },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.0008, "wavelength": 0.04 } },
+                { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.16, 0.16, 0.16] } } },
+                { "stage": "material_pointing", "base": "cement", "joint": { "recess": 0.007, "splay": 0.0, "hollow": 0.0 } },
+                { "stage": "material_abrasion", "base": "driven", "years": 50.0 }
+            ]
+        },
+        "granite_kerb": {
+            "width": 1.8,
+            "source": "Edinburgh, Road construction details, 11002: natural stone kerbs to EN 1343. The split face and the color are choices",
+            "synonyms": ["split granite kerb", "curb", "kerbstone", "edge stones"],
+            "stages": [
+                { "stage": "material_units", "base": "kerb" },
+                { "stage": "material_granite", "base": "bianco_sardo" },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.0016, "wavelength": 0.08 } },
+                { "stage": "material_shade_variation", "base": "slight" },
+                { "stage": "material_pointing", "base": "cement", "joint": { "recess": 0.004, "splay": 0.0, "hollow": 0.0 } }
             ]
         },
         "random_ashlar_wall": {
@@ -2139,12 +2243,13 @@
         },
         "bush_hammered_stone_steps": {
             "width": 1.2,
-            "source": "Treads of 0.3 m bush hammered inside a sawn margin of 40 mm, level with the face the hammer sank from, which a foot meets first. Sizes are designed",
+            "source": "Honed treads of 0.3 m, bush hammered but for a nosing of 40 mm along their front, which keeps its face and which a foot meets first. Sizes are designed",
             "synonyms": ["non-slip stone tread", "stair treads with a smooth nosing"],
             "stages": [
                 { "stage": "material_units", "base": "ashlar", "bond": "stack", "size": [1.197, 0.297], "joint": [0.003, 0.003] },
                 { "stage": "material_rock", "base": "limestone_gohareh" },
-                { "stage": "material_dressing", "base": "fine_bush_hammered", "margin": { "width": 0.04, "shoulder": 0.002 } }
+                { "stage": "material_abrasion", "base": "honed" },
+                { "stage": "material_dressing", "base": "fine_bush_hammered", "margin": { "width": 0.04, "spared": [1.0, 1.0, 0.0, 1.0], "shoulder": 0.002 } }
             ]
         }
     }

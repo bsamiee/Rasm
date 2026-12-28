@@ -19,7 +19,7 @@ typedef struct SUBJECT(form) Stroke_marks {
     float length PARAMETER(parameter_unit_one, 0.0F, 256.0F, "Longest stroke in spacings of its rows, 0 for a line without ends") USUAL(0.0F, 14.0F);
     float width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Widest stroke as a share of the spacing");
     float onset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Darkness the strokes begin at");
-    float full PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Darkness they reach their full width at");
+    float full PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Darkness they reach their full width at. Below the onset they stand in the light and end toward the dark");
     float breaking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Darkness below which strokes shorten too, so lines break into dashes and dots in the light. 0 keeps their length");
     float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its cell in which a stroke lies away from the middle");
     float shortening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the length the shortest strokes lack where they end") USUAL(0.3F, 0.6F);
@@ -103,7 +103,11 @@ static inline auto straight_rows(const float2 point, const float2 heading, const
     return {float2(metal::dot(along, point), metal::dot(across, point)), along, across};
 }
 
-inline auto Stroke_marks::width_at(const float darkness) const -> float { return metal::min(width * metal::smoothstep(onset, metal::max(full, onset + FLT_EPSILON), darkness), 1.0F); }
+inline auto Stroke_marks::width_at(const float darkness) const -> float {
+    const float way = full - onset;
+    const float drawn = metal::saturate((darkness - onset) / (way < 0.0F ? way : metal::max(way, FLT_EPSILON)));
+    return metal::min(width * drawn * drawn * (3.0F - 2.0F * drawn), 1.0F);
+}
 
 inline auto Stroke_marks::length_at(const float pitch, const float darkness) const -> float {
     const float drawn = breaking > 0.0F ? metal::saturate(darkness / breaking) : 1.0F;
@@ -208,11 +212,11 @@ static inline auto hatch_grown(const hatch_start start, const float grown, const
         const float2 reach(metal::abs(place.along.x) + metal::abs(place.along.y), metal::abs(place.across.x) + metal::abs(place.across.y));
         const float crowded = metal::smoothstep(0.5F, 1.0F, metal::max(reach.x / metal::max(repeat, FLT_MIN), reach.y));
         const auto row = [&](const float line, const float spread) {
-            const float along = place.cell.x - skew * line;
+            const float distance = place.cell.x - skew * line;
             const float beside = place.cell.y - line;
-            const auto dot = [&](const float start) {
+            const auto dot = [&](const float beginning) {
                 const auto resolved = [&] {
-                    const float2 offset(repeat * (metal::fract((along - start) / repeat + 0.5F) - 0.5F), beside);
+                    const float2 offset(repeat * (metal::fract((distance - beginning) / repeat + 0.5F) - 0.5F), beside);
                     const float scale = 2.0F / round;
                     return disc_moments(scale * offset, scale * float2(place.along.x, place.across.x), scale * float2(place.along.y, place.across.y)).covered().value;
                 };
@@ -220,11 +224,11 @@ static inline auto hatch_grown(const hatch_start start, const float grown, const
             };
             return fold(Steps<hatch_most_dashes>(family.dashes), Drawn{0.0F, 0.0F, 0.0F}, [&](const uint index, const Drawn held) {
                 const float length = inverse * family.lengths[index];
-                const float inked = length > 0.0F ? periodic_area(held.start / repeat, length / repeat, along / repeat, spread / repeat) : 0.0F;
+                const float inked = length > 0.0F ? periodic_area(held.start / repeat, length / repeat, distance / repeat, spread / repeat) : 0.0F;
                 return Drawn{held.start + metal::abs(length), held.lines + inked, held.dots + (length == 0.0F ? dot(held.start) : 0.0F)};
             });
         };
-        const auto ruled = [&](const float line, const Drawn drawn) { return outline_coverage(place.cell.y - line, width, reach.y) * drawn.lines + drawn.dots; };
+        const auto ruled = [&](const float line, const Drawn coverage) { return outline_coverage(place.cell.y - line, width, reach.y) * coverage.lines + coverage.dots; };
         const float lower = metal::floor(place.cell.y);
         const auto resolved = [&] { return ruled(lower, row(lower, reach.x)) + ruled(lower + 1.0F, row(lower + 1.0F, reach.x)); };
         const auto averaged = [&] {

@@ -2,6 +2,7 @@
 
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/field.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -19,7 +20,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { imaging_glare_lobe_limit = 8, imaging_glare_cause_limit = 8, imaging_glare_tap_limit = 256 };
+enum { imaging_glare_lobe_limit = 8, imaging_glare_cause_limit = 8, imaging_glare_tap_limit = 256, imaging_glare_halving_limit = 12, imaging_glare_far_overlap = 2 };
 
 PRESET float imaging_glare_kept_radius = 1.69F;
 
@@ -29,10 +30,11 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_glare_role : ui
     imaging_glare_role_scene MEANING("Picture whose light spreads, stored as the record says"),
     imaging_glare_role_coverage MEANING("Share of its light each place may spread, in red"),
     imaging_glare_role_distance MEANING("Meters along the view to what each place shows, in red. Air then takes more from a far lamp, and a near wall receives what scatters before it"),
-    imaging_glare_role_dirt MEANING("Dirt on the front of the lens, in red, over the whole picture"),
+    imaging_glare_role_dirt MEANING("Dirt on the front of the lens, in red, over all that is drawn"),
     imaging_glare_role_source MEANING("Light that spreads, linear. Alpha holds its brightness before the air where distances are given, else the share of the picture it holds back"),
     imaging_glare_role_spread MEANING("Light that arrives, linear"),
-    imaging_glare_role_picture MEANING("The finished picture")
+    imaging_glare_role_picture MEANING("The finished picture"),
+    imaging_glare_role_far MEANING("Light that arrives from afar, linear, gathered once over a halved copy of the whole picture. A part of the picture then adds only what is near to it")
 } imaging_glare_role;
 
 typedef struct SUBJECT(light) imaging_glare_lobe {
@@ -117,6 +119,7 @@ typedef struct SUBJECT(light) imaging_glare {
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its brightness by which a light holds back the picture where no distance is known");
     float occlusion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that which shows");
     uint32_t restraint PARAMETER(parameter_unit_one, 0, 16, "Halvings of the picture that hold back single bright texels, which would flicker as they move. Their light is then lost") USUAL(0, 3);
+    float highlights PARAMETER(parameter_unit_one, 0.0F, 12.0F, "Stops by which clipped white was brighter than the picture holds") USUAL(0.0F, 4.0F);
     shading_color_encoding stored SUPPLIED("How the picture is stored");
     shading_color_encoding destination SUPPLIED("How the result is stored");
 
@@ -133,6 +136,9 @@ typedef struct SUBJECT(light) imaging_glare {
 typedef struct imaging_glare_level {
     float texel MEANING("Pixels of the picture across a texel of the finer of two levels, 1 for the picture itself");
     uint32_t widest MEANING("1 where no wider level follows, which takes the light beyond it too");
+    uint32_t joins MEANING("1 where the light of the finer level is added");
+    packed_float2 origin MEANING("Texel of the finer level under the first one drawn, in the picture the wider one is of");
+    packed_float2 whole MEANING("Texels of the finer level across that picture");
 } imaging_glare_level;
 
 static_assert(sizeof(imaging_glare_lobe) == 28U && alignof(imaging_glare_lobe) == 4U);
@@ -140,10 +146,10 @@ static_assert(sizeof(imaging_glare_spread) == 228U && alignof(imaging_glare_spre
 static_assert(sizeof(imaging_glare_halo) == 32U && sizeof(imaging_glare_soft) == 24U && sizeof(imaging_glare_film) == 24U && sizeof(imaging_glare_eye) == 4U);
 static_assert(sizeof(imaging_glare_cause) == 36U && alignof(imaging_glare_cause) == 4U && __builtin_offsetof(imaging_glare_cause, halo) == 4U);
 static_assert(sizeof(imaging_glare_air) == 20U && alignof(imaging_glare_air) == 4U);
-static_assert(sizeof(imaging_glare) == 296U && alignof(imaging_glare) == 4U);
-static_assert(sizeof(imaging_glare_level) == 8U && alignof(imaging_glare_level) == 4U);
+static_assert(sizeof(imaging_glare) == 300U && alignof(imaging_glare) == 4U);
+static_assert(sizeof(imaging_glare_level) == 28U && alignof(imaging_glare_level) == 4U);
 static_assert(__builtin_offsetof(imaging_glare_spread, count) == 224U && __builtin_offsetof(imaging_glare, air) == 228U && __builtin_offsetof(imaging_glare, threshold) == 252U);
-static_assert(__builtin_offsetof(imaging_glare, tint) == 260U && __builtin_offsetof(imaging_glare, stored) == 288U);
+static_assert(__builtin_offsetof(imaging_glare, tint) == 260U && __builtin_offsetof(imaging_glare, highlights) == 288U && __builtin_offsetof(imaging_glare, stored) == 292U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -228,6 +234,11 @@ ROWS(imaging_glare_cause);
 typedef struct SUBJECT(light) imaging_glare_scene {
     imaging_glare glare;
     imaging_glare_cause_rows causes MEANING("What spreads the light, each cause by a law of its own. Their light adds");
+    float strength PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on the light the causes and the air take from its place, up to all of it") USUAL(0.0F, 4.0F);
+    float size PARAMETER(parameter_unit_one, 1.0e-3F, 1000.0F, "Factor on the distances the causes spread it over") USUAL(0.25F, 4.0F);
+    uint32_t halvings SUPPLIED("Times the whole picture was halved to the copy its far light is gathered over");
+    metal_grid_origin origin SUPPLIED("First pixel of the picture in the whole one, for a part of it");
+    metal_grid_origin whole SUPPLIED("Pixels of the whole picture, by which every distance counts. 0 where the picture is all of it");
 } imaging_glare_scene;
 
 [[gnu::nothrow]] MEANING("Passes that spread the light of a picture as its causes and the air scatter it") size_t imaging_glare_plan(
@@ -246,7 +257,7 @@ typedef struct SUBJECT(light) imaging_glare_scene {
 
 inline auto imaging_glare::light(const float4 color) const -> float3 {
     const float coverage = association(color.a);
-    return bright_light(color.rgb, threshold * coverage, knee * coverage);
+    return bright_light(highlights_raised(color, highlights).rgb, threshold * coverage, knee * coverage);
 }
 
 // --- [SPREADING]
@@ -310,6 +321,7 @@ inline auto imaging_glare::joined(const float4 base, const float4 arriving, cons
     const bool placed = distance >= 0.0F;
     const auto before = [&] { return metal::saturate(safe_div(luminance(scattered(distance)) * arriving.a, luminance(arriving.rgb), 1.0F)); };
     const float3 gained = (placed ? before() : 1.0F) * (1.0F + dirt * soil) * arriving.rgb;
-    return float4(base.rgb * (placed ? 1.0F : metal::saturate(1.0F - arriving.a * occlusion)) + float3(tint) * gained - moved, base.a);
+    const float3 kept = highlights_raised(base, highlights).rgb * (placed ? 1.0F : metal::saturate(1.0F - arriving.a * occlusion)) - moved;
+    return highlights_lowered(float4(kept + float3(tint) * gained, base.a), highlights);
 }
 #endif

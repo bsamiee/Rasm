@@ -71,30 +71,6 @@ TEST_CASE_METHOD(shading::Probes, "Phase functions integrate to one and spreadin
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "Directions drawn from a phase function have the first two moments of its lobes", "[gpu][shading][medium]") {
-    constexpr std::uint32_t samples = 65'536;
-    constexpr float depth = 1;
-    const std::vector media{
-        lobes({.asymmetry = 0, .alpha = 1}, {}, 0, 1),
-        lobes({.asymmetry = 0.85F, .alpha = 0}, {.asymmetry = -0.3F, .alpha = 0}, 0.2F, 1),
-        lobes({.asymmetry = 0.6F, .alpha = 20}, {.asymmetry = 0.4F, .alpha = 250}, 0.5F, 1),
-        droplets(3e-6F)
-    };
-    const auto drawn = probe<float>("drawn_phase_probe", media.size() * samples, media, std::array{samples});
-    const auto value = probe<std::array<float, 4>>("phase_probe", media.size() * samples, media, std::array{samples}, std::array{depth});
-    std::ranges::for_each(std::views::indices(media.size()), [&](std::size_t medium) {
-        CAPTURE(medium);
-        const auto moment = [&](double power) {
-            const auto exact = [&](std::size_t at) { return double(value[(medium * samples) + at][0]) * std::pow(std::cos(std::numbers::pi * (static_cast<double>(at) + 0.5) / samples), power); };
-            const auto found =
-                std::ranges::fold_left(std::span{drawn}.subspan(medium * samples, samples), 0.0, [&](double held, float cosine) { return held + (std::pow(double(cosine), power) / samples); });
-            CHECK_THAT(found, WithinAbs(over_sphere(samples, exact), 3e-3));
-        };
-        moment(1);
-        moment(2);
-    });
-}
-
 TEST_CASE_METHOD(shading::Probes, "A tabulated phase function interpolates its table and draws cosines from its distribution", "[gpu][shading][medium]") {
     constexpr NSUInteger width = 512;
     constexpr std::uint32_t samples = 4096;

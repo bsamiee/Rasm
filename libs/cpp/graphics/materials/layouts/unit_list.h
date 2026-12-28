@@ -7,7 +7,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_corner_trimming = 0x8000 };
+enum { material_corner_trimming = 0x8000, material_leaf_voussoir = -1, material_leaf_line = -2 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -114,7 +114,7 @@ typedef struct material_unit_totals {
 typedef enum __attribute__((enum_extensibility(closed))) material_unit_listing : uint32_t {
     material_unit_listing_whole MEANING("Every unit can be listed"),
     material_unit_listing_undivided MEANING("The stage lays one undivided piece"),
-    material_unit_listing_enclosed MEANING("A closed ring stands in the pattern with units inside it"),
+    material_unit_listing_enclosed MEANING("A closed ring or a panel stands in the pattern with units inside it"),
     material_unit_listing_loose MEANING("Every unit can be listed, the edges of the wall and the lines its setts end at still to be cut into them")
 } material_unit_listing;
 

@@ -20,7 +20,7 @@ constexpr auto level_of(scheduling_resource content, std::uint32_t level) -> sch
     content.extent[0] = std::max(content.extent[0] >> level, 1U);
     content.extent[1] = std::max(content.extent[1] >> level, 1U);
     content.levels = 1U;
-    content.step = std::max(content.step, 1U) << level;
+    content.step = scheduling::step_at(content, level);
     return content;
 }
 

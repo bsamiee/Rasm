@@ -1,3 +1,4 @@
+using System.Numerics;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
@@ -23,4 +24,9 @@ public sealed class HueTests {
         Assert.Equal(0.8f, knots.Slopes[1], 1e-5f);
         Assert.Equal(0.8f, knots.Slopes[^1], 1e-5f);
     }
+
+    [Fact]
+    public void AHueCenterIsTheSameForAColorAndAnyPositiveScaleOfIt()
+        => Assert.Equal(HueRange.Open.Around(new Vector3(1f, -1f, 1f)).ThrowIfFail().Center.X,
+            HueRange.Open.Around(new Vector3(float.MaxValue, -float.MaxValue, float.MaxValue)).ThrowIfFail().Center.X);
 }

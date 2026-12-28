@@ -52,6 +52,8 @@ typedef struct rhino_shading_environment {
     float document_to_map_quaternion[4];
     float gain_rgb[3];
     float white_nits;
+    float direction_to_sun[3];
+    float sun_on_white_rgb[3];
 } rhino_shading_environment;
 
 typedef struct rhino_shading_edit {

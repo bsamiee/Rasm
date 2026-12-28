@@ -104,7 +104,7 @@ class GizmoShape(Keyed, frozen=True, kw_only=True):
     primitive: Literal["POINTS", "LINES", "TRIS", "LINE_STRIP"]
     vertices: tuple[tuple[float, ...], ...]
     targets: Mapping[str, int] = MappingProxyType({})
-    drag: Callable[[Addon, bpy.types.Gizmo, bpy.types.Context], Outcome[Option[Drag]]] | None = None
+    drag: Callable[[Addon, bpy.types.Context, bpy.types.Gizmo], Outcome[Option[Drag]]] | None = None
 
     def picked(self, matrix: mathutils.Matrix, point: mathutils.Vector, margin: float, /) -> bool:
         """Whether a region position is on the shape, or within the margin of a point or line of it."""
@@ -156,7 +156,7 @@ class GizmoShape(Keyed, frozen=True, kw_only=True):
 
             @override
             def invoke(self, context: bpy.types.Context, event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
-                match reports.to_option(start(self, context)).default_value(NOTHING):
+                match reports.to_option(start(context, self)).default_value(NOTHING):
                     case Some(drag):
                         self.gesture = drag, Press.at(event), frozenset(), _DATA.get(addon)
                         status = self.modal(context, event, None)
@@ -207,7 +207,7 @@ class Gizmo[S](msgspec.Struct, frozen=True, kw_only=True):
     properties: Mapping[str, object] = MappingProxyType({})
     icon: Icon | None = None
     colors: Callable[[bpy.types.ThemeUserInterface], tuple[Shade, Shade]] = lambda ui: ((*display_color(ui.gizmo_primary)[:3], 0.5), ui.gizmo_hi)
-    invoke_prepare: Callable[[bpy.types.Context, bpy.types.Gizmo, S, tuple[bpy.types.OperatorProperties, ...]], Outcome[None]] | None = None
+    invoke_prepare: Callable[[Addon, bpy.types.Context, bpy.types.Gizmo, S, tuple[bpy.types.OperatorProperties, ...]], Outcome[None]] | None = None
 
     @staticmethod
     def point[T](
@@ -239,7 +239,7 @@ class Gizmo[S](msgspec.Struct, frozen=True, kw_only=True):
             def oriented(matrix: mathutils.Matrix) -> mathutils.Matrix:
                 return mathutils.Matrix.LocRotScale(matrix.translation.to_tuple(), matrix.to_quaternion() @ facing, None)
 
-            def prepare(_context: bpy.types.Context, _gizmo: bpy.types.Gizmo, state: T, operators: tuple[bpy.types.OperatorProperties, ...]) -> Outcome[None]:
+            def prepare(_addon: Addon, _context: bpy.types.Context, _gizmo: bpy.types.Gizmo, state: T, operators: tuple[bpy.types.OperatorProperties, ...]) -> Outcome[None]:
                 native = operators[0]
 
                 def configured(matrix: mathutils.Matrix) -> Outcome[None]:
@@ -411,7 +411,7 @@ class _LiveGizmo[S]:
         self.position(addon, state)
         if (prepare := self.model.invoke_prepare) is not None:
             for held in state.to_list():
-                addon.log.faults(prepare(context, self.gizmo, held, self.operators))
+                addon.log.faults(prepare(addon, context, self.gizmo, held, self.operators))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

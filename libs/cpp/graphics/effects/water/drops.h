@@ -104,7 +104,7 @@ static_assert(sizeof(effect_drops_frame) == 160U && alignof(effect_drops_frame) 
 #ifndef __METAL_VERSION__
 
 typedef struct SUBJECT(form) effect_drops_scene {
-    double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment of the picture, from the start of the storm");
+    double time PARAMETER(parameter_unit_second, -__FLT_MAX__, __FLT_MAX__, "Moment of the picture, from the start of the storm");
     const effect_drops_stroke* _Nullable strokes MEANING("Strokes of a hand, a wiper or a breath in that time");
     shading_weather_storm storm MEANING("Weather that strikes the pane. The inner side of a window, drawn over the outer, takes a spell without rain or wind");
     effect_drops drops;

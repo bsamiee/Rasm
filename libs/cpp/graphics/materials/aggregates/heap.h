@@ -64,7 +64,8 @@ typedef struct SUBJECT(pattern) material_heap {
 #ifdef __METAL_VERSION__
     auto model(const struct Heap_reach reach) const -> Boolean_model;
 
-    auto unseen(const Surface_location at, const struct Heap_reach reach) const -> float;
+    MEANING("Area pieces too small to tell apart would take side by side were they strewn evenly, to leave as much bare as crowded ones do") auto unseen(
+        const Surface_location at, const struct Heap_reach reach) const -> float;
 
     auto typical(const Surface_location at, const struct Heap_reach reach, const uint kind) const -> struct Heaped;
 
@@ -145,16 +146,6 @@ struct Heap {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto flat_location(const Dual<2> along, const Dual<2> across, const float3 origin = 0.0F) -> Surface_location {
-    const auto change = [&](const int first, const int second) { return float3(along.curvature[first][second], across.curvature[first][second], 0.0F); };
-    return {
-        .point = origin + float3(along.value, across.value, 0.0F),
-        .dx = float3(along.slope.x, across.slope.x, 0.0F),
-        .dy = float3(along.slope.y, across.slope.y, 0.0F),
-        .curvature = metal::float3x3(change(0, 0), change(0, 1), change(1, 1))
-    };
-}
-
 static inline auto guided(const material_guide guide, const float2 middle, const float breadth, const float otherwise) -> float {
     return guide.stated() ? guide.mean(middle, metal::float2x2(breadth)) : otherwise;
 }
@@ -229,7 +220,8 @@ inline auto material_heap::area(const Surface_location at) const -> float {
 inline auto material_heap::unseen(const Surface_location at, const Heap_reach reach) const -> float {
     const Boolean_model wanted = model(reach);
     const Boolean_model drawn = wanted.within(blades > 1U ? boolean_layer_visits : boolean_visits, at);
-    return share > 0.0F ? share * area(at) * clustering.crowd(at, branch(seed, 1U)).content.value * (1.0F - reach.seen(at) * safe_div(drawn.share, wanted.share)) : 0.0F;
+    const auto left = [&] { return clustering.crowd(at, branch(seed, 1U)).missed(share * area(at) * (1.0F - reach.seen(at) * safe_div(drawn.share, wanted.share))).none; };
+    return share > 0.0F ? -metal::log(metal::max(left(), FLT_MIN)) : 0.0F;
 }
 
 inline auto material_heap::typical(const Surface_location at, const Heap_reach reach, const uint kind) const -> Heaped {

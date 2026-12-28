@@ -37,13 +37,13 @@ auto swept(Plan& plan, Resource picture, const scheduling_resource& content, con
     runs.extent[2] = 2U;
     return std::ranges::fold_left(lines, picture, [&](Resource held, const imaging_extremum_line& line) {
         const bool level = line.down == 0;
-        const auto along = [&](float steps) { return Reach{.across = texels(line.across != 0 ? steps : 0.0F), .down = texels(level ? 0.0F : steps)}; };
-        const auto reach = along(std::abs(line.radius));
+        const auto steps = texels(std::abs(line.radius));
+        const Reach reach{.across = line.across != 0 ? steps : std::uint16_t{}, .down = level ? std::uint16_t{} : steps};
         const Record record{line};
         const auto run = plan.run(
             {.function = "imaging_extremum_runs", .grid = {level ? 1U : width, level ? height : 1U, 2U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(level ? width : height)},
             runs,
-            {.resources = {held}, .records = {record}, .reach = {along(2.0F * std::abs(line.radius))}});
+            {.resources = {held}, .records = {record}, .reach = {Reach{}}});
         return plan.run({.function = "imaging_extremum"}, &line == &lines.back() ? output : content, {.resources = {held, run}, .records = {record}, .reach = {reach, reach}});
     });
 }

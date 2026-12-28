@@ -21,7 +21,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     public double Stilt { get; init; }
     public Option<ArchRing> Ring { get; init; }
     public Arcade Row { get; init; } = new();
-    public Option<ArchWall> Wall { get; init; }
+    internal Option<ArchWall> Wall { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public Seq<Guid> Walls { get; init; }
 
@@ -32,7 +32,6 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         new ConcurrentLruBuilder<(ArchShape Shape, ArchRing Ring, double Span, double Tolerance), Fin<RingSection>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 
     private static readonly ConditionalWeakTable<Arch, Lazy<Fin<Seq<Arch>>>> s_bays = [];
-
     private static readonly ConditionalWeakTable<Arch, Lazy<Seq<Point3d>>> s_contours = [];
 
     private static readonly ICache<(ArchShape Shape, Option<RingSection> Section, double Floor), Seq<Complex>> s_envelopes =
@@ -40,26 +39,21 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     // --- [PLACE]
 
-    [JsonIgnore]
-    public double Length => Span.Length;
+    internal double Length => Span.Length;
 
-    [JsonIgnore]
-    public double Rise => Shape.Rise * Length;
+    internal double Rise => Shape.Rise * Length;
 
-    [JsonIgnore]
-    public double Floor => -Stilt / Length;
+    internal double Depth => Ring.Map(static ring => ring.Depth).IfNone(0d);
 
-    [JsonIgnore]
-    public Vector3d Up => Span.Frame.YAxis * double.CopySign(1d, Shape.Rise);
+    internal double Floor => -Stilt / Length;
 
-    [JsonIgnore]
-    public Vector3d Inward => OutwardDepth ? Span.Frame.ZAxis : -Span.Frame.ZAxis;
+    internal Vector3d Up => Span.Frame.YAxis * double.CopySign(1d, Shape.Rise);
 
-    [JsonIgnore]
-    public Rhino.Geometry.Plane Facing => new(Span.Frame.Origin + Up * Stilt, Span.Frame.XAxis, Up);
+    internal Vector3d Inward => OutwardDepth ? Span.Frame.ZAxis : -Span.Frame.ZAxis;
 
-    [JsonIgnore]
-    public Option<RingSection> Section => Stonework.ToOption();
+    internal Rhino.Geometry.Plane Facing => new(Span.Frame.Origin + Up * Stilt, Span.Frame.XAxis, Up);
+
+    internal Option<RingSection> Section => Stonework.ToOption();
 
     internal Fin<RingSection> Stonework => Ring.ToFin(Fault.Of(ArchReason.Line, subject: null)).Bind(ring => SectionOf(ring));
 
@@ -71,16 +65,13 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
             return RingSection.Of(key.Shape, key.Ring.Scaled(scale, scale, scale), key.Tolerance * scale);
         });
 
-    [JsonIgnore]
-    public Point3d Top => Facing.PointAt(0d, Shape.Profile.Rise * Length);
+    internal Point3d Top => Facing.PointAt(0d, Shape.Profile.Rise * Length);
 
-    [JsonIgnore]
-    public bool Plumb => Up.IsParallelTo(Vector3d.ZAxis) is not 0;
+    internal bool Plumb => Up.IsParallelTo(Vector3d.ZAxis) is not 0;
 
     // --- [OUTLINES]
 
-    [JsonIgnore]
-    public Seq<Point3d> Contour
+    internal Seq<Point3d> Contour
         => s_contours.GetValue(this, static arch => new(() => arch.At(s_envelopes.GetOrAdd((arch.Shape, arch.Section, arch.Floor),
             static key => key.Section.Map(section => section.Outline(key.Floor)).IfNone(() => {
                 Seq<Complex> line = key.Shape.Profile.Line.Sampled();
@@ -102,6 +93,8 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         return point => At(Splayed(point.ToComplex(frame) / Length, depth)) + depth * Inward;
     }
 
+    internal Func<Point3d, Point3d> Back => AtDepth(Depth);
+
     private Complex Splayed(Complex at, double depth) {
         double widening = Widened(depth);
         return new(widening * at.Real + Ring.Map(ring => ring.Skew(depth)).IfNone(0d) / Length, at.Imaginary > 0d ? widening * at.Imaginary : at.Imaginary);
@@ -114,23 +107,33 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         Vector3d extension = Span.Frame.XAxis * Section.Filter(_ => outsideRing)
             .Map(section => double.Max(0d, ArchProfile.Foot.Real - section.JambAt(Floor).Real) * Length).IfNone(0d);
         Line front = new(Span.Start - extension, Span.End + extension);
-        return (front, Ring.Map(ring => AtDepth(ring.Depth)).Map(back => new Line(back(front.From), back(front.To))).IfNone(front));
+        return (front, Ring.Map(_ => Back).Map(back => new Line(back(front.From), back(front.To))).IfNone(front));
     }
 
     // --- [BAYS]
 
-    [JsonIgnore]
-    public Seq<double> Piers => toSeq(Range(0, int.Max(0, Row.Bays - 1))).Map(PierAfter).Strict();
+    internal Seq<double> Piers => toSeq(Range(0, int.Max(0, Row.Bays - 1))).Map(PierAfter).Strict();
 
-    [JsonIgnore]
-    public double Pier => PierAfter(Row.Lead);
+    internal int PierBay => int.Max(0, int.Min(Row.Lead, Row.Bays - 2));
 
-    private double PierAfter(int bay) => Row.Piers.IsEmpty ? FootAt(bay) + FootAt(bay + 1) : Row.Piers[bay % Row.Piers.Count];
+    internal double Pier => PierAfter(PierBay);
+
+    internal double PierLimit
+        => toSeq(Range(0, int.Max(1, Row.Bays - 1))).Filter(bay => Row.Piers.IsEmpty || bay % Row.Piers.Count == PierBay % Row.Piers.Count).Map(FeetAfter).Max(0d);
+
+    internal double FootLimit
+        => Row.Piers.IsEmpty ? double.PositiveInfinity : toSeq(Range(0, int.Max(0, Row.Bays - 1))).Choose(bay => {
+            Seq<int> altered = Seq(bay, bay + 1).Filter(side => Row.OwnAt(side).IsSome).Strict();
+            return altered.Count < 2 ? Some((PierAfter(bay) - altered.Sum(side => FootAt(side))) / (2 - altered.Count)) : None;
+        }).Min(double.PositiveInfinity);
+
+    private double PierAfter(int bay) => Row.Piers.IsEmpty ? FeetAfter(bay) : Row.Piers[bay % Row.Piers.Count];
+
+    private double FeetAfter(int bay) => FootAt(bay) + FootAt(bay + 1);
 
     private double FootAt(int bay) => Row.OwnAt(bay).IfNone(this).Ring.Map(static ring => ring.Foot).IfNone(0d);
 
-    [JsonIgnore]
-    public int RowCapacity => int.Max(1, ArchRing.MaximumStones * ArchRing.MaximumStones /
+    internal int RowCapacity => int.Max(1, ArchRing.MaximumStones * ArchRing.MaximumStones /
         int.Max(int.Max(1, Shape.Profile.Arcs.Count), Ring.Map(ring => ring.Rings * int.Clamp(ring.Count, 1, ArchRing.MaximumStones)
             + (Stilt > 0d ? 2 * ArchRing.MaximumStones : 0)).IfNone(1)));
 
@@ -180,17 +183,14 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     // --- [ACCEPTANCE]
 
-    public Fin<Arch> Accepted(double tolerance = RhinoMath.ZeroTolerance)
-        => Accepted(tolerance, None);
-
-    private Fin<Arch> Accepted(double tolerance, Option<Seq<ArchSpan>> fitted)
+    public Fin<Arch> Accepted(double tolerance = RhinoMath.ZeroTolerance, Option<Seq<ArchSpan>> fitted = default)
         => from span in Fault.Unless(Length > tolerance && double.IsFinite(Rise), ArchReason.SpanClosed, Length)
            from springing in Fault.Unless(Stilt is >= 0d and < double.PositiveInfinity, ArchReason.SpringingSunk, Stilt)
            from wall in Fault.Unless(Wall.ForAll(static held => double.IsFinite(held.Top) && held.Depth is > 0d and < double.PositiveInfinity
                && held.CrestElevation.ForAll(double.IsFinite)),
                ArchReason.Degenerate, Wall)
            from piers in Fault.Unless(Row.Piers.ForAll(static pier => pier is >= 0d and < double.PositiveInfinity), ArchReason.Degenerate, Row.Piers)
-           from apart in Fault.Unless(Row.Piers.IsEmpty || Piers.Map((pier, bay) => pier >= FootAt(bay) + FootAt(bay + 1)).ForAll(identity),
+           from apart in Fault.Unless(Row.Piers.IsEmpty || Piers.Map((pier, bay) => pier >= FeetAfter(bay) - RhinoMath.ZeroTolerance).ForAll(identity),
                ArchReason.RingsOverlap, Row.Piers)
            from ring in Ring.Traverse(held => Accepted(held, tolerance)).As()
            let accepted = Ring == ring ? this : this with { Ring = ring }
@@ -238,8 +238,9 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         from frame in FrameChange.Of(Span.Frame, motion).MapFail(inner => Fault.Of(
             inner.FoldM(static leaf => Seq(leaf is Fault<RhinoReason> fault && fault.Reason == RhinoReason.Unsupported)).As().Exists(static unsupported => unsupported)
                 ? ArchReason.ShapeChanged : ArchReason.Degenerate, motion, inner: inner))
-        let scale = frame.Scale
+        let scale = new Vector3d(Unscaled(frame.Scale.X), Unscaled(frame.Scale.Y), Unscaled(frame.Scale.Z))
         let through = double.Abs(scale.Z)
+        let skewed = fun((double angle) => scale.X.Equals(through) ? angle : double.Atan2(double.Tan(angle) * scale.X, through))
         from arcade in Fault.Unless(Row.Rail.IsNone || Row.Bays is 1 || (SameScale(scale.X, scale.Y) && SameScale(scale.X, through)),
             ArchReason.ShapeChanged, motion)
         from shape in Stretched(scale.Y / scale.X)
@@ -252,8 +253,8 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
             Shape = shape,
             Stilt = Stilt * scale.Y,
             Ring = Ring.Map(ring => ring.Scaled(scale.X, scale.Y, through) with {
-                LeftJamb = double.Atan2(double.Tan(ring.LeftJamb) * scale.X, through),
-                RightJamb = double.Atan2(double.Tan(ring.RightJamb) * scale.X, through),
+                LeftJamb = skewed(ring.LeftJamb),
+                RightJamb = skewed(ring.RightJamb),
             }),
             Row = Row with { Piers = Row.Piers.Map(pier => pier * scale.X).Strict(), Rail = rail, Own = own },
             OutwardDepth = OutwardDepth != (scale.Z < 0d),
@@ -272,6 +273,8 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     private Fin<ArchShape> Conic(ArchType type, double rise)
         => ArchShape.Of(type, rise).MapFail(inner => Fault.Of(ArchReason.ShapeChanged, rise, inner: inner));
+
+    private static double Unscaled(double scale) => SameScale(double.Abs(scale), 1d) ? double.CopySign(1d, scale) : scale;
 
     private static bool SameScale(double first, double second)
         => double.Abs(first - second) <= RhinoMath.ZeroTolerance * double.Max(first, second);

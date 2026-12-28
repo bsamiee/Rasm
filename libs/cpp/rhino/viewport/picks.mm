@@ -26,7 +26,6 @@
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/buffers.h"
-#include "rhino/callbacks.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
@@ -242,7 +241,7 @@ auto Pick_filters::release(rhino_handle handle) noexcept -> std::expected<void, 
     return filters_.take(handle).transform([](std::shared_ptr<Registered_pick_filter> filter) static noexcept {
         filter->disable();
         values::contain([&filter] { dispatcher().detach(filter); });
-        values::Protected_region::end(std::move(filter));
+        values::Protected_region::retire(std::move(filter));
     });
 }
 
@@ -306,14 +305,9 @@ auto read_hits(CRhinoView& view, std::span<const rhino_screen_point> locations, 
 }
 
 extern "C" rhino_status rhino_visible_objects_read(uint32_t view, const rhino_region* _Nullable region, rhino_rows ids) noexcept {
-    return values::boundary(
-        [view, region](const rhino_rows& receiver) {
-            return values::require_main_thread()
-                .and_then([view] { return values::view_of(view); })
-                .and_then([region](CRhinoView& found) { return visible_objects(found, borrowed(region)); })
-                .transform([&receiver](const std::vector<rhino_uuid>& found) { values::deliver(receiver, found); });
-        },
-        values::receiver_of(ids));
+    return values::boundary(ids, [view, region] {
+        return values::require_main_thread().and_then([view] { return values::view_of(view); }).and_then([region](CRhinoView& found) { return visible_objects(found, borrowed(region)); });
+    });
 }
 
 extern "C" rhino_status rhino_screen_hits_read(uint32_t view, const rhino_screen_point* points, rhino_object_component* hits, size_t count) noexcept {

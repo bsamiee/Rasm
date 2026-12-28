@@ -10,7 +10,7 @@ dependencies = [
     "hypothesis",
     "msgspec",
     "numpy",
-    "portalocker",         # Lock held as another process would
+    "portalocker",         # Refusal a drive answers while another holder has a lock
     "pytest",
     "rasm-records",
     "rasm-testing[bench]", # Outcome settling helpers and memray memory budgets

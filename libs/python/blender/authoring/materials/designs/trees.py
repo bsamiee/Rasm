@@ -9,7 +9,7 @@ import secrets
 from typing import Annotated, Final, override, Self
 
 import bpy
-from expression import Error, Ok, option
+from expression import Error, Ok
 from expression.collections import seq
 import msgspec
 import numpy
@@ -17,7 +17,7 @@ import numpy
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.rna.structs import bpy_type, PropertyCollection
-from rasm.materials.designs.controls import list_lengths, outline, stated
+from rasm.materials.designs.controls import list_lengths, outline
 from rasm.materials.designs.nodes import (
     ControlSocket,
     FieldSocket,
@@ -41,12 +41,12 @@ from rasm.nodes.groups.graphs import End, Graph, Link, Node
 from rasm.nodes.trees.chains import Chain
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.reconciliation import reconcile_tree
-from rasm.records.faults import completed, Fault, keyed, Outcome, Reason, typed
+from rasm.records.faults import completed, Fault, keyed, Outcome, present, Reason, typed
 from rasm.records.iterables import reachable
 from rasm.records.transactions import commit, unwrap
 from rasm.textures.materials.designs import Design, Step
 from rasm.textures.materials.library import MaterialLibrary
-from rasm.textures.materials.listing import Role, SlotKind, Value
+from rasm.textures.materials.listing import Role, SlotKind, stated, Value
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -261,7 +261,7 @@ class DesignTree(MeasuredTree):
         with ExitStack() as scope:
             prior = Ok(dict[str, Text]()) if before is None else Text.read(before)
             placed = commit(Text.read(design).bind(lambda texts: prior.bind(lambda held: filled(texts, held, scope))), scope)
-        for _ in placed.to_list():
+        for _ in placed.to_option().to_list():
             self.notes = msgspec.json.encode({name: part for name, part in design.document.items() if name not in {"formed", "weathered", "fields", "chains"}}).decode()
         return placed
 
@@ -586,7 +586,7 @@ def _registered(kind: type[bpy.types.Node], /) -> type[bpy.types.Node]:
 def _inlet(node: StageNode | GroupNode, control: str, /) -> Outcome[FieldSocket]:
     """Finds what takes a field on a node: a control by its path, or an input of a shared design by its name."""
     found = node.socket(control) if isinstance(node, StageNode) else next((socket for socket in node.inputs if isinstance(socket, InputSocket) and control in {socket.identifier, socket.name}), None)
-    return option.of_optional(found).to_result_with(lambda: Fault.of(Reason.ABSENT, node, member=control))
+    return present(node, control, found)
 
 
 def _titles(trees: Iterable[DesignTree], /) -> Mapping[DesignTree, str]:

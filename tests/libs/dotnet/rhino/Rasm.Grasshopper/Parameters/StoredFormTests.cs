@@ -1,10 +1,12 @@
+using Grasshopper2.Data;
 using Grasshopper2.Parameters;
 using Grasshopper2.Types.Assistant;
+using Grasshopper2.UI;
 using GrasshopperIO.DataBase;
 using Rasm.Grasshopper.Parameters;
+using Rasm.Grasshopper.Tests.Components;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.Storage.Files;
 using Xunit;
 
@@ -16,18 +18,22 @@ internal sealed class VersionType : IDefined<TypeDefinition> {
     public static TypeDefinition Definition { get; } = new TypeDefinition<OutputVersion>(new(0x042e9735, 0xba86, 0x4335, 0xb1, 0xb8, 0x67, 0x3e, 0xae, 0x3b, 0x4d, 0x8e));
 }
 
+internal readonly record struct Joint(double Width);
+
+internal sealed class JointType : IDefined<TypeDefinition> {
+    public static TypeDefinition Definition { get; } = new TypeDefinition<Joint>(new(0x7b1f3e64, 0x2d85, 0x4c0a, 0x96, 0xe1, 0x58, 0xa3, 0x0d, 0xf7, 0x42, 0xb9));
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class StoredFormTests {
-    private sealed record Sample(Guid Piece, float Weight, long Order, decimal Price, AccessVariability Access, BendExtent Extent);
+    private sealed record Sample(Guid Piece, float Weight, long Order, decimal Price);
 
     private sealed record Crack(double Width);
 
     private sealed record Fissure(double Width, double Depth);
 
-    private static readonly StoredForm<double> s_first = StoredForm.Of<double>();
-    private static readonly StoredForm<Crack> s_second = s_first.Then(static width => Fin.Succ(new Crack(width)));
-    private static readonly StoredForm<Fissure> s_third = s_second.Then(static crack => Fin.Succ(new Fissure(crack.Width, crack.Width * 10)));
+    private readonly record struct DeepJoint(double Width, double Depth);
 
     private static GrasshopperIO.IReader Reopened(Node archive)
         => GrasshopperIO.IO.ReadNodeFromByteArray(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null), pathHint: null);
@@ -35,28 +41,7 @@ public sealed class StoredFormTests {
     // --- [CONTENT]
 
     [Fact]
-    public Task ARecordStoresEachMemberUnderItsNameAndEachChoiceByItsIdentifier()
-        => RhinoHost.RunAsync(
-            from archive in IO.lift(static () => Node.Create("Wall"))
-            let sample = new Sample(new(0x2f6e4a10, 0x91c3, 0x4d57, 0x8a, 0x02, 0x7e, 0x5b, 0xc9, 0x34, 0xd6, 0xf8), 1.5f, long.MaxValue, 0.1m,
-                AccessVariability.ItemsAndTwigs, new BendExtent.Angle(0.25))
-            let cuts = ImmutableDictionary<string, int>.Empty.Add("Upper", 7).Add("Lower", 7)
-            let schedule = StoredForm.Of<ImmutableDictionary<string, int>>()
-            from written in IO.lift(StoredForm.Of<Sample>().Write(archive, "Sample", sample))
-            from listed in IO.lift(schedule.Write(archive, "Cuts", cuts))
-            let read = Reopened(archive)
-            from restored in IO.lift(() => StoredForm.Of<Sample>().Read(read, "Sample"))
-            from relisted in IO.lift(() => schedule.Read(read, "Cuts"))
-            from observed in IO.lift(() => {
-                Assert.Equal(sample, restored);
-                Assert.Equal(cuts.OrderBy(static pair => pair.Key, StringComparer.Ordinal), relisted.OrderBy(static pair => pair.Key, StringComparer.Ordinal));
-                GrasshopperIO.IReader? node = read.FindReader("Sample");
-                Assert.Equal((nameof(AccessVariability.ItemsAndTwigs), nameof(BendExtent.Angle)), (node?.String("Access"), node?.FindReader("Extent")?.String("Case")));
-            })
-            select unit);
-
-    [Fact]
-    public Task AKeyedValueIsTheNumberGrasshopperStoresAndOneOutsideItsRangeIsRefused()
+    public Task AVersionKeyMustBeReadableByGrasshopperAndRejectAnInvalidStoredValue()
         => RhinoHost.RunAsync(IO.lift(static () => {
             ITypeAssistant<OutputVersion> assistant = TypeAssistantServer.Find<OutputVersion>();
             Node archive = Node.Create(nameof(OutputVersion));
@@ -70,34 +55,89 @@ public sealed class StoredFormTests {
             Assert.All(["Invalid", "Missing"], name => Assert.False(assistant.Read(read, name, out _)));
         }).OnMainThread);
 
-    // --- [VERSIONS]
+    [Fact]
+    public Task AMapArchiveRoundTripsDistinctKeysWithEqualValues()
+        => RhinoHost.RunAsync(
+            from archive in IO.lift(static () => Node.Create("Schedule"))
+            let quantities = ImmutableDictionary<string, int>.Empty.Add("Upper", 7).Add("Lower", 7)
+            let form = StoredForm.Of<ImmutableDictionary<string, int>>()
+            from written in IO.lift(form.Write(archive, "Cuts", quantities))
+            let reopened = Reopened(archive)
+            from restored in IO.lift(form.Read(reopened, "Cuts"))
+            from observed in IO.lift(() => {
+                Assert.Equal(2, reopened.FindReader("Cuts")?.Integer32("Count"));
+                Assert.Equal(quantities.OrderBy(static pair => pair.Key, StringComparer.Ordinal), restored.OrderBy(static pair => pair.Key, StringComparer.Ordinal));
+            })
+            select unit);
 
     [Fact]
-    public Task ValuesWrittenByEachEarlierVersionReadThroughEveryLaterStep()
+    public Task ArchivedChoicesAndCasesUseTheirIdentifiersIndependentlyOfDisplayNames()
+        => RhinoHost.RunAsync(
+            from archive in IO.lift(static () => Node.Create("Options"))
+            let access = StoredForm.Of<AccessVariability>()
+            let extent = StoredForm.Of<Swing>()
+            from choice in IO.lift(access.Write(archive, "Access", AccessVariability.ItemsAndTwigs))
+            from angle in IO.lift(extent.Write(archive, "Extent", new Swing.Angle(0.25)))
+            from external in IO.lift(() => archive.String("External", nameof(AccessVariability.TwigsAndTrees)))
+            let read = Reopened(archive)
+            from restoredAccess in IO.lift(access.Read(read, "External"))
+            from restoredExtent in IO.lift(extent.Read(read, "Extent"))
+            from observed in IO.lift(() => {
+                Assert.Equal((nameof(AccessVariability.ItemsAndTwigs), nameof(Swing.Angle)), (read.String("Access"), read.FindReader("Extent")?.String("Case")));
+                Assert.Equal(AccessVariability.TwigsAndTrees, restoredAccess);
+                Assert.Equal(new Swing.Angle(0.25), restoredExtent);
+            })
+            select unit);
+
+    [Fact]
+    public Task ARecordStoresMembersGrasshopperHasNoAssistantToWrite()
         => RhinoHost.RunAsync(
             from archive in IO.lift(static () => Node.Create("Wall"))
-            from first in IO.lift(s_first.Write(archive, "First", 2))
-            from second in IO.lift(s_second.Write(archive, "Second", new Crack(3)))
-            from third in IO.lift(s_third.Write(archive, "Third", new Fissure(4, 5)))
-            let read = Reopened(archive)
-            from cracks in IO.lift(() => Seq("First", "Second", "Third").Traverse(name => s_third.Read(read, name)).As())
-            from observed in IO.lift(() => {
-                Assert.Equal(2, read.Number64("First"));
-                Assert.Equal([new Fissure(2, 20), new Fissure(3, 30), new Fissure(4, 5)], cracks);
-            })
+            let sample = new Sample(new(0x2f6e4a10, 0x91c3, 0x4d57, 0x8a, 0x02, 0x7e, 0x5b, 0xc9, 0x34, 0xd6, 0xf8), 1.5f, long.MaxValue, 0.1m)
+            from written in IO.lift(StoredForm.Of<Sample>().Write(archive, "Sample", sample))
+            from restored in IO.lift(() => StoredForm.Of<Sample>().Read(Reopened(archive), "Sample"))
+            from observed in IO.lift(() => Assert.Equal(sample, restored))
             select unit);
 
     [Fact]
     public Task AnOlderPlugInWritesBackEveryPartOfAValueFromANewerOne()
         => RhinoHost.RunAsync(
             from newer in IO.lift(static () => Node.Create("Wall"))
-            from written in IO.lift(s_third.Write(newer, "Crack", new Fissure(4, 5)))
-            from opened in IO.lift(() => s_second.Read(Reopened(newer), "Crack"))
+            let form = StoredForm.Of<Crack>()
+            let next = form.Then(static crack => Fin.Succ(new Fissure(crack.Width, crack.Width * 10)))
+            from written in IO.lift(next.Write(newer, "Crack", new Fissure(4, 5)))
+            from opened in IO.lift(() => form.Read(Reopened(newer), "Crack"))
             let older = Node.Create("Wall")
-            from kept in IO.lift(s_second.Write(older, "Moved", opened))
-            from restored in IO.lift(() => s_third.Read(Reopened(older), "Moved"))
+            from kept in IO.lift(form.Write(older, "Moved", opened))
+            from restored in IO.lift(() => next.Read(Reopened(older), "Moved"))
             from observed in IO.lift(() => Assert.Equal((new Crack(4), new Fissure(4, 5)), (opened, restored)))
             select unit);
+
+    [Fact]
+    public Task AParameterWritesBackStructsAndUnreadableValuesOfANewerPlugInBesideTheOneItsUserEdited()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            static Node Leaves(Node archive) => Assert.Single(Assert.IsType<Node>(archive.FindNode(nameof(IParameter<>.PersistentData))).Nodes, static node => node.Name.IsIndexed);
+
+            StoredForm<DeepJoint> newer = StoredForm.Of<Joint>().Then(static joint => Fin.Succ(new DeepJoint(joint.Width, 0)));
+            AbstractParameter parameter = TypeDefinition.Assistant<Joint>().Map(static type => type.Parameter(new Nomen(nameof(Joint), ""), Access.Item)).ValueUnsafe().ThrowIfFail();
+            parameter.PersistentDataWeak = Garden.TreeFromList([new Joint(4), new Joint(4), new Joint(4)]);
+            Node archive = Node.Create();
+            parameter.Store(archive);
+            Assert.All(Enumerable.Range(0, 3), index => {
+                Node leaves = Leaves(archive);
+                GrasshopperIO.Name leaf = new("ι", index);
+                leaves.RemoveNode(leaf);
+                _ = index < 2 ? newer.Write(leaves, leaf, new DeepJoint(4, 5 + index)).ThrowIfFail() : fun(() => leaves.String(leaf, "Dovetail"))();
+            });
+
+            IParameter<Joint> older = Assert.IsType<IParameter<Joint>>(Activator.CreateInstance(parameter.GetType(), archive), exactMatch: false);
+            Assert.Equal([new Joint(4), new Joint(4)], older.PersistentData.NonNullItems);
+            older.PersistentData = older.PersistentData.WithSite(new Site(Grasshopper2.Data.Path.Zero, 0), Garden.Pear(new Joint(9)));
+            Node saved = Node.Create();
+            older.Store(saved);
+            Assert.Equal([new DeepJoint(9, 0), new DeepJoint(4, 6)], Seq(0, 1).Map(index => newer.Read(Leaves(saved), new("ι", index)).ThrowIfFail()));
+            Assert.Equal("Dovetail", Leaves(saved).String(new("ι", 2)));
+        }).OnMainThread);
 
     // --- [DAMAGE]
 

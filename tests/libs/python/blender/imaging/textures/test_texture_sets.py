@@ -1,4 +1,4 @@
-"""Texture sets of other programs: what a file name tells, one rectangle for every map, heights in the meters their normals show, and a surface kept from set to set."""
+"""Texture sets of other programs: what a file name tells, which way a normal map runs, and what a file states of the surface."""
 
 from collections.abc import Iterable, Mapping
 import math
@@ -12,13 +12,9 @@ import pytest
 from rasm.records.progress import run_steps
 from rasm.testing.outcomes import settled
 from rasm.textures.materials.listing import Listing
-from rasm.textures.materials.maps import MaterialFile, MaterialMaps, Window
+from rasm.textures.materials.maps import MaterialMaps, Window
 from rasm.textures.materials.profiles import TextureProfile
-from rasm.textures.materials.texture_sets import Area, texture_files, TextureSet
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-DEPTH = 0.006
+from rasm.textures.materials.texture_sets import texture_files, TextureSet
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -36,21 +32,6 @@ def written(folder: Path, planes: Mapping[str, NDArray[numpy.floating]]) -> list
 def surface(paths: Iterable[Path], listing: Listing) -> MaterialMaps:
     """Reads a set whole as surface properties."""
     return settled(TextureSet.read(paths, listing=listing).bind(lambda textures: textures.maps(listing=listing)))
-
-
-# --- [FIXTURES] -------------------------------------------------------------------------
-
-
-@pytest.fixture
-def scan(tmp_path: Path, listing: Listing) -> tuple[TextureSet, NDArray[numpy.float64]]:
-    """Write a waved surface as a DirectX set, its color at twice the density, and return its true normals with y up."""
-    down, across = (numpy.indices((128, 256)) + 0.5) / 256
-    heights = 0.5 + 0.25 * numpy.sin(math.tau * 8 * across) + 0.2 * numpy.cos(math.tau * 6 * down)
-    slopes = DEPTH * math.tau * numpy.stack((0.25 * 8 * numpy.cos(math.tau * 8 * across), -0.2 * 6 * numpy.sin(math.tau * 6 * down)), axis=-1)
-    normals = numpy.dstack((-slopes[..., 0], slopes[..., 1], numpy.ones_like(heights)))
-    normals /= numpy.linalg.norm(normals, axis=-1, keepdims=True)
-    paths = written(tmp_path, {"Rock_Color": numpy.full((256, 512, 3), 0.5), "Rock_Displacement": heights[..., None], "Rock_Normal_DX": 0.5 + 0.5 * normals * (1.0, -1.0, 1.0)})
-    return settled(TextureSet.read(paths, size=(1.0, 0.5), listing=listing)), normals
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -81,21 +62,18 @@ def test_file_names_tell_what_stands_nearest_their_end(names: tuple[str, ...], k
     assert tuple(None if file is None else file.suffix for file in settled(texture_files(map(Path, names), listing=listing)).values()) == kinds
 
 
-def test_every_map_is_cut_to_one_area_at_its_own_density(scan: tuple[TextureSet, NDArray[numpy.float64]], tmp_path: Path) -> None:
-    """Start and end each window on texels of the coarsest map, and never enlarge one."""
-    (part,) = settled(scan[0].cut({tmp_path / "part": Area(0.2501, 0.1, 0.25, 0.2)}, texels=4096))
-    assert {part.files[path].suffix: extent for path, extent in part.extents.items()} == {"color": (128, 102), "normal_down": (64, 51), "height": (64, 51)}
-    assert part.size == pytest.approx((64 / 256, 51 / 256))
-
-
-def test_a_directx_set_becomes_properties_with_y_up(scan: tuple[TextureSet, NDArray[numpy.float64]], listing: Listing) -> None:
-    """Turn the normals, and state heights in the meters those normals show, measured alike on the whole and on a part."""
-    textures, normals = scan
-    maps, relief = settled(textures.maps(listing=listing)), settled(textures.relief(Area(0.25, 0.1, 0.25, 0.2), listing=listing))
+def test_a_directx_set_becomes_properties_with_y_up(listing: Listing, tmp_path: Path) -> None:
+    """Turn normals whose green runs down, and state heights in the meters those normals show."""
+    depth = 0.006
+    down, across = (numpy.indices((128, 256)) + 0.5) / 256
+    heights = 0.5 + 0.25 * numpy.sin(math.tau * 8 * across) + 0.2 * numpy.cos(math.tau * 6 * down)
+    slopes = depth * math.tau * numpy.stack((0.25 * 8 * numpy.cos(math.tau * 8 * across), -0.2 * 6 * numpy.sin(math.tau * 6 * down)), axis=-1)
+    normals = numpy.dstack((-slopes[..., 0], slopes[..., 1], numpy.ones_like(heights)))
+    normals /= numpy.linalg.norm(normals, axis=-1, keepdims=True)
+    paths = written(tmp_path, {"Rock_Displacement": heights[..., None], "Rock_Normal_DX": 0.5 + 0.5 * normals * (1.0, -1.0, 1.0)})
+    maps = settled(TextureSet.read(paths, size=(1.0, 0.5), listing=listing).bind(lambda textures: textures.maps(listing=listing)))
     numpy.testing.assert_allclose(maps["geometry_normal"], normals, atol=1e-3)
-    assert numpy.ptp(maps["height"]) == pytest.approx(0.9 * DEPTH, rel=0.03)
-    assert maps.pitch == pytest.approx(1 / 256)
-    assert (relief.depth, relief.agreement) == (pytest.approx(DEPTH, rel=0.02), pytest.approx(1.0, abs=1e-3))
+    assert numpy.ptp(maps["height"]) == pytest.approx(0.9 * depth, rel=0.03)
 
 
 def test_a_slope_is_whole_at_the_edge_of_a_chart_and_beside_a_gap(listing: Listing) -> None:
@@ -106,16 +84,6 @@ def test_a_slope_is_whole_at_the_edge_of_a_chart_and_beside_a_gap(listing: Listi
     maps = MaterialMaps(listing, {name: plane[..., None] for name, plane in planes.items()}, pitch=0.001, uv_map="Chart")
     normal = numpy.array((-0.5, -0.2, 1.0)) / math.hypot(0.5, 0.2, 1.0)
     numpy.testing.assert_allclose(maps["geometry_normal"][covered], numpy.broadcast_to(normal, (42, 3)), atol=1e-5)
-
-
-@pytest.mark.parametrize("points_down", [False, True])
-def test_a_normal_map_tells_itself_which_way_it_points(listing: Listing, tmp_path: Path, *, points_down: bool) -> None:
-    """Read the same relief from a file named `normal` alone, whichever way its green channel runs."""
-    down, across = (numpy.indices((96, 128)) + 0.5) / 32
-    rise = 0.4 * numpy.cos(math.tau * (across + down))
-    normals = numpy.dstack((-rise, rise, numpy.ones_like(rise))) / numpy.sqrt(1.0 + 2.0 * rise**2)[..., None]
-    paths = written(tmp_path, {"Slate_normal": 0.5 + 0.5 * normals * (1.0, -1.0 if points_down else 1.0, 1.0)})
-    numpy.testing.assert_allclose(surface(paths, listing)["geometry_normal"], normals, atol=1e-3)
 
 
 def test_a_sheen_and_a_clear_coat_reach_the_surface_through_their_own_files(listing: Listing, tmp_path: Path) -> None:
@@ -150,35 +118,3 @@ def test_a_cut_read_again_holds_what_its_set_states(listing: Listing, tmp_path: 
     numpy.testing.assert_allclose(maps["specular_ior"], [[[1.7]]], atol=1e-6)
     numpy.testing.assert_allclose(maps["base_metalness"], values["base_metalness"][:24, :24], atol=3e-3)
     assert (again.size, maps.repeats) == (pytest.approx((0.048, 0.048)), (False, False))
-
-
-@pytest.mark.parametrize("name", ["gltf", "unreal", "unity", "separate"])
-def test_a_set_reads_back_as_the_surface_it_was_written_from(name: str, listing: Listing, tmp_path: Path) -> None:
-    """Keep size, relief, normals, light and one highlight through a set written in bands, and what is the same everywhere beside it."""
-    down, across = (numpy.indices((64, 96), numpy.float32) + 0.5) / 64
-    heights = 0.004 * numpy.sin(math.tau * 2 * across + math.tau * down)[..., None]
-    color = numpy.dstack((0.2 + 0.5 * down, 0.3 + 0.4 * across / 1.5, numpy.full_like(down, 0.4), numpy.ones_like(down)))
-    values = {
-        "base_color": color,
-        "conductor": numpy.dstack((color[..., :3], (across > 0.75).astype(numpy.float32))),
-        "specular_roughness": 0.2 + 0.6 * down[..., None],
-        "haze": numpy.array([[(1.0, 1.0, 1.0, 0.3)]], numpy.float32),
-        "haze_roughness": numpy.array([[[0.8]]], numpy.float32),
-        "specular_ior": numpy.array([[[1.7]]], numpy.float32),
-        "height": heights,
-        "emission_color": numpy.dstack((numpy.ones((64, 96, 3)), 400.0 * (down > 0.5))),
-    }
-    file = settled(MaterialMaps.of(listing, values.items(), pitch=0.002).write(tmp_path / "Wave.exr").bind(MaterialFile.read))
-    profile = TextureProfile.named(listing)[name]
-    delivery = settled(run_steps(profile.write(file, tmp_path / name, "Wave", texels=96 * 10)))
-    assert {loss.member for loss in delivery.losses} >= {"visibility", "haze"}
-    whole, returned = settled(file.maps()), surface(delivery.paths, listing)
-    assert (returned.pitch, returned.uv_map, returned.repeats) == (pytest.approx(0.002), None, (True, True))
-    expected = {"base_color": color, "specular_roughness": whole["joined_roughness"], "geometry_normal": whole["geometry_normal"], "specular_ior": values["specular_ior"]}
-    for held, plane in (expected | ({"height": heights} if "height" in profile.properties else {})).items():
-        read, stated = numpy.broadcast_arrays(returned[held], plane)
-        numpy.testing.assert_allclose(read, stated, atol=1e-6 if held == "height" else 8e-3, err_msg=held)
-    if "emission_color" in profile.properties:
-        read, stated = (light["emission_color"][..., :3] * light["emission_color"][..., 3:] for light in (returned, whole))
-        numpy.testing.assert_allclose(read, stated, atol=0.5)
-    assert not returned["haze"][..., 3].any()

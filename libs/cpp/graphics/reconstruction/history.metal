@@ -240,6 +240,34 @@ static inline auto plane_depth(const shading_camera_pose camera, const float2 pi
     output.write(float4(surface.rgb + here(reflected).rgb * reflectance(float4(0.0F), here(mirroring)).rgb, surface.a), id);
 }
 
+[[kernel]] void reconstruction_refine(metal::texture2d<float, metal::access::write> picture [[texture(0)]],
+    metal::texture2d<uint, metal::access::write> gathered [[texture(1)]],
+    metal::texture2d<float> moving [[texture(2)]],
+    metal::texture2d<float, metal::access::read> light [[texture(3)]],
+    metal::texture2d<uint, metal::access::read> before [[texture(4)]],
+    constant reconstruction_refinement& settings [[buffer(0)]]) {
+    constexpr float most_samples = 65535.0F;
+    const uint2 id = grid_position();
+    const float2 extent = float2(texture_extent(picture));
+    const float4 cleaned = moving.sample(edge_linear, shading::sample_position(id) * float2(texture_extent(moving)) / extent);
+    const auto own = [&] {
+        const float2 drawn = float2(texture_extent(light));
+        const float2 pitch = drawn / extent;
+        const float2 first = metal::fma(float2(id), pitch, float2(settings.jitter) - 0.5F);
+        const float2 texel = metal::ceil(first);
+        const bool falls = metal::all(texel < first + pitch && texel >= 0.0F && texel < drawn);
+        const float4 level = falls ? light.read(uint2(texel)) : float4(NAN);
+        const uint4 stored = settings.frame == 0U || metal::is_null_texture(before) ? uint4(0U) : before.read(id);
+        const float4 mean(as_type<float3>(uint3(stored.xyz)), float(stored.w >> 16U) / most_samples);
+        const float held = float(stored.w & 0xFFFFU);
+        const float total = present(level) ? metal::min(held + settings.samples, most_samples) : held;
+        const float4 next = present(level) ? metal::mix(mean, level, metal::min(settings.samples / total, 1.0F)) : mean;
+        gathered.write(uint4(as_type<uint3>(float3(next.rgb)), (uint(metal::rint(metal::saturate(next.a) * most_samples)) << 16U) | uint(total)), id);
+        return metal::mix(cleaned, next, metal::saturate(total / settings.settled));
+    };
+    picture.write(metal::is_null_texture(light) ? cleaned : own(), id);
+}
+
 [[kernel]] void froxels_accumulate(metal::texture3d<float, metal::access::write> output [[texture(0)]],
     metal::texture3d<float, metal::access::write> output_state [[texture(1)]],
     metal::texture3d<float, metal::access::read> current [[texture(2)]],

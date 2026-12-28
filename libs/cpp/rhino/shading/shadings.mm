@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/lookup.hpp"
 #include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/materials/texel.h"
@@ -39,7 +40,6 @@
 #include "graphics/shading/light/sources.h"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
-#include "rhino/callbacks.hpp"
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
 #include "rhino/events/changes.hpp"
@@ -81,6 +81,7 @@ struct Environment {
     std::array<id<MTLResource>, 2> maps;
     metal_environment row{};
     float white{};
+    std::optional<rhino_shading_light> sun{};
 
     static auto of(const rhino_shading_environment& stated) -> std::expected<Environment, values::Rhino_error> {
         const id<MTLTexture> radiance = (__bridge id<MTLTexture>)stated.radiance_texture;
@@ -88,12 +89,25 @@ struct Environment {
         const auto handle = [](id<MTLTexture> texture) static { return metal_filtered_texture{.handle = std::bit_cast<std::uint64_t>(texture.gpuResourceID)}; };
         const auto& [x, y, z, w] = stated.document_to_map_quaternion;
         const auto& [red, green, blue] = stated.gain_rgb;
+        const auto& [east, north, above] = stated.direction_to_sun;
+        const auto& [sun_red, sun_green, sun_blue] = stated.sun_on_white_rgb;
+        const auto sunlight = rhino_shading_light{
+            .position = {.x = east, .y = north, .z = above},
+            .placed = 0.0F,
+            .heading = {.x = -east, .y = -north, .z = -above},
+            .edge = everywhere,
+            .color = {.x = sun_red, .y = sun_green, .z = sun_blue},
+            .focus = 0.0F,
+            .falloff = {.x = 1.0F, .y = 0.0F, .z = 0.0F},
+            .reserved = 0.0F
+        };
         return all(require(radiance != nil && filtered != nil, values::Rhino_error::invalid), require(filtered.mipmapLevelCount > 1U && stated.white_nits > 0.0F, values::Rhino_error::out_of_range))
             .transform([&] {
                 return Environment{
                     .maps = {radiance, filtered},
                     .row = {.radiance = handle(radiance), .filtered = handle(filtered), .turn = {x, y, z, w}, .gain = {.x = red, .y = green, .z = blue}, .reserved = 0U},
-                    .white = stated.white_nits
+                    .white = stated.white_nits,
+                    .sun = sun_red + sun_green + sun_blue > 0.0F ? std::optional{sunlight} : std::nullopt
                 };
             });
     }
@@ -131,15 +145,13 @@ public:
 
     auto stage(const Variant& variant) -> std::expected<viewport::Stage, values::Rhino_error> {
         const std::unique_lock held{gate_};
-        const auto found = fragments_.find(variant);
         const auto specialized = [&] {
             MTLFunctionConstantValues* const constants = [MTLFunctionConstantValues new];
             [constants setConstantValues:variant.channels.data() type:MTLDataTypeUInt4 withRange:NSMakeRange(rhino_shading_constant_channels, variant.channels.size() / 4UZ)];
             [constants setConstantValue:&variant.clipped type:MTLDataTypeBool atIndex:rhino_shading_constant_clipped];
             return function_of(library_, @"rhino_shading_composite", constants).transform([&](id<MTLFunction> function) { return fragments_.emplace(variant, function).first->second; });
         };
-        const auto fragment = found != fragments_.end() ? std::expected<id<MTLFunction>, values::Rhino_error>{found->second} : specialized();
-        return fragment.transform([&](id<MTLFunction> function) { return viewport::Stage{.vertex = vertex_, .fragment = function}; });
+        return present(data::outcomes::find(fragments_, variant), specialized).transform([&](id<MTLFunction> function) { return viewport::Stage{.vertex = vertex_, .fragment = function}; });
     }
 
     auto prepare(const viewport::Pass::Format& format, const std::array<std::uint32_t, rhino_shading_most_maps>& channels) -> std::expected<void, values::Rhino_error> {
@@ -312,7 +324,7 @@ auto Visibility::of(const Engine& engine, std::shared_ptr<const View> view) -> s
         };
     };
     return std::move(storing.outcome).transform_error(viewport::refusal_of).and_then([&] { return view->rows.empty() ? std::expected<void, values::Rhino_error>{} : found(); }).transform([&] {
-        const auto counted = graphics::scheduling::viewed(static_cast<const rhino_shading_bound*>(bounds.contents), scene.slots.size());
+        const auto counted = data::outcomes::borrowed(static_cast<const rhino_shading_bound*>(bounds.contents), scene.slots.size());
         auto areas = std::views::zip_transform(area, scene.slots, counted) | std::ranges::to<std::vector>();
         return std::make_shared<const Visibility>(Visibility{.view = std::move(view), .numbers = numbers, .depth = depth, .areas = std::move(areas)});
     });
@@ -433,9 +445,13 @@ auto lighting_of(const CRhinoDisplayPipeline& pipeline, double meters, const std
             const auto color = linear_color(light.Ambient(), light.Intensity());
             return packed_float3{.x = sum.x + color.x, .y = sum.y + color.y, .z = sum.z + color.z};
         });
-        const auto rows = lights | std::views::filter(std::not_fn(surrounds)) | std::views::take(std::size_t{rhino_shading_most_lights}) | std::views::transform([&](const ON_Light& light) {
-            return light_row(light, pipeline.VP(), meters);
-        }) | std::ranges::to<std::vector>();
+        const auto sun = environment.and_then(&Environment::sun);
+        auto rows = lights
+                    | std::views::filter(std::not_fn(surrounds))
+                    | std::views::take(std::size_t{rhino_shading_most_lights} - (sun ? 1U : 0U))
+                    | std::views::transform([&](const ON_Light& light) { return light_row(light, pipeline.VP(), meters); })
+                    | std::ranges::to<std::vector>();
+        rows.append_range(sun);
         const auto sine = std::sin(sun_radius);
         const auto even = 1.0F / (sine * sine);
         metal_light distant{};

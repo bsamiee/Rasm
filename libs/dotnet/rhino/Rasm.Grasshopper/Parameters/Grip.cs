@@ -215,9 +215,8 @@ public static class GripTool {
             && hit is { Tag: IGripDrag { Current: true } } && ReferenceEquals(hit.Object, owner) ? Some(hit) : None;
 
     internal static IO<bool> Move(RhinoDoc model, Guid viewport, Point3d anchor, PointRequest request, Option<Func<PointMove, Widget>> preview, Func<Point3d, IO<bool>> accept) {
-        ViewportTarget target = new ViewportTarget.Id(viewport);
         PointRequest asked = request with { Base = Some(anchor) };
-        return (Prompt.Of("Move grip", preview.Map(draw => asked.Previewed(sample => sample.View.Viewport == target ? draw(sample) : Widget.Empty)).IfNone(asked), pick => IO.lift(() => Fault.Unless(Active(model) && pick.View.Exists(view => view.Viewport == target), RhinoReason.Mismatched, viewport))
+        return (Prompt.Of("Move grip", preview.Map(draw => asked.Previewed(sample => sample.View.Viewport == viewport ? draw(sample) : Widget.Empty)).IfNone(asked), pick => IO.lift(() => Fault.Unless(Active(model) && pick.View.Exists(view => view.Viewport == viewport), RhinoReason.Mismatched, viewport))
             .Bind(_ => accept(pick.Point).OnMainThread)) with { TransparentCommands = false }).Ask(model);
     }
 

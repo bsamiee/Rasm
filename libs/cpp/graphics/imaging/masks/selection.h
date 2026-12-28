@@ -59,7 +59,7 @@ typedef struct imaging_canvas {
         INFINITY,
         "Width and height of the picture in the lengths its fields are laid in, so a stroke drawn over a small proxy stands at the same place on the finished frame. 0 counts in pixels");
     float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time its fields are read at");
-    float shutter PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time over which they are averaged");
+    float shutter PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time over which they are averaged");
 #ifdef __METAL_VERSION__
     auto lengths(float2 pixels) const -> float2;
     auto site(float2 at, float2 pixels) const -> Field_site;

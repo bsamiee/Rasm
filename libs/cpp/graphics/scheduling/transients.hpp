@@ -76,6 +76,8 @@ auto texture_of(id<MTLResource> _Nullable resource) -> id<MTLTexture> _Nullable;
 
 auto buffer_of(id<MTLResource> _Nullable resource) -> id<MTLBuffer> _Nullable;
 
+auto grants(id<MTLTexture> texture, MTLTextureUsage usage) -> bool;
+
 auto view_of(id<MTLTexture> whole, std::uint32_t level, std::uint32_t plane) -> id<MTLTexture> _Nullable;
 
 struct Storing {

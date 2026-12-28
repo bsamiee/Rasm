@@ -15,6 +15,7 @@ using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
@@ -147,6 +148,15 @@ internal static class Wording {
                 ("unit", Rhino.UI.Localization.UnitSystemName(resolution.Unit, capitalize: false, singular: true, abbreviate: true)), ("dpi", resolution.PerInch)))
             .IfNone(() => Write(culture, "Frame.Pixels", ("w", pixels.Width), ("h", pixels.Height)));
 
+    public static Seq<string> Light(FileMetadata file, CultureInfo culture) {
+        return (from peak in file.Peak
+                from average in file.Average
+                select Write(culture, "Files.Light", ("peak", Nits(peak)), ("average", Nits(average)))).ToSeq()
+            + file.Mastered.Map(display => Write(culture, "Files.GradedOn", ("peak", Nits(display.Peak)))).ToSeq();
+
+        static double Nits(UnitsNet.Luminance level) => double.Round(level.Nits.ToDouble());
+    }
+
     public static string FormatBytes(long bytes, CultureInfo culture) => bytes.Bytes().Humanize(culture);
 
     public static string FormatList(Seq<string> items, CultureInfo culture) => Configurator.CollectionFormatters.ResolveForCulture(culture).Humanize(items);
@@ -212,6 +222,7 @@ internal static class Wording {
             CoverageSource.Subject => Either("Where.Background", "Where.Subject"),
             CoverageSource.Sky => Either("Where.Ground", "Where.Sky"),
             CoverageSource.Peaks => Either("Where.OutsideHighlights", "Where.Highlights"),
+            CoverageSource.Dust => Either("Where.BesideDust", "Where.Dust"),
         };
 
         string Either(string inverted, string plain) => Write(culture, layer.Inverted ? inverted : plain);
@@ -245,7 +256,7 @@ internal static class Wording {
         => coverage.Layers switch {
             [] or [{ Inverted: false, Source: CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Image }, ..] => "Undo.Effect.WhereOn",
             [{ Source: CoverageSource.Light or CoverageSource.Color or CoverageSource.Shape or CoverageSource.Facing or CoverageSource.Subject or CoverageSource.Sky }, ..]
-                or [{ Inverted: false, Source: CoverageSource.Peaks }, ..] => "Undo.Effect.WhereOn",
+                or [{ Inverted: false, Source: CoverageSource.Peaks or CoverageSource.Dust }, ..] => "Undo.Effect.WhereOn",
             _ => "Undo.Effect.Where",
         };
 
