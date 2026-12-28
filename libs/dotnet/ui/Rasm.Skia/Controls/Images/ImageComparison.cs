@@ -104,7 +104,6 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
     public bool Captions { get; init; } = true;
     public Option<Bound<Selection>> Chosen { get; init; }
     public Option<Key> Hover { get; init; }
-    public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Arrivals { get; init; } = static _ => None;
     internal Option<TrackPartition> Partition { get; init; }
     internal Option<Interaction.Choose> Choice { get; init; }
     internal Option<Func<Key, View, View>> Face { get; init; }
