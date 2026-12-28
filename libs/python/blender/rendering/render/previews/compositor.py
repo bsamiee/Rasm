@@ -38,6 +38,7 @@ from rasm.records.transactions import remove_on_exit
 from rasm.render.compositor_effects import add_effect, Enabled
 from rasm.render.execution.render import reads_render
 from rasm.render.previews.objects import CameraPose, PreviewMesh
+from rasm.render.resolution.grids import state_rasters
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -90,7 +91,7 @@ def compose_preview(addon: Addon, staging: Staging, scene: bpy.types.Scene, rele
     """Installs the input, routed entries and optional placement under the preview scene's lifetime."""
     width, height = staging.size
     greater = max(width, height)
-    rasters = Some(staging.rasters.default_with(lambda: (raster := Raster(bounds=Rectangle(right=width / greater, top=height / greater), shape=(height, width)), raster)))
+    rasters = staging.rasters.default_with(lambda: (raster := Raster(bounds=Rectangle(right=width / greater, top=height / greater), shape=(height, width)), raster))
 
     def copied(held: RoutedEntry, entry: bpy.types.SceneCompositorEffect) -> Outcome[None]:
         return (
@@ -121,12 +122,17 @@ def compose_preview(addon: Addon, staging: Staging, scene: bpy.types.Scene, rele
 
     with bpy.context.temp_override(scene=scene):
         return (
-            option
-            .of_optional(try_downcast(numpy.ndarray, staging.input))
-            .map(lambda pixels: build_preview_input(addon, pixels, image_owner, input_key).bind(lambda group: add_effect(scene, group, scope=release)).map(lambda _: None))
-            .default_value(Ok(None))
+            state_rasters(release, scene, addon.manifest.id, rasters)
+            .bind(
+                lambda _: (
+                    option
+                    .of_optional(try_downcast(numpy.ndarray, staging.input))
+                    .map(lambda pixels: build_preview_input(addon, pixels, image_owner, input_key).bind(lambda group: add_effect(scene, group, scope=release)).map(lambda _: None))
+                    .default_value(Ok(None))
+                )
+            )
             .bind(lambda _: accumulated(isolated(held.group).bind(lambda tree: add_effect(scene, tree, scope=release)).bind(lambda entry: copied(held, entry)) for held in staging.entries))
-            .bind(lambda _: staging.place(release, addon, staging.source, scene, rasters) if staging.place is not None else Ok(None))
+            .bind(lambda _: staging.place(release, addon, staging.source, scene, Some(rasters)) if staging.place is not None else Ok(None))
         )
 
 

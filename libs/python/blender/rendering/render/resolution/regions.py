@@ -1,5 +1,6 @@
 """Render dimensions, pixel aspect, and camera and data windows."""
 
+from collections.abc import Mapping
 from fractions import Fraction
 import math
 from typing import ClassVar, Final, Self
@@ -40,6 +41,11 @@ class RenderRegion(Case, frozen=True, kw_only=True, tag="Border"):
 
     region: Rectangle = Rectangle()
     crop: bool = False
+
+    @property
+    def members(self) -> Mapping[str, Value]:
+        """Render settings of the border."""
+        return {**{member: getattr(self.region, field) for field, member in EDGES}, "use_crop_to_border": self.crop, "use_border": True}
 
 
 type Extents = Whole | RenderRegion
@@ -162,12 +168,7 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
 
     def snapshot(self, ppm_base: float) -> Snapshot:
         """Returns native framing settings keeping user's density unit."""
-        extent: dict[str, Value]
-        match self.extent:
-            case RenderRegion(region=region, crop=crop):
-                extent = {**{member: getattr(region, field) for field, member in EDGES}, "use_crop_to_border": crop, "use_border": True}
-            case Whole():
-                extent = {"use_border": False}
+        extent = self.extent.members if isinstance(self.extent, RenderRegion) else {"use_border": False}
         native: dict[str, Value] = {member: getattr(self, member) for member in self.native}
         return Snapshot.of(bpy.types.RenderSettings, {**native, "ppm_factor": self.density * ppm_base, **extent})
 

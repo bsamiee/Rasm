@@ -52,7 +52,7 @@ def test_view_layer_split_edited(benchmark: BenchmarkFixture, registered: Regist
         }
 
     def reconcile() -> bool:
-        return settled(routing.reconciled(scene, bpy.context, Ok(path)))
+        return settled(routing.reconciled(scene, Ok(path)))
 
     def split_delivery() -> None:
         edited.split = FileSplit.CLASSES.name

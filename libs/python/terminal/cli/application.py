@@ -120,7 +120,7 @@ def _run(app: App, packages: tuple[str, ...], tokens: tuple[str, ...], settings:
     bound.arguments |= {parameter: folders for parameter, kind in ignored.items() if kind is Folders}
     bound.apply_defaults()
 
-    with interrupted_by_signals() as signals, ExitStack() as stack:
+    with interrupted_by_signals() as requests, ExitStack() as stack:
         try:
             stack.enter_context(
                 instrument_process(
@@ -138,7 +138,9 @@ def _run(app: App, packages: tuple[str, ...], tokens: tuple[str, ...], settings:
 
         log = get_logger(name)
         span = stack.enter_context(trace.get_tracer(name).start_as_current_span(" ".join((name, *commands))))
-        output = Output(form=settings.format, reported=lambda fault: log.error("Fault reported", reason=fault.reason.name, subject=fault.subject, member=fault.member, cause=fault.cause))
+        output = Output(
+            form=settings.format, held=requests.held, reported=lambda fault: log.error("Fault reported", reason=fault.reason.name, subject=fault.subject, member=fault.member, cause=fault.cause)
+        )
         log.info("Command started", arguments=asked)
         stated: int = 0
         ended: BaseException | None = None
@@ -148,7 +150,7 @@ def _run(app: App, packages: tuple[str, ...], tokens: tuple[str, ...], settings:
         except BaseException as error:  # ruff: ignore[catch-exception-or-base-exception]
             ended = error
 
-        interrupt = signals[0] if signals else signal.SIGINT if _interrupted(ended) else None
+        interrupt = requests.received or (signal.SIGINT if _interrupted(ended) else None)
         if isinstance(ended, Exception):
             sys.excepthook(type(ended), ended, ended.__traceback__)
         match ended:

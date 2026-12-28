@@ -11,7 +11,7 @@ import PyOpenColorIO
 
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.render.capture.frames import combined_pass
-from rasm.render.execution.engines import Tile
+from rasm.render.execution.replay import stored_layers, StoredTile
 from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -33,9 +33,10 @@ def test_rgb_combined_capture_and_replay_preserve_hdr_channels(scene: bpy.types.
         assert writer.write_image(numpy.ascontiguousarray(pixels[..., [2, 0, 1]]))
 
     frame = settled(combined_pass(str(path), ocio_config, Some(layer)))
-    tiles = settled(Multilayer.read(path).bind(lambda file: Tile.replayed(file, scene)))
-    assert tuple(tiles) == (layer,)
-    (tile,) = tiles[layer]
+    file = settled(Multilayer.read(path))
+    layers = stored_layers((held.name for held in scene.view_layers), (StoredTile(file=file),))
+    assert tuple(layers) == (layer,)
+    (tile,) = map(settled, layers[layer].tiles(layers[layer].names))
     assert len(tile.planes) == 1
     pass_, replayed = tile.planes[0]
     expected = numpy.concatenate((pixels, numpy.ones((2, 2, 1), dtype=numpy.float32)), axis=-1)
