@@ -60,8 +60,6 @@ internal import simd
     public var contrast: Float = 0.35
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 // --- [REDUCTION]
 
 extension SeriesLayer.Line {
@@ -75,40 +73,6 @@ extension SeriesLayer.Line {
     }
 
     fileprivate static func record(_ line: Self, reading rows: chart_rows) -> chart_rows { rows.with { rows in rows.anchored = line.isAnchored ? 1 : 0 } }
-}
-
-extension ChartPage {
-    fileprivate func reduced(
-        _ lines: [SeriesLayer.Line], over plan: chart_buckets, making roles: [chart_series_role], ribbons: [vector_ribbon]? = nil, following stream: Pass.Plan.Stream? = nil, graph: inout PassGraph
-    ) throws(RenderingError) -> [any MTLBuffer] {
-        let table = table(of: lines.map(\.rows))
-        let drawing = chart_series_drawing(frame: geometry, buckets: plan, count: UInt32(lines.count))
-        let made = try roles.map { role throws(RenderingError) in try graph.buffer(of: UInt8.self, count: plan.size(count: drawing.count, role: role), label: "Chart.Series") }
-        let reading: [chart_series_role: Pass.Plan.Resource?] = [
-            .rows: .array(zip(lines, table.rows).map(SeriesLayer.Line.record), accesses: table.reads), .lines: ribbons.map { ribbons in .array(ribbons, accesses: []) }
-        ]
-        try graph.encode(
-            Pass.Plan(
-                unsafe chart_series_plan, drawing, size: .one, reading: reading, writing: Dictionary(uniqueKeysWithValues: zip(roles, made.map { buffer in Pass.Plan.Resource.buffer(buffer) })),
-                stream: stream, library: .bundle(EffectLibrary.bundle)))
-        return made
-    }
-
-    func sheet(of paper: SeriesLayer.Paper) -> vector_page {
-        func zero(of axis: ChartAxis, from start: Double, over length: Double) -> Double {
-            let scale = axis.scale
-            let (low, high) = scale.transfer == .linear ? (axis.lowest, axis.highest) : (Double(scale.coordinate(of: scale.lowest)), Double(scale.coordinate(of: scale.highest)))
-            return (start - low / (high - low) * length).truncatingRemainder(dividingBy: 0x1p17)
-        }
-        let corner =
-            switch frame.layout {
-            case .rectangular: SIMD2(zero(of: frame.across, from: area.minX, over: area.width), zero(of: frame.up, from: area.maxY, over: -area.height))
-            case .round: SIMD2(Double(area.midX), Double(area.midY))
-            }
-        return vector_page(
-            origin: packed_float3(x: Float(corner.x), y: Float(corner.y), z: 0), across: packed_float3(x: paper.point, y: 0, z: 0), down: packed_float3(x: 0, y: paper.point, z: 0), unit: paper.point,
-            space: .drawing, tooth: paper.tooth)
-    }
 }
 
 // --- [LINES]
@@ -247,5 +211,41 @@ extension WaveformLayer {
         let whole = parts.reduce((low: start, high: start)) { one, other in (low: simd_min(one.low, other.low), high: simd_max(one.high, other.high)) }
         let isPointed = !parts.isEmpty && pointer.geometry.distance(from: pointer.place, to: whole.low, whole.high) <= pointer.reach
         return isPointed ? try await line.hit(at: pointer.values.x, named: 0, on: pointer.renderer) : nil
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ChartPage {
+    fileprivate func reduced(
+        _ lines: [SeriesLayer.Line], over plan: chart_buckets, making roles: [chart_series_role], ribbons: [vector_ribbon]? = nil, following stream: Pass.Plan.Stream? = nil, graph: inout PassGraph
+    ) throws(RenderingError) -> [any MTLBuffer] {
+        let table = table(of: lines.map(\.rows))
+        let drawing = chart_series_drawing(frame: geometry, buckets: plan, count: UInt32(lines.count))
+        let made = try roles.map { role throws(RenderingError) in try graph.buffer(of: UInt8.self, count: plan.size(count: drawing.count, role: role), label: "Chart.Series") }
+        let reading: [chart_series_role: Pass.Plan.Resource?] = [
+            .rows: .array(zip(lines, table.rows).map(SeriesLayer.Line.record), accesses: table.reads), .lines: ribbons.map { ribbons in .array(ribbons, accesses: []) }
+        ]
+        try graph.encode(
+            Pass.Plan(
+                unsafe chart_series_plan, drawing, size: .one, reading: reading, writing: Dictionary(uniqueKeysWithValues: zip(roles, made.map { buffer in Pass.Plan.Resource.buffer(buffer) })),
+                stream: stream, library: .bundle(EffectLibrary.bundle)))
+        return made
+    }
+
+    func sheet(of paper: SeriesLayer.Paper) -> vector_page {
+        func zero(of axis: ChartAxis, from start: Double, over length: Double) -> Double {
+            let scale = axis.scale
+            let (low, high) = scale.transfer == .linear ? (axis.lowest, axis.highest) : (Double(scale.coordinate(of: scale.lowest)), Double(scale.coordinate(of: scale.highest)))
+            return (start - low / (high - low) * length).truncatingRemainder(dividingBy: 0x1p17)
+        }
+        let corner =
+            switch frame.layout {
+            case .rectangular: SIMD2(zero(of: frame.across, from: area.minX, over: area.width), zero(of: frame.up, from: area.maxY, over: -area.height))
+            case .round: SIMD2(Double(area.midX), Double(area.midY))
+            }
+        return vector_page(
+            origin: packed_float3(x: Float(corner.x), y: Float(corner.y), z: 0), across: packed_float3(x: paper.point, y: 0, z: 0), down: packed_float3(x: 0, y: paper.point, z: 0), unit: paper.point,
+            space: .drawing, tooth: paper.tooth)
     }
 }
