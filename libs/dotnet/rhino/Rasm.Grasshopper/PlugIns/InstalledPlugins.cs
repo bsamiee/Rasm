@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Grasshopper2.Components.Standard;
 using Grasshopper2.Doc;
 using Grasshopper2.Framework;
+using Grasshopper2.Undo;
 using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -101,10 +102,10 @@ public static class InstalledPlugins {
                 .Concat(Nested(document, selectedOnly).SelectMany(static inner => PluginRequirements.FromDocument(inner, selectedOnly: false).All))))).OnMainThread;
         }
 
-        public IO<(Seq<Fin<RestoreReport>> Packages, int Objects)> RestorePlugins(bool fleeting = false, Option<IProgress<string>> log = default)
+        public IO<(Seq<Fin<RestoreReport>> Packages, int Objects)> RestorePlugins(bool fleeting = false, Option<IProgress<string>> log = default, ActionList? actions = null)
             => from required in document.Requirements()
                from packages in required.Restore(fleeting, log)
-               from restored in document.Exclusively(IO.lift(() => document.Methods.RestorePlaceholders()).OnMainThread.Uninterrupted)
+               from restored in document.Exclusively(IO.lift(() => document.Methods.RestorePlaceholders(actions)).OnMainThread.Uninterrupted)
                select (packages, restored);
     }
 
