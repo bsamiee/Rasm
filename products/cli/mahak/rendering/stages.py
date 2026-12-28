@@ -28,8 +28,8 @@ from rasm.render.resolution.framing import pixel_region
 NAMESPACE: Final = "window"
 MOST: Final = 1024
 CHECKED: Final = 16
-BOUND: Final = 0.6 * NormalDist().inv_cdf(0.5 + 0.5 ** (10.0 / 9.0)) * (float(srgb_eotf(srgb_oetf(GRAY) + 0.5 / 255.0)) - GRAY) / math.sqrt(3.0 * GRAY)
-"""Threshold that leaves a mid gray with half a step of eight bits of noise.
+BOUND: Final = 0.6 * NormalDist().inv_cdf(0.5 + 0.5 ** (10.0 / 9.0)) * (float(srgb_eotf(srgb_oetf(GRAY) + 1.0 / 255.0)) - GRAY) / math.sqrt(3.0 * GRAY)
+"""Threshold that leaves a mid gray with one step of eight bits of noise, 2 percent from pixel to pixel, which nobody sees and a photograph has too.
 
 Cycles takes the error of all three primaries over the root of their sum, and five times the threshold as its limit. It
 stops a pixel once that and its eight neighbors are within at the same time, as half of them are where the noise is 1.8

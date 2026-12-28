@@ -10,7 +10,9 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
+from rasm.datablocks.rna.writes import write
 from rasm.lighting_design.rigs.placement import Rig
+from rasm.lighting_design.rigs.skies import OvercastSky
 from rasm.lights.placement import place_rig, remove_rig
 from rasm.mahak.rendering.cameras import Camera
 from rasm.mahak.rendering.stages import NAMESPACE, square, staged, traced
@@ -52,6 +54,12 @@ def _carded(rig: Rig, slope: float, /) -> Rgb:
 
 
 def _stood(scene: bpy.types.Scene, rig: Rig, slope: float, radius: float, gain: NDArray[numpy.float64], /) -> None:
-    """Stands a rig around a thing of a radius in meters that leans from level by some degrees, its light times a gain for each primary."""
+    """Stands a rig around a thing of a radius in meters that leans from level by some degrees, its light times a gain for each primary.
+
+    A sky without a bright place is met by the rays a surface sends out alone. Aiming at it as well takes 3.6 times the samples for the same noise on a lying card.
+    """
     red, green, blue = (2.0**rig.exposure * gain).tolist()
     unwrap(place_rig(scene, rig, namespace=NAMESPACE, radius=radius, pose=Matrix.Rotation(math.radians(90.0 - slope), 4, "X"), gel=(red, green, blue)))
+    match scene.world:
+        case bpy.types.World() as world:
+            unwrap(write(world, {"cycles.sampling_method": {OvercastSky: "NONE"}.get(type(rig.sky), "AUTOMATIC")}))
