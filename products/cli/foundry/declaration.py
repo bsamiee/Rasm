@@ -19,13 +19,13 @@ lazy from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 
 class _Text(Face, frozen=True, kw_only=True):
-    """Text face with the original it is built from, its path relative to the declaration."""
+    """Text face with the original file it is built from."""
 
     original: str
 
 
 class _Ornament(OrnamentFace, frozen=True, kw_only=True):
-    """Ornament face with the original it is built from, its path relative to the declaration."""
+    """Ornament face with the original file it is built from."""
 
     original: str
 
@@ -45,15 +45,7 @@ class _Group(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
 
     def _converted[T](self, kind: type[T], proportions: Proportions, /) -> tuple[T, ...]:
         base = msgspec.to_builtins(proportions)
-        return tuple(
-            msgspec.convert(
-                row
-                | ({"original": f"{self.original}/{original}"} if (original := row.get("original")) else {})
-                | {"family": self.name, "proportions": base | msgspec.convert(row.get("proportions", {}), dict[str, object])},
-                type=kind,
-            )
-            for row in self.faces
-        )
+        return tuple(msgspec.convert(row | {"family": self.name, "proportions": base | msgspec.convert(row.get("proportions", {}), dict[str, object])}, type=kind) for row in self.faces)
 
 
 class _Family(_Group, frozen=True, kw_only=True):
@@ -116,8 +108,8 @@ class FontSet(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
 
     @cached_property
     def faces(self) -> tuple[Faces, ...]:
-        """Every text and ornament face in declaration order."""
-        return tuple(*group.members for group in self.groups)
+        """Every text and ornament face in declaration order, its original by its path from the declaration."""
+        return tuple(copy.replace(face, original=f"{group.original}/{face.original}") for group in self.groups for face in group.members)
 
     def selected(self, *names: str) -> Outcome[tuple[Faces, ...]]:
         """Returns the faces of some families, families with their suffix, or PostScript names in declaration order, every face for no name.
