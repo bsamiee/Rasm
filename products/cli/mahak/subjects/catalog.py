@@ -117,11 +117,14 @@ class Catalog(Lookup, frozen=True, kw_only=True):
 
     def entered(self, entry: Entry, name: str, place: Place, /) -> Outcome[Subject]:
         """Reads the thing an entry states, and lays all else it states over what the thing says of itself."""
-        near, variant = copy.replace(self, medium=entry.medium or self.medium, width=entry.width or self.width), place.said
+        near = copy.replace(self, medium=entry.medium or self.medium, width=entry.width or self.width, provenance=layered(self.provenance, entry.provenance))
+        variant = place.said
         match entry:
             case Entry(candidate="", stages=()):
-                origin, variant = Capture(provenance=layered(entry.provenance, Provenance(specimen=entry.name))), ""
-                found = captured(near, place, tuple(layered(row, origin) for row in entry.captures or (Capture(),)))
+                called = copy.replace(near, provenance=layered(near.provenance, Provenance(specimen=entry.name)))
+                found, variant = captured(called, place, entry.captures or (Capture(),)), ""
+            case Entry(candidate="", captures=()) if near.provenance != Provenance():
+                return Error(Fault.of(Reason.OUTSIDE, name, "a `provenance`, which Mahak states itself once it draws them", member="the stages of a design alone"))
             case Entry(candidate="", captures=()):
                 own = entry.variant(variant) if variant else Ok(entry)
                 designs = own.map(lambda held: Entry(formed=held.formed, weathered=held.weathered, fields=held.fields, chains=held.chains, variants=held.variants, source=held.source))
@@ -130,8 +133,8 @@ class Catalog(Lookup, frozen=True, kw_only=True):
                 found = near.subject("#".join(filter(None, (entry.candidate, variant))))
             case _:
                 return Error(Fault.of(Reason.UNMET, "the row", member="either a candidate, captures or the stages of a design"))
-        called = "-".join(filter(None, (name, variant)))
-        return found.map(lambda held: layered(Subject(name=called, word=place.word, source=held.source, folder=self.folder if entry.reference else held.folder), entry, held))
+        title = "-".join(filter(None, (name, variant)))
+        return found.map(lambda held: layered(Subject(name=title, word=place.word, source=held.source, folder=self.folder if entry.reference else held.folder), entry, held))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

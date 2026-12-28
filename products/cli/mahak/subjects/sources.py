@@ -197,7 +197,7 @@ class Place(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Lookup(msgspec.Struct, frozen=True, kw_only=True):
-    """Where words are looked up: from a `folder`, or by title in a `library`. `width` wins over a supplier, a scanner and a camera, a `rate` plays numbered pictures as a clip, and `presets` lets materials joined by `+` name a design."""
+    """Where words are looked up: from a `folder`, or by title in a `library`. `width` wins over a supplier, a scanner and a camera, a `rate` plays numbered pictures as a clip, `presets` lets materials joined by `+` name a design, and a row states the `provenance` of its candidate."""
 
     cache: Path
     folder: Path = Path()
@@ -206,6 +206,7 @@ class Lookup(msgspec.Struct, frozen=True, kw_only=True):
     medium: Medium | None = None
     width: float | None = None
     rate: float | None = None
+    provenance: Provenance = Provenance()
 
     def found(self, name: str, /) -> Outcome[Path]:
         """Finds a path from the folder, below a root of the library, or by the title of a folder there, `title/picture.tif`."""
