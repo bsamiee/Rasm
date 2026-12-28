@@ -30,12 +30,9 @@ struct Plate_steps {
 
     auto lead(const uint index) const -> uint {
         const uint shared = plates[index].shared;
-        const auto first = [&] {
-            return fold(Steps<plate_limit_count>(index), index, [&](const uint at, const uint held) {
-                return held == index && plates[at].tones == plate_source_color && plates[at].shared == shared ? at : held;
-            });
-        };
-        return shared > 0U ? first() : index;
+        return fold(Steps<plate_limit_count>(shared > 0U ? index : 0U), index, [&](const uint at, const uint held) {
+            return held == index && plates[at].tones == plate_source_color && plates[at].shared == shared ? at : held;
+        });
     }
 
     template <typename Step>

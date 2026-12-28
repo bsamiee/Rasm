@@ -562,7 +562,7 @@ static inline auto print_face(const device Print_process& process, const Table i
     const device Print_plate* const plates = print_plates(process);
     const float texel = process.texel_size;
     const float spread = process.stock.spread;
-    const auto inked = [&](const uint index, const Print_place place, const Print_face held) {
+    const auto inked = [&](const uint index, const uint, const Print_place place, const Print_face held) {
         const device Print_plate& plate = plates[index];
         const float2 near = place.near[index % 4U];
         const float2 wide = place.wide[index % 4U];
@@ -590,8 +590,7 @@ static inline auto print_face(const device Print_process& process, const Table i
         };
         return near.x > 0.0F || wide.x > 0.0F ? covered() : held;
     };
-    const auto laid = [&](const uint index, const uint, const Print_place place, const Print_face under) { return inked(index, place, under); };
-    return fold_plates(process, Print_face{Laid_inks{}, float3(0.0F), float3(0.0F), 0.0F, 0.0F, process.stock.roughness}, look, laid);
+    return fold_plates(process, Print_face{Laid_inks{}, float3(0.0F), float3(0.0F), 0.0F, 0.0F, process.stock.roughness}, look, inked);
 }
 
 #endif

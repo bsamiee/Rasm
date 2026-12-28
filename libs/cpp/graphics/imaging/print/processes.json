@@ -407,6 +407,5 @@
         }
     },
     "Print_separation": { "uncorrected": { "source": "Estimated", "ink_limit": 1.0, "economy": 0.0001 } },
-    "Plate_setter": { "sheetfed": { "title": "Sheet-fed", "source": "2400 dots an inch as commonly stated. The margin chosen", "resolution": 2400.0, "margin": 0.015, "marks": "sheetfed" } },
-    "Plate_marks": { "sheetfed": { "title": "Sheet-fed", "source": "Lines of a quarter point. The rest chosen", "distance": 0.003, "length": 0.005, "width": 8.8e-5, "target": 0.003, "wedge": 0.005, "label": 0.004 } }
+    "Plate_setter": { "sheetfed": { "title": "Sheet-fed", "source": "2400 dots an inch as commonly stated, marks drawn in lines of a quarter point. The rest chosen", "resolution": 2400.0, "margin": 0.015, "marks": { "distance": 0.003, "length": 0.005, "width": 8.8e-5, "target": 0.003, "wedge": 0.005, "label": 0.004 } } }
 }
