@@ -107,7 +107,7 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
             const uint inward = 3U - search.across - search.up;
             const float2 face = whole.zw - whole.xy;
             const bool level = face.x >= face.y;
-            const Unit_draw drawn = laid.drawn(unit, set.choices, object, 0U);
+            const Unit_draw drawn = laid.drawn(unit, set.choices, object, 0U, metal::select(float2(0.0F), set.module.period, set.module.closed > 0.0F));
             rows.write(search,
                 laid.sides(unit.size),
                 {0.5F * (whole.xy + whole.zw),

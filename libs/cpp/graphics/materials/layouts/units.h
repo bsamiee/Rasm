@@ -98,9 +98,13 @@ typedef struct SUBJECT(pattern) material_arch {
 } material_arch;
 
 typedef struct SUBJECT(variation) material_gathering {
-    packed_float2 pack PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length along a course and height of courses laid from one pack, counted in whole units, 0 where units were mixed one by one")
+    packed_float2 pack PARAMETER(parameter_unit_meter,
+        0.0F,
+        100.0F,
+        "Length along a course and height of courses laid from one pack, counted in whole units, 0 where units were mixed one by one. A tile that holds fewer than three mixes them too")
         USUAL(0.0F, 3.0F);
     float likeness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Correlation of the units of one pack in their place in the batch, as in one part of a kiln");
+    uint32_t open PARAMETER(parameter_unit_one, 0, 64, "Packs a layer takes units from at once, each unit from any of them, 0 for one after another") USUAL(1, 6);
 } material_gathering;
 
 typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
@@ -156,11 +160,11 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
 
     auto set_out(const material_unit_object wall, const struct Bond_module module) const -> struct Set_out_wall;
 
-    auto batch(const material_lot_rows from, const uint element, const uint object, const float2 place) const -> struct Unit_draw;
+    auto batch(const material_lot_rows from, const uint element, const uint object, const float2 place, const float2 period) const -> struct Unit_draw;
 
     auto named(const uint object, const uint instance) const -> uint { return (object | instance) != 0U ? metal::max(hashed(int4(int(object), int(instance), 0, 0), seed).x, 1U) : 0U; }
 
-    [[gnu::always_inline]] auto drawn(const struct Unit_place unit, const material_unit_choice_rows choices, const uint object, const uint instance) const -> struct Unit_draw;
+    [[gnu::always_inline]] auto drawn(const struct Unit_place unit, const material_unit_choice_rows choices, const uint object, const uint instance, const float2 period) const -> struct Unit_draw;
 
     auto pitch() const -> float2;
 
@@ -486,7 +490,7 @@ struct Unit_layout {
     auto draws(const int4 name) const -> float4 { return unit_draws(words(named(name))); }
 
     auto identified(const uint key, const uint kind, const float2 middle) const -> Unit_identity {
-        const Unit_draw drawn = units.batch(units.lots, metal::max(words(key).x, 1U), object, float2(grid.address(middle)) * 0x1p-11F);
+        const Unit_draw drawn = units.batch(units.lots, metal::max(words(key).x, 1U), object, float2(grid.address(middle)) * 0x1p-11F, grid.tile.period);
         return {drawn.element, metal::max(key, 1U), kind, drawn.lot, drawn.standing};
     }
 
@@ -723,7 +727,7 @@ struct Unit_layout {
 
         const bool turned = units.angle != 0.0F && metal::any(grid.tile.period > 0.0F);
         const Unit_place home = turned ? wall.at(float3(grid.tile.homed(middle), 0.0F)) : unit;
-        const Unit_draw drawn = units.drawn(home, wall.choices, object, instance);
+        const Unit_draw drawn = units.drawn(home, wall.choices, object, instance, grid.tile.period);
         const uint place = metal::max(hashed(int4(int3(home.address), 0), units.seed).x, 1U);
         const Unit_identity own{drawn.element, place, kind.name, drawn.lot, drawn.standing};
 
@@ -1396,16 +1400,21 @@ inline auto Set_out_wall::at(const float3 place) const -> Unit_place {
     return with<&Unit_place::whole, &Unit_place::piece, &Unit_place::nominal>(found, moved(found.whole), sawn(found.piece), sawn(found.nominal));
 }
 
-inline auto material_units::batch(const material_lot_rows from, const uint element, const uint object, const float2 place) const -> Unit_draw {
+inline auto material_units::batch(const material_lot_rows from, const uint element, const uint object, const float2 place, const float2 period) const -> Unit_draw {
+    constexpr uint choosing = 7U;
+    constexpr float fewest = 3.0F;
     const float2 middle = (place + 0.5F) * pitch() + 0.5F * float2(gathering.pack);
+    const uint taken = metal::min(uint(unit_draws(element, choosing).x * float(gathering.open)), metal::max(gathering.open, 1U) - 1U);
+    const bool gathered = metal::all(period == 0.0F || period >= fewest * float2(gathering.pack));
     const auto packed = [&](const uint stream, const float alike) {
-        return correlated_draw(unit_draws(element, stream).x, middle, float2(gathering.pack), metal::sqrt(alike), float2(0.0F), branch(seed ^ object, stream), 1.0F);
+        return correlated_draw(unit_draws(element, stream).x, middle, float2(gathering.pack), gathered ? metal::sqrt(alike) : 0.0F, period, branch(branch(seed ^ object, stream), taken), 1.0F);
     };
     const uint found = row_drawn<&material_lot::share, &material_lot::name>(from, [&](const uint name) { return packed(name, from.first[row_named<&material_lot::name>(from, name)].gathered); });
     return {element, found < from.count ? from.first[found].name : 0U, packed(0U, gathering.likeness)};
 }
 
-[[gnu::always_inline]] inline auto material_units::drawn(const Unit_place unit, const material_unit_choice_rows choices, const uint object, const uint instance) const -> Unit_draw {
+[[gnu::always_inline]] inline auto material_units::drawn(const Unit_place unit, const material_unit_choice_rows choices, const uint object, const uint instance, const float2 period) const
+    -> Unit_draw {
     const auto stated = [](const device int32_t* const place) { return int3(place[0], place[1], place[2]); };
     const auto other = [&](const uint index) { return metal::any(stated(choices.first[index].address) != int3(unit.address)); };
     const uint row = fold(Steps<field_rows_limit>(choices.count), 0U, [](const uint, const uint held) { return held + 1U; }, other);
@@ -1413,7 +1422,7 @@ inline auto material_units::batch(const material_lot_rows from, const uint eleme
     const int3 place = row < choices.count ? int3(choice.drawn[0], choice.drawn[1], choice.drawn[2]) : int3(unit.address);
     const uint drawer = row < choices.count ? named(choice.object, instance) : object;
     const material_lot_rows own = row_at(bond.kinds, unit.kind).lots;
-    const Unit_draw found = batch(own.count > 0U ? own : lots, metal::max(hashed(int4(place, as_type<int>(drawer)), seed).x, 1U), drawer, float2(place.xy));
+    const Unit_draw found = batch(own.count > 0U ? own : lots, metal::max(hashed(int4(place, as_type<int>(drawer)), seed).x, 1U), drawer, float2(place.xy), period);
     return choice.lot != 0U ? with<&Unit_draw::lot>(found, choice.lot) : found;
 }
 
