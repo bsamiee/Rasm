@@ -48,7 +48,7 @@ extension VectorPenLine {
         }
     }
 
-    @safe internal static func made(_ write: (UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>) -> Int) throws(RenderingError) -> [Self] {
+    @safe static func made(_ write: (UnsafeMutableRawPointer?, Int, UnsafeMutablePointer<scheduling_refusal>) -> Int) throws(RenderingError) -> [Self] {
         var refusal = unsafe scheduling_refusal()
         let storage = unsafe UnsafeMutableRawBufferPointer.allocate(byteCount: max(write(nil, 0, &refusal), 1), alignment: RecordArena.alignment)
         defer { unsafe storage.deallocate() }

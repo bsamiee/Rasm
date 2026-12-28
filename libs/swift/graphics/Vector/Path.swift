@@ -137,7 +137,7 @@ public struct VectorPath: Hashable, Sendable {
         return style
     }
 
-    package var profile: [vector_station] { stations.sorted { one, other in one.position < other.position } }
+    var profile: [vector_station] { stations.sorted { one, other in one.position < other.position } }
 
     package func record(width: Float, firstDash: Int, firstStation: Int) -> vector_stroke {
         var record = vector_stroke()
