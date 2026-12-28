@@ -134,10 +134,12 @@ auto marked(auto record, const Film_wear& wear, const Film_frame& frame) -> Reco
 }
 
 auto worn(Plan& plan, const Exposed_strip& film, const scheduling_resource& output, Resource dyes) -> Resource {
-    const auto& [grain, reel, damage, wear] = film.strip;
+    const auto& wear = film.strip.wear;
+    auto damage = *film.strip.damage;
+    damage.stock = film_stock_code_none;
     return plan.run({.function = "imaging_film_damage", .weight = 1.0F + static_cast<float>(wear.mark_count)},
         output,
-        {.resources = {dyes, film.marks.drawings, film.marks.guide, film.table}, .records = {marked(*damage, wear, film.frame)}});
+        {.resources = {dyes, film.marks.drawings, film.marks.guide, film.table}, .records = {marked(damage, wear, film.frame)}});
 }
 
 auto gate_of(const Film_passage& passage) -> std::optional<Film_gate> { return passage.gate != nullptr ? std::optional{*passage.gate} : std::nullopt; }
