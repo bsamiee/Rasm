@@ -67,7 +67,7 @@ internal static class SolvedMatter {
     private static readonly Atom<HashMap<Effect, Fin<double>>> s_states = Atom(HashMap<Effect, Fin<double>>());
     private static readonly Atom<Seq<Refusal>> s_refused = Atom(Seq<Refusal>());
     private static readonly Atom<long> s_returns = Atom(0L);
-    private static int s_trying;
+    private static readonly Ref<bool> s_trying = Ref(value: false);
     private static readonly Lazy<Fin<SceneCache>> s_scenes = new(static () => GradeEffect.Renderer
         .Map(static renderer => new SceneCache(renderer, Worlds, (ulong)renderer.Device.RecommendedMaxWorkingSetSize / HistoryShare)).RunSafe());
 
@@ -86,8 +86,8 @@ internal static class SolvedMatter {
         => (ApplicationEvents.Fronted + DocumentEvents.Closing.Signal() + (RenderEvents.Finished.Signal() | HostEvent.Empty<Unit>())).Within(static _ => Retried, Delivery.Started);
 
     private static IO<Unit> Retried
-        => (from first in use(static () => Interlocked.Exchange(ref s_trying, 1) is 0, static first => when(first, IO.lift(static () => ignore(Interlocked.Exchange(ref s_trying, 0)))).As())
-            from missed in IO.lift(() => s_refused.Value.Filter(_ => first).Strict())
+        => (from busy in use(s_trying.Exchange(static _ => true), static busy => unless(busy, s_trying.Exchange(static _ => false).Map(unit)).As())
+            from missed in IO.lift(() => s_refused.Value.Filter(_ => !busy).Strict())
             from tried in missed.Head.Traverse(last => missed.Tail.Filter(held => held.Holds(held.Effect, last.Asked))
                 .Fold(last.Again, static (tried, next) => tried | @catch(static error => error.HasReason(MetalReason.OutOfMemory), _ => next.Again)) >> Returning).As()
             select unit).Bracket()
@@ -103,7 +103,8 @@ internal static class SolvedMatter {
         Seq<(Effect Effect, Func<IProgress<double>, IO<Func<EffectContext, EffectSupply>>> Solve)> solves = chain.Effects.Filter(static effect => effect.Runs)
             .Choose(effect => Solving(effect, context).Map(solve => (Effect: effect, Solve: solve))).Strict();
         Seq<Effect> asked = solves.Map(static row => row.Effect).Strict();
-        return solves.MapM(row => Reported(row.Effect, asked, context, shown, row.Solve).Map(made => (row.Effect.Id, made)))
+        return solves.MapM(row => Reported(row.Effect, asked, context, shown, row.Solve).Map(made => (row.Effect.Id, Fin.Succ(made)))
+                | @catch(RhinoResults.NotCancelled, error => IO.pure((row.Effect.Id, Fin.Fail<Func<EffectContext, EffectSupply>>(error)))))
             .Map(made => context with { Solved = toHashMap(made) });
     }
 
@@ -149,26 +150,26 @@ internal static class SolvedMatter {
                 select new Func<EffectContext, EffectSupply>(shown => new EffectSupply { Volumes = given.Map(row => row.At(clock.At(shown).Held).Spread(row.Gain)).Strict() }));
     }
 
-    private static IO<Fin<T>> Reported<T>(Effect effect, Seq<Effect> asked, EffectContext context, bool shown, Func<IProgress<double>, IO<T>> solve) {
+    private static IO<T> Reported<T>(Effect effect, Seq<Effect> asked, EffectContext context, bool shown, Func<IProgress<double>, IO<T>> solve) {
         return IO.lift(() => s_refused.Value.Find(held => shown && held.Holds(effect, asked)))
-            .Bind(refused => refused.Match(Some: held => Missed(held).Map(_ => Omitted(held.Reason)), None: Solved));
+            .Bind(refused => refused.Match(Some: held => Missed(held).Bind(_ => Omitted(held.Reason)), None: Solved));
 
         IO<Unit> Missed(Refusal refusal)
             => unless(s_refused.Value.Head.Exists(last => ReferenceEquals(last, refusal)), s_refused.SwapIO(held => held.Exists(row => ReferenceEquals(row, refusal))
                 ? refusal.Cons(held.Filter(row => !ReferenceEquals(row, refusal))).Strict() : held).Map(unit)).As();
 
-        IO<Fin<T>> Solved()
+        IO<T> Solved()
             => ((from made in solve(new Share(share => Said(share < 1d ? Some(Fin.Succ(double.Floor(10d * share) / 10d)) : None)))
                  from said in IO.lift(() => Said(None))
                  from settled in Settled()
-                 select Fin.Succ(made))
-                | @catch(RhinoResults.NotCancelled, error => Failed(error).Map(_ => Omitted(error))))
+                 select made)
+                | @catch(RhinoResults.NotCancelled, error => Failed(error).Bind(_ => Omitted(error))))
             .Ensuring(IO.lift(() => s_states.Value.Find(effect).Exists(static held => held.IsSucc) ? Said(None) : unit));
 
         IO<Unit> Settled() => when(!shown && s_refused.Value.Exists(held => held.Holds(effect, asked)), Returning).As();
 
-        Fin<T> Omitted(Error error)
-            => Fin.Fail<T>(Error.New(Wording.Write(LocalText.Culture, "Solved.Omitted", ("effect", effect.Kind.Name), ("reason", Reason(error, new QuantityFormat(LocalText.Culture)))), error));
+        IO<T> Omitted(Error error)
+            => IO.fail<T>(Error.New(Wording.Write(LocalText.Culture, "Solved.Omitted", ("effect", effect.Kind.Name), ("reason", Reason(error, new QuantityFormat(LocalText.Culture)))), error));
 
         IO<Unit> Failed(Error error) {
             bool cramped = error.HasReason(MetalReason.OutOfMemory);
@@ -353,7 +354,7 @@ internal static class SolvedMatter {
                     Option<CloudDeck> made = deck.Body switch {
                         CloudVolume body => Some(deck with { Body = body with { Grid = held.Next } }),
                         CloudUpdrafts updrafts => Some(Boxed(deck, updrafts, held.Next)),
-                        _ => None,
+                        CloudSheet or CloudStreaks or CloudNoise or null => None,
                     };
                     return (held.Made.Add(made.IfNone(deck)), made.IsSome ? held.Next + 1u : held.Next);
                 }).Made;
@@ -378,7 +379,7 @@ internal static class SolvedMatter {
             }
         }
 
-        static EffectClock Running(EffectClock clock, NodaTime.Duration start, NodaTime.Duration frame) => clock with { Clock = start, Hold = Hold.Create(frame) };
+        static EffectClock Running(EffectClock clock, NodaTime.Duration start, NodaTime.Duration frame) => clock with { Clock = start, Hold = Hold.Clamped(frame) };
 
         static EffectClock Stopped(EffectClock clock) => clock with { Clock = NodaTime.Duration.Zero, Hold = None };
     }

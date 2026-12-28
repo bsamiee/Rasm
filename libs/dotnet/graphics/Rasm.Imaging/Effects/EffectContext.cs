@@ -400,6 +400,8 @@ public sealed partial class Hold {
 
     public static Hold MinValue { get; } = new(s_shortest);
 
+    public static Hold Clamped(NodaTime.Duration interval) => new(NodaTime.Duration.Max(s_shortest, NodaTime.Duration.Min(s_longest, interval)));
+
     public (NodaTime.Duration Held, uint Period) At(NodaTime.Duration time) {
         Int128 interval = _value.ToInt128Nanoseconds();
         (Int128 quotient, Int128 remainder) = Int128.DivRem(time.ToInt128Nanoseconds(), interval);
