@@ -27,8 +27,7 @@ from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attached
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.evaluation.updates import when_updated
-from rasm.datablocks.ids.blocks import remove_ids
-from rasm.datablocks.ids.ownership import OwnershipTag
+from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.objects.selection import active_object
 from rasm.datablocks.rna.enums import enum_items
@@ -42,32 +41,18 @@ from rasm.lighting_design.references.photographs import lighting_of
 from rasm.lighting_design.references.presets import DISTRIBUTIONS, GELS, read_setup, REFERENCES
 from rasm.lighting_design.references.setups import ReferenceLighting
 from rasm.lighting_design.rigs.presets import RIGS
-from rasm.lights.rig_placement import RigSetup
-from rasm.lights.rigs import (
-    active_rig,
-    CARD_MATERIAL,
-    CARD_MESH,
-    LIGHT_DATA,
-    place_rig,
-    REFERENCE_IMAGE,
-    refresh_rig,
-    RIG_CARDS,
-    RIG_COLLECTION,
-    RIG_EMPTY,
-    RIG_LIGHTS,
-    RIG_SETTINGS,
-    rig_state,
-    rig_target,
-    RIG_WORLD,
-    RigState,
-    stated_rig,
-)
-from rasm.lights.worlds.environment import reverted
+from rasm.lights.linking import LINK_SETS, RECEIVERS
+from rasm.lights.panels.rig_settings import active_rig, place_from_settings, refresh_rig, RIG_SETTINGS, rig_state, rig_target, RigSetup, RigState, stated_rig
+from rasm.lights.placement import CARD_MATERIAL, CARD_MESH, LIGHT_DATA, remove_rig, RIG_CARDS, RIG_COLLECTION, RIG_EMPTY, RIG_LIGHTS, RIG_WORLD
 from rasm.rasters.color.processors import applied, REC709_SCENE, space_processor
 from rasm.rasters.sampling.noise import SEED_BOUND
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash
 from rasm.records.history import Retention
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+REFERENCE_IMAGE: Final[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="rig_reference", persistence=Persistence.USED)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -127,6 +112,7 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
                 CARD_MATERIAL,
                 RIG_COLLECTION,
                 RIG_WORLD,
+                LINK_SETS[RECEIVERS],
                 REFERENCE_IMAGE,
                 Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.Image,), referenced)),
                 self.panel,
@@ -162,7 +148,7 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
 # --- [UPDATES]
 
 
-def restated(addon: Addon, context: bpy.types.Context, change: Callable[[bpy.types.Object, RigSetup, RigState], Outcome[RigState]]) -> Outcome[Finished]:
+def change_rig(addon: Addon, context: bpy.types.Context, change: Callable[[bpy.types.Object, RigSetup, RigState], Outcome[RigState]]) -> Outcome[Finished]:
     """Writes the state a change derives from the resolved rig's setup and state."""
     return (
         context_member(context, bpy.types.ViewLayer)
@@ -172,7 +158,7 @@ def restated(addon: Addon, context: bpy.types.Context, change: Callable[[bpy.typ
     )
 
 
-def relit(addon: Addon, context: bpy.types.Context, lighting: Callable[[RigSetup, RigState], Outcome[ReferenceLighting]]) -> Outcome[Finished]:
+def write_reference(addon: Addon, context: bpy.types.Context, lighting: Callable[[RigSetup, RigState], Outcome[ReferenceLighting]]) -> Outcome[Finished]:
     """Renders a setup into the resolved rig's owned reference image, removing unused ones, and keeps the setup in the rig's state."""
 
     def rendered(holder: bpy.types.Object, setup: RigSetup, state: RigState, recipe: ReferenceLighting, space: str) -> Outcome[RigState]:
@@ -188,16 +174,16 @@ def relit(addon: Addon, context: bpy.types.Context, lighting: Callable[[RigSetup
             .acquire(addon.manifest.id, source=holder)
             .bind(lambda image: written(setup, ("reference",), image.to_optional()))
             .bind(lambda _: REFERENCE_IMAGE.purge(addon.manifest.id))
-            .map(lambda _: msgspec.structs.replace(state, recipe=recipe))
+            .map(lambda _: msgspec.structs.replace(state, reference=recipe))
         )
 
     def chosen(holder: bpy.types.Object, setup: RigSetup, state: RigState) -> Outcome[RigState]:
         return combined(lighting(setup, state), working_space().space_name(PyOpenColorIO.GetCurrentConfig())).bind(lambda recipe, space: rendered(holder, setup, state, recipe, space))
 
-    return restated(addon, context, chosen)
+    return change_rig(addon, context, chosen)
 
 
-def photographed(image: bpy.types.Image | None, lamps: int) -> Outcome[ReferenceLighting]:
+def read_photograph(image: bpy.types.Image | None, lamps: int) -> Outcome[ReferenceLighting]:
     """Finds the setup with the light of the picture a rig reads."""
     return (
         option
@@ -208,9 +194,9 @@ def photographed(image: bpy.types.Image | None, lamps: int) -> Outcome[Reference
     )
 
 
-def held_reference(addon: Addon, context: bpy.types.Context) -> Outcome[ReferenceLighting]:
+def active_reference(addon: Addon, context: bpy.types.Context) -> Outcome[ReferenceLighting]:
     """Reads the setup of the resolved rig."""
-    return context_member(context, bpy.types.ViewLayer).bind(lambda layer: active_rig(layer, addon)).bind(lambda rig: rig_state(addon, rig)).map(lambda held: held[1].recipe)
+    return context_member(context, bpy.types.ViewLayer).bind(lambda layer: active_rig(layer, addon)).bind(lambda rig: rig_state(addon, rig)).map(lambda held: held[1].reference)
 
 
 # --- [COMMANDS]
@@ -223,7 +209,7 @@ def rig_place(call: Call) -> Outcome[Finished]:
         context_member(call.context, bpy.types.ViewLayer)
         .bind(active_object)
         .bind(lambda item: rig_target(call.addon, item))
-        .bind(lambda target: place_rig(target, RIG_EMPTY.find(call.addon.manifest.id, source=Some(target)), call.context, call.addon))
+        .bind(lambda target: place_from_settings(target, RIG_EMPTY.find(call.addon.manifest.id, source=Some(target)), call.context, call.addon))
         .map(lambda lights: Finished(reports=(("INFO", f"Placed {len(lights)} lights"),)))
     )
 
@@ -231,13 +217,13 @@ def rig_place(call: Call) -> Outcome[Finished]:
 @Operator.of(RigPick, invoke=Popup.search(), primary="name")
 def rig_pick(call: Call[RigPick]) -> Outcome[Finished]:
     """Sets the resolved rig from the catalog."""
-    return restated(call.addon, call.context, lambda _rig, _setup, state: Ok(msgspec.structs.replace(state, rig=RIGS[call.properties.name])))
+    return change_rig(call.addon, call.context, lambda _rig, _setup, state: Ok(msgspec.structs.replace(state, rig=RIGS[call.properties.name])))
 
 
 @Operator.of()
 def rig_arrange(call: Call) -> Outcome[Finished]:
     """Replaces the resolved rig's match to its reference with the lamps the match gives."""
-    return restated(call.addon, call.context, lambda _rig, setup, state: stated_rig(state, setup.reference).map(lambda rig: msgspec.structs.replace(state, rig=rig)))
+    return change_rig(call.addon, call.context, lambda _rig, setup, state: stated_rig(state, setup.reference).map(lambda rig: msgspec.structs.replace(state, rig=rig)))
 
 
 @Operator.of()
@@ -250,24 +236,8 @@ def rig_remove(call: Call) -> Outcome[Finished]:
             .filter_with(lambda rig: RIG_EMPTY.tag(call.addon.manifest.id, rig).is_some(), lambda rig: Fault.of(Reason.ABSENT, rig, member=RIG_EMPTY.key)),
             context_member(call.context, bpy.types.Scene),
         )
-        .bind(
-            lambda rig, scene: (
-                reverted(RIG_WORLD, scene, call.addon)
-                .bind(
-                    lambda _: remove_ids((
-                        *(item for item, _ in RIG_LIGHTS.blocks(call.addon.manifest.id, source=rig)),
-                        *(item for item, _ in RIG_CARDS.blocks(call.addon.manifest.id, source=rig)),
-                        rig,
-                        *(
-                            held
-                            for target in OwnershipTag.read(call.addon.manifest.id, rig).bind(lambda mark: mark.source).to_list()
-                            for held, _ in RIG_COLLECTION.blocks(call.addon.manifest.id, source=target)
-                        ),
-                    ))
-                )
-                .bind(lambda count: accumulated(row.purge(call.addon.manifest.id) for row in (LIGHT_DATA, CARD_MESH, CARD_MATERIAL, REFERENCE_IMAGE)).map(lambda counts: count + sum(counts)))
-            )
-        )
+        .bind(lambda rig, scene: remove_rig(scene, namespace=call.addon.manifest.id, center=rig))
+        .bind(lambda count: REFERENCE_IMAGE.purge(call.addon.manifest.id).map(lambda purged: count + purged))
         .map(lambda count: Finished(reports=(("INFO", f"Removed {count} rig data-blocks"),)))
     )
 
@@ -275,25 +245,25 @@ def rig_remove(call: Call) -> Outcome[Finished]:
 @Operator.of(ReferencePhotograph, invoke=Popup.properties())
 def rig_reference_photograph(call: Call[ReferencePhotograph]) -> Outcome[Finished]:
     """Makes a setup with the light of the rig's reference image and renders it in place of that image."""
-    return relit(call.addon, call.context, lambda setup, _state: photographed(setup.reference, call.properties.lamps))
+    return write_reference(call.addon, call.context, lambda setup, _state: read_photograph(setup.reference, call.properties.lamps))
 
 
 @Operator.of(ReferenceDraw, invoke=Popup.properties())
 def rig_reference_draw(call: Call[ReferenceDraw]) -> Outcome[Finished]:
     """Draws a seeded reference as the matched rig image."""
-    return relit(call.addon, call.context, lambda _setup, _state: Ok(DISTRIBUTIONS[call.properties.distribution].drawn(call.properties.seed)))
+    return write_reference(call.addon, call.context, lambda _setup, _state: Ok(DISTRIBUTIONS[call.properties.distribution].drawn(call.properties.seed)))
 
 
 @Operator.of(GelPick, invoke=Popup.search(), primary="name")
 def rig_reference_gel(call: Call[GelPick]) -> Outcome[Finished]:
     """Tints the reference with a catalog gel."""
-    return relit(call.addon, call.context, lambda _setup, state: Ok(msgspec.structs.replace(state.recipe, tint=GELS[call.properties.name])))
+    return write_reference(call.addon, call.context, lambda _setup, state: Ok(msgspec.structs.replace(state.reference, tint=GELS[call.properties.name])))
 
 
 @Operator.of()
 def rig_reference_apply(call: Call) -> Outcome[Finished]:
     """Renders the edited reference as the matched rig image."""
-    return relit(call.addon, call.context, lambda _setup, state: Ok(state.recipe))
+    return write_reference(call.addon, call.context, lambda _setup, state: Ok(state.reference))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -305,8 +275,8 @@ REFERENCE_SETUPS: Final = PresetList(
         stock={title: lighting for title, (_, lighting) in REFERENCES.items()},
         reader=lambda path: read_setup(path).map(lambda named: named[1]),
     ),
-    current=held_reference,
-    apply=lambda addon, context, lighting: relit(addon, context, lambda _setup, _state: Ok(lighting)),
+    current=active_reference,
+    apply=lambda addon, context, lighting: write_reference(addon, context, lambda _setup, _state: Ok(lighting)),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

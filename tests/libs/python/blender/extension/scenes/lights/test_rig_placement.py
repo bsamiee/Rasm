@@ -141,3 +141,28 @@ def test_a_rig_is_measured_around_its_target_and_lights_it_alone_on_request(scen
 
     assert settled(place_rig(scene, rig, namespace="studio", target=box)).lights == (lamp,)
     assert lamp.light_linking.receiver_collection is None
+
+
+def test_skies_of_two_rigs_lie_over_one_another_and_over_the_scene_world(scene: bpy.types.Scene) -> None:
+    """Keep a rig's sky while another rig without one is placed, and show what is left whichever rig goes first."""
+    home = bpy.data.worlds.new("Home")
+    home.use_fake_user = True
+    scene.world = home
+    first, second = (bpy.data.objects.new(name, None) for name in ("First", "Second"))
+    for item in (first, second):
+        scene.collection.objects.link(item)
+    lit, dark = Rig(ambient=AmbientLight()), Rig()
+
+    settled(place_rig(scene, lit, namespace="studio", target=first, reach=1.0))
+    sky = scene.world
+    settled(place_rig(scene, dark, namespace="studio", target=second, reach=1.0))
+    assert scene.world == sky
+
+    settled(place_rig(scene, lit, namespace="studio", target=second, reach=1.0))
+    over = scene.world
+    assert over not in {sky, home}
+    settled(remove_rig(scene, namespace="studio", target=first))
+    assert scene.world == over
+    settled(remove_rig(scene, namespace="studio", target=second))
+    assert scene.world == home
+    assert tuple(bpy.data.worlds) == (home,)

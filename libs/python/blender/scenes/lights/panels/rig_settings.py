@@ -1,50 +1,53 @@
-"""Rigs an add-on places: their settings on the rig's empty, and the lamps those settings state."""
+"""What an add-on stores of a rig on its empty, and the rig placed anew from it."""
 
 from contextlib import ExitStack
 from functools import partial
-from typing import Final
+from typing import Annotated, Final
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 from mathutils import Matrix
 import msgspec
-import PyOpenColorIO
 
 from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.settings.forms import reconciling
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
-from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.objects.selection import active_object, descendants
+from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.image_data.images import read_image
 from rasm.lighting_design.references.presets import REFERENCES
 from rasm.lighting_design.references.setups import ReferenceLighting
 from rasm.lighting_design.rigs.layouts import Matched
 from rasm.lighting_design.rigs.placement import Rig
-from rasm.lights import placement
-from rasm.lights.placement import CARD_MATERIAL, CARD_MESH, LIGHT_DATA, RIG_CARDS, RIG_COLLECTION, RIG_EMPTY, RIG_LIGHTS, RIG_WORLD
-from rasm.lights.rig_placement import RigSetup
-from rasm.rasters.analysis.lighting import Lighting, LightingReading
-from rasm.rasters.color.processors import WorkingSpace
+from rasm.lights.matching import match_rig
+from rasm.lights.placement import place_rig, RIG_EMPTY, rig_frame, RigAxes, RigFocus, StandingRig
 from rasm.records.faults import combined, Fault, Outcome, Reason, typed
 from rasm.records.transactions import commit
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-REFERENCE_IMAGE: Final[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="rig_reference", persistence=Persistence.USED)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+class RigSetup(bpy.types.PropertyGroup):
+    """Focus, axes, linking, and reference of one rig empty."""
+
+    focus: Annotated[str, bpy.props.EnumProperty(name="Focus", description="Rig center", items=enum_items(RigFocus), default=RigFocus.BOUNDS)]
+    bone: Annotated[str, bpy.props.StringProperty(name="Bone", description="Pose bone centering a bone focus")]
+    axes: Annotated[str, bpy.props.EnumProperty(name="Axes", description="Azimuth and elevation axes", items=enum_items(RigAxes), default=RigAxes.CAMERA)]
+    linked: Annotated[bool, bpy.props.BoolProperty(name="Target Alone", description="Lights reach target and descendants alone")]
+    reference: Annotated[bpy.types.Image | None, bpy.props.PointerProperty(type=bpy.types.Image, name="Reference", description="Image a matched rig reads")]
+    size: Annotated[int, bpy.props.IntProperty(name="Reference Width", min=1, default=256)]
+    height: Annotated[int, bpy.props.IntProperty(name="Reference Height", description="Height in pixels, zero uses the width", min=0)]
+
+
 class RigState(msgspec.Struct, frozen=True, kw_only=True):
-    """Rig and reference image stored on the rig's empty."""
+    """Rig and the lighting its reference image shows."""
 
     rig: Rig | Matched = Rig()
-    recipe: ReferenceLighting = REFERENCES["Softbox"][1]
+    reference: ReferenceLighting = REFERENCES["Softbox"][1]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -76,24 +79,20 @@ def rig_state(addon: Addon, holder: bpy.types.Object) -> Outcome[tuple[RecordPro
 
 
 def stated_rig(state: RigState, reference: bpy.types.Image | None) -> Outcome[Rig]:
-    """Returns the lamps a rig states, or those a matched rig reads from its reference image."""
-    match state.rig:
-        case Rig() as stated:
+    """Returns the lamps a rig states, or those a matched rig takes from its reference image."""
+    match state.rig, reference:
+        case Rig() as stated, _:
             return Ok(stated)
-        case Matched() as matched:
-            measured = option.of_optional(reference).map(lambda image: measure_lighting(image, PyOpenColorIO.GetCurrentConfig())).default_value(Ok(NOTHING))
-            return measured.bind(lambda reading: reading.to_result_with(lambda: Fault.of(Reason.ABSENT, "Matched rig", member="reference image"))).bind(matched.arrange)
-
-
-def measure_lighting(image: bpy.types.Image, config: PyOpenColorIO.Config, /, *, working: WorkingSpace | str | None = None) -> Outcome[Option[LightingReading]]:
-    """Measures the light in a picture, from which a matched rig takes its lamps, `NOTHING` where the picture holds none."""
-    return read_image(image, config, working=working).bind(lambda file: Lighting().read(config, file.rgba(), working=file.colorspace))
+        case Matched() as matched, bpy.types.Image():
+            return match_rig(matched, reference)
+        case _:
+            return Error(Fault.of(Reason.ABSENT, "Matched rig", member="reference image"))
 
 
 # --- [PLACEMENT]
 
 
-def place_rig(target: bpy.types.Object, existing: Option[bpy.types.Object], context: bpy.types.Context, addon: Addon) -> Outcome[tuple[bpy.types.Object, ...]]:
+def place_from_settings(target: bpy.types.Object, existing: Option[bpy.types.Object], context: bpy.types.Context, addon: Addon) -> Outcome[tuple[bpy.types.Object, ...]]:
     """Places the rig a target's settings state, or changes an existing one, and takes it all back on failure."""
     source, namespace = existing.default_value(target), addon.manifest.id
 
@@ -104,15 +103,13 @@ def place_rig(target: bpy.types.Object, existing: Option[bpy.types.Object], cont
         view = region.view_rotation if isinstance(region, bpy.types.RegionView3D) else None
 
         def frame(depsgraph: bpy.types.Depsgraph) -> Outcome[tuple[Matrix, float]]:
-            return placement.rig_frame(depsgraph, members, target=target, focus=placement.RigFocus(setup.focus), bone=setup.bone, axes=placement.RigAxes(setup.axes), view=view)
+            return rig_frame(depsgraph, members, target=target, focus=RigFocus(setup.focus), bone=setup.bone, axes=RigAxes(setup.axes), view=view)
 
-        def stand(rig: Rig, at: tuple[Matrix, float]) -> Outcome[placement.StandingRig]:
+        def stand(rig: Rig, at: tuple[Matrix, float]) -> Outcome[StandingRig]:
             pose, reach = at
-            return placement.place_rig(
-                scene, rig, namespace=namespace, target=target, reach=reach, pose=pose, receivers=members if setup.linked else None, center=existing.to_optional(), scope=Some(rollback)
-            )
+            return place_rig(scene, rig, namespace=namespace, target=target, reach=reach, pose=pose, receivers=members if setup.linked else None, center=existing.to_optional(), scope=Some(rollback))
 
-        def keep(standing: placement.StandingRig) -> Outcome[tuple[bpy.types.Object, ...]]:
+        def keep(standing: StandingRig) -> Outcome[tuple[bpy.types.Object, ...]]:
             if existing.is_some():
                 return Ok(standing.lights)
             return (
@@ -138,7 +135,7 @@ def refresh_rig(rig: IdReference[bpy.types.Object], addon: Addon) -> Outcome[Opt
             return Error(Fault.of(Reason.ABSENT, empty, member="view layer containing rig and target"))
         owner, view = selected
         with context.temp_override(scene=owner, view_layer=view):
-            return place_rig(target, Some(empty), context, addon).map(lambda _: NOTHING)
+            return place_from_settings(target, Some(empty), context, addon).map(lambda _: NOTHING)
 
     return rig.resolve().bind(lambda empty: RIG_EMPTY.tag(addon.manifest.id, empty).map(lambda _: rig_target(addon, empty).bind(partial(placed, empty))).default_value(Ok(NOTHING)))
 
@@ -149,22 +146,4 @@ RIG_SETTINGS: Final[Attachment[RigSetup]] = Attachment(key="rig", form=RigSetup,
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "CARD_MATERIAL",
-    "CARD_MESH",
-    "LIGHT_DATA",
-    "RIG_CARDS",
-    "RIG_COLLECTION",
-    "RIG_EMPTY",
-    "RIG_LIGHTS",
-    "RIG_SETTINGS",
-    "RIG_WORLD",
-    "RigState",
-    "active_rig",
-    "measure_lighting",
-    "place_rig",
-    "refresh_rig",
-    "rig_state",
-    "rig_target",
-    "stated_rig",
-]
+__all__ = ["RIG_SETTINGS", "RigSetup", "RigState", "active_rig", "place_from_settings", "refresh_rig", "rig_state", "rig_target", "stated_rig"]

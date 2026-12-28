@@ -19,11 +19,11 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.screens.areas import AreaQuery, EditorArea
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.evaluation.transforms import frame_delta
 from rasm.datablocks.ids.blocks import build_id, remove_ids
-from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.datablocks.ids.ownership import Ownership, Persistence, property_identifier
 from rasm.datablocks.ids.references import IdName, IdReference
 from rasm.datablocks.objects.collections import created
 from rasm.datablocks.objects.creation import owned_object, spawned
@@ -54,7 +54,7 @@ UPRIGHT: Final = Matrix.Rotation(math.pi / 2.0, 4, "X").freeze()
 
 RIG_EMPTY: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig", persistence=Persistence.USED)
 RIG_COLLECTION: Final[Ownership[bpy.types.Collection]] = Ownership(kind=bpy.types.Collection, key="rig", persistence=Persistence.USED)
-RIG_WORLD: Final[Ownership[bpy.types.World]] = Ownership(kind=bpy.types.World, key="rig", persistence=Persistence.USED, single=False)
+RIG_WORLD: Final[Ownership[bpy.types.World]] = Ownership(kind=bpy.types.World, key="rig", persistence=Persistence.USED)
 RIG_LIGHTS: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig_light", persistence=Persistence.USED)
 LIGHT_DATA: Final[Ownership[bpy.types.Light]] = Ownership(kind=bpy.types.Light, key="rig", persistence=Persistence.USED, single=False)
 RIG_CARDS: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="rig_card", persistence=Persistence.USED)
@@ -167,7 +167,7 @@ def place_rig(
         stale = tuple(
             item for row, count in ((RIG_LIGHTS, len(placed.lights)), (RIG_CARDS, len(placed.cards))) for item, tag in row.blocks(namespace, source=middle) if tag.slot.default_value(count) >= count
         )
-        return combined(lights, cards, place_sky(scene, placed.background, namespace, scope=undo)).bind(
+        return combined(lights, cards, place_sky(scene, placed.background, middle, namespace, scope=undo)).bind(
             lambda lamps, flags, _: remove_ids(stale).map(lambda _: StandingRig(center=middle, lights=lamps, cards=flags))
         )
 
@@ -176,16 +176,26 @@ def place_rig(
         return commit(frame.bind(lambda held: place(*held)), rollback, scope)
 
 
-def remove_rig(scene: bpy.types.Scene, /, *, namespace: str, target: bpy.types.Object | None = None) -> Outcome[int]:
-    """Takes down the rigs of a scene or of a target in it, gives the scene its own world back, and returns the count of data-blocks it removed."""
-    owner = scene if target is None else target
-    centers = tuple(center for center, _ in RIG_EMPTY.blocks(namespace, source=owner))
-    parts = (
-        *(item for center in centers for row in (RIG_LIGHTS, RIG_CARDS) for item, _ in row.blocks(namespace, source=center)),
-        *centers,
-        *(home for home, _ in RIG_COLLECTION.blocks(namespace, source=owner)),
+def remove_rig(scene: bpy.types.Scene, /, *, namespace: str, target: bpy.types.Object | None = None, center: bpy.types.Object | None = None) -> Outcome[int]:
+    """Takes down rigs with their skies, and their collection where nothing else is in it.
+
+    Args:
+        scene: Scene the rigs stand in.
+        namespace: Name the rigs' data-blocks are stored under.
+        target: Object whose rigs go. Those placed without a target go when left out.
+        center: One rig to take down in place of all.
+
+    Returns:
+        Count of data-blocks removed.
+    """
+    centers = tuple(held for held, _ in RIG_EMPTY.blocks(namespace, source=scene if target is None else target)) if center is None else (center,)
+    parts = frozenset((*centers, *(item for held in centers for row in (RIG_LIGHTS, RIG_CARDS) for item, _ in row.blocks(namespace, source=held))))
+    homes = tuple(home for home, _ in RIG_COLLECTION.blocks(namespace) if home.objects and not home.children and parts.issuperset(home.objects))
+    return (
+        accumulated(place_sky(scene, None, held, namespace) for held in centers)
+        .bind(lambda _: remove_ids((*parts, *homes)))
+        .bind(lambda count: purge_rigs(namespace).map(lambda purged: count + purged))
     )
-    return place_sky(scene, None, namespace).bind(lambda _: remove_ids(parts)).bind(lambda count: purge_rigs(namespace).map(lambda purged: count + purged))
 
 
 def purge_rigs(namespace: str, /) -> Outcome[int]:
@@ -323,10 +333,27 @@ def place_card(center: bpy.types.Object, home: bpy.types.Collection, slot: int, 
     return owned_object((RIG_CARDS, CARD_MESH), name, new_mesh, home, namespace, of=Some(center), slot=Some(slot), scope=scope).bind(lambda pair: configure(*pair))
 
 
-def place_sky(scene: bpy.types.Scene, sky: Background | None, namespace: str, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
-    """Shows an even sky in place of the scene's world, or that world again when there is no sky."""
-    shown, name = option.of_optional(scene.world), f"{scene.name} Sky"
-    held = shown.filter(lambda world: RIG_WORLD.tag(namespace, world).is_some())
+def place_sky(scene: bpy.types.Scene, sky: Background | None, center: bpy.types.Object, namespace: str, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+    """Shows the even sky of a rig over the scene's world and the skies of other rigs, or takes that sky away again when there is none to show."""
+    shown, held, key = scene.world, RIG_WORLD.find(namespace, source=Some(center)).to_optional(), property_identifier(namespace, "covered_world")
+    name = f"{center.name} Sky"
+
+    def covered(world: bpy.types.World) -> bpy.types.World | None:
+        below = world.get(key)
+        return below if isinstance(below, bpy.types.World) else None
+
+    def cover(world: bpy.types.World, below: bpy.types.World | None) -> Outcome[None]:
+        return bpy_call(world, lambda: world.pop(key, None) if below is None else world.__setitem__(key, below)).map(lambda _: None)
+
+    def show(world: bpy.types.World | None) -> Outcome[None]:
+        return written(scene, ("world",), world).map(lambda _: seq.iter(lambda undo: undo.callback(written, scene, ("world",), shown))(scope.to_list()))
+
+    def uncover(world: bpy.types.World) -> Outcome[None]:
+        above = next((other for other, _ in RIG_WORLD.blocks(namespace) if covered(other) == world), None)
+        return Ok(None) if above is None else cover(above, covered(world))
+
+    def raise_over(world: bpy.types.World) -> Outcome[None]:
+        return Ok(None) if shown == world else uncover(world).bind(lambda _: cover(world, shown)).bind(lambda _: show(world))
 
     def new_world() -> Outcome[bpy.types.World]:
         return build_id(catch(bpy.data.worlds.new, exception=RuntimeError)(name).map_error(partial(Fault.of, BlenderReason.REFUSED, name)), emptied)
@@ -339,12 +366,13 @@ def place_sky(scene: bpy.types.Scene, sky: Background | None, namespace: str, /,
         output = Expr(kind=bpy.types.ShaderNodeOutputWorld, inputs=(("Surface", surface),), members={"is_active_output": True})
         return combined(Graph.of(bpy.types.ShaderNodeTree, output), tree_of(world)).bind(lambda graph, tree: reconcile_tree(graph, tree, namespace, scope=scope)).map(lambda _: world)
 
-    def show(world: bpy.types.World | None) -> Outcome[None]:
-        return written(scene, ("world",), world).map(lambda _: seq.iter(lambda undo: undo.callback(written, scene, ("world",), shown.to_optional()))(scope.to_list()))
-
-    if sky is None:
-        return held.bind(lambda world: RIG_WORLD.tag(namespace, world)).map(lambda tag: show(tag.source.to_optional())).default_value(Ok(None))
-    return held.map(Ok).default_with(lambda: RIG_WORLD.acquire(namespace, new_world, source=shown, scope=scope)).bind(partial(fill, sky)).bind(show)
+    match sky, held:
+        case Background(), _:
+            return RIG_WORLD.acquire(namespace, new_world, source=Some(center), scope=scope).bind(partial(fill, sky)).bind(raise_over)
+        case None, bpy.types.World():
+            return show(covered(held)) if shown == held else uncover(held)
+        case _:
+            return Ok(None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
