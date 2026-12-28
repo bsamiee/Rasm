@@ -110,6 +110,7 @@ class LibraryFile(msgspec.Struct, frozen=True):
         return self._loaded(
             selection,
             data,
+            link=False,
             assets_only=assets_only,
             set_fake=set_fake,
             recursive=recursive,
@@ -138,7 +139,7 @@ class LibraryFile(msgspec.Struct, frozen=True):
         absent = partial(Fault.of, Reason.ABSENT, path)
         wanted = tuple((kind, collection_name(kind), name) for kind, names in selection.items() for name in names)
         requests = {store: tuple(dict.fromkeys(name for _, held, name in wanted if held == store)) for store in dict.fromkeys(store for _, store, _ in wanted)}
-        refused = frozenset(map(collection_name, (bpy.types.Library, *((bpy.types.WorkSpace,) if options.get("link") else ()))))
+        refused = frozenset(map(collection_name, (bpy.types.Library, *((bpy.types.WorkSpace,) if options["link"] else ()))))
         try:
             with _library(data.libraries.load, str(path), **options) as (source, target):
                 offered = {store: frozenset(getattr(source, store)) for store in requests.keys() & set(dir(source)) - refused}
