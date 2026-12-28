@@ -210,8 +210,8 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
     # --- [PLANNING]
 
     def closes(self, addon: Addon, item: RoutedEntry) -> bool:
-        """Whether the closing effect owns a routed entry."""
-        return self.catalog.closing is not None and self.catalog.running(item.entry, addon.manifest.id) == self.catalog.closing
+        """Whether this routed entry forms the picture for a display."""
+        return self.catalog.closes(self.catalog.running(item.entry, addon.manifest.id))
 
     def routed(self, addon: Addon, scene: bpy.types.Scene) -> tuple[RoutedEntry, ...]:
         """Returns preview-enabled entries, the closing effect's alone while isolated."""

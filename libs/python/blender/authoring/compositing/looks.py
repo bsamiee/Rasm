@@ -193,13 +193,14 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             single = {name: entry for name, entry in look.effects.items() if self.pointwise(entry) and Enabled.RENDER in (entry.enables or ())}
             owners, stack = tuple(scene.compositor_effects[name] for name in single), None if look.stack is None else narrowed(look.stack, self.pointwise)
             ran = (*single.values(), *(() if stack is None else (entry for layer in stack.layers for entry in layer.effects)))
+            has_view = self.chain.catalog.forms(ran)
             rendered = tuple(entry for entry in look.entries if entry.enables is None or Enabled.RENDER in entry.enables)
             titles, left = (tuple(dict.fromkeys(self.title(entry) for entry in rendered if (entry in ran) is kept)) for kept in (True, False))
             tiles, plan = self.chain.tiles, TilePlan(routed=(), offered=(), stack=stack)
             sampled = partial(tiles.preview.sampled, addon, scene, owners, place=partial(tiles.place_plan, plan, has_input=True))
 
             def formed(values: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
-                return Ok(values) if self.chain.catalog.forms(look.entries) else view.form(config, values, space)
+                return Ok(values) if has_view else view.form(config, values, space)
 
             def described(table: PyOpenColorIO.GroupTransform) -> PyOpenColorIO.GroupTransform:
                 metadata = table.getFormatMetadata()
@@ -209,7 +210,7 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     ("Description", f"Effects in the table: {', '.join(titles) or 'none'}"),
                     *((("Description", f"Effects left out: {', '.join(left)}"),) if left else ()),
                     ("InputDescriptor", space.name),
-                    ("OutputDescriptor", view.display if self.chain.catalog.forms(look.entries) else f"{view.display}, {view.view}"),
+                    ("OutputDescriptor", view.display if has_view else f"{view.display}, {view.view}"),
                     ("Info", ""),
                 ):
                     metadata.addChildElement(element, text)
