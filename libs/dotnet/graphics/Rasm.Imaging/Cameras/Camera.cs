@@ -77,8 +77,8 @@ public sealed partial record LensFocus {
     [Description("The same focus with the lens turned until a plane is sharp, its normal toward the right, the top and the camera")]
     public LensFocus Facing(Vector3 normal)
         => this with {
-            TiltAcross = Angle.FromRadians(CameraTypes.lens_tilt(Optics, normal.X, normal.Z)),
-            TiltUp = Angle.FromRadians(CameraTypes.lens_tilt(Optics, normal.Y, normal.Z)),
+            TiltAcross = Angle.FromRadians(CameraTypes.lens_tilt(Parameters(), normal.X, normal.Z)),
+            TiltUp = Angle.FromRadians(CameraTypes.lens_tilt(Parameters(), normal.Y, normal.Z)),
         };
 
     [Description("Lens a share of the way through a pull, its distance even with the turn of the ring and its opening even in stops")]
@@ -92,15 +92,15 @@ public sealed partial record LensFocus {
     }
 
     [Description("Width and height of the view at this focus over those at infinity. An anamorphic lens breathes less across")]
-    public Vector2 Breathing(double squeeze = 1d) => CameraTypes.lens_breathing(Optics, (float)squeeze);
+    public Vector2 Breathing(double squeeze = 1d) => CameraTypes.lens_breathing(Parameters(), (float)squeeze);
 
     [Description("Distance to the first dark ring of a star, for a picture so many of its shorter sides high. It grows as the lens closes")]
-    public Fin<ShortSideLength> Ring(double height = 1d) => Focusing.Bind(focus => ShortSideLength.Validated(StarTypes.imaging_diffraction_radius(focus.Optics, (float)height)));
+    public Fin<ShortSideLength> Ring(double height = 1d) => Focusing.Bind(focus => ShortSideLength.Validated(StarTypes.imaging_diffraction_radius(focus.Parameters(), (float)height)));
 
     [Description("Picture value of a surface of 1 cd/m2, where the metered gray is 0.18")]
     public double Exposed(Exposure exposure, double squeeze = 1d)
         => CameraTypes.lens_exposed(new Shading.Lens {
-            focus = Optics, pupil = new Lens_pupil { iris = new metal_iris_parameters { squeeze = (float)squeeze } },
+            focus = Parameters(), pupil = new Lens_pupil { iris = new metal_iris_parameters { squeeze = (float)squeeze } },
             exposure = new imaging_exposure {
                 shutter = new imaging_shutter { seconds = (float)exposure.Shutter.Seconds.TotalSeconds, opening = exposure.Shutter.Opening, closing = exposure.Shutter.Closing },
                 sensitivity = exposure.Sensitivity, transmission = exposure.Transmission,
