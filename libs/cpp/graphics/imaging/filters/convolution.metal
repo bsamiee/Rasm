@@ -103,14 +103,19 @@ struct Area_blur {
     auto over(const metal::texture2d<float> light, const uint2 position) const -> float3 {
         return metal::is_null_texture(shares)
                    ? along_path(light, position)
-                   : gathered([&](const int2 way, const uint2 tap) { return share(tap, float2(position)) * texel(light, int2(position) - way, record.across, record.down).rgb; });
+                   : gathered<float3>([&](const int2 way, const uint2 tap) { return share(tap, float2(position)) * texel(light, int2(position) - way, record.across, record.down).rgb; });
     }
 
     auto returned(const metal::texture2d<float> light, const uint2 position) const -> float3 {
-        return metal::is_null_texture(shares) ? along_path(light, position) : gathered([&](const int2 way, const uint2 tap) {
-            const int2 landed = int2(position) + way;
-            return share(tap, float2(landed)) * texel(light, landed, record.across, record.down).rgb;
-        });
+        const auto evened = [&] {
+            const auto sum = gathered<metal::float2x3>([&](const int2 way, const uint2 tap) {
+                const int2 landed = int2(position) + way;
+                const float3 weight = share(tap, float2(landed));
+                return metal::float2x3(weight * texel(light, landed, record.across, record.down).rgb, weight);
+            });
+            return safe_div(sum[0], sum[1]);
+        };
+        return metal::is_null_texture(shares) ? along_path(light, position) : evened();
     }
 
 private:
@@ -118,13 +123,14 @@ private:
 
     auto share(const uint2 tap, const float2 pixel) const -> float3 {
         const float2 place = (float2(uint2(record.origin.x, record.origin.y)) + pixel + 0.5F) / float2(uint2(record.whole.x, record.whole.y));
-        return shares.sample(edge_linear, float2(tap * areas()) + metal::clamp(place * float2(areas()), 0.5F, float2(areas()) - 0.5F)).rgb;
+        const float2 among = record.corners > 0.0F ? place * float2(areas() - 1U) + 0.5F : place * float2(areas());
+        return shares.sample(edge_linear, float2(tap * areas()) + metal::clamp(among, 0.5F, float2(areas()) - 0.5F)).rgb;
     }
 
-    template <typename Landed>
-    auto gathered(const Landed landed) const -> float3 {
+    template <typename Sum, typename Landed>
+    auto gathered(const Landed landed) const -> Sum {
         const uint2 extent(record.filter.width, record.filter.height);
-        return fold(Steps<uint(convolution_tap_limit)>(extent.x * extent.y), float3(0.0F), [&](const uint index, const float3 held) {
+        return fold(Steps<uint(convolution_tap_limit)>(extent.x * extent.y), Sum(0.0F), [&](const uint index, const Sum held) {
             const uint2 tap(index % extent.x, index / extent.x);
             return held + landed(int2(tap) - int2(extent / 2U), tap);
         });
@@ -443,7 +449,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     const uint2 position = grid_position();
     const uint2 extent(record.filter.width, record.filter.height);
     const float2 whole = float2(uint2(record.whole.x, record.whole.y));
-    const float2 from = ((float2(position / extent) + 0.5F) / float2(uint2(record.columns, record.rows)) - 0.5F) * whole;
+    const float2 from = (float2(position / extent) / float2(uint2(record.columns, record.rows) - 1U) - 0.5F) * whole;
     const float deviation = metal::max(4.0F * record.corners * metal::length_squared(from) / metal::length_squared(whole), 0.01F);
     const float2 way = float2(int2(position % extent) - int2(extent / 2U));
     output.write(float4(float3(metal::exp(-0.5F * metal::length_squared(way) / (deviation * deviation))), 1.0F), position);

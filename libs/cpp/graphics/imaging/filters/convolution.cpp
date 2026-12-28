@@ -493,8 +493,11 @@ auto area_shares(Plan& plan, const imaging_deconvolution& settings) -> Resource 
 }
 
 auto area_reach(const imaging_deconvolution& settings) -> Window {
-    const auto turned = [&](std::uint32_t side) { return 0.5F * std::abs(settings.turn) * static_cast<float>(side); };
-    return settings.turn != 0.0F ? Window{.across = 0.5F * (std::abs(settings.shake.x) + turned(settings.whole.y)), .down = 0.5F * (std::abs(settings.shake.y) + turned(settings.whole.x))}
+    const auto& [across, down] = settings.shake;
+    const auto turned = [half = 0.5F * std::abs(settings.turn)](float along, float aside, std::uint32_t side, std::uint32_t other) {
+        return 0.5F * (std::abs(along) + std::sin(0.5F * half) * std::abs(aside) + (1.0F - std::cos(half)) * static_cast<float>(side) + std::sin(half) * static_cast<float>(other));
+    };
+    return settings.turn != 0.0F ? Window{.across = turned(across, down, settings.whole.x, settings.whole.y), .down = turned(down, across, settings.whole.y, settings.whole.x)}
                                  : Window{.across = static_cast<float>(settings.filter.width / 2U), .down = static_cast<float>(settings.filter.height / 2U)};
 }
 
