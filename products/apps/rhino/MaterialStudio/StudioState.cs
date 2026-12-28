@@ -242,6 +242,7 @@ internal sealed record StudioState {
     internal Option<Candidate> Rival { get; private init; }
     internal Option<Candidate> Tried { get; private init; }
     internal GalleryContents Gallery { get; private init; } = new();
+    internal Option<Photo> Photo => Gallery.Photo.Filter(photo => Bench.Gallery.Photo.Exists(region => region.File == photo.File));
     internal BuildingReading Measured { get; private init; } = BuildingReading.Empty;
     internal BuildingSite Site { get; init; } = new();
     internal Seq<Guid> Stretched { get; private init; }
@@ -323,8 +324,7 @@ internal sealed record StudioState {
         return from watched in session.Watched
                from shownFirst in DesignMaterial.Preview(doc)
                from shownBeside in DesignMaterial.Preview(doc)
-               from gallery in MaterialGallery.Follow(doc,
-                   HostEvent.Of(session.Bench).Choose(static bench => Some(bench.Gallery)).Distinct(static _ => unit, static place => place))
+               from gallery in MaterialGallery.Follow(doc, session.Bench)
                from guided in Building.Follow(doc)
                let shown = from visible in view.Read.Bind(held => session.Visible.SwapIO(_ => held.Exists(static panel => !panel.Hidden)))
                            from held in session.Drafting.ValueIO

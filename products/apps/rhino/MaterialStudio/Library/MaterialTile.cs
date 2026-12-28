@@ -53,17 +53,20 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
         };
 
     internal static IO<MaterialTile> Of(RhinoDoc doc, PresetEntry<SavedDesign> preset)
-        => preset.Value.ToOption().Filter(static saved => saved.IsPhysical).Traverse(saved => SavedDesigns.Opened(doc, preset, saved).Map(static held => Fin.Succ(held))
-                | @catch(RhinoResults.NotCancelled, static error => IO.pure(Fin.Fail<(PhysicalMaterial Surface, uint Hash)>(error)))).As()
-            .Map(physical => new MaterialTile(Item.KeyOf(preset.Id), preset.Name, SavedDesigns.Source(preset), (preset.Id, preset.Value.Map(static saved => saved.Text).IfFail(static error => error.Message))) {
-                Terms = [SavedDesigns.Source(preset)], Kept = Some(preset), Id = preset.Id, Physical = physical,
-                Read = physical.IsSome ? None : Some(new Lazy<Fin<MaterialDesign>>(() => SavedDesigns.Read(preset))),
-            });
+        => from physical in preset.Value.ToOption().Filter(static saved => saved.IsPhysical).Traverse(saved => SavedDesigns.Opened(doc, preset, saved).Map(static held => Fin.Succ(held))
+               | @catch(RhinoResults.NotCancelled, static error => IO.pure(Fin.Fail<(PhysicalMaterial Surface, uint Hash)>(error)))).As()
+           let source = SavedDesigns.Source(preset)
+           select new MaterialTile(Item.KeyOf(preset.Id), preset.Name, source, (preset.Id, preset.Value.Map(static saved => saved.Text).IfFail(static error => error.Message))) {
+               Terms = [source], Kept = Some(preset), Id = preset.Id, Physical = physical,
+               Read = physical.IsSome ? None : Some(new Lazy<Fin<MaterialDesign>>(() => SavedDesigns.Read(preset))),
+           };
 
-    private static MaterialTile Of(ListedMaterial material)
-        => new(KeyOf(material), material.Title, $"Library: {material.Kind.IfNone("Several Layers")}", KeyOf(material)) {
+    private static MaterialTile Of(ListedMaterial material) {
+        Key key = KeyOf(material);
+        return new(key, material.Title, $"Library: {material.Kind.IfNone("Several Layers")}", key) {
             Terms = material.Kind.ToSeq() + material.Terms + material.Source.ToSeq(), Given = material.Appearance, IsListed = true, Read = Some(new Lazy<Fin<MaterialDesign>>(() => material.Open())),
         };
+    }
 
     internal static Key KeyOf(ListedMaterial material) => new Key.Named(material.Name);
 
@@ -74,18 +77,18 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
 
     // --- [READS]
 
-    internal bool IsDesign => Read.IsSome;
+    private bool IsDesign => Read.IsSome;
 
     internal Fin<MaterialDesign> Design => Read.ToFin(Fault.Of(RhinoReason.Unsupported, Name)).Bind(static read => read.Value);
 
     internal bool Keeps => IsDesign || Physical.IsSome || Entry.Exists(static entry => entry.Editable);
 
     internal Fin<Subject> Offered
-        => (Entry, Physical) switch {
-            ( { IsSome: true } entry, _) => entry.Map<Subject>(static held => new Subject.Stored(held.Id)).ToFin(Fault.Of(RhinoReason.Missing, Name)),
-            (_, { IsSome: true } physical) => physical.ToFin(Fault.Of(RhinoReason.Missing, Name)).Bind(identity).Map<Subject>(held => new Subject.Draft(Id, held.Surface, Some(Name)) { Hash = Some(held.Hash) }),
-            _ => Design.Map<Subject>(design => new Subject.Draft(Id, new MaterialFinish(design), Some(Name))),
-        };
+        => Entry.Match<Fin<Subject>>(
+            Some: static entry => new Subject.Stored(entry.Id),
+            None: () => Physical.Match(
+                Some: physical => physical.Map<Subject>(held => new Subject.Draft(Id, held.Surface, Some(Name)) { Hash = Some(held.Hash) }),
+                None: () => Design.Map<Subject>(design => new Subject.Draft(Id, new MaterialFinish(design), Some(Name)))));
 
     internal IO<MaterialAppearance> Appearance(RhinoDoc doc)
         => Entry.Filter(_ => !IsDesign).Match(

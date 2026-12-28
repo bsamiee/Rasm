@@ -45,7 +45,7 @@ internal sealed record PhotoLots(Seq<PaletteColor> Found, Seq<PaletteColor> Lots
 
     internal static IO<Unit> Ask(StudioState state, Blend blend)
         => (from region in state.Bench.Gallery.Photo
-            from photo in state.Gallery.Photo.Filter(photo => photo.File == region.File)
+            from photo in state.Photo
             select IO.lift(() => from seen in photo.Look(region)
                                  from wall in WallMatch.Read(photo, region, seen, state.Finish.Map(static finish => RepairEvent.Present(finish.Design)).Filter(static years => years > 0d).IfNone((double)state.Bench.Delivery.Oldest))
                                  select Of(seen.Palette.Joined().Colors, blend.Joints(state), wall))).Match(

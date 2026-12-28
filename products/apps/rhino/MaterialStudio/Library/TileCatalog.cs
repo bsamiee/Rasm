@@ -77,7 +77,8 @@ internal sealed class TileCatalog {
             .Map(static last => last.Found).IfNone(static () => (Seq<MaterialMatch>(), Seq<MaterialMatch>()))
             .Map(found => {
                 Seq<(MaterialTile Tile, MaterialMatch Match)> laid = held.ToSeq().Bind(body => found.Finishes.Choose(match => Over(body, match).Map(tile => (Tile: tile, Match: match)))).Strict();
-                return Shown(laid + found.Bodies.Filter(match => match.Missed.IsEmpty || !laid.Exists(static row => row.Match.Missed.IsEmpty))
+                bool complete = laid.Exists(static row => row.Match.Missed.IsEmpty);
+                return Shown(laid + found.Bodies.Filter(match => !complete || match.Missed.IsEmpty)
                         .Choose(match => Tile(match.Material).Map(tile => (Tile: Answering(tile, match), Match: match))),
                     Conversions.Present(held.IsNone && !found.Finishes.IsEmpty, LocalText.Write("To lay {words} over a material, work on that material first.", ("words", LocalText.Isolated(asked.Words)))));
             });
