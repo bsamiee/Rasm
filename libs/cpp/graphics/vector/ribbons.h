@@ -20,7 +20,8 @@ typedef enum vector_ribbon_slot : uint32_t {
     vector_ribbon_slot_media MEANING("A vector_medium for each stroke"),
     vector_ribbon_slot_page,
     vector_ribbon_slot_stations,
-    vector_ribbon_slot_sketches MEANING("A vector_sketch for each stroke")
+    vector_ribbon_slot_sketches MEANING("A vector_sketch for each stroke"),
+    vector_ribbon_slot_softness MEANING("Share of the half width over which colored joints fade to clear")
 } vector_ribbon_slot;
 
 MEANING("Choices of a pipeline. One left out is false") typedef enum vector_ribbon_constant : uint32_t {
@@ -31,7 +32,8 @@ MEANING("Choices of a pipeline. One left out is false") typedef enum vector_ribb
     vector_ribbon_constant_moves
     MEANING("Lines are drawn as a picture of motion in place of color, without gathering or blending: the unit way each was drawn, right and down, then coverage times pressure. A "
             "shading_motion_field reads it with confident at 1, and its across and down say how many pixels a stroke pushes. The surer stroke stays on top"),
-    vector_ribbon_constant_sketched MEANING("Lines are drawn by hand, as their vector_sketch says")
+    vector_ribbon_constant_sketched MEANING("Lines are drawn by hand, as their vector_sketch says"),
+    vector_ribbon_constant_colored MEANING("Multiply paint by the straight RGBA of the four joint values, including values stated at the two ends")
 } vector_ribbon_constant;
 
 enum : uint32_t { vector_ribbon_group_pieces = 64U, vector_ribbon_group_limit = 1024U };
@@ -40,7 +42,7 @@ enum : uint32_t { vector_ribbon_group_pieces = 64U, vector_ribbon_group_limit = 
 
 typedef struct vector_joint {
     packed_float3 position MEANING("Place in the model, or on the page with a third number of 0");
-    float width MEANING("Factor on the width of the stroke there");
+    float width MEANING("Factor on the width of the stroke there. A negative sign lifts the pen between this joint and the next");
     packed_float4 values MEANING("Four numbers whose meaning the caller gives, which any control of the stroke can follow");
 } vector_joint;
 

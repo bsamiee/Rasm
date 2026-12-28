@@ -10,6 +10,7 @@ public import VectorLayout
     @MemberwiseInit(.package) package struct Stroke: Sendable {
         package var width: Float
         package var style: VectorStrokeStyle = .standard
+        package var softness: Float = 0
         package var sketch: vector_sketch? = nil
         package var medium: vector_medium? = nil
     }
@@ -28,6 +29,8 @@ public import VectorLayout
     package var page: vector_page = vector_page()
     package var heights: (any MTLTexture)? = nil
     package var gathers: Bool = false
+    package var colored: Bool = false
+    package var blend: PipelineBlendMode = .premultipliedAlpha
 }
 
 extension VectorRibbons {
@@ -61,18 +64,19 @@ extension VectorRibbons {
         let laid: [Pass.Binding: Pass.Argument] =
             isInked
             ? [slot(vector_ribbon_slot_media): .array(strokes.map { stroke in (stroke.medium ?? .even).held }), slot(vector_ribbon_slot_page): .value(page), .texture(0): .texture(heights)] : [:]
-        let painted: [Pass.Binding: Pass.Argument] = [
+        var painted: [Pass.Binding: Pass.Argument] = [
             slot(vector_ribbon_slot_dashes): .array(dashes.isEmpty ? [0] : dashes), slot(vector_ribbon_slot_paints): painted ?? .array(paints),
             slot(vector_ribbon_slot_stations): .array(stations.isEmpty ? [vector_station()] : stations)
         ]
+        painted[slot(vector_ribbon_slot_softness)] = colored ? .array(strokes.map(\.softness)) : nil
         let shared: [Pass.Binding: Pass.Argument] = [slot(vector_ribbon_slot_ribbons): ribbons, slot(vector_ribbon_slot_strokes): .array(records), slot(vector_ribbon_slot_view): .value(view)]
         let constants = Dictionary(uniqueKeysWithValues: [
-            constant(vector_ribbon_constant_gathers, gathers), constant(vector_ribbon_constant_inked, isInked), constant(vector_ribbon_constant_sketched, isSketched)
+            constant(vector_ribbon_constant_colored, colored), constant(vector_ribbon_constant_gathers, gathers), constant(vector_ribbon_constant_inked, isInked), constant(vector_ribbon_constant_sketched, isSketched)
         ])
         return .mesh(
             .mesh(
                 "vector_ribbon_mesh", object: "vector_ribbon_object", fragment: "vector_ribbon_fragment", library: .bundle(VectorScene.shaders), constants: constants,
-                blendModes: [gathers ? .disabled : .premultipliedAlpha, .disabled, .disabled]), grid, meshThreads: MTLSize(width: Int(vector_ribbon_group_pieces), height: 1, depth: 1),
+                blendModes: [gathers ? .disabled : blend, .disabled, .disabled]), grid, meshThreads: MTLSize(width: Int(vector_ribbon_group_pieces), height: 1, depth: 1),
             objectThreads: MTLSize(width: 1, height: 1, depth: 1),
             meshBindings: [slot(vector_ribbon_slot_paths): joined.paths, slot(vector_ribbon_slot_joints): joined.joints, slot(vector_ribbon_slot_distances): joined.distances],
             fragmentBindings: painted.merging(laid) { _, laid in laid }, sharedBindings: shared.merging(sketches) { _, own in own })

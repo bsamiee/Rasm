@@ -16,6 +16,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+constant bool colored_stated [[function_constant(vector_ribbon_constant_colored)]];
 constant bool gathers_stated [[function_constant(vector_ribbon_constant_gathers)]];
 constant bool identified_stated [[function_constant(vector_ribbon_constant_identified)]];
 constant bool inked_stated [[function_constant(vector_ribbon_constant_inked)]];
@@ -41,6 +42,8 @@ struct Ribbon_piece {
     float2 nearness [[flat]];
     float2 before [[flat]];
     float2 after [[flat]];
+    half4 first_ink [[flat]];
+    half4 last_ink [[flat]];
     float2 depths [[flat]];
     float whole [[flat]];
     float3 from [[flat]];
@@ -82,7 +85,7 @@ struct Ribbon_spot {
     float3 position;
     float width;
     float along;
-    float depth;
+    float4 values;
 
     auto toward(const Ribbon_spot other, const float share) const -> Ribbon_spot {
         return {
@@ -90,7 +93,7 @@ struct Ribbon_spot {
             metal::mix(position, other.position, share),
             metal::mix(width, other.width, share),
             metal::mix(along, other.along, share),
-            metal::mix(depth, other.depth, share)
+            metal::mix(values, other.values, share)
         };
     }
 
@@ -114,7 +117,7 @@ struct Ribbon_run {
         const uint at = path.first_joint + (path.closed != 0U ? place % path.joint_count : metal::min(place, last));
         const vector_joint held = joints[at];
         const float3 position(held.position);
-        return {transform * float4(position, 1.0F), position, held.width, distances[at] + (laps > 0U ? float(laps) * whole() : 0.0F), held.values.z};
+        return {transform * float4(position, 1.0F), position, metal::abs(held.width), distances[at] + (laps > 0U ? float(laps) * whole() : 0.0F), float4(held.values)};
     }
 
     auto whole() const -> float {
@@ -122,7 +125,9 @@ struct Ribbon_run {
         return distances[last] + (path.closed != 0U ? metal::distance(float3(joints[last].position), float3(joints[path.first_joint].position)) : 0.0F);
     }
 
-    auto end(const vector_ribbon_end at) const -> Ribbon_spot { return with<&Ribbon_spot::depth>(joint(at.piece).toward(joint(at.piece + 1U), at.share), at.values.z); }
+    auto end(const vector_ribbon_end at) const -> Ribbon_spot { return with<&Ribbon_spot::values>(joint(at.piece).toward(joint(at.piece + 1U), at.share), float4(at.values)); }
+
+    auto lifts(const uint piece) const -> bool { return metal::signbit(joints[path.first_joint + (piece % path.joint_count)].width); }
 
     auto opens() const -> bool { return path.closed == 0U && ribbon.start.piece == 0U && ribbon.start.share <= 0.0F; }
 
@@ -453,15 +458,15 @@ struct Ribbon_line {
     };
     const auto drawn = [&] {
         const bool rings = run.rings();
-        const bool opens = place == 0U && !rings;
-        const bool closes = place + 1U == payload.pieces && !rings;
+        const bool opens = place == 0U ? !rings : run.lifts(ribbon.start.piece + place - 1U);
+        const bool closes = place + 1U == payload.pieces ? !rings : run.lifts(ribbon.start.piece + place + 1U);
         const Ribbon_spot from = run.at(place, payload.pieces);
         const Ribbon_spot to = run.at(place + 1U, payload.pieces);
-        const Ribbon_spot held = opens && run.opens() ? beyond(from, to, true) : from;
-        const Ribbon_spot next = closes && run.closes() ? beyond(to, from, false) : to;
+        const Ribbon_spot held = place == 0U && opens && run.opens() ? beyond(from, to, true) : from;
+        const Ribbon_spot next = place + 1U == payload.pieces && closes && run.closes() ? beyond(to, from, false) : to;
         const Ribbon_spot start = held.ahead(next, view.nearest);
         const Ribbon_spot end = next.ahead(held, view.nearest);
-        const bool seen = metal::min(start.clip.w, end.clip.w) >= view.nearest;
+        const bool seen = !run.lifts(ribbon.start.piece + place) && metal::min(start.clip.w, end.clip.w) >= view.nearest;
         const float2 a = start.pixel(extent);
         const float2 b = end.pixel(extent);
         const auto turned = [&](const Ribbon_spot other, const Ribbon_spot at, const float2 pixel) { return other.ahead(at, view.nearest).pixel(extent) - pixel; };
@@ -488,7 +493,9 @@ struct Ribbon_line {
                 1.0F / float2(start.clip.w, end.clip.w),
                 opening.owned,
                 closing.owned,
-                float2(start.depth, end.depth),
+                half4(start.values),
+                half4(end.values),
+                float2(start.values.z, end.values.z),
                 run.whole(),
                 start.position,
                 end.position,
@@ -518,7 +525,9 @@ struct Ribbon_line {
                 float2(1.0F / at.clip.w),
                 float2(0.0F),
                 float2(0.0F),
-                float2(at.depth),
+                half4(at.values),
+                half4(at.values),
+                float2(at.values.z),
                 run.whole(),
                 at.position,
                 at.position,
@@ -531,6 +540,7 @@ struct Ribbon_line {
 }
 
 [[fragment]] auto vector_ribbon_fragment(const Ribbon_fragment input [[stage_in]],
+    const device float* const softness [[buffer(vector_ribbon_slot_softness), function_constant(colored_stated)]],
     const float4 color [[color(0)]],
     const half mark [[color(1), function_constant(gathers_stated)]],
     const uint identity [[color(2), function_constant(identified_stated)]],
@@ -557,6 +567,7 @@ struct Ribbon_line {
     const uint named = identified ? identity : 0U;
     const uint number = halo ? ribbon.beneath : ribbon.stroke;
     const vector_stroke stroke = strokes[number];
+    const bool colored = is_function_constant_defined(colored_stated) && colored_stated;
     const auto lined = [&] {
         const Ribbon_hand hand = sketched ? Ribbon_hand::of(sketches, number, ribbon.path, piece.flags) : Ribbon_hand{};
         const Ribbon_line line = ribbon_line(piece, stroke, stations, hand, view, pixel);
@@ -566,13 +577,20 @@ struct Ribbon_line {
             const vector_medium medium = media[number];
             return medium.hidden(medium.laid(sheet, line.pen(sheet, medium.speed, float2(ribbon.lean)), line.flat(sheet, pixel), sketched ? hand.key : ribbon.path, heights));
         };
-        const float shown = sketched ? covered * hand.shown(metal::mix(piece.depths.x, piece.depths.y, line.share)) : covered;
+        const float fade = colored && softness[number] > 0.0F ? 1.0F - metal::smoothstep(1.0F - softness[number], 1.0F, safe_div(metal::length(line.offset), line.half_width)) : 1.0F;
+        const float shown = covered * fade * (sketched ? hand.shown(metal::mix(piece.depths.x, piece.depths.y, line.share)) : 1.0F);
         return float4(line.way(), line.pressure, inked && !halo && shown > 0.0F ? shown * hidden() : shown);
     };
     const auto laid = [&] {
         return (piece.flags & ribbon_tip) != 0U ? float4(piece.end.xy, 1.0F, tip_share(piece, ((piece.flags & ribbon_first) != 0U ? stroke.start : stroke.end).arrow_lean, pixel)) : lined();
     };
-    const auto shown = [&](const float share) { return paint != vector_none ? premultiply(float4(paints[paint].tint), share) : float4(0.0F); };
+    const auto tint = [&] {
+        const float2 segment = piece.end.xy - piece.start.xy;
+        const float t = metal::saturate(safe_div(metal::dot(pixel - piece.start.xy, segment), metal::length_squared(segment)));
+        const float share = t * piece.nearness.y / metal::mix(piece.nearness.x, piece.nearness.y, t);
+        return metal::mix(float4(piece.first_ink), float4(piece.last_ink), share);
+    };
+    const auto shown = [&](const float share) { return paint != vector_none ? premultiply(float4(paints[paint].tint) * (colored && !halo ? tint() : float4(1.0F)), share) : float4(0.0F); };
     const auto answered = [&](const float share) { return !halo && share >= 0.5F ? ribbon.identity : named; };
     const bool owned = gathers || (metal::dot(pixel - piece.end.xy, piece.after) <= 0.0F && (metal::all(piece.before == 0.0F) || metal::dot(pixel - piece.start.xy, piece.before) > 0.0F));
     const auto resolved = [&] {

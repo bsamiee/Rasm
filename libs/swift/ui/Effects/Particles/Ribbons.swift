@@ -9,6 +9,9 @@ internal import ParametersLayout
 public import Rendering
 internal import ShadingLayout
 internal import SwiftUI
+internal import Vector
+internal import VectorLayout
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -70,16 +73,16 @@ internal import SwiftUI
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let box = box(over: frame.bounds.size.extent)
-        let limit = min(Int(UInt32.max), graph.commandQueue.device.maxBufferLength / MemoryLayout<effect_ribbon_station>.stride)
+        let limit = min(Int(UInt32.max), graph.commandQueue.device.maxBufferLength / max(MemoryLayout<effect_ribbon_station>.stride, MemoryLayout<vector_joint>.stride))
         let lasts: Bool = life.map { life in life.lowerBound > 0 } ?? true
         try RenderingError.require(stations > 1 && count > 0 && box.side > 0 && box.size.z >= 0 && lasts, .parameters)
         try RenderingError.require(count <= limit / stations, .capacity(count, limit: limit / stations))
         let space = frame.context.working(for: textures.destination)
         try textures.lit(in: space.displayEncoding, of: frame, label: "Effects.Ribbons", into: &graph) { light, picture, graph throws(RenderingError) in
             let flight = try flown(through: box, of: textures, in: frame, into: &graph)
-            let strands = try drawn(flight.state, at: flight.last, share: Float(flight.share), through: box, into: picture, over: light != nil, as: space, in: frame)
+            let strands = try drawn(flight.state, at: flight.last, share: Float(flight.share), through: box, into: picture, over: light != nil, as: space, in: frame, graph: &graph)
             let under = try light.map { light throws(RenderingError) in try ImagePresentation.copy(light, into: picture) } ?? []
-            try graph.encode(under + [strands])
+            try graph.encode(under + strands)
         }
     }
 
@@ -88,11 +91,8 @@ internal import SwiftUI
     }
 
     private func drawn(
-        _ history: any MTLBuffer, at last: SimulationStep, share: Float, through box: Box, into picture: any MTLTexture, over isLit: Bool, as space: PixelColorSpace, in frame: EffectFrame
-    ) throws(RenderingError) -> Pass {
-        let request = RenderRequest(
-            .mesh("effect_ribbons_mesh"), fragment: "effect_ribbons_ink", attachments: [.init(picture.pixelFormat, blend: blend)], geometryConstants: [0: .bool(box.camera != nil)])
-        let pipeline = try EffectLibrary.pipelineLibrary(on: picture.device).prepared(request)
+        _ history: any MTLBuffer, at last: SimulationStep, share: Float, through box: Box, into picture: any MTLTexture, over isLit: Bool, as space: PixelColorSpace, in frame: EffectFrame, graph: inout PassGraph
+    ) throws(RenderingError) -> [Pass] {
         let extent = SIMD2(Float(picture.width), Float(picture.height))
         let (inBox, across): (Bool, Double) =
             switch width {
@@ -105,22 +105,36 @@ internal import SwiftUI
         }
         let look = effect_ribbon_look(
             speeds: colors?.scale ?? shading_value_scale(), blend: colors?.blend ?? .linear, knots: UInt32(knots.count), root: frame.context.straight(root, in: space),
-            tip: frame.context.straight(tip, in: space), extent: extent, scale: extent.min(), width: Float(across / 2), taper: Float(taper), softness: Float(softness), fading: Float(fading),
-            share: share, in_box: inBox ? 1 : 0
+            tip: frame.context.straight(tip, in: space), stations: UInt32(stations), taper: Float(taper), fading: Float(fading), share: share
         ).held
-        let view = try box.camera.map { camera throws(RenderingError) in Pass.Argument.value(try camera.flatView(of: picture)) }
-        let pieces = 1 + (stations - 2) / Int(effect_ribbon_segments)
-        let (total, most) = (pieces * count, pipeline.maxTotalThreadgroupsPerMeshGrid)
-        let batches = stride(from: 0, to: total, by: most).map { first in
-            let grid = SIMD3(UInt32(stations), UInt32(pieces), UInt32(first))
-            let buffers: [Pass.Argument?] = [
-                .buffer(history), .value(Self.head(after: last.index, keeping: stations)), .value(grid), .value(look), view, .array(knots.isEmpty ? [field_knot()] : knots, accesses: [])
-            ]
-            return Pass.RenderCommand.mesh(
-                .compiled(pipeline), .threadgroups(MTLSize(width: min(most, total - first), height: 1, depth: 1)), meshThreads: MTLSize(width: Int(effect_ribbon_lanes), height: 1, depth: 1),
-                meshBindings: Pass.bindings(buffers: buffers))
+        let view: vector_ribbon_view
+        switch box.camera {
+        case let camera?:
+            let (placement, clip) = (try camera.flatView(of: picture), try camera.matrix.columns)
+            view = vector_ribbon_view(transform: packed_float4x4(rows: clip), extent: extent, scale: extent.y / placement.camera.lens.size.y, nearest: 0x1p-20, moving: 1)
+        case nil:
+            let scale = extent.min()
+            let horizontal = SIMD4<Float>(2 * scale / extent.x, 0, 0, 0)
+            let vertical = SIMD4<Float>(0, -2 * scale / extent.y, 0, 0)
+            view = vector_ribbon_view(transform: packed_float4x4(rows: (horizontal, vertical, .zero, SIMD4(-1, 1, 0, 1))), extent: extent, scale: scale, nearest: 0x1p-20, moving: 0)
         }
-        return Pass.render(into: picture, load: isLit ? .load : .clear, label: "Effects.Ribbons") { batches }
+        let joints = try graph.buffer(of: vector_joint.self, count: count * stations, label: "Effects.Ribbons.Joints")
+        let lengths = try graph.buffer(of: Float.self, count: count * stations, label: "Effects.Ribbons.Lengths")
+        let paths = try graph.buffer(of: vector_ribbon_path.self, count: count, label: "Effects.Ribbons.Paths")
+        let runs = count * (1 + (stations - 2) / Int(vector_ribbon_group_limit * vector_ribbon_group_pieces))
+        let ribbons = try graph.buffer(of: vector_ribbon.self, count: runs, label: "Effects.Ribbons.Runs")
+        let groups = MTLSize(width: count, height: 1, depth: 1)
+        let buffers: [Pass.Argument] = [
+            .buffer(history), .value(Self.head(after: last.index, keeping: stations)), .value(look), .array(knots.isEmpty ? [field_knot()] : knots, accesses: []),
+            .buffer(joints), .buffer(lengths), .buffer(paths), .buffer(ribbons)
+        ]
+        let joined = EffectLibrary.pass("effect_ribbons_join", buffers: buffers, grid: .threadgroups(groups, threadsPerThreadgroup: MTLSize(width: Int(effect_ribbon_lanes), height: 1, depth: 1)))
+        let pen = VectorStrokeStyle(start: .butt, end: .butt, space: inBox ? .user : .pixels)
+        let drawing = VectorRibbons(
+            strokes: [.init(width: Float(across), style: pen, softness: Float(softness))], paints: [.one], joined: .init(paths: .buffer(paths), joints: .buffer(joints), distances: .buffer(lengths)), view: view,
+            colored: true, blend: blend)
+        let ink = try drawing.pass([(ribbons: .buffer(ribbons), grid: .threadgroups(MTLSize(width: runs, height: 1, depth: 1)))], into: picture, load: isLit ? .load : .clear, label: "Effects.Ribbons", graph: &graph)
+        return [joined, ink]
     }
 
     // --- [STEPS]
