@@ -95,7 +95,7 @@ public sealed record MaterialExr : MaterialFormat {
     private static Map<string, string> Stated(
         Map<string, string> fields, MapPlacement placement, Option<UnitsNet.Length> pitch, Seq<(TexelChannel Channel, int Lane, float Value)> stated) {
         (Seq<IGrouping<MaterialProperty, (TexelChannel Channel, int Lane, float Value)>> whole, Seq<IGrouping<MaterialProperty, (TexelChannel Channel, int Lane, float Value)>> parts)
-            = toSeq(stated.GroupBy(static row => row.Channel.Property)).Partition(static rows => rows.Count() == rows.Key.Lanes);
+            = toSeq(stated.GroupBy(static row => row.Channel.Property)).Partition(static rows => rows.Take(rows.Key.Lanes + 1).Count() == rows.Key.Lanes);
         Seq<(string, string)> rows = [
             (TexelAttribute, JsonSerializer.Serialize(whole.ToDictionary(static rows => rows.Key.Exchange, static rows => rows.Select(static row => row.Value).ToArray(), StringComparer.Ordinal), JsonSerializerOptions.Strict)),
             .. parts.IsEmpty ? Seq<(string, string)>() : Seq((ComponentsAttribute, JsonSerializer.Serialize(
@@ -151,16 +151,13 @@ public sealed record MaterialExr : MaterialFormat {
             .ToFin(Fault.Of(ImagingReason.Unsupported, text));
 
     private static Fin<MaterialValues> Uniform(string text)
-        => from values in Decoded<ImmutableArray<float>>(text)
-           from stated in values.FoldM(MaterialValues.Empty, static (held, row) => MaterialListing.Channel(row.Key).Filter(channel => !channel.Derived && row.Value.Length == channel.Lanes)
-               .ToFin(Fault.Of(ImagingReason.Malformed, row.Key)).Map(channel => held.With(channel.Property, row.Value.AsSpan()))).As()
-           select stated;
+        => Decoded<ImmutableArray<float>>(text).Bind(static values => values.FoldM(MaterialValues.Empty, static (held, row) =>
+            MaterialListing.Channel(row.Key).Filter(channel => !channel.Derived && row.Value.Length == channel.Lanes)
+               .ToFin(Fault.Of(ImagingReason.Malformed, row.Key)).Map(channel => held.With(channel.Property, row.Value.AsSpan()))).As());
 
     private static Fin<MaterialValues> Components(string text, MaterialValues uniform)
-        => from values in Decoded<float>(text)
-           from stated in values.FoldM(uniform, static (held, row) => TextureLane.Of(row.Key).Bind(lane =>
-               Fault.Unless(!lane.Channel.Derived && !lane.Inverted, ImagingReason.Malformed, row.Key).Map(_ => held.With(lane.Property, lane.Index, row.Value)))).As()
-           select stated;
+        => Decoded<float>(text).Bind(values => values.FoldM(uniform, static (held, row) => TextureLane.Of(row.Key).Bind(lane =>
+            Fault.Unless(!lane.Channel.Derived && !lane.Inverted, ImagingReason.Malformed, row.Key).Map(_ => held.With(lane.Property, lane.Index, row.Value)))).As());
 
     private static Fin<Seq<KeyValuePair<string, T>>> Decoded<T>(string text)
         => Try.lift(() => JsonSerializer.Deserialize<Dictionary<string, T>>(text, JsonSerializerOptions.Strict) ?? throw new JsonException(text)).Run()
