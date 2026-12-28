@@ -2,6 +2,7 @@ internal import Darwin
 internal import Fixtures
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import ShadingLayout
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
