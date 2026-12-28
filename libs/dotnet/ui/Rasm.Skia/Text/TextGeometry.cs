@@ -1,4 +1,4 @@
-using Rasm.Skia.Input;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Typography;
@@ -36,7 +36,7 @@ public sealed class TextGeometry {
 
     public Option<int> CharacterAt(SKPoint at) => ToText(at).Bind(point => Set.CharacterAt(point)).Map(index => Start + index);
 
-    private Option<SKPoint> ToText(SKPoint at) => _place.Local(at).Map(point => point - _origin).Filter(InputCoordinates.IsFinite);
+    private Option<SKPoint> ToText(SKPoint at) => _place.Local(at).Map(point => point - _origin).Filter(static point => Figure.Placeable(point));
 
     internal static Option<(TextGeometry Text, TextCaret Caret)> Nearest(Seq<TextGeometry> texts, SKPoint at) {
         return toSeq(texts.OrderBy(Distance)).Choose(text => text.CaretAt(at).Map(caret => (text, caret))).Head;

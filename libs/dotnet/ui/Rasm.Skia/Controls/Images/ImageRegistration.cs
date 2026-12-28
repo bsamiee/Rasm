@@ -87,7 +87,7 @@ public sealed record ImageRegistration {
             : this with { Window = ImageFit.Mapping(Unit, ImageFit.Mapping(SKRect.Create(sourcePixels), Unit).MapRect(crop)).MapRect(Window) };
 
     private static Option<Vector2> Mapped(SKMatrix matrix, Vector2 point)
-        => Some(InputCoordinates.Projected(Vector4.Transform(point, (SKMatrix44)matrix))).Filter(InputCoordinates.IsFinite).Map<Vector2>(static at => at);
+        => Some<Vector2>(InputCoordinates.Projected(Vector4.Transform(point, (SKMatrix44)matrix))).Filter(Figure.Placeable);
 
     private static (int XX, int XY, int YX, int YY) Axes(SKMatrix matrix) {
         int sign = float.Sign(matrix.Persp2);

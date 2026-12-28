@@ -140,7 +140,7 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Interaction.Nav
         Seq<RoutedWire> visibleWires = viewport.Match(Some: solved.VisibleWires, None: () => toSeq(solved.Wires.Values).Strict());
 
         return new Layers(
-            new Plotted(Plane, new Pinned(Plane.Center, Dragged(solved, faces, visibleWires, culture, visibleNodeKeys, lod))) {
+            new Plotted(Plane, Dragged(solved, faces, visibleWires, culture, visibleNodeKeys, lod)) {
                 Style = StyleRole.Well,
                 Behavior = Behavior.None with { Interaction = navigation },
                 Spoken = Accessible.Derived with {

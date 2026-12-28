@@ -44,7 +44,7 @@ public sealed record Scrubber(PlotPlane.Track Plane, Bound<float> Playhead) : Vi
                 Assigned = Some<Func<float, Key, double, Option<float>>>((_, _, value) => double.IsFinite(value) ? Some(Placed(value)) : None),
             }) { Fine = Fine, Detents = Detents.Map(at => along.With(Plane.Center, at)).Strict() }.Drawn(Plane, needle)
             : new Layers(needle);
-        return new Plotted(Plane, Ground.Add(track.Grown()).Map(view => new Pinned(Plane.Center, view))) {
+        return new Plotted(Plane, Ground.Add(track.Grown()).Map<Pinned>(static view => view)) {
             Guides = Guides.IfNone(() => [domain.Ruled(along, context.Format)]),
             Style = StyleRole.Lane,
             Behavior = Behavior.None with { Interaction = Navigation.Map<Interaction>(static part => part) },

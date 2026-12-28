@@ -30,13 +30,13 @@ public sealed record SegmentTrack(Seq<TrackSegment> Segments) : View.Component {
         Seq<(TrackSegment Segment, float Start, float End, Fraction Share)> segments = Segments.Zip(partition.Spans,
             static (segment, span) => (segment, span.Start, span.End, Fraction.Clamped(span.End - span.Start))).Strict();
         Accessible group = Accessible.Derived with { Role = AccessRole.Group, Label = Label, Orientation = Along };
-        View bar = new Plotted(track.Plane, segments.Map((part, index) => {
+        View bar = new Plotted(track.Plane, segments.Map<Pinned>((part, index) => {
             TrackSegment segment = part.Segment;
             string written = segment.Value.IfNone(() => ((float)part.Share).ToString("P0", context.Format.Culture));
             View mark = track.Between(part.Start, part.End, track.Band).Map<View>(span => new Mark(span) {
                 Style = new(segment.Role.IfNone(StyleRole.Span)) { States = segment.States, Series = new DataSeries((uint)index) { Color = segment.Color } },
             }).IfNone(Empty);
-            return new Pinned(track.Plane.Center, mark with {
+            return mark with {
                 Key = segment.Key,
                 Behavior = Behavior.None with { Help = (segment.Help || Some(string.Join(' ', segment.Label, written))).Map<View>(static text => new Text(text)) },
                 Spoken = Accessible.Derived with {
@@ -46,7 +46,7 @@ public sealed record SegmentTrack(Seq<TrackSegment> Segments) : View.Component {
                     Value = new AccessValue.Ranged((float)part.Share, 0d, 1d) { Description = written },
                     Collection = new AccessSet { PositionInSet = index + 1, SetSize = Segments.Count },
                 },
-            });
+            };
         })) { Style = StyleRole.Track, Spoken = group }.Stretched(Along);
         return Segments.IsEmpty ? Empty : ShowCaptions && Along == PhysicalAxis.Horizontal
             ? new Flex(PhysicalAxis.Vertical, bar, new Flex(PhysicalAxis.Horizontal, segments.Map(static part =>

@@ -38,14 +38,14 @@ internal sealed record Sheets<T>(CollectionView<T> Collection, CollectionRows<T>
         float beat = theme.Points(Gap.Row);
         float dot = theme.Points(Gap.Cell);
         BoxSizing marker = BoxSizing.Fixed(new SKSize(dot, dot));
-        View rail = new View.Plotted(PlotPlane.Cartesian.Unit, new Pinned(PlotPlane.Cartesian.Unit.Center,
+        View rail = new View.Plotted(PlotPlane.Cartesian.Unit,
             new View.Mark(new Figure.Path([new Vector2(0f, (float)Fraction.Half), new Vector2(1f, (float)Fraction.Half)])) {
                 Style = ElementStyle.Styled(StyleRole.Line, new ViewStyle {
                     Strokes = Seq(new Stroke(new ColorValue.Ink(Ink.Soft)) {
                         Patterns = PathEffect.Dash.Validated([beat, beat]).ToOption().Map(static dash => Seq<PathEffect>(dash)).ToSeq(),
                     }),
                 }),
-            }.Grown())) { BoxSizing = marker };
+            }.Grown()) { BoxSizing = marker };
         ElementStyle stack = ElementStyle.Styled(StyleRole.Sheets, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new StyleLength(0f))] });
         Option<Selection> selection = Collection.Chosen.Bind(static bound => bound.Value);
         Interaction.Choose choose = Collection.Chooser(Rows) with { Toggles = Collection.ToggleOnPress || selection.Exists(static held => held is Selection.Many) };

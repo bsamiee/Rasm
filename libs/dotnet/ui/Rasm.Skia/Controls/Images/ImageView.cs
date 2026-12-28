@@ -168,7 +168,7 @@ public closed record ImageMark {
                     Vector2 end = held.To.Vector;
                     View path = new View.Mark(new Figure.Path([start, end])) { Style = StyleRole.Needle };
                     return line.Measure.Map(measure => new View.Plotted(ImageView.Plane,
-                        new Pinned(ImageView.Plane.Center, path),
+                        path,
                         new Pinned(Vector2.Lerp(start, end, Fraction.Half), measure((end - start) * extent)) { Align = UnitPoint.Center }).Grown()).IfNone(path);
                 }).ToSeq()),
             Region region => new Interaction.Drag<UnitRect>(region.Value,

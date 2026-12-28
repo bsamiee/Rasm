@@ -89,7 +89,7 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
                 Behaving(camera.Key, Cameras.Filter(peer => Near(peer.Position, camera.Position)).Map(static peer => peer.Key))));
         return new Layers([
             .. Model.Map<View>(static image => new Image(image).Grown()).ToSeq(),
-            new Plotted(plane, (fields + traces + keyed + cameras).Map(view => new Pinned(plane.Center, view)) + Legend(plane)) { BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill) },
+            new Plotted(plane, (fields + traces + keyed + cameras).Map<Pinned>(static view => view) + Legend()) { BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill) },
             .. Stations.Map<View>(stations => new Interaction.Drag<Seq<Vector2>>(OnPlan(stations), Grips.Indexed(Lens.identity<Seq<Vector2>>())).Drawn(plane).Grown()).ToSeq(),
         ]).Grown();
 
@@ -145,7 +145,7 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
 
     // --- [LEGEND]
 
-    private Seq<Pinned> Legend(PlotPlane plane) {
+    private Seq<Pinned> Legend() {
         const float Inset = 10f;
         const float Tick = 3f;
         float baseline = Extent.Height - Inset;
@@ -163,7 +163,7 @@ public sealed record CameraPlan(PlanProjection Projection, Size Extent, params S
                    Line(new(Inset, baseline - Tick), new(Inset, baseline), new(end, baseline), new(end, baseline - Tick)),
                    new Pinned(new Vector2(Inset, baseline - Tick * 2f), Note(units.Format(length.Value))) { Align = UnitPoint.BottomLeading })).IfNone([]);
 
-        Pinned Line(params Seq<Vector2> points) => new(plane.Center, Linework(points, 0.65f));
+        static Pinned Line(params Seq<Vector2> points) => Linework(points, 0.65f);
 
         static Text Note(string text) => new(text) { Role = TypeRole.Note };
     }
