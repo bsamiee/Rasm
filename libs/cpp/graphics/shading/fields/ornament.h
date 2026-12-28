@@ -19,10 +19,8 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum : uint32_t {
-    shading_ornament_most_bands = 65535U,
-    shading_ornament_most_entries = 1024U,
     shading_ornament_most_cords = 8U,
-    shading_ornament_no_piece = 65535U,
+    shading_ornament_no_piece MEANING("Number no piece has. A design makes fewer bands and pieces than this") = 65535U,
     shading_ornament_farthest_stray MEANING("Standard deviations past which no piece strays") = 2U
 };
 
@@ -589,7 +587,7 @@ private:
             const bool drawn = rows.choices <= 1U || chosen(pattern.lattice.wrapped(site + entry.step), strap) == band.choice;
             return drawn ? measured() : held;
         };
-        return fold(Steps<shading_ornament_most_entries>(named.count), Met{}, visited);
+        return fold(Steps<shading_ornament_no_piece>(named.count), Met{}, visited);
     }
 
     [[gnu::always_inline]] auto laid_at(const Entry entry, const View view, const Dual_vector<2, 2> at, const float shift) const -> Laid {
@@ -659,7 +657,7 @@ private:
     [[gnu::always_inline]] auto seen(const View view, const Dual_vector<2, 2> at, const Met met, const float shift, const metal::float2x2 axes, const Dual<2> area, const Copied copied) const
         -> Ornament_sample {
         const shading_ornament_strap strap = view.strap;
-        const float resolved = 1.0F - metal::smoothstep(0.5F, 1.0F, view.footprint * rows.length);
+        const float resolved = 1.0F - metal::smoothstep(1.0F, 2.0F, view.footprint * rows.length);
         const float crossing = metal::saturate(strap.width * strap.width * rows.crossings);
         const float inked = metal::fdim(rows.length + strap.swell * rows.freed, 2.0F * strap.gap * strap.weave * rows.crossings);
         const float widest = rows.overlap > 0.0F ? metal::min(strap.width, 0.5F * inked / rows.overlap) : strap.width;

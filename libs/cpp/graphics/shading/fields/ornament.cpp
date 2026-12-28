@@ -1310,8 +1310,8 @@ auto made_of(const shading_ornament_design& design, const shading_ornament_strap
             return Made{.net = std::move(net), .choices = 1U, .contact = range};
         };
         const auto fitted = [](Made made) static -> std::expected<Made, field_made> {
-            return made.net.bands.size() < shading_ornament_most_bands && made.net.pieces.size() < shading_ornament_no_piece ? std::expected<Made, field_made>{std::move(made)}
-                                                                                                                             : refused(shading_ornament_reason_size);
+            return made.net.bands.size() < shading_ornament_no_piece && made.net.pieces.size() < shading_ornament_no_piece ? std::expected<Made, field_made>{std::move(made)}
+                                                                                                                           : refused(shading_ornament_reason_size);
         };
         return bands_of(tiles, spread, lattice, design, bearing(contact)).and_then([&](const std::vector<Band>& held) {
             return held.empty() ? refused(shading_ornament_reason_empty) : fitted(varied ? chosen(held) : fixed(held));
