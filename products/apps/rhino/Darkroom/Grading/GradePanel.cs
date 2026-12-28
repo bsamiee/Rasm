@@ -37,7 +37,7 @@ internal static class GradePanel {
     private static readonly Limits s_graph = new(new StyleLength { Controls = 2f }, new StyleLength { Controls = 3f });
 
     private static IO<Unit> Saved(Workspace workspace, LookDraft draft)
-        => EffectGallery.Updated(workspace, new LookEdit.Saved(new Looks.Look.Stack(draft.Id, draft.Name.Trim(), draft.Place, draft.Stack) { Basis = draft.Basis }), LocalText.Culture)
+        => EffectGallery.Updated(workspace, new LookEdit.Saved(new Looks.Look.Stack(draft.Id, draft.Name.Trim(), draft.Place, draft.Stack) { Basis = draft.Basis, Controls = draft.Controls }), LocalText.Culture)
             >> Workspace.Write(workspace.Document, view => view with { Naming = view.Naming.Filter(active => active.Id != draft.Id) });
 
     internal static View Of(Workspace workspace, Form<Workspace> form, PhysicalAxis axis) {
@@ -244,21 +244,8 @@ internal static class GradePanel {
                 .Styled(arrangement: new Arrangement.List()).Drawn(bound => GradeTrack.Of(bound, proof: pictured && workspace.Picture.Frame.IsSome));
     }
 
-    private static Form<Workspace> LookFields(Workspace workspace, Form<Workspace> form, Looks.Look.Stack active) {
-        LookControls controls = workspace.Looks.Controls(active);
-        Seq<Row<Workspace>> settings = controls.Settings.Map<Row<Workspace>>(setting => Row.Of(
-            setting.Under<Workspace>(static state => Some(state.Stack), static (state, grade) => state with { Stack = grade })));
-        Seq<Row<Workspace>> resets = controls.Edits(workspace.Stack).ToOption().Map(change => change.Steps.Map<Row<Workspace>>(step =>
-            Row.Change<Workspace>(string.Equals(step.Name, step.Effect.Kind.Name, StringComparison.Ordinal) ? step.Name
-                : Wording.Write(form.State.Format.Culture, "Picture.EffectSetting", ("effect", step.Effect.Kind.Name), ("setting", step.Name)),
-                state => step.Without(state.Stack).Map(grade => state with { Stack = grade })))).IfNone([]);
-        return new Form<Workspace>(form.State, [
-            new Group<Workspace>(settings) { Name = active.DisplayName(form.State.Format.Culture) },
-            .. resets.IsEmpty ? [] : Seq(new Group<Workspace>(resets) {
-                Name = Wording.Write(form.State.Format.Culture, "Picture.History"), Folded = true,
-            }),
-        ]) { Layout = form.Layout, Relaid = form.Relaid, Pictures = form.Pictures };
-    }
+    private static Form<Workspace> LookFields(Workspace workspace, Form<Workspace> form, Looks.Look.Stack active)
+        => new(form.State, LookRows.Of(workspace, active, form.State.Format.Culture)) { Layout = form.Layout, Relaid = form.Relaid, Pictures = form.Pictures };
 
     private static Scale Measured<T>(Domain<T> domain, Scale fallback) where T : notnull
         => domain is Domain<T>.Measured measured ? measured.Scale : fallback;

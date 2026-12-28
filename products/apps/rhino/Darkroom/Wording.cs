@@ -65,6 +65,7 @@ internal static class Wording {
         => edit switch {
             LookEdit.Saved { Look: var look } => Write(culture, "Undo.Look.Kept", ("name", look.Name)),
             LookEdit.Updated { Look: var id } => Write(culture, "Undo.Look.Updated", ("name", Name(looks, id, culture))),
+            LookEdit.Arranged { Look: var id } => Write(culture, "Undo.Look.Arranged", ("name", Name(looks, id, culture))),
             LookEdit.Renamed { Name: var name } => Write(culture, "Undo.Look.Renamed", ("name", name)),
             LookEdit.Moved { Look: var id, Place: var place } => Write(culture, "Undo.Look.Moved", ("name", Name(looks, id, culture)), ("place", Place(place, culture))),
             LookEdit.Deleted { Look: var id } => Write(culture, "Undo.Look.Deleted", ("name", Name(looks, id, culture))),

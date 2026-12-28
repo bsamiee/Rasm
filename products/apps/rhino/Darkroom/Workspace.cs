@@ -46,6 +46,7 @@ namespace Darkroom;
 
 internal sealed record LookDraft(Guid Id, string Name, LookPlace Place, EffectChain Stack) {
     public Option<LookBasis> Basis { get; init; }
+    public Seq<LookControl> Controls { get; init; }
 
     public static LookDraft Of(string name, LookPlace place, EffectChain stack) => new(Guid.CreateVersion7(), name, place, stack);
 

@@ -146,6 +146,8 @@ internal sealed record LookLibrary {
                    LookEdit.Updated { Effects: var effects } => Changed(edit, held, preset => preset.Value.Bind(saved =>
                            Fault.Unless(!saved.Single, FinishingReason.MissingLook, edit.Id).Map(_ => preset with { Value = saved with { Effects = effects } })))
                        .Bind(next => Kept(doc, name, Saved.Save(Some(doc), next, Some(name)))),
+                   LookEdit.Arranged { Controls: var controls } => Changed(edit, held, preset => preset.Value.Map(saved => preset with { Value = saved with { Controls = controls } }))
+                       .Bind(next => Saved.Save(Some(doc), next, Some(name))).Map(static _ => unit),
                    LookEdit.Renamed { Name: var named } => Changed(edit, held, preset => PresetName.Validated(named).Map(valid => preset with { Name = valid }))
                        .Bind(next => Saved.Save(Some(doc), next, Some(name))).Map(static _ => unit),
                    LookEdit.Moved { Place: var place } => Changed(edit, held, preset => Location(locations, place).Map(location => preset with { Location = Some(location) }))

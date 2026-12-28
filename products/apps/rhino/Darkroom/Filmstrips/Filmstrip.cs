@@ -290,7 +290,7 @@ internal static class Filmstrip {
                         from snapshot in DocumentGrade.Read(workspace.Document)
                         from drafted in Workspace.Write(workspace.Document, view => view with {
                             Preview = None, Naming = Some(LookDraft.Of(Wording.Write(culture, "Look.Copy", ("look", held.DisplayName(culture))),
-                                LookPlace.Document, snapshot.Stack)),
+                                LookPlace.Document, snapshot.Stack) with { Controls = held.Controls }),
                         })
                         select unit),
                     Row.Run<Option<Looks.Look.Stack>>(Wording.Write(culture, "Look.Export"), _ => GradeCommands.Export(workspace.Document, held)),
