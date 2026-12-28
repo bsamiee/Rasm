@@ -12,7 +12,7 @@ from rasm.mahak.rubric.media import Medium
 from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import Channel
-from rasm.rasters.analysis.texture import multiples, Texture
+from rasm.rasters.analysis.texture import relative_differences, Texture
 from rasm.rasters.color.colorimetry import srgb_eotf
 from rasm.records.faults import completed, Fault, Outcome, Reason
 
@@ -52,8 +52,8 @@ def measured(comparison: Comparison, /) -> Outcome[tuple[Mapping[str, float], Ma
 
     def compared(textures: tuple[Texture, ...], /) -> tuple[Mapping[str, float], Mapping[str, float]]:
         made, real = textures[::2], textures[1::2]
-        own = {"fine detail": [held.fine for held in made], "tone range": [held.tone for held in made], "hue spread": [held.hue for held in made]}
-        return {str(measure): value for measure, value in multiples(made, real).items()}, {name: float(numpy.median(values)) for name, values in own.items()}
+        own = {"fine detail": [held.sharpness for held in made], "tone range": [held.tone_range for held in made], "hue spread": [held.chroma_spread for held in made]}
+        return {str(measure): value for measure, value in relative_differences(made, real).items()}, {name: float(numpy.median(values)) for name, values in own.items()}
 
     try:
         return completed(texture(frame) for pair in pairs for frame in pair).map(compared) if pairs else Ok(({}, {}))
