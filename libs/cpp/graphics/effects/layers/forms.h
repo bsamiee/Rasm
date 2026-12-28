@@ -13,7 +13,6 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/warping/maps.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/signed_distance.h"
 #endif
 
@@ -106,7 +105,19 @@ typedef struct effect_layer_outline {
 static_assert(sizeof(effect_layer_section) == 12U && alignof(effect_layer_section) == 4U);
 static_assert(sizeof(effect_layer_outline) == 56U && alignof(effect_layer_outline) == 4U);
 
-#ifdef __METAL_VERSION__
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifndef __METAL_VERSION__
+static inline float effect_layer_face_height(const effect_layer_face face) {
+    const float pressed = face.pressing.pitch.x > 0.0F ? __builtin_fabsf(face.pressing.depth) : 0.0F;
+    const float swollen = face.swell.pitch.x > 0.0F ? __builtin_fabsf(face.swell.depth) : 0.0F;
+    const float brushed = face.brushing.pitch.x > 0.0F && face.brushing.pitch.y > 0.0F ? __builtin_fabsf(face.brushing.depth) : 0.0F;
+    const float embossed = face.relief.source != effect_layer_relief_source_none ? __builtin_fabsf(face.relief.depth) : 0.0F;
+    return pressed + swollen + brushed + embossed;
+}
+#else
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [PROFILES]
 
@@ -162,10 +173,8 @@ struct Section_shape {
 // --- [FORMS]
 
 struct Layer_form {
-    Shape_contour contour;
     Dual<2> front;
     Dual<2> back;
-    float coverage;
 
     auto depth() const -> float { return metal::max(front.value + back.value, 0.0F); }
 };
@@ -174,12 +183,12 @@ struct Layer_form {
 
 // --- [PLACES]
 
-static inline auto layer_place(const float2 point, const float pixel) -> Place<2, 2, true> { return placed(point, metal::float2x2(pixel)); }
+[[gnu::always_inline]] static inline auto layer_place(const float2 point, const float pixel) -> Place<2, 2, true> { return placed(point, metal::float2x2(pixel)); }
 
-static inline auto turned_axes(const Place<2, 2, true> at, const float angle) -> Place<2, 2, true> { return at.moved(at.at.template turned<2>(bearing(-angle))); }
+[[gnu::always_inline]] static inline auto turned_axes(const Place<2, 2, true>& at, const float angle) -> Place<2, 2, true> { return at.moved(at.at.template turned<2>(bearing(-angle))); }
 
 template <typename Shape>
-static inline auto repeated(const Profile<Shape> profile, const Place<2, 2, true> at, const Dual<2> turns) -> Dual<2> {
+[[gnu::always_inline]] static inline auto repeated(const Profile<Shape> profile, const Place<2, 2, true>& at, const Dual<2> turns) -> Dual<2> {
     return at.averaged(profile, turns - metal::floor(turns.value));
 }
 
@@ -187,7 +196,7 @@ static inline auto rounded(const Dual<2> height, const float roundness) -> Dual<
 
 // --- [FIGURES]
 
-static inline auto raised(const field_pressing pressing, const Place<2, 2, true> at) -> Dual<2> {
+static inline auto raised(const field_pressing pressing, const Place<2, 2, true>& at) -> Dual<2> {
     const auto pressed = [&] {
         const auto axes = turned_axes(at, pressing.turn).at;
         const float2 origin = float2(pressing.origin) * rotation(pressing.turn);
@@ -197,7 +206,7 @@ static inline auto raised(const field_pressing pressing, const Place<2, 2, true>
     return pressing.pitch.x > 0.0F && pressing.depth != 0.0F ? pressed() : Dual<2>();
 }
 
-static inline auto raised(const effect_layer_swell swell, const Place<2, 2, true> at) -> Dual<2> {
+static inline auto raised(const effect_layer_swell swell, const Place<2, 2, true>& at) -> Dual<2> {
     const auto bent = [&](const effect_layer_bend bend, const uint field) {
         const auto noise = [&] { return gradient_noise(branch(swell.seed, field)).scaled(1.0F / bend.reach).animated(bend.turn)(at) * bend.depth; };
         return bend.reach > 0.0F && bend.depth != 0.0F ? noise() : Dual<2>();
@@ -215,13 +224,13 @@ static inline auto raised(const effect_layer_swell swell, const Place<2, 2, true
     return swell.pitch.x > 0.0F && swell.depth != 0.0F ? folded() : Dual<2>();
 }
 
-static inline auto raised(const effect_layer_brushing brushing, const Place<2, 2, true> at) -> Dual<2> {
+static inline auto raised(const effect_layer_brushing brushing, const Place<2, 2, true>& at) -> Dual<2> {
     const auto grooved = [&] { return fbm(brushing.seed, brushing.octaves)(turned_axes(at, brushing.angle).scaled(1.0F / float2(brushing.pitch))) * brushing.depth; };
     return metal::all(float2(brushing.pitch) > 0.0F) && brushing.depth != 0.0F ? grooved() : Dual<2>();
 }
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto raised(const effect_layer_relief relief, const Place<2, 2, true> at, const Read read) -> Dual<2> {
+[[gnu::always_inline]] static inline auto raised(const effect_layer_relief relief, const Place<2, 2, true>& at, const Read read) -> Dual<2> {
     const auto embossed = [&]() __attribute__((always_inline)) {
         const auto height = [&](const float2 place) { return read(relief.source, place); };
         const float2 point = at.at.value();
@@ -232,13 +241,13 @@ template <typename Read>
 }
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto raised(const effect_layer_face face, const Place<2, 2, true> at, const Read read) -> Dual<2> {
+[[gnu::always_inline]] static inline auto raised(const effect_layer_face face, const Place<2, 2, true>& at, const Read read) -> Dual<2> {
     return raised(face.pressing, at) + raised(face.swell, at) + raised(face.brushing, at) + raised(face.relief, at, read);
 }
 
 // --- [EDGES]
 
-static inline auto beveled(const effect_layer_outline outline, const Shape_contour contour, const float corner, const Place<2, 2, true> at) -> Dual<2> {
+static inline auto beveled(const effect_layer_outline outline, const Shape_contour contour, const float corner, const Place<2, 2, true>& at) -> Dual<2> {
     const float width = metal::max(outline.bezel.x, outline.bezel.y * corner);
     const auto sloped = [&] {
         const Dual<2> inward(-contour.distance / width, -contour.slope / width);
@@ -247,10 +256,10 @@ static inline auto beveled(const effect_layer_outline outline, const Shape_conto
     return (width > 0.0F && outline.rise != 0.0F ? sloped() - 1.0F : Dual<2>()) * outline.rise;
 }
 
-static inline auto domed(const effect_layer_outline outline, const float2 extent, const Place<2, 2, true> at) -> Dual<2> {
+static inline auto domed(const effect_layer_outline outline, const float2 extent, const Place<2, 2, true>& at) -> Dual<2> {
     const auto pillowed = [&] {
         const float2 middle = float2(outline.center) * extent;
-        const float2 reach = metal::max(metal::select(middle, extent - middle, at.at.value() > middle), FLT_EPSILON);
+        const float2 reach = metal::max(metal::select(middle, extent - middle, at.at.value() > middle) * float2(outline.stretch), FLT_EPSILON);
         const auto level = [&](const int axis) { return max(1.0F - squared((at.at[axis] - middle[axis]) * (1.0F / reach[axis])), 0.0F); };
         return level(0) * level(1) * outline.dome;
     };
@@ -265,14 +274,9 @@ template <typename Read>
     const Shape_contour contour,
     const float corner,
     const float2 extent,
-    const Place<2, 2, true> at,
+    const Place<2, 2, true>& at,
     const Read read) -> Layer_form {
-    return {
-        contour,
-        thickness + beveled(outline, contour, corner, at) + domed(outline, extent, at) + raised(front, at, read),
-        raised(back, at, read),
-        shape_coverage(contour.distance, metal::max(outline.feather, at.pixel[0].x)),
-    };
+    return {thickness + beveled(outline, contour, corner, at) + domed(outline, extent, at) + raised(front, at, read), raised(back, at, read)};
 }
 
 #endif
