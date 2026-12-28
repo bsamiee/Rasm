@@ -106,6 +106,7 @@ p, li { max-inline-size: 82ch; }
 main p { margin-block: 0.85rem 1.1rem; }
 .level2 { min-inline-size: 0; }
 .level2 + .level2 { padding-block-start: 2.4rem; margin-block-start: 3.2rem; border-block-start: 1px solid var(--line); }
+main > :not(.level2) + .level2 { margin-block-start: 2.6rem; }
 h2, h3, h4 {
 line-height: 1.22;
 text-wrap: balance;
@@ -435,7 +436,7 @@ h2, h3 { break-after: avoid; }
 <thead>
 <tr>
 <th>Representation</th>
-<th>Ownership and Dispatch</th>
+<th>Ownership and dispatch</th>
 </tr>
 </thead>
 <tbody>

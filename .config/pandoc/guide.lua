@@ -1,6 +1,7 @@
 local List, path, stringify, text = pandoc.List, pandoc.path, pandoc.utils.stringify, pandoc.text
 
 local grammars = { metal = 'cpp' }
+local symbols = List({ '.NET', 'C#', 'C++' })
 local folder = path.directory(PANDOC_STATE.input_files[1])
 
 -- --- [SPELLING] ------------------------------------------------------------------------
@@ -40,12 +41,15 @@ local function spellings(document)
             end
         end,
     })
+    symbols:map(function(symbol) counts[key(symbol)] = { [symbol] = math.huge } end)
     return function(name)
-        local best = nil
+        local best, most = nil, 0
         for form, count in pairs(counts[name] or {}) do
-            best = (best == nil or count > best.count or count == best.count and form > best.form) and { form = form, count = count } or best
+            local evident = count > 1 or not form:find('^%u%l+$')
+            local better = evident and (count > most or count == most and form > best)
+            best, most = better and form or best, better and count or most
         end
-        return best and best.form
+        return best
     end
 end
 
