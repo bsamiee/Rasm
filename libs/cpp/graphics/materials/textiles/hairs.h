@@ -29,7 +29,8 @@ typedef struct SUBJECT(color) material_hair_color {
 } material_hair_color;
 
 typedef struct ROLE(finish, 0.05F) SUBJECT(form) material_hairs {
-    material_strands strands MEANING("Loose hairs, by length, width, curl and number");
+    material_strands strands
+        MEANING("Loose hairs, by length, width, curl and number. A pitch sets them side by side along the edge of the piece, as threads fray there, and none strews them over its face");
     material_fiber fiber;
     material_hair_color color;
     float shorn PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its length that shears took off a hair, its root colors staying");
@@ -156,7 +157,7 @@ inline auto material_hairs::brushed(const Surface_state held, const Dual<2> opac
     return strands.active() && strands.pitch * steep > 0.0F && beyond.value < longest + at.footprint() && beyond.value > -longest ? standing() : held;
 }
 
-inline auto material_hairs::operator()(const Surface_state held) const -> Surface_state { return brushed(held, held.surface.opacity).state; }
+inline auto material_hairs::operator()(const Surface_state held) const -> Surface_state { return strands.pitch > 0.0F ? fringed(held) : brushed(held, held.surface.opacity).state; }
 
 // --- [PILLS]
 
