@@ -110,7 +110,7 @@ auto planned(const viewport_terrain_view& view, const scheduling_request& reques
             return plan.run({.function = "viewport_terrain_exposed", .weight = static_cast<float>(count) * static_cast<float>(view.terrain.steps)},
                 sums,
                 {.resources = {surface[0], normals, Resource::none, Resource::none, before, heights, ceilings},
-                    .records = {Record{pass}, ground, suns.empty() ? Record{viewport_sun{}} : Record{suns.subspan(first, count)}}})[1];
+                    .records = {Record{pass}, ground, scheduling::listed(suns | std::views::drop(first) | std::views::take(count), viewport_sun{})}})[1];
         };
         const auto sum = plan.picture(scheduling_format_rg32_float);
         const auto earlier = std::ranges::fold_left(
