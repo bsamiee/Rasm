@@ -164,7 +164,7 @@ def restored(record: Record, linked: Callable[[str], Input], inputs: Mapping[str
             case _:
                 return term
 
-    given = {name: read(term) for name, term in record.inputs.items()} | dict(inputs)
+    given = {name: inputs[name] if name in inputs else read(record.inputs[name]) for name in (*record.inputs, *inputs)}
     return Expr(
         kind=getattr(bpy.types, record.node),
         members=record.members,
