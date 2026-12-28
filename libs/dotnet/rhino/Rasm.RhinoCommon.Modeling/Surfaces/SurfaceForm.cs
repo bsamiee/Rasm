@@ -92,7 +92,7 @@ public closed record SurfaceForm : ISingleOperation<Plane, Surface> {
                  select surface).Bracket()),
             Ruled { Directrix: var directrix, Ruling: var ruling, U: var u, V: var v } =>
                 Scopes.Acquired(Scopes.Transfer(Seq(v.T0, v.T1)
-                    .Map(at => new CurveForm.Function(t => directrix(t) + at * ruling(t), u).Single(conditions, frame))))
+                    .Map(at => new CurveForm.Function(t => directrix(t) + at * ruling(t), u).Run(conditions, frame))))
                     .Bind(static edges => Calls.Of<Surface>(() => NurbsSurface.CreateRuledSurface(edges[0], edges[1])))
                     .Bracket(),
             Function { Point: var point, U: var u, V: var v } =>
