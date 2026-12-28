@@ -12,6 +12,7 @@
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/materials/loss.h"
 #include "graphics/materials/slots.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
@@ -776,7 +777,7 @@ public:
             const bool ringed = found.thickness > 0.0F;
             const float tall = ringed ? found.thickness : 2.0F * spanned(axes, half_extent).y;
             const Dual<2> fallen = molded.stated() ? molded(ringed ? found.outward : plane_axis(local, float2(0.0F, 1.0F)), tall) : Dual<2>();
-            const Dual<2> face = fronted ? leaned * visible + unresolved_slopes(leaned, 1.0F, visible) + found.rise + fallen : Dual<2>();
+            const Dual<2> face = fronted ? plate_relief(leaned, visible) + found.rise + fallen : Dual<2>();
             const auto carved = [&] {
                 const int deep = lanes.x == 2 ? 0 : 1;
                 const float front = found.frame.middle[deep] - spanned(rotation(found.frame.axis), found.frame.half_extent)[deep];

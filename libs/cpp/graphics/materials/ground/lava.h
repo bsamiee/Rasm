@@ -54,7 +54,6 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
     constexpr float hour = 3600.0F;
     constexpr float apart = 10.0F;
 
-    constexpr float halo = 0.15F;
     constexpr float oxide = 1.6F;
     const Surface_location at = substrate.stock;
     const Heap_reach reach = toe.reach(0.0F);
@@ -100,7 +99,6 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
 
     const auto flowing = [&](const uint index, const Surface_state beneath) __attribute__((always_inline)) -> Surface_state {
         constexpr float cracking = 0.11F;
-        constexpr float setting = 0.0779F;
         const bool spread = index < sheets;
         const Heaped piece = spread ? sheet : heap.pieces[count + sheets - 1U - index];
         const Dual<2> along = piece.along(bed);
@@ -130,18 +128,16 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         const float exposure_time = spread ? metal::exp(-toes.share) : streamed.value;
         const float exposed_age = age * exposure_time * metal::max(1.0F + gathered.value, 0.0F) * metal::max(1.0F + crest.value, 0.0F);
         const auto chilled = with<&material_matrix::seed>(color.knots.count > 0U ? crust.colored(color(exposed_age).rgb) : crust, branch(crust.seed, piece.name));
-        const auto skinned = [&](const Surface_state& plate) __attribute__((always_inline)) {
-            const Surface_state skin = chilled(plate);
-            return skin.with<&Surface_state::surface>(
-                with<&shading_surface_properties::film_weight, &shading_surface_properties::film_thickness, &shading_surface_properties::film_ior>(skin.surface, float(sheen > 0.0F), sheen, oxide));
-        };
         const float depth = metal::min(cracking * metal::sqrt(hours), cracks.depth);
         const bool cracked = cracks.active(depth);
         const Surface_state bare =
             beneath.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::wear, &Surface_state::pieces>(folded, Dual<2>(), Dual<2>(), 0.0F, Surface_pieces{});
         const material_fractures network = cracked ? cracks.cracks(depth, piece.name) : material_fractures{};
         const Fractured found = cracked ? cracks.split(network, bare, 1.0F) : Fractured{.edge = INFINITY, .stock = flow};
-        const Surface_state cooled = cracked ? network.sealed(skinned(network.parted(bare, found)), bare, filled(network, found)) : skinned(bare);
+        const Surface_state skin = chilled(cracked ? network.parted(bare, found) : bare);
+        const Surface_state glass = skin.with<&Surface_state::surface>(
+            with<&shading_surface_properties::film_weight, &shading_surface_properties::film_thickness, &shading_surface_properties::film_ior>(skin.surface, float(sheen > 0.0F), sheen, oxide));
+        const Surface_state cooled = cracked ? network.sealed(glass, bare, filled(network, found)) : glass;
 
         const auto exposed = [&] {
             const float span = metal::max(ropes.wavelength, lobe);
@@ -152,11 +148,13 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         };
         const float exposure = spread && renewal > 0.0F && ropes.active() ? exposed() : 1.0F;
         const float strain = M_PI_F * ropes.steepness * (gathered.value - crest.value);
-        const float thinning = metal::exp(strain);
-        const float face = skin_temperature(hours * exposure * thinning * thinning);
-        const float floor = metal::mix(face, metal::max(core, face), metal::saturate(safe_div(depth, setting * metal::sqrt(hours))));
-        const float opened = cracked ? found.presence.value * metal::exp(-safe_div(metal::max(found.edge.value, 0.0F), halo * depth)) : 0.0F;
-        const float warm = metal::mix(face, floor, opened);
+        const float elapsed = hours * exposure * metal::exp(2.0F * strain);
+        const float face = skin_temperature(elapsed);
+        const float rind = 0.015F * metal::sqrt(elapsed * (60.0F / 12.5F));
+        const float path = luminance(float3(crust.body.free_path));
+        const float through = path > 0.0F ? exprel(-rind / path) : 0.0F;
+        const float opened = found.presence.value * found.influence(metal::min(depth, rind)).value * metal::saturate(safe_div(depth, rind));
+        const float warm = metal::mix(face, metal::max(core, face), metal::mix(through, 1.0F, opened));
         const Surface_state glowing = cooled >> material_glow{.heat = {.temperature = warm, .ambient = warm}};
         const Dual<2> support = spread ? swell(at, branch(seed, 2U)) : shape.rise + piece.order + toes.draping * (heap.piled - shape.support);
         const Dual<2> relief = glowing.height + roped + support;
@@ -169,7 +167,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
         };
         return spread ? top : rested();
     };
-    const Surface_state skin = fold(Steps<material_heap_layers + 1>(count + sheets), substrate, flowing);
+    const Surface_state skin = fold(Steps<Heap::layers + 1>(count + sheets), substrate, flowing);
     const float steepness = safe_div(4.0F * toe.thickness, reach.width);
     return skin.raised(substrate.height + hidden_toes * 0.5F * toes.depth + at.unresolved_slopes(hidden_toes * steepness * steepness));
 }

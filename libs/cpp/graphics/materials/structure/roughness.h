@@ -65,6 +65,33 @@ typedef struct ROLE(field, 1.0F) SUBJECT(variation) material_patches {
 
 #ifdef __METAL_VERSION__
 
+struct Layer_section {
+    Dual<2> area MEANING("Share of a pixel the layer still covers");
+    Dual<2> thickness MEANING("Meters it stands there");
+
+    MEANING("Area and mean thickness above the cut, including relief smaller than a pixel") [[gnu::noinline]] static auto remaining(const Dual<2> height) -> Layer_section {
+        const Dual<2> seen = height.without_unresolved_variance();
+        const Dual<2> width = length(length(gradient(seen)), Dual<2>(metal::sqrt(12.0F * height.variance)));
+        const auto partial = [&] {
+            const Dual<2> position = seen / width + 0.5F;
+            const float t = position.value;
+            const float inverse = 1.0F / (3.0F - 2.0F * t);
+            const float square = inverse * inverse;
+            const Dual<2> mean = width * position.mapped(t * (1.0F - 0.5F * t) * inverse, (3.0F - t * (3.0F - t)) * square, 3.0F * square * inverse);
+            return Layer_section{smoothstep(0.0F, 1.0F, position), {mean.value, mean.slope, mean.curvature, height.variance * t, height.slope_covariance}};
+        };
+        const Layer_section whole = height.value > 0.0F ? Layer_section{1.0F, height} : Layer_section{};
+        return metal::abs(height.value) < 0.5F * width.value ? partial() : whole;
+    }
+
+    MEANING("The same with a share of it cut down to a floor") auto grooved(const Dual<2> gap, const Layer_section& floor) const -> Layer_section {
+        const Dual<2> lower = gap * floor.area;
+        const Dual<2> kept = (1.0F - gap) * area + lower;
+        const Dual<2> depth = lower.value > 0.0F ? mix(thickness, floor.thickness, lower / kept) : thickness;
+        return gap.value >= 1.0F ? floor : Layer_section{kept, depth};
+    }
+};
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 MEANING("Distance from crest to crest of a noise over its wavelength, by the squared slope it states for itself") static constexpr auto rise_distance(const float steepness) -> float {
@@ -89,6 +116,11 @@ static inline auto lay_axes(const float direction, const float stretch) -> metal
 }
 
 // --- [HEIGHT]
+
+static inline auto domed(const Dual<2> inward) -> Dual<2> {
+    const Dual<2> across = saturate(inward);
+    return across * (2.0F - across);
+}
 
 template <uint Octaves = shading_octaves_limit_count>
 [[gnu::noinline]] static inline auto rough(const Surface_location& at, const float3 wavelength, const float hurst, const uint seed, const float finest = finest_relief) -> Dual<2> {
@@ -132,13 +164,21 @@ MEANING("How far a cut or torn edge lies from its line, by the standard deviatio
     return deviation > 0.0F ? rough(at, 2.0F * deviation, brownian, seed) * deviation : Dual<2>();
 }
 
+MEANING("Relief of a plate and the share of its slope variance left when its face no longer fills a pixel") static inline auto plate_relief(const Dual<2> height, const float seen) -> Dual<2> {
+    return height * seen + unresolved_slopes(height, 1.0F, seen);
+}
+
+static inline auto grain_height(const Surface_location& at, const Dual<2> height, const float power) -> Dual<2> {
+    const float area = 0.5F * (metal::length_squared(at.dx) + metal::length_squared(at.dy));
+    return height + at.unresolved_slopes(metal::fdim(power, safe_div(metal::length_squared(height.slope), area)));
+}
+
 MEANING("Height averaged across a pixel, returning only the remaining height and slope variance to roughness. Grain pitch is in meters") static inline auto grain_height(
     const Surface_location& at, const Dual<2> resolved, const float pitch, const uint seed) -> Dual<2> {
     const auto scattered = [&] {
-        const float area = metal::length(metal::cross(at.dx, at.dy));
         const Dual<2> grain = grain_deviation(at, pitch, 0.0F, 0.0F, branch(seed, shading_octaves_limit_count)) * metal::sqrt(resolved.variance);
         const float left = metal::saturate(1.0F - safe_div(metal::length_squared(grain.slope), resolved.slope_variance()));
-        return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(resolved + grain, resolved.variance * safe_div(area, area + pitch * pitch), resolved.slope_covariance * left);
+        return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(resolved + grain, resolved.variance * (1.0F - 1.0F / grain_population(at, pitch)), resolved.slope_covariance * left);
     };
     return resolved.variance > 0.0F && pitch > 0.0F ? scattered() : resolved;
 }

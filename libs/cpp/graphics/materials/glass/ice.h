@@ -1,6 +1,7 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
+#include "graphics/materials/breakage/fractures.h"
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
@@ -186,13 +187,13 @@ static inline auto grown_past(const Surface_state& held, const float3 along) -> 
         const Surface_location at = held.stock * into_body;
         const metal::float3x3 frame = growth_frame(growth);
         const auto place = placed(Dual_vector<2, 2>{{{at.along(frame[0]) / breadth, at.along(frame[1]) / breadth}}}, branch(seed, held.element));
-        const auto crystal = Cells<>{{}, disorder, 0.0F}(place);
+        const auto crystal = Cells<Euclidean_norm, 1U>{{}, disorder, 0.0F}(place);
         const uint key = crystal.identity();
-        const float2 parted_by = crystal.nearest_wall().gap.slope;
-        const float closing = metal::clamp(metal::dot(frame[0] * parted_by.x + frame[1] * parted_by.y, at.normal()), -steepest, steepest);
-        const Dual<2> wall = crystal.border() * (breadth * metal::rsqrt(1.0F - closing * closing));
+        const Dual<2> gap = crystal.nearest_wall().gap;
+        const float closing = metal::clamp(metal::dot(frame[0] * gap.slope.x + frame[1] * gap.slope.y, at.normal()), -steepest, steepest);
+        const Dual<2> wall = Fractured::border(crystal, gap) * (breadth * metal::rsqrt(1.0F - closing * closing));
         const float seen = frequency_clamp(at.footprint() / breadth);
-        const Dual<2> relief = (standing * normal_quantile(unit_draws(key, 4U).x) - exp(-squared(wall / parting)) * groove) * seen;
+        const Dual<2> relief = plate_relief(standing * normal_quantile(unit_draws(key, 4U).x) - exp(-squared(wall / parting)) * groove, seen);
         return held.with<&Surface_state::pieces>(held.pieces.parted(key, 0.0F).cracked({wall, -metal::asin(closing), roughness, held.surface.thickness})).raised(relief);
     };
     return metal::min(breadth, parting) > 0.0F ? loosened() : held;

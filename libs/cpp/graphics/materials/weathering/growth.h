@@ -7,9 +7,13 @@
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/materials/aggregates/heap.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_community_layers = 4, material_lobe_splits = 12, material_vine_forks = 8 };
+enum { material_vine_forks = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -153,19 +157,18 @@ typedef struct ROLE(wear, 0.5F) material_community {
     material_growing_years years MEANING("How long they had and how good their years were");
 #ifdef __METAL_VERSION__
     struct Claim {
-        Dual<2> years = -0x1p40F;
+        Dual<2> years = -INFINITY;
         Dual<2> living;
         float slowness;
         uint cover;
         bool bites;
 
-        auto stands() const -> bool { return years.value > -0x1p39F; }
+        auto stands() const -> bool { return metal::isfinite(years.value); }
     };
 
-    MEANING("The covers that reached a place, the first ahead") auto claimed(const Surface_state& held) const -> metal::array<Claim, material_community_layers>;
+    MEANING("The covers that reached a place, the first ahead") auto claimed(const Surface_state& held) const -> metal::array<Claim, Heap::layers>;
 
-    MEANING("Ground each of them keeps against the others") static auto parted(const metal::array<Claim, material_community_layers> claims)
-        -> metal::array<material_cover::Territory, material_community_layers>;
+    MEANING("Ground each of them keeps against the others") static auto parted(const metal::array<Claim, Heap::layers> claims) -> metal::array<material_cover::Territory, Heap::layers>;
 #endif
     MARKS
 } material_community;
@@ -284,11 +287,6 @@ struct material_vine_paths::Stem {
 
 // --- [CRUST]
 
-static inline auto domed(const Dual<2> inward) -> Dual<2> {
-    const Dual<2> across = saturate(inward);
-    return across * (2.0F - across);
-}
-
 inline auto material_crust::mound(const Front& site, const float largest) -> Mound {
     const Dual<2> extent = saturating_growth(max(site.depth, 0.0F) + site.radius, largest);
     return {extent, saturate(min(extent - site.radius, site.seam) / max(extent, FLT_EPSILON)) * site.covered};
@@ -309,7 +307,7 @@ inline auto material_crust::place(const Surface_location& at, const uint seed, c
     const float wavelength = patch_wavelength * crystal;
     const auto places = collected<3U>([&](const uint lane) { return place(held.site, fronts.seed, lane); });
     const auto grains = collected<2U>([&](const uint lane) { return crumbs > 0.0F ? rough(held.site, wavelength, brownian, branch(branch(fronts.seed, 4U), lane), 0x1p-7F * wavelength) : Dual<2>(); });
-    const Dual<2> tips = grains[0].without_unresolved_variance();
+    const Dual<2> tips = grain_height(held.site, grains[0], crystal, branch(fronts.seed, 4U));
     const float2 bounds = unit_draws(uint2(0U, UINT_MAX));
     const float drawn = normal_quantile(metal::clamp(metal::mix(0.5F, site.draws.z, resolved), bounds.x, bounds.y));
     const Dual<2> ageing = (places[0].without_unresolved_variance() + crown * drawn) * (variation * M_SQRT1_2_F);
@@ -325,7 +323,7 @@ inline auto material_crust::place(const Surface_location& at, const uint seed, c
     const Dual<2> gathered = under.depth + rise + saturating_growth(under.depth + rise, crystal * crumble) * excess;
     const Dual<2> depth = max(gathered + saturating_growth(gathered, crystal) * crumble * tips, 0.0F);
 
-    const float seen = metal::mix(1.0F - places[0].variance, 1.0F - grains[0].variance, crumbs);
+    const float seen = metal::saturate(1.0F - metal::mix(places[0].variance, tips.variance, crumbs));
     const float unit = safe_div(1.0F, metal::sqrt(seen));
     const float2 exposure = (float2(places[1].value, places[2].value) * metal::sqrt(1.0F - crumbs) + float2(grains[1].value, -tips.value) * metal::sqrt(crumbs)) * unit;
     return {{depth, formed, {ageing.value, exposure.x, exposure.y}, metal::max(rise.value, 0.0F)}, float3(places[0].value, places[1].value, places[2].value) * unit, seen, excess};
@@ -348,7 +346,7 @@ inline auto material_crust::place(const Surface_location& at, const uint seed, c
             const float half_width = 0.5F * width;
             const Dual<2> round = away * math_tau;
             const float doublings = metal::log2(round.value / width);
-            const Steps<material_lobe_splits> splits(metal::max(doublings, 0.0F));
+            const Steps<12U> splits(metal::max(doublings, 0.0F));
             const float opened = metal::saturate(doublings + 1.0F);
             const float opening = metal::saturate(doublings - float(splits.count));
             const Dual<2> heading = turn(front.offset[0], front.offset[1]).without_unresolved_variance() + unit_draws(front.parent, seed).x;
@@ -427,7 +425,7 @@ inline auto material_growing_years::vigor(const material_needs needs, const Dual
 }
 
 [[gnu::always_inline]] inline auto material_cover::arrived(const Surface_state& held, const material_growing_years years) const -> Arrival {
-    return by_reference([&]() __attribute__((always_inline)) -> Arrival {
+    return by_reference<true>([&]() __attribute__((always_inline)) -> Arrival {
         constexpr float faded = 8.0F;
         const auto& around = held.surroundings;
         const Dual<2> vigor = years.vigor(needs, soaked_share(held, fronts.preference.reach), around.visibility.field() * held.local_visibility, rain_left(held));
@@ -534,10 +532,9 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
 
 // --- [COMMUNITY]
 
-[[gnu::always_inline]] inline auto material_community::claimed(const Surface_state& held) const -> metal::array<Claim, material_community_layers> {
-    return by_reference([&]() __attribute__((always_inline)) -> metal::array<Claim, material_community_layers> {
-        constexpr uint layers = material_community_layers;
-        return fold(Steps<field_rows_limit>(covers.count), metal::array<Claim, layers>{}, [&](const uint index, const metal::array<Claim, layers> before) __attribute__((always_inline)) {
+[[gnu::always_inline]] inline auto material_community::claimed(const Surface_state& held) const -> metal::array<Claim, Heap::layers> {
+    return by_reference([&]() __attribute__((always_inline)) -> metal::array<Claim, Heap::layers> {
+        return fold(Steps<field_rows_limit>(covers.count), metal::array<Claim, Heap::layers>{}, [&](const uint index, const metal::array<Claim, Heap::layers> before) __attribute__((always_inline)) {
             const material_cover cover = covers.first[index];
             const material_cover::Arrival arrival = cover.arrived(held, years);
             const Dual<2> since = arrival.since;
@@ -548,24 +545,22 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
                 index,
                 cover.bites(arrival) && since.value > 0.0F
             };
-            const uint place = fold(Steps<layers>(), 0U, [&](const uint rank, const uint ahead) { return ahead + uint(before[rank].years.value >= next.years.value); });
-            return arrival.seen ? collected<layers>([&](const uint rank) { return rank < place ? before[rank] : rank == place ? next : before[rank - 1U]; }) : before;
+            return arrival.seen ? Heap::laid(before, next, [&](const Claim own) { return own.years.value >= next.years.value; }) : before;
         });
     });
 }
 
-[[gnu::always_inline]] inline auto material_community::parted(const metal::array<Claim, material_community_layers> claims) -> metal::array<material_cover::Territory, material_community_layers> {
-    return by_reference([&]() __attribute__((always_inline)) -> metal::array<material_cover::Territory, material_community_layers> {
-        constexpr uint layers = material_community_layers;
-        return collected<layers>([&](const uint index) {
+[[gnu::always_inline]] inline auto material_community::parted(const metal::array<Claim, Heap::layers> claims) -> metal::array<material_cover::Territory, Heap::layers> {
+    return by_reference([&]() __attribute__((always_inline)) -> metal::array<material_cover::Territory, Heap::layers> {
+        return collected<Heap::layers>([&](const uint index) {
             const Claim own = claims[index];
-            return fold(Steps<layers>(), material_cover::Territory{}, [&](const uint other, const material_cover::Territory left) {
+            return fold(Steps<Heap::layers>(), material_cover::Territory{}, [&](const uint other, const material_cover::Territory left) {
                 const Claim rival = claims[other];
                 const auto shared = [&]() -> material_cover::Territory {
                     const Dual<2> sooner = own.years - rival.years;
                     return {left.share * (1.0F - rival.living * positive_share(-sooner)), min(left.seam, sooner * safe_div(1.0F, own.slowness + rival.slowness, 1.0F / FLT_EPSILON))};
                 };
-                return other != index && rival.living.value > 0.0F ? shared() : left;
+                return other != index && own.stands() && rival.living.value > 0.0F ? shared() : left;
             });
         });
     });
@@ -575,7 +570,7 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
     const auto bitten = [&]() __attribute__((always_inline)) -> Surface_loss {
         const auto claims = claimed(held);
         const auto grounds = parted(claims);
-        return fold(Steps<material_community_layers>(covers.count), Surface_loss(0.0F, 0.0F), [&](const uint index, const Surface_loss before) __attribute__((always_inline)) {
+        return fold(Steps<Heap::layers>(covers.count), Surface_loss(0.0F, 0.0F), [&](const uint index, const Surface_loss before) __attribute__((always_inline)) {
             const material_cover cover = covers.first[claims[index].cover];
             const auto deeper = [&]() __attribute__((always_inline)) -> Surface_loss {
                 const Surface_loss next = cover.eaten(cover.arrived(held, years), grounds[index].share);
@@ -589,17 +584,16 @@ inline auto material_cover::tips(const Surface_location& at, const Pattern_perio
 }
 
 [[gnu::always_inline]] inline auto material_community::operator()(const Surface_state held, const Local_loss taken) const -> Surface_state {
-    constexpr uint layers = material_community_layers;
     const Surface_state whole = held.raised(taken.depth.without_unresolved_variance());
     const auto claims = claimed(whole);
     const auto grounds = parted(claims);
     const auto part = [&](const uint index) { return claims[index].bites ? taken.on() : taken.off(); };
-    return fold(Steps<layers>(covers.count), held, [&](const uint index, const Surface_state& ground) __attribute__((always_inline)) {
+    return fold(Steps<Heap::layers>(covers.count), held, [&](const uint index, const Surface_state& ground) __attribute__((always_inline)) {
         const Claim own = claims[index];
         const auto grown = [&]() __attribute__((always_inline)) {
             const material_cover cover = covers.first[own.cover];
             const auto exposed = [&](const bool here) {
-                const Dual<2> above = fold(Steps<layers>(), Dual<2>(), [&](const uint other, const Dual<2> sum) {
+                const Dual<2> above = fold(Steps<Heap::layers>(), Dual<2>(), [&](const uint other, const Dual<2> sum) {
                     return other > index ? sum + grounds[other].share * claims[other].living * (here ? part(other) : 1.0F) : sum;
                 });
                 return min(grounds[index].share / max(1.0F - above, FLT_EPSILON), 1.0F);

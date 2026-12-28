@@ -444,6 +444,8 @@ template <int N>
     return 1.0F - smoothstep(0.5F, 1.0F, span);
 }
 
+static inline auto grain_population(const Surface_location& at, const float size) -> float { return 1.0F + safe_div(metal::length(metal::cross(at.dx, at.dy)), size * size); }
+
 MEANING("Zero-mean fluctuation of the pixel average, in units of the point standard deviation. Grain is the square root of projected area in meters. Resolved is the amplitude already drawn, 0 to 1. "
         "Packing is the occupied fraction, 0 for independent scatter and 1 for fixed cover. Campbell shot variance falls as inverse area, reduced by the vacant fraction for excluded volume. "
         "Use one draw for cover, tone and height. Its derivatives are per pixel, with no hidden variance added") static inline auto
@@ -457,9 +459,7 @@ grain_deviation(const Surface_location& at, const float grain, const float resol
             const float pitch = 2.0F * grain * metal::exp2(level);
             return along(gradient_noise(branch(seed, uint(level))).repeating(at.tile(), float3(pitch))(at.point), at);
         };
-        const float area = metal::length(metal::cross(at.dx, at.dy));
-        const float count = 1.0F + area / (grain * grain);
-        const float variance = (1.0F - resolved * resolved) * (1.0F - packing) / count;
+        const float variance = (1.0F - resolved * resolved) * (1.0F - packing) / grain_population(at, grain);
         return (band(first) * metal::cospi(turn) + band(first + 1.0F) * metal::sinpi(turn)) * metal::sqrt(variance);
     };
     return grain > 0.0F && resolved < 1.0F && packing < 1.0F ? averaged() : Dual<2>();

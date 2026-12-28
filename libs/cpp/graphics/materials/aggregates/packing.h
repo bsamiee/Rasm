@@ -1218,14 +1218,11 @@ template <bool Clear, typename Rich, typename... Around>
         const float projected_area = (M_PI_F / 5.0F) * safe_div(revealed.section, revealed.area.x);
         const float diameter = metal::sqrt(projected_area);
         const Dual<2> scatter = grain_deviation(cut, diameter, 0.0F, 0.0F, branch(seed, material_packing_grades));
-        const auto porosity = [&] {
-            return min(max(1.0F + metal::sqrt(safe_div(1.0F - bed.volume, bed.volume)) * scatter, 0.0F), differenced(available / metal::max(revealed.area, FLT_MIN)));
-        };
+        const auto porosity = [&] { return min(max(1.0F + metal::sqrt(safe_div(1.0F - bed.volume, bed.volume)) * scatter, 0.0F), differenced(available / metal::max(revealed.area, FLT_MIN))); };
         const Dual<2> density = veiled ? porosity() : Dual<2>(1.0F);
         const float power = revealed.power * density.value;
         const Dual<2> granular = scatter * (diameter * metal::sqrt(metal::max(power, 0.0F) / 12.0F));
-        const float carried = safe_div(metal::length_squared(granular.slope), 0.5F * (metal::length_squared(at.dx) + metal::length_squared(at.dy)));
-        const Dual<2> binder = at.unresolved_slopes(metal::fdim(power, carried)) + granular + (veiled ? density * differenced(revealed.relief / available) : Dual<2>()) - depth;
+        const Dual<2> binder = grain_height(at, granular, power) + (veiled ? density * differenced(revealed.relief / available) : Dual<2>()) - depth;
 
         // --- [BODIES]
 

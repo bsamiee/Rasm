@@ -297,7 +297,7 @@ struct Crystal_growth {
                 const material_crystal_phase phase = phases(index);
                 const uint stream = branch(stream_of(generation), crowds + offset);
                 const float size = phase.habit.size;
-                const float population = 1.0F + safe_div(metal::length(metal::cross(at.dx, at.dy)), size * size);
+                const float population = grain_population(at, size);
                 const float level = Phases > 1U ? grain_deviation(at, size, 0.0F, 0.0F, stream).value * metal::sqrt(population) : 0.0F;
                 const float rank = metal::clamp(normal_survival(-level), FLT_EPSILON, 1.0F - FLT_EPSILON);
                 const float left = generation.covering * (1.0F - drawn(phase)) * inverse;
@@ -392,8 +392,7 @@ private:
     auto clustered(const float standard) const -> float { return float(crystals.domain > 0.0F) * crystals.clustering * standard; }
 
     MEANING("Share of the crystals of a phase drawn one by one, by their own size on the picture") auto drawn(const material_crystal_phase phase) const -> float {
-        constexpr float2 fading(0.35F, 1.0F);
-        return phase.share() > 0.0F ? 1.0F - metal::smoothstep(fading.x, fading.y, pixel / phase.habit.size) : 0.0F;
+        return phase.share() > 0.0F ? frequency_clamp(pixel / phase.habit.size) : 0.0F;
     }
 
     [[gnu::always_inline]] auto generation(const uint first, const uint count, const float left) const -> Generation {
