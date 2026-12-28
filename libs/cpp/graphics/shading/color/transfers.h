@@ -239,9 +239,9 @@ inline auto shading_log_curve::operator()(const float3 value, const bool inverse
     return metal::select(inverse && transfer.greatest > 0.0F ? metal::min(found, transfer.greatest) : found, value, metal::isnan(value));
 }
 
-static inline auto transfer_encoded(const float3 light, const shading_transfer transfer) -> float3 { return transfer_applied(light, transfer, false); }
+[[gnu::always_inline]] static inline auto transfer_encoded(const float3 light, const shading_transfer transfer) -> float3 { return transfer_applied(light, transfer, false); }
 
-static inline auto transfer_decoded(const float3 code, const shading_transfer transfer) -> float3 { return transfer_applied(code, transfer, true); }
+[[gnu::always_inline]] static inline auto transfer_decoded(const float3 code, const shading_transfer transfer) -> float3 { return transfer_applied(code, transfer, true); }
 
 [[gnu::always_inline]] static inline auto transfer_encoded(const float4 color, const shading_transfer transfer) -> float4 {
     return map_unpremultiplied(color, [&](const float3 light) { return transfer_encoded(light, transfer); });

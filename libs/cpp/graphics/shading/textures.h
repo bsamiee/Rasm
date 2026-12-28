@@ -259,12 +259,12 @@ static inline auto clamped(const metal::texture2d<T, metal::access::read> textur
 }
 
 template <int Columns, int Rows, typename T, metal::access Access>
-static inline auto clamped_pair(const metal::texture2d<T, Access> texture, const int2 at, const int2 offset = int2(0)) -> metal::block_color<metal::vec<T, 4>, Columns, Rows> {
+[[gnu::always_inline]] static inline auto clamped_pair(const metal::texture2d<T, Access> texture, const int2 at, const int2 offset = int2(0)) -> metal::block_color<metal::vec<T, 4>, Columns, Rows> {
     return texture.template block_read<Columns, Rows>(edge_texels, at, offset);
 }
 
 template <typename T>
-static inline auto clamped_window(const metal::texture2d<T, metal::access::read> texture, const int2 at, const metal::vec<T, 4> center) -> metal::array<metal::vec<T, 4>, 9> {
+[[gnu::always_inline]] static inline auto clamped_window(const metal::texture2d<T, metal::access::read> texture, const int2 at, const metal::vec<T, 4> center) -> metal::array<metal::vec<T, 4>, 9> {
     const auto [nw, n] = clamped_pair<2, 1>(texture, at, int2(-1, -1));
     const auto [ne, e] = clamped_pair<1, 2>(texture, at, int2(1, -1));
     const auto [s, se] = clamped_pair<2, 1>(texture, at, int2(0, 1));
@@ -546,7 +546,7 @@ template <typename Texture, typename Map = Sample_identity>
 
 template <typename State, typename Step>
 [[gnu::always_inline]] static inline auto fold_footprint(const Footprint footprint, const uint2 source, const State initial, const Step step) -> State {
-    return fold(Steps<Footprint::side * Footprint::side>(footprint.count.x * footprint.count.y), initial, [&](const uint index, const State held) {
+    return fold(Steps<Footprint::side * Footprint::side>(footprint.count.x * footprint.count.y), initial, [&](const uint index, const State held) __attribute__((always_inline)) {
         const int2 cell = footprint.first + int2(uint2(index % footprint.count.x, index / footprint.count.x));
         const float2 share = footprint.share(cell);
         const int2 at = footprint.texel(cell);
@@ -558,7 +558,7 @@ template <typename Value, typename Pair>
 [[gnu::always_inline]] static inline auto area_sum(const float2 center, const float2 footprint, const Value none, const Pair pair) -> Value {
     const Footprint covered(center, footprint);
     const uint pairs = (covered.count.x + 1U) / 2U;
-    return fold(Steps<Footprint::side * Footprint::side / 2U>(pairs * covered.count.y), none, [&](const uint index, const Value held) {
+    return fold(Steps<Footprint::side * Footprint::side / 2U>(pairs * covered.count.y), none, [&](const uint index, const Value held) __attribute__((always_inline)) {
         const int2 cell = covered.first + int2(int(2U * (index % pairs)), int(index / pairs));
         const float2 share = covered.share(cell);
         const int2 at(int(metal::rint(float(cell.x + 1) * covered.pitch.x)) - 1, covered.texel(cell).y);

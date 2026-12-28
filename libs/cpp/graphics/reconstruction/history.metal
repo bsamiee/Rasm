@@ -24,7 +24,7 @@ static inline auto reflectance(const float4 scattered, const float4 mirrored) ->
 
 static inline auto across_plane(const float3 point, const float3 place, const float3 axis) -> float3 { return point - (2.0F * metal::dot(axis, point - place)) * axis; }
 
-static inline auto plane_depth(const shading_camera_pose camera, const float2 pixel, const float3 place, const float3 axis) -> float {
+static inline auto plane_depth(const shading_camera_pose& camera, const float2 pixel, const float3 place, const float3 axis) -> float {
     const Ray sight = world_ray(camera, pixel);
     const float3 apart = place - sight.origin;
     const float along = safe_div(metal::dot(axis, apart), metal::dot(axis, sight.direction), metal::length(apart));
