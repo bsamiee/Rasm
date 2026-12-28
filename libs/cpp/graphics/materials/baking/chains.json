@@ -1,0 +1,122 @@
+{
+    "chains": {
+        "athenian_owl": {
+            "width": 0.023,
+            "source": "Cleveland Museum of Art, Tetradrachm, reverse, 1916.992.b, CC0. The 23 mm diameter is recorded. Supply the owl and letters as normals. The 0.45 mm relief and wear on the raised silver are estimates.",
+            "stages": [
+                { "stage": "material_alloy", "base": "silver" },
+                { "stage": "material_tarnish", "base": "silver" },
+                {
+                    "stage": "material_abrasion",
+                    "base": "carried",
+                    "load": {
+                        "field": { "stage": "material_curvature", "radius": 0.00015 },
+                        "knots": [
+                            [0, 0.15],
+                            [1800, 3]
+                        ],
+                        "blend": "linear"
+                    }
+                }
+            ]
+        },
+        "riverbed_silt": {
+            "width": 2,
+            "source": "Amal Kumar, Dry Riverbed Rock, Poly Haven, CC0. Supply the 2 m displacement tile as heights. The 80 mm range, color of silt and shelter needed to keep it are estimates.",
+            "fields": { "sky": { "stage": "material_shelter", "radius": 0.16 } },
+            "stages": [
+                { "stage": "material_rock", "base": "sandstone" },
+                {
+                    "stage": "material_adjustment",
+                    "property": "base",
+                    "operation": "over",
+                    "value": [0.115, 0.073, 0.042, 0],
+                    "share": {
+                        "field": "sky",
+                        "knots": [
+                            [0.55, 1],
+                            [0.98, 0]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                {
+                    "stage": "material_adjustment",
+                    "base": "damp",
+                    "share": {
+                        "field": "sky",
+                        "knots": [
+                            [0.55, 1],
+                            [0.88, 0]
+                        ],
+                        "blend": "linear"
+                    }
+                }
+            ]
+        },
+        "recessed_stonework": {
+            "width": 2,
+            "source": "Charlotte Baglioni and Dario Barresi, Stone Wall, Poly Haven, CC0. Supply only the 2 m color plate and the outlines traced on it. The 12 mm recess, 6 mm bevel and surface roughness are estimates.",
+            "fields": { "inset": { "stage": "material_edge" } },
+            "stages": [
+                { "stage": "material_texture", "base": "photograph", "roughness": 0.71 },
+                {
+                    "stage": "material_displacement",
+                    "height": {
+                        "field": "inset",
+                        "knots": [
+                            [0, -0.012],
+                            [0.006, 0]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                {
+                    "stage": "material_adjustment",
+                    "base": "damp",
+                    "share": {
+                        "field": "inset",
+                        "knots": [
+                            [0, 1],
+                            [0.009, 0]
+                        ],
+                        "blend": "linear"
+                    }
+                }
+            ]
+        },
+        "mosaic_chips": {
+            "width": 2,
+            "source": "Amal Kumar, Old Mosaic Floor, Poly Haven, CC0. Supply a mask traced from the 2 m color plate as drawn units. The stock, scatter in color and 0.4 mm wear at each edge are estimates.",
+            "fields": { "chip": { "stage": "material_identity", "base": "piece_by_piece" }, "rim": { "stage": "material_edge" } },
+            "stages": [
+                { "stage": "material_rock", "base": "carrara" },
+                {
+                    "stage": "material_adjustment",
+                    "property": "base",
+                    "operation": "over",
+                    "value": [0.16, 0.075, 0.039, 0],
+                    "share": {
+                        "field": "chip",
+                        "knots": [
+                            [0.55, 0],
+                            [0.75, 0.8]
+                        ],
+                        "blend": "linear"
+                    }
+                },
+                {
+                    "stage": "material_displacement",
+                    "height": {
+                        "field": "rim",
+                        "knots": [
+                            [0, -0.0004],
+                            [0.001, 0]
+                        ],
+                        "blend": "linear"
+                    }
+                }
+            ]
+        }
+    }
+}
