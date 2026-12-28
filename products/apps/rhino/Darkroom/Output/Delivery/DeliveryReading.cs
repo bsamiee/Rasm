@@ -7,7 +7,7 @@ using NodaTime;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Imaging.Effects;
-using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
@@ -25,7 +25,7 @@ namespace Darkroom.Output.Delivery;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record DeliveryReceipt(Seq<FilePath> Paths, Seq<FileReceipt> Written, Option<StageManifest> Pending) {
-    internal static StoreCodec<DeliveryReceipt> Codec { get; } = DictionaryCodec.Info<DeliveryReceipt>();
+    internal static StoreCodec<DeliveryReceipt> Codec { get; } = RhinoJson.Info<DeliveryReceipt>();
 
     internal static IO<FilePath> Located(Guid key) => IO.lift(() => Session.PlugIn.Bind(plugin => FilePath.From(Path.Join(plugin.SettingsDirectory, nameof(DeliveryPlan), $"{key:N}.json"))));
 
@@ -232,7 +232,7 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
            })
            select unit;
 
-    internal static IO<DeliveryPlan> Publish(RhinoDoc doc, DeliveryPlan plan, Option<Func<FilePath, long, IO<Unit>>> onWritten = default)
+    internal static IO<DeliveryPlan> Publish(RhinoDoc doc, DeliveryPlan plan)
         => (from valid in IO.lift(Fault.Unless(!plan.Files.IsEmpty, FinishingReason.NoActiveEntries, plan.Folder))
             from gate in IO.lift(() => s_sessions.GetOrCreateValue(doc).Gate)
             from permit in Scopes.Acquired(IO.liftVAsync(env => gate.Writer.WriteAsync(unit, env.Token).ToUnit()),
@@ -243,12 +243,11 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
                 from previous in FilePublication.Read(journal, DeliveryReceipt.Codec)
                 from placed in plan.Placed(previous)
                 from published in address.Use(IO.lift(static () => DarkroomPlugIn.Now),
-                    store => Sending(doc, store, journal, placed, previous, onWritten))
+                    store => Sending(doc, store, journal, placed, previous))
                 select published)
             select files).Bracket();
 
-    private static IO<DeliveryPlan> Sending(RhinoDoc doc, Rasm.Storage.Store store, FilePath journal, DeliveryPlan plan,
-        Option<DeliveryReceipt> previous, Option<Func<FilePath, long, IO<Unit>>> onWritten) {
+    private static IO<DeliveryPlan> Sending(RhinoDoc doc, Rasm.Storage.Store store, FilePath journal, DeliveryPlan plan, Option<DeliveryReceipt> previous) {
         string stage = plan.Key.ToString("N");
         Option<Precondition> condition = Conversions.Present<Precondition>(!plan.Capture.Overwrite, new Precondition.Absent());
         DeliveryReceipt receipt = previous.IfNone(() => new DeliveryReceipt(plan.Files.Map(static file => file.Destination),
@@ -323,7 +322,6 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
                     Active = Some((next.Written.Count, plan.Files.Count)),
                     Plan = Some(plan.Measured(next.Written)),
                 }))
-                from callbacks in onWritten.Traverse(report => report(path, written.ByteCount)).As()
                 select (Progress: next, state.Failures))
                | @catch(Recoverable, error => Failed(state, [path], error));
     }

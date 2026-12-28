@@ -150,24 +150,15 @@ internal static class QueueChecks {
 
     private static IO<Seq<RenderFinding>> Assets(QueuePlan plan, Seq<RenderFinding> findings)
         => findings.IsEmpty || plan.Entries.IsEmpty ? IO.pure(Seq<RenderFinding>()) :
-            from objects in Bounds(plan.Checked.Document, findings.Bind(static finding => finding.Objects).Distinct())
+            from objects in IO.lift(() => toHashMap(findings.Bind(static finding => finding.Objects).Distinct()
+                .Choose(id => Optional(plan.Checked.Document.Objects.FindId(id)?.Geometry).Map(static geometry => geometry.GetBoundingBox(accurate: false))
+                    .Filter(static box => box.IsValid).Map(box => (id, box))))).OnMainThread
             from views in plan.Entries.MapM(row => Cameras(plan.Checked.Document, row.Entry, row.Job.Frames, row.Job.Job.Camera).Map(cameras => (Row: row, Cameras: cameras)))
             from name in IO.lift(() => plan.Checked.Document.Name).OnMainThread
             select findings.Map(finding => (Finding: finding, Bounds: finding.Objects.Choose(objects.Find).Strict()))
-                .Bind(asset => views.Filter(row => (asset.Finding.Jobs.IsEmpty || asset.Finding.Jobs.Exists(index => index == row.Row.Index)) && Visible(row.Cameras, asset.Bounds))
+                .Bind(asset => views.Filter(row => (asset.Finding.Jobs.IsEmpty || asset.Finding.Jobs.Exists(index => index == row.Row.Index))
+                        && (row.Cameras.IsEmpty || asset.Bounds.IsEmpty || row.Cameras.Exists(camera => RenderRegion.Around(camera, asset.Bounds, 0, 1).IsSome)))
                     .Map(row => Missing(plan.Checked.Document, name, row.Row.Entry, asset.Finding, row.Row.Index)));
-
-    public static IO<Seq<Guid>> AffectedViews(RhinoDoc doc, Seq<QueuedRender> entries, Seq<Guid> objects)
-        => from bounds in Bounds(doc, objects)
-           let boxes = toSeq(bounds.Values).Strict()
-           from visible in entries.MapM(entry =>
-               from cameras in Cameras(doc, entry)
-               select Conversions.Present(Visible(cameras, boxes), entry.Id))
-           select visible.Somes();
-
-    private static IO<Seq<CameraView>> Cameras(RhinoDoc doc, QueuedRender entry)
-        => entry.Moments(doc).Bind(moments => Cameras(doc, entry, moments, None))
-            | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Seq<CameraView>()));
 
     private static IO<Seq<CameraView>> Cameras(RhinoDoc doc, QueuedRender entry, Seq<JobFrame> moments, Option<CameraView> opening)
         => (moments.IsEmpty || moments.Exists(static moment => moment.Camera.IsNone)
@@ -176,13 +167,6 @@ internal static class QueueChecks {
                     .Traverse(camera => entry.OutputCamera(camera)
                         .Bind(sized => entry.Overscan > 0d ? sized.Overscanned(entry.Overscan).Map(static frame => frame.Padded) : sized)).As()))
             | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Seq<CameraView>()));
-
-    private static IO<HashMap<Guid, BoundingBox>> Bounds(RhinoDoc doc, Seq<Guid> objects)
-        => IO.lift(() => toHashMap(objects.Choose(id => Optional(doc.Objects.FindId(id)?.Geometry)
-            .Map(static geometry => geometry.GetBoundingBox(accurate: false))
-            .Filter(static box => box.IsValid).Map(box => (id, box))))).OnMainThread;
-
-    private static bool Visible(Seq<CameraView> cameras, Seq<BoundingBox> boxes) => cameras.IsEmpty || boxes.IsEmpty || cameras.Exists(camera => RenderRegion.Around(camera, boxes, 0, 1).IsSome);
 
     private static RenderFinding Missing(RhinoDoc doc, string name, QueuedRender entry, RenderFinding finding, int index) {
         string path = (finding.Asset || finding.Owner).IfNone(finding.Reason.Message);

@@ -16,7 +16,6 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
-using Rasm.Traversals;
 using Rhino;
 
 namespace Darkroom.Output;
@@ -95,17 +94,6 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
 
     internal Fin<NamePart> StemIn(Option<FilePath> document, string title)
         => (Stem is Stem.DocumentName name ? name with { FallbackToTitle = true } : Stem).Of(document, Conversions.Present(title));
-
-    public IO<Seq<(QueuedRender Print, Fin<Seq<FilePath>> Written)>> Delivered(
-        RhinoDoc doc, LookLibrary looks, Option<Guid> activeLook, EffectChain stack, Seq<QueuedRender> prints,
-        Option<Func<FilePath, long, IO<Unit>>> onWritten = default)
-        => prints.MapM(print => (from targeted in IO.lift(Fault.Unless(!Targets.IsEmpty, FinishingReason.NoActiveEntries, Folder))
-                                 from plan in DeliveryPlan.For(doc, this with { ExportLut = false, ExportStMap = false }, looks, activeLook, stack, [print])
-                                 from present in IO.lift(Fault.Unless(!plan.Files.IsEmpty, FinishingReason.Missing, print.Id))
-                                 from files in DeliveryReading.Publish(doc, plan, onWritten)
-                                 select (Print: print, Written: Fin.Succ(files.Files.Map(static file => file.Destination))))
-            | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled),
-                error => IO.pure((Print: print, Written: Fin.Fail<Seq<FilePath>>(error)))));
 
     public static CommandDefinition Command { get; } = new("DarkroomOutput", static run =>
         from queue in ViewList.Read(run.Document)

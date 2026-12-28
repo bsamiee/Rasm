@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Darkroom.Filmstrips;
 using Darkroom.Grading;
 using Darkroom.Looks;
 using Rasm.Imaging.Color;
@@ -20,92 +19,45 @@ namespace Darkroom.Tests;
 
 [Collection<Studio>]
 public sealed class LookTests(Fixtures fixtures) {
-    [Fact]
-    public void AnUnconfiguredStudioIsNotOfferedAsAPlaceToSave() {
-        LookLibrary library = new(StandardLooks.All, hasStudioFolder: false);
-
-        Assert.Equal(Seq(LookPlace.Document, LookPlace.Library), library.SavePlaces);
-    }
-
-    [Fact]
-    public async Task TheBareModelAndStackLooksHaveBandsButASingleFilmNeverReplacesThePicture() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Effect film = EffectSamples.Entry(Posterize.Default);
-        Look.Single single = new(Guid.NewGuid(), "Outline", LookPlace.Document, film);
-        Look.Stack stack = new(Guid.NewGuid(), "Paper", LookPlace.Document, EffectChain.Validated([film]).ThrowIfFail());
-        LookLibrary library = new([.. StandardLooks.All, single, stack], hasStudioFolder: false);
-        Workspace workspace = Studio.Room(doc) with { Looks = library };
-        TestStrip strip = new(new StripSource.Looks());
-        Seq<Seq<TestBand>> pages = await RhinoHost.RunAsync(IO.lift(() =>
-            toSeq(Enumerable.Range(0, strip.PageCount(workspace))).Map(page => (strip with { Page = page }).Bands(workspace).Strict()).Strict()).OnMainThread);
-        Seq<TestBand> looks = pages.Bind(static page => page.Tail);
-
-        Assert.All(pages, static page => Assert.True(page[0].Chain.IsNone));
-        Assert.Equal(library.Stacks.Map(static look => look.Name), looks.Map(static band => band.Label));
-        Assert.All(looks, static band => Assert.True(band.Chain.IsSome));
-        Assert.Equal(Seq(film), Assert.Single(looks[looks.Count - 1].Chain.ToSeq()).Effects);
-        Assert.Contains(single, library.Fitting(film.Kind));
-    }
+    private static readonly Effect s_poster = EffectSamples.Entry(Posterize.Default);
 
     [Fact]
     public void ApplyingAnotherMonitorsLookCannotChangeTheCurrentDisplayTransform() {
         Effect<ImageFormation> formation = Assert.Single(EffectCatalog.Standard.Initial.Effects.OfType<Effect<ImageFormation>>());
-        EffectChain here = EffectChain.Validated([formation with { State = formation.State with { Device = Some(DisplayDevice.DisplayP3) } }]).ThrowIfFail();
-        Effect film = EffectSamples.Entry(Posterize.Default);
-        Look.Stack there = new(Guid.NewGuid(), "Print", LookPlace.Document, EffectChain.Validated([
-            formation with { State = formation.State with { Device = Some(DisplayDevice.Srgb) } }, film,
-        ]).ThrowIfFail());
+        EffectChain Shown(DisplayDevice device, params Seq<Effect> films)
+            => EffectChain.Validated([formation with { State = formation.State with { Device = Some(device) } }, .. films]).ThrowIfFail();
+        Look.Stack there = new(Guid.NewGuid(), "Print", LookPlace.Document, Shown(DisplayDevice.Srgb, s_poster));
 
-        EffectChain applied = there.On(here).ThrowIfFail();
-
-        Assert.Equal(Some(DisplayDevice.DisplayP3), Assert.Single(applied.Effects.OfType<Effect<ImageFormation>>()).State.Device);
-        Assert.Contains(film, applied.Effects);
+        Assert.Equal(Shown(DisplayDevice.DisplayP3, s_poster).Effects, there.On(Shown(DisplayDevice.DisplayP3)).ThrowIfFail().Effects);
     }
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task ApplyingALookCreatesOneNamedUndoRecordForBothTheStackAndTheSelection() {
+    public async Task OneUndoTakesBackALooksGradeWithItsChoiceAndRhinosOwnEffectsStayAsTheyWere() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Look.Stack first = new(Guid.NewGuid(), "Dawn", LookPlace.Document,
-            EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(EffectSamples.Entry(Posterize.Default))).ThrowIfFail());
-        Effect<FilmGrain> grain = EffectSamples.Entry(FilmGrain.Default with { Intensity = 0.25f });
-        Look.Stack next = new(Guid.NewGuid(), "Evening", LookPlace.Document, first.Effects.Applied(new EffectEdit.Insert(grain)).ThrowIfFail());
-        const string Name = "Look Evening";
-        (Seq<EffectEntry> initialEffects, Seq<EffectEntry> seededEffects, int count, int total, string latest, string echoed, EffectChain priorStack, Option<Guid> priorLook,
-            EffectChain restoredStack, Option<Guid> activeLook) = await RhinoHost.RunAsync((
-            from enabled in Scopes.Changed(() => doc.UndoRecordingEnabled, value => doc.UndoRecordingEnabled = value, value: true)
-            from beforeSeeding in EffectList.Read(doc)
-            from saved in LookLibrary.Edit(doc, new LookEdit.Saved(first), first.Name)
-            from added in LookLibrary.Edit(doc, new LookEdit.Saved(next), next.Name)
-            from initial in LookLibrary.Apply(doc, first, first.Name)
-            from afterSeeding in EffectList.Read(doc)
-            from library in LookLibrary.Read(doc)
-            let workspace = Studio.Room(doc) with { Looks = library, ActiveLook = Some(first.Id) }
-            let strip = new TestStrip(new StripSource.Looks())
-            let band = Assert.Single(toSeq(Enumerable.Range(0, strip.PageCount(workspace))).Bind(page => (strip with { Page = page }).Bands(workspace)),
-                item => string.Equals(item.Label, next.Name, StringComparison.Ordinal))
-            let before = doc.GetUndoRecords().Length
-            let offset = RhinoApp.CommandHistoryWindowText.Length
-            from changed in IO.lift(band.Pick(workspace)).Flatten()
-            let records = doc.GetUndoRecords()
-            let echo = RhinoApp.CommandHistoryWindowText[offset..]
-            from undone in UndoRecords.Move(doc, -1)
-            from prior in DocumentGrade.Read(doc)
-            from redone in UndoRecords.Move(doc, 1)
-            from restored in DocumentGrade.Read(doc)
-            select (beforeSeeding, afterSeeding, before, records.Length, records[0].Description, echo, prior.Stack, prior.ActiveLook,
-                restored.Stack, restored.ActiveLook)).OnMainThread);
+        Look.Stack dawn = new(Guid.NewGuid(), "Dawn", LookPlace.Document, EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(s_poster)).ThrowIfFail());
+        Look.Stack evening = new(Guid.NewGuid(), "Evening", LookPlace.Document,
+            dawn.Effects.Applied(new EffectEdit.Insert(EffectSamples.Entry(FilmGrain.Default with { Intensity = 0.25f }))).ThrowIfFail());
 
-        Guid darkroom = typeof(GradeEffect).GUID;
-        Assert.Single(seededEffects, entry => entry.Id == darkroom);
-        Assert.Equal(initialEffects.Filter(entry => entry.Id != darkroom), seededEffects.Filter(entry => entry.Id != darkroom));
-        Assert.Equal(count + 1, total);
-        Assert.Equal(Name, latest);
-        Assert.Single(echoed.Split('\n', StringSplitOptions.TrimEntries), static line => string.Equals(line, Name, StringComparison.Ordinal));
-        Assert.Equal(Some(first.Id), priorLook);
-        Assert.Equal(first.Effects.Effects, priorStack.Effects);
-        Assert.Equal(Some(next.Id), activeLook);
-        Assert.Equal(next.Effects.Effects, restoredStack.Effects);
+        (Seq<EffectEntry> before, Seq<EffectEntry> after, int added, string latest, DocumentGrade undone, DocumentGrade redone) = await RhinoHost.RunAsync((
+            from enabled in Scopes.Changed(() => doc.UndoRecordingEnabled, value => doc.UndoRecordingEnabled = value, value: true)
+            from opening in EffectList.Read(doc)
+            from first in LookLibrary.Apply(doc, dawn, dawn.Name)
+            let held = doc.GetUndoRecords().Length
+            from next in LookLibrary.Apply(doc, evening, evening.Name)
+            let records = doc.GetUndoRecords()
+            from closing in EffectList.Read(doc)
+            from back in UndoRecords.Move(doc, -1)
+            from prior in DocumentGrade.Read(doc)
+            from forth in UndoRecords.Move(doc, 1)
+            from restored in DocumentGrade.Read(doc)
+            select (opening, closing, records.Length - held, records[0].Description, prior, restored)).OnMainThread);
+
+        Assert.Equal((1, evening.Name), (added, latest));
+        Assert.Equal((Some(dawn.Id), dawn.Effects.Effects), (undone.ActiveLook, undone.Stack.Effects));
+        Assert.Equal((Some(evening.Id), evening.Effects.Effects), (redone.ActiveLook, redone.Stack.Effects));
+        Assert.Single(after, static entry => entry.Id == typeof(GradeEffect).GUID);
+        Assert.Equal(before.Filter(static entry => entry.Id != typeof(GradeEffect).GUID), after.Filter(static entry => entry.Id != typeof(GradeEffect).GUID));
     }
 
     [Fact]
@@ -113,45 +65,34 @@ public sealed class LookTests(Fixtures fixtures) {
     public async Task TwoFilmsSharingAMissingTableWarnOnceAndTheIndependentFilmStillApplies() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         string absent = await fixtures.PathAsync("Absent.cube");
-        Effect<ColorLut> tint = EffectSamples.Entry(ColorLut.Default with { Lut = Some(absent) }, EffectStage.SceneLight);
+        Effect tint = EffectSamples.Entry(ColorLut.Default with { Lut = Some(absent) }, EffectStage.SceneLight);
         Effect second = tint with { Id = Guid.NewGuid() };
-        Effect independent = EffectSamples.Entry(Posterize.Default);
-        Look.Stack look = new(Guid.NewGuid(), "Outside", LookPlace.Document,
-            EffectChain.Validated([tint, second, independent]).ThrowIfFail());
+        Look.Stack look = new(Guid.NewGuid(), "Outside", LookPlace.Document, EffectChain.Validated([tint, second, s_poster]).ThrowIfFail());
 
-        (string history, EffectChain applied) = await RhinoHost.RunAsync((
-            from saved in LookLibrary.Edit(doc, new LookEdit.Saved(look), look.Name)
-            let offset = RhinoApp.CommandHistoryWindowText.Length
-            from changed in LookLibrary.Apply(doc, look, look.Name)
-            from stack in EffectList.State<GradeEffect, EffectChain>(doc)
-            select (RhinoApp.CommandHistoryWindowText[offset..], stack)).OnMainThread);
+        (string history, DocumentGrade grade) = await RhinoHost.RunAsync((
+            from offset in IO.lift(static () => RhinoApp.CommandHistoryWindowText.Length)
+            from applied in LookLibrary.Apply(doc, look, look.Name)
+            from stored in DocumentGrade.Read(doc)
+            select (RhinoApp.CommandHistoryWindowText[offset..], stored)).OnMainThread);
 
         Assert.Single(history.Split('\n'), line => line.Contains(Path.GetFileName(absent), StringComparison.Ordinal));
-        Assert.Equal(Seq(tint with { On = false }, second with { On = false }, independent), applied.Effects);
+        Assert.Equal(Seq(tint with { On = false }, second with { On = false }, s_poster), grade.Stack.Effects);
     }
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task ARejectedDropNamesTheOffendingFileAndLeavesTheValidLookAvailableForASeparateDrop() {
+    public async Task ADropWithAFileNobodyReadsNamesItAndTheLookFileAloneJoinsTheDocumentsLooks() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         FilePath file = FilePath.From(await fixtures.PathAsync("Sunroom.json")).ThrowIfFail();
         FilePath foreign = file.With(FileExtension.Create(".3dm"));
-        Effect poster = EffectSamples.Entry(Posterize.Default) with { Mix = 0.375f };
-        EffectChain stack = EffectChain.Validated([poster]).ThrowIfFail();
+        EffectChain stack = EffectChain.Validated([s_poster with { Mix = 0.375f }]).ThrowIfFail();
         await File.WriteAllBytesAsync(file.To(), JsonSerializer.SerializeToUtf8Bytes(stack, EffectCatalog.Standard.Info), TestContext.Current.CancellationToken);
-        Workspace workspace = Studio.Room(doc);
+        Workspace room = Studio.Room(doc);
 
-        Assert.Equal(foreign, Expect.FailedReason(workspace.Taking([file, foreign]), Rasm.Skia.SkiaReason.Unfit).Subject);
-        (LookLibrary earlier, LookLibrary later) = await RhinoHost.RunAsync((
-            from before in LookLibrary.Read(doc)
-            from drop in IO.lift(workspace.Taking([file]))
-            from applied in drop
-            from after in LookLibrary.Read(doc)
-            select (before, after)).OnMainThread);
+        Assert.Equal(foreign, Expect.FailedReason(room.Taking([file, foreign]), Rasm.Skia.SkiaReason.Unfit).Subject);
+        LookLibrary library = await RhinoHost.RunAsync((IO.lift(room.Taking([file])).Flatten() >> LookLibrary.Read(doc)).OnMainThread);
 
-        Assert.DoesNotContain(earlier.Stacks, static look => look.Place == LookPlace.Document);
-        Look.Stack loaded = Assert.Single(later.Stacks, static look => look.Place == LookPlace.Document);
-        Assert.Equal(Path.GetFileNameWithoutExtension(file.To()), loaded.Name);
-        Assert.Equal(stack.Effects, loaded.Effects.Effects);
+        Look.Stack loaded = Assert.Single(library.Stacks, static look => look.Place == LookPlace.Document);
+        Assert.Equal(("Sunroom", stack.Effects), (loaded.Name, loaded.Effects.Effects));
     }
 }

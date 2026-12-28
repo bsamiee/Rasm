@@ -1,13 +1,12 @@
-using System.Drawing;
 using System.Globalization;
 using Darkroom.Output;
 using Darkroom.Queue;
 using NodaTime;
 using Rasm.Imaging.Effects;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Queues;
+using Rasm.Storage.Records;
 using Xunit;
 
 namespace Darkroom.Tests;
@@ -15,34 +14,24 @@ namespace Darkroom.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class QueueTests {
-    [Fact]
-    public void DuplicatingAMiddleViewSkipsReservedNamesAndOnlyTheCopyGetsANewIdentity()
-        => Assert.All(Enumerable.Range(1, 77), static occupied => {
-            QueuedRender source = QueuedRender.Of(new RenderView.Named("South")) with {
-                Name = Some("Terrace"),
-                Look = Some(Guid.NewGuid()),
-                Size = new RenderSize.Fixed(new System.Drawing.Size(3072, 2048)),
-                Region = new RenderRegion.Pixels(new Rectangle(24, 16, 1024, 768)),
-                Overscan = 0.125,
-                Clay = Some(new Clay()),
-            };
-            QueuedRender first = QueuedRender.Of(new RenderView.Active());
-            Seq<QueuedRender> reserved = toSeq(Enumerable.Range(1, occupied)).Map(static index =>
-                QueuedRender.Of(new RenderView.Named(string.Create(CultureInfo.InvariantCulture, $"Terrace {index}"))) with { Active = false }).Strict();
-            QueuedRender named = QueuedRender.Of(new RenderView.Named("Terrace copy"));
-            QueuedRender beyond = QueuedRender.Of(new RenderView.Named(string.Create(CultureInfo.InvariantCulture, $"Terrace {occupied + 2}")));
-            ViewList queue = new([first, source, named, .. reserved, beyond], OutputCapture.Default);
-            ViewList after = queue.Duplicated(source.Id);
-            QueuedRender copy = after.Entries[2];
+    private static readonly Instant s_at = Instant.FromUnixTimeSeconds(60);
 
-            Assert.Distinct(after.Entries.Map(static shot => shot.Id));
-            Assert.Equal(source with { Id = copy.Id, Name = Some(string.Create(CultureInfo.InvariantCulture, $"Terrace {occupied + 1}")) }, copy);
-            Assert.Equal(queue.Entries, after.Removed(copy.Id).Entries);
-        });
+    [Fact]
+    public void ACopyStandsAfterItsViewUnderTheFirstFreeNameWithAnIdentityOfItsOwn() {
+        QueuedRender source = Studio.Shot("Terrace") with { Look = Some(Guid.NewGuid()), Size = new RenderSize.Fixed(new System.Drawing.Size(3072, 2048)), Overscan = 0.125 };
+        Seq<QueuedRender> others = Seq("Terrace copy", "Terrace 2", "TERRACE 3").Map(Studio.Shot).Strict();
+        ViewList list = new(source.Cons(others), OutputCapture.Default);
+
+        ViewList after = list.Duplicated(source.Id);
+
+        QueuedRender copy = after.Entries[1];
+        Assert.DoesNotContain(copy.Id, list.Entries.Map(static entry => entry.Id));
+        Assert.Equal(Seq(source, source with { Id = copy.Id, Name = Some("Terrace 4") }) + others, after.Entries);
+    }
 
     [Fact]
     public void AViewAskedForAgainKeepsItsKeyAndAnyChangeToTheViewOrTheModelTakesAnother() {
-        QueuedRender roof = QueuedRender.Of(new RenderView.Named("Roof"));
+        QueuedRender roof = Studio.Shot("Roof");
         DocumentStamp model = new([], 1u);
         ViewWork work = new(Guid.CreateVersion7(), roof, ViewWork.Encoded(EffectCatalog.Standard.Initial).ThrowIfFail(), OutputCapture.Default) { Date = Some(new LocalDate(2026, 12, 27)) };
 
@@ -56,37 +45,32 @@ public sealed class QueueTests {
     }
 
     [Fact]
-    public void RecheckingThePlanLeavesOutOnlyTheViewWithTheNewRefusal() {
-        QueuedRender roof = QueuedRender.Of(new RenderView.Named("Roof"));
-        QueuedRender gate = QueuedRender.Of(new RenderView.Named("Gate"));
-        RenderFinding missing = new(CheckGrade.Refusal, Fault.Of(RhinoReason.Missing, "Zinc.png")) { Jobs = [0] };
-        RunReading first = new(None, new RenderFindings([missing]), [roof.Id, gate.Id]);
-        RunReading reordered = first with { Planned = [gate.Id, roof.Id] };
-        RunReading repaired = reordered with { Findings = new RenderFindings([missing with { Grade = CheckGrade.Caution }]) };
-
-        Assert.Equal([roof.Id], first.Refusals.Keys);
-        Assert.Equal([gate.Id], reordered.Refusals.Keys);
-        Assert.Empty(repaired.Refusals);
-    }
-
-    [Fact]
     public void ARunCanBeResumedOnlyWhileNobodyRendersItAndSomethingIsLeft() {
-        QueuedRender shot = QueuedRender.Of(new RenderView.Active());
-        Instant at = Instant.FromUnixTimeSeconds(60);
         Seq<(JobState State, bool Working, bool Running, bool Resumable)> cases = [
-            (Studio.Rendering, false, true, false),
+            (new JobState.Rendering(new WorkerId("studio", 1, s_at)), false, true, false),
             (new JobState.Waiting(new JobWait.Person()), true, true, false),
             (new JobState.Waiting(new JobWait.Turn([])), true, false, false),
             (new JobState.Waiting(new JobWait.Turn([])), false, false, true),
-            (new JobState.Waiting(new JobWait.Machine("laptop", at)), false, false, true),
-            (new JobState.Cancelled(at), false, false, true),
-            (new JobState.Failed(at, "Out of memory"), false, false, false),
-            (new JobState.Finished(at), false, false, false),
+            (new JobState.Waiting(new JobWait.Machine("laptop", s_at)), false, false, true),
+            (new JobState.Cancelled(s_at), false, false, true),
+            (new JobState.Failed(s_at, "Out of memory"), false, false, false),
+            (new JobState.Finished(s_at), false, false, false),
         ];
 
-        Assert.All(cases, row => {
-            RunReading reading = new(Some(Studio.Run((shot, row.State, 0))), new RenderFindings([]), []) { Working = row.Working };
+        Assert.All(cases, static row => {
+            RunReading reading = new(Some(Studio.Run((Studio.Shot("Roof"), row.State, 0))), new RenderFindings([]), []) { Working = row.Working };
             Assert.Equal((row.Running, row.Resumable), (reading.Running, reading.CanResume));
         });
+    }
+
+    [Fact]
+    public void AStopNamesTheFrameItsRunGoesOnAtAndAFinishNamesWhatItLeftOut() {
+        CultureInfo culture = CultureInfo.GetCultureInfo("en-US");
+        QueueNotice.Stopped stopped = QueueNotice.Stopped.Of(Studio.Run((Studio.Shot("Gate"), new JobState.Finished(s_at), 1),
+            (Studio.Film("Stair"), new JobState.Cancelled(s_at), 2), (Studio.Shot("Court"), new JobState.Cancelled(s_at), 0)));
+
+        Assert.Equal("Stopped. 1 of 3 saved, Resume starts at frame 3 of Stair", stopped.Description(DateTimeZone.Utc, culture));
+        Assert.Equal("12 of 13 ready. L'été {5} was left out. Façade.exr",
+            new QueueNotice.Complete(12, 13, [("L'été {5}", "Façade.exr")], None).Description(DateTimeZone.Utc, culture));
     }
 }

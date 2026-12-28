@@ -50,4 +50,21 @@ public sealed class PushMessageTests {
         Expect.FailedReason(result, RhinoReason.Declined);
         Assert.Equal(sent, asked.Count);
     }
+
+    [Fact]
+    public async Task AnAttachmentIsTheBodyWithItsTextInAHeaderAndTextAloneIsTheBody() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        Uri address = new("https://push.example/studio");
+        byte[] picture = [0xFF, 0xD8, 0xFF, 0xD9];
+        PushMessage ready = new("Finished", "3 of 3\nready") { Priority = PushPriority.High, Tags = ["warning", "x"] };
+        using HttpRequestMessage text = ready.To(address);
+        using HttpRequestMessage attached = (ready with { Attachment = Some(new PushAttachment("Courtyard.jpg", "image/jpeg", picture)) }).To(address);
+
+        Assert.Equal((HttpMethod.Post, "3 of 3\nready"), (text.Method, await Assert.IsType<HttpContent>(text.Content, exactMatch: false).ReadAsStringAsync(token)));
+        Assert.Equal((HttpMethod.Put, "Courtyard.jpg", "3 of 3 ready"),
+            (attached.Method, Assert.Single(attached.Headers.GetValues("Filename")), Assert.Single(attached.Headers.GetValues("Message"))));
+        Assert.Equal(picture, await Assert.IsType<HttpContent>(attached.Content, exactMatch: false).ReadAsByteArrayAsync(token));
+        Assert.All([text, attached], static request => Assert.Equal(("Finished", "4", "warning,x"),
+            (Assert.Single(request.Headers.GetValues("Title")), Assert.Single(request.Headers.GetValues("Priority")), Assert.Single(request.Headers.GetValues("Tags")))));
+    }
 }
