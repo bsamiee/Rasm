@@ -186,7 +186,7 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         guard = self.editor.picking_guard
         with ExitStack() as scope:
             scope.callback(guard.reset, guard.set(True))
-            return self.editor.looking.read(addon, scene).bind(lambda pick: write(pick, {"look": look[0], "strength": look[1]}))
+            return self.editor.looking.read(addon, scene).bind(lambda pick: write(pick, {"look": look[0], "strength": look[1]})).map(lambda _: None)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -209,7 +209,7 @@ def merged[T](taken: Valued[T], source: Valued[T], own: Valued[T], /) -> Valued[
     )
 
 
-def branched(state: Valued, /) -> dict[str, tuple[tuple[str, Node[Value, str, str]], ...]]:
+def branched(state: Valued[object], /) -> dict[str, tuple[tuple[str, Node[Value, str, str]], ...]]:
     """Groups captured values by the input they belong to."""
     return grouped((prefixes(path)[0], (path, node)) for path, node in state.captured.map(lambda values: values.tree.rows).default_value(()) if path)
 

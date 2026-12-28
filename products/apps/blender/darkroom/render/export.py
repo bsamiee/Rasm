@@ -70,11 +70,11 @@ def _tiff_layers(_addon: Addon, context: bpy.types.Context) -> Iterable[str | Li
             return ()
     if path.suffix.lower() not in {".tif", ".tiff"} or not path.is_file():
         return ()
-    return (
-        _layer_names(path, path.stat().st_mtime_ns)
-        .map(lambda names: ({"text": f"{len(names)} layers in {path.name}", "icon": "RENDERLAYERS"}, *reversed(names)))
-        .default_with(lambda faults: tuple({"text": fault.message, "icon": "ERROR"} for fault in faults))
-    )
+
+    def listed(names: tuple[str, ...]) -> Iterable[str | Line]:
+        return (Line(text=f"{len(names)} layers in {path.name}", icon="RENDERLAYERS"), *reversed(names))
+
+    return _layer_names(path, path.stat().st_mtime_ns).map(listed).default_with(lambda faults: tuple(Line(text=fault.message, icon="ERROR") for fault in faults))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

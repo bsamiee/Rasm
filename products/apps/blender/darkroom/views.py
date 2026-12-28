@@ -44,7 +44,6 @@ from .render import queue
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-FILES: Final = "{file}/v{version:3}/{camera}/{layer}/{pass}/{frame:4}"
 effects: Final = SharedEffects(editor=effect_chain.stack_editor)
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -90,8 +89,9 @@ def set_up_views(call: Call) -> Outcome[OperatorResult]:
     """Give each camera a view with its own grade, starting from the one here. Model and lights stay shared."""
     addon = call.addon
 
-    def named(scene: bpy.types.Scene) -> Outcome[None]:
-        return ScenePaths.attachment.read(addon, scene).bind(lambda held: Ok(None) if held.is_property_set("template") else write(held, {"template": FILES}))
+    def named(scene: bpy.types.Scene) -> Outcome[object]:
+        files = {"template": "{file}/v{version:3}/{camera}/{layer}/{pass}/{frame:4}"}
+        return ScenePaths.attachment.read(addon, scene).bind(lambda held: write(held, {} if held.is_property_set("template") else files))
 
     def made(members: Members, source: bpy.types.Scene) -> Outcome[OperatorResult]:
         return camera_sets(members, call.context).bind(
