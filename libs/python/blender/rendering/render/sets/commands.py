@@ -267,7 +267,7 @@ def propagated(members: Members, edited: Owner) -> Outcome[Option[str]]:
 
     def wrote(others: tuple[Owner, ...]) -> Outcome[Option[str]]:
         return accumulated(
-            Snapshot.capture(edited, Some(selected)).bind(lambda source: accumulated((applied_edit := source.apply(other)).outcome.map(lambda _: applied_edit) for other in others if other != edited))
+            Snapshot.capture(edited, selected).bind(lambda source: accumulated((applied_edit := source.apply(other)).outcome.map(lambda _: applied_edit) for other in others if other != edited))
             for category, selected in members.categories.items()
             if isinstance(edited, category.root)
         ).map(lambda outcomes: Some("Edit Across Render Sets") if any(applied_edit.written for group in outcomes for applied_edit in group) else NOTHING)

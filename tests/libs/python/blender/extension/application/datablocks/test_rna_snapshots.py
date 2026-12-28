@@ -1,6 +1,6 @@
-"""Data paths of structs, writes in the order Blender needs, what a scope puts back, `Snapshot` capture and projection, and edits undone from a receipt."""
+"""Data paths of structs, writes in any order, what a scope puts back, `Snapshot` capture and projection, and edits several tools take back."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from itertools import starmap
 from pathlib import Path
@@ -9,7 +9,6 @@ from typing import Annotated
 import bpy
 from expression import Some
 from mathutils import Vector
-import msgspec
 import numpy
 import pytest
 
@@ -17,6 +16,8 @@ from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.plugin import BlendFile
+from rasm.datablocks.animation.curves import animate, Animation, Driver, Keyframes
+from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import path_from_id, PropertyCollection
 from rasm.datablocks.rna.values import is_stored, storable_floats, storable_text, Value
@@ -177,10 +178,21 @@ def test_write_moves_both_handles_of_a_strip_past_where_they_were(scene: bpy.typ
     assert (strip.left_handle, strip.right_handle) == (1, 11)
 
 
+def test_write_takes_a_custom_property_in_the_type_it_has() -> None:
+    """A rig's control keeps its type when a whole number arrives, as a driver on it would read another one, and the scope gives back the value."""
+    rig = bpy.data.objects.new("Rig", None)
+    rig["ik.blend"], rig["reach"] = 0.25, [1.0, 2.0]
+    with ExitStack() as scope:
+        assert settled(write(rig, {'["ik.blend"]': 1, '["reach"]': (3.0, 4.0)}, scope=scope)) == {'["ik.blend"]': 0.25, '["reach"]': (1.0, 2.0)}
+        assert (type(rig["ik.blend"]), rig["ik.blend"], rig["reach"].to_list()) == (float, 1.0, [3.0, 4.0])
+    assert (rig["ik.blend"], rig["reach"].to_list()) == (0.25, [1.0, 2.0])
+    refused(write(rig, {'["missing"]': 1.0}), Reason.ABSENT)
+
+
 def test_scope_puts_back_what_a_setting_reset_as_it_changed(scene: bpy.types.Scene) -> None:
     """A display without the view and a video format reset members in two other groups, which return with the settings themselves."""
     view, image, video = scene.view_settings, scene.render.image_settings, scene.render.ffmpeg
-    view.view_transform, image.color_depth = "Filmic", "16"
+    settled(write(scene, {"view_settings.view_transform": "Filmic", "render.image_settings.color_depth": "16"}))
 
     def held() -> tuple[object, ...]:
         return scene.display_settings.display_device, view.view_transform, view.look, image.media_type, image.file_format, image.color_depth, video.format, video.codec, video.video_bitrate
@@ -193,50 +205,120 @@ def test_scope_puts_back_what_a_setting_reset_as_it_changed(scene: bpy.types.Sce
     assert held() == before
 
 
-def test_undo_reads_its_receipt_after_a_reload_and_keeps_what_changed_since(addon: Addon, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
-    """A value someone changed after the edit stays, the others return, and a second undo finds nothing."""
-    edit = RevertibleEdit.of(addon.manifest.id, "snap_recovery")
-    scene.frame_start, scene.frame_end = 10, 100
-    target = Snapshot.of(bpy.types.Scene, {"frame_start": 20, "frame_end": 200})
+def test_scope_puts_back_units_a_scene_out_of_the_window_reset(scene: bpy.types.Scene) -> None:
+    """A unit system resets the units of its own scene and leaves those of the scene in the window alone, and a rotation returns as it was typed."""
+    other, turned = bpy.data.scenes.new("Other"), bpy.data.objects.new("Turned", None)
+    settled(write(scene, {"unit_settings.length_unit": "MILLIMETERS"}))
+    settled(write(other, {"unit_settings.length_unit": "MILLIMETERS"}))
+    turned.rotation_euler = (0.0, 0.0, 7.0)
+    with ExitStack() as scope:
+        settled(write(other, {"unit_settings.system": "IMPERIAL"}, scope=scope))
+        settled(write(turned, {"rotation_mode": "QUATERNION"}, scope=scope))
+        assert (scene.unit_settings.length_unit, other.unit_settings.length_unit != "MILLIMETERS") == ("MILLIMETERS", True)
+    assert (other.unit_settings.system, other.unit_settings.length_unit) == ("METRIC", "MILLIMETERS")
+    assert (turned.rotation_mode, tuple(turned.rotation_euler)) == ("XYZ", (0.0, 0.0, 7.0))
 
-    settled(edit.apply(scene, ((scene, target),)))
-    assert (scene.frame_start, scene.frame_end) == (20, 200)
 
-    scene.frame_end = 333
+@pytest.mark.parametrize("order", [("solo", "sets"), ("sets", "solo")], ids=["first-in", "last-in"])
+def test_edits_of_one_member_come_off_in_any_order(scene: bpy.types.Scene, blend_file: BlendFile, order: tuple[str, str]) -> None:
+    """Two extensions change the same members, the second one after a person moved the frame range. The file is opened again between the edits and the first taken back."""
+    camera = bpy.data.cameras.new("Lens")
+    camera.lens, scene.frame_start, scene.frame_end = 35.0, 10, 100
+    edits = {name: RevertibleEdit.of(name, "edit") for name in ("solo", "sets")}
+    settled(edits["solo"].apply(scene, ((scene, Snapshot.of(bpy.types.Scene, {"frame_end": 200, "render.use_border": True})), (camera, Snapshot.of(bpy.types.Camera, {"lens": 50.0})))))
+    scene.frame_end = 150
+    settled(edits["sets"].apply(scene, ((scene, Snapshot.of(bpy.types.Scene, {"frame_end": 300, "render.use_border": True})), (camera, Snapshot.of(bpy.types.Camera, {"lens": 85.0})))))
+    camera.use_fake_user = True
+
     scene = blend_file.reload()
+    camera, (first, second) = bpy.data.cameras["Lens"], order
+    assert settled(edits[first].revert(scene)) is not None
+    assert (scene.frame_end, scene.render.use_border, camera.lens) == ((300, True, 85.0) if first == "solo" else (150, True, 50.0))
+    settled(edits[second].revert(scene))
+    assert (scene.frame_start, scene.frame_end, scene.render.use_border, camera.lens) == (10, 150, False, 35.0)
+    assert settled(edits[second].revert(scene)) is None
+    assert not any(collection.name.startswith(".") for collection in bpy.data.collections)
+
+
+def test_an_edit_of_animated_members_leaves_them_to_their_curves(scene: bpy.types.Scene) -> None:
+    """The frame moves after the edit, so the live values are neither the edit's nor a person's. One axis of the location is keyed, one was moved by hand."""
+    item = bpy.data.objects.new("Keyed", None)
+    scene.collection.objects.link(item)
+    frames = (1.0, 11.0)
+    settled(
+        animate((
+            (item, Animation(path="location[2]", source=Keyframes(frames=frames, values=(0.0, 10.0)))),
+            (item, Animation(path="hide_render", source=Driver(values={"type": "SCRIPTED", "expression": "frame > 5"}))),
+        ))
+    )
+    scene.frame_set(1)
+    edit = RevertibleEdit.of("studio", "pose")
+    settled(edit.apply(scene, ((item, Snapshot.of(bpy.types.Object, {"location": (3.0, 3.0, 3.0), "hide_render": True})),)))
+    item.location.x = 7.0
+    scene.frame_set(11)
+
+    report = settled(edit.revert(scene))
+    bpy.context.evaluated_depsgraph_get()
+    assert report is not None
+    assert report.kept == (f"{item!r}.location",)
+    assert (tuple(item.location), item.hide_render) == ((7.0, 0.0, 10.0), True)
+
+    settled(edit.apply(scene, ((item, Snapshot.of(bpy.types.Object, {"location": (3.0, 3.0, 3.0), "hide_render": False})),)))
+    settled(edit.revert(scene))
+    bpy.context.evaluated_depsgraph_get()
+    assert (tuple(item.location), item.hide_render) == ((7.0, 0.0, 10.0), True)
+
+
+def test_an_override_holds_its_edit_through_a_library_reload_and_returns_to_the_library(scene: bpy.types.Scene, detached_library: Callable[[], Path]) -> None:
+    """Blender builds an override again without what the library lacks. A value it had from the library is the one the library has by then, and one of its own is its own."""
+    hero = bpy.data.objects.new("Hero", None)
+    hero.location = (1.0, 0.0, 0.0)
+    scene.collection.objects.link(hero)
+    path = detached_library()
+    assert bpy.ops.wm.link(directory=f"{path}/Object/", filename="Hero") == {"FINISHED"}
+    linked, shot = bpy.data.objects["Hero", str(path)], bpy.context.scene
+    assert shot is not None
+    assert linked.library is not None
+    override = linked.override_create()
+    assert isinstance(override, bpy.types.Object)
+    shot.collection.objects.link(override)
+    override.scale = (2.0, 2.0, 2.0)
+    edit = RevertibleEdit.of("studio", "pose")
+    settled(edit.apply(override, ((override, Snapshot.of(bpy.types.Object, {"location": (5.0, 5.0, 5.0), "scale": (3.0, 3.0, 3.0)})),)))
+
+    linked.library.reload()
+
+    override = next(item for item in bpy.data.objects if item.override_library is not None)
+    assert override.override_library is not None
+    reference = override.override_library.reference
+    assert isinstance(reference, bpy.types.Object)
+    reference.location = (4.0, 0.0, 0.0)
+    settled(edit.revert(override))
+    assert (tuple(override.location), tuple(override.scale)) == ((4.0, 0.0, 0.0), (2.0, 2.0, 2.0))
+
+
+def test_a_refused_edit_changes_nothing_and_a_value_that_no_longer_fits_is_named(scene: bpy.types.Scene) -> None:
+    """A person gives an EXR a depth PNG cannot store. An edit whose holder was removed comes off with the next one."""
+    edit, image = RevertibleEdit.of("studio", "format"), scene.render.image_settings
+    refused(edit.apply(scene, ((scene, Snapshot.of(bpy.types.Scene, {"frame_start": 5, "render.engine": "ABSENT"})),)), BlenderReason.REFUSED)
+    assert (scene.frame_start, settled(edit.pending(scene)), len(bpy.data.collections)) == (1, False, 0)
+
+    settled(edit.apply(scene, ((scene, Snapshot.of(bpy.types.Scene, {"render.image_settings.file_format": "OPEN_EXR"})),)))
+    image.color_depth = "32"
+    other = bpy.data.scenes.new("Other")
+    settled(edit.apply(other, ((scene, Snapshot.of(bpy.types.Scene, {"frame_start": 7})),)))
+    bpy.data.scenes.remove(other)
+
     report = settled(edit.revert(scene))
     assert report is not None
-    assert report.kept == (f"{scene!r}.frame_end",)
-    assert (scene.frame_start, scene.frame_end) == (10, 333)
-    assert settled(edit.revert(scene)) is None
+    assert report.skipped == (f"{scene!r}.render.image_settings.color_depth",)
+    assert (image.file_format, scene.frame_start) == ("PNG", 1)
 
 
-def test_undo_of_an_edit_that_never_finished_restores_every_value(addon: Addon, scene: bpy.types.Scene) -> None:
-    """A receipt without what the edit left, as a crash leaves it, puts back whatever it finds."""
-    edit = RevertibleEdit.of(addon.manifest.id, "snap_recovery")
-    scene.frame_start, scene.frame_end = 10, 100
-    settled(edit.apply(scene, ((scene, Snapshot.of(bpy.types.Scene, {"frame_start": 20, "frame_end": 200})),)))
-    receipt = settled(edit.receipts.read(scene))
-    assert receipt.is_some()
-    settled(edit.receipts.write(scene, msgspec.structs.replace(receipt.value, after=None)))
-
-    scene.frame_start, scene.frame_end = 44, 444
-    settled(edit.revert(scene))
-    assert (scene.frame_start, scene.frame_end) == (10, 100)
-
-
-def test_undo_over_three_scenes_and_an_override_keeps_five_edits_and_names_a_lost_path(addon: Addon, scene: bpy.types.Scene, tmp_path: Path) -> None:
-    """Forty settings change in one edit, the engine and file format among them. Five are changed again and a view layer is removed before the undo."""
-    library = tmp_path / "shared.blend"
-    source = bpy.data.objects.new("Shared", None)
-    bpy.data.libraries.write(str(library), {source})
-    bpy.data.objects.remove(source)
-    with bpy.data.libraries.load(str(library), link=True) as (_, linked):
-        linked.objects = ["Shared"]
-    shared = bpy.data.objects["Shared", str(library)]
-    override = shared.override_create()
-    assert isinstance(override, bpy.types.Object)
-    scene.collection.objects.link(override)
+def test_an_edit_over_three_scenes_keeps_five_changes_and_names_a_lost_path(addon: Addon, scene: bpy.types.Scene) -> None:
+    """Forty settings change in one edit, the engine and file format among them. Five are changed again and a view layer is removed before the edit comes off."""
+    item = bpy.data.objects.new("Shared", None)
+    scene.collection.objects.link(item)
 
     second, third = bpy.data.scenes.new("Second"), bpy.data.scenes.new("Third")
     layer = second.view_layers.new("Gone")
@@ -256,19 +338,19 @@ def test_undo_over_three_scenes_and_an_override_keeps_five_edits_and_names_a_los
     }
     lost = f'view_layers["{layer.name}"].samples'
     placed: dict[str, Value] = {"location": (1.0, 2.0, 3.0), "hide_render": True, "empty_display_size": 2.0}
-    owners = ((scene, values), (second, {**values, lost: 8}), (third, values), (override, placed))
+    owners = ((scene, values), (second, {**values, lost: 8}), (third, values), (item, placed))
     assert sum(len(members) for _, members in owners) == 40
 
     def held(owner: bpy.types.ID, members: Mapping[str, Value], /) -> dict[str, object]:
-        return {path: tuple(value) if isinstance(value := owner.path_resolve(path), Vector) else value for path in members if path != lost}
+        return {path: value.to_tuple() if isinstance(value := owner.path_resolve(path), Vector) else value for path in members if path != lost}
 
     before = tuple(starmap(held, owners))
     edit = RevertibleEdit.of(addon.manifest.id, "look")
     settled(edit.apply(scene, ((owner, Snapshot.of(type(owner), members)) for owner, members in owners)))
     assert tuple(starmap(held, owners)) == tuple({path: value for path, value in members.items() if path != lost} for _, members in owners)
 
-    scene.render.resolution_x, scene.frame_end, second.render.fps, third.view_settings.exposure, override.location = 640, 120, 25, 0.25, (9.0, 9.0, 9.0)
-    later = {f"{scene!r}.render.resolution_x": 640, f"{scene!r}.frame_end": 120, f"{second!r}.render.fps": 25, f"{third!r}.view_settings.exposure": 0.25, f"{override!r}.location": (9.0, 9.0, 9.0)}
+    scene.render.resolution_x, scene.frame_end, second.render.fps, third.view_settings.exposure, item.location = 640, 120, 25, 0.25, (9.0, 9.0, 9.0)
+    later = {f"{scene!r}.render.resolution_x": 640, f"{scene!r}.frame_end": 120, f"{second!r}.render.fps": 25, f"{third!r}.view_settings.exposure": 0.25, f"{item!r}.location": (9.0, 9.0, 9.0)}
     second.view_layers.remove(layer)
 
     report = settled(edit.revert(scene))

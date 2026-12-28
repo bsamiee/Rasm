@@ -6,7 +6,7 @@ from types import MappingProxyType
 from typing import Final, Self
 
 import bpy
-from expression import Error, Ok, Some
+from expression import Error, Ok
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -146,7 +146,7 @@ def file_format_owner(node: bpy.types.CompositorNodeOutputFile, item: bpy.types.
 
 def _current(_addon: Addon, context: bpy.types.Context) -> Outcome[Snapshot]:
     """Reads the image settings of the context scene, with those of the encoder while it writes a movie."""
-    return context_member(context, bpy.types.Scene).bind(lambda scene: Snapshot.capture(scene, Some((IMAGE, MOVIE) if scene.render.is_movie_format else (IMAGE,))))
+    return context_member(context, bpy.types.Scene).bind(lambda scene: Snapshot.capture(scene, (IMAGE, MOVIE) if scene.render.is_movie_format else (IMAGE,)))
 
 
 def _applied(_addon: Addon, context: bpy.types.Context, stored: Snapshot) -> Outcome[OperatorResult]:

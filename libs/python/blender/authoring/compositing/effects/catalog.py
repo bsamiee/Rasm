@@ -14,7 +14,7 @@ from typing_extensions import TypeForm
 
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, FromFile, Mix
 from rasm.compositing.effects.entries import add_group, Pinned, PlacedEffect, StackEnd, tagged, Toward
-from rasm.compositing.effects.scene_settings import hold_cameras, hold_settings
+from rasm.compositing.effects.scene_settings import hold_settings
 from rasm.compositing.operations.blending import Blend
 from rasm.datablocks.animation.curves import copy_animation
 from rasm.datablocks.errors import BlenderReason
@@ -307,12 +307,8 @@ class SceneEffects(msgspec.Struct, frozen=True, dict=True):
 
     def settle(self, *, scope: ExitStack | None = None) -> Outcome[bool]:
         """Brings the settings effects hold on the scene and on the cameras to what the ones in use need."""
-        scenes = {scene: tuple(effect.holds for effect in self.catalog.used(scene, self.namespace)) for scene in bpy.data.scenes if scene.is_editable}
-        with ExitStack() as rollback:
-            held = hold_settings(self.scene, self.namespace, scenes.get(self.scene, ()), scope=rollback).bind(
-                lambda changed: hold_cameras(self.namespace, scenes, scope=rollback).map(lambda moved: changed or moved)
-            )
-            return commit(held, rollback, scope)
+        used = self.catalog.used(self.scene, self.namespace) if self.scene.is_editable else ()
+        return hold_settings(self.scene, self.namespace, (effect.holds for effect in used), scope=scope)
 
     def refresh(self, evaluated: bpy.types.Scene | None = None, /) -> Outcome[bool]:
         """Writes the hidden inputs of every effect, from an evaluated copy of the scene when one is given, answering whether one changed."""

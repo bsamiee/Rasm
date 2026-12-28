@@ -34,7 +34,6 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.recovery import RevertibleEdit
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier
-from rasm.records.trees import Changed
 from rasm.render.sets.commands import (
     Converting,
     propagated,
@@ -117,14 +116,12 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
         """One sync command per category, keyed by its category and confirmed with its change counts."""
 
         def message(category: Category, call: Call) -> Outcome[str]:
-            def transfers(members: Members) -> Outcome[tuple[tuple[Changed[Value, str, str], ...], ...]]:
+            def transfers(members: Members) -> Outcome[tuple[Mapping[str, Value], ...]]:
                 owners = MemberScope(members=members, owner_type=category.root, unlocked=True).owners(call.context)
                 return combined(members.captured(category, call.context), owners).bind(partial(members.transfers, category))
 
-            def counted(rows: tuple[tuple[Changed[Value, str, str], ...], ...]) -> str:
-                changed = tuple(filter(bool, rows))
-                settings = sum(map(len, (edit.after for edits in changed for edit in edits)))
-                return f"Writes {settings} {category.title} settings across {len(changed)} render sets"
+            def counted(rows: tuple[Mapping[str, Value], ...]) -> str:
+                return f"Writes {sum(map(len, rows))} {category.title} settings across {sum(map(bool, rows))} render sets"
 
             return self.bound(call.addon).bind(transfers).map(counted)
 

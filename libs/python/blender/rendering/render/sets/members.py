@@ -23,7 +23,6 @@ from rasm.datablocks.snapshots.recovery import RevertibleEdit
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import label
-from rasm.records.trees import Changed
 from rasm.render.view_layers.selection import layer_of
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -168,12 +167,13 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
                 case _, None:
                     return Error(Fault.of(Reason.ABSENT, "bpy.context", member="view_layer"))
 
-        return self.source(context).bind(origin).bind(lambda source: Snapshot.capture(source, Some(self.categories[category])))
+        return self.source(context).bind(origin).bind(lambda source: Snapshot.capture(source, self.categories[category]))
 
-    def transfers(self, category: Category, source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[tuple[tuple[Changed[Value, str, str], ...], ...]]:
-        """Computes the source edits needed by each target in input order."""
-        selection = Some(self.categories[category])
-        return accumulated(Snapshot.capture(target, selection).map(lambda held: held.tree.updates_from(source.tree)) for target in targets)
+    def transfers(self, category: Category, source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[tuple[Mapping[str, Value], ...]]:
+        """Returns the source values each target holds otherwise, by data path in input order."""
+        return accumulated(
+            Snapshot.capture(target, self.categories[category]).map(lambda held: {path: value for path, value in source.values.items() if held.values.get(path, value) != value}) for target in targets
+        )
 
     def applied(self, source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[WriteReport]:
         """Writes source settings to each target and retains prior values for restoration."""

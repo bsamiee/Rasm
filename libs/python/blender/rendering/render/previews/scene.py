@@ -62,7 +62,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         samples = option.of_optional(ENGINE_SAMPLES.get(scene.render.engine))
         render = scene.render
         captured = accumulated(Descriptor.resolve(bpy.types.Scene, final.partition(".")[0], bpy.types.Property) for final, _preview in samples.to_list()).bind(
-            lambda owners: Snapshot.capture(scene, Some(owners)) if owners else Ok(Snapshot.of(bpy.types.Scene, {}))
+            lambda owners: Snapshot.capture(scene, owners) if owners else Ok(Snapshot.of(bpy.types.Scene, {}))
         )
         previewed = accumulated(
             Descriptor.resolve(bpy.types.Scene, preview, bpy.types.Property).bind(

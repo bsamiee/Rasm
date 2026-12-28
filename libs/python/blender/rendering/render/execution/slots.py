@@ -210,7 +210,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return commit(combined(outcome, bound.restored(scene)).map(lambda *_: Finished()), rollback)
 
         def checked(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[Finished]:
-            return bound.recovery.pending(scene).bind(lambda held: Error(Fault.of(BlenderReason.TAKEN, scene, member=bound.recovery.receipts.name)) if held else scene_render(scene, layer))
+            return bound.recovery.pending(scene).bind(lambda held: Error(Fault.of(BlenderReason.TAKEN, scene, member=bound.recovery.name)) if held else scene_render(scene, layer))
 
         def selected(scene: bpy.types.Scene) -> Outcome[Finished]:
             def run_in(layer: bpy.types.ViewLayer) -> Outcome[Finished]:

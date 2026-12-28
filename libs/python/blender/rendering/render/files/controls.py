@@ -6,7 +6,7 @@ import functools
 from typing import Annotated, ClassVar, Final
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option
 from expression.collections import Block
 import msgspec
 import numpy
@@ -164,7 +164,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
         """Returns pass presets over layer flags and routing, applied to every used layer."""
         flags = PassFlags.of()
         families = flags.families
-        selection = Some(tuple(flag for _, flag in flags.every))
+        selection = tuple(flag for _, flag in flags.every)
         eevee = frozenset().union(
             *(slots[LightSlot.DIRECT] | slots[LightSlot.COLOR] for family, slots in families.items() if family is not Family.VOLUME),
             families[Family.VOLUME][LightSlot.DIRECT] & frozenset(flag for owner, flag in flags.every if owner is bpy.types.ViewLayerEEVEE),
@@ -189,7 +189,7 @@ class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
             return combined(Snapshot.capture(layer, selection), Snapshot.capture(self.routing.struct(layer))).map(lambda layer_flags, routing: PassPreset(flags=layer_flags, routing=routing))
 
         def same(current: PassPreset, value: PassPreset) -> bool:
-            return not current.flags.tree.updates_from(value.flags.tree) and not current.routing.tree.updates_from(value.routing.tree)
+            return all(held.values.get(path, setting) == setting for held, wanted in ((current.flags, value.flags), (current.routing, value.routing)) for path, setting in wanted.values.items())
 
         def applied(_addon: Addon, value: PassPreset, layer: bpy.types.ViewLayer) -> Outcome[object]:
             return combined(value.flags.apply(layer).outcome, value.routing.apply(self.routing.struct(layer)).outcome).outcome

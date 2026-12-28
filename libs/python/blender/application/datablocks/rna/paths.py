@@ -1,5 +1,6 @@
 """Blender data path text: its steps, and paths built from an owner and a member."""
 
+from collections.abc import Iterable
 from functools import lru_cache, partial
 import re
 from typing import Final
@@ -52,7 +53,7 @@ def split(path: str, /) -> Option[tuple[str, str, tuple[int, ...]]]:
     coordinates = tuple(step for step in held[at + 1 :] if isinstance(step, int))
     match held[at] if at >= 0 else None:
         case str(identifier):
-            return Some((path.removesuffix(indexed(identifier, coordinates)).removesuffix("."), identifier, coordinates))
+            return Some((path.removesuffix(element(identifier, coordinates)).removesuffix("."), identifier, coordinates))
         case _:
             return NOTHING
 
@@ -65,7 +66,7 @@ def joined(owner: str, path: str, /) -> str:
     return f"{owner}.{path}" if owner and path and not path.startswith("[") else f"{owner}{path}"
 
 
-def indexed(identifier: str, coordinates: tuple[int, ...], /) -> str:
+def element(identifier: str, coordinates: tuple[int, ...], /) -> str:
     """Returns the path of an array element, or of the whole property without coordinates."""
     return f"{identifier}{''.join(f'[{coordinate}]' for coordinate in coordinates)}"
 
@@ -73,6 +74,21 @@ def indexed(identifier: str, coordinates: tuple[int, ...], /) -> str:
 def item(key: str | int, /) -> str:
     """Returns the path of a collection item from its collection."""
     return f"[{key}]" if isinstance(key, int) else f'["{bpy.utils.escape_identifier(key)}"]'
+
+
+@lru_cache(maxsize=4096)
+def custom_key(path: str, /) -> Option[tuple[str, str]]:
+    """Splits the path of a custom property into the path of its owner and its key, Nothing for a path that ends otherwise."""
+    match steps(path).default_value(())[-1:]:
+        case ((str(key),),):
+            return Some((path[: [found.start() for found in TOKEN.finditer(path)][-1]], key))
+        case _:
+            return NOTHING
+
+
+def item_paths(path: str, paths: Iterable[str], /) -> tuple[str, ...]:
+    """Returns the path of each item of a collection that paths reach through, in the order they first do."""
+    return tuple(dict.fromkeys(f"{path}{found[0]}" for held in paths if held.startswith(f"{path}[") for found in (TOKEN.match(held, len(path)),) if found is not None))
 
 
 def prefixes(path: str, /) -> tuple[str, ...]:

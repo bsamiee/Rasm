@@ -83,8 +83,8 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Captures scene and view layer category settings and owned entries."""
         layers = members.selected(bpy.types.ViewLayer)
         return combined(
-            Snapshot.capture(scene, Some(members.selected(bpy.types.Scene))),
-            accumulated(Snapshot.capture(layer, Some(layers)).map(lambda snapshot: (layer.name, snapshot)) for layer in scene.view_layers) if layers else Ok(()),
+            Snapshot.capture(scene, members.selected(bpy.types.Scene)),
+            accumulated(Snapshot.capture(layer, layers).map(lambda snapshot: (layer.name, snapshot)) for layer in scene.view_layers) if layers else Ok(()),
             SceneEffects(scene, self.catalog, members.addon.manifest.id).read(),
         ).map(lambda capture, layer_captures, effects: EffectSetup(settings=CategorySettings(scene=capture, layers=dict(layer_captures)), effects=effects))
 
