@@ -32,6 +32,7 @@ constexpr constant float cellulose_index = 1.53F;
 constexpr constant float vessel_element = 0.0005F;
 constexpr constant float tapered = 5.0F / 6.0F;
 constexpr constant float mean_sunk = 4.0F * M_1_PI_F / 3.0F;
+constexpr constant float light_spread = 2.5F;
 constexpr constant float end_absorption = 2.0F;
 constexpr constant float2 wood_hardness(0.08F, 0.35F);
 constexpr constant float pith_solid = 0.12F;
@@ -203,7 +204,13 @@ typedef struct SUBJECT(pattern) material_fibers {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness along a cut fiber") USUAL(0.25F, 0.6F);
     float diffuse_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the diffuse light of a cut fiber") USUAL(0.2F, 0.8F);
     float slope PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Root mean square slope across the walls of cut fibers, which stretches a highlight") USUAL(0.05F, 0.6F);
-    float light_depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth light reaches into cut wood and returns from, over which a ray fades as it dives under the face") USUAL(0.0F, 0.0003F);
+    float light_depth PARAMETER(parameter_unit_meter,
+        0.0F,
+        0.01F,
+        "Depth light reaches into cut wood and returns from, over which a ray fades as it dives under the face. It wanders sideways 2.5 times as far, so walls of narrower pores cast no light and "
+        "shade") USUAL(0.0F, 0.0003F);
+    float straying PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Root mean square slope at which rays stray from their radii as the stem grows, which ends a fleck on a face cut along them")
+        USUAL(0.0F, 0.05F);
     float luster PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "Share of the light wood returns that the mean wood flashes back in a band across its fibers, which turns with them and stays under a clear film")
         USUAL(0.2F, 0.5F);
@@ -362,6 +369,11 @@ struct Lumen_sample {
     [[gnu::always_inline]] friend auto operator+(const Lumen_sample a, const Lumen_sample b) -> Lumen_sample { return {a.share + b.share, a.depth + b.depth}; }
 
     auto crossed(const Lumen_sample later) const -> Lumen_sample { return {share + later.share * (1.0F - share), depth * (1.0F - later.share) + later.depth}; }
+
+    MEANING("The same opening shaded as far as light keeps to its walls, which it soaks through in wood where they stand closer than its reach") auto shaded(const float width, const float reach) const
+        -> Lumen_sample {
+        return {share, depth.mapped(depth.value, width * width / (width * width + 4.0F * reach * reach + FLT_MIN))};
+    }
 };
 
 struct Latewood_band {
@@ -1000,14 +1012,20 @@ static inline auto kept_to(const float sapwood, const float ripe) -> float { ret
 
     const auto met = [&](const Dual<3> axis) { return metal::dot(normal, safe_normalize(axis.slope)); };
     const float2 facing(met(point.across), met(point.through));
-    const Dual<2> swerve = bundle * (0.25F * wood.earlywood_vessels.diameter);
+    const auto strayed = [&] {
+        constexpr float apart = 0.015F;
+        return undulation(straight.location(), float3(apart), branch(body, 20U)) * (fibers.straying * apart * metal::rsqrt(gradient_steepness));
+    };
+    const Dual<2> swerve = bundle * (0.25F * wood.earlywood_vessels.diameter) + (fibers.straying > 0.0F ? strayed() : Dual<2>());
     const Grain_point bent{straight.growth, straight.along, straight.across - swerve * outward[2], straight.through + swerve * outward[1]};
     const Dual<2> core = wood.pith_width > 0.0F ? shape_coverage(length(straight.across, straight.through) - 0.5F * wood.pith_width * metal::sqrt(point.size)) : Dual<2>();
     const float2 seat = straight.section();
     const float sight = fibers.light_depth * safe_div(wedge(seat, facing), metal::length(seat));
     const Lumen_sample ray = rays_cut(wood.broad_rays, bent, branch(body, 13U), sight) + rays_cut(wood.fine_rays, bent, branch(body, 14U), sight);
     const Dual<2> radiating = saturate(ray.share) * (1.0F - point.knot) * (1.0F - core);
-    const Lumen_sample vessels = sample_vessel_relief(wood, wound, year, facing, fibers.length, branch(body, 12U));
+    const material_vessels opening = wood.latewood_vessels.diameter > 0.0F && year.closed.value > 0.5F ? wood.latewood_vessels : wood.earlywood_vessels;
+    const float reach = light_spread * fibers.light_depth;
+    const Lumen_sample vessels = sample_vessel_relief(wood, wound, year, facing, fibers.length, branch(body, 12U)).shaded(opening.diameter, reach);
 
     // --- [HOLES]
 
@@ -1029,7 +1047,7 @@ static inline auto kept_to(const float sapwood, const float ripe) -> float { ret
     };
     const bool shaken = defects.shakes.count > 0U && defects.shakes.reach * defects.shakes.width > 0.0F;
     const Lumen_sample split = shaken ? defects.shakes.opened(wound, point.size, branch(body, 17U)) : Lumen_sample{};
-    const Lumen_sample tunnel = defects.borers.diameter * defects.borers.spacing > 0.0F ? bored() : Lumen_sample{};
+    const Lumen_sample tunnel = defects.borers.diameter * defects.borers.spacing > 0.0F ? bored().shaded(defects.borers.diameter, reach) : Lumen_sample{};
     const Dual<2> parted = saturate(split.share);
     const Dual<2> eaten = saturate(tunnel.share) * (1.0F - parted);
     const Dual<2> sound = (1.0F - parted - eaten) * (1.0F - core);
@@ -1066,7 +1084,6 @@ static inline auto kept_to(const float sapwood, const float ripe) -> float { ret
     // --- [SURFACE]
 
     const float3 axis = safe_normalize(metal::mix(heading, outward, radiating.value));
-    const material_vessels opening = wood.latewood_vessels.diameter > 0.0F && year.closed.value > 0.5F ? wood.latewood_vessels : wood.earlywood_vessels;
     const float slant = metal::saturate(metal::length(facing));
     const float sunk = safe_div(vessels.depth.value, vessels.share.value * opening.diameter, mean_sunk);
     const float mouth = lumen_mouth(slant, safe_div(opening.cell(), opening.diameter), sunk);

@@ -153,7 +153,7 @@ struct Culm_node {
     const Dual<2> depth = (radius - reach) / wall;
     const auto standing = [&](const float beyond) { return 1.0F - thinning * saturate(depth - beyond / wall); };
     const auto bundled = [&] { return strands.seen(frayed, normal.yz, fibers.length, branch(stalk, 4U), standing(0.0F), [&](const float beyond) { return standing(beyond).value; }); };
-    const Lumen_sample cut = strands.crowding * strands.diameter > 0.0F ? bundled() : Lumen_sample{};
+    const Lumen_sample cut = strands.crowding * strands.diameter > 0.0F ? bundled().shaded(strands.diameter, light_spread * fibers.light_depth) : Lumen_sample{};
     const float inside = float(depth.value > 0.0F && depth.value < 1.0F);
     const Dual<2> share = saturate(cut.share) * inside;
 

@@ -611,6 +611,7 @@
             "diffuse_roughness": 0.4,
             "slope": 0.3,
             "light_depth": 8e-5,
+            "straying": 0.02,
             "luster": 0.4,
             "unlikeness": 0.45,
             "variety": 0.25,
@@ -623,11 +624,19 @@
     },
     "material_log_grain": {
         "straight": { "waves": { "amplitude": 0.0008, "wavelength": 0.1, "hinge": 0.08, "persistence": 0.08, "bearing": 1.5708, "octaves": 1 }, "fibers": "clean" },
-        "curly": { "waves": { "amplitude": 0.0011, "wavelength": 0.013, "hinge": 0.05, "persistence": 0.12, "bearing": 1.5708, "roughness": 0.35, "octaves": 2 }, "fibers": "clean" },
-        "quilted": { "waves": { "amplitude": 0.0042, "wavelength": 0.045, "hinge": 0.03, "persistence": 0.05, "bearing": 1.5708, "cuspation": 0.3, "roughness": 0.4, "octaves": 2 }, "fibers": "clean", "direction": 1.4 },
-        "fiddleback": { "waves": { "amplitude": 0.0008, "wavelength": 0.009, "hinge": 0.09, "persistence": 0.2, "bearing": 1.5708, "roughness": 0.2, "octaves": 2 }, "fibers": "clean" },
-        "broken_stripe": { "waves": { "amplitude": 0.0012, "wavelength": 0.018, "hinge": 0.07, "persistence": 0.1, "bearing": 1.2, "roughness": 0.35, "octaves": 2 }, "fibers": "clean", "breaking": 1.0 },
-        "bees_wing": { "waves": { "amplitude": 0.0009, "wavelength": 0.011, "hinge": 0.016, "persistence": 0.04, "bearing": 1.5708, "roughness": 0.4, "octaves": 2 }, "fibers": "clean", "breaking": 0.7 },
+        "curly": {
+            "source": "Crests 9 mm apart: mean of 8.97 mm in sycamore maple with fiddleback figure, between 7 and 20 in Wedel 1964 as Trees 40:49 2026 cites it. The noise rises and falls over 2.3 of its wavelengths. Height of a wave, 0.5 mm, estimated",
+            "waves": { "amplitude": 0.0006, "wavelength": 0.004, "hinge": 0.05, "persistence": 0.12, "bearing": 1.5708, "roughness": 0.35, "octaves": 2 },
+            "fibers": "clean"
+        },
+        "quilted": { "source": "Pillows of about 40 by 30 mm, estimated", "waves": { "amplitude": 0.002, "wavelength": 0.018, "hinge": 0.013, "persistence": 0.05, "bearing": 1.5708, "cuspation": 0.3, "roughness": 0.4, "octaves": 2 }, "fibers": "clean", "direction": 1.4 },
+        "fiddleback": {
+            "source": "Crests 5.5 mm apart as in the best violin maple, 4 to 6.4 mm on old violins: Forests 14(2) 197 2023. Height of a wave estimated",
+            "waves": { "amplitude": 0.0004, "wavelength": 0.0024, "hinge": 0.09, "persistence": 0.2, "bearing": 1.5708, "roughness": 0.2, "octaves": 2 },
+            "fibers": "clean"
+        },
+        "broken_stripe": { "waves": { "amplitude": 0.0009, "wavelength": 0.008, "hinge": 0.07, "persistence": 0.1, "bearing": 1.2, "roughness": 0.35, "octaves": 2 }, "fibers": "clean", "breaking": 1.0 },
+        "bees_wing": { "waves": { "amplitude": 0.0006, "wavelength": 0.0045, "hinge": 0.007, "persistence": 0.04, "bearing": 1.5708, "roughness": 0.4, "octaves": 2 }, "fibers": "clean", "breaking": 0.7 },
         "pommele": { "waves": { "amplitude": 0.0008, "wavelength": 0.1, "hinge": 0.08, "persistence": 0.08, "bearing": 1.5708, "octaves": 1 }, "buds": { "spacing": 0.026, "share": 0.85, "size": 0.021, "depth": 0.0022, "spread": 0.5, "cluster": 0.2, "clustering": 0.5, "stretch": 2.4 }, "fibers": "clean" },
         "blister": {
             "source": "Domes of 6 to 13 mm on Hough, The American Woods, sugar maple with blister figure, scan of NC State University Libraries",

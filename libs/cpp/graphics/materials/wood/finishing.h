@@ -12,6 +12,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/weathering/fronts.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/filtered.h"
@@ -135,9 +136,16 @@ struct Weathered_wood {
     const float clean = metal::sin(clean_angle);
     const float lifting = metal::smoothstep(clean, 2.0F * clean + FLT_EPSILON, metal::dot(dive, float3(bearing(heading), 0.0F))) * metal::saturate(1.0F - metal::length_squared(dive));
     const float lifted = tears.active() ? lifting : 0.0F;
-    const auto torn = [&] { return with<&material_strands::seed>(tears, branch(field, tears.seed)).sampled(straight_guide(face, heading, held.period)); };
-    const Strand_sample tear = lifted > 0.0F ? torn() : Strand_sample{};
-    const Lumen_sample split{tear.area() * lifted, tear.height * -lifted};
+    constexpr float fraying = 0.12F;
+    constexpr float splintered = 0.3F;
+    const auto torn = [&]() -> Lumen_sample {
+        const Strand_guide straight = straight_guide(face, heading, held.period);
+        const Dual<2> fibers = rough(straight.location(), float3(tears.length, 0.5F * tears.width, 0.5F * tears.width), brownian, branch(field, tears.seed + 1U));
+        const Strand_guide frayed = with<&Strand_guide::along>(straight, straight.along + fibers * (fraying * tears.length));
+        const Strand_sample tear = with<&material_strands::seed>(tears, branch(field, tears.seed)).sampled(frayed);
+        return {tear.area() * lifted, tear.height * max(1.0F + fibers * splintered, 0.0F) * -lifted};
+    };
+    const Lumen_sample split = lifted > 0.0F ? torn() : Lumen_sample{};
     return {wood, cut.marked(cut.height - wood.softness() * proud - split.depth, 0.0F, 0.0F, proud - lifted * tears.depth, tears.width), split};
 }
 
