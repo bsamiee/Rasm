@@ -3,8 +3,8 @@
 #ifdef __METAL_VERSION__
 
 #include "bezier.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/hash.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/random/hash.h"
 #include "paths.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

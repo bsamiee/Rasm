@@ -1,15 +1,15 @@
 #include <metal_stdlib>
 
 #include "atmosphere.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/grid.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/noise.h"
-#include "graphics/shading/projections.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/textures.h"
 #include "graphics/shading/stars.h"
-#include "graphics/shading/transport.h"
+#include "graphics/shading/light/transport.h"
 #include "graphics/shading/varying.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

@@ -21,8 +21,9 @@
 #include "rhino/values/callbacks.hpp"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
+#include "rhino/values/registrations.hpp"
+#include "rhino/values/threads.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "widgets.hpp"
 

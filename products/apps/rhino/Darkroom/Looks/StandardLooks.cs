@@ -1,6 +1,6 @@
-using Rasm.Imaging.Effects;
 using Rasm.Imaging.Effects.Atmosphere;
 using Rasm.Imaging.Effects.Optics;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;

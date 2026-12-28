@@ -3,7 +3,7 @@
 #include "graphics/effects/procedural.h"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/pixel_format.h"
-#include "graphics/shading/fields.h"
+#include "graphics/shading/fields/signed_distance.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

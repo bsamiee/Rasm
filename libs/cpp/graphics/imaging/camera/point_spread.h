@@ -3,11 +3,11 @@
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/spectra.h"
+#include "graphics/shading/color/spectra.h"
 #include "lens.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/hash.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/numerics/bessel.h"
 #include "graphics/shading/random/sequences.h"
 #endif

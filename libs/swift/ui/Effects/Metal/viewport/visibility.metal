@@ -1,6 +1,6 @@
 #include "graphics/effects/viewport_operations.h"
 #include "graphics/imaging/analysis/pyramids.h"
-#include "graphics/shading/optics.h"
+#include "graphics/shading/light/optics.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/visibility.h"
 

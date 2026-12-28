@@ -25,9 +25,9 @@ public abstract record GeometryEdit<T> : IOperation<T, Shapes<T>> where T : Geom
 
     internal virtual IO<Step<T>> Prepared(Conditions conditions) => IO.lift(() => Stepped(conditions));
 
-    public virtual IO<Shapes<T>> Run(Conditions conditions, T subject) => new Recipe<T>(this).Run(conditions, subject);
+    public virtual IO<Shapes<T>> Run(Conditions conditions, T subject) => new EditSequence<T>(this).Run(conditions, subject);
 
-    public virtual IO<Shapes<T>> Run(Conditions conditions, Seq<T> subjects) => new Recipe<T>(this).Run(conditions, subjects);
+    public virtual IO<Shapes<T>> Run(Conditions conditions, Seq<T> subjects) => new EditSequence<T>(this).Run(conditions, subjects);
 
     private protected Step<T> Modified(Func<T, T?> change, Seq<GeometryBase> guides = default, [CallerLineNumber] int line = 0)
         => new(staged => Calls.OnGeometry(guides, Calls.Of(() => change(staged), nameof(Stepped), line))
@@ -41,7 +41,7 @@ public abstract record GeometryEdit<T> : IOperation<T, Shapes<T>> where T : Geom
         })).Bracket());
 }
 
-public sealed record Recipe<T>(params Seq<GeometryEdit<T>> Steps) : IOperation<T, Shapes<T>> where T : GeometryBase {
+public sealed record EditSequence<T>(params Seq<GeometryEdit<T>> Steps) : IOperation<T, Shapes<T>> where T : GeometryBase {
     internal static EditStage<T> Stage { get; } = EditStage.Geometry<T>() with { Unchanged = ReferenceEquals };
 
     public IO<Shapes<T>> Run(Conditions conditions, T subject)

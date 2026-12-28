@@ -2,11 +2,11 @@
 
 #include "parameter.h"
 #include "primitives.h"
-#include "scatter.h"
+#include "graphics/shading/fields/scatter.h"
 #ifdef __METAL_VERSION__
-#include "gradient_noise.h"
-#include "hash.h"
-#include "sampling.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/random/hash.h"
+#include "textures.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -3,10 +3,10 @@
 #include "parameter.h"
 #include "primitives.h"
 #ifdef __METAL_VERSION__
-#include "color.h"
+#include "graphics/shading/color/spaces.h"
 #include "geometry.h"
 #include "graphics/shading/random/sequences.h"
-#include "sampling.h"
+#include "textures.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

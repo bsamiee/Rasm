@@ -11,7 +11,7 @@
 #include <semaphore>
 #include <thread>
 
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 #include "transients.hpp"
 
 #pragma clang assume_nonnull begin

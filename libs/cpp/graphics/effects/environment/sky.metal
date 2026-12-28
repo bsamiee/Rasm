@@ -1,5 +1,5 @@
 #include "graphics/shading/aperture.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 #include "sky.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

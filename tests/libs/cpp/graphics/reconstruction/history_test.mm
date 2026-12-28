@@ -4,8 +4,10 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <array>
-#include <cstdint>
+#include <cmath>
+#include <functional>
 #include <limits>
 #include <vector>
 
@@ -28,22 +30,37 @@ constexpr metal_accumulation unlimited{
     .clip = std::numeric_limits<float>::infinity(),
     .certainty = std::numeric_limits<float>::infinity(),
     .separation = 0.1F,
-    .turn = 0.5F
+    .turn = 0.5F,
+    .exposure = 1
 };
 
 struct Frame {
-    std::array<float, 4> color;
-    float depth;
+    std::function<std::array<float, 4>(NSUInteger, NSUInteger)> color;
+    std::function<float(NSUInteger)> depth{[](NSUInteger) static { return 2.0F; }};
+    float exposure{1};
+
+    static auto even(std::array<float, 4> color, float depth = 2) -> Frame {
+        return {.color = [=](NSUInteger, NSUInteger) { return color; }, .depth = [=](NSUInteger) { return depth; }};
+    }
 };
 
-auto accumulated(const Image& image, metal_accumulation settings, const std::vector<Frame>& frames) -> std::vector<std::array<float, 4>> {
-    const auto blank = [&](MTLPixelFormat format) { return checked(image.gpu.texture(MTLSizeMake(side, side, 1), format, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite)); };
-    const auto motion = image.solid({0, 0, 1, 0}, side, side);
+struct History {
+    std::array<id<MTLTexture>, 3> held;
     std::vector<Step> steps{};
-    auto held = std::array{image.solid({}, side, side), image.solid({}, side, side), blank(MTLPixelFormatRG32Uint)};
+};
+
+auto blank(const Image& image, MTLPixelFormat format) -> id<MTLTexture> {
+    return checked(image.gpu.texture(MTLSizeMake(side, side, 1), format, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite));
+}
+
+auto gathered(const Image& image, metal_accumulation settings, const std::vector<Frame>& frames) -> History {
+    const auto motion = image.solid({0, 0, 1, 0}, side, side);
+    const auto normal = image.solid({0, 0, 1, 0}, side, side);
+    History history{.held = {image.solid({}, side, side), image.solid({}, side, side), blank(image, MTLPixelFormatRG32Uint)}};
     std::ranges::for_each(frames, [&](const Frame& frame) {
-        const auto next = std::array{blank(MTLPixelFormatRGBA32Float), blank(MTLPixelFormatRGBA32Float), blank(MTLPixelFormatRG32Uint)};
-        steps.emplace_back(test::metal::Dispatch{
+        const auto next = std::array{blank(image, MTLPixelFormatRGBA32Float), blank(image, MTLPixelFormatRGBA32Float), blank(image, MTLPixelFormatRG32Uint)};
+        settings.exposure = frame.exposure;
+        history.steps.emplace_back(test::metal::Dispatch{
             .entry = "history_accumulate",
             .grid = MTLSizeMake(side, side, 1),
             .buffers = {{.index = 0, .buffer = image.uniform(History_parameters{.accumulation = settings, .depth = {.scale = 1, .empty = std::numeric_limits<float>::infinity()}})}},
@@ -51,18 +68,41 @@ auto accumulated(const Image& image, metal_accumulation settings, const std::vec
                 {.index = 0, .texture = next[0]},
                 {.index = 1, .texture = next[1]},
                 {.index = 2, .texture = next[2]},
-                {.index = 3, .texture = image.solid(frame.color, side, side)},
+                {.index = 3, .texture = image.plane(side, side, frame.color)},
                 {.index = 4, .texture = motion},
-                {.index = 5, .texture = image.solid({frame.depth, 0, 0, 1}, side, side)},
-                {.index = 6, .texture = image.solid({0, 0, 1, 0}, side, side)},
-                {.index = 7, .texture = held[0]},
-                {.index = 8, .texture = held[1]},
-                {.index = 9, .texture = held[2]}
+                {.index = 5, .texture = image.plane(side, side, [&](NSUInteger x, NSUInteger) { return std::array<float, 4>{frame.depth(x), 0, 0, 1}; })},
+                {.index = 6, .texture = normal},
+                {.index = 7, .texture = history.held[0]},
+                {.index = 8, .texture = history.held[1]},
+                {.index = 9, .texture = history.held[2]}
             }
         });
-        held = next;
+        history.held = next;
     });
-    return image.read(held[0], steps);
+    return history;
+}
+
+auto accumulated(const Image& image, metal_accumulation settings, const std::vector<Frame>& frames) -> std::vector<std::array<float, 4>> {
+    const auto history = gathered(image, settings, frames);
+    return image.read(history.held[0], history.steps);
+}
+
+auto filtered(const Image& image, float settled, const std::vector<Frame>& frames) -> std::vector<std::array<float, 4>> {
+    auto [held, steps] = gathered(image, unlimited, frames);
+    const auto shown = blank(image, MTLPixelFormatRGBA32Float);
+    steps.emplace_back(test::metal::Dispatch{
+        .entry = "history_filter",
+        .grid = MTLSizeMake(side, side, 1),
+        .buffers = {{.index = 0, .buffer = image.uniform(History_filter{.accumulation = unlimited, .settled = settled, .stride = 1})}},
+        .textures = {
+            {.index = 0, .texture = shown},
+            {.index = 1, .texture = blank(image, MTLPixelFormatRGBA32Float)},
+            {.index = 2, .texture = held[0]},
+            {.index = 3, .texture = held[1]},
+            {.index = 4, .texture = held[2]}
+        }
+    });
+    return image.read(shown, steps);
 }
 
 }
@@ -71,9 +111,7 @@ auto accumulated(const Image& image, metal_accumulation settings, const std::vec
 
 TEST_CASE("Accumulation without a half life is the mean of every frame", "[gpu][reconstruction]") {
     with_image(side, side, [](const Image& image) static {
-        const std::vector<Frame> frames{
-            {.color = {0, 1, 0.5F, 1}, .depth = 2}, {.color = {1, 0, 0.5F, 1}, .depth = 2}, {.color = {0.5F, 0.5F, 0, 1}, .depth = 2}, {.color = {0.5F, 1, 1, 1}, .depth = 2}
-        };
+        const std::vector<Frame> frames{Frame::even({0, 1, 0.5F, 1}), Frame::even({1, 0, 0.5F, 1}), Frame::even({0.5F, 0.5F, 0, 1}), Frame::even({0.5F, 1, 1, 1})};
         image.each_pixel(accumulated(image, unlimited, frames), [](NSUInteger x, NSUInteger y, const auto& texel) static {
             CAPTURE(x, y);
             CHECK_THAT(texel[0], Catch::Matchers::WithinAbs(0.5, 1e-4));
@@ -90,8 +128,8 @@ TEST_CASE("A frame loses half its weight in one half life at any frame rate", "[
         auto settings = unlimited;
         settings.interval = 1.0F / static_cast<float>(rate);
         settings.half_life = 1;
-        std::vector<Frame> frames(12UZ * rate, Frame{.color = {1, 1, 1, 1}, .depth = 2});
-        frames.insert(frames.end(), rate, Frame{.color = {0, 0, 0, 1}, .depth = 2});
+        std::vector<Frame> frames(12UZ * rate, Frame::even({1, 1, 1, 1}));
+        frames.insert(frames.end(), rate, Frame::even({0, 0, 0, 1}));
         const auto actual = accumulated(image, settings, frames);
         CHECK_THAT(actual.front()[0], Catch::Matchers::WithinAbs(0.5, 2e-3));
     });
@@ -99,11 +137,54 @@ TEST_CASE("A frame loses half its weight in one half life at any frame rate", "[
 
 TEST_CASE("A surface that comes into view starts from its own light", "[gpu][reconstruction]") {
     with_image(side, side, [](const Image& image) static {
-        std::vector<Frame> frames(20UZ, Frame{.color = {1, 1, 1, 1}, .depth = 2});
-        frames.push_back({.color = {0.25F, 0.5F, 0.75F, 1}, .depth = 5});
+        std::vector<Frame> frames(20UZ, Frame::even({1, 1, 1, 1}));
+        frames.push_back(Frame::even({0.25F, 0.5F, 0.75F, 1}, 5));
         const auto actual = accumulated(image, unlimited, frames);
         CHECK_THAT(actual.front()[0], Catch::Matchers::WithinAbs(0.25, 1e-5));
         CHECK_THAT(actual.front()[2], Catch::Matchers::WithinAbs(0.75, 1e-5));
+    });
+}
+
+TEST_CASE("A steady point of light keeps its brightness in a bounded history", "[gpu][reconstruction]") {
+    with_image(side, side, [](const Image& image) static {
+        auto settings = unlimited;
+        settings.clip = 1.25F;
+        const Frame lit{.color = [](NSUInteger x, NSUInteger y) static { return x == 4U && y == 4U ? std::array<float, 4>{4, 4, 4, 1} : std::array<float, 4>{0.1F, 0.1F, 0.1F, 1}; }};
+        const auto actual = accumulated(image, settings, std::vector(8UZ, lit));
+        CHECK_THAT(actual[4U * side + 4U][0], Catch::Matchers::WithinAbs(4, 1e-4));
+        CHECK_THAT(actual[4U * side + 5U][0], Catch::Matchers::WithinAbs(0.1, 1e-4));
+    });
+}
+
+TEST_CASE("History follows a change of exposure", "[gpu][reconstruction]") {
+    with_image(side, side, [](const Image& image) static {
+        auto brighter = Frame::even({4, 4, 4, 1});
+        brighter.exposure = 2;
+        const auto actual = accumulated(image, unlimited, {Frame::even({0, 0, 0, 1}), Frame::even({2, 2, 2, 1}), Frame::even({0, 0, 0, 1}), Frame::even({2, 2, 2, 1}), brighter});
+        CHECK_THAT(actual.front()[0], Catch::Matchers::WithinAbs(2.4, 1e-4));
+    });
+}
+
+TEST_CASE("A pixel with short history borrows light from its own surface alone", "[gpu][reconstruction]") {
+    constexpr float settled = 32;
+    const auto count = GENERATE(1UZ, 40UZ);
+    CAPTURE(count);
+    with_image(side, side, [count](const Image& image) {
+        const auto checker = [](NSUInteger x, NSUInteger y) static { return (x + y) % 2U == 0U ? 0.5F : 1.5F; };
+        const Frame noisy{
+            .color =
+                [&](NSUInteger x, NSUInteger y) {
+                    const auto light = x < side / 2U ? checker(x, y) : 10.0F;
+                    return std::array<float, 4>{light, light, light, 1};
+                },
+            .depth = [](NSUInteger x) static { return x < side / 2U ? 2.0F : 5.0F; }
+        };
+        image.each_pixel(filtered(image, settled, std::vector(count, noisy)), [&](NSUInteger x, NSUInteger y, const auto& texel) {
+            const bool inside = x > 0U && y > 0U && y + 1U < side;
+            const auto expected = x >= side / 2U ? 10.0F : count > 1UZ ? checker(x, y) : 1.0F;
+            CAPTURE(x, y);
+            CHECK((!inside || std::abs(texel[0] - expected) < 1e-4F));
+        });
     });
 }
 

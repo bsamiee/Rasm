@@ -1,6 +1,6 @@
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 #include "guided.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

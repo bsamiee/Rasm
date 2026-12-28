@@ -1,7 +1,7 @@
 #include "fire.h"
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/spectra.h"
+#include "graphics/shading/color/spectra.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

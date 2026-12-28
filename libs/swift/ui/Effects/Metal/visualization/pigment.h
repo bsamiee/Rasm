@@ -3,7 +3,7 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/visualization.h"
-#include "graphics/shading/noise.h"
+#include "graphics/shading/fields/noise.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

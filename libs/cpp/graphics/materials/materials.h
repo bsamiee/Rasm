@@ -11,7 +11,7 @@
 #include "graphics/pacing/pace.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 #include "program.h"
 #include "stage.h"
 #include "texel.h"

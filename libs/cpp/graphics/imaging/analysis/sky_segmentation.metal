@@ -1,12 +1,12 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/blend.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
-#include "graphics/shading/perceptual.h"
+#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 #include "sky_segmentation.h"
 
 namespace {

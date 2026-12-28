@@ -1,4 +1,3 @@
-using Darkroom.Interface.Views;
 using Darkroom.Looks;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;

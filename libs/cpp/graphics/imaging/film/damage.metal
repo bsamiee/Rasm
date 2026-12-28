@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
 #include "damage.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

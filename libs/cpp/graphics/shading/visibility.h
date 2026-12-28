@@ -6,8 +6,8 @@
 #include "filter.h"
 #include "geometry.h"
 #include "graphics/shading/random/sequences.h"
-#include "projections.h"
-#include "transport.h"
+#include "camera.h"
+#include "graphics/shading/light/transport.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

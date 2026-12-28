@@ -10,10 +10,10 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/structure/solids.h"
-#include "graphics/shading/filtered_fields.h"
-#include "graphics/shading/pigment.h"
-#include "graphics/shading/strewing.h"
-#include "graphics/shading/substances.h"
+#include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/surfaces/substances.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

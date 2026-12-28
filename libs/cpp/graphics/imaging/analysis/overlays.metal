@@ -1,7 +1,7 @@
-#include "graphics/shading/blend.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/lines.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/lines.h"
 #include "overlays.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

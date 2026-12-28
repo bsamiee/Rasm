@@ -33,7 +33,7 @@ The [surface record](../../libs/cpp/graphics/materials/texel.h) names the proper
 
 ## [02]-[MEASURED_OPTICS]
 
-Keep the source with each optical value. The [color samples](../../libs/cpp/graphics/shading/measured_colors.h) give linear Rec.709 means and deviations. A lone sample gives no estimate of population spread. The [optical records](../../libs/cpp/graphics/shading/substances.h) distinguish measurements, fits and assumptions even within one pigment.
+Keep the source with each optical value. The [color samples](../../libs/cpp/graphics/shading/surfaces/measured_colors.h) give linear Rec.709 means and deviations. A lone sample gives no estimate of population spread. The [optical records](../../libs/cpp/graphics/shading/surfaces/substances.h) distinguish measurements, fits and assumptions even within one pigment.
 
 | [INDEX] | [QUANTITY]            | [EXAMPLES]                                                                                                                         |
 | :-----: | :-------------------- | :--------------------------------------------------------------------------------------------------------------------------------- |

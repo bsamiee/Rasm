@@ -2,7 +2,7 @@
 
 #include "primitives.h"
 #ifdef __METAL_VERSION__
-#include "sampling.h"
+#include "textures.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

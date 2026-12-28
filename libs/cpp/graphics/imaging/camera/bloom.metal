@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
 #include "bloom.h"
-#include "graphics/shading/color.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/filter.h"
-#include "graphics/shading/grid.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/textures.h"
 #include "lens.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

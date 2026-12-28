@@ -4,8 +4,8 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/geometry.h"
-#include "graphics/shading/projections.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/textures.h"
 #include "viewport.h"
 
 namespace viewport {

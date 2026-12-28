@@ -18,12 +18,10 @@
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
         <PackageReference Include="MathNet.Numerics" />
-        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
         <PackageReference Include="Microsoft.Extensions.Telemetry.Abstractions" /> <!-- Supplies the logging generator that replaces the default one removed by its transitive build targets -->
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NodaTime" />
-        <PackageReference Include="RhinoCommon" />
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="SuperLinq" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
@@ -45,9 +43,5 @@
         <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Telemetry/Rasm.Telemetry.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
-    </ItemGroup>
-
-    <ItemGroup Label="Platforms">
-        <SupportedPlatform Remove="Linux;Windows" />
     </ItemGroup>
 </Project>

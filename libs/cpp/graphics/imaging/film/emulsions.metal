@@ -1,11 +1,11 @@
 #include <metal_stdlib>
 
 #include "emulsions.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
-#include "graphics/shading/optics.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/light/optics.h"
+#include "graphics/shading/textures.h"
 #include "stocks.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

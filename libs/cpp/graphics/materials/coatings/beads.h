@@ -5,7 +5,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/weathering/handling.h"
-#include "graphics/shading/strewing.h"
+#include "graphics/shading/fields/boolean_model.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

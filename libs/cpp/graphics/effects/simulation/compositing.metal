@@ -1,7 +1,7 @@
 #include "compositing.h"
 #include "graphics/effects/environment/fire.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/kernel.h"
 #include "particles.h"
 
 namespace {

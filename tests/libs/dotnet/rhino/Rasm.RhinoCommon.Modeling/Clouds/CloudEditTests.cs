@@ -39,7 +39,7 @@ public sealed class CloudEditTests {
         first.Add(Point3d.Origin, Vector3d.YAxis, Color.Green, 12d);
         second.Add(shared, -Vector3d.XAxis, Color.Blue, 21d);
         second.Add(new Point3d(8, 0, 0), Vector3d.ZAxis, Color.White, 22d);
-        Recipe<PointCloud> edit = new(new CloudEdit.Merge(second), new CloudEdit.Remove([3, 0, 3]));
+        EditSequence<PointCloud> edit = new(new CloudEdit.Merge(second), new CloudEdit.Remove([3, 0, 3]));
         using PointCloud kept = await RhinoHost.RunAsync(edit.Single(ModelGrid.Model, first));
         Assert.Collection(kept,
             static item => Assert.Equal((Point3d.Origin, Vector3d.YAxis, Color.Green.ToArgb(), 12d),
@@ -55,7 +55,7 @@ public sealed class CloudEditTests {
         using PointCloud cloud = new();
         cloud.Add(Point3d.Origin, Vector3d.XAxis);
         cloud.Add(new Point3d(2, 1, 4), Vector3d.YAxis);
-        Recipe<PointCloud> edit = new(new CloudEdit.Remove([1]), new CloudEdit.Subsample(-1));
+        EditSequence<PointCloud> edit = new(new CloudEdit.Remove([1]), new CloudEdit.Subsample(-1));
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(edit.Run(ModelGrid.Model, cloud), RhinoReason.OutOfRange);
         Assert.Equal(Some(1), fault.Index);
         Assert.Equal([Vector3d.XAxis, Vector3d.YAxis], cloud.Select(static item => item.Normal));

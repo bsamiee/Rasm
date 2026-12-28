@@ -1,8 +1,8 @@
 #include "graphics/shading/aperture.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/grid.h"
-#include "graphics/shading/sampling.h"
-#include "graphics/shading/scatter.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/textures.h"
+#include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/varying.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

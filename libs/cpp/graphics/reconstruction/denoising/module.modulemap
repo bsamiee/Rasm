@@ -1,1 +1,6 @@
-module Denoising { header "denoiser.h" export * }
+module Denoising {
+    umbrella "."
+    exclude header "interface_digest.h"
+    exclude header "status.hpp"
+    export *
+}

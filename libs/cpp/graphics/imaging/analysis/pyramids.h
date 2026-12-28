@@ -5,8 +5,8 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/pixel_format.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/textures.h"
 #endif
 
 enum {

@@ -1,8 +1,8 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/lights.h"
-#include "graphics/shading/surface_layers.h"
+#include "graphics/shading/light/sources.h"
+#include "graphics/shading/surfaces/layers.h"
 #include "texel.h"
 
 namespace shading {

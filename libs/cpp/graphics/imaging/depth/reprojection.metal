@@ -1,9 +1,9 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
-#include "graphics/shading/sampling.h"
-#include "graphics/shading/surface_layers.h"
+#include "graphics/shading/textures.h"
+#include "graphics/shading/surfaces/layers.h"
 #include "graphics/shading/visibility.h"
 #include "reprojection.h"
 

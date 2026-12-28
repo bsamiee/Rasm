@@ -1,7 +1,6 @@
 module VectorLayout {
     use ShadingLayout
-    header "contours.h"
-    header "paints.h"
-    header "paths.h"
+    umbrella "."
+    exclude header "pictures/picture.h"
     export *
 }

@@ -114,12 +114,24 @@ public struct AccumulatedView: Sendable {
         let vectors = motion.map { [.rg8Snorm, .rg16Snorm, .rg16Float, .rg32Float].contains($0.pixelFormat) } ?? false
         return EffectLibrary.pass(depth.pixelFormat.isDepth ? "history_accumulate_depth" : "history_accumulate", textures: textures, buffers: [.value(record)], constants: [0: .bool(vectors)])
     }
+
+    public func filtered(through intermediate: Self, into target: Self, rounds: Int = 4, settledAfter samples: Float = 32, settings: metal_accumulation) throws(RenderingError) -> [Pass] {
+        try color.requireExtent(of: [intermediate.color, target.color])
+        try RenderingError.require(rounds > 0 && rounds < Int32.bitWidth && samples > 0, .parameters)
+        let written = (1...rounds).map { round in (rounds - round).isMultiple(of: 2) ? target : intermediate }
+        return zip([self] + written, written).enumerated().map { round, views in
+            let record = History_filter(accumulation: settings, settled: samples, stride: 1 << round)
+            return EffectLibrary.pass("history_filter", textures: [views.1.color, views.1.state, views.0.color, views.0.state, surface], buffers: [.value(record)])
+        }
+    }
 }
 
 extension metal_accumulation {
-    public static let resting = Self(interval: 1, half_life: .infinity, response: 1, clip: .infinity, certainty: .infinity, separation: 0.01, turn: 0.5)
+    public static let resting = Self(interval: 1, half_life: .infinity, response: 1, clip: .infinity, certainty: .infinity, separation: 0.01, turn: 0.5, exposure: 1)
 
-    fileprivate func with(halfLife: Float) -> Self { Self(interval: interval, half_life: halfLife, response: response, clip: clip, certainty: certainty, separation: separation, turn: turn) }
+    fileprivate func with(halfLife: Float) -> Self {
+        Self(interval: interval, half_life: halfLife, response: response, clip: clip, certainty: certainty, separation: separation, turn: turn, exposure: exposure)
+    }
 }
 
 extension TemporalUpscaler {

@@ -1,11 +1,11 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/analysis/structure_tensor.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/gradient_noise.h"
-#include "graphics/shading/grid.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/textures.h"
 #include "graphics/shading/varying.h"
 #include "kuwahara.h"
 #include "region_mask.h"
