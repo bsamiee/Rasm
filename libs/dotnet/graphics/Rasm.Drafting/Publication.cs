@@ -53,6 +53,7 @@ public sealed record Publication(StandardsBody Body, string Designation, string 
         Successor = new Publication(StandardsBody.Iso, "ISO 128-3:2022", "Views, sections and cuts"),
     };
     public static readonly Publication As1100Part301 = new(StandardsBody.StandardsAustralia, "AS 1100.301-1985", "Architectural drawing");
+    public static readonly Publication Iso11091 = new(StandardsBody.Iso, "ISO 11091:1994", "Construction drawings, landscape drawing practice");
 
     // --- [LETTERING_AND_DIMENSIONS]
 

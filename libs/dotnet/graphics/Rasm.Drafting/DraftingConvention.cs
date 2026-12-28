@@ -24,6 +24,7 @@ public sealed record DraftingConvention {
     public Seq<TitleField> TitleFields { get; init; } = TitleField.Iso7200.All;
     public Option<SizeTable<TitleBlockForm>> TitleBlocks { get; init; }
     public Seq<SectionMaterial> Materials { get; init; }
+    public Seq<PlantSymbol> Plants { get; init; }
 
     public bool IsMetric => Series == SheetSeries.IsoA;
     public Seq<SheetSize> Sizes => SheetSize.In(Series);
@@ -36,7 +37,7 @@ public sealed record DraftingConvention {
         Name = "ISO", Series = SheetSeries.IsoA, Frame = SheetFrame.Iso5457,
         Lines = new(LineGroup.Group050, (UnitsNet.Length.FromMillimeters(420), LineGroup.Group070)),
         Lettering = Lettering.As1100, Dimensions = DimensionRule.Iso129, Scales = ScaleSeries.Iso5455, Revisions = RevisionScheme.Iso7200, LayerNames = NamingStandard.Iso13567,
-        TitleBlocks = Some<SizeTable<TitleBlockForm>>(TitleBlockForm.Iso7200Compact),
+        TitleBlocks = Some<SizeTable<TitleBlockForm>>(TitleBlockForm.Iso7200Compact), Plants = [PlantSymbol.Iso11091, PlantSymbol.Iso11091Shrub],
     };
     public static readonly DraftingConvention BsEn = Iso with {
         Name = "BS EN",
@@ -58,5 +59,6 @@ public sealed record DraftingConvention {
         Name = "US National CAD Standard", Series = SheetSeries.Architectural, Frame = SheetFrame.Ncs, Lines = LineGroup.Ncs, Lettering = Lettering.Ncs,
         Dimensions = DimensionRule.Ncs, Scales = ScaleSeries.Architectural.Combine(ScaleSeries.Engineering), Revisions = RevisionScheme.Numbers,
         SheetNames = NamingStandard.Uds, LayerNames = NamingStandard.Ncs, Materials = toSeq<SectionMaterial>(SectionMaterial.Ncs.Items).Strict(),
+        Plants = [PlantSymbol.NcsDeciduous, PlantSymbol.NcsGeneric],
     };
 }
