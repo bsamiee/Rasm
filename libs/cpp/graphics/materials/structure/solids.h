@@ -237,27 +237,23 @@ inline auto material_zoning::dispersed(const Surface_state& held, const material
             const auto drawn = lay_axes(direction, stretch);
             const float rate = metal::length(drawn * inward);
             const float above = shallowest * body;
-            const float middle = 0.5F * (shallowest + deepest) * body;
-            const Packed packed = bodies.met(drawn * held.stock.shifted(inward * above), {.settings = {.recess = rate * (deepest * body - above)}});
-            const Aggregate_sample front = packed.front;
-            const float fines = packed.fines.value;
-            const float below = above - front.crown.value / rate;
-            const auto stones = [&] {
-                const float3 color(matter.solved().color);
-                return Embedded_body{}.behind(color, front.share.value, below).clouded(color, fines, middle);
-            };
-            const auto bubbles = [&] {
-                const float3 white(1.0F);
-                const Gas_wall wall{host.medium.index(), metal::mix(1.0F, bodies.shape.flatness, bodies.alignment) / rate};
-                const auto met = [&] {
-                    const Dual<2> rim = max(1.0F + front.edge * (2.0F / front.breadth), 0.0F);
-                    const float chord = wall.steepness * front.breadth * metal::sqrt(metal::max(1.0F - rim.value * rim.value, 0.0F));
-                    return Embedded_body{}.clouded(white, wall.turned(rim) * front.visible.value, below, front.share.value * chord);
+            const bool solid = matter.stated();
+            const float3 color = solid ? float3(matter.solved().color) : float3(1.0F);
+            const Gas_wall wall{host.medium.index(), metal::mix(1.0F, bodies.shape.flatness, bodies.alignment) / rate};
+            const auto crossed = [&](const Embedded_body& seen, const Dual<2> edge, const float breadth, const float top, const float visible, const float share) {
+                const float below = above + top / rate;
+                const auto stone = [&] { return below * seen.light.a < seen.depth ? Embedded_body{}.behind(color, share, below).over(seen, 1.0F) : seen.behind(color, share, below); };
+                const auto bubble = [&] {
+                    const Dual<2> rim = max(1.0F + edge * (2.0F / breadth), 0.0F);
+                    const float chord = wall.steepness * breadth * metal::sqrt(metal::max(1.0F - rim.value * rim.value, 0.0F));
+                    return seen.clouded(color, wall.turned(rim) * visible, below, share * chord);
                 };
-                const Embedded_body seen = front.breadth < INFINITY ? met() : Embedded_body{};
-                return fines > 0.0F ? seen.clouded(white, 1.0F - metal::powr(1.0F - fines, wall.turned()), middle) : seen;
+                const auto cloud = [&] { return seen.clouded(color, solid ? share : 1.0F - metal::powr(1.0F - share, wall.turned()), below); };
+                return share <= 0.0F ? seen : breadth <= 0.0F ? cloud() : solid ? stone() : bubble();
             };
-            return (matter.stated() ? stones() : bubbles()).seen_in(held, material_solid_constituent_inclusion);
+            const Surface_location start = drawn * held.stock.shifted(inward * above);
+            const Embedded_body seen = bodies.met<true>(start, {.settings = {.recess = rate * (deepest * body - above)}}, Even_content{}, 1.0F, crossed);
+            return seen.seen_in(held, material_solid_constituent_inclusion);
         };
         return bodies.volume * bodies.grading.coarsest() * body > 0.0F && deepest > shallowest ? suspended() : held;
     });
@@ -273,14 +269,63 @@ inline auto material_zoning::dispersed(const Surface_state& held, const material
             const auto patched = [&] {
                 return with<&Surface_wall::roughness, &Surface_wall::depth, &Surface_wall::share>(wall,
                     roughness,
-                    metal::min(wall.depth, depth) * metal::saturate(1.0F - fraying * (0.5F + stepped(0U) / farthest_deviation)),
+                    wall.from + (metal::min(wall.depth, depth) - wall.from) * metal::saturate(1.0F - fraying * (0.5F + stepped(0U) / farthest_deviation)),
                     wall.share * metal::saturate(air * (1.0F + contrast * stepped(1U))));
             };
             return metal::isfinite(away.value) ? patched() : wall;
         };
         const Surface_wall wall = healed(found.nearest);
         const Fractured face = with<&Fractured::nearest, &Fractured::shape>(found, wall, with<&Surface_piece::wall>(found.shape, healed(found.shape.wall)));
-        return held.with<&Surface_state::stock, &Surface_state::pieces>(found.stock, parted_by(cracks, held.pieces, face, depth).cracked(wall));
+        const Surface_pieces separated = parted_by(cracks, held.pieces, face, depth).cracked(wall);
+        const auto& set = cracks.network;
+        const auto buried = [&]() __attribute__((always_inline)) {
+            const Fracture_frame block = Fracture_frame::of(cracks, held, depth);
+            return fold(Steps<material_fracture_sheets>(set.sheets), separated, [&](const uint generation, const Surface_pieces& seen) __attribute__((always_inline)) {
+                const Fracture_sheets laid = Fracture_sheets::of(block, set, generation);
+                const auto& frame = laid.frame;
+                const float3 inward = frame.rate * -held.stock.normal();
+                const float3 end = frame.at + depth * inward;
+                const float first = metal::ceil(metal::min(frame.at.x, end.x) / laid.size.x - 0.5F - laid.bound);
+                const float last = metal::floor(metal::max(frame.at.x, end.x) / laid.size.x - 0.5F + laid.bound);
+                const float2 stride = inward.yz;
+                const float visible = frequency_clamp(frame.blur / laid.size.x);
+                const auto column = [&](const uint index, const Surface_pieces& before) __attribute__((always_inline)) {
+                    const int layer = int(first) + int(index);
+                    const float2 shift = unit_draws(int4(frame.homed(layer), 0, 0, Fracture_sheets::shift), laid.seed).xy;
+                    const float2 start = frame.at.yz / laid.size.yz + shift;
+                    const float2 finish = end.yz / laid.size.yz + shift;
+                    const int2 low = int2(metal::floor(metal::min(start, finish)));
+                    const uint2 count = uint2(int2(metal::floor(metal::max(start, finish))) - low + 1);
+                    const auto cell = [&](const uint entry, const Surface_pieces& prior) __attribute__((always_inline)) {
+                        const float2 center = float2(low + int2(uint2(entry % count.x, entry / count.x))) + 0.5F;
+                        const float2 place = (center - shift) * laid.size.yz;
+                        const auto sheet = laid.at(set, layer, place);
+                        const auto disc = [&]() __attribute__((always_inline)) {
+                            const float2 scale(sheet.inverse(), sheet.shallow);
+                            const float2 offset = (sheet.run + (frame.at.yz - place)) * scale - float2(sheet.flaw / sheet.run_out, 0.0F);
+                            const float2 travel = inward.yz * scale;
+                            const auto [crossing, span] = quadratic_roots(float3(metal::length_squared(travel), metal::dot(offset, travel), metal::length_squared(offset) - 1.0F));
+                            const float until = metal::min(span.y, depth);
+                            const auto lodged = [&]() __attribute__((always_inline)) {
+                                const float middle = 0.5F * (span.x + until);
+                                const auto here = sheet.course(sheet.run + (frame.at.yz - place) + middle * inward.yz);
+                                const float offside = frame.at.x + middle * inward.x - here.center;
+                                const auto near = frame.approached(Fracture_frame::Route::straight(offside), offside, float3(1.0F, -here.climb, -sheet.dip), {});
+                                const Surface_wall met = near.wall.standing(held.stock).raised(middle);
+                                const Surface_wall inside =
+                                    healed(with<&Surface_wall::from, &Surface_wall::depth, &Surface_wall::share>(met, span.x, until, sheet.open.value * visible * metal::saturate(here.closing)));
+                                return inside.depth > inside.from ? prior.cracked(inside) : prior;
+                            };
+                            return crossing > 0.0F && span.x > 0.0F && until > span.x ? lodged() : prior;
+                        };
+                        return sheet.open.value * sheet.run_out > 0.0F ? disc() : prior;
+                    };
+                    return fold(Steps<64U>(count.x * count.y), before, cell);
+                };
+                return visible > 0.0F && metal::length_squared(stride) > 0.0F ? fold(Steps<32U>(last - first + 1.0F), seen, column) : seen;
+            });
+        };
+        return held.with<&Surface_state::stock, &Surface_state::pieces>(found.stock, set.sized() && set.sheets > 0U && set.size().z * air > 0.0F ? buried() : separated);
     });
 }
 

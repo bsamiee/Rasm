@@ -334,8 +334,9 @@ typedef struct SUBJECT(pattern) material_packing {
         }
     }
 
-    template <typename Rich = Even_content, typename... Around>
-    auto met(const Surface_location at, const Particle_exposure& wash, const Rich rich = {}, const float richest = 1.0F, const Around... around) const -> Packed;
+    template <bool Clear = false, typename Rich = Even_content, typename... Around>
+    auto met(const Surface_location at, const Particle_exposure& wash, const Rich rich = {}, const float richest = 1.0F, const Around... around) const
+        -> metal::conditional_t<Clear, Embedded_body, Packed>;
 
     [[gnu::always_inline]] auto pores(const Surface_location at) const -> Packed { return met(at, {.settings = {.cut = grading.coarsest(), .hold = 1.0F}}); }
 
@@ -1010,9 +1011,10 @@ template <typename State, typename Rich, typename Sight, typename Step>
 
 // --- [EXPOSURE]
 
-template <typename Rich, typename... Around>
-[[gnu::always_inline]] inline auto material_packing::met(const Surface_location at, const Particle_exposure& wash, const Rich rich, const float richest, const Around... around) const -> Packed {
-    return by_reference([&]() __attribute__((always_inline)) -> Packed {
+template <bool Clear, typename Rich, typename... Around>
+[[gnu::always_inline]] inline auto material_packing::met(const Surface_location at, const Particle_exposure& wash, const Rich rich, const float richest, const Around... around) const
+    -> metal::conditional_t<Clear, Embedded_body, Packed> {
+    return by_reference([&]() __attribute__((always_inline)) -> metal::conditional_t<Clear, Embedded_body, Packed> {
         struct Hit {
             Site site;
             float distance = INFINITY;
@@ -1239,7 +1241,7 @@ template <typename Rich, typename... Around>
         const metal::float2x3 pixels = reciprocal_steps(at);
         const auto middle = [&](const Dual<2>& field, const float3 center) { return field.value + metal::dot(field.slope, center * pixels); };
         const auto setting = [&](const Site site) __attribute__((always_inline)) -> Particle_exposure {
-            if constexpr (sizeof...(Around) > 0U) {
+            if constexpr (!Clear && sizeof...(Around) > 0U) {
                 const Surface_location beside = at.shifted(site.center - normal * metal::dot(site.center, normal));
                 return (..., around(beside.widened(metal::max(safe_div(2.0F * site.breadth, at.footprint()), 1.0F))));
             } else {
@@ -1294,6 +1296,24 @@ template <typename Rich, typename... Around>
         };
 
         // --- [SEARCH]
+
+        const auto through = [&](const Grade& grains, const float beside, const auto& initial, const auto sight, const auto visit) __attribute__((always_inline)) {
+            const float sunk = sinking(grains.sizes);
+            const Window window{grains, normal, base, lattice_at(cut.point, 1.0F / grains.pitch), cut, removed.value - metal::max(sunk, 0.0F), metal::max(-sunk, 0.0F), beside, exposure.proud};
+            const auto selected = [&](const Surface_location there) {
+                const auto limited = [&] {
+                    const float rate = metal::clamp(sorting.mean(there.point.xy, metal::float2x2(grains.sizes.coarse)), -1.0F, 1.0F);
+                    return enrichment(rate, 0.0F) * metal::exp(rate * grains.sizes.halvings);
+                };
+                return rich(there) * ((sorted ? limited() : 1.0F) / richest);
+            };
+            return window.through(bed, initial, selected, sight, visit);
+        };
+        const auto stocked = [&](const Grade& grains) {
+            const float least = each_grade(0.0F, [&](const Grade& other, const float sum) { return sum + other.sizes.share * metal::exp(-metal::abs(other.sizes.halvings - grains.sizes.halvings)); });
+            const float spacing = metal::powr(least, 1.0F / 3.0F);
+            return with<&Grade::occupancy, &Grade::pitch, &Grade::strayed>(grains, grains.occupancy * least, grains.pitch * spacing, grains.strayed * spacing);
+        };
 
         const auto graded = [&](const Grade& grains, const float visibility, const Contacts& previous) __attribute__((always_inline)) {
             struct Pair {
@@ -1351,16 +1371,7 @@ template <typename Rich, typename... Around>
             };
             const auto ranked = [&](const Pair& so, const Site site, const Shape& form) __attribute__((always_inline)) { return summit(site, form) < -sight(so) ? so : intersected(so, site, form); };
             const auto searched = [&]() __attribute__((always_inline)) {
-                const float sunk = sinking(grains.sizes);
-                const Window window{grains, normal, base, lattice_at(cut.point, 1.0F / grains.pitch), cut, removed.value - metal::max(sunk, 0.0F), metal::max(-sunk, 0.0F), beside, exposure.proud};
-                const auto selected = [&](const Surface_location there) {
-                    const auto limited = [&] {
-                        const float rate = metal::clamp(sorting.mean(there.point.xy, metal::float2x2(grains.sizes.coarse)), -1.0F, 1.0F);
-                        return enrichment(rate, 0.0F) * metal::exp(rate * grains.sizes.halvings);
-                    };
-                    return rich(there) * ((sorted ? limited() : 1.0F) / richest);
-                };
-                const Pair made = window.through(bed, Pair{}, selected, sight, ranked);
+                const Pair made = through(grains, beside, Pair{}, sight, ranked);
                 const Seen candidate{made.first, made.runner_up, held.first, support};
                 const Seen adjacent{made.runner_up, made.first, held.first, support};
                 return made.first.order >= cutoff            ? previous
@@ -1373,16 +1384,11 @@ template <typename Rich, typename... Around>
         };
         const auto sought = [&](const Grade& grains, const Contacts& pair) __attribute__((always_inline)) {
             const float visibility = resolved(grains).value;
-            const auto stocked = [&] {
-                const float least =
-                    each_grade(0.0F, [&](const Grade& other, const float sum) { return sum + other.sizes.share * metal::exp(-metal::abs(other.sizes.halvings - grains.sizes.halvings)); });
-                const float spacing = metal::powr(least, 1.0F / 3.0F);
-                return with<&Grade::occupancy, &Grade::pitch, &Grade::strayed>(grains, grains.occupancy * least, grains.pitch * spacing, grains.strayed * spacing);
-            };
-            return visibility > 0.0F ? graded(sorted ? stocked() : grains, visibility, pair) : pair;
+            return visibility > 0.0F ? graded(sorted ? stocked(grains) : grains, visibility, pair) : pair;
         };
+        const Dual<2> fines = veiled ? saturate(density * differenced(revealed.area / available)) : Dual<2>();
         const auto open = [&](const Contacts& pair) { return pair.front.first.order > (flat ? 0.0F : metal::min(0.0F, binder.value)); };
-        const Contacts contacts = removed.value > 0.0F || !flat ? each_grade(Contacts{}, sought, open) : Contacts{};
+        const Contacts contacts = !Clear && (removed.value > 0.0F || !flat) ? each_grade(Contacts{}, sought, open) : Contacts{};
         const Hit nearest_hit = contacts.front.first;
         const Hit next_hit = contacts.back.first;
         const bool crossing_faces = next_hit.order < metal::min(0.0F, nearest_hit.order + half_pixel.value) && (nearest_hit.top > 0.0F || next_hit.top > 0.0F);
@@ -1478,24 +1484,49 @@ template <typename Rich, typename... Around>
                 .prominence = crossing_faces ? raised() : Dual<2>()
             };
         };
-        const auto answered = [&](const Seen& seen) __attribute__((always_inline)) {
-            return seen.first.distance < INFINITY ? sampled(seen) : Drawn{.body = {.edge = FLT_MAX, .relief = binder + stand, .stock = location(wash.level)}};
-        };
-        const Drawn front = answered(contacts.front);
-        const Drawn behind = crossing_faces ? answered(contacts.back) : Drawn{};
-        const auto overlapped = [&]() __attribute__((always_inline)) {
-            const Dual<2> difference = behind.prominence - front.prominence;
-            const Dual<2> extent = min(half_pixel, front.prominence + behind.prominence);
-            return extent.value > 0.0F ? smoothstep(-1.0F, 1.0F, difference / extent) : Dual<2>(float(difference.value > 0.0F));
-        };
-        return {
-            front.body,
-            behind.body,
-            crossing_faces ? overlapped() : Dual<2>(),
-            veiled ? saturate(density * differenced(revealed.area / available)) : Dual<2>(),
-            with<&Packed::Fines::breadth>(revealed.fines, safe_div(revealed.area.x, revealed.narrow, INFINITY)),
-            safe_div(revealed.shade * deepest_shade * metal::sqrt(leaning), available.x)
-        };
+        if constexpr (Clear) {
+            const auto crossed = [&](const Grade& grains, const Embedded_body& before) {
+                const float visible = resolved(grains).value;
+                const auto visit = [&](const Embedded_body& so, const Site site, const Shape& form) __attribute__((always_inline)) {
+                    const Particle body = form.formed(site);
+                    const Level section = body.closest(normal, base, pixel.value);
+                    const auto intersected = [&]() __attribute__((always_inline)) {
+                        const float distance = section.distance();
+                        const float width = metal::length(cut.differential(section.slope)) / section.steepness();
+                        const float peak = -summit(site, form);
+                        const bool above = section.seat > peak && distance < 0.5F * width;
+                        const float inset = above ? Cover<float>::centroid(distance, width) * section.steepness() : 0.0F;
+                        const float top = above ? body.crossing(normal, peak, section.seat, inset) : section.seat;
+                        const Hit hit{site, distance, -top, section.seat, top, true, inset > 0.0F};
+                        const Aggregate_sample found = sampled(Seen{.first = hit}).body;
+                        return (..., around(so, found.edge, found.breadth, -found.crown.value, visible, found.share.value));
+                    };
+                    return section.distance() < pixel.value ? intersected() : so;
+                };
+                return visible > 0.0F ? through(sorted ? stocked(grains) : grains, pixel.value, before, [](const Embedded_body&) { return INFINITY; }, visit) : before;
+            };
+            const Embedded_body seen = each_grade(Embedded_body{}, crossed);
+            return (..., around(seen, Dual<2>(), 0.0F, 0.5F * base, 0.0F, fines.value));
+        } else {
+            const auto answered = [&](const Seen& seen) __attribute__((always_inline)) {
+                return seen.first.distance < INFINITY ? sampled(seen) : Drawn{.body = {.edge = FLT_MAX, .relief = binder + stand, .stock = location(wash.level)}};
+            };
+            const Drawn front = answered(contacts.front);
+            const Drawn behind = crossing_faces ? answered(contacts.back) : Drawn{};
+            const auto overlapped = [&]() __attribute__((always_inline)) {
+                const Dual<2> difference = behind.prominence - front.prominence;
+                const Dual<2> extent = min(half_pixel, front.prominence + behind.prominence);
+                return extent.value > 0.0F ? smoothstep(-1.0F, 1.0F, difference / extent) : Dual<2>(float(difference.value > 0.0F));
+            };
+            return {
+                front.body,
+                behind.body,
+                crossing_faces ? overlapped() : Dual<2>(),
+                fines,
+                with<&Packed::Fines::breadth>(revealed.fines, safe_div(revealed.area.x, revealed.narrow, INFINITY)),
+                safe_div(revealed.shade * deepest_shade * metal::sqrt(leaning), available.x)
+            };
+        }
     });
 }
 
