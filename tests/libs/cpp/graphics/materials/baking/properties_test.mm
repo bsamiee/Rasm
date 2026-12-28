@@ -113,24 +113,20 @@ auto specimens() {
         };
     };
     const auto varnish = @"checked_varnish";
-    const auto paint = @{@"coats" : @[ varnish, varnish, varnish ]};
+    const auto paint = @{@"primer" : varnish, @"color" : varnish, @"clear" : varnish};
     const auto birch = @{@"base" : @"lenticels_birch", @"share" : @0.2};
     const auto beech = @{@"base" : @"lenticels_beech", @"share" : @0.2};
     const auto cork = @{@"grit" : beech, @"sand" : birch};
     const auto grog = @{@"base" : @"grog", @"share" : @0.2};
     const auto pinholes = @{@"base" : @"pinholes", @"share" : @0.15, @"running" : @2};
     const auto body = @{@"grit" : grog, @"sand" : @"pebbles"};
+    const auto grit = @{@"grit" : @"pebbles"};
     const auto cooling = @{@"base" : @"layered_rust", @"climate" : @{@"temperature" : @268.15}};
     constexpr std::array fingertip{0.041F, 0.060F};
     return std::array {
         observe(@{@"stage" : @"material_fingerprints", @"base" : @"hand"}, 0x1p-13F, fingertip), observe(@{@"stage" : @"material_fingerprints", @"base" : @"hand"}, 0x1p-13F, fingertip, "cast_bronze"),
             observe(@{@"stage" : @"material_pattern_weld", @"base" : @"random"}, 0x1p-13F, fingertip, "cast_bronze"),
-            observe(
-                @{@"stage" : @"material_paint",
-                    @"coats" : @[ varnish ]},
-                0x1p-13F,
-                fingertip,
-                "cast_bronze"),
+            observe(@{@"stage" : @"material_coating", @"base" : varnish}, 0x1p-13F, fingertip, "cast_bronze"),
             observe(
                 @{@"stage" : @"material_painted_metal",
                     @"base" : @"peeling_steel",
@@ -151,14 +147,12 @@ auto specimens() {
             observe(@{@"stage" : @"material_embossing", @"base" : @"crocodile", @"creases" : @"crushed"}, 0x1p-11F, {}, "material_granules/sports_floor"),
             observe(@{@"stage" : @"material_acoustic_tile", @"base" : @"fissured", @"body" : body, @"pinholes" : pinholes}, 0x1p-12F, {0.15F, 0.15F}),
             observe(
-                @{@"stage" : @"material_ceramic_glazing",
+                @{@"stage" : @"material_glazed_tile",
                     @"base" : @"clear",
-                    @"glazes" : @[
-                        @{@"glaze" : @{@"base" : @"clear", @"pinholes" : @"fired_pores"}}
-                    ]},
+                    @"forming" : @{@"sand" : @{@"base" : @"grog", @"running" : @2.5}},
+                    @"glaze" : @{@"pinholes" : @"fired_pores"}},
                 0x1p-12F,
-                {0.03F, 0.03F},
-                "material_fired_clay/wall_tile"),
+                {0.03F, 0.03F}),
             observe(
                 @{@"stage" : @"material_pointing",
                     @"base" : @"sanded",
@@ -166,6 +160,11 @@ auto specimens() {
                 0x1p-12F,
                 {},
                 "material_units/wall_tile"),
+            observe(
+                @{@"stage" : @"material_rubble",
+                    @"base" : @"sandstone",
+                    @"pointing" : @{@"mortar" : grit}},
+                0x1p-12F),
             observe(
                 @{@"stage" : @"material_zoning",
                     @"base" : @"flowstone",
@@ -219,7 +218,7 @@ auto specimens() {
                 0x1p-10F,
                 {},
                 "material_poles/fence"),
-            observe(@{@"stage" : @"material_pointing", @"base" : @"floor_dirt", @"joint" : @"concave"}, 0x1p-13F, {}, "material_units/plank_floor+material_sawing/plain+material_log/oak")
+            observe(@{@"stage" : @"material_timber", @"base" : @"oak", @"profile" : @"concave"}, 0x1p-13F)
     };
 }
 
@@ -569,7 +568,6 @@ TEST_CASE("no command holds the screen, whatever the material, its size or its w
 TEST_CASE("a listing that differs from its shader library opens none", "[refusals][materials]") {
     const auto path = test::metal::companion_library();
     const id<MTLDevice> device = checked(test::metal::default_device());
-    const id<MTL4CommandQueue> queue = checked(test::metal::present([device newMTL4CommandQueue], test::metal::Compute_failure::queue, "Cannot create MTL4CommandQueue"));
     NSData* const beside = [NSData dataWithContentsOfFile:test::metal::ns_string(std::filesystem::path{path}.replace_extension("json").native())];
     REQUIRE(beside != nil);
     const auto opens = [&](std::string_view reason, material_status status, const auto& change) {
@@ -579,7 +577,7 @@ TEST_CASE("a listing that differs from its shader library opens none", "[refusal
         NSData* const stated = [NSJSONSerialization dataWithJSONObject:listing options:0U error:nil];
         const material_shaders shaders{.path = path.c_str(), .listing = static_cast<const char*>(stated.bytes), .listing_size = stated.length};
         material_library* made = nullptr;
-        const auto given = answer([&](const material_error** error) { return material_library_open(materials_interface_digest, (__bridge void*)queue, &shaders, 1U, nullptr, &made, error); });
+        const auto given = answer([&](const material_error** error) { return material_library_open(materials_interface_digest, (__bridge void*)device, &shaders, 1U, nullptr, &made, error); });
         const bool opened = made != nullptr;
         material_library_destroy(made);
         CAPTURE(reason, given.message);
@@ -829,12 +827,12 @@ TEST_CASE("every control stays physical to its limits and changes the picture", 
             REQUIRE_FALSE(tried.empty());
             const std::string_view name{stage.name};
             const bool panel = name == "material_panel" || name == "material_composite";
-            const bool joint = name == "material_pointing" || name == "material_bevel";
+            const bool joint = name == "material_pointing" || name == "material_bevel" || name == "material_stone_finish";
             const bool mill = name == "material_mail" || name == "material_profile" || name == "material_mesh";
             const std::string_view support = name == "material_zoning" || name == "material_inclusions" || name == "material_clefts" ? "material_solid/agate"
                                              : joint                                                                                 ? "material_units/wall_tile"
                                              : name == "material_frost_damage"                                                       ? "specimen_ground/soaked"
-                                             : name == "material_dressing"                                                           ? "material_units/ashlar+material_granite/rosa_porrino"
+                                             : name == "material_dressing"                                                           ? "material_concrete_form/steel"
                                              : name == "material_tension"                                                            ? "material_sheeting/stretch_wrap"
                                              : panel                                                                                 ? "material_sawing/panel_edge"
                                                                                                                                      : "";
