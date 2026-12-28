@@ -389,10 +389,13 @@ private:
             };
             return !result && (turn_ || outcome_.use_count() > 1) ? failed() : std::move(result);
         };
-        return exclusive(recording_, [&] {
+        const auto entered = [&] {
+            constexpr auto release = [](std::atomic_flag* flag) static { flag->clear(std::memory_order_release); };
+            const std::unique_ptr<std::atomic_flag, decltype(release)> held{&recording_, release};
             const bool owner = !turn_ || state_.owner == std::this_thread::get_id();
             return owner ? contained() : failure(Cause::invalid, "the open schedule belongs to another thread");
-        });
+        };
+        return recording_.test_and_set(std::memory_order_acquire) ? failure(Cause::invalid, "a schedule cannot be entered again while it records") : entered();
     }
 
     auto abandon() -> void {

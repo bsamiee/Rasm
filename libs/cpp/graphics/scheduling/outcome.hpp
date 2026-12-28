@@ -7,8 +7,6 @@
 #endif
 
 #include <algorithm>
-#include <array>
-#include <atomic>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -153,15 +151,6 @@ auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> tr
 }
 #endif
 
-template <typename Error, typename Status, std::size_t Count>
-    requires(Count > std::to_underlying(Cause::timed_out))
-auto answered(std::optional<const Error* _Nullable&> error, std::expected<void, Failure> outcome, const std::array<Status, Count>& statuses) noexcept -> Status {
-    const auto index = outcome ? 0U : std::to_underlying(outcome.error().cause);
-    const auto status = statuses[index < statuses.size() ? index : 1U];
-    std::ranges::for_each(error, [&](const Error* _Nullable& into) { into = outcome ? nullptr : new(std::nothrow) Error{.status = status, .message = std::exchange(outcome.error().message, {})}; });
-    return status;
-}
-
 // --- [OBJECTIVE_C]
 
 #ifdef __OBJC__
@@ -253,16 +242,6 @@ auto reported(void* _Nullable* _Nullable error, Operation operation) noexcept ->
     const auto outcome = contain(std::move(operation));
     std::ranges::for_each(data::outcomes::borrowed(error), [&](void* _Nullable& into) { into = outcome ? nullptr : (__bridge_retained void*)error_of(outcome.error()); });
     return outcome ? scheduling_status_done : static_cast<scheduling_status>(outcome.error().cause);
-}
-
-template <std::invocable Operation>
-auto exclusive(std::atomic_flag& active, Operation operation) -> std::invoke_result_t<Operation> {
-    const auto perform = [&] {
-        constexpr auto release = [](std::atomic_flag* flag) static { flag->clear(std::memory_order_release); };
-        const std::unique_ptr<std::atomic_flag, decltype(release)> held{&active, release};
-        return contain(std::move(operation));
-    };
-    return active.test_and_set(std::memory_order_acquire) ? failure(Cause::invalid, "an active encoder cannot be reentered") : perform();
 }
 #endif
 

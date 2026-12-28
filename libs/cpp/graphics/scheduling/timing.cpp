@@ -161,12 +161,6 @@ auto Timings::timing(std::uint64_t workload) -> std::shared_ptr<Timing> {
     return (found != recent_.end() ? renew() : begin())->timing;
 }
 
-auto Timings::cost(std::uint64_t workload) const -> scheduling_cost {
-    const std::unique_lock held{lock_};
-    const auto found = std::ranges::find(recent_, workload, &Entry::workload);
-    return (found != recent_.end() ? found->timing : begun())->read();
-}
-
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

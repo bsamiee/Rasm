@@ -188,10 +188,10 @@ struct Queue::State {
     std::map<Kernel, Timings> timings{};
     scheduling_usage usage{};
 
-    auto known(const Kernel& kernel) const -> std::optional<const Timings&> {
+    auto known(const Kernel& kernel) -> std::optional<Timings&> {
         const std::unique_lock held{lock};
         const auto found = timings.find(kernel);
-        return found != timings.end() ? std::optional<const Timings&>{found->second} : std::nullopt;
+        return found != timings.end() ? std::optional<Timings&>{found->second} : std::nullopt;
     }
 
     auto find(const Kernel& kernel) -> std::expected<std::reference_wrapper<Timings>, Failure> {
@@ -244,7 +244,7 @@ auto Queue::pipeline(const Kernel& kernel) const -> std::expected<id<MTLComputeP
 
 auto Queue::demand(std::span<const Step> steps) const -> std::expected<Demand, Failure> {
     const auto add = [&](Demand held, const Pass& pass) {
-        const auto cost = state_->known(pass.kernel).transform([&](const Timings& known) { return known.cost(pass.workload); }).value_or(scheduling_cost{});
+        const auto cost = state_->known(pass.kernel).transform([&](Timings& known) { return known.timing(pass.workload)->read(); }).value_or(scheduling_cost{});
         const auto seconds = known(cost) ? scheduling_cost_estimate(cost, work_of(pass)) : 0.0;
         held.seconds += seconds;
         held.indivisible = std::max(held.indivisible, seconds);
