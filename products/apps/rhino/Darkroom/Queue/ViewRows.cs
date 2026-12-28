@@ -97,7 +97,9 @@ internal static class ViewRows {
                         Wording.Write(LocalText.Culture, "Undo.View.Subject", ("view", held.Label)), current => current with { Subject = area })))) with {
                     Shown = static held => held is { Size: RenderSize.Fixed, View: not RenderView.Snapshot },
                 },
-                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Clay"), held => Asked(workspace, held, "Views.Clay", static item => item.Clay, new Clay())),
+                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Clay"), held => Asked(workspace, held, "Views.Clay", static item => item.Clay, new Clay())) with {
+                    Help = Wording.Write(LocalText.Culture, "Views.ClayHint"),
+                },
                 Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Quality"), held => RenderQuality.Of(workspace.Document)
                     .Bind(quality => Asked(workspace, held, "Views.Quality", static item => item.Quality, quality))),
                 Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Environment"), held => EnvironmentFor(workspace, held)),
