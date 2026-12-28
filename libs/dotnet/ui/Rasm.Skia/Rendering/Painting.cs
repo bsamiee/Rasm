@@ -54,7 +54,7 @@ public sealed record Painting {
     public ResourceLease Retain() {
         ResourceLease lease = new();
         Roots.Bind(static root => root.Preorder).Choose(static node => node.View.Case<View.Image>().Map(static image => image.Source))
-            .Distinct().Choose(static source => source.RetainSource()).Iter(lease.Pin);
+            .Distinct().Choose(static source => source.Retain()).Iter(lease.Pin);
         return lease;
     }
 }
