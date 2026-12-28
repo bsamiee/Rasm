@@ -5,7 +5,7 @@ from contextlib import contextmanager, nullcontext
 from functools import partial
 from pathlib import Path
 from types import MethodType
-from typing import Annotated, Final, TYPE_CHECKING
+from typing import Annotated, Final, TYPE_CHECKING, TypeIs
 
 import bpy
 from bpy_extras.io_utils import ExportHelper, ImportHelper, poll_file_object_drop
@@ -133,7 +133,7 @@ class SaveFile[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Str
                     return Error(Fault.of(Reason.UNREADABLE, paths, error))
 
         def extension(operator: bpy.types.Operator) -> str:
-            return (self.extensions if isinstance(self.extensions, tuple) else self.extensions(body.properties(operator)))[0]
+            return (self.extensions if _is_stated(self.extensions) else self.extensions(body.properties(operator)))[0]
 
         def opened(operator: _Saving, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[Flags]:
             show: Callable[[bpy.types.Context, bpy.types.Event], Flags] = MethodType(ExportHelper.invoke, operator)
@@ -237,6 +237,10 @@ def _selected_paths(filename: str, directory: str = "", files: Iterable[bpy.type
     path = Path(bpy.path.abspath(filename)) if filename else None
     folder = Path(bpy.path.abspath(directory)) if directory else (path or Path()).parent
     return tuple(folder / item.name for item in files if item.name) or ((path,) if path is not None else ())
+
+
+def _is_stated[T: bpy.types.PropertyGroup](extensions: tuple[str, *tuple[str, ...]] | Callable[[T], tuple[str, *tuple[str, ...]]], /) -> TypeIs[tuple[str, *tuple[str, ...]]]:
+    return isinstance(extensions, tuple)
 
 
 def _globbed[T: bpy.types.PropertyGroup](extensions: tuple[str, ...] | Callable[[T], tuple[str, ...]], /) -> bpy.props._PropertyDeferred:

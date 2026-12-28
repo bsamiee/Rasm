@@ -166,7 +166,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return (context_member(call.context, bpy.types.ViewLayer) if chosen is None else layer_of(scene, chosen)).map(lambda layer: (scene, layer))
 
         steps = continued(context_member(call.context, bpy.types.Scene).bind(placed), lambda place: started(*place))
-        return (yield from awaited(steps)) if call.options.is_invoke and not bpy.app.background else driven(steps)
+        return (yield from awaited(steps)) if call.options is not None and call.options.is_invoke and not bpy.app.background else driven(steps)
 
     # --- [REGISTRATION]
 
