@@ -448,6 +448,7 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
     metal::texture2d_array<float, metal::access::read> tracks [[texture(5)]],
     metal::texture2d<float, metal::access::read> places [[texture(6)]],
     metal::texture2d<float, metal::access::read> toner [[texture(7)]],
+    metal::texture2d<float, metal::access::read> form [[texture(8)]],
     const device uchar* const printing [[buffer(0)]],
     const device uchar* fields [[buffer(1)]]) {
     const device imaging_print_process& process = print_process(printing);
@@ -486,7 +487,9 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
         const auto tone = [&](const float2 site) { return separations.sample(bounded_picture, picture_place(process, site), group)[index % 4U]; };
         const float deepened = press.depth > 0.0F ? press.deepened(tone(at)) : 1.0F;
         const float film = deepened * press.laid(mark.y, texel, press.mottle.amount * mottled + press.streaks.amount * streaked);
-        const float2 pool = washed(press.wash, point, texel, branch(own, 4U));
+        const float height = press.wash.head > 0.0F && !metal::is_null_texture(form) ? form.read(position.xy).x : 0.0F;
+        const float2 page = safe_div(point - float2(process.place), float2(process.size));
+        const float2 pool = washed(press.wash, point, texel, branch(own, 4U), page, level.value, height);
         const float dryness = setting.dryness;
         const auto missing = [&] {
             const float gaps = press.brush > 0.0F ? brush_loss(press, dryness, at, tone) : dryness;

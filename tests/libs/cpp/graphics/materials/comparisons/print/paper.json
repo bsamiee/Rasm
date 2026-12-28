@@ -127,18 +127,72 @@
         "name": "wash-rims",
         "medium": "print",
         "reference": "03.Paper Based Overlays/00.Inked & Stained Paper/Package 3/01.Colored/25.jpg#render,sheet",
-        "families": ["stained paper", "ink wash", "tide marks"],
+        "families": [
+            "stained paper",
+            "ink wash",
+            "tide marks"
+        ],
         "source": "A pale ochre ground soaks into cotton. Follow the receding pool from the broken outer rim to the dark pockets where several lines meet",
         "formed": [
             {
                 "stage": "print",
                 "base": "offset",
-                "process": { "stock": "cotton" },
+                "process": {
+                    "stock": "cotton"
+                },
                 "plates": [
-                    { "name": "ground", "tones": "sheet", "ink": "yellow_ochre", "screen": "offset", "press": { "base": "offset", "film": 0.000002, "absorbed": 1, "mottle": { "amount": 0.36, "width": 0.012, "length": 0.017 } } },
-                    { "name": "pool", "tones": "sheet", "ink": "yellow_ochre", "screen": "offset", "press": { "base": "offset", "film": 0.0000014, "absorbed": 0.86, "wash": "receding" } }
+                    {
+                        "name": "ground",
+                        "tones": "sheet",
+                        "ink": "yellow_ochre",
+                        "screen": "offset",
+                        "press": {
+                            "base": "offset",
+                            "film": 0.000002,
+                            "absorbed": 1,
+                            "wash": {
+                                "settling": 0.29,
+                                "head": 0.004,
+                                "drainage": [
+                                    0.055,
+                                    0.38
+                                ]
+                            }
+                        }
+                    },
+                    {
+                        "name": "pool",
+                        "tones": "sheet",
+                        "ink": "yellow_ochre",
+                        "screen": "offset",
+                        "press": {
+                            "base": "offset",
+                            "film": 0.0000014,
+                            "absorbed": 0.86,
+                            "wash": {
+                                "base": "receding",
+                                "settling": 0.22,
+                                "head": 0.0045,
+                                "drainage": [
+                                    0.04,
+                                    0.26
+                                ],
+                                "pooling": 0.09
+                            }
+                        }
+                    }
                 ],
-                "sheet": { "waves": ["cockle"], "paper": { "size": [0.208, 0.288] } }
+                "sheet": {
+                    "waves": [
+                        "cockle"
+                    ],
+                    "paper": {
+                        "size": [
+                            0.208,
+                            0.288
+                        ]
+                    }
+                }
             }
         ]
     },

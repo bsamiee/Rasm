@@ -660,7 +660,7 @@ auto exposed(Plan& plan, const Shop& shop, const Exposing& from, const Sheet_vie
     return from.dots.planes.empty() || (finished && plan.holds(imaging_print_role_edges)) ? screened() : marked();
 }
 
-auto pressed(Plan& plan, const Shop& shop, const Exposing& from, const Sheet_view& view, Resource place, bool finished) -> Resource {
+auto pressed(Plan& plan, const Shop& shop, const Exposing& from, const Sheet_view& view, Resource place, Resource form, bool finished) -> Resource {
     const auto& plates = shop.plates;
     const auto weight = static_cast<float>(plates.size());
     const auto& picture = shop.proof.process.stock.tooth.picture;
@@ -677,9 +677,10 @@ auto pressed(Plan& plan, const Shop& shop, const Exposing& from, const Sheet_vie
     const auto ghosts = laid_down(imaging_plate_exposure_ghost, [](const imaging_print_plate& plate) static { return plate.press.ghost > 0.0F; });
     const auto tracks = laid_down(imaging_plate_exposure_track, [](const imaging_print_plate& plate) static { return plate.press.feed.lift > 0.0F; });
     const float brush = tallest(plates | std::views::transform([](const imaging_print_plate& plate) static { return plate.press.brush; }));
+    const bool pooled = std::ranges::any_of(plates, [](const imaging_print_plate& plate) static { return plate.press.wash.head > 0.0F; });
     const auto impressions = plan.run({.function = "imaging_impressions", .grid = {0U, 0U, shop.groups}, .weight = weight},
         finished ? as_role(imaging_print_role_impressions, films) : films,
-        {.resources = {edges, plated ? from.tones : Resource::none, finished || std::min(picture.x, picture.y) > 0.0F ? from.tooth : Resource::none, ghosts, tracks, place, from.toner},
+        {.resources = {edges, plated ? from.tones : Resource::none, finished || std::min(picture.x, picture.y) > 0.0F ? from.tooth : Resource::none, ghosts, tracks, place, from.toner, pooled ? form : Resource::none},
             .records = {seen(shop, view), Record{shop.fields.bytes}},
             .constants = {shop.fields.form},
             .handles = shop.fields.handles(plan, imaging_print_role_followed, 1U),
@@ -816,10 +817,10 @@ auto printed(const Shop& shop, const scheduling_request& request) -> Plan {
         .rows = rows_along_form(plan, shop, plan.supplied(imaging_print_role_picture, pictured), tones),
         .dots = dots_of_head(plan, shop, around.value_or(view), tones)
     };
-    const auto impressions = pressed(plan, shop, from, view, bends(shop) ? sheet.place : Resource::none, true);
+    const auto impressions = pressed(plan, shop, from, view, bends(shop) ? sheet.place : Resource::none, sheet.bare, true);
     const Printed_films films{
         .impressions = impressions,
-        .surroundings = around.transform([&](const Sheet_view& wider) { return pressed(plan, shop, from, wider, Resource::none, false); }).value_or(Resource::none),
+        .surroundings = around.transform([&](const Sheet_view& wider) { return pressed(plan, shop, from, wider, Resource::none, Resource::none, false); }).value_or(Resource::none),
         .around = around.value_or(view),
         .relief = plan.run({.function = "imaging_print_relief"},
             as_role(imaging_print_role_relief, view.plane(scheduling_format_r32_float)),

@@ -29,6 +29,9 @@ typedef struct SUBJECT(pattern) imaging_ink_wash {
     float tide PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Film pigment leaves where a pool dries, as a share of its thickness");
     float tide_width PARAMETER(parameter_unit_meter, 1.0e-5F, 0.05F, "Width of that line");
     float retreat PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Water level lost per layer, zero for independent washes");
+    float settling PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Change of film per standard deviation of the tooth below its mean");
+    float head PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of liquid over the mean sheet, 0 for a film that follows the sheet");
+    packed_float2 drainage PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Change of film over the width and height of the image, toward the low edge");
 } imaging_ink_wash;
 
 typedef struct SUBJECT(age) imaging_feed_roller {
@@ -217,8 +220,8 @@ typedef struct SUBJECT(tone) imaging_halftone {
     imaging_print_process process MEANING("The plates follow it");
 } imaging_halftone;
 
-static_assert(sizeof(imaging_ink_wash) == 28U && sizeof(imaging_feed_roller) == 16U);
-static_assert(sizeof(imaging_brush_profile) == 20U && sizeof(imaging_print_press) == 296U && alignof(imaging_print_press) == 4U && __builtin_offsetof(imaging_print_press, mottle) == 116U
+static_assert(sizeof(imaging_ink_wash) == 44U && sizeof(imaging_feed_roller) == 16U);
+static_assert(sizeof(imaging_brush_profile) == 20U && sizeof(imaging_print_press) == 312U && alignof(imaging_print_press) == 4U && __builtin_offsetof(imaging_print_press, mottle) == 116U
               && __builtin_offsetof(imaging_print_press, wash) == 164U);
 static_assert(sizeof(imaging_print_plate) == sizeof(imaging_ink) + sizeof(imaging_print_screen) + sizeof(imaging_print_press) + 68U && alignof(imaging_print_plate) == 4U);
 static_assert(sizeof(imaging_plate_curve) == 12U && sizeof(imaging_plate_marks) == 24U && sizeof(imaging_plate_setter) == 52U && __builtin_offsetof(imaging_plate_setter, marks) == 28U);
@@ -416,7 +419,7 @@ inline auto imaging_print_plate::tinted(const float tone) const -> float {
     return metal::any(flat > 0.0F) ? nearer(nearer(nearer(float(tone > 0.5F), flat.x), flat.y), flat.z) : tone;
 }
 
-static inline auto washed(const imaging_ink_wash wash, const float2 point, const float texel, const uint field) -> float2 {
+static inline auto washed(const imaging_ink_wash wash, const float2 point, const float texel, const uint field, const float2 page, const float tooth, const float height) -> float2 {
     constexpr uint most_layers = 6U;
     const auto drying = [&] {
         const float least = normal_quantile(1.0F - wash.share);
@@ -438,7 +441,10 @@ static inline auto washed(const imaging_ink_wash wash, const float2 point, const
             return float2(covered, held.y + water.z * (reached + deposit));
         });
     };
-    return wash.share > 0.0F ? drying() : float2(1.0F);
+    const float2 pool = wash.share > 0.0F ? drying() : float2(1.0F);
+    const float level = wash.head > 0.0F ? height / wash.head : 0.0F;
+    const float film = metal::max(1.0F + metal::dot(page, float2(wash.drainage)) - level - wash.settling * tooth, 0.0F);
+    return float2(pool.x, pool.y * film);
 }
 
 static inline auto curved(const imaging_plate_curve curve, const float tone) -> float {
