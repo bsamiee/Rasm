@@ -14,13 +14,17 @@ path = "typst.rs"
 
 [dev-dependencies]
 cap-std              = { workspace = true }
+codespan-reporting   = { workspace = true }
 fs-err               = { workspace = true }
 futures              = { workspace = true }
+hayro                = { workspace = true }
 hayro-syntax         = { workspace = true }
 insta                = { workspace = true }
 itertools            = { workspace = true }
 jiff                 = { workspace = true }
 merman               = { workspace = true }
+merman-layout-shoal  = { workspace = true }
+merman-render-core   = { workspace = true }
 nonempty-collections = { workspace = true }
 png                  = { workspace = true }
 proptest             = { workspace = true }
@@ -31,6 +35,7 @@ reqwest              = { workspace = true }
 rstest               = { workspace = true }
 serde                = { workspace = true }
 tempfile             = { workspace = true }
+tiny-skia            = { workspace = true }
 derive_more          = { workspace = true }
 tokio                = { workspace = true, features = ["macros", "rt"] }
 toml                 = { workspace = true }

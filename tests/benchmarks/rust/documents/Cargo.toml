@@ -30,6 +30,7 @@ color                      = { workspace = true }
 comemo                     = { workspace = true }
 criterion                  = { workspace = true }
 fontdb                     = { workspace = true }
+formualizer-common         = { workspace = true }
 gungraun                   = { workspace = true }
 image                      = { workspace = true }
 itertools                  = { workspace = true }
@@ -47,7 +48,7 @@ rasm-bench                 = { workspace = true }
 rasm-drawing               = { workspace = true }
 rasm-pdf                   = { workspace = true }
 rasm-typst                 = { workspace = true, features = ["diagrams"] }
-rasm-workbooks             = { workspace = true }
+rasm-workbooks             = { workspace = true, features = ["calculation"] }
 rayon                      = { workspace = true }
 rust_xlsxwriter            = { workspace = true, features = ["jiff"] }
 serde                      = { workspace = true }
@@ -60,6 +61,7 @@ typst-kit                  = { workspace = true, features = ["embedded-fonts"] }
 typst-layout               = { workspace = true }
 umya-spreadsheet           = { workspace = true }
 uom                        = { workspace = true }
+uuid                       = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

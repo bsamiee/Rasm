@@ -91,13 +91,14 @@ Each entry names the production change the case catches and the metric that firs
 - `pdf` `pdf-edit overlay`: `overlay::repainted` builds the color space map per operator in place of once per content stream (`instructions`)
 - `pdf` `pdf-edit set-fields`: `revised` writes every edited page dictionary, unchanged or not (`instructions`)
 - `typst` `typst-compile`: `World::source` reparses sources on each read, including unchanged includes after an edit to the last section (`instructions`)
-- `typst` `typst-records`: `compile_records` creates a new file store for each record in a batch sharing one prepared project. The default case reuses compiler results and the cold case clears the memo cache before each batch (`instructions`)
-- `typst` `typst-export`: `Publication::publish` renders the pages for a fresh sink sequentially (`wall_ns`)
-- `typst` `typst-diagrams`: `diagrams::Compiler::compile` rerenders every Mermaid block on each pass while finding the assets that reach the final layout (`instructions`)
-- `workbooks` `workbook-records`: `reading::records` sends every cell through `crate::value`, dropping the date cell filter (`instructions`)
-- `workbooks` `workbook-recalculate`: styles patch in `recalculate` deflates every part again in place of `raw_copy_file` (`instructions`)
-- `workbooks` `workbook-write`: `writing::block` runs `crate::values` again for the write pass (`instructions`)
-- `workbooks` `workbook-fill`: `templates::fill` calls `insert_new_row` once per added row (`instructions`)
+- `typst` `typst-records` measures typed input binding and parallel compilation against one shared project. The cold case clears compiler results between batches (`instructions`).
+- `typst` `typst-export` measures parallel page rendering and publication to a fresh destination (`wall_ns`).
+- `typst` `typst-diagrams` measures Mermaid rendering with repeated diagrams in a compiled document (`instructions`).
+- `workbooks` `workbook-records` measures the cost of copying cells for typed decoding in `reading::records` (`instructions`)
+- `workbooks` `workbook-recalculate` detects extra model imports or a second pass over the worksheet in `xlsx::evaluation::recalculate` (`instructions`)
+- `workbooks` `workbook-write` detects a second conversion pass over a staged block in `xlsx::block` (`instructions`)
+- `workbooks` `workbook-fill` detects inserting rows one at a time in `xlsx::editing::replace` (`instructions`)
+- `workbooks` `workbook-edit` measures one changed record in two linked workbooks. One workload keeps the group at 16 records as unrelated groups grow. The other assigns all records to the affected group (`instructions`)
 
 ### [Geometry](geometry/workloads.rs)
 
