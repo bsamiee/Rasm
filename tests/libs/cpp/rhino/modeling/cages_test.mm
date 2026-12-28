@@ -99,7 +99,7 @@ TEST_CASE("An unrepresentable grid or impossible spline order cannot publish a p
     auto& cage = definition.shape.cage.cage;
     std::span{cage.cv_count}[axis] = count;
     std::span{cage.order}[axis] = order;
-    test::expect_geometry_refusal(want, [&](void*& output) { return rhino_morph_control_create(&definition, &output); });
+    test::expect_geometry_refusal(want, [&](ON_Geometry*& output) { return rhino_morph_control_create(&definition, &output); });
 }
 
 TEST_CASE("A rational cage lists its controls along r first, and a control made from that list keeps its map", "[modeling][cages]") {

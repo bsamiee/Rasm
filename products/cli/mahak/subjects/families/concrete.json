@@ -17,7 +17,7 @@
                 "matrix": { "body": { "color": [0.548, 0.531, 0.503] } },
                 "cement": { "dryness": 0.15, "drying": { "share": 0.4, "size": 0.35, "border": 0.04 } },
                 "form": { "panels": { "size": [100, 100] }, "release": 0.0, "adhesion": 0.0, "prying": 0.0 },
-                "skin": { "share": 0.2, "size": [0.4, 0.4], "hurst": 1.74 },
+                "skin": { "share": 0.2, "size": 0.4, "hurst": 1.0, "border": 0.002 },
                 "depth": 0.0004
             }
         ]
@@ -33,7 +33,7 @@
                 "matrix": { "body": { "color": [0.392, 0.396, 0.4] }, "relief": 0.0012, "pitch": 0.03 },
                 "cement": { "dryness": 0.11, "drying": { "share": 0.35, "size": 0.6, "border": 0.1 } },
                 "form": { "panels": { "size": [100, 100] }, "release": 0.0, "adhesion": 0.0, "prying": 0.0 },
-                "skin": { "share": 0.12, "size": [0.6, 0.6], "hurst": 1.74 },
+                "skin": { "share": 0.12, "size": 0.6, "hurst": 1.0, "border": 0.004 },
                 "depth": 0.002
             },
             {
@@ -122,7 +122,7 @@
                 "cement": { "dryness": 0.14, "drying": { "share": 0.32, "size": 0.4, "border": 0.08, "stretch": 0.4 } },
                 "air": { "volume": 0.025 },
                 "form": { "panels": { "size": [3.5975, 0.2475], "edge": { "chips": { "share": 0.2, "size": 0.03, "slope": 0.35, "jag": 0.4, "hurst": 0.62 } } } },
-                "skin": { "share": 0.08, "size": [0.12, 0.05] },
+                "skin": { "share": 0.08, "size": 0.05, "stretch": 2.4 },
                 "depth": 0.004
             }
         ]

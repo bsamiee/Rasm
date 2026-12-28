@@ -17,6 +17,7 @@
 #include "data/outcomes/borrowed.hpp"
 #include "evaluations.hpp"
 #include "lists.hpp"
+#include "readers.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
 #include "rhino/callbacks.hpp"
@@ -27,14 +28,12 @@
 #include "rhino/registrations.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/views.hpp"
-#include "rhino/widgets/drawing/passes.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/hosts/attachments.hpp"
 #include "rhino/widgets/lists.h"
-#include "rhino/widgets/primitives/bounds.hpp"
+#include "rhino/widgets/primitives/primitives.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
 #include "rows.hpp"
-#include "selections.hpp"
 
 using data::outcomes::borrowed;
 

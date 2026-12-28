@@ -191,13 +191,14 @@ extern "C" {
 
 [[gnu::nothrow]] MEANING("Turns verbs into curves joined end to end and the contours they form, and returns how many of each there are. Null arrays only count. contours_before has a place for "
                          "each path and one more, and receives the contours of all paths before it. No path at all comes back where the verbs do not take exactly the points and weights given, "
-                         "one draws before its path has moved, or a weight is not a finite number above 0") vector_outline
-    vector_paths_outline(vector_paths paths, vector_curve* _Nullable curves, vector_contour* _Nullable contours, uint32_t* _Nullable contours_before);
+                         "one draws before its path has moved, or a weight is not a finite number above 0")
+vector_outline vector_paths_outline(vector_paths paths, vector_curve* _Nullable curves, vector_contour* _Nullable contours, uint32_t* _Nullable contours_before);
 
 // --- [LENGTHS]
 
 [[gnu::nothrow]] MEANING("Fills a span for each curve of the contours from the first one named, lengths in the units the transform leads to. Spans start at the first curve of that "
-                         "contour") void vector_paths_measure(const vector_curve* _Nullable curves,
+                         "contour") void
+vector_paths_measure(const vector_curve* _Nullable curves,
     uint32_t curve_count,
     const vector_contour* _Nullable contours,
     uint32_t contour_count,
@@ -250,7 +251,8 @@ static_assert(sizeof(vector_hand) == 108U && alignof(vector_hand) == 4U);
 
 [[gnu::nothrow]] MEANING("Turns the places a hand was seen at into one path of curves and returns the bytes that takes. Storage of that size, aligned to 8 bytes, starts with the vector_paths made. "
                          "Corners stay corners whatever the window. Samples are null, or one for each point, and come back with their pressure, angles and time at their distance along the "
-                         "path") size_t vector_paths_fit(const packed_float2* points,
+                         "path") size_t
+vector_paths_fit(const packed_float2* points,
     const vector_pen_sample* _Nullable samples,
     size_t count,
     const vector_smoothing* smoothing,
@@ -260,9 +262,11 @@ static_assert(sizeof(vector_hand) == 108U && alignof(vector_hand) == 4U);
 
 [[gnu::nothrow]] MEANING("Draws paths as a hand would and returns the bytes that takes, in storage laid out as above. Every contour gets a time from its length and its bends, and samples of "
                          "pressure and angles from that time. With bow or wobble the paths stray as the hand does, and without either they keep their own curves") size_t
-    vector_paths_draw_by_hand(const vector_paths* paths, const vector_hand* hand, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+vector_paths_draw_by_hand(const vector_paths* paths, const vector_hand* hand, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 // --- [HATCHES]
+
+enum : uint32_t { vector_marks_width_count = 18U };
 
 typedef struct vector_hatch {
     hatch_family family MEANING("Direction, spacing and dashes of the lines. Unevenness moves a whole line and leaning turns it, dashed and solid ones too. The stroke that draws them states their "
@@ -281,8 +285,11 @@ static_assert(sizeof(vector_hatch) == sizeof(hatch_family) + 32U && alignof(vect
 [[gnu::nothrow]] MEANING("Covers an area with ruled families and returns the bytes that takes. Storage of that size, aligned to 8 bytes, starts with the vector_paths made. Every line is a path that "
                          "ends on the outline, one contour for each of its dashes, and a dot is a contour without length. Dashes count from the origin of the family, so they line up from row to "
                          "row and from area to area. All lines run one way") size_t
-    vector_paths_hatch(
-        const vector_hatch* _Nullable hatches, size_t count, const vector_paths* area, vector_fill_rule rule, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+vector_paths_hatch(const vector_hatch* _Nullable hatches, size_t count, const vector_paths* area, vector_fill_rule rule, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Fills vector_marks_width_count rows for the width_count of the stroke that draws a hatch, so each loose line presses and tapers as the marks of its family do where "
+                         "they shade") void
+vector_marks_widths(Stroke_marks marks, vector_width* widths);
 
 // --- [AREAS]
 
@@ -298,7 +305,7 @@ static_assert(sizeof(vector_area) == 28U && alignof(vector_area) == 4U);
 [[gnu::nothrow]] MEANING("Writes the edges of the area each path encloses as a field_tree and returns the bytes that takes, in the units of the paths. Edges buried in the area of their own path "
                          "are left out, holes count as outside, and source is the path. Paths may touch, but an edge in the area of another path stays. An edge leaves its curve by flatness at "
                          "most, 0 for the finest a tree holds. areas receives a row for each path") size_t
-    vector_paths_areas(const vector_paths* paths, vector_fill_rule rule, float flatness, vector_area* _Nullable areas, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+vector_paths_areas(const vector_paths* paths, vector_fill_rule rule, float flatness, vector_area* _Nullable areas, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

@@ -1,6 +1,5 @@
 using Rasm.Editing;
 using Rasm.Editing.Values;
-using Rasm.Skia.Layout;
 using Rasm.Skia.Motion;
 
 namespace Rasm.Skia.Styling;
@@ -44,7 +43,7 @@ public closed record Entrance {
 
     public sealed record Fade : Entrance;
 
-    public sealed record Slide(Side From) : Entrance;
+    public sealed record Slide(Option<UnitPoint> From = default) : Entrance;
 
     public sealed record Grow(Key Out) : Entrance;
 }

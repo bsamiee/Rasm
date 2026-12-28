@@ -66,12 +66,12 @@ struct Following_geometry {
 };
 
 struct Unroll_marks {
-    std::span<const void* const> inputs;
+    std::span<const ON_Geometry* const> inputs;
     Following_geometry<ON_Curve> curves{};
     Following_geometry<ON_TextDot> dots{};
     std::vector<std::unique_ptr<ON_TextDot>> point_markers{};
 
-    auto is_point(int source) const -> bool { return ON_Point::Cast(static_cast<const ON_Object*>(inputs[static_cast<std::size_t>(source)])) != nullptr; }
+    auto is_point(int source) const -> bool { return ON_Point::Cast(inputs[static_cast<std::size_t>(source)]) != nullptr; }
 };
 
 struct Unroll_results {
@@ -317,7 +317,7 @@ auto blend(const ON_SimpleArray<const ON_Curve*>& boundaries, const rhino_multi_
 
 }
 
-extern "C" rhino_status rhino_multi_blend_create(const void* _Nonnull const* _Nullable boundaries, size_t count, const rhino_multi_blend* blend, rhino_rows surfaces) noexcept {
+extern "C" rhino_status rhino_multi_blend_create(const ON_Geometry* _Nonnull const* _Nullable boundaries, size_t count, const rhino_multi_blend* blend, rhino_rows surfaces) noexcept {
     return values::boundary(
         [boundaries, count](const rhino_multi_blend& options, const rhino_rows& receiver) {
             return pieces_of<ON_Curve>(boundaries, count)
@@ -357,7 +357,7 @@ auto refit(const ON_Geometry& geometry, rhino_fit_kind kind, double tolerance) -
 
 }
 
-extern "C" rhino_status rhino_fit_create(const void* geometry, rhino_fit_kind kind, double tolerance, void* _Nullable* _Nonnull fit) noexcept {
+extern "C" rhino_status rhino_fit_create(const ON_Geometry* geometry, rhino_fit_kind kind, double tolerance, ON_Geometry* _Nullable* _Nonnull fit) noexcept {
     return values::boundary(borrowed(fit),
         [=] { return values::build_from([&](const ON_Geometry& lent, double accuracy) { return refit(lent, kind, accuracy); }, piece_of<ON_Geometry>(geometry), values::positive(tolerance)); });
 }
@@ -366,7 +366,7 @@ extern "C" rhino_status rhino_fit_create(const void* geometry, rhino_fit_kind ki
 
 namespace {
 
-auto unroll_marks(std::span<const void* const> marked, std::int32_t& refused) -> std::expected<Unroll_marks, values::Rhino_error> {
+auto unroll_marks(std::span<const ON_Geometry* const> marked, std::int32_t& refused) -> std::expected<Unroll_marks, values::Rhino_error> {
     Unroll_marks marks{.inputs = marked};
     const auto append = [&](int source) {
         return values::as<ON_Geometry>(marked[static_cast<std::size_t>(source)]).and_then([&](const ON_Geometry& geometry) {
@@ -404,12 +404,17 @@ auto unroll(const ON_Geometry& source, double absolute, double relative, const U
 
 }
 
-extern "C" rhino_status rhino_unroll_create(
-    const void* source, const void* _Nonnull const* _Nullable marks, size_t mark_count, double absolute_tolerance, double relative_tolerance, rhino_rows results, int32_t* refused) noexcept {
+extern "C" rhino_status rhino_unroll_create(const ON_Geometry* source,
+    const ON_Geometry* _Nonnull const* _Nullable marks,
+    size_t mark_count,
+    double absolute_tolerance,
+    double relative_tolerance,
+    rhino_rows results,
+    int32_t* refused) noexcept {
     return values::boundary(
         [=](const rhino_rows& out, std::int32_t& named) {
             return values::build_from(
-                [&](const ON_Geometry& geometry, double absolute, double relative, std::span<const void* const> following) {
+                [&](const ON_Geometry& geometry, double absolute, double relative, std::span<const ON_Geometry* const> following) {
                     return unroll_marks(following, named).and_then([&](const Unroll_marks& prepared) { return unroll(geometry, absolute, relative, prepared, out); });
                 },
                 piece_of<ON_Geometry>(source),
@@ -473,7 +478,7 @@ auto intersection(const ON_Surface& first, const ON_Surface& second, const rhino
 
 }
 
-extern "C" rhino_status rhino_surface_crossings_read(const void* first, const void* second, const rhino_surface_intersection* options, rhino_rows crossings, rhino_rows curves) noexcept {
+extern "C" rhino_status rhino_surface_crossings_read(const ON_Geometry* first, const ON_Geometry* second, const rhino_surface_intersection* options, rhino_rows crossings, rhino_rows curves) noexcept {
     return values::boundary(
         [first, second](const rhino_surface_intersection& configuration, const rhino_rows& receiver, const rhino_rows& out) {
             return values::build_from([&](const ON_Surface& source, const ON_Surface& target) { return intersection(source, target, configuration, receiver, out); },

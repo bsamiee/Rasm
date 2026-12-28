@@ -99,7 +99,7 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
            from numbered in IO.lift(distinct.Traverse(page => StandardName.From(Standard, page.PageName).Map(number => (Sheet: page, Number: number))).As())
            from renumbered in IO.lift(StandardName.Renumber(numbered, others.Map(static sheet => sheet.Number)))
            from arranged in renumbered.MapM(static sheet => EditStage.InPlace<RhinoPageView>().Apply(sheet.Sheet, [
-               Step.Set<RhinoPageView, string>(static view => view.PageName, static (view, name) => view.PageName = name, sheet.Number.Text)]))
+               Step.Set(static (RhinoPageView view) => view.PageName, sheet.Number.Text)]))
                .Bind(Layouts.Arrange)
            select others + renumbered.Map(static sheet => (Page: sheet.Sheet, sheet.Number));
 

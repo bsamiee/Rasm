@@ -1,9 +1,11 @@
 internal import Algorithms
 public import CoreGraphics
-internal import EffectsLayout
+public import EffectsLayout
 internal import Foundation
 public import ImagingLayout
 internal import MemberwiseInit
+public import Rendering
+internal import ShadingLayout
 public import SwiftUI
 internal import simd
 
@@ -73,6 +75,7 @@ internal enum FilmFunction: String, EffectFunction {
     public var camera: Strip? = .negative
     public var print: Strip? = .print
     public var gate: Gate? = nil
+    public var controls: [FieldControl] = []
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -86,11 +89,22 @@ extension WornFilm {
     public var withoutFlashes: Self {
         with { film in
             film.gate?.motion.flicker = 0
+            film.controls = controls.filter { control in control.offset != Self.place(of: \.gate.flicker) }
             film.leaks = leaks.compactMap { leak in leak.light.steady.map { light in Leak(light: light, tint: leak.tint, advance: leak.advance) } }
         }
     }
 
+    public func varying(_ member: KeyPath<effect_worn_film, some FieldNumber>, following: Following) -> Self {
+        let reach: field_reach = Self.place(of: member) < Self.gateMembers.lowerBound ? .element : following.reach
+        let control = FieldControl(member, following: Following(following.field, lane: following.lane, reach: reach, response: following.response))
+        return with { film in film.controls.append(control) }
+    }
+
     private var isVisible: Bool { !leaks.isEmpty || camera != nil || print != nil || gate != nil }
+
+    private static let gateMembers = place(of: \.gate)..<place(of: \.corner)
+
+    private static func place(of member: PartialKeyPath<effect_worn_film>) -> Int { MemoryLayout<effect_worn_film>.offset(of: member) ?? 0 }
 
     // --- [TIME]
 
@@ -124,13 +138,15 @@ extension WornFilm {
         let starts = lists.reductions(0) { start, rows in start + rows.count }
         let still = Film_gate.projector.lying(on: shown)
         let record = effect_worn_film(
-            camera: camera?.record(on: shown, stage: .camera, after: starts[1]) ?? .init(), print: print?.record(on: shown, stage: .print, after: starts[2]) ?? .init(),
+            camera: camera?.record(on: shown, stage: .camera, after: starts[1]) ?? .init(), print: print?.record(on: shown, stage: .print, after: starts[2]) ?? .init(), fogged: 1,
             gate: gate.map { gate in gate.record(on: shown, stoppedBy: stop, at: time) } ?? still, corner: SIMD2(Float(-placed.minX), Float(-placed.minY)), gate_rows: UInt32(starts[3]),
-            gated: gate == nil ? 0 : 1, leaks: UInt32(exposed.count))
+            gate_marked: gate?.marks.shown ?? 0, gated: gate == nil ? 0 : 1, leaks: UInt32(exposed.count))
         let reach = effect_worn_film_reach(record)
-        let farthest = CGSize(width: min(CGFloat(reach.x), frame.bounds.width), height: min(CGFloat(reach.y), frame.bounds.height))
+        let moves = controls.contains { control in Self.gateMembers.contains(control.offset) }
+        let farthest = moves ? frame.bounds.size : CGSize(width: min(CGFloat(reach.x), frame.bounds.width), height: min(CGFloat(reach.y), frame.bounds.height))
         return EffectDraw(
-            FilmFunction.worn, record, payload: lists.reduce(Data(), +), colors: exposed.map { leak in frame.context.resolveRGBA(leak.tint) }, reach: farthest, spread: .zero)
+            FilmFunction.worn, record, members: controls.map(FieldMember.control), payload: lists.reduce(Data(), +), colors: exposed.map { leak in frame.context.resolveRGBA(leak.tint) },
+            reach: gate == nil ? .zero : farthest, spread: .zero, time: sceneTime(at: time))
     }
 }
 
@@ -139,6 +155,7 @@ extension WornFilm {
 extension WornFilm.Marks: ExpressibleByArrayLiteral {
     public init(arrayLiteral kinds: Film_marks...) { self.init(kinds: kinds) }
 
+    fileprivate var shown: Float { min(max(strength, 0), 1) }
     private var held: ArraySlice<Film_marks> { kinds.prefix(Int(Film_damage_limit.film_damage_limit_populations.rawValue)) }
     private var risen: ArraySlice<Film_event> { events.prefix(Int(Film_damage_limit.film_damage_limit_events.rawValue)) }
 
@@ -172,7 +189,7 @@ extension WornFilm.Strip {
     fileprivate func record(on shown: Film_frame, stage: film_stage_code, after bytes: Int) -> effect_film_strip {
         var worn = wear
         (worn.stock, worn.marking) = (stock == .measured ? .none : stock, marks.lying(wear.marking, on: shown.showing(advance, on: stage)))
-        return effect_film_strip(wear: worn, grain: .init(simd_max(grain, .zero)), chroma: min(max(chroma, 0), 1), marked: min(max(marks.strength, 0), 1), rows: UInt32(bytes))
+        return effect_film_strip(wear: worn, grain: .init(simd_max(grain, .zero)), chroma: min(max(chroma, 0), 1), marked: marks.shown, rows: UInt32(bytes))
     }
 }
 

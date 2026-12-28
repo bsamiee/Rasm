@@ -7,6 +7,7 @@
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -69,8 +70,8 @@ typedef struct rhino_localizer {
 typedef enum rhino_control_kind : uint32_t { rhino_control_kind_curves = 1, rhino_control_kind_surfaces, rhino_control_kind_cage } rhino_control_kind;
 
 typedef struct rhino_control_pair {
-    const void* origin;
-    const void* target;
+    const ON_Geometry* origin;
+    const ON_Geometry* target;
     const rhino_interval* _Nullable domains;
     size_t domain_count;
 } rhino_control_pair;
@@ -93,9 +94,9 @@ typedef struct rhino_control_definition {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rhino_status rhino_morph_control_create(const rhino_control_definition* definition, void* _Nullable* _Nonnull control);
+[[gnu::nothrow]] rhino_status rhino_morph_control_create(const rhino_control_definition* definition, ON_Geometry* _Nullable* _Nonnull control);
 
-[[gnu::nothrow]] rhino_status rhino_morph_control_read(const void* geometry, rhino_rows control, rhino_rows guides);
+[[gnu::nothrow]] rhino_status rhino_morph_control_read(const ON_Geometry* geometry, rhino_rows control, rhino_rows guides);
 
 #pragma clang assume_nonnull end
 

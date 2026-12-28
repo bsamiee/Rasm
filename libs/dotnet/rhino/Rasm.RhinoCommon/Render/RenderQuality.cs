@@ -21,7 +21,7 @@ public sealed record RenderQuality(
            select new RenderQuality(preset, counts.IfNone(standard.UseDocumentSamples), samples.IfNone(standard.Samples), seed.IfNone(standard.Seed));
 
     public Seq<Step<RenderSettings>> Chosen => [
-        Step.Set<RenderSettings, AntialiasLevel>(static settings => settings.AntialiasLevel, static (settings, level) => settings.AntialiasLevel = level, Preset),
+        Step.Set(static (RenderSettings settings) => settings.AntialiasLevel, Preset),
         CyclesSettings.UseDocumentSamples.Chosen(UseDocumentSamples),
         CyclesSettings.Samples.Chosen(Samples),
         CyclesSettings.Seed.Chosen(Seed),

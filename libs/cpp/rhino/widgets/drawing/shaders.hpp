@@ -15,8 +15,7 @@
 #include "graphics/shading/primitives.h"
 #include "rhino/errors.hpp"
 #include "rhino/viewport/passes.hpp"
-#include "rhino/widgets/primitives/stroke_uniforms.hpp"
-#include "rhino/widgets/primitives/surface_vertices.hpp"
+#include "uniforms.hpp"
 
 namespace rhino::widgets {
 

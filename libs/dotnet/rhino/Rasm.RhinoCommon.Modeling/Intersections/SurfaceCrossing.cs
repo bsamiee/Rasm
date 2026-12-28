@@ -69,7 +69,7 @@ public sealed record SurfaceCrossing : IOperation<(Surface First, Surface Second
                 a = Within.First.Lowered, b = Within.Second.Lowered,
             };
             return ModelingNative.rhino_surface_crossings_read(
-                (void*)Interop.NativeGeometryConstPointer(subject.First), (void*)Interop.NativeGeometryConstPointer(subject.Second), &options, crossings.Rows, curves.Rows);
+                (ON_Geometry*)Interop.NativeGeometryConstPointer(subject.First), (ON_Geometry*)Interop.NativeGeometryConstPointer(subject.Second), &options, crossings.Rows, curves.Rows);
         }, subject.First, subject.Second));
         return from rows in crossings.Take(called)
                from held in curves.Take(called)

@@ -36,19 +36,13 @@ public sealed unsafe class OpenImageDenoise : IDenoiser {
 
     // --- [EXECUTION]
 
-    public IO<Unit> Denoise(IMTLTexture picture, DenoiseFilter<IMTLTexture> filter, DenoiseQuality quality, Option<IMTLTexture> output = default, Option<uint> memoryBudgetMiB = default)
+    public IO<Unit> Denoise(IMTLTexture picture, DenoiseFilter<IMTLTexture> filter, Option<IMTLTexture> output = default)
         => IO.liftAsync(environment => Task.Run(() => Executed(Described(filter) with {
             image = (void*)(nint)picture.Handle,
             output = (void*)output.Map(static texture => (nint)texture.Handle).IfNone(0),
-            memory = memoryBudgetMiB.Map(static mebibytes => (ulong)mebibytes << 20).IfNone(0UL),
-            quality = quality switch {
-                DenoiseQuality.Fast => denoising_quality.fast,
-                DenoiseQuality.Balanced => denoising_quality.balanced,
-                DenoiseQuality.High => denoising_quality.high,
-            },
-        }, filter.GetType().Name, environment.Token), CancellationToken.None)).Bind(static outcome => IO.lift(outcome));
+        }, filter.Kind, environment.Token), CancellationToken.None)).Bind(static outcome => IO.lift(outcome));
 
-    private Fin<Unit> Executed(denoising_request request, string subject, CancellationToken cancellation)
+    private Fin<Unit> Executed(denoising_request request, DenoiseKind subject, CancellationToken cancellation)
         => _filter.Retained(filter => NativeCall.Watched(cancellation, progress: null, (cancelled, share) => {
             denoising_request stated = request with { cancelled = cancelled, share = share };
             void* error = null;
@@ -65,23 +59,29 @@ public sealed unsafe class OpenImageDenoise : IDenoiser {
         });
 
     private static denoising_request Described(DenoiseFilter<IMTLTexture> filter)
-        => filter switch {
-            DenoiseFilter<IMTLTexture>.Beauty { Encoding: var encoding, Guides: var guides, InputScale: var scale } => new() {
-                kind = denoising_kind.beauty,
-                input_scale = scale,
-                encoding = encoding switch {
-                    DenoiseColorEncoding.HdrLinear => denoising_encoding.hdr,
-                    DenoiseColorEncoding.LdrLinear => denoising_encoding.linear,
-                    DenoiseColorEncoding.LdrSrgb => denoising_encoding.srgb,
-                },
-                albedo = (void*)guides.Map(static held => (nint)held.Albedo.Handle).IfNone(0),
-                normal = (void*)guides.Bind(static held => held.Normal).Map(static normal => (nint)normal.Handle).IfNone(0),
-                guides = guides.Map(static held => Taken(held.Prefilter)).IfNone(denoising_guides.noisy),
+        => new() {
+            kind = filter.Kind switch {
+                DenoiseKind.Beauty => denoising_kind.beauty,
+                DenoiseKind.Lightmap => denoising_kind.lightmap,
+                DenoiseKind.DirectionalLightmap => denoising_kind.directional_lightmap,
+                DenoiseKind.Albedo => denoising_kind.albedo,
+                DenoiseKind.Normal => denoising_kind.normal,
             },
-            DenoiseFilter<IMTLTexture>.Lightmap { Directional: var directional, InputScale: var scale }
-                => new() { kind = directional ? denoising_kind.directional_lightmap : denoising_kind.lightmap, input_scale = scale },
-            DenoiseFilter<IMTLTexture>.Albedo => new() { kind = denoising_kind.albedo },
-            DenoiseFilter<IMTLTexture>.Normal => new() { kind = denoising_kind.normal },
+            quality = filter.Quality switch {
+                DenoiseQuality.Fast => denoising_quality.fast,
+                DenoiseQuality.Balanced => denoising_quality.balanced,
+                DenoiseQuality.High => denoising_quality.high,
+            },
+            encoding = filter.Encoding switch {
+                DenoiseColorEncoding.HdrLinear => denoising_encoding.hdr,
+                DenoiseColorEncoding.LdrLinear => denoising_encoding.linear,
+                DenoiseColorEncoding.LdrSrgb => denoising_encoding.srgb,
+            },
+            albedo = (void*)filter.Guides.Map(static held => (nint)held.Albedo.Handle).IfNone(0),
+            normal = (void*)filter.Guides.Bind(static held => held.Normal).Map(static normal => (nint)normal.Handle).IfNone(0),
+            guides = Taken(filter.Prefilter),
+            input_scale = filter.InputScale,
+            memory = filter.MemoryBudgetMiB.Map(static mebibytes => (ulong)mebibytes << 20).IfNone(0UL),
         };
 
     private static denoising_guides Taken(GuidePrefilter prefilter)

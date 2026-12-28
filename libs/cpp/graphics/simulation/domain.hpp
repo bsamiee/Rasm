@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -22,8 +23,8 @@
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/fields/pictures.h"
-#include "graphics/simulation/fluids/flow.h"
 #include "library.hpp"
+#include "rows.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -31,10 +32,12 @@ namespace graphics::simulation {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Shapes {
-    std::vector<std::byte> records;
-    std::vector<id<MTLAllocation>> fields;
-    std::uint32_t count;
+struct Bound_rows {
+    std::vector<std::byte> bytes{};
+    std::vector<id<MTLAllocation>> reached{};
+    std::uint32_t count{};
+    bool follows{};
+    bool moving{};
 };
 
 struct Enclosure {
@@ -104,7 +107,7 @@ inline auto field_of(id<MTLTexture> texture, const simulation_domain& domain, st
     };
     return {
         .picture = {.texture = (__bridge void*)texture, .content = field_picture_content_data, .form = field_picture_form_volume, .slot = slot},
-        .place = {.basis = field_basis_site},
+        .place = {.basis = field_basis_site, .origin = domain.origin},
         .extent = domain.size,
         .sides = {beyond(0U), beyond(1U), beyond(2U)},
         .unit = parameter_unit_one,
@@ -114,46 +117,60 @@ inline auto field_of(id<MTLTexture> texture, const simulation_domain& domain, st
     };
 }
 
-// --- [SHAPES]
+// --- [ROWS]
 
-template <typename Record>
-auto shapes(std::span<const Record> records) -> std::expected<Shapes, scheduling::Failure> {
-    constexpr std::size_t most = std::same_as<Record, simulation_fluid_source> ? +simulation_most_sources : +simulation_most_bodies;
-    const auto field = [](const simulation_shape& shape) static->id<MTLTexture> _Nullable {
-        return shape.kind != simulation_shape_kind_solid ? (__bridge id<MTLTexture>)std::bit_cast<void*>(shape.field.handle) : nil;
-    };
-    const auto stated = [&](const Record& record) {
-        return record.shape.kind == simulation_shape_kind_solid || (record.shape.kind <= simulation_shape_kind_picture && field(record.shape).textureType == MTLTextureType3D);
-    };
-    const auto placed = [&](Record record) {
-        record.shape.field.handle = std::bit_cast<std::uint64_t>(field(record.shape).gpuResourceID);
-        return record;
-    };
-    return valid({
-                     {records.size() <= most, std::format("a call takes at most {} sources and {} bodies", +simulation_most_sources, +simulation_most_bodies)},
-                     {std::ranges::all_of(records, stated), "a shape of a stored field holds a volume texture"},
-                 })
-        .transform([&] {
-            const auto encoded = records | std::views::transform(placed) | std::ranges::to<std::vector>();
-            auto fields =
-                records | std::views::transform([&](const Record& record) { return scheduling::filled(field(record.shape)); }) | std::views::join | std::ranges::to<std::vector<id<MTLAllocation>>>();
-            return Shapes{.records = std::as_bytes(std::span{encoded}) | std::ranges::to<std::vector>(), .fields = std::move(fields), .count = static_cast<std::uint32_t>(records.size())};
-        });
+inline auto bound(Rows rows) -> Bound_rows {
+    std::vector<id<MTLAllocation>> reached;
+    std::ranges::for_each(rows.pictures, [&](const Rows::Picture& picture) {
+        const auto texture = (__bridge id<MTLTexture>)picture.slot.texture;
+        const auto handle = std::bit_cast<std::array<std::byte, sizeof(MTLResourceID)>>(texture.gpuResourceID);
+        std::ranges::copy(handle, std::span{rows.bytes}.subspan(picture.offset).begin());
+        reached.push_back(texture);
+    });
+    return {.bytes = std::move(rows.bytes), .reached = std::move(reached), .count = rows.count, .follows = rows.follows, .moving = rows.moving};
 }
+
+inline auto named(const Kept_fields& follows) -> std::vector<id<MTLAllocation>> {
+    return follows.textures() | std::views::transform([](void* texture) static -> id<MTLAllocation> { return (__bridge id<MTLTexture>)texture; }) | std::ranges::to<std::vector>();
+}
+
+inline auto follows_field(bool followed) -> scheduling::Constant { return {.index = simulation_constant_followed, .value = followed ? 1U : 0U}; }
+
+struct Bodies {
+    std::vector<simulation_body> held{};
+    std::shared_ptr<const Kept_fields> follows{};
+    std::size_t list{};
+    bool moving{};
+
+    static auto of(std::span<const simulation_body> stated, std::shared_ptr<const Kept_fields> follows, std::size_t list) -> std::expected<Bodies, scheduling::Failure> {
+        Bodies made{.held = stated | std::ranges::to<std::vector>(), .follows = std::move(follows), .list = list};
+        return valid({{.holds = stated.size() <= simulation_most_bodies, .reason = std::format("a scene takes at most {} bodies", +simulation_most_bodies)}})
+            .and_then([&] { return made.rows({}); })
+            .transform([&](const Bound_rows& rows) {
+                made.moving = rows.moving;
+                return std::move(made);
+            });
+    }
+
+    auto rows(Field_moment moment) const -> std::expected<Bound_rows, scheduling::Failure> { return followed(Rows{}, *follows, list, std::span{held}, moment).transform(bound); }
+};
 
 // --- [PASSES]
 
 inline auto cleared(id<MTLTexture> _Nullable cells) -> scheduling::Pass { return {.kernel = {.name = "simulation_clear"}, .grid = extent(cells), .textures = {cells}}; }
 
-inline auto walled(const simulation_domain& domain, const Shapes& bodies, const Enclosure& enclosure, float rest = 0.0F) -> scheduling::Pass {
-    return {
-        .kernel = {.name = "simulation_walls"},
-        .grid = extent(enclosure.faces),
-        .textures = {enclosure.faces, enclosure.walls, enclosure.skins},
-        .arguments = {{.slot = 0U, .value = scheduling::bytes(simulation_standing{.domain = domain, .bodies = bodies.count, .rest = rest})}, {.slot = 1U, .value = bodies.records}},
-        .reached = bodies.fields,
-        .weight = static_cast<double>(bodies.count)
-    };
+inline auto walled(const simulation_domain& domain, const Bodies& bodies, const Enclosure& enclosure, Field_moment moment) -> std::expected<scheduling::Pass, scheduling::Failure> {
+    return bodies.rows(moment).transform([&](Bound_rows rows) {
+        const simulation_standing standing{.domain = domain, .bodies = rows.count, .time = static_cast<float>(moment.time), .interval = static_cast<float>(moment.interval)};
+        return scheduling::Pass{
+            .kernel = {.name = "simulation_walls", .constants = {follows_field(rows.follows)}},
+            .grid = extent(enclosure.faces),
+            .textures = {enclosure.faces, enclosure.walls, enclosure.skins},
+            .arguments = {{.slot = 0U, .value = scheduling::bytes(standing)}, {.slot = 1U, .value = std::move(rows.bytes)}},
+            .reached = std::move(rows.reached),
+            .weight = static_cast<double>(rows.count)
+        };
+    });
 }
 
 }

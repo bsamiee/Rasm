@@ -38,9 +38,14 @@ typedef struct ROLE(finish, 0.2F) material_marks {
     float ridge PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height over which the ridge between two that overlap rounds off") USUAL(0.000001F, 0.00005F);
     float nesting PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "Share of the depth of longer ones that shorter ones inside them add to, 0 where the deepest alone shows and 1 for shot that strikes the floor of each");
+    float evenness PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "How evenly each is set beside the last. 0 where they fall at random, as hail and shot do. Above it one lands in every place of a staggered grid, anywhere in it near 0, as blow beside blow "
+        "by "
+        "hand shows no row, and in the middle of it at 1, as a machine strikes") USUAL(0.0F, 0.2F);
     uint32_t halvings PARAMETER(parameter_unit_one, 0, material_mark_halvings, "Halvings from the longest grade to the shortest");
     uint32_t seed SEED("Draw of the marks");
-    uint32_t reserved;
     STAGE
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return share * size > 0.0F; }
@@ -76,103 +81,109 @@ struct Mark_section {
     }
 
     auto bend(const float x) const -> float { return x > 0.0F ? easing * (easing - 1.0F) * metal::powr(x, easing) / (x * x) : 0.0F; }
-
-    auto averaged(const float x, const Blur blur) const -> Response<float> {
-        const auto smooth = [&] {
-            const float height = metal::powr(x, easing);
-            const float rate = easing * height / x;
-            const float bend = (easing - 1.0F) * rate / x;
-            const float spread = blur.variance();
-            return Response<float>{height + 0.5F * spread * bend, rate, bend, spread * rate * rate, spread * bend * bend};
-        };
-        return x > 3.0F * blur.width ? smooth() : Profile<Mark_section>{*this}.averaged(x, blur);
-    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Rich>
 [[gnu::always_inline]] inline auto material_marks::landed(const Surface_location at, const float lay, const Rich rich, const float richest) const -> Impression {
-    constexpr float4 levels(0.0694318442F, 0.330009478F, 0.669990522F, 0.930568156F);
-    constexpr float4 weights(0.173927423F, 0.326072577F, 0.326072577F, 0.173927423F);
-    constexpr float window = 0.6F;
+    constexpr float4 levels(0.00482078F, 0.10890626F, 0.44888730F, 0.86555609F);
+    constexpr float4 weights(0.02415214F, 0.21521376F, 0.43693869F, 0.32369541F);
+    constexpr float faintest = 1.0e-6F;
+    constexpr float window = 0.75F;
+    constexpr float narrowest = 0.05F;
     constexpr uint visits = (uint(material_mark_halvings) + 1U) * boolean_layer_visits;
 
     enum Stream : uint { crowd = 64U, lean = 65U };
 
-    struct Buried {
-        Impression all;
-        float shown;
-        float scatter;
-    };
-
     const auto pressed = [&] {
         const uint crowds = branch(seed, crowd);
         const uint leans = branch(seed, lean);
-        const Place<2, 2, true> pixel{.pixel = metal::float2x2(1.0F)};
         const float narrowing = metal::exp2(stretch);
         const float ceiling = clustering.ceiling() * richest;
         const Crowd around = clustering.crowd(at, crowds).enriched(rich(at));
-        const Boolean_model law{.share = share * narrowing * ceiling, .size = size, .least = least, .falloff = abundance, .levels = metal::min(halvings, uint(material_mark_halvings)) + 1U};
-        const float drawable = float(boolean_members) * Boolean_model::disc * law.moments().x;
-        const float steep = 2.0F * metal::abs(depth) / narrowing;
+        const Boolean_model law{
+            .share = share * narrowing * ceiling,
+            .size = size,
+            .least = least,
+            .falloff = abundance,
+            .levels = metal::min(halvings, uint(material_mark_halvings)) + 1U,
+            .staggered = evenness > 0.0F,
+            .scatter = 1.0F - evenness,
+            .overlaid = true
+        };
+        const auto [area, volume] = law.moments();
+        const float steep = metal::max(2.0F * metal::abs(depth) / narrowing, faintest);
+        const float varied = 1.0F - spread + spread * spread / 3.0F;
+        const float mean = volume / area * (1.0F - 0.5F * spread);
+        const float square = (4.0F * volume + least * least * least * least) / (5.0F * area) * varied;
+        const float2 depths = 0.5F * steep * (mean + metal::sqrt(metal::fdim(square, mean * mean)) * float2(-1.0F, 1.0F));
+        const float shallow = 2.0F * (2.0F * easing - 1.0F) * (easing + 1.0F) / (3.0F * (3.0F * easing - 1.0F));
 
         const float flatness = 1.0F / (narrowing * narrowing);
-        const float power = 2.0F * depth * depth * easing / (2.0F * easing - 1.0F) * (1.0F - spread + spread * spread / 3.0F);
         const float order = (1.0F - flatness) * safe_div(metal::sin(2.0F * turn), 2.0F * turn, 1.0F);
         const float2 heading = bearing(lay);
-        const Dual<2> lengthwise = plane_axis(at, heading);
-        const Dual<2> crosswise = plane_axis(at, float2(-heading.y, heading.x));
+        const float power = 2.0F * depth * depth * easing;
+        const Dual<2> slanted = hidden(plane_axis(at, heading), power * (1.0F + flatness - order)) + hidden(plane_axis(at, float2(-heading.y, heading.x)), power * (1.0F + flatness + order));
 
         const auto one = [&](const thread Impression& before, const Boolean_element<2> mark) -> Impression {
-            const float3 middle(at.point.xy - mark.local.value() * mark.radius, at.point.z);
+            const Surface_location middle = at.shifted(float3(mark.local.value() * -mark.radius, 0.0F)).widened(0.0F);
             const auto lying = [&] {
-                const float drawn = correlated_draw(mark.draw.w, middle.xy, float3(clustering.reach).xy, clustering.likeness, float2(0.0F), leans);
+                const float drawn = correlated_draw(mark.draw.w, middle.point.xy, float3(clustering.reach).xy, clustering.likeness, float2(at.sides[0].x, at.sides[1].y), leans);
                 const auto local = rotation(-lay - turn * (2.0F * drawn - 1.0F)) * mark.local;
                 return squared(local[0]) + squared(local[1]) * (narrowing * narrowing);
             };
-            const Dual<2> inside = 1.0F - (narrowing > 1.0F ? lying() : length_squared(mark.local));
+            const Dual<2> beyond = narrowing > 1.0F ? lying() : length_squared(mark.local);
+            const float fine = (beyond.curvature[0][0] + beyond.curvature[1][1]) / 24.0F;
+            const float blunted = fine / (fine + narrowest);
+            const float kept = 1.0F / (1.0F + blunted * (easing + 2.0F) * fine);
+            const Dual<2> inside = 1.0F - beyond * kept;
             const auto sunk = [&] {
-                const float deep = steep * mark.radius * (1.0F - spread * mark.draw.y);
-                const Dual<2> level = inside + (inside.curvature[0][0] + inside.curvature[1][1]) / 24.0F;
-                return before.joined({pixel.averaged(Mark_section{easing}, level) * deep, shape_coverage(-inside)}, ridge);
+                const float sharp = 1.0F - blunted;
+                const float own = 1.0F - spread * mark.draw.y;
+                const Place<2, 2, true> pixel{.pixel = metal::float2x2(metal::sqrt(sharp))};
+                const Dual<2> sunken = pixel.averaged(Profile<Mark_section>{{easing}}, inside - sharp * fine * kept) * (steep * mark.radius * own * kept);
+                const Dual<2> covered = shape_coverage(-inside) * kept;
+                return before.joined({sunken + slanted * (own * metal::sqrt((1.0F - kept * kept) * covered.value / (2.0F * easing - 1.0F))), covered}, ridge);
             };
-            const auto accepted = [&] { return clustering.accepted(middle, 2.0F * mark.radius, crowds) * rich(Surface_location{middle, float3(0.0F), float3(0.0F)}).value / richest; };
+            const auto accepted = [&] { return clustering.accepted(middle, 2.0F * mark.radius, crowds) * rich(middle).value / richest; };
             return inside.value > -window * metal::length(inside.slope) && mark.draw.z < accepted() ? sunk() : before;
         };
         const auto settled = [&](const thread Impression& before, const thread Impression& drawn, const Boolean_level level) -> Impression {
-            const float kept = metal::min(safe_div(drawable, level.share, 1.0F), 1.0F);
-            const float landing = level.share / (narrowing * ceiling);
-            const float deep = steep * level.radius * (1.0F - 0.5F * spread);
-            const Dual<2> known = before.rise.without_unresolved_variance();
-            const Dual<2> floor = known * (1.0F - nesting);
-            const auto buried = [&](const thread Impression& held, const float count) -> Buried {
-                const auto bare = [&](const auto height) { return 1.0F - metal::powr(height, decltype(height)(1.0F / easing)); };
-                const float start = metal::saturate(safe_div(held.rise.value, deep));
-                const float4 shares = weights * (1.0F - start);
-                const auto deeper = around.missed(count * bare(metal::mix(float4(start), float4(1.0F), levels)));
-                const auto any = around.missed(count);
-                const float shown = 1.0F - around.missed(count * bare(start)).none;
-                const float mean = metal::dot(shares, 1.0F - deeper.none);
-                const float second = 2.0F * (1.0F - start) * metal::dot(shares * levels, 1.0F - deeper.none);
-                const auto followed = [&](const float value, const float rate) { return around.content.mapped(value, safe_div(rate, around.content.value)); };
-                const Dual<2> further = followed(mean, metal::dot(shares, deeper.rate)) * deep + held.rise.without_unresolved_variance().mapped(0.0F, -shown);
-                return {{held.rise + further, held.pressed + (1.0F - held.pressed) * followed(1.0F - any.none, any.rate)}, shown, metal::max(second - mean * mean, 0.0F) * deep * deep};
-            };
-            const Impression near{exponential_maximum(floor, drawn.rise, ridge, 0.0F), before.pressed + (1.0F - before.pressed) * drawn.pressed};
-            const Impression resolved = kept < 1.0F ? buried(near, landing * (1.0F - kept)).all : near;
-            const float lost = 1.0F - kept * level.seen * level.seen;
+            const Dual<2> under = before.rise * nesting;
+            const Impression near{resolved_maximum(before.rise, under + drawn.rise, ridge, under.value), before.pressed + (1.0F - before.pressed) * drawn.pressed};
             const auto faded = [&]() -> Impression {
-                const Buried far = buried(Impression{floor, before.pressed}, landing);
-                const float hidden_power = power * far.shown * lost;
-                const Dual<2> scatter(0.0F, float2(0.0F), metal::float2x2(0.0F), far.scatter * lost);
-                const Dual<2> slopes = hidden(lengthwise, hidden_power * (1.0F + flatness - order)) + hidden(crosswise, hidden_power * (1.0F + flatness + order));
+                const float2 deep = depths * level.size;
+                const float count = level.share / (narrowing * ceiling);
+                const auto bare = [&](const auto below) {
+                    const decltype(below) inverse = 1.0F / easing;
+                    return 1.0F - 0.5F * (metal::powr(metal::min(below / deep.x, 1.0F), inverse) + metal::powr(metal::min(below / deep.y, 1.0F), inverse));
+                };
+                const auto deeper = [&](const float floor) {
+                    const float left = metal::fdim(deep.y, floor);
+                    const float4 below = deep.y - left + left * levels;
+                    const auto met = around.missed(count * bare(below), evenness);
+                    const metal::float4x4 terms(float4(1.0F), below, metal::powr(below / deep.y, float4(1.0F - 1.0F / easing)), float4(0.0F));
+                    return left * float4((weights * (1.0F - met.none) * terms).xy, (weights * met.rate * terms).xz);
+                };
+                const float ground = before.pressed.value;
+                const float floor = safe_div((1.0F - nesting) * before.rise.value, ground);
+                const float4 further = metal::mix(deeper(0.0F), deeper(floor), ground);
+                const float2 covered = 1.0F - around.missed(count * bare(floor * float2(1.0F, shallow)), evenness).none;
+                const auto any = around.missed(count, evenness);
+                const auto followed = [&](const float value, const float rate) { return around.content.mapped(value, safe_div(rate, around.content.value)); };
+                const float sunken = ground * floor + further.x;
+                const float scatter = metal::max(before.rise.variance, ground * floor * floor + 2.0F * further.y - sunken * sunken);
+                const Dual<2> earlier(0.0F, float2(0.0F), metal::float2x2(0.0F), scatter, before.rise.slope_covariance * (1.0F - covered.y * (1.0F - nesting * nesting)));
+                const Dual<2> known = before.rise.without_unresolved_variance().mapped(before.rise.value, 1.0F - covered.x) + followed(further.x, further.z);
+                const Dual<2> lost = earlier + slanted * metal::sqrt(4.0F * varied * further.w / (deep.x + deep.y));
                 const float unseen = 1.0F - level.seen;
-                return {resolved.rise * level.seen + far.all.rise * unseen + scatter + slopes, resolved.pressed * level.seen + far.all.pressed * unseen};
+                return {
+                    near.rise * level.seen + known * unseen + lost * metal::sqrt(level.hidden()),
+                    near.pressed * level.seen + (before.pressed + (1.0F - before.pressed) * followed(1.0F - any.none, any.rate)) * unseen
+                };
             };
-            const Impression all = lost > 0.0F ? faded() : resolved;
-            const Dual<2> earlier(0.0F, float2(0.0F), metal::float2x2(0.0F), before.rise.variance, before.rise.slope_covariance);
-            return {known * nesting + all.rise + earlier, all.pressed};
+            return level.seen < 1.0F ? faded() : near;
         };
         const Impression all = boolean_fold<2, visits>(law, at, seed, Impression{}, one, settled);
         return Impression{depth > 0.0F ? -all.rise : all.rise, all.pressed};

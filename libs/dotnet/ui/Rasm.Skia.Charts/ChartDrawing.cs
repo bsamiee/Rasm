@@ -407,7 +407,7 @@ internal sealed class ChartDrawing {
             Style = new(StyleRole.Well) { Rules = Rules },
             Spoken = Accessible.Derived with {
                 Role = AccessRole.Image,
-                Label = _format.Culture.TextInfo.Listed(AxisRange.Ends.Map(end =>
+                Label = _format.Listed(AxisRange.Ends.Map(end =>
                     _plane.Spoken(_plane.Dimensions.Fold(Vector2.Zero, (at, held) => held.Along.With(at, end.Get(held.Axis.Domain))), _format))),
             },
         };
@@ -466,7 +466,7 @@ internal sealed class ChartDrawing {
         Seq<AxisDescription> axes = _plane.Dimensions.Map(held => new AxisDescription(
             guides.Filter(guide => guide.Along == held.Along && guide.Axis.IsNone).Choose(static guide => guide.Title).Head || held.Axis.Name, held.Axis) { Along = held.Along })
             + guides.Choose(static guide => guide.Axis.Map(axis => new AxisDescription(guide.Title || axis.Name, axis) { Along = guide.Along }));
-        Seq<string> notes = _shown.Map(layer => _format.Culture.TextInfo.Listed(
+        Seq<string> notes = _shown.Map(layer => _format.Listed(
                 layer.Spoken.Describe(layer.Series.Name, layer.Plane, _format).Description.Cons(layer.Series.Binned.Map(histogram => Counted(histogram)).IfNone([]))))
             + cursor.Map(held => s_messages.Write(_format.Culture, "Chart.Cursor", ("position", _plane.Spoken(held.At, _format)))).ToSeq();
         return new(_title, axes, _shown.Map(static layer => new SeriesDescription(layer.Series.Name, layer.Spoken))) {

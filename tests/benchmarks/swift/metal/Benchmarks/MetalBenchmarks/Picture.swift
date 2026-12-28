@@ -33,6 +33,8 @@ internal struct Picture: Sendable {
 
     internal subscript(x: Int, y: Int) -> SIMD4<Float> { texels[x, y] }
 
+    internal subscript(clamping x: Int, y: Int) -> SIMD3<Float> { texels[min(max(x, 0), texels.width - 1), min(max(y, 0), texels.height - 1)].rgb }
+
     // --- [MEASURES]
 
     internal func mean(across columns: Range<Int>? = nil, of measure: (SIMD4<Float>) -> SIMD4<Float> = { texel in texel }) -> SIMD4<Float> {
@@ -126,6 +128,7 @@ extension SIMD4<Float> { internal var rgb: SIMD3<Float> { SIMD3(x, y, z) } }
 
 extension SIMD3<Float> {
     internal var luminance: Float { simd_dot(self, SIMD3(0.2126, 0.7152, 0.0722)) }
+    internal var displayP3Luminance: Float { simd_dot(self, SIMD3(0.228_974_6, 0.691_738_5, 0.079_286_9)) }
 
     internal func mapped(_ transform: (Float) -> Float) -> Self { Self(transform(x), transform(y), transform(z)) }
 }

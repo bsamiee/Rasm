@@ -302,7 +302,7 @@ public closed record BrepEdit : GeometryEdit<Brep> {
                                  },
                              },
                          };
-                         return ModelingNative.rhino_brep_edit_apply((void*)Interop.NativeGeometryConstPointer(brep), &edit, (void**)&output->Address, &output->Complete);
+                         return ModelingNative.rhino_brep_edit_apply((ON_Geometry*)Interop.NativeGeometryConstPointer(brep), &edit, (ON_Geometry**)&output->Address, &output->Complete);
                      }
                  }, brep).Map(static output => (Piece: Native.AdoptedGeometry(output.Address), output.Complete))), static output => [output.Piece])
                  from solid in IO.lift(Calls.Validated<Brep>(made.Piece, combine))
@@ -357,6 +357,6 @@ public closed record BrepEdit : GeometryEdit<Brep> {
     private static unsafe IO<Brep> Applied(Brep brep, rhino_brep_edit edit)
         => IO.lift(() => Native.Geometry<Brep>(edit.kind, made => {
             rhino_brep_edit request = edit;
-            return ModelingNative.rhino_brep_edit_apply((void*)Interop.NativeGeometryConstPointer(brep), &request, (void**)made, complete: null);
+            return ModelingNative.rhino_brep_edit_apply((ON_Geometry*)Interop.NativeGeometryConstPointer(brep), &request, (ON_Geometry**)made, complete: null);
         }, brep));
 }

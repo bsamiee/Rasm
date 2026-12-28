@@ -4,7 +4,7 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Edit a graph of nodes joined at typed ports, with automatic layout, grouping, routed wires and an overview, drawn with Skia</Description>
+        <Description>Let people build and rewire a graph of nodes with typed ports by pointer, keyboard and assistive technology, with undo, frames, automatic layout and routed wires</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

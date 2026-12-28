@@ -401,7 +401,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private static Fin<(Held Next, Dispatch Dispatch)> Settled(Held held, (Mount Next, Dispatch Dispatch) stepped)
         => (held with {
             Mount = stepped.Next,
-            DockEdge = stepped.Next.Stage.Panel.Map(static panel => panel.Edge) || held.DockEdge,
+            DockEdge = stepped.Next.Stage.DockEdge || held.DockEdge,
         }, stepped.Dispatch);
 
     private IO<bool> Responded(Func<Held, Fin<(Held Next, Dispatch Dispatch)>> step)

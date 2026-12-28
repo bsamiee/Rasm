@@ -84,7 +84,7 @@ internal static class PanelInterface {
         new StyleLength(470f),
         Factor.Unit,
         new Limits(Some(new StyleLength(36f)), Some(new StyleLength(94f)))) {
-        Callout = Side.Far,
+        Callout = Side.Trailing,
     };
 
     internal static Arrangement.Gallery Gallery { get; } = new() {

@@ -6,18 +6,18 @@
 #include <iterator>
 #include <memory>
 #include <print>
-#include <span>
 #include <string>
 #include <utility>
 
 #include "graphics/materials/interface_digest.h"
 #include "graphics/materials/library.h"
+#include "graphics/scheduling/outcome.hpp"
 #include "looks.hpp"
 
 // --- [ENTRY_POINT] ---------------------------------------------------------------------
 
 auto main(int count, char** words) -> int {
-    const std::span arguments{words, static_cast<std::size_t>(count)};
+    const auto arguments = graphics::scheduling::viewed(words, static_cast<std::size_t>(count));
     std::ifstream shaders{arguments[2]};
     material_library* opened{};
     material_library_open(materials_interface_digest, nullptr, nullptr, 0U, nullptr, &opened, nullptr);

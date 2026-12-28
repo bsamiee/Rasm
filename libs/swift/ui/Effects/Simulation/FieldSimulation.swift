@@ -1,27 +1,8 @@
 internal import EffectsLayout
-internal import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import simd
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-@MemberwiseInit(.public) public struct LiquifyStroke: BitwiseCopyable, Equatable, Sendable {
-    public let center: SIMD2<Float>
-    public let radius: Float
-    public var translation: SIMD2<Float> = .zero
-    public var radialStrength: Float = 0
-    public var rotation: Float = 0
-    public var falloff: Float = 2
-
-    fileprivate var record: Brush_stroke { Brush_stroke(center: center, travel: translation, radius: radius, pressure: radialStrength, turn: rotation, falloff: falloff) }
-
-    fileprivate var isValid: Bool {
-        center.x.isFinite && center.y.isFinite && translation.x.isFinite && translation.y.isFinite && radius.isFinite && radius > 0 && radialStrength.isFinite && rotation.isFinite && falloff.isFinite
-            && falloff >= 1
-    }
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -106,21 +87,6 @@ public enum FieldSimulation: Sendable {
         let radius = min(Float(1).nextDown, Float(min(cos(.pi / Double(extent + 1)), 1 / cosh(3 / Double(halves)))))
         let squared = radius * radius
         return sequence(first: (0, Float(1))) { half, factor in (half + 1, 1 / (1 - squared * factor / (half == 0 ? 2 : 4))) }.lazy.prefix(halves)
-    }
-
-    public static func liquify(_ strokes: [LiquifyStroke], source: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) {
-        try destination.requireExtent(of: [source])
-        let limit = Int(liquify_most_strokes)
-        try RenderingError.require(strokes.count <= limit, .capacity(strokes.count, limit: limit))
-        try RenderingError.require(strokes.allSatisfy(\.isValid), .parameters)
-        let field = try stored(LiquifyStroke.self, at: destination, formats: [.rg32Float, .rg32Float], session: session, in: graph)
-        let (held, displaced) = graph.exchange(field.exchange)
-        let passes = [
-            EffectLibrary.seed("field_zero", arguments: field.seeds, textures: [held]),
-            EffectLibrary.pass(
-                "field_liquify_render", textures: [destination, displaced, held, source], buffers: [.array(strokes.isEmpty ? [Brush_stroke()] : strokes.map(\.record)), .value(UInt32(strokes.count))])
-        ]
-        try EffectLibrary.encode(passes, into: &graph, retiring: field.seeds)
     }
 
     private static func blocked(

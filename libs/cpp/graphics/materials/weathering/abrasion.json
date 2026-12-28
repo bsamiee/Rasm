@@ -40,15 +40,10 @@
         "acid": { "source": "Assumed: lime dissolves, quartz stays", "tool": { "grit": { "unevenness": 0.2, "pad": 0.4 }, "share": 1.0, "removal": 0.0003, "reference": 0.3, "selectivity": 4.0 }, "roughness": 0.55 },
         "stripper": { "source": "Authored, for a coat that is peeled or dissolved and leaves what lies below as it was", "tool": { "share": 1.0, "removal": 0.0001 }, "roughness": 0.5 },
         "foot_traffic": {
+            "base": "first_grind",
             "source": "Depth for each year assumed. The power of the hardness fits the abrasion index of ASTM C241, 15 to 50 for marble and 50 to 150 for granite",
-            "tool": {
-                "grit": { "grooves": { "length": 0.02, "length_spread": 1.0, "width_spread": 1.0, "depth_spread": 1.0, "density": 0.05, "orientation_spread": 3.1416, "taper": 0.5, "displaced": 0.15, "effaced": 0.8 }, "mesh": 100.0, "bite": [0.34641, 0.03], "hardness": 0.7, "unevenness": 0.5, "pad": 1.2, "grades": 1 },
-                "share": 1.0,
-                "removal": 2e-6,
-                "reference": 0.3,
-                "selectivity": 1.7,
-                "bridging": 0.01
-            },
+            "tool": { "grit": { "grooves": { "length": 0.02, "density": 0.05, "curvature": 0.0, "curvature_spread": 0.0 }, "mesh": 100.0, "bite": [0.34641, 0.03], "hardness": 0.7, "unevenness": 0.5, "pad": 1.2 }, "removal": 2e-6, "reference": 0.3, "bridging": 0.01 },
+            "tearing": 0.0,
             "roughness": 0.45,
             "whitening": 5e-5
         },

@@ -1,0 +1,1 @@
+{ "simulation_air": { "air": { "source": "Dry air at 20 C and one atmosphere", "temperature": 293.0, "density": 1.2, "oxygen": 0.232, "expansion": 0.0 }, "water": { "source": "Fresh water at 20 C", "temperature": 293.0, "density": 998.0, "oxygen": 0.0, "expansion": 0.000207 } } }

@@ -94,14 +94,11 @@ internal static class EffectRows {
                 workspace.Stack.Applied(new EffectEdit.Replace(enabled)), enabled, size);
         });
 
-    private static Fin<Workspace> Written(Workspace workspace, Seq<Effect> films)
-        => workspace.Stack.Edited(effect => !workspace.Stack.IsBase(effect), films.Rev()).Map(stack => workspace with {
-            Stack = stack,
-            View = workspace.View with {
-                Open = workspace.View.Open.Filter(id => stack.Find(id).IsSome),
-                Preview = workspace.View.Preview.Filter(preview => preview is not PicturePreview.Layer layer || stack.Find(layer.Id).IsSome),
-            },
-        });
+    private static WorkspaceView Shut(WorkspaceView view, Guid effect)
+        => view with {
+            Open = view.Open.Filter(id => id != effect),
+            Preview = view.Preview.Filter(preview => preview is not PicturePreview.Layer layer || layer.Id != effect),
+        };
 
     internal static Property<Effect, float> Mix { get; } = Property.Of(static (Effect held) => held.Mix);
 
@@ -124,7 +121,8 @@ internal static class EffectRows {
             .Mapped(static open => open.Map(PanelInterface.KeyOf), static keys => keys.Traverse(PanelInterface.IdOf).As());
         return new Items<Workspace, Effect>(new Property<Workspace, Seq<Effect>>(new Key.Named(nameof(EffectChain.Effects)), Wording.Write(LocalText.Culture, "Picture.Effects"),
             static workspace => Some(Visible(workspace.Stack))) {
-            Write = Some(Written),
+            Write = Some<Func<Workspace, Seq<Effect>, Fin<Workspace>>>(static (workspace, films) =>
+                workspace.Stack.Edited(effect => !workspace.Stack.IsBase(effect), films.Rev()).Map(stack => workspace with { Stack = stack })),
         }) {
             Removable = false,
             Identity = Some<Func<Effect, Key>>(static effect => PanelInterface.KeyOf(effect.Id)),
@@ -135,10 +133,7 @@ internal static class EffectRows {
                 string power = Wording.Write(culture, effect.On ? "Picture.ToggleOff" : "Picture.ToggleOn", ("effect", effect.Kind.Name));
                 string disclosure = Wording.Write(culture, open ? "Picture.Shut" : "Picture.Open");
                 IO<Unit> ToggleSettings(Effect held)
-                    => Workspace.Write(workspace.Document, view => view with {
-                        Open = view.Open.Exists(id => id == held.Id) ? view.Open.Filter(id => id != held.Id) : view.Open.Add(held.Id),
-                        Preview = view.Preview.Filter(preview => preview is not PicturePreview.Layer layer || layer.Id != held.Id),
-                    });
+                    => Workspace.Write(workspace.Document, view => view.Open.Exists(id => id == held.Id) ? Shut(view, held.Id) : Shut(view, held.Id) with { Open = view.Open.Add(held.Id) });
                 Option<Property<Effect>> strength = effect.Kind.Strength;
                 Option<Command<Effect>.Run> test = strength.Filter(_ => missing.IsEmpty && workspace.Picture.Frame.IsSome).Map(main => Row.Run<Effect>(Wording.Write(culture, "Picture.Test"),
                     held => Test(workspace, held, main.Key)).Styled(icon: Overlays.IconFor("Steps")));
@@ -218,10 +213,7 @@ internal static class EffectRows {
 
     internal static Command<Effect>.Run Remove(Workspace workspace)
         => Row.Run<Effect>(Wording.Write(LocalText.Culture, "Picture.Remove"), held => workspace.Apply(new EffectEdit.Remove(held.Id))
-            >> Workspace.Write(workspace.Document, view => view with {
-                Open = view.Open.Filter(id => id != held.Id),
-                Preview = view.Preview.Filter(current => current is not PicturePreview.Layer layer || layer.Id != held.Id),
-            })).Styled(icon: Overlays.IconFor("Remove")) with {
+            >> Workspace.Write(workspace.Document, view => Shut(view, held.Id))).Styled(icon: Overlays.IconFor("Remove")) with {
             Emphasis = Emphasis.Destructive,
         };
 

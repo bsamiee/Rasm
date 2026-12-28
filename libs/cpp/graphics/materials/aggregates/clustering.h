@@ -9,7 +9,6 @@
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #endif
 
@@ -25,13 +24,13 @@ typedef struct material_clustering {
 #ifdef __METAL_VERSION__
     auto ceiling() const -> float;
 
-    auto accepted(const float3 middle, const float breadth, const uint seed) const -> float;
+    auto accepted(const Surface_location middle, const float breadth, const uint seed) const -> float;
 
     auto crowd(const Surface_location at, const uint seed) const -> struct Crowd;
 
-    auto content(const Surface_location at, const uint seed) const -> Dual<2>;
-
 private:
+    auto wave(const Surface_location at, const uint seed) const -> Dual<2> { return undulation(at, metal::select(float3(reach), float3(INFINITY), float3(reach) == 0.0F), seed); }
+
     auto crowds() const -> bool { return contrast > 0.0F && metal::any(float3(reach) > 0.0F); }
 
     auto guided() const -> bool { return rich.field != 0U || rich.response.knots.count > 0U; }
@@ -65,19 +64,23 @@ struct Crowd {
     }
 
     template <typename T>
-    auto missed(const T wanted) const {
+    auto missed(const T wanted, const float evenness = 0.0F) const {
         struct Chance {
             T none MEANING("Share of the pixel nothing covers where the stated content would lay this many over each other");
             T rate MEANING("Its fall as the logarithm of the content rises");
         };
 
         constexpr float even = 1.0e-3F;
-        const T rest = wanted * levels.y;
-        const T widened = 1.0F + rest * spread;
-        const T sparse = (1.0F - crowded) * (spread > even ? metal::powr(widened, T(-1.0F / spread)) : metal::exp(-rest));
-        const T full = wanted * levels.x;
-        const T dense = crowded * metal::exp(-full);
-        return Chance{dense + sparse, dense * full + sparse * rest / widened};
+        const auto chance = [&](const T laid, const float varied) -> Chance {
+            const T reached = 1.0F + 2.0F * (1.0F - evenness) * metal::sqrt(laid * M_1_PI_F);
+            const T uneven = evenness > 0.0F ? varied - 1.0F / (reached * reached) : T(varied);
+            const T widened = metal::max(1.0F + laid * uneven, 0.0F);
+            const T none = metal::select(metal::powr(widened, -1.0F / uneven), metal::exp(-laid), metal::abs(uneven) < even);
+            return {none, safe_div(laid * none, widened)};
+        };
+        const Chance rest = chance(wanted * levels.y, spread);
+        const Chance full = chance(wanted * levels.x, 0.0F);
+        return Chance{metal::mix(rest.none, full.none, crowded), metal::mix(rest.rate, full.rate, crowded)};
     }
 };
 
@@ -85,35 +88,28 @@ struct Crowd {
 
 inline auto material_clustering::ceiling() const -> float { return richest() / average(); }
 
-inline auto material_clustering::accepted(const float3 middle, const float breadth, const uint seed) const -> float {
-    const auto crowded = [&] {
-        const float standard = gradient_noise(middle * safe_div(float3(1.0F), float3(reach)), seed) / noise_deviation;
-        return metal::exp(contrast * metal::min(standard - 1.0F, 0.0F));
-    };
-    const float share = guided() ? metal::saturate(safe_div(rich.mean(middle.xy, metal::float2x2(breadth)), richest())) : 1.0F;
+inline auto material_clustering::accepted(const Surface_location middle, const float breadth, const uint seed) const -> float {
+    const auto crowded = [&] { return metal::exp(contrast * metal::min(wave(middle, seed).value - 1.0F, 0.0F)); };
+    const float share = guided() ? metal::saturate(safe_div(rich.mean(middle.point.xy, metal::float2x2(breadth)), richest())) : 1.0F;
     return crowds() ? share * crowded() : share;
 }
 
 inline auto material_clustering::crowd(const Surface_location at, const uint seed) const -> Crowd {
     const auto gathered = [&]() -> Crowd {
         constexpr float sharpest = 0.05F;
-        const float3 rate = safe_div(float3(1.0F), float3(reach));
-        const float4 wave = gradient_noise<float4>(at.point * rate, seed) / noise_deviation;
-        const float seen = frequency_clamp((at * rate).footprint());
-        const float standard = seen * wave.w;
-        const float deviation = metal::max(metal::sqrt(1.0F - seen * seen), sharpest);
+        const Dual<2> found = wave(at, seed);
+        const float standard = found.value;
+        const float deviation = metal::max(metal::sqrt(found.variance), sharpest);
         const float crowded = normal_survival((1.0F - standard) / deviation);
         const float open = 1.0F - crowded;
         const float sparse = fallen(contrast, standard, deviation);
         const float scale = 1.0F / average();
         const float square = safe_div(open * fallen(2.0F * contrast, standard, deviation), sparse * sparse, 1.0F);
-        const Dual<2> content(scale * (crowded + sparse), at.differential(wave.xyz * rate) * (seen * scale * contrast * sparse));
+        const Dual<2> content(scale * (crowded + sparse), found.slope * (scale * contrast * sparse));
         return {content, crowded, scale * float2(1.0F, safe_div(sparse, open)), metal::max(square - 1.0F, 0.0F)};
     };
     const Crowd around = crowds() ? gathered() : Crowd{1.0F};
     return guided() ? around.enriched(min(max(rich(at), 0.0F), richest())) : around;
 }
-
-inline auto material_clustering::content(const Surface_location at, const uint seed) const -> Dual<2> { return crowd(at, seed).content; }
 
 #endif

@@ -122,8 +122,11 @@ public sealed class EffectCatalog {
             ["grain", "35mm", "analog", "film"], static (FilmGrain state) => state.Intensity) with { Scale = EffectScale.Fine },
         Registered("film-photograph", EffectStage.SceneLight, EffectFamily.Film,
             ["negative", "print", "halation", "stock", "push", "scan"], static (FilmPhotograph state) => state.Process.Exposure),
-        Registered("sensor-noise", EffectStage.SceneLight, EffectFamily.Film,
-            ["iso", "noise", "low light", "photon"], static (SensorNoise state) => state.Shot) with { Scale = EffectScale.Fine },
+        Registered("sensor-noise", EffectStage.SceneLight, EffectFamily.Optics,
+            ["iso", "noise", "low light", "photon", "infrared", "night vision", "thermal", "digicam"], static (SensorCapture state) => state.Exposure.Sensitivity) with {
+            Scale = EffectScale.Fine,
+            Preset = "Camera Sensor",
+        },
         Registered("local-tone", EffectStage.SceneLight, EffectFamily.Detail,
             ["clarity", "texture", "structure", "shadows", "highlights", "local contrast", "detail bands"], static (LocalTone state) => state.Clarity),
         Registered("equalize", EffectStage.SceneLight, EffectFamily.Detail, ["clahe", "histogram", "adaptive contrast"], static (Equalize state) => state.Amount),

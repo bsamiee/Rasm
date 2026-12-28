@@ -9,7 +9,6 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
-using SuperLinq;
 
 namespace Rasm.RhinoCommon.Documents.Tables;
 
@@ -61,7 +60,11 @@ public sealed class Layers : CurrentTable<Layer> {
 
     protected override string Key(Layer row) => row.FullPath;
 
+    protected override (Option<string> Above, string Name) Place(string key) => (Conversions.Present(Layer.GetParentName(key)), Layer.GetLeafName(key));
+
     protected override Option<Guid> Parent(Layer row) => Conversions.Present(row.ParentLayerId);
+
+    protected override Seq<Step<Layer>> At(Guid parent, string name) => base.At(parent, name).Add(Step.Set(static (Layer row) => row.ParentLayerId, parent));
 
     public override IO<Option<Layer>> TryFind(RhinoDoc doc, ComponentRef<Layer> address)
         => address switch {
@@ -71,20 +74,20 @@ public sealed class Layers : CurrentTable<Layer> {
 
     public override IO<Layer> Find(RhinoDoc doc, ComponentRef<Layer> address)
         => address switch {
-            string path => IO.lift(() => Found(doc, path)).OnMainThread,
+            string path => IO.lift(() => TryFound(doc, path).ToFin(Fault.Of(RhinoReason.Missing, path))).OnMainThread,
             Guid or int => base.Find(doc, address),
         };
 
     private static Option<Layer> TryFound(RhinoDoc doc, string path)
         => Conversions.Present(doc.Layers.FindByFullPath(path, RhinoMath.UnsetIntIndex)).Bind(index => Optional(doc.Layers.FindIndex(index)));
 
-    private static Fin<Layer> Found(RhinoDoc doc, string path) => TryFound(doc, path).ToFin(Fault.Of(RhinoReason.Missing, path));
+    private static Seq<Layer> Lineage(Layer layer) => toSeq(LanguageExt.List.unfold(layer, static held => Optional(held.ParentLayer(rootLevelParent: false)))).Strict();
 
     public static IO<Option<Seq<Guid>>> Selected(RhinoDoc doc)
         => IO.lift(() => Conversions.Present(doc.Layers.GetSelected(out List<int> indices), indices).Map(held => toSeq(held).Map(index => doc.Layers[index].Id).Strict())).OnMainThread;
 
     public static IO<Unit> ForceVisible(RhinoDoc doc, ComponentRef<Layer> address)
-        => Table.Find(doc, address).Bind(layer => Calls.Accepted(() => doc.Layers.ForceLayerVisible(layer.Id))).OnMainThread;
+        => Commits.Write(doc, Table.Find(doc, address).Bind(layer => Calls.Accepted(() => doc.Layers.ForceLayerVisible(layer.Id))));
 
     public static IO<Seq<Guid>> Duplicate(RhinoDoc doc, Seq<ComponentRef<Layer>> addresses, bool duplicateObjects = false, bool duplicateSublayers = false)
         => addresses.IsEmpty
@@ -113,15 +116,23 @@ public sealed class Layers : CurrentTable<Layer> {
             .OnMainThread;
 
     public static IO<Unit> SortByName(RhinoDoc doc, bool ascending = true)
-        => Table.Resorted(doc, IO.lift(() => doc.Layers.SortByLayerName(ascending))).OnMainThread;
+        => Commits.Write(doc, Table.Resorted(doc, IO.lift(() => doc.Layers.SortByLayerName(ascending))));
 
-    public static bool IsReferenceParent(Layer layer) => layer.IsReferenceParentLayer;
-
-    public static bool HasSelectedObjects(Layer layer, bool checkSubObjects = false) => layer.HasSelectedObjects(checkSubObjects);
+    protected internal override Func<Layer, bool> InUse(RhinoDoc doc) {
+        Lazy<FrozenSet<Guid>> used = new(() => toSeq(UnusedRows.Used(doc, ModelComponentType.Layer).TryAdd(doc.Layers.CurrentLayerIndex))
+            .Choose(index => Optional(doc.Layers.FindIndex(index))).Bind(Lineage).Map(static layer => layer.Id).ToFrozenSet());
+        return row => used.Value.Contains(row.Id);
+    }
 
     protected override int CurrentIndex(RhinoDoc doc) => doc.Layers.CurrentLayerIndex;
 
     protected override bool Activate(RhinoDoc doc, int index) => doc.Layers.SetCurrentLayerIndex(index, quiet: true);
+
+    protected override IO<Unit> Opened(RhinoDoc doc, Layer row)
+        => Lineage(row).Rev().IterM(layer => Put(doc, layer.Id, [
+            Step.Set(static (Layer held) => held.IsVisible, value: true),
+            Step.Set(static (Layer held) => held.IsLocked, value: false),
+        ]).Map(unit));
 
     // --- [WRITES]
 
@@ -145,36 +156,48 @@ public sealed class Layers : CurrentTable<Layer> {
 
     protected override Option<Func<RhinoDoc, Layer, bool>> Purge => Some<Func<RhinoDoc, Layer, bool>>(static (doc, row) => doc.Layers.Purge(row.Index, quiet: true));
 
-    protected override Option<Func<RhinoDoc, int>> Unused => Some<Func<RhinoDoc, int>>(static doc => doc.Layers.PurgeUnused());
-
     protected override Option<Func<RhinoDoc, Seq<int>, Fin<Unit>>> Sort => Some<Func<RhinoDoc, Seq<int>, Fin<Unit>>>(static (doc, indices) => {
         doc.Layers.Sort(indices);
         return unit;
     });
 
-    protected override Fin<Seq<RowSpec<Layer>>> Arranged(Seq<RowSpec<Layer>> rows) {
-        ILookup<string, RowSpec<Layer>> declared = rows.ToLookup(static row => row.Key, Names);
-        Seq<string> paths = toSeq(rows.Bind(static row => toSeq(LanguageExt.List.unfold(row.Key,
-            static path => Conversions.Present(Layer.GetParentName(path)))).Rev()).Distinct(Names));
-        return Calls.Each(paths, static (path, index) => Fault.Unless(ModelComponent.IsValidComponentName(Layer.GetLeafName(path)), RhinoReason.Unqualified, path, index).Map(_ => path))
-            .Map(valid => valid.ToLookup(Layer.GetParentName, Names))
-            .Map(children => toSeq(SuperEnumerable.TraverseDepthFirst("", parent => children[parent]).Skip(1))
-                .Map(path => toSeq(declared[path]).Head.IfNone(() => new RowSpec<Layer>(path, []))).Strict());
-    }
+    // --- [CONTENT]
 
-    protected override Fin<Seq<Step<Layer>>> Placed(RhinoDoc doc, Option<Layer> live, string key) {
-        string leaf = Layer.GetLeafName(key);
-        return from named in Fault.Unless(ModelComponent.IsValidComponentName(leaf), RhinoReason.Unqualified, leaf)
-               from above in Conversions.Present(Layer.GetParentName(key)).Traverse(path => Found(doc, path)).As()
-               from acyclic in Fault.Unless(!above.Exists(held => live.Exists(row => Holds(row, held))), RhinoReason.Invalid, key)
-               select Seq(
-                   Step.Set<Layer, string>(static row => row.Name, static (row, name) => row.Name = name, leaf),
-                   Under(Conversions.Unset(above.Map(static held => held.Id))));
-    }
+    protected override Seq<(Func<Layer, object?> Read, Func<Layer, Step<Layer>> Take)> Contents => [
+        (static row => row.GetPersistentLocking(),
+            static prior => Step.Write<Layer>(row => IO.lift(() => row.SetPersistentLocking(prior.GetPersistentLocking())))),
+        Nested(static row => row.GetCustomSectionStyle(), static (row, style) => row.SetCustomSectionStyle(style)),
+        (static row => ComponentContent.OpenViewportIds().Filter(row.HasPerViewportSettings).Map(viewport => (viewport, LayerViewportOverride.Of(row, viewport))).Strict(),
+            static prior => Step.Write<Layer>(row => IO.lift(() => ComponentContent.OpenViewportIds().Iter(viewport => {
+                row.DeletePerViewportSettings(viewport);
+                _ = Conversions.Present(prior.HasPerViewportSettings(viewport), viewport).Iter(held => LayerViewportOverride.Of(prior, held).Apply(row, held));
+            })))),
+        Texts(static row => row.GetUserStrings(), static row => row),
+    ];
 
-    private static Step<Layer> Under(Guid parent) => Step.Set<Layer, Guid>(static row => row.ParentLayerId, static (row, id) => row.ParentLayerId = id, parent);
-
-    private static bool Holds(Layer layer, Layer candidate) => layer.Id == candidate.Id || layer.IsParentOf(candidate);
+    protected override Unit Settle(RhinoDoc doc, Option<Layer> live, Layer staged, Func<Guid, Option<Layer>> rows)
+        => live.Iter(row => {
+            Option<Layer> above = Conversions.Present(staged.ParentLayerId).Bind(rows);
+            bool active = doc.Layers.CurrentLayerIndex is var current && (current == row.Index || row.IsParentOf(current));
+            (bool hidden, bool closed) = (above.Exists(static parent => !parent.IsVisible), above.Exists(static parent => parent.IsLocked));
+            (bool shows, bool locks) = (staged.GetPersistentVisibility(), staged.GetPersistentLocking());
+            (bool visible, bool locked) = (staged.IsVisible, staged.IsLocked);
+            (staged.IsVisible, staged.IsLocked, visible, locked) = (active, Moved: row.ParentLayerId != staged.ParentLayerId) switch {
+                (true, _) => (true, false, shows, locks),
+                (false, true) => (shows && !hidden, locks || closed, shows, locks),
+                (false, false) => (visible && !hidden, locked || closed, shows || (visible && hidden), locks && (locked || !closed)),
+            };
+            Action persist = above.IsSome
+                ? () => {
+                    staged.SetPersistentVisibility(visible);
+                    staged.SetPersistentLocking(locked);
+                }
+            : () => {
+                staged.UnsetPersistentVisibility();
+                staged.UnsetPersistentLocking();
+            };
+            persist();
+        });
 
     // --- [MIGRATION]
 
@@ -182,7 +205,7 @@ public sealed class Layers : CurrentTable<Layer> {
         => Commits.Write(doc,
             from merged in Table.Find(doc, source)
             from kept in Table.Find(doc, target)
-            from acyclic in IO.lift(() => Fault.Unless(!Holds(merged, kept), RhinoReason.Invalid, (merged.FullPath, kept.FullPath)))
+            from acyclic in IO.lift(() => Fault.Unless(merged.Id != kept.Id && !merged.IsParentOf(kept), RhinoReason.Invalid, (merged.FullPath, kept.FullPath)))
             from free in IO.lift(() => Fault.Unless(Table.CurrentIndex(doc) != merged.Index, RhinoReason.Declined, merged.FullPath))
             let children = Conversions.Rows(merged.GetChildren(allChildren: false))
             let existing = Conversions.Rows(kept.GetChildren(allChildren: false)).Map(static child => child.Name).ToHashSet(Table.Names)
@@ -200,20 +223,20 @@ public sealed class Layers : CurrentTable<Layer> {
                     HiddenObjects = true,
                     IdefObjects = false,
                 }),
-                _ => [Step.Set<ObjectAttributes, int>(static attributes => attributes.LayerIndex, static (attributes, index) => attributes.LayerIndex = index, kept.Index)],
+                _ => [Step.Set(static (ObjectAttributes attributes) => attributes.LayerIndex, kept.Index)],
                 Some(ObjectModes.Ignored))
             from idefs in MigrateDefinitions(doc, merged.Index, kept.Index)
             from clippers in MigrateClippingPlanes(doc, merged.Index, kept.Index)
             from currentDimensionLayer in iff(Native.Available, Annotations.DimensionLayer(doc), IO.pure(Option<Guid>.None)).As()
             from migratedDimensionLayer in when(currentDimensionLayer == Some(merged.Id), Annotations.DimensionLayer(doc, Some(kept.Id))).As()
-            from adopted in children.MapM(child => Table.Put(doc, child.Id, [Under(kept.Id)]))
+            from adopted in children.MapM(child => Table.Put(doc, child.Id, [Step.Set(static (Layer row) => row.ParentLayerId, kept.Id)]))
             from removed in Table.Remove(doc, merged.Id, Prune.Delete)
             select unit);
 
     private static IO<Unit> MigrateDefinitions(RhinoDoc doc, int fromLayer, int toLayer)
         => Definitions.Live(doc).Map(static rows => rows.Filter(static row => !row.IsReference).Map(static row => row.Id).Strict()).Bracket()
             .Bind(ids => ids.IterM(id => Definitions.EditMembers(doc, id, part => part.Attributes.LayerIndex == fromLayer
-                ? [Step.Set<ObjectAttributes, int>(static attributes => attributes.LayerIndex, static (attributes, index) => attributes.LayerIndex = index, toLayer)]
+                ? [Step.Set(static (ObjectAttributes attributes) => attributes.LayerIndex, toLayer)]
                 : [])));
 
     private static IO<Unit> MigrateClippingPlanes(RhinoDoc doc, int fromLayer, int toLayer)
@@ -241,41 +264,24 @@ public sealed class Layers : CurrentTable<Layer> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class LayerSteps {
-    public static Step<Layer> Color(Color color)
-        => Step.Set<Layer, Color>(static row => row.Color, static (row, value) => row.Color = value, color);
-
     public static Step<Layer> PlotColor(Option<Color> color)
         => Step.Write<Layer>(row => IO.lift(() => color.Match(
             Some: value => { row.PlotColor = value; },
             None: row.DeletePlotColor)));
 
-    public static Step<Layer> PlotWeight(PlotWeight weight)
-        => Step.Set<Layer, double>(static row => row.PlotWeight, static (row, value) => row.PlotWeight = value, weight.ToHost());
-
     public static Step<Layer> Linetype(RhinoDoc doc, LinetypeRef linetype)
         => Step.Write<Layer>(row => linetype.Resolve(doc).Bind(index => IO.lift(() => { row.LinetypeIndex = index; })));
 
-    public static Step<Layer> Material(RhinoDoc doc, Option<Guid> renderMaterialId)
-        => Step.Write<Layer>(row => renderMaterialId.Match(
-            Some: id => IO.lift(() => Conversions.Required(doc.RenderMaterials.Find(id), subject: id).Map(material => {
-                row.RenderMaterial = material;
-                return unit;
-            })),
-            None: () => IO.lift(() => {
-                row.RenderMaterial = null;
-                row.RenderMaterialIndex = -1;
-            })));
+    public static Step<Layer> Material(RhinoDoc doc, Option<Guid> renderMaterialId) {
+        return Step.Write<Layer>(row => renderMaterialId.Traverse(Indexed).As().Bind(index => IO.lift(() => { row.RenderMaterialIndex = Conversions.Unset(index); })));
 
-    public static Step<Layer> MaterialIndex(Option<int> index)
-        => Step.Write<Layer>(row => IO.lift(() => index.Match(
-            Some: value => Fault.Unless(value >= -1, RhinoReason.OutOfRange, value).Map(_ => {
-                row.RenderMaterialIndex = value;
-                return unit;
-            }),
-            None: () => {
-                row.RenderMaterialIndex = -1;
-                return unit;
-            })));
+        IO<int> Indexed(Guid id)
+            => (from writable in IO.lift(() => Fault.Unless(
+                    doc.UndoRecordingIsActive || !doc.UndoRecordingEnabled || toSeq(doc.Materials).Exists(held => !held.IsDeleted && held.RenderMaterialInstanceId == id), RhinoReason.Missing, id))
+                from scratch in use(static () => new ObjectAttributes())
+                from styled in AttributeSteps.Material(doc, id).Run(scratch)
+                select styled.MaterialIndex).Bracket();
+    }
 
     public static Step<Layer> SectionStyle(RhinoDoc doc, Option<ComponentRef<SectionStyle>> reference)
         => Step.Write<Layer>(row => reference.Match(
@@ -294,9 +300,6 @@ public static class LayerSteps {
             row.SetCustomSectionStyle(style);
         }));
 
-    public static Step<Layer> Description(string description)
-        => Step.Set<Layer, string>(static row => Conversions.Unset(Optional(row.Description)), static (row, value) => row.Description = value, description);
-
     public static Step<Layer> Visible(bool visible, bool persistent = false)
         => Step.Write<Layer>(row => IO.lift(() => {
             row.IsVisible = visible;
@@ -314,12 +317,6 @@ public static class LayerSteps {
             row.IsLocked = locked;
             if (persistent) row.SetPersistentLocking(locked);
         }));
-
-    public static Step<Layer> Expanded(bool expanded)
-        => Step.Set<Layer, bool>(static row => row.IsExpanded, static (row, value) => row.IsExpanded = value, expanded);
-
-    public static Step<Layer> VisibleInNewDetails(bool visible)
-        => Step.Set<Layer, bool>(static row => row.PerViewportIsVisibleInNewDetails, static (row, value) => row.PerViewportIsVisibleInNewDetails = value, visible);
 
     public static Step<Layer> InViewport(Guid viewport, LayerViewportOverride style)
         => Step.Write<Layer>(row => IO.lift(() => Fault.Unless(viewport != Guid.Empty, RhinoReason.Invalid, viewport).Map(_ => {

@@ -30,7 +30,7 @@ function(compile_metal units includes)
         endif()
         add_custom_command(
             OUTPUT "${air}"
-            COMMAND "${node}" "${driver}" "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${unit}" "${air}" "$<$<NOT:${debug_info}>:-strip-debug>" "${arguments}"
+            COMMAND "${node}" "${driver}" "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${unit}" "${air}" "${arguments}"
             DEPENDS "${unit}" "${metal_config}" ${driver_sources} "${nx}/cpp/includes.ts" "${nx}/metal/textures/module.modulemap" "${nx}/metal/textures/textures.h"
             DEPFILE "${air}.d"
             COMMAND_EXPAND_LISTS
@@ -62,9 +62,9 @@ function(target_metallib target)
     set(driver "${nx}/metal/compile.node.ts")
     set(driver_sources "${driver}" "${nx}/metal/compiler.ts" "${nx}/cpp/content-store.ts" "${CMAKE_SOURCE_DIR}/libs/typescript/system/process/clone-file.node.ts")
     if(CMAKE_CXX_CLANG_TIDY)
-        set(debug_info "0")
+        set(stripped "1")
     else()
-        set(debug_info "$<NOT:$<CONFIG:Release>>")
+        set(stripped "$<CONFIG:Release>")
     endif()
 
     set(metal_config "${CMAKE_SOURCE_DIR}/.config/metal.cfg")
@@ -127,8 +127,10 @@ function(target_metallib target)
     string(REGEX REPLACE "^.+$" CODEGEN codegen "${library_EMBEDDED_IN}")
     add_custom_command(
         OUTPUT "${output}"
-        COMMAND
-            "${node}" "${driver}" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${output}" ${metal_options} "$<${debug_info}:-frecord-sources>" ${library_LINK_OPTIONS} -- ${air_files} ${linked}
+        BYPRODUCTS "$<${stripped}:${output}sym>"
+        COMMAND "${node}" "${driver}" --link "${metal_toolchain}" "${CMAKE_SOURCE_DIR}" "${output}" ${metal_options} -frecord-sources ${library_LINK_OPTIONS} -- ${air_files} ${linked}
+        COMMAND "$<${stripped}:${xcrun};--sdk;macosx;metal-dsymutil;--flat;--remove-source;${output}>"
+        COMMAND "$<${stripped}:${xcrun};--sdk;macosx;metal-strip;-S;${output}>"
         DEPENDS ${air_files} ${linked} "${metal_config}" ${driver_sources} ${codegen}
         COMMAND_EXPAND_LISTS
         VERBATIM

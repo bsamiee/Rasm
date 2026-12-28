@@ -1,5 +1,5 @@
 public import CoreGraphics
-public import EffectsLayout
+internal import EffectsLayout
 internal import Imaging
 internal import ImagingLayout
 internal import Interface
@@ -40,6 +40,12 @@ public enum FieldImageEffect: ComputeEffect {
 }
 
 @MemberwiseInit(.public) public struct AlphaOutline: ComputeEffect, Equatable {
+    public enum Position: Float, Sendable {
+        case inside = -1
+        case center = 0
+        case outside = 1
+    }
+
     private struct Frame: DrawnEffect {
         let outline: AlphaOutline
         let distance: Image
@@ -58,7 +64,7 @@ public enum FieldImageEffect: ComputeEffect {
 
     public var width: Varying = 2
     public var maxDistance: CGFloat = 8
-    public var position: shader_stroke_position = .outside
+    public var position: Position = .outside
     public var alphaThreshold: Float = 0.5
     public var color: Color? = nil
 
@@ -103,12 +109,6 @@ public enum FieldImageEffect: ComputeEffect {
     }
 
     private func record(at time: Double, range: Float) -> shader_alpha_outline {
-        let alignment: Float =
-            switch position {
-            case .inside: -1
-            case .center: 0
-            case .outside: 1
-            }
-        return shader_alpha_outline(width: width.record(at: time), reach: Float(maxDistance), alignment: alignment, range: range)
+        shader_alpha_outline(width: width.record(at: time), reach: Float(maxDistance), alignment: position.rawValue, range: range)
     }
 }

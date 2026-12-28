@@ -397,6 +397,6 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
     private static unsafe Fin<Mesh> Edited(Mesh mesh, rhino_mesh_edit_kind kind, rhino_mesh_edit_data data)
         => Native.Geometry<Mesh>(kind, made => {
             rhino_mesh_edit edit = new() { kind = kind, data = data };
-            return ModelingNative.rhino_mesh_edit_apply((void*)Interop.NativeGeometryConstPointer(mesh), &edit, (void**)made);
+            return ModelingNative.rhino_mesh_edit_apply((ON_Geometry*)Interop.NativeGeometryConstPointer(mesh), &edit, (ON_Geometry**)made);
         }, mesh);
 }

@@ -173,7 +173,7 @@ public sealed class PlansTests {
         DictionaryCodec<int> survey = DictionaryCodec.Json<int>("Survey", 1);
         PlannedDefinition Planned(string name, LineCurve last) => new PlannedDefinition.Embedded(new DefinitionMetadata("Panel"), new Point3d(1, 1, 1),
             Seq(twin, twin, last).Map(shape => (PlannedMember)new PlannedMember.Shape(shape) {
-                Attributes = [Step.Set<ObjectAttributes, string>(static held => held.Name, static (held, value) => held.Name = value, name)],
+                Attributes = [Step.Set(static (ObjectAttributes held) => held.Name, name)],
             }).Strict());
         (Guid[] original, (Guid, Option<int>)[] renamed, (Guid, Option<int>)[] changed, int settled) = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
             InstanceDefinition Panel(Guid id) => Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(id));

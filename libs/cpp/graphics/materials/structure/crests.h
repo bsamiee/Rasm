@@ -17,6 +17,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "roughness.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -223,14 +224,7 @@ inline auto material_crests::reached(const float supply) const -> float {
     const auto drifted = [&]() __attribute__((always_inline)) -> Surface_state {
         const Dual<2> moved = depth > 0.0F ? min(around.loose, depth) : around.loose;
         const Dual<2> left = depth > 0.0F ? max(around.loose - depth, 0.0F) : Dual<2>();
-        const auto leveled = [&] {
-            const float radius = 0.5F * wavelength;
-            const float felt = metal::min(radius / around.finest, 1.0F);
-            const Surface_shape shape = held.shape(radius);
-            const float2 broad = held.site.differential(surface_axes(held.site) * float3(shape.slope, 0.0F));
-            return Dual<2>(-0.5F * radius * radius * (shape.convexity.x + shape.convexity.y), (broad - held.coat.slope) * (felt * felt), metal::float2x2(0.0F), held.height.variance);
-        };
-        const Dual<2> low = around.finest > 0.0F ? leveled() : -held.height;
+        const Dual<2> low = -local_relief(held, 0.5F * wavelength);
         const float bare = 1.0F - positive_share(moved + low).value + positive_share(low - moved).value;
         const Dual<2> under = with<&Dual<2>::variance, &Dual<2>::slope_covariance>(held.coat - moved, held.height.variance * bare, held.height.slope_covariance * bare);
         const float tallest = metal::max(height(), lowest);

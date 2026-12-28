@@ -130,10 +130,10 @@ private let dithers = ditherModes.map { name, mode in
 
 // --- [GAIN_MAPS]
 
-private let gainChannels: KeyValuePairs<String, FinishingEffect.GainMap.Channels> = ["rgb": .rgb, "luminance": .luminance]
+private let gainChannels: KeyValuePairs<String, GainMap.Channels> = ["rgb": .rgb, "luminance": .luminance]
 private let gainOffset: Float = 1 / 64
 
-private func expectedGain(_ standard: SIMD4<Float>, _ hdr: SIMD4<Float>, _ channels: FinishingEffect.GainMap.Channels) -> Float {
+private func expectedGain(_ standard: SIMD4<Float>, _ hdr: SIMD4<Float>, _ channels: GainMap.Channels) -> Float {
     let signal = { (color: SIMD4<Float>) in channels == .rgb ? color.x : color.rgb.luminance }
     return simd_clamp(log2((signal(hdr) + gainOffset) / (signal(standard) + gainOffset)) / 2, 0, 1)
 }
@@ -144,14 +144,13 @@ internal func registerColor() {
     registerEffects(colorEffects + dithers)
 
     gainChannels.forEach { name, channels in
-        let map = FinishingEffect.GainMap(minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4, channels: channels)
-        registerMetalWorkload(encodeName(FinishingEffect.GainMap.self), tags: ["channels": name]) { resolution async throws(RenderingError) in
+        let map = GainMap(minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4, channels: channels)
+        registerMetalWorkload(encodeName(GainMap.self), tags: ["channels": name]) { resolution async throws(RenderingError) in
             let surfaces = try sharedSurfaces(resolution)
             let session = ComputeEffectSession(device: surfaces.device)
             return Workload(into: surfaces.output) { step, graph throws(RenderingError) in
-                try map.encode(
-                    source: surfaces.natural[cycling: step], image: surfaces.natural[cycling: step + 1], destination: surfaces.output, context: EffectContext(headroom: 2), budget: .full,
-                    session: session, into: &graph)
+                let textures = EffectTextures(source: surfaces.natural[cycling: step], picture: surfaces.natural[cycling: step + 1], destination: surfaces.output, session: session)
+                try map.encode(textures, in: EffectFrame(covering: surfaces.output, context: EffectContext(headroom: 2)), into: &graph)
             } answer: { step, picture in
                 let gain = try Picture(surfaces.natural[cycling: step + 1])
                 let shown = equals(within: 0.006) { source, x, y in
@@ -163,7 +162,7 @@ internal func registerColor() {
             }
         }
 
-        registerMetalWorkload("FinishingEffect.GainMap.encodeGain", tags: ["channels": name]) { resolution async throws(RenderingError) in
+        registerMetalWorkload("GainMap.encodeGain", tags: ["channels": name]) { resolution async throws(RenderingError) in
             let surfaces = try sharedSurfaces(resolution)
             return Workload(into: surfaces.output) { step, graph throws(RenderingError) in
                 try map.encodeGain(standard: surfaces.natural[cycling: step], hdr: surfaces.natural[cycling: step + 1], to: surfaces.output, into: &graph)

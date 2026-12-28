@@ -5,10 +5,13 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -21,7 +24,15 @@ typedef struct ROLE(finish, 0.3F) material_sawing {
     float direction PARAMETER(parameter_unit_radian, -1.5708F, 1.5708F, "Direction the grain runs in from the length of the board");
     float dip PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Angle between the face and the stem, 0 along it and 1.57 for end grain");
     float crossing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the boards turned across the others, which shows their ends in the edge of a crossed stack");
-    float flipped PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the boards laid with the pith side up, which cup the other way");
+    float flipped PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the boards laid with the pith side up, which cup the other way and show the hollow of a split culm");
+    float reversed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the boards laid with their tips the other way");
+    float radius PARAMETER(
+        parameter_unit_meter, 0.0F, 5.0F, "Radius of a stem left round, as a pole or a log, that of the log or culm cut into it, 0 for a flat face. Each fills the width of its unit")
+        USUAL(0.005F, 0.3F);
+    float wall PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Thickness of the wall it shows around its hollow where it lies split in half with the pith side up, its radius where it is solid")
+        USUAL(0.003F, 0.02F);
+    float bow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Farthest it strays sideways, over its radius") USUAL(0.0F, 0.2F);
+    float bow_length PARAMETER(parameter_unit_meter, 0.01F, 100.0F, "Length over which it strays") USUAL(0.3F, 3.0F);
     float arc PARAMETER(parameter_unit_per_meter, 0.0F, 100.0F, "Curvature of the path the knife takes, 0 slicing flat and 1 over the distance peeling the log");
     float feed PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth from one matched board or leaf to the next, the saw's kerf included, or that a peel sinks in one turn") USUAL(0.0003F, 0.05F);
     float kerf PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Share of that depth the saw turned to dust, 0 for a knife. The two faces of one cut lie this far apart") USUAL(0.0F, 0.005F);
@@ -48,6 +59,8 @@ struct Wood_cut {
     Dual_vector<3, 2> point MEANING("Place in the log: along the stem, then two axes across it");
     uint log MEANING("Which log, the same for every board of one flitch");
     float pith = 0.0F;
+    Dual<2> rise MEANING("Meters a stem left round stands over a flat face here") = 0.0F;
+    Dual<2> beyond MEANING("Meters past the side of such a stem") = -INFINITY;
 
     auto location() const -> Surface_location { return Surface_location::of({{{point[0], point[1], point[2] + pith}}}); }
 
@@ -74,18 +87,32 @@ struct Wood_cut {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto material_sawing::cut(const Surface_state held, const Dual<2> level, const Dual_vector<3, 2> motion) const -> Wood_cut {
-    const bool drawn = match == material_match_random;
+    const bool scattered = match == material_match_random;
     const bool boxed = match == material_match_box;
     const bool whole = match == material_match_continuous;
     const bool leafed = !whole && metal::any(leaf > 0.0F);
+    const bool round = radius > 0.0F;
+
+    // --- [ROUND_PIECES]
+
+    const Surface_location within = held.unit.within;
+    const float2 half_extent = float3(held.unit.half_extent).xy;
+    const bool pieced = present(half_extent);
+    const float growth = round && pieced ? radius / half_extent.y : 1.0F;
+    const float drawn = round ? safe_div(growth, metal::length(metric_relief(held.site, plane_axis(within, float2(1.0F, 0.0F))).slope), growth) : 1.0F;
+    const auto own = (within * float3(drawn, growth, growth)).coordinates() + motion;
+    const auto bowed = [&] {
+        const float span = 2.0F * half_extent.x * drawn;
+        const float waves = pieced ? metal::max(metal::rint(span / bow_length), 1.0F) / span : 1.0F / bow_length;
+        return own[1] - (0.5F * bow * radius) * cospi(2.0F * (own[0] * waves + unit_draws(held.element, seed).x) - 0.5F);
+    };
 
     // --- [PLACE_IN_THE_ROW]
 
     const float2 run = float3(held.unit.along).xy;
     const float2 middle = float3(held.unit.center).xy;
-    const auto own = held.unit.within.coordinates() + motion;
-    const Dual_vector<2, 2> face{{{own[0], own[1]}}};
-    const auto laid = whole ? rotation(run) * face + middle : face + float2(drawn || boxed ? 0.0F : metal::dot(middle, run), 0.0F);
+    const Dual_vector<2, 2> face{{{own[0], round ? bowed() : own[1]}}};
+    const auto laid = whole ? rotation(run) * face + middle : face + float2(scattered || boxed ? 0.0F : metal::dot(middle, run), 0.0F);
     const Lattice_repeat leaves = Lattice_repeat::fitted(held.period, float2(leaf), row());
     const float2 index = leafed ? metal::floor(safe_div(laid.value(), leaves.pitch)) : whole ? float2(0.0F) : float2(int3(held.unit.address).xy);
     const float2 cell = leafed ? leaves.wrapped(index) : index;
@@ -96,15 +123,23 @@ struct Wood_cut {
 
     const int panel = as_type<int>(held.element);
     const uint yard = branch(seed, held.object.object ^ mixed_word(held.object.instance));
-    const uint log = drawn && !leafed ? held.element : hashed(int4(int2(piece.block), leafed ? panel : 0, int(!drawn)), yard).x;
+    const uint log = scattered && !leafed ? held.element : hashed(int4(int2(piece.block), leafed ? panel : 0, int(!scattered)), yard).x;
     const float4 place = float4(stem_scatter, face_scatter, pith_scatter, turn_scatter) * (unit_draws(int4(as_type<int>(log), 0, 0, 0), seed) - float4(0.0F, 0.5F, 0.5F, 0.5F));
-    const float2 draw = unit_draws(int4(int2(cell), panel, 2), seed).xy;
+    const float4 draw = unit_draws(int4(int2(cell), panel, 2), seed);
     const float lying = draw.y < flipped ? -1.0F : 1.0F;
+    const float tip = draw.z < reversed ? -1.0F : 1.0F;
     const float side = lying * piece.turned();
-    const auto local = rotation(-direction) * ((laid - seat) * (piece.facing * float2(1.0F, lying)));
+    const auto local = rotation(-direction) * ((laid - seat) * (piece.facing * float2(tip, lying * tip)));
+    const auto arched = [&]() -> Dual<2> {
+        constexpr float lowest = 0.05F;
+        const float bore = metal::max(radius - wall, 0.0F);
+        const auto reached = [&](const float reach) { return sqrt(max(reach * reach - face[1] * face[1], lowest * lowest * reach * reach)); };
+        return lying > 0.0F ? reached(radius) : metal::abs(face[1].value) < bore ? -reached(bore) : Dual<2>();
+    };
+    const Dual<2> front = round ? arched() : Dual<2>();
 
     const Dual<2> along = local[1] + place.y;
-    const Dual<2> height = (own[2] + level.without_unresolved_variance()) * side - piece.depth(feed, kerf, side) - along * (feed * arc / math_tau);
+    const Dual<2> height = (own[2] + front + level.without_unresolved_variance()) * side - piece.depth(feed, kerf, side) - along * (feed * arc / math_tau);
     const float turned = along.value * arc;
     const float2 onward = bearing(-turned);
     const float2 outward(-onward.y, onward.x);
@@ -118,12 +153,24 @@ struct Wood_cut {
     const float opened = angle + angle_scatter * (unit_draws(int4(as_type<int>(log), 1, 0, 0), seed).x - 0.5F);
     const Dual_vector<2, 2> section{{{path[0], local[0] * lean.y + path[1] * lean.x}}};
     const auto seated = rotation(place.w) * (rotation(opened) * section + float2(0.0F, distance + place.z));
-    return {{{{local[0] * lean.x - path[1] * lean.y + place.x, seated[0], seated[1]}}}, log};
+    const Wood_cut flat{{{{local[0] * lean.x - path[1] * lean.y + place.x, seated[0], seated[1]}}}, log};
+    const auto rounded = [&]() -> Wood_cut {
+        const float seen = frequency_clamp(held.site.footprint() * growth / (2.0F * radius));
+        const Dual<2> rise = (front / growth - radius) * seen + hidden(plane_axis(within, float2(0.0F, 1.0F)), 1.0F, seen);
+        return {flat.point, log, 0.0F, rise, (abs(face[1]) - radius) / growth};
+    };
+    return round ? rounded() : flat;
 }
 
 inline auto material_sawing::operator()(const Surface_state held) const -> Surface_state {
     const Wood_cut sawn = cut(held);
-    return held.with<&Surface_state::stock, &Surface_state::element>(sawn.location(), sawn.log);
+    const Surface_state flat = held.with<&Surface_state::stock, &Surface_state::element>(sawn.location(), sawn.log);
+    const auto rounded = [&] {
+        const auto parted = with<&metal_surface_properties::opacity>(held.surface, held.surface.opacity * shape_coverage(sawn.beyond).value);
+        return flat.with<&Surface_state::surface, &Surface_state::edge, &Surface_state::contact>(parted, max(held.edge, sawn.beyond), metal::max(held.gap.value - sawn.beyond.value, 0.0F))
+            .raised(sawn.rise);
+    };
+    return radius > 0.0F ? rounded() : flat;
 }
 
 #endif

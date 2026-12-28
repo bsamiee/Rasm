@@ -36,7 +36,7 @@ typedef struct imaging_difference {
         parameter_unit_pixel, 0U, imaging_difference_most_reach, "Pixels around each place searched for its match in the other picture, so an edge moved by less makes no difference") USUAL(0U, 3U);
 } imaging_difference;
 
-static_assert(sizeof(imaging_difference) == 36U && alignof(imaging_difference) == 4U);
+static_assert(sizeof(imaging_difference) == 32U && alignof(imaging_difference) == 4U);
 
 #ifndef __METAL_VERSION__
 

@@ -2,6 +2,7 @@
 #include "chipping.h"
 #include "crests.h"
 #include "detachment.h"
+#include "engraving.h"
 #include "filling.h"
 #include "folding.h"
 #include "fractures.h"
@@ -12,6 +13,7 @@
 #include "nap.h"
 #include "shrinkage.h"
 #include "solids.h"
+#include "tension.h"
 #include "treads.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -19,20 +21,23 @@
 MATERIAL_STAGE(material_application);
 MATERIAL_LOSS(material_chipping);
 MATERIAL_STAGE(material_crests);
+MATERIAL_LOSS(material_engraving, &material_engraving::figure, &material_engraving::chips);
 MATERIAL_STAGE(material_filling);
 MATERIAL_STAGE(material_folding);
 MATERIAL_STAGE(material_flow);
 MATERIAL_LOSS(material_fractures);
-MATERIAL_STAGE(material_imprints);
-MATERIAL_STAGE(material_rind);
+MATERIAL_STAGE(material_imprints, &material_imprints::breaking);
+MATERIAL_LOSS(material_rind);
 MATERIAL_STAGE(material_nap);
 MATERIAL_STAGE(material_oiling);
 MATERIAL_LOSS(material_shrinkage);
+MATERIAL_STAGE(material_tracks, &material_tracks::breaking);
 MATERIAL_STAGE(material_face);
 MATERIAL_STAGE(material_zoning);
 MATERIAL_STAGE(material_inclusions);
 MATERIAL_STAGE(material_clefts);
 MATERIAL_STAGE(material_backing);
 MATERIAL_STAGE(material_solid);
+MATERIAL_STAGE(material_tension);
 MATERIAL_STAGE(material_tread_face);
 MATERIAL_SPACINGS(material_application);

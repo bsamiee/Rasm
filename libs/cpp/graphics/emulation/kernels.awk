@@ -101,6 +101,7 @@ function told_apart(line, called, at, repeats) {
     sub(/ *->[^()]*$/, "", called)
     gsub(/constant_space/, "const", called)
     gsub(/ +/, " ", called)
+    gsub(/\( /, "(", called)
     gsub(/const const/, "const", called)
     for (repeats = defined[place[nested], head, called]++; repeats > 0; --repeats) {
         at = after_head(line)
@@ -162,6 +163,15 @@ function follows_pass(text, words, count_of, at) {
     return 0
 }
 
+# --- [KEYWORDS] -------------------------------------------------------------------------
+
+!system_header && match($0, /^ *(template *(<[^>]*>)? *)?(\[\[[^]]*\]\] *)*(kernel|vertex|fragment) +/) {
+    stage = substr($0, 1, RLENGTH)
+    sub(/ +$/, "", stage)
+    sub(/[a-z]+$/, "[[&]] ", stage)
+    $0 = stage substr($0, RLENGTH + 1)
+}
+
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 /^constant_space .*\[\[function_constant\(/ {
@@ -191,7 +201,7 @@ declaring {
 
 # --- [DECLARATIONS] ---------------------------------------------------------------------
 
-BEGIN { scope[0] = "namespace" }
+BEGIN { scope[nested = 0] = "namespace" }
 
 /^#/ {
     if (size) {

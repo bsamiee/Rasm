@@ -25,7 +25,8 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_plane_source : u
     effect_plane_source_rows MEANING("Four numbers a texel, which follow the record row by row"),
     effect_plane_source_image MEANING("Picture bound to the effect"),
     effect_plane_source_light MEANING("Light of the content as a height"),
-    effect_plane_source_coverage MEANING("Coverage as a height, whose record follows")
+    effect_plane_source_coverage MEANING("Coverage as a height, whose record follows"),
+    effect_plane_source_table MEANING("Texture the map holds by its handle, where the layer is a texture too")
 } effect_plane_source;
 
 typedef struct effect_plane {
@@ -83,6 +84,8 @@ struct Layer_plane {
         case effect_plane_source_coverage:
             return raised(load_record<shader_coverage>(
                 rows, int(sizeof(shader_coverage)), [] { return 0.0F; }, [&](const shader_coverage field) { return covered(field, site, [&] { return at->clamped(site.position); }); }));
+        case effect_plane_source_table:
+            return float4(0.0F);
         }
     }
 };
@@ -96,7 +99,32 @@ struct Layer_planes {
         return {at, step_after<effect_plane>(plane), *reinterpret_cast<const device effect_plane*>(plane)};
     }
 
-    auto motion(const device uchar* const) const -> metal::texture2d<float> { return at->site.image.texture; }
+    auto motion(const device uchar* const) const -> metal::texture2d<float> { return {}; }
+};
+
+struct Table_plane {
+    Layer_plane<Texture_layer> layer;
+    metal_table_texture table;
+
+    auto held() const -> bool { return layer.record.source == effect_plane_source_table; }
+
+    auto get_width() const -> uint { return held() ? table.get_width() : layer.get_width(); }
+
+    auto get_height() const -> uint { return held() ? table.get_height() : layer.get_height(); }
+
+    auto read(const uint2 texel) const -> float4 { return held() ? table.read(texel) : layer.read(texel); }
+};
+
+template <>
+struct Layer_planes<Texture_layer> {
+    const thread Layer_site<Texture_layer>* at;
+
+    auto operator()(const device uchar* const record) const -> Table_plane {
+        const device uchar* const plane = payload_after<Warp_picture>(record);
+        return {{at, step_after<effect_plane>(plane), *reinterpret_cast<const device effect_plane*>(plane)}, parameters_of<Warp_picture>(record).plane};
+    }
+
+    auto motion(const device uchar* const record) const -> metal::texture2d<float> { return parameters_of<Warp_motion>(record).plane; }
 };
 
 template <typename Layer>

@@ -111,7 +111,7 @@ public readonly union ScriptValue(ScriptWord, string, double, Point3d) {
             (bool flag, StateShape.Value) => Some<ScriptValue>(flag ? ScriptWord.Yes : ScriptWord.No),
             (_, StateShape.Maybe { Inner: var inner }) => Some(inner.Read(new MaybeValue(value))),
             (_, StateShape.Choice { Items: var items }) => items.Find(item => Equals(item.Item, value)).Bind(static item => Worded(item.Identifier)),
-            (_, StateShape.Cases) => Worded(value.GetType().Name),
+            (_, StateShape.Cases cases) => cases.Unmarshal(value).Bind(row => cases.Variants.At(row.Index)).Bind(static held => Worded(held.Identifier)),
             (_, StateShape.Value) => Domain.Number(value).Map<ScriptValue>(static number => number),
             (_, StateShape.Record or StateShape.Sequence or StateShape.Mapping) => Option<ScriptValue>.None,
         }).IfNone(() => string.Create(CultureInfo.InvariantCulture, $"{value}"));

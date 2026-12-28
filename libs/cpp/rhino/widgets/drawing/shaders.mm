@@ -20,7 +20,7 @@
 #include "rhino/errors.hpp"
 #include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/lists/scenes.hpp"
-#include "rhino/widgets/primitives/surface_vertices.hpp"
+#include "uniforms.hpp"
 #include "views.hpp"
 
 namespace rhino::widgets {

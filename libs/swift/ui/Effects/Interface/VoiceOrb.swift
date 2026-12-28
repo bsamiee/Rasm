@@ -122,12 +122,9 @@ extension VoiceOrb {
     public var authoredColors: Set<Color> { Set([listening, thinking, speaking, fluid.ribbon]).union(lighting.colors) }
     public var drivers: EffectDriver { lighting.drivers }
 
-    public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
+    public func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] {
         (0..<(skin == nil ? 1 : 2)).map { index in
-            .inline { bounds in
-                let frame = EffectFrame(bounds: bounds, context: context, budget: budget)
-                return parts(in: frame)[index].inlinePass(in: frame)
-            }
+            .inline { frame in parts(in: frame)[index].inlinePass(in: frame) }
         }
     }
 

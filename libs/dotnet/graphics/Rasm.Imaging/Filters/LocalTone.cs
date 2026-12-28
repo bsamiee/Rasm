@@ -12,11 +12,6 @@ namespace Rasm.Imaging.Filters;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record LocalTone : IEffect<LocalTone>, IDomains<LocalTone> {
-    private const float SharpnessOctave = 0f;
-    private const float TextureOctave = 1.5f;
-    private const float ClarityOctave = 4.5f;
-    private const float StructureOctave = 7.5f;
-
     public static LocalTone Default { get; } = new() { Clarity = 0.3f, Texture = 0.2f };
 
     public static Seq<EffectLook<LocalTone>> Looks { get; } = [
@@ -59,16 +54,11 @@ public sealed record LocalTone : IEffect<LocalTone>, IDomains<LocalTone> {
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => this is { Shadows: 0f, Highlights: 0f, Sharpness: 0f, Texture: 0f, Clarity: 0f, Structure: 0f }
             ? Option<EffectResult>.None
-            : Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.LocalTone(Gains(context.Extent), context.Working) {
+            : Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.LocalTone(Gains(), context.Working) {
                 Lift = new Vector2(Shadows, Highlights), Edge = Edge, Noise = Noise, Reach = Reach,
             }));
 
-    private Seq<float> Gains(PixelExtent extent) {
-        double finest = double.Log2((double)PixelExtent.Reference.ShortSide / extent.ShortSide);
-        Seq<(float Octave, float Gain)> bands = [(SharpnessOctave, Sharpness), (TextureOctave, Texture), (ClarityOctave, Clarity), (StructureOctave, Structure)];
-        return toSeq(Range(0, BitOperations.Log2((uint)extent.ShortSide))).Map(level => (float)(level + finest)).Map(octave =>
-            bands.Zip(bands.Tail).Find(pair => octave < pair.Second.Octave)
-                .Map(pair => float.Lerp(pair.First.Gain, pair.Second.Gain, float.Clamp((octave - pair.First.Octave) / (pair.Second.Octave - pair.First.Octave), 0f, 1f)))
-                .IfNone(Structure)).Strict();
-    }
+    private Seq<(float Width, float Gain)> Gains()
+        => Seq<(double Octave, float Gain)>((0d, Sharpness), (1.5d, Texture), (4.5d, Clarity), (7.5d, Structure))
+            .Map(static band => (Width: PixelExtent.Reference.Share(double.Exp2(band.Octave)), band.Gain)).Strict();
 }

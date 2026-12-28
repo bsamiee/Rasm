@@ -76,19 +76,6 @@ public struct ImageConvolution: Sendable {
         return Self(window: window, origin: corner, across: across, down: down, weights: laid)
     }
 
-    package static func gaussianWeights(sigma: Double, reach: Int) -> [Float] {
-        switch reach {
-        case 0: return [1]
-        default:
-            let weights = (-reach...reach).map { tap in
-                let distance = Double(tap) / sigma
-                return exp(-0.5 * distance * distance)
-            }
-            let sum = weights.reduce(0, +)
-            return weights.map { Float($0 / sum) }
-        }
-    }
-
     static func halvings(for sigma: Double, in image: any MTLTexture) -> Int { sigma > 4 ? min(max(1, Int(log2(sigma / 3))), max(0, Int(log2(Double(min(image.width, image.height)))) - 5)) : 0 }
 
     public static func restoringDetail(

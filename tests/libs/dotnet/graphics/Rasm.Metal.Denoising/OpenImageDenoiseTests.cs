@@ -26,14 +26,14 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
             sample.X < extent.Width / 2 ? new(0.25f, 0.625f, 0.875f, 1f) : new(0.875f, 0.25f, 0.375f, 1f));
         Vector4[] normals = PixelSamples.Create(extent.Width, extent.Height, sample =>
             sample.X < extent.Width / 2 ? new(0f, 0f, 1f, 1f) : new(0.6f, 0f, 0.8f, 1f));
-        DenoiseGuides<Picture> guides = new(TextureSamples.Pass(albedo, extent), Some(TextureSamples.Pass(normals, extent)), GuidePrefilter.None);
-        DenoiseFilter<Picture>.Beauty beauty = new(Some(guides));
-        const DenoiseQuality Quality = DenoiseQuality.High;
+        DenoiseFilter<Picture> beauty = new() {
+            Guides = Some((TextureSamples.Pass(albedo, extent), Some(TextureSamples.Pass(normals, extent)))), Prefilter = GuidePrefilter.None,
+        };
         using IMTLCommandQueue? queue = host.Renderer.Device.CreateCommandQueue();
         Assert.NotNull(queue);
 
-        Vector3[] expected = StockOidn.Render(queue, extent, color, albedo, normals, beauty, Quality);
-        PixelFrame actual = await host.Renderer.Rendered(new Picture.Denoised(TextureSamples.Pass(color, extent), beauty, Quality), extent)
+        Vector3[] expected = StockOidn.Render(queue, extent, color, albedo, normals, beauty);
+        PixelFrame actual = await host.Renderer.Rendered(new Picture.Denoised(TextureSamples.Pass(color, extent), beauty), extent)
             .RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(extent, actual.Extent);
@@ -41,31 +41,31 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
         Expect.Close(expected, [.. texels.Select(Vector.AsVector3)], 0.01f, ImageError);
     }
 
-    public static TheoryData<DenoiseFilter<Picture>, DenoiseQuality> FilterModes { get; } = new() {
-        { new DenoiseFilter<Picture>.Beauty(None), DenoiseQuality.Fast },
-        { new DenoiseFilter<Picture>.Beauty(None), DenoiseQuality.Balanced },
-        { new DenoiseFilter<Picture>.Lightmap(Directional: false), DenoiseQuality.Fast },
-        { new DenoiseFilter<Picture>.Lightmap(Directional: true), DenoiseQuality.Fast },
-        { new DenoiseFilter<Picture>.Albedo(), DenoiseQuality.Fast },
-        { new DenoiseFilter<Picture>.Normal(), DenoiseQuality.Fast },
+    public static TheoryData<DenoiseFilter<Picture>> FilterModes { get; } = new() {
+        new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Fast),
+        new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Balanced),
+        new DenoiseFilter<Picture>(DenoiseKind.Lightmap, DenoiseQuality.Fast),
+        new DenoiseFilter<Picture>(DenoiseKind.DirectionalLightmap, DenoiseQuality.Fast),
+        new DenoiseFilter<Picture>(DenoiseKind.Albedo, DenoiseQuality.Fast),
+        new DenoiseFilter<Picture>(DenoiseKind.Normal, DenoiseQuality.Fast),
     };
 
     [Theory]
     [MemberData(nameof(FilterModes), DisableDiscoveryEnumeration = true)]
-    public async Task AFilterUsesTheRequestedNativeModeAndQuality(DenoiseFilter<Picture> filter, DenoiseQuality quality) {
+    public async Task AFilterUsesTheRequestedNativeModeAndQuality(DenoiseFilter<Picture> filter) {
         PixelExtent extent = PixelExtent.Validated(48, 32).ThrowIfFail();
         Vector4[] samples = PixelSamples.Create(extent.Width, extent.Height, sample => {
             float noise = ((sample.X * 7 + sample.Y * 11) % 13 - 6) * 0.065f;
             float angle = (sample.X < extent.Width / 2 ? -0.58f : 0.7f) + noise;
-            return filter is DenoiseFilter<Picture>.Normal or DenoiseFilter<Picture>.Lightmap { Directional: true }
+            return filter.Kind is DenoiseKind.Normal or DenoiseKind.DirectionalLightmap
                 ? new Vector4(float.Sin(angle), 0f, float.Cos(angle), 1f)
                 : new Vector4(0.5f + noise, 0.25f - noise / 2f, 0.35f + noise / 3f, 1f);
         });
         using IMTLCommandQueue? queue = host.Renderer.Device.CreateCommandQueue();
         Assert.NotNull(queue);
 
-        Vector3[] expected = StockOidn.Render(queue, extent, samples, [], [], filter, quality);
-        PixelFrame actual = await host.Renderer.Rendered(new Picture.Denoised(TextureSamples.Pass(samples, extent).Opaque, filter, quality), extent)
+        Vector3[] expected = StockOidn.Render(queue, extent, samples, [], [], filter);
+        PixelFrame actual = await host.Renderer.Rendered(new Picture.Denoised(TextureSamples.Pass(samples, extent).Opaque, filter), extent)
             .RunAsync(TestContext.Current.CancellationToken);
 
         Vector4[] texels = [.. actual.View.Span];
@@ -83,7 +83,7 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
         TextureShape shape = new(extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
         using TextureLease input = host.Renderer.Textures.Leased(shape, new ReadOnlySpan2D<Vector4>(samples, extent.Height, extent.Width)).ThrowIfFail();
         using IMTLTexture output = TextureSamples.Allocate(host.Renderer.Device, extent, shape.Format, MTLTextureUsage.ShaderWrite);
-        Picture pass = new Picture.Denoised(new Picture.Frame(), new DenoiseFilter<Picture>.Beauty(None), DenoiseQuality.Fast);
+        Picture pass = new Picture.Denoised(new Picture.Frame(), new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Fast));
         FrameTextures frame = new(input.Texture, output, []);
         using Submission submission = await host.Renderer.Submit(pass, frame).RunAsync(token);
         _ = await submission.Completed.RunAsync(token);
@@ -99,9 +99,9 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
         Vector4 lit = new(2f, 0.5f, 0.25f, 1f);
         Vector4 shaded = new(0.125f, 1.5f, 0.25f, 0.5f);
         Picture first = new Picture.Denoised(TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => lit), extent),
-            new DenoiseFilter<Picture>.Beauty(None), DenoiseQuality.Fast);
+            new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Fast));
         Picture second = new Picture.Denoised(TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => shaded), extent),
-            new DenoiseFilter<Picture>.Beauty(None), DenoiseQuality.Fast);
+            new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Fast));
         CancellationToken token = TestContext.Current.CancellationToken;
 
         PixelFrame[] frames = await Fixtures.TogetherAsync(
@@ -122,9 +122,9 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
         Picture color = TextureSamples.Pass(samples, extent);
         Picture albedo = TextureSamples.Pass(samples, wrongAlbedo ? transposed : extent);
         Picture normal = TextureSamples.Pass(samples, wrongAlbedo ? extent : transposed);
-        DenoiseFilter<Picture>.Beauty filter = new(Some(new DenoiseGuides<Picture>(albedo, Some(normal), GuidePrefilter.None)));
+        DenoiseFilter<Picture> filter = new(DenoiseKind.Beauty, DenoiseQuality.Fast) { Guides = Some((albedo, Some(normal))) };
 
-        await Expect.FailReasonAsync(host.Renderer.Rendered(new Picture.Denoised(color, filter, DenoiseQuality.Fast), extent), MetalReason.Invalid);
+        await Expect.FailReasonAsync(host.Renderer.Rendered(new Picture.Denoised(color, filter), extent), MetalReason.Invalid);
     }
 
     [Fact]
@@ -134,8 +134,8 @@ public sealed class OpenImageDenoiseTests(TestHost host) {
         Vector4[] first = PixelSamples.Create(extent.Width, extent.Height, new Vector4(0.5f, 0.375f, 0.25f, 1f));
         PixelFrame replacement = new(default, extent, extent, colors,
             PixelSamples.Fill(extent.Width, extent.Height, new Vector4(0.125f, 0.75f, 0.5f, 1f)));
-        Picture pass = new Picture.Denoised(new Picture.Frame(), new DenoiseFilter<Picture>.Beauty(None), DenoiseQuality.Fast);
-        Picture reference = new Picture.Denoised(Picture.Of(replacement), new DenoiseFilter<Picture>.Beauty(None), DenoiseQuality.Fast);
+        Picture pass = new Picture.Denoised(new Picture.Frame(), new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Fast));
+        Picture reference = new Picture.Denoised(Picture.Of(replacement), new DenoiseFilter<Picture>(DenoiseKind.Beauty, DenoiseQuality.Fast));
         Vector4[] detached = [.. host.Renderer.Rendered(reference, extent).Run().View.Span];
         using IMTLTexture input = TextureSamples.Texture(host.Renderer.Device, extent, first);
         using IMTLTexture output = TextureSamples.Texture(host.Renderer.Device, extent, new Vector4[first.Length]);

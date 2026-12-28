@@ -16,7 +16,10 @@ enum { material_corrosion_products = 4 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_pollutant_response {
-    float loss PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Metal lost in the first year at 1 mg/(m² d) in dry air at the reference temperature (ISO 9223)");
+    float loss PARAMETER(parameter_unit_micrometer,
+        0.0F,
+        100.0F,
+        "Metal lost in the first year in dry air at the reference temperature, where 1 mg/(m² d) settles (ISO 9223) or the air holds 1 part of the gas in 10¹⁰");
     float exponent PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Power of the amount that settles, 0 for a loss that needs none");
     float humidity PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Growth of the logarithm of the loss from dry air to saturated");
     float reference PARAMETER(parameter_unit_kelvin, 250.0F, 320.0F, "Temperature the two rates below count from");
@@ -27,6 +30,7 @@ typedef struct material_pollutant_response {
 typedef struct material_corrodibility {
     material_pollutant_response sulfur MEANING("Answer to sulfur dioxide");
     material_pollutant_response chloride MEANING("Answer to sea salt");
+    material_pollutant_response sulfide MEANING("Answer to hydrogen sulfide, by its share of the air");
     float exponent PARAMETER(parameter_unit_one, 0.1F, 1.0F, "Exponent of the loss over years, low where the product protects the metal (ISO 9224)") USUAL(0.3F, 0.9F);
     float steady PARAMETER(parameter_unit_year, 0.1F, 100.0F, "Time after which the loss grows at a constant rate, 20 in ISO 9224");
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 1000.0F, 23000.0F, "Density of the metal");
@@ -44,9 +48,9 @@ typedef struct material_corrosion_product {
     float sulfur PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 300.0F, "Sulfur dioxide settling at which it takes half its weight, 0 in any air") USUAL(1.0F, 40.0F);
     float chloride PARAMETER(parameter_unit_milligram_per_square_meter_day, 0.0F, 1500.0F, "Sea salt settling at which it takes half its weight, 0 in any air") USUAL(15.0F, 300.0F);
     float wetness PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Logarithm of the weight it gains from a place that dries to one that stays wet") USUAL(-2.0F, 4.0F);
-    uint32_t reserved;
+    float rain PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Logarithm of the weight it gains from a place under cover to one in open rain") USUAL(-2.0F, 2.0F);
 #ifdef __METAL_VERSION__
-    auto weight(const shading_climate climate, const float years, const float wet) const -> float;
+    auto weight(const struct Local_air air, const float years) const -> float;
     auto expansion(const float metal_density) const -> float;
 #endif
 } material_corrosion_product;
@@ -109,7 +113,7 @@ typedef struct ROLE(wear, 0.3F) material_corrosion {
 #endif
 } material_corrosion;
 
-static_assert(sizeof(material_corrodibility) == 64U && sizeof(material_corrosion_product) == 144U && sizeof(material_pitting) == 48U);
+static_assert(sizeof(material_corrodibility) == 88U && sizeof(material_corrosion_product) == 144U && sizeof(material_pitting) == 48U);
 static_assert(sizeof(material_scaling) == sizeof(material_detachment) + 16U && sizeof(material_streaking) == sizeof(material_fronts) + sizeof(material_run) + 20U);
 static_assert(sizeof(material_corrosion_system)
               == sizeof(material_corrodibility) + (1U + material_corrosion_products) * sizeof(material_corrosion_product) + sizeof(material_fronts) + sizeof(material_crust) + sizeof(material_pitting)
@@ -127,6 +131,7 @@ static_assert(sizeof(material_corrosion) == sizeof(material_corrosion_system) + 
 struct Local_air {
     shading_climate climate;
     float wet MEANING("1 where water never leaves");
+    float rained MEANING("Share of open rain that arrives, 0 under a roof");
     float first_year MEANING("Meters of metal lost in the first year");
     float washing MEANING("Meters of metal rain dissolves in a year");
 };
@@ -166,12 +171,13 @@ static inline auto taken_up(const float settling, const float half) -> float { r
 
 static inline auto first_year_loss(const material_corrodibility metal, const shading_climate climate) -> float {
     constexpr float micrometer = 1.0e-6F;
+    constexpr float parts = 1.0e+10F;
     const auto lost = [&](const material_pollutant_response answer, const float settling) {
         const float over = climate.temperature - answer.reference;
         const float settled = answer.exponent > 0.0F ? metal::powr(metal::max(settling, 0.0F), answer.exponent) : 1.0F;
         return answer.loss * settled * metal::exp(answer.humidity * climate.humidity + over * metal::select(answer.warming, answer.cooling, over < 0.0F));
     };
-    return micrometer * (lost(metal.sulfur, climate.sulfur) + lost(metal.chloride, climate.chloride));
+    return micrometer * (lost(metal.sulfur, climate.sulfur) + lost(metal.chloride, climate.chloride) + lost(metal.sulfide, climate.sulfide * parts));
 }
 
 [[gnu::always_inline]] static inline auto loss_after(const float first_year, const material_corrodibility metal, const Dual<2> years) -> Dual<2> {
@@ -190,29 +196,31 @@ inline auto material_corrosion::air(const Surface_state held) const -> Local_air
     const float wet = metal::saturate(metal::max3(held.moisture.value, closed, pooled));
     const shading_climate place = with<&shading_climate::humidity>(climate, metal::mix(climate.humidity, 1.0F, wet));
     const float arriving = held.surroundings.rain * metal::saturate(held.surroundings.visibility.value * held.local_visibility);
-    return {place, wet, first_year_loss(system.metal, place), climate.rain * arriving * system.metal.dissolving / system.metal.density};
+    const float rained = climate.rain > 0.0F ? metal::saturate(arriving) : 0.0F;
+    return {place, wet, rained, first_year_loss(system.metal, place), climate.rain * arriving * system.metal.dissolving / system.metal.density};
 }
 
 // --- [BALANCE]
 
-inline auto material_corrosion_product::weight(const shading_climate climate, const float years, const float wet) const -> float {
+inline auto material_corrosion_product::weight(const Local_air air, const float years) const -> float {
     const float elapsed = metal::max(years, 0.0F);
     const float formed = forming > 0.0F ? -expm1(-elapsed / forming) : 1.0F;
     const float turned = safe_div(elapsed, lasting);
     const float left = safe_div(-expm1(-turned), turned, 1.0F);
-    return density * metal > 0.0F ? share * formed * left * taken_up(climate.sulfur, sulfur) * taken_up(climate.chloride, chloride) * metal::exp(wetness * wet) : 0.0F;
+    const float taken = taken_up(air.climate.sulfur, sulfur) * taken_up(air.climate.chloride, chloride) * metal::exp(wetness * air.wet + rain * air.rained);
+    return density * metal > 0.0F ? share * formed * left * taken : 0.0F;
 }
 
 inline auto material_corrosion_product::expansion(const float metal_density) const -> float { return safe_div(metal_density, density * metal * (1.0F - matter.porosity)); }
 
 static inline auto precipitating(const material_corrosion_system& system, const Local_air air, const float years) -> Product_mixture {
     const auto each_product = [&](const auto part) { return lanes_of<material_corrosion_products, float>([&](const int row) { return part(system.outer[row]); }); };
-    const float4 weights = each_product([&](const material_corrosion_product& product) { return product.weight(air.climate, years, air.wet); });
+    const float4 weights = each_product([&](const material_corrosion_product& product) { return product.weight(air, years); });
     const float whole = metal::dot(weights, float4(1.0F));
     const float4 shares = safe_div(weights, float4(whole));
     return {
         shares,
-        safe_div(whole, whole + system.inner.weight(air.climate, years, air.wet)),
+        safe_div(whole, whole + system.inner.weight(air, years)),
         metal::dot(shares, each_product([&](const material_corrosion_product& product) { return product.expansion(system.metal.density); })),
         metal::dot(shares, each_product([](const material_corrosion_product& product) { return product.limit; }))
     };
@@ -318,9 +326,9 @@ inline auto material_corrosion::stained(const Surface_state held, const Dual<2> 
 [[gnu::always_inline]] static inline auto scaled(
     const material_corrosion_system& system, const Surface_state held, const Product_mixture mixture, const float years, const float first_year, const Corrosion_layers under) -> Corrosion_layers {
     const material_scaling scaling = system.scaling;
-    const Layer_loss shed = with<&material_detachment::age>(scaling.shedding, metal::min(scaling.shedding.age, years)).lost(held, Layer_hold{});
+    const Layer_loss shed = with<&material_detachment::age>(scaling.shedding, metal::min(scaling.shedding.age, years)).lost(held);
     const Dual<2> whole = under.outer.depth;
-    const Dual<2> fallen = min(shed.removed, whole) * shed.share;
+    const Dual<2> fallen = scaling.shedding.removed(shed, whole);
     const float bared = metal::saturate(safe_div(fallen.value, whole.value));
     const float since = metal::isfinite(shed.since) ? metal::max(shed.since, 0.0F) : 0.0F;
     const float again = loss_after(first_year * scaling.regrowth, system.metal, since).value;

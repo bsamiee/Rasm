@@ -253,11 +253,6 @@ static inline auto stacked(const Cloth_sample first, const Cloth_sample second, 
 
 // --- [WEAR]
 
-static inline auto plane_field(const Surface_location at, const Dual<2> field) -> Dual<2> {
-    const metal::float3x3 axes = surface_axes(at);
-    return {field.value, metal::float2x2(axes[0].xy, axes[1].xy) * metric_relief(at, field).slope};
-}
-
 inline auto material_strand_wear::rubbed(const Surface_state held, const float2 crown) const -> Rubbed_crowns {
     const auto guided = [](const material_guide& guide) { return guide.field != 0U || guide.response.knots.count > 0U; };
     const auto read = [&]() -> Rubbed_crowns { return {held.stock, plane_field(held.stock, depth(held.stock)), crown.x, crown.y, true}; };

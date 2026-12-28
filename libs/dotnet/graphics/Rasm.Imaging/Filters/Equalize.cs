@@ -24,9 +24,9 @@ public sealed record Equalize(
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         int Tiles(int length) => int.Clamp((int)double.Round(length / double.Max(1d, Tile.Pixels(context.Canvas)), MidpointRounding.ToEven), 1, 64);
-        return Amount is 0f ? Option<EffectResult>.None
-            : Some<EffectResult>(new Picture.Filtered(input, new ImageFilter.LocalTone([], context.Working) {
-                Equalization = new ToneEqualization(Tiles(context.Extent.Width), Tiles(context.Extent.Height), Stops, Limit, Amount), Base = KeepsDetail ? None : Some(0),
-            }));
+        ImageFilter.LocalTone areas = new([], context.Working) {
+            Equalization = new ToneEqualization(Tiles(context.Extent.Width), Tiles(context.Extent.Height), Stops, Limit, Amount),
+        };
+        return Amount is 0f ? Option<EffectResult>.None : Some<EffectResult>(new Picture.Filtered(input, KeepsDetail ? areas : areas with { Area = 0f }));
     }
 }

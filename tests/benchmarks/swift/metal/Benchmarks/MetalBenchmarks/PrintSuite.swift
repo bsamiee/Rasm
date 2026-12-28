@@ -5,7 +5,7 @@ internal import SwiftUI
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private let engraving = FinishingEffect.LineEngraving(spacing: 6, bend: 0.4, ink: .black, paper: .white)
+private let engraving = HatchedLines.engraving(spacing: 6, ink: .black, paper: .white).with { lines in lines.bend = 0.4 }
 private let engraved = changes(light: 0.4...2.1, detail: 0.8...12, touched: 0.95...1, balance: nil)
 
 private let engravings = [

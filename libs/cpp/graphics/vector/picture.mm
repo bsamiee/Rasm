@@ -182,11 +182,7 @@ auto operation_of(const vector_picture& picture, std::span<const std::byte> plan
 
 auto drawn(const vector_picture& picture, const Prepared_views& views, std::array<std::uint32_t, 2> extent, std::uint64_t wanted, bool blended = false)
     -> std::expected<std::vector<std::byte>, Failure> {
-    return planned(picture, views, {.width = extent[0], .height = extent[1], .wanted = wanted}, blended).and_then([&](std::vector<std::byte> plan) -> std::expected<std::vector<std::byte>, Failure> {
-        const auto asked = std::views::indices(result_count) | std::views::filter([wanted](std::size_t role) { return (wanted & role_bit(role)) != 0U; });
-        const bool made = std::ranges::all_of(asked, [&](std::size_t role) { return names(plan_of(plan), role); });
-        return made ? std::expected<std::vector<std::byte>, Failure>{std::move(plan)} : failure(Cause::unsupported, "the passes of a picture do not make every result asked for");
-    });
+    return planned(picture, views, {.width = extent[0], .height = extent[1], .wanted = wanted}, blended);
 }
 
 // --- [PREPARATION]
@@ -322,16 +318,20 @@ auto draw(vector_picture& picture, const vector_results& results, std::invocable
 
 auto pipeline(vector_picture& picture, const scheduling_pass& pass, const vector_attachments& attachments, bool latest) -> std::expected<id<MTLRenderPipelineState>, Failure> {
     const auto& queue = picture.executor.queue();
+    const auto spelled = [](const char* name) static {
+        NSString* const made = @(name);
+        return made;
+    };
     const auto colored = [&](auto* descriptor) {
         std::ranges::for_each(std::views::indices(NSUInteger{vector_color_limit}), [&](NSUInteger index) {
             descriptor.colorAttachments[index].pixelFormat = static_cast<MTLPixelFormat>(std::span{attachments.color_formats}[index]);
             descriptor.colorAttachments[index].writeMask = index == 0U ? MTLColorWriteMaskAll : MTLColorWriteMaskNone;
         });
         descriptor.rasterSampleCount = std::max(attachments.sample_count, 1U);
-        descriptor.label = @(pass.function);
+        descriptor.label = spelled(pass.function);
     };
     const auto earlier = [&](NSError* __autoreleasing* error) {
-        const auto found = [&](const char* name) { return [queue.library(name) newFunctionWithName:@(name)]; };
+        const auto found = [&](const char* name) { return [queue.library(name) newFunctionWithName:spelled(name)]; };
         MTLRenderPipelineDescriptor* const descriptor = [MTLRenderPipelineDescriptor new];
         colored(descriptor);
         descriptor.vertexFunction = found(pass.draw->vertex);
@@ -344,7 +344,7 @@ auto pipeline(vector_picture& picture, const scheduling_pass& pass, const vector
         const auto found = [&](const char* name) {
             MTL4LibraryFunctionDescriptor* const function = [MTL4LibraryFunctionDescriptor new];
             function.library = queue.library(name);
-            function.name = @(name);
+            function.name = spelled(name);
             return function;
         };
         MTL4RenderPipelineDescriptor* const descriptor = [MTL4RenderPipelineDescriptor new];
@@ -429,9 +429,11 @@ auto encoded(const vector_picture& picture, const Prepared_views& views, std::sp
 
 auto encoded(const vector_picture& picture, const Prepared_views& views, std::span<const Tile_draw> draws, id<MTL4RenderCommandEncoder> encoder) -> std::expected<id<NSObject>, Failure> {
     const auto device = picture.executor.queue().device();
+    const auto most = std::ranges::fold_left(
+        draws | std::views::transform(&Tile_draw::slots) | std::views::join, 0UZ, [](std::size_t held, const Bound_slot& slot) static { return std::max(held, slot.index + 1U); });
     const auto table = [&](MTLRenderStages) {
         MTL4ArgumentTableDescriptor* const slots = [MTL4ArgumentTableDescriptor new];
-        slots.maxBufferBindCount = graphics::scheduling::buffer_slots;
+        slots.maxBufferBindCount = most;
         NSError* error = nil;
         const id<MTL4ArgumentTable> made = [device newArgumentTableWithDescriptor:slots error:&error];
         return required<id<MTL4ArgumentTable>>(made, error, "no argument table", Cause::out_of_memory);
@@ -491,7 +493,8 @@ auto vector_picture_update(vector_picture* picture, const vector_drawing* drawin
                 picture->prepared = same ? std::exchange(picture->prepared, std::nullopt) : std::nullopt;
                 picture->drawing = same ? picture->drawing : block;
                 picture->images = std::move(images);
-                std::ranges::for_each(borrowed(changed), [&](packed_float4& into) { into = moved; });
+                std::ranges::copy(std::array{moved.x, moved.y, moved.z, moved.w} | std::views::take(changed != nullptr ? 4 : 0),
+                    viewed(static_cast<float*>(__builtin_assume_aligned(changed, alignof(float))), 4UZ).begin());
             });
         });
     });

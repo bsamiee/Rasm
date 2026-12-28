@@ -1,5 +1,3 @@
-#include "solids.hpp"
-
 #include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -22,9 +20,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
-#include "fills.hpp"
 #include "geometry.hpp"
-#include "layers.hpp"
 #include "primitives.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"

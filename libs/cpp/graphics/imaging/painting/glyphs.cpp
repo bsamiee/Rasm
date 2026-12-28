@@ -11,6 +11,7 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/kernel.h"
 
 namespace graphics::imaging {
 
@@ -20,24 +21,21 @@ using scheduling::as_role;
 using scheduling::every;
 using scheduling::Plan;
 using scheduling::plane;
+using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Cells {
-    std::uint32_t columns;
-    std::uint32_t rows;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto cells_of(const imaging_glyph_page& page, const scheduling_request& request) -> Cells {
-    const auto fitted = [](std::uint32_t pixels, float size) static {
-        return static_cast<std::uint32_t>(std::clamp(std::nearbyint(static_cast<float>(pixels) / size), 1.0F, static_cast<float>(pixels)));
-    };
-    return {.columns = fitted(request.width, page.cell.x), .rows = fitted(request.height, page.cell.y)};
+auto fitted(std::uint32_t pixels, float size) -> std::uint32_t { return static_cast<std::uint32_t>(std::clamp(std::nearbyint(static_cast<float>(pixels) / size), 1.0F, static_cast<float>(pixels))); }
+
+auto placed(imaging_glyph_page page, const scheduling_request& request) -> imaging_glyph_page {
+    const bool part = page.width != 0U && page.height != 0U;
+    page.origin = part ? page.origin : metal_grid_origin{};
+    page.width = part ? page.width : request.width;
+    page.height = part ? page.height : request.height;
+    return page;
 }
 
 auto averaged(Plan& plan, Resource picture, const scheduling_request& request, std::uint32_t width, std::uint32_t height) -> Resource {
@@ -50,17 +48,23 @@ auto averaged(Plan& plan, Resource picture, const scheduling_request& request, s
 auto carried(const imaging_glyph_page& page, const scheduling_request& request, const Plan& plan) -> std::expected<void, scheduling_refusal> {
     constexpr double widest = std::numeric_limits<std::uint16_t>::max();
     constexpr double characters = 16384.0;
-    const auto held = [&](imaging_glyph_role role, const char* control) { return within(control, plan.holds(role) ? 1.0 : 0.0, 1.0, 1.0); };
-    return every(within("width", request.width, 1.0, widest), within("height", request.height, 1.0, widest))
-        .and_then([&] { return held(imaging_glyph_role_picture, "picture"); })
-        .and_then([&] { return held(imaging_glyph_role_sheet, "sheet"); })
-        .and_then([&] {
-            return every(within("cell.x", page.cell.x, 1.0, widest),
-                within("cell.y", page.cell.y, 1.0, widest),
-                within("side", page.side, 1.0, imaging_glyph_side),
-                within("count", page.count, 1.0, characters),
-                within("areas", page.areas, 1.0, imaging_glyph_areas));
-        });
+    constexpr double longest = 8.0;
+    const bool part = page.width != request.width || page.height != request.height;
+    const double pixel = 1.0 / std::max(std::min(page.width, page.height), 1U);
+    const auto needs = [&](bool wanted, imaging_glyph_role role, const char* control) { return within(control, plan.holds(role) ? 1.0 : 0.0, wanted ? 1.0 : 0.0, 1.0); };
+    return every(within("width", request.width, 1.0, widest),
+        within("height", request.height, 1.0, widest),
+        within("origin.x", page.origin.x, 0.0, static_cast<double>(page.width) - request.width),
+        within("origin.y", page.origin.y, 0.0, static_cast<double>(page.height) - request.height),
+        needs(true, imaging_glyph_role_picture, "picture"),
+        needs(true, imaging_glyph_role_sheet, "sheet"),
+        needs(part, imaging_glyph_role_choices, "choices"),
+        needs(part, imaging_glyph_role_inks, "inks"),
+        within("cell.x", page.cell.x, pixel, longest),
+        within("cell.y", page.cell.y, pixel, longest),
+        within("side", page.side, 1.0, imaging_glyph_side),
+        within("count", page.count, 1.0, characters),
+        within("areas", page.areas, 1.0, imaging_glyph_areas));
 }
 
 auto planned(const imaging_glyph_page& page, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -70,21 +74,23 @@ auto planned(const imaging_glyph_page& page, const scheduling_request& request) 
         const auto image = plan.picture(scheduling_format_any);
         const auto picture = plan.supplied(imaging_glyph_role_picture, image);
         const auto sheet = plan.supplied(imaging_glyph_role_sheet, plane(scheduling_format_any, 0U, 0U));
-        const auto [columns, rows] = cells_of(page, request);
+        const auto shorter = static_cast<float>(std::min(page.width, page.height));
+        const auto columns = fitted(page.width, shorter * page.cell.x);
+        const auto rows = fitted(page.height, shorter * page.cell.y);
         const auto parts = averaged(plan, picture, request, columns * page.areas, rows * page.areas);
         const auto covered = static_cast<float>(page.side * page.side) / static_cast<float>(page.areas * page.areas);
         const auto shapes = plan.run({.function = "imaging_glyph_shapes", .weight = covered},
             plane(scheduling_format_rgba16_float, page.count, ((page.areas * page.areas) + 3U) / 4U),
             {.resources = {sheet}, .records = {record}});
         const auto compared = static_cast<float>(page.count);
-        const auto tones = plan.run({.function = "imaging_glyph_ranks", .grid = {page.count, 1U, 1U}, .cut = scheduling_axis_flags_x, .weight = compared},
-            plane(scheduling_format_rgba32_float, page.count, 2U),
-            {.resources = {shapes}, .records = {record}});
+        const auto tones = plan.run({.function = "imaging_glyph_ranks", .weight = compared}, plane(scheduling_format_rg32_float, page.count, 1U), {.resources = {shapes}, .records = {record}});
         const std::array outputs{
             as_role(imaging_glyph_role_choices, plane(scheduling_format_rgba32_float, columns, rows)), as_role(imaging_glyph_role_inks, plane(scheduling_format_rgba16_float, columns, rows))
         };
-        const auto chosen = plan.run({.function = "imaging_glyph_choices", .weight = compared}, outputs, {.resources = {parts, shapes, tones}, .records = {record}});
-        plan.output({.function = "imaging_glyph_tiles"}, as_role(imaging_glyph_role_shown, image), {.resources = {picture, sheet, chosen[0], chosen[1]}, .records = {record}});
+        const auto chosen = plan.run({.function = "imaging_glyph_choices", .weight = page.shaping > 0.0F ? compared : 1.0F}, outputs, {.resources = {parts, shapes, tones}, .records = {record}});
+        plan.output({.function = "imaging_glyph_tiles"},
+            as_role(imaging_glyph_role_shown, image),
+            {.resources = {picture, sheet, chosen[0], chosen[1]}, .records = {record}, .reach = {Reach{}, Reach{}, Reach{}, Reach{}}});
         return std::move(plan);
     });
 }
@@ -96,5 +102,5 @@ auto planned(const imaging_glyph_page& page, const scheduling_request& request) 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 extern "C" auto imaging_glyph_plan(const imaging_glyph_page* page, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::planned(*page, *request); }, storage, size, refusal);
+    return graphics::scheduling::stated([&] { return graphics::imaging::planned(graphics::imaging::placed(*page, *request), *request); }, storage, size, refusal);
 }

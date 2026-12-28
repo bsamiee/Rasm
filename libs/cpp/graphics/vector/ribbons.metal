@@ -345,13 +345,13 @@ struct Ribbon_line {
     const device vector_sketch* const sketches [[buffer(vector_ribbon_slot_sketches), function_constant(sketched)]],
     constant vector_ribbon_view& view [[buffer(vector_ribbon_slot_view)]],
     const uint group [[threadgroup_position_in_grid]],
-    const uint thread [[thread_index_in_threadgroup]]) {
+    const uint lane [[thread_index_in_threadgroup]]) {
     const vector_ribbon ribbon = ribbons[payload.ribbon];
     const Ribbon_run run{ribbon, paths[ribbon.path], transform(view.transform), joints, distances};
     const uint layer = group / payload.groups;
     const uint first = (group % payload.groups) * vector_ribbon_group_pieces;
     const uint count = metal::min(metal::subsat(payload.pieces, first), uint(vector_ribbon_group_pieces));
-    const uint place = first + thread;
+    const uint place = first + lane;
     const uint turn = layer / (gathers ? 2U : 1U);
     const bool halo = ribbon.beneath != vector_none && turn == 0U;
     const uint pass = turn - uint(ribbon.beneath != vector_none && !halo);
@@ -390,7 +390,7 @@ struct Ribbon_line {
         const auto corner = [&](const float2 pixel, const Ribbon_spot at) {
             return Ribbon_corner{seen ? float4(shading::clip_to_ndc(pixel, extent), at.clip.z / at.clip.w, 1.0F) : float4(2.0F, 2.0F, 0.0F, 1.0F)};
         };
-        const uint base = 4U * thread;
+        const uint base = 4U * lane;
         output.set_vertex(base, corner(opening.left, start));
         output.set_vertex(base + 1U, corner(opening.right, start));
         output.set_vertex(base + 2U, corner(closing.left, end));
@@ -416,11 +416,11 @@ struct Ribbon_line {
             (halo ? ribbon_beneath : 0U) | (resolves ? ribbon_resolves : 0U) | (opens ? ribbon_opens : 0U) | (closes ? ribbon_closes : 0U) | pass << ribbon_pass
         };
         const metal::array<uint, 6> corners{{0U, 1U, 2U, 2U, 1U, 3U}};
-        each(Steps<6U>(), [&](const uint at) { output.set_index(6U * thread + at, uchar(base + corners[at])); });
-        each(Steps<2U>(), [&](const uint at) { output.set_primitive(2U * thread + at, piece); });
+        each(Steps<6U>(), [&](const uint at) { output.set_index(6U * lane + at, uchar(base + corners[at])); });
+        each(Steps<2U>(), [&](const uint at) { output.set_primitive(2U * lane + at, piece); });
     };
-    thread == 0U ? output.set_primitive_count(2U * count) : void();
-    thread < count ? drawn() : void();
+    lane == 0U ? output.set_primitive_count(2U * count) : void();
+    lane < count ? drawn() : void();
 }
 
 [[fragment]] auto vector_ribbon_fragment(const Ribbon_fragment input [[stage_in]],

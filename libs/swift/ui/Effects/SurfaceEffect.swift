@@ -8,6 +8,7 @@ internal import QuartzCore
 public import Rendering
 public import ShadingLayout
 public import SwiftUI
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,8 +23,8 @@ public enum InlinePass: Sendable {
     }
 
     case color(Shader)
-    case distortion(Shader, maxSampleOffset: CGSize)
-    case layer(Shader, maxSampleOffset: CGSize)
+    case distortion(Shader, maxSampleOffset: CGSize, spread: CGSize? = nil)
+    case layer(Shader, maxSampleOffset: CGSize, spread: CGSize? = nil)
     case gaussianBlur(radius: CGFloat)
     case unsupported(Requirement)
 
@@ -32,9 +33,17 @@ public enum InlinePass: Sendable {
     internal var configuration: (shader: Shader, reach: CGSize, usage: Shader.UsageType)? {
         switch self {
         case .color(let shader): (shader, .zero, .colorEffect)
-        case .distortion(let shader, let reach): (shader, reach, .distortionEffect)
-        case .layer(let shader, let reach): (shader, reach, .layerEffect)
+        case .distortion(let shader, let reach, _): (shader, reach, .distortionEffect)
+        case .layer(let shader, let reach, _): (shader, reach, .layerEffect)
         case .gaussianBlur, .unsupported: nil
+        }
+    }
+
+    fileprivate var spread: CGSize {
+        switch self {
+        case .distortion(_, let reach, let spread), .layer(_, let reach, let spread): spread ?? reach
+        case .gaussianBlur(let radius): .square(Float(radius) * 3)
+        case .color, .unsupported: .zero
         }
     }
 }
@@ -53,7 +62,7 @@ public enum EffectPass: Sendable {
         func resolved(in budget: EffectBudget) -> Self { self == .display && budget.isPaused ? .demand : self }
     }
 
-    case inline(@Sendable (CGRect) -> InlinePass)
+    case inline(@Sendable (EffectFrame) -> InlinePass)
     case surface(
         Placement = .background, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(), cadence: Cadence = .display, pipelines: Set<EffectLibrary.Pipeline> = [],
         within: EffectLimit? = nil, encode: @MainActor @Sendable (EffectTextures, EffectFrame, inout PassGraph) throws(RenderingError) -> Void)
@@ -73,6 +82,7 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
 
     let id: ID
     let pass: EffectPass
+    let frame: EffectFrame
     let isEnabled: Bool
     let isClocked: Bool
 
@@ -134,9 +144,7 @@ extension SurfaceEffect {
     fileprivate func matches(_ other: any SurfaceEffect) -> Bool { self == other as? Self }
 }
 
-extension InlineSurfaceEffect {
-    public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] { [.inline { bounds in inlinePass(in: EffectFrame(bounds: bounds, context: context, budget: budget)) }] }
-}
+extension InlineSurfaceEffect { public func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] { [.inline(inlinePass(in:))] } }
 
 // --- [CHAINS]
 
@@ -213,8 +221,9 @@ extension InlineSurfaceEffect {
         entries.flatMap { effect, key, occurrence in
             let enabled = effect.isEnabled(context: context, budget: budget)
             let clocked = effect.drivers.contains(.clock)
+            let frame = EffectFrame(size: .zero, context: context, budget: budget)
             return effect.passes(context: context, budget: budget).enumerated().map { offset, pass in
-                ResolvedEffectPass(id: .init(effect: key, occurrence: occurrence, passIndex: offset), pass: pass, isEnabled: enabled, isClocked: clocked)
+                ResolvedEffectPass(id: .init(effect: key, occurrence: occurrence, passIndex: offset), pass: pass, frame: frame, isEnabled: enabled, isClocked: clocked)
             }
         }
     }
@@ -474,14 +483,14 @@ extension SurfaceKeyframeEffect where Input == EmptyAnimatableData {
     let resolve: (SurfaceInteraction) -> [ResolvedEffectPass]
 
     func body(content: Content) -> some View {
-        let passes = resolve(interaction).compactMap { pass -> ((@Sendable (CGRect) -> InlinePass), Bool)? in
+        let steps = resolve(interaction).compactMap { pass -> InlineSteps.Step? in
             switch pass.pass {
-            case .inline(let draw): (draw, isEnabled && pass.isEnabled)
+            case .inline(let draw): .init(draw: isEnabled && pass.isEnabled ? draw : nil, frame: pass.frame)
             case .surface: nil
             }
         }
-        let empty: ((@Sendable (CGRect) -> InlinePass), Bool) = ({ _ in .disabled }, false)
-        content.modifier(InlinePassModifier(passes: (passes + repeatElement(empty, count: max(0, slots - passes.count)))[...], groupsSource: true))
+        let empty = InlineSteps.Step(draw: nil, frame: EffectFrame(size: .zero))
+        content.modifier(InlinePassModifier(steps: InlineSteps(steps + repeatElement(empty, count: max(0, slots - steps.count))), index: 0))
     }
 }
 
@@ -569,21 +578,54 @@ private struct ProceduralSurface: View {
     }
 }
 
+private final class InlineSteps: Sendable {
+    struct Step: Sendable {
+        let draw: (@Sendable (EffectFrame) -> InlinePass)?
+        let frame: EffectFrame
+    }
+
+    let steps: [Step]
+    private let drawn = Mutex<(bounds: CGRect, passes: [InlinePass])?>(nil)
+
+    init(_ steps: [Step]) { self.steps = steps }
+
+    func pass(_ index: Int, over bounds: CGRect) -> InlinePass {
+        switch drawn.withLock(\.self) {
+        case let held? where held.bounds == bounds: return held.passes[index]
+        case .some, nil:
+            let passes = passes(over: bounds)
+            drawn.withLock { held in held = (bounds, passes) }
+            return passes[index]
+        }
+    }
+
+    private func passes(over bounds: CGRect) -> [InlinePass] {
+        let first: (pass: InlinePass, canvas: CGRect) = (.disabled, bounds)
+        return steps.reductions(first) { last, step in
+            var frame = step.frame
+            (frame.bounds, frame.canvas) = (bounds, last.canvas)
+            let pass = step.draw?(frame) ?? .disabled
+            return (pass, last.canvas.union(bounds.insetBy(dx: -pass.spread.width, dy: -pass.spread.height)))
+        }.dropFirst().map(\.pass)
+    }
+}
+
 private struct InlinePassModifier: ViewModifier {
     @Environment(\.sceneLighting?.space) private var space
-    let passes: ArraySlice<(@Sendable (CGRect) -> InlinePass, Bool)>
-    let groupsSource: Bool
+    let steps: InlineSteps
+    let index: Int
 
     func body(content: Content) -> some View {
-        switch (passes.first, groupsSource) {
-        case ((let pass, let isEnabled)?, true):
-            content.compositingGroup().visualEffect { [isEnabled, space] view, proxy in view.applying(isEnabled ? pass(proxy.bounds(lit: space)) : .disabled, isEnabled: isEnabled) }.modifier(
-                Self(passes: passes.dropFirst(), groupsSource: false))
-        case ((let pass, let isEnabled)?, false):
-            content.visualEffect { [isEnabled, space] view, proxy in view.applying(isEnabled ? pass(proxy.bounds(lit: space)) : .disabled, isEnabled: isEnabled) }.modifier(
-                Self(passes: passes.dropFirst(), groupsSource: false))
-        case (nil, _): content
+        switch index {
+        case steps.steps.count...: content
+        case 0: drawn(content.compositingGroup())
+        default: drawn(content)
         }
+    }
+
+    private func drawn(_ content: some View) -> some View {
+        content.visualEffect { [steps, index, space] view, proxy in view.applying(steps.pass(index, over: proxy.bounds(lit: space)), isEnabled: steps.steps[index].draw != nil) }.modifier(
+            Self(steps: steps, index: index + 1))
     }
 }
 

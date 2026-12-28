@@ -3,7 +3,7 @@ internal import EffectsLayout
 internal import Foundation
 public import ImagingLayout
 internal import MemberwiseInit
-@unsafe @preconcurrency internal import Metal
+@unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
 public import SwiftUI
@@ -28,6 +28,7 @@ public protocol WarpStep: DrawnEffect {
     var edges: Warp.Edges { get }
 
     func maps(in frame: EffectFrame) -> [WarpMap]
+    func laid(over source: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> any WarpStep
 }
 
 public struct Warp: DrawnEffect {
@@ -134,20 +135,18 @@ public struct Warp: DrawnEffect {
         let maps = Array(moments.joined())
         let images = pictures(of: maps).map { picture in picture.image(in: frame.bounds.size) }
         let fits = moments.allSatisfy { maps in maps.count <= Int(warp_most_maps) } && maps.allSatisfy { entry in entry.map.rows <= Int(warp_most_rows) }
-        let refusal: InlinePass.Requirement? = fits ? (maps.contains { entry in entry.map.texture != nil } ? .distinctImages : nil) : .textureInputs
         return maps.isEmpty
             ? .unchanged
             : EffectDraw(
                 WarpFunction.warp, effect_warp(share: share.record(at: frame.context.time), sampling: sampling, numbers: content == .numbers ? 1 : 0, reserved: 0), payload: payload, images: images,
-                reach: simd_min(reach(of: sampling, over: payload, extent: extent), extent), inlineFailure: refusal)
+                reach: simd_min(reach(of: sampling, over: payload, extent: extent), extent), reads: maps.compactMap(\.map.texture), inlineFailure: fits ? nil : .textureInputs)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let maps = steps.flatMap { step in step.maps(in: frame).map { map in (step: step, map: map) } }
-        let held = maps.compactMap(\.map.texture)
-        try RenderingError.require(held.dropFirst().allSatisfy { texture in texture === held.first } && (held.isEmpty || pictures(of: maps).isEmpty), .parameters)
-        try draw(in: frame).encode(
-            source: textures.content(), destination: textures.destination, in: frame, into: &graph, image: (held.first ?? textures.picture).map { picture in .texture(picture) }, limit: textures.limit)
+        let source = try textures.content()
+        var laid = self
+        laid.steps = try steps.enumerated().map { index, step throws(RenderingError) in try step.laid(over: source, session: textures.session.instance(index), into: &graph) }
+        try laid.draw(in: frame).encode(source: source, destination: textures.destination, in: frame, into: &graph, image: textures.image, limit: textures.limit)
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
@@ -165,14 +164,16 @@ extension WarpStep {
 
     fileprivate func matches(_ other: any WarpStep) -> Bool { self == other as? Self }
 
+    public func laid(over _: any MTLTexture, session _: ComputeEffectSession, into _: inout PassGraph) throws(RenderingError) -> any WarpStep { self }
+
     public func draw(in frame: EffectFrame) -> EffectDraw { Warp { self }.draw(in: frame) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try Warp { self }.encode(textures, in: frame, into: &graph) }
 }
 
 extension EffectDraw {
-    internal init(_ function: WarpFunction, _ record: some BitwiseCopyable, payload: Data = Data(), images: [Image?] = [], reach: SIMD2<Float>, inlineFailure: InlinePass.Requirement? = nil) {
-        self.init(function, record, payload: payload, images: images, reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)), inlineFailure: inlineFailure)
+    internal init(_ function: WarpFunction, _ record: some BitwiseCopyable, payload: Data = Data(), images: [Image?] = [], reach: SIMD2<Float>, reads: [any MTLTexture] = [], inlineFailure: InlinePass.Requirement? = nil) {
+        self.init(function, record, payload: payload, images: images, reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)), reads: reads, inlineFailure: inlineFailure)
     }
 }
 

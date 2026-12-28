@@ -4,7 +4,6 @@ using Grasshopper2.Data;
 using Grasshopper2.Types.Assistant;
 using GrasshopperIO;
 using GrasshopperIO.DataBase;
-using PolyType.Abstractions;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -31,7 +30,7 @@ internal static class ShapeArchive {
 
     private static Format FormatOf(StateShape shape) => s_formats.GetValue(shape, static held => held.Read(new Formatting(held)));
 
-    internal static Seq<string> Identifiers(StateShape.Cases cases) => FormatOf(cases).Cases.Value;
+    internal static Seq<string> Identifiers(StateShape.Cases cases) => cases.Variants.Map(static held => held.Identifier).Strict();
 
     private static Option<ITypeAssistant> Assistant(StateShape shape) => shape is StateShape.Value ? Assistant(shape.Type) : None;
 
@@ -59,9 +58,8 @@ internal static class ShapeArchive {
             StateShape.Cases cases =>
                 from row in cases.Unmarshal(value).ToFin(Fault.Of(RhinoReason.Mismatched, value.GetType()))
                 from variant in cases.Variants.At(row.Index).ToFin(Fault.Of(RhinoReason.Mismatched, value.GetType()))
-                from identifier in Identifiers(cases).At(row.Index).ToFin(Fault.Of(RhinoReason.Mismatched, value.GetType()))
                 let node = writer.CreateWriter(name)
-                let tagged = fun(() => node.String(s_case, identifier))()
+                let tagged = fun(() => node.String(s_case, variant.Identifier))()
                 from written in Written(node, s_item, variant.Shape, row.Payload, Assistant(cases, variant.Shape))
                 select written,
             StateShape.Sequence { Element: var element } when value is IEnumerable items =>
@@ -108,8 +106,8 @@ internal static class ShapeArchive {
                     Some: form => Restored(reader, name, StateShape.Of(form.KeyType), Assistant(form.KeyType)).Bind(form.FromKey),
                     None: () => Child(reader, name).Bind(node => FormatOf(shape).Members.IsEmpty
                         ? Optional(Garden.ReadPear(node)).Map(static pear => pear.Item).ToFin(Fault.Of(RhinoReason.Unreadable, (name, shape.Type)))
-                        : shape.Read(new Building(node))))),
-            StateShape.Record => Child(reader, name).Bind(node => shape.Read(new Building(node))),
+                        : shape.Read(new Building(node, shape))))),
+            StateShape.Record => Child(reader, name).Bind(node => shape.Read(new Building(node, shape))),
             StateShape.Choice { Items: var items } =>
                 from text in Field(reader, name, DataType.String, reader.String)
                 from item in items.Find(held => string.Equals(held.Identifier, text, StringComparison.Ordinal)).ToFin(Fault.Of(RhinoReason.Unreadable, text))
@@ -117,7 +115,7 @@ internal static class ShapeArchive {
             StateShape.Cases cases =>
                 from node in Child(reader, name)
                 from identifier in Field(node, s_case, DataType.String, node.String)
-                from matched in Identifiers(cases).Zip(cases.Variants, static (held, variant) => (Identifier: held, variant.Shape)).Map(static (row, index) => (row.Identifier, row.Shape, Index: index))
+                from matched in cases.Variants.Map(static (held, index) => (held.Identifier, held.Shape, Index: index))
                     .Find(row => string.Equals(row.Identifier, identifier, StringComparison.Ordinal)).ToFin(Fault.Of(RhinoReason.Unreadable, identifier))
                 from payload in Restored(node, s_item, matched.Shape, Assistant(cases, matched.Shape))
                 from made in cases.Marshal(matched.Index, payload).ToFin(Fault.Of(RhinoReason.Unreadable, matched.Index))
@@ -158,18 +156,16 @@ internal static class ShapeArchive {
             .Bind(count => Fault.Unless(count is >= 0 && count <= System.Array.MaxLength, RhinoReason.OutOfRange, (node.Name, count))
                 .Map(_ => toSeq(Enumerable.Range(0, count))));
 
-    private sealed record Building(IReader Node) : IShapeReader<Fin<object>> {
-        public Fin<object> Read<T>() where T : notnull {
-            StateShape shape = StateShape.Of<T>();
-            return FormatOf(shape).Members
+    private sealed record Building(IReader Node, StateShape Shape) : IShapeReader<Fin<object>> {
+        public Fin<object> Read<T>() where T : notnull
+            => FormatOf(Shape).Members
                 .Filter(member => Node.HasItemOrNode(member.Key.Identifier))
                 .Traverse(member => Restored(Node, member.Key.Identifier, member.Shape, Assistant(member.Shape))
                     .Map(value => (member.Key, value)))
                 .As()
                 .Map(static values => toHashMap(values))
-                .Bind(values => shape.Built<T>(member => values.Find(member.Key)))
+                .Bind(values => Shape.Built<T>(member => values.Find(member.Key)))
                 .Map(static object (made) => made);
-        }
     }
 
     internal static class Forms<T> where T : notnull {
@@ -185,24 +181,16 @@ internal static class ShapeArchive {
 
     // --- [KEYING]
 
-    private sealed record Format(Seq<StateMember> Members, Lazy<Seq<string>> Cases, Option<KeyForm> Key,
+    private sealed record Format(Seq<StateMember> Members, Option<KeyForm> Key,
         Func<object, Option<object>> Present, Func<object, object> Wrapped, object Absent);
 
     private sealed record Formatting(StateShape Shape) : IShapeReader<Format> {
         public Format Read<T>() where T : notnull
             => new(toSeq((Shape.Parameters + Shape.Stored).DistinctBy(static member => member.Key)).Strict(),
-                new(() => Shape is StateShape.Cases cases ? Named(cases) : []),
                 Shape.Key.Bind(static key => key.Read(new Keying<T>())),
                 static held => held is Option<T> optional ? optional.Map(static object (value) => value) : Some(held),
                 static held => held is T value ? Some(value) : Option<T>.None,
                 Option<T>.None);
-
-        private static Seq<string> Named(StateShape.Cases cases) {
-            Seq<string> names = cases.Source is IUnionTypeShape union
-                ? toSeq(union.UnionCases).Map(static held => held.Name).Strict()
-                : cases.Variants.Map(static variant => variant.Shape.Type.Name).Strict();
-            return names.Distinct().Count == names.Count ? names : cases.Variants.Map(static variant => variant.Shape.Type.FullName ?? variant.Shape.Type.Name).Strict();
-        }
     }
 
     private sealed record Keying<T> : IShapeReader<Option<KeyForm>> where T : notnull {

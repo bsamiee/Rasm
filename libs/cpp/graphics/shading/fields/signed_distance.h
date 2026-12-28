@@ -321,6 +321,23 @@ template <int N>
     return rounding > 0.0F && low.value > least ? rounded() : high;
 }
 
+template <int N>
+[[gnu::always_inline]] static inline auto resolved_maximum(const Dual<N>& first, const Dual<N>& second, const float rounding, const float least = -INFINITY) -> Dual<N> {
+    const auto crossed = [&]() __attribute__((always_inline)) {
+        constexpr float crossing = 1.0F / 6.0F;
+        constexpr float farthest = 32.0F;
+        const metal::vec<float, N> turn = first.slope - second.slope;
+        const float blurred = crossing * metal::length(turn);
+        const float width = rounding + blurred;
+        const float odds = metal::exp(-metal::min(safe_div(metal::abs(first.value - second.value), width, farthest), farthest));
+        const float shared = safe_div(blurred, width) * odds / ((1.0F + odds) * (1.0F + odds));
+        const Dual<N> hidden(
+            0.0F, 0.0F, metal::matrix<float, N, N>(0.0F), (first.variance + second.variance) * shared, (first.slope_covariance + second.slope_covariance + Dual<N>::outer(turn, turn)) * shared);
+        return exponential_maximum(first, second, width, least) + hidden;
+    };
+    return metal::min(first.value, second.value) > least ? crossed() : exponential_maximum(first, second, rounding, least);
+}
+
 template <typename Number>
 static inline auto shape_outlined(const Shape_sample<Number> shape, const float line) -> Shape_sample<Number> {
     return Shape_sample<Number>{abs(shape.distance) - 0.5F * line, line, metal::max((primal(shape.distance) > 0.0F ? shape.gap : shape.width) - line, 0.0F)};

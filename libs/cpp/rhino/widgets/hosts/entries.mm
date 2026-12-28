@@ -51,7 +51,6 @@
 #include "rhino/widgets/styles/styles.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
 #include "rhino/widgets/text/candidates.hpp"
-#include "rhino/widgets/text/captions.hpp"
 #include "rhino/widgets/text/formats.hpp"
 #include "rhino/widgets/text/labels.hpp"
 #include "rhino/widgets/text/lettering.hpp"

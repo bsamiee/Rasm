@@ -18,7 +18,7 @@ public:
         float speed;
         float damping;
         float absorption;
-        Shapes bodies;
+        Bodies bodies;
         id<MTLTexture> _Nullable forcing;
         id<MTLTexture> _Nullable speeds;
         id<MTLTexture> _Nullable raised;
@@ -76,7 +76,8 @@ using graphics::scheduling::filled;
 using graphics::scheduling::reported;
 using graphics::scheduling::required;
 using graphics::scheduling::viewed;
-using graphics::simulation::Shapes;
+using graphics::simulation::Bodies;
+using graphics::simulation::Kept_fields;
 using graphics::simulation::Waves;
 
 }
@@ -92,15 +93,24 @@ auto Waves::open(const simulation_domain& domain, float cell) -> std::expected<W
 }
 
 auto Waves::scene(const simulation_wave_scene& stated, double frame) const -> std::expected<Scene, Failure> {
-    return shapes(viewed(stated.bodies, stated.body_count)).and_then([&](Shapes bodies) {
-        Scene made{
-            .speed = stated.speed, .damping = stated.damping, .absorption = stated.absorption, .bodies = std::move(bodies), .forcing = stated.forcing, .speeds = stated.speeds, .raised = stated.raised
-        };
-        made.needs = {.named = made.bodies.fields, .passing = stated.passing != 0U};
-        std::ranges::for_each(std::array{made.forcing, made.speeds, made.raised}, [&](id<MTLTexture> _Nullable held) { made.needs.named.append_range(filled(held)); });
-        auto call = called(made, frame);
-        return Plan::accepted(call.record, Plan::operation(call.record, call.resources).request).transform([&] { return std::move(made); });
-    });
+    constexpr auto list = offsetof(simulation_wave_scene, bodies) + 1U;
+    return Kept_fields::of(stated.follows)
+        .and_then([&](std::shared_ptr<const Kept_fields> follows) { return Bodies::of(viewed(stated.bodies, stated.body_count), std::move(follows), list); })
+        .and_then([&](Bodies bodies) {
+            Scene made{
+                .speed = stated.speed,
+                .damping = stated.damping,
+                .absorption = stated.absorption,
+                .bodies = std::move(bodies),
+                .forcing = stated.forcing,
+                .speeds = stated.speeds,
+                .raised = stated.raised
+            };
+            made.needs = {.named = named(*made.bodies.follows), .passing = stated.passing != 0U};
+            std::ranges::for_each(std::array{made.forcing, made.speeds, made.raised}, [&](id<MTLTexture> _Nullable held) { made.needs.named.append_range(filled(held)); });
+            auto call = called(made, frame);
+            return Plan::accepted(call.record, Plan::operation(call.record, call.resources).request).transform([&] { return std::move(made); });
+        });
 }
 
 auto Waves::joined(const Scene& held, const Scene& next) const -> Scene {
@@ -134,13 +144,18 @@ auto Waves::solved(Step& step, const Scene& scene, const State& before, double i
     Fresh standing{step.pool};
     auto next = step.begins ? State{.frames = before.frames} : before;
     next.leases.clear();
-    const bool walls = step.begins && scene.bodies.count > 0U;
+    const bool walls = (step.begins || scene.bodies.moving) && !scene.bodies.held.empty();
     next.openness = walls ? standing.image(volume(MTLPixelFormatRGBA16Float, cells_)) : next.openness;
     return standing.lease()
         .and_then([&](const std::shared_ptr<const Lease>& lease) {
             next.enclosed = walls ? lease : next.enclosed;
             next.leases.append_range(walls ? std::optional{lease} : std::nullopt);
-            return walls ? step.schedule.run(walled(domain_, scene.bodies, {.faces = next.openness})) : std::expected<void, Failure>{};
+            const auto enclosed = [&] {
+                return walled(domain_, scene.bodies, {.faces = next.openness}, {.time = step.moment.start(), .interval = step.moment.interval}).and_then([&](const scheduling::Pass& pass) {
+                    return step.schedule.run(pass);
+                });
+            };
+            return walls ? enclosed() : std::expected<void, Failure>{};
         })
         .and_then([&] {
             auto call = called(scene, interval);

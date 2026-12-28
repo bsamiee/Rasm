@@ -61,8 +61,7 @@ typedef struct effect_sky_body {
     packed_float3 light PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light above the air over that of the sun at Earth. 2.4e-6 for a full moon") USUAL(0.0F, 4.0F);
     float limb PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Darkening toward its rim. 0.6 for the sun, 0 for the moon");
     packed_float3 lit MEANING("Unit direction from it toward the light it sends back, as from the moon toward the sun. All 0 for a body that shines itself");
-    packed_float3 north MEANING("Direction of its north pole, which turns its face");
-    metal_table_texture face MEANING("Picture of its disc from the front with north up, as a factor on its light. None for an even one");
+    packed_float3 north MEANING("Direction of its north pole, which turns the picture of its disc a caller gives");
 } effect_sky_body;
 
 typedef struct effect_sky_town {
@@ -99,7 +98,7 @@ typedef struct effect_sky_source {
     float share MEANING("Its part of all the light of the bodies that reaches the eye");
     packed_float3 lit;
     packed_float3 north;
-    metal_table_texture face;
+    uint32_t body MEANING("Its place among the bodies of the scene, which numbers the picture of its disc");
 } effect_sky_source;
 
 typedef struct effect_sky_glow {
@@ -121,15 +120,14 @@ typedef struct effect_sky_sight {
     uint32_t samples PARAMETER(parameter_unit_one, 1, effect_sky_most_samples, "Steps along a ray through the air") USUAL(16, 48);
     float altitude PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Height of the eye above the ground");
     float exposure PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Value of the picture that one candela a square meter takes");
-    uint32_t reserved;
 } effect_sky_sight;
 
 static_assert(sizeof(effect_sky_matter) == 72U && alignof(effect_sky_matter) == 4U && __builtin_offsetof(effect_sky_matter, phase) == 52U);
 static_assert(
-    sizeof(effect_sky_air) == 604U && __builtin_offsetof(effect_sky_air, count) == 576U && sizeof(effect_sky_body) == 64U && alignof(effect_sky_body) == 8U && sizeof(effect_sky_town) == 24U);
+    sizeof(effect_sky_air) == 604U && __builtin_offsetof(effect_sky_air, count) == 576U && sizeof(effect_sky_body) == 56U && alignof(effect_sky_body) == 4U && sizeof(effect_sky_town) == 24U);
 static_assert(sizeof(effect_sky_coefficients) == 64U && sizeof(effect_sky_medium) == 544U && __builtin_offsetof(effect_sky_medium, count) == 512U);
 static_assert(
-    sizeof(effect_sky_source) == 72U && alignof(effect_sky_source) == 8U && sizeof(effect_sky_glow) == 28U && sizeof(effect_sky_sight) == 424U && __builtin_offsetof(effect_sky_sight, count) == 400U);
+    sizeof(effect_sky_source) == 68U && alignof(effect_sky_source) == 4U && sizeof(effect_sky_glow) == 28U && sizeof(effect_sky_sight) == 404U && __builtin_offsetof(effect_sky_sight, count) == 384U);
 
 // --- [PRESETS]
 
@@ -196,9 +194,7 @@ static inline float effect_sky_layer_density(const float low, const float run) {
     return run > 0.01F ? (effect_sky_layer_share(low + run) - effect_sky_layer_share(low)) / run : here > 0.0F ? here : 0.0F;
 }
 
-MEANING("Mean density of matter between two heights, over its densest")
-
-static inline float effect_sky_density(const effect_sky_coefficients matter, const float start, const float end) {
+MEANING("Mean density of matter between two heights, over its densest") static inline float effect_sky_density(const effect_sky_coefficients matter, const float start, const float end) {
     const float low = ((start < end ? start : end) - matter.height) / matter.thickness;
     const float run = (start < end ? end - start : start - end) / matter.thickness;
     return matter.profile == effect_sky_profile_layer ? effect_sky_layer_density(low, run) : effect_sky_falling_density(low, run);

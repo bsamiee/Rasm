@@ -7,6 +7,9 @@
         <Description>Run image effects and your own shaders on a Metal GPU, on pixels or textures</Description>
         <InterfaceLibrary>rasm-graphics</InterfaceLibrary>
         <EmbedMetalLibrary>true</EmbedMetalLibrary>
+        <RecordForm>Parameters</RecordForm>
+        <RecordNamespace>$(RootNamespace).Pipelines</RecordNamespace>
+        <RecordUsings>Rasm.Imaging.Media;Rasm.Imaging.Patterns;Rasm.Imaging.Relief;Rasm.Imaging.Shading;Rasm.Imaging.Skies</RecordUsings>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

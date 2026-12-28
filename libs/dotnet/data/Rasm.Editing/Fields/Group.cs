@@ -32,7 +32,7 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
         internal sealed record Case(StateShape.Cases Choices, int Index, Seq<Type> Path) : Opening {
             public override Seq<Row<TState>> Read<T>() {
                 Key key = new Key.Ordinal((uint)Index);
-                (string name, StateShape shape) = Choices.Variants[Index];
+                (string name, _, StateShape shape) = Choices.Variants[Index];
                 Seq<Row<T>> rows = Group<T>.Whole(shape, Path);
                 return rows.IsEmpty ? [] : [new Group<T>(rows).Under(new StateScope<TState, T>(
                     state => Choices.Unmarshal(state).Bind(row => row.Index == Index && row.Payload is T held ? Some(held) : None)) {

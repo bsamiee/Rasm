@@ -60,7 +60,7 @@ public readonly record struct UnitRect(UnitPoint Low, UnitPoint High) : IInterpo
     [Description("Moves a corner or the middle of an edge and keeps the one across from it, at a proportion of width to height where one is given. The center moves the whole")]
     public UnitRect Moved(UnitPoint anchor, UnitPoint to, Option<Factor> aspect = default)
         => anchor == UnitPoint.Center ? Centered(to)
-            : aspect.Map(ratio => Proportioned(anchor.Vector, to.Vector, (float)ratio)).IfNone(() => Stretched(anchor.Vector, to.Vector)) switch {
+            : (aspect.ToSeq() is [var ratio] ? Proportioned(anchor.Vector, to.Vector, (float)ratio) : Stretched(anchor.Vector, to.Vector)) switch {
                 var (low, high) when low.X < high.X && low.Y < high.Y => new UnitRect(UnitPoint.Clamped(low), UnitPoint.Clamped(high)),
                 _ => this,
             };

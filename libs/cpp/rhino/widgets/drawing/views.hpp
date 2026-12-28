@@ -2,16 +2,26 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
+#include <expected>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <vector>
 
+#include "rhino/errors.hpp"
+#include "rhino/viewport/passes.hpp"
+#include "rhino/widgets/lists.h"
+#include "rhino/widgets/styles/styles.hpp"
 #include "rhino/widgets/styles/transitions.hpp"
 
 namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+struct List;
+struct Scene;
+struct Selection;
 
 struct Projection {
     ON_Xform camera;
@@ -42,6 +52,13 @@ struct Frame {
     unsigned int pipeline{};
     ON_Xform model{ON_Xform::IdentityTransformation};
     std::vector<ON_PlaneEquation> sections{};
+};
+
+struct Staged {
+    Resolved_style style;
+    std::span<const viewport::Depth_test::Shown> passes;
+    std::uint32_t part;
+    bool passive;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -127,5 +144,11 @@ auto screen_rate(const ON_Xform& device, const ON_3dPoint& point, const ON_3dPoi
 // --- [READOUTS]
 
 auto room_of(const View& view, double margin = 0.0) -> ON_BoundingBox;
+
+// --- [DRAWING]
+
+auto passes_of(bool always_in_front, const rhino_style& row) noexcept -> std::span<const viewport::Depth_test::Shown>;
+
+auto draw(List& list, Scene& state, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
 }

@@ -15,6 +15,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
+using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Passes;
@@ -289,15 +290,17 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     private unsafe IO<UInt128> Digest(IMTLTexture texture)
         => (from readable in IO.lift(() => Fault.Unless(texture.Supports(Device, MTLTextureUsage.ShaderRead), ImagingReason.Unsupported,
                 (texture.Label, texture.TextureType, texture.StorageMode, texture.Usage)))
-            from pipeline in use(_shared.Pipelines.Kernel(new KernelRecord(ShaderFunction.TextureDigest)))
+            from pipeline in use(_shared.Pipelines.Kernel(new KernelRecord(ShaderFunction.ImagingDigest)))
             from sum in use(IO.lift(() => Textures.Leased<UInt128>([UInt128.Zero])))
             from hashed in Finished(GpuPace.Frame, stream => CommandStream.Encoded(() => {
-                ignore(stream.Settled().Spent(new WorkKey(nameof(ShaderFunction.TextureDigest)), (double)texture.Width * texture.Height));
+                ignore(stream.Settled().Spent(new WorkKey(nameof(ShaderFunction.ImagingDigest)), (double)texture.Width * texture.Height));
                 return stream.RootCommandBuffer.ComputeCommandEncoder;
             }, pass => {
                 pass.SetComputePipelineState(pipeline.Value.State);
                 pass.SetTexture(texture, 0);
                 pass.SetBuffer(sum.UsedBy(new GpuCommands(stream)), 0, 0);
+                UInt128 origin = UInt128.Zero;
+                pass.SetBytes((nint)(&origin), (nuint)sizeof(UInt128), ShadingTypes.grid_origin_slot);
                 pass.DispatchThreads(texture.DispatchSize, KernelRecord.Group(pipeline.Value.State, texture.DispatchSize));
             }, texture.Label ?? nameof(Identified)))
             from digest in IO.lift(() => *(UInt128*)sum.Buffer.Contents)

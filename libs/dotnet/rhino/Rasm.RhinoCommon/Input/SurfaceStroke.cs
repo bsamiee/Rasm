@@ -97,11 +97,19 @@ public sealed record SurfaceStroke(Guid Id, Seq<StrokePoint> Points) {
 
     public SurfaceStroke Widened(double factor) => this with { Points = Points.Map(point => point with { Width = point.Width * factor }).Strict() };
 
-    [Description("What a round eraser leaves. The first part keeps the id of the stroke")]
-    public Seq<SurfaceStroke> Erased(Point3d middle, double radius)
-        => toSeq(Runs.Bind(run => Outside(run.From, run.To, middle, radius)).Segment(static (run, before, _) => run.From.At != before.To.At))
+    [Description("What is left where the middle of another stroke of an eraser's width did not pass. The first part keeps the id of the stroke")]
+    public Seq<SurfaceStroke> Erased(SurfaceStroke eraser)
+        => toSeq(eraser.Dabs.Fold(Runs, static (runs, dab) => runs.Bind(run => Outside(run.From, run.To, dab.At, dab.Width / 2d)).Strict())
+                .Segment(static (run, before, _) => run.From.At != before.To.At))
             .Map((part, index) => new SurfaceStroke(index is 0 ? Id : ContentKeys.Of(nameof(Erased), hash => hash.Id(Id).Number(part[0].From.At.X).Number(part[0].From.At.Y).Number(part[0].From.At.Z)).Id,
                 toSeq(part).Map(static run => run.From).Add(part[^1].To).Strict())).Strict();
+
+    [Description("Round marks close enough together to stand for the whole stroke")]
+    private Seq<StrokePoint> Dabs
+        => Runs.Bind(static run => {
+            int steps = int.Max(1, (int)double.Ceiling(4d * run.From.At.DistanceTo(run.To.At) / double.Max(double.Min(run.From.Width, run.To.Width), double.Epsilon)));
+            return toSeq(Range(0, steps + 1)).Map(step => StrokePoint.Between(run.From, run.To, (double)step / steps));
+        }).Strict();
 
     private static Seq<(StrokePoint From, StrokePoint To)> Outside(StrokePoint from, StrokePoint to, Point3d middle, double radius) {
         (Vector3d way, Vector3d away) = (to.At - from.At, from.At - middle);

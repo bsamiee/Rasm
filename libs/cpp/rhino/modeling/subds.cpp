@@ -465,10 +465,10 @@ auto edit_topology(ON_SubD& subd, const rhino_subd_edit& request, std::span<cons
 
 }
 
-extern "C" rhino_status rhino_subd_edit_apply(void* subd, const rhino_subd_edit* edit, rhino_subd_edit_report* _Nullable report, rhino_rows changes, int32_t* refused) noexcept {
+extern "C" rhino_status rhino_subd_edit_apply(ON_Geometry* subd, const rhino_subd_edit* edit, rhino_subd_edit_report* _Nullable report, rhino_rows changes, int32_t* refused) noexcept {
     const auto summary = cleared(report, {.correspondence = rhino_subd_correspondence_kind_unknown, .affected = 0U, .has_affected_count = false, .reserved = {}});
     return values::boundary(
-        [&, receiver = values::receiver_of(changes)](ON_Object& lent, const rhino_subd_edit& request, std::int32_t& named) {
+        [&, receiver = values::receiver_of(changes)](ON_Geometry& lent, const rhino_subd_edit& request, std::int32_t& named) {
             return values::build_from(
                 [&](ON_SubD& subject, std::span<const rhino_subd_component> selected) {
                     return edit_topology(subject, request, selected, receiver.has_value() || summary.has_value(), named).transform([&](const Edit_report& edited) {
@@ -481,7 +481,7 @@ extern "C" rhino_status rhino_subd_edit_apply(void* subd, const rhino_subd_edit*
                 values::present(ON_SubD::Cast(&lent), values::Rhino_error::mismatched),
                 values::elements_of(request.components, request.count));
         },
-        borrowed(static_cast<ON_Object*>(subd)),
+        borrowed(subd),
         borrowed(edit),
         cleared(refused, -1));
 }
@@ -524,11 +524,11 @@ auto symmetry_sets_of(const ON_SubD& subd, std::span<const rhino_component_index
 
 }
 
-extern "C" rhino_status rhino_subd_symmetry_read(const void* subd, rhino_subd_symmetry_state* state) noexcept {
+extern "C" rhino_status rhino_subd_symmetry_read(const ON_Geometry* subd, rhino_subd_symmetry_state* state) noexcept {
     return values::boundary(borrowed(state), [=] { return values::as<ON_SubD>(subd).and_then(symmetry_state_of); });
 }
 
-extern "C" rhino_status rhino_subd_symmetry_sets_read(const void* subd, const rhino_component_index* _Nullable components, size_t count, rhino_rows sets) noexcept {
+extern "C" rhino_status rhino_subd_symmetry_sets_read(const ON_Geometry* subd, const rhino_component_index* _Nullable components, size_t count, rhino_rows sets) noexcept {
     return values::boundary(
         [=](const rhino_rows& receiver) {
             return values::build_from(symmetry_sets_of, values::as<ON_SubD>(subd), values::elements_of(components, count)).transform([&receiver](const std::vector<rhino_component_index>& listed) {
@@ -583,7 +583,7 @@ auto read_patches(const ON_SubD& subd, ON_SubD::NurbsSurfaceType size, const rhi
 
 }
 
-extern "C" rhino_status rhino_subd_patches_read(const void* subd, uint8_t size, rhino_rows patches) noexcept {
+extern "C" rhino_status rhino_subd_patches_read(const ON_Geometry* subd, uint8_t size, rhino_rows patches) noexcept {
     return values::boundary(
         [=](const rhino_rows& out) {
             return values::build_from(std::bind_back(read_patches, std::cref(out)), values::as<ON_SubD>(subd), values::enumerator_of(static_cast<ON_SubD::NurbsSurfaceType>(size)));
@@ -593,7 +593,7 @@ extern "C" rhino_status rhino_subd_patches_read(const void* subd, uint8_t size, 
 
 // --- [DYNAMIC_DISPLAY]
 
-extern "C" rhino_status rhino_subd_dynamic_display_set(rhino_object object, const void* _Nullable subd) noexcept {
+extern "C" rhino_status rhino_subd_dynamic_display_set(rhino_object object, const ON_Geometry* _Nullable subd) noexcept {
     return values::boundary([=] {
         return values::require_main_thread().and_then([=] {
             return values::document_of(object.document).and_then([=](CRhinoDoc& doc) {
@@ -602,7 +602,7 @@ extern "C" rhino_status rhino_subd_dynamic_display_set(rhino_object object, cons
                         shown ? target.SetDynamicDisplayForExperts(ON_SubDRef::CreateReferenceForExperts(*shown)) : target.ClearDynamicDisplayForExperts();
                     },
                     values::object_of(object).and_then([](const CRhinoObject& found) static { return values::as<CRhinoSubDObject>(found); }),
-                    values::decode_optional(borrowed(static_cast<const ON_Object*>(subd)), [](const ON_Object& lent) static { return values::as<ON_SubD>(lent); }))
+                    values::decode_optional(borrowed(subd), [](const ON_Geometry& lent) static { return values::as<ON_SubD>(lent); }))
                     .transform([&doc] { doc.Regen(); });
             });
         });
