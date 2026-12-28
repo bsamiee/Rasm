@@ -34,6 +34,7 @@
 #define MEANING(text) DESCRIBED(text, "meaning", text)
 #define SOURCE(text) ANNOTATED("source", text)
 #define TITLED(text) ANNOTATED("title", text)
+#define LOOK(name) ANNOTATED("look", #name)
 #define LANES(...) ANNOTATED("lanes", __VA_ARGS__)
 #define SUBJECT(subject) ANNOTATED("subject", parameter_subject_##subject)
 #define PER_PIECE ANNOTATED("per_piece", 1)
