@@ -39,6 +39,7 @@ public sealed class ViewTile {
     internal ViewTile(ViewportCapture capture, RhinoDoc doc, Guid viewport, ViewInfo view, DisplayModeDescription? draft, CameraView camera, (Rectangle Area, Rectangle Drawn) part)
         => (_capture, _document, _viewport, _view, _draft, Camera, Area, _drawn) = (capture, doc.RuntimeSerialNumber, viewport, view, draft, camera, part.Area, part.Drawn);
 
+    public Size FrameSize => _capture.Camera.Pixels;
     public Rectangle Area { get; }
     public CameraView Camera { get; }
 

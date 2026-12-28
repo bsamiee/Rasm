@@ -50,13 +50,14 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
             from read in Seq(1.4f, 2.2f).MapM(gamma => new ViewportCapture(staged.Target, staged.Camera, DisplayModeDescription.RenderedId) { Style = Some<CaptureStyle>(Shown(gamma)) }
                 .Whole(doc, tile =>
                     from code in tile.Picture((picture, tone) => (Code: picture.Row(pixel.Y)[pixel.X * 4 + 1], tone.Gamma))
-                    from light in tile.Light((samples, tone) => (Green: samples[pixel.Y, pixel.X].Y, Tone: tone))
-                    select (code.Code, code.Gamma, light.Green, light.Tone)))
+                    from light in tile.Light((samples, tone) => (Sample: samples[pixel.Y, pixel.X], Tone: tone))
+                    select (code.Code, code.Gamma, Green: light.Sample.Y, Alpha: light.Sample.W, light.Tone)))
             from compared in IO.lift(() => {
                 Assert.All(read, (row, index) => {
                     Assert.Equal(index is 0 ? 1.4d : 2.2d, Assert.Single(row.Gamma.ToSeq()), 5);
                     Assert.Equal(new CapturedTone(8) { Gamma = Some(1d), Exposure = Some(1d) }, row.Tone);
                     Assert.InRange(row.Green, 0.02f, 0.98f);
+                    Assert.Equal(1f, row.Alpha);
                 });
                 Assert.NotEqual(read[0].Code, read[1].Code);
                 Assert.Equal(read[0].Green, read[1].Green, 2.2f / byte.MaxValue);
