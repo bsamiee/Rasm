@@ -334,7 +334,7 @@ public sealed record GlassSheet {
     public (float Least, Fraction Share) Bezel { get; init; } = (4f, Fraction.Half);
     public float Rise { get; init => field = float.MaxNumber(0f, value); } = 3f;
     public float Dome { get; init => field = float.MaxNumber(0f, value); }
-    public Seq<Lamp> Lamps { get; init; }
+    public Seq<GlassLamp> Lamps { get; init; }
     public Fraction Room { get; init; } = Fraction.MaxValue;
     public Fraction Surroundings { get; init; }
 
@@ -349,12 +349,12 @@ public sealed record GlassSheet {
     internal float Bend(float corner) => Slope(corner) * (Thickness * (1f - 1f / Index) + Distance * (Index - 1f)) * (1f - (float)Legibility);
 }
 
-public closed record Lamp(UnitPoint At) {
-    public sealed record Sphere(UnitPoint At) : Lamp(At) {
+public closed record GlassLamp(UnitPoint At) {
+    public sealed record Sphere(UnitPoint At) : GlassLamp(At) {
         public float Radius { get; init => field = float.MaxNumber(0f, value); } = 24f;
     }
 
-    public sealed record Panel(UnitPoint At, SKSize Size, UnitPoint Faces) : Lamp(At);
+    public sealed record Panel(UnitPoint At, SKSize Size, UnitPoint Faces) : GlassLamp(At);
 
     public float Height { get; init => field = float.MaxNumber(0f, value); } = 80f;
     public Unicolour Color { get; init; } = Css.White;

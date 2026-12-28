@@ -182,7 +182,7 @@ internal static class Backdrops {
         });
     }
 
-    private static void Lit(SKCanvas canvas, SKRect frame, Lamp lamp, float steepness, SKShader normals) {
+    private static void Lit(SKCanvas canvas, SKRect frame, GlassLamp lamp, float steepness, SKShader normals) {
         float spread = float.Max(MinimumSpread, lamp.Reach / float.Max(1f, lamp.Height));
         using SKRuntimeEffectUniforms uniforms = new(s_lamp) {
             ["lamp"] = new SKPoint3(float.Lerp(frame.Left, frame.Right, (float)lamp.At.X), float.Lerp(frame.Top, frame.Bottom, (float)lamp.At.Y), lamp.Height),
