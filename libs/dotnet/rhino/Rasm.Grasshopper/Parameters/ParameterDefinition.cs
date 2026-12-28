@@ -122,15 +122,15 @@ public static class ParameterValue {
                 || (parameter is AbstractParameter { ExpressionEnabled: true, ExpressionText: var expression } && !string.IsNullOrWhiteSpace(expression))
                 || parameter is IDeclaredParameter { HasActiveModifiers: true };
 
-        [System.ComponentModel.Description("Whether a cluster stands a generic parameter for this one. Such a parameter has no presets, and Grasshopper fails to make or open a cluster where the inner parameter has some")]
-        internal bool IsGenericInCluster
+        [System.ComponentModel.Description("Whether a cluster stands a parameter without presets for this one, such as the generic or the curve parameter. Grasshopper fails to make or open a cluster where the inner parameter has some")]
+        internal bool LosesPresetsInCluster
             => Optional(parameter.Document).Exists(document =>
-                WireGraph.Ends(document, parameter.Inputs).Exists(source => source is Listen { ClusterInput: true } && Generic(document, source.Outputs))
-                || WireGraph.Ends(document, parameter.Outputs).Exists(target => target is Shout { ClusterOutput: true } && Generic(document, target.Inputs)));
+                WireGraph.Ends(document, parameter.Inputs).Exists(source => source is Listen { ClusterInput: true } && Presetless(document, source.Outputs))
+                || WireGraph.Ends(document, parameter.Outputs).Exists(target => target is Shout { ClusterOutput: true } && Presetless(document, target.Inputs)));
     }
 
-    private static bool Generic(Document document, Connections wires)
-        => ObjectProxies.StandardParameterIoId(WireGraph.Ends(document, wires)) == ObjectProxies.StandardParameterIoId(typeof(object));
+    private static bool Presetless(Document document, Connections wires)
+        => ObjectProxies.TryEmit<IParameter>(ObjectProxies.StandardParameterIoId(WireGraph.Ends(document, wires))) is null or { PresetsWeak: null };
 
     extension<T>(IParameter<T> parameter) where T : notnull {
         public IO<bool> Edit(Func<Tree<T>, Fin<Tree<T>>> change, VerbNoun name, Guid gesture = default)
