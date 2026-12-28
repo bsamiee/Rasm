@@ -4,25 +4,14 @@ project(rasm-simulation VERSION 0.1.0 DESCRIPTION "Solve and draw fluids, fire, 
 
 include(metallib)
 
-# --- [PATHS] ----------------------------------------------------------------------------
-
-file(GLOB_RECURSE implementations CONFIGURE_DEPENDS "*.cpp" "*.mm")
-
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(${PROJECT_NAME} SHARED ${implementations})
+file(GLOB_RECURSE units CONFIGURE_DEPENDS "*.cpp" "*.mm")
+add_library(${PROJECT_NAME} SHARED ${units})
 target_interface(${PROJECT_NAME})
-target_limits(${PROJECT_NAME} graphics/simulation)
-target_link_libraries(${PROJECT_NAME} PRIVATE rasm-effects rasm-outcomes rasm-scheduling)
+target_limits(${PROJECT_NAME})
+target_link_libraries(${PROJECT_NAME} PRIVATE rasm-effects rasm-outcomes rasm-scheduling rasm-shading)
 target_exports(${PROJECT_NAME} simulation_)
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
-
-# --- [SHADERS]
-
-get_target_property(kernels ${PROJECT_NAME} SOURCE_SET_kernels)
-get_target_property(ordering rasm-scheduling-abi SOURCE_SET_kernels)
-target_metallib(${PROJECT_NAME} SOURCES ${kernels} ${ordering} INCLUDE_TARGETS ${PROJECT_NAME} rasm-effects)
-
-# --- [LISTING]
-
-target_listing(${PROJECT_NAME} graphics/simulation EXPORTS simulation_ FROM graphics/effects)
+target_metallib(${PROJECT_NAME} KERNELS ${PROJECT_NAME} rasm-scheduling-abi)
+target_listing(${PROJECT_NAME} FROM graphics/effects)

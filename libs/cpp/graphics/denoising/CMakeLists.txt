@@ -29,10 +29,7 @@ target_interface(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PRIVATE ${oidn_api} rasm-outcomes rasm-scheduling rasm-shading)
 target_exports(${PROJECT_NAME} denoising_)
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalPerformanceShaders)
-set_target_properties(${PROJECT_NAME} PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH @loader_path)
-if(NOT oidn_rpath STREQUAL ".")
-    set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY INSTALL_RPATH "@loader_path/${oidn_rpath}")
-endif()
+set_target_properties(${PROJECT_NAME} PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "@loader_path/${oidn_rpath}")
 
 list(TRANSFORM oidn_runtime REPLACE "^(.+)$" "$<TARGET_FILE:\\1>" OUTPUT_VARIABLE oidn_files)
 add_custom_command(
