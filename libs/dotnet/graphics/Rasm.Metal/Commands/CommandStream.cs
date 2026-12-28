@@ -119,9 +119,8 @@ internal sealed class CommandStream : MPSCommandBuffer {
         PlannedOperation operation = ColorSteps.Stated(new imaging_color_work {
             given = color.Map(static held => held.source.alpha).IfNone(shading_color_alpha.premultiplied), taken = color.Map(static held => held.destination.alpha).IfNone(shading_color_alpha.premultiplied),
             drawn = target.Drawn.Flag, slices = target.TextureType is MTLTextureType.k2DArray ? (uint)target.ArrayLength : 0u,
-            extent = [(uint)source.Width, (uint)source.Height, (uint)source.ArrayLength],
             left = (uint)clip.X, top = (uint)clip.Y, width = (uint)clip.Width, height = (uint)clip.Height,
-        }, new PlannedSource(Some(source)), color.Map(static held => ColorStep.Of(imaging_color_step_code.present_step, held)).ToSeq());
+        }, [(uint)source.Width, (uint)source.Height, (uint)source.ArrayLength], new PlannedSource(Some(source)), color.Map(static held => ColorStep.Of(imaging_color_step_code.present_step, held)).ToSeq());
         return IO.lift(() => target.Dimensions.Bind(size => GraphicsSession.Record(renderer, this, operation, size, [
             new PlannedResource(PlannedOperation.Number(imaging_color_role.picture), Some<IMTLResource>(source), Filled: true),
             new PlannedResource(PlannedOperation.Number(imaging_color_role.shown), Some<IMTLResource>(target), Filled: false),

@@ -627,7 +627,7 @@ internal sealed class CommandScope {
            from given in IO.lift(source.Dimensions)
            let bound = steps.Bind(static step => step.Record.Handles).Map(static handle => handle.Source).Strict()
            from textures in bound.MapM(Texture)
-           let operation = ColorSteps.Stated(work with { drawn = destination.Texture.Drawn.Flag, extent = [(uint)given.Width, (uint)given.Height, 0u] },
+           let operation = ColorSteps.Stated(work with { drawn = destination.Texture.Drawn.Flag }, [(uint)given.Width, (uint)given.Height, 0u],
                new PlannedSource(source), steps, textures.Map(static texture => new PlannedSource(Some(texture))).Strict())
            from issued in issue(Record(operation, size, destination).Map(static _ => unit))
            from _ in IO.lift(() => source.Cons(bound.Choose(read => Found(read).ToOption().Bind(static found => found.Made is MPSImage image ? Some(image) : None)))

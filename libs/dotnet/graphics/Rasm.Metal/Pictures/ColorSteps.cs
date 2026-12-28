@@ -55,10 +55,11 @@ internal static unsafe class ColorSteps {
             && steps.Choose(static step => step.Brought).Map(static brought => brought.Library).Distinct().Count <= 1;
 
     [Description("Steps over a picture as one pass, or its copy without one. The textures stand in the order the steps bind them, and the rest of the work is the caller's")]
-    internal static PlannedOperation Stated(imaging_color_work work, PlannedSource picture, Seq<ColorStep> steps = default, Seq<PlannedSource> textures = default) {
+    internal static PlannedOperation Stated(imaging_color_work work, uint[] extent, PlannedSource picture, Seq<ColorStep> steps = default, Seq<PlannedSource> textures = default) {
         BoundRecord program = BoundRecord.Stacked(steps.Map(static step => step.Row));
         Option<Assembly> library = steps.Choose(static step => step.Brought).Map(static brought => brought.Library).Head;
         return PlannedOperation.Of(nameof(Planners.imaging_color_plan), pins => work with {
+            extent = extent,
             steps = pins.Of(program.Bytes),
             bytes = (nuint)program.Bytes.Length,
             step_count = (uint)steps.Count,
