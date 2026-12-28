@@ -1610,6 +1610,12 @@
                 }
             ]
         },
+        "persepolis_gray": {
+            "source": "https://www.iranicaonline.org/articles/persepolis/",
+            "base": "pietra_gray",
+            "ground": { "matrix": { "color": [0.2, 0.194, 0.182] }, "impurity": { "color": [0.29, 0.28, 0.26] }, "seed": 61 },
+            "veins": [{ "name": "long_veins", "fractures": { "network": { "share": 0.4, "aperture": 0.0022, "seed": 62 }, "filling": { "body": { "color": [0.56, 0.545, 0.51] } } } }]
+        },
         "najafabad_black": {
             "source": "https://www.vazinstone.com/product/najafabad-black-marble/",
             "ground": { "base": "black_limestone", "foliation": { "azimuth": 2.4 }, "matrix": { "color": [0.011, 0.01, 0.009] }, "impurity": { "color": [0.035, 0.033, 0.03] }, "seed": 21 },
