@@ -132,7 +132,7 @@ auto measure_cold_find(benchmark::State& state, std::size_t count, std::size_t b
         },
         [&pool] { pool.emplace(pool_serial); });
     verify(state, (std::uint64_t{count} * (count + 1U)) / 2U, actual);
-    verify(state,  pool.transform() == count, "the final insertion batch did not leave a populated pool");
+    verify(state, pool.transform([](const auto& held) static { return held.size(); }) == count, "the final insertion batch did not leave a populated pool");
     processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(rhino_handle) + sizeof(std::uint64_t)));
 }
 
