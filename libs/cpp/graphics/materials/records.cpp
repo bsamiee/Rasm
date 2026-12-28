@@ -1512,7 +1512,7 @@ auto Importer::step(const material_node& node, const std::string& place) const -
             const auto slot = Overloaded{
                 [&](Picture& held) {
                     const auto stated = got<field_picture_slot>(own);
-                    held = {.path = text(stated.path), .content = stated.content, .texture = stated.texture};
+                    held = {.path = std::string{text_of(stated.path)}, .content = stated.content, .texture = stated.texture};
                     return accepted();
                 },
                 [&](Guide& held) {
@@ -1556,7 +1556,7 @@ auto Importer::step(const material_node& node, const std::string& place) const -
     const auto controls = borrowed(node.controls, node.control_count);
     const auto rested = borrowed(node.held, node.held_count);
     const auto state = [&](Record& held) {
-        return node.stated != nullptr    ? state_only(held, listed_names(borrowed(node.stated, node.stated_count), text))
+        return node.stated != nullptr    ? state_only(held, listed_names(borrowed(node.stated, node.stated_count), [](const char* name) static { return text_of(name); }))
                : stands_on_presets(held) ? state_differences(held, laid_on(catalog, held, std::nullopt, false))
                                          : state_only(held, {});
     };
