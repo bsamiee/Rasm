@@ -66,7 +66,12 @@ typedef struct rhino_shading_plane {
 } rhino_shading_plane;
 
 typedef struct rhino_shading_projection {
-    simd_float4x4 to_clip MEANING("Meters from the eye, along the axes of the document, to clip space");
+#ifdef __METAL_VERSION__
+    metal::float4x4
+#else
+    simd_float4x4
+#endif
+        to_clip MEANING("Meters from the eye, along the axes of the document, to clip space");
     packed_float3 eye MEANING("In the document, in meters");
     float perspective MEANING("1 for a view with an eye, 0 for a parallel one");
     packed_float3 rest MEANING("What a float leaves out of the eye");
@@ -141,7 +146,8 @@ static_assert(sizeof(rhino_shading_grid) == 16U && sizeof(rhino_shading_bound) =
 static_assert(sizeof(rhino_shading_light) == 96U && alignof(rhino_shading_light) == 4U && __builtin_offsetof(rhino_shading_light, across) == 64U);
 static_assert(sizeof(rhino_shading_lighting) == 184U + rhino_shading_most_lights * sizeof(rhino_shading_light) && __builtin_offsetof(rhino_shading_lighting, environment) == 112U
               && __builtin_offsetof(rhino_shading_lighting, lights) == 184U);
-static_assert(sizeof(rhino_shading_result) == sizeof(material_texel) + 20U && __builtin_offsetof(rhino_shading_result, grid) == sizeof(material_texel));
+static_assert(sizeof(rhino_shading_result) == sizeof(material_texel) + 32U && __builtin_offsetof(rhino_shading_result, grid) == sizeof(material_texel)
+              && __builtin_offsetof(rhino_shading_result, unlit) == sizeof(material_texel) + sizeof(rhino_shading_grid));
 
 #ifndef __METAL_VERSION__
 }
