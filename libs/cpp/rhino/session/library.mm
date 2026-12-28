@@ -206,6 +206,10 @@ extern "C" rhino_status rhino_watch_register(rhino_session* session, const rhino
     return entry<&Session::events>(session, values::borrowed(handle), std::bind_back(&events::Watchers::watch, callbacks), values::borrowed(watch));
 }
 
+extern "C" rhino_status rhino_watch_document_register(rhino_session* session, const rhino_watch* watch, uint32_t document, rhino_watch_callbacks callbacks, rhino_handle* handle) noexcept {
+    return entry<&Session::events>(session, values::borrowed(handle), std::bind_back(&events::Watchers::watch_document, document, callbacks), values::borrowed(watch));
+}
+
 // --- [RENDER_UPDATES]
 
 extern "C" rhino_status rhino_content_hold_add(rhino_session* session, int32_t expected_changes, bool wait_cursor, rhino_handle* handle) noexcept {
