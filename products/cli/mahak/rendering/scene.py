@@ -241,7 +241,7 @@ class Formed(msgspec.Struct, frozen=True, kw_only=True):
     @staticmethod
     def shaded(maps: MaterialMaps, layer: str, extent: Extent, /, *, heights: Plane | None = None) -> Laid:
         """Builds the shader of evaluated planes."""
-        shader = SurfaceFields.from_maps(maps, uv_map=layer, name=layer, periodic=False).outputs(1.0)
+        shader = SurfaceFields.from_maps(msgspec.structs.replace(maps, uv_map=layer), name=layer).outputs(1.0)
         scattered = maps["subsurface_color"][..., 3].max() > 0.0
         return Laid(
             surface=shader["surface"],
@@ -261,8 +261,8 @@ class Formed(msgspec.Struct, frozen=True, kw_only=True):
 
     def laid(self, area: Box, layer: str, /) -> Laid:
         """Shades an area of the window at its own texels."""
-        pitch = self.window.across / self.window.texels
-        return self.shaded(self.baked(area, self.shading), layer, tuple(edge * pitch for edge in area))
+        (left, top, right, bottom), pitch = area, self.window.across / self.window.texels
+        return self.shaded(self.baked(area, self.shading), layer, (left * pitch, top * pitch, right * pitch, bottom * pitch))
 
     def coarse(self, layer: str, /) -> Laid:
         """Shades the whole window at one texel a vertex, its heights those the full texels give each vertex."""
@@ -405,6 +405,8 @@ class Body(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         left, top, right, bottom = extent
         chart = numpy.stack(numpy.meshgrid((self.across - left) / (right - left), 1.0 - (self.down - top) / (bottom - top)), -1).reshape(-1, 2)
         held = self.mesh.uv_layers.get(layer) or self.mesh.uv_layers.new(name=layer)
+        if held is None:
+            raise RefusedError(f"Blender lays no more charts on a mesh than it has, {layer} among them")
         held.uv.foreach_set("vector", memoryview(chart[self.corners].astype(numpy.float32).ravel()))
 
     def slotted(self, box: Box | None, /) -> None:
@@ -777,7 +779,7 @@ def pictured(surface: Surface, window: Window, out: Path, /) -> Report:
             pictures(camera, frames, divisions, scratch)
     return Report(
         faults=faults(surface.evaluator.listing, ranges, reflectances[0]) if isinstance(surface, Formed) else (),
-        motion=surface.moved() if isinstance(surface, Formed) and window.frames[0].moving and not window.frames[0].index else {},
+        motion=surface.moved() if isinstance(surface, Formed) and window.frames[0].moving and window.frames[0].index in {None, 0} else {},
         whites=whites,
         output_transform=scene.display_settings.display_device,
         settings={

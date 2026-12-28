@@ -177,7 +177,7 @@ def found(blender: Path | None, /) -> Outcome[str]:
     """Finds Blender where the caller says it is, else by `BLENDER_BIN`, on `PATH` or among a Mac's applications."""
     places = (str(blender),) if blender is not None else (os.environ.get("BLENDER_BIN", ""), "blender", "/Applications/Blender.app/Contents/MacOS/Blender")
     program = next((held for place in places if place and (held := shutil.which(place)) is not None), None)
-    return Ok(program) if program is not None else Error(Fault.of(Reason.ABSENT, "this machine", member="Blender", cause=f"looked for {', '.join(filter(None, places))}"))
+    return Ok(program) if program is not None else Error(Fault.of(Reason.ABSENT, "this machine", f"Looked for {', '.join(filter(None, places))}", member="Blender"))
 
 
 @cache
