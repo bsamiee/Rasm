@@ -112,12 +112,9 @@ internal static class RenderPicture {
         => from scene in workspace.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentEvents.Stamp(workspace.Document))
            let capture = request with { Camera = request.Camera with { Pixels = new Size(extent.Width, extent.Height) } }
            from texture in PictureCache.Of(workspace.Document).GetOrCapture(new ViewportStyleKey(capture, scene, page, appearance), () =>
-               from registration in CaptureRegistration.Open(workspace.Document, capture.Target, capture.Camera)
-               let registered = new ViewportCapture(registration, capture.Mode)
                from renderer in MetalRenderer.Default
-               from pixels in draft.Match(
-                   Some: held => registered.Read(workspace.Document, held.Owner, held.Style, view => view.Upload(renderer.Textures)),
-                   None: () => registered.Read(workspace.Document, view => view.Upload(renderer.Textures)))
+               let styled = capture with { Style = draft.Map<CaptureStyle>(static held => new CaptureStyle.Owned(held.Owner, held.Style)) }
+               from pixels in styled.Whole(workspace.Document, tile => tile.Picture((view, _) => view.Upload(renderer.Textures)))
                from uploaded in IO.lift(pixels)
                select uploaded)
            select new CameraFrame(texture) { ColorSpace = Some(s_srgb) };
@@ -281,8 +278,9 @@ internal static class RenderPicture {
             .Bind(stamp => cache.GetOrRender(new PictureKey(source, workspace.Picture.Revision, model, s_whole, extent) { Scene = stamp }, () =>
                 from sized in IO.lift(model.Camera.Sized(new Size(extent.Width, extent.Height)))
                 from renderer in MetalRenderer.Default
-                from texture in FrameOverlay.Upload(workspace.Document, sized, model.Mode,
-                    OverlayFeatures.Edges | OverlayFeatures.Isocurves | OverlayFeatures.Curves | OverlayFeatures.SectionBoundary, renderer.Textures)
+                from lines in LineWork.Read(workspace.Document, sized, model.Mode,
+                    OverlayFeatures.Edges | OverlayFeatures.Isocurves | OverlayFeatures.Curves | OverlayFeatures.SectionBoundary, view => view.Upload(renderer.Textures))
+                from texture in IO.lift(lines)
                 select texture));
 
     private static IO<Rasm.Skia.Media.ImageSource> Backed(IO<TextureLease> texture) => use(texture).Bind(lease => IO.lift(() => MetalImages.Backed(lease, s_srgb))).Bracket();

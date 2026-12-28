@@ -190,8 +190,8 @@ internal static partial class QueueRun {
                    let edited = current.Entries.Find(held => held.Id == id).IfNone(entry) with { Active = true }
                    let originals = remaining ? work.Data.Entries.Map(held => held.Id == id ? edited : held) : Seq(edited)
                    let continued = remaining ? Some(prior with {
-                       Batch = new BatchProgress(prior.Batch.Takes.Map(held => held.Take == id && held.Pending.IsNone
-                           ? new TakeProgress(id) { PriorFailure = held.PriorFailure } : held).Strict()),
+                       Batch = new BatchProgress(prior.Batch.Jobs.Map(held => held.Job == id && held.Pending.IsNone
+                           ? new JobProgress(id) { PriorFailure = held.PriorFailure } : held).Strict()),
                        Generations = prior.Generations.Remove(id),
                        Grades = [],
                        Rendering = None,

@@ -55,7 +55,7 @@ internal sealed class MountedPanel : IDisposable {
         Shaping shaping = new([s_typeface]);
         try {
             HostAppearance appearance = new(
-                new Palette(new Unicolour("#FFFFFF"), new Unicolour("#111111"), new Unicolour("#005FCC")),
+                new ColorScheme(new Unicolour("#FFFFFF"), new Unicolour("#111111"), new Unicolour("#005FCC")),
                 new TextFace { Family = s_typeface.FamilyName }, 13f, 22f, Rounding.Standard.Share, NodaTime.Duration.FromMilliseconds(50),
                 new QuantityFormat(CultureInfo.GetCultureInfo(script switch {
                     TextScript.Latin => "en-US",

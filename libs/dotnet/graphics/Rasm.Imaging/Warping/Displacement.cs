@@ -22,10 +22,12 @@ public closed record Displacement {
 
     private protected virtual Option<EffectClock> Moving => None;
 
+    private protected virtual int Variation => 0;
+
     private protected virtual Fin<Unit> Admitted => unit;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => Idle ? Option<EffectResult>.None
             : Admitted.Map(_ => Some<EffectResult>(new EffectResult.Movement(
-                new CoordinateMap.Displaced(this, context.Extent, Moving.Map(clock => clock.At(context).Held.TotalSeconds).IfNone(0d)))));
+                new CoordinateMap.Displaced(this, context.Extent, Moving.Map(clock => clock.At(context).Held.TotalSeconds).IfNone(0d), context.Seeded(Variation)))));
 }

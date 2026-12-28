@@ -129,7 +129,8 @@ internal closed record OutputExport {
             Lut { Table: var table } =>
                 from graph in LutGraph(doc, stack)
                 from reported in report.Traverse(tell => Omitted(graph) is { IsEmpty: false } omitted ? tell(omitted) : unitIO).As()
-                from baked in table.Baked(graph)
+                from renderer in MetalRenderer.Default
+                from baked in table.Baked(graph, renderer)
                 from metadata in OutputTarget.Metadata(doc)
                 from encode in IO.lift(table.Format.Encode(baked, metadata.Software.IfNone(nameof(DarkroomPlugIn)), metadata))
                 from written in encode(stream)

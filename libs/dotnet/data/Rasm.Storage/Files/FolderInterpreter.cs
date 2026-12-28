@@ -1,6 +1,7 @@
 using NodaTime;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Documents;
+using Rasm.Storage.Records;
 using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 
@@ -16,12 +17,14 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
     private static readonly Atom<HashMap<string, (Lazy<SemaphoreSlim> Gate, int Users)>> s_gates = Atom(HashMap<string, (Lazy<SemaphoreSlim> Gate, int Users)>());
 
     private readonly FolderAddress _address;
+    private readonly FolderQueues _queues;
     private readonly AtomHashMap<FilePath, StageLock> _stages;
     private readonly Option<Atom<(HashSet<FolderPath> Folders, Seq<object> Receipts)>> _batch;
 
     internal FolderInterpreter(IO<Instant> now, FolderAddress address, AtomHashMap<FilePath, StageLock> stages, Option<Atom<(HashSet<FolderPath> Folders, Seq<object> Receipts)>> batch)
         : base(now) {
         (_address, _stages, _batch) = (address, stages, batch);
+        _queues = new FolderQueues(address, now);
         Staging = new FolderStaging(this);
     }
 
@@ -35,6 +38,8 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
             | StoreCapabilities.DeleteDocument
             | StoreCapabilities.Blobs
             | StoreCapabilities.Stages
+            | StoreCapabilities.Queues
+            | StoreCapabilities.Maintain
             | StoreCapabilities.Watch
             | StoreCapabilities.ReadyWatch;
 
@@ -177,6 +182,23 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
     protected internal override Fin<Execution<bool>> DeleteBlob(string key, Option<Precondition> when)
         => _address.ResolvedFile(key).Map(path => Execution.Direct(
             FilePublication.Answered(key, Removed(path.Folder, Probed(Seq(path)), when)), _ => key));
+
+    // --- [QUEUES]
+
+    protected internal override Fin<Execution<WriteOutcome<WorkId>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
+        Option<NodaTime.Duration> delay, Option<Dedupe> dedupe) => _queues.Enqueue(queue, partition, data, priority, maxAttempts, delay, dedupe);
+
+    protected internal override Fin<Execution<Seq<Lease<EncodedBytes, EncodedBytes>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
+        Option<string> partition, Option<int> maxActive) => _queues.Lease(queue, worker, lease, count, partition, maxActive);
+
+    protected internal override Fin<Execution<LeaseTransition>> ApplyLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
+        => _queues.Apply(queue, id, token, action);
+
+    protected internal override Fin<Execution<bool>> Release(string queue, WorkId id, ReleaseAction action) => _queues.Release(queue, id, action);
+
+    protected internal override Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where) => _queues.Inspect(queue, where);
+
+    protected internal override Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention) => _queues.Maintain(mode, retention);
 
     // --- [ENTRIES]
 

@@ -80,7 +80,7 @@ public sealed record LightRays(
                     context.Light(new ProceduralField.Rays(
                         source.Anchor, Glare.Bright(input, Threshold, Softness, masks), source.Depth, Tint, context.Encoding,
                         (float)Size.Pixels(context.Canvas), Jitter, Falloff, Samples, Strength,
-                        HashSeed.Of<LightRays>(Seed, BitConverter.SingleToUInt32Bits((float)Clock.At(context).Held.TotalSeconds)))))).As());
+                        context.Seeded(Seed, BitConverter.SingleToUInt32Bits((float)Clock.At(context).Held.TotalSeconds)))))).As());
 }
 
 public sealed record LensFlare(
@@ -161,7 +161,7 @@ public sealed record LensFlare(
                     bar, BarLength, (float)BarThickness.Pixels(context.Canvas), BarAngle, BarFalloff,
                     ring, RingRadius, RingWidth, DistanceField.Band(RingSoftness, context.Canvas), RingMagnification,
                     ghosts, (float)GhostSize.Pixels(context.Canvas), GhostCount, GhostFirst, GhostLast, GhostVariation, GhostSoftness, GhostSpacing,
-                    Aperture, Fringe, context.Frame(FieldPlacement.Default), HashSeed.Of<LensFlare>(Seed), HashSeed.Of<LensFlare>(Seed, 1u),
+                    Aperture, Fringe, context.Frame(FieldPlacement.Default), context.Seeded(Seed), context.Seeded(Seed).Use(3u),
                     context.Encoding) { OcclusionRadius = OcclusionRadius }))).As()
             select drawn;
 

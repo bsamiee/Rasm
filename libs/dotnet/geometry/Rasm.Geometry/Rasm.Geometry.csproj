@@ -4,20 +4,18 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Trace curves by length, evaluate splines and signed distance fields, and find the line of thrust through a ring of blocks</Description>
+        <Description>Read, transform and write SVG path data, trace, measure, offset and cross curves, evaluate splines in one to three dimensions, and combine and sample signed distance fields</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
         <PackageReference Include="CommunityToolkit.HighPerformance" />
-        <PackageReference Include="Highs.Native" />
         <PackageReference Include="HyperJet" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="NetTopologySuite" />
         <PackageReference Include="PolyType" />
-        <PackageReference Include="System.Numerics.Tensors" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 

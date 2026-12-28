@@ -82,7 +82,7 @@ internal static class MaskTool {
             distance: static state => (from range in state.Frame.DepthRange
                                        let start = (range.Near + range.Far) / 2d
                                        let layer = DistanceLayer(state.Effect.Where, state.Tool, start)
-                                       select state.Depth(CoverageControls.FloorLines(state.Frame, state.Room.Of(PartDistance(state.Quantities.Culture, state.Tool, start)),
+                                       select state.Depth(CoverageControls.Distances(state.Frame, state.Room.Of(PartDistance(state.Quantities.Culture, state.Tool, start)),
                                            (at, _) => PartDistanceText(state.Quantities, layer, at)))).IfNone(() => state.Show(Widget.Empty)),
             hue: static state => Coloring(state.Room, state.Frame, state.Tool, state.Effect),
             gradient: static state => state.Show(PartGradient(state.Room, state.Frame.Camera.Sheet, state.Tool, state.Effect)))

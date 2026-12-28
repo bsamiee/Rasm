@@ -50,14 +50,14 @@ public sealed record Glass(
             _ when RefractiveIndex is not (> 0f and < float.PositiveInfinity) || !float.IsFinite(Dispersion) => Fault.Of(ImagingReason.Range, (RefractiveIndex, Dispersion)),
             GlassSurface.Raindrops or GlassSurface.Blocks or GlassSurface.Canvas or GlassSurface.Frosted or GlassSurface.TinyLens =>
                 from drops in Texture is GlassSurface.Raindrops rain
-                    ? context.Scattered<Glass>(input, rain.Elements with { Seed = rain.Elements.Seed ^ Seed }, Clock.At(context).Held,
+                    ? context.Scattered(input, rain.Elements with { Seed = rain.Elements.Seed ^ Seed }, Clock.At(context).Held,
                             reach: rain.Trails > 0f ? rain.Length : 1f)
                         .Map(placed => {
                             (double sine, double cosine) = double.SinCos(rain.Direction.Radians);
                             return Some(placed with { Travel = new Vector2((float)cosine, (float)-sine) * (rain.Fall * (float)placed.Time) });
                         })
                     : Option<PointScatter>.None
-                let surface = context.Field(new ProceduralField.Surface(Texture, Pitch, HashSeed.Of<Glass>(Seed), drops))
+                let surface = context.Field(new ProceduralField.Surface(Texture, Pitch, context.Seeded(Seed), drops))
                 let sigma = Smoothness.Pixels(context.Canvas)
                 let pitch = drops.Map(static placed => placed.Size.Value).IfNone((float)Pitch) * context.Canvas.ShortSide
                 let gain = Matrix3x2.CreateScale(-Strength * pitch * context.Canvas.ShortSide / 8f)

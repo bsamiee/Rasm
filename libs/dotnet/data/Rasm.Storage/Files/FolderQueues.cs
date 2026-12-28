@@ -1,0 +1,150 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
+using NodaTime;
+using Rasm.Storage.Records;
+using Rasm.Storage.Serialization;
+using Rasm.Traversals;
+
+namespace Rasm.Storage.Files;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
+    private static readonly FileExtension s_work = FileExtension.Create(".work");
+    private static readonly StoreCodec<WorkRow> s_codec = StoreCodec.Json<WorkRow>(
+        new JsonSerializerOptions(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver())) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip });
+
+    // --- [SUBMISSION]
+
+    internal Fin<Execution<WriteOutcome<WorkId>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
+        Option<NodaTime.Duration> delay, Option<Dedupe> dedupe)
+        => Exclusive(queue, (folder, at) =>
+            from id in IO.lift(() => WorkId.From(Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset())))
+            from holder in dedupe.Match(
+                Some: stated => Rows(folder).Map(rows => rows.Find(row => Reserves(row, partition, stated.Key))),
+                None: static () => IO.pure(Option<WorkRow>.None))
+            from outcome in holder.Filter(row => row.Holds(at)).Match(
+                Some: static row => IO.pure<WriteOutcome<WorkId>>(new WriteOutcome<WorkId>.Deduplicated(row.Id)),
+                None: () => holder.Traverse(spent => Written(folder, spent with { HeldKey = null })).As()
+                    .Bind(_ => Written(folder, new WorkRow(queue, id, partition, WorkStatus.Ready, priority, at + delay.IfNone(NodaTime.Duration.Zero), at,
+                        data.Kind, data.Bytes.ToArray(), maxAttempts) {
+                        DedupeKey = dedupe.Map(static stated => stated.Key).ValueUnsafe(),
+                        DedupeFor = dedupe.Bind(static stated => stated.For).ToNullable(),
+                        HeldKey = dedupe.Map(static stated => stated.Key).ValueUnsafe(),
+                    }))
+                    .Map<WriteOutcome<WorkId>>(_ => new WriteOutcome<WorkId>.Created(id)))
+            select outcome);
+
+    // --- [LEASES]
+
+    internal Fin<Execution<Seq<Lease<EncodedBytes, EncodedBytes>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,
+        Option<string> partition, Option<int> maxActive)
+        => Exclusive(queue, (folder, at) =>
+            from found in Rows(folder)
+            from token in IO.lift(Guid () => Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset()))
+            let rows = found.Filter(row => partition.ForAll(stated => string.Equals(row.Partition, stated, StringComparison.Ordinal))).Strict()
+            let lapsed = rows.Filter(row => row.Status is WorkStatus.Leased && row.VisibleAt <= at).Map(row => row.Reopened(at)).Strict()
+            let active = rows.Filter(row => row.Status is WorkStatus.Leased && row.VisibleAt > at).Strict()
+            let picked = Picked(lapsed + rows.Filter(row => row.VisibleAt <= at), active, count, maxActive)
+            from reopened in lapsed.Filter(row => !picked.Exists(taken => taken.Id == row.Id)).IterM(row => Written(folder, row))
+            from leases in picked.Map(row => row.Leased(worker, token, at, lease)).MapM(row => Written(folder, row).Map(_ => row.Held(token)))
+            select leases);
+
+    private static Seq<WorkRow> Picked(Seq<WorkRow> due, Seq<WorkRow> active, int count, Option<int> maxActive) {
+        HashMap<string, int> held = active.Fold(HashMap<string, int>(), static (counts, row) => counts.AddOrUpdate(row.Partition, counts.Find(row.Partition).IfNone(0) + 1));
+        return toSeq(due.Filter(static row => row.Status is WorkStatus.Ready && !row.CancelRequested && row.Attempts < row.MaxAttempts)
+                .OrderByDescending(static row => row.Priority).ThenBy(static row => row.VisibleAt).ThenBy(static row => row.Id))
+            .Fold((Rows: Seq<WorkRow>(), Held: held), (state, row) => {
+                int taken = state.Held.Find(row.Partition).IfNone(0);
+                return state.Rows.Count < count && maxActive.ForAll(limit => taken < limit)
+                    ? (state.Rows.Add(row), state.Held.AddOrUpdate(row.Partition, taken + 1))
+                    : state;
+            }).Rows;
+    }
+
+    internal Fin<Execution<LeaseTransition>> Apply(string queue, WorkId id, DeliveryToken token, LeaseAction action)
+        => Exclusive(queue, (folder, at) => Row(Located(folder, id)).Bind(found => found.Filter(row => row.Fence == token.Fence && row.Token == token.Token).Match(
+            Some: row => row switch {
+                { Status: WorkStatus.Leased } when row.VisibleAt > at => Advanced(folder, row.Advanced(action, at),
+                    action is LeaseAction.Renew ? Durability.Atomic : address.Durability),
+                { Status: WorkStatus.Cancelled } => IO.pure(new LeaseTransition(LeaseOutcome.Cancelled, None)),
+                _ => IO.pure(new LeaseTransition(LeaseOutcome.Lost, None)),
+            },
+            None: static () => IO.pure(new LeaseTransition(LeaseOutcome.Lost, None)))));
+
+    private static IO<LeaseTransition> Advanced(FolderPath folder, WorkRow row, Durability durability)
+        => FilePublication.Write(Located(folder, row.Id), row, s_codec, durability: durability).Map(_ => new LeaseTransition(
+            row.CancelRequested ? LeaseOutcome.Cancelled : LeaseOutcome.Applied,
+            row.Status is WorkStatus.Leased ? Some(row.VisibleAt) : None));
+
+    internal Fin<Execution<bool>> Release(string queue, WorkId id, ReleaseAction action)
+        => Exclusive(queue, (folder, at) =>
+            from found in Row(Located(folder, id))
+            let released = found.Bind(row => row.Released(action, at))
+            from free in released.Bind(static row => Optional(row.HeldKey).Map(key => (Row: row, Key: key))).Match(
+                Some: held => Rows(folder).Map(rows => !rows.Exists(row => row.Id != id && Reserves(row, held.Row.Partition, held.Key) && row.Holds(at))),
+                None: static () => IO.pure(value: true))
+            from unique in IO.lift(Fault.Unless(free, StorageReason.Taken, (Queue: queue, Id: id)))
+            from written in released.Traverse(row => Written(folder, row)).As()
+            select released.IsSome);
+
+    // --- [READS]
+
+    internal Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where)
+        => address.ResolvedFolder(queue).Map(folder => Execution.Direct(FilePublication.Answered(queue,
+            from at in now
+            from rows in where.Id.Match(Some: id => Row(Located(folder, id)).Map(static row => row.ToSeq()), None: () => Rows(folder))
+            let ordered = toSeq(rows.Filter(row => Admitted(row, where, at)).OrderBy(static row => row.Id))
+            select where.Limit.Fold(ordered, static (kept, limit) => kept.Take(limit)).Map(static row => row.Described()).Strict())));
+
+    private static bool Admitted(WorkRow row, WorkFilter where, Instant at)
+        => (where.Statuses.IsEmpty || where.Statuses.Exists(status => status == row.Status))
+            && where.Partition.ForAll(partition => string.Equals(row.Partition, partition, StringComparison.Ordinal))
+            && where.Status.ForAll(status => row.Status == status)
+            && where.StaleAfter.ForAll(span => row.HeartbeatAt <= at - span)
+            && where.After.ForAll(cursor => row.Id > cursor)
+            && where.UpdatedSince.ForAll(since => row.UpdatedAt >= since);
+
+    // --- [MAINTENANCE]
+
+    internal Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention)
+        => Fault.Unless(retention.SilentSubscribers.IsNone, StorageReason.Unsupported, (Engine: typeof(FolderInterpreter), retention.SilentSubscribers)).Map(_ =>
+            Execution.Direct(FilePublication.Answered(address.Root, address.Root.Files([s_work], SearchOption.AllDirectories)
+                .Bind(files => files.Map(static file => file.Folder).Distinct().MapM(folder => Maintained(folder, mode, retention)))
+                .Map(static steps => steps.Flatten().Strict()))));
+
+    private IO<Seq<MaintenanceStep>> Maintained(FolderPath folder, MaintenanceMode mode, Retention retention)
+        => FolderInterpreter.Locked(folder, address,
+            from at in now
+            from files in folder.Files([s_work])
+            from read in files.MapM(static file => FilePublication.Read(file, s_codec).Try().runFin.As().Map(row => (File: file, Row: row)))
+            let subject = Path.GetRelativePath(address.Root.To(), folder.To())
+            let spent = read.Filter(held => held.Row.Exists(row => row.Exists(found => Spent(found, retention, at)))).Map(static held => held.File).Strict()
+            from removed in when(mode is MaintenanceMode.Apply, spent.IterM(static file => IO.lift(() => File.Delete(file.To())))).As()
+            select read.Choose(static held => held.Row.Match(Succ: static _ => Option<MaintenanceStep>.None,
+                    Fail: error => Some<MaintenanceStep>(new MaintenanceStep.Finding(held.File.To(), error.Message)))).Strict()
+                + (spent.IsEmpty ? Seq<MaintenanceStep>() : Seq<MaintenanceStep>(new MaintenanceStep.Removed(subject, spent.Count))));
+
+    private static bool Spent(WorkRow row, Retention retention, Instant at)
+        => row.Status is not (WorkStatus.Ready or WorkStatus.Leased) && retention.FinishedWork.Exists(kept => row.UpdatedAt <= at - kept)
+            && (row.HeldKey is null || !row.Holds(at));
+
+    // --- [FILES]
+
+    private static FilePath Located(FolderPath folder, WorkId id) => folder[NamePart.Create(id.To().ToString("N")), s_work];
+
+    private static bool Reserves(WorkRow row, string partition, string key)
+        => string.Equals(row.Partition, partition, StringComparison.Ordinal) && string.Equals(row.HeldKey, key, StringComparison.Ordinal);
+
+    private static IO<Option<WorkRow>> Row(FilePath file)
+        => FilePublication.Read(file, s_codec) | @catch(StorageReason.Unreadable.IsCauseOf, static _ => IO.pure(Option<WorkRow>.None));
+
+    private static IO<Seq<WorkRow>> Rows(FolderPath folder) => folder.Files([s_work]).Bind(static files => files.ChooseM(Row));
+
+    private IO<Unit> Written(FolderPath folder, WorkRow row) => FilePublication.Write(Located(folder, row.Id), row, s_codec, durability: address.Durability);
+
+    private Fin<Execution<T>> Exclusive<T>(string queue, Func<FolderPath, Instant, IO<T>> body)
+        => address.ResolvedFolder(queue).Map(folder => Execution.Direct(FilePublication.Answered(queue,
+            IO.lift(() => address.Confined(folder.To())).Bind(_ => FolderInterpreter.Locked(folder, address, now.Bind(at => body(folder, at))))), static value => value));
+}

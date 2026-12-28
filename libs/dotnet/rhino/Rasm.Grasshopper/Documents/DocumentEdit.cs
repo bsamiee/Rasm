@@ -64,7 +64,7 @@ public sealed class DocumentEdit {
     public static DocumentEdit Place(ObjectSource source, PointF at)
         => Acting((document, actions) => source.Instance.Bind(target => Placed(document, target, at, actions)));
 
-    public static DocumentEdit Merge(GrasshopperSource source, PointF at, PasteBehaviour connections = default)
+    public static DocumentEdit Merge(DefinitionSource source, PointF at, PasteBehaviour connections = default)
         => new((document, actions) => IO.lift(() => Located(at)).Bind(_ => Merged(document, source, at, connections, actions)).Map(static mapping => Some(mapping)));
 
     public static DocumentEdit Delete(ObjectQuery objects)
@@ -395,8 +395,8 @@ public sealed class DocumentEdit {
         }).Run()).MapFail(error => error.HasException<LoggedException>() ? Fault.Of(RhinoReason.Declined, member.Nomen.Name, inner: error) : error);
     }
 
-    private static IO<HashMap<Guid, Guid>> Merged(Document document, GrasshopperSource content, PointF point, PasteBehaviour connections, ActionList actions)
-        => content.Open(new Opening()).Bind(merged => IO.lift(() => {
+    private static IO<HashMap<Guid, Guid>> Merged(Document document, DefinitionSource content, PointF point, PasteBehaviour connections, ActionList actions)
+        => Document.Open(content).Bind(merged => IO.lift(() => {
             ObjectList source = merged.Objects;
             int count = source.Count;
             HashMap<Guid, Guid> mapping = toHashMap(source.ChangeAllIds().Select(static pair => (pair.Key, pair.Value)));
@@ -407,7 +407,7 @@ public sealed class DocumentEdit {
             PointF offset = point - source.AttributeBounds.Center;
             toSeq(source.Attributes).Iter(attributes => attributes.Move(offset.X, offset.Y));
             return Fault.Unless(count > 0 && document.Objects.Absorb(source, connections.HasFlag(PasteBehaviour.ReinstateInputs),
-                connections.HasFlag(PasteBehaviour.ReinstateOutputs), actions) == count, RhinoReason.Declined, content).Map(_ => mapping);
+                connections.HasFlag(PasteBehaviour.ReinstateOutputs), actions) == count, RhinoReason.Declined, (document.Identity, count)).Map(_ => mapping);
         }).OnMainThread).Bracket();
 
     private static PointF Beside(IParameter added, IParameterAttributes ends, Side side) {

@@ -188,7 +188,7 @@ internal sealed partial class QueueWorker(Store store, Lease<QueueJob, QueueProg
            from accepted in IO.lift(QueueChecks.Global(checkedViews).Accepted)
            let plan = draft.Without(QueueChecks.Refused(checkedViews.Found))
            let refused = QueueChecks.Reasons(checkedViews)
-           from available in IO.lift(plan.Batch.Failure is TakeFailure.Stop || job.Entries.Map(static (entry, index) => (entry, index))
+           from available in IO.lift(plan.Batch.Failure is JobFailure.Stop || job.Entries.Map(static (entry, index) => (entry, index))
                .Exists(row => refused.ContainsKey(row.index) && held.Take(row.entry.Id).Exists(static take => take.Pending.IsSome)) ? checkedViews.Accepted : unit)
            from now in Clock
            from saved in Save(scope, prior => prior.Accepted(plan, job, refused, now))
@@ -197,13 +197,13 @@ internal sealed partial class QueueWorker(Store store, Lease<QueueJob, QueueProg
     private IO<Unit> Batch(RhinoDoc doc, LeaseScope<QueueJob, QueueProgress> scope, QueuePlan first, WorkProgress<Unit> meter) {
         IO<Unit> RenderBatch(QueuePlan plan, RenderBatch batch)
             => plan.Entries.IsEmpty ? unitIO : Monad.recur(unit, _ => _progress.ValueIO
-                .Bind(progress => batch.Run(doc, Report(scope, meter, plan.Entries), Some(new BatchProgress(plan.Entries.Map(row => progress.Batch.ByTake[row.Entry.Id]).Strict()))))
+                .Bind(progress => batch.Run(doc, Report(scope, meter, plan.Entries), Some(new BatchProgress(plan.Entries.Map(row => progress.Batch.ByJob[row.Entry.Id]).Strict()))))
                 .Map(static _ => Next.Done<Unit, Unit>(unit))
                 | @catch(error => error.Is(Errors.Cancelled) && Paused, _ => AwaitTurn.Map(static _ => Next.Loop<Unit, Unit>(unit)))).As();
 
         return from origin in IO.lift(Job.OpenOrigin).OnMainThread
                from announced in when(lease.Attempt is 1 && lease.Resume.IsNone,
-                   NoticeSender.Default.Notify(settings.Notices, new QueueNotice.Started(first.Batch.Takes.Count, first.Batch.Frames), document: origin)).As()
+                   NoticeSender.Default.Notify(settings.Notices, new QueueNotice.Started(first.Batch.Jobs.Count, first.Batch.Frames), document: origin)).As()
                from sampled in Conversions.Present(settings.SampleEstimate && lease.Resume.IsNone && Job.Continuation.IsNone, first)
                    .Map(plan => plan.Sample(settings.SampleFrames)).Filter(sample => first.Batch.Frames > sample.Frames).Traverse(sample =>
                    from rendered in RenderBatch(first, sample)
@@ -253,18 +253,18 @@ internal sealed partial class QueueWorker(Store store, Lease<QueueJob, QueueProg
 
         return happened => happened switch {
             BatchEvent.Rendering start => AwaitTurn >> Clock.Bind(now => Checkpoint(was => was with {
-                Rendering = Some(entries[start.Take].Entry.Id),
-                Position = start.Moment.Number,
+                Rendering = Some(entries[start.Job].Entry.Id),
+                Position = start.Frame.Number,
                 FrameStarted = Some(now),
             })),
             BatchEvent.Deferred => unitIO,
-            BatchEvent.Skipped { Take: var take, Reason: var reason } => IO.lift(() => Session.Logger.Iter(logger => Skipped(logger, entries[take].Index, reason.Message))),
+            BatchEvent.Skipped { Job: var take, Reason: var reason } => IO.lift(() => Session.Logger.Iter(logger => Skipped(logger, entries[take].Index, reason.Message))),
             BatchEvent.Saved saved =>
                 from usage in ProcessUsage.Read().Try().runFin.As()
                 let peak = usage.ToOption().Bind(static sample => sample.PeakBytes)
                 from progress in _progress.SwapMaybeIO(prior => peak.Filter(bytes => bytes > prior.Peak).Map(bytes => prior with { Peak = bytes }))
                 from logged in IO.lift(() => Session.Logger.Filter(static logger => logger.IsEnabled(LogLevel.Information)).Iter(logger =>
-                    Rendered(logger, entries[saved.Take].Index, saved.Moment.Number.Map(static number => number.To()).ToNullable(),
+                    Rendered(logger, entries[saved.Job].Index, saved.Frame.Number.Map(static number => number.To()).ToNullable(),
                         saved.Timing.Setup, saved.Timing.Render, saved.Timing.Save, progress.Peak, progress.Batch.Completed)))
                 select unit,
             BatchEvent.Progressed advanced => Checkpoint(was => was.Advanced(entries, advanced.Progress)),

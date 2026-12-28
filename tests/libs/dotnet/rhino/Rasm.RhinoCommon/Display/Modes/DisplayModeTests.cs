@@ -60,7 +60,7 @@ public sealed class DisplayModeTests {
     public async Task AnInvalidModeValueCannotReachTheDrawingOrLeaveARegisteredMode(float value) {
         string name = Guid.NewGuid().ToString();
         DisplayModeDefinition mode = new(name, DisplayModeDescription.ShadedId) {
-            Appearance = new([], HashMap<ModeKey, ModeValue>((new(None, nameof(value)), new ModeValue.Real(value)))),
+            Appearance = new([], HashMap<ModeKey, ModeValue>((new(None, nameof(value)), value))),
         };
         await Expect.FailReasonAsync(RhinoHost.Native(DisplayModes.Temporary(mode, static _ => IO.fail<Unit>(Errors.Cancelled))), RhinoReason.Invalid);
         await RhinoHost.RunAsync(IO.lift(() => {

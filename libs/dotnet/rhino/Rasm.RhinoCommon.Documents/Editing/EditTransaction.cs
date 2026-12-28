@@ -99,7 +99,7 @@ public sealed class EditTransaction {
 
     public static IO<T> Created<T>(IO<T> create, Func<T, IO<Unit>> remove) => Registered(create, remove, created: true);
 
-    internal static IO<T> Recorded<TPrior, T>(IO<TPrior> prior, IO<T> write, Func<TPrior, T, IO<Unit>> restore)
+    public static IO<T> Recorded<TPrior, T>(IO<TPrior> prior, IO<T> write, Func<TPrior, T, IO<Unit>> restore)
         => IO.lift(Restoring).Bind(running => running.Match(
             Some: edit => prior.Scoped(Some(edit._scope)).Bind(held => edit.Applied(write, written => restore(held, written), recorded: true, created: false)),
             None: () => write));

@@ -186,15 +186,15 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
            let seconds = (float)time.TotalSeconds
            let frame = context.Frame(Placement)
            from colors in context.Ramp(Colors)
-           from sparks in Sparks.Traverse(scatter => context.Scattered<NoiseTexture>(input, scatter, time, period: 1u)).As()
+           from sparks in Sparks.Traverse(scatter => context.Scattered(input, scatter, time)).As()
            from hot in (Flame.IsSome || Sparks.IsSome ? Incandescence.IfNone(Blackbody.Default) : Incandescence)
                .Traverse(emission => emission.Glow(context.Working, radiance: 4f * Cooling)).As()
            let lighting = double.SinCos(Lighting.Radians)
            let body = Flame.Match(
                Some: shape => new ProceduralField.Flame(
-                   shape, hot.IfNone(colors), context.Encoding, frame, HashSeed.Of<NoiseTexture>(Seed), Lean, noise.DriftY * seconds, noise.Evolution * seconds),
+                   shape, hot.IfNone(colors), context.Encoding, frame, context.Seeded(Seed), Lean, noise.DriftY * seconds, noise.Evolution * seconds),
                None: ProceduralField () => new ProceduralField.DensityLayer(
-                   noise, WarpBasis, Warp, time.TotalSeconds, frame, HashSeed.Of<NoiseTexture>(Seed), colors, Incandescence.Bind(_ => hot), context.Encoding,
+                   noise, WarpBasis, Warp, time.TotalSeconds, frame, context.Seeded(Seed), colors, Incandescence.Bind(_ => hot), context.Encoding,
                    VortexShape, Envelope, Extinction, Contrast, new Vector2((float)lighting.Cos * noise.ScaleX, (float)lighting.Sin * noise.ScaleY), Shadow, Lit, Risen, Level, SourceHeight.Share))
            let layer = sparks.Fold(context.Field(body), (under, placed) => BlendingMode.Normal.Composite(under, context.Field(new ProceduralField.Embers(
                placed with { Travel = new Vector2(noise.DriftX, noise.DriftY) * seconds }, Embers, hot.IfNone(colors), context.Encoding, frame, context.Shares(Placement), Flame, Lean)), 1f, []))
@@ -207,7 +207,7 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
                let heat = context.Field(new ProceduralField.Focus(plume, frame, feather, Power: 2, Cap: 1f))
                let air = new NoiseSource(s_shimmer, scaleX, scaleY, noise.DriftX, noise.DriftY + 0.45f, noise.Evolution + 0.55f)
                select new Picture.Warped(input, [new WarpSample(new CoordinateMap.Displaced(
-                   new Turbulence(Seed) { Noise = air, Amount = new Vector2(0.006f, 0.0026f) }, context.Extent, time.TotalSeconds), Vector4.One)]) { Share = new VaryingNumber(1f, Coverage: Some(heat)) }).As()
+                   new Turbulence { Noise = air, Amount = new Vector2(0.006f, 0.0026f) }, context.Extent, time.TotalSeconds, context.Seeded(Seed).Use(3u)), Vector4.One)]) { Share = new VaryingNumber(1f, Coverage: Some(heat)) }).As()
            select Some(shimmer.Match(
                Some: backdrop => new EffectResult.Layer(layer) { Backdrop = Some<Picture>(backdrop) },
                None: EffectResult () => Incandescence.IsSome ? new EffectResult.Light(layer) : new EffectResult.Layer(layer)));

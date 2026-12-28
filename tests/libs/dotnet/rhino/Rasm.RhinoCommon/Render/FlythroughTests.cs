@@ -21,10 +21,10 @@ public sealed class FlythroughTests(Fixtures fixtures) {
         Point3d corner = new(6, 4, 1);
         Point3d end = new(x, y, z);
         AnimationKind.Flythrough flight = new(new AnimationPath.FromPoints([start, corner, end]));
-        Seq<RenderMoment> shots = await RhinoHost.RunAsync((
+        Seq<JobFrame> shots = await RhinoHost.RunAsync((
             from view in RhinoHost.View(doc, nameof(FlythroughTests), DefinedViewportProjection.Perspective, new Size(320, 200))
             let sequence = new AnimationSequence(flight, 3, view.MainViewport.Name, None, None, AnimationQuality.Draft)
-            from moments in RenderMoment.Of(doc, sequence)
+            from moments in JobFrame.Of(doc, sequence)
             select moments).Bracket().OnMainThread);
 
         Point3d halfway = corner + (end - corner) / 2d;
@@ -33,7 +33,7 @@ public sealed class FlythroughTests(Fixtures fixtures) {
             shot => Aimed(shot, corner, halfway),
             shot => Aimed(shot, halfway, end));
 
-        static void Aimed(RenderMoment shot, Point3d eye, Point3d target) {
+        static void Aimed(JobFrame shot, Point3d eye, Point3d target) {
             CameraPose pose = Assert.Single(shot.Camera.ToSeq()).Pose;
             RhinoHost.PointsClose(eye, pose.Frame.Origin, 1e-8);
             RhinoHost.PointsClose(target, pose.Target, 1e-8);

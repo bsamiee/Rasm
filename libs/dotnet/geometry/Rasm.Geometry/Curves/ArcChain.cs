@@ -7,9 +7,11 @@ namespace Rasm.Geometry.Curves;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public enum SweepDirection { Shorter, Clockwise, Counterclockwise }
+
 public closed record ArcTurn {
     public sealed record To(Complex Center, Complex End) : ArcTurn {
-        public int Sense { get; init; }
+        public SweepDirection Direction { get; init; }
     }
 
     public sealed record Tangent(Complex Center) : ArcTurn {
@@ -23,15 +25,15 @@ public closed record ArcTurn {
         Complex radial = at - Center;
         double radius = Complex.Abs(radial);
         return this switch {
-            To to when to.Sense is < -1 or > 1 => Fault.Of(GeometryReason.OutOfRange, to.Sense, index),
             To to when !(double.Abs((radial / 2d + (to.End - Center) / 2d)
                 .Dot((to.End - at) / (radius / 2d + Complex.Abs(to.End - Center) / 2d))) <= tolerance)
                 => Fault.Of(GeometryReason.Shape, (at, to), index),
             To to when Complex.Abs(to.End - at) <= tolerance => Option<CircularArc>.None,
             To to => Some(new CircularArc(Center, at,
-                double.Atan2((radial / radius).Cross(to.End - at), (radial / radius).Dot(to.End - Center)) switch {
-                    var sweep when sweep * to.Sense < 0d => sweep + to.Sense * double.Tau,
-                    var sweep => sweep,
+                (to.Direction, double.Atan2((radial / radius).Cross(to.End - at), (radial / radius).Dot(to.End - Center))) switch {
+                    (SweepDirection.Clockwise, > 0d and var sweep) => sweep - double.Tau,
+                    (SweepDirection.Counterclockwise, < 0d and var sweep) => sweep + double.Tau,
+                    (_, var sweep) => sweep,
                 })),
             Tangent { Reverse: var reverse } =>
                 from prior in incoming.ToFin(Fault.Of(GeometryReason.Degenerate, Center, index))

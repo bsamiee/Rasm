@@ -50,11 +50,11 @@ internal static class KeptFrames {
     public static IO<Unit> Keep(Guid entry, int moment, GradedFrame frame, int side, Option<DocumentStamp> stamp = default)
         => IO.lift(SequenceNumber.From(moment)).Bind(number => Save(entry, number, frame, side, stamp)).Map(unit);
 
-    internal static IO<KeptGeneration> Capture(TakeFrame take, Guid entry, int side, EffectChain grade, Option<DocumentStamp> stamp = default, Option<Guid> attempt = default)
-        => (from captured in stamp.Map(IO.pure).IfNone(() => DocumentEvents.Stamp(take.Document))
-            from run in GradeEffect.Definition.Run(Some(take.Document), grade)
-            from frame in use(GradedFrame.Open(run, take, Some(captured)))
-            from kept in Save(entry, take.Moment.Number.IfNone(SequenceNumber.MinValue), frame, side, Some(captured), attempt)
+    internal static IO<KeptGeneration> Capture(RenderedView view, Guid entry, SequenceNumber moment, int side, EffectChain grade, Option<DocumentStamp> stamp = default, Option<Guid> attempt = default)
+        => (from captured in stamp.Map(IO.pure).IfNone(() => DocumentEvents.Stamp(view.Document))
+            from run in GradeEffect.Definition.Run(Some(view.Document), grade)
+            from frame in use(GradedFrame.Open(run, view, Some(captured)))
+            from kept in Save(entry, moment, frame, side, Some(captured), attempt)
             select kept).Bracket();
 
     internal static IO<KeptGeneration> Save(Guid entry, SequenceNumber moment, GradedFrame frame, int side, Option<DocumentStamp> stamp = default, Option<Guid> attempt = default) {

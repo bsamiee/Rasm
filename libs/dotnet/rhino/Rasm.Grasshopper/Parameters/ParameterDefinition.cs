@@ -1,12 +1,15 @@
+using System.Collections.Generic;
 using Eto.Drawing;
 using Eto.Forms;
 using Grasshopper2;
 using Grasshopper2.Data;
 using Grasshopper2.Display;
+using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.Types;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Icon;
+using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Solutions;
 using Rasm.RhinoCommon.Documents.Host;
 
@@ -18,7 +21,12 @@ public abstract record ValueDefinition<T>(Guid Id) : ObjectDefinition(Id) where 
     public Seq<Preset<T>> Presets { get; init; }
     public Option<Func<Parameter<T>, Control>> Control { get; init; }
 
-    internal Nomen Label => Nomen.IfNone(static () => new Nomen(Naming.Format<T>(casing: Prose.GrammarCasing.Upper), ""));
+    internal Nomen Label {
+        get {
+            Nomen named = Nomen.IfNone(static () => new Nomen(Naming.Format<T>(casing: Prose.GrammarCasing.Upper), ""));
+            return named.WithInfo(TypeDefinition.Explained<T>(named.Info));
+        }
+    }
 
     internal Option<Control> Editor(Parameter<T> parameter)
         => (Control || TypeDefinition.Declared<T>().Bind(static type => type.Control)).Map(create => create(parameter));
@@ -36,6 +44,7 @@ public sealed record ParameterDefinition<T>(Guid Id) : ValueDefinition<T>(Id) wh
     public Option<Tree<T>> Initial { get; init; }
     public Option<Picking<T>> Picking { get; init; }
     public Seq<ParameterModifier<T>> Modifiers { get; init; }
+    public Seq<ParameterSetting<T>> Settings { get; init; }
     public Option<Grip<T>> Grip { get; init; }
     public Func<Tree<T>, IO<Tree<T>>> Collected { get; init; } = s_identity;
     public Option<Action<Tree<T>, DisplayBag, CancellationToken>> Display { get; init; }
@@ -44,7 +53,7 @@ public sealed record ParameterDefinition<T>(Guid Id) : ValueDefinition<T>(Id) wh
     internal bool HandlesCollection => !ReferenceEquals(Collected, s_identity);
 
     internal override Fin<ObjectFactory> Host<TMarker>()
-        => Conversions.Unique(Modifiers, static modifier => modifier.Key).Map(_ => Factory<ParameterHost<TMarker, T>>());
+        => Conversions.Unique(Modifiers.Map(static modifier => modifier.Key) + Settings.Map(static setting => setting.Port.Key), static key => key).Map(_ => Factory<ParameterHost<TMarker, T>>());
 }
 
 public sealed record Picking<T>(IO<Option<Pear<T>>> One) where T : notnull {
@@ -60,6 +69,22 @@ public sealed record Picking<T>(IO<Option<Pear<T>>> One) where T : notnull {
 
 public sealed record ParameterModifier<T>(GrasshopperIO.Name Key, Nomen Nomen, IIcon Icon, Func<Tree<T>, IO<Tree<T>>> Apply) where T : notnull {
     public Option<Color> Colour { get; init; }
+}
+
+public abstract record ParameterSetting<T>(IIcon Icon) where T : notnull {
+    internal abstract Port Port { get; }
+
+    internal abstract Option<Func<T, Fin<T>>> Change(IDocumentObject owner);
+}
+
+public sealed record ParameterSetting<T, TValue>(Port<TValue> Value, IIcon Icon, Func<T, TValue, Fin<T>> Apply) : ParameterSetting<T>(Icon) where T : notnull where TValue : notnull {
+    internal override Port Port => Value;
+
+    public Action<IDocumentObject> At(TValue value) => owner => ObjectValue.Write(owner, Value.Key, value);
+
+    internal override Option<Func<T, Fin<T>>> Change(IDocumentObject owner)
+        => Value.Default.Bind(initial => Some(ObjectValue.Read(owner, Value.Key, initial)).Filter(held => !EqualityComparer<TValue>.Default.Equals(held, initial)))
+            .Map(held => new Func<T, Fin<T>>(item => Apply(item, held)));
 }
 
 public sealed record PinDefinition<T>(Guid Id, T Fallback) : ValueDefinition<T>(Id) where T : notnull {

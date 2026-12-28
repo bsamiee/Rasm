@@ -156,6 +156,6 @@ internal sealed class GripDrag<T>(
     public IO<bool> Edit(RhinoDoc model, Guid viewport)
         => IO.lift(edit.Request).Bind(request => GripTool.Move(model, viewport, anchor, request,
             edit.Preview.Map<Func<PointMove, Widget>>(draw => move => Current ? ValueAt(move.At).Match(Succ: draw, Fail: static _ => Widget.Empty) : Widget.Empty),
-            at => ParameterValue.Apply(owner, current => ReferenceEquals(current, _pressed) && Current
+            at => owner.Edit(current => ReferenceEquals(current, _pressed) && Current
                 ? Proposed(current, at) : Fault.Of(RhinoReason.Declined, (owner.InstanceId, site)), new VerbNoun("Move", owner.Nomen.Name))));
 }

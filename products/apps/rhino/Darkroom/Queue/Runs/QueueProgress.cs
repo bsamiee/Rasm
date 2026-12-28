@@ -23,35 +23,35 @@ internal sealed record QueueProgress(Instant Started, BatchProgress Batch) {
     public HashMap<Guid, Guid> Recaptures { get; init; }
 
     internal static QueueProgress Start(QueueJob job, Instant now)
-        => new(now, new BatchProgress(job.Entries.Map(entry => new TakeProgress(entry.Id) {
+        => new(now, new BatchProgress(job.Entries.Map(entry => new JobProgress(entry.Id) {
             PriorFailure = job.Omitted.Find(entry.Id),
             SkippedAt = Conversions.Present(job.Omitted.ContainsKey(entry.Id), now),
         })));
 
-    internal Option<TakeProgress> Take(Guid entry) => Batch.ByTake.Find(entry);
+    internal Option<JobProgress> Take(Guid entry) => Batch.ByJob.Find(entry);
 
-    internal Seq<(QueuedRender Entry, TakeProgress Take)> Matched(Seq<QueuedRender> entries)
+    internal Seq<(QueuedRender Entry, JobProgress Take)> Matched(Seq<QueuedRender> entries)
         => entries.Choose(entry => Take(entry.Id).Map(take => (entry, take)));
 
-    internal static bool Finished(QueuedRender entry, TakeProgress take)
-        => take.Take == entry.Id && take.Receipts.Count == entry.Frames && take.SkippedAt.IsNone;
+    internal static bool Finished(QueuedRender entry, JobProgress take)
+        => take.Job == entry.Id && take.Receipts.Count == entry.Frames && take.SkippedAt.IsNone;
 
     internal QueueProgress Accepted(QueuePlan plan, QueueJob job, HashMap<int, string> refused, Instant now) {
         HashMap<Guid, string> reasons = toHashMap(job.Entries.Map((entry, index) =>
             refused.Find(index).Map(reason => (entry.Id, reason))).Somes());
         return this with {
             Grades = Grades + toHashMap(plan.Entries.Filter(row => !job.Grades.ContainsKey(row.Entry.Id)).Map(static row => (row.Entry.Id, row.FrozenGrade))),
-            Batch = new BatchProgress(Batch.Takes.Map(take => reasons.Find(take.Take)
+            Batch = new BatchProgress(Batch.Jobs.Map(take => reasons.Find(take.Job)
                 .Map(reason => take with {
                     Attempts = int.CreateSaturating((long)take.Attempts + 1),
-                    SkippedAt = Conversions.Present(plan.Batch.Failure is not TakeFailure.Last || take.Attempts >= plan.Batch.Failure.Retries, now),
+                    SkippedAt = Conversions.Present(plan.Batch.Failure is not JobFailure.Last || take.Attempts >= plan.Batch.Failure.Retries, now),
                     PriorFailure = Some(reason),
                 }).IfNone(take)).Strict()),
         };
     }
 
     internal QueueProgress Reopened(QueueJob job, HashMap<Guid, Guid> requested) {
-        BatchProgress batch = new(Batch.Takes.Map(take => take.SkippedAt.IsSome && requested.ContainsKey(take.Take)
+        BatchProgress batch = new(Batch.Jobs.Map(take => take.SkippedAt.IsSome && requested.ContainsKey(take.Job)
             ? take with { SkippedAt = None, Attempts = 0 } : take).Strict());
         QueueJob remaining = job with { Continuation = Some(this with { Batch = batch }) };
         return this with {
@@ -66,11 +66,11 @@ internal sealed record QueueProgress(Instant Started, BatchProgress Batch) {
 
     internal QueueProgress Advanced(Seq<QueuePlan.PlannedTake> entries, BatchProgress advanced) {
         HashMap<Guid, int> frames = toHashMap(entries.Map(static row => (row.Entry.Id, row.Entry.Frames)));
-        HashMap<Guid, TakeProgress> changed = toHashMap(advanced.Takes.Map(take => (take.Take,
-            take.FinishedAt.IsSome && frames.Find(take.Take).Exists(count => take.Receipts.Count < count)
+        HashMap<Guid, JobProgress> changed = toHashMap(advanced.Jobs.Map(take => (take.Job,
+            take.FinishedAt.IsSome && frames.Find(take.Job).Exists(count => take.Receipts.Count < count)
                 ? take with { FinishedAt = None, Attempts = 0 } : take)));
         return this with {
-            Batch = new BatchProgress(Batch.Takes.Map(take => changed.Find(take.Take).IfNone(take)).Strict()),
+            Batch = new BatchProgress(Batch.Jobs.Map(take => changed.Find(take.Job).IfNone(take)).Strict()),
             FrameStarted = Rendering.Bind(changed.Find)
                 .Exists(take => take.SkippedAt.IsSome || take.Last == (Position || Some(SequenceNumber.MinValue))) ? None : FrameStarted,
         };

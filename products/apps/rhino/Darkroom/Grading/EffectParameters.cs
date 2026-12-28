@@ -241,6 +241,6 @@ internal sealed record EffectParameters(Option<Workspace> Room) : EffectReader<S
             Effect<HueCurveGrade> held => HueRange.Create(Vector3.Zero, new Vector3(1f / 6f), Vector3.Zero).Around(linearLight)
                 .Bind(around => toSeq(HueCurveKind.Items).Filter(static kind => kind.Periodic).FoldM(held.State, (state, curve) => state.Pinned(curve, around)).As())
                 .Map(state => (Effect)(held with { State = state })),
-            _ => Fault.Of(FinishingReason.Missing, effect.Kind.Id),
+            _ => Fault.Of(FinishingReason.Missing, effect.Kind.Key),
         });
 }

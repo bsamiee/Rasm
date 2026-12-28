@@ -150,6 +150,12 @@ public sealed class RingSection {
 
     public Complex Inner(double along) => Profile.Line.At(Cut(along));
 
+    public Seq<(Complex At, Complex Foot)> JointCenters
+        => Beds.Tail.Init.Choose(along => (Aim || Center(along)
+                .Filter(center => Profile.Arcs[center.Arc].Radius <= CompassStroke.Reach && !(Profile.Pointed && double.Abs(along - 1d) <= ArchProfile.Tolerance))
+                .Map(static center => center.At))
+            .Map(aim => (aim, Inner(along)))).Strict();
+
     // --- [EXTRADOS]
 
     public (Option<ArcChain> Arcs, Func<double, Complex> At, double End, Seq<double> Breaks) Rim(double raised)
@@ -364,5 +370,49 @@ public sealed class RingSection {
                    let peak = outerTo > outerFrom ? Some(new Complex(side * toe, outerTo)) : None
                    select Seq(start, new Complex(side * ArchProfile.Foot.Real, innerTo)) + peak.ToSeq() + Seq(new Complex(side * toe, outerFrom), start);
         }
+    }
+
+    // --- [UNITS]
+
+    public Seq<MasonryUnit> Units(double floor = 0d) => JointsFit ? (Stones.Map((_, stone) => Voussoir(stone)) + Jambs(floor)).Strict() : [];
+
+    public UnitOutline Opening(double joint, double floor = 0d) {
+        Complex sill = floor < 0d ? JambAt(floor) : ArchProfile.Foot;
+        return new UnitOutline((Seq(new UnitCorner(sill), new UnitCorner(-Complex.Conjugate(sill)))
+            + RoofParts.Rev().Bind(part => Back(RimStation(part.To, part.Raised), RimStation(part.From, part.Raised), part.Raised))).Strict()).Grown(joint);
+    }
+
+    private MasonryUnit Voussoir(int stone) {
+        ((double Inner, double Outer) start, (double Inner, double Outer) end) = StoneStations(stone);
+        (Joint first, Joint last) = StoneEnds(stone);
+        Complex along = first.Span / Complex.Abs(first.Span) + last.Span / Complex.Abs(last.Span);
+        return MasonryUnit.Of(Ring.Keystone && Middle == Some(stone) ? UnitKind.Key : UnitKind.Voussoir, new UnitAddress(stone - Ring.Count / 2, 0),
+            new UnitOutline((Soffit(start.Inner, end.Inner) + Back(end.Outer, start.Outer, Raised(stone))).Strict()), along / Complex.Abs(along));
+    }
+
+    private Seq<MasonryUnit> Jambs(double floor) {
+        Seq<Seq<Complex>> faces = JambFaces(floor).Strict();
+        int courses = faces.Count / 2;
+        return faces.Map((face, index) => {
+            bool left = int.IsEvenInteger(index);
+            Seq<UnitCorner> corners = face.Init.Map(static at => new UnitCorner(at)).Strict();
+            return MasonryUnit.Of(UnitKind.Jamb, new UnitAddress(left ? -1 : 1, index / 2 - courses), new UnitOutline(left ? corners : corners.Rev().Strict()), Complex.One);
+        });
+    }
+
+    private Seq<UnitCorner> Soffit(double from, double to)
+        => UnitOutline.Traced(Profile.Line.At, Paced(from, to, Profile.Line.Stations.Add(1d) + Profile.Line.Stations.Rev().Map(static at => 2d - at),
+            circular: Profile.Line is ProfileLine.Struck or ProfileLine.Level or ProfileLine.Camber));
+
+    private Seq<UnitCorner> Back(double from, double to, double raised) {
+        (Option<ArcChain> arcs, Func<double, Complex> at, _, Seq<double> breaks) = Rim(raised);
+        return UnitOutline.Traced(at, Paced(from, to, breaks, circular: arcs.IsSome));
+    }
+
+    private static Seq<double> Paced(double from, double to, Seq<double> breaks, bool circular) {
+        double low = double.Min(from, to);
+        Seq<double> stations = Panels(low, double.Max(from, to), breaks).Bind(panel => toSeq(Generate.LinearSpaced(
+            circular ? 2 : (int)double.Ceiling((panel.Second - panel.First) * 12d) + 1, panel.First, panel.Second)).Tail);
+        return (from <= to ? low.Cons(stations) : stations.Rev().Add(low)).Strict();
     }
 }

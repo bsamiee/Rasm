@@ -136,7 +136,7 @@ public sealed class DocumentsTests {
             from stored in IO.lift(() => graph.Document.Store(archive, FileContents.Objects))
             let bytes = GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null)
             from broken in use(() => new MemoryStream(bytes, 0, bytes.Length / 2, writable: false))
-            from reopened in new GrasshopperSource.Content(broken).Open(new Opening())
+            from reopened in Document.Open(broken)
             select reopened).Bracket());
         _ = Expect.FailedReason(failed, RhinoReason.Unreadable);
     }
@@ -152,7 +152,7 @@ public sealed class DocumentsTests {
                 DocumentEdit.SetData(downstream.Parameters.Input(1), Garden.TreeFromList([1d, 8.25])),
                 DocumentEdit.Connect(graph.Component.Parameters.Output(0), downstream.Parameters.Input(0)))
             from stream in use(static () => new MemoryStream())
-            from stored in new GrasshopperTarget.Content(stream).Write(graph.Document, FileContents.Objects)
+            from stored in graph.Document.Write(stream, FileContents.Objects)
             from read in use(() => new Document(GrasshopperIO.IO.ReadNodeFromByteArray(stream.ToArray(), pathHint: null)), static held => IO.lift(held.Close))
             let upstream = Assert.IsType<Component>(read.Objects.Find(graph.Component.InstanceId), exactMatch: false)
             let output = Assert.IsType<Component>(read.Objects.Find(downstream.InstanceId), exactMatch: false)

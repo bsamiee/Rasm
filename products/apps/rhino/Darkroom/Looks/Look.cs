@@ -70,8 +70,8 @@ internal closed record Look(Guid Id, string Name, LookPlace Place) {
 
     internal static bool SameGrade(EffectChain left, EffectChain right)
         => left == right || (left.Effects.Count == right.Effects.Count && left.Unread.Count == right.Unread.Count
-            && left.Effects.Select(static effect => (effect.Id, effect.Kind.Id))
-                .SequenceEqual(right.Effects.Select(static effect => (effect.Id, effect.Kind.Id)))
+            && left.Effects.Select(static effect => (effect.Id, effect.Kind.Key))
+                .SequenceEqual(right.Effects.Select(static effect => (effect.Id, effect.Kind.Key)))
             && JsonElement.DeepEquals(Encoded(left).Value, Encoded(right).Value));
 
     public string DisplayName(CultureInfo culture)

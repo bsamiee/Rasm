@@ -25,7 +25,7 @@ public sealed unsafe class WaveSimulation : SolverState {
             fixed (fluid_obstacle* first = bound) {
                 wave_step stated = step;
                 return NativeMethods.simulation_waves_advance(
-                    (simulation_waves*)state, &stated, SimulationLibrary.Pointer(forcing), SimulationLibrary.Pointer(depth), first, (nuint)bound.Length, error);
+                    (simulation_waves*)state, &stated, SimulationLibrary.Pointer(forcing), SimulationLibrary.Pointer(depth), first, (nuint)bound.Length, Pace, error);
             }
         }, step)));
 }

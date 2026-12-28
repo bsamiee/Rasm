@@ -13,7 +13,7 @@ namespace Rasm.Imaging.Tone;
 public sealed partial class AgXLook {
     public static readonly AgXLook Punchy = new("punchy", [
         .. (GradingTone.Neutral(GradingStyle.Log) with { Shadows = new GradingRgbmsw(0.2f, 0.2f, 0.2f, 0.35f, 0.4f, 0.3f) }).Graded(GradingStyle.Log).ToSeq(),
-        new ColorTransform.Cdl(CdlStyle.FwdNoClamp, Vector3.One, Vector3.Zero, new Vector3(1.0912f), 1f)]);
+        new ColorTransform.Cdl(Vector3.One, Vector3.Zero, new Vector3(1.0912f), 1f)]);
     public static readonly AgXLook Greyscale = new("greyscale", [LutSpace.Filmic.Back, ViewTransform.AgXGreyscale, LutSpace.Filmic.Into]);
     public static readonly AgXLook VeryHighContrast = new("very-high-contrast", Contrasted(1.57f, 0.9f));
     public static readonly AgXLook HighContrast = new("high-contrast", Contrasted(1.4f, 0.95f));
@@ -26,7 +26,7 @@ public sealed partial class AgXLook {
     public Seq<ColorTransform> Steps { get; }
 
     private static Seq<ColorTransform> Contrasted(float contrast, float saturation)
-        => [new ColorTransform.Cdl(CdlStyle.FwdNoClamp, new Vector3(contrast), new Vector3(0.4f * (1f - contrast)), Vector3.One, saturation)];
+        => [new ColorTransform.Cdl(new Vector3(contrast), new Vector3(0.4f * (1f - contrast)), Vector3.One, saturation)];
 }
 
 [SmartEnum]

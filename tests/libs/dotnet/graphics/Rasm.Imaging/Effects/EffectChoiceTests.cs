@@ -57,7 +57,7 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
         Effect field = EffectSamples.Entry(new Levels(White: 1f));
 
         Assert.True(stops.Read(field).IsNone);
-        Assert.Equal(field.Kind.Id, Assert.IsType<Guid>(Expect.FailedReason(stops.Written(field, 0.5f), ImagingReason.Mismatch).Subject));
+        Assert.Equal(field.Kind.Key, Assert.IsType<string>(Expect.FailedReason(stops.Written(field, 0.5f), ImagingReason.Mismatch).Subject));
     }
 
     [Fact]

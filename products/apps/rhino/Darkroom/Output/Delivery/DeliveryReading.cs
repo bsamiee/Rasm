@@ -278,7 +278,7 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
             KeptGeneration frame, Seq<PlannedFile.Print> prints)
             => (from found in Scopes.Acquired(KeptFrames.Find(doc, frame, KeptSize.Print))
                 from graded in IO.lift(found.ToFin(Fault.Of(FinishingReason.Missing, frame)))
-                from print in IO.lift(graded.Print)
+                from print in IO.lift(graded.Rendered)
                 from saved in prints.FoldM(state, (progress, file) => Write(progress, file.Destination, IO.lift(plan.Grade(file).Bind(grade =>
                     file.Output.Source(print with { Time = print.Time || file.LegacyTime }, grade, file.Resolution)))))
                 select saved).Bracket()

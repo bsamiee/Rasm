@@ -43,7 +43,7 @@ internal static class ProofImages {
     internal static ItemPicture.Live Print(RhinoDoc doc, PlannedFile.Print print, EffectChain stack, LayerKey layer,
         Option<DifferenceGain> difference = default, float exposure = 0f, Option<(UnitPoint At, double Scale)> detail = default)
         => new((print.Identity, print.LegacyTime, stack, print.Output, layer, difference, exposure, detail), size => PictureCache.Of(doc).Kept(doc, print.Source,
-            detail.IsSome ? KeptSize.Print : KeptSize.Picture, frame => IO.lift(frame.Print).Bind(output => Mapped(print.Output.Proof(output with {
+            detail.IsSome ? KeptSize.Print : KeptSize.Picture, frame => IO.lift(frame.Rendered).Bind(output => Mapped(print.Output.Proof(output with {
                 Time = output.Time || print.LegacyTime,
                 Window = detail.Map(place => Around(output.Window.IfNone(new Rectangle(Point.Empty, output.Camera.Pixels)), place.At, size, place.Scale)) || output.Window,
             }, stack, print.PaperWidth, layer, difference), size, difference.IsSome ? None : Mapping(print.Output, layer), exposure))));

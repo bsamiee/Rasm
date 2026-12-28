@@ -57,7 +57,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
     public Option<QueueProgress> Continuation { get; init; }
     public bool OwnedSnapshot { get; init; }
     public Option<QueueTarget> Target { get; init; }
-    public Option<TakeFailure> Failure { get; init; }
+    public Option<JobFailure> Failure { get; init; }
     public HashMap<Guid, EncodedBytes> Grades { get; init; }
     public Option<WorkerId> Parent { get; init; }
     public Option<WorkerId> Author { get; init; }
@@ -190,7 +190,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
            select (packed, paths.Job);
 
     public IO<Unit> Deliver(RhinoDoc doc, QueueProgress progress) {
-        Seq<(QueuedRender First, TakeProgress Second)> finished = Entries.Zip(progress.Batch.Takes)
+        Seq<(QueuedRender First, JobProgress Second)> finished = Entries.Zip(progress.Batch.Jobs)
             .Filter(static row => !row.Second.Frames.IsEmpty).Strict();
         HashMap<Guid, HashSet<SequenceNumber>> included = toHashMap(finished.Map(static row =>
             (row.First.Id, toHashSet(row.Second.CompletedPositions))));

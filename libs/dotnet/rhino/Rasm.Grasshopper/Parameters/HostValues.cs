@@ -54,6 +54,9 @@ internal static class HostValues {
         new Wire<Grasshopper2.Types.Shapes.Region> { Pins = [AbsoluteTolerancePin.Id] }.Map(
             static (_, region) => ReadSubject(region),
             static (at, planar) => at.Tolerance.Bind(tolerance => WriteRegion(planar, tolerance.Absolute))),
+        Recognized(static (surface, tolerance) => Conversions.Present(surface.TryGetFiniteCylinder(out Cylinder cylinder, tolerance), cylinder), static cylinder => cylinder.ToRevSurface()),
+        Recognized(static (surface, tolerance) => Conversions.Present(surface.TryGetCone(out Cone cone, tolerance), cone), static cone => cone.ToRevSurface()),
+        Recognized(static (surface, tolerance) => Conversions.Present(surface.TryGetTorus(out Torus torus, tolerance), torus), static torus => torus.ToRevSurface()),
         Quantity(1, UnitsNet.Length.FromMeters, static length => length.Meters),
         Quantity(2, UnitsNet.Area.FromSquareMeters, static area => area.SquareMeters),
         Quantity(3, UnitsNet.Volume.FromCubicMeters, static volume => volume.CubicMeters),
@@ -79,6 +82,11 @@ internal static class HostValues {
 
     private static Unicolour Oklab(Colour oklab) => new(ColourSpace.Oklab, oklab[0], oklab[1], oklab[2], oklab.Alpha);
 
+    private static Wire<TPrimitive> Recognized<TPrimitive>(Func<Surface, double, Option<TPrimitive>> read, Func<TPrimitive, Surface?> write) where TPrimitive : notnull
+        => new Wire<Surface> { Pins = [AbsoluteTolerancePin.Id] }.Map<TPrimitive>(
+            (at, surface) => at.Tolerance.Bind(tolerance => read(surface, tolerance.Absolute).ToFin(Fault.Of(RhinoReason.Mismatched, (surface.GetType(), typeof(TPrimitive))))),
+            (_, primitive) => Optional(write(primitive)).ToFin(Fault.Of(RhinoReason.Invalid, primitive)));
+
     private static Wire<TQuantity> Quantity<TQuantity>(int power, Func<UnitsNet.QuantityValue, TQuantity> made, Func<TQuantity, UnitsNet.QuantityValue> based) where TQuantity : notnull
         => new Wire<double> { Pins = [UnitSystemPin.Id] }.Map(
             (at, number) => from valid in Fault.Unless(RhinoMath.IsValidDouble(number), RhinoReason.Invalid, number)
@@ -96,10 +104,10 @@ internal static class HostValues {
             ? UnitsNet.QuantityValue.Pow(Quantities.Exact(scale), power)
             : Fault.Of(RhinoReason.OutOfRange, (source, destination));
 
-    private static Fin<PlanarSubject> ReadSubject(Grasshopper2.Types.Shapes.Region region) {
+    private static Fin<PlanarFigure> ReadSubject(Grasshopper2.Types.Shapes.Region region) {
         (Seq<Error> failures, Seq<PlanarRegion> regions) = toSeq(Enumerable.Range(0, region.OuterCount))
             .Map(index => Try.lift(() => ReadRegion(region, index)).Run()).Strict().Partition();
-        return failures.IsEmpty ? new PlanarSubject(region.Plane) { Regions = regions }
+        return failures.IsEmpty ? new PlanarFigure(region.Plane) { Regions = regions }
             : Calls.Disposed(regions.Bind(static row => Seq(row.Boundary) + row.Holes)).Return(Error.Many(failures));
     }
 
@@ -110,7 +118,7 @@ internal static class HostValues {
             _ => Fault.Of(RhinoReason.Missing, region, index),
         };
 
-    private static Fin<Grasshopper2.Types.Shapes.Region> WriteRegion(PlanarSubject planar, double tolerance)
+    private static Fin<Grasshopper2.Types.Shapes.Region> WriteRegion(PlanarFigure planar, double tolerance)
         => from supported in Fault.Unless(planar.Points.IsEmpty && planar.Curves.IsEmpty, RhinoReason.Unsupported, planar)
            from valid in Fault.Unless(planar.Plane.IsValid, RhinoReason.Invalid, planar.Plane)
            let local = Transform.PlaneToPlane(planar.Plane, Plane.WorldXY)

@@ -105,14 +105,14 @@ public sealed record FilmProcess([property: Description("Stock in the camera")] 
         => Table(Gamut.StandardRgb).Map(static table => new ViewTransform(ColorMetadata.LinearSrgb.Encoding, [new ColorTransform.Film(table)], ColorMetadata.LinearSrgb.Encoding));
 
     public Fin<Picture> Developed(Picture photograph, PixelExtent extent, Option<FilmFrame> frame = default, Option<Gamut> working = default, Point origin = default,
-        Option<FilmExposureSource> exposure = default)
+        Option<FilmExposureSource> exposure = default, uint stream = 0u)
         => from held in frame.IfNone(FilmFrame.Cinema35).Admitted()
            let gamut = working.IfNone(Gamut.StandardRgb)
            from table in Table(gamut)
-           let film = new Picture.Filtered(photograph, new ImageFilter.Film(table, held.InStage(), extent) {
+           let film = new Picture.Filtered(photograph, new ImageFilter.Film(table, held.InStage(), extent, held.Seeded(stream)) {
                Printed = Print.IsSome, Origin = origin, Exposure = exposure.IfNone(static () => new FilmExposureSource.Scene()), Output = ColorEncoding.Linear(gamut),
            })
-           select held.Shown(film, held.Wear.Choose(static wear => wear.InGate()), Print.IfNone(Camera), extent, origin);
+           select held.Shown(film, held.Wear.Choose(static wear => wear.InGate()), Print.IfNone(Camera), extent, origin, stream);
 
     public Fin<FilmProcess> Admitted()
         => from process in FilmLimits.Admitted(this)
@@ -145,6 +145,8 @@ public sealed record FilmFrame(
     [Description("Number of the frame on the strip")][Range(0, int.MaxValue)] public int Index { get; init; }
     public int Seed { get; init; }
 
+    internal HashSeed Seeded(uint stream) => new(Seed, 0u, stream);
+
     internal Seq<FilmWear> Wear => CameraWear.ToSeq() + PrintWear.ToSeq();
 
     public FilmFrame At(NodaTime.Duration time) => this with { Index = int.CreateSaturating(Index + double.Floor(double.Max(time.TotalSeconds, 0d) * Rate)) };
@@ -158,13 +160,13 @@ public sealed record FilmFrame(
            from gate in Gate.Traverse(static held => FilmLimits.Admitted(held)).As()
            select frame;
 
-    internal Picture Shown(Picture picture, Seq<FilmWear> wear, FilmStock stock, PixelExtent extent, Point origin) {
+    internal Picture Shown(Picture picture, Seq<FilmWear> wear, FilmStock stock, PixelExtent extent, Point origin, uint stream) {
         return Marked(
-            Gate.Fold(Marked(picture, static held => held.OnStrip()), (held, gate) => new Picture.Filtered(held, new ImageFilter.FilmGate(gate, this, extent) { Origin = origin })),
+            Gate.Fold(Marked(picture, static held => held.OnStrip()), (held, gate) => new Picture.Filtered(held, new ImageFilter.FilmGate(gate, this, extent, Seeded(stream)) { Origin = origin })),
             static held => held.InGate());
 
         Picture Marked(Picture under, Func<FilmWear, Option<FilmWear>> chosen)
-            => wear.Choose(chosen).Fold(under, (held, marks) => new Picture.Positional(held, new PositionalOperation.PictureDamage(stock, marks, this, extent) { Origin = origin }));
+            => wear.Choose(chosen).Fold(under, (held, marks) => new Picture.Positional(held, new PositionalOperation.PictureDamage(stock, marks, this, extent, Seeded(stream)) { Origin = origin }));
     }
 }
 

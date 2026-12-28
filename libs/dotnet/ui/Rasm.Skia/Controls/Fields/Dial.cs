@@ -18,7 +18,7 @@ public sealed record Dial<T>(Bound<T> Value) : View.Component where T : notnull 
     public bool Snaps { get; init; }
 
     public override View Drawn(Context context)
-        => Numbers<T>.Derived.Match(
+        => Numbers.Of<T>().Match(
             Some: numbers => Turned(new(numbers, Value, Value.Formatted(context.Format), Fine, Neutral)),
             None: () => new Readout<T>(Value).Drawn(context));
 

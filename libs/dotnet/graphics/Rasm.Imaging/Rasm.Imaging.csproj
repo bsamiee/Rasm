@@ -24,7 +24,11 @@
         <PackageReference Include="NodaTime.Serialization.SystemTextJson" />
         <PackageReference Include="PolyType" />
         <PackageReference Include="Sep" />
+        <PackageReference Include="ShimSkiaSharp" />
         <PackageReference Include="SixLabors.ImageSharp" />
+        <PackageReference Include="Svg.Custom" />
+        <PackageReference Include="Svg.Model" />
+        <PackageReference Include="Svg.SceneGraph" />
         <PackageReference Include="System.IO.Hashing" />
         <PackageReference Include="System.Numerics.Tensors" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
@@ -39,6 +43,7 @@
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
+        <ProjectReference Include="../../geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
@@ -50,6 +55,7 @@
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'ReliefTypes'))" Layout="true" Namespace="$(RootNamespace).Relief" Using="$(RootNamespace).Shading" Presets="false" />
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'ProceduralTypes'))" Layout="true" Namespace="$(RootNamespace).Procedural" Using="$(RootNamespace).Shading" />
         <BindingHeader Include="@(ImageRecord->WithMetadataValue('MethodClassName', 'MediaTypes'))" Layout="true" Namespace="$(RootNamespace).Media" Using="$(RootNamespace).Shading" />
+        <BindingHeader Include="$(NativeSources)imaging/analysis/appearance.h" MethodClassName="AnalysisTypes" Layout="true" Bodies="true" Namespace="$(RootNamespace).Analysis" />
         <BindingHeader Include="$(NativeSources)effects/environment/clouds.h;$(NativeSources)effects/environment/sky.h;$(NativeSources)effects/environment/volumes.h" MethodClassName="AtmosphereTypes" Layout="true" Namespace="$(RootNamespace).Effects.Atmosphere" Using="$(RootNamespace).Shading" />
     </ItemGroup>
 

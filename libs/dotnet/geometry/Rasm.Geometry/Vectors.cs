@@ -4,7 +4,7 @@ namespace Rasm.Geometry;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class Vectors {
+public static class Vectors {
     internal static double Determinant2(double a, double b, double c, double d) {
         double forward = a * b;
         double reverse = c * d;
@@ -27,12 +27,16 @@ internal static class Vectors {
             });
 
     extension(Complex value) {
-        internal double Cross(Complex other) => Determinant2(value.Real, other.Imaginary, value.Imaginary, other.Real);
+        public double Cross(Complex other) => Determinant2(value.Real, other.Imaginary, value.Imaginary, other.Real);
 
-        internal double Dot(Complex other) => Determinant2(value.Real, other.Real, -value.Imaginary, other.Imaginary);
+        public double Dot(Complex other) => Determinant2(value.Real, other.Real, -value.Imaginary, other.Imaginary);
+
+        public Vector3D<double> Raised => new(value.Real, value.Imaginary, 0d);
     }
 
     extension(Vector3D<double> vector) {
+        public Complex Planar => new(vector.X, vector.Y);
+
         internal bool IsFinite => double.IsFinite(vector.X) && double.IsFinite(vector.Y) && double.IsFinite(vector.Z);
 
         internal bool IsNonZero => vector.X is not 0d || vector.Y is not 0d || vector.Z is not 0d;
@@ -46,8 +50,6 @@ internal static class Vectors {
         internal Vector3D<double> Unit => (vector / vector.Extent).Normalize();
 
         internal Vector3D<double> Direction => vector.Norm is > 0d and < double.PositiveInfinity and var length ? vector / length : default;
-
-        internal Complex Planar => new(vector.X, vector.Y);
 
         internal Vector3D<double> CrossExact(Vector3D<double> other)
             => new(

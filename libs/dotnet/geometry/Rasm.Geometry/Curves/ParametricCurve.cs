@@ -417,15 +417,13 @@ public closed record ParametricCurve {
                     Swept(center, x, y, angle, 1, static at => (double.Sinh(at), double.Cosh(at)))));
 
         public static Fin<Spline> Arcs(ArcChain chain)
-            => Quadratic(0d, Raised(chain.Start), chain.Arcs.Zip(0d.Cons(chain.Stations).Zip(chain.Stations)).Bind(static row => {
+            => Quadratic(0d, chain.Start.Raised, chain.Arcs.Zip(0d.Cons(chain.Stations).Zip(chain.Stations)).Bind(static row => {
                 (CircularArc arc, (double from, double to)) = row;
                 Complex radial = arc.Start - arc.Center;
                 double sweep = double.Abs(arc.Sweep);
-                return Swept(Raised(arc.Center), Raised(radial), Raised(Complex.ImaginaryOne * double.Sign(arc.Sweep) * radial), ParameterSpan.Of(0d, sweep), Quarters(sweep), double.SinCos)
+                return Swept(arc.Center.Raised, radial.Raised, (Complex.ImaginaryOne * double.Sign(arc.Sweep) * radial).Raised, ParameterSpan.Of(0d, sweep), Quarters(sweep), double.SinCos)
                     .Map(piece => (double.Lerp(from, to, piece.At / sweep), piece.Apex, piece.End));
             }).Strict());
-
-        private static Vector3D<double> Raised(Complex point) => new(point.Real, point.Imaginary, 0d);
 
         private static int Quarters(double sweep) => int.Max(1, int.CreateSaturating(double.Ceiling(sweep / (double.Pi / 2d) - Beside)));
 
@@ -688,12 +686,13 @@ public closed record ParametricCurve {
 
         Option<(CurvePoint First, CurvePoint Second)> Met((CurvePoint Start, CurvePoint End) near, (CurvePoint Start, CurvePoint End) far) {
             (CurvePoint at, CurvePoint to) = (Evaluate(double.Lerp(near.Start.Parameter, near.End.Parameter, 0.5d)), other.Evaluate(double.Lerp(far.Start.Parameter, far.End.Parameter, 0.5d)));
+            (double Near, double Far) stride = (near.End.Parameter - near.Start.Parameter, far.End.Parameter - far.Start.Parameter);
             for (int step = 0; step < 24; step++) {
                 Vector3D<double> gap = at.Position - to.Position;
                 (double a, double b, double c) = (at.Velocity.Dot(at.Velocity), at.Velocity.Dot(to.Velocity), to.Velocity.Dot(to.Velocity));
                 (double d, double e, double determinant) = (at.Velocity.Dot(gap), to.Velocity.Dot(gap), a * c - b * b);
                 (double along, double across) = determinant > 0d ? ((b * e - c * d) / determinant, (a * e - b * d) / determinant) : (0d, 0d);
-                (double next, double facing) = (double.Clamp(at.Parameter + along, near.Start.Parameter, near.End.Parameter), double.Clamp(to.Parameter + across, far.Start.Parameter, far.End.Parameter));
+                (double next, double facing) = (Domain.Clamp(at.Parameter + double.Clamp(along, -stride.Near, stride.Near)), other.Domain.Clamp(to.Parameter + double.Clamp(across, -stride.Far, stride.Far)));
                 if (next == at.Parameter && facing == to.Parameter)
                     break;
                 (at, to) = (Evaluate(next), other.Evaluate(facing));

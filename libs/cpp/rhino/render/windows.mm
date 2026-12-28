@@ -243,6 +243,12 @@ auto transfer_channel(const rhino_channel_source& from, const rhino_pixels& bloc
 
 }
 
+auto read_channel(IRhRdkRenderWindow& window, const ON_UUID& channel, const rhino_pixels& block) -> std::expected<void, values::Rhino_error> {
+    return values::elements_of(static_cast<std::uint8_t*>(block.data), block.length).and_then([&](std::span<std::uint8_t> pixels) {
+        return use_channel(window, channel, [&](const IRhRdkRenderWindow::IChannelEx& held) { return transfer_pixels(held, block, pixels); });
+    });
+}
+
 extern "C" rhino_status rhino_channel_read(const rhino_channel_source* source, const rhino_pixels* pixels) noexcept {
     return values::boundary(transfer_channel<const IRhRdkRenderWindow::IChannelEx>, values::borrowed(source), values::borrowed(pixels));
 }

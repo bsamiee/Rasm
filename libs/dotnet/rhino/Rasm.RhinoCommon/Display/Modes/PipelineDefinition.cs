@@ -8,115 +8,84 @@ namespace Rasm.RhinoCommon.Display.Modes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum<uint>]
-public sealed partial class PipelineStage {
-    public static readonly PipelineStage FrameBuffer = new((uint)rhino_pipeline_stage_flags.frame_buffer);
-    public static readonly PipelineStage BoundingBox = new((uint)rhino_pipeline_stage_flags.bounding_box);
-    public static readonly PipelineStage ClippingPlanes = new((uint)rhino_pipeline_stage_flags.clipping_planes);
-    public static readonly PipelineStage Frustum = new((uint)rhino_pipeline_stage_flags.frustum);
-    public static readonly PipelineStage Lighting = new((uint)rhino_pipeline_stage_flags.lighting);
-    public static readonly PipelineStage Background = new((uint)rhino_pipeline_stage_flags.background);
-    public static readonly PipelineStage Middleground = new((uint)rhino_pipeline_stage_flags.middleground);
-    public static readonly PipelineStage Foreground = new((uint)rhino_pipeline_stage_flags.foreground);
-    public static readonly PipelineStage Overlays = new((uint)rhino_pipeline_stage_flags.overlays);
-    public static readonly PipelineStage PostProcess = new((uint)rhino_pipeline_stage_flags.post_process);
-    public static readonly PipelineStage Show = new((uint)rhino_pipeline_stage_flags.show);
-}
-
-public enum StageAction {
-    Observe,
-    Replace,
-}
-
 public readonly ref struct StageContext {
-    public DisplayPipeline Pipeline { get; }
-    public PipelineStage Stage { get; }
-    public Option<BoundingBox> Bounds { get; }
+    private readonly Span<BoundingBox> _bounds;
 
-    internal StageContext(DisplayPipeline pipeline, PipelineStage stage, Option<BoundingBox> bounds)
-        => (Pipeline, Stage, Bounds) = (pipeline, stage, bounds);
+    internal unsafe StageContext(DisplayPipeline pipeline, nint bounds) {
+        Pipeline = pipeline;
+        _bounds = new Span<BoundingBox>((void*)bounds, bounds is 0 ? 0 : 1);
+    }
+
+    public DisplayPipeline Pipeline { get; }
+    public Option<BoundingBox> Bounds => _bounds.IsEmpty ? None : Some(_bounds[0]);
+
+    public Fin<Unit> SetBounds(BoundingBox box)
+        => (_bounds.IsEmpty, box.IsValid) switch {
+            (true, _) => Fault.Of(RhinoReason.Unsupported, nameof(SetBounds)),
+            (_, false) => Fault.Of(RhinoReason.Invalid, box),
+            _ => ignore(_bounds[0] = box),
+        };
+}
+
+public sealed record PipelineStage(params Seq<Func<StageContext, Fin<Unit>>> Handlers) {
+    public bool Replaces { get; init; }
+
+    internal Fin<rhino_status> Run(DisplayPipeline pipeline, nint bounds)
+        => Handlers.TraverseM(handle => handle(new StageContext(pipeline, bounds))).As().Map(static _ => rhino_status.done);
 }
 
 public sealed record PipelineDefinition(Guid Id, string Name) {
-    private sealed record StageHooks(Option<Func<StageContext, Fin<Option<BoundingBox>>>> Replacement, Seq<Func<StageContext, Fin<Option<BoundingBox>>>> Observers);
+    private static readonly PipelineStage s_plain = new();
 
-    private HashMap<PipelineStage, StageHooks> Stages { get; init; }
+    private static readonly Seq<(rhino_pipeline_stage_flags Flag, Func<PipelineDefinition, PipelineStage> Of)> s_stages = [
+        (rhino_pipeline_stage_flags.frame_buffer, static held => held.InitFrameBuffer),
+        (rhino_pipeline_stage_flags.bounding_box, static held => held.CalculateBoundingBox),
+        (rhino_pipeline_stage_flags.clipping_planes, static held => held.CalculateClippingPlanes),
+        (rhino_pipeline_stage_flags.frustum, static held => held.SetupFrustum),
+        (rhino_pipeline_stage_flags.lighting, static held => held.SetupLighting),
+        (rhino_pipeline_stage_flags.background, static held => held.DrawBackground),
+        (rhino_pipeline_stage_flags.middleground, static held => held.DrawMiddleground),
+        (rhino_pipeline_stage_flags.foreground, static held => held.DrawForeground),
+        (rhino_pipeline_stage_flags.overlays, static held => held.DrawOverlay),
+        (rhino_pipeline_stage_flags.post_process, static held => held.PostProcessFrameBuffer),
+        (rhino_pipeline_stage_flags.show, static held => held.ShowFrameBuffer),
+    ];
+
     public bool Wireframe { get; init; } = true;
     public bool Shaded { get; init; } = true;
-
-    public PipelineDefinition Observe(PipelineStage stage, Func<StageContext, Fin<Unit>> observe)
-        => With(stage, StageAction.Observe, context => observe(context).Map(static _ => Option<BoundingBox>.None));
-
-    public PipelineDefinition Replace(PipelineStage stage, Func<StageContext, Fin<Unit>> draw)
-        => With(stage, StageAction.Replace, context => draw(context).Map(static _ => Option<BoundingBox>.None));
-
-    public PipelineDefinition Bounds(Func<StageContext, Fin<BoundingBox>> bounds, StageAction action = StageAction.Observe)
-        => With(PipelineStage.BoundingBox, action, context => bounds(context).Map(Some));
-
-    public PipelineDefinition Reset(PipelineStage stage, Option<StageAction> action = default)
-        => this with {
-            Stages = (from existing in Stages.Find(stage)
-                      from phase in action
-                      select phase switch {
-                          StageAction.Observe => existing with { Observers = [] },
-                          StageAction.Replace => existing with { Replacement = None },
-                      })
-                .Filter(static held => held.Replacement.IsSome || !held.Observers.IsEmpty)
-                .Match(Some: held => Stages.AddOrUpdate(stage, held), None: () => Stages.Remove(stage)),
-        };
-
-    private PipelineDefinition With(PipelineStage stage, StageAction action, Func<StageContext, Fin<Option<BoundingBox>>> run) {
-        StageHooks held = Stages.Find(stage).IfNone(new StageHooks(None, []));
-        return this with {
-            Stages = Stages.AddOrUpdate(stage, action switch {
-                StageAction.Observe => held with { Observers = held.Observers.Add(run) },
-                StageAction.Replace => held with { Replacement = Some(run) },
-            }),
-        };
-    }
+    public PipelineStage InitFrameBuffer { get; init; } = s_plain;
+    public PipelineStage CalculateBoundingBox { get; init; } = s_plain;
+    public PipelineStage CalculateClippingPlanes { get; init; } = s_plain;
+    public PipelineStage SetupFrustum { get; init; } = s_plain;
+    public PipelineStage SetupLighting { get; init; } = s_plain;
+    public PipelineStage DrawBackground { get; init; } = s_plain;
+    public PipelineStage DrawMiddleground { get; init; } = s_plain;
+    public PipelineStage DrawForeground { get; init; } = s_plain;
+    public PipelineStage DrawOverlay { get; init; } = s_plain;
+    public PipelineStage PostProcessFrameBuffer { get; init; } = s_plain;
+    public PipelineStage ShowFrameBuffer { get; init; } = s_plain;
 
     public unsafe IO<Unit> Register()
         => Native.Register(this, this, (session, context, handle) => Native.Sent(Name, name => {
-            (rhino_pipeline_stage_flags observed, rhino_pipeline_stage_flags replaced) = Stages.AsIterable().Fold(
-                (Observed: rhino_pipeline_stage_flags.none, Replaced: rhino_pipeline_stage_flags.none),
-                (flags, entry) => entry.Value.Replacement.IsSome
-                    ? (flags.Observed, flags.Replaced | (rhino_pipeline_stage_flags)entry.Key.Key)
-                    : (flags.Observed | (rhino_pipeline_stage_flags)entry.Key.Key, flags.Replaced));
             rhino_pipeline pipeline = new() {
                 id = Id,
                 name = name,
-                replaced = replaced,
-                observed = observed,
+                replaced = Flagged(static stage => stage.Replaces),
+                observed = Flagged(static stage => !stage.Replaces && !stage.Handlers.IsEmpty),
                 wireframe = Wireframe,
                 shaded = Shaded,
             };
             return HostNative.rhino_pipeline_register(session, &pipeline, new() { on = &On, released = &Native.Released, context = context }, handle);
         })).Map(unit);
 
+    private rhino_pipeline_stage_flags Flagged(Func<PipelineStage, bool> chosen)
+        => s_stages.Filter(row => chosen(row.Of(this))).Fold(rhino_pipeline_stage_flags.none, static (flags, row) => flags | row.Flag);
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe rhino_status On(void* context, rhino_pipeline_stage* stage) {
-        (nint pipeline, nint bounds, uint bit) = ((nint)stage->pipeline, (nint)stage->bounds, (uint)stage->stage);
-        return Native.Dispatch<PipelineDefinition>(context, definition =>
-            PipelineStage.TryGet(bit, out PipelineStage? found)
-                ? definition.Stages.Find(found).ToFin(Fault.Of(RhinoReason.Missing, (definition.Id, Stage: found)))
-                    .Bind(hooks => Draw(Native.Pipeline(pipeline), found, bounds, hooks))
-                : Fault.Of(RhinoReason.Mismatched, bit));
-    }
-
-    private static unsafe Fin<rhino_status> Draw(DisplayPipeline pipeline, PipelineStage stage, nint bounds, StageHooks hooks) {
-        Option<BoundingBox> initial = bounds == 0 ? None : Some(*(BoundingBox*)bounds);
-        Fin<Option<BoundingBox>> replaced = hooks.Replacement.Match(
-            Some: replace => Run(replace, None),
-            None: static () => Option<BoundingBox>.None);
-        return hooks.Observers.Fold(replaced, (held, observe) => held.Bind(change => Run(observe, change)))
-            .Map(change => {
-                change.Iter(box => *(BoundingBox*)bounds = box);
-                return rhino_status.done;
-            });
-
-        Fin<Option<BoundingBox>> Run(Func<StageContext, Fin<Option<BoundingBox>>> hook, Option<BoundingBox> prior)
-            => hook(new StageContext(pipeline, stage, prior || initial)).Bind(answer => answer.Match(
-                Some: box => Fault.Unless(box.IsValid, RhinoReason.Invalid, box).Map(_ => Some(box)),
-                None: () => prior));
+        (nint pipeline, nint bounds, rhino_pipeline_stage_flags flag) = ((nint)stage->pipeline, (nint)stage->bounds, stage->stage);
+        return Native.Dispatch<PipelineDefinition>(context, definition => s_stages.Find(row => row.Flag == flag)
+            .ToFin(Fault.Of(RhinoReason.Mismatched, (definition.Id, flag)))
+            .Bind(row => row.Of(definition).Run(Native.Pipeline(pipeline), bounds)));
     }
 }

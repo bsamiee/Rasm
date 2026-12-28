@@ -155,14 +155,14 @@ internal static class QueueSession {
     private static Item<QueuedRender> SessionRow(Workspace workspace, QueuedRender entry, Option<DeliverySize> bytes = default,
         Option<(Option<Instant> Start, Option<Instant> Finish)> due = default) {
         RunReading run = workspace.Run;
-        Option<TakeProgress> take = run.TakeOf(entry.Id);
+        Option<JobProgress> take = run.TakeOf(entry.Id);
         bool morning = workspace.MorningWall;
         bool available = morning && IsPrint(workspace, entry);
         int frames = take.Map(static progress => progress.Frames.Count).IfNone(0);
         bool active = run.Rendering == Some(entry.Id);
         bool retrying = run.Retrying.Exists(ids => ids.Contains(entry.Id));
         bool deferred = run.Running && !active && frames < entry.Frames && run.Skipped(entry.Id).IsNone
-            && run.Work.Bind(static work => work.Data.Failure).IfNone(run.Settings.Failure) is TakeFailure.Last
+            && run.Work.Bind(static work => work.Data.Failure).IfNone(run.Settings.Failure) is JobFailure.Last
             && take.Exists(static progress => progress.PriorFailure.IsSome);
         Fin<EffectChain> grade = run.Grade(entry, workspace.Looks, workspace.Stack);
         Option<string> failure = run.Skipped(entry.Id)
@@ -285,7 +285,7 @@ internal static class QueueSession {
     private static Option<int> SelectedMoment(Workspace workspace, QueuedRender entry)
         => workspace.View.Entry.Filter(id => id == entry.Id).Map(_ => workspace.View.Moment);
 
-    internal static ItemPicture.Live RunPicture(Workspace workspace, QueuedRender entry, Option<TakeProgress> take, Fin<EffectChain> grade) {
+    internal static ItemPicture.Live RunPicture(Workspace workspace, QueuedRender entry, Option<JobProgress> take, Fin<EffectChain> grade) {
         Option<KeptGeneration> print = SelectedMoment(workspace, entry).Bind(at => workspace.Run.Generation(entry.Id, at)) || workspace.Run.AvailablePrints.Find(entry.Id);
         bool live = workspace.Run.Rendering == Some(entry.Id) && workspace.Picture.Frame.IsSome && workspace.Picture.Active.Exists(render => render.Id == workspace.Picture.SourceId);
         Workspace proof = workspace with { View = workspace.View with { Entry = Some(entry.Id), Moment = print.Map(static kept => kept.Moment.To()).IfNone(0), Preview = None } };

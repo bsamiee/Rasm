@@ -102,24 +102,24 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
         => opening.Match(Some: IO.pure, None: () => Camera(doc)).Bind(camera => Track(doc, series, camera))
             .Map(track => track.Map(OutputCamera));
 
-    internal IO<Seq<RenderMoment>> Moments(RhinoDoc doc, Option<CameraView> opening = default)
+    internal IO<Seq<JobFrame>> Moments(RhinoDoc doc, Option<CameraView> opening = default)
         => Series.Match(
             Some: series => series.Moves
-                ? SizedTrack(doc, series, opening).Bind(track => IO.lift(RenderMoment.Of(track, series.Rate)))
-                : RenderMoment.Of(doc, series.Sequence, series.Rate),
-            None: static () => IO.pure(Seq<RenderMoment>()));
+                ? SizedTrack(doc, series, opening).Bind(track => IO.lift(JobFrame.Of(track, series.Rate)))
+                : JobFrame.Of(doc, series.Sequence, series.Rate),
+            None: static () => IO.pure(Seq<JobFrame>()));
 
-    internal IO<(RenderMoment Moment, Option<CameraView> Previous)> PreviewMoment(RhinoDoc doc, int index, Option<CameraView> opening)
+    internal IO<(JobFrame Moment, Option<CameraView> Previous)> PreviewMoment(RhinoDoc doc, int index, Option<CameraView> opening)
         => Series.Match(
             Some: series => series.Moves ?
                 from track in SizedTrack(doc, series, opening)
-                from moment in IO.lift(RenderMoment.At(track, index, series.Rate))
+                from moment in IO.lift(JobFrame.At(track, index, series.Rate))
                 from previous in index is 0 ? IO.pure(moment.Camera) : IO.lift(track.Frame(index - 1)).Map(Some)
                 select (moment, previous)
-                : from moments in RenderMoment.Of(doc, series.Sequence, series.Rate)
+                : from moments in JobFrame.Of(doc, series.Sequence, series.Rate)
                   from selected in IO.lift(moments.At(index).ToFin(Fault.Of(RhinoReason.OutOfRange, index)))
                   select (selected, Option<CameraView>.None),
-            None: () => IO.pure((new RenderMoment(None, None), Option<CameraView>.None)));
+            None: () => IO.pure((new JobFrame(None, None), Option<CameraView>.None)));
 
     internal IO<RenderJob> JobFor(RhinoDoc doc)
         => from source in Source(doc)

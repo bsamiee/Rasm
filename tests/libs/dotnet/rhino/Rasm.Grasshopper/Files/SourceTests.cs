@@ -88,7 +88,7 @@ public sealed class SourceTests(Fixtures fixtures) {
             from ids in IO.lift(static () => (Solver: Guid.NewGuid(), Canvas: Guid.NewGuid()))
             let solver = new PluginRequirement(ids.Solver, nameof(PluginServer), new Version(1, 0), core: true, [Guid.NewGuid()])
             let canvas = new PluginRequirement(ids.Canvas, nameof(Document), new Version(2, 1), core: true, [Guid.NewGuid()])
-            from failed in PluginRestore.Restore(new PluginRequirements([solver, canvas]), Installation.Fleeting).Try().Run().As()
+            from failed in new PluginRequirements([solver, canvas]).Restore(fleeting: true).Try().Run().As()
             from observed in IO.lift(() => {
                 Seq<Fault<RhinoReason>> damaged = Assert.IsType<ManyErrors>(failed.RequireFailure()).Errors.Map(static error => Assert.IsType<Fault<RhinoReason>>(error));
                 Assert.All(damaged, static fault => Assert.Equal(Some(RhinoReason.Unavailable), fault.Reason));
@@ -107,17 +107,17 @@ public sealed class SourceTests(Fixtures fixtures) {
         FilePath copy = FilePath.From(await fixtures.PathAsync("revision.ghz")).ThrowIfFail();
         double[] differences = await RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([11d]), Garden.TreeFromList([7d]))
-            from saved in new GrasshopperTarget.File(original).Write(graph.Document, FileContents.Objects)
+            from saved in graph.Document.Save(original, new Saving { Contents = FileContents.Objects })
             from edited in graph.Document.Edit(("Change", "Stock"),
                 DocumentEdit.SetData(graph.Component.Parameters.Input(0), Garden.TreeFromList([23d])))
-            from copied in new GrasshopperTarget.Copy(copy).Write(graph.Document, FileContents.Objects)
-            from borrowed in new GrasshopperSource.OnDisk(original).Open(new Opening { Blocking = [graph.Document] }).Bracket()
+            from copied in graph.Document.SaveCopy(copy, new Saving { Contents = FileContents.Objects })
+            from borrowed in Document.Open(original, new Opening { Blocking = [graph.Document] }).Bracket()
             from associated in IO.lift(() => {
                 Assert.Same(graph.Document, borrowed);
                 Assert.Equal(original.To(), borrowed.File.Path);
                 Assert.NotEqual(DocumentState.Closed, borrowed.State);
             })
-            from older in new GrasshopperSource.OnDisk(original).Open(new Opening())
+            from older in Document.Open(original)
             from newer in use(() => {
                 DocumentIO reader = new(document: null, trackFiles: false, reportErrors: false, retainRoot: false, resolvePlugins: false);
                 Assert.True(reader.Open(copy.To()));
@@ -149,7 +149,7 @@ public sealed class SourceTests(Fixtures fixtures) {
                 Assert.True(writer.SaveCopy(autosave, FileContents.Objects));
                 return new SessionEntry(original, wasModified: true, autosave, File.GetLastWriteTimeUtc(original).AddSeconds(-advance));
             }).OnMainThread
-            from recovered in new GrasshopperSource.Recovered(entry).Open(new Opening())
+            from recovered in Document.Open(entry)
             let state = recovered.Modified
             from report in DocumentSolutions.Solve(recovered, SolutionMode.Headless)
             select (Assert.Single(Definition.Output<double>(Assert.IsType<Component>(recovered.Objects.FindComponent(graph.Component.InstanceId), exactMatch: false)).AllItems),
@@ -163,7 +163,7 @@ public sealed class SourceTests(Fixtures fixtures) {
         await RhinoHost.RunAsync((
             from current in GrasshopperHost.Inert
             let bag = new DocumentBag(current)
-            from failed in new GrasshopperSource.OnDisk(path).Open(new Opening { Bag = Some(bag) }).Try().Run().As()
+            from failed in Document.Open(path, new Opening { Bag = Some(bag) }).Try().Run().As()
             from observed in IO.lift(() => {
                 Assert.Equal(path.To(), Expect.FailedReason(failed, RhinoReason.Missing).Subject);
                 Assert.Same(current, bag.Current);
@@ -179,21 +179,20 @@ public sealed class SourceTests(Fixtures fixtures) {
         => RhinoHost.RunAsync((
             from parent in GrasshopperHost.Inert
             let bag = new DocumentBag(parent)
-            from child in new GrasshopperSource.Empty().Open(new Opening { Bag = Some(bag), Parent = Some(parent) })
+            from child in Document.Open(IO.lift(Document.NewInactiveDocument), new Opening { Bag = Some(bag), Parent = Some(parent) })
             from released in Scopes.Released(child.Close)
             let decisions = Atom(Seq<bool>())
             from handlers in IO.lift(() => {
                 Assert.True(bag.RegisterAcceptHandler(child, _ => decisions.Swap(rows => rows.Add(true))));
                 Assert.True(bag.RegisterRejectHandler(child, _ => decisions.Swap(rows => rows.Add(false))));
             })
-            let target = accept ? (GrasshopperTarget)new GrasshopperTarget.Parent(bag) : new GrasshopperTarget.Discard(bag)
-            from failed in target.Write(parent, FileContents.All).Try().Run().As()
+            from failed in bag.Return(parent, accept).Try().Run().As()
             from untouched in IO.lift(() => {
                 Assert.Equal(parent.Identity, Expect.FailedReason(failed, RhinoReason.Missing).Subject);
                 Assert.Same(child, bag.Current);
                 Assert.Empty(decisions.Value);
             })
-            from returned in target.Write(child, FileContents.All)
+            from returned in bag.Return(child, accept)
             from observed in IO.lift(() => {
                 Assert.Same(parent, bag.Current);
                 Assert.Equal(accept, Assert.Single(decisions.Value));
@@ -217,9 +216,9 @@ public sealed class SourceTests(Fixtures fixtures) {
             from first in use(() => new MemoryStream(content, writable: false))
             from second in use(() => new MemoryStream(content, writable: false))
             from left in document.Edit(("Merge", "Left"),
-                DocumentEdit.Merge(new GrasshopperSource.Content(first), new PointF(-300, 20)))
+                DocumentEdit.Merge(first, new PointF(-300, 20)))
             from right in document.Edit(("Merge", "Right"),
-                DocumentEdit.Merge(new GrasshopperSource.Content(second), new PointF(300, 20)))
+                DocumentEdit.Merge(second, new PointF(300, 20)))
             from observed in IO.lift(() => {
                 Assert.Equal(4, document.Objects.Count);
                 Seq<WireEnds> wires = Seq(left, right).Map(copy => {

@@ -29,12 +29,18 @@ public sealed partial class ControlNet {
         => Sized(axes.Map(static axis => (long)axis.Count), controls)
             .Map(_ => new ControlNet(axes.Strict(), controls.Strict()));
 
+    public static Fin<ControlNet> Of(Seq<KnotVector> axes, Seq<Vector3D<double>> points, Seq<double> weights = default)
+        => Weighted(points, weights).Bind(controls => Validated(axes, controls));
+
     public static Fin<ControlNet> Bezier(Seq<int> degrees, Seq<Vector3D<double>> points, Seq<double> weights = default)
-        => from weighted in Fault.Unless(weights.IsEmpty || weights.Count == points.Count, GeometryReason.Count, (points.Count, weights.Count))
-           let controls = points.Map((point, index) => Homogeneous(point, weights.IsEmpty ? 1d : weights[index])).Strict()
+        => from controls in Weighted(points, weights)
            from sized in Sized(degrees.Map(static degree => degree + 1L), controls)
            from axes in degrees.Traverse(static degree => KnotVector.Clamped(degree, [0d, 1d])).As()
            select new ControlNet(axes.Strict(), controls);
+
+    private static Fin<Seq<Vector256<double>>> Weighted(Seq<Vector3D<double>> points, Seq<double> weights)
+        => Fault.Unless(weights.IsEmpty || weights.Count == points.Count, GeometryReason.Count, (points.Count, weights.Count))
+            .Map(_ => points.Map((point, index) => Homogeneous(point, weights.IsEmpty ? 1d : weights[index])).Strict());
 
     public static Fin<ControlNet> Power(Seq<(int Degree, ParameterSpan Span)> axes, Seq<Vector256<double>> coefficients)
         => from sized in Sized(axes.Map(static axis => axis.Degree + 1L), coefficients)

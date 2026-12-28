@@ -7,6 +7,7 @@ using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
 
 namespace Rasm.Imaging.Effects;
@@ -168,6 +169,8 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 }
 
 public sealed record CoverageLayer(CoverageSource Source) {
+    private static readonly uint s_stream = HashSeed.Named("mask");
+
     [Description("How this layer joins the layers above it")] public MaskOperation Operation { get; init; } = MaskOperation.Multiply;
     public bool Inverted { get; init; }
     [Description("Curve the coverage passes through")] public ToneCurve Response { get; init; } = ToneCurve.Identity;
@@ -175,7 +178,7 @@ public sealed record CoverageLayer(CoverageSource Source) {
     public static implicit operator CoverageLayer(CoverageSource source) => new(source);
 
     internal Fin<Option<Mask>> Mask(Picture input, EffectContext context)
-        => from found in Source.Plane(input, context)
+        => from found in Source.Plane(input, context with { Stream = s_stream })
            from shaped in found.Traverse(plane => Response == ToneCurve.Identity ? plane : Curve.Map(Picture (curve) => new Picture.Point(plane, curve))).As()
            select shaped.Map(plane => new Mask(Operation, new MaskKey.Lightness(context.Working), Some(plane), Inverted));
 

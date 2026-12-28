@@ -141,7 +141,7 @@ public sealed class ThemeTests {
                 TextFace.Empty, 12f, 20f, 0.25f, default, new QuantityFormat(CultureInfo.InvariantCulture), shaping);
             HostAppearance normal = CanvasAppearance.Of(platform, Skin.DefaultDim, ShadeState.Normal);
             HostAppearance disabled = CanvasAppearance.Of(platform, Skin.DefaultDim, new ShadeState(Disabled: true));
-            Assert.True(disabled.Palette.Ground.RelativeLuminance > normal.Palette.Ground.RelativeLuminance);
+            Assert.True(disabled.ColorScheme.Ground.RelativeLuminance > normal.ColorScheme.Ground.RelativeLuminance);
         }).OnMainThread);
 
     // --- [ICONS]

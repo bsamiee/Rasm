@@ -91,7 +91,7 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
         return view with {
             Steps = [
                 .. view.Steps, DisplayDevice.Rec1886.Encoding.Transfer.Decode, AgXGreyscale,
-                new ColorTransform.Exponent(ExponentStyle.BasicRev, new Vector3(2.5f), Vector3.Zero), new ColorTransform.ChannelCurve(key),
+                new ColorTransform.Exponent(ExponentStyle.Basic, new Vector3(2.5f), Inverted: true), new ColorTransform.ChannelCurve(key),
             ],
         };
     }
@@ -112,9 +112,9 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
 
     // --- [CURVES]
 
-    public static ViewTransform PbrNeutral { get; } = Of(ColorEncoding.Linear(Gamut.StandardRgb), new ColorTransform.PbrNeutral());
+    public static ViewTransform PbrNeutral { get; } = Of(ColorEncoding.Linear(Gamut.StandardRgb), new ColorTransform.FixedFunction(FixedFunctionStyle.PbrNeutral));
 
-    public static ViewTransform AcesFitted { get; } = Of(ColorEncoding.Linear(Gamut.StandardRgb), new ColorTransform.AcesFitted());
+    public static ViewTransform AcesFitted { get; } = Of(ColorEncoding.Linear(Gamut.StandardRgb), new ColorTransform.FixedFunction(FixedFunctionStyle.AcesFitted));
 
     public static Fin<ViewTransform> Aces(DisplayDevice device)
         => AcesRendering.Of(device).Map(rendering => new ViewTransform(
@@ -127,10 +127,10 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
            let restored = purity * inset
            from recovery in restored == inset ? rendering : basis.Inset(restored, rotation)
            let linear = ColorEncoding.Linear(basis)
-           select Of(linear, (linear with { Gamut = rendering }).To(linear), new ColorTransform.ToneCurve(shape, preserveHue), linear.To(linear with { Gamut = recovery }));
+           select Of(linear, (linear with { Gamut = rendering }).To(linear), new ColorTransform.ToneCurve(shape, preserveHue, rendering), linear.To(linear with { Gamut = recovery }));
 
     public static ViewTransform Photoreceptor(Gamut working, float intensity, Option<float> contrast, float light, float chromatic)
         => Of(ColorEncoding.Linear(working), new ColorTransform.Photoreceptor(intensity, contrast, light, chromatic, working));
 
-    private static ViewTransform Of(ColorEncoding linear, params ReadOnlySpan<ColorTransform> steps) => new(linear, [new ColorTransform.NegativeDesaturation(), .. steps], Some(linear));
+    private static ViewTransform Of(ColorEncoding linear, params ReadOnlySpan<ColorTransform> steps) => new(linear, [new ColorTransform.FixedFunction(FixedFunctionStyle.NegativeDesaturation), .. steps], Some(linear));
 }

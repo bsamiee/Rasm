@@ -33,7 +33,7 @@ internal static class EffectGallery {
 
     private static Fin<(EffectEdit.Insert Edit, EffectChain Stack)> Trial(EffectChain stack, Effect effect)
         => stack.TryInsert(effect, Enumerable.InfiniteSequence(0, 1)
-            .Select(at => ContentKeys.Of(nameof(EffectEdit.Insert), hash => ContentKeys.Integer(ContentKeys.Id(hash, effect.Kind.Id), at)).Id));
+            .Select(at => ContentKeys.Of(nameof(EffectEdit.Insert), hash => hash.Text(effect.Kind.Key).Integer(at)).Id));
 
     internal static Seq<EffectKind> Available(EffectChain stack)
         => stack.Effects.Exists(static effect => effect is Effect<ImageFormation>)
@@ -97,7 +97,7 @@ internal static class EffectGallery {
                 Terms = [text],
             }]
             : [
-                .. Cards(new Key.Named(nameof(Looks.Look.Stack)), renderLooks, looks, static look => look.Id,
+                .. Cards(new Key.Named(nameof(Looks.Look.Stack)), renderLooks, looks, static look => PanelInterface.KeyOf(look.Id),
                     static (state, look) => state.Picture.Frame.Bind(frame => LookLibrary.ForFrame(look, state.Stack, frame).ToOption())
                         .Map<PicturePreview>(static stack => new PicturePreview.Chain(stack)),
                     (state, look) => ApplyLook(state, look, culture),
@@ -114,7 +114,7 @@ internal static class EffectGallery {
                         }),
                     }),
                 .. families.Bind(group => Cards<EffectKind>(new Key.Named(group.Family.Caption), group.Family.Caption, group.Members,
-                    static kind => kind.Id, static (state, kind) => TrialPreview(state, kind.First),
+                    static kind => new Key.Named(kind.Key), static (state, kind) => TrialPreview(state, kind.First),
                     (state, kind) => Add(state, kind.First),
                     (state, kind) => Face(state, kind, kind.Name, kind.First, present.Find(kind)
                         .Map(count => Wording.Write(culture, "Picture.ExistingEffects", ("count", count)))),
@@ -122,18 +122,18 @@ internal static class EffectGallery {
                         TestStrip.Open(state, new StripSource.Family(group.Family)) >> CloseSearch(state, query)) with {
                         Icon = Overlays.IconFor("Strip"),
                     }])),
-                .. Cards(new Key.Named(nameof(Looks.Look.Single)), Wording.Write(culture, "Picture.EffectPresets"), presets, static look => look.Id,
+                .. Cards(new Key.Named(nameof(Looks.Look.Single)), Wording.Write(culture, "Picture.EffectPresets"), presets, static look => PanelInterface.KeyOf(look.Id),
                     static (state, look) => TrialPreview(state, look.Effect),
                     ApplyPreset,
                     (state, look) => Face(state, look, look.Name, look.Effect, Some(look.Effect.Kind.Name).Filter(name => !string.Equals(name, look.Name, StringComparison.Ordinal)))),
             ];
 
-        Seq<Row<Workspace>> Cards<T>(Key key, string name, Seq<T> rows, Func<T, Guid> identity, Func<Workspace, T, Option<PicturePreview>> preview,
+        Seq<Row<Workspace>> Cards<T>(Key key, string name, Seq<T> rows, Func<T, Key> identity, Func<Workspace, T, Option<PicturePreview>> preview,
             Func<Workspace, T, IO<Unit>> apply, Func<Workspace, T, Item<T>> face, Seq<Command<Workspace>> actions = default) where T : notnull
             => rows.IsEmpty ? [] : [new Group<Workspace>(new Items<Workspace, T>(new(key, name, _ => Some(rows))) {
                 Arrangement = PanelInterface.Gallery,
                 Ordered = false, Removable = false,
-                Identity = Some<Func<T, Key>>(item => PanelInterface.KeyOf(identity(item))),
+                Identity = Some(identity),
                 Hovered = Some<Func<Workspace, Option<T>, IO<Unit>>>((state, item) =>
                     Workspace.Write(state.Document, view => view with { Preview = item.Bind(held => preview(state, held)) })),
                 Activated = Some<Func<Workspace, T, IO<Unit>>>((state, item) => apply(state, item) >> CloseSearch(state, query)),

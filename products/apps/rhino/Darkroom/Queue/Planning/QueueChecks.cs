@@ -133,7 +133,7 @@ internal static class QueueChecks {
     private static IO<Seq<RenderFinding>> Assets(QueuePlan plan, Seq<RenderFinding> findings)
         => findings.IsEmpty || plan.Entries.IsEmpty ? IO.pure(Seq<RenderFinding>()) :
             from objects in Bounds(plan.Checked.Document, findings.Bind(static finding => finding.Objects).Distinct())
-            from views in plan.Entries.MapM(row => Cameras(plan.Checked.Document, row.Entry, row.Take.Moments, row.Take.Job.Camera).Map(cameras => (Row: row, Cameras: cameras)))
+            from views in plan.Entries.MapM(row => Cameras(plan.Checked.Document, row.Entry, row.Take.Frames, row.Take.Job.Camera).Map(cameras => (Row: row, Cameras: cameras)))
             from name in IO.lift(() => plan.Checked.Document.Name).OnMainThread
             select findings.Map(finding => (Finding: finding, Bounds: finding.Objects.Choose(objects.Find).Strict()))
                 .Bind(asset => views.Filter(row => asset.Finding.Job.ForAll(index => index == row.Row.Index) && Visible(row.Cameras, asset.Bounds))
@@ -151,7 +151,7 @@ internal static class QueueChecks {
         => entry.Moments(doc).Bind(moments => Cameras(doc, entry, moments, None))
             | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Seq<CameraView>()));
 
-    private static IO<Seq<CameraView>> Cameras(RhinoDoc doc, QueuedRender entry, Seq<RenderMoment> moments, Option<CameraView> opening)
+    private static IO<Seq<CameraView>> Cameras(RhinoDoc doc, QueuedRender entry, Seq<JobFrame> moments, Option<CameraView> opening)
         => (moments.IsEmpty || moments.Exists(static moment => moment.Camera.IsNone)
                 ? opening.Match(Some: IO.pure, None: () => entry.Camera(doc)).Map(static camera => Seq(camera))
                 : IO.pure(Seq<CameraView>())).Bind(cameras => IO.lift((cameras + moments.Choose(static moment => moment.Camera)).Distinct()

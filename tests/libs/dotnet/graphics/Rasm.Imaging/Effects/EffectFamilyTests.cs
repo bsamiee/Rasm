@@ -172,7 +172,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     [Fact]
     public void AScatterWithRoomForItsFirstLevelStillRefusesAnOversizedLastLevel() {
         Scatter scatter = new(ShortSideLength.Create(0.01f), ShortSideLength.Create(0.005f)) { Levels = 4 };
-        Fin<PointScatter> Placed(float growth) => EffectSamples.Context().Scattered<ParticleField>(new Picture.Frame(), scatter with { Sizes = Distribution.PerLevel(growth, 4) }, NodaTime.Duration.Zero);
+        Fin<PointScatter> Placed(float growth) => EffectSamples.Context().Scattered(new Picture.Frame(), scatter with { Sizes = Distribution.PerLevel(growth, 4) }, NodaTime.Duration.Zero);
 
         Assert.True(Placed(1.5f).IsSucc);
         Assert.Equal((scatter.Size.Value, scatter.Spacing, scatter.Levels, 1f), Expect.FailedReason(Placed(1.6f), ImagingReason.Range).Subject);

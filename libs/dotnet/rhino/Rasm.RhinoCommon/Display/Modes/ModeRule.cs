@@ -13,8 +13,10 @@ namespace Rasm.RhinoCommon.Display.Modes;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record ModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTarget> Viewport, Guid Mode) {
+public sealed record ModeRule(Guid Mode, Func<RhinoObject, bool> Applies) {
     private static readonly DictionaryCodec<HashMap<Guid, Guid>> s_mark = DictionaryCodec.Json<HashMap<Guid, Guid>>(nameof(ModeRule), 1);
+
+    public Option<ViewportTarget> Viewport { get; init; }
 
     // --- [OVERRIDES]
 

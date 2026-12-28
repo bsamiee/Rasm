@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.IO.Hashing;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Rasm.Editing.Values;
@@ -13,9 +14,14 @@ namespace Rasm.Imaging.Procedural;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly record struct HashSeed(int Seed, uint Draw, uint Stream) {
-    public static HashSeed Of<TEffect>(int seed, uint draw = 0u)
-        => new(seed, draw, XxHash32.HashToUInt32(MemoryMarshal.AsBytes<char>(typeof(TEffect).ToString())));
+public readonly record struct HashSeed(
+    int Seed,
+    [property: Description("Number of the draw. Held for a clip it keeps every place, and another number draws them again")] uint Draw,
+    [property: Description("Use the draw serves, apart from every other use of one seed")] uint Stream) {
+    public static uint Named(string stream) => XxHash32.HashToUInt32(Encoding.UTF8.GetBytes(stream));
+
+    [Description("Same seed for something else within one stream. A scatter takes use 1 and its clusters use 2")]
+    public HashSeed Use(uint use, uint draw = 0u) => new(Seed, draw, XxHash32.HashToUInt32(MemoryMarshal.AsBytes([Stream, use])));
 
     public float Swing => 2f * XxHash32.HashToUInt32(MemoryMarshal.AsBytes([this])) / uint.MaxValue - 1f;
 }

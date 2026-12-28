@@ -29,6 +29,16 @@ internal sealed class VersionType : IDefined<TypeDefinition> {
 
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class DataTypesAndMetaTests {
+    private sealed record Sample(Guid Piece, float Weight, long Order, decimal Price);
+
+    private sealed record Crack(double Width);
+
+    private sealed record Fissure(double Width, double Depth);
+
+    private static readonly StoredForm<double> s_first = StoredForm.Of<double>();
+    private static readonly StoredForm<Crack> s_second = s_first.Then(static width => Fin.Succ(new Crack(width)));
+    private static readonly StoredForm<Fissure> s_third = s_second.Then(static crack => Fin.Succ(new Fissure(crack.Width, crack.Width * 10)));
+
     private sealed record Cut([property: System.ComponentModel.DataAnnotations.Display(Name = "Piece.Mark")] string Mark, Option<int> Revision);
 
     // --- [DATA_TYPES]
@@ -67,7 +77,7 @@ public sealed class DataTypesAndMetaTests {
         => RhinoHost.RunAsync(
             from archive in IO.lift(static () => Node.Create("Schedule"))
             let quantities = ImmutableDictionary<string, int>.Empty.Add("Upper", 7).Add("Lower", 7)
-            let form = ShapeArchive.Stored<ImmutableDictionary<string, int>>()
+            let form = StoredForm.Of<ImmutableDictionary<string, int>>()
             from written in IO.lift(form.Write(archive, "Cuts", quantities))
             let reopened = GrasshopperIO.IO.ReadNodeFromByteArray(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null), pathHint: null)
             from restored in IO.lift(form.Read(reopened, "Cuts"))
@@ -78,11 +88,11 @@ public sealed class DataTypesAndMetaTests {
             select unit);
 
     [Fact]
-    public Task ArchivedChoicesUseIdentifiersAndClosedCasesUseTheirRuntimeTypeIndependentlyOfDisplayNames()
+    public Task ArchivedChoicesAndCasesUseTheirIdentifiersIndependentlyOfDisplayNames()
         => RhinoHost.RunAsync(
             from archive in IO.lift(static () => Node.Create("Options"))
-            let access = ShapeArchive.Stored<AccessVariability>()
-            let extent = ShapeArchive.Stored<BendExtent>()
+            let access = StoredForm.Of<AccessVariability>()
+            let extent = StoredForm.Of<BendExtent>()
             from choice in IO.lift(access.Write(archive, "Access", AccessVariability.ItemsAndTwigs))
             from angle in IO.lift(extent.Write(archive, "Extent", new BendExtent.Angle(0.25)))
             from external in IO.lift(() => archive.String("External", nameof(AccessVariability.TwigsAndTrees)))
@@ -92,8 +102,52 @@ public sealed class DataTypesAndMetaTests {
             from observed in IO.lift(() => {
                 Assert.Equal(nameof(AccessVariability.ItemsAndTwigs), read.String("Access"));
                 Assert.Equal(AccessVariability.TwigsAndTrees, restoredAccess);
-                Assert.Equal(typeof(BendExtent.Angle), read.FindReader("Extent")?.Type("Case"));
+                Assert.Equal(nameof(BendExtent.Angle), read.FindReader("Extent")?.String("Case"));
                 Assert.Equal(new BendExtent.Angle(0.25), restoredExtent);
+            })
+            select unit);
+
+    [Fact]
+    public Task ARecordStoresMembersGrasshopperHasNoAssistantToWrite()
+        => RhinoHost.RunAsync(
+            from archive in IO.lift(static () => Node.Create("Wall"))
+            let sample = new Sample(new(0x2f6e4a10, 0x91c3, 0x4d57, 0x8a, 0x02, 0x7e, 0x5b, 0xc9, 0x34, 0xd6, 0xf8), 1.5f, long.MaxValue, 0.1m)
+            from written in IO.lift(StoredForm.Of<Sample>().Write(archive, "Sample", sample))
+            from restored in IO.lift(() => StoredForm.Of<Sample>().Read(Reopened(archive), "Sample"))
+            from observed in IO.lift(() => Assert.Equal(sample, restored))
+            select unit);
+
+    private static GrasshopperIO.IReader Reopened(Node archive)
+        => GrasshopperIO.IO.ReadNodeFromByteArray(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null), pathHint: null);
+
+    [Fact]
+    public Task ValuesWrittenByEachEarlierVersionReadThroughEveryLaterStep()
+        => RhinoHost.RunAsync(
+            from archive in IO.lift(static () => Node.Create("Wall"))
+            from first in IO.lift(s_first.Write(archive, "First", 2))
+            from second in IO.lift(s_second.Write(archive, "Second", new Crack(3)))
+            from third in IO.lift(s_third.Write(archive, "Third", new Fissure(4, 5)))
+            let read = Reopened(archive)
+            from widths in Seq("First", "Second", "Third").MapM(name => IO.lift(s_third.Read(read, name)))
+            from observed in IO.lift(() => {
+                Assert.Equal(2, read.Number64("First"));
+                Assert.Equal([new(2, 20), new(3, 30), new(4, 5)], widths);
+            })
+            select unit);
+
+    [Fact]
+    public Task AnOlderPlugInWritesBackEveryPartOfAValueFromANewerOne()
+        => RhinoHost.RunAsync(
+            from newer in IO.lift(static () => Node.Create("Wall"))
+            from written in IO.lift(s_third.Write(newer, "Crack", new Fissure(4, 5)))
+            from opened in IO.lift(() => s_second.Read(Reopened(newer), "Crack"))
+            let older = Node.Create("Wall")
+            from kept in IO.lift(s_second.Write(older, "Moved", opened))
+            from restored in IO.lift(() => s_third.Read(Reopened(older), "Moved"))
+            from observed in IO.lift(() => {
+                Assert.Equal(new Crack(4), opened);
+                Assert.Equal(new Fissure(4, 5), restored);
+                Assert.Equal(3, Assert.IsType<Rasm.Storage.Documents.Envelope<Crack, StoredValue>.Newer>(s_second.Open(newer, "Crack").ThrowIfFail()).Raw.Version);
             })
             select unit);
 
@@ -115,7 +169,7 @@ public sealed class DataTypesAndMetaTests {
             GrasshopperIO.IWriter root = Node.Create("Schedule");
             write(root.CreateWriter("Cuts"));
             GrasshopperIO.IReader reopened = GrasshopperIO.IO.ReadNodeFromByteArray(GrasshopperIO.IO.WriteNodeToByteArray(root, pathHint: null), pathHint: null);
-            Assert.Equal(subject, Expect.FailedReason(ShapeArchive.Stored<Seq<int>>().Read(reopened, "Cuts"), reason).Subject);
+            Assert.Equal(subject, Expect.FailedReason(StoredForm.Of<Seq<int>>().Read(reopened, "Cuts"), reason).Subject);
         }));
 
     // --- [TREES]

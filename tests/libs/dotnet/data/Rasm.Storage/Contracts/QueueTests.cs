@@ -110,6 +110,23 @@ public abstract class QueueTests {
     }
 
     [Fact]
+    public async Task APriorityGivenWhileWaitingDecidesTheNextClaimAndLeavesFinishedWorkAlone() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        await using Store store = await (await AddressAsync()).Open(Now).RunAsync(token);
+        _ = await store.Run(Work.Enqueue("jobs", "one", 1, Number, 2, priority: 1)).RunAsync(token);
+        WorkId urgent = (await store.Run(Work.Enqueue("jobs", "one", 2, Number, 2)).RunAsync(token)).Value;
+        Operation<bool> front = Work.Release("jobs", urgent, new ReleaseAction.Prioritize(2));
+        Operation<Seq<Lease<int, int>>> claim = Work.Lease("jobs", Worker, Minute, Number, Number);
+        Assert.True(await store.Run(front).RunAsync(token));
+        Lease<int, int> first = Assert.Single(await store.Run(claim).RunAsync(token));
+        Assert.Equal((urgent, 2), (first.Id, first.Data));
+        Assert.True(await store.Run(front).RunAsync(token));
+        Assert.Equal(LeaseOutcome.Applied, await store.Run(first.Finish(new WorkOutcome.Complete())).RunAsync(token));
+        Assert.False(await store.Run(front).RunAsync(token));
+        Assert.Equal(1, Assert.Single(await store.Run(claim).RunAsync(token)).Data);
+    }
+
+    [Fact]
     public async Task RetentionCannotReleaseADeduplicationKeyBeforeItsWindowCloses() {
         CancellationToken token = TestContext.Current.CancellationToken;
         StoreAddress address = await AddressAsync();

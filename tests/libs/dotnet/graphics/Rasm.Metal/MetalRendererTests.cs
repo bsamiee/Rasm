@@ -8,9 +8,9 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Tone;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
-using Rasm.Metal.Pictures;
 using Rasm.Metal.Textures;
 using Rasm.Testing;
 using Xunit;
@@ -224,7 +224,7 @@ public sealed class MetalRendererTests(TestHost host) {
     public void CuttingWorkIntoTheShortestCommandsKeepsEveryPixel(MTLTextureUsage usage) {
         PixelExtent extent = PixelExtent.Validated(19, 7).ThrowIfFail();
         Picture pass = new Picture.Point(new Picture.Filtered(new Picture.Frame().Exposed(1f), new ImageFilter.Gaussian(1.5d, WrapMode.Clamp)),
-            new ColorTransform.Exponent(ExponentStyle.BasicFwd, new(1.25f), Vector3.Zero));
+            new ColorTransform.Exponent(ExponentStyle.Basic, new(1.25f)));
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, Samples(extent, 1f));
         MetalRenderer renderer = MetalRenderer.For(host.Device).Run();
 
@@ -297,8 +297,8 @@ public sealed class MetalRendererTests(TestHost host) {
         PixelContent.Colors light = new(AlphaConvention.Opaque, ColorEncoding.Linear(Gamut.StandardRgb));
         PixelFrame scene = PixelFrame.Row([new(0.25f, 0.25f, 0.25f, 1f)], light).ThrowIfFail();
 
-        PixelFrame formed = await scene.With(new ImageFormation(new ToneMapping.PbrNeutral())).RunAsync(token);
-        PixelFrame exposed = await scene.With(new SceneExposure(1f)).RunAsync(token);
+        PixelFrame formed = await scene.With(TestHost.Renderer, new ImageFormation(new ToneMapping.PbrNeutral())).RunAsync(token);
+        PixelFrame exposed = await scene.With(TestHost.Renderer, new SceneExposure(1f)).RunAsync(token);
 
         Assert.Equal(Some(ColorEncoding.Srgb), formed.Content.Encoding);
         Assert.Equal(light.Encoding, exposed.Content.Encoding);
@@ -306,49 +306,22 @@ public sealed class MetalRendererTests(TestHost host) {
         Expect.Close(new Vector4(0.5f, 0.5f, 0.5f, 1f), exposed.View.Span[0, 0], 1e-3);
     }
 
-    // --- [BAKING]
-
-    [Theory]
-    [InlineData(646)]
-    [InlineData(int.MaxValue)]
-    public void BakingRefusesACubeWhoseNodesCannotFitInASingleTexture(int size) {
-        ColorEncoding linear = new(Gamut.StandardRgb, new Transfer.Linear());
-
-        Expect.FailedReason(MetalRenderer.Bake(LutSpace.Of(linear), size, static pass => pass, linear.Gamut, linear).RunSafe(), MetalReason.Oversize);
-    }
-
     [Fact]
-    public void BakingRefusesALatticeWithOnlyOneNodePerChannel() {
-        ColorEncoding linear = new(Gamut.StandardRgb, new Transfer.Linear());
+    public void AMeasuredWhiteShowsTheSameLightAsThatWhiteStatedWhenTheCurveRunsInAnotherGamut() {
+        PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
+        ColorEncoding working = ColorEncoding.Linear(Gamut.StandardRgb);
+        Vector3 light = new(0.25f, 0.5f, 4f);
+        Picture source = TextureSamples.Pass([.. Enumerable.Repeat(new Vector4(light, 1f), extent.Width * extent.Height)], extent);
 
-        Expect.FailedReason(MetalRenderer.Bake(LutSpace.Of(linear), 1, static pass => pass, linear.Gamut, linear).RunSafe(), ImagingReason.Range);
-    }
+        Vector4[] stated = Shown(Vector3.Dot(Gamut.StandardRgb.Luminance, light));
+        Vector4[] measured = Shown(FrameStatistic.Maximum);
 
-    [Fact]
-    public void BakingAFoldedLatticePreservesItsInteriorSamplesAcrossTextureRows() {
-        ColorEncoding linear = new(Gamut.StandardRgb, new Transfer.Linear());
-        Matrix4x4 grade = Matrix4x4.CreateScale(0.5f, 0.25f, 0.75f) with { Translation = new(0.125f, 0f, -0.0625f) };
-        PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
-        Vector4[] samples = [new(0.375f, 0.625f, 0.125f, 1f), new(0.875f, 0.125f, 0.625f, 1f)];
+        Expect.Close(stated, measured, 2e-3f);
 
-        ColorTransform baked = MetalRenderer.Bake(LutSpace.Of(linear), 33, pass => new Picture.Point(pass, new ColorTransform.Affine(grade)), linear.Gamut, linear).Run();
-        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Point(TextureSamples.Pass(samples, extent), baked), extent).Run();
-
-        Expect.Close([new Vector4(0.3125f, 0.15625f, 0.03125f, 1f), new Vector4(0.5625f, 0.03125f, 0.40625f, 1f)], result.View.Span.GetRowSpan(0), 1e-5f);
-    }
-
-    [Fact]
-    public void BakingWithAShaperPreservesOverRangeLinearLightWhenEvaluated() {
-        ColorEncoding linear = new(Gamut.StandardRgb, new Transfer.Linear());
-        ColorTransform shaper = new ColorTransform.Affine(Matrix4x4.CreateScale(0.25f));
-        ColorTransform unshaper = new ColorTransform.Affine(Matrix4x4.CreateScale(4f));
-        PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
-        Vector4[] source = [new(0.125f, 3f, 1.5f, 1f), new(2.5f, 0.25f, 3.5f, 1f)];
-
-        ColorTransform baked = MetalRenderer.Bake(new LutSpace(linear, shaper, unshaper), 5, static pass => pass.Exposed(-1f), linear.Gamut, linear).Run();
-        PixelFrame result = TestHost.Renderer.Rendered(new Picture.Point(TextureSamples.Pass(source, extent), baked), extent).Run();
-
-        Expect.Close([new Vector4(0.0625f, 1.5f, 0.75f, 1f), new Vector4(1.25f, 0.125f, 1.75f, 1f)], result.View.Span.GetRowSpan(0), 1e-5f);
+        Vector4[] Shown(WhiteLevel white) {
+            ViewTransform view = ViewTransform.Curve(Gamut.Rec2020, new ToneCurveShape.ReinhardExtended(white)).ThrowIfFail();
+            return [.. TestHost.Renderer.Rendered(new Picture.Point(source, view.Formed(working, working)), extent).Run().View.Span];
+        }
     }
 }
 

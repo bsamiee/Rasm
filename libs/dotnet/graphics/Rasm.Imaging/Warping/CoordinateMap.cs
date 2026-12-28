@@ -1,6 +1,7 @@
 using System.Numerics;
 using MathNet.Numerics.Integration;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Procedural;
 
 namespace Rasm.Imaging.Warping;
 
@@ -44,11 +45,11 @@ public closed record CoordinateMap {
         }
     }
 
-    public sealed record Displaced(Displacement Field, PixelExtent Frame, double Time = 0d) : CoordinateMap(Field.Reading) {
+    public sealed record Displaced(Displacement Field, PixelExtent Frame, double Time = 0d, HashSeed Seed = default) : CoordinateMap(Field.Reading) {
         public Displacement Field { get; } = Field;
     }
 
-    public sealed record Shaken(Shake Shake, float Time, Matrix3x2 Motion, Matrix3x2 Placed, Sampler Sampler) : CoordinateMap(Sampler);
+    public sealed record Shaken(Shake Shake, HashSeed Seed, float Time, Matrix3x2 Motion, Matrix3x2 Placed, Sampler Sampler) : CoordinateMap(Sampler);
 
     public Sampler Sampler { get; }
 

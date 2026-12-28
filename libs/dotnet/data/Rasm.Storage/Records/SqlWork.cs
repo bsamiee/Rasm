@@ -13,23 +13,6 @@ namespace Rasm.Storage.Records;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record WorkRow(string Queue, WorkId Id, string Partition, WorkStatus Status, int Priority, Instant VisibleAt, Instant UpdatedAt, CodecKind DataCodec, byte[] Data,
-    int MaxAttempts, int Attempts = 0, long Fence = 0, Guid? Token = null, string? OwnerHost = null, int? OwnerProcess = null, Instant? OwnerStart = null,
-    Instant? HeartbeatAt = null, CodecKind? CheckpointCodec = null, byte[]? Checkpoint = null, bool CancelRequested = false, string? Detail = null, string? DedupeKey = null,
-    NodaTime.Duration? DedupeFor = null, string? HeldKey = null) {
-    internal static Seq<ColumnRef<WorkRow>> Reservation { get; } = [
-        ColumnRef.Of(static (WorkRow row) => row.Queue),
-        ColumnRef.Of(static (WorkRow row) => row.Partition),
-        ColumnRef.Of(static (WorkRow row) => row.HeldKey),
-    ];
-
-    internal Option<EncodedBytes> Resume => (Checkpoint, CheckpointCodec) is ( { } bytes, { } codec) ? new EncodedBytes(codec, bytes) : None;
-
-    internal Option<WorkerId> Owner => (Status, OwnerHost, OwnerProcess, OwnerStart) is (WorkStatus.Leased, { } host, { } process, { } start) ? new WorkerId(host, process, start) : None;
-
-    internal bool Holds(Instant at) => Status is WorkStatus.Ready or WorkStatus.Leased || (DedupeFor is { } duration && duration > NodaTime.Duration.Zero && at - UpdatedAt < duration);
-}
-
 public abstract partial class SqlInterpreter {
     protected internal override Fin<Execution<WriteOutcome<WorkId>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
         Option<NodaTime.Duration> delay, Option<Dedupe> dedupe)
@@ -77,15 +60,7 @@ public abstract partial class SqlInterpreter {
                         .Set(static row => row.UpdatedAt, at)
                         .UpdateWithOutputAsync(static (_, row) => row)
                         .ToArrayAsync(env.Token))
-                select toSeq(picked.Join(leased, static id => id, static row => row.Id, (_, row) => new Lease<EncodedBytes, EncodedBytes>(
-                    row.Queue,
-                    row.Id,
-                    row.Partition,
-                    new DeliveryToken(row.Fence, token),
-                    new EncodedBytes(row.DataCodec, row.Data),
-                    row.Resume,
-                    row.Attempts,
-                    row.VisibleAt))).Strict(),
+                select toSeq(picked.Join(leased, static id => id, static row => row.Id, (_, row) => row.Held(token))).Strict(),
             Some(IsolationLevel.ReadCommitted));
 
     protected internal override Fin<Execution<LeaseTransition>> ApplyLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
@@ -121,20 +96,7 @@ public abstract partial class SqlInterpreter {
     protected internal override Fin<Execution<Seq<WorkItem<EncodedBytes, EncodedBytes>>>> Inspect(string queue, WorkFilter where)
         => Session(SqlAccess.Read, (db, at) => IO
             .liftAsync(env => Filtered(db, queue, at, where).ToArrayAsync(env.Token))
-            .Map(static rows => toSeq(rows).Map(static row => new WorkItem<EncodedBytes, EncodedBytes>(
-                row.Id,
-                row.Partition,
-                row.Status,
-                new EncodedBytes(row.DataCodec, row.Data),
-                row.Resume,
-                row.Owner,
-                Optional(row.HeartbeatAt),
-                row.Attempts,
-                row.MaxAttempts,
-                row.Priority,
-                row.VisibleAt,
-                row.UpdatedAt,
-                Optional(row.Detail))).Strict()));
+            .Map(static rows => toSeq(rows).Map(static row => row.Described()).Strict()));
 
     protected internal override Fin<Execution<Seq<WorkSummary>>> InspectSummary(string queue, WorkFilter where)
         => Session(SqlAccess.Read, (db, at) => IO
@@ -312,6 +274,10 @@ public abstract partial class SqlInterpreter {
                         item.Where(static row => row.Status == WorkStatus.Leased),
                         (rows, silent) => rows.Where(row => row.VisibleAt <= at || row.HeartbeatAt <= silent)),
                 at),
+            ReleaseAction.Prioritize { Priority: var priority } => item
+                .Where(static row => row.Status == WorkStatus.Ready || row.Status == WorkStatus.Leased)
+                .Set(static row => row.Priority, priority)
+                .Set(static row => row.UpdatedAt, at),
         };
 
     private static IQueryable<WorkRow> Items(DataConnection db, string queue, [CallerMemberName] string operation = "") => db.GetTable<WorkRow>().TagQuery(operation).Where(row => row.Queue == queue);

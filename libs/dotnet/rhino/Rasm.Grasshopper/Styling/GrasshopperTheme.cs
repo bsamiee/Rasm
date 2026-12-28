@@ -196,9 +196,9 @@ public sealed record GrasshopperTheme(string Name) {
                    : definition.Description;
            })
            let skinText = Encoding.UTF8.GetBytes(definition.ToText())
-           let folder = RibbonTabs.ResolveFolder(Grasshopper2.UI.Editor.Instance?.Tabs)
+           let folder = RibbonRules.Folder(Grasshopper2.UI.Editor.Instance?.Tabs)
            let hasRules = !chapters.IsEmpty || !Tabs.IsEmpty
-           from citations in when(hasRules, IO.lift(() => RibbonTabs.Expand(folder, ObjectProxies.DefaultRules, rules.Rules, [rules.Name])).Map(unit)).As()
+           from citations in when(hasRules, IO.lift(() => RibbonRules.Expanded(folder, ObjectProxies.DefaultRules, rules.Rules, [rules.Name])).Map(unit)).As()
            from prepared in Preview.Traverse(style => IO.lift(() => {
                Guises guises = style(Defaults.GrasshopperDefault);
                return (Guises: guises, Bytes: GrasshopperIO.IO.WriteStorableToByteArray(guises, "Value"));

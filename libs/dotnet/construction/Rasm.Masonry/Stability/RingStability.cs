@@ -48,13 +48,11 @@ public sealed class RingStability {
 
     private RingStability(ThrustAssessment assessment, RigidBlockRing ring, RingSection section, Option<WallLoad> wall, Complex gravity) {
         Weight = Complex.Abs(ring.Resultant) / Complex.Abs(gravity);
-        (Line, LeastWithin, PushRange) = assessment switch {
-            ThrustAssessment.Compression held => (held.Line, Some(held.Band), Some((held.Least.Thrust / Weight, held.Greatest.Map(high => high.Thrust / Weight)))),
-            ThrustAssessment.Departure held => (held.Trial, None, None),
-        };
+        (Line, SafetyFactor) = (assessment.Line, assessment.SafetyFactor);
+        LeastWithin = assessment.Compression.Map(static held => held.Band);
+        PushRange = assessment.Compression.Map(held => (held.Least.Thrust / Weight, held.Greatest.Map(high => high.Thrust / Weight)));
         Wall = wall.Filter(_ => ring.Blocks.Exists(static loads => loads.Count > 1));
         Mortared = section.Ring is { Joint: > 0d, Count: > 1 };
-        SafetyFactor = assessment.SafetyFactor;
         Beds = Line.Joints.Map((joint, ordinal) => new BedThrust(ordinal, joint, joint.Governing(),
             s_pressure.Find(row => Line.Contains(joint, row.Band)).Map(static row => row.Pressure).IfNone(BedPressure.Departure), Line.Joints.Count - 1)).Strict();
         Limiting = LeastWithin.IsSome ? Beds.Max(static bed => bed.Pressure) : BedPressure.Departure;

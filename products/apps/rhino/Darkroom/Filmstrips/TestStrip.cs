@@ -77,7 +77,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
             StripSource.Family family => new TestBand(new Key.Named(nameof(EffectChain)), Wording.Write(format.Culture, "Strip.AsItIs"), Current: true, Some(workspace.Stack), static _ => unitIO)
                 .Cons(EffectGallery.Available(workspace.Stack).Filter(kind => kind.Family == family.Kind).Map(kind =>
                     EffectGallery.Tried(workspace.Stack, kind).ToOption().Map(trial =>
-                        new TestBand(PanelInterface.KeyOf(kind.Id), kind.Name, Current: false, Some(trial.Stack), state => state.Apply(trial.Edit)))).Somes()),
+                        new TestBand(new Key.Named(kind.Key), kind.Name, Current: false, Some(trial.Stack), state => state.Apply(trial.Edit)))).Somes()),
             StripSource.Strengths strengths => workspace.Stack.Find(strengths.Effect)
                 .Bind(effect => Strength(effect, strengths.Setting).Bind(property => Around(workspace.Stack, effect, property, format)))
                 .IfNone([]),

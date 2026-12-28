@@ -140,10 +140,10 @@ public closed record CoverageSource {
             Clouds clouds =>
                 from noise in clouds.Noise.Validated()
                 from plane in Coarse(context, frame => new ProceduralField.Noise(
-                    noise, frame, clouds.Clock.At(context).Held.TotalSeconds, HashSeed.Of<CoverageSource>(clouds.Seed), clouds.FourthCoordinate))
+                    noise, frame, clouds.Clock.At(context).Held.TotalSeconds, context.Seeded(clouds.Seed), clouds.FourthCoordinate))
                 select Some(plane),
             Scattered { Elements: var elements, Softness: var softness, Clock: var clock } =>
-                from placed in context.Scattered<CoverageSource>(input, elements, clock.At(context).Held)
+                from placed in context.Scattered(input, elements, clock.At(context).Held)
                 from plane in Coarse(context, _ => new ProceduralField.ScatterCoverage(placed, softness))
                 select Some(plane),
             Image { Path: var path } => path.Traverse(context.Image).As().Map(found => found.Map(frame => Leveled(

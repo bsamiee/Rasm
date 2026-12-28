@@ -157,7 +157,7 @@ internal static class WarpMaps {
             CoordinateMap.Shaken shaken => PixelExtent.Validated(1, 1).Map(texel => (Seq(Parameters.Of(bind => new Posed_map_parameters {
                 map = header with { kind = Coordinate_map_code.posed },
                 pose = bind(new Picture.Kernel(new PixelKernel<Shake_pose>(
-                    new Shake_pose { shake = shaken.Shake.Parameters(HashSeed.Of<Shake>(shaken.Shake.Seed).Parameters()), time = shaken.Time }, 8L * (1L + (long)float.Ceiling(shaken.Shake.Octaves.Detail))), [], texel)),
+                    new Shake_pose { shake = shaken.Shake.Parameters(shaken.Seed.Parameters()), time = shaken.Time }, 8L * (1L + (long)float.Ceiling(shaken.Shake.Octaves.Detail))), [], texel)),
                 motion = shaken.Motion, placed = shaken.Placed,
             })), 1L, read)),
         };
@@ -183,11 +183,11 @@ internal static class WarpMaps {
                 direction = (float)wave.Direction.Radians, spread = (float)wave.Spread.Radians,
                 shift = (float)wave.Phase.Revolutions - wave.Rate * (float)displaced.Time, decay = wave.Decay,
                 turn = wave.Ring.Map(static turn => (float)turn.Radians).IfNone(0f), radius = wave.Ring.Map(_ => (float)wave.Radius).IfNone(0f),
-                seed = HashSeed.Of<WaveWarp>(wave.Seed).Parameters(),
+                seed = displaced.Seed.Parameters(),
             }), long.Max(wave.Count, 1)),
             Turbulence turbulence => turbulence.Noise.Parameters(displaced.Time)
                 .Map(source => Step(Displacement_code.turbulence, Parameters.Of(new Turbulence_parameters {
-                    source = source, amount = turbulence.Amount, seed = HashSeed.Of<Turbulence>(turbulence.Seed).Parameters(),
+                    source = source, amount = turbulence.Amount, seed = displaced.Seed.Parameters(),
                 }), (source is { basis: metal_noise_basis_code.perlin, perlin.fractal: metal_fractal_code.fbm } ? 2L : 4L) * source.Units)),
             BrushStroke stroke => Step(Displacement_code.brush, Parameters.Of(new Brush_stroke {
                 travel = stroke.Travel, radius = stroke.Radius, pressure = stroke.Pressure, turn = (float)stroke.Turn.Radians, falloff = stroke.Falloff,

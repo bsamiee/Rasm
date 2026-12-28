@@ -16,7 +16,7 @@ public sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>, 
 
     public bool Ordered { get; init; }
 
-    public static Option<Numbers<T>> Derived { get; } = typeof(T) == typeof((double, double))
+    internal static Option<Numbers<T>> Derived { get; } = typeof(T) == typeof((double, double))
         ? Some(new Numbers<T>(static value => value is ValueTuple<double, double>(var low, var high) ? [low, high] : [],
             static (_, numbers) => numbers is [var low, var high] && (low, high) is T pair ? pair : Fault.Of(EditingReason.Unfit, numbers)) { Ordered = true })
         : Domain<T>.Crossed.Map(static scalar => new Numbers<T>(
@@ -54,13 +54,6 @@ public sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>, 
 
     // --- [SHAPES]
 
-    public static Scale Scaled(Domain<T> domain)
-        => domain switch {
-            Domain<T>.Measured { Scale: var scale } => scale,
-            Domain<T>.Any or Domain<T>.Offered or Domain<T>.Text or Domain<T>.File
-                => (StateShape.Of<T>() is StateShape.Value { Notation: var quantity } ? quantity : None).Map(static quantity => new Scale(quantity)).IfNone(Scale.Free),
-        };
-
     private static Option<Numbers<T>> Listed()
         => typeof(T) == typeof(Seq<double>)
             ? Some(new Numbers<T>(static value => value is Seq<double> held ? held : [],
@@ -80,4 +73,10 @@ public sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>, 
                }) {
                Ordered = typeof(T).IsAssignableTo(typeof(ITuple)),
            };
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class Numbers {
+    public static Option<Numbers<T>> Of<T>() where T : notnull => Numbers<T>.Derived;
 }

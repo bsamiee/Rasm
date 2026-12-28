@@ -55,7 +55,7 @@ public sealed record Lightning(
             let flash = double.Floor(time)
             let phase = (float)((time - flash) * Strokes)
             let pulse = float.Max(1f - (phase - float.Floor(phase)), 1e-4f)
-            let seed = HashSeed.Of<Lightning>(Seed, BitConverter.SingleToUInt32Bits((float)flash))
+            let seed = context.Seeded(Seed, BitConverter.SingleToUInt32Bits((float)flash))
             let field = context.Field(new ProceduralField.Bolt(
                 frame, Length, Thickness, Displacement, Reach, Spread, Taper, 0f, Depth, Branches, seed, Roughness, BranchChance, GlowReach, Glow))
             let channel = Style.Drawn(field, frame, context, seed)

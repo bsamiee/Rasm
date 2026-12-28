@@ -110,7 +110,7 @@ public sealed class ClfTests {
     public void ExportRefusesAChainThatWouldLoseOneOfItsTransforms() {
         ColorTransform transform = ColorTransform.Of([
             new ColorTransform.Affine(Matrix4x4.CreateScale(2f)),
-            new ColorTransform.PbrNeutral(),
+            new ColorTransform.FixedFunction(FixedFunctionStyle.PbrNeutral),
         ]);
 
         _ = Expect.FailedReason(LutFormat.Clf.Encode(transform, nameof(ExportRefusesAChainThatWouldLoseOneOfItsTransforms), FileMetadata.Empty), ImagingReason.Unsupported);

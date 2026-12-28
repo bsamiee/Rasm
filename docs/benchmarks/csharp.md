@@ -144,6 +144,8 @@ Each case names the production change that turns it red and the metric that show
 - `Document`: layers lose `AsParallel` or allocate per row (`wall_ns`, `alloc_bytes`)
 - `LutFormat` text formats: writers split strings or build with `string.Create` in place of `TryFormat` (`alloc_bytes`, `wall_ns`)
 - `LutFormat` `DirectDrawSurface`: scalar RGB9E5 loop replaces the shared-exponent kernel (`wall_ns`)
+- `AppearanceSearch` `Measured`: rows of the region average serially (`wall_ns`)
+- `AppearanceSearch` `Rank`: comparisons run serially, or each allocates its workspace (`wall_ns`, `alloc_bytes`)
 - `PixelFrame` `Copy`: rows copy serially (`wall_ns`)
 - `PixelFrame` `Samples`: rows allocate a `Vector4[]` each (`alloc_bytes`)
 - `MetalRenderer` `FusedLook`: `Fuse` stops merging point passes or keeps the premultiply pair (`gpu_ns`)

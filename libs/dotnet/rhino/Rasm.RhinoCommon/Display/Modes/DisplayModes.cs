@@ -27,7 +27,7 @@ public sealed record DisplayModeInfo(Guid Id, string Name, string EnglishName) {
     public bool IsTechnical { get; init; }
     public bool AllowObjectAssignment { get; init; }
     public bool SupportsShading { get; init; }
-    public bool SupportsViewportCapture { get; init; }
+    public bool HostsRenderer { get; init; }
 }
 
 [Flags]
@@ -63,11 +63,11 @@ public sealed record DisplayModeDefinition(string Name, Guid Base) {
 
     internal Fin<ModePatch> Overrides(ModeTable current, Option<FolderPath> package = default)
         => from appearance in ModePatch.Of(Stated().Keys, current, package)
-           from pipeline in ModePatch.Of(toHashMap(Pipeline.Map(static held => (ModeKey.PipelineId, (ModeValue)new ModeValue.Id(held.Id))).ToSeq()))
+           from pipeline in ModePatch.Of(toHashMap(Pipeline.Map(static held => (ModeKey.PipelineId, (ModeValue)held.Id)).ToSeq()))
            select appearance.WithoutRegistration.With(pipeline);
 
     internal HashMap<ModeKey, ModeValue> Registration
-        => HashMap<ModeKey, ModeValue>((ModeKey.Name, new ModeValue.Text(Name)), (ModeKey.AddToMenu, new ModeValue.Flag(InMenu)));
+        => HashMap<ModeKey, ModeValue>((ModeKey.Name, Name), (ModeKey.AddToMenu, InMenu));
 }
 
 public sealed record DisplayModeSpec(IO<Seq<DisplayModeDefinition>> Modes) {
@@ -91,20 +91,17 @@ public static class DisplayModes {
 
     public static IO<Seq<DisplayModeInfo>> Catalog
         => (from modes in Scopes.Acquired(Calls.Many(DisplayModeDescription.GetDisplayModes))
-            from raytraced in IO.lift(static () => DisplayModeDescription.RaytracedId)
-            select modes.Map(mode => {
-                Guid id = mode.Id;
-                return new DisplayModeInfo(id, mode.LocalName, mode.EnglishName) {
-                    InMenu = mode.InMenu,
-                    IsTechnical = mode.IsTechnical,
-                    AllowObjectAssignment = mode.AllowObjectAssignment,
-                    SupportsShading = mode.SupportsShading,
-                    SupportsViewportCapture = id != raytraced && mode.DisplayAttributes.RealtimeDisplayId == Guid.Empty,
-                };
-            }).Strict()).Bracket().OnMainThread;
+            from listed in IO.lift(() => modes.Map(static mode => new DisplayModeInfo(mode.Id, mode.LocalName, mode.EnglishName) {
+                InMenu = mode.InMenu,
+                IsTechnical = mode.IsTechnical,
+                AllowObjectAssignment = mode.AllowObjectAssignment,
+                SupportsShading = mode.SupportsShading,
+                HostsRenderer = HostsRenderer(mode),
+            }).Strict())
+            select listed).Bracket().OnMainThread;
 
-    public static IO<Seq<(Guid Id, string Name)>> Available
-        => Catalog.Map(static modes => modes.Filter(static mode => mode.InMenu).Map(static mode => (mode.Id, mode.Name)).Strict());
+    internal static bool HostsRenderer(DisplayModeDescription mode)
+        => mode.DisplayAttributes.RealtimeDisplayId != Guid.Empty || mode.Id == DisplayModeDescription.RaytracedId;
 
     public static IO<Unit> Select(RhinoViewport viewport, Guid id)
         => With(id, mode => IO.lift(() => {

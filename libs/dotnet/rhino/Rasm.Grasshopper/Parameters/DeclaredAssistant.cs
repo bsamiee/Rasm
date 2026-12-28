@@ -1,7 +1,9 @@
 using System.Collections.Generic;
+using System.Diagnostics;
 using Grasshopper2;
 using Grasshopper2.Data;
 using Grasshopper2.Display;
+using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.Parsing;
 using Grasshopper2.Types;
@@ -20,9 +22,12 @@ namespace Rasm.Grasshopper.Parameters;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<TextForm<T>> syntax, Seq<string> constructors,
+internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<TextForm<T>> syntax, Seq<string> constructors, Seq<Conversion> accepted,
     Func<Nomen, Access, AbstractParameter> create)
     : TypeAssistant<T>(Naming.Format<T>(casing: Prose.GrammarCasing.Lower)), ITypeAssistant where T : notnull {
+    private readonly Seq<Conversion> _accepted = accepted;
+    private readonly Func<Type, Option<IGathering<T>>> _gathering = memoUnsafe<Type, Option<IGathering<T>>>(item =>
+        accepted.Choose(static conversion => Optional(conversion as IGathering<T>)).Find(gathering => gathering.Takes(item)));
 
     // --- [IDENTITY]
 
@@ -33,6 +38,45 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
     public override IIcon Icon => definition.Icon.IfNone(() => base.Icon);
 
     public override IEnumerable<string> Constructors => constructors;
+
+    // --- [CONVERSIONS]
+
+    internal bool Gathers { get; } = accepted.Exists(static conversion => conversion is IGathering<T>);
+
+    internal Seq<string> Accepts
+        => _accepted.Map(static conversion => string.Concat(
+            Naming.Format(conversion.Source, conversion is IGathering<T> ? Prose.GrammarNumber.Plural : Prose.GrammarNumber.Singular, casing: Prose.GrammarCasing.Upper),
+            ": ", conversion.Explanation)).Strict();
+
+    internal SolutionData Collected(Solution solution, ITree[] sources) {
+        long started = Stopwatch.GetTimestamp();
+        ConversionRecord record = new();
+        Tree<T> tree = Taken(Garden.MergeITrees(sources), record, solution.Token);
+        SolutionData result = SolutionData.FromData(solution.Id, Stopwatch.GetElapsedTime(started), tree);
+        result.AddMessages(Messages.FromConversionRecord(record));
+        return result;
+    }
+
+    internal Tree<T> Taken(ITree tree, ConversionRecord record, CancellationToken token)
+        => tree switch {
+            Tree<T> held => held,
+            { PathCount: 0 } => Garden.TreeEmpty<T>(),
+            _ => Garden.TreeFromTwigs(tree.Paths, tree.AllTwigs.Select(twig => Taken(twig, record, token)).ToArray()),
+        };
+
+    private Twig<T> Taken(ITwig twig, ConversionRecord record, CancellationToken token)
+        => twig.ItemCount is 0 ? Garden.TwigNulls<T>(twig.LeafCount) : _gathering(twig.Constraint).Match(
+            Some: gathering => Garden.TwigFromPears<T>([gathering.Gathered(twig, record, token)]),
+            None: () => twig.Constraint.IsSealed || !twig.NonNullPears.Any(pear => _gathering(pear.Type).IsSome) ? twig.TryConvert<T>(token, record) : Mixed(twig, record, token));
+
+    private Twig<T> Mixed(ITwig twig, ConversionRecord record, CancellationToken token)
+        => Garden.TwigFromPears(twig.Pears.Select((pear, index) => (Pear: pear, Index: index, Gathering: Optional(pear).Bind(held => _gathering(held.Type))))
+            .GroupBy(static row => (row.Gathering, Index: row.Gathering.IsSome ? -1 : row.Index), static row => row.Pear)
+            .Select(group => (Branch: Garden.ITwigFromPears(group), group.Key.Gathering))
+            .Select(set => set.Gathering.Match(
+                Some: gathering => gathering.Gathered(set.Branch, record, token),
+                None: () => set.Branch.TryConvert<T>(token, record)[0]))
+            .ToArray());
 
     // --- [VALUES]
 

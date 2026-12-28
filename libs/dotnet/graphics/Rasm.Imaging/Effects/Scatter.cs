@@ -229,7 +229,7 @@ public sealed record Flakes(
                   return shape.Field(context.Canvas).Map(field => (Field: (DistanceField)new DistanceField.Placed(field, -center, Angle.Zero), Radius: shape.Reach(context.Canvas, center)));
               }).As()
               from colors in context.Ramp(Colors)
-              from placed in context.Populated<Flakes>(input, Elements, Clusters, Clock.At(context).Held)
+              from placed in context.Populated(input, Elements, Clusters, Clock.At(context).Held)
               select Some(context.Layer(new ProceduralField.PopulationLayer(
                   placed, context.Frame(Placement), context.Shares(Placement), colors, context.Encoding, outline.Map(static held => held.Field),
                   outline.Map(static held => held.Radius).IfNone(1f), Softness, (float)Thinness, Additivity, Crowding)));

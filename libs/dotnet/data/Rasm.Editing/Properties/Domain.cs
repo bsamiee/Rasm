@@ -3,6 +3,7 @@ using System.Linq.Expressions;
 using LanguageExt.ClassInstances;
 using PolyType.Abstractions;
 using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using UnitsNet;
 
 namespace Rasm.Editing.Properties;
@@ -51,6 +52,16 @@ public closed record Domain<T> where T : notnull {
                };
     }
 
+    private sealed record Driving : IShapeReader<Option<Crossing<T>>> {
+        public Option<Crossing<T>> Read<TInner>() where TInner : notnull
+            => Domain<TInner>.Crossed.Map(static inner => new Crossing<T>(
+                value => value is Driven<TInner> held ? inner.Read(held.Value) : double.NaN,
+                (current, given) => {
+                    Option<Driven<TInner>> held = current.Bind(static value => value is Driven<TInner> driven ? Some(driven) : None);
+                    return inner.Written(held.Map(static driven => driven.Value), given).Bind(made => Typed(held.Map(driven => driven.Hold(made)).IfNone(() => made)));
+                }));
+    }
+
     private static readonly Notation s_quantity = StateShape.Of<T>() switch {
         StateShape.Value { Notation: var quantity } => quantity.IfNone(Scale.Free.Notation),
         StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => Scale.Free.Notation,
@@ -86,11 +97,15 @@ public closed record Domain<T> where T : notnull {
             => new Crossing<T>(
                 static held => held is NodaTime.Duration duration ? duration.TotalSeconds : double.NaN,
                 static (_, given) => Guarded(given, () => Typed(NodaTime.Duration.FromSeconds(given)))),
+        { IsConstructedGenericType: true } driven when driven.GetGenericTypeDefinition() == typeof(Driven<>)
+            => StateShape.Of(driven.GenericTypeArguments[0]).Read(new Driving()),
         _ => (StateShape.KeyedType(typeof(T)).Map(StateShape.Of)
                 || (StateShape.Of<T>() is StateShape.Value { Source: ISurrogateTypeShape { SurrogateType: var surrogate } } && surrogate.Type != typeof(T)
                     ? Some(StateShape.Of(surrogate)) : None))
             .Bind(static key => key.Read(new Keying())),
     };
+
+    public Seq<Driver> Drivers { get; init; }
 
     // --- [NUMBERS]
 
@@ -98,10 +113,10 @@ public closed record Domain<T> where T : notnull {
 
     internal static Option<Fin<T>> Numbered(Option<T> current, double number) => Crossed.Map(crossing => crossing.Written(current, number));
 
-    public static Option<Fin<T>> Literal(Notation notation, CultureInfo culture, string text)
+    internal static Option<Fin<T>> Literal(Notation notation, CultureInfo culture, string text)
         => notation is Notation.Number number ? Crossed.Bind(crossing => crossing.Literal.Bind(literal => literal.Parse(number, culture, text))) : None;
 
-    public static Option<string> WrittenLiteral(Notation notation, CultureInfo culture, T value)
+    internal static Option<string> WrittenLiteral(Notation notation, CultureInfo culture, T value)
         => notation is Notation.Number number ? Crossed.Bind(crossing => crossing.Literal.Map(literal => literal.Format(number, culture, value))) : None;
 
     private static Fin<T> Guarded(double given, Func<Fin<T>> made) => Try.lift(made).Run().MapFail(_ => Fault.Of(EditingReason.Range, given));
@@ -111,15 +126,17 @@ public closed record Domain<T> where T : notnull {
     // --- [VALUES]
 
     public Option<Scale> Measure => this is Measured { Scale: var scale } ? Some(scale) : None;
+    public Scale EffectiveScale => Measure.IfNone(static () => new Scale(s_quantity));
 
-    public static string Displayed(T value, Notation notation, QuantityFormat format, Seq<double> numbers)
+    internal static string Displayed(T value, Notation notation, QuantityFormat format, Seq<double> numbers)
         => numbers.Head.Filter(number => numbers.Count is 1
                 && !Numbered(Some(value), number).Exists(result => result.Exists(parsed => EqDefault<T>.Equals(value, parsed))))
             .Bind(_ => WrittenLiteral(notation, format.Culture, value)).IfNone(() => format.Write(notation, numbers));
 
     public string Written(QuantityFormat format, T value)
-        => Number(value).Map(number => Displayed(value, Measure.Map(static scale => scale.Notation).IfNone(s_quantity), format, [number]))
-            .IfNone(() => StateShape.Of<T>().Named(value).IfNone(() => string.Create(format.Culture, $"{value}")));
+        => (value is IDriven { Driver: var followed } ? followed.Bind(key => Drivers.Find(driver => driver.Key == key)).Map(static driver => driver.Name) : None)
+            .IfNone(() => Number(value).Map(number => Displayed(value, Measure.Map(static scale => scale.Notation).IfNone(s_quantity), format, [number]))
+                .IfNone(() => StateShape.Of<T>().Named(value).IfNone(() => string.Create(format.Culture, $"{value}"))));
 
     public Fin<T> Admitted(T value) {
         (T at, Option<Error> refusal) = Nearest(value);
@@ -132,11 +149,13 @@ public closed record Domain<T> where T : notnull {
 
     public (T At, Option<Error> Refusal) Nearest(T value)
         => this switch {
+            _ when value is IDriven { Driver.IsSome: true } => (value, None),
             Measured { Scale: var scale } => Number(value)
                 .Map(number => (Number: number, Stop: scale.Nearest(number)))
                 .Map(held => (held.Stop.At.Equals(held.Number) ? value : Numbered(Some(value), held.Stop.At).Bind(static made => made.ToOption()).IfNone(value), held.Stop.Refusal))
                 .IfNone((value, Option<Error>.None)),
-            Offered { Items: var items } => (value, items.Exists(item => item.Equals(value)) ? None : Some<Error>(Fault.Of(EditingReason.Missing, value))),
+            Offered { Items: var items } => (value, items.Exists(item => item.Equals(value) || (item is IDriven held && held.Same(value)))
+                ? None : Some<Error>(Fault.Of(EditingReason.Missing, value))),
             Text { Rules.Length: var limit } when value is string text => limit.Filter(most => text.Length > most)
                 .Map(most => (most >= 0 && text[..(most > 0 && char.IsSurrogatePair(text, most - 1) ? most - 1 : most)] is T clamped
                     ? clamped : value, Some<Error>(Fault.Of(EditingReason.Range, value))))
@@ -150,10 +169,12 @@ public closed record Domain<T> where T : notnull {
                 .Filter(static times => times is > 0d and < double.PositiveInfinity and not 1d && double.IsFinite(1d / times))
             : None;
 
-    internal Domain<T> Rescaled(double times) => Measure.Map<Domain<T>>(scale => new Measured(scale.Rescaled(times))).IfNone(this);
+    internal Domain<T> Rescaled(double times) => Measure.Map<Domain<T>>(scale => new Measured(scale.Rescaled(times)) { Drivers = Drivers }).IfNone(this);
 
     internal static Fin<T> Multiplied(T value, double times)
-        => times is 1d ? value : Crossed.ToFin(Fault.Of(EditingReason.Unfit, value)).Bind(crossing => crossing.Written(Some(value), crossing.Read(value) * times));
+        => times is 1d ? value
+            : value is IDriven driven ? driven.Multiplied(times).Bind(Typed)
+            : Crossed.ToFin(Fault.Of(EditingReason.Unfit, value)).Bind(crossing => crossing.Written(Some(value), crossing.Read(value) * times));
 
     public Seq<(Landmark Mark, T Value)> Marked(Option<T> current)
         => Measure.Map(scale => scale.Landmarks.Choose(mark => Numbered(current, mark.At).Bind(static made => made.ToOption()).Map(value => (mark, value)))).IfNone([]);
@@ -214,6 +235,11 @@ public static class Domain {
     public static Option<double> Number<T>(T value) where T : notnull => Domain<T>.Number(value);
 
     public static Option<Fin<T>> Numbered<T>(Option<T> current, double number) where T : notnull => Domain<T>.Numbered(current, number);
+
+    public static string Displayed<T>(T value, Notation notation, QuantityFormat format, Seq<double> numbers) where T : notnull
+        => Domain<T>.Displayed(value, notation, format, numbers);
+
+    public static Option<string> WrittenLiteral<T>(Notation notation, CultureInfo culture, T value) where T : notnull => Domain<T>.WrittenLiteral(notation, culture, value);
 }
 
 public static class DomainRule {

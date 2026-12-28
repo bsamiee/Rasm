@@ -328,7 +328,7 @@ public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
               from spread in Instrument.Traverse(static held => held.Spread).As()
               let time = Clock.At(context).Held
               let elapsed = (float)time.TotalSeconds
-              from placed in context.Populated<Starfield>(input, Stars with { Brightness = Stars.Brightness.Map(stops => stops + StarExposure) }, Clusters, time, reach: 0f)
+              from placed in context.Populated(input, Stars with { Brightness = Stars.Brightness.Map(stops => stops + StarExposure) }, Clusters, time, reach: 0f)
               let stars = placed with {
                   Elements = placed.Elements with { Travel = placed.Elements.Travel + Velocity * elapsed, Parallax = Parallax, Zoom = Flight is 0f ? Option<float>.None : Flight * elapsed },
               }

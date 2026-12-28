@@ -22,7 +22,7 @@ internal sealed record QueueEstimate(long Completed, long Total, Option<(NodaTim
     public static QueueEstimate Of(QueueJob job, QueueProgress progress, Instant now, Option<int> sampled = default) {
         int sampleSize = sampled.IfNone(1);
         Seq<(Guid Id, Option<RenderQuality> Quality, (int Count, NodaTime.Duration Total, NodaTime.Duration Sample) Samples, int Count, int Done)> rows = job.Entries.Map(entry => {
-            Option<TakeProgress> take = progress.Take(entry.Id);
+            Option<JobProgress> take = progress.Take(entry.Id);
             Seq<Option<FrameTiming>> frames = take.Map(static held => held.Frames).IfNone([]);
             (int Count, NodaTime.Duration Total, NodaTime.Duration Sample) samples = frames.Somes().Select(static timing => timing.Setup + timing.Render + timing.Save)
                 .Where(static time => time > NodaTime.Duration.Zero)

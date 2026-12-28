@@ -38,11 +38,10 @@ public sealed class CaptureRegistration {
             select new CaptureRegistration(doc.RuntimeSerialNumber, row.Viewport.Id, full, framed, window, scene, visible.Objects, visible.Clips))
             .OnMainThread;
 
-    public IO<T> Project<T>(RhinoDoc doc, Func<ViewportInfo, IO<T>> read)
+    public IO<T> Held<T>(RhinoDoc doc, Func<ViewportRef, IO<T>> read)
         => Viewports.With(doc, new ViewportTarget.Id(Viewport), row =>
             from current in Validate(doc, row.Viewport)
-            from projection in use(IO.lift(() => Camera.Projection(Viewport)))
-            from value in read(projection)
+            from value in read(row)
             from stillCurrent in Validate(doc, row.Viewport)
             select value).OnMainThread;
 

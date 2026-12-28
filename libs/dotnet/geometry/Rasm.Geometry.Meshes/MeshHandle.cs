@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
@@ -7,6 +6,8 @@ namespace Rasm.Geometry.Meshes;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public abstract unsafe class MeshHandle : SafeHandleZeroOrMinusOneIsInvalid {
+    private protected delegate T Watching<T>(uint* cancelled, double* share);
+
     private protected MeshHandle(nint value) : base(ownsHandle: true) => SetHandle(value);
 
     private protected abstract void Destroy(nint value);
@@ -47,11 +48,13 @@ public abstract unsafe class MeshHandle : SafeHandleZeroOrMinusOneIsInvalid {
     private protected static Error Absent(Error error)
         => error.HasException<DllNotFoundException>() ? Fault.Of(MeshReason.Missing, typeof(NativeMethods), inner: error) : error;
 
-    private protected static T Cancelable<T>(CancellationToken token, Func<mesh_cancellation, T> call) {
-        using GCHandle<object> held = new(token);
-        return call(new() { context = (void*)GCHandle<object>.ToIntPtr(held), requested = &Requested });
+    private protected static T Watched<T>(CancellationToken token, Option<IProgress<double>> progress, Watching<T> call) {
+        uint[] stopped = Rows<uint>(1);
+        double[] share = Rows<double>(1);
+        (stopped[0], share[0]) = (token.IsCancellationRequested ? 1u : 0u, 0d);
+        using CancellationTokenRegistration registration = token.UnsafeRegister(static state => Volatile.Write(ref ((uint[])state!)[0], 1u), stopped);
+        using Timer reporting = new(_ => progress.Iter(watcher => watcher.Report(Volatile.Read(ref share[0]))), null,
+            progress.IsSome ? TimeSpan.FromMilliseconds(100) : Timeout.InfiniteTimeSpan, TimeSpan.FromMilliseconds(100));
+        return call(First(stopped), First(share));
     }
-
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static bool Requested(void* context) => GCHandle<object>.FromIntPtr((nint)context).Target is CancellationToken { IsCancellationRequested: true };
 }

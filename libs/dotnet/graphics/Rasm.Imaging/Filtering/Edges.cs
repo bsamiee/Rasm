@@ -63,9 +63,9 @@ public sealed partial class EdgeOperator {
     public float Gain { get; }
 
     private static readonly ColorTransform s_hueMagnitude = ColorTransform.Of([
-        new ColorTransform.Exponent(ExponentStyle.BasicFwd, new Vector3(2f), Vector3.Zero),
+        new ColorTransform.Exponent(ExponentStyle.Basic, new Vector3(2f)),
         new ColorTransform.Affine(Matrix4x4.Create(new Vector4(Vector3.One, 0f), new Vector4(Vector3.One, 0f), Vector4.Zero, Vector4.UnitW)),
-        new ColorTransform.Exponent(ExponentStyle.BasicRev, new Vector3(2f), Vector3.Zero),
+        new ColorTransform.Exponent(ExponentStyle.Basic, new Vector3(2f), Inverted: true),
     ]);
 
     private EdgeOperator(string key, EdgeDetectorKernel kernel) : this(key, [kernel.KernelXY], strongest: false) { }

@@ -84,6 +84,14 @@ auto solution_of(const std::optional<ON_Plane>& plane) -> Solution {
         .value_or(Solution{});
 }
 
+auto turned_solution_of(const Solving& solving, const std::optional<ON_Plane>& frame) -> Solution {
+    const auto carried = [&](const ON_Plane& at) {
+        ON_Plane pose = drawing::plane_at([&](std::size_t index) { return solving.initial[index]; });
+        return pose.Transform(ON_Xform::RotationTransformation(solving.frame().plane, at)) ? std::optional{pose} : std::nullopt;
+    };
+    return solution_of(drawing::turns_about_origin(solving.motion) ? frame.and_then(carried) : frame);
+}
+
 // --- [TRANSLATING]
 
 auto solve_translation(const Solving& solving) -> Solution {
@@ -337,7 +345,7 @@ auto solve_plane(const Solving& solving,
         const bool placed = solving.transform ? shift(solving, after) : dragged();
         return placed ? place(solving.frame(), gumball, after, step) : std::nullopt;
     };
-    return solution_of(mode != gb_mode_nothing && gumball.SetFromPlane(solving.frame().plane) ? moved() : std::nullopt);
+    return turned_solution_of(solving, mode != gb_mode_nothing && gumball.SetFromPlane(solving.frame().plane) ? moved() : std::nullopt);
 }
 
 auto solve(const Solving& solving, const std::flat_map<std::uint32_t, double>& increments) -> Solution {
@@ -352,7 +360,9 @@ auto solve(const Solving& solving, const std::flat_map<std::uint32_t, double>& i
     case rhino_motion_kind_rotate: {
         constexpr std::array modes{gb_mode_rotatex, gb_mode_rotatey, gb_mode_rotatez};
         const Frame& frame = solving.frame();
-        return !plane ? solve_rotation(solving) : frame.count == 1U ? solve_plane(solving, step, modes[frame.slots.front()], shift_rotation, place_rotation) : solution_of(turn_plane(solving, step));
+        return !plane              ? solve_rotation(solving)
+               : frame.count == 1U ? solve_plane(solving, step, modes[frame.slots.front()], shift_rotation, place_rotation)
+                                   : turned_solution_of(solving, turn_plane(solving, step));
     }
     case rhino_motion_kind_scale:
         return solve_scale(solving, step);
@@ -372,7 +382,7 @@ auto motion_input_of(const drawing::Reader& reader, const rhino_motion& motion, 
     const auto ranged = [&] {
         const rhino_component& component = rows.components[motion.components.first + index];
         const ON_Interval reach{evaluate(reader, spans[2U * index]), evaluate(reader, spans[(2U * index) + 1U])};
-        return std::isnormal(reach.Length()) ? drawing::scale_of(component).value_at(reach.NormalizedParameterAt(placed)) : std::nullopt;
+        return std::isnormal(reach.Length()) ? drawing::scale_of(component).bounded().value_at(reach.NormalizedParameterAt(placed)) : std::nullopt;
     };
     const auto valid = [](double value) static { return ON_IsValid(value) ? std::optional{value} : std::nullopt; };
     return !ON_IsValid(placed) ? std::nullopt : spans.empty() ? std::optional{placed} : ranged().and_then(valid);

@@ -23,6 +23,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
+        <BindingHeader Include="$(NativeSources)scheduling/status.h" MethodClassName="StatusTypes" />
         <BindingHeader Include="$(NativeSources)simulation/**/*.h" LibraryPath="$(InterfaceLibrary)"
             Using="Rasm.Imaging.Effects.Atmosphere;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
     </ItemGroup>

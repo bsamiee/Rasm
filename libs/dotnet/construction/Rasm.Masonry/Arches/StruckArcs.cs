@@ -107,7 +107,7 @@ internal static class StruckArcs {
         Seq<ArcTurn> line = toSeq(Range(0, lobes / 2)).Map(static pair => 2 * pair)
             .Map(ArcTurn (at) => {
                 Complex center = Center(at);
-                return new ArcTurn.To(center, at + 1 == divisions ? Apex(center, reach) : Center(at + 1)) { Sense = -1 };
+                return new ArcTurn.To(center, at + 1 == divisions ? Apex(center, reach) : Center(at + 1)) { Direction = SweepDirection.Clockwise };
             });
         Complex lastCusp = Center(divisions - 1);
         return Of(

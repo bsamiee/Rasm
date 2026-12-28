@@ -3,7 +3,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>Curves and their crossings, splines, control nets, scalar fields, and rings of rigid blocks</Description>
+        <Description>Curves and their crossings, splines, control nets and scalar fields</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

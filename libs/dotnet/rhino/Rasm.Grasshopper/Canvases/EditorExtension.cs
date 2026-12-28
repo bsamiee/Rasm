@@ -36,7 +36,7 @@ public closed record EditorExtension {
                            select unit).OnMainThread;
 
     public static IO<Unit> Opened(Func<Editor, IO<Unit>> attach)
-        => Readiness.Reached(LoadState.Editor) >> (
+        => InstalledPlugins.Reached(LoadState.Editor) >> (
             from scope in IO.env
             from slot in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
             from released in Scopes.Released(Scopes.Clear(slot).OnMainThread)

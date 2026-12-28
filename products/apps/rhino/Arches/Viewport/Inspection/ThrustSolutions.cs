@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Editing.Quantities;
-using Rasm.Geometry;
+using Rasm.Geometry.Statics;
 using Rasm.Masonry;
 using Rasm.Masonry.Arches;
 using Rasm.Masonry.Stability;
@@ -156,7 +156,7 @@ internal static class ThrustSolutions {
         => arch.Ring.IsNone ? "Add stones to calculate thrust"
             : Complex.Abs(Gravity(arch)) <= ArchProfile.Tolerance ? MasonryReason.GravityOutsideSection.Message
             : UnsupportedWall(arch) ? MasonryReason.WallGravityOutsideSection.Message
-            : error.HasReason(GeometryReason.Unstable) ? "No compression-only line at the beds"
+            : error.HasReason(StaticsReason.Unstable) ? "No compression-only line at the beds"
             : "Joint forces unavailable";
 
     public static string Sentence(Arch arch, Option<RingStability> standing)

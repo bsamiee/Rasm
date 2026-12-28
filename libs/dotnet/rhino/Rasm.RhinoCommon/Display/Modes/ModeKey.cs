@@ -27,26 +27,10 @@ public sealed record ModeKey(Option<string> Section, string Entry) {
     internal bool IsRegistration => this == Name || this == Order || this == DerivedFrom || this == AddToMenu;
 }
 
-public closed record ModeValue {
-    public sealed record Flag(bool Value) : ModeValue;
+public readonly union ModeValue(bool, int, float, Color, Guid, Vector3d, string, ModeValue.Bits, ModeValue.Packaged) {
+    public sealed record Bits(int Set, int Mask);
 
-    public sealed record Whole(int Value) : ModeValue;
-
-    public sealed record Bits(int Set, int Mask) : ModeValue;
-
-    public sealed record Real(float Value) : ModeValue;
-
-    public sealed record Colour(Color Value) : ModeValue {
-        public Color Value { get; } = Value.IsEmpty ? Color.Empty : Color.FromArgb(Value.R, Value.G, Value.B);
-    }
-
-    public sealed record Id(Guid Value) : ModeValue;
-
-    public sealed record Vector(Vector3d Value) : ModeValue;
-
-    public sealed record Text(string Value) : ModeValue;
-
-    public sealed record Packaged(string Path) : ModeValue;
+    public sealed record Packaged(string Path);
 
     private const string Yes = "y";
     private const string No = "n";
@@ -54,16 +38,16 @@ public closed record ModeValue {
 
     internal Fin<string> Formatted(Option<FolderPath> package)
         => this switch {
-            Flag flag => flag.Value ? Yes : No,
-            Whole whole => whole.Value.ToString(CultureInfo.InvariantCulture),
+            bool flag => flag ? Yes : No,
+            int whole => whole.ToString(CultureInfo.InvariantCulture),
             Bits bits => bits.Set.ToString(CultureInfo.InvariantCulture),
-            Real real when float.IsFinite(real.Value) => real.Value.ToString(CultureInfo.InvariantCulture),
-            Colour { Value.IsEmpty: true } => NoColor,
-            Colour { Value: var color } => $"{color.R},{color.G},{color.B}",
-            Id id => id.Value.ToString("D"),
-            Vector { Value: { IsValid: true } value } => string.Create(CultureInfo.InvariantCulture, $"{value.X},{value.Y},{value.Z}"),
-            Real or Vector => Fault.Of(RhinoReason.Invalid, this),
-            Text text => text.Value,
+            float real when float.IsFinite(real) => real.ToString(CultureInfo.InvariantCulture),
+            Color { IsEmpty: true } => NoColor,
+            Color color => $"{color.R},{color.G},{color.B}",
+            Guid id => id.ToString("D"),
+            Vector3d { IsValid: true } vector => string.Create(CultureInfo.InvariantCulture, $"{vector.X},{vector.Y},{vector.Z}"),
+            float or Vector3d => Fault.Of(RhinoReason.Invalid, this),
+            string text => text,
             Packaged asset => package.Match(
                 Some: folder => Try.lift(() => Path.GetFullPath(asset.Path, folder.To())).Run()
                     .MapFail(error => Fault.Of(RhinoReason.Invalid, asset.Path, inner: error))
@@ -79,25 +63,25 @@ public closed record ModeValue {
 
     internal bool Holds(string host, string formatted)
         => this switch {
-            Flag => string.Equals(host, formatted, StringComparison.OrdinalIgnoreCase),
-            Whole whole => Number<int>(host) == Some(whole.Value),
+            bool => string.Equals(host, formatted, StringComparison.OrdinalIgnoreCase),
+            int whole => Number<int>(host) == Some(whole),
             Bits bits => Number<int>(host).Exists(held => (held & bits.Mask) == bits.Set),
-            Real real => Number<float>(host) == Some(real.Value),
-            Colour { Value.IsEmpty: true } => host is NoColor,
-            Colour colour => ReadColor(host) == Some(colour.Value),
-            Id id => parseGuid(host) == Some(id.Value),
-            Vector vector => Triple<double, Vector3d>(host, static (x, y, z) => new Vector3d(x, y, z))
-                .Exists(held => held.EpsilonEquals(vector.Value, Rhino.RhinoMath.ZeroTolerance)),
-            Text or Packaged => string.Equals(host, formatted, StringComparison.Ordinal),
+            float real => Number<float>(host) == Some(real),
+            Color { IsEmpty: true } => host is NoColor,
+            Color color => ReadColor(host) == Some(Color.FromArgb(color.R, color.G, color.B)),
+            Guid id => parseGuid(host) == Some(id),
+            Vector3d vector => Triple<double, Vector3d>(host, static (x, y, z) => new Vector3d(x, y, z))
+                .Exists(held => held.EpsilonEquals(vector, Rhino.RhinoMath.ZeroTolerance)),
+            string or Packaged => string.Equals(host, formatted, StringComparison.Ordinal),
         };
 
     internal ModeValue Over(Option<ModeValue> earlier)
         => this is Bits later
             ? earlier.Map<ModeValue>(held => held switch {
-                Bits prior => new Bits((prior.Set & ~later.Mask) | later.Set, prior.Mask | later.Mask),
-                Whole whole => new Whole((whole.Value & ~later.Mask) | later.Set),
+                Bits prior => (ModeValue)new Bits((prior.Set & ~later.Mask) | later.Set, prior.Mask | later.Mask),
+                int whole => (ModeValue)((whole & ~later.Mask) | later.Set),
                 _ => later,
-            }).IfNone(later)
+            }).IfNone(this)
             : this;
 
     internal static Option<bool> ReadFlag(string text) => text switch { Yes => Some(value: true), No => Some(value: false), _ => None };
@@ -331,8 +315,8 @@ internal sealed record ModePatch(ModeTable Table, HashMap<ModeKey, ModeValue> Ke
         => new(new ModeTable(Table.Rows.Filter(static (key, _) => !key.IsRegistration)), Keys.Filter(static (key, _) => !key.IsRegistration));
 
     public static Fin<ModePatch> Of(HashMap<ModeKey, ModeValue> keys, Option<ModeTable> current = default, Option<FolderPath> package = default) {
-        HashMap<ModeKey, ModeValue> stated = keys.Map((key, value) => value.Over(new ModeValue.Whole(
-            current.Bind(held => held.Rows.Find(key)).Bind(ModeValue.Number<int>).IfNone(0))));
+        HashMap<ModeKey, ModeValue> stated = keys.Map((key, value) => value.Over((ModeValue)
+            current.Bind(held => held.Rows.Find(key)).Bind(ModeValue.Number<int>).IfNone(0)));
         return toSeq<(ModeKey Key, ModeValue Value)>(stated).Traverse(row => row.Value.Formatted(package).Map(text => (row.Key, text))).As()
             .Map(rows => new ModePatch(new ModeTable(toHashMap(rows)), stated));
     }
@@ -341,7 +325,7 @@ internal sealed record ModePatch(ModeTable Table, HashMap<ModeKey, ModeValue> Ke
         => new(target, Keys.Filter((key, _) => target.Rows.Find(key) != current.Rows.Find(key))
             .AddOrUpdateRange(Seq(ModeKey.PipelineId, ModeKey.DerivedFrom).Choose(key =>
                 Conversions.Present(target.Rows.Find(key) != current.Rows.Find(key), key)
-                    .Bind(held => target.Rows.Find(held).Bind(parseGuid).Map(id => (held, (ModeValue)new ModeValue.Id(id)))))));
+                    .Bind(held => target.Rows.Find(held).Bind(parseGuid).Map(id => (held, (ModeValue)id))))));
 
     public Fin<Unit> Verify(Guid id, ModeTable live)
         => toSeq(Keys.Filter((key, value) => !Table.Rows.Find(key).Exists(text => live.Rows.Find(key).Exists(held => value.Holds(held, text)))).Keys).Strict() switch {

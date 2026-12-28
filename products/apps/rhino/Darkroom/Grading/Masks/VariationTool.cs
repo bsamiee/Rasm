@@ -112,7 +112,7 @@ internal static class VariationTool {
         => EffectVariation.Of(effect, setting).Bind(static varied => varied.By).Bind(static by => by is VariationSource.Area area ? Some(area.Source) : None)
             .Map(source => source switch {
                 CoverageSource.Ramp ramp => Ramp(workspace, frame.Camera.Sheet, effect, setting, ramp),
-                CoverageSource.Distance range when MaskTool.Available(workspace.Value, PartBy.Distance) => CoverageControls.FloorLines(frame, workspace.Of(VaryingSource(
+                CoverageSource.Distance range when MaskTool.Available(workspace.Value, PartBy.Distance) => CoverageControls.Distances(frame, workspace.Of(VaryingSource(
                     effect.Id, setting, new Key.Named(nameof(CoverageSource.Distance)), nameof(CoverageSource.Distance), CoverageControls.DistanceScale, range,
                     static (_, source) => Some((source.Near, source.Far)), static (current, _, pair) => CoverageControls.DistanceEnded(current, pair))),
                     (at, first) => Wording.Write(LocalText.Culture, "Vary.AtDistance", ("value",

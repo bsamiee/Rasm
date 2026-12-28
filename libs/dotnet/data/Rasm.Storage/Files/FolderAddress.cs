@@ -22,6 +22,10 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
         = CodecKind.Items.Index().ToFrozenDictionary(static row => $"{FileExtension.Mark}{row.Item.Key}",
             static row => (Kind: row.Item, Order: row.Index), StringComparer.OrdinalIgnoreCase);
 
+    public IO<Instant> Clock
+        => FilePublication.Answered(Root, FilePublication.OffUi(IO.lift(() => Directory.CreateDirectory(Root))).Bind(_ => FilePublication.ReserveScratchDir(Root)
+            .Using(static folder => IO.lift(() => Directory.GetLastWriteTimeUtc(folder).ToInstant()), FilePublication.RemoveScratchDir)));
+
     public static Operation<long> ScanUnordered(Option<string> prefix, Func<BlobMeta, IO<bool>> continueAfter, Option<int> limit = default)
         => Operation.For<FolderInterpreter, long>(Replay.Once, (store, _) => store.ScanBlobsUnordered(prefix, continueAfter, limit));
 

@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+using Foundation;
 using Metal;
 using ObjCRuntime;
 using Rasm.Imaging.Shading;
@@ -9,17 +9,19 @@ namespace Rasm.Metal.Simulation;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed unsafe class SimulationLibrary : MetalHandle {
-    internal delegate simulation_status NativeCall(simulation_error** error);
+    internal delegate scheduling_status NativeCall(void** error);
 
-    internal delegate simulation_status SolverFactory<T>(simulation_library* library, T** result, simulation_error** error) where T : unmanaged;
+    internal delegate scheduling_status SolverFactory<T>(simulation_library* library, T** result, void** error) where T : unmanaged;
 
-    private SimulationLibrary(simulation_library* library) : base((nint)library) { }
+    internal scheduling_pace Pace { get; }
+
+    private SimulationLibrary(simulation_library* library, scheduling_pace pace) : base((nint)library) => Pace = pace;
 
     protected override void Destroy(nint value) => NativeMethods.simulation_library_destroy((simulation_library*)value);
 
     private simulation_library* Native => (simulation_library*)handle;
 
-    public simulation_usage Usage => Retained(() => NativeMethods.simulation_library_usage_read(Native));
+    public scheduling_usage Usage => Retained(() => NativeMethods.simulation_library_usage_read(Native));
 
     // --- [OPENING]
 
@@ -30,17 +32,17 @@ public sealed unsafe class SimulationLibrary : MetalHandle {
     private static Fin<SimulationLibrary> Opened(IMTLDevice device, GpuPace pace, Seq<string> paths) {
         using UnmanagedMemoryStream shaders = Embedded<SimulationLibrary>();
         using PinnedMemory pins = new();
-        simulation_shaders[] sources = [
+        scheduling_shaders[] sources = [
             new() { bytes = shaders.PositionPointer, size = (nuint)shaders.Length },
-            .. paths.Map(path => new simulation_shaders { path = pins.Text(path) }),
+            .. paths.Map(path => new scheduling_shaders { path = pins.Text(path) }),
         ];
-        simulation_shaders* first = pins.Of<simulation_shaders>(sources);
+        scheduling_shaders* first = pins.Of<scheduling_shaders>(sources);
         simulation_library* made = null;
         simulation_library** opened = &made;
-        return Called(error => {
-            scheduling_pace stated = pace.Parameters;
-            return NativeMethods.simulation_library_open(NativeMethods.InterfaceDigest, (void*)(nint)device.Handle, &stated, first, (nuint)sources.Length, opened, error);
-        }, device.Name).Map(_ => new SimulationLibrary(*opened));
+        return Answered(NativeMethods.simulation_interface_verify(NativeMethods.InterfaceDigest), typeof(NativeMethods), None)
+            .Bind(_ => Optional(device.CreateMTL4CommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)))
+            .Bind(queue => Called(error => NativeMethods.simulation_library_open(Pointer(queue), first, (nuint)sources.Length, null, opened, error), device.Name))
+            .Map(_ => new SimulationLibrary(*opened, pace.Parameters));
     }
 
     internal IO<TSolver> Create<TState, TSolver>(object subject, SolverFactory<TState> create, Func<SimulationLibrary, nint, TSolver> own)
@@ -68,7 +70,7 @@ public sealed unsafe class SimulationLibrary : MetalHandle {
                 transmission = Pointer(picture.Transmission),
                 deflection = Pointer(picture.Deflection),
             };
-            return NativeMethods.simulation_draw(Native, &stated, error);
+            return NativeMethods.simulation_draw(Native, &stated, Pace, error);
         })));
 
     public IO<Unit> Draw(AtmospherePicture picture)
@@ -83,7 +85,7 @@ public sealed unsafe class SimulationLibrary : MetalHandle {
                 panorama = Pointer(picture.Panorama),
                 depth = Pointer(picture.Depth),
             };
-            return NativeMethods.simulation_atmosphere_draw(Native, &stated, error);
+            return NativeMethods.simulation_atmosphere_draw(Native, &stated, Pace, error);
         });
 
     public IO<Unit> Draw(FogPicture picture)
@@ -100,7 +102,7 @@ public sealed unsafe class SimulationLibrary : MetalHandle {
                     radiance = Pointer(picture.Radiance),
                     transmission = Pointer(picture.Transmission),
                 };
-                return NativeMethods.simulation_fog_draw(Native, &stated, error);
+                return NativeMethods.simulation_fog_draw(Native, &stated, Pace, error);
             }
         });
 
@@ -116,7 +118,7 @@ public sealed unsafe class SimulationLibrary : MetalHandle {
                 held = Pointer(picture.Held),
                 result = Pointer(picture.Result),
             };
-            return NativeMethods.simulation_potential_solve(Native, &stated, error);
+            return NativeMethods.simulation_potential_solve(Native, &stated, Pace, error);
         });
 
     // --- [NEIGHBORS]
@@ -130,7 +132,7 @@ public sealed unsafe class SimulationLibrary : MetalHandle {
     public IO<Unit> Index(IMTLBuffer points, uint count, neighbor_grid grid, IMTLBuffer offsets, IMTLBuffer ordered)
         => Run(grid, error => {
             neighbor_grid stated = grid;
-            return NativeMethods.simulation_neighbors_index(Native, Pointer(points), count, &stated, Pointer(offsets), Pointer(ordered), error);
+            return NativeMethods.simulation_neighbors_index(Native, Pointer(points), count, &stated, Pointer(offsets), Pointer(ordered), Pace, error);
         });
 
     // --- [STATUS]
@@ -138,26 +140,26 @@ public sealed unsafe class SimulationLibrary : MetalHandle {
     private IO<Unit> Run(object subject, NativeCall call) => IO.lift(() => Retained(() => Called(call, subject)));
 
     internal static Fin<Unit> Called(NativeCall call, object subject) {
-        simulation_error* error = null;
-        try {
-            return call(&error) switch {
-                simulation_status.done => unit,
-                simulation_status.missing => Fault.Of(MetalReason.Missing, subject, inner: Cause(error)),
-                simulation_status.invalid => Fault.Of(MetalReason.Invalid, subject, inner: Cause(error)),
-                simulation_status.unsupported => Fault.Of(MetalReason.Unsupported, subject, inner: Cause(error)),
-                simulation_status.failed => Fault.Of(MetalReason.Failed, subject, inner: Cause(error)),
-                simulation_status.diverged => Fault.Of(MetalReason.Diverged, subject, inner: Cause(error)),
-                simulation_status.out_of_memory => Fault.Of(MetalReason.OutOfMemory, subject, inner: Cause(error)),
-                simulation_status.stalled => Fault.Of(MetalReason.Stalled, subject, inner: Cause(error)),
-            };
-        } finally {
-            GC.KeepAlive(call);
-            NativeMethods.simulation_error_destroy(error);
-        }
+        void* error = null;
+        scheduling_status status = call(&error);
+        GC.KeepAlive(call);
+        NSError? told = Runtime.GetNSObject<NSError>((nint)error, owns: true);
+        return Answered(status, Optional(told?.LocalizedFailureReason).Map<object>(static place => place).IfNone(subject),
+            Optional(told).Map(static held => Error.New(new NSErrorException(held))));
     }
 
-    private static Option<Error> Cause(simulation_error* error)
-        => error is null ? None : Optional(Marshal.PtrToStringUTF8((nint)NativeMethods.simulation_error_message_read(error))).Map(static text => Error.New(text));
+    private static Fin<Unit> Answered(scheduling_status status, object subject, Option<Error> cause)
+        => status switch {
+            scheduling_status.done => unit,
+            scheduling_status.cancelled => Errors.Cancelled,
+            scheduling_status.missing => Fault.Of(MetalReason.Missing, subject, inner: cause),
+            scheduling_status.invalid => Fault.Of(MetalReason.Invalid, subject, inner: cause),
+            scheduling_status.unsupported => Fault.Of(MetalReason.Unsupported, subject, inner: cause),
+            scheduling_status.failed => Fault.Of(MetalReason.Failed, subject, inner: cause),
+            scheduling_status.diverged => Fault.Of(MetalReason.Diverged, subject, inner: cause),
+            scheduling_status.out_of_memory => Fault.Of(MetalReason.OutOfMemory, subject, inner: cause),
+            scheduling_status.timed_out => Fault.Of(MetalReason.Stalled, subject, inner: cause),
+        };
 
     internal static void* Pointer(INativeObject held) => (void*)(nint)held.Handle;
 
@@ -167,7 +169,9 @@ public sealed unsafe class SimulationLibrary : MetalHandle {
 public abstract class SolverState : MetalHandle {
     private readonly Lock _gate = new();
 
-    private protected SolverState(SimulationLibrary library, nint state) : base(state, library) { }
+    private protected scheduling_pace Pace { get; }
+
+    private protected SolverState(SimulationLibrary library, nint state) : base(state, library) => Pace = library.Pace;
 
     internal static TResult Read<TState, TResult>(Option<TState> state, Func<nint, TResult> read) where TState : SolverState
         => state.Match(Some: held => held.Read(read), None: () => read(0));

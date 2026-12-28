@@ -133,11 +133,11 @@ public closed record ToneMapping {
                 (float)(display.Peak.Nits.ToDouble() / DisplayDevice.Srgb.Peak.Nits.ToDouble()))),
             HablePiecewise curve => curve.Controls.Applied(
                 working, ToneCurveShape.Piecewise(curve.ToeStrength, curve.ToeLength, curve.ShoulderAngle, curve.Gamma, curve.ShoulderStrength, curve.ShoulderLength)),
-            Logarithmic curve => ToneCurveShape.Biased(curve.Bias, Whitened(curve.White, working), display.Peak).Bind(shape => curve.Controls.Applied(working, shape)),
+            Logarithmic curve => ToneCurveShape.Biased(curve.Bias, Whitened(curve.White), display.Peak).Bind(shape => curve.Controls.Applied(working, shape)),
             Photoreceptor eye => ViewTransform.Photoreceptor(working, eye.Intensity, eye.Contrast, eye.LightAdaptation, eye.ChromaticAdaptation),
             Reinhard => ViewTransform.Curve(working, new ToneCurveShape.Reinhard()),
-            ReinhardExtended curve => ViewTransform.Curve(working, new ToneCurveShape.ReinhardExtended(Whitened(curve.White, working))),
-            Hable curve => ViewTransform.Curve(working, new ToneCurveShape.Hable(curve.A, curve.B, curve.C, curve.D, curve.E, curve.F, Whitened(curve.White, working))),
+            ReinhardExtended curve => ViewTransform.Curve(working, new ToneCurveShape.ReinhardExtended(Whitened(curve.White))),
+            Hable curve => ViewTransform.Curve(working, new ToneCurveShape.Hable(curve.A, curve.B, curve.C, curve.D, curve.E, curve.F, Whitened(curve.White))),
             PbrNeutral => ViewTransform.PbrNeutral,
         };
 
@@ -150,8 +150,7 @@ public closed record ToneMapping {
                 => Option<AgXLook>.None,
         });
 
-    private static WhiteLevel Whitened(Option<float> stops, Gamut working)
-        => stops.Map<WhiteLevel>(static chosen => new WhiteLevel.Fixed(float.Exp2(chosen))).IfNone(() => new WhiteLevel.Measured(FrameStatistic.White, working));
+    private static WhiteLevel Whitened(Option<float> stops) => stops.Map<WhiteLevel>(static chosen => float.Exp2(chosen)).IfNone(static () => FrameStatistic.White);
 }
 
 public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Device = default) : IEffect<ImageFormation>, IDomains<ImageFormation> {

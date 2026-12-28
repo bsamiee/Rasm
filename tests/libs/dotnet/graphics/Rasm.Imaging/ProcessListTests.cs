@@ -80,19 +80,19 @@ public sealed class ProcessListTests {
 
     [Fact]
     public async Task AnAscCorrectionStoresTheUnclampedForwardGradeAndReopensItEqual() {
-        ColorTransform.Cdl grade = new(CdlStyle.FwdNoClamp, new Vector3(1.25f, 0.5f, 2f), new Vector3(0.125f, -0.25f, 0f), new Vector3(1f, 0.5f, 2f), 0.75f);
+        ColorTransform.Cdl grade = new(new Vector3(1.25f, 0.5f, 2f), new Vector3(0.125f, -0.25f, 0f), new Vector3(1f, 0.5f, 2f), 0.75f);
         await using MemoryStream stream = new();
         await LutFormat.ColorCorrection.Encode(grade, "grade", FileMetadata.Empty).ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(grade, LutFormat.ColorCorrection.Decode(stream.ToArray()).ThrowIfFail());
     }
 
-    public static TheoryData<CdlStyle> ClampingOrReversedStyles { get; } = [CdlStyle.Fwd, CdlStyle.Rev, CdlStyle.RevNoClamp];
-
     [Theory]
-    [MemberData(nameof(ClampingOrReversedStyles), DisableDiscoveryEnumeration = true)]
-    public void AnAscCorrectionRefusesTheStylesItCannotStore(CdlStyle style)
-        => _ = Expect.FailedReason(LutFormat.ColorCorrection.Encode(new ColorTransform.Cdl(style, Vector3.One, Vector3.Zero, Vector3.One, 1f), "grade",
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void AnAscCorrectionRefusesTheStylesItCannotStore(bool clamps, bool inverted)
+        => _ = Expect.FailedReason(LutFormat.ColorCorrection.Encode(new ColorTransform.Cdl(Vector3.One, Vector3.Zero, Vector3.One, 1f, clamps, inverted), "grade",
             FileMetadata.Empty), ImagingReason.Unsupported);
 
     // --- [TABLES]

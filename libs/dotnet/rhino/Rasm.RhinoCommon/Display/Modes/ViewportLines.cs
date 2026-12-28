@@ -77,8 +77,8 @@ public sealed record ViewportLines {
             };
 
         internal Seq<(ModeKey Key, ModeValue Value)> Write(ViewportLineStyle style)
-            => style.Pixels.Map(value => (Thickness, (ModeValue)new ModeValue.Whole(PixelCount(value)))).ToSeq()
-                + style.Color.Map(value => (Color, (ModeValue)new ModeValue.Colour(value))).ToSeq()
+            => style.Pixels.Map(value => (Thickness, (ModeValue)PixelCount(value))).ToSeq()
+                + style.Color.Map(value => (Color, (ModeValue)value)).ToSeq()
                 + style.ColorSource.Map(value => (s_usage, (ModeValue)new ModeValue.Bits(value is ViewportLineSource.Fixed ? Bit : 0, Bit))).ToSeq();
     }
 
