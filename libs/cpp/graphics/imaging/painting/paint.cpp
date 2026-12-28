@@ -89,6 +89,7 @@ struct Medium_resources {
     Resource motion;
     Resource optics;
     Resource mixtures;
+    const std::vector<scheduling_constant>& constants;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -248,7 +249,8 @@ auto placed(Plan& plan, const Medium_resources& inputs, const imaging_paint_brus
         plan.update({.function = "imaging_paint_place", .grid = {content.extent[0], content.extent[1], 1U}, .cut = scheduling_axis_flags_all},
             strokes.next,
             {.resources = {inputs.levels, directions, held.paint, held.ground, inputs.mixtures, inputs.optics, inputs.outlines, inputs.motion, strokes.previous},
-                .records = {Record{brush}, Record{sheet}, Record{inputs.work.motion}, Record{side}, Record{inputs.work.interval}}},
+                .records = {Record{brush}, Record{sheet}, Record{inputs.work.motion}, Record{side}, Record{inputs.work.interval}},
+                .constants = inputs.constants},
             scheduling_access_written);
         return strokes.next;
     };
@@ -263,7 +265,8 @@ auto brushed(Plan& plan, const Medium_resources& inputs, const imaging_paint_ste
     const auto marked = plan.run({.function = "imaging_paint_mark"},
         outputs,
         {.resources = {held.paint, held.ground, follows ? Resource::none : placed(plan, inputs, brush, side, held), drawing.deposit, drawing.contact, inputs.optics, inputs.labels, inputs.numbers},
-            .records = {Record{brush}, Record{inputs.work.sheet}, Record{side}, Record{inputs.medium.water}}});
+            .records = {Record{brush}, Record{inputs.work.sheet}, Record{side}, Record{inputs.medium.water}},
+            .constants = inputs.constants});
     const Painting painted{.paint = marked[0], .ground = marked[1], .depth = std::max(held.depth, brush.film), .brushes = held.brushes + (follows ? 0U : 1U), .medium = held.medium};
     return step.seconds > 0.0F ? washed(plan, inputs, {.seconds = step.seconds, .wash = {.ending = 1.0F, .seed = brush.seed}}, {}, painted) : painted;
 }
@@ -287,14 +290,15 @@ auto sprayed(Plan& plan, const Medium_resources& inputs, const imaging_paint_ste
     const std::array outputs{inputs.paint, inputs.ground};
     const auto landed = plan.run({.function = "imaging_paint_sprayed"},
         outputs,
-        {.resources = {held.paint, held.ground, mist, inputs.optics, inputs.labels, inputs.numbers}, .records = {Record{spray}, Record{inputs.work.sheet}}});
+        {.resources = {held.paint, held.ground, mist, inputs.optics, inputs.labels, inputs.numbers}, .records = {Record{spray}, Record{inputs.work.sheet}}, .constants = inputs.constants});
     const Painting painted{.paint = landed[0], .ground = landed[1], .depth = held.depth + std::max(spray.film, spray.flatness * spray.coarsest), .brushes = held.brushes, .medium = held.medium};
     return step.seconds > 0.0F ? washed(plan, inputs, {.seconds = step.seconds, .wash = {.ending = 1.0F, .seed = spray.seed}}, {}, painted) : painted;
 }
 
 auto glazed(Plan& plan, const Medium_resources& below, const Medium_resources& inputs, const Painting& held) -> Painting {
     const std::array outputs{inputs.paint, inputs.ground};
-    const auto dry = plan.run({.function = "imaging_paint_glaze"}, outputs, {.resources = {held.paint, held.ground, below.optics}});
+    const auto dry =
+        plan.run({.function = "imaging_paint_glaze"}, outputs, {.resources = {held.paint, held.ground, below.optics}, .records = {Record{inputs.work.sheet}}, .constants = inputs.constants});
     return {.paint = dry[0], .ground = dry[1], .depth = 0.0F, .brushes = held.brushes, .medium = held.medium};
 }
 
@@ -340,24 +344,31 @@ auto planned(const imaging_paint_work& work, const scheduling_request& request) 
     Plan plan{request, imaging_paint_role_shown};
     return carried(work, request).transform([&] {
         const auto flat = plan.picture(scheduling_format_rgba16_float);
-        const auto bands = planes(flat.format, request.width, request.height, 2U);
+        const auto media = borrowed(work.media, work.medium_count);
+        const bool flakes = std::ranges::any_of(media, [](const imaging_paint_medium& medium) static {
+            return std::ranges::any_of(std::span{medium.palette.pigments}.first(medium.palette.count), [](const imaging_paint_pigment& pigment) static { return pigment.metal.cover > 0.0F; });
+        });
+        const std::vector constants{scheduling::constant(imaging_paint_constant_flakes, flakes)};
+        const auto extra = flakes ? std::uint32_t{imaging_paint_table_flakes} : 0U;
+        const auto bands = planes(flat.format, request.width, request.height, 2U + extra);
         const auto supplied = [&](auto... roles) { return std::array{plan.supplied(roles)...}; };
         const auto [picture, labels, numbers, outlines, form, air, motion] = supplied(
             imaging_paint_role_picture, imaging_paint_role_labels, imaging_paint_role_numbers, imaging_paint_role_outlines, imaging_paint_role_form, imaging_paint_role_air, imaging_paint_role_motion);
         const auto levels = leveled(plan, picture, flat, imaging_paint_limit_levels, averages);
         std::vector<Medium_resources> by_medium{};
-        std::ranges::transform(borrowed(work.media, work.medium_count), std::back_inserter(by_medium), [&](const imaging_paint_medium& medium) {
+        std::ranges::transform(media, std::back_inserter(by_medium), [&](const imaging_paint_medium& medium) {
             const auto films = (medium.palette.count + 3U) / 4U;
             const auto optics_in = [&](Plan& into) {
-                return into.run(
-                    {.function = "imaging_paint_optics"}, plane(scheduling_format_rgba32_float, imaging_paint_table_columns, imaging_paint_table_rows), {.records = {Record{medium.palette}}});
+                return into.run({.function = "imaging_paint_optics"},
+                    plane(scheduling_format_rgba32_float, imaging_paint_table_columns + extra, imaging_paint_table_rows),
+                    {.records = {Record{medium.palette}}, .constants = constants});
             };
             const auto mixed = [&] {
                 const auto table = planes(flat.format, imaging_paint_table_side * imaging_paint_table_side, imaging_paint_table_side, films);
                 return plan.prepared(imaging_paint_role_mixtures, table, [&](Plan& apart) {
                     return apart.run({.function = "imaging_paint_mixtures"},
                         as_role(imaging_paint_role_mixtures, table),
-                        {.resources = {optics_in(apart)}, .records = {Record{medium.palette}, Record{work.sheet}}});
+                        {.resources = {optics_in(apart)}, .records = {Record{medium.palette}, Record{work.sheet}}, .constants = constants});
                 });
             };
             return Medium_resources{
@@ -375,21 +386,23 @@ auto planned(const imaging_paint_work& work, const scheduling_request& request) 
                 .air = air,
                 .motion = motion,
                 .optics = optics_in(plan),
-                .mixtures = picture == Resource::none ? Resource::none : mixed()
+                .mixtures = picture == Resource::none ? Resource::none : mixed(),
+                .constants = constants
             };
         });
 
         const auto bare = [&] {
             const std::array outputs{by_medium.front().paint, bands};
-            const auto sheet =
-                plan.run({.function = "imaging_paint_prepare"}, outputs, {.resources = {plan.supplied(imaging_paint_role_relief), by_medium.front().optics}, .records = {Record{work.sheet}}});
+            const auto sheet = plan.run({.function = "imaging_paint_prepare"},
+                outputs,
+                {.resources = {plan.supplied(imaging_paint_role_relief), by_medium.front().optics}, .records = {Record{work.sheet}}, .constants = constants});
             return Painting{.paint = sheet[0], .ground = sheet[1], .depth = 0.0F, .brushes = 0U, .medium = 0U};
         };
         const auto before = [&] {
             const auto medium = std::max(work.before, 1U) - 1U;
             return Painting{
                 .paint = plan.supplied(imaging_paint_role_painted_before, any_size(by_medium[medium].paint)),
-                .ground = plan.supplied(imaging_paint_role_ground_before, bands),
+                .ground = plan.supplied(imaging_paint_role_ground_before, any_size(bands)),
                 .depth = work.depth,
                 .brushes = 0U,
                 .medium = medium
@@ -422,7 +435,8 @@ auto planned(const imaging_paint_work& work, const scheduling_request& request) 
         plan.output({.function = "imaging_paint_show"},
             pictures,
             {.resources = {plan.delivered(imaging_paint_role_painting, finished.paint), plan.delivered(imaging_paint_role_ground, finished.ground), by_medium[finished.medium].optics, picture},
-                .records = {Record{work.light}, Record{work.sheet}}});
+                .records = {Record{work.light}, Record{work.sheet}, Record{work.map}},
+                .constants = constants});
         return std::move(plan);
     });
 }

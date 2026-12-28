@@ -13,10 +13,33 @@
         "viridian": { "source": "Grain, density and staining as usual for hydrated chromium oxide", "body": "shading_pigment_viridian", "share": 0.45, "grain": 5.0, "density": 3300.0, "staining": 0.1 },
         "ivory_black": { "source": "Grain, density and staining as usual for bone black", "body": "shading_pigment_ivory_black", "share": 0.45, "grain": 3.0, "density": 2500.0, "staining": 0.3 },
         "lead_white": { "source": "Grain, density and staining as usual for basic lead carbonate", "body": "shading_pigment_lead_white", "share": 0.45, "grain": 1.0, "density": 6700.0, "staining": 0.2 },
-        "titanium_white": { "source": "Grain, density and staining as usual for rutile", "body": "shading_pigment_titanium_white", "share": 0.35, "grain": 0.25, "density": 4200.0, "staining": 0.4 }
+        "titanium_white": { "source": "Grain, density and staining as usual for rutile", "body": "shading_pigment_titanium_white", "share": 0.35, "grain": 0.25, "density": 4200.0, "staining": 0.4 },
+        "shell_gold": {
+            "source": "McPeak Au as in gold_foil. Gilded Planet gold powder 10 um, RSC gold density. Cover inferred for bright grains over black from 39% brightness variation on Cleveland 1920.1969 (CC0). Scatter from MERL gold-metallic-paint, packing estimated",
+            "share": 0.5,
+            "grain": 10.0,
+            "density": 19300.0,
+            "metal": { "facing": [1.0533, 0.78328, 0.34247], "edge": [1.0, 0.98, 0.93], "cover": 0.868, "roughness": 0.433 }
+        },
+        "silver": {
+            "source": "McPeak Ag as in silver_foil. Sigma-Aldrich 327077 flakes, size and density. Scatter from MERL silver-metallic-paint. Packing and cover as for shell gold",
+            "share": 0.5,
+            "grain": 10.0,
+            "density": 10490.0,
+            "metal": { "facing": [0.98989, 0.9876, 0.97912], "edge": [0.99, 0.99, 0.98], "cover": 0.868, "roughness": 0.398 }
+        },
+        "bronze": {
+            "source": "Gold bronze, Querry Cu85Zn15 as in metallic_gold. Density from Copper Development Association C23000, size from Schlenk gold bronze 2250 D50. Packing, cover and scatter estimated",
+            "share": 0.5,
+            "grain": 35.0,
+            "density": 8750.0,
+            "metal": { "facing": [0.91272, 0.71409, 0.41982], "edge": [0.96, 0.94, 0.86], "cover": 0.8, "roughness": 0.42 }
+        },
+        "mica": { "source": "Sumica Silver Fine 4191, midpoint of 1 to 25 um and specific gravity 3.2. Rutile thickness as in pearl_white. Packing, cover and scatter estimated", "share": 0.5, "grain": 13.0, "density": 3200.0, "metal": { "cover": 0.5, "roughness": 0.35, "titania": 0.055 } }
     },
     "imaging_paint_palette": {
         "watercolor": { "pigments": ["chrome_yellow", "yellow_ochre", "vermilion", "iron_oxide_red", "ultramarine", "phthalo_blue", "viridian", "ivory_black"], "count": 8, "binder": 1.4, "roughness": 0.9 },
+        "illumination": { "base": "watercolor", "pigments": ["shell_gold", "silver", "bronze", "mica", "vermilion", "ultramarine", "viridian", "ivory_black"] },
         "twelve_pans": { "base": "watercolor", "source": "Chosen, as a box of twelve half pans", "pigments": ["chrome_yellow", "yellow_ochre", "vermilion", "iron_oxide_red", "raw_umber", "burnt_umber", "ultramarine", "cobalt_blue", "phthalo_blue", "phthalo_green", "viridian", "ivory_black"], "count": 12 },
         "gouache": { "source": "Chosen, with little gum and enough pigment to cover", "pigments": ["titanium_white", "chrome_yellow", "yellow_ochre", "vermilion", "burnt_umber", "ultramarine", "viridian", "ivory_black"], "count": 8, "binder": 1.2, "roughness": 0.95, "body": 40.0 },
         "oil": { "pigments": ["lead_white", "chrome_yellow", "yellow_ochre", "vermilion", "burnt_umber", "ultramarine", "viridian", "ivory_black"], "count": 8, "binder": 1.5, "roughness": 0.35, "body": 60.0 },
@@ -51,6 +74,7 @@
     },
     "imaging_paint_medium": {
         "watercolor": { "palette": "watercolor", "water": "watercolor" },
+        "illumination": { "palette": "illumination", "water": "watercolor" },
         "wet_in_wet": { "palette": "watercolor", "water": "wet_in_wet" },
         "twelve_pans": { "palette": "twelve_pans", "water": "watercolor" },
         "gouache": { "palette": "gouache", "water": "gouache" },
@@ -120,6 +144,7 @@
             "length": 1.5,
             "spacing": 0.6
         },
+        "gilding": { "base": "gouache_round", "source": "Gold line 0.49 mm wide, middle half 0.48 to 0.51 mm, on Shah Jahan, Cleveland 1920.1969 (CC0). Load chosen for one grain diameter at the center", "mix": [1.0], "width": 0.00049, "film": 5e-5, "pigment": 0.2 },
         "dry_hog": { "base": "hog_flat", "film": 5e-5, "spending": 0.03, "streaking": 0.8, "lifting": 0.7, "pickup": [0.0, 0.1], "refill": 1 },
         "clean_flat": { "base": "hog_flat", "film": 0.0, "pigment": 0.0, "pickup": [0.4, 0.8], "mingling": [0.8, 1.0] }
     },
@@ -146,6 +171,7 @@
         "blocked_in": { "base": "worked_up", "brush": { "width": 0.02, "tolerance": 0.0 } },
         "detailed": { "base": "worked_up", "brush": "sable_round" },
         "touched_in": { "base": "worked_up", "brush": "gouache_round" },
+        "gilded": { "base": "worked_up", "brush": "gilding" },
         "scumbled": { "base": "worked_up", "brush": "dry_hog" },
         "sprayed": { "base": "worked_up", "kind": "spray", "spray": "can" },
         "spattered": { "base": "sprayed", "spray": "flicked" }

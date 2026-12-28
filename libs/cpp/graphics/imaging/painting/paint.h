@@ -2,6 +2,7 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/imaging/print/inks.h"
 #include "graphics/imaging/print/sheet_light.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/paper.h"
@@ -30,7 +31,16 @@ typedef enum imaging_paint_limit : uint32_t {
     imaging_paint_limit_margin MEANING("Cells of strokes outside the sheet") = 2U
 } imaging_paint_limit;
 
-typedef enum imaging_paint_table : uint32_t { imaging_paint_table_side = 33U, imaging_paint_table_columns = 5U, imaging_paint_table_rows = 16U } imaging_paint_table;
+typedef enum imaging_paint_column : uint32_t { imaging_paint_column_grains = 4U, imaging_paint_column_facing, imaging_paint_column_edge, imaging_paint_column_middle } imaging_paint_column;
+
+typedef enum imaging_paint_table : uint32_t {
+    imaging_paint_table_side = 33U,
+    imaging_paint_table_columns = imaging_paint_column_facing,
+    imaging_paint_table_rows = 16U,
+    imaging_paint_table_flakes = imaging_paint_column_middle - imaging_paint_column_grains
+} imaging_paint_table;
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_constant : uint32_t { imaging_paint_constant_flakes } imaging_paint_constant;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,8 +53,9 @@ typedef struct SUBJECT(color) imaging_paint_pigment {
         0.01F,
         200.0F,
         "Diameter of its grains. Coarse ones sink and slide into the hollows of the tooth, those under 1 um stay between its fibers or ride with the water to the edge") USUAL(0.05F, 10.0F);
-    float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 1000.0F, 12000.0F, "Weight of its grains") USUAL(1500.0F, 7000.0F);
+    float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 1000.0F, 23000.0F, "Weight of its grains") USUAL(1500.0F, 7000.0F);
     float staining PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share the sheet holds at once, which no water lifts again");
+    imaging_ink_metal metal MEANING("Flakes among the grains. Cover is measured at one grain diameter of solid pigment. A zero cover leaves the body alone");
 } imaging_paint_pigment;
 
 typedef struct SUBJECT(color) imaging_paint_palette {
@@ -205,15 +216,24 @@ typedef struct SUBJECT(form) imaging_paint_step {
     imaging_paint_spray spray;
 } imaging_paint_step;
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_map : uint32_t {
+    imaging_paint_map_relief MEANING("Height in meters, slope to the right and down, and roughness of the binder"),
+    imaging_paint_map_diffuse MEANING("Diffuse linear Rec.709 after the flakes intercept light, and the binder's normal reflectance"),
+    imaging_paint_map_facing MEANING("Flake reflectance head on in linear Rec.709 weighted by visible cover, then that cover"),
+    imaging_paint_map_edge MEANING("Flake reflectance at grazing incidence weighted by visible cover, then roughness of the flakes"),
+    imaging_paint_map_middle MEANING("Flake reflectance halfway between those cosines in the binder weighted by visible cover, then grain diameter in micrometers")
+} imaging_paint_map;
+
 typedef enum __attribute__((enum_extensibility(open))) imaging_paint_role : uint32_t {
     imaging_paint_role_shown MEANING("The finished picture, premultiplied linear Rec.709"),
-    imaging_paint_role_surface MEANING("Height of the paint in meters, its slope to the right and down, and roughness"),
+    imaging_paint_role_surface MEANING("Unlit map of the painting selected by the work"),
     imaging_paint_role_painting
     MEANING("The painting after the last step, for a caller who paints on. Planes of floating pigment, of settled pigment, then height, water and wet share, in micrometers, and the roughness "
             "of what is dry below"),
-    imaging_paint_role_ground MEANING("What is dry below it, as reflectance seen in air in eight bands on two planes"),
+    imaging_paint_role_ground MEANING("What is dry below it, as reflectance seen in air in eight bands on two planes. With flakes in any palette, three more carry facing, edge and middle, with cover "
+                                      "then cover times squared roughness and squared diameter"),
     imaging_paint_role_painted_before MEANING("A painting to go on from, with the planes of the medium it was left in. It comes with its ground"),
-    imaging_paint_role_ground_before,
+    imaging_paint_role_ground_before MEANING("Keep the media of the earlier painting to retain the flakes in its ground"),
     imaging_paint_role_picture MEANING("Picture to paint from, premultiplied linear Rec.709"),
     imaging_paint_role_relief MEANING("Height of the bare sheet over the painting in meters, as a formed sheet or a print gives it, or the prepared picture its tooth repeats"),
     imaging_paint_role_labels MEANING("A whole number for each region, stored as an integer. Paint stays inside its own"),
@@ -232,8 +252,8 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_paint_role : uint
             "two colors in micrometers")
 } imaging_paint_role;
 
-static_assert(sizeof(imaging_paint_pigment) == sizeof(shading_pigment) + 16U && sizeof(imaging_paint_palette) == imaging_paint_limit_pigments * sizeof(imaging_paint_pigment) + 16U
-              && alignof(imaging_paint_palette) == 4U);
+static_assert(sizeof(imaging_paint_pigment) == sizeof(shading_pigment) + sizeof(imaging_ink_metal) + 16U
+              && sizeof(imaging_paint_palette) == imaging_paint_limit_pigments * sizeof(imaging_paint_pigment) + 16U && alignof(imaging_paint_palette) == 4U);
 static_assert(imaging_paint_limit_pigments == 4U * imaging_paint_limit_planes && imaging_paint_table_rows == imaging_paint_limit_pigments + imaging_paint_limit_planes + 1U);
 static_assert(sizeof(imaging_paint_sheet) == 24U + sizeof(shading_paper_tooth) && sizeof(imaging_paint_water) == 48U && sizeof(imaging_paint_lanes) == 32U && sizeof(imaging_paint_round) == 20U
               && sizeof(imaging_paint_wash) == 36U + 4U * imaging_paint_limit_pigments && sizeof(imaging_paint_brush) == 124U + 8U * imaging_paint_limit_pigments);
@@ -247,6 +267,7 @@ static_assert(imaging_paint_role_drawings + 2U * imaging_paint_limit_drawings + 
 typedef struct SUBJECT(form) imaging_paint_work {
     imaging_paint_sheet sheet;
     imaging_sheet_light light MEANING("Lamp over the finished sheet, all ambient for its color alone");
+    imaging_paint_map map MEANING("What to hand on where the surface is asked for");
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Deepest water still on a painting it goes on from");
     uint32_t before PARAMETER(parameter_unit_one, 0, imaging_paint_limit_media, "Medium that painting was left in, counted from 1. 0 counts as 1");
     float interval SUPPLIED("Seconds since the frame before, for strokes that stay on what moves");
