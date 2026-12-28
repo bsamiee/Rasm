@@ -7,6 +7,7 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
@@ -118,10 +119,10 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
     }
 
     private Option<View> Shown(Row<TState> row)
-        => Face || RowAppearance.Of(row).Face.Bind(held => held is StateProjection<TState, View> { Read: var draw } ? State.Targets.Head.Bind(draw) : None);
+        => Face || DrawnAppearance.Of(row.Appearance).Face.Bind(held => held is StateProjection<TState, View> { Read: var draw } ? State.Targets.Head.Bind(draw) : None);
 
     private Option<View> Hinted(Row<TState> row, Option<string> help) {
-        Option<string> name = row.Name.Filter(_ => Shown(row).IsSome || Labels == LabelPresentation.IconOnly || (Labels != LabelPresentation.Labeled && row.Icon.IsSome));
+        Option<string> name = row.Name.Filter(_ => Shown(row).IsSome || Labels == LabelPresentation.IconOnly || (Labels != LabelPresentation.Labeled && (row.Icon.IsSome || row.Picture.IsSome)));
         return (from hidden in name
                 from tip in CommandAppearance.HelpTip(help)
                 select (View)new View.Flex(PhysicalAxis.Vertical, new View.Text(hidden) { Role = TypeRole.Label }, tip) { Gap = Gap.Row }) || CommandAppearance.HelpTip(help || name);
@@ -162,8 +163,12 @@ public static class Buttons {
 }
 
 internal static class CommandAppearance {
+    private static readonly BoxSizing s_icon = new(new Sizing.Fixed(new StyleLength { Icons = 1f }), new Sizing.Fixed(new StyleLength { Icons = 1f }));
+
+    [Description("The icon of a row, else its picture at the size of one, and then its name")]
     internal static Seq<View> Caption<TState>(Row<TState> row, Func<string, View> label) where TState : notnull
-        => row.Icon.Map<View>(static icon => new View.Glyph(icon)).ToSeq() + row.Name.Map(label).ToSeq();
+        => (row.Icon.Map<View>(static icon => new View.Glyph(icon)) || row.Picture.Map(static picture => LivePicture.Pictured(picture) with { BoxSizing = s_icon })).ToSeq()
+            + row.Name.Map(label).ToSeq();
 
     internal static View Faced(Seq<View> parts, LabelPresentation labels, Option<View> disclosure = default) {
         return parts.Strict() is [var icon, _, ..] and var caption ? Shown(Line(caption), Line([icon])) : Line(parts);

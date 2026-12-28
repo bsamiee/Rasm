@@ -210,7 +210,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 return new Destination(row.Key, new Item<Key>(item.Face.Name) {
                     Section = item.Face.Section,
                     Note = item.Face.Note,
-                    Appearance = new ItemAppearance { Icon = Some(item.Face.Icon), Picture = item.Face.Picture },
+                    Appearance = new DrawnAppearance { Icon = Some(item.Face.Icon), Picture = item.Face.Picture },
                     Progress = item.Face.Progress,
                     Pinned = item.Face.Pinned,
                     Terms = item.Face.Terms,

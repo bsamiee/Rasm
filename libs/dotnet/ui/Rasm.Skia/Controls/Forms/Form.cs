@@ -248,7 +248,7 @@ public sealed record Form<TState>(Snapshot<TState> State) : View.Component where
             return answers || !details.IsEmpty ? Some(Rowed()) : None;
 
             Line Rowed() {
-                FieldRow row = (Style.Rows + RowAppearance.Of(field).Rows).Fold(new FieldRow(name, control) {
+                FieldRow row = (Style.Rows + DrawnAppearance.Of(field.Appearance).Rows).Fold(new FieldRow(name, control) {
                     Key = key,
                     Help = field.Help,
                     Refused = State.Refused.Find(key),
