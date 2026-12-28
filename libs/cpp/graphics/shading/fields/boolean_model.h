@@ -2,7 +2,6 @@
 
 #ifdef __METAL_VERSION__
 #include "coverage.h"
-#include "gathering.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
@@ -34,8 +33,6 @@ struct Boolean_model {
     float location = 0.0F;
     float deviation = 0.0F;
     float stray = 0.0F;
-    float reach = 0.0F;
-    float coherence = 0.0F;
 
     auto sizes() const -> Distribution { return Distribution({{}, law, location, deviation, least, 1.0F, 0U}); }
 
@@ -44,16 +41,14 @@ struct Boolean_model {
         return law == metal_distribution_code_uniform ? uniform() : sizes().mean([](const float size) { return size * size * float2(1.0F, size); });
     }
 
-    auto room() const -> float { return reach * coherence > 0.0F ? 2.0F : 1.0F; }
-
     auto within(const uint visits, const Surface_location at) const -> Boolean_model {
         const float area = moments().x;
         const float3 margin = at.span();
         const uint side = 1U + Steps<boolean_visits>(metal::ceil((1.0F + stray + metal::max(margin.x, margin.y) / size) / cell_width)).count;
         const uint cells = side * side;
-        const uint layers = metal::clamp(Steps<most_levels>(metal::ceil(room() * share / area)).count, 1U, metal::max(visits / (2U * cells + 2U), 1U));
+        const uint layers = metal::clamp(Steps<most_levels>(metal::ceil(share / area)).count, 1U, metal::max(visits / (2U * cells + 2U), 1U));
         const uint members = metal::min(boolean_members, (visits / layers - 2U) / cells);
-        return with<&Boolean_model::share, &Boolean_model::ratio, &Boolean_model::levels>(*this, metal::min(share, float(members * layers) * disc * area / room()), 1.0F, layers);
+        return with<&Boolean_model::share, &Boolean_model::ratio, &Boolean_model::levels>(*this, metal::min(share, float(members * layers) * disc * area), 1.0F, layers);
     }
 };
 
@@ -128,7 +123,7 @@ static inline auto boolean_fold(const Boolean_model law, const Surface_location 
         const float share = (spaced ? filled * unrolled<0, L>(1.0F, [&](const int, const float held) { return held * side / law.spacing; }) : law.share / whole) * shrunk.y;
         const Boolean_level sieve{share, size, noise_visibility(pixel / size), widest * size, spread};
         const float count = share / filled;
-        const uint members = Steps<boolean_members>(metal::ceil(law.room() * count)).count;
+        const uint members = Steps<boolean_members>(metal::ceil(count)).count;
         const auto reach = sieve.seen > 0.0F ? (0.5F * size * widened + margin) / side : metal::vec<float, L>(0.0F);
         const auto lattice = lattice_at(lanes_of<L, float>([&](const int axis) { return at.point[axis] / side; }) - reach);
         const Cell_window<L> window{metal::vec<int, L>(0), metal::vec<uint, L>(lattice.local + 2.0F * reach) + 1U};
@@ -148,17 +143,12 @@ static inline auto boolean_fold(const Boolean_model law, const Surface_location 
                 const float4 own = unit_draws(pcg(words));
                 const float radius = 0.5F * open.sieve.size * sizes(draw.w);
                 const float edge = radius * widened;
-                const auto gathered = [&] {
-                    const float2 center = at.point.xy - float2(offset[0], offset[1]);
-                    return law.coherence > 0.0F ? gathered_draw(own.x, center, float2(law.reach), law.coherence, float2(0.0F), branch(field, Boolean_model::most_levels)) : own.x;
-                };
-                const auto painted = [&](const float rank) {
+                const auto painted = [&] {
                     const float inverse = 1.0F / radius;
                     const auto axes = Dual_vector<L, 2>::made([&](const int axis) { return Dual<2>(offset[axis] * inverse, float2(at.dx[axis], at.dy[axis]) * inverse); });
-                    return Laid{laid.held, paint(laid.drawn, Boolean_element<L>{axes, radius, float4(rank / open.chance, own.yzw), words})};
+                    return Laid{laid.held, paint(laid.drawn, Boolean_element<L>{axes, radius, float4(own.x / open.chance, own.yzw), words})};
                 };
-                const float rank = distance < edge * edge ? gathered() : 1.0F;
-                return rank < open.chance ? painted(rank) : laid;
+                return own.x < open.chance && distance < edge * edge ? painted() : laid;
             };
             return distance < reach * reach ? reached() : laid;
         };
