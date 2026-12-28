@@ -1,24 +1,10 @@
 {
-    "imaging_glare_halo": {
-        "diffusion": { "title": "Diffusion filter", "source": "Estimated", "share": [0.105, 0.105, 0.105], "reach": [0.5, 0.5, 0.5], "core": 0.001, "falloff": 0.25 }
-    },
-    "imaging_glare_soft": {
-        "red_edge": { "title": "Red edge", "source": "Estimated, light that comes back through the red layer of a film", "share": [0.24, 0.084, 0.0], "deviation": [0.00132, 0.00046, 0.00046] }
-    },
-    "imaging_glare_film": {
-        "still_frame": { "title": "35 mm still film", "source": "An acetate base of 0.13 mm and index 1.48 behind a picture 24 mm high. Share estimated", "share": [0.06, 0.02, 0.005], "thickness": 0.00013, "index": 1.48, "side": 0.024 }
-    },
-    "imaging_glare_eye": {
-        "young": { "title": "Eye of 25 years", "source": "The age alone", "years": 25.0 },
-        "aged": { "title": "Eye of 70 years", "source": "The age alone", "years": 70.0 }
-    },
-    "imaging_glare_lobe": {
-        "haze": { "title": "Haze", "source": "Estimated, a slope of 3 as haze on glass has", "share": [0.05, 0.05, 0.05], "core": 0.002, "slope": 3.0 }
-    },
-    "imaging_glare_air": {
-        "clear": { "title": "Clear air", "source": "Nothing scatters", "distance": 1.0, "asymmetry": 0.9 },
-        "mist": { "title": "Mist", "source": "Estimated", "extinction": [0.002, 0.002, 0.002], "distance": 100.0, "asymmetry": 0.9 }
-    },
+    "imaging_glare_halo": { "diffusion": { "title": "Diffusion filter", "source": "Estimated", "share": [0.105, 0.105, 0.105], "reach": [0.5, 0.5, 0.5], "core": 0.001, "falloff": 0.25 } },
+    "imaging_glare_soft": { "red_edge": { "title": "Red edge", "source": "Estimated, light that comes back through the red layer of a film", "share": [0.24, 0.084, 0.0], "deviation": [0.00132, 0.00046, 0.00046] } },
+    "imaging_glare_film": { "still_frame": { "title": "35 mm still film", "source": "An acetate base of 0.13 mm and index 1.48 behind a picture 24 mm high. Share estimated", "share": [0.06, 0.02, 0.005], "thickness": 0.00013, "index": 1.48, "side": 0.024 } },
+    "imaging_glare_eye": { "young": { "title": "Eye of 25 years", "source": "The age alone", "years": 25.0 }, "aged": { "title": "Eye of 70 years", "source": "The age alone", "years": 70.0 } },
+    "imaging_glare_lobe": { "haze": { "title": "Haze", "source": "Estimated, a slope of 3 as haze on glass has", "share": [0.05, 0.05, 0.05], "core": 0.002, "slope": 3.0 } },
+    "imaging_glare_air": { "clear": { "title": "Clear air", "source": "Nothing scatters", "distance": 1.0, "asymmetry": 0.9 }, "mist": { "title": "Mist", "source": "Estimated", "extinction": [0.002, 0.002, 0.002], "distance": 100.0, "asymmetry": 0.9 } },
     "imaging_glare_cause": {
         "filter": { "title": "Diffusion filter", "source": "The halo of that name", "kind": "halo", "halo": "diffusion" },
         "halation": { "title": "Halation", "source": "The soft light of that name", "kind": "soft", "soft": "red_edge" },
@@ -27,9 +13,7 @@
         "old_eye": { "title": "Eye of 70 years", "source": "The eye of that name", "kind": "eye", "eye": "aged" },
         "haze": { "title": "Haze", "source": "The lobe of that name", "kind": "lobe", "lobe": "haze" }
     },
-    "imaging_glare": {
-        "plain": { "title": "All of the light", "source": "Every lamp spreads its light, however faint", "air": "clear", "tint": [1.0, 1.0, 1.0] }
-    },
+    "imaging_glare": { "plain": { "title": "All of the light", "source": "Every lamp spreads its light, however faint", "air": "clear", "tint": [1.0, 1.0, 1.0] } },
     "imaging_glare_scene": {
         "bloom": { "title": "Bloom", "source": "Estimated", "glare": { "base": "plain", "restraint": 1 }, "causes": ["filter"] },
         "halation": { "title": "Halation", "source": "Estimated", "glare": { "base": "plain", "threshold": 0.65, "knee": 0.15 }, "causes": ["halation"] },
