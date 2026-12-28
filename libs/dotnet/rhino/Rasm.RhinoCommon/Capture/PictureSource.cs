@@ -34,7 +34,7 @@ public closed record PictureSource {
     internal IO<Seq<IO<(Bitmap Bitmap, Option<double> Density)>>> Shots(RhinoDoc doc)
         => this switch {
             Printed { Source: var source } => source.Pages(doc).Map(static pages => pages.Map(static page =>
-                use(page.Settings).Bind(static settings => Captured(Calls.Of(() => ViewCapture.CaptureToBitmap(settings)).OnMainThread, Some(settings.Resolution))))),
+                page.Drawn(static settings => Captured(Calls.Of(() => ViewCapture.CaptureToBitmap(settings)).OnMainThread, Some(settings.Resolution))))),
             Screen { Set: var set, Capture: var capture } => Views(doc, set, view => Calls.Of(() => capture.CaptureToBitmap(view))),
             Mode { Set: var set, Id: var id, Pixels: var pixels, Steps: var steps, TransparentBackground: var transparent } =>
                 from description in use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(id)).OnMainThread)

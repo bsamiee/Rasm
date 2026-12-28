@@ -1,8 +1,12 @@
 using System.Drawing;
+using Rasm.Drafting.Linework;
 using Rasm.Drafting.Scales;
+using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport.Pages;
@@ -20,6 +24,31 @@ namespace Rasm.RhinoCommon.Tests.Viewport.Pages;
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class PageTests(Fixtures fixtures) {
+
+    // --- [LAYOUTS]
+
+    [Fact]
+    public async Task ASheetRefusedWithItsEditLeavesNoPageOrBlockAndGivesAnExistingPageItsSizeBack() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        (int framed, Fin<Unit> refused, string[] pages, double width, int blocks) = await RhinoHost.RunAsync((
+            from adjusted in Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: false, LengthUnit.Millimeters, scale: false))
+            from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), 297d, 210d, setActive: false)), static held => held.Close())
+            from frame in IO.lift(() => new FrameStyle(LineGroup.Group050, doc.Layers.CurrentLayer.Id, doc.DimStyles.Current.Id))
+            from counted in IO.lift(static () => Atom(0))
+            from outcome in Commits.Commit(doc, "Outer", Seq(nameof(PageTests), "Added").IterM(name =>
+                    IO.lift(LayoutName.Validated(name)).Bind(valid => Layouts.Ensure(doc, new LayoutSource.Created(
+                        new LayoutSheet(valid, SheetSize.Standard.A3.Sheet(SheetOrientation.Landscape), None, Some(frame), None)))).Map(static _ => unit))
+                >> IO.lift(() => ignore(counted.Swap(_ => doc.InstanceDefinitions.ActiveCount)))
+                >> IO.fail<Unit>(Errors.Closed)).Try().Run().As()
+            select (counted.Value, outcome, doc.Views.GetPageViews().Select(static view => view.PageName).ToArray(), page.PageWidth, doc.InstanceDefinitions.ActiveCount))
+            .Bracket().OnMainThread);
+
+        Assert.Equal(1, framed);
+        Assert.Equal(Errors.Closed, refused.RequireFailure());
+        Assert.Equal([nameof(PageTests)], pages);
+        Assert.Equal(297d, width, 1e-9);
+        Assert.Equal(0, blocks);
+    }
 
     // --- [DETAILS]
 
@@ -123,10 +152,8 @@ public sealed class PageTests(Fixtures fixtures) {
                 Space = ActiveSpace.PageSpace, ViewportId = page.MainViewport.Id, ColorSource = ObjectColorSource.ColorFromObject, ObjectColor = Color.Black,
                 PlotWeightSource = ObjectPlotWeightSource.PlotWeightFromObject, PlotWeight = 1d,
             }) != Guid.Empty))
-            from rows in Captures.Each(doc, new PictureSource.Printed(new PageSource.Views(
-                    new ViewportTarget.Id(page.MainViewport.Id), print.Request)),
-                static (bitmap, _) => IO.lift(() => Enumerable.Range(0, bitmap.Width)
-                    .Select(x => bitmap.GetPixel(x, bitmap.Height / 2) is { A: > 127 } pixel && pixel.GetBrightness() < 0.5f).ToArray()))
+            from rows in Captures.Each(doc, new PictureSource.Printed(new PageSource.Sheet(new ViewportTarget.Id(page.MainViewport.Id), print)),
+                static (bitmap, _) => IO.lift(() => Enumerable.Range(0, bitmap.Width).Select(x => IsInk(bitmap.GetPixel(x, bitmap.Height / 2))).ToArray()))
             select Assert.Single(rows)).Bracket().OnMainThread);
 
         Assert.Equal(1000, inked.Length);
@@ -136,6 +163,49 @@ public sealed class PageTests(Fixtures fixtures) {
             Assert.InRange(line.Side.Average(), line.Center - 1.5d, line.Center + 1.5d);
         });
     }
+
+    [Fact]
+    public async Task ASectionHatchIsHalfAsWideOnAHalfSizePrintAndItsObjectKeepsItsStyle() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        PagePrint print = PagePrint.Validated((UnitsNet.Length.FromMillimeters(200), UnitsNet.Length.FromMillimeters(100)),
+            new PrintPaper(UnitsNet.Length.FromMillimeters(100), UnitsNet.Length.FromMillimeters(50)), DrawingScale.FromTerms(1, 2).ThrowIfFail(), density: 254d).ThrowIfFail();
+        (bool[] inked, Seq<PrintDeviation> deviations, bool kept) = await RhinoHost.RunAsync((
+            from paper in Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: false, LengthUnit.Millimeters, scale: false))
+            from model in Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: true, LengthUnit.Millimeters, scale: false))
+            from line in use(static () => new HatchLine { Offset = new Vector2d(0d, 20d) })
+            from pattern in use(static () => new HatchPattern {
+                Name = nameof(PageTests), FillType = HatchPatternFillType.Lines, PatternUnitSystem = UnitSystem.Millimeters, AlwaysModelDistances = true,
+            })
+            from lined in Calls.Accepted(() => pattern.SetHatchLines([line]) is 1)
+            from style in use(() => new SectionStyle {
+                Name = nameof(PageTests), HatchIndex = doc.HatchPatterns.Add(pattern), HatchPatternPlotWeightMillimeters = 1d, HatchPatternColor = Color.Black,
+                HatchPatternPrintColor = Color.Black, BoundaryVisible = false, BackgroundFillMode = SectionBackgroundFillMode.None,
+            })
+            from wall in use(static () => new Box(Plane.WorldXY, new Interval(-50d, 50d), new Interval(-30d, 30d), new Interval(0d, 20d)).ToBrep())
+            from index in IO.lift(() => doc.SectionStyles.Add(style))
+            from id in IO.lift(() => doc.Objects.AddBrep(wall, new ObjectAttributes {
+                ColorSource = ObjectColorSource.ColorFromObject, ObjectColor = Color.White, PlotColorSource = ObjectPlotColorSource.PlotColorFromObject, PlotColor = Color.White,
+                SectionAttributesSource = ObjectSectionAttributesSource.FromObject, SectionStyleIndex = index,
+            }))
+            from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), 200d, 100d, setActive: true)), static held => held.Close())
+            from detail in Details.Add(page, "Plan", new BoundingBox(10, 10, 0, 190, 90, 0), DefinedViewportProjection.Top, new DetailState(Scale: DrawingScale.Full),
+                new CameraFit.Extents(new BoundingBox(-50d, -30d, 0d, 50d, 30d, 20d)))
+            let viewport = Assert.IsType<DetailViewObject>(doc.Objects.FindId(detail)).DetailGeometry.Viewport.Id
+            from cut in ClippingPlanes.Add(doc, new Plane(new Point3d(-60d, 40d, 10d), Vector3d.XAxis, -Vector3d.YAxis), (new Interval(0d, 120d), new Interval(0d, 80d)), [viewport])
+            from found in print.Preflight(page)
+            from columns in Captures.Each(doc, new PictureSource.Printed(new PageSource.Sheet(new ViewportTarget.Id(page.MainViewport.Id), print)),
+                static (bitmap, _) => IO.lift(() => Enumerable.Range(0, bitmap.Height).Select(y => IsInk(bitmap.GetPixel(bitmap.Width / 2, y))).ToArray()))
+            select (Assert.Single(columns), found, Assert.IsType<BrepObject>(doc.Objects.FindId(id)).Attributes.SectionStyleIndex == index)).Bracket().OnMainThread);
+
+        Assert.Empty(deviations);
+        Assert.True(kept);
+        int[] rises = [.. inked.Index().Where(row => row.Item && row.Index > 0 && !inked[row.Index - 1]).Select(static row => row.Index)];
+        Assert.InRange(rises.Length, 2, 3);
+        Assert.All(rises, start => Assert.InRange(inked.Skip(start).TakeWhile(static ink => ink).Count(), 4, 6));
+        Assert.All(rises.Zip(rises.Skip(1)), static pair => Assert.InRange(pair.Second - pair.First, 99, 101));
+    }
+
+    private static bool IsInk(Color pixel) => pixel.A > 127 && pixel.GetBrightness() < 0.5f;
 
     // --- [FOCUS]
 
