@@ -39,7 +39,7 @@ from rasm.textures.materials.mixtures import Mixture, Part
 
 REFERENCE_WHITE: Final = 203.0
 FACINGS: Final = ("geometry_normal", "geometry_coat_normal")
-_SIGNED: Final = frozenset({"subsurface_radius_scale", *FACINGS})
+_SIGNED: Final = frozenset({"subsurface_radius_scale", "flash_normal", *FACINGS})
 _LOBES: Final = ("specular", "coat", "haze")
 _BANDS: Final[tuple[Component, ...]] = ("Red", "Green", "Blue", "Alpha")
 _RIM: Final = (6.0 / 7.0) ** 5
@@ -107,6 +107,8 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
     - `slope_variance`, `coat_slope_variance`: Relief too fine to resolve, as the mean square of its slope, which widens the highlights
     - `specular_orientation`, `coat_orientation`, `haze_orientation`: Stretch of a highlight and the way it runs, in place of its anisotropy and tangent
     - `haze`: Share of the highlight a second one takes, a number or one for each band, at a roughness of its own
+    - `flash`: Share of the light the body returns that its fibers or layers send back along themselves, in a highlight with the roughness and the stretch of the haze
+    - `flash_color`, `flash_normal`: Color of that light, that of the body where left out, and the way out of what sends it. `base_color` is the mean of both
     - `conductor_color`: Color of the metal where `base_metalness` covers a part of the surface alone and `base_color` is that of the body
     - `conductor_ior`, `conductor_extinction`: Measured index of a metal in each band, over `conductor_share` of the surface
     - `coat_thickness`, `thickness`: Depth of the coat, and of the body behind the surface
@@ -126,6 +128,9 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
     haze_orientation: Orientation | None = None
     haze: Input = None
     haze_roughness: Input[float] | None = None
+    flash: Input[float] | None = None
+    flash_color: Input = None
+    flash_normal: Input = None
     conductor_color: Input = None
     conductor_ior: Input = None
     conductor_extinction: Input = None
@@ -259,7 +264,7 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
             colors |= {names[0]: image} if tinted else {}
             numbers |= {name: image[band] for name, band in (zip(names[1:], ("Alpha",), strict=False) if tinted else zip(names, _BANDS, strict=False))}
 
-        held, own = colors | numbers, frozenset(cls.__struct_fields__) - {"slope_variance", "coat_slope_variance", *FACINGS}
+        held, own = colors | numbers, frozenset(cls.__struct_fields__) - {"slope_variance", "coat_slope_variance", "flash_normal", *FACINGS}
         facing, outer = (tangent_normal(held[name], uv_map=uv_map, base="ORIGINAL", signed=True) if name in held and level.get(name) != [0.0, 0.0, 1.0] else None for name in FACINGS)
         flat = geometry_normal() if "geometry_coat_normal" in held or (facing is not None and "coat_height" in held) else None
         thin = held["geometry_thin_walled"]
@@ -270,6 +275,7 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
             mesh_height=mesh_height,
             geometry_normal=facing,
             geometry_coat_normal=value_or(outer, flat),
+            flash_normal=tangent_normal(held["flash_normal"], uv_map=uv_map, base="ORIGINAL", signed=True) if "flash_normal" in held else None,
             bumped="geometry_normal" not in held,
             coat_bumped="geometry_coat_normal" not in held,
             controls={name: term for name, term in numbers.items() if name not in level and name in listing.channels and name not in own},
@@ -305,9 +311,9 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
         factors, fields = zip(*((weight, layer) for weight, layer in stack[first:] if weight != 0.0), strict=True)
         units = arithmetic("DIVIDE", 1.0, arithmetic("MAXIMUM", meters_per_unit, 0.0))
         mesh = value_or(mesh_height, _layered(_mixed, factors, tuple(value_or(field.mesh_height, field.outermost) for field in fields)))
-        shaders, signals = zip(*(_shaded(field, kind, units, mesh, filter_width) for field in fields), strict=True)
+        shaders, plain, signals = zip(*(_shaded(field, kind, units, mesh, filter_width) for field in fields), strict=True)
         placed = {"surface": _layered(mix_shader, factors, shaders), "displacement": None if mesh == 0.0 else displacement(mesh, scale=units, space="WORLD"), "mesh_height": mesh}
-        return placed | (signals[0] if len(signals) == 1 else _joined(placed["surface"], factors, fields, signals, meters_per_unit)) | placed
+        return placed | (signals[0] if len(signals) == 1 else _joined(_layered(mix_shader, factors, plain), factors, fields, signals, meters_per_unit)) | placed
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -315,8 +321,8 @@ class SurfaceFields(_OpenPBR, frozen=True, kw_only=True):
 # --- [SHADING]
 
 
-def _shaded(surface: SurfaceFields, kind: Bsdf, units: Input[float], mesh: Input, filter_width: Input, /) -> tuple[Expr, dict[str, Input]]:
-    """Shades a surface over a mesh that carries some of its relief, and states its properties."""
+def _shaded(surface: SurfaceFields, kind: Bsdf, units: Input[float], mesh: Input, filter_width: Input, /) -> tuple[Expr, Expr, dict[str, Input]]:
+    """Shades a surface over a mesh that carries some of its relief, with the light from inside its body and as if that left like the rest, and states its properties."""
 
     def facing(height: Input, base: Input, /) -> Input:
         residual = arithmetic("SUBTRACT", height, mesh)
@@ -339,7 +345,9 @@ def _shaded(surface: SurfaceFields, kind: Bsdf, units: Input[float], mesh: Input
     held = {name: value for name in surface.__struct_fields__ if isinstance(value := getattr(surface, name), Expr | int | float | tuple) and not isinstance(value, bool)}
     properties = {**surface.controls, **held, **core, "geometry_normal": value_or(normal, geometry_normal()), "height": height, "coat_height": surface.outermost}
     placed = {} if surface.thickness is None else {"thickness": product(surface.thickness, units)}
-    return _closure(surface, kind, {name: product(term, units) if is_length(name) else term for name, term in core.items()}), properties | placed
+    scaled = {name: product(term, units) if is_length(name) else term for name, term in core.items()}
+    plain = _closure(surface, kind, scaled)
+    return plain if surface.flash is None else _flashed(surface, kind, scaled, surface.flash), plain, properties | placed
 
 
 def _closure(surface: SurfaceFields, kind: Bsdf, core: Mapping[str, Input], /) -> Expr:
@@ -356,6 +364,28 @@ def _closure(surface: SurfaceFields, kind: Bsdf, core: Mapping[str, Input], /) -
         return body
     metal = mix_shader(unit_factor(_level(share)), *(conductor_bsdf(surface.conductor_ior, value_or(surface.conductor_extinction, 0.0), terms) for terms in (core, wide)))
     return mix_shader(value_or(surface.conductor_share, 1.0), body, metal)
+
+
+def _flashed(surface: SurfaceFields, kind: Bsdf, core: Mapping[str, Input], flash: Input[float], /) -> Expr:
+    """Shows the light that fibers or layers inside a body send back as a highlight of their own under its face, in place of a share of the rest.
+
+    Light bends as it leaves, so that highlight is wider by the index of the body than it is inside.
+
+    Returns:
+        One closure of the body and what flashes in it.
+    """
+    index, base = core.get("specular_ior", usual_value(kind, "specular_ior")), core["base_color"]
+    share = unit_factor(product(flash, arithmetic("SUBTRACT", 1.0, core.get("base_metalness", 0.0))))
+    lobe = dict(ports((("specular_roughness", value_or(surface.haze_roughness, core["specular_roughness"])), ("geometry_normal", value_or(surface.flash_normal, core.get("geometry_normal"))))))
+    lobe |= widened_lobe(lobe, "specular", surface.uv_map, surface.haze_orientation, surface.slope_variance)
+    wider = {"specular_roughness": arithmetic("MINIMUM", product(lobe["specular_roughness"], arithmetic("POWER", index, 0.5)), 1.0)}
+    face = {"coat_weight": 1.0, "coat_ior": index, "coat_roughness": core["specular_roughness"], "coat_darkening": 0.0, **ports((("geometry_coat_normal", core.get("geometry_normal")),))}
+    coat = face if surface.coat_weight is None else {name: term for name, term in core.items() if name.startswith(("coat_", "geometry_coat_"))}
+    over = ports((name, core.get(name)) for name in ("geometry_opacity", "fuzz_weight", "fuzz_color", "fuzz_roughness"))
+    color = value_or(surface.flash_color, base)
+    rest = arithmetic("DIVIDE", arithmetic("SUBTRACT", base, product(color, share)), arithmetic("MAXIMUM", arithmetic("SUBTRACT", 1.0, share), 1e-4))
+    body = _closure(surface, kind, core if surface.flash_color is None else {**core, "base_color": rest})
+    return mix_shader(share, body, bsdf({**over, "base_metalness": 1.0, "base_color": color, **lobe, **wider, **coat}, kind=kind))
 
 
 def _hazed(kind: Bsdf, core: Mapping[str, Input], wide: Mapping[str, Input], share: Input, /) -> Expr:
@@ -427,6 +457,7 @@ def _restated(maps: MaterialMaps, white_luminance: float, /) -> dict[str, Plane]
     body, metal, (least, most) = maps.reach("base_color"), maps.reach("conductor")[:, :3], maps.reach("base_metalness")
     parted = least[0] < 1.0 and most[0] > 0.0 and not numpy.array_equal(body[:, :3] * body[:, 3:], metal)
     share, bands = surface.haze[..., :3], maps.reach("haze")
+    glowing = maps.reach("haze_within")[1, 0] * bands[1, 3] > 0.0
     terms = {**surface.terms, **({"base_color": maps.returned, "conductor_color": maps["conductor"][..., :3]} if parted else {}), **_clouded(maps, surface.terms)}
     return {
         **{term: converted(plane) if plane.shape[-1] == 3 and term not in _SIGNED else plane for term, plane in terms.items()},
@@ -434,6 +465,8 @@ def _restated(maps: MaterialMaps, white_luminance: float, /) -> dict[str, Plane]
         **{name: plane for name in ("coat_height", *FACINGS) if (plane := maps.sampled(name)) is not None},
         "haze": converted(share) if bands[1, 3] > 0.0 and numpy.ptp(bands[:, :3]) > 0.0 else share[..., :1],
         "haze_roughness": surface.haze[..., 3:],
+        **({"flash": surface.flash[..., 3:4], "flash_normal": surface.flash[..., 4:]} if glowing else {}),
+        **({"flash_color": converted(surface.flash[..., :3])} if glowing and (bands[:, :3] != 1.0).any() else {}),
         "coat_thickness": maps.laid,
         "element": (maps["element"] @ numpy.array(((2.0**-32,), (2.0**-16,)))).astype(numpy.float32),
         **{f"{lobe}_{axis}": surface.axes[lobe][..., lane : lane + 1] for lobe in _LOBES for lane, axis in enumerate(("cosine", "sine"))},
