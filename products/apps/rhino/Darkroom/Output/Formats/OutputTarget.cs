@@ -108,7 +108,7 @@ internal closed record OutputTarget {
     public static Seq<OutputTarget> Offered { get; } =
         [new Flat(ImageFormat.Png), new Flat(ImageFormat.Tiff), new Exr(OutputDepth.Float16), new Dng(), new Layered(OutputDepth.UInt8),
             new Flat(ImageFormat.Jpeg), new Flat(ImageFormat.Heic), new Flat(ImageFormat.Avif),
-            new GainMap(ImageFormat.Heic), new GainMap(ImageFormat.Jpeg), new Flat(ImageFormat.Bmp), new Flat(ImageFormat.Targa)];
+            new GainMap(ImageFormat.Heic), new GainMap(ImageFormat.Avif), new GainMap(ImageFormat.Jpeg), new Flat(ImageFormat.Bmp), new Flat(ImageFormat.Targa)];
 
     public OutputTarget Format()
         => Offered.Find(kind => (kind, this) switch {
@@ -131,8 +131,7 @@ internal closed record OutputTarget {
     public string Title(CultureInfo culture)
         => this switch {
             Layered => Wording.Write(culture, "Files.Format.Layered"),
-            GainMap { Container: var container } => Wording.Write(culture,
-                container == ImageFormat.Heic ? "Files.Format.HeicGainMap" : "Files.Format.JpegGainMap"),
+            GainMap { Container: var container } => Wording.Write(culture, "Files.Format.GainMap", ("format", Item.Of(container).Name.ToUpperInvariant())),
             Flat { Kind: var kind } when kind == ImageFormat.Targa => Item.Of(kind).Name,
             Flat or Exr or Dng => Item.Of(FileFormat).Name.ToUpperInvariant(),
         };

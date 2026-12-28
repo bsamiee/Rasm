@@ -40,7 +40,7 @@ public sealed partial class ImageFormat {
     public static readonly ImageFormat Jpeg = new("jpg", [OutputDepth.UInt8], Described | ImageFacts.Color, lossy: true);
     public static readonly ImageFormat Radiance = new("hdr", [OutputDepth.Float16], ImageFacts.Unbounded | ImageFacts.Color | ImageFacts.Created | ImageFacts.Software | ImageFacts.Fields);
     public static readonly ImageFormat Dng = new("dng", [OutputDepth.Float32], Described | ImageFacts.Unbounded | ImageFacts.Color);
-    public static readonly ImageFormat Heic = new("heic", [OutputDepth.UInt8, OutputDepth.UInt10], Described | Levelled | ImageFacts.Color, lossy: true);
+    public static readonly ImageFormat Heic = new("heic", [OutputDepth.UInt8, OutputDepth.UInt10], Described | Levelled | ImageFacts.Alpha | ImageFacts.Color, lossy: true);
     public static readonly ImageFormat Avif = new("avif", [OutputDepth.UInt8, OutputDepth.UInt10, OutputDepth.UInt12], Described | Levelled | ImageFacts.Alpha | ImageFacts.Color, lossy: true);
     public static readonly ImageFormat Bmp = new("bmp", [OutputDepth.UInt8], ImageFacts.Alpha | ImageFacts.Color | ImageFacts.Density);
     public static readonly ImageFormat Targa = new("tga", [OutputDepth.UInt8], ImageFacts.Alpha);

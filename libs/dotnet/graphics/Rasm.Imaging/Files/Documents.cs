@@ -33,6 +33,9 @@ public closed record DocumentLayer {
     public float Opacity { get; }
     public bool Visible { get; }
 
+    [Description("Shows inside the layer under it alone")]
+    public bool Clipped { get; init; }
+
     private DocumentLayer(string name, float opacity, bool visible) => (Name, Opacity, Visible) = (name, opacity, visible);
 
     [Description("The pictures of this layer from the bottom up, each under the names of the folders it stands in and its own")]
@@ -54,6 +57,7 @@ internal static class Documents {
     private static readonly uint s_unicode = BinaryPrimitives.ReadUInt32BigEndian("luni"u8);
     private static readonly uint s_section = BinaryPrimitives.ReadUInt32BigEndian("lsct"u8);
     private static readonly uint s_nestedSection = BinaryPrimitives.ReadUInt32BigEndian("lsdk"u8);
+    private static readonly uint s_fill = BinaryPrimitives.ReadUInt32BigEndian("iOpa"u8);
     private static readonly uint s_pass = BinaryPrimitives.ReadUInt32BigEndian("pass"u8);
     private static readonly FrozenDictionary<uint, BlendingMode> s_modes = BlendingMode.Items.ToFrozenDictionary(static mode => mode.BlendModeKey);
     private static readonly Encoding s_macRoman = CodePagesEncodingProvider.Instance.GetEncoding(10000) ?? throw new UnreachableException("Mac Roman missing from CodePagesEncodingProvider");
@@ -78,10 +82,14 @@ internal static class Documents {
             from layers in IO.lift(directory.Traverse(held => held.Layered(canvas, TiffFiles.EncodingOf(tiff)).Map(layers => (held.Depth, Layers: layers))).As())
             select layers).Bracket();
 
-    [Description("A mask over the whole canvas, which shows the layer outside the area it was painted in")]
-    private static PixelFrame Shown(PixelFrame painted, Rectangle area, PixelExtent canvas) {
+    [Description("The mode a layer blends by, none for a folder whose layers blend with what lies under it")]
+    internal static Fin<Option<BlendingMode>> Blend(string name, uint key)
+        => key == s_pass ? Option<BlendingMode>.None : s_modes.TryGetValue(key, out BlendingMode? mode) ? Some(mode) : Fault.Of(ImagingReason.Unsupported, (name, key));
+
+    [Description("A mask over the whole canvas, which shows a share of the layer outside the area it was painted in")]
+    internal static PixelFrame Shown(PixelFrame painted, Rectangle area, PixelExtent canvas, float outside = 1f) {
         (PixelFrame frame, Memory2D<Vector4> pixels) = PixelFrame.Blank(Point.Empty, canvas, canvas, painted.Content);
-        pixels.Span.Fill(Vector4.UnitW);
+        pixels.Span.Fill(new Vector4(Vector3.Zero, outside));
         if (Rectangle.Intersect(area, frame.Window) is { Width: > 0, Height: > 0 } held)
             painted.View.Span.Slice(held.Y - area.Y, held.X - area.X, held.Height, held.Width).CopyTo(pixels.Span.Slice(held.Y, held.X, held.Height, held.Width));
         return frame;
@@ -94,8 +102,8 @@ internal static class Documents {
             return Layers.FoldM(Seq(Seq<DocumentLayer>()), (groups, layer) => data.Channels(layer.Channels, layer.Name).Bind(channels =>
                 (layer.Section, groups) switch {
                     (3, _) => Seq<DocumentLayer>().Cons(groups),
-                    (1 or 2, [var children, var parent, ..]) => layer.Blend().Map(mode =>
-                        parent.Add(new DocumentLayer.Folder(layer.Name, mode, layer.Opacity, layer.Visible, layer.Section is 1, children)).Cons(groups.Skip(2))),
+                    (1 or 2, [var children, var parent, ..]) => Blend(layer.Name, layer.Mode).Map(mode =>
+                        parent.Add(new DocumentLayer.Folder(layer.Name, mode, layer.Opacity, layer.Visible, layer.Section is 1, children) { Clipped = layer.Clipped }).Cons(groups.Skip(2))),
                     (0, [var siblings, ..]) => Painted(layer, channels, canvas, encoding).Map(raster => siblings.Add(raster).Cons(groups.Skip(1))),
                     _ => Fault.Of(ImagingReason.Malformed, (layer.Section, layer.Name)),
                 })).As().Bind(static Fin<Seq<DocumentLayer>> (groups) => groups is [var root] ? root : Fault.Of(ImagingReason.Malformed, groups.Count));
@@ -103,10 +111,11 @@ internal static class Documents {
 
         private Fin<DocumentLayer> Painted(LayerHeader layer, Map<short, LayerData> channels, PixelExtent canvas, Option<ColorEncoding> encoding)
             => from valid in Fault.Unless(layer.Mask.IsSome == channels.ContainsKey(MaskChannel), ImagingReason.Malformed, (layer.Name, MaskChannel))
-               from mode in layer.Blend().Bind(held => held.ToFin(Fault.Of(ImagingReason.Unsupported, layer.Mode)))
+               from mode in Blend(layer.Name, layer.Mode).Bind(held => held.ToFin(Fault.Of(ImagingReason.Unsupported, layer.Mode)))
                select (DocumentLayer)new DocumentLayer.Raster(
                    layer.Name, Plane(layer.Window, new PixelContent.Colors(AlphaConvention.Straight, encoding), s_colorChannels, channels, canvas), mode, layer.Opacity, layer.Visible) {
                    Mask = layer.Mask.Filter(static mask => !mask.Disabled).Map(mask => Plane(mask.Window, new PixelContent.Values(), [(MaskChannel, 3)], channels, canvas, mask.Shown)),
+                   Clipped = layer.Clipped,
                };
 
         private PixelReader Plane(Rectangle bounds, PixelContent content, Seq<(short Id, int Component)> lanes, Map<short, LayerData> channels, PixelExtent canvas, bool shown = false)
@@ -202,7 +211,9 @@ internal static class Documents {
                    .Match(Some: static block => block.Data.Name(), None: Fin<string> () => s_macRoman.GetString(legacyBytes.Span))
                from section in blocks.Filter(static block => block.Key == s_section || block.Key == s_nestedSection).Last
                    .Match(Some: block => block.Data.Section(mode), None: Fin<(uint Kind, uint Blend)> () => (0u, mode))
-               select new LayerHeader(name, section.Kind, section.Blend, flags.Span[0] / (float)byte.MaxValue, (flags.Span[2] & 2) is 0, window, coverage, channels);
+               from fill in blocks.Filter(static block => block.Key == s_fill).Last
+                   .Match(Some: static block => block.Data.Word<byte>(), None: static Fin<byte> () => byte.MaxValue)
+               select new LayerHeader(name, section.Kind, section.Blend, flags.Span[0] * fill / (float)(byte.MaxValue * byte.MaxValue), (flags.Span[2] & 2) is 0, flags.Span[1] is not 0, window, coverage, channels);
 
         private Fin<string> Name()
             => from chars in Word<int>()
@@ -317,11 +328,7 @@ internal static class Documents {
     private sealed record LayerMask(Rectangle Window, bool Shown, bool Disabled);
 
     private sealed record LayerHeader(
-        string Name, uint Section, uint Mode, float Opacity, bool Visible, Rectangle Window, Option<LayerMask> Mask, Seq<(short Id, int Length)> Channels) {
-        public Fin<Option<BlendingMode>> Blend()
-            => Mode == s_pass ? Option<BlendingMode>.None : s_modes.TryGetValue(Mode, out BlendingMode? mode)
-                ? Some(mode) : Fault.Of(ImagingReason.Unsupported, (Name, Mode));
-    }
+        string Name, uint Section, uint Mode, float Opacity, bool Visible, bool Clipped, Rectangle Window, Option<LayerMask> Mask, Seq<(short Id, int Length)> Channels);
 
     private static Fin<PixelFrame> ReadPixels(Rectangle bounds, PixelContent content, Seq<(short Id, int Component)> lanes,
         Map<short, LayerData> channels, OutputDepth depth, PixelExtent canvas, CancellationToken token)
@@ -356,19 +363,30 @@ internal static class Documents {
 
     [Description("The picture the visible layers give in one part of it, with their pixels read as far as that part reaches")]
     private static IO<Picture> Flattened(Seq<DocumentLayer> layers, Picture backdrop, Picture clear, Rectangle region, PixelExtent size) {
-        return layers.Filter(static layer => layer.Visible && layer.Opacity is not 0f).FoldM(backdrop, (under, layer) => layer switch {
+        return Stacks(layers).Filter(static stack => stack.Base is { Visible: true, Opacity: not 0f }).FoldM(backdrop, (under, stack) => stack.Base switch {
             DocumentLayer.Raster raster when raster.Pixels.Window.IntersectsWith(region) && raster.Mask.ForAll(mask => mask.Window.IntersectsWith(region)) =>
                 from pixels in Part(raster.Pixels)
                 from mask in raster.Mask.Traverse(Part).As()
-                select (Picture)raster.Mode.Composite(under, Picture.Of(pixels), raster.Opacity, mask.Map(static plane =>
+                from shown in Filled(Picture.Of(pixels), stack.Inside)
+                select (Picture)raster.Mode.Composite(under, shown, raster.Opacity, mask.Map(static plane =>
                     new Mask(MaskOperation.Multiply, MaskKey.Alpha, Some(Picture.Of(plane.As(new PixelContent.Values()))), Inverted: false)).ToSeq(), space: BlendingSpace.Stored),
             DocumentLayer.Raster => IO.pure(under),
-            DocumentLayer.Folder folder => folder.Mode.Match(
-                Some: mode => Flattened(folder.Children, clear, clear, region, size).Map(Picture (inside) => mode.Composite(under, inside, folder.Opacity, [], space: BlendingSpace.Stored)),
+            DocumentLayer.Folder folder => (folder.Mode || Some(BlendingMode.Normal).Filter(_ => !stack.Inside.IsEmpty)).Match(
+                Some: mode => Flattened(folder.Children, clear, clear, region, size).Bind(inside => Filled(inside, stack.Inside)).Map(Picture (inside) => mode.Composite(under, inside, folder.Opacity, [], space: BlendingSpace.Stored)),
                 None: () => Flattened(folder.Children, under, clear, region, size).Map(inside => BlendingMode.Normal.Mixed(under, inside, folder.Opacity, []).IfNone(under))),
         });
 
+        IO<Picture> Filled(Picture ground, Seq<DocumentLayer> inside) => inside.IsEmpty ? IO.pure(ground) : Flattened(inside, ground, clear, region, size).Map(ground.Recolored);
+
         IO<PixelFrame> Part(PixelReader pixels) => pixels.Cut(region).Map(frame => frame.Placed(new Point(frame.Origin.X - region.X, frame.Origin.Y - region.Y), size));
+    }
+
+    [Description("Layers from the bottom up, each with those that show inside it alone. One with no layer under it stands by itself")]
+    private static Seq<(DocumentLayer Base, Seq<DocumentLayer> Inside)> Stacks(Seq<DocumentLayer> layers) {
+        (Seq<(DocumentLayer Base, Seq<DocumentLayer> Inside)> stacks, Seq<DocumentLayer> loose) = layers.FoldBack(
+            (Stacks: Seq<(DocumentLayer Base, Seq<DocumentLayer> Inside)>(), Inside: Seq<DocumentLayer>()),
+            static (held, layer) => layer.Clipped ? (held.Stacks, layer.Cons(held.Inside)) : ((Base: layer, held.Inside).Cons(held.Stacks), Seq<DocumentLayer>()));
+        return loose.Map(static layer => (Base: layer, Inside: Seq<DocumentLayer>())) + stacks;
     }
 
     // --- [WRITING]
@@ -480,18 +498,19 @@ internal static class Documents {
 
     private static Seq<LayerRecord> Records(Seq<DocumentLayer> held)
         => held.Bind(layer => layer switch {
-            DocumentLayer.Raster raster => Seq(new LayerRecord(raster.Name, raster.Mode.BlendModeKey, raster.Opacity, raster.Visible, []) { Color = Some(raster.Pixels), Mask = raster.Mask }),
+            DocumentLayer.Raster raster => Seq(new LayerRecord(raster.Name, raster.Mode.BlendModeKey, raster.Opacity, raster.Visible, []) { Color = Some(raster.Pixels), Mask = raster.Mask, Clipped = raster.Clipped }),
             DocumentLayer.Folder folder => [
                 new LayerRecord("</Layer group>", BlendingMode.Normal.BlendModeKey, 1f, Visible: true, [3u]),
                 .. Records(folder.Children),
                 new LayerRecord(folder.Name, folder.Mode.IfNone(BlendingMode.Normal).BlendModeKey, folder.Opacity, folder.Visible,
-                    [folder.Open ? 1u : 2u, s_signature, folder.Mode.Map(static mode => mode.BlendModeKey).IfNone(s_pass)]),
+                    [folder.Open ? 1u : 2u, s_signature, folder.Mode.Map(static mode => mode.BlendModeKey).IfNone(s_pass)]) { Clipped = folder.Clipped },
             ],
         });
 
     private sealed record LayerRecord(string Name, uint Mode, float Opacity, bool Visible, Seq<uint> Section) {
         internal Option<PixelReader> Color { get; init; }
         internal Option<PixelReader> Mask { get; init; }
+        internal bool Clipped { get; init; }
         internal Seq<short> Channels => s_colorChannels.Map(static channel => channel.Id) + Mask.Map(static _ => MaskChannel).ToSeq();
 
         internal byte[] Fields(Seq<uint> lengths) {
@@ -508,7 +527,7 @@ internal static class Documents {
             return [
                 .. Edges(Color.Map(static pixels => pixels.Window).IfNone(Rectangle.Empty)), .. Words((ushort)Channels.Count),
                 .. Channels.Zip(lengths).Bind(static channel => toSeq([.. Words(channel.First), .. Words(channel.Second)])),
-                .. Words(s_signature, Mode), byte.CreateSaturating(float.Round(Opacity * byte.MaxValue, MidpointRounding.ToEven)), 0, (byte)((Visible ? 8 : 10) + (Section.IsEmpty ? 0 : 16)), 0,
+                .. Words(s_signature, Mode), byte.CreateSaturating(float.Round(Opacity * byte.MaxValue, MidpointRounding.ToEven)), (byte)(Clipped ? 1 : 0), (byte)((Visible ? 8 : 10) + (Section.IsEmpty ? 0 : 16)), 0,
                 .. Words((uint)extra.Length), .. extra,
             ];
         }

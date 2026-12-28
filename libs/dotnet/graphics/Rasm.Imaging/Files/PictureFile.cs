@@ -54,7 +54,7 @@ public sealed record OpenedImage(FileMetadata Metadata, IO<Seq<string>> Layers, 
     [Description("What a standard display shows of a file whose gain map reaches further")]
     public Option<IO<PixelReader>> Standard { get; init; }
 
-    [Description("The layers the picture was made from, where a TIFF keeps them")]
+    [Description("The layers the picture was made from, where a TIFF or a PSD keeps them")]
     public IO<Option<PictureFile.Document>> Document { get; init; } = IO.pure(Option<PictureFile.Document>.None);
 
     [Description("An image whose file holds one picture, with the layers it was made from where there are any")]
@@ -140,7 +140,7 @@ public closed record PictureFile {
 
         internal Document(OutputDepth depth, Seq<DocumentLayer> layers, PixelReader merged) => (Depth, Layers, Merged) = (depth, layers, merged);
 
-        [Description("Layers of a TIFF, each decoded at the first read of its pixels, with the merged picture")]
+        [Description("Layers of a TIFF or a PSD with the merged picture")]
         public static IO<Document> Read(ImageLocation file)
             => Open(file, image => image.Document.Bind(found => IO.lift(found.ToFin(Fault.Of(ImagingReason.Missing, file.Name))))
                 .Bind(static held => held.Merged.Cut().Map(merged => new Document(held.Depth, held.Layers, merged))));

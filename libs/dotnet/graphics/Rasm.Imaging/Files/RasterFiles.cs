@@ -16,6 +16,7 @@ using Egami.Formats.Avif;
 using Egami.Formats.Bmp;
 using Egami.Formats.Jpeg;
 using Egami.Formats.Png;
+using Egami.Formats.Psd;
 using Egami.Formats.Radiance;
 using Egami.Formats.Tga;
 using Egami.Heic;
@@ -157,7 +158,9 @@ internal static class RasterFiles {
            from info in IO.lift(() => Raster.Probe(PictureFile.Reader(bytes), s_context, basis with { Hdr = new HdrDecode() }))
            let source = new Source(bytes, path, metadata, info, declared, basis)
            let expands = info.Layout == RgbaF16.Layout
-           select OpenedImage.Of(Stated(metadata), reading => expands && !reading.Values ? Expanded(source, reading) : Pixels(source, reading)) with {
+           let layered = metadata.FormatDetails is PsdDetails { Layers.Count: > 0 } details ? Some(details) : None
+           select OpenedImage.Of(Stated(metadata), reading => expands && !reading.Values ? Expanded(source, reading) : Pixels(source, reading), layered.Map(held => Layered(source, held))) with {
+               Layers = IO.pure(layered.ToSeq().Bind(static held => toSeq(held.Layers)).Filter(static layer => layer.Kind is not PsdLayerKind.GroupEnd).Map(static layer => layer.Name).Strict()),
                Standard = Some(Pixels(source, new ImageReading())).Filter(_ => expands),
            };
 
@@ -248,6 +251,69 @@ internal static class RasterFiles {
         }
 
         public void Dispose() => _decoder.Dispose();
+    }
+
+    // --- [LAYERS]
+
+    [Description("Layers of a PSD or a PSB with their pixels and masks. Those of inks and of Lab come in sRGB. Effects, adjustments, vector masks and soft edges of a mask show in the merged picture alone")]
+    private static IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>> Layered(Source source, PsdDetails details) {
+        return from depth in IO.lift(PictureFile.Document.Depths.Find(held => held.Bits == details.BitsPerChannel).ToFin(Fault.Of(ImagingReason.Unsupported, details.BitsPerChannel)))
+               from stated in IO.lift(details.ColorMode is PsdColorMode.Cmyk or PsdColorMode.Lab ? Fin.Succ(Some(ColorEncoding.Srgb)) : EncodingOf(source.Metadata))
+               from encoding in IO.lift(stated.ToFin(Fault.Of(ImagingReason.Unsupported, details.ColorMode)))
+               from canvas in IO.lift(PixelExtent.Validated(source.Info.Width, source.Info.Height))
+               from layers in depth.Levels.IsNone ? Read<RgbaF32>(canvas, encoding) : Read<Rgba16>(canvas, encoding)
+               select Some((Depth: depth, Layers: layers));
+
+        IO<Seq<DocumentLayer>> Read<TPixel>(PixelExtent canvas, ColorEncoding encoding) where TPixel : unmanaged, IPixelType<TPixel>
+            => (from document in use(() => PsdImage.ReadLayers<TPixel>(PictureFile.Reader(source.Bytes), source.Basis, s_context))
+                from layers in IO.lift(() => Stacked<TPixel>(document.Layers.ToLookup(static layer => layer.ParentIndex), -1, canvas, new PixelContent.Colors(AlphaConvention.Straight, Some(encoding))))
+                select layers).Bracket();
+    }
+
+    private static Fin<Seq<DocumentLayer>> Stacked<TPixel>(ILookup<int, PsdLayerImage> layers, int parent, PixelExtent canvas, PixelContent content) where TPixel : unmanaged, IPixelType<TPixel>
+        => toSeq(layers[parent]).Traverse(layer => Documents.Blend(layer.Info.Name, BinaryPrimitives.ReadUInt32BigEndian(Encoding.Latin1.GetBytes(layer.Info.BlendModeKey)))
+            .Bind(mode => layer.Info.Kind is PsdLayerKind.Layer ? Painted<TPixel>(layer, mode, canvas, content)
+                : Stacked<TPixel>(layers, layer.Index, canvas, content).Map(DocumentLayer (children) =>
+                    new DocumentLayer.Folder(layer.Info.Name, mode, layer.Info.Opacity, layer.Info.IsVisible, layer.Info.Kind is PsdLayerKind.OpenGroup, children) { Clipped = layer.Info.IsClipped }))).As()
+            .Map(static made => made.Strict());
+
+    private static Fin<DocumentLayer> Painted<TPixel>(PsdLayerImage layer, Option<BlendingMode> blend, PixelExtent canvas, PixelContent content) where TPixel : unmanaged, IPixelType<TPixel>
+        => from mode in blend.ToFin(Fault.Of(ImagingReason.Unsupported, layer.Info.BlendModeKey))
+           from pixels in Kept(Optional(layer.Pixels as Raster<TPixel>), new(layer.X, layer.Y), canvas, content, static pixel => pixel.ToScaled())
+           from mask in Optional(layer.Mask).Filter(static held => !held.IsDisabled).Traverse(held => Masked(held, canvas)).As()
+           select (DocumentLayer)new DocumentLayer.Raster(layer.Info.Name, pixels, mode, layer.Info.Opacity * layer.Info.FillOpacity, layer.Info.IsVisible) { Mask = mask, Clipped = layer.Info.IsClipped };
+
+    [Description("A mask as far as it was painted, and over the whole canvas where the layer shows past that too")]
+    private static Fin<PixelReader> Masked(PsdMask mask, PixelExtent canvas) {
+        (float density, Rectangle area) = (mask.Density, new(mask.Bounds.X, mask.Bounds.Y, mask.Bounds.Width, mask.Bounds.Height));
+        float outside = Covered(mask.DefaultColor / (float)byte.MaxValue);
+        using Raster<GrayF32> coverage = mask.Pixels.As<GrayF32>();
+        return Kept(Some(coverage), area.Location, canvas, new PixelContent.Values(), pixel => new Vector4(Vector3.Zero, Covered(pixel.L))).Map(painted => outside is 0f ? painted
+            : PixelReader.Whole(canvas, new Rectangle(0, 0, canvas.Width, canvas.Height), painted.Content, painted.Read(painted.Window).Map(frame => Documents.Shown(frame, area, canvas, outside))));
+
+        float Covered(float held) => 1f - density * (1f - held);
+    }
+
+    [Description("Pixels of a raster that outlive it, on a canvas and turned into numbers at their first read. A layer without any is one clear pixel")]
+    private static Fin<PixelReader> Kept<TPixel>(Option<Raster<TPixel>> raster, System.Drawing.Point at, PixelExtent canvas, PixelContent content, Func<TPixel, Vector4> read) where TPixel : unmanaged, IPixelType<TPixel> {
+        return from size in PixelExtent.Validated(int.Max(1, raster.Map(static held => held.Width).IfNone(0)), int.Max(1, raster.Map(static held => held.Height).IfNone(0)))
+               from bounded in Fault.Unless((long)size.Width * size.Height <= PixelExtent.MaximumPixels, ImagingReason.Oversize, (size.Width, size.Height))
+               let pixels = Copied(size)
+               select PixelReader.Whole(canvas, new Rectangle(at.X, at.Y, size.Width, size.Height), content, IO.lift(() => new PixelFrame(at, size, canvas, content, Taken(pixels, size))));
+
+        TPixel[] Copied(PixelExtent size) {
+            TPixel[] held = new TPixel[size.Width * size.Height];
+            raster.Iter(source => Range(0, source.Height).Iter(y => source.Row(y).CopyTo(held.AsSpan(y * size.Width, size.Width))));
+            return held;
+        }
+
+        Vector4[] Taken(TPixel[] held, PixelExtent size) {
+            Vector4[] taken = GC.AllocateUninitializedArray<Vector4>(held.Length);
+            _ = Parallel.For(0, size.Height, y => {
+                for (int at = y * size.Width; at < (y + 1) * size.Width; at++) taken[at] = read(held[at]);
+            });
+            return taken;
+        }
     }
 
     // --- [WRITING]
