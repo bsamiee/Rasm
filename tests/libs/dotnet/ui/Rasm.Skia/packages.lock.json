@@ -317,6 +317,22 @@
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
         }
       },
+      "rasm.skia.documents": {
+        "type": "Project",
+        "dependencies": {
+          "AngleSharp": "[1.11.4-beta.1105, )",
+          "BitFaster.Caching": "[2.6.1, )",
+          "DiffPlex": "[1.9.0, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.p1adbc611, )",
+          "Markdig": "[1.8.0, )",
+          "Rasm.Editing": "[0.1.0, )",
+          "Rasm.Skia": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
+          "Rasm.Typography": "[0.1.0, )",
+          "SkiaSharp": "[4.159.0, )",
+          "SuperLinq": "[6.5.0, )"
+        }
+      },
       "rasm.skia.nodegraphs": {
         "type": "Project",
         "dependencies": {
@@ -381,6 +397,12 @@
           "SuperLinq": "[6.5.0, )"
         }
       },
+      "AngleSharp": {
+        "type": "CentralTransitive",
+        "requested": "[1.11.4-beta.1105, )",
+        "resolved": "1.11.4-beta.1105",
+        "contentHash": "wqvfNQmxHDBEQvZBU91FJUDEdWfI7blPnIIgfMmTJkwtODEJ2ZIen2tG2FQ036uPRhNwnqOWTrKH\u002BgMfNBUy0Q=="
+      },
       "BitFaster.Caching": {
         "type": "CentralTransitive",
         "requested": "[2.6.1, )",
@@ -392,6 +414,12 @@
         "requested": "[8.4.2, )",
         "resolved": "8.4.2",
         "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
+      },
+      "DiffPlex": {
+        "type": "CentralTransitive",
+        "requested": "[1.9.0, )",
+        "resolved": "1.9.0",
+        "contentHash": "Z4IDEH6iOb6d\u002BY2QUjsbq1Fp5I/kwZzNdr/evBTbCGq\u002BShAjE4baLm7lX1tfjV2p34QI3V9kctCQziFuuKqeCA=="
       },
       "HarfBuzzSharp": {
         "type": "CentralTransitive",
@@ -441,6 +469,12 @@
         "dependencies": {
           "LanguageExt.Core": "5.0.0-beta-78"
         }
+      },
+      "Markdig": {
+        "type": "CentralTransitive",
+        "requested": "[1.8.0, )",
+        "resolved": "1.8.0",
+        "contentHash": "FSbvOVANd1gIM1kPUaMnAQra4kxmvy/OVj3tS7ZpijDH5rk8Hs253y7aMpmQwGy8myOXM/a6VMcACu45hzP/OQ=="
       },
       "MessageFormat": {
         "type": "CentralTransitive",
