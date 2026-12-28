@@ -109,11 +109,13 @@ inline auto material_sheet_contact::met(const Surface_state& held, const Surface
         metal::mix(second.surface.thin_wall, held.surface.thin_wall, backing),
         held.surface.thickness > 0.0F || backing < 1.0F ? held.surface.thickness * backing + second.surface.thickness : 0.0F,
         1.0F);
-    const Dual<2> offset = held.coat * (1.0F - rest.parted) * contact.following + rest.rise + laid + rim;
+    const Dual<2> followed = (1.0F - rest.parted) * contact.following;
+    const Dual<2> texture = held.surroundings.finest > 0.0F ? local_relief(held, metal::max(held.surroundings.finest, contact.drawing)) : held.coat - held.coat.value;
+    const Dual<2> offset = held.coat - texture * (1.0F - followed) + rest.rise + laid + rim;
     const Surface_sheet suspended = with<&Surface_sheet::height>(second.sheet, second.sheet.height + offset.value);
     const Surface_state raised = second.with<&Surface_state::sheet>(suspended).raised(offset);
     const Dual<2> cover = area * (shaped ? shape_coverage(-inside) : Dual<2>(1.0F)) * second.surface.opacity;
-    return covered(held, raised.with<&Surface_state::surface>(mounted), cover, contact.following);
+    return covered(held, raised.with<&Surface_state::surface>(mounted), cover, followed.value);
 }
 
 #endif
