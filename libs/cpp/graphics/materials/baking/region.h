@@ -27,11 +27,10 @@ typedef struct Material_region {
     metal_grid_origin continued;
     metal_grid_origin cut MEANING("Texels across the overlap a cut runs through and along it");
     uint32_t stride;
-    uint32_t led MEANING("1 where the first control of the record varies");
-    uint32_t words MEANING("Words the varying controls of a texel take");
-    uint32_t word MEANING("First of them a control writes");
+    uint32_t moved MEANING("1 where a break moved the matter in view, whose place on the domain each surface states");
+    uint32_t words MEANING("Texels along each side of the block a texel of the output covers");
+    uint32_t word MEANING("First texel of that block a pass adds");
     uint64_t rows;
-    uint32_t controls;
     uint32_t axis;
     uint32_t margin;
     float feather;
@@ -57,10 +56,10 @@ static_assert(sizeof(Material_region) == 184U && __builtin_offsetof(Material_reg
 
 static inline auto extent_of(const constant Material_region& region) -> uint2 { return uint2(region.extent.x, region.extent.y); }
 
-static inline auto mapped_pixel(const constant Material_region& region, const uint2 pixel) -> uint2 { return pixel - uint2(region.first.x, region.first.y) + uint2(region.mapped.x, region.mapped.y); }
+static inline auto window_origin(const constant Material_region& region) -> int2 { return int2(region.mapped.x, region.mapped.y) - int2(region.first.x, region.first.y); }
 
-static inline auto coverage_at(
-    metal::texture2d<float, metal::access::read> positions, metal::texture2d<uint, metal::access::read> slots, const constant Material_region& region, const uint2 pixel) -> float {
+static inline auto coverage_at(metal::texture2d<float, metal::access::read> positions, metal::texture2d<uint, metal::access::read> slots, const constant Material_region& region, const uint2 pixel)
+    -> float {
     return read_or(slots, pixel, uint4(region.slot)).x == region.slot ? read_or(positions, pixel, float4(1.0F)).a : 0.0F;
 }
 

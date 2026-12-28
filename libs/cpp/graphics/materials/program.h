@@ -158,9 +158,10 @@ template <typename Stage, bool Loses = false>
     const auto past = [&] { return Stage_history{history, index}; };
     const auto form = [&]() __attribute__((always_inline)) {
         const Surface_location stock = before[index].stock;
+        const Dual<2> ground = before[index].coat;
         const Surface_state held = material_has_losses ? past().given(before[index]) : before[index];
         after[index] = formed_after<Loses>(*active, held, past);
-        material_has_losses ? past().settle(stock, held.stock, after[index]) : void();
+        material_has_losses ? past().settle(stock, ground, held.stock, after[index]) : void();
     };
     const bool skips = material_has_losses ? past().skipped() : false;
     skips ? void() : form();
@@ -182,9 +183,10 @@ template <typename Stage, auto Own, uint... Second>
     const auto past = [&] { return Stage_history{history, index}; };
     const auto form = [&]() __attribute__((always_inline)) {
         const Surface_location stock = before[index].stock;
+        const Dual<2> ground = before[index].coat;
         const Surface_state held = material_has_losses ? past().given(before[index]) : before[index];
         after[index] = (*active)(held, second[index + Second]..., material_is_varied && region.led != 0U ? shares[index] : Dual<2>(record.*Own));
-        material_has_losses ? past().settle(stock, held.stock, after[index]) : void();
+        material_has_losses ? past().settle(stock, ground, held.stock, after[index]) : void();
     };
     const bool skips = material_has_losses ? past().skipped() : false;
     skips ? void() : form();
@@ -195,14 +197,14 @@ template <typename Stage>
     const device material_varying* controls [[buffer(1), function_constant(material_is_varied)]],
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
-    device Differential* losses [[buffer(4)]],
+    device Stored_loss* losses [[buffer(4)]],
     device Surface_location* places [[buffer(5)]],
     const device uint* values [[buffer(7), function_constant(material_is_varied)]]) {
     const uint index = Bake_pixel{region}.index;
     const Stage own = material_is_varied ? Stage_parameters<Stage>{record, controls, values}.at(region, index) : Stage{};
     const Stage* const active = material_is_varied ? static_cast<const Stage*>(&own) : static_cast<const Stage*>(&record);
     const auto loss = active->lost(before[index]);
-    losses[index] = depth_in(loss);
+    losses[index] = Stored_loss::of(depth_in(loss));
     keep_place(loss, places, index);
 }
 

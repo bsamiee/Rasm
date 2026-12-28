@@ -65,7 +65,7 @@ inline auto material_reading::operator()(const Field_site, const Read read) cons
     case material_property_joint_width:
         return held.gap;
     case material_property_worn:
-        return around.worn;
+        return Dual<2>(held.taken);
     case material_property_loose:
         return around.loose;
     case material_property_water:

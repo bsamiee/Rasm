@@ -3,6 +3,10 @@
 #include <bit>
 #include <filesystem>
 #include <format>
+#include <functional>
+#include <map>
+#include <ranges>
+#include <utility>
 
 #include "data/outcomes/traversal.hpp"
 
@@ -99,6 +103,42 @@ auto Library::stride(const std::string& kernel, NSUInteger slot) const -> std::s
         return held.type == MTLBindingTypeBuffer && held.index == slot;
     }];
     return at != NSNotFound && at < bindings.count ? static_cast<id<MTLBufferBinding>>(bindings[at]).bufferDataSize : 0U;
+}
+
+auto Library::loss_of(std::string_view stage) const -> Material_loss {
+    const auto found = losses.find(stage);
+    return found != losses.end() ? found->second : material_loss_none;
+}
+
+auto Library::found_losses() const -> std::map<std::string, Material_loss, std::less<>> {
+    constexpr auto places = 5U;
+    const auto moves = [](id<MTLLibrary> holder, const std::string& name) static {
+        NSArray<id<MTLBinding>>* const bindings = [holder reflectionForFunctionWithName:@(name.c_str())].bindings;
+        const auto at = [bindings indexOfObjectPassingTest:^BOOL(id<MTLBinding> held, NSUInteger, BOOL*) {
+            return held.used && held.type == MTLBindingTypeBuffer && held.index == places;
+        }];
+        return bindings != nil && at != NSNotFound;
+    };
+    const auto loss = [&](const Definition& stage) {
+        const auto name = lost_kernel(stage.name);
+        const id<MTLLibrary> holder = queue->library(name);
+        return std::pair{stage.name, holder == nil ? material_loss_none : moves(holder, name) ? material_loss_broken : material_loss_worn};
+    };
+    return catalog->records | std::views::transform(loss) | std::views::filter([](const auto& found) static {
+        return found.second != material_loss_none;
+    }) | std::ranges::to<std::map<std::string, Material_loss, std::less<>>>();
+}
+
+// --- [PROGRAMS]
+
+auto kernels_of(const Library& library, std::span<const Node> nodes) -> std::vector<scheduling::Kernel> {
+    const auto loses = [&](const Node& node) { return library.loss_of(node.stage) != material_loss_none; };
+    const bool losing = std::ranges::any_of(nodes, loses);
+    const auto varied = [](const Node& node) static { return !node.made.controls.empty(); };
+    auto made = nodes | std::views::transform([=](const Node& node) { return stage_kernel(node.stage, varied(node), losing); }) | std::ranges::to<std::vector>();
+    made.append_range(nodes | std::views::filter(loses) | std::views::transform([=](const Node& node) { return stage_kernel(lost_kernel(node.stage), varied(node), losing); }));
+    made.insert(made.end(), std::ranges::any_of(nodes, varied) ? 1U : 0U, stage_kernel("material_fields", false, losing));
+    return made;
 }
 
 // --- [TEXTURES]

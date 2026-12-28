@@ -107,6 +107,7 @@ private:
         -> std::vector<graphics::materials::Forming_task>;
     auto survey_steps(std::size_t index, const graphics::materials::Window& need) -> std::vector<graphics::materials::Forming_task>;
     auto measuring_steps(const graphics::materials::Window& window, std::size_t surface) -> std::vector<graphics::materials::Forming_task>;
+    auto prepare_fields(bool waits) -> graphics::materials::Forming_task;
     auto preparing_steps() -> std::vector<graphics::materials::Forming_task>;
     auto comparing_steps(material_bake& other, const std::function<void(const graphics::materials::Window&)>& compared) -> std::vector<graphics::materials::Forming_task>;
 
