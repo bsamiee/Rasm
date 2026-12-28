@@ -18,7 +18,7 @@ namespace Rasm.Skia.Interactions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public readonly record struct StrokePoint(Vector2 At, NodaTime.Duration Time) {
+public readonly record struct PointerPoint(Vector2 At, NodaTime.Duration Time) {
     public Option<Stylus> Stylus { get; init; }
 }
 
@@ -284,18 +284,18 @@ public closed record Interaction {
     // --- [TRACING]
 
     [Description("Draws freehand. The function gets the whole stroke so far, in units of the plane")]
-    public sealed record Trace(Func<Seq<StrokePoint>, EditPhase, IO<Unit>> Drawn) : Interaction {
+    public sealed record Trace(Func<Seq<PointerPoint>, EditPhase, IO<Unit>> Drawn) : Interaction {
         [Description("Whether letting go joins the stroke to its start")]
         public bool Closed { get; init; }
 
         internal Option<Reply> Began(Gesture.Press press, HitTarget aim)
             => aim.Frame.Bind(frame => {
-                Seq<StrokePoint> Projected(Seq<StrokePoint> trail)
+                Seq<PointerPoint> Projected(Seq<PointerPoint> trail)
                     => trail.Filter(static point => Figure.Placeable(point.At))
                         .Choose(point => frame.At(point.At).Filter(Figure.Placeable).Map(at => point with { At = at })).Strict();
 
-                return new Tracking<(int Seen, Seq<StrokePoint> Points)>((0, []),
-                    [Tracking<(int Seen, Seq<StrokePoint> Points)>.Observe(static state => state.Points, (phase, points) => Drawn(points, phase))],
+                return new Tracking<(int Seen, Seq<PointerPoint> Points)>((0, []),
+                    [Tracking<(int Seen, Seq<PointerPoint> Points)>.Observe(static state => state.Points, (phase, points) => Drawn(points, phase))],
                     CursorShape.Crosshair) {
                     Step = (_, last, next) => next is Gesture.Press traced
                         ? Some((traced.Trail.Count, traced.Trail.Count >= last.Seen

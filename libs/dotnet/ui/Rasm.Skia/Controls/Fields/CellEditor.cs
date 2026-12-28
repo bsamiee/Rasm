@@ -160,7 +160,7 @@ public sealed record CellEditor<T>(Bound<CellGrid<T>> Value, Bound<CellPen<T>> P
                 Accessibility = new() { Label = Value.Name, Help = Value.Help },
             };
 
-    private static Seq<CellPlace> Passed(Seq<StrokePoint> points) {
+    private static Seq<CellPlace> Passed(Seq<PointerPoint> points) {
         Seq<CellPlace> places = points.Map(static point => Square(point.At)).Strict();
         return (places.Head.ToSeq() + places.Zip(places.Tail).Bind(static pair => pair.First.To(pair.Second).Tail)).Strict();
     }
