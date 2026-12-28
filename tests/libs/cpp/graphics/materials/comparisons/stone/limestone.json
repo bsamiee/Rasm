@@ -13,10 +13,27 @@
             },
             {
                 "stage": "material_fractures",
-                "base": "drying_plates",
-                "network": { "walls": { "amplitude": 0.0018, "wavelength": 0.083 }, "spacing": 0.092, "length": 0.13, "finest": 0.024, "depth": 0.027, "aperture": 0.0035, "maturity": 0.88, "spread": 0.9, "division": 0.29 },
+                "base": "weathering",
+                "network": {
+                    "walls": { "amplitude": 0.0018, "wavelength": 0.083 },
+                    "spacing": 0.092,
+                    "length": 0.13,
+                    "depth": 0.027,
+                    "aperture": 0.0035,
+                    "spread": 0.9,
+                    "share": 0.84,
+                    "turn": 0.65,
+                    "bend": 0.69,
+                    "segment": 0.027,
+                    "branches": 2,
+                    "branch_angle": 0.64,
+                    "branch_length": 0.51,
+                    "taper": 0.83,
+                    "aperture_spread": 0.78
+                },
                 "motion": { "tilt": 0.018, "rise": 0.0008 },
-                "chips": "crumbled_lip"
+                "chips": "crumbled_lip",
+                "filling": { "body": { "color": [0.048, 0.033, 0.016] }, "opacity": 0.32 }
             }
         ]
     },
