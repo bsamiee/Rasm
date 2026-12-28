@@ -10,8 +10,8 @@
 #include <tuple>
 
 #include "geometry.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/identities.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/identities.hpp"
 
 namespace rhino::widgets {
 

@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-#include "rhino/values/errors.h"
+#include "rhino/errors.h"
 
 #ifdef __cplusplus
 extern "C" {

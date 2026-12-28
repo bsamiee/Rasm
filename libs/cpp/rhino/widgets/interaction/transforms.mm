@@ -24,11 +24,11 @@
 #include <vector>
 
 #include "constraints.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.hpp"
-#include "rhino/values/identities.h"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/geometry.hpp"
+#include "rhino/identities.h"
 #include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/picks.hpp"

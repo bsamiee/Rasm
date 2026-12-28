@@ -11,9 +11,9 @@
 #include <vector>
 
 #include "frames.h"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/buffers.h"
-#include "rhino/values/errors.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/buffers.h"
+#include "rhino/errors.hpp"
 
 namespace rhino::viewport {
 

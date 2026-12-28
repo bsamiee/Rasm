@@ -10,8 +10,8 @@
 #include <variant>
 #include <vector>
 
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
 
 namespace rhino::shading {
 

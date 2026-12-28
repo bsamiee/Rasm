@@ -18,8 +18,8 @@
 #include "graphics/scheduling/pipelines.hpp"
 #include "graphics/scheduling/schedule.hpp"
 #include "pixels.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/errors.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/errors.hpp"
 #include "rhino/viewport/passes.hpp"
 
 namespace rhino::shading {

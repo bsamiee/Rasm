@@ -11,9 +11,9 @@
 #include <stop_token>
 #include <vector>
 
-#include "rhino/values/callbacks.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
+#include "rhino/callbacks.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/interaction/solvers.hpp"

@@ -21,11 +21,11 @@
 #include <vector>
 
 #include "model.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/enumerations.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/enumerations.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
 #include "rhino/viewport/captures.hpp"
 #include "rhino/widgets/lists.h"
 #include "screens.hpp"

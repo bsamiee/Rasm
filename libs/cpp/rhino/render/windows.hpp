@@ -15,10 +15,10 @@
 
 #include "holds.hpp"
 #include "overlays.h"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
+#include "rhino/arguments.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
+#include "rhino/pixels.h"
 #include "windows.h"
 
 namespace rhino::render {

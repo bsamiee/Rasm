@@ -7,8 +7,8 @@
 #include <set>
 
 #include "attachments.h"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
 #include "rhino/widgets/drawing/model.hpp"
 
 namespace rhino::widgets {

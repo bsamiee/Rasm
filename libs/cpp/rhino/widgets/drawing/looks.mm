@@ -15,11 +15,11 @@
 
 #include "model.hpp"
 #include "projections.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
-#include "rhino/values/pixels.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/geometry.h"
+#include "rhino/identities.h"
+#include "rhino/pixels.h"
+#include "rhino/pixels.hpp"
 #include "rhino/widgets/lists.h"
 
 namespace rhino::widgets {

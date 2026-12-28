@@ -19,9 +19,9 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/text.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/text.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/lettering.hpp"

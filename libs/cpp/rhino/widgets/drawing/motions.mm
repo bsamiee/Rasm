@@ -15,7 +15,7 @@
 
 #include "model.hpp"
 #include "projections.hpp"
-#include "rhino/values/geometry.h"
+#include "rhino/geometry.h"
 #include "rhino/widgets/lists.h"
 #include "rulers.hpp"
 

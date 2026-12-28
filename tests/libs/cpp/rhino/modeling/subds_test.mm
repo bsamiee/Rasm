@@ -16,9 +16,9 @@
 #include <vector>
 
 #include "geometry.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/buffers.h"
 #include "rhino/modeling/subds.h"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/buffers.h"
 #include "rhino_host/library_session.hpp"
 #include "testing/string_makers.hpp"
 

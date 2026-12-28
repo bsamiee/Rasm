@@ -20,10 +20,10 @@
 #include "engine.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "pixels.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.hpp"
-#include "rhino/values/identities.h"
+#include "rhino/arguments.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/geometry.hpp"
+#include "rhino/identities.h"
 
 namespace rhino::shading {
 

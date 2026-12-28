@@ -4,13 +4,13 @@
 #include <stdint.h>
 
 #include "frames.h"
+#include "rhino/buffers.h"
+#include "rhino/errors.h"
+#include "rhino/geometry.h"
+#include "rhino/identities.h"
+#include "rhino/pixels.h"
 #include "rhino/render/overlays.h"
 #include "rhino/render/windows.h"
-#include "rhino/values/buffers.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/geometry.h"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
 
 #ifdef __cplusplus
 extern "C" {

@@ -10,9 +10,9 @@
 
 #include "pieces.hpp"
 #include "pixels.hpp"
-#include "rhino/values/errors.h"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
+#include "rhino/errors.h"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
 #include "rhino/viewport/passes.hpp"
 #include "surfaces.h"
 

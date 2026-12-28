@@ -13,7 +13,7 @@
 #include "evaluations.hpp"
 #include "model.hpp"
 #include "projections.hpp"
-#include "rhino/values/geometry.hpp"
+#include "rhino/geometry.hpp"
 #include "rhino/widgets/lists.h"
 #include "shaders.hpp"
 

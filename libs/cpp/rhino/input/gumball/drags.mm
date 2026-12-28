@@ -17,11 +17,11 @@
 #include <utility>
 
 #include "frames.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/text.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/geometry.h"
+#include "rhino/text.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/picks.hpp"
 #include "rhino/widgets/interaction/constraints.hpp"

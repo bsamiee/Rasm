@@ -1,6 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
-#include "rhino/values/arguments.hpp"
+#include "rhino/arguments.hpp"
 #include "rhino/widgets/hosts/grips.hpp"
 #include "rhino_host/headless_document.hpp"
 

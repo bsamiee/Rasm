@@ -20,8 +20,8 @@
 
 #include "model.hpp"
 #include "projections.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/errors.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/errors.hpp"
 #include "rhino/widgets/lists.h"
 
 namespace rhino::widgets {

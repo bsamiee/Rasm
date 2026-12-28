@@ -6,8 +6,8 @@
 #include <span>
 
 #include "model.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/enumerations.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/enumerations.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/lists.h"
 

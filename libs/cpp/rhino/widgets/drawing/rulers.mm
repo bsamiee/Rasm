@@ -24,8 +24,8 @@
 #include "passes.hpp"
 #include "primitive_builds.hpp"
 #include "projections.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/enumerations.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/enumerations.hpp"
 #include "rhino/widgets/lists.h"
 #include "screens.hpp"
 

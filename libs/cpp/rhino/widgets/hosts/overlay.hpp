@@ -14,9 +14,9 @@
 
 #include "attachments.h"
 #include "interactions.hpp"
-#include "rhino/values/callbacks.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
+#include "rhino/callbacks.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/lettering.hpp"
 #include "rhino/widgets/drawing/model.hpp"

@@ -9,9 +9,9 @@
 #include <memory>
 #include <utility>
 
-#include "rhino/values/geometry.h"
-#include "rhino/values/identities.h"
-#include "rhino/values/registrations.hpp"
+#include "rhino/geometry.h"
+#include "rhino/identities.h"
+#include "rhino/registrations.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/lettering.hpp"
 #include "rhino/widgets/drawing/model.hpp"

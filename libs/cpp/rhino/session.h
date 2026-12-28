@@ -1,7 +1,9 @@
 #pragma once
 
-#include "rhino/values/errors.h"
-#include "rhino/values/identities.h"
+#include <stdint.h>
+
+#include "errors.h"
+#include "identities.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -10,6 +12,8 @@ extern "C" {
 #pragma clang assume_nonnull begin
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::nothrow]] rhino_status rhino_interface_verify(uint64_t digest);
 
 [[gnu::nothrow]] rhino_status rhino_open(rhino_uuid product, rhino_session* _Nullable* _Nonnull session);
 

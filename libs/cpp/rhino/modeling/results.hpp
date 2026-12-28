@@ -13,9 +13,9 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/geometry.hpp"
 
 namespace rhino::modeling {
 

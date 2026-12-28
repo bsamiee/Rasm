@@ -25,10 +25,10 @@
 #include <vector>
 
 #include "constraints.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/enumerations.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/enumerations.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/geometry.hpp"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/drawing/rulers.hpp"

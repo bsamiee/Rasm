@@ -14,8 +14,8 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/identities.h"
 #include "rhino/input/guides.h"
-#include "rhino/values/identities.h"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/lettering.hpp"

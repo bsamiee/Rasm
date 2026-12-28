@@ -6,7 +6,7 @@
 #include <memory>
 #include <string_view>
 
-#include "rhino/values/errors.hpp"
+#include "rhino/errors.hpp"
 
 class ON_Font;
 

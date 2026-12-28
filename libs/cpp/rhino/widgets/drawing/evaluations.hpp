@@ -23,10 +23,10 @@
 #include <vector>
 
 #include "lettering.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
+#include "rhino/arguments.hpp"
+#include "rhino/geometry.h"
+#include "rhino/identities.h"
+#include "rhino/pixels.h"
 #include "rhino/viewport/pipelines.h"
 #include "rhino/widgets/lists.h"
 

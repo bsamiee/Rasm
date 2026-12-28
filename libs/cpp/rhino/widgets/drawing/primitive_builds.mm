@@ -22,10 +22,10 @@
 
 #include "model.hpp"
 #include "projections.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/enumerations.hpp"
-#include "rhino/values/geometry.hpp"
-#include "rhino/values/identities.h"
+#include "rhino/arguments.hpp"
+#include "rhino/enumerations.hpp"
+#include "rhino/geometry.hpp"
+#include "rhino/identities.h"
 #include "rhino/widgets/lists.h"
 #include "rulers.hpp"
 

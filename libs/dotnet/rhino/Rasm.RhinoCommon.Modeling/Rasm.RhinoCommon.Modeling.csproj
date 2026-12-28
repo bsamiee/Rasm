@@ -33,7 +33,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeSources)modeling/**/*.h;$(NativeSources)session/interface.h"
+        <BindingHeader Include="$(NativeSources)modeling/**/*.h;$(NativeSources)session.h"
             MethodClassName="ModelingNative" Using="Rasm.RhinoCommon.Documents" />
     </ItemGroup>
 </Project>

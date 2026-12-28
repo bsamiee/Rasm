@@ -17,11 +17,11 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/session/library.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/geometry.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
+#include "rhino/errors.h"
+#include "rhino/geometry.hpp"
+#include "rhino/identities.h"
+#include "rhino/pixels.h"
+#include "rhino/session.h"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/drawings.h"
 #include "rhino/widgets/drawing/model.hpp"

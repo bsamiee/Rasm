@@ -6,11 +6,11 @@
 #include <bit>
 #include <cstdint>
 
+#include "rhino/buffers.h"
+#include "rhino/errors.h"
+#include "rhino/events.h"
 #include "rhino/events/events.h"
-#include "rhino/values/buffers.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/events.h"
-#include "rhino/values/identities.h"
+#include "rhino/identities.h"
 #include "rhino/viewport/modes.h"
 #include "rhino/viewport/pipelines.h"
 #include "rhino/viewport/views.h"

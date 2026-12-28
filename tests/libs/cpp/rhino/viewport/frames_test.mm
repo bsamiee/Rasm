@@ -19,11 +19,11 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/session/library.h"
-#include "rhino/values/buffers.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
+#include "rhino/buffers.h"
+#include "rhino/errors.h"
+#include "rhino/identities.h"
+#include "rhino/pixels.h"
+#include "rhino/session.h"
 #include "rhino/viewport/depth.h"
 #include "rhino/viewport/drawings.h"
 #include "rhino/viewport/frames.h"

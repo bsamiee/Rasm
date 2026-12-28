@@ -11,8 +11,8 @@
 #include <utility>
 
 #include "model.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/identities.h"
+#include "rhino/arguments.hpp"
+#include "rhino/identities.h"
 #include "rhino/viewport/views.hpp"
 #include "rhino/widgets/lists.h"
 #include "rulers.hpp"

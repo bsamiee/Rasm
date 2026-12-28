@@ -8,11 +8,11 @@
 #include <utility>
 
 #include "realtime.h"
-#include "rhino/values/callbacks.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/registrations.hpp"
-#include "rhino/values/slot_map.hpp"
+#include "rhino/callbacks.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
+#include "rhino/registrations.hpp"
+#include "rhino/slot_map.hpp"
 
 namespace rhino::render {
 

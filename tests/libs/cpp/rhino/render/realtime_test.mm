@@ -1,9 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "rhino/buffers.h"
+#include "rhino/errors.h"
+#include "rhino/identities.h"
 #include "rhino/render/realtime.h"
-#include "rhino/values/buffers.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/identities.h"
 #include "rhino_host/library_session.hpp"
 
 namespace {

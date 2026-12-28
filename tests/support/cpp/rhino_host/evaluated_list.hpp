@@ -14,11 +14,11 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/errors.h"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.hpp"
-#include "rhino/values/registrations.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/errors.h"
+#include "rhino/errors.hpp"
+#include "rhino/geometry.hpp"
+#include "rhino/registrations.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/model.hpp"

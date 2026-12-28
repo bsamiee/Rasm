@@ -14,7 +14,7 @@
 #include "engine.hpp"
 #include "graphics/materials/texel.h"
 #include "pixels.hpp"
-#include "rhino/values/errors.hpp"
+#include "rhino/errors.hpp"
 #include "sights.hpp"
 #include "surfaces.h"
 

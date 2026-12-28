@@ -21,7 +21,7 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Native Interface">
-        <InterfaceHeader Include="$(NativeSources)**/*.h" />
+        <InterfaceHeader Include="$(NativeSources)**/*.h" Exclude="$(NativeSources)shading/**" />
         <BindingRemap Include="Vector2d;Interval;Line;Plane;Circle;Arc;Sphere;Cylinder;BoundingBox;ComponentIndex" />
         <BindingRemap Include="Guid" Declaration="rhino_uuid" />
         <BindingRemap Include="Point3d" Declaration="rhino_point" />

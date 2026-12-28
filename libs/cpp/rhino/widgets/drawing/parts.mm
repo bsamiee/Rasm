@@ -17,9 +17,9 @@
 
 #include "geometry.hpp"
 #include "model.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
+#include "rhino/arguments.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
 #include "rhino/widgets/lists.h"
 
 namespace rhino::widgets {

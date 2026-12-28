@@ -13,8 +13,8 @@
 
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/identities.h"
+#include "rhino/geometry.h"
+#include "rhino/identities.h"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/interaction/solvers.hpp"

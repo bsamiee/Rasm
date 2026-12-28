@@ -23,7 +23,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/values/registrations.hpp"
+#include "rhino/registrations.hpp"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/formats.hpp"
 #include "rhino/widgets/drawing/model.hpp"

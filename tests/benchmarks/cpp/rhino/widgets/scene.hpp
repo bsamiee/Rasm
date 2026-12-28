@@ -20,12 +20,12 @@
 #include <vector>
 
 #include "bench/results.hpp"
-#include "rhino/session/library.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/geometry.hpp"
-#include "rhino/values/identities.h"
+#include "rhino/errors.h"
+#include "rhino/errors.hpp"
+#include "rhino/geometry.h"
+#include "rhino/geometry.hpp"
+#include "rhino/identities.h"
+#include "rhino/session.h"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/lists.h"

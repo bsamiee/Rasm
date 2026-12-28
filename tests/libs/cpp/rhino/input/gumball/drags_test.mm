@@ -9,11 +9,11 @@
 #include <optional>
 #include <utility>
 
+#include "rhino/errors.h"
+#include "rhino/geometry.h"
+#include "rhino/geometry.hpp"
 #include "rhino/input/gumball/drags.hpp"
 #include "rhino/input/gumball/frames.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/geometry.h"
-#include "rhino/values/geometry.hpp"
 #include "rhino/widgets/interaction/transforms.hpp"
 #include "rhino_host/headless_document.hpp"
 #include "rhino_host/library_session.hpp"

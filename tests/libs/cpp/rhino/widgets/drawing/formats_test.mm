@@ -17,8 +17,8 @@
 #include <string_view>
 #include <utility>
 
-#include "rhino/values/identities.h"
-#include "rhino/values/text.hpp"
+#include "rhino/identities.h"
+#include "rhino/text.hpp"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/formats.hpp"
 #include "rhino/widgets/drawing/lettering.hpp"

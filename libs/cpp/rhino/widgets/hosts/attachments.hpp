@@ -13,9 +13,9 @@
 #include <vector>
 
 #include "attachments.h"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
+#include "rhino/arguments.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/formats.hpp"

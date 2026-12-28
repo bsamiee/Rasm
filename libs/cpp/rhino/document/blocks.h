@@ -3,10 +3,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "rhino/values/buffers.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
+#include "rhino/buffers.h"
+#include "rhino/errors.h"
+#include "rhino/identities.h"
+#include "rhino/pixels.h"
 
 #ifdef __cplusplus
 extern "C" {

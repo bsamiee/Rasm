@@ -23,8 +23,8 @@
 #include <vector>
 
 #include "constraints.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/lists.h"

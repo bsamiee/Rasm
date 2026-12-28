@@ -12,7 +12,7 @@
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/schedule.hpp"
 #include "pixels.hpp"
-#include "rhino/values/errors.hpp"
+#include "rhino/errors.hpp"
 #include "rhino/viewport/passes.hpp"
 
 namespace rhino::shading {

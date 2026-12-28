@@ -7,7 +7,7 @@
 #include <expected>
 #include <optional>
 
-#include "rhino/values/callbacks.hpp"
+#include "rhino/callbacks.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

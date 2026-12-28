@@ -8,7 +8,7 @@
 #include <ranges>
 #include <span>
 
-#include "rhino/values/geometry.hpp"
+#include "rhino/geometry.hpp"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/interaction/solvers.hpp"

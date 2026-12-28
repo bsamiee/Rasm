@@ -7,8 +7,8 @@
 #include <span>
 
 #include "frames.h"
-#include "rhino/values/buffers.h"
-#include "rhino/values/errors.hpp"
+#include "rhino/buffers.h"
+#include "rhino/errors.hpp"
 
 namespace rhino::widgets {
 

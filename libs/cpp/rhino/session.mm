@@ -1,4 +1,4 @@
-#include "library.h"
+#include "session.h"
 
 #include <ankerl/unordered_dense.h>
 #include <rhinoSdkPlugInDeclare.h>
@@ -15,29 +15,27 @@
 #include <span>
 #include <utility>
 
-#include "interface.h"
+#include "arguments.hpp"
+#include "boundary.hpp"
+#include "buffers.h"
+#include "callbacks.hpp"
+#include "errors.h"
+#include "errors.hpp"
+#include "geometry.h"
+#include "identities.h"
+#include "identities.hpp"
+#include "pixels.h"
+#include "registrations.hpp"
 #include "rhino/document/history.h"
 #include "rhino/document/leases.hpp"
 #include "rhino/document/snapshots.h"
 #include "rhino/events/events.h"
 #include "rhino/events/watchers.hpp"
+#include "rhino/interface_digest.h"
 #include "rhino/render/contents.h"
 #include "rhino/render/holds.hpp"
 #include "rhino/render/realtime.h"
 #include "rhino/render/realtime.hpp"
-#include "rhino/session/interface_digest.h"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/buffers.h"
-#include "rhino/values/callbacks.hpp"
-#include "rhino/values/errors.h"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/identities.h"
-#include "rhino/values/identities.hpp"
-#include "rhino/values/pixels.h"
-#include "rhino/values/registrations.hpp"
-#include "rhino/values/threads.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/drawings.h"
 #include "rhino/viewport/picks.h"
@@ -52,6 +50,7 @@
 #include "rhino/widgets/interaction/transforms.hpp"
 #include "rhino/widgets/lists.h"
 #include "session.hpp"
+#include "threads.hpp"
 
 namespace rhino::session {
 

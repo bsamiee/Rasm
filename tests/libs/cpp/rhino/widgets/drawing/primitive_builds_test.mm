@@ -11,8 +11,8 @@
 #include <span>
 #include <utility>
 
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/registrations.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/registrations.hpp"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/lettering.hpp"
 #include "rhino/widgets/drawing/model.hpp"

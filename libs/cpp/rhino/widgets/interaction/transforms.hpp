@@ -18,7 +18,7 @@
 #include <utility>
 
 #include "constraints.hpp"
-#include "rhino/values/errors.hpp"
+#include "rhino/errors.hpp"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/lists.h"

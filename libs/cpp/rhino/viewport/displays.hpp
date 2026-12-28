@@ -15,12 +15,12 @@
 #include "captures.hpp"
 #include "drawings.h"
 #include "pipelines.h"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
-#include "rhino/values/registrations.hpp"
-#include "rhino/values/slot_map.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
+#include "rhino/pixels.h"
+#include "rhino/registrations.hpp"
+#include "rhino/slot_map.hpp"
 #include "settings.h"
 
 extern "C" auto CRhinoDisplayPen_Delete(CRhinoDisplayPen* _Nonnull pen) noexcept -> void;

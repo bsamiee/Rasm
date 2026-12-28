@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/values/identities.h"
+#include "rhino/identities.h"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/formats.hpp"
 #include "rhino/widgets/drawing/model.hpp"

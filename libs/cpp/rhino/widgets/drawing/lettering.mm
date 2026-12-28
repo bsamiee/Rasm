@@ -21,11 +21,11 @@
 
 #include "model.hpp"
 #include "projections.hpp"
+#include "rhino/arguments.hpp"
 #include "rhino/document/annotation.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/text.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
+#include "rhino/text.hpp"
 #include "rhino/widgets/lists.h"
 #include "screens.hpp"
 

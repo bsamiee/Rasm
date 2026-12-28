@@ -14,7 +14,7 @@
 
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
-#include "rhino/values/identities.h"
+#include "rhino/identities.h"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/lists.h"

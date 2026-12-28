@@ -3,7 +3,7 @@
 #include <memory>
 #include <stop_token>
 
-#include "rhino/values/callbacks.hpp"
+#include "callbacks.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

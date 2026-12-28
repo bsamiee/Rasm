@@ -16,13 +16,13 @@
 
 #include "captures.hpp"
 #include "displays.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.hpp"
-#include "rhino/values/identities.hpp"
-#include "rhino/values/pixels.hpp"
-#include "rhino/values/threads.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/geometry.hpp"
+#include "rhino/identities.hpp"
+#include "rhino/pixels.hpp"
+#include "rhino/threads.hpp"
 #include "views.hpp"
 
 namespace rhino::viewport {
