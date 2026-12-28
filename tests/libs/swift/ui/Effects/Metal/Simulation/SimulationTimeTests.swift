@@ -28,7 +28,7 @@ private struct Film {
         let output = try source.device.output(.rgba16, source.width, source.height)
         do throws(RenderingError) {
             _ = try await ring.submit { graph throws(RenderingError) in
-                try effect.encode(EffectTextures(source: source, destination: output, session: session), in: frame, into: &graph)
+                try graph.encode(effect, EffectTextures(source: source, destination: output, session: session), in: frame)
                 try RenderingError.require(!isRefused, .parameters)
             }.completion()
         } catch where isRefused && error == .unmet(.parameters) {}
@@ -43,8 +43,9 @@ private struct Film {
         do throws(any Error) { for time in times { try await show(effect, at: time) } }
     }
 
-    func render(_ effect: some ComputeEffect, at time: Double) async throws -> Raster<SIMD4<Float16>> {
-        try await session.render(EffectFrame(covering: source, context: EffectContext(time: time))) { frame in try await submit(effect, in: frame) }
+    func render(_ effect: some ComputeEffect, at time: Double, looping seconds: Double? = nil) async throws -> Raster<SIMD4<Float16>> {
+        let context = EffectContext(time: time).with { shown in shown.loop = seconds }
+        return try await session.render(EffectFrame(covering: source, context: context)) { frame in try await submit(effect, in: frame) }
     }
 }
 
@@ -99,6 +100,17 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
         let shown = try await film.show(Self.pattern, at: 0.9)
         #expect(!film.session.isBehind)
         expectNoDifference(shown.values, try await Film().render(Self.pattern, at: 0.9).values)
+    }
+
+    // --- [LOOPS]
+
+    @Test(arguments: [Self.pattern, Self.sparks] as [any ComputeEffect]) func aLoopRunsIntoItsFirstFrame(_ effect: any ComputeEffect) async throws {
+        let film = try Film()
+        let first = try await film.render(effect, at: 0, looping: 1.5)
+        let last = try await film.render(effect, at: 1.5 - 1.0 / 240, looping: 1.5)
+        #expect(Set(first.values).count > 100)
+        #expect(zip(last.values, first.values).allSatisfy { last, first in (last - first).max() < 0.05 && (first - last).max() < 0.05 })
+        expectNoDifference(try await film.render(effect, at: 1.5, looping: 1.5).values, first.values)
     }
 
     // --- [SIZES]
