@@ -5,6 +5,7 @@
 #include "graphics/materials/breakage/chipping.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+#include "matching.h"
 #include "unit_list.h"
 
 #ifdef __METAL_VERSION__
@@ -108,6 +109,10 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
     material_gathering gathering MEANING("Packs the units came in, which the lots follow as far as each states");
     material_unit_object_rows objects SUPPLIED("What belongs to each object a bond lies on");
     packed_float3 cut PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Size of the raw block units are cut from, 0 leaving each where it lies");
+    material_match match MEANING("How units beside each other in a course sat in that block. A brick or a stone of a ring always comes from a place of its own");
+    uint32_t leaves PARAMETER(parameter_unit_one, 0, 1000000, "Units of one block along a course before the next block, 0 for all of them");
+    float feed PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth in the block from one matched unit to the next, the saw's kerf included") USUAL(0.01F, 0.05F);
+    float kerf PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Share of that depth the saw turned to dust. The two faces of one cut lie this far apart") USUAL(0.0F, 0.012F);
     uint32_t seed SEED("Draw of the units");
 #ifdef __METAL_VERSION__
     template <typename Distort = struct Unit_distortion>
@@ -570,6 +575,19 @@ public:
             const Dual<2> back = abs(square.along(float3(0.0F, 0.0F, 1.0F))) + (fronted ? found.behind : 0.0F);
             return max(min(min(inward(float2(1.0F, 0.0F)), inward(float2(0.0F, 1.0F))), min(back, whole.z - back)), 0.0F);
         };
+        const auto sawn = [&]() -> Surface_location {
+            const bool matched = units.match != material_match_random && units.match != material_match_continuous && metal::any(float3(units.cut) > 0.0F) && found.address[2] != material_leaf_voussoir;
+            const auto drawn = [&] { return units.match == material_match_continuous ? seat : seat.shifted((pose.slab - 0.5F) * float3(units.cut)); };
+            const auto paired = [&] {
+                const Matched_piece piece = Matched_piece::of(units.match, float2(int2(found.address[1], found.address[0])), units.leaves);
+                const float2 facing = piece.facing.yx;
+                const float side = piece.turned();
+                const float3 block = (unit_draws(int4(int2(piece.block), units.match == material_match_box ? 0 : found.address[1], 0), units.seed ^ object).xyz - 0.5F) * float3(units.cut);
+                const auto turned_over = [&](const float3 step) { return float3(facing * step.xy, side * step.z); };
+                return (within * wall_axes).mapped(turned_over, 1.0F).shifted(block + float3(0.0F, 0.0F, -piece.depth(units.feed, units.kerf, side)));
+            };
+            return matched ? paired() : drawn();
+        };
         const bool opened = found.behind > finest_relief;
         const uint2 beside(row_at(units.bond.joints, found.joints[0]).name, row_at(units.bond.joints, found.joints[1]).name);
         const bool lying = metal::abs(unseated[0].x) >= metal::abs(unseated[0].y);
@@ -604,7 +622,7 @@ public:
             },
             max(found.corner.distance() + dot(variation, found.direction), gone),
             face + (fronted ? units.worked<&material_unit_work::crown, &material_units::crown>(found.own.kind).raised(square, half_extent, bow) : Dual<2>()),
-            seat.shifted((pose.slab - 0.5F) * float3(units.cut)),
+            sawn(),
             1.0F - taken.x * taken.y
         };
     }
