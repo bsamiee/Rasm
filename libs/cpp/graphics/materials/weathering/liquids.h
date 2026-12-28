@@ -4,6 +4,7 @@
 #include "fronts.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/impressions.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/solids.h"
 #include "graphics/shading/fields/field.h"
@@ -169,7 +170,6 @@ static_assert(sizeof(material_spring) == 32U && sizeof(material_run) == 36U && s
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/materials/ground/snow.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/cellular.h"
@@ -282,7 +282,7 @@ struct material_run::Course {
     const auto iced = [&] {
         const Snowpack older = Snowpack::of(held, held.coat);
         const bool snowed = older.depth.value > 0.0F;
-        const bool stands = depth.value > thinnest_snow;
+        const bool stands = depth.value > Snowpack::thinnest;
         const Dual<2> ice = older.joined(thickness, frozen);
         return filled.with<&Surface_state::surroundings, &Surface_state::hardness, &Surface_state::bed, &Surface_state::ice, &Surface_state::overburden>(
             with<&Surface_surroundings::loose>(held.surroundings, stands ? Dual<2>() : held.surroundings.loose),
@@ -293,7 +293,7 @@ struct material_run::Course {
                                               : Differential(-ice),
             snowed ? held.overburden : Differential());
     };
-    return frozen > 0.0F && thickness.value > thinnest_snow ? iced() : filled;
+    return frozen > 0.0F && thickness.value > Snowpack::thinnest ? iced() : filled;
 }
 
 // --- [DROPS]
