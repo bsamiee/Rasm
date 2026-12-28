@@ -16,7 +16,7 @@ from typing import Annotated, override, Self
 from anyio import functools, to_thread
 from cyclopts import Parameter
 from cyclopts.types import PositiveFloat
-from expression import Error, Ok
+from expression import Error, identity, Ok
 import msgspec
 from structlog.stdlib import get_logger
 
@@ -83,14 +83,12 @@ class _Study(msgspec.Struct, frozen=True, kw_only=True):
             plain = type(typed)()
             return replace(own, **{option.name: value for option in fields(typed) if (value := getattr(typed, option.name)) != getattr(plain, option.name)})
 
-        explicit_source = self.sources.source is not None and not isinstance(self.sources.source, ConfiguredPath)
-        typed = self.sources if explicit_source or held.sources.source is None else replace(self.sources, source=held.sources.source)
-        earlier = replace(held.sources, revision="") if explicit_source else held.sources
-        settings, sources = (self.settings, typed) if self.candidates else (overlay(self.settings, held.settings), overlay(typed, earlier))
+        if self.sources.source is not None and not isinstance(self.sources.source, ConfiguredPath):
+            held = msgspec.structs.replace(held, sources=replace(held.sources, source=self.sources.source, revision=""), materials="")
+        typed = replace(self.sources, source=held.sources.source or self.sources.source)
+        settings, sources = (self.settings, typed) if self.candidates else (overlay(self.settings, held.settings), overlay(typed, held.sources))
         judge = self.settings.judge if isinstance(self.settings.judge, _CliJudges) or not named_study else held.settings.judge or self.settings.judge
-        return type(self)(
-            name=held.name, candidates=self.candidates or held.candidates, settings=replace(settings, judge=(*judge,)), sources=sources, materials="" if explicit_source else held.materials
-        )
+        return msgspec.structs.replace(held, candidates=self.candidates or held.candidates, settings=replace(settings, judge=(*judge,)), sources=sources)
 
 
 class _PlanSummary(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
@@ -138,11 +136,11 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [PLANS]
 
-    async def plan(self, *, preview: bool) -> tuple[tuple[_StudyItem, ...], tuple[Faults, ...]]:
+    async def plan(self, save: Callable[[_Study], Outcome[object]], /) -> tuple[tuple[_StudyItem, ...], tuple[Faults, ...]]:
         settings, words = self.study.settings, self.study.candidates
 
         def remember(revision: str, /) -> Outcome[object]:
-            return Ok(None) if preview else _Study.record_file(self.home).write(copy.replace(self.study, materials=revision))
+            return save(copy.replace(self.study, materials=revision))
 
         with self.study.sources.open_catalog(self.cache, medium=settings.medium, width=settings.width, rate=settings.rate, materials=self.study.materials, remember=remember) as catalog:
             read = await gathered(*(to_thread.run_sync(catalog.resolve_all, word) for word in words))
@@ -294,11 +292,14 @@ async def compare(
     async def open_renderer() -> Outcome[Renderer]:
         return await (machines or Machines()).open_renderer(folders.cache)
 
-    clients = AsyncExitStack()
+    clients, account = AsyncExitStack(), _Study.record_file(home)
+    save: Callable[[_Study], Outcome[object]]
+    halted: Callable[[Faults], Faults]
+    save, halted = (Ok, identity) if plan else (account.write, partial(_append_advice, f"Once that is mended, `mahak --study {call}` goes on with it"))
 
     def begin(history: tuple[Grade, ...], opened: _Study, /) -> Outcome[_StudyRun]:
         judges = panel(opened.settings.judge, home, clients).map_error(partial(_append_advice, "`--judge` names others in their place"))
-        saved = judges.bind(lambda held: Ok(held) if plan else _Study.record_file(home).write(opened).map(lambda _: held))
+        saved = judges.bind(lambda held: save(opened).map(lambda _: held))
         files = sorted(home.glob("comparisons/*/comparison.json"), key=lambda file: file.stat().st_mtime, reverse=True)
         accounts = tuple(copy.replace(own, home=str(home)) for file in files for own in Comparison.account(file.parent).read().to_option().to_list())
         earlier, records = (history, (given, beside)) if opened.settings.judge else ((), ())
@@ -306,13 +307,7 @@ async def compare(
 
     near = ", ".join(sorted(file.parent.name for file in home.parent.glob("*/study.json")))
     none = Fault.of(Reason.ABSENT, home.parent, f"It holds {near}" if near else None, member=f"study {home.name}")
-    found = (
-        _Study
-        .record_file(home)
-        .found()
-        .map(lambda held: typed.merged_over(held.default_value(typed), named_study=study is not None))
-        .filter_with(lambda opened: opened.candidates != (), lambda _: none)
-    )
+    found = account.found().map(lambda held: typed.merged_over(held.default_value(typed), named_study=study is not None)).filter_with(lambda opened: opened.candidates != (), lambda _: none)
     match combined(Grade.load(own, given, beside), found).bind(begin):
         case Error() as stopped:
             yield stopped
@@ -320,10 +315,9 @@ async def compare(
         case Ok(run):
             to_thread.current_default_thread_limiter().total_tokens = 8
 
-    halted = partial(_append_advice, f"Once that is mended, `mahak --study {call}` goes on with it")
-    steps, refused = await run.plan(preview=plan)
+    steps, refused = await run.plan(save)
     for faults in refused:
-        yield Error(faults if plan else halted(faults))
+        yield Error(halted(faults))
     sys.stderr.writelines(f"{line}\n" for line in run.summary_lines(steps) if steps)
     if plan:
         for step in steps:
