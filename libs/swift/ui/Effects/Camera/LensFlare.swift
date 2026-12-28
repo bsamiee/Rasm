@@ -71,8 +71,7 @@ public import SwiftUI
         }
         return EffectDraw(
             effect_flare(lamps: UInt32(seen.count)), payload: Data(elements: seen) + Data(elements: flares.flatMap(\.elements)),
-            reach: seen.contains { lamp in lamp.lamp.measured > 0 } ? frame.bounds.size : .zero, spread: .zero, dithers: true,
-            refusal: flares.contains(where: \.readsTextures) ? .textureInputs : nil)
+            reach: seen.contains { lamp in lamp.lamp.measured > 0 } ? frame.bounds.size : .zero, spread: .zero, dithers: true, refusal: flares.contains(where: \.readsTextures) ? .textureInputs : nil)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -84,8 +83,7 @@ public import SwiftUI
                 return zip(flares, zip([input] + steps, steps + [output])).map { flare, ends in
                     .plan(flare.plan(in: flare.lamps.contains { lamp in lamp.measured > 0 } ? input : nil, casting: input, over: ends.0, into: ends.1))
                 }
-            }
-            : draw(in: frame).encode(textures, in: frame, into: &graph)
+            } : draw(in: frame).encode(textures, in: frame, into: &graph)
     }
 }
 
