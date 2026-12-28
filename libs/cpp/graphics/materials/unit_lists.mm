@@ -462,8 +462,10 @@ auto parted(std::span<const material_set_corner> corners, std::span<const cavc::
     const auto each_cut = [](const std::vector<Shape>& shapes, const cavc::Polyline<double>& line) {
         return shapes | std::views::transform([&](const Shape& shape) { return parted(shape, line); }) | std::views::join | std::ranges::to<std::vector>();
     };
-    auto own = lines_of(corners);
-    const std::vector whole{Shape{.outline = own.front(), .holes = {own.begin() + 1, own.end()}}};
+    const auto trims = std::ranges::find_if(corners, [](const material_set_corner& corner) static { return corner.ring >= material_corner_trimming; });
+    auto own = lines_of({corners.begin(), trims});
+    const std::vector uncut{Shape{.outline = own.front(), .holes = {own.begin() + 1, own.end()}}};
+    const auto whole = std::ranges::fold_left(lines_of({trims, corners.end()}), uncut, each_cut);
     const auto outlines = lines | std::views::filter(outlined);
     const auto walled = outlines | std::views::transform([&](const cavc::Polyline<double>& line) { return each_cut(whole, line); }) | std::views::join | std::ranges::to<std::vector>();
     return std::ranges::fold_left(lines | std::views::filter(std::not_fn(outlined)), std::ranges::empty(outlines) ? whole : walled, each_cut);
@@ -510,12 +512,8 @@ auto reason_of(material_unit_listing listing) -> std::string_view {
         return {};
     case material_unit_listing_undivided:
         return "the stage lays one undivided piece";
-    case material_unit_listing_turned:
-        return "a pattern laid at an angle is not listed yet";
     case material_unit_listing_arched:
         return "a pattern with an arch in it is not listed yet";
-    case material_unit_listing_drawn:
-        return "setts laid in rings are not listed yet";
     }
     __builtin_verbose_trap("material_unit_listing", "the listing is no enumerator");
 }
@@ -696,6 +694,8 @@ auto cut_out(const Layout_record& record, const Set_units& whole, std::span<cons
     const auto cut = [&](Set_units made, const material_set_unit& unit) {
         const auto& face = faces[unit.region];
         const auto corners = std::span{whole.corners}.subspan(unit.first_corner, unit.corner_count);
+        const auto trims = std::ranges::find_if(corners, [](const material_set_corner& corner) static { return corner.ring >= material_corner_trimming; });
+        const std::span<const material_set_corner> molded{corners.begin(), trims};
         const auto shapes = parted(corners, std::abs(face.facing.z) > 0.0F ? std::span{lines} : std::span<const cavc::Polyline<double>>{});
         const auto held = [&](const Shape& shape) {
             constexpr auto inward = 0x1p-13;
@@ -709,7 +709,7 @@ auto cut_out(const Layout_record& record, const Set_units& whole, std::span<cons
             auto row = unit;
             row.first_corner = static_cast<std::uint32_t>(next.corners.size());
             row.piece = static_cast<std::uint32_t>(piece);
-            next.corners.append_range(corners_of(shape, corners));
+            next.corners.append_range(corners_of(shape, molded));
             row.corner_count = static_cast<std::uint32_t>(next.corners.size()) - row.first_corner;
             next.units.push_back(row);
             return next;
