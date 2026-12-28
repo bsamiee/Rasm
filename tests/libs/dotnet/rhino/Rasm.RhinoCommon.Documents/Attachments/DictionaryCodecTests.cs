@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Traversals;
 using Rhino;
@@ -65,7 +66,8 @@ public sealed class DictionaryCodecTests(Fixtures fixtures) {
             from id in IO.lift(() => Placed(doc))
             let wall = new ObjectTarget.Ids([id])
             from painted in s_bricks.Save(doc, wall, s_painted)
-            from copies in ObjectEdits.Duplicate(doc, wall)
+            from copies in ObjectEdits.Each(doc, wall, found => Some(IO.lift(() =>
+                Conversions.Present(doc.Objects.Duplicate(found)).ToFin(Fault.Of(RhinoReason.Declined, found.Id)))))
             let copy = new ObjectTarget.Ids(copies)
             from changed in s_bricks.Edit(doc, copy, static held => held.Map(static brick => brick with { Identity = "W-18" }))
             from kept in s_bricks.Read(doc, wall)
