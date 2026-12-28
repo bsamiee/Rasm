@@ -247,7 +247,9 @@ public:
             const auto own = std::span{rows.contours}.subspan(before, after - before);
             const auto first = own.empty() ? 0U : own.front().first_curve;
             const auto count = own.empty() ? 0U : own.back().first_curve + own.back().curve_count - first;
-            return Path_rows{.first_curve = first, .curve_count = count, .bounds = Box::around(std::span{rows.curves}.subspan(first, count)), .seed = seed_of(stated, std::span{rows.curves}.subspan(first, count))};
+            return Path_rows{
+                .first_curve = first, .curve_count = count, .bounds = Box::around(std::span{rows.curves}.subspan(first, count)), .seed = seed_of(stated, std::span{rows.curves}.subspan(first, count))
+            };
         });
         std::vector<std::uint32_t> mixing(rows.nodes.size() + 1U);
         std::ranges::transform(rows.nodes, std::next(mixing.begin()), [](const vector_node& node) static {

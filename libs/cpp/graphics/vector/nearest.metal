@@ -300,10 +300,7 @@ struct Painted_order {
         const device vector_item& item = block.items()[own.item];
         const int2 cell = repeat_of(batch, own.copy);
         rows[place] = {
-            {item.id, item.node, own.copy % metal::max(batch.placement_count, 1U), {cell.x, cell.y}, reached.inside ? -apart : apart, packed_float2(outward)},
-            own.batch,
-            own.item,
-            uint(reached.inside)
+            {item.id, item.node, own.copy % metal::max(batch.placement_count, 1U), {cell.x, cell.y}, reached.inside ? -apart : apart, packed_float2(outward)}, own.batch, own.item, uint(reached.inside)
         };
     };
     const Steps<vector_item_limit / simd_lanes> steps(asked.extent.x > 0U ? vector_steps(part.placed_count, simd_lanes) : 0U);
