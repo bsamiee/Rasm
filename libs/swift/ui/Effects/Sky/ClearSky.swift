@@ -1,5 +1,5 @@
 internal import EffectsLayout
-internal import Imaging
+public import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
