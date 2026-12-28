@@ -157,12 +157,12 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @staticmethod
     def _followed_stack(taken: Valued[LayerStack] | None, source: Valued[LayerStack] | None, own: Valued[LayerStack] | None, /) -> Valued[LayerStack] | None:
         match source, own:
-            case None, _:
-                return own if own is None or own != taken else Valued(LayerStack())
-            case _, None:
+            case Valued() as held, Valued() as kept:
+                return merged(kept if taken is None else taken, held, kept)
+            case Valued(), None:
                 return source if taken is None else None
             case _:
-                return merged(own if taken is None else taken, source, own)
+                return own if own is None or own != taken else Valued(LayerStack())
 
     def _stacked(self, addon: Addon, source: bpy.types.Scene, scene: bpy.types.Scene, own: Valued[LayerStack] | None, stack: Valued[LayerStack], /) -> Outcome[None]:
         """Gives a scene its own copy of the source's stack where the layers differ, then writes every value."""
