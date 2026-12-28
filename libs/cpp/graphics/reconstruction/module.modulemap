@@ -1,4 +1,5 @@
 module ReconstructionLayout {
+    use SchedulingLayout
     use ShadingLayout
     umbrella "."
     exclude header "denoised_scaling.hpp"
