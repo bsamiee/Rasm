@@ -230,7 +230,7 @@ internal sealed record Pointers {
     internal static Option<Scroller> Thumb(HitMap map, Seq<Key> path) => map.ScrollerAt(path).Filter(scroller => scroller.Owner != path);
 
     internal static Option<UnitPoint> Edge(PaneFrame frame, PaneTree tree, SKPoint at) {
-        float reach = tree.Layout.Style[LengthProperty.Reach];
+        float reach = tree.Content.Style[LengthProperty.Reach];
         return (at.X <= reach, at.X >= frame.Frame.Width - reach) switch {
             (true, _) => Some(UnitPoint.Leading),
             (false, true) => Some(UnitPoint.Trailing),

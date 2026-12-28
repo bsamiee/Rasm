@@ -255,7 +255,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
             View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Arranged or View.Fitted or View.Overflowing or View.Plotted
                 or View.Mark or View.Text or View.Glyph or View.Image or View.Canvas or View.Component => (AccessibilityProperties.Empty, []),
         };
-        Option<AccessibilityRole> root = layout.Path == tree.Layout.Path
+        Option<AccessibilityRole> root = layout.Path == tree.Content.Path
             ? tree.Tier.Map<Option<AccessibilityRole>>(panel: None, card: None, strip: None, tag: AccessibilityRole.Tooltip,
                 menu: AccessibilityRole.Popover, modal: AccessibilityRole.Dialog, body: None)
             : None;

@@ -108,6 +108,8 @@ public sealed record SolvedTheme {
     internal View Grounded(Tier tier, View view)
         => Grounds.Find(tier).Map<View>(ground => new View.Layers(view) { Style = ground with { Motion = view.Style.Motion } }).IfNone(view);
 
+    internal static bool IsGround(View view) => view.Style.Role == Some(s_pane);
+
     public PaneColors Over(Tier tier, Option<LuminanceRange> beneath) => s_panes.GetOrAdd(this, (tier, beneath), static (key, theme) => theme.Colored(key.Tier, key.Beneath));
 
     private PaneColors Colored(Tier tier, Option<LuminanceRange> beneath) {

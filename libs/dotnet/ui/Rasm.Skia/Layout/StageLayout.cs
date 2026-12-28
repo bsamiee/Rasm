@@ -101,8 +101,8 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCatalog F
 
     internal Option<Seq<Key>> Resolved(Key key) {
         Option<Seq<Key>> exact = key is Key.Path full
-            ? full.Segments.Head.Bind(Trees.Find).Filter(tree => tree.Index.ContainsKey(full.Segments)).Map(_ => full.Segments)
-            : Trees.Find(key).Map(static tree => tree.Layout.Path);
+            ? full.Segments.Head.Bind(Trees.Find).Bind(tree => Seq(full.Segments, (tree.Content.Path + full.Segments.Tail).Strict()).Find(tree.Index.ContainsKey))
+            : Trees.Find(key).Map(static tree => tree.Content.Path);
         return exact || (Map.Panes.Filter(pane => !Map.Inert(pane.Tree.Pane)).Map(static pane => pane.Tree)
             + Map.Panes.Filter(pane => Map.Inert(pane.Tree.Pane)).Map(static pane => pane.Tree)
             + Closing.Values.ToSeq().Map(static closing => closing.Tree))

@@ -63,6 +63,9 @@ internal sealed record PaneTree {
             .Select(static scroller => (scroller.Stored, scroller.Held(scroller.Value))));
     }
 
+    [Description("What the pane shows, apart from the ground its tier lays beneath it")]
+    internal LayoutNode Content => SolvedTheme.IsGround(Layout.View) && Layout.Children is [var content] ? content : Layout;
+
     internal PaneColors Colors => Layout.Cascade.Colors;
     internal SKRect Window => SKRect.Create(Layout.Frame.Size);
 

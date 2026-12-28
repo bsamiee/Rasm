@@ -306,7 +306,7 @@ internal sealed record Mount {
             + Pointers.Tracking.Filter(static tracking => tracking.Press.Dragged.IsSome).Map(static tracking => new LiveState(tracking.Owner, StyleState.Dragged)).ToSeq()
             + Keys.Focus.Filter(focus => focus.Traversed && laid.Stage.Phase == StagePhase.Active).Map(static focus => new LiveState(focus.Node, StyleState.Focused)).ToSeq()
             + (laid.Stage.Phase == StagePhase.Inactive) switch {
-                true => laid.Panes.Map(static pane => new LiveState(Seq(pane.Pane), StyleState.Inactive)),
+                true => laid.Panes.Map(static pane => new LiveState(pane.Tree.Content.Path, StyleState.Inactive)),
                 false => [],
             });
     }

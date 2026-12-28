@@ -291,13 +291,14 @@ internal closed record LayoutNode {
             Option<float> inside = children.Choose(static child => child.Settled.Bind(static held => held.Rounded))
                 .Fold(Option<float>.None, static (radius, next) => Some(radius.Fold(next, float.Max)));
             Rounding rounding = Cascade.Theme.Theme.Rounding;
-            float radius = (View.Style.Role.IsSome, Style.Shape, Style.Cascaded.Lengths.ContainsKey(LengthProperty.Radius)) switch {
+            Option<float> standing = SolvedTheme.IsGround(View) ? children.Head.Filter(static child => child.View.Style.Role.IsSome).Map(static child => child.Corners.Largest) : None;
+            float radius = standing.IfNone(() => (View.Style.Role.IsSome, Style.Shape, Style.Cascaded.Lengths.ContainsKey(LengthProperty.Radius)) switch {
                 (false, _, _) => 0f,
                 (true, Shape.Capsule, _) => float.Min(Frame.Width, Frame.Height) / 2f,
                 (true, _, true) => Style[LengthProperty.Radius],
                 (true, _, false) => rounding.Most.Map(Cascade.Theme.Points)
                     .Fold(inside.Map(value => value + Inset).IfNone(() => rounding.Share * Cascade.Theme.Control), float.Min),
-            };
+            });
             Corners corners = new Corners(new Vector4(radius)).Fitted(Frame.Size);
             SKRect Projected(LayoutNode child, SKRect box)
                 => NodePlace.Absolute(child.View.Style.Transform.Map(turn => child.Turned(turn, child.Frame.Location).MapRect(box)).IfNone(box), Frame.Location);
