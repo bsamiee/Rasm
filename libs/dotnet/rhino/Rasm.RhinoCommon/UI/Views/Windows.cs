@@ -18,7 +18,7 @@ namespace Rasm.RhinoCommon.UI.Views;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class HostedWindow(HostView.Window view, RhinoDoc document) : Form(view.Handler()) {
-    private readonly HostFrame _frame = new(() => view.Open(new RowScope(view.Identity, Some(document), new CommitMode.Immediate())));
+    private readonly HostFrame _frame = new(() => view.Open(Some(document)));
 
     private Type Identity { get; } = view.Identity;
 
@@ -104,7 +104,7 @@ internal static class Windows {
     internal static IO<Unit> Popped(HostView.Popover popover, Control owner, Option<RectangleF> frame, Option<RhinoDoc> document = default)
         => (StockDialog.Attended >> Scopes.Owned(
             from doc in IO.lift(() => document || Optional(owner.ParentWindow).Bind(static window => window is Form form ? Optional(form.GetRhinoDoc()) : None))
-            from mounted in popover.Open(new RowScope(popover.Identity, doc, new CommitMode.Immediate())).Bind(static opened => opened.Styled)
+            from mounted in popover.Open(doc).Bind(static opened => opened.Styled)
             from made in use(() => new Popover { Content = mounted.Content, Behavior = popover.Behavior })
             from listened in mounted.Listen
             select made).Transferring(owned => (

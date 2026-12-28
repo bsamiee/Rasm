@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using System.Text.Json;
 using MathNet.Numerics.Distributions;
@@ -10,6 +11,7 @@ using Rasm.Imaging.Film;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using Rasm.Imaging.Skies;
 using Rasm.Imaging.Video;
 using Rasm.Imaging.Warping;
@@ -22,6 +24,8 @@ namespace Rasm.Imaging.Patterns;
 
 public sealed record VaryingNumber(float Value, float Least = 0f, Option<Picture> Coverage = default) {
     public bool IsVarying => Coverage.IsSome && Value is not 0f && Least is not 1f;
+
+    internal bool Whole => Value is 1f && !IsVarying;
 
     public float Magnitude => float.Abs(IsVarying ? float.MaxMagnitude(Value, Value * Least) : Value);
 }
@@ -68,6 +72,9 @@ public closed record ProceduralField {
 
     // --- [GUIDES]
 
+    [Description("Share of the light that comes from the air in front of each surface")]
+    public sealed record DepthVeil(Picture Distances, float Density) : ProceduralField;
+
     public sealed record DepthMeters(Picture Distances, float Meters) : ProceduralField;
 
     public sealed record UnitNormals(Picture Sums) : ProceduralField;
@@ -88,7 +95,7 @@ public closed record ProceduralField {
 
     public sealed record SkyKey(Picture Input, Picture Profile, float ReachRetention = 0.8f, Option<Picture> Matte = default) : ProceduralField;
 
-    public sealed record LevelKey(Picture Input, EdgeSource Channel, LevelRange Levels, float Softness) : ProceduralField;
+    public sealed record LevelKey(Picture Input, EdgeChannel Channel, Gamut Working, LevelRange Levels, float Softness) : ProceduralField;
 
     public sealed record GeometryKey(Picture Guide, float Low, float High, Option<Vector3> Axis = default, Option<Picture> Depth = default) : ProceduralField;
 
@@ -101,10 +108,7 @@ public closed record ProceduralField {
 
     public sealed record Surface(GlassSurface Glass, float Scale, HashSeed Seed, Option<PointScatter> Drops) : ProceduralField;
 
-    public sealed record STMap(CoordinateMap Map, PixelExtent Source) : ProceduralField {
-        public bool Open { get; init; }
-        public bool Normalized { get; init; } = true;
-    }
+    public sealed record STMap(Warp Warp, PixelExtent Source) : ProceduralField;
 
     // --- [ATMOSPHERE]
 
@@ -251,8 +255,7 @@ public closed record ProceduralField {
 
     public sealed record ColorFieldLayer(Picture Points, float Falloff, float Grain, float Hue, HashSeed Seed) : ProceduralField;
 
-    public sealed record Grid(GridPattern Pattern, BrickPattern Lattice, Matrix3x2 Frame, Unicolour Line, Unicolour Cell,
-        Unicolour Alternate, ColorEncoding Encoding, HashSeed Seed, float ColorSpread) : ProceduralField;
+    public sealed record Grid(Patterns.Grid Settings, Matrix3x2 Frame, float Band, HashSeed Seed, ColorEncoding Encoding) : ProceduralField;
 
     // --- [SHAPES]
 
@@ -260,14 +263,11 @@ public closed record ProceduralField {
 
     public sealed record Focus(DistanceField Region, Matrix3x2 Frame, float Feather, int Power, float Cap) : ProceduralField;
 
-    public sealed record ShapeLayer(
-        Picture Distances, Matrix3x2 Frame, Unicolour Outline, Option<Unicolour> Fill, ColorEncoding Encoding, float Band,
-        float OutlineOffset, float OutlineWidth, float Roughness, bool Inverted,
-        HashSeed Seed, float RoughnessFrequency, NoiseBasis EdgeNoise) : ProceduralField;
+    public sealed record ShapeLayer(ShapeStyle Style, Picture Distances, Matrix3x2 Frame, float Band, HashSeed Seed, ColorEncoding Encoding) : ProceduralField;
 
     public sealed record ShapeCopies(
-        DistanceField Field, PointScatter Elements, float Radius, float Turn, float SizeSpread, float Thinness, Unicolour Outline, Option<Unicolour> Fill, ColorEncoding Encoding,
-        float Band, float OutlineOffset, float OutlineWidth, float Roughness, bool Inverted, HashSeed Seed, float RoughnessFrequency, NoiseBasis EdgeNoise) : ProceduralField;
+        ShapeStyle Style, DistanceField Field, PointScatter Elements, float Radius, float Turn, float SizeSpread, float Thinness, float Band, HashSeed Seed,
+        ColorEncoding Encoding) : ProceduralField;
 
     public sealed record Bolt(
         Matrix3x2 Frame, float Length, float Thickness, float Displacement, float Reach, Angle BranchAngle, float Taper, float Clock, int Depth, int Branches, HashSeed Seed,
@@ -277,7 +277,8 @@ public closed record ProceduralField {
 
     // --- [VIDEO]
 
-    public sealed record DamagedSignal(Picture Codes, PointScatter Blocks, float Aspect, float Band, float Strip, WrapMode Wrap, Vector3 Luminance) : ProceduralField {
+    public sealed record DamagedSignal(Picture Codes, PointScatter Blocks, float Aspect, ShortSideLength Band, ShortSideLength Strip, WrapMode Wrap, Vector3 Luminance) : ProceduralField {
+        public Option<float> Divided { get; init; }
         public Vector2 Shift { get; init; }
         public Vector2 Freeze { get; init; }
         public Vector2 Heading { get; init; } = Vector2.UnitX;
@@ -289,11 +290,18 @@ public closed record ProceduralField {
         public float Drift { get; init; }
         public float Torn { get; init; }
         public float Ragged { get; init; }
+        public float Evenness { get; init; }
+        public float Joint { get; init; }
         public float Jitter { get; init; }
         public float Smear { get; init; }
         public float Luma { get; init; }
         public float Chroma { get; init; }
         public float Stops { get; init; }
+        public float Wraps { get; init; }
+        public float Fall { get; init; }
+        public float Grain { get; init; }
+        public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
+        public Vector2 Speeds { get; init; }
     }
 
     public sealed record VideoReception(Picture Picture, Video_path Path) : ProceduralField {

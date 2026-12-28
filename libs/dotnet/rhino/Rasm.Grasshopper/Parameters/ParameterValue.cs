@@ -15,6 +15,8 @@ internal interface IDeclaredParameter : IDragAware {
     public bool CanDrag { get; }
 
     public bool HasActiveModifiers { get; }
+
+    public bool Shades { get; }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

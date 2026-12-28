@@ -82,9 +82,7 @@ internal struct SharedSurfaces: Sendable {
     internal var width: Int { output.width }
     internal var height: Int { output.height }
 
-    internal func depth() throws(RenderingError) -> FinishingEffect.Depth {
-        try FinishingEffect.Depth(texture: depthFloatTexture(device: device, width: width, height: height, frame: 0), discontinuity: 0.02)
-    }
+    internal func depth() throws(RenderingError) -> any MTLTexture { try depthFloatTexture(device: device, width: width, height: height, frame: 0) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

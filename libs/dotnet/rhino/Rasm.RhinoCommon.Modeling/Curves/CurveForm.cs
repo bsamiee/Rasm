@@ -1,33 +1,21 @@
-using Rasm.Geometry.Curves;
-using Rasm.Geometry.Splines;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Deformation;
-using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.Traversals;
-using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public readonly union CurveShape(Circle, Ellipse, Rectangle3d, ArcChain, ParametricCurve);
-
-public closed record RectangleCorner {
-    public sealed record Round(double Radius) : RectangleCorner;
-
-    public sealed record Conic(double Rho) : RectangleCorner;
-}
 
 public closed record CurveForm : ISingleOperation<Plane, Curve> {
     public sealed record Placed(CurveShape Shape) : CurveForm {
         public double Scale { get; init; } = 1d;
     }
 
-    public sealed record EllipticArc(double First, double Second, Interval Angles) : CurveForm;
+    public sealed record RoundedRectangle(Interval Width, Interval Height, double Radius) : CurveForm;
 
-    public sealed record RoundedRectangle(Interval Width, Interval Height, RectangleCorner Corner) : CurveForm;
+    public sealed record ConicRectangle(Interval Width, Interval Height, double Rho) : CurveForm;
 
     public sealed record Polygon(int Sides, double Radius) : CurveForm {
         public bool Circumscribed { get; init; }
@@ -49,28 +37,11 @@ public closed record CurveForm : ISingleOperation<Plane, Curve> {
 
     public IO<Curve> Run(Conditions conditions, Plane frame)
         => IO.lift(Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame)).Bind(_ => this switch {
-            Placed { Shape: Circle circle, Scale: var scale } => Moved(frame, scale, () => new ArcCurve(circle)),
-            Placed { Shape: Ellipse ellipse, Scale: var scale } => Moved(frame, scale, () => NurbsCurve.CreateFromEllipse(ellipse)),
-            Placed { Shape: Rectangle3d rectangle, Scale: var scale } => Moved(frame, scale, () => new PolylineCurve(rectangle.ToPolyline())),
-            Placed { Shape: ArcChain { Arcs: var arcs }, Scale: var scale } => arcs.Map(arc => OnFrame(frame, arc, scale)).Strict() switch {
-                [var only] => Calls.Of<Curve>(() => new ArcCurve(only)),
-                var placed =>
-                    (from joined in Scopes.Acquired(IO.lift(static () => new PolyCurve()))
-                     from appended in Calls.Accepted(() => placed.ForAll(joined.Append))
-                     from valid in Calls.Of<Curve>(() => joined)
-                     select valid).BracketFail(),
-            },
-            Placed { Shape: ParametricCurve.Spline { Net: var net }, Scale: var scale } => Moved(frame, scale, () => Lowered(net)),
-            Placed { Shape: ParametricCurve curve, Scale: var scale } =>
-                Traced(conditions, t => (curve.At(t) * scale).ToPoint3d(frame), curve.Joins).Map(static Curve (traced) => traced),
-            Placed { Shape: null } => IO.fail<Curve>(Fault.Of(RhinoReason.Missing, nameof(CurveShape))),
-            EllipticArc { First: var first, Second: var second, Angles: var sweep } =>
-                (from arc in Scopes.Acquired(Calls.Of(() => NurbsCurve.CreateFromArc(new Arc(new Circle(frame, 1d), sweep))))
-                 from scaled in Calls.Accepted(() => arc.Transform(Transform.Scale(frame, first, second, 1d)))
-                 select (Curve)arc).BracketFail(),
-            RoundedRectangle { Width: var width, Height: var height, Corner: RectangleCorner.Round { Radius: var radius } } =>
+            Placed { Shape: var shape, Scale: var scale } =>
+                shape.Drawn(conditions, Transform.PlaneToPlane(Plane.WorldXY, frame) * Transform.Scale(Point3d.Origin, scale)),
+            RoundedRectangle { Width: var width, Height: var height, Radius: var radius } =>
                 Calls.Of(() => Curve.CreateArcCornerRectangle(new Rectangle3d(frame, width, height), radius)),
-            RoundedRectangle { Width: var width, Height: var height, Corner: RectangleCorner.Conic { Rho: var rho } } =>
+            ConicRectangle { Width: var width, Height: var height, Rho: var rho } =>
                 Calls.Of(() => Curve.CreateConicCornerRectangle(new Rectangle3d(frame, width, height), rho)),
             Polygon { Circumscribed: true, StarRadius.IsSome: true } => IO.fail<Curve>(Fault.Of(RhinoReason.Unsupported, this)),
             Polygon { Sides: < 3 } => IO.fail<Curve>(Fault.Of(RhinoReason.OutOfRange, this)),
@@ -106,14 +77,6 @@ public closed record CurveForm : ISingleOperation<Plane, Curve> {
                 return span.ToNurbsCurve();
             }), trace.Edited)))).Bracket();
 
-    private static NurbsCurve Lowered(ControlNet net) {
-        KnotVector axis = net.Axes[0];
-        NurbsCurve curve = new(dimension: 3, net.IsRational, axis.Degree + 1, axis.Count);
-        axis.HostKnots.ForEach((knot, index) => curve.Knots[index] = knot);
-        net.Controls.ForEach((control, index) => curve.Points.SetPoint(index, control.ToPoint4d()));
-        return curve;
-    }
-
     private static IO<NurbsCurve> Appended(Seq<IO<NurbsCurve>> pieces)
         => pieces switch {
             [] => IO.fail<NurbsCurve>(Fault.Of(RhinoReason.Missing, nameof(pieces))),
@@ -122,17 +85,17 @@ public closed record CurveForm : ISingleOperation<Plane, Curve> {
                 .IterM(next => Scopes.Acquired(next).Bind(piece => Calls.Accepted(() => first.Append(piece))).Bracket())
                 .Bind(_ => IO.lift(Calls.Validated<NurbsCurve>(first, first.ObjectType)))),
         };
+}
 
-    private static IO<Curve> Moved(Plane frame, double scale, Func<Curve?> make)
-        => Scopes.Transfer(Calls.Of(make), curve => Calls
-            .Accepted(() => curve.Transform(Transform.PlaneToPlane(Plane.WorldXY, frame) * Transform.Scale(Point3d.Origin, scale)))
-            .Map(_ => curve));
+public sealed record TextOutlines(string Content, string Font, double Height) : IOperation<Plane, Shapes<Curve>> {
+    public System.Drawing.FontStyle Style { get; init; }
 
-    private static Arc OnFrame(Plane frame, CircularArc arc, double scale) {
-        double turn = double.CopySign(1d, arc.Sweep);
-        double start = turn * (arc.Start - arc.Center).Phase;
-        return new Arc(
-            new Circle(new Plane(frame.PointAt(arc.Center.Real * scale, arc.Center.Imaginary * scale), frame.XAxis, frame.YAxis * turn), arc.Circle.Radius * scale),
-            new Interval(start, start + double.Abs(arc.Sweep)));
-    }
+    public bool CloseLoops { get; init; }
+
+    public double SmallCaps { get; init; } = 1d;
+
+    public IO<Shapes<Curve>> Run(Conditions conditions, Plane frame)
+        => IO.lift(Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame))
+            .Bind(_ => Calls.Many(() => Curve.CreateTextOutlines(Content, Font, Height, (int)Style, CloseLoops, frame, SmallCaps, conditions.Tolerances.Absolute)))
+            .Map(static outlines => new Shapes<Curve>(outlines));
 }

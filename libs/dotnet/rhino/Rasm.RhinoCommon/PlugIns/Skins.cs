@@ -7,6 +7,7 @@ using Eto.Forms;
 using Foundation;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
@@ -95,7 +96,7 @@ public sealed class SkinBody {
         (_assembly, _definition, _members) = (assembly, definition, members);
         ApplicationName = definition.ApplicationName
             .IfNone(() => assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? assembly.GetName().Name ?? assembly.ManifestModule.Name);
-        _started = new(() => SessionLogger.Open(host, assembly, definition.Logger(host, assembly), owner => HostLifecycle.Closing.Within(_ => owner.Close)));
+        _started = new(() => SessionLogger.Open(host, assembly, definition.Logger(host, assembly), owner => ApplicationEvents.Closing.Within(_ => owner.Close)));
     }
 
     private Fin<T> Run<T>(IO<T> work, [CallerMemberName] string operation = "") => _started.Value.Bind(owner => owner.Run(work, operation));
@@ -191,9 +192,8 @@ public sealed class SkinBody {
     public void ShowChooseTemplate()
         => ignore(Run(Chosen(_definition.ChooseTemplate.IfNone(() =>
             from folder in _definition.TemplateFolder.Match(Some: static held => IO.pure(Some(held)), None: static () => AppSettings.TemplateFolder.Read)
-            from path in new ValueDialog<FilePath>(LocalText.Of("New from Template"), new ValueKind<FilePath>.File(
-                new FileRules(FileChoice.Open) { Kinds = [(LocalText.Of("Rhino Templates").Local, Seq(".3dm"))] },
-                static path => Some(path), static paths => paths.Head.ToFin(Errors.Cancelled)) { InitialFolder = folder }).Ask()
+            from path in StockDialog.File("New from Template",
+                new FileRules(FileChoice.Open) { Kinds = [(LocalText.Of("Rhino Templates").Local, Seq(".3dm"))] }, folder: folder)
             from available in IO.lift(() => Fault.Unless(File.Exists(path.To()), RhinoReason.Missing, path))
             from opened in IO.lift(() => Conversions.Required(_members.OpenNewDocument(path.To()), subject: path))
             select unit))));
@@ -201,9 +201,7 @@ public sealed class SkinBody {
     public void ShowChooseRecent()
         => ignore(_started.Value.Map(owner => owner.StartAsync(Chosen(_definition.ChooseRecent.IfNone(() =>
             from recent in _definition.Recent
-            from chosen in new ValueDialog<FilePath>(LocalText.Of("Open Recent"), new ValueKind<FilePath>.Choice(recent)) {
-                Message = Some(LocalText.Of("Choose a file to open")),
-            }.Ask()
+            from chosen in StockDialog.Choice("Open Recent", recent, message: "Choose a file to open")
             from opened in new DocumentSource.Window(chosen).Use(static _ => unitIO)
             select unit)))));
 

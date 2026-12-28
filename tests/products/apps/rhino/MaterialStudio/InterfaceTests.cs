@@ -6,7 +6,8 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Mounting;
+using Rasm.Skia.Hosting;
+using Rasm.Skia.Sessions;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -38,7 +39,9 @@ public sealed class InterfaceTests(Fixtures fixtures) {
            from active in IO.lift(() => { doc.Views.ActiveView = view; })
            select view;
 
-    private static SKRect Placed(Mount mount, Key pane) => Assert.Single(mount.Panes, held => held.Pane == pane).Frame;
+    private static SKRect Placed(Presentation shown, Key pane) => Assert.Single(shown.Panes, held => held.Key == pane).Frame;
+
+    private static SKRect Viewed(SessionView view) => view.Stage.Active.Map(static region => region.Frame).IfNone(SKRect.Empty);
 
     // --- [TOOLS]
 
@@ -69,8 +72,9 @@ public sealed class InterfaceTests(Fixtures fixtures) {
             from shown in StudioPanel.Interface.Show(doc)
             from opened in StudioPanel.Open(doc, StudioTools.Find)
             from settled in MainLoop.Turn
-            from mount in shown.Session.Mounted
-            select (Placed(mount, s_sheet), mount.Stage.Active.Map(static region => region.Frame).IfNone(SKRect.Empty))).OnMainThread);
+            from panes in shown.Session.Presented
+            from observed in shown.Session.Observed
+            select (Placed(panes, s_sheet), Viewed(observed.View))).OnMainThread);
         Assert.Equal(double.Sign(-x), float.Sign(sheet.MidX - view.MidX));
         Assert.InRange(sheet.Height, 0f, view.Height * 2f / 3f);
     }
@@ -90,9 +94,10 @@ public sealed class InterfaceTests(Fixtures fixtures) {
             from shown in StudioPanel.Interface.Show(doc)
             from opened in StudioPanel.Open(doc, StudioTools.Place)
             from settled in MainLoop.Turn
-            from mount in shown.Session.Mounted
-            select (Placed(mount, s_bar), Placed(mount, s_sheet), mount.Stage.Active.Map(static region => region.Frame).IfNone(SKRect.Empty),
-                mount.Spoken.Find(s_bar).Map(static tree => tree.Flattened).IfNone([]))).OnMainThread);
+            from panes in shown.Session.Presented
+            from observed in shown.Session.Observed
+            select (Placed(panes, s_bar), Placed(panes, s_sheet), Viewed(observed.View),
+                panes.Find(s_bar).Map(static pane => pane.Spoken.Flattened).IfNone([]))).OnMainThread);
         Assert.True(view.Contains(bar));
         Assert.False(bar.IntersectsWith(sheet));
         Assert.All([$"{name}, Draft", "This object, 1", "Apply"], label => Assert.Contains(spoken, node =>

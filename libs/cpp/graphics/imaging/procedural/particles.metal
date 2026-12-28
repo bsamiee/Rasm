@@ -82,7 +82,7 @@ inline auto mote_at(constant Particle_layer& particles, const float2 extent, con
     const bool emitted = emitter.z > 0.0F;
     const auto occupied = [=](const float2 site) __attribute__((always_inline)) { return !emitted || metal::distance_squared(site, emitter.xy) <= emitter.z * emitter.z; };
     const Scatter_lattice grid{travel.zw, int2(travel.xy), lattice[0].x, 0.0F, 1.0F, int(level)};
-    const Scattered element = scatter_element(particles.elements, grid, cell, 0.0F, varied_across(extent), occupied);
+    const Scattered element = scatter_element(particles.elements, grid, cell, 0.0F, Scatter_frame::across(extent), occupied);
     const auto placed = [&]() -> Mote {
         const float depth = metal::fma(slice.z, element.draw.y, slice.y);
         const float scale = metal::fast::powr(particles.depth, -depth);

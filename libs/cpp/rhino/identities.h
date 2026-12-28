@@ -41,6 +41,11 @@ typedef struct rhino_object_component {
     rhino_component_index component;
 } rhino_object_component;
 
+typedef struct rhino_object_reference {
+    rhino_object_component component;
+    uint32_t runtime_serial;
+} rhino_object_reference;
+
 typedef struct rhino_range {
     uint32_t first;
     uint32_t count;

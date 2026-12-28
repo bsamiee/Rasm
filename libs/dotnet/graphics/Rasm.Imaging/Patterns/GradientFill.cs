@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -15,13 +14,9 @@ namespace Rasm.Imaging.Patterns;
 public sealed record GradientFill(
     GradientKind Kind,
     FieldPlacement Placement,
-    [property: Description("Distance across from the center where the ramp ends, half the span of a linear ramp")] ShortSideLength Width,
+    [property: Description("Distance across from the center where the ramp ends, half the span of a linear ramp")][property: Usual(0.1d, 1.5d)] ShortSideLength Width,
     [property: Description("Distance down from the center where a radial or box ramp ends")] ShortSideLength Height,
-    ColorRamp Colors) : IEffect<GradientFill>, IDomains<GradientFill> {
-    public static Seq<DomainRule<GradientFill>> Domains { get; } = [
-        DomainRule.Of(static (GradientFill state) => state.Width, static _ => Scale.Free with { Usual = Some((0.1d, 1.5d)) }),
-    ];
-
+    ColorRamp Colors) : IEffect<GradientFill> {
     public static GradientFill Default { get; } = new(GradientKind.Linear, FieldPlacement.Default, ShortSideLength.Create(0.5f), ShortSideLength.Create(0.5f),
         Ramps.Threshold(new Unicolour(ColourSpace.Rgb, 0.39d, 0.58d, 0.93d, 0.3d), Fraction.MinValue, Fraction.MaxValue, eased: true));
 

@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Arches.Commands;
-using Arches.Modeling;
 using Arches.Viewport.Drawing;
 using Arches.Walls;
 using BitFaster.Caching;
@@ -15,12 +14,8 @@ using Rasm.Geometry.Statics;
 using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.Input;
-using Rasm.RhinoCommon.Input.Gumballs;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
@@ -30,6 +25,7 @@ using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Display;
@@ -47,7 +43,7 @@ internal static class ArchMenu {
 
     private static readonly Property<ArchState, int> s_scroll = Property.Of(static (ArchState state) => state.Menu, static menu => menu.Row);
 
-    private static readonly ColorBinding s_quiet = GuideDrawing.Ink.With(new ColorModifier.Mix(GuideDrawing.Ground, 0.18d), new ColorModifier.Legible(new ThemeKey.Ground(), 4.5d));
+    private static readonly ColorBinding s_quiet = GuideDrawing.Ink.With(new ColorModifier.Mix(GuideDrawing.Ground, 0.18d), new ColorModifier.Legible(4.5d));
     private static readonly ColorBinding s_surface = GuideDrawing.Ground.With(new ColorModifier.Mix(GuideDrawing.Ink, 0.055d));
     private static readonly TimingCurve s_choiceMotion = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(170d), Easing.EaseOut);
 
@@ -114,7 +110,7 @@ internal static class ArchMenu {
         => state.Type == type ? state.Arch : s_forms.GetOrAdd((state.Arch, type), proposal =>
             state.Shaped(proposal.Arch.Shape.Taking(proposal.Type)).Map(static next => next.Arch));
 
-    private static double WidthOf(SolvedTheme theme, Readout label, WidgetStyle style) => Readout.ContentBounds(label.Measure(theme, style)).Width;
+    private static double WidthOf(SolvedTheme theme, Readout label, WidgetStyle style) => label.Measure(theme, style).Bounds.Width;
 
     private static (StripTile Tile, Option<Seq<ArchState>> Proposal) Edit(WidgetState<ArchState> state, SolvedTheme theme, WidgetStyle style, double pad, Key key, string label,
         string help, Func<ArchState, Fin<ArchState>> change, bool stay, Option<string> reason = default) {
@@ -259,7 +255,7 @@ internal static class ArchMenu {
 
         return (crowns
             + (current.Type.Lobes.IsSome ? Count(ArchParameters.Lobes, "lobe", "lobes") : [])
-            + (current.Arch.Ring.IsSome ? Count(ArchParameters.Count, "stone", "stones") : [])
+            + (current.Arch.Ring.IsSome ? Count(ArchParameters.StoneCount, "stone", "stones") : [])
             + Count(ArchParameters.Bays, "bay", "bays")).Strict();
     }
 
@@ -286,25 +282,6 @@ internal static class ArchMenu {
 
     // --- [ACTIONS]
 
-    private static IO<Unit> TransformSelection(WidgetState<ArchState> state, Seq<GumballSubject> subjects, Guid viewport, string name, bool copy) {
-        RhinoDoc document = state.Document;
-        ViewportTarget.Id target = new(viewport);
-        GumballPlacement placement = new() { Basis = Some<GumballBasis>(state.Value.Arch.Span.Frame), Viewport = target };
-        return from frame in GumballFrames.Resolve(document, subjects, placement)
-               from moved in Viewports.With(document, target, row => Prompt.Of(name, GumballRequest.For(frame) with {
-                   Whole = true,
-                   Preview = Some<Func<GumballMove, Widget>>(move => move.ObjectTransform.Map(transform =>
-                       ArchMotion.Transforming(state, transform, row.Viewport).In(viewport)).IfNone(Widget.Empty)),
-               }).Ask(document))
-               from changed in moved.ObjectTransform.Filter(static transform => !transform.IsIdentity).Traverse(transform =>
-                   from accepted in GumballFrames.Resolve(document, subjects, placement)
-                   let ids = new ObjectTarget.Serials(accepted.Subjects.Choose(static subject => subject.RuntimeSerial))
-                   from commit in Commits.Commit(document, name, ObjectEdits.Transform(document, ids, transform,
-                       deleteOriginal: !copy && !moved.Edits.HasFlag(GumballEdits.Copy)), new Redraw.AllViews())
-                   select commit).As()
-               select unit;
-    }
-
     private static Seq<(StripTile Tile, Option<Seq<ArchState>> Proposal)> Actions(WidgetState<ArchState> state, SolvedTheme theme, StateEdit close, double size, double pad) {
         ArchState current = state.Value;
         bool stone = current.Arch.Ring.IsSome;
@@ -330,16 +307,10 @@ internal static class ArchMenu {
 
         bool keep = placed && (cut || state.Targets.Tail.Exists(held => WallOpening.CutExists(state.Document, held.Owner, held.Arch)));
         Option<string> split = Requires("Every selected arch needs a stone ring");
-        Option<Seq<GumballSubject>> subjects = placed ? state.Targets.Traverse(target => Optional(state.Document.Objects.FindId(target.Owner))
-            .Bind(owner => ArchObjects.Definition.ObjectIds(owner).Traverse(id => Optional(state.Document.Objects.FindId(id))
-                .Map(item => new GumballSubject(id) { RuntimeSerial = Some(item.RuntimeSerialNumber) })).As())).As()
-            .Map(static groups => groups.Flatten().Distinct().Strict()) : None;
-        StripTile Move(string name, string help, bool copy) => Action(new Key.Named(name), name, help,
-            Conversions.Present(subjects.IsNone, "The selected arches are no longer available"),
-            new StateEdit((on, at, viewport) => close.Ran(on, at) >> MainLoop.Post(
-                (from port in viewport || current.Menu.Bind(static held => held.Viewport)
-                 from selection in subjects
-                 select TransformSelection(state, selection, port, name, copy)).IfNone(unitIO))),
+        StripTile Move(string name, string help, bool copy) => Action(new Key.Named(name), name, help, None,
+            new StateEdit((on, at, viewport) => close.Ran(on, at) >> MainLoop.Post((viewport || current.Menu.Bind(static held => held.Viewport)).Traverse(port =>
+                ArchEditing.Transformed(state.Document, state.Targets.Map(static target => target.Owner).Strict(), current.Arch.Span.Frame, new ViewportTarget.Id(port), name, copy,
+                    (transform, shown) => ArchMotion.Transforming(state, transform, shown).In(port))).Map(static _ => unit).As())),
             _ => GuideDrawing.Plan(current.Arch));
         Seq<StripTile> document = !placed ? [] : [
             Move("Transform", "Move, lift, turn or scale the selected arches at the springing line", copy: false),
@@ -349,16 +320,16 @@ internal static class ArchMenu {
                 Run(WallOpening.For(state.Document, current.Owner, restore: cut)), _ => GuideDrawing.Plan(current.Arch)),
             Action(new Key.Named(ArchEditing.Stones.EnglishName), keep ? "Copy stones" : "Split stones",
                 keep ? "Make numbered stone solids and keep the arches that cut the wall" : "Make each stone a solid, numbered from the left foot", split,
-                Run(keep ? (Macro.Of(ArchEditing.Stones, MacroStep.Of(ArchEditing.KeepOriginal, value: true), ScriptWord.Enter) with { Scripted = true })
+                Run(keep ? (Macro.Of(ArchEditing.Stones, MacroStep.Of(ArchEditing.DeleteInput, value: false), ScriptWord.Enter) with { Scripted = true })
                     .Run(state.Document, fromMenu: true) : Menu(ArchEditing.Stones)),
                 _ => Monoid.combine(state.Targets.Map(static held => s_numbers.GetValue(held.Arch, Numbered)))),
             current.Arch.Row.Rail.IsSome
                 ? Action(new Key.Named(ArchEditing.Straight), "Straighten row", "Lay the bays on a straight baseline", None,
                     state.Press("Straighten row", held => held.Arch.Rowed(held.Arch.Row with { Rail = None }).Map(held.With)), static _ => Widget.Empty)
                 : Action(new Key.Named(ArchEditing.AlongCurve), "Along curve", "Set a guide curve for the bays", None,
-                    Run(Menu(ArchEditing.Edit, ScriptWord.Create(ArchEditing.AlongCurve))), static _ => Widget.Empty),
-            Action(new Key.Named(ArchEditing.Edit.EnglishName), "Edit values", "Enter dimensions or set a curve for the bays", None,
-                Run(Menu(ArchEditing.Edit)), static _ => Widget.Empty),
+                    Run(Menu(ArchPlacement.Definition, ScriptWord.Create(nameof(ArchEditing.Edit)), ScriptWord.Create(ArchEditing.AlongCurve))), static _ => Widget.Empty),
+            Action(new Key.Named(nameof(ArchEditing.Edit)), "Edit values", "Enter dimensions, change one arch of a row or set a curve for the bays", None,
+                Run(Menu(ArchPlacement.Definition, ScriptWord.Create(nameof(ArchEditing.Edit)))), static _ => Widget.Empty),
         ];
         return [
             Change(ArchParameters.Ring, stone ? "Line only" : "Add stones", stone ? "Take the stones away" : "Lay stones on this line", None, Stones),

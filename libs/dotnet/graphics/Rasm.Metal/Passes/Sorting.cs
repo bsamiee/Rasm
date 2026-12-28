@@ -8,6 +8,7 @@ using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 
@@ -130,32 +131,29 @@ internal static class Sorting {
 
     private static IO<Unit> Spanned(CommandScope scope, SortOrder.Spans spans, PixelExtent extent, MPSImage input, MPSImage destination) {
         (float down, float across) = float.SinCos((float)spans.Heading.Radians);
-        Parameters record = Parameters.Of(new Spans_parameters {
+        KernelRecord record = KernelRecord.Of(new Spans_parameters {
             metric = spans.Metric.Map(hue: Sort_metric.hue, saturation: Sort_metric.saturation, luma: Sort_metric.luma), style = spans.Style.Parameters(), luminance = spans.Working.Luminance,
             low = spans.Low, high = spans.High, jitter = spans.Jitter, length = (uint)spans.Length, raggedness = spans.Raggedness, angle = (float)spans.Heading.Radians,
             seed = new metal_seed_parameters { seed = spans.Seed },
         });
         return (from table in IO.lift(float.Abs(down) > float.Abs(across) ? PixelExtent.Validated(extent.Height, extent.Width) : extent)
                 from keys in scope.Scratch(table)
-                from _ in scope.Dispatch(record.Called("imaging_sort_keys"), keys, [input])
+                from _ in scope.Dispatch(record.Called(ShaderFunction.ImagingSortKeys), keys, [input])
                 from sorted in scope.Scratch(table)
                 from __ in Rows(scope, table, keys, keys, sorted)
                 from moves in scope.Scratch(extent)
-                from ___ in scope.Dispatch(record.Called("imaging_sort_moves"), moves, [sorted])
-                from placed in scope.Dispatch(Parameters.Of(new metal_varying_parameters { value = spans.Share, least = 1f }).Called("imaging_sorted"), destination, [input, moves])
+                from ___ in scope.Dispatch(record.Called(ShaderFunction.ImagingSortMoves), moves, [sorted])
+                from placed in scope.Dispatch(KernelRecord.Of(new metal_varying_parameters { value = spans.Share, least = 1f }).Called(ShaderFunction.ImagingSorted), destination, [input, moves])
                 select placed).Bracket();
     }
 
     private static IO<Unit> Rows(CommandScope scope, PixelExtent extent, MPSImage pixels, MPSImage keys, MPSImage destination, Option<(int Index, bool Descending)> channel = default) {
         int count = int.Max(2, (int)BitOperations.RoundUpToPowerOf2((uint)extent.Width));
-        int levels = BitOperations.Log2((uint)count);
-        nuint storage = (nuint)(count * Unsafe.SizeOf<ulong>());
-        return storage <= scope.Renderer.Device.MaxThreadgroupMemoryLength
-            ? scope.Dispatch(Parameters.Of(channel.Map(static key => key.Descending ? -1 - key.Index : 1 + key.Index).IfNone(0)).Called("imaging_sort_rows") with {
-                Collective = Some(ThreadgroupShape.AtMost(count / 2)),
-                Block = (extent.Width, 1),
-                ThreadgroupMemory = Some(storage),
-                WorkUnits = (long)count * levels * (levels + 1) / 4,
+        int storage = count * Unsafe.SizeOf<ulong>();
+        return (nuint)storage <= scope.Renderer.Device.MaxThreadgroupMemoryLength
+            ? scope.Dispatch(KernelRecord.Of(channel.Map(static key => key.Descending ? -1 - key.Index : 1 + key.Index).IfNone(0)).Called(ShaderFunction.ImagingSortRows) with {
+                Grid = KernelGrid.Groups(1, extent.Height),
+                GroupBytes = storage,
             }, destination, [pixels, keys])
             : scope.Execute(new RowSort(extent, channel), channel.IsSome ? [pixels] : [pixels, keys], [destination]);
     }
@@ -175,7 +173,7 @@ internal static class Sorting {
     internal static IO<Unit> Score(CommandScope scope, ImageFilter.NormalScores scores, PixelExtent extent, MPSImage source, MPSImage destination)
         => (from ranks in scope.Scratch(extent)
             from ranked in scope.Execute(new AverageRanks(extent), [source], [ranks])
-            from mapped in scope.Dispatch(Parameters.NoArguments.Called("imaging_normal_scores"), destination, [ranks])
+            from mapped in scope.Dispatch(new KernelRecord(ShaderFunction.ImagingNormalScores), destination, [ranks])
             select mapped).Bracket();
 
     private static (int Lower, int Upper) Tails(long count, Seq<float> ranks) {

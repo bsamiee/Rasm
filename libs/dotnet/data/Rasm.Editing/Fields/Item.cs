@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using Rasm.Editing.Properties;
 
@@ -24,6 +25,8 @@ public sealed record Item<T>(string Name) where T : notnull {
     public Seq<Group<T>> Body { get; init; }
     public Seq<Command<T>> Actions { get; init; }
 
+    public IndexEntry Index => new(Name.Cons(Note.ToSeq()) + Terms + Section.ToSeq()) { Section = Section, Pinned = Pinned };
+
     public Item<T> In(CultureInfo culture) => Format.Map(format => this with { Name = format(culture) }).IfNone(this);
 
     public Item<TOuter> Under<TOuter>(StateScope<TOuter, T> scope) where TOuter : notnull
@@ -42,6 +45,20 @@ public sealed record Item<T>(string Name) where T : notnull {
             Body = Body.Map(group => group.Under(scope)),
             Actions = Actions.Map(action => action.Under(scope)),
         };
+
+    internal Item<T> Rewritten<TRow>(Func<TRow, Option<TRow>> change) where TRow : Row
+        => this with {
+            On = On.Bind(on => on.Rewritten(change)),
+            Value = Value.Bind(value => value.Rewritten(change)),
+            Body = Body.Rewritten(change),
+            Actions = Actions.Rewritten(change),
+        };
+}
+
+[Description("What a list reads of every item it holds. It makes the item itself once that comes into view, so thousands stay quick")]
+public sealed record IndexEntry(Seq<string> Texts) {
+    public Option<string> Section { get; init; }
+    public bool Pinned { get; init; }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

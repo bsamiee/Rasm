@@ -20,7 +20,6 @@ namespace Rasm.Grasshopper.Tests.Solutions;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class BakeTests(Fixtures fixtures) {
     private static readonly ComponentIndex s_top = new(ComponentIndexType.BrepFace, 5);
 
@@ -36,9 +35,9 @@ public sealed class BakeTests(Fixtures fixtures) {
                 Assert.Equal(13d, Assert.IsType<PointObject>(target.Objects.FindId(first.Objects[0])).PointGeometry.Location.X);
                 Assert.Null(target.Objects.FindId(first.Objects[1]));
             })
-            from undone in UndoRecords.Undo(target)
+            from undone in UndoRecords.Move(target, -1)
             from restored in IO.lift(() => Assert.Equal([3d, 7d], first.Objects.Map(id => Assert.IsType<PointObject>(target.Objects.FindId(id)).PointGeometry.Location.X)))
-            from redone in UndoRecords.Redo(target)
+            from redone in UndoRecords.Move(target, 1)
             from observed in IO.lift(() => {
                 Assert.Equal(13d, Assert.IsType<PointObject>(target.Objects.FindId(first.Objects[0])).PointGeometry.Location.X);
                 Assert.Null(target.Objects.FindId(first.Objects[1]));
@@ -214,7 +213,7 @@ public sealed class BakeTests(Fixtures fixtures) {
                 Assert.All(baked.Objects, id => Assert.Equal(("Clay", "stretcher"),
                     (Brick(target, id).RenderMaterial.Name, Brick(target, id).Attributes.GetUserString("Course"))));
             })
-            from undone in UndoRecords.Undo(target)
+            from undone in UndoRecords.Move(target, -1)
             from cleared in IO.lift(() => {
                 Assert.All(baked.Objects, id => Assert.Null(target.Objects.FindId(id)));
                 Assert.Empty(target.InstanceDefinitions.GetList(ignoreDeleted: true));

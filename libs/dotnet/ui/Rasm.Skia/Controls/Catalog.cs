@@ -8,10 +8,10 @@ using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Navigation;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using SuperLinq;
@@ -35,7 +35,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
     public bool Headers { get; init; } = true;
     public Sizing Column { get; init; } = Sizing.Content with { Limits = new Limits(new StyleLength { Controls = 14f }, None) };
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         CultureInfo culture = context.Format.Culture;
         Search query = Query.Bind(static held => held.Value).Map(Search.Of).IfNone(Search.Everything);
         Seq<Exhibit> matching = Exhibits.Distinct(static exhibit => exhibit.Key)
@@ -49,11 +49,12 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
         ]) { Gap = Gap.Row }.Grown()).IfNone(() => content.IfNone(Empty));
 
         View Selection(Bound<Key> selected) {
-            HashMap<Key, Exhibit> indexed = toHashMap(matching.Map(static exhibit => (exhibit.Key, exhibit)));
-            Tabs tabs = new(matching.Map(static exhibit => exhibit.Key), key => indexed[key].Item, selected with {
-                Value = selected.Value.Filter(indexed.ContainsKey) || matching.Head.Map(static exhibit => exhibit.Key),
+            HashSet<Key> offered = toHashSet(matching.Map(static exhibit => exhibit.Key));
+            Tabs tabs = new(matching.Map(exhibit => new Destination(exhibit.Key, exhibit.Item) {
+                Content = offersMatrix ? Some<Func<View>>(() => Matrix([exhibit])) : None,
+            }), selected with {
+                Value = selected.Value.Filter(offered.Contains) || matching.Head.Map(static exhibit => exhibit.Key),
             }) {
-                Content = offersMatrix ? Some<Func<Key, View>>(key => Matrix([indexed[key]])) : None,
                 Ordered = false,
                 Removable = false,
             };
@@ -160,7 +161,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
         Seq<Span> Spans(Seq<Span> spans) => spans.Map(span => span with { States = span.States.TryAdd(state) });
 
         View prepared = state == StyleState.Rest && width.IsNone ? view : view switch {
-            Component component => new Adaptive(context => Marked(component.Drawn(context with { Width = width.IfNone(() => context.Width) }))) {
+            Component component => new Adaptive(context => Marked(component.Build(context with { Width = width.IfNone(() => context.Width) }))) {
                 Key = component.Key,
                 BoxSizing = component.BoxSizing,
                 Style = component.Style,

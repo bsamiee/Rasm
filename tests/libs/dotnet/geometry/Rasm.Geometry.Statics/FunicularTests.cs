@@ -31,11 +31,11 @@ public sealed class FunicularTests {
     public void FillRestsOnTheHigherOfTwoOverlappingBlocksAndStopsWhereASurfaceMeetsItsCrest() {
         Seq<Seq<Complex>> surfaces = [[new(0, 0), new(2, 0)], [new(4, 1), new(1, 1)], [new(4, 3), new(6, 3)]];
 
-        Seq<Option<Load>> loads = Load.Fill(surfaces, [(0d, 2d, 0.5d), (6d, 2d, 0.5d)], 10d).ThrowIfFail();
+        Seq<Seq<Load>> loads = Load.Fill(surfaces, [(0d, 2d, 0.5d), (6d, 2d, 0.5d)], 10d).ThrowIfFail();
 
-        Load low = loads[0].ToFin().ThrowIfFail();
-        Load high = loads[1].ToFin().ThrowIfFail();
-        Assert.True(loads[2].IsNone);
+        Load low = Assert.Single(loads[0]);
+        Load high = Assert.Single(loads[1]);
+        Assert.Empty(loads[2]);
         Expect.Close(new Complex(0.5, 1), low.At, 1e-12);
         Expect.Close(new Complex(0, -10), low.Force, 1e-12);
         Expect.Close(new Complex(2.5, 1.5), high.At, 1e-12);

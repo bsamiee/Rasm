@@ -523,6 +523,7 @@ PRESET lamp_emitter lamp_sodium_low_pressure SOURCE("NIST, the pair of sodium li
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wold-style-cast"
+#pragma clang unsafe_buffer_usage begin
 
 static inline float shading_table_place(const float wavelength, const float shortest, const float interval, const float last) {
     const float place = (wavelength - shortest) / interval;
@@ -534,16 +535,12 @@ static inline packed_float3 shading_between(const packed_float3 low, const packe
     return row;
 }
 
-MEANING("Radiance a blackbody has at a wavelength in um, in W/(m2 sr um)")
-
-static inline float shading_thermal_power(const float temperature, const float wavelength) {
+MEANING("Radiance a blackbody has at a wavelength in um, in W/(m2 sr um)") static inline float shading_thermal_power(const float temperature, const float wavelength) {
     const float squared = wavelength * wavelength;
     return 1.191042972e+8F / (squared * squared * wavelength * (PRECISE(exp)(14387.76877F / (wavelength * temperature)) - 1.0F));
 }
 
-MEANING("The same for a phase of daylight with a luminance of 1 cd/m2")
-
-static inline float shading_daylight_power(const float temperature, const float wavelength) {
+MEANING("The same for a phase of daylight with a luminance of 1 cd/m2") static inline float shading_daylight_power(const float temperature, const float wavelength) {
     const float inverse = 1.0e+3F / temperature;
     const float x = temperature <= 7000.0F ? 0.244063F + inverse * (0.09911F + inverse * (2.9678F - inverse * 4.6070F)) : 0.237040F + inverse * (0.24748F + inverse * (1.9018F - inverse * 2.0064F));
     const float y = x * (2.870F - 3.000F * x) - 0.275F;
@@ -562,11 +559,8 @@ static inline float shading_curve_between(const float before, const float low, c
     return level > 0.0F ? (level < 0.5F * __FLT_MAX__ ? 2.0F * level : __FLT_MAX__) : 0.0F;
 }
 
-#pragma clang unsafe_buffer_usage begin
-
-MEANING("Power of a lamp at a wavelength in um. A measured one keeps its own unit and gives nothing outside its steps")
-
-static inline float shading_lamp_power(const lamp_emitter lamp, const float wavelength) {
+MEANING("Power of a lamp at a wavelength in um. A measured one keeps its own unit and gives nothing outside its steps") static inline float shading_lamp_power(
+    const lamp_emitter lamp, const float wavelength) {
     switch (lamp.spectrum) {
     case lamp_spectrum_color:
         return shading_daylight_power(6504.0F, wavelength);
@@ -595,8 +589,8 @@ static inline float shading_lamp_power(const lamp_emitter lamp, const float wave
 extern "C" {
 #endif
 
-[[gnu::nothrow]] MEANING("What a lamp makes of colors. The columns of color together are its own, at a luminance of 1. All 0 for a lamp without visible light") lamp_rendering
-    shading_lamp_rendering(lamp_emitter lamp);
+[[gnu::nothrow]]
+MEANING("What a lamp makes of colors. The columns of color together are its own, at a luminance of 1. All 0 for a lamp without visible light") lamp_rendering shading_lamp_rendering(lamp_emitter lamp);
 
 [[gnu::nothrow]] MEANING("The same to an eye that takes part of the lamp's color for white. White stays white at an adaptation of 1") lamp_rendering shading_lamp_viewed(Viewing_lamp viewing);
 

@@ -1,4 +1,5 @@
 using System.Drawing;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -11,6 +12,35 @@ namespace Rasm.RhinoCommon.Tests.Display.Modes;
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class DisplayModeTests {
+    private static readonly ModeKey s_shadowMap = new("Lighting", "ShadowMapType");
+
+    [Fact]
+    public Task AStyleReadFromAModeAndLaidBackOnItLeavesEveryStoredRowAsItWas()
+        => RhinoHost.RunAsync(RhinoHost.Native(DisplayModes.Temporary(
+            new DisplayModeDefinition(nameof(DisplayModeTests), DisplayModeDescription.RenderedId) { Rows = HashMap<ModeKey, ModeValue>((s_shadowMap, 3)) },
+            static id => from before in DisplayModes.Keys(id)
+                         from style in DisplayModes.Style(id)
+                         from edited in DisplayModes.Edit([id], style)
+                         from after in DisplayModes.Keys(id)
+                         from verified in IO.lift(() => {
+                             Assert.Equal(Some("3"), before.Rows.Find(s_shadowMap));
+                             Assert.Equal(before.Rows, after.Rows);
+                         })
+                         select verified)));
+
+    [Fact]
+    public Task AWholeStyleLaidOnAnotherModeReadsBackAsItWas() {
+        return RhinoHost.RunAsync(RhinoHost.Native(IO.lift(static () => Seq(DisplayModeDescription.TechId, DisplayModeDescription.PenId, DisplayModeDescription.AmbientOcclusionId))
+            .Bind(static sources => sources.IterM(Compared))));
+
+        static IO<Unit> Compared(Guid source)
+            => from style in DisplayModes.Style(source)
+               from read in DisplayModes.Temporary(new DisplayModeDefinition(source.ToString("D"), DisplayModeDescription.WireframeId) { Style = style },
+                   static id => DisplayModes.Style(id))
+               from verified in IO.lift(() => Assert.Empty(Differences.Between(style, read).Rows))
+               select verified;
+    }
+
     [Fact]
     public Task ATechnicalStyleClearsInheritedLinesWithoutHidingLinesThatUseObjectColors() {
         ViewportLineStyle stroke = ViewportLineStyle.Of(Color.Black, 1f);
@@ -60,7 +90,7 @@ public sealed class DisplayModeTests {
     public async Task AnInvalidModeValueCannotReachTheDrawingOrLeaveARegisteredMode(float value) {
         string name = Guid.NewGuid().ToString();
         DisplayModeDefinition mode = new(name, DisplayModeDescription.ShadedId) {
-            Appearance = new([], HashMap<ModeKey, ModeValue>((new(None, nameof(value)), value))),
+            Rows = HashMap<ModeKey, ModeValue>((new(None, nameof(value)), value)),
         };
         await Expect.FailReasonAsync(RhinoHost.Native(DisplayModes.Temporary(mode, static _ => IO.fail<Unit>(Errors.Cancelled))), RhinoReason.Invalid);
         await RhinoHost.RunAsync(IO.lift(() => {

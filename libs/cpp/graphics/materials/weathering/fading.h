@@ -39,8 +39,8 @@ static inline float material_fading_dose(const float lightfastness, const float 
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/coatings/dye.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/location.h"
 
@@ -60,7 +60,7 @@ static inline float material_fading_dose(const float lightfastness, const float 
     constexpr float daylight_year = 90.0F;
     constexpr float noticed = 0.04F;
     const float light =
-        metal::min(years, held.age) * brightness * (1.0F - hidden) * daylight(held, sun, lean, heading) * uneven(held.stock.point, reach, brownian, unevenness, held.stock.footprint(), seed);
+        metal::min(years, held.age) * brightness * (1.0F - hidden) * daylight(held, sun, lean, heading) * uneven(held.stock, reach, unevenness, seed).value;
     const float crown = metal::saturate(held.shape(crest).convexity.x * crest);
     const float lost = light * daylight_year * noticed / material_fading_dose(lightfastness, filtered) + rubbing * crown;
     const float perished = -expm1(-safe_div(light * (1.0F - filtered), chalking));

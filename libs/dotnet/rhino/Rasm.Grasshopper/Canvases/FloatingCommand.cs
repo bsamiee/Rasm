@@ -33,16 +33,10 @@ public sealed record FloatingCommand(string Id, CanvasCommand Command, FloatingP
     public Option<FloatingButtonHandler> MouseDown { get; init; }
     public Option<FloatingButtonHandler> MouseUp { get; init; }
     public HostEvent<Unit> Changed { get; init; } = HostEvent.Empty<Unit>();
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    // --- [ATTACHMENT]
 
-public static class FloatingCommands {
-    extension(Canvas canvas) {
-        public IO<Unit> Float(FloatingCommand command) => Scopes.Attached(Floated(canvas, command)).OnMainThread;
-    }
-
-    private static IO<Unit> Floated(Canvas canvas, FloatingCommand item)
+    internal static IO<Unit> Attached(Canvas canvas, FloatingCommand item)
         => from buttons in IO.lift(() => canvas.FloatingButtons)
            from valid in IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(item.Id)
                && (item.Command.Action is CanvasAction.Run or CanvasAction.Toggle or CanvasAction.Number
@@ -71,7 +65,7 @@ public static class FloatingCommands {
                    >> CanvasAppearance.Watch(canvas).Within(_ => toggle.State.Read.Bind(colour)),
                CanvasAction.Picked or CanvasAction.Run or CanvasAction.Choice or CanvasAction.Group => unitIO,
            }
-           from refreshed in refresh >> CanvasEvents.Follow(canvas, refresh)
+           from refreshed in refresh >> CanvasOperations.Follow(canvas, refresh)
                >> (item.Changed + HostEvent.Of<ProjectionChangedEventArgs>(handler => canvas.ProjectionChanged += handler,
                    handler => canvas.ProjectionChanged -= handler).Signal()).PerTurn().Within(_ => refresh)
            select unit;
@@ -86,7 +80,7 @@ public static class FloatingCommands {
     }
 
     private sealed record FloatingTarget(Document? Document, IDocumentObject? Object = null, Option<PointF> Anchor = default) {
-        internal Option<SelectionResult> Pick => Object is { Document: not null } owner ? Anchor.Map(point => CanvasEvents.Pick(owner, point)) : None;
+        internal Option<SelectionResult> Pick => Object is { Document: not null } owner ? Anchor.Map(point => CanvasOperations.Pick(owner, point)) : None;
 
         internal bool Matches(FloatingTarget? prior)
             => prior is not null && ReferenceEquals(prior.Document, Document) && ReferenceEquals(prior.Object, Object);

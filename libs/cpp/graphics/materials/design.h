@@ -4,7 +4,9 @@
 
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 #include "library.h"
+#include "texel.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -32,8 +34,8 @@ typedef struct material_node {
     size_t held_count;
     const material_entry* _Nullable entries MEANING("Names, presets and sources of the stage and of the records inside it");
     size_t entry_count;
-    const char* _Nonnull const* _Nullable stated MEANING(
-        "Places inside the record its author set, as kiln.heat, the rest coming from its presets. Null in a composed graph states what differs from them");
+    const char* _Nonnull const* _Nullable stated
+        MEANING("Places inside the record its author set, as kiln.heat, the rest coming from its presets. Null in a composed graph states what differs from them");
     size_t stated_count;
     uint32_t before MEANING("Node that made the surface a stage takes, counted from 1, 0 for none. A field leaves it at 0 and names other fields in its record");
     uint32_t second MEANING("Node a join adds, 0 for none");
@@ -69,10 +71,10 @@ typedef struct material_graph {
 typedef struct material_instance {
     void* _Nullable const* _Nullable textures MEANING("One texture for each image of the program's graph in order, null for the one it holds");
     size_t texture_count MEANING("0 to keep every picture of the program");
-    const material_node* _Nullable given MEANING(
-        "What belongs to this surface and not to its design. A record at the place of a field stands for that field, as the strokes painted on one panel. "
-        "Rows at the place of a member a stage states as supplied go there, as the openings of one wall at formed[0].objects: stage names the record of a row, "
-        "record is the first one and size covers all of them. Rows with no place go to every list of that record in the program, in place of what the design states there");
+    const material_node* _Nullable given
+        MEANING("What belongs to this surface and not to its design. A record at the place of a field stands for that field, as the strokes painted on one panel. "
+                "Rows at the place of a member a stage states as supplied go there, as the openings of one wall at formed[0].objects: stage names the record of a row, "
+                "record is the first one and size covers all of them. Rows with no place go to every list of that record in the program, in place of what the design states there");
     size_t given_count;
     uint32_t object MEANING("Number of the object. Everything a stage draws starts from it, so two walls of one design differ, and 0 leaves a design as it is alone");
     uint32_t instance MEANING("Number of the copy of that object");
@@ -90,17 +92,17 @@ typedef enum __attribute__((enum_extensibility(closed))) material_edit_kind : ui
     material_edit_kind_design MEANING("material_design whose stages are laid here with the fields and chains they use"),
     material_edit_kind_move MEANING("Place in the design whose stage, field or entry moves here, before the one at an index"),
     material_edit_kind_copy MEANING("Place in the design whose value is written here, before the one at an index"),
-    material_edit_kind_variant MEANING(
-        "Name of a variant of the design. Its edits are applied at an empty place. At fields.damage they are followed, from the design where the field gives 0 to the variant where it gives 1"),
+    material_edit_kind_variant
+    MEANING("Name of a variant of the design. Its edits are applied at an empty place. At fields.damage they are followed, from the design where the field gives 0 to the variant where it gives 1"),
     material_edit_kind_update MEANING("No value. Takes what the presets of the opened library give today at the place, an empty one for the whole design, and keeps what its author set"),
     material_edit_kind_keep MEANING("No value. States as its author's every value that differs from what the presets give today, so the material stays as it is"),
     material_edit_kind_restore MEANING("No value. Removes a stage, field, chain or entry, returns a control, part or list to its preset, ends what a control follows at its field")
 } material_edit_kind;
 
 typedef struct material_edit {
-    const char* place MEANING(
-        "As formed[1].kiln.heat, fields.heat.value or chains.storms.stages[0]. The name of a stage, or else of a field, opens one too, as wall.kiln.heat, wherever the stage lies. One past the end of "
-        "a list appends, and [] writes that place, as formed[]. Names and [] are read against the design as the edits before left it");
+    const char* place MEANING("As formed[1].kiln.heat, fields.heat.value or chains.storms.stages[0]. The name of a stage, or else of a field, opens one too, as wall.kiln.heat, wherever the stage "
+                              "lies. One past the end of "
+                              "a list appends, and [] writes that place, as formed[]. Names and [] are read against the design as the edits before left it");
     const void* _Nullable value;
     size_t count;
     material_edit_kind kind;
@@ -142,7 +144,13 @@ typedef struct material_edit {
             const material_error* _Nullable* _Nullable error), \
         MEANING("One texture for each image of the graph in order. A null one, or none at all, takes the texture its slot holds. The program retains the library, textures and optional Objective-C " \
                 "backing object. Submitted work retains the backing until completion")) \
-    OPERATION(design_destroy, void, (material_design* _Nullable design))
+    OPERATION(design_destroy, void, (material_design* _Nullable design)) \
+    OPERATION(program_graph_read, const material_graph* _Nonnull, (const material_program* program)) \
+    OPERATION(program_sample, \
+        material_status, \
+        (material_program * program, const packed_float3* points, size_t count, float footprint, material_property property, packed_float4* values, const material_error* _Nullable* _Nullable error), \
+        MEANING("Samples isolated metric points. Fields that need a raster domain or measured relief take a material_bake")) \
+    OPERATION(program_destroy, void, (material_program* _Nullable program))
 
 MATERIAL_DESIGN_OPERATIONS(MATERIAL_DECLARATION)
 

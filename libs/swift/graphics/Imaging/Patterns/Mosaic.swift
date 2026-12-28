@@ -65,7 +65,7 @@ public enum ImageMosaic: Sendable {
             }
             let measured = try Self.averaged(source, into: means) + Self.averaged(atlas, into: glyphMeans) + [ImageGPU.kernel("glyph_inks", into: inks, reading: [glyphMeans])]
             let tiles = ImageGPU.kernel("glyph_tiles", into: target, reading: [source, atlas, means, ranks, colors.texture], buffers: [.value(record)], indirectReads: alignment.map { [$0] })
-            return try measured + ImageSorting.rows(of: inks, by: inks, into: ranks, channel: 1) + [aligned].compactMap(\.self) + [tiles]
+            return measured + ImageSorting.rows(of: inks, by: inks, into: ranks, channel: 1) + [aligned].compactMap(\.self) + [tiles]
         }
     }
 

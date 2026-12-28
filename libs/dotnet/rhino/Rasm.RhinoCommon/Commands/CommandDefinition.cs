@@ -9,6 +9,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Toolbars;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
 using Rhino;
@@ -245,26 +246,24 @@ public readonly union SelectionAnswer(bool, IterableNE<ComponentIndex>);
 
 public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command) {
     public Preference<TState> Stored<TState>(Seq<Property<TState>> properties, TState fallback) where TState : notnull
-        => Preference.Of(new SettingsNode(new SettingsRoot.CommandNode(Command)), properties, fallback);
+        => Preference.Of(SettingsNode.Of(Command), properties, fallback);
 
     public IO<T> Commit<T>(string said, IO<T> edit)
         => (from name in IO.lift(() => LocalText.Of(said).Local)
             from committed in Commits.Commit(Document, name, edit, Some<Redraw>(new Redraw.AllViews(Deferred: true)))
-            from named in when(Document.UndoRecordingIsActive, UndoRecords.Describe(Document, name)).As()
+            from named in when(Document.UndoRecordingIsActive, Calls.Accepted(() => Document.SetCurrentUndoRecordDescription(name))).As()
             select committed).OnMainThread;
 
-    public IO<Unit> Edit<TState>(string prompt, StateSource<TState> source, Func<TState, Seq<Property<TState>>> properties, Seq<Command<TState>> commands = default)
+    public IO<Unit> Edit<TState>(string prompt, StateSource<TState> source, Func<TState, Seq<Property<TState>>> properties, Seq<Row<TState>> rows = default)
         where TState : notnull {
         IO<TState> read = source.Read.Bind(static targets => IO.lift(Conversions.Required(targets.Head, subject: typeof(TState))));
         IO<StageStep<TState, Unit>> resume = read.Map(static StageStep<TState, Unit> (next) => new StageStep<TState, Unit>.Next(next) { Undoable = false });
         return read.Bind(first => IO.lift(() => CommandProperties.Of(Some(first), properties(first))
-            .ValidateWith(commands.Choose(static command => command.Name).Strict())) >> (Stages.Edit(first, prompt, static _ => unit) with {
+            .ValidateWith(rows.Bind(static row => row.Preorder()).Choose(static row => row is Field<TState> or Command<TState> ? row.Name : None).Strict())) >> (Stages.Edit(first, prompt, static _ => unit) with {
                 PropertiesAt = Some(properties),
-                Commands = commands,
-                Changed = (_, commit) => Commit(commit.Name, source.Write(commit)) >> Tell(commit.Name) >> resume,
+                Rows = rows,
+                Changed = (_, commit) => Commit(commit.Name, source.Write(commit)) >> Notice.Tell(commit.Name) >> resume,
                 Executed = _ => resume,
             }).Ask(Document));
     }
-
-    public static IO<Unit> Tell(string said) => IO.lift(() => RhinoApp.WriteLine(LocalText.Of(said).Local)).OnMainThread;
 }

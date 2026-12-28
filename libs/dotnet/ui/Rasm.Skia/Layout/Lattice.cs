@@ -1,7 +1,7 @@
 using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Values;
-using Rasm.Skia.Plotting;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using SkiaSharp;
@@ -146,7 +146,7 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
             return exact ? Layouts.Placed(available.Pass, span.Layout, available.Along, available.Flowed(origin, room), room)
                 : Layouts.Aligned(available, span.Layout, origin, room, available.Along.Of(Align));
         }).Strict();
-        return Layout.View is View.Grid ? Gutter.Shared(available, Gutter.Shared(available, placed, PhysicalAxis.Vertical, index => Cells[index].Line),
+        return Layout.View is View.Grid ? PlotMargins.Shared(available, PlotMargins.Shared(available, placed, PhysicalAxis.Vertical, index => Cells[index].Line),
             PhysicalAxis.Horizontal, index => Cells[index].Track) : placed;
     }
 

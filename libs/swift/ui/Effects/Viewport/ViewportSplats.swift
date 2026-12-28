@@ -49,7 +49,7 @@ extension ViewportGeometryBuffer where Element == ViewportGaussian {
         let project = EffectLibrary.pass(
             "viewport_splat_keys", buffers: [.buffer(keys), .buffer(buffer), settings, .buffer(harmonics.coefficients.buffer), .buffer(projections), .buffer(indirect.buffer, offset: indirect.offset)],
             grid: .threads(MTLSize(width: length, height: 1, depth: 1)))
-        let sort = try ImageSorting.pairs(in: keys, count: length, descending: true)
+        let sort = ImageSorting.pairs(in: keys, count: length, descending: true)
         let descriptor = try MTL4RenderPassDescriptor.behind(depth, into: target, load: load)
         let tested = try camera.depthState(on: target.device)
         let quads = Pass.RenderCommand.draw(

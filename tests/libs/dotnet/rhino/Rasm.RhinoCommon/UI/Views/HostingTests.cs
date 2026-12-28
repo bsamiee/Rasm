@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
 using Eto.Forms;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Commands;
@@ -15,9 +14,8 @@ namespace Rasm.RhinoCommon.Tests.UI.Views;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-[Guid("8834DD43-252B-496A-B9A2-41826959FF19")]
-public sealed class CountPanel(RhinoDoc document) : DefinedPanel<CountPanel>(document), IDefined<HostView.Panel> {
-    public static HostView.Panel Definition { get; } = new() {
+internal sealed class CountPanel(RhinoDoc document) : PanelControl(Definition, document) {
+    private static HostView.Panel Definition { get; } = new() {
         Identity = typeof(CountPanel),
         Presentation = new CommandPresentation(nameof(CountPanel)),
         Children = [Counter],

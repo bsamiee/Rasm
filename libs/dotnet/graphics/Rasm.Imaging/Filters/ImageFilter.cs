@@ -20,12 +20,23 @@ namespace Rasm.Imaging.Filters;
 public closed record ImageFilter {
     public sealed record Gaussian(double SigmaX, double SigmaY, WrapMode Border) : ImageFilter {
         public Gaussian(double sigma, WrapMode border) : this(sigma, sigma, border) { }
+
+        public static Fin<ImmutableArray<double>> Weights(double sigma, double norm = 1d)
+            => (TapsWithin(4d * sigma), Fault.Unless(norm > 0d, ImagingReason.Range, norm)).Apply((taps, _) => {
+                double[] weights = taps is 1 ? [1d] : Window.Gauss(taps, 2d * sigma / (taps - 1));
+                double magnitude = norm switch {
+                    1d => TensorPrimitives.Sum(weights),
+                    2d => TensorPrimitives.Norm(weights),
+                    _ => MathNet.Numerics.LinearAlgebra.Vector<double>.Build.Dense(weights).Norm(norm),
+                };
+                TensorPrimitives.Divide(weights, magnitude, weights);
+                return ImmutableCollectionsMarshal.AsImmutableArray(weights);
+            }).As();
     }
     public sealed record Separable(ImmutableArray<double> Row, ImmutableArray<double> Column, WrapMode Border) : ImageFilter;
     public sealed record Correlation(int Width, int Height, ImmutableArray<float> Weights, WrapMode Border) : ImageFilter;
     public sealed record Box(int Width, int Height) : ImageFilter;
     public sealed record Integral(bool Squares) : ImageFilter;
-    public sealed record Laplacian : ImageFilter;
     public sealed record Slopes(float Reach = 1f) : ImageFilter;
     public sealed record AdaptiveSharpen(float Amount, float Radius, float Onset, float Ceiling, Gamut Working) : ImageFilter;
     public sealed record Dilate(int Width, int Height, ImmutableArray<float> Probe) : ImageFilter;
@@ -44,10 +55,22 @@ public closed record ImageFilter {
         public int OutlierSuppressionLevels { get; init; } = InitialOutlierSuppressionLevels;
     }
     public sealed record Ghosts(Picture Wide, int Count, float First, float Last, float Modulation, float Shift) : ImageFilter;
-    public sealed record BokehGather(
-        Iris Iris, double Fringe, Picture Radius, double Smoothing, double Cap, Option<Vector4> ChannelScale = default,
-        float CatEye = 0f, float Swirl = 0f, float Highlights = 0f, Option<Picture> Depth = default) : ImageFilter {
+    public sealed record BokehGather(BokehShape Shape, Picture Radius, double Smoothing, double Cap) : ImageFilter {
+        public Option<Vector4> ChannelScale { get; init; }
+        public Option<Picture> Depth { get; init; }
         public WrapMode Border { get; init; } = WrapMode.Clamp;
+
+        [Description("Taps across the widest blur, one where nothing blurs")]
+        public Fin<int> Taps {
+            get {
+                Vector4 scale = ChannelScale.IfNone(Vector4.One);
+                return from optics in Shape.Valid
+                       from size in Fault.Unless(Vector4.GreaterThanOrEqualAll(scale, Vector4.Zero) && Cap is >= 0d and <= float.MaxValue && Smoothing is >= 0d and < double.PositiveInfinity,
+                           ImagingReason.Range, (scale, Cap, Smoothing))
+                       from span in TapsWithin(Cap * Shape.Iris.Reach * TensorPrimitives.Max([scale.X, scale.Y, scale.Z, scale.W]))
+                       select span;
+            }
+        }
     }
     public sealed record Film(Picture Table, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
         public bool Printed { get; init; }
@@ -92,7 +115,17 @@ public closed record ImageFilter {
     public sealed record FlickerRemoval(Picture Levels, Picture Steady, float Amount, float Limit) : ImageFilter;
     public sealed record Foreground(Picture Matte, float Smoothness = 0.005f, float EdgeWeight = 0.1f, int Sweeps = 3) : ImageFilter;
     public sealed record KuwaharaSectors(
-        VaryingNumber Radius, double Uniformity, float Sharpness, float Eccentricity, float Impasto, Option<KuwaharaFinish> Finish = default) : ImageFilter;
+        VaryingNumber Radius, double Uniformity, float Sharpness, float Eccentricity, float Impasto, Option<KuwaharaFinish> Finish = default) : ImageFilter {
+        [Description("Taps across the longest sector, one where nothing blurs")]
+        public Fin<int> Taps {
+            get {
+                double stretch = 1d + Eccentricity;
+                return stretch is > 0d and < double.PositiveInfinity
+                    ? TapsWithin(Radius.Magnitude * double.Max(stretch, 1d / stretch))
+                    : Fault.Of(ImagingReason.Range, Eccentricity);
+            }
+        }
+    }
     public sealed record EdgeResponse(EdgeOperator Operator) : ImageFilter;
     public sealed record Canny(float Low = 0.05f, float High = 0.1f, Option<float> Sigma = default, Option<int> HysteresisPasses = default, bool Perceptual = false) : ImageFilter {
         public const int MostHysteresisPasses = 20;
@@ -152,6 +185,10 @@ public closed record ImageFilter {
         [Description("Pixels a side that share one average. Follows the radius when empty")] public Option<int> Downsample { get; init; }
         public Option<Picture> Weights { get; init; }
     }
+
+    [Description("Taps on both sides of a pixel and on it that a radius reaches")]
+    public static Fin<int> TapsWithin(double radius)
+        => Fault.Unless(radius >= 0d && radius <= (System.Array.MaxLength - 1) / 2, ImagingReason.Range, radius).Map(_ => 2 * (int)double.Ceiling(radius) + 1);
 }
 
 public sealed record HazeRemoval(float Strength, Option<Vector3> Air = default) {
@@ -203,27 +240,4 @@ public sealed partial class ExtremumShape {
     public static readonly ExtremumShape Column = new();
     public static readonly ExtremumShape Square = new();
     public static readonly ExtremumShape Octagon = new();
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Gaussian {
-    public static Fin<int> Taps(double radius) => Fault.Unless(radius >= 0d && radius <= (System.Array.MaxLength - 1) / 2, ImagingReason.Range, radius).Map(_ => 2 * (int)double.Ceiling(radius) + 1);
-
-    public static Fin<Picture> Blurred(Picture input, double sigmaX, double sigmaY, WrapMode border)
-        => from across in Taps(4d * sigmaX)
-           from down in Taps(4d * sigmaY)
-           select (across, down) is (1, 1) ? input : new Picture.Filtered(input, new ImageFilter.Gaussian(sigmaX, sigmaY, border));
-
-    public static Fin<ImmutableArray<double>> Kernel(double sigma, double norm = 1d)
-        => (Taps(4d * sigma), Fault.Unless(norm > 0d, ImagingReason.Range, norm)).Apply((taps, _) => {
-            double[] weights = taps is 1 ? [1d] : Window.Gauss(taps, 2d * sigma / (taps - 1));
-            double magnitude = norm switch {
-                1d => TensorPrimitives.Sum(weights),
-                2d => TensorPrimitives.Norm(weights),
-                _ => MathNet.Numerics.LinearAlgebra.Vector<double>.Build.Dense(weights).Norm(norm),
-            };
-            TensorPrimitives.Divide(weights, magnitude, weights);
-            return ImmutableCollectionsMarshal.AsImmutableArray(weights);
-        }).As();
 }

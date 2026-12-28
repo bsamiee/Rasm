@@ -43,7 +43,7 @@ public closed record VectorPaint {
 
     public sealed record Mesh(Seq<VectorMeshPoint> Points, int Columns) : Pattern {
         [Description("Colors linear between points at 0, with continuous slopes at 1")] public Fraction Smoothness { get; init; }
-        [Description("Mixes colors as the picture stores them in place of Oklab")] public bool Encoded { get; init; }
+        [Description("Space colors mix in, as in a ramp. A mesh has no single path of hue, so Oklch mixes as Oklab")] public ColourSpace Space { get; init; } = ColourSpace.Oklab;
     }
 
     [Description("Drawing repeated without end over the lattice of two steps")]

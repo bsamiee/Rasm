@@ -1,3 +1,5 @@
+#include "steps.hpp"
+
 #import <AppKit/NSEvent.h>
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -12,12 +14,24 @@
 #include <ranges>
 #include <span>
 #include <tuple>
+#include <utility>
 
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/model.hpp"
-#include "rhino/widgets/drawing/rulers.hpp"
+#include "data/outcomes/overloaded.hpp"
+#include "inversions.hpp"
+#include "magnets.hpp"
+#include "pointers.hpp"
+#include "rhino/identities.h"
 #include "rhino/widgets/lists.h"
-#include "solvers.hpp"
+#include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/lists/rows.hpp"
+#include "rhino/widgets/lists/values.hpp"
+#include "rhino/widgets/motion/motions.hpp"
+#include "rhino/widgets/motion/rails.hpp"
+#include "rhino/widgets/primitives/rulers.hpp"
+
+using data::outcomes::Overloaded;
 
 namespace rhino::widgets {
 
@@ -210,6 +224,30 @@ auto gear_of(std::uint32_t modifiers) -> double {
         return (static_cast<NSEventModifierFlags>(modifiers) & flag) != 0U && std::isnormal(aids.m_nudge_key_step) && std::isnormal(step) ? step / aids.m_nudge_key_step : 1.0;
     };
     return ratio(NSEventModifierFlagShift, aids.m_shift_nudge_key_step) * ratio(NSEventModifierFlagCommand, aids.m_ctrl_nudge_key_step);
+}
+
+auto format_of(const List& list, std::uint32_t component) -> const rhino_format& { return list.rows->formats[list.rows->components[component].format]; }
+
+auto stepped_component(const List& list, std::uint32_t part) -> std::optional<std::uint32_t> {
+    const rhino_range step = list.rows->parts[part].step;
+    return step.count == 0U ? std::nullopt : std::optional{step.first};
+}
+
+// --- [GRIDS]
+
+auto Snap_grid::snapped(const ON_3dPoint& point) const -> ON_3dPoint {
+    return visit(Overloaded{
+        [&point](const ON_Line& rail) {
+            double location{};
+            return rail.ClosestPointTo(point, &location) ? point + (std::round(location) - location) * rail.Direction() : point;
+        },
+        [&point](const Planar_grid& grid) {
+            const ON_3dVector from_grid = point - grid.plane.origin;
+            const double x = from_grid * grid.plane.xaxis;
+            const double y = from_grid * grid.plane.yaxis;
+            return point + (stepped(x, grid.spacing) - x) * grid.plane.xaxis + (stepped(y, grid.spacing) - y) * grid.plane.yaxis;
+        }
+    });
 }
 
 }

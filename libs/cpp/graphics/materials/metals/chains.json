@@ -867,6 +867,33 @@
                 { "stage": "material_alloy", "base": "stainless_steel" },
                 { "stage": "material_grain_structure", "base": "pickled" }
             ]
+        },
+        "shakudo": {
+            "synonyms": ["black patinated copper", "sword guard black"],
+            "width": 0.06,
+            "stages": [
+                { "stage": "material_alloy", "base": "copper" },
+                { "stage": "material_metal_finish", "base": "buff", "seed": 380 },
+                { "stage": "material_tarnish", "base": "shakudo" }
+            ]
+        },
+        "shakudo_fish_roe": {
+            "synonyms": ["nanako ground", "punched black copper"],
+            "width": 0.03,
+            "stages": [
+                { "stage": "material_alloy", "base": "copper" },
+                { "stage": "material_metal_finish", "base": "fish_roe", "seed": 381 },
+                { "stage": "material_tarnish", "base": "shakudo" }
+            ]
+        },
+        "shibuichi": {
+            "synonyms": ["gray patinated copper", "silver gray bronze"],
+            "width": 0.06,
+            "stages": [
+                { "stage": "material_alloy", "base": "copper" },
+                { "stage": "material_metal_finish", "base": "polish", "seed": 382 },
+                { "stage": "material_tarnish", "base": "shibuichi" }
+            ]
         }
     }
 }

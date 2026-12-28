@@ -23,7 +23,8 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto largest_tile = 256U;
+constexpr auto largest_tile = 512U;
+constexpr auto smallest_part = std::int64_t{256};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -84,7 +85,7 @@ auto plan_memory(const Stages& stages, double budget) -> Memory_plan {
     const auto sides = std::ranges::fold_left(std::views::indices(std::numeric_limits<std::uint32_t>::digits), std::vector{domain.extent}, [](std::vector<Texels> held, auto) static {
         const auto last = held.back();
         const auto halved = last.x >= last.y ? Texels{.x = (last.x + 1) / 2, .y = last.y} : Texels{.x = last.x, .y = (last.y + 1) / 2};
-        held.insert(held.end(), last.longest() > std::int64_t{largest_tile} ? 1U : 0U, halved);
+        held.insert(held.end(), last.longest() > smallest_part ? 1U : 0U, halved);
         return held;
     });
     const auto needed = sides | std::views::transform(total) | std::ranges::to<std::vector>();

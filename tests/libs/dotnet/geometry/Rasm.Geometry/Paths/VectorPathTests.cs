@@ -105,8 +105,8 @@ public sealed class VectorPathTests {
     public void CubicsLeaveALargeCircleByNoMoreThanTheTolerance(double tolerance) {
         VectorSubpath circle = Assert.Single(Read("M1000 0A1000 1000 0 0 1 -1000 0A1000 1000 0 0 1 1000 0Z").Cubics(tolerance).Subpaths);
         Assert.All(circle.Spans.Bind(static span => span.Segment is VectorSegment.Cubic cubic
-                ? toSeq(Enumerable.Range(0, 17)).Map(step => (Share: step / 16d, Rest: 1d - step / 16d)).Map(at => at.Rest * at.Rest * at.Rest * span.Start
-                    + 3d * at.Rest * at.Share * (at.Rest * cubic.StartControl + at.Share * cubic.EndControl) + at.Share * at.Share * at.Share * cubic.End)
+                ? toSeq(Enumerable.Range(0, 17)).Map(step => (Share: step / 16d, Left: 1d - step / 16d)).Map(at => at.Left * at.Left * at.Left * span.Start
+                    + 3d * at.Left * at.Share * (at.Left * cubic.StartControl + at.Share * cubic.EndControl) + at.Share * at.Share * at.Share * cubic.End)
                 : throw new InvalidOperationException()),
             point => Expect.Close(1000d, Complex.Abs(point), tolerance));
     }
@@ -143,5 +143,5 @@ public sealed class VectorPathTests {
         Assert.All(Seq(curve.Domain.Start, curve.Domain.End), end => Expect.Close(new Complex(1d, 2d), new Complex(curve.At(end).X, curve.At(end).Y), 1e-12d));
     }
 
-    private static (Complex Low, Complex High) Boxed(VectorPath path) => path.Bounds.ToFin().ThrowIfFail();
+    private static (Complex Low, Complex High) Boxed(VectorPath path) => path.Bounds.Map(static box => (box.Min.Planar, box.Max.Planar)).ToFin().ThrowIfFail();
 }

@@ -19,10 +19,19 @@ public sealed partial class BrepCombination : IOperation<Seq<Brep>, Shapes<Brep>
     [UseDelegateFromConstructor]
     internal partial IO<Shapes<Brep>> Combined(Tolerances tolerances, Seq<Brep> breps);
 
-    public IO<Shapes<Brep>> Run(Conditions conditions, Seq<Brep> breps)
-        => Operations.Abandonable(breps, held => held.Usable(conditions, static brep => IO.lift(() => Calls.Validated<Brep>(brep, nameof(BrepCombination))), rows =>
-            Combined(conditions.Tolerances, rows.Map(static row => row.Item).Strict())
-                .Map(made => made with { Sources = made.Sources.Map(owners => owners.Map(owner => rows[owner].Source).Strict()).Strict() })));
+    public IO<Shapes<Brep>> Run(Conditions conditions, Seq<Brep> breps) => Attempt(conditions, breps).Bind(static made => made.Whole);
+
+    public IO<Shapes<Brep>> Attempt(Conditions conditions, Seq<Brep> breps)
+        => Operations.Abandonable(breps, held =>
+            from sorted in held.Map(static (brep, source) => (Source: source, Item: brep))
+                .Apart(conditions with { Progress = None }, static brep => IO.lift(() => Calls.Validated<Brep>(brep, nameof(BrepCombination))))
+            from made in sorted.Made.IsEmpty && !sorted.Refused.IsEmpty
+                ? IO.pure(new Shapes<Brep>())
+                : Combined(conditions.Tolerances, sorted.Made.Map(static row => row.Made).Strict())
+            select made with {
+                Sources = made.Sources.Map(owners => owners.Map(owner => sorted.Made[owner].Source).Strict()).Strict(),
+                Refused = sorted.Refused,
+            });
 
     private static IO<Shapes<Brep>> Whole(Seq<Brep> breps, IO<Brep> combined)
         => combined.Map(made => new Shapes<Brep>(made) { Sources = [toSeq(Range(0, breps.Count))] });

@@ -1,6 +1,7 @@
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Index.Strtree;
 using Rasm.Editing.Fields;
+using Rasm.Skia.Figures;
 using SkiaSharp;
 
 namespace Rasm.Skia.Layout;
@@ -34,7 +35,7 @@ public sealed class SpatialIndex<T> where T : notnull {
     public Seq<T> Query(SKRect region) => QueryEntries(region).Map(static entry => entry.Item);
 
     public Seq<SpatialEntry<T>> QueryEntries(SKPoint point)
-        => float.IsFinite(point.X) && float.IsFinite(point.Y) ? QueryEntries(new Envelope(point.X, point.X, point.Y, point.Y)) : [];
+        => Figure.Placeable(point) ? QueryEntries(new Envelope(point.X, point.X, point.Y, point.Y)) : [];
 
     public Seq<SpatialEntry<T>> QueryEntries(SKRect region) => SpatialIndex.Finite(region) ? QueryEntries(EnvelopeOf(region)) : [];
 
@@ -53,7 +54,7 @@ public sealed class SpatialIndex<T> where T : notnull {
     }
 
     public Option<T> Nearest(SKPoint point, float maxDistance = float.PositiveInfinity) {
-        return Count > 0 && float.IsFinite(point.X) && float.IsFinite(point.Y) && maxDistance >= 0f ? Search() : None;
+        return Count > 0 && Figure.Placeable(point) && maxDistance >= 0f ? Search() : None;
 
         Option<T> Search() {
             Envelope probe = new(point.X, point.X, point.Y, point.Y);

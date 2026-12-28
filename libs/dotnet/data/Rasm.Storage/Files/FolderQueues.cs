@@ -20,21 +20,24 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
     internal Fin<Execution<WriteOutcome<WorkId>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
         Option<NodaTime.Duration> delay, Option<Dedupe> dedupe)
         => Exclusive(queue, (folder, at) =>
-            from id in IO.lift(() => WorkId.From(Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset())))
             from holder in dedupe.Match(
                 Some: stated => Rows(folder).Map(rows => rows.Find(row => Reserves(row, partition, stated.Key))),
                 None: static () => IO.pure(Option<WorkRow>.None))
             from outcome in holder.Filter(row => row.Holds(at)).Match(
                 Some: static row => IO.pure<WriteOutcome<WorkId>>(new WriteOutcome<WorkId>.Deduplicated(row.Id)),
-                None: () => holder.Traverse(spent => Written(folder, spent with { HeldKey = null })).As()
-                    .Bind(_ => Written(folder, new WorkRow(queue, id, partition, WorkStatus.Ready, priority, at + delay.IfNone(NodaTime.Duration.Zero), at,
-                        data.Kind, data.Bytes.ToArray(), maxAttempts) {
-                        DedupeKey = dedupe.Map(static stated => stated.Key).ValueUnsafe(),
-                        DedupeFor = dedupe.Bind(static stated => stated.For).ToNullable(),
-                        HeldKey = dedupe.Map(static stated => stated.Key).ValueUnsafe(),
-                    }))
-                    .Map<WriteOutcome<WorkId>>(_ => new WriteOutcome<WorkId>.Created(id)))
+                None: () => Created(folder, holder, id => new WorkRow(queue, id, partition, WorkStatus.Ready, priority, at + delay.IfNone(NodaTime.Duration.Zero), at,
+                    data.Kind, data.Bytes.ToArray(), maxAttempts) {
+                    DedupeKey = dedupe.Map(static stated => stated.Key).ValueUnsafe(),
+                    DedupeFor = dedupe.Bind(static stated => stated.For).ToNullable(),
+                    HeldKey = dedupe.Map(static stated => stated.Key).ValueUnsafe(),
+                }, at))
             select outcome);
+
+    private IO<WriteOutcome<WorkId>> Created(FolderPath folder, Option<WorkRow> spent, Func<WorkId, WorkRow> stated, Instant at)
+        => from id in IO.lift(() => WorkId.From(Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset())))
+           from released in spent.Traverse(row => Written(folder, row with { HeldKey = null })).As()
+           from written in Written(folder, stated(id))
+           select (WriteOutcome<WorkId>)new WriteOutcome<WorkId>.Created(id);
 
     // --- [LEASES]
 
@@ -115,7 +118,7 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
                 .Map(static steps => steps.Flatten().Strict()))));
 
     private IO<Seq<MaintenanceStep>> Maintained(FolderPath folder, MaintenanceMode mode, Retention retention)
-        => FolderInterpreter.Locked(folder, address,
+        => FolderLocks.Locked(folder, address,
             from at in now
             from files in folder.Files([s_work])
             from read in files.MapM(static file => FilePublication.Read(file, s_codec).Try().runFin.As().Map(row => (File: file, Row: row)))
@@ -146,5 +149,5 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
 
     private Fin<Execution<T>> Exclusive<T>(string queue, Func<FolderPath, Instant, IO<T>> body)
         => address.ResolvedFolder(queue).Map(folder => Execution.Direct(NativeFiles.Answered(queue,
-            IO.lift(() => address.Confined(folder.To())).Bind(_ => FolderInterpreter.Locked(folder, address, now.Bind(at => body(folder, at))))), static value => value));
+            IO.lift(() => address.Confined(folder.To())).Bind(_ => FolderLocks.Locked(folder, address, now.Bind(at => body(folder, at))))), static value => value));
 }

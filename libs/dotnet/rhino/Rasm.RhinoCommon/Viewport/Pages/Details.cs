@@ -1,5 +1,6 @@
 using Rasm.Drafting.Scales;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -35,6 +36,8 @@ public closed record DetailSource {
 
 public sealed record DetailReading(Guid Id, DetailState State, NurbsCurve Boundary, ViewportInfo Viewport);
 
+public sealed record DetailHatch(Guid Object, HatchPattern Pattern, Option<PlotWeight> SectionPen, bool FollowsPaper);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Details {
@@ -59,22 +62,32 @@ public static class Details {
                     model.Settings.PageUnits, use(() => new ViewportInfo(detail.Geometry.Viewport))))),
         };
 
-    public static IO<Seq<HatchPattern>> PaperPatterns(RhinoDoc doc, Guid detail)
+    public static IO<Seq<DetailHatch>> Hatches(RhinoDoc doc, Guid detail)
         => (from found in ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, detail)
-            from patterns in IO.lift(() => {
-                Guid viewport = found.Geometry.Viewport.Id;
-                ObjectEnumeratorSettings hatches = new() {
-                    SpaceFilter = ActiveSpace.ModelSpace, ViewportFilter = found.Object.Viewport, ObjectTypeFilter = ObjectType.Hatch, LockedObjects = true, ReferenceObjects = true,
-                };
-                return doc.ModelSpaceHatchScalingEnabled
-                    ? Conversions.Rows(doc.Objects.GetObjectList(hatches))
-                        .Filter(row => doc.Layers[row.Attributes.LayerIndex].PerViewportIsVisible(viewport))
-                        .Choose(static row => row.Geometry is Hatch hatch ? Some(hatch.PatternIndex) : None).Distinct()
-                        .Map(index => doc.HatchPatterns[index])
-                        .Filter(static pattern => pattern is { FillType: HatchPatternFillType.Lines, AlwaysModelDistances: false }).Strict()
-                    : Seq<HatchPattern>();
-            })
-            select patterns).OnMainThread;
+            let viewport = found.Geometry.Viewport.Id
+            from pieces in IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
+                SpaceFilter = ActiveSpace.ModelSpace, ViewportFilter = found.Object.Viewport, ObjectTypeFilter = ObjectType.Hatch | ObjectType.InstanceReference,
+                LockedObjects = true, ReferenceObjects = true,
+            }))).Bind(static rows => Instances.Placed(rows))
+            let drawn = pieces.Filter(piece => piece.Shows(viewport))
+                .Choose(static piece => Optional(piece.Object.Geometry as Hatch).Map(hatch => (piece.Owner.Id, hatch.PatternIndex, SectionPen: Option<PlotWeight>.None)))
+            from planes in IO.lift(() => Cutting(doc, found.Object).Map(static plane => plane.Id).Strict())
+            from cut in planes.IsEmpty
+                ? IO.pure(Seq<(PlacedObject Piece, ClippingPlaneObject Plane, Seq<Brep> Fills, ResolvedStyle Style)>())
+                : ClippingPlanes.FillsStyled(doc, new ObjectTarget.Ids(planes), viewport)
+            let filled = cut.Filter(static row => row.Style.Visible).Map(static row =>
+                (Id: row.Piece.Owner.Id, PatternIndex: row.Style.Section.HatchIndex, SectionPen: Some(PlotWeight.FromHost(row.Style.Section.HatchPatternPlotWeightMillimeters))))
+            select (drawn + filled).Distinct().Choose(row => Optional(doc.HatchPatterns.FindIndex(row.PatternIndex))
+                .Map(pattern => new DetailHatch(row.Id, pattern, row.SectionPen, FollowsPaper(doc, pattern)))).Strict()).Bracket().OnMainThread;
+
+    internal static Seq<ClippingPlaneObject> Cutting(RhinoDoc doc, DetailViewObject detail)
+        => detail.Viewport.DisplayMode is { DisplayAttributes.UseSectionStyles: true }
+            ? Conversions.Rows(doc.Objects.FindClippingPlanesForViewport(detail.Viewport, includeHidden: true))
+            : [];
+
+    private static bool FollowsPaper(RhinoDoc doc, HatchPattern pattern)
+        => pattern is { FillType: HatchPatternFillType.Lines, AlwaysModelDistances: false }
+            && (doc.ModelSpaceHatchScalingEnabled || (pattern.PatternUnitSystem is not UnitSystem.None && doc.ModelUnits != doc.PageUnits));
 
     private static IO<DetailReading> Reading(Guid id, DetailView geometry, ObjectAttributes attributes, Option<bool> active, Seq<Layer> layers, LengthUnit page,
         IO<ViewportInfo> projection)
@@ -112,15 +125,14 @@ public static class Details {
 
     public static IO<Guid> Add(RhinoPageView page, string title, Either<BoundingBox, NurbsCurve> frame, DefinedViewportProjection projection,
         Option<DetailState> state = default, Option<CameraFit> fit = default)
-        => Calls.Of(() => page.Document).Bind(doc => Commits.Write(doc, EditTransaction.Run(transaction =>
+        => Calls.Of(() => page.Document).Bind(doc => Commits.Write(doc,
             from area in IO.lift(() => frame.IfRight(static boundary => boundary.GetBoundingBox(accurate: true)))
             from valid in IO.lift(Fault.Unless(area.IsValid && area.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, area))
-            from detail in transaction.Apply(Calls.Of(() => page.AddDetailView(title, new Point2d(area.Min), new Point2d(area.Max), projection)),
-                added => Calls.Accepted(() => doc.Objects.Delete(added.Id, quiet: true)))
+            from detail in Calls.Of(() => page.AddDetailView(title, new Point2d(area.Min), new Point2d(area.Max), projection))
             let target = new ViewportTarget.Detail(detail.Id, page.MainViewport.Id)
             from fitted in fit.Traverse(camera => camera.Apply(doc, target, new Redraw.Silent())).As()
             from configured in Written(doc, detail.Id, state.IfNone(static () => new DetailState()), frame.ToOption())
-            select detail.Id), new Redraw.AllViews())).OnMainThread;
+            select detail.Id, new Redraw.AllViews())).OnMainThread;
 
     public static IO<Unit> Write(RhinoDoc doc, Guid detail, DetailState wanted, Option<NurbsCurve> boundary = default)
         => Commits.Write(doc, Written(doc, detail, wanted, boundary), new Redraw.AllViews()).Map(unit);
@@ -171,18 +183,13 @@ public static class Details {
             let frames = bounds.Map(box => new BoundingBox(box.Min / millimeters, box.Max / millimeters))
             let offsets = arrangement.Offsets(region, frames).Filter(static row => !row.Offset.IsZero)
             from moved in offsets.IsEmpty ? IO.pure(Seq<Guid>()) : Commits.Write(doc,
-                EditTransaction.Run(transaction => offsets.MapM(row => Moved(doc, transaction, found[row.Id].Object, found[row.Id].Geometry, row.Offset * millimeters))), new Redraw.AllViews())
+                offsets.MapM(row => Moved(found[row.Id].Object, found[row.Id].Geometry, row.Offset * millimeters)), new Redraw.AllViews())
             select moved).OnMainThread;
 
-    private static IO<Guid> Moved(RhinoDoc doc, EditTransaction transaction, DetailViewObject detail, DetailView geometry, Vector3d offset)
-        => from original in use(Calls.Of(() => geometry.Boundary))
-           from shifted in use(() => new NurbsCurve(original))
+    private static IO<Guid> Moved(DetailViewObject detail, DetailView geometry, Vector3d offset)
+        => from shifted in use(Calls.Of(() => geometry.Boundary))
            from valid in Calls.Accepted(() => shifted.Transform(Transform.Translation(offset)))
-           from committed in transaction.Apply(Boundary(detail, geometry, shifted), _ =>
-               ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, detail.Id)
-                   .Bind(row => Boundary(row.Object, row.Geometry, original)))
+           from assigned in IO.lift(() => { geometry.Boundary = shifted; })
+           from committed in Calls.Accepted(detail.CommitChanges)
            select detail.Id;
-
-    private static IO<Unit> Boundary(DetailViewObject detail, DetailView geometry, NurbsCurve boundary)
-        => IO.lift(() => { geometry.Boundary = boundary; }) >> Calls.Accepted(detail.CommitChanges);
 }

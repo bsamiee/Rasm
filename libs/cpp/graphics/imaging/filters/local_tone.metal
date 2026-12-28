@@ -1,3 +1,4 @@
+#include "graphics/imaging/color/luminance.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
@@ -91,13 +92,13 @@ auto equalized(const metal::texture2d<float, metal::access::sample> curves, cons
     const Cell seen = fold(Steps<taps * taps>(), Cell{float4(0.0F), float2(0.0F), INFINITY}, [&](const uint tap, const Cell held) {
         const float4 color = unpremultiply(input.sample(half_step, shading::sample_position(cell * taps + uint2(tap % taps, tap / taps)) * stride));
         const bool usable = color.a > 0.0F && metal::max3(color.r, color.g, color.b) < haze.clipping;
-        const float stop = metal::log2(metal::max(color.r + color.g + color.b, FLT_MIN));
+        const float stop = light_stops(color.r + color.g + color.b);
         return usable ? Cell{held.light + float4(color.rgb, 1.0F), held.stops + float2(stop, stop * stop), metal::min(held.veil, metal::min3(color.r, color.g, color.b))} : held;
     });
     const auto placed = [&] {
         const float2 stops = seen.stops / seen.light.a;
         const float texture = metal::max(metal::fma(-stops.x, stops.x, stops.y), 0.0F) / (haze.smoothness * haze.smoothness);
-        return float4(seen.light.rgb / seen.light.a, metal::fma(haze.selectivity, metal::log2(metal::max(seen.veil, FLT_MIN)), -0.5F * M_LOG2E_F * texture));
+        return float4(seen.light.rgb / seen.light.a, metal::fma(haze.selectivity, light_stops(seen.veil), -0.5F * M_LOG2E_F * texture));
     };
     lights[index] = seen.light.a > 0.0F ? placed() : float4(0.0F, 0.0F, 0.0F, -INFINITY);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);

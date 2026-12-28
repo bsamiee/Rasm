@@ -33,13 +33,8 @@ public sealed record ModeRule(Guid Mode, Func<RhinoObject, bool> Applies) {
                HashMap<Guid, Guid> slots = current[found.Id];
                return toSeq<(Guid Slot, Guid Mode)>(slots).Choose(slot =>
                        moves.Find(slot.Mode).Map(target => AttributeSteps.DisplayMode(Some(target), Conversions.Present(slot.Slot))))
-                   .Add(Step.Write<ObjectAttributes>(staged => {
-                       DictionaryOwner owner = DictionaryOwner.Of(IO.pure(staged));
-                       return owner.Load(s_mark).Bind(mark => mark.Traverse(prior => {
-                           HashMap<Guid, Guid> updated = prior.Map((slot, mode) => slots.Find(slot) == Some(mode) ? moves.Find(mode).IfNone(mode) : mode);
-                           return prior == updated ? unitIO : owner.Save(s_mark, updated);
-                       }).As().Map(unit));
-                   }));
+                   .Add(s_mark.Edit<ObjectAttributes>(mark => mark.Map(prior =>
+                       prior.Map((slot, mode) => slots.Find(slot) == Some(mode) ? moves.Find(mode).IfNone(mode) : mode))));
            }, ObjectModes.Ignored).Map(unit)).As()
            select unit;
 
@@ -57,10 +52,10 @@ public sealed record ModeRule(Guid Mode, Func<RhinoObject, bool> Applies) {
             from sources in IO.lift(Calls.Each(unique, (found, index) =>
                 Fault.Unless(found.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber, RhinoReason.Mismatched, found.Id, index).Map(_ => found.Id)))
             from current in Overrides(doc, sources)
-            from planned in unique.MapM(found => DictionaryOwner.Of(IO.pure(found.Attributes)).Load(s_mark).Map(mark => (
+            from planned in IO.lift(() => unique.Traverse(found => s_mark.Read(found).Map(mark => (
                 found.Id,
                 Steps: Edits(current.Find(found.Id).IfNone(HashMap<Guid, Guid>()), mark.IfNone(HashMap<Guid, Guid>()),
-                    toHashMap(slots.Filter(row => row.Rule.Applies(found)).Map(static row => (row.Slot, row.Rule.Mode)))))))
+                    toHashMap(slots.Filter(row => row.Rule.Applies(found)).Map(static row => (row.Slot, row.Rule.Mode))))))).As())
             let writes = toHashMap(planned.Filter(static row => !row.Steps.IsEmpty))
             from written in writes.IsEmpty
                 ? IO.pure(Seq<Guid>())
@@ -74,10 +69,7 @@ public sealed record ModeRule(Guid Mode, Func<RhinoObject, bool> Applies) {
         HashMap<Guid, Guid> next = toHashMap(ruled.Choose(slot => desired.Find(slot).Map(mode => (slot, mode))));
         Seq<Step<ObjectAttributes>> writes = ruled.Filter(slot => current.Find(slot) != next.Find(slot))
             .Map(slot => AttributeSteps.DisplayMode(next.Find(slot), Conversions.Present(slot))).Strict();
-        return next == marked ? writes : writes.Add(Step.Write<ObjectAttributes>(staged => {
-            DictionaryOwner owner = DictionaryOwner.Of(IO.pure(staged));
-            return next.IsEmpty ? owner.Remove(s_mark) : owner.Save(s_mark, next);
-        }));
+        return next == marked ? writes : writes.Add(s_mark.Edit<ObjectAttributes>(_ => Conversions.Present(!next.IsEmpty, next)));
     }
 
     // --- [REGISTRATION]

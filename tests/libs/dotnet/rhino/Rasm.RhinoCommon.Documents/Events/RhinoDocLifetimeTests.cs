@@ -48,4 +48,15 @@ public sealed class RhinoDocLifetimeTests {
 
         Assert.Equal(closed, Assert.IsType<uint>(Expect.FailedReason(outcome, RhinoReason.Unfinished).Subject));
     }
+
+    [Fact(Timeout = 30000)]
+    public async Task ACallerWhoCancelsWorkOnAnOpenDocumentIsNotToldThatItClosed() {
+        Fin<Unit> outcome = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from work in Scopes.Owned(unitIO)
+            from cancelled in IO.lift(() => work.Scope.Source.Cancel())
+            from result in doc.WhileOpen(IO.liftAsync(static environment => Task.Delay(Timeout.InfiniteTimeSpan, environment.Token).ToUnit()))
+                .Scoped(Some(work.Scope)).Try().Run().As()
+            select result));
+        Assert.True(outcome.RequireFailure().Is(Errors.Cancelled));
+    }
 }

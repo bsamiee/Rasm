@@ -24,11 +24,8 @@
 extern "C" {
 #include "graphics/imaging/analysis/measurement.h"
 #include "graphics/imaging/analysis/optical_flow.h"
-#include "graphics/imaging/analysis/palettes.h"
-#include "graphics/imaging/analysis/scopes.h"
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/imaging/analysis/structure_tensor.h"
-#include "graphics/imaging/analysis/tones.h"
 }
 
 namespace bench::imaging {
@@ -42,7 +39,7 @@ auto tallied(const test::metal::Compute_harness& harness, const benchmark::State
     const Extent plot{.width = scope.columns, .height = scope.rows};
     return lift(
         [&](id<MTLBuffer> settings, id<MTLBuffer> bins, id<MTLTexture> counts) {
-            return sampled_workload(harness, extent, counts, {.alpha = scope.alpha, .content = content}, [&](id<MTLTexture> source) {
+            return sampled_workload(harness, extent, counts, {.alpha = scope.pixels.alpha, .content = content}, [&](id<MTLTexture> source) {
                 return std::vector<test::metal::Step>{
                     test::metal::Fill{.buffer = bins},
                     test::metal::Dispatch{.entry = "imaging_scope_tally", .grid = extent.size(), .buffers = {{.buffer = settings}, {.index = 2, .buffer = bins}}, .textures = {{.texture = source}}},
@@ -51,7 +48,7 @@ auto tallied(const test::metal::Compute_harness& harness, const benchmark::State
             });
         },
         harness.upload(std::views::single(scope)),
-        harness.buffer(imaging_scope_bytes(scope)),
+        harness.buffer(imaging_scope_bytes(&scope)),
         plane_of(harness, plot, MTLPixelFormatRGBA32Float));
 }
 
@@ -92,7 +89,7 @@ auto texture_digest(const test::metal::Compute_harness& harness, const benchmark
     return harness.buffer(sizeof(std::array<std::uint32_t, 4>)).and_then([&](id<MTLBuffer> sums) {
         return sampled_workload(harness, extent, sums, {}, [&](id<MTLTexture> source) {
             return std::vector<test::metal::Step>{
-                test::metal::Fill{.buffer = sums}, test::metal::Dispatch{.entry = "texture_digest", .grid = extent.size(), .buffers = {{.buffer = sums}}, .textures = {{.texture = source}}}
+                test::metal::Fill{.buffer = sums}, test::metal::Dispatch{.entry = "imaging_digest", .grid = extent.size(), .buffers = {{.buffer = sums}}, .textures = {{.texture = source}}}
             };
         });
     });
@@ -112,14 +109,22 @@ auto tile_tones(const test::metal::Compute_harness& harness, const benchmark::St
     constexpr Extent tiles{.width = 16U, .height = 16U};
     const auto extent = extent_of(state);
     const auto pixels = (1U + ((extent.width - 1U) / tiles.width)) * (1U + ((extent.height - 1U) / tiles.height));
-    const auto threads = MTLSizeMake(std::min<std::uint32_t>(pixels, tile_tone_threads), 1U, 1U);
-    const Tile_tones_parameters parameters{.luminance = rec709_luminance, .columns = tiles.width, .rows = tiles.height, .low = low, .high = high};
+    const auto threads = MTLSizeMake(std::min<std::uint32_t>(pixels, imaging_tile_threads), 1U, 1U);
+    const Imaging_measured counted{
+        .ranged = imaging_measure_light,
+        .alpha = metal_pixel_alpha_premultiplied,
+        .light = {.rgb = rec709_luminance},
+        .region = {.left = 0, .top = 0, .right = static_cast<std::int32_t>(extent.width), .bottom = static_cast<std::int32_t>(extent.height)}
+    };
+    const imaging_tiles parameters{.columns = tiles.width, .rows = tiles.height, .low = low, .high = high};
     return lift(
-        [&](id<MTLBuffer> settings, id<MTLTexture> output) {
+        [&](id<MTLBuffer> settings, id<MTLBuffer> grid, id<MTLTexture> output) {
             return sampled_workload(harness, extent, output, {.alpha = metal_pixel_alpha_premultiplied}, [&](id<MTLTexture> source) {
-                return kernel({.entry = "tile_tones", .buffers = {{.buffer = settings}}, .threadgroup = threads, .threadgroups = tiles.size()}, tiles, output, {source});
+                return kernel(
+                    {.entry = "imaging_tile_tones", .buffers = {{.buffer = settings}, {.index = 1, .buffer = grid}}, .threadgroup = threads, .threadgroups = tiles.size()}, tiles, output, {source});
             });
         },
+        harness.upload(std::views::single(counted)),
         harness.upload(std::views::single(parameters)),
         plane_of(harness, tiles, MTLPixelFormatRGBA32Float));
 }
@@ -203,29 +208,30 @@ auto followed(bool parted) {
 
 auto register_analysis(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     static constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
+    static constexpr Imaging_measured colors{
+        .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light},
+        .alpha = metal_pixel_alpha_straight,
+        .light = {.rgb = rec709_luminance}
+    };
     static constexpr imaging_scope histogram{
         .kind = imaging_scope_kind_histogram,
-        .alpha = metal_pixel_alpha_straight,
         .columns = 256U,
         .rows = 1U,
         .planes = 4U,
-        .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light},
-        .light = {.rgb = rec709_luminance},
         .levels = {.stops = 1U, .start = 1.0F, .bins = 32.0F, .toe = 1.0F},
         .to_plane = {},
-        .seed = 0U
+        .seed = 0U,
+        .pixels = colors
     };
     static constexpr imaging_scope waveform{
         .kind = imaging_scope_kind_waveform,
-        .alpha = metal_pixel_alpha_straight,
         .columns = 512U,
         .rows = 256U,
         .planes = 4U,
-        .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light},
-        .light = {.rgb = rec709_luminance},
         .levels = {.stops = 0U, .start = 0.0F, .bins = 256.0F, .toe = 0.0F},
         .to_plane = {},
-        .seed = 0U
+        .seed = 0U,
+        .pixels = colors
     };
     register_workload(context, "imaging/analysis/histogram/natural", std::bind_back(tallied, Content::natural, histogram));
     register_workload(context, "imaging/analysis/histogram/flat", std::bind_back(tallied, Content::flat, histogram));

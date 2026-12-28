@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -36,7 +35,7 @@ public closed record FlareSource {
             Light { Id: var id } => new() { Guides = Occluders, Lights = [id] },
         };
 
-    private Seq<GuideRole> Occluders => Occlusion ? [GuideRole.Depth] : [];
+    private Seq<PlaneRole> Occluders => Occlusion ? [PlaneRole.Depth] : [];
 
     public Fin<Option<(LightAnchor Anchor, Option<Picture> Depth)>> Located(EffectContext context)
         => this switch {
@@ -47,17 +46,13 @@ public closed record FlareSource {
 
     private Fin<(LightAnchor Anchor, Option<Picture> Depth)> Projected(Vector4 target, EffectContext context)
         => from anchor in context.View.Map(LightAnchor (camera) => new LightAnchor.Projected(camera, target))
-           from depth in Occlusion ? context.Required(GuideRole.Depth).Map(static plane => Some(plane)) : Option<Picture>.None
+           from depth in Occlusion ? context.Required(PlaneRole.Depth).Map(static plane => Some(plane)) : Option<Picture>.None
            select (anchor, depth);
 }
 
 public sealed record LightRays(
-    [property: Range(0d, double.PositiveInfinity)] float Threshold = 0.6f, [property: Range(0d, double.PositiveInfinity)] float Softness = 0.1f,
-    float Jitter = 0f, int Seed = 0) : IEffect<LightRays>, IDomains<LightRays> {
-    public static Seq<DomainRule<LightRays>> Domains { get; } = [
-        DomainRule.Of(static (LightRays state) => state.Threshold, static _ => Scale.Free.Above(0d) with { Usual = Some((0d, 4d)) }),
-    ];
-
+    [property: Range(0d, double.PositiveInfinity), Usual(0d, 4d)] float Threshold = 0.6f, [property: Range(0d, double.PositiveInfinity)] float Softness = 0.1f,
+    float Jitter = 0f, int Seed = 0) : IEffect<LightRays> {
     public static LightRays Default { get; } = new();
 
     [Description("Power of the fade along each shaft")]
@@ -87,11 +82,7 @@ public sealed record LightRays(
 public sealed record LensFlare(
     float StarburstDensity = 30f, float StarburstSharpness = 3f, float Shimmer = 0f, float RingMagnification = 0f,
     [property: Range(0, int.MaxValue)] int GhostCount = 7, float GhostFirst = 0.6f, float GhostLast = -1.4f, float GhostVariation = 0.72f,
-    float GhostSoftness = 0.55f, float Fringe = 0.055f, int Seed = 0) : IEffect<LensFlare>, IDomains<LensFlare> {
-    public static Seq<DomainRule<LensFlare>> Domains { get; } = [
-        DomainRule.Of(static (LensFlare state) => state.Fringe, static _ => Scale.Free with { Usual = Some((-0.3d, 0.3d)) }),
-    ];
-
+    float GhostSoftness = 0.55f, [property: Usual(-0.3d, 0.3d)] float Fringe = 0.055f, int Seed = 0) : IEffect<LensFlare> {
     public static LensFlare Default { get; } = new();
     public static LensFlare TriangleLens { get; } = Default with { Aperture = Iris.Create(3, 0.179d, 0.332d, 0d, 1d), Fringe = -0.1f };
     public static LensFlare RingLens { get; } = Default with { Aperture = Iris.Create(6, 0d, 0.796d, 0.902d, 1d), Fringe = 0.189f };

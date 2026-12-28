@@ -34,7 +34,7 @@ public sealed record SchemeDefinition {
         => (from pending in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
             let restore = CommandMenu.ActiveDocument
                 .Bind(active => active.Traverse(doc => layout.Restore(doc) >> recorded >> Scopes.Clear(pending)).As().Map(unit))
-            from watched in Scopes.Replace(pending, (HostLifecycle.Initialized + DocumentEvents.Activated.Signal()).PerTurn()
+            from watched in Scopes.Replace(pending, (ApplicationEvents.Initialized + DocumentEvents.Activated.Signal()).PerTurn()
                 .Within(_ => restore))
             from applied in restore
             select unit).Scoped().OnMainThread;

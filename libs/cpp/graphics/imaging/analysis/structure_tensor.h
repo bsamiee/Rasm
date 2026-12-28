@@ -17,6 +17,8 @@ extern "C" {
 
 enum { structure_constant_source };
 
+PRESET float imaging_structure_faint = 0.01F;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) Structure_source : uint32_t {

@@ -6,6 +6,7 @@
 #include "rhino/errors.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
+#include "rhino/views.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -16,17 +17,6 @@ extern "C" {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [WINDOWS]
-
-typedef enum rhino_focal_blur : uint32_t { rhino_focal_blur_none, rhino_focal_blur_automatic, rhino_focal_blur_manual } rhino_focal_blur;
-
-typedef struct rhino_render_view {
-    void* viewport;
-    double blur_distance;
-    double blur_aperture;
-    double blur_jitter;
-    uint32_t blur_samples;
-    rhino_focal_blur blur;
-} rhino_render_view;
 
 typedef enum rhino_render_outcome : uint32_t { rhino_render_outcome_completed, rhino_render_outcome_canceled, rhino_render_outcome_failed } rhino_render_outcome;
 

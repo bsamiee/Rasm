@@ -2,6 +2,7 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
+using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using Rasm.Testing;

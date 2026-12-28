@@ -9,13 +9,13 @@ using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Controls.SourceCode;
+using Rasm.Skia.Controls.Navigation;
+using Rasm.Skia.Figures;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Parts;
-using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Traversals;
+using Rasm.Skia.Text;
 using SuperLinq;
 
 namespace Rasm.Skia.Controls.Collections;
@@ -27,7 +27,20 @@ public sealed record ColumnLayout(Key Column) {
     public bool Pinned { get; init; }
 }
 
+[Description("One column of a table. It sorts by its order, else by the number of its field, else by its text with the digits in it counted as numbers")]
 public sealed record Column<T>(Key Key, string Name) where T : notnull {
+    private sealed record Reading(QuantityFormat Format) : FieldReader<T, Func<T, CellValue>> {
+        public override Func<T, CellValue> Read<TValue>(Field<T, TValue> field) => Of(field.Member, field.Kind);
+
+        public override Func<T, CellValue> Read<TItem>(Items<T, TItem> items) => Of(items.Member, items.Kind);
+
+        private Func<T, CellValue> Of<TValue>(Property<T, TValue> member, Option<ControlKind> kind) where TValue : notnull
+            => row => (from value in member.Read(row)
+                       let domain = member.Domain(row)
+                       where !TextField.Masked(domain, kind)
+                       select new CellValue(CellValue.Ordered(value), Some(domain.Written(Format, value)))).IfNone(CellValue.Blank);
+    }
+
     public Option<Icon> Icon { get; init; }
     public Option<Func<T, string>> Text { get; init; }
     public Option<Func<T, View>> Cell { get; init; }
@@ -44,81 +57,88 @@ public sealed record Column<T>(Key Key, string Name) where T : notnull {
         Field = Some(field);
     }
 
+    internal bool Sortable => Order.IsSome || Field.IsSome || Text.IsSome;
+
     internal View Header => new View.Flex(PhysicalAxis.Horizontal, Icon.Map(static icon => (View)new View.Glyph(icon)).ToSeq().Add(new View.Text(Name) { Role = TypeRole.Label, MaxLines = 1 }));
+
+    internal Option<Func<T, CellValue>> Values(QuantityFormat format)
+        => Field.Map(field => field.Read(new Reading(format))) || Text.Map<Func<T, CellValue>>(static text => row => new CellValue(None, Some(text(row))));
 }
 
-public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<Column<T>> Columns) : View.Component where T : notnull {
-    private sealed record Writing(Snapshot<T> Held) : FieldReader<T, Option<string>> {
-        public override Option<string> Read<TValue>(Field<T, TValue> field) {
-            Bound<TValue> bound = field.Member.In(Held);
-            return TextField.Masked(bound.Domain, field.Kind) ? None : bound.Text;
-        }
+internal sealed record CellValue(Option<IComparable> Order, Option<string> Text) {
+    internal static CellValue Blank { get; } = new(None, None);
 
-        public override Option<string> Read<TItem>(Items<T, TItem> items) => items.Member.In(Held).Text;
+    private int Rank => (Order.IsSome, Text.IsSome) switch { (true, _) => 0, (false, true) => 1, (false, false) => 2 };
+
+    internal static Option<IComparable> Ordered<TValue>(TValue value) where TValue : notnull {
+        return Domain.Number(value).Filter(static number => !double.IsNaN(number)).Map<IComparable>(static number => number)
+            || (value is IOptional optional ? optional.MatchUntyped(Own, static () => Option<IComparable>.None) : Own(value));
+
+        static Option<IComparable> Own(object? held) => held is IComparable own and not (string or Enum) ? Some(own) : None;
     }
 
+    internal static Comparison<CellValue> By(ListSortDirection direction, CompareInfo collation) {
+        return (left, right) => (
+                (from first in left.Order
+                 from second in right.Order
+                 select Directed(first.CompareTo(second)))
+                || (from first in left.Text
+                    from second in right.Text
+                    where left.Order.IsNone && right.Order.IsNone
+                    select Directed(collation.Compare(first, second, CompareOptions.NumericOrdering))))
+            .IfNone(() => left.Rank.CompareTo(right.Rank));
+
+        int Directed(int order) => direction switch { ListSortDirection.Ascending => int.Sign(order), ListSortDirection.Descending => -int.Sign(order) };
+    }
+}
+
+internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Rows, Seq<Column<T>> Columns) : View.Component where T : notnull {
     private static readonly Key s_sharedColumns = new Key.Named(nameof(Table<>) + nameof(Columns));
 
-    public Option<Bound<Seq<(Key Column, ListSortDirection Direction)>>> Sort { get; init; }
-    public Option<Bound<Seq<ColumnLayout>>> Layout { get; init; }
-    public Option<Bound<HashMap<Key, float>>> Sized { get; init; }
-    public Option<Bound<Selection>> Chosen { get; init; }
-    public Option<Func<Option<Key>, IO<Unit>>> Hovered { get; init; }
-    public Option<Func<Key, IO<Unit>>> Activated { get; init; }
-    public Func<T, Seq<Command<Unit>>> Actions { get; init; } = static _ => [];
-    internal Option<Func<T, Key, Seq<Command<Unit>>>> RowActions { get; init; }
-    public Option<Func<Key, Edit<T>, IO<Unit>>> Edited { get; init; }
+    internal Option<Bound<HashMap<Key, float>>> Sized { get; init; }
+    internal Option<Func<Option<Key>, IO<Unit>>> Hovered { get; init; }
+    internal Option<Func<Key, IO<Unit>>> Activated { get; init; }
+    internal Func<T, Key, Seq<Command<Unit>>> Actions { get; init; } = static (_, _) => [];
+    internal Option<Func<Key, Edit<T>, IO<Unit>>> Edited { get; init; }
     internal Func<Key, bool> Editable { get; init; } = static _ => true;
-    public Search Find { get; init; } = Search.Everything;
-    public Option<Func<T, Seq<T>>> Children { get; init; }
-    public bool ScopeDescendants { get; init; }
-    public Option<Func<T, Key>> Group { get; init; }
-    public Option<Func<Key, Seq<T>, View>> GroupFace { get; init; }
-    public Option<Bound<HashSet<Key>>> Open { get; init; }
-    public Option<Func<Seq<Key>, Key, Placement, Fin<IO<Unit>>>> Moved { get; init; }
-    public Option<Func<Key, float>> Estimate { get; init; }
-    public bool Numbered { get; init; }
-    public bool Follows { get; init; }
+    internal Option<Func<Seq<Key>, Key, Placement, Fin<IO<Unit>>>> Moved { get; init; }
 
-    private Seq<(Key Column, ListSortDirection Direction)> Sorts => Sort.Bind(static sort => sort.Value).IfNone([]);
+    private bool Hierarchical => Collection.Children.IsSome || Collection.Grouped.IsSome;
+
+    private Seq<(Key Column, ListSortDirection Direction)> Sorts => Collection.Sort.Bind(static sort => sort.Value).IfNone([]);
 
     private HashMap<Key, float> Widths => Sized.Bind(static sized => sized.Value).IfNone([]);
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         BoxSizing fillWidth = BoxSizing.Content with { Width = Sizing.Fill };
         HashMap<Key, Column<T>> columns = Keyed.Index(Columns.Map(static column => (column.Key, column)));
-        Seq<(Column<T> Column, ColumnLayout Layout)> shown = toSeq(Layouted(Layout.Bind(static layout => layout.Value).IfNone([]))
+        Seq<(Column<T> Column, ColumnLayout Layout)> shown = toSeq(Layouted(Collection.ColumnLayouts.Bind(static layout => layout.Value).IfNone([]))
             .Filter(static layout => !layout.Hidden).Choose(layout => columns.Find(layout.Column).Map(column => (Column: column, Layout: layout)))
             .OrderByDescending(static held => held.Layout.Pinned)).Strict();
         HashMap<Key, float> widths = Widths;
         Seq<Sizing> sizes = shown.Map(held => widths.Find(held.Column.Key).Bind(static width => StyleLength.Validated(width).ToOption())
             .Map<Sizing>(width => new Sizing.Fixed(width) { Limits = held.Column.Width.Limits }).IfNone(held.Column.Width));
-        Tracks tracks = new((Numbered ? Seq(Sizing.Content) : []) + sizes) { Shared = Key.Map(s_sharedColumns.Under).IfNone(s_sharedColumns) };
-        HashMap<Key, Func<T, Option<string>>> printed = Keyed.Index(columns.Values.Choose(column =>
-            (column.Field.Map<Func<T, Option<string>>>(field => row => field.Read(new Writing(new Snapshot<T>([row], static (_, _) => unitIO) { Format = context.Format })))
-                || column.Text.Map<Func<T, Option<string>>>(static text => row => text(row))).Map(read => (column.Key, read))));
-        Seq<Func<T, Option<string>>> readers = shown.Choose(held => printed.Find(held.Column.Key)).Strict();
-        Func<Seq<T>, Seq<T>> sort = Sorter(context, columns, printed);
-        Seq<T> sorted = sort(Rows.Current.IfNone([])).Strict();
-        bool Matches(T row) => Find.Terms.IsEmpty || Find.Matches(readers.Choose(read => read(row)), context.Format.Culture);
-        Seq<T> filtered = sorted.Filter(Matches).Strict();
-        bool hierarchical = Children.IsSome || Group.IsSome;
-        Seq<OutlineRow<Either<(Key Key, Seq<T> Rows), T>>> rows = !hierarchical
-            ? OutlineRow<Either<(Key Key, Seq<T> Rows), T>>.Listed(filtered.Map(static row => Either.Right<(Key Key, Seq<T> Rows), T>(row)),
-                row => row.Match(Left: static group => group.Key, Right: Identity))
-            : toSeq(Flattened(sorted, sort, Matches).DistinctBy(static row => row.Key)).Strict();
-        Seq<Key> keys = rows.Map(static row => row.Key).Strict();
-        int footer = keys.Count + 1;
+        Tracks tracks = new((Collection.Numbered ? Seq(Sizing.Content) : []) + sizes) { Shared = Collection.Key.Map(s_sharedColumns.Under).IfNone(s_sharedColumns) };
+        TableRows<T> rows = context.Remembered(new TableContents<T>(Collection.Identity, shown.Map(static held => held.Column).Strict(),
+            Sorts.Choose(entry => columns.Find(entry.Column).Map(column => (column, entry.Direction))).Strict(), Collection.Asked, context.Format) {
+            Matched = Collection.Matched,
+            Children = Collection.Children,
+            Group = Collection.Grouped,
+            Open = Collection.Open.Bind(static open => open.Value).IfNone([]),
+            ScopeDescendants = Collection.ScopeDescendants,
+            Items = Rows.Current.IfNone([]),
+        }, static contents => new TableRows<T>(contents));
+        int footer = rows.Keys.Count + 1;
         bool hasFooter = shown.Exists(static held => held.Column.Footer.IsSome);
-        int offset = Numbered ? 1 : 0;
+        int offset = Collection.Numbered ? 1 : 0;
         int count = shown.Count + offset;
         Accessible grid = Accessible.Derived with {
-            Role = Children.IsSome ? AccessRole.Tree : AccessRole.Grid,
+            Role = Collection.Children.IsSome ? AccessRole.Tree : AccessRole.Grid,
             Grid = new AccessGrid { RowCount = hasFooter ? footer + 1 : footer, ColumnCount = count },
-            Collection = new AccessSet { SetSize = rows.Count, MultiSelectable = Chosen.Bind(static bound => bound.Value).Exists(static selection => selection is Selection.Many) },
+            Collection = new AccessSet { SetSize = rows.Keys.Count, MultiSelectable = Selection.Of(Collection.Chosen) is Selection.Many && Collection.Chosen.IsSome },
         };
-        Func<Option<int>, View> number = CodeView.Numbers(Numbered ? rows.Filter(static row => row.Item.IsRight).Count : 0, context.Format.Culture);
-        Seq<View> Gutter(Option<int> at) => Numbered ? [number(at) with {
+        Func<Option<int>, View> number = LineNumbers.Of(Collection.Numbered ? rows.Selectable.Count : 0, context.Format.Culture);
+        Seq<View> Gutter(Option<int> at) => Collection.Numbered ? [number(at) with {
             Style = StyleRole.Gutter,
             BoxSizing = new BoxSizing(Sizing.Content, Sizing.Fill) { Sticks = PhysicalAxis.Horizontal },
         }] : [];
@@ -131,130 +151,98 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
         Grid Header(Func<View, Key, View> member)
             => Ruled(0, shown.Map((held, index) => member(Head(context, held, index + offset), held.Column.Key)));
         Seq<Key> visibleColumns = shown.Map(static held => held.Column.Key).Strict();
-        HashSet<Key> sortable = toHashSet(visibleColumns.Filter(key => printed.ContainsKey(key) || columns[key].Order.IsSome));
-        View header = Sort.IsSome || Layout.IsSome
-            ? new Opening(new Part.Choose(visibleColumns, Sorting(context, shown, sortable)) {
-                Order = Layout.Map(layout => (layout with { Value = layout.Value.IfNone([]) }).Focused<Seq<Key>>(
+        HashSet<Key> sortable = toHashSet(shown.Filter(static held => held.Column.Sortable).Map(static held => held.Column.Key));
+        View header = Collection.Sort.IsSome || Collection.ColumnLayouts.IsSome
+            ? new Opening(new Interaction.Choose(visibleColumns, Sorting(context, shown, sortable)) {
+                Order = Collection.ColumnLayouts.Map(layout => (layout with { Value = layout.Value.IfNone([]) }).Focused<Seq<Key>>(
                     _ => visibleColumns,
                     (placed, order) => Keyed.Reordered(Layouted(placed), static held => held.Column, toHashSet(visibleColumns), order))),
                 Pinned = toHashSet(shown.Filter(static held => held.Layout.Pinned).Map(static held => held.Column.Key)),
             }.Drawn(Header),
                 new Lazy<View>(() => Menu(context.Format.Culture))) { Trigger = new Trigger.Secondary(), BoxSizing = fillWidth }
             : Header(static (cell, _) => cell);
-        return new Scroll(PhysicalAxis.Horizontal, new Flex(PhysicalAxis.Vertical,
-            Seq(header, Divider(PhysicalAxis.Vertical), Rows.Drawn(_ => Body()))
+        View table = new Scroll(PhysicalAxis.Horizontal, new Flex(PhysicalAxis.Vertical,
+            Seq(header, Divider(PhysicalAxis.Vertical), Rows.Drawn(_ => (rows.Keys.IsEmpty ? Collection.Query.Unfound(context.Format.Culture) : None).IfNone(Body)))
             + (hasFooter ? Seq(Divider(PhysicalAxis.Vertical), Ruled(footer, shown.Map<View>((held, index) => Framed(held,
-                held.Column.Footer.Map(draw => draw(filtered)).IfNone(static () => new Layers()), AccessRole.GridCell, footer, index + offset)))) : [])) {
+                held.Column.Footer.Map(draw => draw(rows.Found)).IfNone(static () => new Layers()), AccessRole.GridCell, footer, index + offset)))) : [])) {
             Spoken = grid,
         }.Grown()) { Style = ElementStyle.None with { States = [StyleState.Borderless] } }.Grown();
+        return Collection.Query.Above(table, Keyed.First(rows.Selectable, Activated, Collection.Chosen));
 
         View Body() {
-            HashMap<Key, (OutlineRow<Either<(Key Key, Seq<T> Rows), T>> Row, int Index, int Number)> indexed = Keyed.Index(rows.Offsets(
-                (Index: 1, Number: 1), static (at, row) => (Index: at.Index + 1, Number: row.Item.IsRight ? at.Number + 1 : at.Number),
-                static (row, at) => (row.Key, (row, at.Index, at.Number))));
-            Selection selection = Selection.Of(Chosen);
+            Selection selection = Selection.Of(Collection.Chosen);
             HashSet<Key> selected = toHashSet(selection.Ordered);
-            View Line(OutlineRow<Either<(Key Key, Seq<T> Rows), T>> row, int index, int ordinal) {
-                Option<string> label = row.Item.Match(Left: static group => Some(group.Key.Identifier), Right: datum => readers.Head.Bind(read => read(datum)));
-                Key target = row.Item.Match(Left: static group => group.Key, Right: _ => row.Key);
-                Seq<View> lead = hierarchical ? row.Indented(_ => Open.Filter(_ => Find.Terms.IsEmpty).Bind(open => Keyed.Toggled(open, target)), label) : [];
-                View body = row.Item.Match<View>(
-                    Left: group => new Flex(PhysicalAxis.Horizontal, lead.Add(GroupFace.Map(face => face(group.Key, group.Rows)).IfNone(() =>
-                        new Flex(PhysicalAxis.Horizontal, new Text(group.Key.Identifier) { MaxLines = 1 }.Cons(row.Count(context.Format.Culture).ToSeq())) {
-                            Align = UnitPoint.Leading,
-                            BoxSizing = fillWidth,
-                        }))) { Style = StyleRole.Header, BoxSizing = fillWidth with { Sticks = PhysicalAxis.Vertical } },
-                    Right: datum => new Grid(tracks, [Gutter(ordinal) + shown.Map<View>((held, column) => {
-                        View cell = Content(context, held.Column, datum, row.Key);
-                        return Framed(held, column is 0 && !lead.IsEmpty ? new Flex(PhysicalAxis.Horizontal, lead.Add(cell)) : cell,
-                            Children.IsSome ? None : Some(AccessRole.GridCell), index, column + offset);
-                    })]) { BoxSizing = fillWidth });
-                Option<Drop> drop = Moved.Map(moved => Drop.Of<Transfer.Keys>((transfer, _, placement) => moved(
-                    transfer.Paths.Filter(static path => !path.IsEmpty).Map(path => Keyed.Address(path, ScopeDescendants)), target, placement)) with { Nests = Children.IsSome });
+            View Line(OutlineRow<TableEntry<T>> row, int index, int ordinal) {
+                Seq<View> Lead(Key target, Option<string> label)
+                    => Hierarchical ? row.Indented(_ => Collection.Open.Filter(_ => Collection.Asked.Terms.IsEmpty).Bind(open => Keyed.Toggled(open, target)), label) : [];
+                (Option<string> label, Key target, View body, Seq<Command<Unit>> menu, Option<View> help) = row.Item switch {
+                    TableEntry<T>.Heading group => (Some(group.Key.Identifier), group.Key, (View)new Flex(PhysicalAxis.Horizontal,
+                        Lead(group.Key, group.Key.Identifier).Add(Collection.GroupFace.Map(face => face(group.Key, group.Rows)).IfNone(() =>
+                            new Flex(PhysicalAxis.Horizontal, new Text(group.Key.Identifier) { MaxLines = 1 }.Cons(row.Count(context.Format.Culture).ToSeq())) {
+                                Align = UnitPoint.Leading,
+                                BoxSizing = fillWidth,
+                            }))) { Style = StyleRole.Header, BoxSizing = fillWidth with { Sticks = PhysicalAxis.Vertical } }, Seq<Command<Unit>>(), Option<View>.None),
+                    TableEntry<T>.Datum { Value: var datum } => Filled(datum),
+                };
+                Option<Drop> drop = Moved.Map(moved => Drop.Of<DataTransfer.Keys>((transfer, _, placement) => moved(
+                    transfer.Paths.Filter(static path => !path.IsEmpty).Map(path => Keyed.Address(path, Collection.ScopeDescendants)), target, placement)) with { Nests = Collection.Children.IsSome });
                 return (drop.IsSome ? new Flex(PhysicalAxis.Vertical, body) { BoxSizing = fillWidth with { Sticks = body.BoxSizing.Sticks } } : body) with {
                     Key = row.Key,
-                    Behavior = body.Behavior with {
-                        Menu = row.Item.ToOption().Map(datum => RowActions.Map(actions => actions(datum, row.Key)).IfNone(() => Actions(datum))).IfNone([]),
-                        Drop = drop,
-                    },
+                    Behavior = body.Behavior with { Menu = menu, Drop = drop, Help = help },
                     Spoken = Accessible.Derived with {
-                        Role = Children.IsSome ? AccessRole.TreeItem : AccessRole.Row,
+                        Role = Collection.Children.IsSome ? AccessRole.TreeItem : AccessRole.Row,
                         Label = label,
                         Expanded = row.Disclosure.Expanded,
-                        Grid = new AccessGrid { RowIndex = index, ColumnSpan = row.Item.IsLeft ? count : 1 },
-                        Collection = row.Access(hierarchical, selected.Contains(row.Key)),
+                        Grid = new AccessGrid { RowIndex = index, ColumnSpan = row.Item is TableEntry<T>.Heading ? count : 1 },
+                        Collection = row.Access(Hierarchical, selected.Contains(row.Key)),
                     },
                 };
+
+                (Option<string> Label, Key Target, View Body, Seq<Command<Unit>> Menu, Option<View> Help) Filled(T datum) {
+                    Option<string> name = rows.Named(datum);
+                    Seq<View> lead = Lead(row.Key, name);
+                    Option<SearchMatch> match = Collection.Matched.Bind(read => read(datum));
+                    return (name, row.Key, new Grid(tracks, [Gutter(ordinal) + shown.Map<View>((held, column) => {
+                        View cell = Content(context, held.Column, datum, row.Key);
+                        return Framed(held, column is 0 && !lead.IsEmpty ? new Flex(PhysicalAxis.Horizontal, lead.Add(cell)) : cell,
+                            Collection.Children.IsSome ? None : Some(AccessRole.GridCell), index, column + offset, match.Filter(_ => column is 0).Map(static found => found.Meter));
+                    })]) { BoxSizing = fillWidth }, Actions(datum, row.Key), match.Bind(found => found.Reasons(Collection.Asked, context.Format.Culture)));
+                }
             }
 
-            Seq<Key> selectable = rows.Filter(static row => row.Item.IsRight).Map(static row => row.Key).Strict();
-            Part.Choose choose = new(selectable, Chosen) {
+            Interaction.Choose choose = new(rows.Selectable, Collection.Chosen) {
                 Hovered = Hovered,
                 Activated = Activated,
-                Lifted = Moved.Map<Func<Seq<Key>, IO<Transfer>>>(_ => moving => IO.pure<Transfer>(new Transfer.Keys(moving.Choose(key =>
-                    indexed.Find(key).Map(entry => Group.IsSome ? entry.Row.Path.Tail : entry.Row.Path))))),
             };
-            View Listed(Func<View, Key, View> wrap) => new List(PhysicalAxis.Vertical, keys, key => indexed.Find(key)
-                .Map(entry => entry.Row.Item.IsRight ? wrap(Line(entry.Row, entry.Index, entry.Number), key) : Line(entry.Row, entry.Index, entry.Number))
+            View Listed(Func<View, Key, View> wrap) => new List(PhysicalAxis.Vertical, rows.Keys, key => rows.ByKey.Find(key)
+                .Map(entry => entry.Row.Item is TableEntry<T>.Datum ? wrap(Line(entry.Row, entry.Index, entry.Number), key) : Line(entry.Row, entry.Index, entry.Number))
                 .IfNone(static () => new Layers())) {
-                VariableExtent = hierarchical || Estimate.IsSome,
-                Estimate = Estimate,
+                VariableExtent = Hierarchical || Collection.Estimate.IsSome,
+                Estimate = Collection.Estimate,
                 Anchor = selection.Lead,
                 BoxSizing = fillWidth,
             };
-            View content = Chosen.IsSome || Hovered.IsSome || Activated.IsSome || Moved.IsSome
+            View content = Collection.Chosen.IsSome || Hovered.IsSome || Activated.IsSome || Moved.IsSome
                 ? choose.Drawn(Listed) with { Spoken = Accessible.Derived }
                 : Listed(static (view, _) => view);
-            return new Scroll(PhysicalAxis.Vertical, content) { KeepsEnd = Follows }.Grown();
+            return new Scroll(PhysicalAxis.Vertical, content) {
+                KeepsEnd = Collection.Follows,
+                Behavior = Behavior.None with {
+                    Lift = Moved.Map(_ => Lift.Of(moving => new DataTransfer.Keys(moving.Choose(key =>
+                        rows.ByKey.Find(key).Map(entry => Collection.Grouped.IsSome ? entry.Row.Path.Tail : entry.Row.Path))))),
+                },
+            }.Grown();
         }
-    }
-
-    // --- [ROWS]
-
-    private Seq<OutlineRow<Either<(Key Key, Seq<T> Rows), T>>> Flattened(Seq<T> sorted, Func<Seq<T>, Seq<T>> sort, Func<T, bool> matches) {
-        HashSet<Key> opened = Open.Bind(static open => open.Value).IfNone([]);
-        bool Expanded(Key key) => !Find.Terms.IsEmpty || opened.Contains(key);
-        static Either<(Key Key, Seq<T> Rows), T> Datum(T row) => row;
-        return OutlineRow<Either<(Key Key, Seq<T> Rows), T>>.Flatten(
-            Group.Map(of => toSeq(sorted.GroupBy(of)).Map(static group => Either.Left<(Key Key, Seq<T> Rows), T>((group.Key, toSeq(group)))))
-                .IfNone(() => sorted.Map(Datum)),
-            item => item.Match(Left: static group => group.Rows, Right: row => Children.Map(children => sort(children(row))).IfNone([])).Map(Datum),
-            item => item.Match(Left: static group => new Key.Named(nameof(Group)).Under(group.Key), Right: Identity),
-            (item, key) => Expanded(item.Match(Left: static group => group.Key, Right: _ => key)),
-            Find.Terms.IsEmpty && Group.IsNone ? None : Some<Func<Either<(Key Key, Seq<T> Rows), T>, bool>>(item => item.ToOption().Exists(matches)),
-            ScopeDescendants ? Some<Func<Either<(Key Key, Seq<T> Rows), T>, Seq<Key>, Key>>((item, path) =>
-                item.Match(Left: _ => path[^1], Right: _ => Keyed.Address(Group.IsSome ? path.Tail : path, scopeDescendants: true))) : None);
-    }
-
-    private Func<Seq<T>, Seq<T>> Sorter(Context context, HashMap<Key, Column<T>> columns, HashMap<Key, Func<T, Option<string>>> printed) {
-        Func<System.Collections.Generic.IEnumerable<T>, IOrderedEnumerable<T>> OrderBy<TOrder>(Func<T, TOrder> key, Comparison<TOrder> compare) {
-            System.Collections.Generic.Comparer<TOrder> comparer = System.Collections.Generic.Comparer<TOrder>.Create(compare);
-            return rows => rows is IOrderedEnumerable<T> sorted ? sorted.CreateOrderedEnumerable(key, comparer, descending: false) : rows.OrderBy(key, comparer);
-        }
-
-        Seq<Func<System.Collections.Generic.IEnumerable<T>, IOrderedEnumerable<T>>> orders = Sorts.Choose(entry => {
-            bool reversed = entry.Direction is ListSortDirection.Descending;
-            return columns.Find(entry.Column)
-                .Bind(column => column.Order.Map(order => OrderBy(identity, (left, right) => reversed ? order(right, left) : order(left, right)))
-                    || printed.Find(column.Key).Map(read => OrderBy(read, Compare)));
-
-            int Compare(Option<string> left, Option<string> right)
-                => (from first in left
-                    from second in right
-                    select context.Format.Culture.CompareInfo.Compare(reversed ? second : first, reversed ? first : second, CompareOptions.NumericOrdering))
-                    .IfNone(() => right.IsSome.CompareTo(left.IsSome));
-        }).Strict();
-        return orders.IsEmpty ? identity : rows => toSeq(orders.Tail.Fold(orders[0](rows), static (held, order) => order(held)));
     }
 
     // --- [CELLS]
 
-    private View Content(Context context, Column<T> column, T row, Key key)
+    private View Content(BuildContext context, Column<T> column, T row, Key key)
         => (column.Cell.Map(cell => cell(row))
             || column.Field.Map(field => Form.Control(field, Held(context, row, key)))
             || column.Text.Map<View>(text => {
                 string value = text(row);
-                View written = new Text(Find.Marked(value, context.Format.Culture)) { MaxLines = 1 };
+                View written = new Text(Collection.Asked.Marked(value, context.Format.Culture)) { MaxLines = 1 };
                 return column.Renamed.Map(renamed => TextField.Inline(written, new Bound<string>(column.Key, column.Name, Some(value), edit => renamed(row, edit)) {
                     Settable = true,
                     Format = context.Format,
@@ -262,8 +250,8 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
             })).IfNone(static () => new Layers());
 
     private static Layers Framed((Column<T> Column, ColumnLayout Layout) held, View content, Option<AccessRole> role,
-        int rowIndex, int colIndex, Option<View> handle = default)
-        => new([new Flex(PhysicalAxis.Horizontal, content) { Align = new UnitPoint(held.Column.Align, Fraction.Half) }, .. handle.ToSeq()]) {
+        int rowIndex, int colIndex, Option<View> beside = default)
+        => new([new Flex(PhysicalAxis.Horizontal, content) { Align = new UnitPoint(held.Column.Align, Fraction.Half) }, .. beside.ToSeq()]) {
             Key = held.Column.Key,
             Align = UnitPoint.Trailing,
             Style = StyleRole.Cell,
@@ -275,19 +263,19 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
             },
         };
 
-    private Snapshot<T> Held(Context context, T row, Key key)
+    private Snapshot<T> Held(BuildContext context, T row, Key key)
         => Keyed.Held(Seq(row), context.Format, Edited.Filter(_ => Editable(key)).Map<Func<Edit<T>, IO<Unit>>>(edited => edit => edited(key, edit)));
 
     // --- [HEADER]
 
-    private Layers Head(Context context, (Column<T> Column, ColumnLayout Layout) held, int colIndex)
+    private Layers Head(BuildContext context, (Column<T> Column, ColumnLayout Layout) held, int colIndex)
         => Framed(held, Rank(held.Column.Key).Match(
             Some: entry => new Flex(PhysicalAxis.Horizontal, Seq(held.Column.Header, new Layers { Style = new(StyleRole.Sorter) { States = Direction(entry.Direction) } })
                 + (Sorts.Count > 1
                     ? Seq(CommandAppearance.Badge((entry.Index + 1).ToString(context.Format.Culture))) : [])),
             None: () => held.Column.Header), AccessRole.GridCell, rowIndex: 0, colIndex, Resizing(context, held.Column));
 
-    private Option<View> Resizing(Context context, Column<T> column)
+    private Option<View> Resizing(BuildContext context, Column<T> column)
         => from sized in Sized.Filter(static sized => sized.Settable)
            let rest = column.Width.Definite(context.Theme)
            from width in Widths.Find(column.Key) || rest
@@ -295,25 +283,26 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
            let most = column.Width.Limits.Clamped(float.Max(width, context.Width), context.Theme)
            where least < most
            from range in (context.RightToLeft ? AxisRange.Validated(most, least) : AxisRange.Validated(least, most)).ToOption()
-           let plane = new PlotPlane.Track(PhysicalAxis.Horizontal, new Axis.Linear(range))
-           select (Form.Resizer(sized, column.Key, column.Name, width, rest, plane) with {
-               Face = static (_, _) => new Layers(new Layers { Style = StyleRole.Grip }) {
+           let plane = new PlotPlane.Track(PhysicalAxis.Horizontal, range)
+           select (View)new ResizeHandle(sized, column.Key, width, plane) {
+               Name = Readout.Words.Write(context.Format.Culture, "Item.Resize", ("item", column.Name)),
+               Rest = rest,
+               Face = new Layers(new Layers { Style = StyleRole.Grip }) {
                    Style = ElementStyle.Styled(StyleRole.Handle, ViewStyle.Unpainted with { States = [(StyleState.Changed, ViewStyle.Unpainted)] }),
                }.Grown(),
-           }).Drawn(plane) with {
-               Key = Slots.Handle.Under(column.Key),
+               Key = View.Handle.Under(column.Key),
                BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Icons = 1f }), Sizing.Fill),
            };
 
     private Flex Menu(CultureInfo culture) {
         return new Flex(PhysicalAxis.Vertical, Columns.Map(column => (View)new Flex(PhysicalAxis.Horizontal,
-            Layout.Map(layout => (View)new Toggle(Flag(layout, column, static placed => !placed.Hidden,
+            Collection.ColumnLayouts.Map(layout => (View)new Toggle(Flag(layout, column, static placed => !placed.Hidden,
                 static (placed, shown) => placed with { Hidden = !shown })) {
                 Key = new Key.Named(nameof(ColumnLayout.Hidden)).Under(column.Key),
                 Content = [column.Header],
             }).IfNone(column.Header).Cons(
-                Sort.Filter(_ => column.Order.IsSome || column.Text.IsSome || column.Field.IsSome).Map<View>(sort => Form.Pressable([], sort.Settable
-                    ? Some<Part>(new Part.Press(_ => sort.Edited(new Edit<Seq<(Key Column, ListSortDirection Direction)>>(
+                Collection.Sort.Filter(_ => column.Sortable).Map<View>(sort => Buttons.Pressable([], sort.Settable
+                    ? Some<Interaction>(new Interaction.Press(_ => sort.Edited(new Edit<Seq<(Key Column, ListSortDirection Direction)>>(
                         EditPhase.Commit, current => Cycled(current, column.Key)) { Value = Sorts })))
                     : None, Accessible.Derived with {
                         Label = Readout.Words.Write(culture, "Table.Sort", ("column", column.Name), ("direction", Rank(column.Key).Map(static rank => rank.Direction switch {
@@ -321,9 +310,9 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
                             ListSortDirection.Descending => "descending",
                         }).IfNone("none"))),
                     }, Rank(column.Key).Map(static rank => Direction(rank.Direction)).IfNone([]), StyleRole.Sorter) with {
-                    Key = new Key.Named(nameof(Sort)).Under(column.Key),
+                    Key = new Key.Named(nameof(Collection.Sort)).Under(column.Key),
                 }).ToSeq()
-                + Layout.Map(layout => (View)new Toggle(Flag(layout, column, static placed => placed.Pinned, static (placed, pinned) => placed with { Pinned = pinned }) with {
+                + Collection.ColumnLayouts.Map(layout => (View)new Toggle(Flag(layout, column, static placed => placed.Pinned, static (placed, pinned) => placed with { Pinned = pinned }) with {
                     Name = Readout.Words.Write(culture, "Table.Pin", ("column", column.Name)),
                 }) {
                     Key = new Key.Named(nameof(StyleRole.Pin)).Under(column.Key),
@@ -340,13 +329,13 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
 
     // --- [ARRANGEMENT]
 
-    private Bound<Selection> Sorting(Context context, Seq<(Column<T> Column, ColumnLayout Layout)> shown, HashSet<Key> sortable) {
+    private Bound<Selection> Sorting(BuildContext context, Seq<(Column<T> Column, ColumnLayout Layout)> shown, HashSet<Key> sortable) {
         Seq<(Key Column, ListSortDirection Direction)> sorts = Sorts;
         Selection selected = new Selection.Many(sorts.Map(static entry => entry.Column)) { Anchor = sorts.Head.Map(static entry => entry.Column) };
-        return new(new Key.Path(shown.Map(static held => held.Column.Key)), context.Format.Culture.TextInfo.Listed(shown.Map(static held => held.Column.Name)),
-            Some(selected), edit => Sort.Filter(_ => edit.Phase == EditPhase.Commit).Map(sort => IO.lift(edit.Change(selected))
+        return new(new Key.Path(shown.Map(static held => held.Column.Key)), context.Format.Listed(shown.Map(static held => held.Column.Name)),
+            Some(selected), edit => Collection.Sort.Filter(_ => edit.Phase == EditPhase.Commit).Map(sort => IO.lift(edit.Change(selected))
                 .Bind(next => next.Lead.ForAll(sortable.Contains) ? sort.Write(EditPhase.Commit, Ranked(sorts, next, sortable)) : unitIO)).IfNone(unitIO)) {
-            Settable = Sort.Exists(static sort => sort.Settable),
+            Settable = Collection.Sort.Exists(static sort => sort.Settable),
         };
     }
 

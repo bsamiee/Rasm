@@ -122,18 +122,20 @@ auto axis_samples(std::uint32_t size) -> std::vector<Axis_sample> {
                 const auto start = std::size_t{width} * top;
                 const auto rows = end - top;
                 const auto count = std::size_t{width} * rows;
-                return rhino_depth_band{
+                return rhino_depth_request{
                     .area = {.x = 0, .y = static_cast<int>(top), .width = static_cast<int>(width), .height = static_cast<int>(rows)},
                     .comparison = rhino_depth_comparison_nearer,
                     .facing = rhino_depth_facing_both,
                     .depths = std::span{depths}.subspan(start, count).data(),
                     .ids = std::span{ids}.subspan(start, count).data(),
                     .count = count,
-                    .cancellation = {}
+                    .cancellation = {},
+                    .workers = 1U,
+                    .bands_per_worker = 1U
                 };
             }) | std::ranges::to<std::vector>();
             bool rendered = true;
-            const auto render_band = [&ready](const rhino_depth_band& band) { return rhino_depth_scene_sample(&ready, &band) == rhino_status_done; };
+            const auto render_band = [&ready](const rhino_depth_request& band) { return rhino_depth_scene_sample(&ready, &band) == rhino_status_done; };
             verify(state, measure(state, [&] { return rendered = std::ranges::all_of(slices, render_band) && rendered; }), "rhino_depth_scene_sample refused a band of the scene");
             const auto columns = axis_samples(width);
             const auto rows = axis_samples(height);

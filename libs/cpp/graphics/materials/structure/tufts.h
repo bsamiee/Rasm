@@ -440,6 +440,7 @@ struct Tuft_canopy {
     float layers MEANING("Strands over a point there");
     float clumping MEANING("Variance of that number over its mean squared, below 0 for tufts laid evenly side by side");
     float rounding;
+    float splay MEANING("Width its strands gain toward the tip, below 0 where they run to a point");
     float uneven;
     float2 lay MEANING("Cosine and sine of the climb of what shows");
     float2 hidden MEANING("Variance of the slopes of ridges and valleys finer than a pixel, across and along the rows");
@@ -448,8 +449,9 @@ struct Tuft_canopy {
         const float3 tall = metal::max(1.0F + uneven * metal::sqrt(3.0F) * float3(-1.0F, 0.0F, 1.0F), 0.05F);
         const float3 drop = metal::saturate(1.0F - level / tall);
         const float straight = 1.0F - rounding;
-        const float3 reached = safe_div(2.0F * drop, straight + metal::sqrt(straight * straight + 4.0F * rounding * drop));
-        return layers * metal::dot(float3(1.0F / 6.0F, 2.0F / 3.0F, 1.0F / 6.0F), metal::saturate(reached));
+        const float3 reached = metal::saturate(safe_div(2.0F * drop, straight + metal::sqrt(straight * straight + 4.0F * rounding * drop)));
+        const float3 passed = reached * (1.0F + splay * (1.0F - reached * reached / 3.0F)) / (1.0F + 2.0F / 3.0F * splay);
+        return layers * metal::dot(float3(1.0F / 6.0F, 2.0F / 3.0F, 1.0F / 6.0F), passed);
     }
 
     auto covered(const float crossed) const -> float {
@@ -540,7 +542,8 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
     const float broad = strand_width * (1.0F + 2.0F / 3.0F * splay * cut);
     const float turned = turn > 0.0F ? metal::sin(2.0F * turn) / (2.0F * turn) : 1.0F;
     const float2 course = growth.looped * reach * pitch.y * metal::sqrt(0.5F * metal::max(float2(1.0F - turned, 1.0F + turned), 0.0F));
-    const float2 extent = spread * pitch * shortened + (metal::abs(growth.lean) + 0.9F * disorder) * stand.value + strand_width + course + 2.0F * cut * swing(pitch);
+    const float2 rooted = (1.0F - gathering) * metal::min(spread, 1.0F) * pitch * (1.0F - shortened);
+    const float2 extent = spread * pitch * shortened + rooted + (metal::abs(growth.lean) + 0.9F * disorder) * stand.value + strand_width + course + 2.0F * cut * swing(pitch);
     const float2 share = extent / pitch;
     const float2 even = metal::min(share, 1.0F);
     const float random = 1.0F - metal::exp(-share.x * share.y);
@@ -555,6 +558,7 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
     const float depth = safe_div(growth.looped * float(strands > 1U) * yarn.thickness * yarn.thickness, spread.x * pitch.x * stand.value);
     const float rounding = metal::mix(droop, 1.0F, growth.looped);
     const float clear = metal::exp(-layers);
+    const float overlapping = 1.0F + cut * metal::length(growth.lean) * stand.value / metal::min(pitch.x, pitch.y);
     const float evenly = 4.1F * (1.0F - mixing) / metal::max(many * share.x * share.y, 1.0F);
     const float leaning = free * slant * metal::sqrt(0.5F * (loose.x + loose.y)) / (1.0F + slant * slant);
     const float crimped = safe_div(crimp * yarn.thickness * metal::rsqrt(many), stand.value);
@@ -566,8 +570,9 @@ inline auto material_tufts::canopy(const float2 point, const metal::float2x2 foo
         .ground = ground,
         .stand = stand + 0.5F * cut * swing(pitch),
         .layers = layers,
-        .clumping = metal::max(0.45F * (1.0F - 1.0F / many) - evenly, -0.9F / metal::max(layers, 1.0F)),
+        .clumping = metal::max(0.45F * (1.0F - 1.0F / many) / overlapping - evenly, -0.9F / metal::max(layers, 1.0F)),
         .rounding = rounding,
+        .splay = splay * cut,
         .uneven = metal::length(float3(metal::length(float2(height_spread, unevenness)), uniform * depth, metal::length(float2(1.2F * leaning, 0.43F * crimped)))),
         .lay = safe_normalize(float2(metal::mix(carried, halfway, growth.looped), stand.value * (1.0F - rounding + 2.0F * rounding * middle))),
         .hidden = valleys * steepness * steepness * (1.0F - seen * seen) / 3.0F

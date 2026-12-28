@@ -1,4 +1,6 @@
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -8,7 +10,6 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
-using SuperLinq;
 
 namespace Rasm.RhinoCommon.Render.Materials;
 
@@ -20,7 +21,7 @@ public readonly record struct SurfaceTarget(Guid Object, ComponentIndex Face) {
     public static SurfaceTarget Whole(Guid owner) => new(owner, ComponentIndex.Unset);
 
     public static bool IsFace(ComponentIndex component)
-        => component.ComponentIndexType is ComponentIndexType.BrepFace or ComponentIndexType.MeshFace or ComponentIndexType.SubdFace
+        => component.ComponentIndexType is ComponentIndexType.BrepFace or ComponentIndexType.SubdFace
             or ComponentIndexType.ExtrusionWallSurface or ComponentIndexType.ExtrusionCapSurface;
 
     public static bool Accepts(RhinoObject found)
@@ -33,11 +34,9 @@ public readonly record struct SurfaceTarget(Guid Object, ComponentIndex Face) {
         => new ObjectTarget.Selected(IncludeSubObjects: true, UseFastSelection: true).In(doc)
             .Map(static owners => owners.Filter(Accepts).Bind(static owner => Conversions.Rows(owner.GetSelectedSubObjects()) switch {
                 [] when ObjectSelection.Of(owner).On => Seq(Whole(owner.Id)),
-                var parts => parts.Filter(IsFace).Map(part => new SurfaceTarget(owner.Id, part)),
+                var parts => parts.Filter(static part => IsFace(part) || part.ComponentIndexType is ComponentIndexType.MeshFace)
+                    .Map(part => IsFace(part) ? new SurfaceTarget(owner.Id, part) : Whole(owner.Id)),
             }).Distinct().Strict()).OnMainThread;
-
-    internal static Seq<ComponentIndex> Overriding(RhinoObject owner, Guid material)
-        => Conversions.Rows(owner.SubobjectMaterialComponents).Filter(part => IsFace(part) && owner.GetRenderMaterial(part)?.Id == material).Strict();
 
     // --- [READS]
 
@@ -79,125 +78,204 @@ public readonly record struct SurfaceTarget(Guid Object, ComponentIndex Face) {
     }
 }
 
-public sealed record ReachedSurface(RhinoObject Object, Seq<ComponentIndex> Faces) {
-    public Option<(InstanceObject Instance, Transform Motion)> Within { get; init; }
+public sealed record ReachedSurface(PlacedObject Placed, Seq<ComponentIndex> Faces) {
+    public IO<GeometryBase> Shape
+        => Placed.Object.Geometry.DuplicateFaces(Faces).Bind(part => Scopes.Transfer(() => part.Duplicate(), copy =>
+                (Placed.Placement.IsIdentity ? IO.pure(copy) : Step.Transformed<GeometryBase>(Placed.Placement).Run(copy))
+                    .Map(moved => Calls.Disposed(Seq(copy).Filter(held => !ReferenceEquals(held, moved))).Return(moved))))
+            .Bracket().OnMainThread;
 }
 
 public closed record MaterialTarget {
     public sealed record Surfaces(params Seq<SurfaceTarget> Rows) : MaterialTarget {
         public RenderMaterial.AssignToSubFaceChoices Faces { get; init; } = RenderMaterial.AssignToSubFaceChoices.Keep;
         public RenderMaterial.AssignToBlockChoices Blocks { get; init; } = RenderMaterial.AssignToBlockChoices.Never;
-
-        internal IO<Seq<RhinoObject>> Owners(RhinoDoc doc)
-            => Rows.Map(static row => row.Object).Distinct().Strict().MapM(id => Calls.Of(() => doc.Objects.FindId(id)));
-
-        internal IO<Unit> Applied(Seq<ObjRef> references, RenderMaterial material) {
-            bool asks = Faces is RenderMaterial.AssignToSubFaceChoices.Ask || Blocks is RenderMaterial.AssignToBlockChoices.Ask;
-            (Seq<ObjRef> whole, Seq<ObjRef> parts) = references.Partition(row => Faces is RenderMaterial.AssignToSubFaceChoices.Keep || !row.GeometryComponentIndex.IsSet);
-            return when(!whole.IsEmpty, Calls.Accepted(() => material.AssignTo(whole, Faces, Blocks, asks))).As()
-                >> when(!parts.IsEmpty, Calls.Accepted(() => material.AssignTo(parts, RenderMaterial.AssignToSubFaceChoices.Keep, Blocks, asks))).As();
-        }
-
-        internal Seq<ReachedSurface> Worn(RhinoObject owner) {
-            Seq<ComponentIndex> faces = Rows.Filter(row => row.Object == owner.Id).Map(static row => row.Face).Distinct().Strict();
-            return (owner, faces.ForAll(static face => face.IsSet), Blocks) switch {
-                (_, true, _) => [new ReachedSurface(owner, faces)],
-                (InstanceObject instance, _, RenderMaterial.AssignToBlockChoices.Never) => Following(instance),
-                (InstanceObject instance, _, _) => toSeq(SuperEnumerable.TraverseDepthFirst<RhinoObject>(instance, static row => row switch {
-                    InstanceObject nested => Conversions.Rows(nested.InstanceDefinition.GetObjects()),
-                    _ => Seq<RhinoObject>(),
-                }).DistinctBy(static row => row.Id)).Filter(static row => row is not InstanceObject).Map(static row => new ReachedSurface(row, [])).Strict(),
-                _ => [new ReachedSurface(owner, [])],
-            };
-        }
     }
+
+    public sealed record Pieces(params Seq<Seq<Guid>> Paths) : MaterialTarget;
 
     public sealed record ByLayer(params Seq<ComponentRef<Layer>> Rows) : MaterialTarget;
 
     public sealed record Ground : MaterialTarget;
 
-    public sealed record Uses(Guid Material) : MaterialTarget {
-        internal IO<Seq<MaterialTarget>> Assigned(RhinoDoc doc)
-            => from owners in ObjectTarget.All.Every(SurfaceTarget.Shapes | ObjectType.InstanceReference).In(doc)
-               from grounded in RenderSettingsSource.Read(doc, settings => use(() => settings.GroundPlane).Map(ground => ground.MaterialInstanceId == Material).Bracket())
-               let surfaces = owners.Bind(owner => Conversions.Present(
-                       owner.Attributes.MaterialSource is ObjectMaterialSource.MaterialFromObject && owner.GetRenderMaterial(ComponentIndex.Unset)?.Id == Material,
-                       SurfaceTarget.Whole(owner.Id)).ToSeq() + SurfaceTarget.Overriding(owner, Material).Map(part => new SurfaceTarget(owner.Id, part))).Strict()
-               let layers = Conversions.Rows(doc.Layers).Filter(layer => !layer.IsDeleted && layer.RenderMaterial?.Id == Material)
-                   .Map(static layer => new ComponentRef<Layer>(layer.Id)).Strict()
-               select Conversions.Present<MaterialTarget>(!surfaces.IsEmpty, new Surfaces(surfaces)).ToSeq()
-                   + Conversions.Present<MaterialTarget>(!layers.IsEmpty, new ByLayer(layers)).ToSeq()
-                   + Conversions.Present<MaterialTarget>(grounded, new Ground()).ToSeq();
+    public sealed record Uses(Guid Material) : MaterialTarget;
+
+    private static readonly ObjectTarget s_placeable = ObjectTarget.All.InSpace(ActiveSpace.None, SurfaceTarget.Shapes | ObjectType.InstanceReference);
+
+    public static IO<MaterialTarget> Named(RhinoDoc doc, string name)
+        => new ObjectTarget.Where(s_placeable, item => string.Equals(item.Attributes.Name, name, StringComparison.OrdinalIgnoreCase)).In(doc)
+            .Bind(found => IO.lift(Fault.Unless(!found.IsEmpty, RhinoReason.Missing, name)
+                .Map<MaterialTarget>(_ => new Surfaces(found.Map(static item => SurfaceTarget.Whole(item.Id)).Strict()))));
+
+    // --- [CHANGE]
+
+    private sealed record Change {
+        public Seq<RhinoObject> Objects { get; init; }
+        public HashMap<Guid, Seq<ComponentIndex>> Faces { get; init; }
+        public bool ClearsFaces { get; init; }
+        public Seq<PlacedObject> Placed { get; init; }
+        public FrozenSet<int> Layers { get; init; } = [];
+        public FrozenSet<int> Materials { get; init; } = [];
+        public bool Grounded { get; init; }
+
+        internal bool IsEmpty => Objects.IsEmpty && Faces.IsEmpty && Placed.IsEmpty && Layers.Count is 0 && Materials.Count is 0 && !Grounded;
+
+        internal bool Stands => Layers.Count is 0 && Materials.Count is 0 && Objects.ForAll(static item => !item.IsInstanceDefinitionGeometry);
+
+        internal Func<PlacedObject, Option<ReachedSurface>> Reader() {
+            FrozenSet<Guid> owners = Objects.Map(static item => item.Id).ToFrozenSet();
+            Func<RhinoObject, (bool Named, ObjectMaterialSource Source, int Layer, int Row)> read = memoUnsafe((RhinoObject item) =>
+                (owners.Contains(item.Id), item.Attributes.MaterialSource, item.Attributes.LayerIndex, item.Attributes.MaterialIndex));
+            Func<RhinoObject, (Seq<ComponentIndex> Chosen, Seq<ComponentIndex> Kept)> faces = memoUnsafe((RhinoObject item) => {
+                Seq<ComponentIndex> own = Conversions.Rows(item.SubobjectMaterialComponents).Filter(SurfaceTarget.IsFace).Strict();
+                Seq<ComponentIndex> chosen = Faces.Find(item.Id).IfNone(() => Materials.Count is 0 ? [] : own.Filter(part => Materials.Contains(item.GetMaterial(part).Index)).Strict());
+                return (chosen, ClearsFaces && owners.Contains(item.Id) ? [] : own.Filter(part => !chosen.Exists(taken => taken == part)).Strict());
+            });
+            return placed => {
+                (bool named, ObjectMaterialSource source, int layer, int row) = placed.Object.Cons(placed.Within.Map<RhinoObject>(static outer => outer).Rev()).Map(read)
+                    .Find(static held => held.Named || held.Source is not ObjectMaterialSource.MaterialFromParent).IfNone(() => read(placed.Owner));
+                bool worn = named || (source is ObjectMaterialSource.MaterialFromObject ? Materials.Contains(row) : Layers.Contains(layer));
+                return (worn, faces(placed.Object)) switch {
+                    (true, (_, [])) => Some(new ReachedSurface(placed, [])),
+                    (true, (_, var kept)) => Parted(placed, Every(placed.Object.Geometry).Filter(part => !kept.Exists(held => held == part)).Strict()),
+                    (false, (var chosen, _)) => Parted(placed, chosen),
+                };
+            };
+
+            static Option<ReachedSurface> Parted(PlacedObject placed, Seq<ComponentIndex> parts) => Conversions.Present(!parts.IsEmpty, new ReachedSurface(placed, parts));
+
+            static Seq<ComponentIndex> Every(GeometryBase shape) => shape switch {
+                Brep brep => toSeq(brep.Faces).Map(static face => face.ComponentIndex()),
+                SubD subd => toSeq(subd.Faces).Map(static face => face.ComponentIndex()),
+                _ => [],
+            };
+        }
     }
 
-    private static Seq<ReachedSurface> Following(InstanceObject instance) {
-        instance.Explode(explodeNestedInstances: true, out RhinoObject[] pieces, out ObjectAttributes[] attributes, out Transform[] motions);
-        return toSeq(Enumerable.Range(0, pieces.Length)).Filter(index => attributes[index].MaterialSource is ObjectMaterialSource.MaterialFromParent)
-            .Map(index => new ReachedSurface(pieces[index], []) { Within = Some((instance, motions[index])) }).Strict();
-    }
+    private IO<Change> Changed(RhinoDoc doc)
+        => this switch {
+            Surfaces { Rows: var rows } surfaces => Owners(doc).Map(owners => {
+                Seq<RhinoObject> open = owners.Filter(Takes).Strict();
+                FrozenSet<Guid> whole = rows.Filter(static row => !SurfaceTarget.IsFace(row.Face)).Map(static row => row.Object).ToFrozenSet();
+                return new Change {
+                    Objects = toSeq(open.Filter(item => whole.Contains(item.Id)).Bind(item => surfaces.Blocks is RenderMaterial.AssignToBlockChoices.Always ? Painted(item) : Seq(item))
+                        .DistinctBy(static item => item.Id)).Strict(),
+                    Faces = toHashMap(open.Filter(static item => !item.IsInstanceDefinitionGeometry).Map(item => (item.Id,
+                        rows.Filter(row => row.Object == item.Id && SurfaceTarget.IsFace(row.Face)).Map(static row => row.Face).Distinct().Strict())).Filter(static row => !row.Item2.IsEmpty)),
+                    ClearsFaces = surfaces.Faces is RenderMaterial.AssignToSubFaceChoices.Remove,
+                };
+            }),
+            Pieces { Paths: var paths } => new ObjectTarget.At(paths).Placed(doc).Map(static found => new Change {
+                Placed = found.Filter(static piece => (piece.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None && !piece.Owner.IsReference).Strict(),
+            }),
+            ByLayer { Rows: var rows } => rows.MapM(row => Layers.Table.Find(doc, row)).Map(static layers => new Change { Layers = layers.Map(static layer => layer.Index).ToFrozenSet() }),
+            Ground => IO.pure(new Change { Grounded = true }),
+            Uses { Material: var material } => from rows in IO.lift(() => toSeq(doc.Materials)
+                                                   .Filter(row => !row.IsDeleted && !row.IsReference && row.RenderMaterialInstanceId == material).Map(static row => row.Index).ToFrozenSet())
+                                               from grounded in RenderSettingsSource.Read(doc, settings => use(() => settings.GroundPlane).Map(ground => ground.MaterialInstanceId == material).Bracket())
+                                               select new Change {
+                                                   Materials = rows, Grounded = grounded,
+                                                   Layers = Conversions.Rows(doc.Layers).Filter(layer => !layer.IsDeleted && rows.Contains(layer.RenderMaterialIndex)).Map(static layer => layer.Index).ToFrozenSet(),
+                                               },
+        };
+
+    private IO<Seq<RhinoObject>> Owners(RhinoDoc doc)
+        => this is Surfaces { Rows: var rows } ? rows.Map(static row => row.Object).Distinct().Strict().MapM(id => Calls.Of(() => doc.Objects.FindId(id))) : IO.pure(Seq<RhinoObject>());
+
+    private static bool Takes(RhinoObject item) => !item.IsReference && item.GetMaterial(frontMaterial: true) is not { IsReference: true };
+
+    private static Seq<RhinoObject> Painted(RhinoObject item) => item switch {
+        InstanceObject { InstanceDefinition: { ObjectCount: > 0, UpdateType: not InstanceDefinitionUpdateType.Linked } definition } => Conversions.Rows(definition.GetObjects()).Filter(Takes).Bind(Painted),
+        InstanceObject { InstanceDefinition: null or { ObjectCount: 0 } } => [],
+        _ => Seq(item),
+    };
 
     // --- [REACH]
 
     public IO<Seq<ReachedSurface>> Reached(RhinoDoc doc)
-        => (this switch {
-            Surfaces surfaces => surfaces.Owners(doc).Map(owners => owners.Bind(surfaces.Worn).Strict()),
-            ByLayer { Rows: var layers } => new ObjectTarget.On(layers).In(doc).Map(static owners => owners
-                .Filter(static owner => owner.Attributes.MaterialSource is ObjectMaterialSource.MaterialFromLayer && (owner.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None)
-                .Map(static owner => new ReachedSurface(owner, [])).Strict()),
-            Ground => IO.pure(Seq<ReachedSurface>()),
-            Uses { Material: var material } => ObjectTarget.All.Every(SurfaceTarget.Shapes | ObjectType.InstanceReference).In(doc).Map(owners => owners
-                .Bind(owner => (owner.GetRenderMaterial(ComponentIndex.Unset)?.Id == material, owner, SurfaceTarget.Overriding(owner, material)) switch {
-                    (true, InstanceObject instance, _) => Following(instance),
-                    (true, _, _) => [new ReachedSurface(owner, [])],
-                    (false, _, []) => Seq<ReachedSurface>(),
-                    (false, _, var faces) => [new ReachedSurface(owner, faces)],
-                }).Strict()),
-        }).OnMainThread;
+        => (from change in Changed(doc)
+            from owners in Owners(doc)
+            from standing in change.Stands ? IO.pure(owners) : s_placeable.In(doc)
+            from pieces in Instances.Placed(standing)
+            select change.Placed.Map(static piece => new ReachedSurface(piece, []))
+                + pieces.Filter(static piece => (piece.Object.ObjectType & SurfaceTarget.Shapes) is not ObjectType.None).Choose(change.Reader()).Strict()).OnMainThread;
 
     public IO<int> Select(RhinoDoc doc)
         => (from reached in Reached(doc)
-            let whole = toHashSet(reached.Filter(static row => row.Faces.IsEmpty).Map(static row => row.Within.Map<RhinoObject>(static held => held.Instance).IfNone(row.Object))
-                .Filter(static owner => !owner.IsInstanceDefinitionGeometry && Selectable(owner)).Map(static owner => owner.Id))
-            let faces = reached.Filter(static row => !row.Object.IsInstanceDefinitionGeometry && Selectable(row.Object)).Bind(static row => row.Faces
-                .Filter(face => row.Object.IsSubObjectSelectable(face, ignoreSelectionState: true)).Map(face => (row.Object.Id, face, ObjectSelection.Selected))).Strict()
+            let open = reached.Filter(static row => row.Placed.Owner.IsSelectable(
+                ignoreSelectionState: true, ignoreGripsState: false, ignoreLayerLocking: false, ignoreLayerVisibility: false)).Strict()
+            let whole = open.Filter(static row => row.Faces.IsEmpty || !row.Placed.Within.IsEmpty).Map(static row => row.Placed.Owner.Id).Distinct().Strict()
+            let faces = open.Filter(static row => row.Placed.Within.IsEmpty).Bind(static row => row.Faces
+                .Filter(face => row.Placed.Object.IsSubObjectSelectable(face, ignoreSelectionState: true)).Map(face => (row.Placed.Object.Id, face, ObjectSelection.Selected))).Strict()
             from selected in unless(whole.IsEmpty && faces.IsEmpty, Commits.Drawn(doc, new Redraw.AllViews(),
-                Selection.Of(toSeq(whole).Map(static id => (id, ObjectSelection.Persistent)).Strict(), faces, []).Select(doc, SelectionChange.Replaced))).As()
+                Selection.Of(whole.Map(static id => (id, ObjectSelection.Persistent)).Strict(), faces, []).Select(doc, SelectionChange.Replaced))).As()
             select whole.Count + faces.Count).OnMainThread;
 
-    private static bool Selectable(RhinoObject owner)
-        => owner.IsSelectable(ignoreSelectionState: true, ignoreGripsState: false, ignoreLayerLocking: false, ignoreLayerVisibility: false);
+    // --- [PLACEMENT]
+
+    internal IO<HashMap<Guid, TexturePlacement>> Laid(RhinoDoc doc, MaterialPlacement placement, Option<UnitsNet.Length> repeat, int channel)
+        => placement.Shape is TextureMappingType.None ? IO.pure(HashMap<Guid, TexturePlacement>())
+            : from owners in Owners(doc)
+              from stands in IO.lift(Fault.Unless(!owners.IsEmpty && owners.ForAll(static item => item is not InstanceObject && !item.IsInstanceDefinitionGeometry),
+                  RhinoReason.Unsupported, (GetType(), placement.Shape)))
+              from laid in placement.Laid(doc, repeat, channel, owners.Map(static item => (item.Geometry, Transform.Identity)).Strict())
+              select toHashMap(owners.Map(static item => item.Id).Zip(laid));
 
     // --- [ASSIGNMENT]
 
     public IO<RenderMaterial> Assign(RhinoDoc doc, MaterialAppearance appearance, Option<MaterialPlacement> placement = default, Option<string> name = default)
-        => (from placed in placement.Match(
-                Some: place => Placed(doc, appearance, place),
-                None: () => IO.pure((Appearance: appearance, Mapped: unitIO)))
-            from material in Contents.Pending(placed.Appearance.Create(doc, name))
-            from assigned in Commits.Commit(doc, material.Name, Contents.Attach(doc, material) >> Wear(doc, material) >> placed.Mapped)
+        => (from change in Changed(doc)
+            from takes in IO.lift(Fault.Unless(!change.IsEmpty, RhinoReason.Missing, this))
+            from owners in Owners(doc)
+            let placed = placement.Map(place => (Place: place, Channel: place.ChannelOn(owners)))
+            from laid in placed.Traverse(row => Laid(doc, row.Place, appearance.Repeat, row.Channel)).As().Map(static found => found.IfNone(HashMap<Guid, TexturePlacement>()))
+            from material in Contents.Pending(placed.Map(row => row.Place.Applied(appearance, row.Channel)).IfNone(appearance).Create(doc, name))
+            from assigned in Commits.Commit(doc, material.Name, Contents.Attach(doc, material) >> Worn(doc, change, material)
+                >> toSeq(laid.AsIterable()).IterM(row => Calls.Of(() => doc.Objects.FindId(row.Key)).Bind(row.Value.Assign)))
             select material).Bracket().OnMainThread;
 
-    private IO<Unit> Wear(RhinoDoc doc, RenderMaterial material)
-        => this switch {
-            Surfaces { Rows.IsEmpty: true } or ByLayer { Rows.IsEmpty: true } => IO.fail<Unit>(Fault.Of(RhinoReason.Missing, nameof(SurfaceTarget))),
-            Surfaces surfaces => surfaces.Rows.Distinct().Strict().MapM(row => use(() => row.Reference(doc))).Bind(rows => surfaces.Applied(rows, material)).Bracket(),
+    private IO<Unit> Worn(RhinoDoc doc, Change change, RenderMaterial material) {
+        return this switch {
+            Surfaces surfaces => Assigned(change, surfaces),
+            Pieces => Instances.Edit(doc, change.Placed, _ => [AttributeSteps.Material(doc, material.Id)]),
             ByLayer { Rows: var layers } => layers.IterM(row => Layers.Table.Put(doc, row, [
                 Step.Set<Layer, RenderMaterial>(static layer => layer.RenderMaterial, static (layer, value) => layer.RenderMaterial = value, material)]).Map(unit)),
-            Ground => RenderSettingsSource.Edit(doc, RenderSettingsSource.Part(static settings => settings.GroundPlane,
-                Step.Set<GroundPlane, Guid>(static ground => ground.MaterialInstanceId, static (ground, id) => ground.MaterialInstanceId = id, material.Id))),
-            Uses uses => uses.Assigned(doc).Bind(targets => targets.IsEmpty
-                ? IO.fail<Unit>(Fault.Of(RhinoReason.Missing, uses.Material))
-                : targets.IterM(target => target.Wear(doc, material))),
+            Ground => Grounded(),
+            Uses => toSeq(change.Materials).IterM(index => Simulated(doc.Materials[index]).Bind(row => Calls.Accepted(() => doc.Materials.Modify(row, index, quiet: true))).Bracket())
+                >> when(change.Grounded, Grounded()).As(),
         };
 
-    private IO<(MaterialAppearance Appearance, IO<Unit> Mapped)> Placed(RhinoDoc doc, MaterialAppearance appearance, MaterialPlacement placement)
-        => this switch {
-            Surfaces surfaces =>
-                from owners in surfaces.Owners(doc)
-                let channel = placement.ChannelOn(owners)
-                from mapping in placement.Mapping(appearance.Repeat, doc.ModelUnits, channel)
-                select (Appearance: placement.Applied(appearance, channel), Mapped: mapping.Traverse(held => owners.Map(static owner => owner.Id).Strict()
-                    .IterM(id => Calls.Of(() => doc.Objects.FindId(id)).Bind(held.Assign))).As().Map(unit)),
-            ByLayer or Ground or Uses => IO.fail<(MaterialAppearance Appearance, IO<Unit> Mapped)>(Fault.Of(RhinoReason.Unsupported, (GetType(), placement.Shape))),
-        };
+        IO<Unit> Grounded() => RenderSettingsSource.Edit(doc, RenderSettingsSource.Part(static settings => settings.GroundPlane,
+            Step.Set<GroundPlane, Guid>(static ground => ground.MaterialInstanceId, static (ground, id) => ground.MaterialInstanceId = id, material.Id)));
+
+        IO<Unit> Assigned(Change taken, Surfaces surfaces) {
+            bool asks = surfaces.Faces is RenderMaterial.AssignToSubFaceChoices.Ask || surfaces.Blocks is RenderMaterial.AssignToBlockChoices.Ask;
+            (Seq<RhinoObject> parted, Seq<RhinoObject> plain) = taken.Objects.Partition(static item => item.IsInstanceDefinitionGeometry && item.HasSubobjectMaterials);
+            return Referred(plain.Map(static item => new ObjRef(item)), surfaces.Faces, surfaces.Blocks is RenderMaterial.AssignToBlockChoices.Ask ? surfaces.Blocks : RenderMaterial.AssignToBlockChoices.Never, asks)
+                >> parted.IterM(item => Repainted(item, keeps: !taken.ClearsFaces).Bracket())
+                >> Referred(toSeq(taken.Faces.AsIterable()).Bind(row => row.Value.Map(face => new ObjRef(doc, row.Key, face))),
+                    RenderMaterial.AssignToSubFaceChoices.Keep, RenderMaterial.AssignToBlockChoices.Never, asks: false);
+        }
+
+        IO<Unit> Referred(Seq<ObjRef> references, RenderMaterial.AssignToSubFaceChoices faces, RenderMaterial.AssignToBlockChoices blocks, bool asks)
+            => Scopes.Acquired(IO.lift(references.Strict)).Bind(rows => unless(rows.IsEmpty, Calls.Accepted(() => material.AssignTo(rows, faces, blocks, asks))).As()).Bracket();
+
+        IO<Unit> Repainted(RhinoObject piece, bool keeps)
+            => from row in Simulated(keeps ? doc.Materials[piece.Attributes.MaterialIndex] : null)
+               from index in IO.lift(() => Conversions.Required(Conversions.Present(doc.Materials.Add(row)), subject: piece.Id))
+               from held in use(Calls.Of(piece.Attributes.Duplicate))
+               from written in Calls.Accepted(() => {
+                   (held.MaterialSource, held.MaterialIndex) = (ObjectMaterialSource.MaterialFromObject, index);
+                   return doc.Objects.ModifyAttributes(piece, held, quiet: true);
+               })
+               select written;
+
+        IO<Material> Simulated(Material? row)
+            => use(() => row is null ? new Material() : new Material(row)).Bind(held => IO.lift(() => {
+                Material simulation = held;
+                material.SimulateMaterial(ref simulation, RenderTexture.TextureGeneration.Allow);
+                simulation.RenderMaterialInstanceId = material.Id;
+                return simulation;
+            }));
+    }
 }

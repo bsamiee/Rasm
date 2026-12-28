@@ -13,6 +13,8 @@
 #include <vector>
 
 #include "captures.hpp"
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "drawings.h"
 #include "pipelines.h"
 #include "rhino/arguments.hpp"
@@ -78,8 +80,9 @@ struct Drawing : std::variant<Bitmap, Path> {
     using variant::variant;
 
     auto bitmap() const& [[clang::lifetimebound]] -> std::optional<const Bitmap&> {
-        return visit(
-            values::Overloaded{[](const Bitmap& image) static -> std::optional<const Bitmap&> { return image; }, [](const Path&) static -> std::optional<const Bitmap&> { return std::nullopt; }});
+        return visit(data::outcomes::Overloaded{
+            [](const Bitmap& image) static -> std::optional<const Bitmap&> { return image; }, [](const Path&) static -> std::optional<const Bitmap&> { return std::nullopt; }
+        });
     }
 };
 
@@ -111,7 +114,7 @@ struct Displays {
 
 // --- [LOOKUPS]
 
-inline auto viewport_of(unsigned int serial) -> std::optional<CRhinoViewport&> { return values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(serial)); }
+inline auto viewport_of(unsigned int serial) -> std::optional<CRhinoViewport&> { return data::outcomes::borrowed(CRhinoViewport::FromRuntimeSerialNumber(serial)); }
 
 inline auto pipeline_of(const CRhinoViewport& viewport) -> std::expected<std::reference_wrapper<CRhinoDisplayPipeline>, values::Rhino_error> {
     return values::present(viewport.DisplayPipeline(), values::Rhino_error::missing);
@@ -134,6 +137,8 @@ auto draw_framed(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_
 auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino_pipeline_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
 
 auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
+
+auto reset_pipelines(std::optional<const CRhinoDoc&> spared = std::nullopt) -> void;
 
 auto apply_settings(Displays& displays, const rhino_viewport_settings& settings) -> std::expected<rhino_handle, values::Rhino_error>;
 

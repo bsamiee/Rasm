@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
-#include <limits>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -111,7 +110,7 @@ auto planned(const imaging_layers& stack, const scheduling_request& request) -> 
         auto supplied = std::views::iota(std::uint32_t{imaging_layers_role_laid}, role)
                         | std::views::transform([&](std::uint32_t laid) { return plan.supplied(laid, plane(scheduling_format_any, 0U, 0U)); })
                         | std::ranges::to<std::vector>();
-        supplied.push_back(plan.supplied(imaging_layers_role_ground, plane(scheduling_format_any, request.width, request.height)));
+        supplied.push_back(plan.supplied(imaging_layers_role_ground));
         std::vector<Layer_parameters> records(supplied.back() == Resource::none ? 0UZ : 1UZ, ground_layer);
         std::ranges::for_each(records, [&](Layer_parameters& ground) { ground.picture.handle = supplied.size(); });
         records.append_range(layers);
@@ -123,7 +122,7 @@ auto planned(const imaging_layers& stack, const scheduling_request& request) -> 
             role += chain.pictures;
         });
         const scheduling_target target{
-            .resource = std::to_underlying(plan.result(imaging_layers_role_picture, plane(scheduling_format_any, request.width, request.height))),
+            .resource = std::to_underlying(plan.result(imaging_layers_role_picture, plan.picture(scheduling_format_any))),
             .access = stack.onto != 0U ? scheduling_access_updated : scheduling_access_written
         };
         const scheduling_draw draw{.vertex = "imaging_layer_corners", .targets = &target, .target_count = 1U, .primitive = scheduling_primitive_triangle_strip};

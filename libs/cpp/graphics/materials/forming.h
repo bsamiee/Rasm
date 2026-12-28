@@ -238,6 +238,7 @@ template <typename Stage, bool Loses = false, auto... Part>
             }
         };
         material_is_varied ? formed_following(Stage_controls<Stage>{record, following, index}, state[index], form) : void(state[index] = form(record));
+        Loses ? void() : bury(ground, held.surroundings.loose, state[index]);
         material_has_losses ? past().settle(stock, ground, held.stock, state[index]) : void();
     };
     const bool skips = material_has_losses ? past().skipped() : false;

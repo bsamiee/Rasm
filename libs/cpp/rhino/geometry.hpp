@@ -18,6 +18,7 @@
 #include "arguments.hpp"
 #include "boundary.hpp"
 #include "buffers.h"
+#include "data/outcomes/traversal.hpp"
 #include "enumerations.hpp"
 #include "errors.hpp"
 #include "geometry.h"
@@ -36,7 +37,7 @@ static_assert(Same_layout<rhino_plane, ON_Plane> && offsetof(rhino_plane, xaxis)
               && offsetof(rhino_plane, zaxis) == offsetof(ON_Plane, zaxis) && offsetof(rhino_plane, equation) == offsetof(ON_Plane, plane_equation));
 static_assert(Same_layout<rhino_xform, ON_Xform> && offsetof(rhino_xform, xform) == offsetof(ON_Xform, m_xform));
 static_assert(Same_layout<rhino_circle, ON_Circle> && offsetof(rhino_circle, radius) == offsetof(ON_Circle, radius));
-static_assert(Same_layout<rhino_arc, ON_Arc> && offsetof(rhino_arc, angle) == sizeof(ON_Circle));
+static_assert(Same_layout<rhino_arc, ON_Arc> && offsetof(rhino_arc, angle_radians) == sizeof(ON_Circle));
 static_assert(Same_layout<rhino_sphere, ON_Sphere> && offsetof(rhino_sphere, radius) == offsetof(ON_Sphere, radius));
 static_assert(Same_layout<rhino_cylinder, ON_Cylinder> && offsetof(rhino_cylinder, height1) == offsetof(ON_Cylinder, height)
               && offsetof(rhino_cylinder, height2) == offsetof(ON_Cylinder, height) + sizeof(double));
@@ -46,15 +47,19 @@ class Cancellation {
 public:
     explicit Cancellation(rhino_cancellation asked) noexcept
         : asked_{asked} {
-        std::ranges::for_each(terminator(), [this](ON_Terminator& asking) {
-            asking.SetTerminationQueryCallbackFunction([](ON__UINT_PTR context) static noexcept { return std::bit_cast<const Cancellation*>(context)->poll(); }, std::bit_cast<ON__UINT_PTR>(this));
-        });
+        terminator_.SetTerminationQueryCallbackFunction([](ON__UINT_PTR context) static noexcept { return std::bit_cast<const Cancellation*>(context)->poll(); }, std::bit_cast<ON__UINT_PTR>(this));
     }
 
     Cancellation(Cancellation&&) = delete("ON_Terminator holds this address as its callback context");
     auto operator=(Cancellation&&) -> Cancellation& = delete("ON_Terminator holds this address as its callback context");
 
-    auto terminator() [[clang::lifetimebound]] -> std::optional<ON_Terminator&> { return asked_.requested == nullptr ? std::nullopt : std::optional<ON_Terminator&>{terminator_}; }
+    template <std::invocable<ON_Terminator*> Call>
+    auto run(Call call) -> std::invoke_result_t<Call&, ON_Terminator*> {
+        const auto active = [this] { return require(!requested(), Rhino_error::declined); };
+        return active().and_then([&] { return std::invoke(call, asked_.requested == nullptr ? nullptr : &terminator_); }).and_then([&](auto&&... made) {
+            return active().transform([&] { return (std::forward<decltype(made)>(made), ...); });
+        });
+    }
 
     auto requested() noexcept -> bool {
         const bool stopped = ON_Terminator::TerminationRequestedExpert(&terminator_, 0U);
@@ -147,7 +152,7 @@ inline auto circle_of(const rhino_plane& plane, double radius) -> std::expected<
 inline auto circle_of(const rhino_circle& circle) -> std::expected<ON_Circle, Rhino_error> { return circle_of(circle.plane, circle.radius); }
 
 inline auto arc_of(const rhino_arc& arc) -> std::expected<ON_Arc, Rhino_error> {
-    return circle_of(arc.plane, arc.radius).and_then([angle = std::bit_cast<ON_Interval>(arc.angle)](const ON_Circle& circle) {
+    return circle_of(arc.plane, arc.radius).and_then([angle = std::bit_cast<ON_Interval>(arc.angle_radians)](const ON_Circle& circle) {
         return filled(ON_Arc{}, Rhino_error::invalid, [&](ON_Arc& decoded) { return decoded.Create(circle, angle); });
     });
 }
@@ -217,6 +222,11 @@ auto as(const void* _Nullable lent [[clang::lifetimebound]]) -> std::expected<st
     return present(static_cast<const ON_Object*>(lent), Rhino_error::invalid).and_then([](const ON_Object& object) { return as<Derived>(object); });
 }
 
+template <std::derived_from<ON_Object> Derived>
+auto as(const ON_Object* _Nullable lent [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Derived>, Rhino_error> {
+    return present(lent, Rhino_error::invalid).and_then([](const ON_Object& object) static { return as<Derived>(object); });
+}
+
 template <std::derived_from<ON_Geometry> Geometry>
 auto adopt(std::unique_ptr<Geometry> geometry, Rhino_error refusal = Rhino_error::declined) -> std::expected<std::unique_ptr<ON_Geometry>, Rhino_error> {
     return geometry == nullptr ? std::unexpected{refusal} : std::expected<std::unique_ptr<ON_Geometry>, Rhino_error>{std::move(geometry)};
@@ -237,28 +247,29 @@ auto modify(std::unique_ptr<Geometry> geometry, Modify modification) -> std::exp
 }
 
 inline auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<std::reference_wrapper<const ON_Light>>, Rhino_error> {
-    return traverse(geometry, [](const ON_Geometry* element) static { return as<ON_Light>(element); });
+    return data::outcomes::traverse(geometry, [](const ON_Geometry* element) static { return as<ON_Light>(element); });
 }
 
-template <One_of<rhino_rows, rhino_owned_rows> Receiver, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
-auto deliver_owned(const Receiver& receiver, std::ranges::contiguous_range auto&& rows, std::span<std::unique_ptr<Geometry>, Extent> copies) -> std::expected<void, Rhino_error> {
-    const std::span metadata{rows};
-    return require(metadata.size() == copies.size(), Rhino_error::mismatched).and_then([&] {
-        return Overloaded{
-            [&](const rhino_rows& plain) {
-                deliver(plain, metadata);
-                std::ranges::for_each(copies, [](std::unique_ptr<Geometry>& copy) static { static_cast<void>(copy.release()); });
-                return std::expected<void, Rhino_error>{};
-            },
-            [&](const rhino_owned_rows& owned) {
-                constexpr auto take = [](const void* _Nonnull batch, std::size_t index) static noexcept -> void* _Nullable {
-                    const auto& slots = *static_cast<const std::span<std::unique_ptr<Geometry>, Extent>* _Nonnull>(batch);
-                    return index < slots.size() ? std::unique_ptr<ON_Geometry>{std::move(slots[index])}.release() : nullptr;
-                };
-                return outcome_of(owned.receive(owned.context, static_cast<const void*>(metadata.data()), metadata.size(), &copies, take));
-            }
-        }(receiver);
-    });
+template <typename Row, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
+auto hand_over(const rhino_rows& receiver, std::span<const Row> rows, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
+    std::vector<ON_Geometry*> slots;
+    slots.reserve(made.size());
+    std::ranges::for_each(made, [&slots](std::unique_ptr<Geometry>& held) { slots.push_back(held.release()); });
+    const auto sent = send(receiver, rows, std::span{slots});
+    std::ranges::for_each(slots, std::default_delete<ON_Geometry>{});
+    return sent;
+}
+
+template <std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
+auto deliver(const rhino_rows& receiver, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
+    return hand_over(receiver, std::span<const std::byte>{}, made);
+}
+
+template <typename Rows, std::derived_from<ON_Geometry> Geometry, std::size_t Extent>
+    requires std::ranges::contiguous_range<const Rows>
+auto deliver(const rhino_rows& receiver, const Rows& rows, std::span<std::unique_ptr<Geometry>, Extent> made) -> std::expected<void, Rhino_error> {
+    const std::span<const std::ranges::range_value_t<const Rows>> held{rows};
+    return require(held.size() == made.size(), Rhino_error::mismatched).and_then([&] { return hand_over(receiver, held, made); });
 }
 
 // --- [ARCHIVES]

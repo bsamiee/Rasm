@@ -85,7 +85,7 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
         Func<LabelPlace, Option<PlacedReadout>> Positioned() {
             Seq<TextRun> words = runs.Map(static row => row.Written).Strict();
             TextLayout letters = fonts.Layout(words, face, format.Culture, width: lineWidth.IfNone(float.PositiveInfinity));
-            SKRect box = ContentBounds(letters);
+            SKRect box = letters.Bounds;
             SKMatrix oriented = SKMatrix.CreateRotation(radians).PostConcat(SKMatrix.CreateTranslation((float)anchor.X, (float)anchor.Y));
             object key = (fonts, words, face, format.Culture, lineWidth);
             Seq<SKColor> colors = runs.Map(row => appearance.LetterColor(row.Run.Accent.Value(scope) > 0d)).Strict();
@@ -100,8 +100,6 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
             };
         }
     }
-
-    public static SKRect ContentBounds(TextLayout text) => SKRect.Union(SKRect.Create(text.Size), text.InkBounds);
 
     private static SKPoint Alignment(TextLayout text, SKRect box, LabelPlace place)
         => new(place.Horizontal switch {
@@ -126,8 +124,7 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
         };
         return (WrittenRuns(format, scope).Map(row => {
             TextFace inherited = row.Run is ReadoutRun.Text ? TextFace.Empty : TextFace.Tabular;
-            return (row.Run, new TextRun(style.Uppercase.IfNone(noneValue: false) ? row.Text.ToUpper(format.Culture) : row.Text,
-                inherited with { Weight = row.Run.Weight.Map(WidgetStyle.FaceWeight), Size = Points(row.Run.Size) }));
+            return (row.Run, new TextRun(row.Text, face.Combine(inherited with { Weight = row.Run.Weight.Map(WidgetStyle.FaceWeight), Size = Points(row.Run.Size) })));
         }), face);
 
         Option<float> Points(Option<Scalar> value) => value.Map(points => (float)points.Value(scope)).Filter(static points => points is > 0f and < float.PositiveInfinity);

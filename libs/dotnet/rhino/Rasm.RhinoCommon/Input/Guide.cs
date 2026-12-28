@@ -53,18 +53,6 @@ public sealed record Guide {
     public Option<bool> SnapsToCurves { get; init; }
     public Option<bool> RedrawsOnExit { get; init; }
 
-    private Seq<(bool On, rhino_guide_flags Getter, rhino_drag_flags Drag)> Switches
-        => [
-            .. s_permits.Map(row => (Permits.HasFlag(row.Permit), rhino_guide_flags.none, row.Drag)),
-            (ProjectsSnaps, rhino_guide_flags.projects_snaps, rhino_drag_flags.projects_snaps),
-            (DrawsShadedMeshes, rhino_guide_flags.shaded_meshes, rhino_drag_flags.shaded_meshes),
-            (TimesOutAtOnce, rhino_guide_flags.immediate_timeout, rhino_drag_flags.none),
-            (Constraint.Exists(static held => held is GuideConstraint.OnConstructionPlane { ThroughBase: true }), rhino_guide_flags.through_base, rhino_drag_flags.through_base),
-            (Constraint.Exists(static held => held is GuideConstraint.OnGeometry { PicksOffGeometry: true }), rhino_guide_flags.off_object, rhino_drag_flags.off_object),
-            (DrawBounds.IsSome, rhino_guide_flags.none, rhino_drag_flags.draw_bounds),
-            (CurveMarks is not CurveSnapMarks.None, rhino_guide_flags.none, rhino_drag_flags.curve_marks),
-        ];
-
     // --- [GETTERS]
 
     internal Option<Plane> Frame(GetPoint getter, Option<RhinoViewport> viewport, Point3d at)
@@ -101,40 +89,43 @@ public sealed record Guide {
     private unsafe Fin<Unit> Point(GetPoint getter, Option<GuideConstraint> native)
         => Native.Sent(Conversions.Unset(Preview), preview => {
             Option<GeometryBase> geometry = native.Bind(static held => held is GuideConstraint.OnGeometry shape ? Some(shape.Geometry) : None);
-            rhino_constraint constraint = native.Map(static held => held.Lowered(static _ => 0U)).IfNone(default(rhino_constraint));
-            rhino_object_component start = BaseReference;
-            rhino_object excluded = ExcludedObject;
-            BoundingBox bounds = DrawBounds.IfNone(BoundingBox.Empty);
-            return Guided(getter, new rhino_getter_guide {
+            rhino_guide guide = (this with { Constraint = native }).Lowered(static _ => 0U);
+            return Configured(getter, new rhino_getter_settings {
+                guide = &guide,
                 geometry = (void*)geometry.Map(Interop.NativeGeometryConstPointer).IfNone(0),
-                constraint = native.IsSome ? &constraint : null,
-                base_object = BaseObject.IsSome ? &start : null,
-                excluded = Excluded.IsSome ? &excluded : null,
-                draw_bounds = DrawBounds.IsSome ? &bounds : null,
                 preview = preview,
-                flags = Switches.Filter(static row => row.On).Fold(rhino_guide_flags.none, static (flags, row) => flags | row.Getter),
-                kind = rhino_getter_kind.point,
+                flags = TimesOutAtOnce ? rhino_getter_flags.immediate_timeout : rhino_getter_flags.none,
             }, geometry.ToSeq());
         });
 
-    internal static unsafe Fin<Unit> Guided(GetBaseClass getter, rhino_getter_guide guide, params Seq<GeometryBase> held) {
+    internal static unsafe Fin<Unit> Configured(GetBaseClass getter, rhino_getter_settings settings, params Seq<GeometryBase> held) {
         Fin<Unit> set = Native.Available
-            ? HostNative.rhino_getter_guide_set((void*)Prompt.Pointer(getter), &guide).ToFin(getter.GetType(), unit)
+            ? HostNative.rhino_getter_configure((void*)Prompt.Pointer(getter), &settings).ToFin(getter.GetType(), unit)
             : Fault.Of(RhinoReason.Unavailable, getter.GetType());
         GC.KeepAlive(getter);
         GC.KeepAlive(held);
         return set;
     }
 
-    // --- [DRAGS]
+    // --- [LOWERING]
 
-    internal rhino_drag_flags Flags => Switches.Filter(static row => row.On).Fold(rhino_drag_flags.none, static (flags, row) => flags | row.Drag);
+    internal rhino_guide Lowered(Func<GeometryBase, uint> register)
+        => new() {
+            constraint = Constraint.Map(held => held.Lowered(register)).IfNone(default(rhino_constraint)),
+            draw_bounds = DrawBounds.IfNone(default(BoundingBox)),
+            base_object = BaseObject.Map(static held => SnapReference.Of(held).Lowered).IfNone(default(rhino_object_component)),
+            excluded = Excluded.Map(static held => SnapReference.Of(held).Lowered.@object).IfNone(default(rhino_object)),
+            elevator = (int)Elevator,
+            flags = (Constraint.Exists(static held => held is GuideConstraint.OnConstructionPlane { ThroughBase: true }) ? rhino_guide_flags.through_base : rhino_guide_flags.none)
+                | (Constraint.Exists(static held => held is GuideConstraint.OnGeometry { PicksOffGeometry: true }) ? rhino_guide_flags.off_object : rhino_guide_flags.none)
+                | (ProjectsSnaps ? rhino_guide_flags.projects_snaps : rhino_guide_flags.none)
+                | (DrawBounds.IsSome ? rhino_guide_flags.draw_bounds : rhino_guide_flags.none)
+                | (DrawsShadedMeshes ? rhino_guide_flags.shaded_meshes : rhino_guide_flags.none),
+        };
 
-    internal rhino_object_component BaseReference => BaseObject.Map(static held => SnapReference.Of(held).Lowered).IfNone(default(rhino_object_component));
-
-    internal rhino_object ExcludedObject => Excluded.Map(static held => SnapReference.Of(held).Lowered.@object).IfNone(default(rhino_object));
-
-    internal rhino_constraint LowerConstraint(Func<GeometryBase, uint> register) => Constraint.Map(held => held.Lowered(register)).IfNone(new rhino_constraint { kind = rhino_constraint_kind.none });
+    internal rhino_drag_flags DragFlags
+        => s_permits.Filter(row => Permits.HasFlag(row.Permit))
+            .Fold(CurveMarks is CurveSnapMarks.None ? rhino_drag_flags.none : rhino_drag_flags.curve_marks, static (flags, row) => flags | row.Drag);
 }
 
 public closed record GuideConstraint {

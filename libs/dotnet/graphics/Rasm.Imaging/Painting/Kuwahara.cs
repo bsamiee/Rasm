@@ -1,7 +1,5 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using Rasm.Imaging.Filters;
-using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
 
@@ -38,24 +36,4 @@ public sealed partial class KuwaharaFinish {
                     && (relief is 0f || (pitch > 0f && weave.IsValid(pitch))),
                 ImagingReason.Range, (hold, band, relief, pitch, weave))
             .Map(_ => new KuwaharaFinish(hold, band, relief, pitch, weave));
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Kuwahara {
-    public static Fin<int> SectorWidth(VaryingNumber radius, float eccentricity) {
-        double stretch = 1d + eccentricity;
-        return stretch is > 0d and < double.PositiveInfinity
-            ? Gaussian.Taps(radius.Magnitude * double.Max(stretch, 1d / stretch))
-            : Fault.Of(ImagingReason.Range, eccentricity);
-    }
-
-    public static Fin<Picture> Sectors(
-        Picture input, VaryingNumber radius, double uniformity, float sharpness, float eccentricity, float impasto, Option<KuwaharaFinish> finish = default)
-        => from span in SectorWidth(radius, eccentricity)
-           from valid in Fault.Unless(uniformity is >= 0d and < double.PositiveInfinity && float.IsFinite(sharpness) && impasto is >= 0f and <= 4f,
-               ImagingReason.Range, (uniformity, sharpness, impasto))
-           select span is 1 && impasto is 0f && finish.ForAll(static paper => paper.Relief is 0f)
-               ? input
-               : input.Recolored(new Picture.Filtered(input.Straight, new ImageFilter.KuwaharaSectors(radius, uniformity, sharpness, eccentricity, impasto, finish)));
 }

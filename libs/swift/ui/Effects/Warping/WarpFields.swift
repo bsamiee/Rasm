@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -258,6 +259,13 @@ extension Warp {
             case texture(any MTLTexture)
             case grid([SIMD4<Float>], columns: Int)
 
+            internal var isWhole: Bool {
+                switch self {
+                case .texture: true
+                case .grid(let texels, let columns): columns > 0 && !texels.isEmpty && texels.count % columns == 0
+                }
+            }
+
             public static func == (lhs: Self, rhs: Self) -> Bool {
                 switch (lhs, rhs) {
                 case (.texture(let left), .texture(let right)): left === right
@@ -280,29 +288,8 @@ extension Warp {
 
         private func carried(_ texels: [SIMD4<Float>], columns: Int, in frame: EffectFrame) -> WarpMap {
             let extent = frame.bounds.size.extent
-            let size = SIMD2(Float(columns), Float(texels.count / columns))
-            let widths = extent / size
-            let scale: SIMD2<Float> =
-                switch field.fit {
-                case .stretched: .one
-                case .contained: widths / widths.min()
-                case .covering: widths / widths.max()
-                }
-            let covered: SIMD2<Float> = size * scale
-            let rate: SIMD2<Float> = extent / covered * (-Float(seconds) / (field.span * extent.min()))
-            func offset(_ stored: SIMD4<Float>) -> SIMD4<Float> {
-                let texels: SIMD2<Float> = stored.x * field.across + stored.y * field.down
-                let trusted: Float = field.confident == 0 ? 1 : min(max(stored.z, 0), 1)
-                let moved: SIMD2<Float> = trusted * texels * rate
-                return moved.x.isFinite && moved.y.isFinite ? SIMD4(moved, SIMD2(0, 1)) : SIMD4(0, 0, 0, 1)
-            }
-            let placed = texels.indices.map { index -> SIMD4<Float> in
-                let cell = SIMD2(Float(index % columns), Float(index / columns))
-                let share: SIMD2<Float> = (cell + 0.5) / size - 0.5
-                let from: SIMD2<Float> = share * covered + 0.5 * size
-                let inside = from.min() >= 0 && from.x < size.x && from.y < size.y
-                return inside ? offset(texels[Int(from.y) * columns + Int(from.x)]) : SIMD4(0, 0, 0, 1)
-            }
+            let rate = -Float(seconds) / (field.span * extent.min())
+            let placed = field.laid(texels, columns: columns, over: extent) { way, trust in trust * rate * way }
             return WarpMap(.grid(placed, columns: columns), reading: .offsets, farthest: placed.reduce(.zero) { held, way in simd_max(held, simd_abs(way.lowHalf)) }, in: frame)
         }
 
@@ -311,13 +298,35 @@ extension Warp {
             return switch vectors {
             case _ where seconds == 0 || !seconds.isFinite || field.span == 0: []
             case .texture(let texture): [WarpMap(Warp_motion(map: .init(), seconds: Float(seconds), plane: .init(handle: 0), field: field, farthest: bound), in: texture)]
-            case .grid(let texels, let columns): columns > 0 && !texels.isEmpty && texels.count % columns == 0 ? [carried(texels, columns: columns, in: frame)] : []
+            case .grid(let texels, let columns): vectors.isWhole ? [carried(texels, columns: columns, in: frame)] : []
             }
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension motion_field {
+    internal func laid(_ texels: [SIMD4<Float>], columns: Int, over extent: SIMD2<Float>, _ taken: (_ way: SIMD2<Float>, _ trust: Float) -> SIMD2<Float>) -> [SIMD4<Float>] {
+        let size = SIMD2(Float(columns), Float(texels.count / columns))
+        let widths = extent / size
+        let scale: SIMD2<Float> =
+            switch fit {
+            case .stretched: .one
+            case .contained: widths / widths.min()
+            case .covering: widths / widths.max()
+            }
+        let covered: SIMD2<Float> = size * scale
+        return texels.indices.map { index in
+            let cell = SIMD2(Float(index % columns), Float(index / columns))
+            let from: SIMD2<Float> = ((cell + 0.5) / size - 0.5) * covered + 0.5 * size
+            let stored = from.min() >= 0 && from.x < size.x && from.y < size.y ? texels[Int(from.y) * columns + Int(from.x)] : .zero
+            let moved: SIMD2<Float> = stored.x * across + stored.y * down
+            let way = taken(moved * extent / covered, confident == 0 ? 1 : min(max(stored.z, 0), 1))
+            return SIMD4(way.x.isFinite && way.y.isFinite ? way : .zero, SIMD2(0, 1))
+        }
+    }
+}
 
 extension Warp_pole { fileprivate var stated: [Float] { [center.x, center.y, strength, circulation, exponent, core] } }
 

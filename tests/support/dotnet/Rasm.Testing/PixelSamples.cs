@@ -20,7 +20,7 @@ public static class PixelSamples {
 
     public static Action<Span<float>> Fill(ReadOnlyMemory<Vector4> pixels)
         => block => {
-            ArgumentOutOfRangeException.ThrowIfNotEqual(block.Length, pixels.Length * Channels);
+            ArgumentOutOfRangeException.ThrowIfNotEqual(block.Length, pixels.Length * Channels, nameof(block));
             pixels.Span.CopyTo(MemoryMarshal.Cast<float, Vector4>(block));
         };
 }

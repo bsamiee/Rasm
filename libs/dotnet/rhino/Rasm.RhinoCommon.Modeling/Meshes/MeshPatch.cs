@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -7,7 +8,9 @@ namespace Rasm.RhinoCommon.Modeling.Meshes;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record MeshPatch : IOperation<Seq<Curve>, Shapes<Mesh>> {
-    public sealed record Polygon : MeshPatch;
+    public static MeshPatch Polygon { get; } = new Plain(nameof(Polygon));
+
+    private sealed record Plain(string Name) : MeshPatch { public override string ToString() => Name; }
 
     public sealed record Boundary : MeshPatch { public Option<MeshingParameters> Meshing { get; init; } }
 
@@ -44,7 +47,8 @@ public closed record MeshPatch : IOperation<Seq<Curve>, Shapes<Mesh>> {
     }
 
     public IO<Shapes<Mesh>> Run(Conditions conditions, Seq<Curve> curves) {
-        IO<Shapes<Mesh>> Together(Func<Mesh?> create) => Calls.Of(create).Map(made => new Shapes<Mesh>(made) { Sources = [toSeq(Range(0, curves.Count))] });
+        IO<Shapes<Mesh>> Together(Func<Mesh?> create, [CallerArgumentExpression(nameof(create))] string expression = "")
+            => Calls.Of(create, expression).Map(made => new Shapes<Mesh>(made) { Sources = [toSeq(Range(0, curves.Count))] });
 
         Fin<Seq<Polyline>> Polylines()
             => Calls.Each(curves, (curve, index) => curve.TryGetPolyline(out Polyline outline) && (this is Delaunay || outline.IsClosed)
@@ -54,7 +58,7 @@ public closed record MeshPatch : IOperation<Seq<Curve>, Shapes<Mesh>> {
         static Fin<Seq<Curve>> Closed(Seq<Curve> holes) => Calls.Each(holes, static (hole, index) => hole.IsClosed ? Fin.Succ(hole) : Fault.Of(RhinoReason.Invalid, hole.ObjectType, index));
 
         return Calls.OnGeometry([.. curves], this switch {
-            Polygon => IO.lift(Polylines).Bind(outlines => Shapes<Mesh>.Converted(outlines, Mesh.CreateFromClosedPolyline)),
+            Plain => IO.lift(Polylines).Bind(outlines => Shapes<Mesh>.Converted(outlines, Mesh.CreateFromClosedPolyline)),
             Boundary boundary => conditions.Meshing(boundary.Meshing, meshing =>
                 Shapes<Mesh>.Converted(curves, curve => Mesh.CreateFromPlanarBoundary(curve, meshing, conditions.Tolerances.Absolute))),
             Lines lines => Together(() => Mesh.CreateFromLines([.. curves], lines.MaximumSides, conditions.Tolerances.Absolute)),

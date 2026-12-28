@@ -42,6 +42,7 @@ public sealed class StyleRole {
 
     public static readonly StyleRole Button = new();
     public static readonly StyleRole Field = new();
+    public static readonly StyleRole SearchField = new(Field);
     public static readonly StyleRole Toggle = new();
     public static readonly StyleRole Switch = new();
     public static readonly StyleRole Segment = new();

@@ -26,8 +26,7 @@ public sealed class PictureGraphTests {
     public void ACompositeReportsTheRangeFaultOfItsWarpedChild() {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
         Picture frame = new Picture.Frame();
-        Picture invalid = frame.Through(new CoordinateMap.Displaced(
-            new Turbulence { Noise = NoiseSource.Default, Amount = Vector2.One }, extent, double.NaN));
+        Picture invalid = frame.Through(new Warp(new WarpMap.Drawn(new Turbulence { Noise = NoiseSource.Default, Amount = Vector2.One }, Time: double.NaN)));
         Picture composited = BlendingMode.Add.Composite(frame, invalid, 1f, []);
 
         Expect.FailedReason(TestHost.Renderer.Rendered(composited, extent).RunSafe(), ImagingReason.Range);
@@ -59,9 +58,9 @@ public sealed class PictureGraphTests {
         PixelFrame albedo = PixelFrame.Row([new(0.25f, 0.5f, 0.125f, 1f), new(0.125f, 0f, 1f, 1f)], colors).ThrowIfFail();
         FramePixels supplied = new(color.Extent) {
             Frame = Some(color),
-            Guides = HashMap((GuideRole.Albedo, albedo), (GuideRole.Normal, color)),
+            Guides = HashMap((PlaneRole.Albedo, albedo), (PlaneRole.Normal, color)),
         };
-        Picture pass = new Picture.Guide(GuideRole.Albedo).Exposed(1f);
+        Picture pass = new Picture.Guide(PlaneRole.Albedo).Exposed(1f);
 
         PixelFrame rendered = TestHost.Renderer.Rendered(pass, supplied).Run();
 
@@ -73,10 +72,10 @@ public sealed class PictureGraphTests {
         PixelFrame pixels = PixelFrame.Row([Vector4.One, Vector4.UnitW], new PixelContent.Colors(AlphaConvention.Associated)).ThrowIfFail();
         FramePixels supplied = new(pixels.Extent) {
             Frame = Some(pixels),
-            Guides = HashMap((GuideRole.Normal, pixels)),
+            Guides = HashMap((PlaneRole.Normal, pixels)),
         };
 
-        Expect.FailedReason(TestHost.Renderer.Rendered(new Picture.Guide(GuideRole.Albedo), supplied).RunSafe(), MetalReason.Missing);
+        Expect.FailedReason(TestHost.Renderer.Rendered(new Picture.Guide(PlaneRole.Albedo), supplied).RunSafe(), MetalReason.Missing);
     }
 
     [Fact]

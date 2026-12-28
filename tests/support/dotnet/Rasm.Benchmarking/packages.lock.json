@@ -97,17 +97,6 @@
         "resolved": "11.0.1",
         "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv\u002BFDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
       },
-      "Thinktecture.Runtime.Extensions": {
-        "type": "Direct",
-        "requested": "[11.0.0-beta02, )",
-        "resolved": "11.0.0-beta02",
-        "contentHash": "F7c3yYBqQerQ\u002BdsS4Z2uGFpzBaZBbOGQF9kVaI/nRMwefytN74vdDgome7a2pTd4YsB7lElVkElnwjXUlg2Q9g==",
-        "dependencies": {
-          "Thinktecture.Runtime.Extensions.Analyzers": "11.0.0-beta02",
-          "Thinktecture.Runtime.Extensions.Refactorings": "11.0.0-beta02",
-          "Thinktecture.Runtime.Extensions.SourceGenerator": "11.0.0-beta02"
-        }
-      },
       "Azure.Core": {
         "type": "Transitive",
         "resolved": "1.53.0",
@@ -210,16 +199,6 @@
           "System.IO.Pipelines": "11.0.1",
           "System.Text.Encodings.Web": "11.0.1"
         }
-      },
-      "Thinktecture.Runtime.Extensions.Analyzers": {
-        "type": "Transitive",
-        "resolved": "11.0.0-beta02",
-        "contentHash": "1V4XLO6yBOT8M9KfxMJUo\u002BhsM4NKr21gWtbqbgdPx4wY7brLhAs1aLsCXQQ6k\u002BhHpoVIbTkqbq3B6ANoNraMSA=="
-      },
-      "Thinktecture.Runtime.Extensions.Refactorings": {
-        "type": "Transitive",
-        "resolved": "11.0.0-beta02",
-        "contentHash": "H7tOPLuTPmkP8THymqTT3vZtXFBYQ3EG0i3WpPQh9nFPLDX9OkI6qihiUXV106ceg4nRPa1QytJaz3mh00ChfA=="
       },
       "Azure.Identity": {
         "type": "CentralTransitive",
@@ -358,12 +337,6 @@
         "requested": "[11.0.1, )",
         "resolved": "11.0.1",
         "contentHash": "\u002BgV7Rrx2fQXRfCxeXqMTOaaWOpvRy6E/6iy2tnNiY3bjoptXHEZMP\u002BPP/\u002BxVdBi8uERH31u4nJk0lhKOh75yyA=="
-      },
-      "Thinktecture.Runtime.Extensions.SourceGenerator": {
-        "type": "CentralTransitive",
-        "requested": "[11.0.0-beta02, )",
-        "resolved": "11.0.0-beta02",
-        "contentHash": "b2Q3shtd8W6ke0gHK3ntSSEE2sxDH6XmHJnfWSTyD6XKfdHKhpg74WJJVSjGEVIOgCkrn2qu9qxLHcPEWULnqQ=="
       }
     }
   }

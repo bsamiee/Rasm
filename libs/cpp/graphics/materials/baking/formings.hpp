@@ -15,6 +15,7 @@ struct Stage_inputs {
     std::size_t before{};
     std::size_t second{};
     Material_loss loss{};
+    bool meets{};
     std::vector<std::size_t> named{};
 };
 
@@ -32,9 +33,12 @@ struct Forming_step {
     std::size_t stands{};
     std::size_t moved{};
     std::size_t top{};
+    std::size_t kept{};
     std::size_t base{};
     std::size_t taken{};
     std::size_t worn{};
+    std::size_t first{};
+    std::size_t count{};
 
     auto operator==(const Forming_step&) const -> bool = default;
 
@@ -50,6 +54,7 @@ struct Forming_plan {
     std::size_t depths{};
     std::size_t losses{};
     std::size_t places{};
+    std::size_t rows{};
     std::size_t end{};
 
     auto before(std::size_t node) const -> std::size_t;

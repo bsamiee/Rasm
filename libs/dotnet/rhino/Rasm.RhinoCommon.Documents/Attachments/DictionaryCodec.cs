@@ -2,9 +2,12 @@ using System.Drawing;
 using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
@@ -26,13 +29,19 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
 
     public Option<Func<T, Transform, Fin<T>>> Transformed { get; init; }
 
+    public Seq<Func<ArchivableDictionary, Fin<ArchivableDictionary>>> Upgrades { get; init; }
+
     // --- [DICTIONARIES]
 
     public Fin<ArchivableDictionary> ToDictionary(T value)
         => Encode(value).Bind(encoded => Fault.Unless(!encoded.ContainsKey(Placement), RhinoReason.Taken, (Name, Placement))
             .Map(_ => ignore((encoded.Name, encoded.Version) = (Name, Version)).Return(encoded)));
 
-    public Fin<Envelope<T, ArchivableDictionary>> FromDictionary(ArchivableDictionary stored) => Document.Decode(stored, Decode, stored.Version, maximum: Version, minimum: Version);
+    public Fin<Envelope<T, ArchivableDictionary>> FromDictionary(ArchivableDictionary stored)
+        => Document.Decode(
+            stored,
+            held => Upgrades.Skip(Upgrades.Count + held.Version - Version).FoldM(held, static (current, upgrade) => upgrade(current)).As().Bind(Decode),
+            stored.Version, maximum: Version, minimum: Version - Upgrades.Count);
 
     public Error Refusal(ArchivableDictionary stored) => Fault.Of(RhinoReason.Unreadable, (Name, Stored: stored.Version, Current: Version));
 
@@ -94,26 +103,14 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
     public IO<Seq<Guid>> Edit(RhinoDoc doc, ObjectTarget target, Func<Option<T>, Fin<Option<T>>> change, Option<ObjectModes> modes = default)
         => ObjectEdits.Attributes(doc, target, _ => [Edit<ObjectAttributes>(change)], modes);
 
-    public IO<Seq<(Seq<Guid> Path, Fin<T> Value)>> Read(RhinoDoc doc, ObjectTarget target, bool nested = false)
-        => target.In(doc).Map(found => found.Bind(new Records(this, nested).Of).Strict()).OnMainThread;
-
-    private sealed class Records {
-        private readonly DictionaryCodec<T> _codec;
-        private readonly bool _nested;
-        private readonly Func<InstanceDefinition, Seq<(Seq<Guid> Path, Fin<T> Value)>> _members;
-
-        internal Records(DictionaryCodec<T> codec, bool nested)
-            => (_codec, _nested, _members) = (codec, nested, memoUnsafe((InstanceDefinition definition) => Conversions.Rows(definition.GetObjects()).Bind(Of).Strict()));
-
-        internal Seq<(Seq<Guid> Path, Fin<T> Value)> Of(RhinoObject held) {
-            Seq<(Seq<Guid> Path, Fin<T> Value)> own = _codec.Read(held).Match(
-                Succ: found => found.ToSeq().Map(value => (Path: Seq(held.Id), Value: Fin.Succ(value))),
-                Fail: error => Seq((Path: Seq(held.Id), Value: Fin.Fail<T>(error))));
-            return _nested && held is InstanceObject { InstanceDefinition: { } definition } instance
-                ? own + _members(definition).Map(row => (
-                    Path: held.Id.Cons(row.Path), Value: row.Value.Bind(value => _codec.Followed(value, Transform.Identity, instance.InstanceXform))))
-                : own;
-        }
+    public IO<Seq<(Seq<Guid> Path, Fin<T> Value)>> Read(RhinoDoc doc, ObjectTarget target, bool nested = false) {
+        Func<RhinoObject, Fin<Option<T>>> read = memoUnsafe((RhinoObject held) => Read(held));
+        return target.In(doc)
+            .Bind(found => Instances.Placed(found, _ => nested ? BlockEntry.Keep | BlockEntry.Open : BlockEntry.Keep))
+            .Map(pieces => pieces.Choose(piece => read(piece.Object).Match(
+                Succ: held => held.Map(value => (piece.Path, Value: Followed(value, Transform.Identity, piece.Placement))),
+                Fail: error => Some((piece.Path, Value: Fin.Fail<T>(error))))).Strict())
+            .OnMainThread;
     }
 
     // --- [ARCHIVES]
@@ -125,15 +122,14 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
         => (from chunk in use(
                 IO.lift(() => Fault.Unless(reader.BeginRead3dmChunk(typeCode, out _, out _), RhinoReason.Declined, typeCode)),
                 _ => Calls.Accepted(() => reader.EndRead3dmChunk(suppressPartiallyReadChunkWarning: true)))
-            from dictionary in IO.lift(() => {
-                ArchivableDictionary? stored = reader.ReadDictionary();
-                return Fault.Unless(!reader.ReadErrorOccured, RhinoReason.Unreadable, typeCode).Bind(_ => Conversions.Required(stored, subject: typeCode));
-            })
+            from dictionary in IO.lift(() => AttachedData.Dictionary(reader, typeCode))
             from record in IO.lift(() => FromDictionary(dictionary))
             select record).Bracket();
 }
 
 public sealed record DictionaryOwner(IO<ArchivableDictionary> Read, Func<Func<ArchivableDictionary, Fin<Unit>>, IO<Unit>> Edit) {
+    public Option<HostEvent<Unit>> Changed { get; init; }
+
     public static DictionaryOwner Of<TOwner>(IO<TOwner> acquire, Option<Func<TOwner, IO<Unit>>> commit = default) where TOwner : CommonObject
         => new(
             acquire.Map(static owner => owner.AttachedDictionary),
@@ -149,7 +145,7 @@ public sealed record DictionaryOwner(IO<ArchivableDictionary> Read, Func<Func<Ar
 
 file sealed record Coordinate(UnitsNet.Angle Latitude, UnitsNet.Angle Longitude);
 
-file sealed record CustomUnit(string? Name = null, double MetersPerUnit = 0d);
+file sealed record CustomUnit(string Name, double MetersPerUnit);
 
 file sealed class ColorJson : JsonConverter<Color> {
     private static readonly ColorConverter s_names = new();
@@ -188,11 +184,10 @@ file sealed class GeoCoordinateJson : JsonConverter<GeoCoordinate> {
 file sealed class LengthUnitJson : JsonConverter<LengthUnit> {
     public override LengthUnit Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         => reader.TokenType is JsonTokenType.StartObject
-            ? JsonSerializer.Deserialize<CustomUnit>(ref reader, options) switch {
-                { Name: { } name, MetersPerUnit: var scale } => Try.lift(() => LengthUnit.FromCustomUnitSystem(name, scale)).Run()
-                    .IfFail(static error => throw new JsonException("Invalid custom length unit", error.ToException())),
-                _ => default,
-            }
+            ? JsonSerializer.Deserialize<CustomUnit>(ref reader, options) is { } custom
+                ? Try.lift(() => LengthUnit.FromCustomUnitSystem(custom.Name, custom.MetersPerUnit)).Run()
+                    .IfFail(static error => throw new JsonException("Invalid custom length unit", error.ToException()))
+                : throw new JsonException($"{nameof(LengthUnit)} holds no name and scale")
             : JsonSerializer.Deserialize<UnitSystem>(ref reader, options) switch {
                 UnitSystem.None => default,
                 UnitSystem.Unset => LengthUnit.Unset,
@@ -220,7 +215,16 @@ public static class DictionaryCodec {
                      select target,
             stored => stored.Required<byte[]>(Entry(codec.Kind)).Bind(bytes => codec.Decode(new EncodedBytes(codec.Kind, bytes))));
 
-    public static DictionaryCodec<T> Json<T>(string name, int version) => Of<T>(name, version, Info<T>());
+    public static DictionaryCodec<T> Json<T>(string name, int version, params Seq<Func<JsonNode, Fin<JsonNode>>> upgrades)
+        => Of<T>(name, version, Info<T>()) with { Upgrades = upgrades.Map(step => fun((ArchivableDictionary stored) => Upgraded(name, stored, step))).Strict() };
+
+    private static Fin<ArchivableDictionary> Upgraded(string name, ArchivableDictionary stored, Func<JsonNode, Fin<JsonNode>> step)
+        => from bytes in stored.Required<byte[]>(Entry(CodecKind.Json))
+           from node in Decoded(name, () => JsonNode.Parse(bytes))
+           from next in step(node)
+           let target = new ArchivableDictionary()
+           from written in target.Put(Entry(CodecKind.Json), JsonSerializer.SerializeToUtf8Bytes(next, Options))
+           select target;
 
     private static string Entry(CodecKind kind) => kind.Map(json: nameof(CodecKind.Json), msgPack: nameof(CodecKind.MsgPack), cbor: nameof(CodecKind.Cbor));
 

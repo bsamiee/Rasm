@@ -8,10 +8,10 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record CatenaryShape {
-    public sealed record Through(Point3d Point) : CatenaryShape;
+public closed record Catenary(Vector3d Axis) : IOperation<(Point3d Start, Point3d End), Shapes<Curve>> {
+    public sealed record Through(Vector3d Axis, Point3d Point) : Catenary(Axis);
 
-    public sealed record Length(double Value) : CatenaryShape {
+    public sealed record Length(Vector3d Axis, double Value) : Catenary(Axis) {
         internal double Scale(double chord, double span) {
             double slack = double.Sqrt((Value - chord) / span) * double.Sqrt((Value + chord) / span);
             double ratio = double.Hypot(1d, slack);
@@ -21,12 +21,10 @@ public closed record CatenaryShape {
         }
     }
 
-    public sealed record Parameter(double Value) : CatenaryShape;
+    public sealed record Parameter(Vector3d Axis, double Value) : Catenary(Axis);
 
-    public sealed record Apex(Point3d Point) : CatenaryShape;
-}
+    public sealed record Apex(Vector3d Axis, Point3d Point) : Catenary(Axis);
 
-public sealed record Catenary(Vector3d Axis, CatenaryShape Shape) : IOperation<(Point3d Start, Point3d End), Shapes<Curve>> {
     public bool Smooth { get; init; } = true;
 
     public int Points { get; init; } = 20;
@@ -37,8 +35,8 @@ public sealed record Catenary(Vector3d Axis, CatenaryShape Shape) : IOperation<(
             var span => Fault.Of(RhinoReason.OutOfRange, span),
         })
            let span = Vector3d.CrossProduct(subject.End - subject.Start, Axis).Length / Axis.Length
-           from valid in IO.lift(Fault.Unless(Shape is not CatenaryShape.Length arc
-               || (arc.Value > chord && double.IsFinite(arc.Value) && span is > 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, Shape))
+           from valid in IO.lift(Fault.Unless(this is not Length arc
+               || (arc.Value > chord && double.IsFinite(arc.Value) && span is > 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, this))
            let normalized = Transform.Scale(subject.Start, 1d / chord)
            let restored = Transform.Scale(subject.Start, chord)
            from made in Monad.recur<IO, (int Points, double Prior), (Curve Value, (Point3d Apex, double Parameter, double Length, double Deviation) Out)>(
@@ -48,14 +46,14 @@ public sealed record Catenary(Vector3d Axis, CatenaryShape Shape) : IOperation<(
                    double length;
                    double deviation;
                    Point3d near = normalized * subject.End;
-                   Curve curve = Shape switch {
-                       CatenaryShape.Through through => Curve.CreateCatenaryCurveThroughPoint(subject.Start, near, Axis, normalized * through.Point,
+                   Curve curve = this switch {
+                       Through through => Curve.CreateCatenaryCurveThroughPoint(subject.Start, near, Axis, normalized * through.Point,
                            Smooth, sampled.Points, out apex, out parameter, out length, out deviation),
-                       CatenaryShape.Length arc => Curve.CreateCatenaryCurveFromParameter(subject.Start, near, Axis, arc.Scale(chord, span) / chord,
+                       Length arc => Curve.CreateCatenaryCurveFromParameter(subject.Start, near, Axis, arc.Scale(chord, span) / chord,
                            Smooth, sampled.Points, out apex, out parameter, out length, out deviation),
-                       CatenaryShape.Parameter shape => Curve.CreateCatenaryCurveFromParameter(subject.Start, near, Axis, shape.Value / chord,
+                       Parameter shape => Curve.CreateCatenaryCurveFromParameter(subject.Start, near, Axis, shape.Value / chord,
                            Smooth, sampled.Points, out apex, out parameter, out length, out deviation),
-                       CatenaryShape.Apex top => Curve.CreateCatenaryCurveFromApex(subject.Start, near, Axis, normalized * top.Point,
+                       Apex top => Curve.CreateCatenaryCurveFromApex(subject.Start, near, Axis, normalized * top.Point,
                            Smooth, sampled.Points, out apex, out parameter, out length, out deviation),
                    };
                    return (curve, (Apex: apex, Parameter: parameter, Length: length, Deviation: deviation));

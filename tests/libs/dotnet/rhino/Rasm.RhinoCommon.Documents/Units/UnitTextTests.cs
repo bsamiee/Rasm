@@ -3,6 +3,7 @@ using System.Numerics;
 using CsCheck;
 using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
+using Rhino.UI;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Units;
@@ -36,6 +37,23 @@ public sealed class UnitTextTests {
             await Expect.FailReasonAsync(UnitText.ParseLength(text, LengthUnit.None), RhinoReason.Unreadable);
         });
 
+    [Theory]
+    [InlineData("5'-3 1/2\"", 63.5d)]
+    [InlineData("-5'-3 1/2\"", -63.5d)]
+    [InlineData("5'-0 1/2\"", 60.5d)]
+    [InlineData("12'-0\"", 144d)]
+    [InlineData("7'-11 15/16\"", 95.9375d)]
+    [InlineData("3 1/2\"", 3.5d)]
+    [InlineData("1/16\"", 0.0625d)]
+    public async Task ALengthTypedInFeetAndInchesComesBackAsTheSameText(string text, double inches) {
+        DocumentUnits units = DocumentUnits.Validated(LengthUnit.Feet, ModelGrid.Model, DistanceDisplayMode.FeetInches, 4).ThrowIfFail();
+        UnitsNet.Length length = await RhinoHost.RunAsync(UnitText.ParseLength(text, units.Length));
+
+        Assert.Equal(UnitsNet.Length.FromInches(Quantities.Exact(inches)), length);
+        Assert.Equal(text, units.Format(length));
+        Assert.Equal(text, units.Format(Quantities.As(length, units.Length)));
+    }
+
     [Fact]
     public async Task AnAngleCannotDiscardTrailingText() => await Expect.FailReasonAsync(UnitText.ParseAngle("90° extra"), RhinoReason.Unreadable);
 
@@ -48,6 +66,19 @@ public sealed class UnitTextTests {
             Assert.Equal(BigInteger.One, BigInteger.GreatestCommonDivisor(numerator, denominator));
             Assert.True(numerator.Sign > 0);
         });
+
+    [Theory]
+    [InlineData("1/4\" = 1'-0\"", 48)]
+    [InlineData("1 1/2\"=1'-0\"", 8)]
+    [InlineData("1\" = 5'-4\"", 64)]
+    [InlineData("1 mm = 5 m", 5000)]
+    [InlineData("1:50", 50)]
+    public async Task AScaleWrittenInItsOwnUnitsNeedsNoneFromTheDocument(string text, int model)
+        => Assert.Equal((BigInteger.One, new BigInteger(model)), (await RhinoHost.RunAsync(UnitText.ParseScale(text, LengthUnit.None))).Terms);
+
+    [Fact]
+    public async Task AScaleOfALengthToABareNumberNeedsTheUnitOfTheNumber()
+        => await Expect.FailReasonAsync(UnitText.ParseScale("1 mm : 50", LengthUnit.None), RhinoReason.Unreadable);
 
     [Theory]
     [InlineData("1:0")]

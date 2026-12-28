@@ -36,7 +36,7 @@
         "roll_ground": {
             "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
             "waves": ["sheet", "buffed"],
-            "tool": { "grit": { "grooves": "roll", "abundance": 2.0, "unevenness": 0.0849, "pad": 0.03, "lap": 0.4, "grades": 3 }, "lay": { "repeat": 1.6 }, "share": 1.0 },
+            "tool": { "grit": { "grooves": "roll", "abundance": 2.0, "unevenness": 0.1698, "pad": 0.03, "lap": 0.4, "grades": 3 }, "lay": { "repeat": 1.6 }, "share": 1.0, "bridging": 0.05 },
             "dents": [{ "name": "pits", "share": 0.0006, "size": 0.0011, "least": 0.25, "depth": -0.003, "spread": 0.8, "easing": 1.0 }],
             "roughness": 0.2,
             "mottle": 0.1,
@@ -55,13 +55,20 @@
             "haze": 0.03,
             "haze_spread": 0.38
         },
-        "polish": { "tool": { "grit": { "grooves": "polish_lines", "abundance": 2.0, "unevenness": 0.0566, "pad": 0.08, "lap": 0.0, "grades": 2 }, "share": 1.0, "removal": 3e-6, "bridging": 0.01 }, "roughness": 0.12, "mottle": 0.12, "mottle_size": 0.03, "haze": 0.06, "haze_spread": 0.3 },
+        "polish": { "tool": { "grit": { "grooves": "polish_lines", "abundance": 2.0, "unevenness": 0.1132, "pad": 0.08, "lap": 0.0, "grades": 2 }, "share": 1.0, "removal": 3e-6, "bridging": 0.01 }, "roughness": 0.12, "mottle": 0.12, "mottle_size": 0.03, "haze": 0.06, "haze_spread": 0.3 },
         "handling": { "tool": { "grit": { "grooves": "scuffs_light", "abundance": 2.0, "unevenness": 0.0, "pad": 1.0, "lap": 0.0, "grades": 3 }, "share": 1.0 }, "roughness": 0.2, "mottle": 0.9, "mottle_size": 0.05, "haze": 0.15, "haze_spread": 0.3 },
-        "belt_80": { "tool": { "grit": { "grooves": "belt", "mesh": 80.0, "abundance": 2.0, "unevenness": 0.0566, "pad": 0.09, "lap": 0.4, "stroke": 0.9, "grades": 3 }, "share": 1.0, "removal": 2.5e-5, "bridging": 0.02 }, "roughness": 0.2, "mottle": 0.12, "mottle_size": 0.012, "haze": 0.1, "haze_spread": 0.3 },
-        "belt_120": { "tool": { "grit": { "grooves": "belt", "mesh": 120.0, "abundance": 2.0, "unevenness": 0.0566, "pad": 0.09, "lap": 0.4, "stroke": 1.4, "grades": 3 }, "share": 1.0, "removal": 1.2e-5, "bridging": 0.02 }, "roughness": 0.18, "mottle": 0.12, "mottle_size": 0.012, "haze": 0.1, "haze_spread": 0.3 },
-        "belt_180": { "tool": { "grit": { "grooves": "belt", "mesh": 180.0, "abundance": 2.0, "unevenness": 0.0566, "pad": 0.09, "lap": 0.4, "stroke": 1.4, "grades": 3 }, "share": 1.0, "removal": 2e-6, "bridging": 0.02 }, "roughness": 0.17, "mottle": 0.12, "mottle_size": 0.012, "haze": 0.1, "haze_spread": 0.3 },
-        "belt_240": { "tool": { "grit": { "grooves": "belt", "mesh": 240.0, "abundance": 2.0, "unevenness": 0.0566, "pad": 0.09, "lap": 0.4, "stroke": 1.4, "grades": 3 }, "share": 1.0, "removal": 1e-6, "bridging": 0.02 }, "roughness": 0.16, "mottle": 0.12, "mottle_size": 0.012, "haze": 0.1, "haze_spread": 0.3 },
-        "long_belt": { "tool": { "grit": { "grooves": "hairline", "abundance": 2.5, "unevenness": 0.0566, "pad": 0.12, "lap": 0.4, "grades": 4 }, "share": 1.0, "removal": 1.2e-5, "bridging": 0.05 }, "roughness": 0.16, "mottle": 0.1, "mottle_size": 0.012, "haze": 0.1, "haze_spread": 0.3 },
+        "belt_80": {
+            "tool": { "grit": { "grooves": "belt", "mesh": 80.0, "bite": [0.8, 0.034], "abundance": 2.0, "unevenness": 0.1132, "pad": 0.09, "lap": 0.4, "stroke": 0.9, "grades": 3 }, "share": 1.0, "removal": 2.5e-5, "bridging": 0.02 },
+            "roughness": 0.2,
+            "mottle": 0.12,
+            "mottle_size": 0.012,
+            "haze": 0.1,
+            "haze_spread": 0.3
+        },
+        "belt_120": { "base": "belt_80", "tool": { "grit": { "mesh": 120.0, "stroke": 1.4 }, "removal": 1.2e-5 }, "roughness": 0.18 },
+        "belt_180": { "base": "belt_120", "tool": { "grit": { "mesh": 180.0 }, "removal": 2e-6 }, "roughness": 0.17 },
+        "belt_240": { "base": "belt_120", "tool": { "grit": { "mesh": 240.0 }, "removal": 1e-6 }, "roughness": 0.16 },
+        "long_belt": { "tool": { "grit": { "grooves": "hairline", "abundance": 2.5, "unevenness": 0.1132, "pad": 0.12, "lap": 0.4, "grades": 4 }, "share": 1.0, "removal": 1.2e-5, "bridging": 0.05 }, "roughness": 0.16, "mottle": 0.1, "mottle_size": 0.012, "haze": 0.1, "haze_spread": 0.3 },
         "caustic": { "tool": { "share": 1.0, "removal": 3e-6, "bridging": 0.0 }, "roughness": 0.3, "mottle": 0.1, "mottle_size": 0.01, "haze": 0.2, "haze_spread": 0.3, "etch": 0.5 },
         "ferric": { "tool": { "share": 1.0, "removal": 1.2e-5, "bridging": 0.0 }, "roughness": 0.24, "mottle": 0.08, "mottle_size": 0.01, "haze": 0.12, "haze_spread": 0.3, "etch": 1.0 },
         "sand_skin": {
@@ -77,8 +84,19 @@
         },
         "gas_pores": { "tool": { "share": 1.0 }, "dents": [{ "name": "pores", "base": "gas_pores" }], "roughness": 0.4, "mottle": 0.15, "mottle_size": 0.01, "haze": 0.2, "haze_spread": 0.35, "etch": 0.05 },
         "hot_dipped": { "waves": [{ "amplitude": 1e-5, "wavelength": 0.025, "stretch": 1.0 }], "tool": { "share": 1.0 }, "roughness": 0.2, "mottle_size": 0.02, "etch": 1.0, "seed": 41 },
+        "fish_roe": {
+            "source": "V&A O39085, sword guard, Japan about 1750: joined pebbles 0.6 to 0.7 mm wide, no flat land between and no two alike. Height assumed",
+            "tool": { "share": 1.0 },
+            "dents": [{ "name": "pebbles", "share": 4.0, "size": 0.0007, "least": 0.85, "abundance": 1.0, "depth": -0.28, "spread": 0.25, "easing": 0.6, "ridge": 2e-6 }],
+            "roughness": 0.2,
+            "mottle_size": 0.01,
+            "haze": 0.1,
+            "haze_spread": 0.3,
+            "etch": 0.1,
+            "seed": 42
+        },
         "radial": {
-            "tool": { "grit": { "grooves": "wheel", "abundance": 2.5, "unevenness": 0.113, "pad": 0.006, "lap": 0.4, "grades": 4 }, "lay": { "center": [0.15, 0.15], "spot": 100.0 }, "share": 1.0, "removal": 1e-5, "bridging": 0.02 },
+            "tool": { "grit": { "grooves": "wheel", "abundance": 2.5, "unevenness": 0.226, "pad": 0.006, "lap": 0.4, "grades": 4 }, "lay": { "center": [0.15, 0.15], "spot": 100.0 }, "share": 1.0, "removal": 1e-5, "bridging": 0.02 },
             "roughness": 0.16,
             "mottle": 0.08,
             "mottle_size": 0.03,
@@ -86,7 +104,7 @@
             "haze_spread": 0.3
         },
         "crosshatch": {
-            "tool": { "grit": { "grooves": "cross_first", "abundance": 2.5, "unevenness": 0.0906, "pad": 0.05, "lap": 0.4, "grades": 4 }, "share": 1.0, "removal": 6e-6, "bridging": 0.02 },
+            "tool": { "grit": { "grooves": "cross_first", "abundance": 2.5, "unevenness": 0.1812, "pad": 0.05, "lap": 0.4, "grades": 4 }, "share": 1.0, "removal": 6e-6, "bridging": 0.02 },
             "roughness": 0.17,
             "mottle": 0.2,
             "mottle_size": 0.008,
@@ -95,11 +113,11 @@
             "loss": 0.71,
             "rebound": 0.5
         },
-        "crosshatch_back": { "tool": { "grit": { "grooves": "cross_second", "abundance": 2.5, "unevenness": 0.0906, "pad": 0.05, "lap": 0.4, "grades": 4 }, "share": 1.0, "bridging": 0.02 }, "roughness": 0.17, "mottle": 0.2, "mottle_size": 0.008, "haze": 0.04, "haze_spread": 0.16, "loss": 0.71, "rebound": 0.5 },
-        "hone": { "tool": { "grit": { "grooves": "hone", "abundance": 1.5, "unevenness": 0.0566, "pad": 0.03, "lap": 0.4, "grades": 2 }, "share": 1.0, "removal": 1.5e-5, "bridging": 0.05 }, "roughness": 0.17, "mottle": 0.1, "mottle_size": 0.01, "haze": 0.1, "haze_spread": 0.3 },
-        "plateau_hone": { "tool": { "grit": { "grooves": "stone", "abundance": 2.0, "unevenness": 0.0283, "pad": 0.03, "lap": 0.4, "grades": 2 }, "share": 1.0, "removal": 1.6e-6, "bridging": 0.05 }, "roughness": 0.11, "mottle": 0.1, "mottle_size": 0.01, "haze": 0.05, "haze_spread": 0.3 },
+        "crosshatch_back": { "tool": { "grit": { "grooves": "cross_second", "abundance": 2.5, "unevenness": 0.1812, "pad": 0.05, "lap": 0.4, "grades": 4 }, "share": 1.0, "bridging": 0.02 }, "roughness": 0.17, "mottle": 0.2, "mottle_size": 0.008, "haze": 0.04, "haze_spread": 0.16, "loss": 0.71, "rebound": 0.5 },
+        "hone": { "tool": { "grit": { "grooves": "hone", "abundance": 1.5, "unevenness": 0.1132, "pad": 0.03, "lap": 0.4, "grades": 2 }, "share": 1.0, "removal": 1.5e-5, "bridging": 0.05 }, "roughness": 0.17, "mottle": 0.1, "mottle_size": 0.01, "haze": 0.1, "haze_spread": 0.3 },
+        "plateau_hone": { "tool": { "grit": { "grooves": "stone", "abundance": 2.0, "unevenness": 0.0566, "pad": 0.03, "lap": 0.4, "grades": 2 }, "share": 1.0, "removal": 1.6e-6, "bridging": 0.05 }, "roughness": 0.11, "mottle": 0.1, "mottle_size": 0.01, "haze": 0.05, "haze_spread": 0.3 },
         "rotary_grind": {
-            "tool": { "grit": { "grooves": "grinding_wheel", "abundance": 2.0, "unevenness": 0.0424, "pad": 0.004, "lap": 0.4, "grades": 3 }, "lay": { "sweep": 0.15, "direction": 0.0 }, "share": 1.0, "removal": 1.5e-5, "bridging": 10.0 },
+            "tool": { "grit": { "grooves": "grinding_wheel", "abundance": 2.0, "unevenness": 0.0848, "pad": 0.004, "lap": 0.4, "grades": 3 }, "lay": { "sweep": 0.15, "direction": 0.0 }, "share": 1.0, "removal": 1.5e-5, "bridging": 10.0 },
             "roughness": 0.15,
             "mottle": 0.06,
             "mottle_size": 0.02,
@@ -107,7 +125,7 @@
             "haze_spread": 0.3
         },
         "rotary_grind_back": {
-            "tool": { "grit": { "grooves": { "base": "grinding_wheel", "density": 0.05, "seed": 2 }, "abundance": 2.0, "unevenness": 0.0424, "pad": 0.004, "lap": 0.4, "grades": 3 }, "lay": { "sweep": 0.15, "direction": 3.1415927 }, "share": 1.0, "bridging": 10.0 },
+            "tool": { "grit": { "grooves": { "base": "grinding_wheel", "density": 0.05, "seed": 2 }, "abundance": 2.0, "unevenness": 0.0848, "pad": 0.004, "lap": 0.4, "grades": 3 }, "lay": { "sweep": 0.15, "direction": 3.1415927 }, "share": 1.0, "bridging": 10.0 },
             "roughness": 0.15,
             "mottle": 0.06,
             "mottle_size": 0.02,
@@ -176,7 +194,7 @@
             "haze_spread": 0.3
         },
         "engine_turn": {
-            "tool": { "grit": { "grooves": { "base": "wheel", "length": 0.012 }, "abundance": 2.5, "unevenness": 0.141, "pad": 0.0015, "lap": 0.4, "grades": 4 }, "lay": { "spot": 0.0095, "pitch": 0.0125, "wander": 0.035, "tilt": 0.0004 }, "share": 1.0, "bridging": 0.002 },
+            "tool": { "grit": { "grooves": { "base": "wheel", "length": 0.012 }, "abundance": 2.5, "unevenness": 0.282, "pad": 0.0015, "lap": 0.4, "grades": 4 }, "lay": { "spot": 0.0095, "pitch": 0.0125, "wander": 0.035, "tilt": 0.0004 }, "share": 1.0, "bridging": 0.002 },
             "roughness": 0.15,
             "mottle": 0.08,
             "mottle_size": 0.02,

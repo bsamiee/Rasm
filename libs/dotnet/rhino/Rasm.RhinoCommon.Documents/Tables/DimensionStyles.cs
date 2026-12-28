@@ -226,7 +226,7 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
             oblique: DimensionStyle.ArrowType.Tick, dot: DimensionStyle.ArrowType.Dot);
 
     private static IO<double> Advance(DimensionStyle staged)
-        => Fonts.Metrics(staged.Font).Bind(static metrics => {
+        => Annotations.Metrics(staged.Font).Bind(static metrics => {
             double advance = metrics.LineSpace * metrics.GlyphScale;
             return IO.lift(Fault.Unless(advance is > 0d and < double.PositiveInfinity, RhinoReason.Invalid, advance).Map(_ => advance));
         });

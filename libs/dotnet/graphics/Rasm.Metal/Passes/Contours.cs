@@ -6,6 +6,7 @@ using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
 using Rasm.Traversals;
@@ -26,7 +27,7 @@ internal static class Contours {
             from under in lines.Underlay.Match(Some: target.Read, None: () => target.Scope.Image(ColorKernels.Lit(lines.Under)))
             from sites in Sites(target, target.Source, new imaging_distance_transform { threshold = lines.Threshold, first = 0b0111 })
             from strength in lines.Strength.Traverse(target.Scope.Image).As()
-            from drawn in target.Dispatch(Parameters.Of(bind => lines.Parameters(lines.Width.Parameters(plane => bind(plane)))).Called("imaging_lines"),
+            from drawn in target.Dispatch(KernelRecord.Of(bind => lines.Parameters(lines.Width.Parameters(plane => bind(plane)))).Called(ShaderFunction.ImagingLines),
                 [sites, strength.IfNone(target.Source), line, under])
             select drawn).Bracket();
 
@@ -61,21 +62,20 @@ internal static class Contours {
            from found in passes.FoldM(Option<MPSTemporaryImage>.None, (prior, guides) => Mark(target, toSeq(guides), depth, prior))
            from marks in IO.lift(found.ToFin(Fault.Of(ImagingReason.NoSamples, stroke.Sources.Count)))
            from claims in target.Scratch
-           from claimed in target.Scope.DispatchSlots(Parameters.NoArguments.Called("imaging_outline_claim"), claims, [Some<MPSImage>(marks), state.Map(static previous => (MPSImage)previous.Claims)])
+           from claimed in target.Scope.Dispatch(new KernelRecord(ShaderFunction.ImagingOutlineClaim), claims, [Some<MPSImage>(marks), state.Map(static previous => (MPSImage)previous.Claims)])
            from freed in IO.lift(marks.Free)
            from sites in Sites(target, claims, new imaging_distance_transform { first = 0b0001, second = 0b0010 })
            from light in target.Scope.Image(ColorKernels.Lit(stroke.Color))
            from taper in stroke.Width.Taper.Traverse(near => target.Scope.Image(near.Taper)).As()
            from layer in target.Scope.Chain(target.Extent, sites, (read, write) =>
-               target.Scope.DispatchSlots(
-                   Parameters.Of(bind => stroke.Width.World.Fold(
+               target.Scope.Dispatch(
+                   KernelRecord.Of(bind => stroke.Width.World.Fold(
                        new imaging_outlines {
                            alignment = stroke.Alignment, pixels = stroke.Width.Pixels.Parameters(plane => bind(plane)),
                            near = (float)stroke.Width.Taper.Map(static near => near.Near).IfNone(0d),
                            wobble = stroke.Wobble, breaks = stroke.Breaks, spacing = stroke.Spacing, seed = stroke.Seed,
                        },
-                       static (parameters, world) => parameters with { meters = (float)world.Meters, camera = world.Camera.Parameters() }))
-                       .Called("imaging_outlines"), write,
+                       static (parameters, world) => parameters with { meters = (float)world.Meters, camera = world.Camera.Parameters() })), write,
                    [Some(read), Some<MPSImage>(claims), Some(light), taper, state.Map(static previous => (MPSImage)previous.Layer)]))
            from replaced in IO.lift(() => state.Iter(static previous => { _ = previous.Claims.Free(); _ = previous.Layer.Free(); }))
            select Some((claims, layer));
@@ -88,7 +88,7 @@ internal static class Contours {
                ContourMarks.Crease crease => held with { crease = (float)double.Cos(crease.Angle) },
                ContourMarks.Silhouette silhouette => held with { step = (float)silhouette.Step, orthographic = (silhouette.Lens is Projection.Orthographic).Flag },
            })
-           from drawn in target.Scope.DispatchSlots(Parameters.Of(record).Called("imaging_outline_marks", 5L * sources.Count + 8L), marked, [
+           from drawn in target.Scope.Dispatch(KernelRecord.Of(record), marked, [
                Some(depth), prior.Map(static image => (MPSImage)image), Guide<ContourMarks.Identity>(guides), None, None, Guide<ContourMarks.Crease>(guides), Guide<ContourMarks.Silhouette>(guides),
            ])
            from freed in IO.lift(() => prior.Iter(static image => image.Free()))
@@ -102,13 +102,14 @@ internal static class Contours {
         (int width, int height) = (target.Extent.Width, target.Extent.Height);
         return from valid in IO.lift(Fault.Unless(int.Max(width, height) <= short.MaxValue, ImagingReason.Range, target.Extent))
                from storage in target.Scope.Rented((nuint)DistanceTypes.imaging_distance_bytes(transform, (uint)width, (uint)height))
-               from swept in Threads(storage, "imaging_distance_rows", mask, height, (int)DistanceTypes.imaging_distance_sets(transform), 2L * width)
-               from crossed in Threads(storage, "imaging_distance_columns", mask, width, (int)DistanceTypes.imaging_distance_sets(transform), 3L * height)
+               from swept in Threads(ShaderFunction.ImagingDistanceRows, storage, mask, height, (int)DistanceTypes.imaging_distance_sets(transform))
+               from crossed in Threads(ShaderFunction.ImagingDistanceColumns, storage, mask, width, (int)DistanceTypes.imaging_distance_sets(transform))
                from sites in target.Scope.Scratch(target.Extent, format: Labels)
-               from labeled in Threads(storage, "imaging_distance_sites", sites, width, height, 2L)
+               from labeled in Threads(ShaderFunction.ImagingDistanceSites, storage, sites, width, height)
                select sites;
 
-        IO<Unit> Threads(IMTLBuffer storage, string kernel, MPSImage image, int columns, int rows, long steps)
-            => MetalRenderer.Threads(target.Scope.Stream, kernel, new MTLSize(columns, rows, 1), steps, transform, 1, [(storage, 0u)], Some(image.Texture));
+        IO<Unit> Threads(ShaderFunction function, IMTLBuffer storage, MPSImage image, int columns, int rows)
+            => (new KernelRecord(function) with { Grid = KernelGrid.Threads(columns, rows), Buffers = [new BufferRange(storage), KernelRecord.Rows(transform)] })
+                .Encode(target.Scope.Stream, [Some(image.Texture)]);
     }
 }

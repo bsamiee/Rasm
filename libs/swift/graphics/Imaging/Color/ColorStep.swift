@@ -230,7 +230,7 @@ extension ImageColorStep {
         return Self(record, attaching: [(\.dither.thresholds, thresholds)])
     }
 
-    public static func halftone(_ print: ImagePrint, corner: SIMD2<Float>? = nil) -> Self { Self(calling: "halftone", print.record(at: corner)) }
+    public static func halftone(_ screens: ImagePrint.Screens, corner: SIMD2<Float>? = nil) -> Self { Self(calling: "halftone", screens.record(at: corner)) }
 
     // --- [MEDIA]
 

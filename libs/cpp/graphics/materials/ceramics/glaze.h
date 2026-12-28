@@ -57,13 +57,13 @@ struct Glaze_mixture {
     Pigment upper MEANING("What was laid on the raw glaze"){};
     float laid MEANING("Meters of that") = 0.0F;
 
-    auto holding(const material_pigmentation color, const float ior, const float share = 1.0F) const -> Glaze_mixture {
+    [[gnu::always_inline]] auto holding(const material_pigmentation color, const float ior, const float share = 1.0F) const -> Glaze_mixture {
         const Pigment solid = color.dispersed(ior);
         const auto poured = [&](const Pigment held, const float starved) { return mix(held, color.dissolved(starved) * strength + solid, share); };
         return with<&Glaze_mixture::oxidized, &Glaze_mixture::reduced>(*this, poured(oxidized, 0.0F), poured(reduced, 1.0F));
     }
 
-    auto operator()(const Surface_state, const Dual<2> thickness) const -> Film_mixture {
+    [[gnu::always_inline]] auto operator()(const Surface_state, const Dual<2> thickness) const -> Film_mixture {
         const Dual<2> depth = max(thickness - laid, 0.0F);
         const float starved = reduction * metal::max(1.0F - safe_div(reoxidized, depth.value, 1.0F), 0.0F);
         const Pigment glass = mix(oxidized, reduced, starved);
@@ -96,7 +96,7 @@ inline auto material_glaze::doublings(const float kelvin) const -> float { retur
     return with<&material_coating::cracks, &material_coating::loss>(melt, crazes, standing).flowing(doublings(kelvin));
 }
 
-inline auto material_glaze::mixture(const uint piece) const -> Glaze_mixture {
+[[gnu::always_inline]] inline auto material_glaze::mixture(const uint piece) const -> Glaze_mixture {
     return Glaze_mixture{.reduction = reduction, .reoxidized = reoxidized, .strength = metal::exp(stray * (drawn(piece).y - 0.5F * stray))}.holding(melt.pigments, melt.film.ior);
 }
 

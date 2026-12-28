@@ -14,6 +14,8 @@
 #include <utility>
 #include <variant>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/overloaded.hpp"
 #include "documents.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -22,6 +24,9 @@
 #include "rhino/events/watchers.hpp"
 #include "rhino/identities.h"
 #include "rhino/threads.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::Overloaded;
 
 namespace rhino::document {
 
@@ -67,16 +72,16 @@ class Leases::Lease {
             values::contain([&] {
                 const std::scoped_lock guard{gate};
                 std::ranges::for_each(std::exchange(registration, std::nullopt), [&](const Registration& retired) {
-                    const auto live = values::borrowed(closing ? nullptr : CRhinoDoc::FromRuntimeSerialNumber(document));
+                    const auto live = borrowed(closing ? nullptr : CRhinoDoc::FromRuntimeSerialNumber(document));
                     auto current = live | std::views::filter([](const CRhinoDoc& doc) static { return !doc.IsClosing(); });
-                    retired.saved.visit(values::Overloaded{
+                    retired.saved.visit(Overloaded{
                         [](std::monostate) static {},
                         [&](ON_UUID id) { std::ranges::for_each(current, [id](CRhinoDoc& doc) { doc.Properties().SnapshotsDeleteTemporarySave(id); }); },
                         [&](bool next) {
                             auto& active = pauses();
                             active.lock.run([&] { active.documents.erase(document); });
                             std::ranges::for_each(current, [next](CRhinoDoc& doc) {
-                                std::ranges::for_each(values::borrowed(RhinoHistoryManager(&doc)), [next](CRhinoHistoryManager& history) {
+                                std::ranges::for_each(borrowed(RhinoHistoryManager(&doc)), [next](CRhinoHistoryManager& history) {
                                     history.PopRecordSetting();
                                     history.SetRecordNextCommand(next);
                                 });
@@ -104,7 +109,7 @@ public:
     auto restore() const -> std::expected<void, values::Rhino_error> {
         return state_->with_document([this](CRhinoDoc& doc) {
             const auto snapshot =
-                state_->registration->saved.visit(values::Overloaded{[](ON_UUID id) static { return std::optional{id}; }, [](auto) static -> std::optional<ON_UUID> { return std::nullopt; }});
+                state_->registration->saved.visit(Overloaded{[](ON_UUID id) static { return std::optional{id}; }, [](auto) static -> std::optional<ON_UUID> { return std::nullopt; }});
             return values::present(snapshot, values::Rhino_error::mismatched).and_then([&doc](ON_UUID id) {
                 return values::require(doc.Properties().SnapshotsTemporaryRestore(id), values::Rhino_error::declined);
             });
@@ -155,7 +160,7 @@ private:
         return events::on_close_document(
             [weak = std::weak_ptr{lease->state_}](CRhinoDoc&) {
                 const auto active = weak.lock();
-                std::ranges::for_each(values::borrowed(active.get()), [](State& held) static { held.end(true); });
+                std::ranges::for_each(borrowed(active.get()), [](State& held) static { held.end(true); });
             },
             document)
             .and_then([&](events::Close_listener listener) {

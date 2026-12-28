@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 
@@ -10,12 +9,8 @@ namespace Rasm.Imaging.Filters;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record DustRemoval(
-    [property: Description("Stops a speck stands out before it counts")][property: Range(0f, 8f)] float Threshold = 0.3f) : IEffect<DustRemoval>, IDomains<DustRemoval> {
+    [property: Description("Stops a speck stands out before it counts")][property: Range(0f, 8f), Usual(0.1d, 2d)] float Threshold = 0.3f) : IEffect<DustRemoval> {
     public static DustRemoval Default { get; } = new();
-
-    public static Seq<DomainRule<DustRemoval>> Domains { get; } = [
-        DomainRule.Of(static (DustRemoval state) => state.Threshold, static _ => Scale.Free.Within(0d, 8d) with { Usual = Some((0.1d, 2d)) }),
-    ];
 
     [Description("Half width of the largest speck or scratch")]
     public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(4d));

@@ -7,6 +7,7 @@
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
+#include "rhino/sdk.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -64,51 +65,39 @@ typedef struct rhino_history_relation {
     uint8_t reserved;
 } rhino_history_relation;
 
-typedef struct rhino_history_record_info {
-    rhino_uuid command_id;
+typedef struct rhino_history_record {
+    rhino_uuid command;
     int32_t version;
     uint32_t reserved;
-} rhino_history_record_info;
-
-typedef enum rhino_broken_count : uint32_t { rhino_broken_count_kept, rhino_broken_count_zeroed } rhino_broken_count;
-
-typedef enum rhino_history_action : uint32_t { rhino_history_action_command, rhino_history_action_drag } rhino_history_action;
+} rhino_history_record;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [RECORDS]
 
-[[gnu::nothrow]] rhino_status rhino_history_record_find(uint32_t document, rhino_uuid record, int32_t* table_index);
+[[gnu::nothrow]] rhino_status rhino_history_values_read(uint32_t document, rhino_uuid record, rhino_history_value_kind kind, int32_t value_id, rhino_rows values);
 
-[[gnu::nothrow]] rhino_status rhino_history_values_read(uint32_t document, rhino_uuid record, rhino_history_value_kind kind, int32_t slot, rhino_rows values);
-
-[[gnu::nothrow]] rhino_status rhino_history_values_read_at(uint32_t document, int32_t table_index, rhino_history_value_kind kind, int32_t slot, rhino_rows values);
-
-[[gnu::nothrow]] rhino_status rhino_history_geometries_read(uint32_t document, rhino_uuid record, int32_t slot, rhino_owned_rows rows);
-
-[[gnu::nothrow]] rhino_status rhino_history_geometries_read_at(uint32_t document, int32_t table_index, int32_t slot, rhino_owned_rows rows);
-
-[[gnu::nothrow]] rhino_status rhino_history_values_write(void* record, rhino_history_value_kind kind, int32_t slot, const void* _Nullable values, size_t count);
+[[gnu::nothrow]] rhino_status rhino_history_values_write(CRhinoHistory* history, rhino_history_value_kind kind, int32_t value_id, const void* _Nullable values, size_t count);
 
 [[gnu::nothrow]] rhino_status rhino_history_relation_read(rhino_object object, rhino_uuid other, rhino_history_relation* relation);
 
-[[gnu::nothrow]] rhino_status rhino_history_record_info_read(uint32_t document, rhino_uuid record, rhino_history_record_info* info, rhino_rows antecedents, rhino_rows descendants);
+[[gnu::nothrow]] rhino_status rhino_history_record_read(uint32_t document, rhino_uuid record, rhino_history_record* facts, rhino_rows antecedents, rhino_rows descendants);
 
 [[gnu::nothrow]] rhino_status rhino_history_record_purge(uint32_t document, rhino_uuid record);
 
 // --- [REPLAY]
 
-[[gnu::nothrow]] rhino_status rhino_history_breaks_count(rhino_broken_count disposition, int32_t* count);
+[[gnu::nothrow]] rhino_status rhino_history_broken_count_read(bool reset, int32_t* count);
 
-[[gnu::nothrow]] rhino_status rhino_history_breaks_report(uint32_t document, rhino_history_action action, rhino_uuid command);
+[[gnu::nothrow]] rhino_status rhino_history_broken_report(uint32_t document, rhino_uuid command, bool drag);
 
 [[gnu::nothrow]] rhino_status rhino_history_replay(uint32_t document);
 
-[[gnu::nothrow]] rhino_status rhino_history_result_update(void* results, int32_t index, const void* geometry, const void* _Nullable attributes);
+[[gnu::nothrow]] rhino_status rhino_history_result_update(void* results, int32_t index, const ON_Geometry* geometry, const ON_3dmObjectAttributes* _Nullable attributes);
 
 // --- [RECORDING]
 
-[[gnu::nothrow]] rhino_status rhino_history_hold_add(rhino_session* session, uint32_t document, rhino_handle* handle);
+[[gnu::nothrow]] rhino_status rhino_history_recording_pause(rhino_session* session, uint32_t document, rhino_handle* handle);
 
 #pragma clang assume_nonnull end
 

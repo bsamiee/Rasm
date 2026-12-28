@@ -31,7 +31,6 @@
         <FileWrites Include="$(_MetalLibrary);$(_MetalObjects)layout.metal;@(MetalSource->'%(Air)');@(MetalSource->'%(Air).headers');$(_MetalObjects)compile.inputs;$(_MetalObjects)link.inputs" Condition="'@(MetalSource)' != ''" />
         <NxRuntimeInput Include="$(_MetalVersion)" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'" />
         <NxCheckTarget Include="AnalyzeMetal" Platforms="macOS" Condition="'@(MetalSource)' != ''" />
-        <AssemblyMetadata Include="@(PackagedLayout->'layout %(Identity)')" Value="%(Digest)" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'" />
     </ItemGroup>
 
     <ItemGroup Label="Metal Platform" Condition="'$(EmbedMetalLibrary)' == 'true' and '@(MetalSource)' != ''">
@@ -57,51 +56,19 @@
         </PropertyGroup>
     </Target>
 
-    <Target Name="_CollectMetalLayoutHeaders" DependsOnTargets="PrepareProjectReferences;GetLayoutHeaders">
-        <MSBuild Projects="@(_MSBuildProjectReferenceExistent)" Targets="GetLayoutHeaders" SkipNonexistentTargets="true" BuildInParallel="$(BuildInParallel)"
+    <Target Name="StampMetalLayout" BeforeTargets="GetAssemblyAttributes;PackConsumerItems" DependsOnTargets="PrepareProjectReferences;StampLayout" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+        <MSBuild Projects="@(_MSBuildProjectReferenceExistent)" Targets="GetLayoutDigest" SkipNonexistentTargets="true" BuildInParallel="$(BuildInParallel)"
             Properties="%(_MSBuildProjectReferenceExistent.SetConfiguration);%(_MSBuildProjectReferenceExistent.SetPlatform);%(_MSBuildProjectReferenceExistent.SetTargetFramework)"
             RemoveProperties="%(_MSBuildProjectReferenceExistent.GlobalPropertiesToRemove)$(_GlobalPropertiesToRemoveFromProjectReferences)">
-            <Output TaskParameter="TargetOutputs" ItemName="_ShaderLayoutHeader" />
+            <Output TaskParameter="TargetOutputs" ItemName="LayoutDigest" />
         </MSBuild>
         <ItemGroup>
-            <_ShaderLayoutHeader Include="@(_LayoutHeader)" />
+            <ConsumerItem Include="@(LayoutDigest->'&lt;PackagedLayout Include=&quot;%(Identity)&quot; Digest=&quot;%(Digest)&quot; /&gt;')" />
+            <LayoutDigest Include="@(PackagedLayout)" />
+            <AssemblyMetadata Include="@(LayoutDigest->'layout %(Identity)')" Value="%(Digest)" />
         </ItemGroup>
         <MakeDir Directories="$(_MetalObjects)" />
-    </Target>
-
-    <Target Name="_ListMetalLayoutInputs" Condition="'@(_ShaderLayoutHeader)' != ''" Outputs="$(_MetalObjects)%(_ShaderLayoutHeader.StatedBy).layout.headers">
-        <PropertyGroup>
-            <_MetalLayout>$(_MetalObjects)%(_ShaderLayoutHeader.StatedBy).layout</_MetalLayout>
-        </PropertyGroup>
-        <WriteLinesToFile File="$(_MetalLayout).inputs" Lines="$(_NativeIncludeRoot);$(MACOSX_DEPLOYMENT_TARGET);@(_ShaderLayoutHeader)" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <ReadLinesFromFile File="$(_MetalLayout).headers">
-            <Output TaskParameter="Lines" ItemName="_MetalLayoutHeader" />
-        </ReadLinesFromFile>
-        <ItemGroup>
-            <_MetalLayoutInput Include="@(_InterfaceDigestScript);$(_MetalLayout).inputs;$(_MetalLayout).metal;$(_MetalLayout).cs;@(_MetalLayoutHeader)" StatedBy="%(_ShaderLayoutHeader.StatedBy)" />
-            <FileWrites Include="$(_MetalLayout).inputs;$(_MetalLayout).headers;$(_MetalLayout).metal;$(_MetalLayout).cs;$(_MetalLayout).props" />
-            <Compile Include="$(_MetalLayout).cs" />
-        </ItemGroup>
-    </Target>
-
-    <Target Name="_StampMetalLayouts" Condition="'@(_ShaderLayoutHeader)' != ''" Inputs="@(_ShaderLayoutHeader);@(_MetalLayoutInput);$(MSBuildThisFileFullPath)" Outputs="$(_MetalObjects)%(StatedBy).layout.headers">
-        <Error Condition="'$([Microsoft.Build.Utilities.ToolLocationHelper]::FindRootFolderWhereAllFilesExist('$(PATH.Split($([System.IO.Path]::PathSeparator)))', 'cmake'))' == ''" Text="$(MSBuildProjectName) shares C records between its shaders and %(_ShaderLayoutHeader.StatedBy), and cmake with clang on PATH stamps both with a digest of those headers" />
-        <Exec Command="cmake &quot;-Dinterface_headers:STRING=@(_ShaderLayoutHeader)&quot; &quot;-Dinterface_root:PATH=$(_NativeIncludeRoot)&quot; &quot;-Dinterface_output:STRING=%(_ShaderLayoutHeader.StatedBy).layout.metal;%(_ShaderLayoutHeader.StatedBy).layout.cs;%(_ShaderLayoutHeader.StatedBy).layout.props;%(_ShaderLayoutHeader.StatedBy).layout.headers&quot; &quot;-Dinterface_content:STRING=[[visible]] void layout_@digest@() {};[assembly: System.Reflection.AssemblyMetadata(\&quot;layout %(_ShaderLayoutHeader.StatedBy)\&quot;, \&quot;@digest@\&quot;)];&lt;PackagedLayout Include=\&quot;%(_ShaderLayoutHeader.StatedBy)\&quot; Digest=\&quot;@digest@\&quot; /&gt;;@header_lines@&quot; -P &quot;@(_InterfaceDigestScript)&quot;"
-            WorkingDirectory="$(_MetalObjects)" StandardOutputImportance="low" />
-        <Touch Files="$(_MetalObjects)%(_ShaderLayoutHeader.StatedBy).layout.headers" />
-    </Target>
-
-    <Target Name="StampMetalLayout" BeforeTargets="BeforeCompile;CoreCompile" DependsOnTargets="_CollectMetalLayoutHeaders;_ListMetalLayoutInputs;_StampMetalLayouts" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'">
-        <ReadLinesFromFile File="$(_MetalObjects)%(_ShaderLayoutHeader.StatedBy).layout.metal" Condition="'@(_ShaderLayoutHeader)' != ''">
-            <Output TaskParameter="Lines" ItemName="_ShaderLayoutFunction" />
-        </ReadLinesFromFile>
-        <WriteLinesToFile File="$(_MetalObjects)layout.metal" Lines="@(_ShaderLayoutFunction);@(PackagedLayout->'[[visible]] void layout_%(Digest)() {}')" Overwrite="true" WriteOnlyWhenDifferent="true" />
-    </Target>
-
-    <Target Name="ListPackagedLayouts" BeforeTargets="PackConsumerItems" DependsOnTargets="StampMetalLayout" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'">
-        <ReadLinesFromFile File="$(_MetalObjects)%(_ShaderLayoutHeader.StatedBy).layout.props" Condition="'@(_ShaderLayoutHeader)' != ''">
-            <Output TaskParameter="Lines" ItemName="ConsumerItem" />
-        </ReadLinesFromFile>
+        <WriteLinesToFile File="$(_MetalObjects)layout.metal" Lines="@(LayoutDigest->'[[visible]] void layout_%(Digest)() {}'->Distinct())" Overwrite="true" WriteOnlyWhenDifferent="true" />
     </Target>
 
     <Target Name="_ReadMetalHeaders" DependsOnTargets="StampMetalLayout" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'" Outputs="%(MetalSource.Air)">

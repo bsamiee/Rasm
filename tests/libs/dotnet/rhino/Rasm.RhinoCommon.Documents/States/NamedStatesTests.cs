@@ -27,16 +27,16 @@ public sealed class NamedStatesTests(Fixtures fixtures) {
             from seeded in Calls.Accepted(() => doc.NamedSelections.Save(first, [original]))
             from reached in atomIO(Seq<StateName>())
             from attempt in NamedStates.Apply(doc, [
-                new SelectionState(first, new ObjectTarget.Ids([replacement]), SelectionChange.Replaced),
-                new SelectionState(second, new ObjectTarget.Lookup(objects => {
+                new SelectionState(first) { Members = new ObjectTarget.Ids([replacement]) },
+                new SelectionState(second) { Members = new ObjectTarget.Lookup(objects => {
                     reached.Swap(names => names.Add(second));
                     source.Cancel();
                     return [objects.FindId(replacement)];
-                }), SelectionChange.Replaced),
-                new SelectionState(third, new ObjectTarget.Lookup(objects => {
+                }) },
+                new SelectionState(third) { Members = new ObjectTarget.Lookup(objects => {
                     reached.Swap(names => names.Add(third));
                     return [objects.FindId(replacement)];
-                }), SelectionChange.Replaced),
+                }) },
             ]).Scoped(Some(scope)).Try().Run().As()
             from observed in IO.lift(() => {
                 Assert.True(attempt.RequireFailure().Is(Errors.Cancelled));

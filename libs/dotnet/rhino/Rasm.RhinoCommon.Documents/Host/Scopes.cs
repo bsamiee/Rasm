@@ -135,8 +135,8 @@ public static class Scopes {
     // --- [TRANSFERS]
 
     public static IO<TOut> Transfer<T, TOut>(
-        Func<T?> make, Func<T, IO<TOut>> to, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class, IDisposable
-        => Transfer(IO.lift(() => Conversions.Required(make(), member: member, line: line)), to);
+        Func<T?> make, Func<T, IO<TOut>> to, [CallerArgumentExpression(nameof(make))] string expression = "") where T : class, IDisposable
+        => Transfer(IO.lift(() => Conversions.Required(make(), expression: expression)), to);
 
     public static IO<TOut> Transfer<T, TOut>(IO<T> make, Func<T, IO<TOut>> to) where T : class, IDisposable
         => IO.env.Bind(parent => use(make.Scoped(Some(parent)), static held => IO.lift(() => Calls.Disposed(Seq(held))))

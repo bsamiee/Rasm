@@ -11,10 +11,6 @@ namespace Rasm.Grasshopper;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static class StandaloneShell {
-    private sealed class ShutdownGuard(TaskCompletionSource closing) : IDisposable {
-        public void Dispose() => ignore(closing.TrySetResult());
-    }
-
     public static PluginMembers Standalone<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<GrasshopperPluginDefinition> {
         Assembly body = typeof(TDefinition).Assembly;
         Seq<Hosted.Plugin> plugins = Seq(new Hosted.Plugin(typeof(TDefinition), static () => TDefinition.Definition))
@@ -37,8 +33,7 @@ public static class StandaloneShell {
     private static async Task RunSessionAsync(Guid id, Assembly body, TaskCompletionSource<Fin<Unit>> ready) {
         TaskCompletionSource closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
         IO<Unit> awaitShutdown = (
-            from watched in HostLifecycle.Closing.Subscribe(_ => ignore(closing.TrySetResult()))
-            from guarded in HostLifecycle.RegisterShutdownGuard(new ShutdownGuard(closing))
+            from watched in RhinoProcess.Ending.Subscribe(_ => ignore(closing.TrySetResult()))
             from signaled in IO.lift(() => ignore(ready.TrySetResult(unit)))
             from closed in IO.liftAsync(environment => closing.Task.WaitAsync(environment.Token).ToUnit())
             select unit).Bracket();

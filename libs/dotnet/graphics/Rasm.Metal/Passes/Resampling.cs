@@ -6,6 +6,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Traversals;
 
@@ -46,13 +47,11 @@ internal static class Resampling {
               from coarser in scope.Scratch(size, (int)source.FeatureChannels)
               from scratch in scope.Rented((nuint)Texel * (nuint)(1 + tiles.Width * tiles.Height + upper.Width * upper.Height))
               from cleared in scope.Stream.Blit(blit => blit.FillBuffer(scratch, new NSRange(0, Texel), 0))
-              from reduced in scope.DispatchSlots(
-                  KernelPrograms.Kernel(settings, 1L << (2 * Levels)) with {
-                      Collective = Some(new ThreadgroupShape(new MTLSize(Threads, Threads, 1))),
-                      ThreadgroupMemory = Some((nuint)(Texel * (Reach * Reach + Threads * Threads + 1))),
-                      DestinationSlot = level,
-                  }, coarser, toSeq(Range(0, (int)InternalMetalTypes.pyramid_level_slots - 1)).Map(static _ => Option<MPSImage>.None).Add(Some(source)),
-                  inputBuffer: Some(scratch), grid: Some(tiles))
+              from reduced in scope.Dispatch(KernelRecord.Of(settings) with {
+                  Grid = KernelGrid.Groups((int)tiles.Width, (int)tiles.Height),
+                  GroupBytes = Texel * (Reach * Reach + Threads * Threads + 1),
+                  Buffers = [new BufferRange(scratch)],
+              }, toSeq(Range(0, (int)InternalMetalTypes.pyramid_level_slots + 1)).Map(slot => slot == level ? Some<MPSImage>(coarser) : slot == (int)InternalMetalTypes.pyramid_level_slots ? Some(source) : None))
               select (MPSImage)coarser;
 
         MTLSize Halved(int halvings) => new(int.Max(1, extent.Width >> halvings), int.Max(1, extent.Height >> halvings), 1);
@@ -61,15 +60,10 @@ internal static class Resampling {
     internal static Fin<Picture> Summed(Picture picture, PixelExtent extent)
         => from row in PixelExtent.Validated(extent.Width, 1)
            from texel in PixelExtent.Validated(1, 1)
-           select (Picture)new Picture.Kernel(KernelPrograms.Unary("image_sum", extent.Width), [new Picture.Kernel(KernelPrograms.Unary("image_sum", extent.Height), [picture], row)], texel);
+           let sum = KernelRecord.Kernel(ShaderFunction.ImageSum)
+           select sum.Drawn(texel, sum.Drawn(row, picture));
 
     internal static Fin<(Picture Picture, PixelExtent Extent)> Halved(Picture picture, PixelExtent extent)
         => PixelExtent.Validated(int.Max(1, extent.Width / 2), int.Max(1, extent.Height / 2))
             .Map(size => ((Picture)new Picture.Filtered(picture, new ImageFilter.Scale(size, Sampling.Linear)), size));
-
-    internal static long FootprintReads(PixelExtent source, PixelExtent target)
-        => (long)Segments(source.Width, target.Width) * Segments(source.Height, target.Height);
-
-    private static int Segments(int source, int target)
-        => 1 + (target + source - (int)Euclid.GreatestCommonDivisor(source, target) - 1) / target;
 }

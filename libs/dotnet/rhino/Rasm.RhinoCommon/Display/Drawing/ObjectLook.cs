@@ -67,18 +67,19 @@ public sealed record ObjectLook(ObjectScope Scope) {
     public bool Hidden { get; init; }
     public Option<Transform> Motion { get; init; }
     public Option<Material> Material { get; init; }
-    public Option<float> Dither { get; init; }
+    public Option<Fraction> Transparency { get; init; }
     public Option<ObjectWireframe> Wireframe { get; init; }
     public Option<Color> Tint { get; init; }
-    public Option<(Color Toward, float Amount)> Fade { get; init; }
-    public Option<(float Strength, float WidthInPixels)> Hatch { get; init; }
-    public Option<(Color Edge, Color Silhouette)> Edges { get; init; }
+    public Option<(Color Toward, Fraction Amount)> Fade { get; init; }
+    public Option<(Fraction Strength, double Width)> Hatch { get; init; }
+    public Option<Color> EdgeColor { get; init; }
+    public Option<Color> SilhouetteColor { get; init; }
 
     internal unsafe Seq<rhino_look_effect> Effects => Seq(
         Conversions.Present(Hidden, new rhino_look_effect { kind = rhino_look_kind.hidden }),
         Motion.Map(static motion => new rhino_look_effect { kind = rhino_look_kind.placed, data = new() { pose = motion } }),
         Material.Map(static material => new rhino_look_effect { kind = rhino_look_kind.shaded, data = new() { material = (void*)ConstPointer(material) } }),
-        Dither.Map(static amount => new rhino_look_effect { kind = rhino_look_kind.dithered, data = new() { dither = amount } }),
+        Transparency.Map(static amount => new rhino_look_effect { kind = rhino_look_kind.dithered, data = new() { dither = (float)amount } }),
         Wireframe.Map(static wireframe => new rhino_look_effect {
             kind = rhino_look_kind.wireframe,
             data = new() {
@@ -88,16 +89,16 @@ public sealed record ObjectLook(ObjectScope Scope) {
                 },
             },
         }),
-        Tint.Map(static color => new rhino_look_effect { kind = rhino_look_kind.tinted, data = new() { tint = Native.Argb(color) } }),
+        Colored(Tint, rhino_look_kind.tinted), Colored(EdgeColor, rhino_look_kind.edged), Colored(SilhouetteColor, rhino_look_kind.outlined),
         Fade.Map(static fade => new rhino_look_effect {
-            kind = rhino_look_kind.faded, data = new() { fade = new() { toward = Native.Argb(fade.Toward), amount = fade.Amount } },
+            kind = rhino_look_kind.faded, data = new() { fade = new() { toward = Native.Argb(fade.Toward), amount = (float)fade.Amount } },
         }),
         Hatch.Map(static hatch => new rhino_look_effect {
-            kind = rhino_look_kind.hatched, data = new() { hatch = new() { strength = hatch.Strength, width = hatch.WidthInPixels } },
-        }),
-        Edges.Map(static edges => new rhino_look_effect {
-            kind = rhino_look_kind.edged, data = new() { edges = new() { edge = Native.Argb(edges.Edge), silhouette = Native.Argb(edges.Silhouette) } },
+            kind = rhino_look_kind.hatched, data = new() { hatch = new() { strength = (float)hatch.Strength, width = (float)hatch.Width } },
         })).Somes().Strict();
+
+    private static Option<rhino_look_effect> Colored(Option<Color> stated, rhino_look_kind kind)
+        => stated.Map(color => new rhino_look_effect { kind = kind, data = new() { color = Native.Argb(color) } });
 
     internal static unsafe T Rows<T>(Seq<ObjectLook> looks, Func<ReadOnlySpan<rhino_object_look>, T> written) {
         Seq<(ObjectScope Scope, Seq<rhino_look_effect> Effects)> stated = looks.Map(static look => (look.Scope, look.Effects)).Strict();

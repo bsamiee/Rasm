@@ -1,9 +1,7 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using System.Linq.Expressions;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Film;
 
@@ -15,15 +13,9 @@ public sealed record CurveControls(
     [property: Range(0f, 1f)] float PreserveHue = 1f,
     [property: Range(0f, 1f)] float Purity = 0f,
     Option<Gamut> Basis = default,
-    Vector3 Inset = default,
-    Vector3 Rotation = default) : IDomains<CurveControls> {
-    public static Seq<DomainRule<CurveControls>> Domains { get; } = [
-        DomainRule.Of((CurveControls state) => state.Basis, static _ => Gamut.Known),
-        .. Seq<(Expression<Func<CurveControls, Vector3>> Member, Scale Limit)>(
-                (state => state.Inset, Scale.Free.Within(0d, 0.9d)),
-                (state => state.Rotation, Scale.Free.Within(-0.785d, 0.785d)))
-            .Bind(static row => DomainRule.Each(row.Member, _ => row.Limit, channel => channel.X, channel => channel.Y, channel => channel.Z)),
-    ];
+    [property: Range(0d, 0.9d)] Vector3 Inset = default,
+    [property: Range(-0.785d, 0.785d)] Vector3 Rotation = default) : IDomains<CurveControls> {
+    public static Seq<DomainRule<CurveControls>> Domains { get; } = [DomainRule.Of(static (CurveControls state) => state.Basis, static _ => Gamut.Known)];
 
     public Fin<ViewTransform> Applied(Gamut working, ToneCurveShape shape) => ViewTransform.Curve(Basis.IfNone(working), shape, PreserveHue, Purity, Inset, Rotation);
 }
@@ -168,7 +160,7 @@ public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Devi
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) {
         DisplayDevice device = Shown(context.Display);
-        return context.Formed
+        return context.DisplayReferred
             ? EffectResult.Graded(input, context.Encoding.To(device.Encoding))
             : View.Transform(context.Working, device).Map(view => EffectResult.Graded(input, view.Formed(context.Encoding, device.Encoding)));
     }

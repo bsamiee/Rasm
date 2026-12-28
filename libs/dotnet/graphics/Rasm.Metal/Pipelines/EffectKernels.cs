@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Rasm.Imaging;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Depth;
@@ -8,7 +7,7 @@ using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Video;
 using Rasm.Metal.Pictures;
-using static Rasm.Metal.Pipelines.KernelPrograms;
+using static Rasm.Metal.Pictures.KernelRecord;
 
 namespace Rasm.Metal.Pipelines;
 
@@ -37,7 +36,7 @@ internal static class EffectKernels {
         ImmutableArray<Vector4> samples = bands.Ramp.Samples;
         Isolines contours = bands.Contours;
         (value_scale across, value_scale up) = (Even(0f, extent.Width), Even(0f, extent.Height));
-        return new Work.Kernel(Parameters.Of(new chart_scaled {
+        return new Work.Kernel(KernelRecord.Of(new chart_scaled {
             frame = new chart_frame { across = across, up = up, extent = new Vector2(extent.Width, extent.Height), sweep = 1f },
             lattice = new chart_lattice { across = across, up = up, columns = (uint)extent.Width, rows = (uint)extent.Height },
             scale = Even(contours.Range.Low, contours.Range.High) with { origin = contours.Origin, interval = contours.Interval, banding = contours.BandFill },
@@ -48,10 +47,10 @@ internal static class EffectKernels {
             tones = Vector2.One,
             value = (field_lane)bands.Channel.Key,
             coverage = field_lane.w,
-        }).Called("chart_scaled_colors", 12L) with {
-            Companion = MemoryMarshal.AsBytes(new ReadOnlySpan<field_knot>([
+        }).Called(ShaderFunction.ChartScaledColors) with {
+            Buffers = [Rows<field_knot>([
                 .. samples.Select((color, index) => new field_knot { at = index / float.Max(1f, samples.Length - 1f), value = color }),
-            ])).ToArray(),
+            ])],
         }, [bands.Scalar, s_white, .. bands.LabelMask.ToSeq()]);
 
         static value_scale Even(float lowest, float highest) => new() { lowest = lowest, highest = highest, middle = lowest, strength = 1f };
@@ -64,7 +63,7 @@ internal static class EffectKernels {
                && surface.Marks.ForAll(static mark => mark.Lines is { Spacing: > 0f, Width: >= 0f and <= 1.414214f, Wander: >= 0f and <= 0.5f, Length: >= 0f and <= 256f }
                    && float.IsFinite((float)mark.Lines.Angle.Radians) && mark.Lines.Dashes.Count <= (int)ShadingTypes.hatch_most_dashes),
                ImagingReason.Range, (surface.Marks, surface.Paper, surface.Gamma))
-           select (Work)new Work.Kernel(Parameters.Of(new viewport_marks {
+           select (Work)new Work.Kernel(KernelRecord.Of(new viewport_marks {
                camera = surface.Camera.Metric(),
                frame = new viewport_plane { origin = surface.Paper.Origin, across = Vector3.Normalize(surface.Paper.Across), up = Vector3.Normalize(surface.Paper.Up) },
                paper = (viewport_paper)surface.Paper.Projection.Key,
@@ -84,8 +83,8 @@ internal static class EffectKernels {
                reach = surface.Reach.Map(static reach => (float)reach.Meters).IfNone(float.PositiveInfinity),
                count = (uint)surface.Marks.Count,
                seed = surface.Seed,
-           }).Called("viewport_marked", 12L * surface.Marks.Count) with {
-               Companion = MemoryMarshal.AsBytes(new ReadOnlySpan<viewport_mark>([.. surface.Marks.Map(Row)])).ToArray(),
+           }).Called(ShaderFunction.ViewportMarked) with {
+               Buffers = [Rows<viewport_mark>([.. surface.Marks.Map(Row)])],
            }, [surface.Positions, surface.Tone.Map(static tone => tone.Picture).IfNone(s_white), .. surface.NormalMap.ToSeq()]);
 
     private static viewport_mark Row(SurfaceMark mark) {
@@ -113,7 +112,7 @@ internal static class EffectKernels {
         => field switch {
             Shading.Occlusion occlusion => Occluded(occlusion, extent),
             Shading.Shadow shadow =>
-                new Work.Kernel(Parameters.Of(new viewport_shadow {
+                new Work.Kernel(KernelRecord.Of(new viewport_shadow {
                     camera = shadow.Camera.Metric(),
                     contact = new metal_contact_parameters {
                         bias = (float)shadow.Settings.Bias.Meters,
@@ -133,7 +132,7 @@ internal static class EffectKernels {
                     seed = unchecked((uint)shadow.Settings.Seed),
                     frame = shadow.Period,
                     grazing = shadow.Settings.Grazing,
-                }).Called("viewport_shadowed", (long)shadow.Settings.Steps * shadow.Settings.Samples), [shadow.PositionMap, shadow.Input, .. shadow.NormalMap.ToSeq()]),
+                }).Called(ShaderFunction.ViewportShadowed), [shadow.PositionMap, shadow.Input, .. shadow.NormalMap.ToSeq()]),
         };
 
     private static Work.Kernel Occluded(Shading.Occlusion pass, PixelExtent extent) {
@@ -155,28 +154,27 @@ internal static class EffectKernels {
                 stride = (uint)settings.FilterStride,
             },
         };
-        Picture measured = new Picture.Kernel(
-            new PixelKernel<viewport_occlusion>(record) { Entry = "viewport_occluded", Taps = 2L * settings.Steps * settings.Slices }, [pass.PositionMap, .. pass.NormalMap.ToSeq()], extent);
+        Picture measured = Kernel(record, ShaderFunction.ViewportOccluded).Drawn(extent, [pass.PositionMap, .. pass.NormalMap.ToSeq()]);
 
-        return new Work.Kernel(Parameters.Of(record).Called("viewport_occlusion_filtered", 13L), [measured, pass.PositionMap, pass.Input]);
+        return new Work.Kernel(KernelRecord.Of(record).Called(ShaderFunction.ViewportOcclusionFiltered), [measured, pass.PositionMap, pass.Input]);
     }
 
     // --- [FINISHING]
 
     internal static Work.Kernel Encode(Finishing field, PixelExtent extent)
         => field switch {
-            Finishing.Debanding deband => Dispatch(deband.Parameters(), [deband.Picture], taps: 5),
+            Finishing.Debanding deband => Dispatch(deband.Parameters(), [deband.Picture]),
             Finishing.Antialiasing edges => Antialiased(edges.Parameters(edges.Encoded.Flag), edges, extent),
-            Finishing.EncodeGain encode => Dispatch(Gains(encode.Map, encode.Gamut.Luminance), [encode.Standard, encode.Alternate], taps: 2),
-            Finishing.DecodeGain decode => Dispatch(Gains(decode.Map).Parameters(decode.Weight, decode.Map.Channels.Map(rgb: 3u, luminance: 1u)), [decode.Standard, decode.Gain], taps: 2),
+            Finishing.EncodeGain encode => Dispatch(Gains(encode.Map, encode.Gamut.Luminance), [encode.Standard, encode.Alternate]),
+            Finishing.DecodeGain decode => Dispatch(Gains(decode.Map).Parameters(decode.Weight, decode.Map.Channels.Map(rgb: 3u, luminance: 1u)), [decode.Standard, decode.Gain]),
             Finishing.Leak leak => Dispatch(leak.Settings.Parameters(leak.Color, (float)double.Ieee754Remainder(leak.Settings.Angle.Radians, double.Tau), leak.Time, leak.Exposure),
-                [s_black], taps: leak.Settings.Openings),
+                [s_black]),
         };
 
     private static Work.Kernel Antialiased(Antialias record, Finishing.Antialiasing edges, PixelExtent extent)
         => Dispatch(record, [
-            edges.Picture, new Picture.Kernel(new PixelKernel<Antialias>(record) { Entry = "imaging_antialias_signal" }, [edges.Picture], extent), edges.Protection.IfNone(Clear),
-        ], taps: 7L + 4L * edges.Search);
+            edges.Picture, Kernel(record, ShaderFunction.ImagingAntialiasSignal).Drawn(extent, [edges.Picture]), edges.Protection.IfNone(Clear),
+        ]);
 
     private static Gain_encode Gains(GainMap map, Vector3 luminance = default) {
         Vector3 Lanes(Vector3 values) => map.Channels.Map(rgb: values, luminance: new Vector3(values.X));

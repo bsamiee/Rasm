@@ -48,11 +48,11 @@ public sealed record SurfaceEdges : IOperation<GeometryBase, EdgeLines> {
         Seq<(EdgePiece First, EdgePiece Last, EdgePlace Place, double Turn)> runs = toSeq(placed.Index()
             .GroupAdjacent(static row => (row.Item.Piece.Edge, row.Item.Piece.Kind, row.Item.Place, Alone: row.Item.Piece.Span.IsSingleton ? row.Index : -1),
                 static (key, rows) => key.Place.Map(place => (rows[0].Item.Piece, rows[^1].Item.Piece, place, rows.Max(static row => row.Item.Piece.Turn))))).Somes().Strict();
-        return Scopes.Transfer(toSeq(runs.Index().GroupBy(row => (row.Item.First.Kind, row.Item.Place, Alone: Join ? -1 : row.Index), static row => row.Item)).Map(group => {
-        Seq<(EdgePiece First, EdgePiece Last, EdgePlace Place, double Turn)> members = toSeq(group).Strict();
+        return Scopes.Transfer(toSeq(runs.Index().GroupBy(row => (row.Item.First.Kind, row.Item.Place, Alone: Join ? -1 : row.Index), static row => row.Item)).Map(joint => {
+        Seq<(EdgePiece First, EdgePiece Last, EdgePlace Place, double Turn)> members = toSeq(joint).Strict();
         return (from pieces in Scopes.Acquired(Scopes.Transfer(members.Map(run => curve(run.First, run.Last))))
                 from joined in new CurveCombination.Joined().Run(conditions, pieces)
-                select new EdgeLines(joined.Values.Zip(joined.Sources).Map(row => new EdgeLine(row.First, group.Key.Kind, group.Key.Place,
+                select new EdgeLines(joined.Values.Zip(joined.Sources).Map(row => new EdgeLine(row.First, joint.Key.Kind, joint.Key.Place,
                         row.Second.Map(input => (members[input].First.Edge, members[input].Turn)).Strict())).Strict())).Bracket();
     })).Map(static groups => new EdgeLines(groups.Bind(static group => group.Rows).Strict()));
     }

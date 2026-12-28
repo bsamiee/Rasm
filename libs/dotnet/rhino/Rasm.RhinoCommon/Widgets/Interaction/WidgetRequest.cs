@@ -24,16 +24,16 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
 
     private IO<TState> Now => Source.Read.Bind(static states => IO.lift(states.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState)))));
 
-    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TState, IO<T>> answered)
+    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<TState, IO<T>> answered)
         => (from store in use(Editing.Store.Open(Source, RhinoQuantities.Of(doc))).OnMainThread
-            from shown in Definition.Shown(
-                new WidgetSource<TState>.State(Source, new WidgetHost.Overlay { Document = Some(doc) }) { Held = Holding.Map(static value => value.Key) }, doc, store)
-            from answer in Holding.Match(Some: value => Held(doc, asked, answered, value, shown, store), None: () => Asking(doc, asked, answered, shown))
+            from shown in Definition.Show(
+                new WidgetSource<TState>.State(Source, new WidgetHost.Overlay { Document = Some(doc) }) { Held = Holding.Map(static value => value.Key) }, store)
+            from answer in Holding.Match(Some: value => Held(doc, prompt, answered, value, shown, store), None: () => Asking(doc, prompt, answered, shown))
             select answer).Bracket();
 
     // --- [HOLDING]
 
-    private IO<T> Held<T>(RhinoDoc doc, Asked<T> asked, Func<TState, IO<T>> answered, Property<TState> value, ShownWidget shown, Store<TState> store)
+    private IO<T> Held<T>(RhinoDoc doc, Prompt<T> prompt, Func<TState, IO<T>> answered, Property<TState> value, ShownWidget shown, Store<TState> store)
         => from view in Viewports.With(doc, Viewport.IfNone(static () => new ViewportTarget.Active()), static active => IO.pure(Some(active.Viewport.Id)))
                | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<Guid>.None))
            from widget in shown.Defined
@@ -50,20 +50,20 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
            let accept = new Func<IO<Unit>, IO<Option<T>>>(edit => edit >> store.Now.Bind(next =>
                next.Refused.Find(value.Key).Match(Some: IO.fail<Option<T>>, None: static () => IO.pure(Option<T>.None))))
            let begin = shown.Edits.Map(edits => edits.Started([target.Part], owner)).IfNone(unitIO) >> shown.Together(target.Part.Moved(scope, anchor, EditPhase.Begin))
-           let routes = asked.Bind(static result => IO.pure(Some(result)))
+           let routes = prompt.Bind(static result => IO.pure(Some(result)))
            let accepted = routes.Accepts.Values.Exists(static value => value.Result is GetResult.Number) ? routes.Accepts.Values
                : routes.Accepts.Values + target.Bound.Read(new Typing<Option<T>>(target.Bound,
                    number => accept(shown.Together(target.Drag.Entered(scope, target.Bound, number, feedback)))))
-           let prompt = routes with { Accepts = routes.Accepts with { Values = accepted } }
+           let scoped = routes with { Accepts = routes.Accepts with { Values = accepted } }
            from run in target.Part.Held(doc, scope, PickMoment.Press, shown.Together, feedback: feedback)
                .Bind(held => IO.lift(held.ToFin(Fault.Of(RhinoReason.Missing, value.Key))))
-               .Map(held => held.Request.Ask(doc, prompt, pick => accept(held.Commit(pick))))
+               .Map(held => held.Request.Ask(doc, scoped, pick => accept(held.Commit(pick))))
                | @catch(error => error.Only(RhinoReason.Invalid, RhinoReason.Unavailable, RhinoReason.Unsupported, RhinoReason.Declined, RhinoReason.Missing)
                    && accepted.Exists(static input => input.Result is GetResult.Number), _ =>
-                       IO.pure(prompt.Run(doc, static () => new GetNumber(), static (getter, _) => IO.lift(getter.Get), static _ => [])))
+                       IO.pure(scoped.Run(doc, static () => new GetNumber(), static (getter, _) => IO.lift(getter.Get), static _ => [])))
            from routed in Holds.While(doc, begin >> run).Ensuring(outcome => outcome is Fin<Option<T>>.Succ({ IsNone: true })
                ? unitIO : shown.Together(target.Part.Moved(scope, anchor, EditPhase.Cancel))).Ensuring(release)
-           from answer in routed.Match(Some: IO.pure, None: () => asked.Refused(Now.Bind(answered)))
+           from answer in routed.Match(Some: IO.pure, None: () => prompt.Answer(Now.Bind(answered)))
            select answer;
 
     private sealed record Typing<T>(Bound Value, Func<double, IO<T>> Accept) : IShapeReader<Seq<AcceptedValue<T>>> {
@@ -77,15 +77,13 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
 
     // --- [ASKING]
 
-    internal IO<TState> Asked(RhinoDoc doc) => Prompt.Of("Press Enter when done", this).Ask(doc);
+    private IO<T> Asking<T>(RhinoDoc doc, Prompt<T> prompt, Func<TState, IO<T>> answered, ShownWidget shown)
+        => Monad.recur(unit, _ => Awaiting(doc, prompt, answered, shown)).As();
 
-    private IO<T> Asking<T>(RhinoDoc doc, Asked<T> asked, Func<TState, IO<T>> answered, ShownWidget shown)
-        => Monad.recur(unit, _ => Awaiting(doc, asked, answered, shown)).As();
-
-    private IO<Next<Unit, T>> Awaiting<T>(RhinoDoc doc, Asked<T> asked, Func<TState, IO<T>> answered, ShownWidget shown) {
-        Asked<IO<Next<Unit, T>>> routes = asked.Bind(static result => IO.pure(IO.pure(Next.Done<Unit, T>(result))));
+    private IO<Next<Unit, T>> Awaiting<T>(RhinoDoc doc, Prompt<T> prompt, Func<TState, IO<T>> answered, ShownWidget shown) {
+        Prompt<IO<Next<Unit, T>>> routes = prompt.Bind(static result => IO.pure(IO.pure(Next.Done<Unit, T>(result))));
         return new WindowRequest(WindowShape.Point) { Point = new PointRequest { On = PickMoment.Release } }.Ask(doc, routes with {
-            Accepts = routes.Accepts with { Nothing = new NothingEntry<IO<Next<Unit, T>>>(None, IO.pure(asked.Refused(Now.Bind(answered)).Map(Next.Done<Unit, T>))) },
+            Accepts = routes.Accepts with { Nothing = new NothingEntry<IO<Next<Unit, T>>>(None, IO.pure(prompt.Answer(Now.Bind(answered)).Map(Next.Done<Unit, T>))) },
         }, pick => IO.pure(Pressed(doc, shown, pick).Map(static _ => Next.Loop<Unit, T>(unit)))).Bind(identity);
     }
 

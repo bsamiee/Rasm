@@ -1,0 +1,72 @@
+using System.Runtime.InteropServices;
+using Xunit;
+
+namespace Rasm.Materials.Tests;
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+public sealed class MaterialListingTests {
+    private static readonly MaterialListing s_wall = MaterialListing.Read("""
+        { "records": [
+            { "name": "wall", "title": "Wall", "size": 40, "role": "substance", "subject": "pattern", "parameters": [
+                { "path": "color", "title": "Color", "kind": "color", "offset": 0, "scalar": "float32", "lanes": 3, "unit": 0, "code": "1" },
+                { "path": "corners", "title": "Corner", "kind": "part", "offset": 12, "part": "corner", "count": 2, "stride": 12 }] },
+            { "name": "corner", "title": "Corner", "size": 12, "parameters": [
+                { "path": "kind", "title": "Kind", "kind": "choice", "offset": 0, "scalar": "uint32", "lanes": 1, "enumeration": "corner_kind", "cases": [{ "name": "cut", "title": "Cut", "value": 1 }] },
+                { "path": "reach", "title": "Reach", "kind": "number", "offset": 4, "scalar": "float32", "lanes": 2, "unit": 1, "code": "m", "subject": "joints" }] }
+        ], "later": {} }
+        """u8);
+
+    public static TheoryData<int, int, string, string> Places
+        => new() {
+            { 0, 12, "color", "Color" },
+            { 0, 4, "color[0]", "Color" },
+            { 8, 4, "color[2]", "Color" },
+            { 12, 12, "corners[0]", "Corner 1" },
+            { 24, 4, "corners[1].kind", "Corner 2 kind" },
+            { 28, 8, "corners[1].reach", "Corner 2 reach" },
+            { 32, 4, "corners[1].reach[1]", "Corner 2 reach" },
+        };
+
+    [Theory]
+    [MemberData(nameof(Places))]
+    public void AnOffsetAndAPathLeadToTheSameMember(int offset, int size, string path, string title) {
+        MaterialRecord wall = s_wall.Record("wall").IfNone(static () => throw new InvalidOperationException());
+
+        MaterialPlace reached = s_wall.Place(wall, offset, size).IfNone(static () => throw new InvalidOperationException());
+
+        Assert.Equal((path, title), (reached.Path, reached.Title));
+        Assert.Equal(Some(reached), s_wall.Place(wall, path));
+    }
+
+    [Fact]
+    public void WhatAnOperationFillsIsMarkedOnEveryKindAndWhatALaterListingAddsIsPassedOver() {
+        MaterialListing listing = MaterialListing.Read("""
+            { "records": [{ "name": "sky", "title": "Sky", "size": 48, "omitted": [], "parameters": [
+                { "path": "map", "title": "Map", "kind": "picture", "type": "metal_table_texture", "offset": 0, "supplied": true, "later": 1 },
+                { "path": "cover", "title": "Cover", "kind": "picture", "type": "field_picture_slot", "offset": 8 },
+                { "path": "objects", "title": "Objects", "kind": "rows", "part": "sky", "type": "sky_rows", "offset": 24, "supplied": true },
+                { "path": "count", "title": "Count", "kind": "number", "type": "uint32_t", "offset": 40, "scalar": "uint32", "lanes": 1, "counts": "stops", "when": { "path": "form", "case": "stops" } }] }] }
+            """u8);
+
+        Assert.Equal([("map", "metal_table_texture", true), ("cover", "field_picture_slot", false), ("objects", "sky_rows", true), ("count", "uint32_t", false)],
+            listing.Records[0].Parameters.Map(static member => (member.Name, member.Type, member.Supplied)));
+        Assert.Equal((Some("stops"), Some(new MaterialCondition("form", "stops"))), (listing.Records[0].Parameters[3].Counts, listing.Records[0].Parameters[3].When));
+    }
+
+    [Fact]
+    public void EveryValueEveryPresetStatesHasAPlaceInItsRecord()
+        => Assert.Empty(MaterialListing.Current.Records.Bind(static record => record.Presets.Bind(preset => toSeq(preset.Values.Keys)
+            .Filter(path => MaterialListing.Current.Place(record, path).IsNone).Map(path => $"{record.Name}/{preset.Name}: {path}"))));
+
+    [Fact]
+    public void APresetHoldsTheNumbersTheListingStatesForIt() {
+        material_layer fill = MaterialPresets.material_layer_fill;
+        byte[] bytes = MemoryMarshal.AsBytes(new ReadOnlySpan<material_layer>(in fill)).ToArray();
+        MaterialRecord record = MaterialListing.Current.Record(nameof(material_layer)).IfNone(static () => throw new InvalidOperationException());
+        MaterialPreset stated = record.Preset(MaterialPresets.material_layer_fill.Name).IfNone(static () => throw new InvalidOperationException());
+
+        Assert.NotEmpty(stated.Values);
+        Assert.All(stated.Values, value => Assert.Equal(Some(toArray(value.Value)), MaterialListing.Current.Place(record, value.Key).Bind(place => place.Read(bytes))));
+    }
+}

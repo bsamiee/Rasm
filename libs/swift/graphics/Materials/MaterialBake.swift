@@ -21,7 +21,7 @@ public import ShadingLayout
 
         public init(_ lanes: [material_lane], into texture: any MTLTexture) { (self.texture, self.lanes, isWhole) = (texture, lanes, false) }
 
-        @unsafe fileprivate func record(in library: MaterialLibrary) throws(RenderingError) -> material_plane {
+        @unsafe func record(in library: MaterialLibrary) throws(RenderingError) -> material_plane {
             var plane = unsafe material_plane()
             let limit = MemoryLayout.size(ofValue: unsafe plane.lanes) / MemoryLayout<material_lane>.stride
             try RenderingError.require((1...limit).contains(lanes.count), .capacity(lanes.count, limit: limit))
@@ -107,7 +107,7 @@ public import ShadingLayout
 
     @concurrent public func measure(of rowMask: UInt64 = 0, progress: (@Sendable (Double) async -> Void)? = nil) async throws(RenderingError) -> material_measure {
         var measure = material_measure()
-        try await advance(reporting: progress) { parts, cancelled, share throws(RenderingError) in
+        try await turns.advance(reporting: progress) { parts, cancelled, share throws(RenderingError) in
             try unsafe library.runtime.settled { error in unsafe library.runtime.bake_measure(handle, rowMask, parts, cancelled, share, &measure, error) }
         }
         return measure
@@ -117,7 +117,7 @@ public import ShadingLayout
         let arena = RecordArena()
         defer { withExtendedLifetime((window, arena)) {} }
         let record = try unsafe window.record(in: library, arena: arena)
-        try await advance(reporting: progress) { parts, cancelled, share throws(RenderingError) in
+        try await turns.advance(reporting: progress) { parts, cancelled, share throws(RenderingError) in
             try unsafe library.runtime.settled { error in unsafe library.runtime.bake_write(handle, record, nil, parts, cancelled, share, error) }
         }
     }
@@ -151,8 +151,12 @@ public import ShadingLayout
             return MaterialMaps(rows: rows, texel: domain.placement.texel, rowMask: varying, uniform: measure.least)
         }
     }
+}
 
-    private func advance(
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension AsyncLock where Key == Never {
+    @safe func advance(
         reporting progress: (@Sendable (Double) async -> Void)?, _ step: (UInt32, UnsafePointer<UInt32>, UnsafeMutablePointer<Double>) throws(RenderingError) -> Void
     ) async throws(RenderingError) {
         func next() async throws(RenderingError) -> Double? {
@@ -161,6 +165,6 @@ public import ShadingLayout
             await progress?(share)
             return share < 1 ? share : nil
         }
-        try await turns.withLock { () async throws(RenderingError) in while let _ = try await next() {} }
+        try await withLock { () async throws(RenderingError) in while let _ = try await next() {} }
     }
 }

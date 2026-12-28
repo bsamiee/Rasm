@@ -2,7 +2,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rhino.FileIO;
 using Rhino.Runtime;
 using System.Diagnostics.CodeAnalysis;
-using System.IO.Hashing;
 using System.Text.Json;
 
 namespace Rasm.RhinoCommon.Documents.Files;
@@ -42,14 +41,20 @@ public sealed class RhinoArchive : IEquatable<RhinoArchive> {
 
     public override bool Equals([NotNullWhen(true)] object? obj) => obj is RhinoArchive other && Equals(other);
 
-    public override int GetHashCode() => HashCode.Combine(Version, OpenNurbs, XxHash3.HashToUInt64(_data));
+    public override int GetHashCode() {
+        HashCode hash = new();
+        hash.Add(Version);
+        hash.Add(OpenNurbs);
+        hash.AddBytes(_data);
+        return hash.ToHashCode();
+    }
 
-    internal static Fin<string> Serialized(CommonObject value, Option<SerializationOptions> options)
+    public static Fin<string> Serialized(CommonObject value, Option<SerializationOptions> options)
         => Try.lift(() => value.ToJSON(options.IfNone(static () => new SerializationOptions()))).Run()
             .MapFail(error => Fault.Of(RhinoReason.Unwritable, value.GetType(), inner: error))
             .Bind(json => Conversions.Present(json).ToFin(Fault.Of(RhinoReason.Unwritable, value.GetType())));
 
-    internal static Fin<T> Deserialized<T>(string json) where T : CommonObject
+    public static Fin<T> Deserialized<T>(string json) where T : CommonObject
         => Try.lift(() => CommonObject.FromJSON(json)).Run()
             .MapFail(static error => Fault.Of(RhinoReason.Unreadable, typeof(T), inner: error))
             .Bind(static value => Calls.Checked<T>(value, typeof(T)));

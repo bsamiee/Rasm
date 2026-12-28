@@ -459,6 +459,10 @@ template <typename Below>
         &metal_surface_properties::metamerism>(host, float4(color, 1.0F), float4(host.conductor.rgb, 0.0F), float4(host.transmission.rgb, 0.0F), float4(host.subsurface.rgb, 0.0F), float4(0.0F));
 }
 
+[[gnu::always_inline]] static inline auto beneath(const metal_surface_properties host, const Band_spectrum reflected) -> metal_surface_properties {
+    return with<&metal_surface_properties::metamerism>(beneath(host, reflected.color()), reflected.metamerism());
+}
+
 [[gnu::always_inline]] static inline auto overlaid(const metal_surface_properties bed, const float3 passed, const float index, const float roughness, const float depth) -> metal_surface_properties {
     const float4 seen(passed * metal::mix(float3(1.0F), bed.coat.rgb, bed.coat.a), 1.0F);
     return with<&metal_surface_properties::coat,

@@ -33,7 +33,7 @@ internal sealed record Sidecar(SidecarEntry Current, Option<SidecarEntry> Prior)
                         Option<SidecarEntry>.None,
                         (found, kind) => found.IsSome
                             ? IO.pure(found)
-                            : FolderInterpreter.HashedStream(stream, kind)
+                            : FolderEntries.HashedStream(stream, kind)
                                 .Map(hash => matches.Find(entry => entry.ByteCount == hash.ByteCount && entry.Digest == hash.Digest))));
     }
 }

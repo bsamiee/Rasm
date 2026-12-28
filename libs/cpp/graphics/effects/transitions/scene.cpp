@@ -109,7 +109,7 @@ auto delayed(Plan& plan, const effect_transition& transition, const scheduling_r
 auto planned(const effect_transition& transition, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return sheet(transition, request).transform([&](const Sheet& drawn) {
         Plan plan{request, effect_transition_role_picture};
-        const auto image = plane(scheduling_format_any, request.width, request.height);
+        const auto image = plan.picture(scheduling_format_any);
         const auto picture = as_role(effect_transition_role_picture, image);
         Reads reads{
             .resources = std::views::iota(std::uint32_t{effect_transition_role_first}, std::uint32_t{effect_transition_role_picture}) | std::views::transform([&](std::uint32_t role) {
@@ -118,7 +118,7 @@ auto planned(const effect_transition& transition, const scheduling_request& requ
             .records = drawn.records
         };
         plan.output({.function = "effect_transition_arrival"},
-            as_role(effect_transition_role_arrival, plane(scheduling_format_rgba32_float, request.width, request.height)),
+            as_role(effect_transition_role_arrival, plan.picture(scheduling_format_rgba32_float)),
             {.resources = reads.resources, .records = {Record{transition.scene}}});
         const auto grouped = [&] {
             const auto lanes = std::uint32_t{effect_transition_limit_lanes};

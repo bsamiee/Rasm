@@ -1,6 +1,7 @@
 using LanguageExt.Traits.Domain;
 using NodaTime;
 using Rasm.Storage.Serialization;
+using Rasm.Traversals;
 
 namespace Rasm.Storage.Files;
 

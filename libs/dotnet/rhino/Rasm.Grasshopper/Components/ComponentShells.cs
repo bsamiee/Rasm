@@ -50,9 +50,7 @@ internal sealed class ModularHost<TDefinition> : ModularComponent, ICustomIoId, 
 
     protected override IIcon IconInternal => s_definition.Iconed(typeof(TDefinition), () => base.IconInternal);
 
-    protected override IAttributes CreateAttributes()
-        => Body.Compose(s_definition.Body, ViewportWidget.Body(s_ports.Inputs))
-            .Map(body => (IAttributes)new BodyAttributes(base.CreateAttributes(), body)).IfNone(base.CreateAttributes);
+    protected override IAttributes CreateAttributes() => s_definition.Bodied(base.CreateAttributes, ViewportWidget.Bodies(s_ports));
 
     protected override void AddInputs(ModularInputAdder inputs) => _ = ParameterLayout.Added(this, s_ports.Parameters, parameter => inputs.RegularAdder.Add(parameter, parameter.Requirement));
 
@@ -105,8 +103,10 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
     protected override IIcon IconInternal => s_definition.Iconed(typeof(TDefinition), () => base.IconInternal);
 
     protected override IAttributes CreateAttributes()
-        => Body.Compose(s_definition.Body, ViewportWidget.Body(s_ports.Inputs))
-            .Map(body => (IAttributes)new VariableBodyAttributes(this, body)).IfNone(base.CreateAttributes);
+        => (s_definition.Body + ViewportWidget.Bodies(s_ports)) switch {
+            { IsEmpty: true } => base.CreateAttributes(),
+            var bodies => new VariableBodyAttributes(this, bodies),
+        };
 
     protected override void AddInputs(InputAdder inputs) => _ = ParameterLayout.Added(this, s_ports.Parameters, parameter => inputs.Add(parameter, parameter.Requirement));
 

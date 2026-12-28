@@ -81,36 +81,36 @@ public sealed class TransformAndCalibrationTests {
 
     // --- [CALIBRATION]
 
-    public static TheoryData<float, Seq<ChartFinding>> FrameEdges { get; } = new() {
-        { -60f, [new ChartFinding.PatchesOutside([0, 6, 12, 18])] },
+    public static TheoryData<float, Seq<int>> FrameEdges { get; } = new() {
+        { -60f, [0, 6, 12, 18] },
         { -20f, [] },
     };
 
     [Theory]
     [MemberData(nameof(FrameEdges), DisableDiscoveryEnumeration = true)]
-    public void AChartReportsOnlyThePatchesThatCrossTheFrameEdge(float left, Seq<ChartFinding> expected) {
+    public void AChartReportsOnlyThePatchesThatCrossTheFrameEdge(float left, Seq<int> expected) {
         FrameQuad quad = FrameQuad.Validated(new(left, 100f), new(left + 600f, 100f), new(left + 600f, 500f), new(left, 500f)).ThrowIfFail();
-        ChartPlacement.Flat placement = ChartPlacement.Flat.Validated(ColorChart.ColorCheckerClassic, quad, 0.5f).ThrowIfFail();
+        ChartPlacement placement = ChartPlacement.Validated(ColorChart.ColorCheckerClassic, quad, 0.5f).ThrowIfFail();
 
-        Assert.Equal(expected, placement.Findings(PixelExtent.Reference, Angle.FromDegrees(5d)));
+        Assert.Equal(new ChartFindings(Mirrored: false, None, expected), placement.Findings(PixelExtent.Reference, Angle.FromDegrees(5d)));
     }
 
     [Fact]
     public void AHorizontalReflectionIsReportedEvenWhenAllPatchesFit() {
         FrameQuad mirrored = FrameQuad.Validated(new(600f, 100f), new(200f, 100f), new(200f, 400f), new(600f, 400f)).ThrowIfFail();
-        ChartPlacement.Flat placement = ChartPlacement.Flat.Validated(ColorChart.ColorCheckerClassic, mirrored, 0.5f).ThrowIfFail();
+        ChartPlacement placement = ChartPlacement.Validated(ColorChart.ColorCheckerClassic, mirrored, 0.5f).ThrowIfFail();
 
-        Assert.IsType<ChartFinding.Reversed>(Assert.Single(placement.Findings(PixelExtent.Reference, Angle.FromDegrees(5d))));
+        Assert.Equal(new ChartFindings(Mirrored: true, None, []), placement.Findings(PixelExtent.Reference, Angle.FromDegrees(5d)));
     }
 
     [Fact]
     public void AnObliqueChartReportsTheAngleRatherThanTheChangeInSideLength() {
         FrameQuad oblique = FrameQuad.Validated(new(200f, 100f), new(700f, 100f), new(1000f, 400f), new(200f, 400f)).ThrowIfFail();
-        ChartPlacement.Flat placement = ChartPlacement.Flat.Validated(ColorChart.ColorCheckerClassic, oblique, 0.5f).ThrowIfFail();
+        ChartPlacement placement = ChartPlacement.Validated(ColorChart.ColorCheckerClassic, oblique, 0.5f).ThrowIfFail();
 
-        ChartFinding.Distorted finding = Assert.IsType<ChartFinding.Distorted>(Assert.Single(placement.Findings(PixelExtent.Reference, Angle.FromDegrees(5d))));
-        Assert.Equal(45d, finding.Smallest.Degrees, 1e-4d);
-        Assert.Equal(135d, finding.Largest.Degrees, 1e-4d);
+        ChartFindings findings = placement.Findings(PixelExtent.Reference, Angle.FromDegrees(5d));
+        (Angle smallest, Angle largest) = Assert.Single(findings.Skewed.ToSeq());
+        Assert.Equal((false, 45d, 135d), (findings.Mirrored, double.Round(smallest.Degrees, 4), double.Round(largest.Degrees, 4)));
     }
 
     [Fact]
@@ -133,10 +133,10 @@ public sealed class TransformAndCalibrationTests {
 
     [Fact]
     public void ChartNormalizationSeparatesOneStopFromTheChannelMix() {
-        ChartTransform normalized = ChartFit.Solve(s_measured, Mixed(s_mix)).ThrowIfFail().Normalized.ThrowIfFail();
+        (ColorTransform.Affine mix, float stops) = ChartFit.Solve(s_measured, Mixed(s_mix)).ThrowIfFail().Normalized.ThrowIfFail();
 
-        Assert.Equal(1f, normalized.Stops, 1e-5f);
-        Expect.Close(new Vector3(0f, 0.5f, 1f), Vector3.Transform(Vector3.UnitX, normalized.Matrix), 1e-5f);
+        Assert.Equal(1f, stops, 1e-5f);
+        Expect.Close(new Vector3(0f, 0.5f, 1f), Vector3.Transform(Vector3.UnitX, mix.Matrix), 1e-5f);
     }
 
     [Fact]

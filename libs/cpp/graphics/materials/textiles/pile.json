@@ -22,14 +22,15 @@
             "matted": 0.2
         },
         "corduroy": {
-            "source": "Nine wales to the inch, pile of 1 to 3 mm and 12 tex weft after a cord mill (hfwltd.com/journal/11). Fiber diameter after Khungurn 2015, table III",
-            "yarn": { "fiber": "cotton", "color": [0.2, 0.105, 0.06], "diameter": 0.00052, "twist": 80.0, "unevenness": 0.08, "reach": 0.012, "drift": 5.3, "shade": 0.11, "wander": 0.06 },
-            "tufts": { "pitch": [0.0028, 0.00045], "scatter": 0.14, "strands": 110, "spread": [0.82, 1.9], "gathering": 0.95, "disorder": 0.18, "unevenness": 0.07, "height_spread": 0.08, "level": 0.3, "droop": 0.4, "trodden": 0.4, "crimp": 0.8, "crimp_length": 0.0006, "compression": 0.1 },
+            "source": "294 tufts per cm2, nine wales to the inch, pile of 1 to 3 mm and 12 tex weft after a cord mill and a trade glossary (hfwltd.com/journal/11, clubmartin.com/textile-glossary). Fiber diameter after Khungurn 2015, table III",
+            "yarn": { "fiber": "cotton", "color": [0.2, 0.105, 0.06], "diameter": 0.00016, "twist": 80.0, "unevenness": 0.08, "reach": 0.012, "drift": 5.3, "shade": 0.11, "wander": 0.06 },
+            "tufts": { "pitch": [0.0007, 0.00048], "scatter": 0.3, "strands": 60, "spread": [1.35, 1.35], "gathering": 0.85, "disorder": 0.16, "unevenness": 0.07, "height_spread": 0.08, "level": 0.8, "droop": 0.4, "trodden": 0.4, "crimp": 0.9, "crimp_length": 0.0006, "compression": 0.1, "stagger": 0.5 },
             "nap": { "direction": -1.57, "lean": 0.22, "disorder": 0.12, "strokes": 0.15, "stroke_length": 0.08, "stroke_width": 0.03, "length": 0.0017, "clump": 0.0011, "hollow": 0.5, "cover": 1.0, "seed": 7 },
             "hairs": { "fiber": "pile", "color": { "sections": [{ "color": [1.0, 1.0, 1.0] }] }, "paling": 0.25, "fuzz": 0.3, "lie": 0.25 },
             "backing": [0.165, 0.085, 0.05],
             "weave": [0.0005, 0.00045],
-            "seed": 5
+            "seed": 5,
+            "wale": { "corners": [{}, { "place": 0.12 }, { "place": 0.2, "height": 0.6, "rounding": 0.05 }, { "place": 0.5, "height": 1.0, "rounding": 0.3 }, { "place": 0.8, "height": 0.6, "rounding": 0.05 }, { "place": 0.88 }], "pitch": [0.0028, 0.0], "depth": 0.0017 }
         },
         "terry": {
             "source": "Rows 1.58 mm apart, heads 1.64 mm along the row and runs of 3 to 5 loops with one turn, read from a flatbed scan at 1,200 dpi. 13 ends and 17 picks per cm, a loop on every third pick, pile of 5.4 to 9.0 mm in single cotton of 36.9 tex and 582 turns per meter: Sekerden 2012, tables 1 to 3 (wfs.swst.org/index.php/wfs/article/download/335/335/0)",

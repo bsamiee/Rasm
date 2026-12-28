@@ -1,11 +1,14 @@
 using System.ComponentModel;
 using System.Numerics;
+using Metal;
 using MetalPerformanceShaders;
+using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 
 namespace Rasm.Metal.Passes;
@@ -71,8 +74,29 @@ public static class Populations {
                 from settled in scope.Copy(held, destination, extent)
                 select settled).Bracket();
 
-        KernelDispatch Round(int round)
-            => Parameters.Of(new population_relaxation { seed = seed, round = (uint)round, reach = relaxation.Reach, step = relaxation.Step }).Called("population_relax", 25L);
+        KernelRecord Round(int round)
+            => KernelRecord.Of(new population_relaxation { seed = seed, round = (uint)round, reach = relaxation.Reach, step = relaxation.Step }).Called(ShaderFunction.PopulationRelax);
+    }
+
+    private static unsafe IO<ReadOnlyMemory<population_element>> Emitted(MetalRenderer renderer, population_emission emission) {
+        return (from extent in IO.lift(PixelExtent.Validated((int)emission.tiles, (int)emission.tiles))
+                from session in IO.lift(() => GraphicsSession.Of(renderer))
+                from draw in CommandStream.Shared(renderer.Device, (nuint)sizeof(population_draw))
+                from counted in Run(session, extent, 0u, Asked(effect_population_role.starts, None), Asked(effect_population_role.draw, Some<IMTLResource>(draw)))
+                from starts in use(IO.lift(counted.Find((0, (uint)effect_population_role.starts)).ToFin(Fault.Of(MetalReason.Missing, effect_population_role.starts))))
+                let found = ((population_draw*)draw.Contents)->count
+                from stored in CommandStream.Shared(renderer.Device, nuint.Max(1u, found) * (nuint)sizeof(population_element))
+                from written in when(found > 0u, Run(session, extent, found, Asked(effect_population_role.starts, Some(starts)) with { Filled = true },
+                    Asked(effect_population_role.elements, Some<IMTLResource>(stored))).Map(static _ => unit)).As()
+                select (ReadOnlyMemory<population_element>)toSeq(new ReadOnlySpan<population_element>((void*)stored.Contents, (int)found).ToArray()).Filter(static element => element.share > 0f).ToArray()).Bracket();
+
+        IO<HashMap<(int Operation, uint Role), IMTLResource>> Run(GraphicsSession session, PixelExtent extent, uint capacity, params Seq<PlannedResource> resources)
+            => session.Run([new PlannedOperation(BundledNativeLibrary.Export(nameof(Planners.effect_population_plan)),
+                pins => (nint)pins.Of<effect_population>(new[] { new effect_population { emission = emission, capacity = capacity } }), extent, resources) {
+                Wanted = resources.Filter(static resource => !resource.Filled).Fold(0UL, static (wanted, resource) => wanted | resource.Bit),
+            }], renderer.Pace, nameof(effect_population));
+
+        static PlannedResource Asked(effect_population_role role, Option<IMTLResource> held) => new((uint)role, held, Filled: false);
     }
 
     extension(population_element element) {
@@ -106,11 +130,9 @@ public static class Populations {
                    from visits in IO.lift(Visits(population, static _ => 0d, side / tiles * double.Sqrt(0.5d)))
                    let widest = contact * Enumerable.Range(0, population.Elements.Places.Levels).Max(population.Elements.Largest)
                    from neighbors in IO.lift(clearance + widest > 0d ? Visits(population, level => contact * population.Elements.Largest(level), clearance + widest) : 0L)
-                   from held in renderer.Emitted(
-                       new population_emission {
-                           population = population.Parameters(static _ => default), origin = center - new Vector2(side / 2f), tile = side / tiles, clearance = clearance, contact = contact, tiles = (uint)tiles,
-                       }, tiles, (population.Elements.Places.Levels + 1) * population.Elements.Places.Layers + 1,
-                       visits, neighbors)
+                   from held in Emitted(renderer, new population_emission {
+                       population = population.Parameters(static _ => default), origin = center - new Vector2(side / 2f), tile = side / tiles, clearance = clearance, contact = contact, tiles = (uint)tiles,
+                   })
                    select held;
         }
     }

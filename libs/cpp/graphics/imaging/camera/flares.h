@@ -93,8 +93,8 @@ typedef struct imaging_flare_element {
     float last MEANING("Place of the last copy");
     float spacing MEANING("Power that gathers copies at the first place, 1 for even steps");
     packed_float2 offset MEANING("Short sides right and down from that line, which places a piece of a streak or a second row by hand");
-    float pitch MEANING(
-        "Short sides between copies on a square grid about the first place, as the small lenses of a sensor send a lamp back. The square of an odd number fills it. 0 for copies on the line");
+    float pitch
+        MEANING("Short sides between copies on a square grid about the first place, as the small lenses of a sensor send a lamp back. The square of an odd number fills it. 0 for copies on the line");
     float growth MEANING("Share by which the last copy, or the farthest of a grid, is larger than the first");
     float variation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which copies differ in place, and in size, where a smaller one keeps its light");
     float size MEANING("Short sides within which a glow holds half of its light, that a star or a streak reaches, or of the radius of a ring or an opening");
@@ -163,8 +163,8 @@ static_assert(__builtin_offsetof(imaging_shafts, reach) == 184U && __builtin_off
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_flare_role : uint32_t {
     imaging_flare_role_scene MEANING("Linear picture a lamp is measured in"),
-    imaging_flare_role_source MEANING(
-        "Light a glare selects with an opacity of 1, linear, which casts shafts and whose images the glass shows. Alpha holds the share of a lamp that shows there where no depth tells it"),
+    imaging_flare_role_source
+    MEANING("Light a glare selects with an opacity of 1, linear, which casts shafts and whose images the glass shows. Alpha holds the share of a lamp that shows there where no depth tells it"),
     imaging_flare_role_depth MEANING("Distance along the view to each surface, in red, which hides a lamp behind it"),
     imaging_flare_role_before MEANING("Light to add to, such as that of another flare or the spread of glare, linear"),
     imaging_flare_role_reflections MEANING("What each pair of faces reflects, kept while the glass stays"),
@@ -184,8 +184,8 @@ typedef struct imaging_flare_scene {
     const imaging_shafts* _Nullable shafts MEANING("Shafts around what stands before their lamp");
 } imaging_flare_scene;
 
-[[gnu::nothrow]] MEANING("Passes that draw the light a lens and the air add to a picture. Each part left out costs nothing") size_t
-    imaging_flare_plan(const imaging_flare_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that draw the light a lens and the air add to a picture. Each part left out costs nothing") size_t imaging_flare_plan(
+    const imaging_flare_scene* scene, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 
@@ -200,9 +200,7 @@ typedef struct imaging_flare_scene {
 
 [[gnu::always_inline]] static inline auto anchor_point(const Anchor_parameters anchor) -> float3 {
     const float4 target = float4(anchor.target);
-    const Projected source = anchor.projected == 0U ? Projected{float2(anchor.position), INFINITY}
-                             : target.w == 0.0F     ? distant(anchor.camera, target.xyz)
-                                                    : camera_pixel(anchor.camera, float4(target.xyz, 1.0F));
+    const Projected source = anchor.projected == 0U ? Projected{float2(anchor.position), INFINITY} : camera_pixel(anchor.camera, float4(target.xyz, target.w == 0.0F ? 0.0F : 1.0F));
     return present(float3(source.point, source.depth), present(source.point));
 }
 

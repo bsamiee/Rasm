@@ -134,7 +134,7 @@ struct Knit_lattice {
     float2 repeat;
     float crossing MEANING("Courses from one crossing of the cable to the next, as the tile closes a whole turn of its strands");
 
-    static auto of(const material_knit knit, const Pattern_period period) -> Knit_lattice {
+    [[gnu::always_inline]] static auto of(const material_knit knit, const Pattern_period period) -> Knit_lattice {
         const float2 repeat = knit.chart_repeat();
         const Repeating_lattice tile = repeating(knit.spacings()[0], period);
         const float courses = repeat.y * float(metal::abs(tile.steps[1].y));
@@ -159,7 +159,7 @@ struct Knit_lattice {
         auto dye() const -> uint { return uint((*this)(row.dyes)) | uint((*this)(row.dyes_second)) << 1U | uint((*this)(row.dyes_third)) << 2U; }
     };
 
-    auto charted(const float wale, const float course) const -> Charted {
+    [[gnu::always_inline]] auto charted(const float wale, const float course) const -> Charted {
         const float courses = float(knit.chart.courses());
         const uint across = uint(wale - repeat.x * metal::floor(wale / repeat.x));
         const uint up = uint(course - courses * metal::floor(course / courses));
@@ -167,7 +167,7 @@ struct Knit_lattice {
         return {knit.chart.stitches.count > 0U ? material_stitches(knit.chart.stitches.first[up * knit.chart.blocks() + block]) : material_stitches{}, across % uint(material_chart_block)};
     }
 
-    auto stitch(const float wale, const float course) const -> Knit_stitch {
+    [[gnu::always_inline]] auto stitch(const float wale, const float course) const -> Knit_stitch {
         constexpr float under = 0.6F;
         const Charted own = charted(wale, course);
         const float face = own(own.row.purled) != (knit.reverse != 0U) ? -1.0F : 1.0F;
@@ -183,7 +183,7 @@ struct Knit_lattice {
                                       : Knit_stitch{face, raised, drawn, 1.0F / (1.0F + 0.5F * raised), 0.0F, 0.0F, dye};
     }
 
-    auto course(const float number, const float wale) const -> Knit_course {
+    [[gnu::always_inline]] auto course(const float number, const float wale) const -> Knit_course {
         const float cell = metal::floor((number + 0.5F) / repeat.y);
         const int2 home = tile.wrapped(int2(0, int(cell)));
         const float first = metal::floor(wale) - float(Knit_course::window / 2U);
@@ -194,7 +194,7 @@ struct Knit_lattice {
     }
 
     template <typename Value, typename Read, typename Whole>
-    auto averaged(const float2 at, const float width, const Read read, const Whole whole) const {
+    [[gnu::always_inline]] auto averaged(const float2 at, const float width, const Read read, const Whole whole) const {
         struct Average {
             Value value;
             Value across;
@@ -223,7 +223,7 @@ struct Knit_lattice {
     }
 
     template <typename Word, typename Value, typename Step>
-    auto surveyed(const Word word, const Value start, const Step step) const -> Value {
+    [[gnu::always_inline]] auto surveyed(const Word word, const Value start, const Step step) const -> Value {
         constexpr uint most = 128U;
         const uint count = metal::max(knit.chart.stitches.count, 1U);
         const uint stride = (count + most - 1U) / most;
@@ -269,7 +269,7 @@ struct Knit_lattice {
 
     // --- [LOOPS]
 
-    auto loop(const Dual<2> at, const thread Knit_course& course) const -> Yarn_crest {
+    [[gnu::always_inline]] auto loop(const Dual<2> at, const thread Knit_course& course) const -> Yarn_crest {
         constexpr float deviation = 3.4641F;
         constexpr float crossing_width = 0.5F - 0.32F;
         const float whole = metal::floor(at.value);
@@ -341,7 +341,7 @@ struct Knit_lattice {
         return folds ? across.mapped(cell * repeat.x + found.wale + (inside - found.from) / found.width, 1.0F / found.width) : across;
     }
 
-    auto opened(const Dual_vector<2, 2> at) const -> Dual_vector<2, 2> {
+    [[gnu::always_inline]] auto opened(const Dual_vector<2, 2> at) const -> Dual_vector<2, 2> {
         constexpr float2 middle(0.5F, 0.25F);
         const float2 first = metal::floor(at.value() - middle);
         const float3 hole = fold(Steps<4U>(), float3(0.0F, 0.0F, INFINITY), [&](const uint index, const float3 held) {
@@ -358,7 +358,7 @@ struct Knit_lattice {
         return hole.z > 0.0F && hole.z < knit.easing ? pulled() : at;
     }
 
-    auto crossed(const Dual_vector<2, 2> at, const float strand) const -> Knit_coordinates {
+    [[gnu::always_inline]] auto crossed(const Dual_vector<2, 2> at, const float strand) const -> Knit_coordinates {
         const float width = float(knit.cable.wales);
         const Dual<2> inside = at[0] - float(knit.cable.first);
         const float base = repeat.x * metal::floor((inside.value + 0.5F * repeat.x - width) / repeat.x);
@@ -373,7 +373,7 @@ struct Knit_lattice {
         return {moved, lift, float2(edge, edge + width)};
     }
 
-    auto beneath(const Dual_vector<2, 2> at) const -> Knit_coordinates {
+    [[gnu::always_inline]] auto beneath(const Dual_vector<2, 2> at) const -> Knit_coordinates {
         const float width = float(knit.cable.wales);
         const float inside = at[0].value - float(knit.cable.first);
         const float local = inside - repeat.x * metal::floor(inside / repeat.x);

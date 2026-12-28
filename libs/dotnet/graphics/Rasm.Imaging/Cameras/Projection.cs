@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Imaging.Pixels;
 using SixLabors.ImageSharp;
@@ -13,7 +14,16 @@ public sealed record PanoramaView(Angle Heading, Angle Elevation, Angle Roll) {
 }
 
 public closed record Projection {
-    public sealed record Rectilinear(PixelExtent Extent, ViewWindow Window, Option<LensDistortion> Distortion = default) : Projection(Extent);
+    public sealed record Rectilinear(PixelExtent Extent, ViewWindow Window, Option<LensDistortion> Distortion = default) : Projection(Extent) {
+        [Description("Takes a pixel a turned camera sees to its place before the turn, which takes the camera's directions to those before it")]
+        public Matrix4x4 Turned(Quaternion turn) {
+            Vector2 step = Window.Size / new Vector2(Extent.Width, Extent.Height);
+            Vector2 corner = Window.Center + new Vector2(-0.5f, 0.5f) * Window.Size;
+            Matrix4x4 sight = new(step.X, 0f, 0f, 0f, 0f, -step.Y, 0f, 0f, 0f, 0f, 0f, 0f, corner.X, corner.Y, -1f, 0f);
+            Matrix4x4 place = new(1f / step.X, 0f, 0f, 0f, 0f, -1f / step.Y, 0f, 0f, corner.X / step.X, -corner.Y / step.Y, 0f, -1f, 0f, 0f, 0f, 0f);
+            return sight * Matrix4x4.CreateFromQuaternion(turn) * place;
+        }
+    }
 
     public sealed record Fitted(Rectilinear Distorted, float Alpha) : Projection(Distorted.Extent) {
         public Rectilinear Distorted { get; } = Distorted;

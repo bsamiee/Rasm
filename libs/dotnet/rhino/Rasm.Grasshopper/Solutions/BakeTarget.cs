@@ -30,10 +30,11 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
     private const string PartKey = BakeKey.BakePartIndex + nameof(BakedObject.PartId);
     private const string ShapeKey = BakeKey.BakeObjectHash + nameof(BakedContent.Shape);
     private const string DressKey = BakeKey.BakeObjectHash + nameof(BakedContent.Dress);
+    private const string SheetKey = BakeKey.BakeObjectHash + nameof(BakedContent.Sheet);
     private const string StoredKey = BakeKey.BakeObjectHash + nameof(BakedContent.Stored);
     private const string ModeKey = BakeKey.BakeObjectHash + nameof(BakedContent.Mode);
     private static readonly Seq<string> s_keys = [
-        PathKey, PartKey, ShapeKey, DressKey, StoredKey, ModeKey,
+        PathKey, PartKey, ShapeKey, DressKey, SheetKey, StoredKey, ModeKey,
         BakeKey.BakeObjectGuid, BakeKey.BakeObjectHash, BakeKey.BakeProcessName, BakeKey.BakeProcessGuid, BakeKey.BakeTwigIndex, BakeKey.BakeItemIndex, BakeKey.BakePartIndex,
     ];
 
@@ -135,7 +136,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
 
     internal IO<Unit> WriteText(string entry, KeyName section, string text, EditTransaction staging)
         => this switch {
-            RhinoDoc document => UndoRecords.Write(document, nameof(Bake), UserText.Get(document, entry, Some(section)), value => Put(document, entry, section, value), Some(text)),
+            RhinoDoc document => Put(document, entry, section, Some(text)),
             File3dm file => UserText.Get(file, entry, Some(section))
                 .Bind(prior => staging.Apply(Put(file, entry, section, Some(text)), _ => Put(file, entry, section, prior))),
         };
@@ -163,7 +164,8 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
 
     private static BakedObject Harvested(BakeKey key, Guid id, BakeDataState state, ArchivableDictionary data, Func<Guid> stored) {
         Option<BakedContent> content = Conversions.Present(data.GetGuid(StoredKey, Guid.Empty)).Map(held =>
-            new BakedContent(data.GetGuid(ShapeKey, Guid.Empty), data.GetGuid(DressKey, Guid.Empty), held, (ObjectMode)data.GetInteger(ModeKey, (int)ObjectMode.Normal)));
+            new BakedContent(data.GetGuid(ShapeKey, Guid.Empty), data.GetGuid(DressKey, Guid.Empty), data.GetGuid(SheetKey, Guid.Empty), held,
+                (ObjectMode)data.GetInteger(ModeKey, (int)ObjectMode.Normal)));
         return new(key, id, state is BakeDataState.Valid && content.Exists(held => held.Stored != stored()) ? BakeDataState.Expired : state,
             key.ItemIndex >= 0 && data.TryGetValue(PathKey, out object path) && path is int[] { Length: > 0 } indices && indices.All(static value => value >= 0)
                 ? Some(new Site(new Grasshopper2.Data.Path(indices), key.ItemIndex)) : None,
@@ -238,14 +240,15 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                 select unit,
         };
 
-        BakedContent Current(Guid stored) => new(entry.Piece.Shape, entry.Piece.Dress, stored, entry.Piece.Mode);
+        BakedContent Current(Guid stored) => new(entry.Piece.Shape, entry.Piece.Dress, entry.Piece.Sheet, stored, entry.Piece.Mode);
 
         Fin<Unit> Stamped(ArchivableDictionary data, GeometryBase geometry, BakedContent held) {
             entry.Key.AssignToDictionary(data);
             return Fault.Unless(data.Set(BakeKey.BakeObjectGuid, id) && data.Set(BakeKey.BakeObjectHash, geometry.DataCRC(0u).ToString(CultureInfo.InvariantCulture))
                 && data.Set(PathKey, entry.Site.Path.ToArray())
                 && entry.Piece.Part.Id.Match(Some: part => data.Set(PartKey, part), None: () => !data.ContainsKey(PartKey) || data.Remove(PartKey))
-                && data.Set(ShapeKey, held.Shape) && data.Set(DressKey, held.Dress) && data.Set(StoredKey, held.Stored) && data.Set(ModeKey, (int)held.Mode),
+                && data.Set(ShapeKey, held.Shape) && data.Set(DressKey, held.Dress) && data.Set(SheetKey, held.Sheet) && data.Set(StoredKey, held.Stored)
+                && data.Set(ModeKey, (int)held.Mode),
                 RhinoReason.Declined, entry.Key);
         }
     }

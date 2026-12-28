@@ -2,6 +2,7 @@ using System.Numerics;
 using CsCheck;
 using Rasm.Geometry.Curves;
 using Rasm.Masonry.Arches;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Masonry.Tests.Arches;
@@ -19,7 +20,7 @@ public sealed class ArchProfileTests {
             Some: static range => Seq(range.Low.Rise, double.IsPositiveInfinity(range.High.Rise) ? 20d : range.High.Rise),
             None: () => Seq(kind.Start));
         Assert.All(rises, rise => {
-            ArchShape shape = new(kind, kind.Crowns[0], kind.Lobes.IfNone(1), rise);
+            ArchShape shape = ArchShape.First(kind).Taking(kind, rise);
             ArchProfile profile = shape.Profile;
             Assert.True(double.IsFinite(profile.Line.Length) && profile.Line.Length > 0d);
             Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) + 0.5), 1e-8);
@@ -40,7 +41,7 @@ public sealed class ArchProfileTests {
     [InlineData(1e-6)]
     [InlineData(1e-4)]
     public void CamberedJackStaysValidAcrossVanishingCambers(double camber) {
-        ArchProfile profile = new ArchShape(ArchType.CamberedJack, ArchCrown.Rounded, 1, camber).Profile;
+        ArchProfile profile = ArchShape.Of(ArchType.CamberedJack, camber).ThrowIfFail().Profile;
         Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) + 0.5), 1e-9);
         Assert.Equal(0d, Complex.Abs(profile.Line.At(2d) - 0.5), 1e-9);
         Assert.Equal(camber, profile.Line.At(1d).Imaginary, 1e-14);
@@ -51,9 +52,19 @@ public sealed class ArchProfileTests {
     [InlineData(0.5 - 1e-6)]
     [InlineData(0.5)]
     public void FiveCenteredPseudoEllipseRemainsFiniteNearTheHalfCircle(double rise) {
-        ArchProfile profile = new ArchShape(ArchType.PseudoElliptical, ArchCrown.Rounded, 1, rise).Profile;
+        ArchProfile profile = ArchShape.Of(ArchType.PseudoElliptical, rise).ThrowIfFail().Profile;
         Assert.Equal(rise, profile.Line.At(1d).Imaginary, 1e-9);
         Assert.Equal(0d, Complex.Abs(profile.Line.At(0d) + 0.5), 1e-9);
+    }
+
+    [Fact]
+    public void AShapeItsTypeCannotTakeIsRefusedByTheReasonOfThatLimit() {
+        Expect.FailedReason(ArchShape.Of(ArchType.Segmental, 0.51), MasonryReason.HalfCirclePassed);
+        Expect.FailedReason(ArchShape.Of(ArchType.Equilateral, 0.5), MasonryReason.RiseFixed);
+        Expect.FailedReason(ArchShape.Of(ArchType.Catenary, double.NaN), MasonryReason.RiseMissing);
+        Expect.FailedReason(ArchShape.Of(ArchType.Semicircular, 0.5, ArchCrown.Pointed), MasonryReason.CrownFixed);
+        Expect.FailedReason(ArchShape.Of(ArchType.Semicircular, 0.5, lobes: 3), MasonryReason.LobesFixed);
+        Expect.FailedReason(ArchShape.Of(ArchType.Multifoil, 0.5, lobes: 1), MasonryReason.LobesFew);
     }
 
     [Fact]

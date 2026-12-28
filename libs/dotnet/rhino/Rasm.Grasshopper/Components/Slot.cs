@@ -21,6 +21,7 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
     internal Option<(double Low, double High)> Range { get; init; }
     private Seq<(Type Owner, string Member)> Path { get; init; }
     private Seq<Type> Open { get; init; }
+    internal bool Vacant { get; init; }
 
     internal static Slot Parameter(IParameterShape parameter, ParameterInfo? source) {
         Option<string> name = Conversions.Present(source?.Name) || Conversions.Present(parameter.Name);
@@ -53,7 +54,7 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
 
     internal Slot Under(Type owner, string identifier)
         => new(Key.Map(parent => new Name($"{parent}_{identifier}")).IfNone(() => new Name(identifier)), StateShape.Worded(identifier)) {
-            Open = Open, Path = Path.Add((owner, identifier)),
+            Open = Open, Path = Path.Add((owner, identifier)), Vacant = Vacant,
         };
 
     internal Slot Under(StateMember member, Option<(double Low, double High)> range = default)
@@ -77,10 +78,10 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
                 Title.IfNone(() => Naming.Format<T>(access is Access.Item ? GrammarNumber.Singular : GrammarNumber.Plural, GrammarArticle.None, GrammarCasing.Upper)),
                 Help.IfNone(() => Naming.Format<T>(GrammarNumber.Singular, GrammarArticle.None, GrammarCasing.Upper))),
             Access = access,
-            Requirement = requirement,
+            Requirement = Vacant ? Requirement.MayBeMissing : requirement,
             Wire = wire,
-            Default = fallback,
-            Initial = Fallback.Filter(value => wire.CanInitialize || value is not Option<T>).Bind(held => Wire<T>.Carried(access, held)),
+            Default = fallback.Filter(_ => !Vacant),
+            Initial = Fallback.Filter(value => !Vacant && (wire.CanInitialize || value is not Option<T>)).Bind(held => Wire<T>.Carried(access, held)),
             Hint = Range.Bind(range => Port.Bounds(range.Low, range.High, fallback)),
             MemberPaths = Path.IsEmpty ? [] : [Path],
         };

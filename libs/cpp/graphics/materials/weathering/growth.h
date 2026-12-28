@@ -265,18 +265,21 @@ static inline auto shade_deposit(const metal_surface_properties host, const mate
         const float3 through = metal::max((film * 2.0F).direct().color(reflected), 0.0F);
         const float shown = metal::max3(through.x, through.y, through.z);
         const float3 ground = host.base.rgb * (host.base.a * (1.0F - host.conductor.a));
-        const float3 color = metal::min(safe_div(film.over(Band_spectrum::reflecting(ground)).color(), float3(1.0F - host.conductor.a * shown)), 1.0F);
+        const Band_spectrum seen = film.over(Band_spectrum::reflecting(ground, host.metamerism));
+        const float3 color = metal::min(safe_div(seen.color(), float3(1.0F - host.conductor.a * shown)), 1.0F);
         const auto cover = with<&metal_surface_properties::diffuse_roughness,
+            &metal_surface_properties::metamerism,
             &metal_surface_properties::ior,
             &metal_surface_properties::opacity,
             &metal_surface_properties::thickness,
             &metal_surface_properties::thin_wall,
             &metal_surface_properties::fuzz>(
-            dielectric_surface(color, tone.roughness), 1.0F, metal::mix(matter.ior, air, matter.porosity), host.opacity, host.thickness, host.thin_wall, float4(color, matter.fuzz));
+            dielectric_surface(color, tone.roughness), 1.0F, seen.metamerism(), metal::mix(matter.ior, air, matter.porosity), host.opacity, host.thickness, host.thin_wall, float4(color, matter.fuzz));
         const auto filmed = host.film_weight > 0.0F ? host
                                                     : with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
                                                           host, 1.0F - matter.porosity, micrometers * depth, matter.ior);
-        const auto veiled = with<&metal_surface_properties::base, &metal_surface_properties::conductor>(filmed, cover.base, host.conductor * float4(safe_div(through, float3(shown)), 1.0F));
+        const auto veiled = with<&metal_surface_properties::base, &metal_surface_properties::metamerism, &metal_surface_properties::conductor>(
+            filmed, cover.base, cover.metamerism, host.conductor * float4(safe_div(through, float3(shown)), 1.0F));
         return phase_mixed(veiled, cover, metal::saturate(1.0F - shown));
     };
     return depth > 0.0F ? covered() : host;

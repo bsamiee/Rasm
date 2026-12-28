@@ -2,7 +2,7 @@ using Rasm.Drafting.Annotation;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Plotting;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Styling;
 using Rasm.Typography;
 using Rhino;

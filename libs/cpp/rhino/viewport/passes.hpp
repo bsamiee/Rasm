@@ -17,6 +17,10 @@
 
 namespace rhino::viewport {
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+inline constexpr auto inline_bytes = 4096UZ;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Depth_test {
@@ -87,7 +91,7 @@ private:
 
 auto draw_in_pass(CRhinoDisplayPipeline& pipeline, const std::function<std::expected<void, values::Rhino_error>(const Pass&)>& draw) -> std::expected<void, values::Rhino_error>;
 
-auto load_library(id<MTLDevice> _Nonnull device, std::span<const std::uint8_t> archive) -> std::expected<id<MTLLibrary>, values::Rhino_error>;
+auto library_of(id<MTLDevice> _Nonnull device) -> std::expected<id<MTLLibrary>, values::Rhino_error>;
 
 auto bind_bytes(id<MTLRenderCommandEncoder> _Nonnull encoder, std::span<const std::byte> bytes, MTLRenderStages stages, NSUInteger index) -> std::expected<void, values::Rhino_error>;
 

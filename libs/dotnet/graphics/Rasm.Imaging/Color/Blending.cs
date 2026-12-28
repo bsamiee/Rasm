@@ -67,8 +67,8 @@ public sealed partial class BlendingMode {
         Option<Picture> transmission = default, uint seed = 0u)
         => new(backdrop, layer, this, opacity, masks, alpha, space.IfNone(BlendingSpace.Scene)) { Transmission = transmission, Seed = seed };
 
-    public Picture Layered(Picture input, Picture layer, float opacity, Seq<Mask> masks, Option<BlendingSpace> space = default)
-        => opacity is 0f ? input : Composite(input, layer, opacity, masks, this == Add ? AlphaComposition.Light : AlphaComposition.SrcOver, space);
+    public Picture Layered(Picture input, Picture layer, float opacity, Seq<Mask> masks, Option<BlendingSpace> space = default, bool addsLight = false)
+        => opacity is 0f ? input : Composite(input, layer, opacity, masks, addsLight || this == Add ? AlphaComposition.Light : AlphaComposition.SrcOver, space);
 
     public Option<Picture> Mixed(Picture input, Picture stage, float mix, Seq<Mask> masks, Option<BlendingSpace> space = default) {
         Seq<Mask> keyed = masks.Map(mask => mask.Matte.IsSome ? mask : mask with { Matte = Some(input) }).Strict();

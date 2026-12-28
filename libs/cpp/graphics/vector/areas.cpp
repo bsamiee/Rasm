@@ -30,6 +30,8 @@ namespace graphics::vector {
 
 namespace {
 
+using scheduling::every;
+using scheduling::greatest_finite;
 using scheduling::within;
 
 // --- [CROSSINGS]
@@ -209,7 +211,6 @@ auto spread_of(std::span<const Quadratic> edges) -> vector_area {
 }
 
 auto enclosed(const vector_paths& paths, vector_fill_rule rule, float flatness, std::span<vector_area> areas) -> std::expected<Area_record, scheduling_refusal> {
-    constexpr auto widest = double{std::numeric_limits<float>::max()};
     const auto needs = vector_paths_outline(paths, nullptr, nullptr, nullptr);
     const auto traced = [&]() -> std::expected<Area_record, scheduling_refusal> {
         const auto [curves, contours, before] = outlined(paths);
@@ -231,7 +232,7 @@ auto enclosed(const vector_paths& paths, vector_fill_rule rule, float flatness, 
         });
         return within("paths.points", record.leaves.size(), 0.0, field_tree_leaf_limit).transform([&] { return std::move(record); });
     };
-    return within("paths.verbs", needs.curve_count, paths.verb_count > 0U ? 1.0 : 0.0, vector_curve_limit).and_then([&] { return within("flatness", flatness, 0.0, widest); }).and_then(traced);
+    return every(within("paths.verbs", needs.curve_count, paths.verb_count > 0U ? 1.0 : 0.0, vector_curve_limit), within("flatness", flatness, 0.0, greatest_finite)).and_then(traced);
 }
 
 // --- [ARCS] ----------------------------------------------------------------------------
@@ -533,7 +534,7 @@ auto hatched(std::span<const vector_hatch> hatches, const vector_paths& area, ve
         return ruled(hatch, row).and_then([&] {
             const Hatcher hatcher{.hatch = hatch, .outline = outline, .rule = rule};
             const auto least = double{hatch.family.spacing} * (hatcher.most() + static_cast<double>(made.verbs.size())) / static_cast<double>(vector_curve_limit);
-            return within("hatches.family.spacing", hatch.family.spacing, least, std::numeric_limits<float>::max(), row).transform([&] {
+            return within("hatches.family.spacing", hatch.family.spacing, least, greatest_finite, row).transform([&] {
                 std::ranges::for_each(std::views::repeat(hatcher, outline.empty() ? 0 : 1), [&](const Hatcher& held) { held.cover(made); });
                 return std::move(made);
             });

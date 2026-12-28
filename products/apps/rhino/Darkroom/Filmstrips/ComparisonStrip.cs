@@ -49,7 +49,7 @@ internal static class ComparisonStrip {
                                                     measured.Map(static step => step.Scale))).IfNone((Wording.Write(culture, "Strip.Steps"), None, None)),
         };
         return [
-            Menu(title, state, Candidates(workspace, strip, bands, theme.Motion), hint),
+            .. Menu(title, state, Candidates(workspace, strip, bands, theme.Motion), hint),
             .. Pages(culture, page, strip.PageCount(workspace), next => Workspace.Write(workspace.Document, view =>
                 view.Held<PictureTool.Strip>().Exists(active => active.Bands == strip)
                     ? view with { Tool = Some<PictureTool>(new PictureTool.Strip(strip with { Page = next })) }
@@ -67,8 +67,8 @@ internal static class ComparisonStrip {
         CultureInfo culture = state.Format.Culture;
         string title = Wording.Write(culture, "Views.StyleCompareTitle");
         return [
-            styles.Stands(workspace) ? Menu(title, state, Candidates(workspace, styles, motion))
-                : Overlays.Said(title, Wording.Write(culture, "Views.StyleCompareMoved")),
+            .. styles.Stands(workspace) ? Menu(title, state, Candidates(workspace, styles, motion))
+                : [Overlays.Said(title, Wording.Write(culture, "Views.StyleCompareMoved"))],
             .. styles.Stands(workspace) && styles.Editing.IsNone ? Seq<Row<Workspace>>(Row.Run<Workspace>(
                 Wording.Write(culture, "Style.Edit"), current => styles.Edit(current, Pointed(current)))) : [],
             Row.Run<Workspace>(Wording.Write(culture, "Strip.RenderLooks"), static current => TestStrip.Open(current, new StripSource.Looks())),
@@ -92,15 +92,17 @@ internal static class ComparisonStrip {
             Row.Run<Workspace>(Wording.Write(culture, "Strip.NextPage"), _ => visit(page + 1)) with { Shown = _ => page + 1 < pages },
         ];
 
-    private static Display<Workspace> Menu(string title, Snapshot<Workspace> state, Seq<PictureBand> bands, Option<string> hint = default) {
+    private static Seq<Row<Workspace>> Menu(string title, Snapshot<Workspace> state, Seq<PictureBand> bands, Option<string> hint = default) {
         Option<string> detail = state.Hovered.Bind(key => bands.Find(band => band.Id == key)).Map(static band => band.Label)
             || bands.Find(static band => band.Current).Map(static band => band.Label) || hint;
-        return Overlays.MenuFor(new Key.Named(nameof(ComparisonStrip)), title, bands.Map<Row<Workspace>>((band, index) =>
-            Row.Run<Workspace>(band.Label, _ => band.Pick)
+        return [
+            new Group<Workspace>(bands.Map<Row<Workspace>>((band, index) => Row.Run<Workspace>(band.Label, _ => band.Pick)
                 .Styled(keys: index < 9 && band.Pick.IsSucc ? Some<Shortcut>(new Shortcut.Pressed(ConsoleKey.D1 + index) { Modifiers = KeyModifiers.None }) : None) with {
                 Key = band.Id,
                 Emphasis = band.Current ? Emphasis.Primary : Emphasis.Standard,
-            }), state, detail);
+            })) { Key = new Key.Named(nameof(ComparisonStrip)), Name = title, Folded = true },
+            .. detail.Map<Row<Workspace>>(static said => Overlays.Said(said)).ToSeq(),
+        ];
     }
 
     private static Key Scope(Guid session, int page) => new Key.Ordinal((uint)page).Under(PanelInterface.KeyOf(session));

@@ -1,6 +1,6 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
-using Rasm.Skia.Benchmarks.Mounting;
+using Rasm.Skia.Benchmarks.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Typography;
@@ -21,7 +21,8 @@ public class ParagraphBenchmarks : IDisposable {
     private const float ColumnWidth = 240f;
 
     private MountedPanel? _panel;
-    private Paragraph? _paragraph;
+    private TextLayout? _layout;
+    private float _width = ColumnWidth;
     private int _codePoints;
     private ulong _expected;
 
@@ -48,9 +49,8 @@ public class ParagraphBenchmarks : IDisposable {
                 },
             };
             Cascade cascade = Cascade.Root(panel.SolvedTheme, panel.SolvedTheme.Over(Tier.Panel, None), Tier.Panel).Entered(view);
-            (Passage passage, _) = Typesetting.Composed(panel.Fonts, cascade, view, None, panel.SolvedTheme.Host.Format.Culture);
-            _paragraph = new(passage);
-            TextLayout set = Flowed();
+            (_layout, _) = Typesetting.Composed(panel.Fonts, cascade, view, None, panel.SolvedTheme.Host.Format.Culture);
+            TextLayout set = Flowed(ColumnWidth);
             bool fitted = set.Lines.ForAll(static line => line.Width is > 0f and <= ColumnWidth + 0.5f);
             bool shaped = Mode switch {
                 ParagraphMode.Wrap => !set.Truncated
@@ -70,14 +70,14 @@ public class ParagraphBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public object Flow() => Flowed();
+    public object Flow() => Flowed(_width = _width > ColumnWidth ? ColumnWidth : ColumnWidth + 1f);
 
-    private TextLayout Flowed() => DigestValidator.Required(_paragraph).At(ColumnWidth);
+    private TextLayout Flowed(float width) => DigestValidator.Required(_layout).At(width);
 
     [GlobalCleanup]
     public void Verify() {
         try {
-            DigestValidator.RequireEqual(nameof(Flow), _expected, LayoutDigest(Flowed()));
+            DigestValidator.RequireEqual(nameof(Flow), _expected, LayoutDigest(Flowed(ColumnWidth)));
         } finally {
             Dispose();
         }
@@ -90,12 +90,11 @@ public class ParagraphBenchmarks : IDisposable {
                 line.Range.End,
                 BitConverter.SingleToInt32Bits(line.Top),
                 BitConverter.SingleToInt32Bits(line.Width),
-                BitConverter.SingleToInt32Bits(line.Height),
-                line.Runs.Count)
-                + line.Runs.Bind(static held => Seq(
-                    BitConverter.SingleToInt32Bits(held.X),
-                    BitConverter.SingleToInt32Bits(held.Run.Width),
-                    held.Run.Glyphs.Length))),
+                BitConverter.SingleToInt32Bits(line.Height))),
+            .. set.Glyphs.Bind(static held => Seq(
+                BitConverter.SingleToInt32Bits(held.Origin.X),
+                BitConverter.SingleToInt32Bits(held.Run.Width),
+                held.Run.Glyphs.Length)),
         ]);
 
     public void Dispose() {

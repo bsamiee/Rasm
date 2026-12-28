@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Version>0.1.0</Version>
+        <Description>Read Markdown, source code and the differences between two texts, with folding, search and selection, drawn with Skia</Description>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Packages">
+        <PackageReference Include="AngleSharp" />
+        <PackageReference Include="BitFaster.Caching" />
+        <PackageReference Include="DiffPlex" />
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="Markdig" />
+        <PackageReference Include="SkiaSharp" />
+        <PackageReference Include="SuperLinq" />
+    </ItemGroup>
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
+        <ProjectReference Include="../Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../typography/Rasm.Typography/Rasm.Typography.csproj" />
+    </ItemGroup>
+</Project>

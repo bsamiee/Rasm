@@ -55,7 +55,9 @@ typedef struct ROLE(finish, 0.1F) material_parting_line {
 inline auto material_metal_finish::lost(const Surface_state held) const -> Dual<2> {
     const auto cut = [&] {
         const Worked_relief met = Worked_relief::found(held);
-        return max(met.height - tool.over(met, held.stock, seed, 0.0F, 1.0F, held.period).relief.height, 0.0F).without_unresolved_variance();
+        const Dual<2> left = tool.over(Tool_contact(met).grained(held), held.stock, seed, 0.0F, held.period).relief.height;
+        const Dual<2> gone = max(met.height - left, 0.0F);
+        return Dual<2>(gone.value, gone.slope, gone.curvature, metal::fdim(left.variance, met.height.variance));
     };
     return tool.share > 0.0F ? cut() : Dual<2>();
 }
@@ -77,7 +79,7 @@ inline auto material_metal_finish::lost(const Surface_state held) const -> Dual<
         const float metallic = surface.conductor.a;
         const float film = micrometer * surface.film_thickness;
         const Worked_relief met = Worked_relief::found(held);
-        const Worked_face contact = tool.over(met, at, seed, film, 1.0F, held.period);
+        const Worked_face contact = tool.over(Tool_contact(met).grained(held), at, seed, film, held.period);
 
         const Striking blows = fold(Steps<field_rows_limit>(dents.count), Striking{}, [&](const uint index, const Striking before) -> Striking {
             const device material_marks& cause = dents.first[index];
@@ -134,7 +136,7 @@ inline auto material_metal_finish::lost(const Surface_state held) const -> Dual<
         });
         const Worked_relief made = contact.relief.marked(Dual<2>(relief.value, relief.slope, relief.curvature, relief.variance), 0.0F, blows.raised * tool.share, blows.depth * tool.share, blows.size);
         const Dual<2> moved = (form + made.height + held.recess + taken).without_unresolved_variance();
-        const float hidden = metal::max(form.variance + made.height.variance - held.recess.variance, 0.0F);
+        const float hidden = metal::max(form.variance + made.height.variance - held.recess.variance - taken.variance, 0.0F);
         const float removed = metallic > 0.0F ? (1.0F - intact) * metal::min(held.oxide, 1.0F - metallic) : 0.0F;
         return made.left(held)
             .with<&Surface_state::surface, &Surface_state::oxide, &Surface_state::taken, &Surface_state::leveled, &Surface_state::flakes>(
@@ -152,7 +154,7 @@ inline auto material_metal_finish::lost(const Surface_state held) const -> Dual<
 
 inline auto material_parting_line::flash(const Surface_location at, const Pattern_period period) const -> Dual<2> {
     const auto flashed = [&] {
-        const Dual<2> beside = plane_axis(at, metal::transpose(Tool_frame::fitted(spacings()[0], period).stated)[0]);
+        const Dual<2> beside = plane_axis(at, metal::transpose(repeating(spacings()[0], period).stated)[0]);
         const Dual<2> across = beside - offset + undulating(at, direction + M_PI_2_F, waver, seed, period);
         return Crease_profile{.width = 0.5F * width, .repeat = pitch}(across)*height;
     };

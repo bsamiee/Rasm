@@ -42,5 +42,32 @@ public sealed class AnnotationsTests {
         Assert.NotEqual(current, special);
         Assert.Equal((special, current), (before, after));
     }
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    [SupportedOSPlatform("macos")]
+    public async Task AngularAndOrdinateDimensionsDrawTheirLinesAndArcs() {
+        const double measured = 5d;
+        const double led = 8d;
+        const double radius = 20d;
+        ((Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text) angle, (Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text) ordinate) =
+            await RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(static doc =>
+                from corner in use(() => AngularDimension.Create(doc.DimStyles.Current, Plane.WorldXY, Vector3d.XAxis, Point3d.Origin,
+                    new Point3d(10d, 0d, 0d), new Point3d(0d, 10d, 0d), new Point3d(radius * Math.Sqrt(0.5d), radius * Math.Sqrt(0.5d), 0d)))
+                from offset in use(() => OrdinateDimension.Create(doc.DimStyles.Current, Plane.WorldXY, OrdinateDimension.MeasuredDirection.Xaxis,
+                    Point3d.Origin, new Point3d(measured, 0d, 0d), new Point3d(led, 20d, 0d), 2d, 2d))
+                from turned in Annotations.Display(corner, doc.DimStyles.Current, 1d)
+                from placed in Annotations.Display(offset, doc.DimStyles.Current, 1d)
+                select (turned, placed))));
+
+        Assert.Equal(2, angle.Lines.Count);
+        Assert.NotEmpty(angle.Arcs);
+        Assert.All(angle.Arcs, static arc => {
+            Assert.Equal(0d, arc.Center.DistanceTo(Point3d.Origin), 1e-9d);
+            Assert.Equal(radius, arc.Radius, 1e-9d);
+        });
+        Assert.Equal(measured, ordinate.Lines[0].FromX, 1e-9d);
+        Assert.Equal(led, ordinate.Lines[^1].ToX, 1e-9d);
+    }
 #endif
 }

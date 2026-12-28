@@ -4,6 +4,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Traversals;
 
@@ -24,11 +25,10 @@ internal static class NoiseMasks {
                 from ranks in scope.Scratch(extent)
                 from ranked in toSeq(Enumerable.Sequence(0, texels - 1, steps))
                     .Map(first => parameters with { first = (uint)first, steps = (uint)int.Min(steps, texels - first) })
-                    .IterM(batch => scope.Dispatch(Parameters.Of(batch).Called("noise_mask_ranks", texels * (batch.steps + 1L)) with {
-                        Collective = Some(new ThreadgroupShape(new MTLSize((nint)Noise_mask_limit.threads, 1, 1))),
-                        Block = (extent.Width, extent.Height),
+                    .IterM(batch => scope.Dispatch(KernelRecord.Of(batch).Called(ShaderFunction.NoiseMaskRanks) with {
+                        Grid = KernelGrid.Groups(1),
                     }, ranks, []))
-                from placed in scope.Dispatch(Parameters.Of(parameters).Called("noise_mask_values"), destination, [ranks])
+                from placed in scope.Dispatch(KernelRecord.Of(parameters).Called(ShaderFunction.NoiseMaskValues), destination, [ranks])
                 select placed).Bracket();
     }
 }

@@ -10,6 +10,7 @@
 
     <ItemGroup Label="Packages">
         <PackageReference Include="CsCheck" />
+        <PackageReference Include="LanguageExt.Streaming" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="Wacton.Unicolour" />

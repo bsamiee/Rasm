@@ -33,7 +33,7 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
                 : host.ColorScheme with { Ground = new Unicolour("#EBEBEB"), Ink = new Unicolour("#282828") }) with { Accent = Css.RoyalBlue },
             Metrics = host.Metrics with { Control = 20f },
             Rounding = host.Rounding with { Share = 0.2f },
-            TypeScale = host.TypeScale with { Face = host.TypeScale.Face.Combine(new TextFace { Weight = SKFontStyleWeight.Light }) },
+            TypeScale = host.TypeScale with { Face = host.TypeScale.Face.Combine(new TextFace { Weight = (int)SKFontStyleWeight.Light }) },
             Rules = host.Rules.Combine(StyleSheet.Hueless),
         };
 
@@ -221,7 +221,7 @@ public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d)
         float size = style.Face.Size.IfNone(() => (float)(body * double.Pow(Ratio, style.Step)));
         TextFace face = (style.Tabular ? TextFace.Tabular : TextFace.Empty)
             .Combine(Face)
-            .Combine(new TextFace { Weight = style.Weight.Map(static weight => (SKFontStyleWeight)weight) })
+            .Combine(new TextFace { Weight = style.Weight })
             .Combine(style.Face);
         return new(face with { Size = size }, size, style.Ink, style.Tracking + (float)(Tightening * ((double)body / size - 1d)));
     }

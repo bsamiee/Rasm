@@ -21,7 +21,7 @@ auto overlaid(const float4 color, const uint2 position, const uint2 extent, cons
     };
     const auto read = [&](const float2 at) {
         const float value = measured(drawn.measure, drawn.light, straight_color(drawn.field.sample(linear, at / float2(extent)), drawn.alpha));
-        return drawn.reference > 0.0F ? metal::log2(metal::max(value, FLT_MIN) / drawn.reference) : value;
+        return drawn.reference > 0.0F ? light_stops(value) - metal::log2(drawn.reference) : value;
     };
     const auto level = [&](const float2 at) { return drawn.detail != 0U ? steepest(read, at, 1.0F) : read(at); };
     const float value = level(point);

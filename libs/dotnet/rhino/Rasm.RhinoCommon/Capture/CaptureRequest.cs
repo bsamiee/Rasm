@@ -4,7 +4,9 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Pages;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -143,6 +145,8 @@ public closed record PageSource {
 
     public sealed record Named(string Name, ViewportTarget Viewport, CaptureRequest Request) : PageSource;
 
+    public sealed record Sheet(ViewportTarget Page, PagePrint Print, params Seq<Step<ViewCaptureSettings>> Steps) : PageSource;
+
     internal IO<Seq<PrintedPage>> Pages(RhinoDoc doc)
         => (this switch {
             Views { Set: var set, Request: var request, Kind: var kind } => Viewports.Resolve(doc, set)
@@ -152,6 +156,15 @@ public closed record PageSource {
                 from index in NamedViews.Find(doc, name)
                 from page in Page(doc, row, Projected(doc, row, index, request))
                 select Seq(page),
+            Sheet { Page: var target, Print: var print, Steps: var steps } =>
+                from row in Viewports.Resolve(doc, target)
+                from view in IO.lift(Conversions.Cast<RhinoPageView>(row.View, target))
+                from extent in Layouts.Extent(view)
+                let tolerance = Quantities.From(doc.PageAbsoluteTolerance, doc.PageUnits)
+                from current in IO.lift(Fault.Unless(extent.Width.Equals(print.Page.Width, tolerance) && extent.Height.Equals(print.Page.Height, tolerance),
+                    RhinoReason.Mismatched, (extent, print.Page)))
+                from page in Page(doc, row, print.Request(steps).Settings(row))
+                select Seq(page with { Placed = Some((view, print)) }),
         }).OnMainThread;
 
     private static IO<PrintedPage> Page(RhinoDoc doc, ViewportRef row, IO<ViewCaptureSettings> settings)
@@ -171,10 +184,22 @@ public closed record PageSource {
 }
 
 internal sealed record PrintedPage(IO<ViewCaptureSettings> Settings, Func<string, IO<string>> Format) {
-    internal IO<ViewCaptureSettings> Decorated(PageText text)
-        => from settings in use(Settings)
-           from header in Format(text.Header)
+    internal Option<(RhinoPageView View, PagePrint Print)> Placed { get; init; }
+
+    internal Option<PagePrint> Print => Placed.Map(static placed => placed.Print);
+
+    internal IO<T> Drawn<T>(Func<ViewCaptureSettings, IO<T>> draw, Option<PageText> text = default)
+        => IO.env.Bind(scope =>
+            from settings in use(Settings)
+            from titled in text.Traverse(words => Titled(settings, words)).As()
+            from drawn in Placed.Match(
+                Some: placed => placed.Print.Held(placed.View, settings.DefaultPrintWidthMillimeters, draw(settings).Scoped(Some(scope))),
+                None: () => draw(settings))
+            select drawn);
+
+    private IO<Unit> Titled(ViewCaptureSettings settings, PageText text)
+        => from header in Format(text.Header)
            from footer in Format(text.Footer)
            from written in IO.lift(() => ignore((settings.HeaderText, settings.FooterText) = (header, footer)))
-           select settings;
+           select written;
 }

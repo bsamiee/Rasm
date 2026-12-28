@@ -1,0 +1,8 @@
+{
+    "Chart.Missing": "لا توجد قيم",
+    "Chart.InRange": "{count, plural, zero {لا توجد قيم ضمن النطاق} one {قيمة واحدة ضمن النطاق} two {قيمتان ضمن النطاق} few {\u2068{count, number, integer}\u2069 قيم ضمن النطاق} many {\u2068{count, number, integer}\u2069 قيمة ضمن النطاق} other {\u2068{count, number, integer}\u2069 قيمة ضمن النطاق}}",
+    "Chart.Underflow": "{count, plural, zero {لا توجد قيم أقل من النطاق} one {قيمة واحدة أقل من النطاق} two {قيمتان أقل من النطاق} few {\u2068{count, number, integer}\u2069 قيم أقل من النطاق} many {\u2068{count, number, integer}\u2069 قيمة أقل من النطاق} other {\u2068{count, number, integer}\u2069 قيمة أقل من النطاق}}",
+    "Chart.Overflow": "{count, plural, zero {لا توجد قيم أعلى من النطاق} one {قيمة واحدة أعلى من النطاق} two {قيمتان أعلى من النطاق} few {\u2068{count, number, integer}\u2069 قيم أعلى من النطاق} many {\u2068{count, number, integer}\u2069 قيمة أعلى من النطاق} other {\u2068{count, number, integer}\u2069 قيمة أعلى من النطاق}}",
+    "Chart.Invalid": "{count, plural, zero {لا توجد قيم غير صالحة} one {قيمة واحدة غير صالحة} two {قيمتان غير صالحتين} few {\u2068{count, number, integer}\u2069 قيم غير صالحة} many {\u2068{count, number, integer}\u2069 قيمة غير صالحة} other {\u2068{count, number, integer}\u2069 قيمة غير صالحة}}",
+    "Chart.Cursor": "المؤشر عند \u2068{position}\u2069"
+}

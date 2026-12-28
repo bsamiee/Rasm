@@ -1,3 +1,5 @@
+#include "rhino/widgets/interaction/magnets.hpp"
+
 #include <benchmark/state.h>
 #include <benchmark/types.h>
 
@@ -15,10 +17,13 @@
 #include "bench/runner.hpp"
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/model.hpp"
-#include "rhino/widgets/interaction/solvers.hpp"
+#include "rhino/widgets/interaction/holds.hpp"
+#include "rhino/widgets/interaction/inversions.hpp"
 #include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/readers.hpp"
+#include "rhino/widgets/styles/transitions.hpp"
 #include "scene.hpp"
 
 namespace bench::widgets {

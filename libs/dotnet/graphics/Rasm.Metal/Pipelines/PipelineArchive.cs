@@ -32,7 +32,7 @@ internal sealed class PipelineArchive(IMTL4Compiler compiler, IMTL4PipelineDataS
             }).Strict()));
     }
 
-    private static DirectoryInfo Folder() {
+    internal static DirectoryInfo Folder() {
         Type owner = typeof(PipelineArchive);
         UInt128 version = new XxHash128().Id(owner.Module.ModuleVersionId).Text(NSProcessInfo.ProcessInfo.OperatingSystemVersionString).GetCurrentHashAsUInt128();
         return new(Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.InternetCache),

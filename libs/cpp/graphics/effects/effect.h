@@ -371,6 +371,12 @@ struct Scatter_reader {
         return number.least == 1.0F ? number.value
                                     : varied(number.value, number.least, covered(coverage, with<&Site::position>(frame, position), [sample = color, position] { return sample(position); }));
     }
+
+    [[gnu::always_inline]] auto operator()(const thread metal_scatter_parameters& scatter, const float2 site) const -> Scatter_numbers {
+        return {at(placement.density, scatter.density, site), at(placement.size, scatter.size, site), at(placement.gain, scatter.gain, site), at(placement.attractor, scatter.attractor, site)};
+    }
+
+    auto operator()(const metal_table_texture, const float2) const -> float2 { return float2(0.0F); }
 };
 
 template <typename Color>
@@ -381,22 +387,6 @@ template <typename Color>
 template <typename Color>
 [[gnu::always_inline]] static inline auto scatter_reader(const shader_scatter placement, const Site frame, const Color color) -> Scatter_reader<Color> {
     return scatter_reader(placement, frame, color, frame.middle(), float2(metal::min(frame.bounds.z, frame.bounds.w)));
-}
-
-template <typename Color>
-[[gnu::always_inline]] static inline auto scatter_density(const metal_scatter_parameters scatter, const Scatter_reader<Color> read, const float2 site) -> float {
-    return read.at(read.placement.density, scatter.density, site);
-}
-
-template <typename Color>
-[[gnu::always_inline]] static inline auto scatter_values(const metal_scatter_parameters scatter, const Scatter_reader<Color> read, const float2 site) -> float2 {
-    return float2(read.at(read.placement.size, scatter.size, site), read.at(read.placement.gain, scatter.gain, site));
-}
-
-template <typename Color>
-[[gnu::always_inline]] static inline auto scatter_drive(const metal_scatter_parameters scatter, const Scatter_reader<Color> read, const float2 site) -> metal::float2x2 {
-    const auto attractor = [&](const metal_varying_parameters number, const float2 at) { return read.at(read.placement.attractor, number, at); };
-    return metal::float2x2(scatter_pull(scatter, attractor, site), scatter_stream(scatter, read, site));
 }
 
 // --- [MASKING]

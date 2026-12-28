@@ -52,8 +52,6 @@ typedef struct rhino_bake_need {
 
 [[gnu::nothrow]] rhino_status rhino_content_hold_add(rhino_session* session, int32_t expected_changes, bool wait_cursor, rhino_handle* handle);
 
-[[gnu::nothrow]] rhino_status rhino_content_addition_record(uint32_t document, const void* content);
-
 [[gnu::nothrow]] rhino_status rhino_content_refresh(const void* content);
 
 // --- [USER_DATA]
@@ -63,6 +61,8 @@ typedef struct rhino_bake_need {
 [[gnu::nothrow]] rhino_status rhino_content_data_read(const void* content, rhino_content_data_key key, rhino_rows bytes);
 
 [[gnu::nothrow]] rhino_status rhino_content_data_write(const void* content, rhino_content_data_key key, const uint8_t* _Nullable data, size_t count);
+
+[[gnu::nothrow]] rhino_status rhino_content_data_remove(const void* content, rhino_content_data_key key);
 
 // --- [SERIALIZERS]
 

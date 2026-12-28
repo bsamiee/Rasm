@@ -185,7 +185,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
                 });
 
         Fin<Seq<DragReading>> Resolve(Pointer pointer, Option<RhinoViewport> view, Seq<DragReading> previous) {
-            KeyModifiers modifiers = HeldKeys.Modifiers(pointer.Keys);
+            KeyModifiers modifiers = pointer.Keys.Modifiers;
             ScalarScope held = scope with { Held = () => modifiers };
             Option<(RhinoViewport Viewport, ViewportScreen Screen, Point2d Client, double Dpi)> client =
                 from port in view
@@ -234,7 +234,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
 
         static bool Matches(PointPick pick, HeldKey keys, PointMove sample)
             => pick.WindowPoint == Some(sample.WindowPoint) && pick.View.Exists(view => view.Viewport == sample.View.Viewport)
-                && !pick.GotDefault && pick.Snap == sample.Snap && HeldKeys.Modifiers(keys) == HeldKeys.Modifiers(sample.Keys)
+                && !pick.GotDefault && pick.Snap == sample.Snap && keys.Modifiers == sample.Keys.Modifiers
                 && sample.At == pick.Point && sample.Resolved == pick.Resolved;
 
         PointHandler painted = PointHandler.DynamicDraw(args => current.ValueIO.Bind(held =>

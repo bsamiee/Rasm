@@ -1,47 +1,30 @@
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShadingLayout
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-public struct ImageRows: Sendable {
-    public let sizes: [SIMD2<Int>]
-    private let record: Stripes
-    private let steps: [(stage: Stripes_stage, level: Int)]
+extension imaging_structure {
+    public init(deviation: Float) { self.init(deviation: deviation, faint: imaging_structure_faint) }
 
-    public init(_ rows: Stripes, over size: SIMD2<Int>) {
-        let texelsPerRow: Float = 4
-        let ratio = min(texelsPerRow / rows.spacing, 1)
-        func scaled(_ side: Int) -> Int { max(1, Int((ratio * Float(side)).rounded(.up))) }
-        let grid = SIMD2(scaled(size.x), scaled(size.y))
-        let levels = Int.bitWidth - (grid.max() - 1).leadingZeroBitCount + 1
-        let rounds = repeatElement(stripes_stage_round, count: Int(stripes_rounds))
-        let settling = (0..<levels).reversed().flatMap { level in ([stripes_stage_descent] + rounds).map { stage in (stage: stage, level: level) } }
-        var record = rows
-        record.spacing *= Float(grid.x) / Float(size.x)
-        self.record = record
-        steps = [(stripes_stage_waves, 0)] + settling + [(stripes_stage_finish, 0)]
-        sizes = steps.map { step in SIMD2((grid.x + (1 << step.level) - 1) >> step.level, (grid.y + (1 << step.level) - 1) >> step.level) }
+    public func plan(of guides: [imaging_structure_role: any MTLTexture], into form: any MTLTexture) -> Pass.Plan {
+        Pass.Plan(imaging_structure_plan, self, reading: guides.mapValues { .texture($0) }, writing: [.form: .texture(form)], library: .imaging)
     }
+}
 
-    public func passes(
-        into textures: [any MTLTexture], following form: (any MTLTexture)?, tone: (any MTLTexture)? = nil
-    ) throws(RenderingError) -> (stripes: any MTLTexture, waves: any MTLTexture, passes: [Pass]) {
-        try RenderingError.require(textures.map { SIMD2($0.width, $0.height) } == sizes, .matchingExtent)
-        let passes = steps.enumerated().map { index, step in
-            var leveled = record
-            leveled.level = UInt32(step.level)
-            let read: [(any MTLTexture)?] =
-                switch index {
-                case 0: [form, tone]
-                case 1: [textures[0], nil]
-                default: [textures[0], textures[index - 1]]
-                }
-            return Pass(
-                "imaging_stripes", bindings: Pass.bindings([textures[index]] + read, buffers: [.value(leveled)]), library: .imaging,
-                constants: [Int(stripes_constant_stage): .uint32(step.stage.rawValue)])
-        }
-        return (textures[textures.endIndex - 1], textures[0], passes)
+extension imaging_stripe_field {
+    public func solved(
+        over size: SIMD2<Int>, following form: (any MTLTexture)? = nil, tone: (any MTLTexture)? = nil, outlines: (any MTLTexture)? = nil, motion: (any MTLTexture)? = nil,
+        stream: Pass.Plan.Stream? = nil, into surface: (SIMD2<Int>) throws(RenderingError) -> any MTLTexture
+    ) throws(RenderingError) -> (stripes: any MTLTexture, waves: any MTLTexture, pass: Pass) {
+        let closest = imaging_stripes_crowded(rows)
+        func side(_ whole: Int) -> Int { Int(imaging_stripes_side(UInt32(whole), rows.spacing, closest)) }
+        let grid = SIMD2(side(size.x), side(size.y))
+        let (stripes, waves) = (try surface(grid), try surface(grid))
+        let reading: [imaging_stripes_role: (any MTLTexture)?] = [.form: form, .tone: tone, .outlines: outlines, .motion: motion]
+        let plan = Pass.Plan(
+            imaging_stripes_plan, self, size: size, reading: reading.mapValues { picture in picture.map { .texture($0) } }, writing: [.stripes: .texture(stripes), .waves: .texture(waves)],
+            stream: stream, library: .imaging)
+        return (stripes, waves, .plan(plan))
     }
 }

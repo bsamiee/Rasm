@@ -22,7 +22,7 @@ public sealed record Heading(Option<string> Title) : View.Component {
     public Seq<View> Actions { get; init; }
     internal Func<View, View> Titled { get; init; } = identity;
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         Seq<View> text = Title.Map<View>(title => new Text(Highlight.Marked(title, context.Format.Culture)) {
             Role = Role,
             MaxLines = MaxLines,

@@ -8,7 +8,6 @@
 #include <expected>
 #include <initializer_list>
 #include <iterator>
-#include <limits>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -26,7 +25,10 @@ namespace {
 using scheduling::any_size;
 using scheduling::as_role;
 using scheduling::buffer;
+using scheduling::every;
+using scheduling::greatest_finite;
 using scheduling::Handle;
+using scheduling::least_normal;
 using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
@@ -36,7 +38,6 @@ using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto unbounded = std::numeric_limits<double>::max();
 constexpr auto most_pixels = 16384.0;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -157,11 +158,14 @@ auto given(const char* control, const scheduling_request& request, std::uint32_t
 
 auto whole(const effect_volume& volume, const scheduling_request& request, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
     const auto stands = [&](const char* control, const field_picture& field) { return given(control, request, effect_volume_role_grid, effect_volume_most_grids, field.picture.slot, row); };
-    return within("volumes.size", double{std::ranges::min(Extent{volume.size}.sides)}, double{std::numeric_limits<float>::min()}, unbounded, row)
-        .and_then(
-            [&] { return within("volumes.fire.hottest", double{volume.fire.hottest}, volume.form == effect_volume_form_flame || volume.temperature.picture.slot != 0U ? 1.0 : 0.0, unbounded, row); })
-        .and_then([&] { return within("volumes.noise_cells", volume.noise_cells, volume.variation > 0.0F ? 1.0 : 0.0, effect_volume_most_noise_cells, row); })
-        .and_then([&] { return within("volumes.layers", volume.layers, volume.sheet > 0.0F ? 1.0 : 0.0, effect_volume_most_layers, row); })
+    return within("volumes.size", double{std::ranges::min(Extent{volume.size}.sides)}, least_normal, greatest_finite, row)
+        .and_then([&] {
+            return within("volumes.fire.hottest", double{volume.fire.hottest}, volume.form == effect_volume_form_flame || volume.temperature.picture.slot != 0U ? 1.0 : 0.0, greatest_finite, row);
+        })
+        .and_then([&] {
+            return every(within("volumes.noise_cells", volume.noise_cells, volume.variation > 0.0F ? 1.0 : 0.0, effect_volume_most_noise_cells, row),
+                within("volumes.layers", volume.layers, volume.sheet > 0.0F ? 1.0 : 0.0, effect_volume_most_layers, row));
+        })
         .and_then([&] { return stands("volumes.density", volume.density); })
         .and_then([&] { return stands("volumes.temperature", volume.temperature); })
         .and_then([&] { return stands("volumes.burning", volume.burning); })
@@ -201,18 +205,18 @@ auto masked(const Lit_scene& lit) -> std::expected<void, scheduling_refusal> {
 
 auto carried(const Lit_scene& lit, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& view = lit.scene.view;
-    return within("volume_count", lit.scene.volume_count, 0.0, effect_volume_most)
-        .and_then([&] { return within("lamp_count", lit.scene.lamp_count, 0.0, effect_volume_most_lamps); })
-        .and_then([&] { return within("view.camera.lens.width", request.width, 1.0, most_pixels); })
-        .and_then([&] { return within("view.camera.lens.height", request.height, 1.0, most_pixels); })
-        .and_then([&] { return within("view.march.samples", view.march.samples, 1.0, metal_march_most_samples); })
-        .and_then([&] { return within("view.march.octaves", view.march.octaves, 0.0, metal_march_most_octaves); })
-        .and_then([&] { return within("view.shadow_samples", view.shadow_samples, 1.0, effect_volume_most_shadow_samples); })
-        .and_then([&] { return within("view.near_samples", view.near_samples, 0.0, effect_volume_most_shadow_samples); })
-        .and_then([&] { return within("view.up", std::hypot(double{view.up.x}, double{view.up.y}, double{view.up.z}), 0.999, 1.001); })
-        .and_then([&] { return within("view.cells", view.cells, 8.0, effect_volume_most_cells); })
-        .and_then([&] { return within("view.slices", view.slices, 1.0, effect_volume_most_slices); })
-        .and_then([&] { return within("view.pixels", view.pixels, 1.0, most_pixels); })
+    return every(within("volume_count", lit.scene.volume_count, 0.0, effect_volume_most),
+        within("lamp_count", lit.scene.lamp_count, 0.0, effect_volume_most_lamps),
+        within("view.camera.lens.width", request.width, 1.0, most_pixels),
+        within("view.camera.lens.height", request.height, 1.0, most_pixels),
+        within("view.march.samples", view.march.samples, 1.0, metal_march_most_samples),
+        within("view.march.octaves", view.march.octaves, 0.0, metal_march_most_octaves),
+        within("view.shadow_samples", view.shadow_samples, 1.0, effect_volume_most_shadow_samples),
+        within("view.near_samples", view.near_samples, 0.0, effect_volume_most_shadow_samples),
+        within("view.up", std::hypot(double{view.up.x}, double{view.up.y}, double{view.up.z}), 0.999, 1.001),
+        within("view.cells", view.cells, 8.0, effect_volume_most_cells),
+        within("view.slices", view.slices, 1.0, effect_volume_most_slices),
+        within("view.pixels", view.pixels, 1.0, most_pixels))
         .and_then([&] { return each_whole(std::span<const effect_volume>{lit.volumes}, request); })
         .and_then([&] { return within("mask_count", lit.scene.mask_count, 0.0, effect_volume_most_masks); })
         .and_then([&] { return each_whole(lit.lamps, request); })
@@ -370,8 +374,7 @@ auto planned(const effect_volume_scene& scene, const scheduling_request& request
             .burning = lit.burning() ? 1U : 0U,
             .sun = lit.sunward()
         };
-        const auto image = [&](scheduling_format format) { return plane(format, request.width, request.height); };
-        const auto surfaces = plan.supplied(effect_volume_role_depth, image(scheduling_format_any));
+        const auto surfaces = plan.supplied(effect_volume_role_depth);
         const auto pictures = supplied(plan, effect_volume_role_lamp, effect_volume_most_pictures, scheduling_resource_kind_plane);
         const auto shades = supplied(plan, effect_volume_role_shade, effect_volume_most_shades, scheduling_resource_kind_plane);
         const auto grids = prepare_grids(plan, lit);
@@ -392,8 +395,8 @@ auto planned(const effect_volume_scene& scene, const scheduling_request& request
 
         const auto drawn = marched(
             std::array{
-                as_role(effect_volume_role_light, image(scheduling_format_rgba32_float)),
-                as_role(effect_volume_role_transmission, image(scheduling_format_rgba16_float)),
+                as_role(effect_volume_role_light, plan.picture(scheduling_format_rgba32_float)),
+                as_role(effect_volume_role_transmission, plan.picture(scheduling_format_rgba16_float)),
                 scheduling_resource{},
                 scheduling_resource{},
                 scheduling_resource{}
@@ -403,12 +406,12 @@ auto planned(const effect_volume_scene& scene, const scheduling_request& request
             cost);
         const bool bends = lit.hot() && scene.view.refractivity > 0.0F;
         const auto deflection = bends ? plan.run({.function = "effect_volume_deflection", .weight = 6.0F * static_cast<float>(scene.view.march.samples)},
-                                            as_role(effect_volume_role_deflection, image(scheduling_format_rg16_float)),
+                                            as_role(effect_volume_role_deflection, plan.picture(scheduling_format_rg16_float)),
                                             {.resources = joined({std::array{surfaces}, held.grids, std::array{held.matter}}), .records = {Record{frame}}})
                                       : Resource::none;
         plan.output({.function = "effect_volume_picture"},
-            as_role(effect_volume_role_picture, image(scheduling_format_any)),
-            {.resources = {plan.supplied(effect_volume_role_scene, image(scheduling_format_any)), drawn[0], drawn[1], deflection}, .records = {Record{frame}}});
+            as_role(effect_volume_role_picture, plan.picture(scheduling_format_any)),
+            {.resources = {plan.supplied(effect_volume_role_scene), drawn[0], drawn[1], deflection}, .records = {Record{frame}}});
 
         // --- [FROXELS]
 

@@ -23,6 +23,11 @@ public sealed class CurveFormTests {
             RhinoHost.PointsClose(frame.PointAt(4 * scale, 2 * scale), path.PointAtNormalizedLength(0.5d), ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(frame.PointAt(7 * scale, -scale), path.PointAtEnd, ModelGrid.Model.Absolute);
             Assert.Equal(3d * double.Pi * scale, path.GetLength(), ModelGrid.Model.Absolute);
+            ArcChain read = Assert.IsType<ArcChain>(CurveShape.Of(ModelGrid.Model, path, frame).ThrowIfFail().Value);
+            Assert.All(read.Arcs.Zip(chain.Arcs), pair => {
+                Assert.InRange(System.Numerics.Complex.Abs(pair.First.Center - scale * pair.Second.Center), 0d, ModelGrid.Model.Absolute);
+                Assert.Equal(pair.Second.Sweep, pair.First.Sweep, ModelGrid.Model.Angle);
+            });
         }, iter: 12);
 
     [Fact]
@@ -31,7 +36,7 @@ public sealed class CurveFormTests {
             .SampleAsync(static async (frame, major, minor, start, sweep) => {
                 double from = start * double.Pi / 8d;
                 double to = from + sweep * double.Pi / 8d;
-                CurveForm.EllipticArc trim = new(major, minor, new Interval(from, to));
+                CurveForm.Placed trim = new(new CurveShape.EllipticArc(new Ellipse(Plane.WorldXY, major, minor), new Interval(from, to)));
                 using Curve arc = await RhinoHost.RunAsync(trim.Run(ModelGrid.Model, frame));
                 RhinoHost.PointsClose(frame.PointAt(major * double.Cos(from), minor * double.Sin(from)), arc.PointAtStart, ModelGrid.Model.Absolute);
                 RhinoHost.PointsClose(frame.PointAt(major * double.Cos(to), minor * double.Sin(to)), arc.PointAtEnd, ModelGrid.Model.Absolute);
@@ -39,6 +44,12 @@ public sealed class CurveFormTests {
                 double x = middle * frame.XAxis / major;
                 double y = middle * frame.YAxis / minor;
                 Assert.Equal(1d, x * x + y * y, RhinoMath.SqrtEpsilon);
+                CurveShape read = CurveShape.Of(ModelGrid.Model, arc, frame).ThrowIfFail();
+                using Curve again = await RhinoHost.RunAsync(new CurveForm.Placed(read).Run(ModelGrid.Model, frame));
+                _ = Assert.IsType<CurveShape.EllipticArc>(read.Value);
+                RhinoHost.PointsClose(arc.PointAtStart, again.PointAtStart, ModelGrid.Model.Absolute);
+                RhinoHost.PointsClose(arc.PointAtEnd, again.PointAtEnd, ModelGrid.Model.Absolute);
+                Assert.Equal(arc.GetLength(), again.GetLength(), ModelGrid.Model.Absolute);
             }, iter: 24);
 
     [Fact]

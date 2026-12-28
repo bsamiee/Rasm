@@ -253,22 +253,24 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     write_bound(passages, float4(right.x, down.x, edge, metal::max(wet, bleeding)), at);
 }
 
-[[kernel]] void imaging_paint_hasten(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void imaging_paint_rim(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> passages [[texture(1)]],
     const device packed_ushort2* storage [[buffer(0)]],
     const constant imaging_distance_transform& transform [[buffer(1)]],
     const constant imaging_paint_water& liquid [[buffer(2)]],
     const constant imaging_paint_sheet& sheet [[buffer(3)]]) {
-    constexpr float reference = 1.0e-3F;
     const uint2 at = grid_position();
     const float4 bed = passages.read(at);
     const int2 edge = Nearest_sites{storage, texture_extent(passages), transform}(at, 0U);
-    const auto hastened = [&] {
-        const float nearest = metal::max(metal::distance(float2(at), float2(edge)) - 1.0F, 0.0F);
-        const float closeness = 2.0F / (metal::sqrt(nearest) + metal::sqrt(nearest + 1.0F));
-        return 1.0F + liquid.rim * sheet.sizing * metal::sqrt(reference / sheet.pixel) * closeness;
+    const auto gathered = [&] {
+        const float stated = metal::max(liquid.rim_width, 1.0e-5F);
+        const float width = metal::max(stated, 2.0F * sheet.pixel);
+        const float inside = (metal::max(metal::distance(float2(at), float2(edge)), 1.0F) - 0.5F) * sheet.pixel / width;
+        const float uneven = 2.0F * liquid.straying;
+        const float strayed = gradient_noise(shading::sample_position(at) * sheet.pixel / (10.0F * stated), liquid.seed) / noise_deviation;
+        return liquid.rim * sheet.sizing * stated / width * metal::exp2(-4.0F * (inside - 0.5F) * (inside - 0.5F)) * metal::exp(uneven * (strayed - 0.5F * uneven));
     };
-    output.write(float4(bed.xy, bed.w * (edge.x >= 0 ? hastened() : 1.0F), bed.w), at);
+    output.write(float4(bed.xy, edge.x >= 0 && bed.w > 0.0F ? gathered() : 0.0F, bed.w), at);
 }
 
 // --- [SCALES]
@@ -285,7 +287,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     const uint2 present = metal::min(extent - 2U * at, uint2(2U));
     const float4 surface = quartered(painting, at, sheet);
     output.write(float4(surface.x * 4.0F / float(present.x * present.y), surface.yzw), at, sheet);
-    const float2 bed = fold(Steps<4U>(), float2(0.0F), [&](const uint index, const float2 total) { return total + 0.25F * held(quarter_place(at, index)).zw; });
+    const float capacity = fold(Steps<4U>(), 0.0F, [&](const uint index, const float total) { return total + 0.25F * held(quarter_place(at, index)).w; });
     const auto passage = [&](const uint axis) {
         const uint2 along = axis == 0U ? uint2(1U, 0U) : uint2(0U, 1U);
         const auto row = [&](const uint side) {
@@ -297,7 +299,7 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
         };
         return 0.5F * (row(0U) + row(1U));
     };
-    passages.write(float4(passage(0U), passage(1U), bed), at);
+    passages.write(float4(passage(0U), passage(1U), 0.0F, capacity), at);
 }
 
 [[kernel]] void imaging_paint_run(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
@@ -359,18 +361,17 @@ inline auto quartered(const metal::texture2d_array<float, metal::access::read> f
     });
 
     const float moved = metal::max(held.water + exchanged.water, 0.0F);
-    const auto evaporated = [&] {
-        const float haste = safe_div(bed.z, bed.w, 1.0F);
-        return metal::min(100.0F / liquid.drying * pass.seconds * bed.z, moved * (1.0F - metal::pow(pass.kept, haste)));
-    };
-    const float water = pass.kept > 0.0F ? moved - evaporated() : 0.0F;
+    const float water = pass.kept > 0.0F ? moved - metal::min(100.0F / liquid.drying * pass.seconds * bed.w, moved * (1.0F - pass.kept)) : 0.0F;
     const Paints paints{table, paint_planes(painting)};
     const float fallen = safe_div(pass.seconds * (water_viscosity / liquid.viscosity) * bed.w, moved);
     const Paint_film settling = paints.sinking().mapped([&](const uint, const float4 sinking) { return water > 0.0F ? -expm1(-fallen * sinking) : float4(1.0F); });
     const Paint_film floating = (held.floating + exchanged.floating).mapped([](const uint, const float4 pigment) { return metal::max(pigment, 0.0F); });
     const Paint_film staying = settling.mapped([](const uint, const float4 share) { return 1.0F - share; });
     const Paint_film lifted = held.settled * paints.loose() * staying * metal::saturate(exchanged.running);
-    write_painted(output, Painted{floating * staying + lifted, held.settled + floating * settling - lifted, held.height, water, held.wet}, at);
+    const Paint_film settled = held.settled + floating * settling - lifted;
+    const Paint_film traveling = paints.sinking().mapped([&](const uint, const float4 sinking) { return 1.0F / (1.0F + sinking * (liquid.drying / 100.0F)); });
+    const Paint_film rim = settled * paints.loose() * traveling * (pass.kept > 0.0F ? 0.0F : bed.z);
+    write_painted(output, Painted{floating * staying + lifted, settled + rim, held.height, water, held.wet}, at);
 }
 
 [[kernel]] void imaging_paint_refine(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],

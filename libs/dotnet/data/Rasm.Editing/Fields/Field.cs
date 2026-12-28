@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing.Properties;
 
 namespace Rasm.Editing.Fields;
@@ -19,6 +20,15 @@ public abstract record Field<TState> : Row<TState> where TState : notnull {
     public abstract TResult Read<TResult>(FieldReader<TState, TResult> reader);
 
     public abstract override Field<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope);
+
+    internal abstract override Field<TState> Beneath<TRow>(Func<TRow, Option<TRow>> change);
+
+    private protected TField Changed<TField, TRow>(TField field, Func<TRow, Option<TRow>> change) where TField : Field<TState> where TRow : Row
+        => field with {
+            Folded = Folded.Bind(group => group.Rewritten(change)),
+            Actions = Actions.Rewritten(change),
+            Action = Action.Bind(held => held.Command.Rewritten(change).Map(command => (command, held.Active))),
+        };
 
     private protected TField Nested<TOuter, TField>(TField field, StateScope<TOuter, TState> scope)
         where TOuter : notnull where TField : Field<TOuter>
@@ -51,12 +61,25 @@ public sealed record Field<TState, T>(Property<TState, T> Member) : Field<TState
             Face = Faced(Face, scope),
             Presets = Presets.Map(preset => (scope.Worded(preset.Name), preset.Value)),
         }, scope);
+
+    internal override Field<TState, T> Beneath<TRow>(Func<TRow, Option<TRow>> change)
+        => Changed(this, change) with { Face = (state, value) => Face(state, value).Rewritten(change) };
 }
 
 public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<TState> where TState : notnull where T : notnull {
     public Func<TState, T, bool> Holds { get; init; } = static (_, _) => true;
     public Func<TState, T, Item<T>> Face { get; init; } = Item.Named;
     public Option<Func<T, Key>> Identity { get; init; } = Item<T>.Identifier;
+
+    [Description("States what a list reads of every item, in place of making each face to read it there")]
+    public Option<Func<TState, T, IndexEntry>> Indexed { get; init; }
+
+    [Description("How well each item answers a search made elsewhere. Matched items come first, best first, whatever words were typed")]
+    public Option<Func<TState, T, Option<SearchMatch>>> Matched { get; init; }
+
+    [Description("Opens what a fact speaks of, once a person presses it")]
+    public Option<Func<TState, T, SearchFact, IO<Unit>>> Followed { get; init; }
+
     public Option<Field<TState>> Selected { get; init; }
     public Option<Command<TState>> Added { get; init; }
     public Option<Func<TState, T, float>> Weight { get; init; }
@@ -81,6 +104,12 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
             Holds = (outer, item) => scope.Read(outer).Exists(state => Holds(state, item)),
             Face = Faced(Face, scope),
             Identity = Identity,
+            Indexed = Indexed.Map<Func<TOuter, T, IndexEntry>>(read => (outer, item) => scope.Read(outer).Map(state => read(state, item)).Map(entry => entry with {
+                Texts = entry.Texts.Map(scope.Worded),
+                Section = entry.Section.Map(scope.Worded),
+            }).IfNone(static () => new IndexEntry([]))),
+            Matched = Matched.Map<Func<TOuter, T, Option<SearchMatch>>>(read => (outer, item) => scope.Read(outer).Bind(state => read(state, item))),
+            Followed = Followed.Map<Func<TOuter, T, SearchFact, IO<Unit>>>(follow => (outer, item, fact) => Owner(outer).Bind(state => follow(state, item, fact))),
             Weight = Weight.Map<Func<TOuter, T, float>>(weight => (outer, item) => scope.Read(outer).Map(state => weight(state, item)).IfNone(0f)),
             Hovered = Lift(Hovered),
             Activated = Lift(Activated),
@@ -92,4 +121,11 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
             Removable = Removable,
         }, scope);
     }
+
+    internal override Items<TState, T> Beneath<TRow>(Func<TRow, Option<TRow>> change)
+        => Changed(this, change) with {
+            Face = (state, item) => Face(state, item).Rewritten(change),
+            Selected = Selected.Bind(field => field.Rewritten(change)),
+            Added = Added.Bind(command => command.Rewritten(change)),
+        };
 }

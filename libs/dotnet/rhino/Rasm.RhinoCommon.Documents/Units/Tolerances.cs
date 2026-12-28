@@ -25,26 +25,12 @@ public sealed partial class Tolerances {
             : Fault.Of(RhinoReason.OutOfRange, (absolute, relative, angle));
 
     public static IO<Tolerances> Read(RhinoDoc doc, Option<Space> space = default)
-        => IO.lift(() => space.IfNone(Space.Model) == Space.Model
-            ? Validated(doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians)
-            : Validated(doc.PageAbsoluteTolerance, doc.PageRelativeTolerance, doc.PageAngleToleranceRadians)).OnMainThread;
+        => IO.lift(() => space.IfNone(Space.Model).Read(doc).Map(static held => held.Tolerances)).OnMainThread;
+
+    public Fin<Tolerances> Scaled(double factor) => Validated(Absolute * factor, Relative, Angle);
 
     public bool Matches(Plane left, Plane right)
         => left.IsValid && right.IsValid && left.Origin.DistanceTo(right.Origin) <= Absolute
         && left.XAxis.IsParallelTo(right.XAxis, Angle) is 1
         && left.YAxis.IsParallelTo(right.YAxis, Angle) is 1;
-}
-
-[SmartEnum]
-public sealed partial class Fidelity {
-    public static readonly Fidelity Final = new();
-    public static readonly Fidelity Draft = new();
-}
-
-public sealed record Conditions(Tolerances Tolerances) {
-    public Fidelity Fidelity { get; init; } = Fidelity.Final;
-
-    public Option<IProgress<double>> Progress { get; init; }
-
-    public static implicit operator Conditions(Tolerances tolerances) => new(tolerances);
 }

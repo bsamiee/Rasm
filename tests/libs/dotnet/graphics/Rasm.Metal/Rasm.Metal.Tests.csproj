@@ -6,6 +6,7 @@
         <Description>Pictures, their passes and their presentation on an Apple silicon GPU</Description>
 
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <EmbedMetalLibrary>true</EmbedMetalLibrary>
 
         <TestHost>metal</TestHost>
     </PropertyGroup>
@@ -26,7 +27,6 @@
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Fixtures">

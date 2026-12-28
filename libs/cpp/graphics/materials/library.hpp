@@ -26,7 +26,6 @@
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/queue.hpp"
 #include "loss.h"
-#include "materials.h"
 #include "records.hpp"
 #include "spacings.h"
 #include "stage.h"

@@ -27,7 +27,6 @@ internal sealed class VersionType : IDefined<TypeDefinition> {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class DataTypesAndMetaTests {
     private sealed record Sample(Guid Piece, float Weight, long Order, decimal Price);
 

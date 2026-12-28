@@ -56,13 +56,13 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
     public bool IgnoresHistoryDependents { get; init; }
     public bool TimesOutAtOnce { get; init; }
 
-    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<Seq<ObjRef>, IO<T>> answered)
-        => IO.env.Bind(scope => Selected(doc, asked, getter =>
+    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<Seq<ObjRef>, IO<T>> answered)
+        => IO.env.Bind(scope => Selected(doc, prompt, getter =>
             Scopes.Acquired(Calls.Many(getter.Objects, minimum: Minimum.IfNone(0))).Scoped(Some(scope)).Bind(answered)));
 
-    internal IO<T> Selected<T>(RhinoDoc doc, Asked<T> asked, Func<GetObject, IO<T>> selected)
-        => IO.lift(Counts).Bind(range => asked.Run(doc, static () => new GetObject(),
-            (getter, _) => Read(getter, range), getter => [new Route<T>(GetResult.Object, selected(getter))]));
+    internal IO<T> Selected<T>(RhinoDoc doc, Prompt<T> prompt, Func<GetObject, IO<T>> selected)
+        => IO.lift(Counts).Bind(range => prompt.Run(doc, static () => new GetObject(),
+            (getter, _) => Read(getter, range), getter => [(GetResult.Object, selected(getter))]));
 
     private Fin<(int Minimum, int Maximum)> Counts {
         get {
@@ -79,12 +79,9 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
 
     private IO<GetResult> Read(GetObject getter, (int Minimum, int Maximum) range)
         => from configured in IO.lift(() => Configure(getter))
-           let flags = (IgnoresHistoryDependents ? rhino_guide_flags.ignores_history_dependents : rhino_guide_flags.none)
-               | (TimesOutAtOnce ? rhino_guide_flags.immediate_timeout : rhino_guide_flags.none)
-           from guided in when(flags is not rhino_guide_flags.none, IO.lift(() => Guide.Guided(getter, new rhino_getter_guide {
-               flags = flags,
-               kind = rhino_getter_kind.@object,
-           }))).As()
+           let flags = (IgnoresHistoryDependents ? rhino_getter_flags.ignores_history_dependents : rhino_getter_flags.none)
+               | (TimesOutAtOnce ? rhino_getter_flags.immediate_timeout : rhino_getter_flags.none)
+           from timed in when(flags is not rhino_getter_flags.none, IO.lift(() => Guide.Configured(getter, new rhino_getter_settings { flags = flags }))).As()
            from result in IO.lift(() => getter.GetMultiple(range.Minimum, range.Maximum) switch {
                GetResult.Object when HoldsPreselectedObjects && getter.ObjectsWerePreselected => Held(getter, range),
                var got => got,
@@ -126,11 +123,11 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
 public sealed record GripRequest : Request<Seq<GripObject>> {
     public bool Several { get; init; }
 
-    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<Seq<GripObject>, IO<T>> answered)
-        => asked.Closed(doc,
-            Several
-                ? IO.lift(() => (RhinoGet.GetGrips(out GripObject[] grips, asked.Shown), Conversions.Rows(grips)))
-                : IO.lift(() => (RhinoGet.GetGrip(out GripObject grip, asked.Shown), Optional(grip).ToSeq())),
+    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<Seq<GripObject>, IO<T>> answered)
+        => prompt.Run(doc,
+            text => Several
+                ? IO.lift(() => (RhinoGet.GetGrips(out GripObject[] grips, text), Conversions.Rows(grips)))
+                : IO.lift(() => (RhinoGet.GetGrip(out GripObject grip, text), Optional(grip).ToSeq())),
             answered);
 }
 
@@ -153,8 +150,8 @@ public sealed record MovedObjectsRequest(ObjectRequest Objects) : Request<Transf
     public bool Grips { get; init; }
     public bool Feedback { get; init; } = true;
 
-    internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TransformObjectList, IO<T>> answered)
-        => IO.env.Bind(scope => Objects.Selected(doc, asked, getter => Filled(getter, scope).Bind(answered)));
+    public override IO<T> Ask<T>(RhinoDoc doc, Prompt<T> prompt, Func<TransformObjectList, IO<T>> answered)
+        => IO.env.Bind(scope => Objects.Selected(doc, prompt, getter => Filled(getter, scope).Bind(answered)));
 
     private IO<TransformObjectList> Filled(GetObject getter, EnvIO scope)
         => from list in Scopes.Acquired(IO.lift(() => new TransformObjectList { DisplayFeedbackEnabled = Feedback })).Scoped(Some(scope))

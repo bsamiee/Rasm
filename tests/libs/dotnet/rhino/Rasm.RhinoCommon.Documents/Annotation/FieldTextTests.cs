@@ -2,7 +2,10 @@ using CsCheck;
 using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Blocks;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rhino.DocObjects;
 using Rhino.Runtime;
 using Xunit;
@@ -25,7 +28,7 @@ public sealed class FieldTextTests(Fixtures fixtures) {
                 $"{literal}{TextFields.DocumentText(order[0].Key)} / {TextFields.DocumentText(order[1].Key)}{TextFields.DocumentText(order[2].Key)}{literal}").ThrowIfFail();
             Seq<Option<string>> values = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 IO.lift(() => (doc.Strings.SetString(Revision, "Issued"), doc.Strings.SetString(Number, "A2")))
-                    .Bind(_ => FieldText.Parse(doc, text))));
+                    .Bind(_ => FieldText.Values(doc, text))));
 
             Assert.Equal(toSeq(order).Map(static row => row.Value), values);
         });
@@ -43,8 +46,42 @@ public sealed class FieldTextTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public void AFieldInsideACallRhinoCannotEvaluateIsRefusedBeforeItReadsAnything()
-        => Expect.FailedReason(FieldText.Of(static () => $"{TextFields.DocumentText("client").Trim()}"), RhinoReason.Unsupported);
+    public void WhatRhinoCannotEvaluateIsRefusedWhereItIsWritten() {
+        string[] names = [];
+
+        Expect.FailedReason(FieldText.Of(static () => $"{TextFields.DocumentText("client").Trim()}"), RhinoReason.Unsupported);
+        Expect.FailedReason(FieldText.Of(static () => $"{TextFields.PageName(),12}"), RhinoReason.Unsupported);
+        Assert.True(FieldText.Of(() => $"{names[0]}").IsFail);
+    }
+
+    [Fact]
+    public async Task APersianNoteReadsFromRightToLeftAroundANumberInTheFormatWritten() {
+        FieldText number = FieldText.Of(static () => $"{TextFields.NumPages() + 1.5:0.00}").ThrowIfFail();
+        string note = FieldText.Of(() => $"مقیاس {number}").ThrowIfFail();
+
+        string shown = await RhinoHost.RunAsync(RhinoHost.Headless(doc => FieldText.Format(doc, note)));
+
+        Assert.Equal("1.50 \uFEB1\uFE8E\uFBFF\uFED8\uFEE3", shown);
+    }
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task AFollowedNameStaysRightThroughARenameItsUndoAndItsRedo() {
+        string[] shown = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
+            from wall in IO.lift(() => Assert.IsType<Layer>(doc.Layers.FindIndex(doc.Layers.Add("Brick", System.Drawing.Color.Black))).Id)
+            from note in FieldText.Follow(doc, "wall-material", held => Optional(held.Layers.FindId(wall)).Map(static layer => layer.Name))
+            let read = MainLoop.Turn >> FieldText.Format(doc, note)
+            from first in read
+            from renamed in Layers.Table.Put(doc, wall, [Step.Set<Layer, string>(static layer => layer.Name, static (layer, name) => layer.Name = name, "Stone")])
+            from second in read
+            from undone in IO.lift(() => Assert.True(doc.Undo()))
+            from third in read
+            from redone in IO.lift(() => Assert.True(doc.Redo()))
+            from fourth in read
+            select new[] { first, second, third, fourth })));
+
+        Assert.Equal(["Brick", "Stone", "Brick", "Stone"], shown);
+    }
 
     [Fact]
     public async Task ABlockFieldReadsItsSavedInstanceOverrideAfterReopening() {

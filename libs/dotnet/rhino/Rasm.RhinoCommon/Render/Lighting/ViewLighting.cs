@@ -43,7 +43,7 @@ public sealed record ViewLighting(ViewportTarget Target, string Name, (Guid Id, 
 
     public Remedy Matching(RhinoDoc doc, LightingAspect aspect, PictureLighting rendered)
         => aspect.Follow.Filter(_ => !aspect.Decides).Match(
-            Some: follow => new Remedy(LocalText.Of("Let display mode {0} follow the model", Mode.Name).Local, DisplayModes.Edit([Mode.Id], follow(rendered).Appearance())),
+            Some: follow => new Remedy(LocalText.Of("Let display mode {0} follow the model", Mode.Name).Local, DisplayModes.Edit([Mode.Id], follow(rendered))),
             None: () => (aspect.Decides, Realtime.IsSome && aspect != LightingAspect.LightShadows) switch {
                 (true, _) => new Remedy(LocalText.Of("Show {0} in Rendered", Name).Local, DisplayModes.Of(doc, Target).Write(DisplayModeDescription.RenderedId)),
                 (false, false) => new Remedy(LocalText.Of("Show {0} in Raytraced", Name).Local, DisplayModes.Of(doc, Target).Write(DisplayModeDescription.RaytracedId)),

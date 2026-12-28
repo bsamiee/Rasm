@@ -44,7 +44,6 @@ internal sealed class Stations : IDefined<ObjectDefinition> {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class IterationTests {
     public static TheoryData<Hosted, object> VaryingInputs
         => new() {

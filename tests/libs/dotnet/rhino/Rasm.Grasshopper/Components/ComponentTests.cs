@@ -55,7 +55,6 @@ internal sealed class CutLength : IDefined<ObjectDefinition> {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class ComponentTests {
     [Fact]
     public Task ACancelledReadLeavesTheOriginalTypedTreeAvailableToTheNextReader()

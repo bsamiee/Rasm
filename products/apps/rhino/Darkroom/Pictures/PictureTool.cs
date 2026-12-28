@@ -25,7 +25,7 @@ internal closed record PictureKind {
     internal sealed record Plain : PictureKind;
     internal sealed record Stops(EffectChain Stack, Unicolour Above, float BurnStops = ScopeKind.BurnStops, float Step = ScopeKind.ContourInterval) : PictureKind;
     internal sealed record Keyed(EffectChain Stack, FrameKey Key, CompareSide Against) : PictureKind;
-    internal sealed record Isolated(EffectChain Stack, Coverage Mask, bool DimOutside, Unicolour Outline, Option<IsolationHatch> Hatch = default) : PictureKind {
+    internal sealed record Isolated(EffectChain Stack, Coverage Mask, bool DimOutside, Unicolour Outline, Option<OverlayHatch> Hatch = default) : PictureKind {
         public Option<Guid> Effect { get; init; }
     }
     internal sealed record Film(EffectChain Stack, Guid Effect, DifferenceGain Gain, bool LightTheme) : PictureKind {
@@ -37,20 +37,20 @@ internal closed record PictureKind {
 
 [SmartEnum]
 internal sealed partial class PartBy {
-    public static readonly PartBy Material = new("Part.Material", GuideRole.MaterialId, static source => source is CoverageSource.Materials);
-    public static readonly PartBy Object = new("Part.Object", GuideRole.ObjectId, static source => source is CoverageSource.Objects);
+    public static readonly PartBy Material = new("Part.Material", PlaneRole.MaterialId, static source => source is CoverageSource.Materials);
+    public static readonly PartBy Object = new("Part.Object", PlaneRole.ObjectId, static source => source is CoverageSource.Objects);
     public static readonly PartBy Light = new("Pill.Light", None, static source => source is CoverageSource.Light { Channel: var channel } && channel == EdgeChannel.Luma);
-    public static readonly PartBy Distance = new("Pill.Distance", GuideRole.Depth, static source => source is CoverageSource.Distance);
+    public static readonly PartBy Distance = new("Pill.Distance", PlaneRole.Depth, static source => source is CoverageSource.Distance);
     public static readonly PartBy Hue = new("Part.Hue", None, static source => source is CoverageSource.Color);
     public static readonly PartBy Gradient = new("Part.Gradient", None, static source => source is CoverageSource.Ramp);
 
     public string Caption { get; }
-    internal Option<GuideRole> Guide { get; }
+    internal Option<PlaneRole> Guide { get; }
 
     [UseDelegateFromConstructor]
     public partial bool Matches(CoverageSource source);
 
-    public bool Available(GradedFrame frame) => Guide.ForAll(role => role == GuideRole.Depth ? frame.DepthRange.IsSome : frame.CanIdentify(role));
+    public bool Available(GradedFrame frame) => Guide.ForAll(role => role == PlaneRole.Depth ? frame.DepthRange.IsSome : frame.CanIdentify(role));
 }
 
 [SmartEnum]
@@ -77,7 +77,7 @@ internal closed record PictureTool {
         internal int Occurrence { get; init; }
     }
     internal sealed record Vary(Guid Effect, Key Setting) : PictureTool;
-    internal sealed record HuePick(Guid Effect, Key Setting) : PictureTool;
+    internal sealed record HuePick(Guid Effect) : PictureTool;
     internal sealed record Changes : PictureTool;
     internal sealed record Layers : PictureTool {
         public HashSet<Key> Hidden { get; init; }

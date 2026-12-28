@@ -282,9 +282,9 @@
             "seed": 4
         },
         "cross_stitch": {
-            "source": "14 stitches to the inch. The floss is an estimate",
+            "source": "14 stitches to the inch in two strands of floss, each 0.24 mm by its weight, flossfield.com/embroidery/guides/thread-weights",
             "cord": {
-                "strand": { "fiber": { "base": "cotton", "roughness": 0.3, "clumping": 0.4 }, "color": [0.45, 0.02, 0.03], "diameter": 0.00042, "plies": 2, "ply_press": 0.5, "ply_twist": -40.0, "twist": 60.0, "unevenness": 0.03, "reach": 0.02, "drift": 5.3, "looseness": 0.08, "shade": 0.03, "wander": 0.03 },
+                "strand": { "fiber": { "base": "cotton", "roughness": 0.3, "clumping": 0.4 }, "color": [0.45, 0.02, 0.03], "diameter": 0.00034, "plies": 2, "ply_press": 0.5, "ply_twist": -40.0, "twist": 60.0, "unevenness": 0.03, "reach": 0.02, "drift": 5.3, "looseness": 0.08, "shade": 0.03, "wander": 0.03 },
                 "compression": 0.3
             },
             "stitch": "cross",
@@ -351,10 +351,10 @@
         },
         "stem_scroll": { "base": "chain_scroll", "stitch": "stem", "size": [0.0032, 0.0011], "seed": 7 },
         "couched_gold": {
-            "source": "Passing thread held by ties of silk. The thread and the spacing of the ties are estimates",
+            "source": "Passing thread, gold strip wound edge to edge on a core and held by ties of silk. Strip of 0.2 to 0.6 mm in embroideries of 1400 to 1900, Studies in Conservation 47:2, from a summary. The thread and the spacing of the ties are estimates",
             "cord": { "strand": { "fiber": "polyester", "color": [0.6, 0.36, 0.1], "diameter": 0.00014, "plies": 2, "ply_press": 0.35, "ply_twist": -300.0, "twist": 450.0, "unevenness": 0.02, "reach": 0.012, "drift": 5.3, "shade": 0.02, "wander": 0.02 }, "compression": 0.2 },
             "stitch": "tie",
-            "couched": { "strand": { "fiber": { "base": "silk", "diameter": 0.00016, "roughness": 0.3, "mottle": 0.05, "relief": 0.12, "tuft": 1.0 }, "color": [0.83, 0.55, 0.2], "diameter": 0.0005, "twist": 900.0, "reach": 0.02, "drift": 5.3, "shade": 0.03 }, "strands": 2, "turn": 0.0042, "compression": 0.1 },
+            "couched": { "strand": { "fiber": { "base": "silk", "diameter": 0.0003, "roughness": 0.3, "mottle": 0.05, "relief": 0.12, "tuft": 1.0 }, "color": [0.83, 0.55, 0.2], "diameter": 0.0005, "twist": 3300.0, "reach": 0.02, "drift": 5.3, "shade": 0.03 }, "strands": 2, "turn": 0.0042, "compression": 0.1 },
             "path": {
                 "waypoints": [
                     { "position": [0.0, 0.0, 0.0], "from": 4294967295, "smoothness": 1.0 },
@@ -462,14 +462,14 @@
             "seed": 10
         },
         "french_knots": {
-            "source": "The floss and the spacing are estimates",
+            "source": "All six strands of floss, 0.58 mm by their weight, flossfield.com/embroidery/guides/thread-weights. The knot is wound twice. Its spacing is an estimate",
             "cord": {
-                "strand": { "fiber": { "base": "cotton", "roughness": 0.3, "clumping": 0.4 }, "color": [0.7, 0.52, 0.12], "diameter": 0.0009, "plies": 4, "ply_press": 0.5, "ply_twist": -60.0, "twist": 60.0, "unevenness": 0.03, "reach": 0.02, "drift": 5.3, "looseness": 0.08, "shade": 0.03, "wander": 0.03 },
+                "strand": { "fiber": { "base": "cotton", "roughness": 0.3, "clumping": 0.4 }, "color": [0.7, 0.52, 0.12], "diameter": 0.00058, "plies": 6, "ply_press": 0.5, "ply_twist": -60.0, "twist": 60.0, "unevenness": 0.03, "reach": 0.02, "drift": 5.3, "looseness": 0.08, "shade": 0.03, "wander": 0.03 },
                 "compression": 0.1
             },
             "stitch": "french_knot",
-            "lines": { "pitch": [0.005, 0.0], "stagger": [0.5, 0.0] },
-            "size": [0.0058, 0.0058],
+            "lines": { "pitch": [0.0032, 0.0], "stagger": [0.5, 0.0] },
+            "size": [0.0037, 0.0037],
             "sinking": 0.0002,
             "gather": 0.0012,
             "unevenness": 0.05,
@@ -521,7 +521,12 @@
             "loft": 0.006,
             "fullness": 2.8
         },
-        "kantha": { "seam": { "cord": { "strand": "indigo_slub", "compression": 0.2 }, "stitch": "running", "lines": { "pitch": [0.006, 0.0], "stagger": [0.37, 0.0] }, "size": [0.005, 0.0], "pucker": 0.00011, "gather": 0.0011, "unevenness": 0.04, "seed": 3 }, "loft": 0.00055, "fullness": 2.0 },
+        "kantha": {
+            "source": "Rows 3 to 5 mm apart in close work and stitches of 2 to 6 mm, from summaries of craft guides that disagree. The wadding is an estimate",
+            "seam": { "cord": { "strand": "indigo_slub", "compression": 0.2 }, "stitch": "running", "lines": { "pitch": [0.004, 0.0], "stagger": [0.37, 0.0] }, "size": [0.005, 0.0], "pucker": 0.00011, "gather": 0.0011, "unevenness": 0.04, "seed": 3 },
+            "loft": 0.00055,
+            "fullness": 2.0
+        },
         "wadded_waves": { "source": "Sashiko sewn through a layer of wadding", "seam": "sashiko_waves", "loft": 0.0016, "fullness": 2.0, "reach": 0.004 }
     }
 }

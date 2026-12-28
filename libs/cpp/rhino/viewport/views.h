@@ -10,7 +10,7 @@
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
 #include "rhino/render/overlays.h"
-#include "rhino/render/windows.h"
+#include "rhino/views.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -66,9 +66,9 @@ typedef struct rhino_view_image {
 
 [[gnu::nothrow]] rhino_status rhino_view_capture_read(const rhino_view_capture* capture, rhino_rows images);
 
-[[gnu::nothrow]] rhino_status rhino_print_tile_draw(const void* print_info, const rhino_uuid* _Nullable mode, rhino_region tile, rhino_rows pixels);
+[[gnu::nothrow]] rhino_status rhino_print_tile_read(const void* print_info, const rhino_uuid* _Nullable mode, rhino_region tile, rhino_rows pixels);
 
-[[gnu::nothrow]] rhino_status rhino_surface_indicators_set(const bool* _Nullable shown, bool* prior);
+[[gnu::nothrow]] rhino_status rhino_uv_indicators_set(const bool* _Nullable shown, bool* prior);
 
 [[gnu::nothrow]] rhino_status rhino_world_axes_icon_read(rhino_world_axes_icon* icon);
 

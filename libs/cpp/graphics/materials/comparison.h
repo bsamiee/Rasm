@@ -8,7 +8,6 @@
 #include "bake.h"
 #include "design.h"
 #include "library.h"
-#include "materials.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

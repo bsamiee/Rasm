@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Numerics;
-using MetalFX;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
@@ -13,9 +12,7 @@ using Rasm.Imaging.Media;
 using Rasm.Imaging.Painting;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Video;
-using Rasm.Imaging.Warping;
 using Riok.Mapperly.Abstractions;
 using TinyEXR;
 using UnitsNet;
@@ -74,15 +71,9 @@ public static partial class ShaderTypes {
             PixelContent.Values => metal_pixel_alpha.opaque,
         };
 
-    internal static imaging_measure Code(this EdgeSource value)
-        => value switch {
-            EdgeSource.Luma => imaging_measure.light,
-            EdgeSource.Color => imaging_measure.power,
-            EdgeSource.Hue => imaging_measure.hue,
-            EdgeSource.Saturation => imaging_measure.saturation,
-            EdgeSource.Value => imaging_measure.peak,
-            EdgeSource.Alpha => imaging_measure.coverage,
-        };
+    internal static imaging_measure Code(this EdgeChannel item)
+        => item.Map(luma: imaging_measure.light, color: imaging_measure.power, hue: imaging_measure.hue, saturation: imaging_measure.saturation,
+            value: imaging_measure.peak, alpha: imaging_measure.coverage);
 
     // --- [RECORDS]
 
@@ -215,9 +206,6 @@ public static partial class ShaderTypes {
     [MapEnum(EnumMappingStrategy.ByName, IgnoreCase = true)]
     internal static partial Lut_interpolation_code Code(this LutInterpolation value);
 
-    [MapEnum(EnumMappingStrategy.ByName)]
-    internal static partial MTLFXSpatialScalerColorProcessingMode Code(this UpscaleColorMode value);
-
     public static partial metal_seed_parameters Parameters(this HashSeed source);
 
     [MapNestedProperties(nameof(Octaves.Slope))]
@@ -329,33 +317,38 @@ public static partial class ShaderTypes {
     [UserMapping(Default = false)]
     private static uint UnsignedCount(int value) => uint.CreateSaturating(value);
 
-    internal static partial Grid_layer Parameters(this BrickPattern source, Matrix3x2 frame, metal_seed_parameters seed, Grid_pattern_code pattern, float color_spread);
-
     [MapProperty(nameof(ProceduralField.Bolt.BranchAngle), nameof(Bolt_path.spread))]
     internal static partial Bolt_path Parameters(this ProceduralField.Bolt source);
 
     internal static Glitch Parameters(this ProceduralField.DamagedSignal source, metal_scatter_parameters blocks)
         => new() {
             blocks = blocks, shift = source.Shift, freeze = source.Freeze, heading = source.Heading, split = source.Split, lean = source.Lean, follow = source.Follow,
-            weights = new Vector2(source.Luminance.X, source.Luminance.Z), aspect = source.Aspect, snap = source.Snap, band = source.Band, tear = source.Tear, drift = source.Drift,
-            torn = source.Torn, ragged = source.Ragged, strip = source.Strip, jitter = source.Jitter, smear = source.Smear, luma = source.Luma, chroma = source.Chroma, stops = source.Stops,
+            light = new Light_weights { rgb = source.Luminance }, aspect = source.Aspect, snap = source.Snap, band = (float)source.Band, tear = source.Tear, drift = source.Drift,
+            torn = source.Torn, ragged = source.Ragged, strip = (float)source.Strip, evenness = source.Evenness, joint = source.Joint, jitter = source.Jitter, smear = source.Smear,
+            luma = source.Luma, chroma = source.Chroma, stops = source.Stops, wraps = source.Wraps, fall = source.Fall, grain = source.Grain,
+            layout = source.Divided.IsSome ? imaging_glitch_layout.nested : imaging_glitch_layout.scattered, divided = source.Divided.IfNone(0f), speeds = source.Speeds,
+            motion = source.Motion.Map(static motion => motion.Field).IfNone(default(motion_field)), carried = source.Motion.Map(static motion => motion.Seconds).IfNone(0f),
             wrap = source.Wrap.Code,
         };
 
-    internal static partial Shape_layer Parameters(this ProceduralField.ShapeLayer source, metal_noise_source_parameters gate, uint inverted);
+    internal static Shape_layer Parameters(this ShapeStyle source, Matrix3x2 frame, HashSeed seed, float band)
+        => new() {
+            frame = frame, gate = source.EdgeNoise.Parameters(), seed = seed.Parameters(), band = band, outline_offset = source.OutlineOffset.Share, outline_width = source.OutlineWidth.Share,
+            roughness = source.Roughness.Share, roughness_frequency = source.RoughnessFrequency, inverted = source.Inverted.Flag,
+        };
 
-    internal static partial Shape_layer Parameters(this ProceduralField.ShapeCopies source, Matrix3x2 frame, metal_noise_source_parameters gate, uint inverted);
+    internal static imaging_reference_lighting Parameters(this ReferenceLighting source)
+        => new() {
+            tint = source.Tint.Parameters(), level = source.Level, gradient = source.Gradient, vignette = source.Vignette,
+            rim = source.Rim.Map(static rim => new imaging_rim { amount = rim.Amount, radius = rim.Radius, falloff = rim.Falloff, gel = rim.Gel.Parameters() }).IfNone(default(imaging_rim)),
+            blinds = source.Blinds.Map(static blinds => new imaging_blinds { slats = blinds.Slats, shade = blinds.Shade }).IfNone(default(imaging_blinds)),
+            dapples = source.Dapples.Map(static dapples => new imaging_dapples {
+                count = UnsignedCount(dapples.Count), seed = dapples.Seed, sharpness = dapples.Sharpness, sharpness_spread = dapples.SharpnessSpread,
+                intensity = dapples.Intensity, intensity_spread = dapples.IntensitySpread,
+            }).IfNone(default(imaging_dapples)),
+        };
 
-    internal static partial Reference_scene Parameters(this ReferenceLighting source);
-
-    internal static partial Pose_shake_parameters Parameters(this Shake source, metal_seed_parameters seed);
-
-    internal static partial Twirl_parameters Parameters(this Twirl source);
-
-    internal static partial Bulge_parameters Parameters(this Bulge source);
-
-    [MapProperty(nameof(Kaleidoscope.Mirrors), nameof(Kaleidoscope_parameters.count))]
-    internal static partial Kaleidoscope_parameters Parameters(this Kaleidoscope source);
+    private static imaging_gel Parameters(this Gel source) => new() { color = source.Color };
 
     internal static partial Lines_parameters Parameters(this ImageFilter.Lines source, metal_varying_parameters width);
 

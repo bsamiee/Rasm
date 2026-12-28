@@ -80,10 +80,10 @@ public abstract record ParameterSetting<T>(IIcon Icon) where T : notnull {
 public sealed record ParameterSetting<T, TValue>(Port<TValue> Value, IIcon Icon, Func<T, TValue, Fin<T>> Apply) : ParameterSetting<T>(Icon) where T : notnull where TValue : notnull {
     internal override Port Port => Value;
 
-    public Action<IDocumentObject> At(TValue value) => owner => ObjectValue.Write(owner, Value.Key, value);
+    public Action<IDocumentObject> At(TValue value) => owner => owner.Hold(Value.Saved, value);
 
     internal override Option<Func<T, Fin<T>>> Change(IDocumentObject owner)
-        => Value.Default.Bind(initial => Some(ObjectValue.Read(owner, Value.Key, initial)).Filter(held => !EqualityComparer<TValue>.Default.Equals(held, initial)))
+        => Value.Default.Bind(initial => Some(owner.Held(Value.Saved, initial)).Filter(held => !EqualityComparer<TValue>.Default.Equals(held, initial)))
             .Map(held => new Func<T, Fin<T>>(item => Apply(item, held)));
 }
 

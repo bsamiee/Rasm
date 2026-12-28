@@ -280,38 +280,16 @@ struct Scatter_fields {
 
     auto at(const float2 place) const -> Field_site { return with<&Field_site::point>(middle, middle.point + axes * place); }
 
-    [[gnu::always_inline]] auto driven(const thread metal_scatter_parameters& scatter, const float2 place) const -> Scatter_numbers {
+    [[gnu::always_inline]] auto operator()(const thread metal_scatter_parameters& scatter, const float2 place) const -> Scatter_numbers {
         static_assert(__builtin_offsetof(metal_scatter_parameters, attractor) == 3U * sizeof(metal_varying_parameters));
         const metal::array<metal_varying_parameters, 4> plain{{scatter.density, scatter.size, scatter.gain, scatter.attractor}};
         const auto found = fields_followed(chain, types, at(place), host, plain, field_reach_element, first);
-        return {metal::min(found[0U].value, plain[0U].value), metal::min(float2(found[1U].value, found[2U].value), float2(plain[1U].value, plain[2U].value)), found[3U].value};
+        return {metal::min(found[0U].value, plain[0U].value), metal::min(found[1U].value, plain[1U].value), metal::min(found[2U].value, plain[2U].value), found[3U].value};
     }
 
-    auto directed(const metal_table_texture stream, const float2 place) const -> float2 {
+    auto operator()(const metal_table_texture stream, const float2 place) const -> float2 {
         return bilinear(stream, metal::saturate(at(place).point.xy / metal::max(host.extent(), FLT_MIN)) * float2(texture_extent(stream))).xy;
     }
 };
-
-template <typename Types, typename Host>
-[[gnu::always_inline]] static inline auto scatter_there(const thread metal_scatter_parameters& scatter, const thread Scatter_fields<Types, Host>& read, const float2 site) -> Scatter_numbers {
-    return read.driven(scatter, site);
-}
-
-template <typename Types, typename Host>
-[[gnu::always_inline]] static inline auto scatter_density(const metal_scatter_parameters scatter, const Scatter_fields<Types, Host> read, const float2 site) -> float {
-    return read.driven(scatter, site).density();
-}
-
-template <typename Types, typename Host>
-[[gnu::always_inline]] static inline auto scatter_values(const metal_scatter_parameters scatter, const Scatter_fields<Types, Host> read, const float2 site) -> float2 {
-    return read.driven(scatter, site).values();
-}
-
-template <typename Types, typename Host>
-[[gnu::always_inline]] static inline auto scatter_drive(const metal_scatter_parameters scatter, const Scatter_fields<Types, Host> read, const float2 site) -> metal::float2x2 {
-    const auto attractor = [&](const metal_varying_parameters, const float2 place) { return read.driven(scatter, place).attractor; };
-    const auto stream = [&](const metal_table_texture directions, const float2 place) { return read.directed(directions, place); };
-    return metal::float2x2(scatter_pull(scatter, attractor, site), scatter_stream(scatter, stream, site));
-}
 
 #endif

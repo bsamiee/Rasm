@@ -5,7 +5,7 @@
 #include "rhino/errors.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
-#include "windows.h"
+#include "rhino/views.h"
 
 #ifdef __cplusplus
 extern "C" {

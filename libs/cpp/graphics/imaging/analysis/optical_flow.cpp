@@ -26,6 +26,7 @@ namespace {
 
 using scheduling::any_size;
 using scheduling::as_role;
+using scheduling::every;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -64,7 +65,7 @@ struct Moving {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto accepted(const Imaging_flow& flow) -> std::expected<void, scheduling_refusal> {
-    return within("steps", flow.steps, 1U, imaging_flow_most_steps).and_then([&] { return within("reach", flow.reach, 0.0F, 16.0F); }).and_then([&] {
+    return every(within("steps", flow.steps, 1U, imaging_flow_most_steps), within("reach", flow.reach, 0.0F, 16.0F)).and_then([&] {
         return within("halvings", flow.halvings, 0U, imaging_flow_most_halvings);
     });
 }
@@ -98,11 +99,7 @@ auto pyramid_of(Plan& plan, Resource picture, Levels levels, const scheduling_re
     const auto smaller = plan.scratch(content);
     const auto targets =
         std::views::iota(first, levels.coarsest + 1U) | std::views::transform([&](std::uint32_t halvings) { return Pyramid_level{.halvings = halvings, .target = smaller, .mip = halvings - first}; });
-    fill_levels(plan,
-        picture,
-        plane(scheduling_format_rgba16_float, request.width, request.height),
-        {std::from_range, targets},
-        {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F});
+    fill_levels(plan, picture, plan.picture(scheduling_format_rgba16_float), {std::from_range, targets}, {.reduction = pyramid_reduction_mean, .reading = pyramid_reading_picture, .restraint = 0.0F});
     return {.whole = picture, .smaller = smaller, .first = first};
 }
 
@@ -148,7 +145,7 @@ auto found(Plan& plan, const Imaging_flow& flow, const std::array<Resource, 2>& 
 auto planned(const Imaging_flow& flow, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return accepted(flow).transform([&] {
         Plan plan{request, imaging_flow_role_forward};
-        const auto any = plane(scheduling_format_any, request.width, request.height);
+        const auto any = plan.picture(scheduling_format_any);
         found(plan, flow, {plan.required(imaging_flow_role_first, any), plan.required(imaging_flow_role_second, any)}, request);
         return plan;
     });
@@ -157,7 +154,7 @@ auto planned(const Imaging_flow& flow, const scheduling_request& request) -> std
 // --- [FRAMES]
 
 auto moving(Plan& plan, const Imaging_frame_between& between, const std::array<Resource, 2>& pictures, const scheduling_request& request) -> std::array<Moving, 2> {
-    const auto any = any_size(plane(scheduling_format_any, request.width, request.height));
+    const auto any = any_size(plan.picture(scheduling_format_any));
     const auto forward = Moving{.motion = plan.supplied(imaging_flow_role_forward, any), .field = between.forward};
     const auto backward = Moving{.motion = plan.supplied(imaging_flow_role_backward, any), .field = between.backward};
     const auto measured = [&] {
@@ -170,27 +167,24 @@ auto moving(Plan& plan, const Imaging_frame_between& between, const std::array<R
 }
 
 auto planned(const Imaging_frame_between& between, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return accepted(between.flow)
-        .and_then([&] { return within("moment", between.moment, 0.0F, 1.0F); })
-        .and_then([&] { return within("interval", between.interval, 0x1p-20F, 1.0e+6F); })
-        .transform([&] {
-            Plan plan{request, imaging_flow_role_picture};
-            const auto any = plane(scheduling_format_any, request.width, request.height);
-            const std::array pictures{plan.required(imaging_flow_role_first, any), plan.required(imaging_flow_role_second, any)};
-            const auto [first, second] = moving(plan, between, pictures, request);
-            const auto reach = between.flow.reach * static_cast<float>(std::min(request.width, request.height));
-            const auto tiled = [&](float seconds) { return imaging_motion_tiled(packed_float2{std::min(seconds, 0.0F), std::max(seconds, 0.0F)}, reach, request.width, request.height); };
-            const std::array tiles{tiled(between.moment * between.interval), tiled((between.moment - 1.0F) * between.interval)};
-            auto record = between;
-            record.forward = first.field;
-            record.backward = second.field;
-            plan.output({.function = "imaging_frame_between"},
-                as_role(imaging_flow_role_picture, any),
-                {.resources =
-                        {pictures[0], pictures[1], first.motion, second.motion, motion_choices(plan, first.field, tiles[0], first.motion), motion_choices(plan, second.field, tiles[1], second.motion)},
-                    .records = {Record{record}, Record{tiles}}});
-            return plan;
-        });
+    return accepted(between.flow).and_then([&] { return every(within("moment", between.moment, 0.0F, 1.0F), within("interval", between.interval, 0x1p-20F, 1.0e+6F)); }).transform([&] {
+        Plan plan{request, imaging_flow_role_picture};
+        const auto any = plan.picture(scheduling_format_any);
+        const std::array pictures{plan.required(imaging_flow_role_first, any), plan.required(imaging_flow_role_second, any)};
+        const auto [first, second] = moving(plan, between, pictures, request);
+        const auto reach = between.flow.reach * static_cast<float>(std::min(request.width, request.height));
+        const auto tiled = [&](float seconds) { return imaging_motion_tiled(packed_float2{std::min(seconds, 0.0F), std::max(seconds, 0.0F)}, reach, request.width, request.height); };
+        const std::array tiles{tiled(between.moment * between.interval), tiled((between.moment - 1.0F) * between.interval)};
+        auto record = between;
+        record.forward = first.field;
+        record.backward = second.field;
+        plan.output({.function = "imaging_frame_between"},
+            as_role(imaging_flow_role_picture, any),
+            {.resources =
+                    {pictures[0], pictures[1], first.motion, second.motion, motion_choices(plan, first.field, tiles[0], first.motion), motion_choices(plan, second.field, tiles[1], second.motion)},
+                .records = {Record{record}, Record{tiles}}});
+        return plan;
+    });
 }
 
 }

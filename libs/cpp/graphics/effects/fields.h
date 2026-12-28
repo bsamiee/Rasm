@@ -72,9 +72,11 @@ struct Element_scatter {
     float2 center;
     float2 scale;
 
-    [[gnu::always_inline]] auto at(const float2 site) const -> metal_scatter_parameters { return elements(metal::fma(site, scale, center)).*Scatter; }
+    [[gnu::always_inline]] auto operator()(const thread metal_scatter_parameters&, const float2 site) const -> Scatter_numbers {
+        return Scatter_plain{}(elements(metal::fma(site, scale, center)).*Scatter, site);
+    }
 
-    [[gnu::always_inline]] auto operator()(const metal_varying_parameters, const float2 site) const -> float { return at(site).attractor.value; }
+    auto operator()(const metal_table_texture, const float2) const -> float2 { return float2(0.0F); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -82,17 +84,6 @@ struct Element_scatter {
 template <auto Scatter, typename Elements>
 [[gnu::always_inline]] static inline auto element_scatter(const Elements elements, const float2 center, const float2 scale) -> Element_scatter<Scatter, Elements> {
     return {elements, center, scale};
-}
-
-template <auto Scatter, typename Elements>
-[[gnu::always_inline]] static inline auto scatter_density(const metal_scatter_parameters, const Element_scatter<Scatter, Elements> read, const float2 site) -> float {
-    return read.at(site).density.value;
-}
-
-template <auto Scatter, typename Elements>
-[[gnu::always_inline]] static inline auto scatter_values(const metal_scatter_parameters, const Element_scatter<Scatter, Elements> read, const float2 site) -> float2 {
-    const metal_scatter_parameters found = read.at(site);
-    return float2(found.size.value, found.gain.value);
 }
 
 #endif

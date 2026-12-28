@@ -1,3 +1,5 @@
+#include "rhino/widgets/primitives/picking.hpp"
+
 #include <benchmark/state.h>
 #include <benchmark/types.h>
 #include <boost/scope/scope_exit.hpp>
@@ -15,9 +17,12 @@
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "rhino/identities.h"
-#include "rhino/widgets/drawing/evaluations.hpp"
-#include "rhino/widgets/drawing/model.hpp"
+#include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"
+#include "rhino/widgets/lists/evaluations.hpp"
+#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/lists/selections.hpp"
+#include "rhino/widgets/styles/transitions.hpp"
 #include "scene.hpp"
 
 namespace bench::widgets {

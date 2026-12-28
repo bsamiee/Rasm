@@ -8,8 +8,6 @@ using Rasm.Testing;
 using Rasm.Testing.Containers;
 using Xunit;
 
-[assembly: AssemblyFixture(typeof(Fixtures))]
-
 namespace Rasm.S3.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -1,8 +1,6 @@
 using Xunit;
 using Xunit.v3;
 
-[assembly: AssemblyFixture(typeof(Rasm.Testing.Fixtures))]
-
 namespace Rasm.Testing.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -19,10 +19,10 @@ public sealed class BrepCombinationTests {
         Assert.NotNull(last);
         _ = broken.Faces.Add(0);
         Assert.False(broken.IsValid);
-        using Shapes<Brep> joined = await RhinoHost.RunAsync(BrepCombination.Joined.Run(ModelGrid.Model, [first, broken, last]));
+        using Shapes<Brep> joined = await RhinoHost.RunAsync(BrepCombination.Joined.Attempt(ModelGrid.Model, [first, broken, last]));
         Assert.Equal(27d, Assert.Single(joined.Values).GetArea(), 24d * ModelGrid.Model.Absolute);
         Assert.Equal(Seq(0, 2), toSeq(Assert.Single(joined.Sources).Order()));
-        Assert.Equal(1, Assert.Single(joined.Refusals).Source);
-        Assert.Equal(Some(1), (await Expect.FailReasonAsync(joined.Only, RhinoReason.Invalid)).Index);
+        Assert.Equal(Seq(1), Assert.Single(joined.Refused).At);
+        Assert.Equal(Some(1), (await Expect.FailReasonAsync(BrepCombination.Joined.Run(ModelGrid.Model, [first, broken, last]), RhinoReason.Invalid)).Index);
     }
 }

@@ -1,9 +1,14 @@
+using System.Numerics;
 using Rasm.Editing;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Input;
+using Rasm.Skia.Layout;
+using Rasm.Skia.Media;
 using Rasm.Skia.Rendering;
+using Rasm.Skia.Styling;
 using Rasm.Typography;
 using SkiaSharp;
+using Wacton.Unicolour;
 
 namespace Rasm.Skia.Hosting;
 
@@ -71,4 +76,53 @@ public sealed record PresentedPane(Key Key, PanePlane Plane, SKRect Frame, Paint
     public SKPoint Staged(SKPoint local) => local + Frame.Location;
 
     public bool Accepts(SKPoint stage, Touches needed) => Visible && Clip.Contains(stage) && Touches.Exists(shape => shape.Accepts(Local(stage), needed));
+}
+
+[Flags]
+public enum Touches { None = 0, Press = 1, Menu = 1 << 1, Scroll = 1 << 2, Magnify = 1 << 3 }
+
+[SmartEnum]
+public sealed partial class PanePlane {
+    public static readonly PanePlane Docked = new();
+    public static readonly PanePlane Above = new();
+    public static readonly PanePlane Window = new();
+    public static readonly PanePlane Framed = new();
+}
+
+public readonly record struct TouchShape(SKRect Frame, Corners Corners, Touches Takes) {
+    public bool Holds(SKPoint at) => Frame.Contains(at) && (Corners == Corners.Square || WithinCorners(at));
+
+    public bool Accepts(SKPoint at, Touches needed) => Takes.HasFlag(needed) && Holds(at);
+
+    private bool WithinCorners(SKPoint at) {
+        Vector4 radii = Corners.Fitted(Frame.Size).Clockwise;
+        Vector4 divisor = Vector4.ConditionalSelect(Vector4.GreaterThan(radii, Vector4.Zero), radii, Vector4.One);
+        Vector4 dx = Vector4.Max(Vector4.Zero, radii - new Vector4(at.X - Frame.Left, Frame.Right - at.X, Frame.Right - at.X, at.X - Frame.Left)) / divisor;
+        Vector4 dy = Vector4.Max(Vector4.Zero, radii - new Vector4(at.Y - Frame.Top, at.Y - Frame.Top, Frame.Bottom - at.Y, Frame.Bottom - at.Y)) / divisor;
+        return Vector4.LessThanOrEqualAll(dx * dx + dy * dy, Vector4.One);
+    }
+}
+
+public sealed record BackdropShape(Backdrop Backdrop, SKRect Frame, Corners Corners, CornerCurve Curve, Unicolour Tint) {
+    public float Radius { get; init; }
+    public float Spacing { get; init; }
+    public float Opacity { get; init; } = 1f;
+    public Option<Unicolour> Transmission { get; init; }
+
+    public Option<SKRect> Visible(SKRect clip)
+        => Some(SKRect.Intersect(Frame, clip)).Filter(static visible => visible is { Width: > 0f, Height: > 0f } && SpatialIndex.Finite(visible));
+
+    public Option<SKRect> Sampling(SKRect clip) {
+        Option<float> margin = Backdrop switch {
+            Backdrop.Solid => None,
+            Backdrop.Blur => Some(Radius * FilterFunction.Blur.Reach),
+            Backdrop.Glass glass => Some(glass.Sheet.Map(sheet => sheet.Bend(Corners.Largest)).IfNone(0f)),
+        };
+        return from padding in margin
+               from visible in Visible(clip)
+               let padded = padding is > 0f and < float.PositiveInfinity
+                   && SKRect.Inflate(visible, padding, padding) is var reach && SpatialIndex.Finite(reach) ? reach : visible
+               let expanded = Filter.ExpandInput(Backdrop.Effects, padded)
+               select SpatialIndex.Finite(expanded) ? expanded : padded;
+    }
 }

@@ -1,0 +1,25 @@
+#pragma once
+
+#ifdef __cplusplus
+class CRhinoFileWriteOptions;
+class CRhinoHistory;
+class ON_3dmObjectAttributes;
+class ON_3dmView;
+class ON_Decal;
+class ON_DimStyle;
+class ON_Font;
+class ON_Geometry;
+class ON_Layer;
+class ON_Object;
+#else
+typedef struct CRhinoFileWriteOptions CRhinoFileWriteOptions;
+typedef struct CRhinoHistory CRhinoHistory;
+typedef struct ON_3dmObjectAttributes ON_3dmObjectAttributes;
+typedef struct ON_3dmView ON_3dmView;
+typedef struct ON_Decal ON_Decal;
+typedef struct ON_DimStyle ON_DimStyle;
+typedef struct ON_Font ON_Font;
+typedef struct ON_Geometry ON_Geometry;
+typedef struct ON_Layer ON_Layer;
+typedef struct ON_Object ON_Object;
+#endif

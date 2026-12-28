@@ -133,3 +133,5 @@ RhinoCommon, Grasshopper 2, and C++ SDK members answering otherwise than their n
 |  [22]   | `CRhinoViewport::FromViewportId`             | Viewport of any open document holding the id  | `CRhinoDoc::ViewportFromId`               |
 |  [23]   | `GroupTable.RemapObjects`                    | Groups of the active document, wrong indices  | `Add`, then `ModifyAttributes` per object |
 |  [24]   | `ObjectTable.GripUpdate`                     | Null for unmoved grips, active document alone | `ActiveDoc` compared before it            |
+|  [25]   | `AngularDimension.GetDisplayLines`           | `true` with empty lines and arcs, 9.4.26357   | `ON_DimAngular::GetDisplayLines`          |
+|  [26]   | `OrdinateDimension.GetDisplayLines`          | `false` for every dimension, 9.4.26357        | `ON_DimOrdinate::GetDisplayLines`         |

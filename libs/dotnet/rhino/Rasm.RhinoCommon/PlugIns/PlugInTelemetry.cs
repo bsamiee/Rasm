@@ -24,19 +24,16 @@ public static class PlugInTelemetry {
         => from name in IO.lift(() => Conversions.Required(assembly.Name))
            let sources = instrumentation.Prepend(name).Distinct(StringComparer.Ordinal).ToArray()
            from node in IO.lift(() => host.Match(
-               Left: static Fin<SettingsNode> (skin) => new SettingsNode(new SettingsRoot.SkinNode(skin)),
-               Right: static plugIn => Conversions.Identified(plugIn.GetType().Assembly).Map(static id => new SettingsNode(new SettingsRoot.PlugInNode(id)))))
-           from provider in IO.lift(() => new SettingsConfigurationProvider(node))
-           from seeded in provider.Refresh
+               Left: static Fin<SettingsNode> (skin) => SettingsNode.Of(skin),
+               Right: static plugIn => Conversions.Identified(plugIn.GetType().Assembly).Map(SettingsNode.Of)))
            from settings in use(() => new ConfigurationRoot([
-               provider,
+               node.Build(new ConfigurationBuilder()),
                new EnvironmentVariablesConfigurationProvider(TraceEnvironment.Key(Some(name), "")),
            ]))
            from configuration in use(() => new ConfigurationRoot([
                new EnvironmentVariablesConfigurationProvider(),
                new ChainedConfigurationProvider(new ChainedConfigurationSource { Configuration = settings }),
            ]))
-           from reloaded in node.Saved.Within(_ => provider.Refresh >> IO.lift(settings.Reload).OnMainThread)
            from resource in IO.lift(() => ResourceBuilder.CreateEmpty().AddService(name, serviceVersion: assembly.Version?.ToString())
                .AddOperatingSystemDetector().AddProcessDetector().AddProcessRuntimeDetector().Build())
            from sdk in use(() => OpenTelemetrySdk.Create(sdk => sdk

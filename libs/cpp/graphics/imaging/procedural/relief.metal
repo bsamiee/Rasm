@@ -54,7 +54,7 @@
         const float2 local = spin * (at - site);
         return metal::abs(local.x) <= plan.reach + edge && local.y <= plan.reach + edge && local.y >= -length * plan.reach - edge;
     };
-    output.write(scatter_swept(scatter, at, 0.0F, varied_across(extent), float4(0.0F), planned, beaded, near), position);
+    output.write(scatter_swept(scatter, at, 0.0F, Scatter_frame::across(extent), float4(0.0F), planned, beaded, near), position);
 }
 
 [[kernel]] void glass_texture(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Glass_texture& glass [[buffer(0)]]) {

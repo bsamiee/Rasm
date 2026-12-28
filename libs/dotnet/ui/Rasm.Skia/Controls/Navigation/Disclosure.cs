@@ -4,10 +4,9 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
-using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Navigation;
@@ -23,15 +22,17 @@ public sealed record Disclosure(Heading Header, Func<View> Content) : View.Compo
     public bool Divided { get; init; }
     public Gap Gap { get; init; } = Gap.Row;
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         bool open = Open.ForAll(static bound => bound.Value.IfNone(noneValue: false));
-        Key key = (Key || Open.Map(static bound => bound.Key) || Header.Key || Header.Title.Map(static Key (name) => new Key.Named(name))).IfNone(Slots.Handle);
+        Key key = (Key || Open.Map(static bound => bound.Key) || Header.Key || Header.Title.Map(static Key (name) => new Key.Named(name))).IfNone(View.Handle);
         Key toggleKey = new Key.Named(nameof(Open)).Under(key);
         Key bodyKey = new Key.Named(nameof(Content)).Under(key);
         bool titled = Header.Title.IsSome || Header.Summary.IsSome || Header.Icon.IsSome;
-        Heading heading = Open.Fold(Header, (held, bound) => titled
-            ? held with { Titled = face => Trigger(bound, [face.Stretched(PhysicalAxis.Horizontal)]) }
-            : held with { Actions = held.Actions.Add(Trigger(bound, [])) });
+        Heading heading = Open.Match(
+            Some: bound => titled
+                ? Header with { Titled = face => Trigger(bound, [face.Stretched(PhysicalAxis.Horizontal)]) }
+                : Header with { Actions = Header.Actions.Add(Trigger(bound, [])) },
+            None: () => Header with { Style = Header.Style.Combine(HeaderStyle) });
         return new Flex(PhysicalAxis.Vertical, [
             .. Divided ? Seq(Divider(PhysicalAxis.Vertical)) : [],
             .. titled || !heading.Actions.IsEmpty ? Seq<View>(heading) : [],
@@ -51,19 +52,19 @@ public sealed record Disclosure(Heading Header, Func<View> Content) : View.Compo
         View Trigger(Bound<bool> bound, Seq<View> face) {
             HashSet<StyleState> marks = DisclosureState.Marks(open, bound.Settable).Union(HeaderStyle.States);
             View chevron = new Layers { Style = new(StyleRole.Chevron) { States = marks } };
-            Accessible spoken = Readout.Described(bound, Accessible.Derived with {
+            Accessible spoken = (Accessible.Derived with {
                 Role = AccessRole.Disclosure,
                 Label = Header.Title,
                 Help = Header.Help || Header.Summary,
                 Expanded = open,
                 Relations = open ? Some(new AccessRelations { Controls = bodyKey }) : None,
-            });
+            }).Describing(bound);
             return new Flex(PhysicalAxis.Horizontal, ChevronFirst ? chevron.Cons(face) : face.Add(chevron)) {
                 Key = toggleKey,
                 Align = UnitPoint.Center,
-                Style = HeaderStyle.Role.IsSome ? HeaderStyle with { States = marks.Union(bound.Marks) } : HeaderStyle,
+                Style = HeaderStyle.Role.IsSome ? HeaderStyle with { States = marks.Union(bound.States) } : HeaderStyle,
                 Behavior = Behavior.None with {
-                    Part = bound.Settable ? Some<Part>(new Part.Press(_ => bound.Write(EditPhase.Commit, !open))) : None,
+                    Interaction = bound.Settable ? Some<Interaction>(new Interaction.Press(_ => bound.Write(EditPhase.Commit, !open))) : None,
                     Help = CommandAppearance.HelpTip(spoken.Help),
                 },
                 Spoken = spoken,

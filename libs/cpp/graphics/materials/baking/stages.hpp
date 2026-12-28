@@ -105,7 +105,6 @@ private:
     auto forming(const Forming_step& step) const -> Dispatch;
     auto region_within(const Tile& tile, metal_grid_origin continued, const Relief_survey& survey) const -> Material_region;
     auto most(std::size_t Forming_plan::* part) const -> std::size_t;
-    auto most_readings() const -> std::size_t;
 
     std::vector<Stage_inputs> inputs_{};
     std::vector<Forming_plan> plans_{};

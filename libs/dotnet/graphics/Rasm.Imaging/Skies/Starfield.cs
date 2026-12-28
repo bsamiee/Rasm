@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -72,11 +71,7 @@ public sealed record StarInstrument(
            select (Picture)new Picture.Generated(tile, new ProceduralField.InstrumentReach(new Picture.Generated(tile, new ProceduralField.InstrumentSpread(this))));
 }
 
-public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
-    public static Seq<DomainRule<Starfield>> Domains { get; } = [
-        DomainRule.Of(static (Starfield state) => state.StarExposure, static _ => Scale.Free with { Usual = Some((-3d, 3d)) }),
-    ];
-
+public sealed record Starfield : IEffect<Starfield> {
     private static readonly Coverage s_band = new(
         new CoverageSource.Shape(
             ShapePrimitive.Default with {
@@ -182,7 +177,7 @@ public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
     public Vector3 AirOpacity { get; init; }
 
     [Description("Exposure adjustment in stops for the stars alone")]
-    public float StarExposure { get; init; }
+    [Usual(-3d, 3d)] public float StarExposure { get; init; }
 
     [Description("Stops of light the sky behind the stars keeps, and 0 adds stars to it as it is")]
     [Range(-16d, 0d)]

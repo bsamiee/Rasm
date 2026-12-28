@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstdint>
 #include <expected>
-#include <limits>
 #include <vector>
 
 #include "displays.h"
@@ -14,8 +13,11 @@
 #include "panels.h"
 #include "tubes.h"
 
+using graphics::scheduling::every;
+using graphics::scheduling::greatest_finite;
 using graphics::scheduling::halved;
 using graphics::scheduling::Kept;
+using graphics::scheduling::least_normal;
 using graphics::scheduling::Plan;
 using graphics::scheduling::plane;
 using graphics::scheduling::Record;
@@ -62,13 +64,11 @@ struct Lit {
 // --- [REFUSALS]
 
 auto accepted(const Display_screen& screen, const Display_view& view) -> std::expected<void, scheduling_refusal> {
-    constexpr auto least = std::numeric_limits<float>::min();
-    constexpr auto most = std::numeric_limits<float>::max();
-    return within("display.screen.face.size.x", screen.face.size.x, least, most)
-        .and_then([&] { return within("display.screen.face.size.y", screen.face.size.y, least, most); })
-        .and_then([&] { return within("display.screen.layout.count", screen.layout.count, 0.0, display_aperture_capacity); })
-        .and_then([&] { return within("frame.view.distance", view.distance, least, most); })
-        .and_then([&] { return within("frame.view.zoom", view.zoom, least, most); });
+    return every(within("display.screen.face.size.x", screen.face.size.x, least_normal, greatest_finite),
+        within("display.screen.face.size.y", screen.face.size.y, least_normal, greatest_finite),
+        within("display.screen.layout.count", screen.layout.count, 0.0, display_aperture_capacity),
+        within("frame.view.distance", view.distance, least_normal, greatest_finite),
+        within("frame.view.zoom", view.zoom, least_normal, greatest_finite));
 }
 
 // --- [HOUSING]

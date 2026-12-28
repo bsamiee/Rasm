@@ -1,15 +1,14 @@
 using Rasm.Editing;
 using Rasm.Editing.Fields;
-using Rasm.Editing.Properties;
-using Rasm.Eto;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Mounting;
+using Rasm.Skia.Eto;
 using Rasm.Skia.Panels;
+using Rasm.Skia.Sessions;
 using Rasm.Traversals;
 using static Rasm.Editing.Store;
 
@@ -26,6 +25,10 @@ public static class HostedGroups {
             => scope => Mount(scope, groups.IsEmpty ? Group.Derived<TState>() : groups, clock, state(scope), actions);
     }
 
+    public static HostView.Page Page<TState>(Preference<TState> settings, CommandPresentation presentation, TimeProvider clock, params Seq<Group<TState>> groups)
+        where TState : notnull
+        => new() { Identity = typeof(TState), Presentation = presentation, Kind = PageDialog.Options, Children = [groups.In(clock, _ => settings.State)] };
+
     public static IO<Seq<Command<TState>>> History<TState>(HistoryBinding history) where TState : notnull
         => IO.pure(Seq(
             Command<TState>(nameof(HistoryBinding.Undo), history.Undo.Map(unit), s_options),
@@ -36,7 +39,7 @@ public static class HostedGroups {
         where TState : notnull where T : notnull {
         return presets.Read.Map(listed =>
             Seq(Command<TState>("Back", Stepped(-1), s_presets), Command<TState>("Next", Stepped(1), s_presets))
-            + listed.Map(preset => Command<TState>((string)preset.Name, Applied(preset), s_presets)));
+            + listed.Map(preset => Command<TState>(preset.Name, Applied(preset), s_presets)));
 
         IO<Unit> Stepped(int steps)
             => from listed in presets.Read
@@ -62,7 +65,7 @@ public static class HostedGroups {
                Write = commit => source.Write(commit) >> edited.Post(unit),
            }
            let reset = Reset(groups)
-           from host in use(() => new ViewportPaneHost(control.Host, scope.Document, None))
+           from host in use(ViewportPaneHost.Open(control.Host, scope.Document))
            from appearance in host.Appearance
            from store in Scoped(tracked, appearance.Format)
            from layout in IO.lift(() => scope.Settings.Map(node => Preference.Of(node,
@@ -79,26 +82,7 @@ public static class HostedGroups {
            };
 
     private static Option<Commit<TState>> Reset<TState>(Seq<Group<TState>> groups) where TState : notnull
-        => Some(Fields(groups.Map(static Row<TState> (group) => group)).Choose(static member => member.Read(Defaults<TState>.Instance)).Strict())
+        => Some(groups.Bind(static group => group.Preorder()).Choose(static row => row is Field<TState> field ? field.Property.Reset : None).Strict())
             .Filter(static steps => !steps.IsEmpty)
             .Map(static steps => new Commit<TState>(nameof(Mounted.Reset), state => steps.FoldM(state, static (held, step) => step(held)).As()));
-
-    private static Seq<Field<TState>> Fields<TState>(Seq<Row<TState>> rows) where TState : notnull
-        => rows.Bind(static row => row switch {
-            Field<TState> field => field.Cons(Fields(field.Folded.Map(static Row<TState> (group) => group).ToSeq())),
-            Group<TState> group => Fields(group.Rows + group.On.Map(static Row<TState> (field) => field).ToSeq()),
-            Command<TState> or Display<TState> => [],
-        });
-
-    private sealed record Defaults<TState> : FieldReader<TState, Option<Func<TState, Fin<TState>>>> where TState : notnull {
-        internal static Defaults<TState> Instance { get; } = new();
-
-        public override Option<Func<TState, Fin<TState>>> Read<T>(Field<TState, T> field) => Defaulted(field.Member);
-
-        public override Option<Func<TState, Fin<TState>>> Read<T>(Items<TState, T> items) => Defaulted(items.Member);
-
-        private static Option<Func<TState, Fin<TState>>> Defaulted<T>(Property<TState, T> member) where T : notnull
-            => member.Default.Filter(_ => member.Write.IsSome).Map<Func<TState, Fin<TState>>>(read => state =>
-                read(state).Match(Some: rest => member.Written(state, rest), None: () => state));
-    }
 }

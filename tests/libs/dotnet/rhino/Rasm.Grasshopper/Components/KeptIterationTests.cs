@@ -75,7 +75,6 @@ internal sealed class RefinedUnderSolveToken : IDefined<ObjectDefinition> {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection(typeof(Grasshopper2PlugIn))]
 public sealed class KeptIterationTests {
 
     // --- [KEEPING]

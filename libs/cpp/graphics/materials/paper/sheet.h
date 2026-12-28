@@ -121,15 +121,15 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
     const auto furnish = with<&material_strands::seed>(pulp.fibers, branch(pulp.fibers.seed, seed));
     const Strand_sample web = furnish.sampled<4U * material_strand_visits>(run);
     const Dual<2> fibers = web.area() + expm1(-furnish.density);
-    const Self_affine_fields clouds = material_roughness{.wavelength = pulp.floc, .hurst = flocculation, .ductility = 1.0F}.fields(at, branch(seed, 0U));
+    const auto clouds = [&](const uint lane) { return rough(at, pulp.floc, flocculation, branch(branch(seed, 0U), lane)); };
     const Dual<2> thinned = (mold.kept > 0.0F ? material_mold::relief(mold.wires, at, held.period) * mold.kept : Dual<2>()) + mold.watermark;
-    const Dual<2> gathered = clouds[0] * pulp.formation + material_mold::relief(mold.ribs, at, held.period) * (1.0F / caliper);
+    const Dual<2> gathered = clouds(0U) * pulp.formation + material_mold::relief(mold.ribs, at, held.period) * (1.0F / caliper);
 
     const Dual<2> rim = mold.bounded() ? mold.rim(at, branch(seed, 2U)) : Dual<2>(-INFINITY);
     const Dual<2> spread_out = mold.bounded() && mold.deckle > 0.0F ? smoothstep(0.0F, 1.0F, rim * (-1.0F / mold.deckle)) : Dual<2>(1.0F);
     const Dual<2> mass = max(1.0F + gathered + (fibers * metal::abs(furnish.depth) - thinned) * (1.0F / caliper), 0.0F) * spread_out;
 
-    const float tone = metal::exp(pulp.mottle * clouds[1].value + pulp.contrast * fibers.value);
+    const float tone = metal::exp(pulp.mottle * clouds(1U).value + pulp.contrast * fibers.value);
     const Pigment whole = Pigment::from(float3(pulp.color), pulp.scattering) * pulp.weight;
     const Pigment body{whole.absorption * tone, whole.scattering * (1.0F - pulp.beating)};
     const float deviation = metal::sqrt(metal::max(mass.variance, 0.0F));

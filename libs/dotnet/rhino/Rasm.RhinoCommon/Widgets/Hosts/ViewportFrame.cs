@@ -26,7 +26,7 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPresence presence, Func<ThemeKey, Fin<Unicolour>> palette,
+internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPresence presence, HashMap<ThemeKey, Unicolour> palette,
     ScalarScope scope, Atom<Option<(Guid Viewport, Point2d Client)>> pointer, Func<Guid, WidgetPart, WidgetStyleState, bool> stated,
     Option<SolvedTheme> theme, FontCollection fonts,
     Func<Paintings.Asset, DisplayPipeline, Rectangle, Unit> present, object request) {
@@ -388,7 +388,10 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
 
     private static unsafe bool Sighted(DisplayPipeline pipeline, Point3d place)
         => Native.Available
-            ? Native.Value<bool>(place, seen => HostNative.rhino_depth_seen((void*)Rhino.Runtime.Interop.NativeNonConstPointer(pipeline), place, seen), pipeline)
+            ? Native.Value<bool>(place, seen => {
+                Point3d at = place;
+                return HostNative.rhino_visible_points_read((void*)Rhino.Runtime.Interop.NativeNonConstPointer(pipeline), &at, seen, 1);
+            }, pipeline)
                 .IfFail(_ => pipeline.IsVisible(place))
             : pipeline.IsVisible(place);
 
@@ -409,7 +412,7 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             ? DrawFrameStages.DrawOverlay : DrawFrameStages.PostDrawObjects;
 
     private Fin<Unicolour> Resolved(ColorBinding binding)
-        => palette(RhinoTheme.ViewportBackground).Bind(ground => RhinoTheme.Resolved(binding, palette, ground, 0d));
+        => binding.Resolved(palette);
 
     private Unit Drawn(DisplayPipeline pipeline, Placement row, WidgetAppearance appearance, Primitive primitive, bool focused) {
         WidgetStyle style = appearance.Style;

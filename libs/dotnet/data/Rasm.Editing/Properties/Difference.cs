@@ -108,11 +108,14 @@ internal sealed record ValueDifference<TState, T> : Difference<TState> where TSt
                     (false, > 0d) => _travel.To,
                     (false, _) => _travel.From,
                 };
+                bool beyond = (EqDefault<T>.Equals(next, _travel.To) && Refused(_states.After, next)) || (EqDefault<T>.Equals(next, _travel.From) && Refused(_states.Before, next));
                 return held => _property.Read(held) == Some(next)
                     ? held
-                    : _property.Write.ToFin(Fault.Of(EditingReason.ReadOnly, Key)).Bind(write => write(held, _property.Domain(held).Nearest(next).At));
+                    : _property.Write.ToFin(Fault.Of(EditingReason.ReadOnly, Key)).Bind(write => write(held, beyond ? next : _property.Domain(held).Nearest(next).At));
             },
             None: static () => static held => held);
+
+    private bool Refused(TState state, T value) => _property.Domain(state).Nearest(value).Refusal.IsSome;
 
     private Travel<T> Within(TState state) => _travel with { Scale = _property.Measure(state) };
 }
@@ -126,28 +129,33 @@ internal sealed record Travel<T>(T From, T To, Option<Scale> Scale, Seq<Differen
     private static (Func<TValue, TValue, float, Option<TValue>> Toward, Func<TValue, TValue, float> Distance) Interpolated<TValue>() where TValue : IInterpolated<TValue>
         => (static (from, to, progress) => from.Toward(to, progress), static (from, to) => from.Distance(to));
 
-    internal Option<T> Moved(T value, double by)
-        => Placed(value).Bind(held => {
-            double share = double.Round(held.Share + by, 6, MidpointRounding.ToEven);
+    internal Option<T> Moved(T value, double by) {
+        bool alike = !Items.IsEmpty && Property.Of<T, T>([]).Differences(From, value).ForAll(static row => row.Divides);
+        return Placed(value).Bind(Along) || s_interpolated.Bind(Between) || (alike ? new Differences<T>(Items).Moved(value, 0d, by).ToOption() : None);
+
+        Option<T> Along((Numbers<T> Numbers, ScaleCurve Curve, Seq<(double At, double Low, double High)> Lanes, double Share) held) {
+            double reached = held.Share + by;
+            double end = double.Round(reached, 6, MidpointRounding.ToEven);
+            double share = end is 0d or 1d ? end : reached;
             bool between = held.Lanes.ForAll(lane => lane.At.AlmostEqualRelative(double.Lerp(lane.Low, lane.High, held.Share), 1e-9d));
             return (between, share) switch {
                 (true, 0d) => Some(From),
                 (true, 1d) => Some(To),
-                _ => held.Numbers.Written(value, held.Lanes.Map(lane => {
-                    double moved = held.Curve.Unwarped(lane.At + (share - held.Share) * (lane.High - lane.Low));
-                    return Scale.Map(scale => scale.Nearest(moved).At).IfNone(moved);
-                }).Strict()).ToOption(),
+                _ => held.Numbers.Written(value, held.Lanes.Map(lane => Stopped(held.Curve.Unwarped(lane.At + (share - held.Share) * (lane.High - lane.Low)))).Strict()).ToOption(),
             };
-        }) || s_interpolated.Bind(held => {
-        (T start, T end) = by < 0d ? (To, From) : (From, To);
-        return from target in held.Toward(start, end, (float)double.Abs(by))
+        }
+
+        double Stopped(double number) => Scale.Map(scale => scale.Nearest(number).At).IfNone(number);
+
+        Option<T> Between((Func<T, T, float, Option<T>> Toward, Func<T, T, float> Distance) held) {
+            (T start, T end, float reach) = by < 0d ? (To, From, (float)-by) : (From, To, (float)by);
+            return from target in held.Toward(start, end, reach)
                    from middle in held.Toward(value, target, 0.5f)
                    from reached in held.Toward(start, middle, 2f)
                    from moved in held.Toward(value, reached, 1f)
                    select moved;
-}) || (Items.IsEmpty || Property.Of<T, T>([]).Differences(From, value).Exists(static row => !row.Divides)
-            ? None
-            : new Differences<T>(Items).Moved(value, 0d, by).ToOption());
+        }
+    }
 
     internal double Share(T value)
         => (Placed(value).Map(static held => held.Share)
@@ -155,21 +163,22 @@ internal sealed record Travel<T>(T From, T To, Option<Scale> Scale, Seq<Differen
             || (Items.IsEmpty ? None : Some(new Differences<T>(Items).Share(value))))
             .IfNone(() => EqDefault<T>.Equals(value, To) ? 1d : 0d);
 
-private Option<(Numbers<T> Numbers, ScaleCurve Curve, Seq<(double At, double Low, double High)> Lanes, double Share)> Placed(T value) {
-    return (value is Unicolour { Configuration: var shared } && ResponseBlend.Perceptual.Colors(shared) is Numbers<T> colors ? Some(colors) : Numbers<T>.Derived)
-        .Bind(numbers => (Scale.Map(static scale => scale.Curve).ToSeq() + Seq<ScaleCurve>(new ScaleCurve.Linear())).Choose(curve => Laid(numbers, curve)).Head);
+    private Option<(Numbers<T> Numbers, ScaleCurve Curve, Seq<(double At, double Low, double High)> Lanes, double Share)> Placed(T value) {
+        Option<Numbers<T>> numbers = value is Unicolour { Configuration: var shared } && ResponseBlend.Perceptual.Colors(shared) is Numbers<T> colors ? Some(colors) : Numbers<T>.Derived;
+        Seq<ScaleCurve> curves = Scale.Map(static scale => scale.Curve).ToSeq().Add(new ScaleCurve.Linear());
+        return numbers.Bind(held => curves.Choose(curve => Laid(held, curve)).Head);
 
-    Option<(Numbers<T>, ScaleCurve, Seq<(double At, double Low, double High)>, double)> Laid(Numbers<T> numbers, ScaleCurve curve) {
-        (Seq<double> at, Seq<double> low, Seq<double> high) = (numbers.Read(value).Strict(), numbers.Read(From).Strict(), numbers.Read(To).Strict());
-        Seq<(double At, double Low, double High)> lanes = low.Zip(high).Zip(at, (ends, number) =>
-            (At: Unrolled(number, ends.First), Low: Unrolled(ends.First, ends.First), High: Unrolled(ends.Second, ends.First))).Strict();
-        double share = lanes.Sum(static lane => (lane.At - lane.Low) * (lane.High - lane.Low)) / lanes.Sum(static lane => (lane.High - lane.Low) * (lane.High - lane.Low));
-        return at.Count == low.Count && low.Count == high.Count && double.IsFinite(share) ? Some((numbers, curve, lanes, share)) : None;
+        Option<(Numbers<T> Numbers, ScaleCurve Curve, Seq<(double At, double Low, double High)> Lanes, double Share)> Laid(Numbers<T> held, ScaleCurve curve) {
+            (Seq<double> at, Seq<double> low, Seq<double> high) = (held.Read(value).Strict(), held.Read(From).Strict(), held.Read(To).Strict());
+            Seq<(double At, double Low, double High)> lanes = low.Zip(high).Zip(at, (ends, number) =>
+                (At: Unrolled(number, ends.First), Low: Unrolled(ends.First, ends.First), High: Unrolled(ends.Second, ends.First))).Strict();
+            double share = lanes.Sum(static lane => (lane.At - lane.Low) * (lane.High - lane.Low)) / lanes.Sum(static lane => (lane.High - lane.Low) * (lane.High - lane.Low));
+            return at.Count == low.Count && low.Count == high.Count && double.IsFinite(share) ? Some((held, curve, lanes, share)) : None;
 
-        double Unrolled(double number, double origin)
-            => curve is ScaleCurve.Periodic { Period: var period } ? origin + double.Ieee754Remainder(number - origin, period) : curve.Warped(number);
+            double Unrolled(double number, double origin)
+                => curve is ScaleCurve.Periodic { Period: var period } ? origin + double.Ieee754Remainder(number - origin, period) : curve.Warped(number);
+        }
     }
-}
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -34,11 +34,11 @@
                 const Dual<2> taken = losses[(surface.loss - 1U) * texels + texel].field().without_unresolved_variance();
                 return depth_through(later, rise + taken, taken);
             };
-            return surface.second != 0U ? later : surface.loss != 0U ? through() : depth_below(later, rise);
+            return (surface.flags & material_reading_second) != 0U ? later : surface.loss != 0U ? through() : depth_below(later, rise);
         };
         const Dual<2> reach = surface.reader != 0U ? depth() : Dual<2>();
         worn[index * texels + texel] = reach;
-        return any || reach.value > 0.0F;
+        return any || ((surface.flags & material_reading_fresh) != 0U && reach.value > 0.0F);
     });
     reached[texel] = uchar(lost);
 }

@@ -210,7 +210,7 @@ inline auto bounded(const simulation_growth_ground& ground, float step) -> std::
         const auto number = static_cast<std::uint32_t>(axis + 1U);
         const auto lower = std::span{ground.domain.lower}[axis] == simulation_side_periodic;
         const auto upper = std::span{ground.domain.upper}[axis] == simulation_side_periodic;
-        return scheduling::within("ground.domain.size", double{sizes[axis]}, axis == 2U ? double{std::numeric_limits<float>::min()} : double{step}, double{std::numeric_limits<float>::max()}, number)
+        return scheduling::within("ground.domain.size", double{sizes[axis]}, axis == 2U ? double{std::numeric_limits<float>::min()} : double{step}, scheduling::greatest_finite, number)
             .and_then([&] { return scheduling::within("ground.cells", given ? std::span{ground.cells}[axis] : 1.0, 1.0, double{1U << 14U}, number); })
             .and_then([&] { return scheduling::within("ground.domain.upper", lower == upper ? 0.0 : 1.0, 0.0, 0.0, number); });
     };

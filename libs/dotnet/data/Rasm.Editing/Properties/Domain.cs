@@ -71,6 +71,14 @@ public closed record Domain<T> where T : notnull {
                 : None;
     }
 
+    private sealed record Stopped(Scale Scale, T Value) : IShapeReader<(T At, Option<Error> Refusal)> {
+        public (T At, Option<Error> Refusal) Read<TInner>() where TInner : notnull
+            => Value is Option<TInner> held
+                ? held.Map(inner => new Domain<TInner>.Measured(Scale).Nearest(inner)).Map(near => (Some(near.At) is T made ? made : Value, near.Refusal))
+                    .IfNone((Value, Option<Error>.None))
+                : (Value, None);
+    }
+
     private static readonly Notation s_quantity = StateShape.Of<T>() switch {
         StateShape.Value { Notation: var quantity } => quantity.IfNone(Scale.Free.Notation),
         StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => Scale.Free.Notation,
@@ -171,6 +179,7 @@ public closed record Domain<T> where T : notnull {
     public (T At, Option<Error> Refusal) Nearest(T value)
         => this switch {
             _ when value is IDriven { Driver.IsSome: true } => (value, None),
+            Measured { Scale: var scale } when StateShape.Of<T>() is StateShape.Maybe { Inner: var inner } => inner.Read(new Stopped(scale, value)),
             Measured { Scale: var scale } => Number(value)
                 .Map(number => (Number: number, Stop: scale.Nearest(number)))
                 .Map(held => (held.Stop.At.Equals(held.Number) ? value : Numbered(Some(value), held.Stop.At).Bind(static made => made.ToOption()).IfNone(value), held.Stop.Refusal))
@@ -202,8 +211,8 @@ public closed record Domain<T> where T : notnull {
 
     public Option<Landmark> LandmarkAt(T value) => Measure.Bind(scale => Number(value).Bind(scale.LandmarkAt));
 
-    internal Option<Fin<T>> Nudged(T value, int steps, Gear gear)
-        => Measure.Bind(scale => Number(value).Bind(number => Numbered(Some(value), scale.Nudged(number, steps, gear))));
+    internal Option<Fin<T>> Nudged(T value, int steps, StepSize size)
+        => Measure.Bind(scale => Number(value).Bind(number => Numbered(Some(value), scale.Nudged(number, steps, size))));
 
     public Seq<T> Spread(Option<T> current, int count, bool centered = false) {
         Seq<double> shares = toSeq(Enumerable.Range(0, int.Max(0, count)))

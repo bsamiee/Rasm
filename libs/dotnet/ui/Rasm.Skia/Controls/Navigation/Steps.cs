@@ -2,10 +2,11 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
+using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Controls.Navigation;
@@ -16,7 +17,7 @@ public sealed record Steps(Seq<Destination> Destinations, Bound<Key> Current, IO
     public Func<Key, Fin<Unit>> Valid { get; init; } = static _ => unit;
     public Option<IO<Unit>> Cancelled { get; init; }
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         Seq<Destination> sequence = toSeq(Destinations.DistinctBy(static step => step.Key)).Strict();
         Seq<Fin<Unit>> valid = sequence.Map(step => Valid(step.Key)).Strict();
         int reach = valid.TakeWhile(static outcome => outcome.IsSucc).Count;
@@ -51,7 +52,7 @@ public sealed record Steps(Seq<Destination> Destinations, Bound<Key> Current, IO
         }
 
         Layers Button(string word, IO<Unit> run, HashSet<StyleState> states = default, Option<Error> refusal = default)
-            => Form.Pressable([new Text(Readout.Words.Write(context.Format.Culture, word)) { VerticalAlignment = Fraction.Half }],
-                refusal.IsSome ? None : Some<Part>(new Part.Press(_ => run)), Readout.Refused(refusal), states) with { Key = new Key.Named(word).Under(Current.Key) };
+            => Buttons.Pressable([new Text(Readout.Words.Write(context.Format.Culture, word)) { VerticalAlignment = Fraction.Half }],
+                refusal.IsSome ? None : Some<Interaction>(new Interaction.Press(_ => run)), Accessible.Refused(refusal), states) with { Key = new Key.Named(word).Under(Current.Key) };
     }
 }

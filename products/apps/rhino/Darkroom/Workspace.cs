@@ -34,7 +34,7 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia;
-using Rasm.Skia.Mounting;
+using Rasm.Skia.Sessions;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
 using Rasm.Storage.Serialization;
@@ -74,10 +74,10 @@ internal sealed record LookDraft(Guid Id, string Name, LookPlace Place, EffectCh
     }
 }
 
-internal closed record WallState(Option<WorkId> Seen) {
-    internal sealed record Closed(Option<WorkId> Seen) : WallState(Seen);
-    internal sealed record Every(Option<WorkId> Seen, Option<Guid> Target = default) : WallState(Seen);
-    internal sealed record Morning(Option<WorkId> Seen) : WallState(Seen);
+internal closed record SheetState(Option<Guid> Seen) {
+    internal sealed record Closed(Option<Guid> Seen) : SheetState(Seen);
+    internal sealed record Compare(Option<Guid> Seen, Option<Guid> Target = default) : SheetState(Seen);
+    internal sealed record Results(Option<Guid> Seen) : SheetState(Seen);
 }
 
 internal sealed record WorkspaceView {
@@ -91,7 +91,7 @@ internal sealed record WorkspaceView {
     public Option<PictureTool> Tool { get; init; }
     public UnitPoint Spot { get; init; } = UnitPoint.Center;
     public Option<PicturePreview> Preview { get; init; }
-    public WallState Wall { get; init; } = new WallState.Closed(None);
+    public SheetState Sheet { get; init; } = new SheetState.Closed(None);
     public Option<LookDraft> Naming { get; init; }
     public bool CornerHeld { get; init; }
     public bool PlacingCamera { get; init; }
@@ -99,7 +99,7 @@ internal sealed record WorkspaceView {
     public bool Loupe { get; init; }
     public Option<UnitRect> Region { get; init; }
     public HashSet<Guid> LeftOut { get; init; }
-    internal Option<WorkId> DeliveryRun { get; init; }
+    internal Option<Guid> DeliveryRun { get; init; }
     public ScopeKind Scope { get; init; } = ScopeKind.Histogram;
     public WaveformSignal Waveform { get; init; } = WaveformSignal.Luma;
     public Option<WaveformCell> ScopeColumn { get; init; }
@@ -107,7 +107,9 @@ internal sealed record WorkspaceView {
     public Option<Guid> Entry { get; init; }
     internal Option<(Guid Entry, int Frame)> CameraFrame { get; init; }
     internal CameraLoop CameraLoop { get; init; }
+    internal double CameraSpeed { get; init; } = 1d;
     internal bool CameraFields { get; init; } = true;
+    internal Option<(Guid Entry, bool Target)> PlanPath { get; init; }
 
     internal Option<CameraPlayback> CameraPlayback { get; init; }
     public int Moment { get; init; }
@@ -132,7 +134,7 @@ internal sealed record WorkspaceView {
 }
 
 internal sealed record Workspace(
-    RhinoDoc Document, EffectChain Stack, Option<Guid> ActiveLook, LookLibrary Looks, RenderQueue Queue,
+    RhinoDoc Document, EffectChain Stack, Option<Guid> ActiveLook, LookLibrary Looks, ViewList Queue,
     RunReading Run, DeliveryReading Delivery, PictureReading Picture, WorkspaceView View) {
     private static readonly ConditionalWeakTable<RhinoDoc, StateSource<WorkspaceView>> s_views = [];
     private static readonly Unicolour s_outline = new(ColourSpace.Rgb, 1d, 1d, 1d);
@@ -177,34 +179,34 @@ internal sealed record Workspace(
     public bool ShowingModel => Picture.Frame.IsSome && !RenderingPreview && !View.Plain && View.ModelReference == Some(Picture.SourceId);
     public bool RenderingPreview => !Run.InProgress && Picture.Active.IsSome;
     public bool CanRender => !Run.Running && Picture.Active.IsNone;
-    public bool CanPreview => Picture.Frame.IsSome && Picture.Active.IsNone && !Walking && !Walled
+    public bool CanPreview => Picture.Frame.IsSome && Picture.Active.IsNone && !Walking && !ShowsSheet
         && !View.Plain && !View.CornerHeld && View.AcceptsPreview && View.Preview.IsNone;
     public bool StoppedBanner => Picture.Stopped.Exists(stopped => View.DismissedStop != Some(stopped.Id));
 
     public bool HasWordsPill(SessionView session)
-        => !Walled && !Run.InProgress
+        => !ShowsSheet && !Run.InProgress
             && (View.ViewportComparison.IsSome || Walking || StoppedBanner || Picture.Active.IsSome || (session.Tool == PanelInterface.Picture && View.Tool.Exists(static tool =>
                 tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary or PictureTool.HuePick or PictureTool.Compare or PictureTool.Frame or PictureTool.Changes)));
 
-    public bool MorningWall
-        => !Run.InProgress && (View.Wall is WallState.Morning || (View.Wall is WallState.Closed
-        && Run.Work.Exists(work => work.Status is WorkStatus.Completed && Some(work.Id) != View.Wall.Seen)));
+    public bool ShowsResults
+        => !Run.InProgress && (View.Sheet is SheetState.Results || (View.Sheet is SheetState.Closed
+        && Run.Work.Exists(work => work.Finished && Some(work.Id) != View.Sheet.Seen)));
 
-    public bool Walled => View.Wall is WallState.Every || MorningWall;
+    public bool ShowsSheet => View.Sheet is SheetState.Compare || ShowsResults;
 
-    public Seq<QueuedRender> Prints => Queue.Entries.Filter(entry => Run.Kept.ContainsKey(entry.Id) && Run.TakeOf(entry.Id).ForAll(static take => take.SkippedAt.IsNone));
+    public Seq<QueuedRender> Prints => Queue.Entries.Filter(entry => Run.Kept.ContainsKey(entry.Id) && Run.Skipped(entry.Id).IsNone);
 
-    public Seq<QueuedRender> MorningPrints => Run.Work.IsSome ? Run.Entries.Filter(entry => Run.HasKept(entry.Id)).Strict() : Prints;
+    public Seq<QueuedRender> FinishedPrints => Run.Work.IsSome ? Run.Entries.Filter(entry => Run.HasKept(entry.Id)).Strict() : Prints;
 
     public Seq<QueuedRender> Proofs => Run.Work.IsSome ? Run.Entries : Prints;
 
-    public bool UsesRunPrints => MorningWall || View.DeliveryRun.IsSome;
+    public bool UsesRunPrints => ShowsResults || View.DeliveryRun.IsSome;
 
     public Seq<QueuedRender> Deliverable => (UsesRunPrints
-        ? MorningWall || View.DeliveryRun == Run.Work.Map(static work => work.Id) ? MorningPrints : [] : Prints)
+        ? ShowsResults || View.DeliveryRun == Run.Work.Map(static work => work.Id) ? FinishedPrints : [] : Prints)
         .Filter(entry => !View.LeftOut.Contains(entry.Id));
 
-    public Workspace ShutWall() => this with { View = View with { Wall = new WallState.Closed(Run.Work.Map(static item => item.Id) || View.Wall.Seen), Preview = None } };
+    public Workspace CloseSheet() => this with { View = View with { Sheet = new SheetState.Closed(Run.Work.Map(static item => item.Id) || View.Sheet.Seen), Preview = None } };
 
     public StripContent PictureStrip
         => LastOpen.Bind(static effect => effect.Kind.Strength.Map<StripContent>(member => new StripContent.Strengths(new StripSource.Strengths(effect.Id, member.Key))))
@@ -212,11 +214,11 @@ internal sealed record Workspace(
 
     public Option<StripContent> Strip(SessionView session)
         => session switch {
-            _ when session.Panel == PanelState.Closed || session.Hidden || View.PlacingCamera || MorningWall || session.Tool == PanelInterface.Files
+            _ when session.Panel == PanelState.Closed || session.Hidden || View.PlacingCamera || ShowsResults || session.Tool == PanelInterface.Files
                 || StripLayout.Of(session).IsNone || HasWordsPill(session) => None,
-            _ when View.Wall is WallState.Every && (session.Tool == PanelInterface.Picture || session.Tool == PanelInterface.Views)
+            _ when View.Sheet is SheetState.Compare && (session.Tool == PanelInterface.Picture || session.Tool == PanelInterface.Views)
                 => Some<StripContent>(new StripContent.Looks()),
-            _ when Run.InProgress => Some<StripContent>(new StripContent.Night()),
+            _ when Run.InProgress => Some<StripContent>(new StripContent.Run()),
             _ when session.Tool == PanelInterface.Views => Some<StripContent>(new StripContent.Views()),
             _ when session.Tool != PanelInterface.Picture || Picture.Frame.IsNone => None,
             _ when View.Held<PictureTool.Stops>().IsSome => Some<StripContent>(new StripContent.Levels()),
@@ -236,8 +238,9 @@ internal sealed record Workspace(
                 .Bind(static finding => finding.Objects).Distinct().Strict() switch {
                 { IsEmpty: true } => graded,
                     var missing => new PictureKind.Isolated(stack, new CoverageSource.Objects(missing), DimOutside: false, s_missing,
-                        Some(new IsolationHatch(new SignalLight(Picture.Working.Linear(s_missing), Transfer.Gamma.Srgb.Encode), 9f, 0.62f) {
-                            Geometry = HatchGeometry.Default with { Duty = Fraction.Clamped(0.2f), FilterWidth = 1f },
+                        Some(new OverlayHatch(new SignalLight(Picture.Working.Linear(s_missing), Transfer.Gamma.Srgb.Encode), 9f, 0.62f) {
+                            Duty = Fraction.Clamped(0.2f),
+                            FilterWidth = 1f,
                         })),
                 },
             _ when session.Tool == PanelInterface.Picture => View.Tool.Fold(graded, (_, tool) => tool switch {
@@ -312,7 +315,7 @@ internal sealed record Workspace(
             { Tool.IsSome: true } => Some(writeView(static view => view with { Tool = None, Preview = None, ScopeColumn = None })),
             _ when ShowingModel && session.Tool == PanelInterface.Picture => Some(writeView(static view => view with { ModelReference = None })),
             _ when Walking => Some(Picture.Approach(Document)),
-            _ when Walled => Some(writeView(view => (this with { View = view }).ShutWall().View)),
+            _ when ShowsSheet => Some(writeView(view => (this with { View = view }).CloseSheet().View)),
             { Open.IsEmpty: false } => Some(writeView(static view => view with { Open = view.Open.Take(view.Open.Count - 1) })),
             _ => None,
         };
@@ -351,8 +354,8 @@ internal sealed record Workspace(
         StateReading<LookLibrary> looks = LookLibrary.Of(doc);
         StateReading<RunReading> run = QueueRun.Reading.State(doc);
         StateSource<DeliveryReading> delivery = DeliveryReading.Of(doc);
-        StateSource<(DocumentGrade Grade, RenderQueue Queue, WorkspaceView View)> editable = StateSource.Join(
-            DocumentGrade.Of(doc), RenderQueue.Of(doc), view, static (grade, queue, shown) => (grade, queue, shown), static parts => parts);
+        StateSource<(DocumentGrade Grade, ViewList Queue, WorkspaceView View)> editable = StateSource.Join(
+            DocumentGrade.Of(doc), ViewList.Of(doc), view, static (grade, queue, shown) => (grade, queue, shown), static parts => parts);
         StateReading<(LookLibrary Looks, RunReading Run)> checks = new(
             from library in looks.Read
             from current in run.Read
@@ -368,6 +371,9 @@ internal sealed record Workspace(
             static (workspace, current) => workspace with { Delivery = current }, static workspace => workspace);
         return state.Displayed(PictureCache.Of(doc).Standing);
     }
+
+    internal static IO<Workspace> Read(RhinoDoc doc)
+        => Of(doc).Read.Bind(static found => IO.lift(found.Head.ToFin(Fault.Of(FinishingReason.Missing, nameof(Workspace)))));
 
     internal static StateSource<Workspace> Mounted(RhinoDoc doc) {
         StateSource<Workspace> state = StateSource.Join(Of(doc), Lights.State(doc),

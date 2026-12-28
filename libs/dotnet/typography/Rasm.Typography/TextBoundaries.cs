@@ -9,31 +9,17 @@ namespace Rasm.Typography;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class TextBoundaries {
-    private sealed class Breaks(Func<CultureInfo, BreakIterator> open) {
-        private readonly ThreadLocal<(CultureInfo Culture, BreakIterator Iterator)?> _held = new();
+    public static Seq<int> Lines(string text, CultureInfo culture) => Stops(BreakIterator.GetLineInstance(culture), text);
 
-        internal Seq<int> Of(string text, CultureInfo culture) => text.Length is 0 ? [0] : Found(text, culture);
+    public static Seq<int> Words(string text, CultureInfo culture) => Stops(BreakIterator.GetWordInstance(culture), text);
 
-        private Seq<int> Found(string text, CultureInfo culture) {
-            BreakIterator iterator = (_held.Value is { } held && held.Culture.Equals(culture) ? held : (_held.Value = (culture, open(culture))).Value).Iterator;
-            iterator.SetText(text);
-            try {
-                List<int> stops = [];
-                for (int boundary = iterator.First(); boundary != BreakIterator.Done; boundary = iterator.Next())
-                    stops.Add(boundary);
-                return toSeq(stops).Strict();
-            } finally {
-                iterator.SetText("");
-            }
-        }
+    private static Seq<int> Stops(BreakIterator iterator, string text) {
+        List<int> stops = [];
+        iterator.SetText(text);
+        for (int boundary = iterator.First(); boundary != BreakIterator.Done; boundary = iterator.Next())
+            stops.Add(boundary);
+        return toSeq(stops).Strict();
     }
-
-    private static readonly Breaks s_lines = new(BreakIterator.GetLineInstance);
-    private static readonly Breaks s_words = new(BreakIterator.GetWordInstance);
-
-    public static Seq<int> Lines(string text, CultureInfo culture) => s_lines.Of(text, culture);
-
-    public static Seq<int> Words(string text, CultureInfo culture) => s_words.Of(text, culture);
 
     public static Seq<int> Graphemes(ReadOnlySpan<char> text) {
         List<int> breaks = [0];
@@ -50,7 +36,7 @@ public static class TextBoundaries {
     public static (int Start, int End) Around(Seq<int> boundaries, int offset)
         => (Nearest(boundaries, offset), Nearest(boundaries, offset + 1, after: true));
 
-    public static (int Start, int End) LineAt(string text, int offset) {
+    public static (int Start, int End) ParagraphAt(string text, int offset) {
         int at = TextSelection.Clamp(text, offset);
         return (text.AsSpan(0, at).LastIndexOf('\n') + 1, text.IndexOf('\n', at) switch { < 0 => text.Length, var end => end });
     }

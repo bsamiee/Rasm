@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.PostEffects;
+using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Storage.Files;
@@ -36,7 +37,7 @@ internal static class GradeCommands {
             return controls.IsEmpty
                 ? IO.fail<(Effect Effect, string Said)>(Error.New(Wording.Write(LocalText.Culture, "Command.NoSettings", ("name", effect.Kind.Name))))
                 : new Stages<Effect<T>, (Effect Effect, string Said)>(effect, _ =>
-                    Menu<StageStep<Effect<T>, (Effect, string)>>(Wording.Write(LocalText.Culture, "Command.Set"))) {
+                    Prompt.Choose(Wording.Write(LocalText.Culture, "Command.Set"), IO.fail<StageStep<Effect<T>, (Effect, string)>>(Errors.Cancelled)) with { TransparentCommands = false }) {
                     Properties = controls,
                     Changed = static (current, commit) => IO.lift(commit.Change(current))
                         .Map<StageStep<Effect<T>, (Effect Effect, string Said)>>(next => new StageStep<Effect<T>, (Effect Effect, string Said)>.Done((next, commit.Name))),
@@ -135,7 +136,7 @@ internal static class GradeCommands {
            from committed in when(next != before,
                run.Commit(name, StackEffect.Of<GradeEffect>(run.Document).Write(new Commit<EffectChain>(name,
                    current => Fault.Unless(current == before, RhinoReason.Mismatched, name).Map(_ => next))))
-               >> CommandRun.Tell(name)).As()
+               >> Notice.Tell(name)).As()
            select unit;
 
     private static Fin<EffectChain> Applied(EffectChain before, EffectEdit edit)
@@ -162,21 +163,13 @@ internal static class GradeCommands {
     internal static IO<Unit> Export(RhinoDoc doc, Look look)
         => from file in LookFile(doc, FileChoice.Save)
            from written in LookLibrary.Export(look, file)
-           from said in CommandRun.Tell(Wording.Write(LocalText.Culture, "Notice.Look.Exported", ("file", Path.GetFileName(file.To()))))
+           from said in Notice.Tell(Wording.Write(LocalText.Culture, "Notice.Look.Exported", ("file", Path.GetFileName(file.To()))))
            select unit;
 
-    private static IO<FilePath> LookFile(RhinoDoc doc, FileChoice choice) {
-        string suffix = $".{CodecKind.Json.Key}";
-        string prompt = Wording.Write(LocalText.Culture, choice == FileChoice.Open ? "Look.Import" : "Look.Export");
-        return from entered in Prompt.Of(prompt, new ValueRequest<string>(new Domain<string>.File(new FileRules(choice) {
-            Kinds = [(Wording.Write(LocalText.Culture, "Command.WhichLook"), [suffix])],
-        }))).Ask(doc)
-               let path = choice == FileChoice.Save && !Path.HasExtension(entered.Value) ? entered.Value + suffix : entered.Value
-               from file in IO.lift(FilePath.From(path))
-               from format in IO.lift(Fault.Unless(file.Extension.Exists(extension => CodecKind.TryGet(extension.Name, out CodecKind? kind) && kind == CodecKind.Json),
-                   RhinoReason.Mismatched, suffix))
-               select file;
-    }
+    private static IO<FilePath> LookFile(RhinoDoc doc, FileChoice choice)
+        => Prompt.Of(Wording.Write(LocalText.Culture, choice == FileChoice.Open ? "Look.Import" : "Look.Export"), new FileRequest(new FileRules(choice) {
+            Kinds = [(Wording.Write(LocalText.Culture, "Command.WhichLook"), [$".{CodecKind.Json.Key}"])],
+        })).Ask(doc);
 
     private static IO<Unit> Edited(CommandRun run, LookLibrary library, LookEdit edit)
         => LookLibrary.Edit(run.Document, edit, Wording.Undo(edit, library, LocalText.Culture));
@@ -193,34 +186,15 @@ internal static class GradeCommands {
 
     // --- [PROMPTS]
 
-    private static IO<Unit> Worked(CommandRun run, string prompt, params Seq<(string Verb, IO<Unit> Work)> commands)
-        => (Selected(run.Document, Wording.Write(LocalText.Culture, prompt), commands).Flatten()
+    internal static IO<Unit> Worked(CommandRun run, string prompt, params Seq<(string Verb, IO<Unit> Work)> commands)
+        => (Chosen(run.Document, prompt, commands, static command => command.Verb).Bind(static command => command.Work)
             | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled),
                 error => IO.lift(() => Wording.Refusal(error, RhinoQuantities.Of(run.Document), LocalText.Culture)).OnMainThread
-                    .Bind(CommandRun.Tell) >> IO.fail<Unit>(error)))
+                    .Bind(Notice.Tell) >> IO.fail<Unit>(error)))
             .OnMainThread;
 
-    private static IO<T> Chosen<T>(RhinoDoc doc, string prompt, Seq<T> items, Func<T, string> named) where T : notnull
+    internal static IO<T> Chosen<T>(RhinoDoc doc, string prompt, Seq<T> items, Func<T, string> named) where T : notnull
         => items.IsEmpty
             ? IO.fail<T>(Error.New(Wording.Write(LocalText.Culture, "Command.Empty")))
-            : IO.lift(() => Choices(items, named)).Bind(commands => Selected(doc, Wording.Write(LocalText.Culture, prompt), commands));
-
-    private static Seq<(string Name, T Item)> Choices<T>(Seq<T> items, Func<T, string> named) where T : notnull {
-        Seq<(T Item, string Name, Option<string> Word)> labels = items.Map(item => {
-            string name = named(item);
-            return (item, name, ScriptWord.OptionName(name).ToOption().Map(static word => word.English));
-        }).Strict();
-        bool distinct = labels.Choose(static label => label.Word).ToImmutableHashSet(StringComparer.OrdinalIgnoreCase).Count == labels.Count;
-        return labels.Map((label, index) => (
-            label.Word.Filter(_ => distinct).IfNone(() => Wording.Write(LocalText.Culture, "Command.Select", ("name", label.Name), ("position", index + 1))),
-            label.Item));
-    }
-
-    private static IO<T> Selected<T>(RhinoDoc doc, string prompt, Seq<(string Name, T Item)> choices) where T : notnull
-        => (Menu<T>(prompt) with {
-            Options = Some(PromptOptions.Choose(choices.Map(static row => (row.Name, (Func<RhinoDoc, IO<T>>)(_ => IO.pure(row.Item)))))),
-        }).Ask(doc);
-
-    private static Prompt<T> Menu<T>(string prompt)
-        => Prompt.Choose(prompt, IO.fail<T>(Errors.Cancelled)) with { TransparentCommands = false };
+            : (Prompt.Choose(Wording.Write(LocalText.Culture, prompt), items, named) with { TransparentCommands = false }).Ask(doc);
 }

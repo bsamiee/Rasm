@@ -16,6 +16,11 @@ typedef struct rhino_point {
     double z;
 } rhino_point;
 
+typedef struct rhino_point2d {
+    double x;
+    double y;
+} rhino_point2d;
+
 typedef struct rhino_vector {
     double x;
     double y;
@@ -62,7 +67,7 @@ typedef struct rhino_circle {
 typedef struct rhino_arc {
     rhino_plane plane;
     double radius;
-    rhino_interval angle;
+    rhino_interval angle_radians;
 } rhino_arc;
 
 typedef struct rhino_sphere {

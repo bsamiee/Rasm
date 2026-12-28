@@ -281,6 +281,7 @@ static inline packed_float3 shading_camera_round_heading(const float turn, const
 static inline packed_float3 shading_camera_heading(const shading_camera_lens lens, const packed_float2 point) {
     const packed_float3 flat = {point.x, point.y, -1.0F};
     const packed_float3 ahead = {0.0F, 0.0F, -1.0F};
+    const packed_float3 none = {UNSEEN, UNSEEN, UNSEEN};
     switch (lens.kind) {
     case shading_camera_projection_rectilinear:
         return flat;
@@ -289,7 +290,7 @@ static inline packed_float3 shading_camera_heading(const shading_camera_lens len
     case shading_camera_projection_fisheye:
         return shading_camera_fisheye_heading(lens, point);
     case shading_camera_projection_equirectangular:
-        return shading_camera_round_heading(point.x, PRECISE(sin)(point.y), PRECISE(cos)(point.y));
+        return point.y >= -1.5707964F && point.y <= 1.5707964F ? shading_camera_round_heading(point.x, PRECISE(sin)(point.y), PRECISE(cos)(point.y)) : none;
     case shading_camera_projection_cylindrical:
         return shading_camera_round_heading(point.x, point.y, 1.0F);
     case shading_camera_projection_panini:

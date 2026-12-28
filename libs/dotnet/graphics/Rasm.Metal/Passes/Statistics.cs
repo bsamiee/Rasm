@@ -18,8 +18,6 @@ using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
-using Rasm.Skia.Layout;
-using Rasm.Skia.Styling;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
@@ -55,12 +53,8 @@ internal static class Statistics {
 
     // --- [EXTENT]
 
-    private static PixelExtent Plot(Scope kind, PixelExtent source)
-        => kind switch {
-            Scope.Histogram histogram => Strip(histogram.Bins, 1),
-            Scope.Waveform waveform => Strip(int.Min(waveform.Plot.Width, source.Width), waveform.Plot.Height),
-            Scope.Grid grid => grid.Plot,
-        };
+    private static PixelExtent Plot(VideoScope kind, PixelExtent source)
+        => kind is VideoScope.Waveform ? Strip(int.Min(kind.Plot.Width, source.Width), kind.Plot.Height) : kind.Plot;
 
     private static PixelExtent Strip(int width, int height) => PixelExtent.Validated(width, height).ThrowIfFail();
 
@@ -110,7 +104,8 @@ internal static class Statistics {
             Measurement.Percentiles percentiles => At(Bounds,
                 target => Rank(target, Levels(Whole(target.Extent), percentiles.Working, stored), [percentiles.Low, percentiles.High])),
             Measurement.Metering metering => At(Texel, target => Meter(target, metering.Meter, metering.Working, stored)),
-            Measurement.Scope plot => (target => target.Destination.Colored.Bind(written => Scoped(target, plot.Kind, written, input.Content.Code(), stored)),
+            Measurement.Histogram histogram => At(Strip(histogram.Scale.Bins, 1), target => Binned(target, histogram.Scale, input.Content.Code())),
+            Measurement.Scope plot => (target => target.Destination.Colored.Bind(written => Scoped(target, Placed(plot.Kind, written, Held(stored)))),
                 source => Plot(plot.Kind, source)),
             Measurement.ScopeCells cells => (target => ScopeCells(target, Placed(cells.Kind, Plot(cells.Kind, target.Extent), Held(stored))), Fin.Succ),
             Measurement.Clipping clipping => At(Table(2), target => {
@@ -130,28 +125,20 @@ internal static class Statistics {
             Measurement.ChromaticProfile profile => At(Table(1 + profile.Bands.Count), target =>
                 from windows in IO.lift(profile.Bands.TraverseM(band => Window(band.Region, target.Extent)).As())
                 from read in Tabulate(target, Levels(Whole(target.Extent), profile.Working, stored).Cons(
-                    profile.Bands.Zip(windows, (band, window) => band.Weight switch {
-                        ChromaticWeight.Uniform => Colors(window, profile.Working, stored),
-                        ChromaticWeight.Powered power => Colors(window, profile.Working, stored) with {
-                            gain = 1f,
-                            ranged_power = power.LumaPower,
-                            chroma_power = power.ChromaPower,
-                            offset = power.Floor,
-                        },
-                        ChromaticWeight.LinearLuma linear => Colors(window, profile.Working, stored) with {
-                            gain = linear.Slope,
-                            ranged_power = 1f,
-                            offset = linear.Offset,
-                        },
+                    profile.Bands.Zip(windows, (band, window) => Colors(window, profile.Working, stored) with {
+                        gain = band.Gain,
+                        ranged_power = band.LumaPower,
+                        chroma_power = band.ChromaPower,
+                        offset = band.Offset,
                     })))
                 select read),
             Measurement.Tones tones => At(tones.Grid, target =>
                 from ordered in IO.lift(Fault.Unless(tones.Low >= 0f && tones.Low <= tones.High && tones.High <= 1f, ImagingReason.Range, (tones.Low, tones.High)))
                 let pixels = ((target.Extent.Width - 1) / tones.Grid.Width + 1) * ((target.Extent.Height - 1) / tones.Grid.Height + 1)
                 from sampled in IO.lift(Fault.Unless(pixels <= (int)InternalMetalTypes.tile_tone_pixels, MetalReason.Oversize, pixels))
-                from toned in target.Dispatch(Parameters.Of(new Tile_tones_parameters {
+                from toned in target.Dispatch(KernelRecord.Of(new Tile_tones_parameters {
                     luminance = tones.Working.Luminance, columns = (uint)target.Destination.Width, rows = (uint)target.Destination.Height, low = tones.Low, high = tones.High,
-                }).Called("tile_tones") with { Collective = Some(new ThreadgroupShape(new MTLSize(int.Min(pixels, (int)InternalMetalTypes.tile_tone_threads), 1, 1))), WorkUnits = pixels }, [target.Source])
+                }).Called(ShaderFunction.TileTones) with { Grid = KernelGrid.Groups((int)target.Destination.Width, (int)target.Destination.Height) }, [target.Source])
                 select toned),
             Measurement.Comparison comparison => (target =>
                 target.Scope.Image(comparison.Reference).Bind(reference => target.Scope.Execute(new FrameDifference(target.Extent),
@@ -161,7 +148,7 @@ internal static class Statistics {
         };
         return Work.Transform(input, (input.Content, measurement),
             (scope, _, source, destination) => source.Colored.Bind(extent => encode(new Target(scope, source, destination, extent))),
-            (_, extent) => size(extent), cacheOutput: measurement is not Measurement.Scope { Kind: Scope.Histogram });
+            (_, extent) => size(extent), cacheOutput: measurement is not Measurement.Histogram);
 
         static (Func<Target, IO<Unit>>, Func<PixelExtent, Fin<PixelExtent>>) At(PixelExtent extent, Func<Target, IO<Unit>> encode)
             => (encode, _ => extent);
@@ -174,9 +161,9 @@ internal static class Statistics {
             (var input, Measurement.Comparison comparison) => (Straight(input), comparison with { Reference = Straight(comparison.Reference) }),
             (var input, (Measurement.Tones or Measurement.Lighting) and var measurement)
                 => (input.Content.Code() is metal_pixel_alpha.straight ? new Picture.Positional(input, new PositionalOperation.Premultiply()) : input, measurement),
-            (var input, Measurement.Scope { Kind: Scope.Chromaticity { Signal.Transfer: not Transfer.Linear } color }) =>
+            (var input, Measurement.Scope { Kind: VideoScope.Chromaticity { Signal.Transfer: not Transfer.Linear } color }) =>
                 (Straight(new Picture.Point(input, color.Signal.Decode)), new Measurement.Scope(color with { Signal = color.Signal with { Transfer = new Transfer.Linear() } })),
-            (var input, Measurement.ScopeCells { Kind: Scope.Chromaticity { Signal.Transfer: not Transfer.Linear } color }) =>
+            (var input, Measurement.ScopeCells { Kind: VideoScope.Chromaticity { Signal.Transfer: not Transfer.Linear } color }) =>
                 (Straight(new Picture.Point(input, color.Signal.Decode)), new Measurement.ScopeCells(color with { Signal = color.Signal with { Transfer = new Transfer.Linear() } })),
             (var input, (Measurement.Palette or Measurement.Patches) and var measurement) => (Straight(input), measurement),
             var original => original,
@@ -208,13 +195,12 @@ internal static class Statistics {
 
     private static IO<Unit> Measured(
         CommandScope scope, Imaging_measured pixels, MPSImage table, MPSImage picture, Option<MPSImage> reference = default, Option<MPSImage> ranks = default) {
-        const int Side = (int)InternalMetalTypes.measured_tile_side, Group = (int)InternalMetalTypes.measured_group_side, Header = 4 * sizeof(uint);
+        const int Side = (int)InternalMetalTypes.measured_tile_side, Header = 4 * sizeof(uint);
         MTLSize tiles = new(Tiles(pixels.region.right - pixels.region.left), Tiles(pixels.region.bottom - pixels.region.top), 1);
         return from scratch in scope.Rented(Header + (nuint)tiles.Width * (nuint)tiles.Height * (nuint)InternalMetalTypes.measured_part_words * sizeof(uint))
                from cleared in scope.Stream.Blit(blit => blit.FillBuffer(scratch, new NSRange(0, Header), 0))
-               from measured in scope.DispatchSlots(
-                   KernelPrograms.Kernel(pixels, (long)Side * Side) with { Collective = Some(new ThreadgroupShape(new MTLSize(Group, Group, 1))) },
-                   table, [Some(picture), reference, None, ranks], inputBuffer: Some(scratch), grid: Some(tiles))
+               from measured in scope.Dispatch(
+                   KernelRecord.Of(pixels) with { Grid = KernelGrid.Groups((int)tiles.Width, (int)tiles.Height), Buffers = [new BufferRange(scratch)] }, table, [Some(picture), reference, None, ranks])
                select measured;
 
         static int Tiles(int length) => int.Max(1, (length + Side - 1) / Side);
@@ -227,7 +213,8 @@ internal static class Statistics {
 
     // --- [DIFFERENCE]
 
-    private static Fin<Rectangle> Window(UnitRect area, PixelExtent extent) => Metering.Validated(0f, 1f, 0f, area.Low.Vector, area.High.Vector).Map(meter => meter.Window(extent));
+    private static Fin<Rectangle> Window(UnitRect area, PixelExtent extent)
+        => Fault.Unless(Vector2.AllWhereAllBitsSet(Vector2.LessThanOrEqual(area.Low.Vector, area.High.Vector)), ImagingReason.Range, area).Map(_ => extent.Pixels(area));
 
     private static IO<Unit> Reach(Target target, Measurement.Reach reach, bool stored) {
         PixelExtent analysis = reach.Analysis.Map(target.Extent.Fitted).IfNone(target.Extent);
@@ -241,7 +228,7 @@ internal static class Statistics {
             from bounded in IO.lift(Fault.Unless(width <= TexturePool.MaximumExtent, MetalReason.Oversize, width))
             let error = Pixels(imaging_reading.difference, Whole(extent), None, stored)
             from values in target.Scratch
-            from sampled in target.Scope.DispatchSlots(Parameters.Of(error).Called("imaging_quantities"), values, [Some(target.Source), Some(reference)])
+            from sampled in target.Scope.Dispatch(KernelRecord.Of(error).Called(ShaderFunction.ImagingQuantities), values, [Some(target.Source), Some(reference)])
             from quantile in target.Scope.Scratch(Texel)
             from ranked in Sorting.Ranked(target.Scope, [reach.Quantile], extent, values, quantile)
             from mean in target.Scope.Scratch(Texel)
@@ -273,7 +260,7 @@ internal static class Statistics {
 
     private static IO<Unit> Rank(Target target, Imaging_measured pixels, Seq<float> ranks)
         => (from levels in target.Scratch
-            from sampled in target.Scope.DispatchSlots(Parameters.Of(pixels).Called("imaging_quantities"), levels, [Some(target.Source)])
+            from sampled in target.Scope.Dispatch(KernelRecord.Of(pixels).Called(ShaderFunction.ImagingQuantities), levels, [Some(target.Source)])
             from ranked in Sorting.Ranked(target.Scope, ranks, target.Extent, levels, target.Destination)
             select ranked).Bracket();
 
@@ -297,56 +284,53 @@ internal static class Statistics {
 
     // --- [SCOPES]
 
-    private static imaging_scope Placed(Scope kind, PixelExtent plot, metal_pixel_alpha alpha) {
+    private static imaging_scope Placed(HistogramScale scale, metal_pixel_alpha alpha)
+        => new() {
+            kind = imaging_scope_kind.histogram, alpha = alpha, columns = (uint)scale.Bins, rows = 1, planes = HistogramScale.Planes, measures = Channels(imaging_measure.light),
+            light = Weights(scale.Working), levels = scale switch {
+                HistogramScale.Highlights highlights => new() { stops = true.Flag, start = 1f, bins = highlights.BinsPerStop, toe = 1f },
+                HistogramScale.Exposure exposure => new() { stops = true.Flag, start = exposure.LowerBound(0), bins = exposure.Bins / (exposure.Stops.High - exposure.Stops.Low) },
+            },
+        };
+
+    private static imaging_scope Placed(VideoScope kind, PixelExtent plot, metal_pixel_alpha alpha) {
         imaging_scope scope = new() {
-            alpha = alpha, columns = (uint)plot.Width, rows = (uint)plot.Height, planes = InternalMetalTypes.imaging_scope_planes, measures = Channels(imaging_measure.light),
+            alpha = alpha, columns = (uint)plot.Width, rows = (uint)plot.Height, planes = (uint)kind.Planes, measures = Channels(imaging_measure.light),
         };
         return kind switch {
-            Scope.Histogram.Highlights highlights => scope with {
-                kind = imaging_scope_kind.histogram,
-                light = Weights(highlights.Working),
-                levels = new imaging_scope_levels { stops = true.Flag, start = 1f, bins = highlights.BinsPerStop, toe = 1f },
-            },
-            Scope.Histogram.Exposure exposure => scope with {
-                kind = imaging_scope_kind.histogram,
-                light = Weights(exposure.Working),
-                levels = new imaging_scope_levels { stops = true.Flag, start = exposure.LowerBound(0), bins = exposure.Bins / (exposure.Stops.High - exposure.Stops.Low) },
-            },
-            Scope.Waveform waveform => scope with {
+            VideoScope.Waveform waveform => scope with {
                 kind = imaging_scope_kind.waveform,
                 light = Weights(waveform.Working),
                 levels = new imaging_scope_levels { bins = plot.Height },
             },
-            Scope.Vectorscope vectorscope => scope with {
+            VideoScope.Vectorscope vectorscope => scope with {
                 kind = imaging_scope_kind.plane,
-                planes = 1,
                 to_plane = vectorscope.ToYpbpr * new Matrix4x4(
                     0f, 0f, 0f, 0f, vectorscope.Magnification, 0f, 0f, 0f, 0f, vectorscope.Magnification, 0f, 0f, 0.5f, 0.5f, 0f, 1f),
             },
-            Scope.Chromaticity chromaticity => scope with {
+            VideoScope.Chromaticity chromaticity => scope with {
                 kind = imaging_scope_kind.plane,
-                planes = 1,
                 to_plane = chromaticity.Signal.Gamut.ToXyz * new Matrix4x4(1f, 0f, 0f, 1f, 0f, 1f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f),
             },
         };
     }
 
-    private static IO<Unit> Scoped(Target target, Scope kind, PixelExtent plot, metal_pixel_alpha content, bool stored)
-        => kind switch {
-            Scope.Histogram histogram => target.Scope.Stream.Histogram(target.Destination, histogram).Bind(counts => Tallied(target, Placed(histogram, plot, content), counts)).Bracket(),
-            Scope.Grid grid => target.Scope.Rented((nuint)plot.Width * (nuint)plot.Height * (nuint)InternalMetalTypes.imaging_scope_planes * sizeof(uint))
-                .Bind(counts => Tallied(target, Placed(grid, plot, Held(stored)), counts)).Bracket(),
-        };
+    private static IO<Unit> Binned(Target target, HistogramScale scale, metal_pixel_alpha alpha)
+        => target.Scope.Stream.Histogram(target.Destination, scale).Bind(counts => Tallied(target, Placed(scale, alpha), counts)).Bracket();
+
+    private static IO<Unit> Scoped(Target target, imaging_scope scope)
+        => target.Scope.Rented((nuint)scope.columns * scope.rows * (nuint)InternalMetalTypes.imaging_scope_planes * sizeof(uint))
+            .Bind(counts => Tallied(target, scope, counts)).Bracket();
 
     private static IO<Unit> Tallied(Target target, imaging_scope scope, IMTLBuffer counts)
         => from cleared in target.Scope.Stream.Blit(blit => blit.FillBuffer(counts, new NSRange(0, (nint)counts.Length), 0))
-           from tallied in target.Scope.Dispatch(Parameters.Of(scope).Called("imaging_scope_tally"), target.Source, [], inputBuffer: Some(counts))
-           from written in target.Scope.Dispatch(Parameters.Of(scope).Called("imaging_scope_tallies"), target.Destination, [], inputBuffer: Some(counts))
+           from tallied in target.Scope.Dispatch(KernelRecord.Of(scope).Called(ShaderFunction.ImagingScopeTally) with { Buffers = [new BufferRange(counts)] }, target.Source, [])
+           from written in target.Scope.Dispatch(KernelRecord.Of(scope).Called(ShaderFunction.ImagingScopeTallies) with { Buffers = [new BufferRange(counts)] }, target.Destination, [])
            select written;
 
     private static IO<Unit> ScopeCells(Target target, imaging_scope scope)
         => IO.lift(Fault.Unless((long)scope.columns * scope.rows < 1 << 24, MetalReason.Oversize, (scope.columns, scope.rows)))
-            .Bind(_ => target.Dispatch(Parameters.Of(scope).Called("imaging_scope_cells"), [target.Source]));
+            .Bind(_ => target.Dispatch(KernelRecord.Of(scope).Called(ShaderFunction.ImagingScopeCells), [target.Source]));
 
     // --- [LIGHTING]
 
@@ -381,25 +365,25 @@ internal static class Statistics {
             from palette in target.Scope.Scratch(Strip(clusters, 2))
             let whole = new Target(target.Scope, sample, ranks, bound)
             from prepared in Resampling.Bilinear(target.Scope, target.Source, bound)
-                .Bind(scaled => target.Scope.Dispatch(new Color_samples { region = Region(bound), stored = stored.Flag }, sample, [scaled])).Bracket()
-            from leveled in target.Scope.Dispatch(new Lighting_levels { weights = lighting.Working.Luminance, floor = FrameStatistic.Floor }, levels, [sample])
+                .Bind(scaled => target.Scope.Dispatch(KernelRecord.Of(new Color_samples { region = Region(bound), stored = stored.Flag }), sample, [scaled])).Bracket()
+            from leveled in target.Scope.Dispatch(KernelRecord.Of(new Lighting_levels { weights = lighting.Working.Luminance, floor = FrameStatistic.Floor }), levels, [sample])
             from horizontal in Filtering.Encode(target.Scope, s_across, levels, across)
             from vertical in Filtering.Encode(target.Scope, s_down, levels, down)
-            from turned in target.Scope.Dispatch(new Lighting_gradients(), values, [levels, across, down])
+            from turned in target.Scope.Dispatch(KernelRecord.Of(new Lighting_gradients()), values, [levels, across, down])
             from momentsTotal in Totaled(target.Scope, values, subject)
-            from sloped in target.Scope.Dispatch(new Lighting_gradients { steepest = true.Flag }, values, [levels, across, down])
+            from sloped in target.Scope.Dispatch(KernelRecord.Of(new Lighting_gradients { steepest = true.Flag }), values, [levels, across, down])
             from bounds in use(() => new MPSImageStatisticsMinAndMax(target.Scope.Renderer.Device) { EdgeMode = MPSImageEdgeMode.Zero, ClipRectSource = Clipped(subject) })
             from extreme in target.Scope.Encode(bounds, values, steepest)
             from ranked in Rank(whole, Levels(subject, lighting.Working, stored: false), LuminanceBand.Ranks)
             from areaTotals in areas.MapM(region => Totaled(target.Scope, levels, region))
             from bandTotals in LuminanceBand.Items.MapM(band =>
                 target.Scope.Dispatch(
-                    new Lighting_band {
+                    KernelRecord.Of(new Lighting_band {
                         floor = FrameStatistic.Floor, low = LuminanceBand.Places[band.Low], high = LuminanceBand.Places[band.High], centroid = band.Centroid.Flag, excess = band.Excess.Flag,
-                    },
+                    }),
                     values, [sample, levels, ranks])
                     .Bind(_ => Totaled(target.Scope, values, subject)))
-            from logged in target.Scope.Dispatch(Luminance(Region(subject), lighting.Working) with { logarithmic = true.Flag }, values, [sample])
+            from logged in target.Scope.Dispatch(KernelRecord.Of(Luminance(Region(subject), lighting.Working) with { logarithmic = true.Flag }), values, [sample])
             from logTotal in Totaled(target.Scope, values, subject)
             from clustered in Cluster(whole with { Destination = palette }, Region(subject), clusters)
             from placed in target.Scope.Copy(target.Destination, [
@@ -408,7 +392,7 @@ internal static class Statistics {
             ])
             select placed).Bracket();
 
-        Rectangle Inset(float share) => Metering.Validated(0f, 1f, 0f, new Vector2(share), new Vector2(1f - share)).ThrowIfFail().Window(bound);
+        Rectangle Inset(float share) => bound.Pixels(new UnitRect(UnitPoint.Clamped(new Vector2(share)), UnitPoint.Clamped(new Vector2(1f - share))));
     }
 
     // --- [CHARTS]
@@ -424,82 +408,76 @@ internal static class Statistics {
             let taps = Vector2.Max(Vector2.One, Vector2.Round(placement.Footprint * sides / new Vector2(chart.Columns, chart.Rows), MidpointRounding.ToEven))
             from sized in IO.lift(Fault.Unless((double)taps.X <= int.MaxValue && (double)taps.Y <= int.MaxValue, MetalReason.Oversize, taps))
             let parameters = new Chart_patches { homography = quad.Homography, columns = chart.Columns, taps_across = (int)taps.X, taps_down = (int)taps.Y, sides = sides }
-            let dispatch = KernelPrograms.Kernel(parameters, long.Min(parameters.taps_across, InternalMetalTypes.chart_patch_taps) * long.Min(parameters.taps_down, InternalMetalTypes.chart_patch_taps))
-            from sampled in placement switch {
-                ChartPlacement.Flat => target.Dispatch(dispatch, [target.Source]),
-                ChartPlacement.LatLong latLong => Viewed(target, latLong, dispatch),
-            }
+            let dispatch = KernelRecord.Of(parameters)
+            from sampled in placement.Panorama.Match(
+                Some: held => Viewed(target, held.View, held.Lens, dispatch),
+                None: () => target.Dispatch(dispatch, [target.Source]))
             select sampled;
     }
 
-    private static IO<Unit> Viewed(Target target, ChartPlacement.LatLong latLong, KernelDispatch dispatch) {
+    private static IO<Unit> Viewed(Target target, PanoramaView taken, Projection.Rectilinear lens, KernelRecord dispatch) {
         Projection.Equirectangular panorama = new(target.Extent);
         return (
-            from view in target.Scope.Scratch(latLong.Lens.Extent)
-            from warp in IO.lift(WarpMaps.Encode(new Picture.Warped(
-                new Picture.Frame(),
-                [new WarpSample(new CoordinateMap.Reprojection(latLong.Lens, panorama, latLong.View.Rotation, new(Sampling.Nearest, panorama.Wrap.Across, panorama.Wrap.Down)), Vector4.One)])))
-            from warped in target.Scope.Dispatch(warp, view, [target.Source])
+            from view in target.Scope.Scratch(lens.Extent)
+            from warped in WarpMaps.Drawn(target.Scope, target.Source, view, new Warp(new WarpMap.Lens(lens, panorama, taken.Rotation)) {
+                Sampler = new(Sampling.Nearest, panorama.Wrap.Across, panorama.Wrap.Down),
+            })
             from sampled in target.Dispatch(dispatch, [view])
             select sampled).Bracket();
     }
 
     // --- [READ_BACKS]
 
-    internal static unsafe MeasuredValue.Histogram Histogram(IMTLBuffer source, Scope.Histogram histogram) {
-        uint[] counts = new ReadOnlySpan<uint>((void*)source.Contents, histogram.Bins * histogram.Planes).ToArray();
-        return new(toSeq(Range(0, histogram.Planes)).Map(plane => (ReadOnlyMemory<uint>)counts.AsMemory(plane * histogram.Bins, histogram.Bins)).Strict());
+    internal static unsafe Seq<ReadOnlyMemory<uint>> Histogram(IMTLBuffer source, HistogramScale scale) {
+        uint[] counts = new ReadOnlySpan<uint>((void*)source.Contents, scale.Bins * HistogramScale.Planes).ToArray();
+        return toSeq(Range(0, HistogramScale.Planes)).Map(plane => (ReadOnlyMemory<uint>)counts.AsMemory(plane * scale.Bins, scale.Bins)).Strict();
     }
 
-    internal static Fin<MeasuredValue> Read(Measurement measurement, ReadOnlyMemory2D<Vector4> texels)
-        => measurement switch {
-            Measurement.Luminance luminance => Counted(texels.Span[0, 0], luminance.Statistic).Map(static MeasuredValue (texel) => new MeasuredValue.Statistic(texel)),
-            Measurement.Percentiles percentiles => Counted(texels.Span[0, 0], (percentiles.Low, percentiles.High))
-                .Map(MeasuredValue (low) => new MeasuredValue.Levels(low.X, texels.Span[0, 1].X)),
-            Measurement.Metering metering => Counted(texels.Span[0, 0], metering.Meter).Map(static MeasuredValue (texel) =>
-                new MeasuredValue.Stops((float)(double.Log2(Metering.MiddleGray) - texel.X))),
-            Measurement.Scope scope => Planes(texels, scope.Kind.Planes).Map(static MeasuredValue (planes) => new MeasuredValue.Counts(planes)),
-            Measurement.ScopeCells cells => PixelExtent.Validated(texels.Width, texels.Height)
-                .Map(MeasuredValue (source) => new MeasuredValue.ScopeCells(Plot(cells.Kind, source), texels)),
-            Measurement.Clipping => Clipping(texels.Span.GetRowSpan(0), texels.Span.GetRowSpan(1)),
-            Measurement.Palette palette => PaletteEntry.Merge(Entries(texels, 0), palette.Working) switch {
-                { IsEmpty: true } => Fault.Of(ImagingReason.NoSamples, (palette.Size, palette.Region)),
-                var entries => new MeasuredValue.Palette(entries),
-            },
-            Measurement.Lighting lighting => Lit(texels, lighting.Working, Clusters(lighting.PaletteSize)),
-            Measurement.Patches patches => toSeq(texels.Span.GetRowSpan(0).ToArray())
+    internal static Fin<object> Read(Measurement measurement, ReadOnlyMemory2D<Vector4> texels) {
+        return measurement switch {
+            Measurement.Luminance luminance => Answered(luminance, Counted(texels.Span[0, 0], luminance.Statistic)),
+            Measurement.Percentiles percentiles => Answered(percentiles, Counted(texels.Span[0, 0], (percentiles.Low, percentiles.High))
+                .Map(low => new LevelRange(low.X, texels.Span[0, 1].X))),
+            Measurement.Metering metering => Answered(metering, Counted(texels.Span[0, 0], metering.Meter).Map(static texel => (float)(double.Log2(Metering.MiddleGray) - texel.X))),
+            Measurement.Histogram histogram => Fin.Fail<object>(Fault.Of(ImagingReason.Unsupported, histogram.Scale)),
+            Measurement.Scope scope => Answered(scope, Planes(texels, scope.Kind.Planes)),
+            Measurement.ScopeCells cells => Answered(cells, PixelExtent.Validated(texels.Width, texels.Height).Map(source => new ScopeCells(Plot(cells.Kind, source), texels))),
+            Measurement.Clipping clipping => Answered(clipping, Fin.Succ(Clipping(texels.Span.GetRowSpan(0), texels.Span.GetRowSpan(1)))),
+            Measurement.Palette palette => Answered(palette, Merged(texels, palette)),
+            Measurement.Lighting lighting => Answered(lighting, Lit(texels, lighting.Working, Clusters(lighting.PaletteSize))),
+            Measurement.Patches patches => Answered(patches, toSeq(texels.Span.GetRowSpan(0).ToArray())
                 .Map((texel, patch) => Fault.Unless(texel.W > 0f, ImagingReason.NoSamples, patches.Placement.Chart.D50.Count, patch).Map(_ => texel.AsVector3()))
                 .Traverse(identity).As()
-                .Bind(colors => ChartSamples.Validated(patches.Placement.Chart, patches.Working, colors))
-                .Map(static MeasuredValue (samples) => new MeasuredValue.Patches(samples)),
-            Measurement.Reach reach => Counted(texels.Span[0, 0], reach).Map(MeasuredValue (hotspot) => {
+                .Bind(colors => ChartSamples.Validated(patches.Placement.Chart, patches.Working, colors))),
+            Measurement.Reach reach => Answered(reach, Counted(texels.Span[0, 0], reach).Map(hotspot => {
                 UnitPoint place = hotspot.Z > 0f ? new UnitPoint(Fraction.Clamped(hotspot.X), Fraction.Clamped(hotspot.Y)) : UnitPoint.Center;
-                return new MeasuredValue.Reach(place, texels.Span[0, 1].X, hotspot.Z, texels.Span[0, 2].Y / 3f);
-            }),
-            Measurement.ChromaticProfile profile => Fault.Unless(Cell(texels, 0, Measured_column.amount).X > 0f, ImagingReason.NoSamples, profile).Map(MeasuredValue (_) =>
-                new MeasuredValue.ChromaticProfile(Cell(texels, 0, Measured_column.mean).W, profile.Bands.Map((_, index) => Cell(texels, index + 1, Measured_column.mean).AsVector3()).Strict())),
-            Measurement.Tones tones => texels.TryGetMemory(out ReadOnlyMemory<Vector4> pixels)
-                ? new MeasuredValue.Tones(new ToneField.Grid(default, tones.Grid.Width, tones.Grid.Height,
-                    Enumerable.Range(0, pixels.Length).Select(index => pixels.Span[index]).Select(static cell => cell.W > 0f ? LuminanceRange.Of(cell.X, cell.Y) : None).ToArray()))
-                : Fault.Of(ImagingReason.Unsupported, tones.Grid),
-            Measurement.Comparison comparison => PixelExtent.Validated(texels.Width, texels.Height - 1).Bind(extent =>
-                Counted(texels.Span[extent.Height, 0], comparison).Map(MeasuredValue (totals) =>
-                    new MeasuredValue.Comparison(
+                return new DifferenceReach(place, texels.Span[0, 1].X, hotspot.Z, texels.Span[0, 2].Y / 3f);
+            })),
+            Measurement.ChromaticProfile profile => Answered(profile, Fault.Unless(Cell(texels, 0, Measured_column.amount).X > 0f, ImagingReason.NoSamples, profile).Map(_ =>
+                new ChromaProfile(Cell(texels, 0, Measured_column.mean).W, profile.Bands.Map((_, index) => Cell(texels, index + 1, Measured_column.mean).AsVector3()).Strict()))),
+            Measurement.Tones tones => Answered(tones, Fin.Succ(new ReadOnlyMemory2D<Option<LevelRange>>(
+                [.. texels.Span.ToArray().Cast<Vector4>().Select(static cell => cell.W > 0f ? Some(new LevelRange(cell.X, cell.Y)) : None)], texels.Height, texels.Width))),
+            Measurement.Comparison comparison => Answered(comparison, PixelExtent.Validated(texels.Width, texels.Height - 1).Bind(extent =>
+                Counted(texels.Span[extent.Height, 0], comparison).Map(totals =>
+                    new PictureComparison(
                         10d * double.Log10(3d * totals.W / totals.X),
                         totals.Y > 0f ? Some(double.Sqrt(totals.X / (double)totals.Y)) : None,
                         new PixelFrame(Point.Empty, extent, extent, new PixelContent.Values(),
-                            block => texels.Span[..extent.Height, ..].CopyTo(MemoryMarshal.Cast<float, Vector4>(block)))))),
-            Measurement.Temperature temperature => Counted(texels.Span[0, 0], temperature.Region).Bind(texel =>
-                temperature.Working.Temperature(texel.AsVector3())).Map(static MeasuredValue (value) => new MeasuredValue.Cct(value)),
+                            block => texels.Span[..extent.Height, ..].CopyTo(MemoryMarshal.Cast<float, Vector4>(block))))))),
+            Measurement.Temperature temperature => Answered(temperature, Counted(texels.Span[0, 0], temperature.Region).Bind(texel =>
+                temperature.Working.Temperature(texel.AsVector3()))),
         };
+
+        static Fin<object> Answered<T>(IMeasurement<T> _, Fin<T> value) where T : notnull => value.Map(static object (held) => held);
+    }
 
     private static Fin<Vector4> Counted(Vector4 texel, object subject) => Fault.Unless(texel.W > 0f, ImagingReason.NoSamples, subject).Map(_ => texel);
 
     private static Vector4 Cell(ReadOnlyMemory2D<Vector4> texels, int row, Measured_column column) => texels.Span[row, (int)column];
 
-    private static MeasuredValue.Clipped Clipping(ReadOnlySpan<Vector4> below, ReadOnlySpan<Vector4> above) {
+    private static ClippedPixels Clipping(ReadOnlySpan<Vector4> below, ReadOnlySpan<Vector4> above) {
         (Vector4 low, Vector4 high) = (Counted(below), Counted(above));
-        return new MeasuredValue.Clipped([(int)low.X, (int)low.Y, (int)low.Z], [(int)high.X, (int)high.Y, (int)high.Z]) {
+        return new ClippedPixels([(int)low.X, (int)low.Y, (int)low.Z], [(int)high.X, (int)high.Y, (int)high.Z]) {
             Eligible = (int)below[(int)Measured_column.amount].Y, BelowAny = (int)low.W, AboveAny = (int)high.W,
         };
 
@@ -516,12 +494,17 @@ internal static class Statistics {
             : Fault.Of(ImagingReason.Unsupported, (texels.Height, texels.Width));
     }
 
+    private static Fin<Seq<PaletteEntry>> Merged(ReadOnlyMemory2D<Vector4> texels, Measurement.Palette palette) {
+        Seq<PaletteEntry> entries = PaletteEntry.Merge(Entries(texels, 0), palette.Working);
+        return Fault.Unless(!entries.IsEmpty, ImagingReason.NoSamples, (palette.Size, palette.Region)).Map(_ => entries);
+    }
+
     private static Seq<PaletteEntry> Entries(ReadOnlyMemory2D<Vector4> texels, int top)
         => toSeq(Range(0, texels.Width)).Map(at => new PaletteEntry(texels.Span[top, at].AsVector3(), texels.Span[top + 1,
             at].AsVector2(), texels.Span[top, at].W)).Filter(static entry => entry.Share > 0f);
 
-    private static Fin<MeasuredValue> Lit(ReadOnlyMemory2D<Vector4> texels, Gamut working, int clusters)
-        => Counted(texels.Span[0, s_steepest + 1], working).Map(MeasuredValue (_) => {
+    private static Fin<MeasuredLighting> Lit(ReadOnlyMemory2D<Vector4> texels, Gamut working, int clusters)
+        => Counted(texels.Span[0, s_steepest + 1], working).Map(_ => {
             ReadOnlySpan<Vector4> sums = texels.Span.GetRowSpan(0)[..s_steepest];
             ReadOnlySpan<Vector4> regions = sums.Slice(1, RegionCount);
             Func<float, float> level = rank => float.Max(texels.Span[0, s_steepest + 1 + LuminanceBand.Places[rank]].X, FrameStatistic.Floor);
@@ -538,7 +521,7 @@ internal static class Statistics {
                 || Mean(regions[1] - regions[3]).Exists(edge => edge > subject * 1.25d && subject < overall * 1.05d);
             (float range, float steepest) = (float.Log2(level(0.95f)) - float.Log2(level(0.05f)), texels.Span[0, s_steepest].X);
             float scale = steepest + (level(0.9f) - level(0.1f));
-            return new MeasuredValue.Lighting(
+            return new MeasuredLighting(
                 key, fill, Band(LuminanceBand.Ambient).AsVector3(), float.Log2(luma(key)) - float.Log2(luma(fill)), range,
                 (float)(double.Log2(Metering.MiddleGray) - Mean(sums[^1]).IfNone(0d)), (float)overall,
                 direction, scale > 0f ? steepest / scale : 0f, asymmetry.Length() * float.Min(1f, range / float.Log2(6f)), backlit,

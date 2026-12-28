@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using MathNet.Numerics;
 using Rasm.Geometry.Statics;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -51,17 +50,9 @@ public closed record ThrustSubject {
                     && plane.ZAxis.IsPerpendicularTo(Vector3d.ZAxis, conditions.Tolerances.Angle)
                 ? Upright(ring.Intrados.PointAtStart, Vector3d.CrossProduct(plane.ZAxis, Vector3d.ZAxis))
                 : Fault.Of(RhinoReason.Mismatched, (ring.Intrados.ObjectType, ring.Extrados.ObjectType)))
-            from stations in IO.lift(new Spacing.Lengths(toSeq(Generate.LinearSpaced(ring.Blocks + 1, 0d, 1d))).On(conditions.Tolerances, ring.Intrados)
-                .Bind(found => Fault.Unless(found.Count == ring.Blocks + 1, RhinoReason.Declined, ring.Blocks).Map(_ => found)))
-            from cuts in Calls.Each(stations.Map((station, index) => {
-                Point3d inner = ring.Intrados.PointAt(station);
-                return RailOutlines.Crossing(conditions, ring.Extrados, new Line(inner, Vector3d.CrossProduct(frame.ZAxis, ring.Intrados.TangentAt(station))), inner, index)
-                    .Map(outer => (Inner: station, Outer: outer.Parameter));
-            }))
-            from regions in Scopes.Acquired(new RailOutlines(cuts).Run(conditions, (ring.Intrados, ring.Extrados)))
-            from masses in MassProperties.Area.Measure(conditions, regions.Geometry, static mass => (mass.Area, mass.Centroid))
-            from section in IO.lift(Sectioned(conditions, frame,
-                cuts.Map(cut => new Joint(ring.Intrados.PointAt(cut.Inner).ToComplex(frame), ring.Extrados.PointAt(cut.Outer).ToComplex(frame))), masses))
+            from blocks in Scopes.Acquired(new RailOutlines(new Spacing.Count(ring.Blocks + 1)).Run(conditions, (ring.Intrados, ring.Extrados)))
+            from masses in MassProperties.Area.Measure(conditions, blocks.Geometry, static mass => (mass.Area, mass.Centroid))
+            from section in IO.lift(Sectioned(conditions, frame, blocks.Cuts.Map(cut => new Joint(cut.Line.From.ToComplex(frame), cut.Line.To.ToComplex(frame))), masses))
             select section);
 
     private IO<ThrustSection> Stacked(Conditions conditions, Solids solids)
@@ -74,7 +65,7 @@ public closed record ThrustSubject {
                     .Bind(_ => Upright(plane.Origin, Vector3d.CrossProduct(Vector3d.ZAxis, plane.ZAxis))),
                 None: () => Upright(masses[0].Centroid, masses[^1].Centroid - masses[0].Centroid)))
             from outlines in Calls.Each(solids.Blocks.Map((block, index) => Outline(conditions, frame, block, index)))
-            from shared in Calls.Each(outlines.Zip(outlines.Tail).Map((pair, index) => new CurveCrossing.With(pair.Second).Run(conditions, pair.First)
+            from shared in Calls.Each(outlines.Zip(outlines.Tail).Map((pair, index) => new CurveCrossing(pair.Second).Run(conditions, pair.First)
                 .Bind(found => IO.lift(() => Shared(conditions.Tolerances.Absolute, pair.First, found, index + 1)))))
             from first in Springing(conditions, outlines[0], shared[0], 0)
             from last in Springing(conditions, outlines[^1], shared[^1], outlines.Count - 1)
@@ -114,7 +105,7 @@ public closed record ThrustSubject {
 
     private static Fin<(Point3d First, Point3d Second)> Shared(double tolerance, Curve outline, CurveEvents found, int index)
         => from complete in Fault.Unless(found.Invalid.IsEmpty, RhinoReason.Invalid, found.Invalid, index)
-           let overlaps = toSeq(found.Events.OfType<CurveEvent.Overlap>()).Strict()
+           let overlaps = found.Events.Filter(static crossed => crossed.Overlaps).Strict()
            from longest in Optional(overlaps.MaxBy(static overlap => overlap.OnCurve.Start.DistanceToSquared(overlap.OnCurve.End)))
                .ToFin(Fault.Of(RhinoReason.Missing, found.Events.Count, index))
            let axis = new Line(longest.OnCurve.Start, longest.OnCurve.End)
@@ -126,7 +117,7 @@ public closed record ThrustSubject {
                .Map(_ => double.Max(reach, next.T1))).As()
            select (axis.PointAt(ordered[0].T0), axis.PointAt(end));
 
-    private static Fin<Interval> Bed(Curve outline, CurveEvent.Overlap overlap, Line axis, double tolerance, int index) {
+    private static Fin<Interval> Bed(Curve outline, CurveEvent overlap, Line axis, double tolerance, int index) {
         using Curve? piece = outline.Trim(overlap.Domain);
         (Point3d first, Point3d last) = overlap.OnCurve;
         (double from, double to) = (axis.ClosestParameter(first), axis.ClosestParameter(last));

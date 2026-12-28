@@ -57,7 +57,7 @@ public class EffectChainBenchmarks {
         DigestValidator.Require(nameof(Apply), edited.Effects.Count == Stages && _chain.Effects[sceneIndex].Mix is 1f
             && edited.Effects.Zip(_chain.Effects).Index().All(entry =>
                 entry.Item.First == (entry.Index == sceneIndex ? entry.Item.Second with { Mix = 0.5f } : entry.Item.Second)));
-        DigestValidator.Require(nameof(Lower), graph.Steps.Count == Stages && graph.Context.Formed
+        DigestValidator.Require(nameof(Lower), graph.Steps.Count == Stages && graph.Context.DisplayReferred
             && graph.Steps.Map(static step => step.Effect.Id).SequenceEqual(_chain.Effects.Map(static effect => effect.Id)));
         DigestValidator.RequireFiniteInRange($"{nameof(Lower)} exposure in stops", graph.Context.Exposure, exposure - rounding, exposure + rounding);
         DigestValidator.Require(nameof(Deserialize), decoded.Unread.IsEmpty && decoded.Effects.Count == Stages

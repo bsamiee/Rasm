@@ -343,7 +343,7 @@ public static class Lights {
     public static StateSource<Seq<LightState>> State(RhinoDoc doc)
         => new(Read(doc).Map(static lights => Seq(lights)),
             (DocumentEvents.LightsChanged.In(doc).Signal() + DocumentEvents.LayersChanged.In(doc).Signal()
-                + DocumentEvents.UndoRedone.In(doc).Choose(static change => Conversions.Present(change.IsEndUndo || change.IsEndRedo, unit))).PerTurn().Signal().Feed,
+                + DocumentEvents.UndoRedone.In(doc).Choose(static change => Conversions.Present(change.Stepped, unit))).PerTurn().Signal().Feed,
             commit => from before in Read(doc)
                       from after in IO.lift(() => commit.Change(before))
                       from written in unless(before == after, Commits.Commit(doc, commit.Name, Rewritten(doc, before, after), new Redraw.AllViews()).Map(unit)).As()
@@ -492,7 +492,7 @@ public static class Lights {
         => (from live in IO.lift(() => row.LightGeometry)
             let identity = ComponentIdentity.Of(row)
             let index = row.Index
-            from staged in Scopes.Retained(live, EditStage.Geometry<Light>().Apply(live, [written]))
+            from staged in Scopes.Retained(live, (EditStage.Geometry<Light>() with { Unchanged = ComponentContent.Same }).Apply(live, [written]))
             from changes in ReferenceEquals(live, staged)
                 ? IO.pure(new RowChanges())
                 : EditTransaction.Recorded(Scopes.Acquired(IO.lift(row.DuplicateLightGeometry)), Modified(doc, index, staged), (prior, _) => Modified(doc, index, prior))

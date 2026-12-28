@@ -13,11 +13,11 @@
         <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="GraphShape" />
         <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="Msagl" />
         <PackageReference Include="NetTopologySuite" />
         <PackageReference Include="QuikGraph" />
         <PackageReference Include="SkiaSharp" />
         <PackageReference Include="Sugiyama" />
-        <PackageReference Include="SuperLinq" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 

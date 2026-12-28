@@ -1,19 +1,18 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Rasm.Editing.Properties;
-using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
+using UnitsNet.Units;
 
 namespace Rasm.Imaging.Filters;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Defringe([property: Range(0f, 1f)] float Amount = 1f) : IEffect<Defringe>, IDomains<Defringe> {
+public sealed record Defringe([property: Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] float Amount = 1f) : IEffect<Defringe> {
     public static Defringe Default { get; } = new();
     public static Seq<EffectLook<Defringe>> Looks { get; } = [new("Purple", Default), new("Green", new Defringe { Hue = Angle.FromDegrees(120d) }), new("Every Hue", new Defringe { HueWidth = Angle.FromDegrees(180d) })];
-    public static Seq<DomainRule<Defringe>> Domains { get; } = [DomainRule.Of(static (Defringe state) => state.Amount, static _ => Scale.Percent)];
 
     public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(6d));
     [Description("Stops across an edge that count as a full edge")]

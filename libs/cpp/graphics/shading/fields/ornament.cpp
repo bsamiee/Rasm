@@ -850,10 +850,7 @@ auto freed(Net net) -> Net {
     const auto ways = settled(start, shortened);
     const double longest = std::ranges::fold_left(ways | std::views::filter([](double way) { return std::isfinite(way); }), 0.0, std::ranges::max);
     const auto share = [&](std::size_t tip) { return std::isfinite(ways[tip]) ? (longest > 0.0 ? ways[tip] / longest : 0.0) : 1.0; };
-    std::ranges::for_each(std::views::enumerate(net.bands), [&](const auto& entry) {
-        auto&& [index, band] = entry;
-        band.freedom = {share(2UZ * static_cast<std::size_t>(index)), share(2UZ * static_cast<std::size_t>(index) + 1UZ)};
-    });
+    std::ranges::for_each(std::views::indices(net.bands.size()), [&](std::size_t index) { net.bands[index].freedom = {share(2UZ * index), share(2UZ * index + 1UZ)}; });
     return net;
 }
 

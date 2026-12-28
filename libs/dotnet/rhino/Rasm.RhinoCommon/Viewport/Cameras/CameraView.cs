@@ -81,8 +81,8 @@ public sealed record FocalBlur(ViewInfoFocalBlurModes Mode, double Distance, dou
 
     internal FocalBlur Toward(FocalBlur end, double share)
         => (Mode, end.Mode) is (ViewInfoFocalBlurModes.Manual, ViewInfoFocalBlurModes.Manual) ? this with {
-            Distance = double.Lerp(Distance, end.Distance, share),
-            Aperture = double.Lerp(Aperture, end.Aperture, share),
+            Distance = 1d / double.Lerp(1d / double.Max(Distance, float.Epsilon), 1d / double.Max(end.Distance, float.Epsilon), share),
+            Aperture = double.Exp2(double.Lerp(double.Log2(double.Max(Aperture, float.Epsilon)), double.Log2(double.Max(end.Aperture, float.Epsilon)), share)),
             Jitter = double.Lerp(Jitter, end.Jitter, share),
         } : this;
 }

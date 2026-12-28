@@ -15,6 +15,9 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 
+using graphics::scheduling::every;
+using graphics::scheduling::greatest_finite;
+using graphics::scheduling::least_normal;
 using graphics::scheduling::Plan;
 using graphics::scheduling::plane;
 using graphics::scheduling::Record;
@@ -37,15 +40,13 @@ struct Ground {
 // --- [REFUSALS]
 
 auto accepted(const imaging_erosion& asked, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    constexpr auto least = static_cast<double>(std::numeric_limits<float>::min());
-    constexpr auto most = static_cast<double>(std::numeric_limits<float>::max());
     const auto& [domain, process] = asked;
-    return within("width", request.width, 1.0, relief_side)
-        .and_then([&] { return within("height", request.height, 1.0, relief_side); })
-        .and_then([&] { return within("domain.texel_size.x", double{domain.texel_size.x}, least, most); })
-        .and_then([&] { return within("domain.texel_size.y", double{domain.texel_size.y}, least, most); })
-        .and_then([&] { return within("process.storm.storms", double{process.storm.storms}, 0.0, most); })
-        .and_then([&] { return within("process.ground.travel", double{process.ground.travel}, least, most); });
+    return every(within("width", request.width, 1.0, relief_side),
+        within("height", request.height, 1.0, relief_side),
+        within("domain.texel_size.x", double{domain.texel_size.x}, least_normal, greatest_finite),
+        within("domain.texel_size.y", double{domain.texel_size.y}, least_normal, greatest_finite),
+        within("process.storm.storms", double{process.storm.storms}, 0.0, greatest_finite),
+        within("process.ground.travel", double{process.ground.travel}, least_normal, greatest_finite));
 }
 
 // --- [LEVELS]

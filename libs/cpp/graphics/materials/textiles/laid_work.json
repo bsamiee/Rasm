@@ -41,7 +41,7 @@
             "sinking": 0.15,
             "seed": 3
         },
-        "thread_cone": { "source": "The same thread cross wound at 30 degrees, US 7246764", "base": "thread", "pitch": 0.0009, "crossing": 0.5236, "layers": 5, "sinking": 0.35, "seed": 8 },
+        "thread_cone": { "source": "The same thread cross wound, coils leaning 10 to 14 degrees either way and 0.4 to 0.8 mm apart, doi.org/10.1186/s40691-016-0062-0, from a summary", "base": "thread", "pitch": 0.0006, "crossing": 0.4189, "layers": 5, "sinking": 0.35, "seed": 8 },
         "satin_stitch": {
             "source": "A rosette of eight leaves every 50 mm, sewn from edge to edge over padding",
             "cords": [

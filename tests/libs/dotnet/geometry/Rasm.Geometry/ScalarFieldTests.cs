@@ -7,7 +7,7 @@ namespace Rasm.Geometry.Tests;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ScalarFieldTests {
-    private static ScalarField Without(ScalarField body, ScalarField cutter)
+    private static ScalarField.Combined Without(ScalarField body, ScalarField cutter)
         => ScalarField.Combined.Validated([body, new ScalarField.Complement(cutter)], Combination.Intersection).ThrowIfFail();
 
     // --- [DISTANCES]
@@ -78,7 +78,7 @@ public sealed class ScalarFieldTests {
     [Fact]
     public void AUnionOfBoredSpheresStillSkipsTheOnesFartherAwayThanItsNearest() {
         int sampled = 0;
-        Seq<ScalarField> bored = toSeq(Enumerable.Range(0, 64)).Map(at => {
+        Seq<ScalarField> bored = toSeq(Enumerable.Range(0, 64)).Map<ScalarField>(at => {
             Vector3D<double> center = new(10d * at, 0d, 0d);
             Bounds extent = Bounds.Validated(center - new Vector3D<double>(1d, 1d, 1d), center + new Vector3D<double>(1d, 1d, 1d)).ThrowIfFail();
             ScalarField body = new ScalarField.Function(point => {

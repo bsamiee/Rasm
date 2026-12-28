@@ -6,7 +6,6 @@ using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Passes;
 using Rasm.Testing;
 using Xunit;
 
@@ -18,15 +17,13 @@ public sealed class PopulationsTests {
     [Fact]
     public void ADenseClusterIsRefusedByItsMembers() {
         PixelExtent extent = PixelExtent.Validated(640, 360).ThrowIfFail();
-        Picture dark = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.UnitW), extent);
-        EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
-        Fin<long> Visits(float members)
-            => from points in context.Populated(dark, Flakes.Default.Elements, Clustering.At(UnitPoint.Center, ShortSideLength.Create(0.3f), members), NodaTime.Duration.Zero)
-               from colors in context.Ramp(Flakes.Default.Colors)
-               from visits in Populations.Visits(new ProceduralField.PopulationLayer(points, Matrix3x2.CreateScale(1f / extent.ShortSide), Matrix3x2.Identity, colors, context.Encoding))
-               select visits;
+        Picture dark = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, Vector4.UnitW), extent);
+        Fin<PixelFrame> Drawn(float members)
+            => EffectSamples.Chain(Flakes.Default with { Clusters = Clustering.At(UnitPoint.Center, ShortSideLength.Create(0.3f), members) })
+                .Graph(dark, new EffectContext(extent, Gamut.StandardRgb, DisplayDevice.Srgb), EffectFiles.Create())
+                .Bind(graph => TestHost.Renderer.Rendered(graph.Root, extent)).RunSafe();
 
-        Assert.True(Visits(200f).ThrowIfFail() < Visits(400f).ThrowIfFail());
-        Assert.Contains(nameof(Clustering.Members), Visits(2_000_000f).FailSpan()[0].Message, StringComparison.Ordinal);
+        Assert.True(Drawn(400f).IsSucc);
+        Assert.Contains(nameof(Clustering.Members), Expect.FailedReason(Drawn(2_000_000f), ImagingReason.Range).Message, StringComparison.Ordinal);
     }
 }

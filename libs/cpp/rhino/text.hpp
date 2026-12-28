@@ -116,4 +116,8 @@ inline auto terminated_text(const rhino_text& text) -> std::expected<ON_wString,
         [](ON_wString decoded) static { return filled(std::move(decoded), Rhino_error::invalid, [](const ON_wString& value) static { return !view_of(value).contains(L'\0'); }); });
 }
 
+inline auto optional_text(const rhino_text& text) -> std::expected<std::optional<ON_wString>, Rhino_error> {
+    return decode_optional(text.units == nullptr ? std::nullopt : std::optional<const rhino_text&>{text}, terminated_text);
+}
+
 }
