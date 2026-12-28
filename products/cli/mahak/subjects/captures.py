@@ -274,14 +274,14 @@ def headed(held: Capture, file: Photograph | Clip, /) -> Capture:
         origin = Provenance(route=Route.PHOTOGRAPH if camera else Route.PICTURE, producer=camera, output_transform=file.profile or "untagged, shown as sRGB")
         return layered(Capture(rate=file.rate), held, Capture(provenance=origin))
     said = next((route for told, route in ((file.exposure_time, Route.PHOTOGRAPH), (file.scanned, Route.SCAN)) if told is not None and camera), Route.PICTURE)
-    resolution = {"resolution": f"{UNITS['in'] * (file.density or 0.0):.0f} dpi spans {across:.3g} m" for across in (file.scanned,) if across is not None}
-    raw = {"developed from": suffix for suffix in (Path(Path(held.file).stem).suffix.lower(),) if suffix in SUFFIXES}
+    across, raw = file.scanned or 0.0, Path(Path(held.file).stem).suffix.lower()
+    notes = (across > 0.0, "resolution", f"{UNITS['in'] * (file.density or 0.0):.0f} dpi spans {across:.3g} m"), (raw in SUFFIXES, "developed from", raw)
     origin = Provenance(
         route=said,
         producer=camera or file.software,
         renderer=file.software,
         output_transform=file.profile or f"untagged, shown as {'linear Rec.709' if file.linear else 'sRGB'}",
-        settings={**file.settings, **resolution, **raw},
+        settings={**file.settings, **{name: text for holds, name, text in notes if holds}},
     )
     scanned = file.scanned if layered(held.provenance, origin).route is Route.SCAN else None
     header = Capture(width=scanned, distance=file.focus, bias=file.bias if file.bracketed else None, standpoint=Standpoint.of(file), provenance=origin)
