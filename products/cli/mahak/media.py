@@ -9,13 +9,14 @@ import tempfile
 from expression import Error, Ok
 import msgspec
 import OpenImageIO
-from rasm.mahak.grading import CROP
-from rasm.mahak.patches import Frame, Side
 
-from rasm.mahak import kits, patches
+from rasm.mahak import kits
 from rasm.mahak.evidence import Capture, digest, Pictures
 from rasm.mahak.kits import BLIND, CACHE, Codes, read, written
 from rasm.mahak.subjects import FILMS
+from rasm.mahak.views import windows
+from rasm.mahak.views.frames import Frame, Side
+from rasm.mahak.views.shots import CROP
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
 
@@ -55,7 +56,7 @@ def capture_views(side: Side, pictures: Pictures, /) -> Outcome[tuple[str, Views
     try:
         content = {path: digest(path) for path in files}
         source = digest(*sorted(set(content.values())))
-        runner = digest(Path(__file__), Path(kits.__file__), Path(patches.__file__), OpenImageIO.VERSION_STRING)
+        runner = digest(Path(__file__), Path(kits.__file__), Path(windows.__file__), OpenImageIO.VERSION_STRING)
 
         def prepared(moment: Capture, /) -> Outcome[Views]:
             file = Path(moment.file)
@@ -68,7 +69,7 @@ def capture_views(side: Side, pictures: Pictures, /) -> Outcome[tuple[str, Views
                 channel=moment.channel,
                 place=moment.place,
                 time=time,
-                index=moment.index if time is None else None,
+                index=moment.index,
                 width=moment.width,
                 origin=moment.origin,
                 elevation=moment.elevation,
@@ -81,9 +82,7 @@ def capture_views(side: Side, pictures: Pictures, /) -> Outcome[tuple[str, Views
 
             def still(codes: Codes, /) -> Outcome[Views]:
                 height, width = codes.shape[:2]
-                whole = msgspec.structs.replace(
-                    frame, columns=width, rows=height, source_size=(width, height), bounds=(0, 0, width, height), source=digest(str(codes.shape), codes.tobytes()), resolution=min(width, height)
-                )
+                whole = msgspec.structs.replace(frame, columns=width, rows=height, bounds=(0, 0, width, height), source=digest(str(codes.shape), codes.tobytes()), resolution=min(width, height))
                 return written(folder / whole.file, codes).map(lambda path: ((whole, path),))
 
             def acquired() -> Outcome[Views]:
@@ -109,15 +108,15 @@ def neighborhoods(frame: Frame, path: Path, seed: int, /) -> Outcome[Views]:
             return Ok(whole)
         case _:
             native = (frame.columns // CROP) * (frame.rows // CROP)
-            windows = tuple(patches.windows(frame.columns, frame.rows, min(BLIND, native or 4), seed))
-    folder = CACHE / "views" / digest(path.parent.name, frame.file, msgspec.json.encode(windows))
+            squares = tuple(windows.crops(frame.columns, frame.rows, min(BLIND, native or 4), seed))
+    folder = CACHE / "views" / digest(path.parent.name, frame.file, msgspec.json.encode(squares))
 
     def crop(nth: int, x: int, y: int, size: int, /) -> tuple[Frame, Path]:
-        shown = frame.cropped(nth, x, y, size)
+        shown = frame.cut((x, y, size, size), (size, size), crop=nth)
         return shown, folder / shown.file
 
-    nearby = tuple(crop(nth, *window) for nth, window in enumerate(windows, 1))
-    missing = tuple((file, window) for (_, file), window in zip(nearby, windows, strict=True) if not file.is_file())
+    nearby = tuple(crop(nth, *window) for nth, window in enumerate(squares, 1))
+    missing = tuple((file, window) for (_, file), window in zip(nearby, squares, strict=True) if not file.is_file())
     match missing:
         case ():
             return Ok(whole + nearby)
@@ -167,14 +166,7 @@ def decode_video(file: Path, frame: Frame, folder: Path, /) -> Outcome[Views]:
                 spec = OpenImageIO.ImageBuf(str(image)).spec()
                 width, height = spec.width, spec.height
                 held = msgspec.structs.replace(
-                    frame,
-                    time=offset + moment.best_effort_timestamp_time,
-                    rate=stream.rate,
-                    columns=width,
-                    rows=height,
-                    source_size=(width, height),
-                    bounds=(0, 0, width, height),
-                    resolution=min(width, height),
+                    frame, time=offset + moment.best_effort_timestamp_time, rate=stream.rate, columns=width, rows=height, bounds=(0, 0, width, height), resolution=min(width, height)
                 )
                 return held, image.replace(folder / held.file)
 

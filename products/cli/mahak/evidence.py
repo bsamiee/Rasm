@@ -7,8 +7,11 @@ from pathlib import Path
 from typing import Annotated
 
 import msgspec
-from rasm.mahak.grading import Channel, Form, Kind, Light, Value, View
 
+from rasm.mahak.rubric.attributes import Attribute
+from rasm.mahak.rubric.media import Medium
+from rasm.mahak.views.lights import Light
+from rasm.mahak.views.shots import Channel, Form, View
 from rasm.records.fields import Finite, Name, NonNegative, Positive
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -79,14 +82,14 @@ class Anchor(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
     """One independently settled assessment of the same evidence."""
 
     source: Name
-    values: Mapping[Value, Annotated[float, msgspec.Meta(ge=1, le=10)]]
+    values: Mapping[Attribute, Annotated[float, msgspec.Meta(ge=1, le=10)]]
 
 
 class Pictures(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
     """A named set of views with the capture conditions supplied by its producer."""
 
     name: Name
-    kind: Kind
+    kind: Medium
     provenance: Provenance
     captures: Annotated[tuple[Capture, ...], msgspec.Meta(min_length=1)]
     families: frozenset[str] = frozenset()

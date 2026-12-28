@@ -12,17 +12,21 @@ from expression import Error, Ok
 import msgspec
 import numpy
 import OpenImageIO
-from rasm.mahak.grading import Channel, Kind, Light, View
-from rasm.mahak.patches import beside, Facts, Frame, Patch, Side, viewed
-from rasm.mahak.tasks import gathered
 
 from rasm.mahak.drawing import designed, Drawing, drawn, mapped, Shaders
 from rasm.mahak.evidence import Capture, digest, Pictures, Provenance, Route
 from rasm.mahak.judges import consulted, Judge, Judged
-from rasm.mahak.kits import BLIND, Kit, publish, read
+from rasm.mahak.kits import Kit, publish, read
 from rasm.mahak.media import capture_views, neighborhoods, Views
 from rasm.mahak.record import Grade, grade
+from rasm.mahak.rendering.drawings import Report
+from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects import Design, Maps, Subject
+from rasm.mahak.tasks import gathered
+from rasm.mahak.views.frames import Frame, Side
+from rasm.mahak.views.lights import Light
+from rasm.mahak.views.shots import Channel, View
+from rasm.mahak.views.windows import planned, Window
 from rasm.rasters.analysis.texture import multiples, Texture
 from rasm.rasters.color.colorimetry import srgb_eotf
 from rasm.records.faults import completed, Fault, Outcome, Reason
@@ -41,7 +45,7 @@ class Study(msgspec.Struct, frozen=True, kw_only=True):
     lights: frozenset[Light]
     pixels: int | None
     seed: int
-    kind: Kind | None
+    kind: Medium | None
     identifier: str
     judges: Mapping[Judge, tuple[str, anyio.CapacityLimiter]]
     history: tuple[Grade, ...]
@@ -55,7 +59,7 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
     identity: str
     provenance: Provenance
     captures: tuple[Capture, ...] = ()
-    facts: tuple[Facts, ...] = ()
+    facts: tuple[Report, ...] = ()
     omitted: tuple[str, ...] = ()
 
 
@@ -66,7 +70,7 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
 
 async def compare(plan: Study, subject: Subject, reference: Subject | None, /) -> Outcome[Grade]:
     """Compares captured and drawn sources using the conditions each can actually supply."""
-    sources = {side: item for side, item in ((Side.OURS, subject), (Side.REFERENCE, reference)) if item is not None}
+    sources = {side: item for side, item in ((Side.CANDIDATE, subject), (Side.REFERENCE, reference)) if item is not None}
     loose = isinstance(subject.source, Pictures) and subject.source.provenance.route is Route.PICTURE
     kind = plan.kind if loose and plan.kind is not None else subject.kind
 
@@ -74,43 +78,37 @@ async def compare(plan: Study, subject: Subject, reference: Subject | None, /) -
         match item.source:
             case Pictures() as source if source.kind is kind or source.provenance.route is Route.PICTURE:
                 return Ok(source)
-            case Maps() as source if kind is Kind.MATERIAL:
+            case Maps() as source if kind is Medium.MATERIAL:
                 return mapped(source)
-            case Design() as source if plan.shaders is not None and kind is Kind.MATERIAL:
+            case Design() as source if plan.shaders is not None and kind is Medium.MATERIAL:
                 return designed(source, plan.shaders, item.name)
             case _:
                 return Error(Fault.of(Reason.UNMET, subject.name, member=f"a comparable {kind} reference"))
 
     async def acquire(group: tuple[Pictures | Drawing, ...], /) -> Outcome[Kit]:
         drawings = tuple(source for source in group if isinstance(source, Drawing))
-        captures = tuple(capture for source in group if isinstance(source, Pictures) for capture in source.captures)
         domains = tuple(source.bounds for source in drawings if source.bounds is not None)
         bounds = (min(size[0] for size in domains), min(size[1] for size in domains)) if domains else None
-        lights = tuple(light for light in View.ARM.shot.lights if light in plan.lights)
-        paired = len(drawings) == len(Side) and bool(lights)
+        paired = len(drawings) == len(Side)
+        shots = {side: await to_thread.run_sync(capture_views, side, source) for side, source in zip(sources, group, strict=True) if isinstance(source, Pictures)}
 
         async def exposed(side: Side, source: Pictures | Drawing, /) -> Outcome[Evidence]:
             match source:
                 case Pictures():
-                    return (await to_thread.run_sync(capture_views, side, source)).map(lambda held: Evidence(frames=held[1], identity=held[0], provenance=source.provenance, captures=source.captures))
+                    return shots[side].map(lambda held: Evidence(frames=held[1], identity=held[0], provenance=source.provenance, captures=source.captures))
                 case Drawing():
-                    spots = beside(side, min(bounds), max(surface.texel for surface in drawings), plan.seed, lights=(lights * BLIND)[:BLIND], bounds=bounds) if paired and bounds else ()
-                    views = (
-                        patch
-                        for view in plan.views
-                        if not captures or any(capture.view is view for capture in captures)
-                        for patch in viewed(
-                            side,
-                            view,
-                            plan.seed,
-                            pixels=plan.pixels,
-                            bounds=bounds,
-                            lights=plan.lights.intersection(capture.light for capture in captures if capture.view is view and capture.light is not None) if captures else plan.lights,
-                        )
+                    windows = planned(
+                        side,
+                        plan.views,
+                        plan.seed,
+                        lights=plan.lights,
+                        bounds=bounds,
+                        texel=max(surface.texel for surface in drawings) if paired else 0.0,
+                        pixels=plan.pixels,
+                        opposite=(frame for held in shots.values() if isinstance(held, Ok) for frame, _ in held.ok[1]),
                     )
-                    patches = (*spots, *views)
-                    folders = await drawn(plan.root, plan.pins, source, patches, plan.drawing)
-                    return folders.bind(partial(rendered, source, patches))
+                    folders = await drawn(plan.root, plan.pins, source, windows, plan.drawing)
+                    return folders.bind(partial(rendered, source, windows))
 
         evidence = completed(await gathered(*starmap(exposed, zip(sources, group, strict=True))))
         return await to_thread.run_sync(lambda: evidence.bind(lambda sides: assemble(plan, subject, kind, dict(zip(sources, sides, strict=True)))))
@@ -120,17 +118,17 @@ async def compare(plan: Study, subject: Subject, reference: Subject | None, /) -
     return await kit.abind(partial(judged, plan, subject))
 
 
-def rendered(source: Drawing, patches: tuple[Patch, ...], folders: tuple[Path, ...], /) -> Outcome[Evidence]:
+def rendered(source: Drawing, windows: tuple[Window, ...], folders: tuple[Path, ...], /) -> Outcome[Evidence]:
     """Combines the renderer's account with the actual raster sizes and native map windows."""
-    requested = tuple((patch, frame, folder / frame.file) for patch, folder in zip(patches, folders, strict=True) for frame in patch.frames)
+    requested = tuple((window, frame, folder / frame.file) for window, folder in zip(windows, folders, strict=True) for frame in window.frames)
     present = {file for _, _, file in requested if file.is_file()}
 
-    def measured(patch: Patch, frame: Frame, file: Path, /) -> Frame:
+    def measured(window: Window, frame: Frame, file: Path, /) -> Frame:
         spec = OpenImageIO.ImageBuf(str(file)).spec()
-        sampled = source.sampled(patch, frame)
+        sampled = source.sampled(window, frame)
         return msgspec.structs.replace(sampled, rows=spec.height, columns=spec.width, resolution=min(spec.width, spec.height, sampled.resolution or 0))
 
-    def produced(facts: tuple[Facts, ...], /) -> Evidence:
+    def produced(facts: tuple[Report, ...], /) -> Evidence:
         origin = source.provenance
         metadata = {key: ", ".join(sorted({fact.settings[key] for fact in facts if key in fact.settings})) for key in dict.fromkeys(key for fact in facts for key in fact.settings)}
         settings = {
@@ -140,7 +138,7 @@ def rendered(source: Drawing, patches: tuple[Patch, ...], folders: tuple[Path, .
             **({"physical scale": "assumed"} if source.maps is not None and source.maps.width is None else {}),
         }
         return Evidence(
-            frames=tuple((measured(patch, frame, file), file) for patch, frame, file in requested if file in present),
+            frames=tuple((measured(window, frame, file), file) for window, frame, file in requested if file in present),
             omitted=(*(f"missing render {frame.file}" for _, frame, file in requested if file not in present), *dict.fromkeys(item for fact in facts for item in fact.omitted)),
             identity=source.name,
             facts=facts,
@@ -149,14 +147,14 @@ def rendered(source: Drawing, patches: tuple[Patch, ...], folders: tuple[Path, .
             ),
         )
 
-    return completed(RecordFile(path=folder / "facts.json", decoder=msgspec.json.Decoder(Facts)).read() for folder in folders).map(produced)
+    return completed(RecordFile(path=folder / "facts.json", decoder=msgspec.json.Decoder(Report)).read() for folder in folders).map(produced)
 
 
-def assemble(plan: Study, subject: Subject, kind: Kind, sources: Mapping[Side, Evidence], /) -> Outcome[Kit]:
+def assemble(plan: Study, subject: Subject, kind: Medium, sources: Mapping[Side, Evidence], /) -> Outcome[Kit]:
     """Collects native originals and their crops with separate evidence and study identities."""
     origins = {side: source.provenance for side, source in sources.items()}
     facts = tuple(fact for source in sources.values() for fact in source.facts)
-    commit = plan.shaders.commit if plan.shaders and isinstance(subject.source, Design) else origins[Side.OURS].revision
+    commit = plan.shaders.commit if plan.shaders and isinstance(subject.source, Design) else origins[Side.CANDIDATE].revision
 
     def assembled(groups: tuple[Views, ...], /) -> Outcome[Kit]:
         frames = tuple(msgspec.structs.replace(frame, source=frame.source or sources[frame.side].identity, folder=path.parent.name, content=digest(path)) for group in groups for frame, path in group)
@@ -165,7 +163,7 @@ def assemble(plan: Study, subject: Subject, kind: Kind, sources: Mapping[Side, E
                 return publish(
                     Kit(
                         subject=subject.name,
-                        kind=kind,
+                        medium=kind,
                         commit=commit,
                         study=plan.identifier,
                         seed=plan.seed,
@@ -209,7 +207,9 @@ async def judged(plan: Study, subject: Subject, kit: Kit, /) -> Outcome[Grade]:
 
 def statistics(kit: Kit, /) -> Outcome[tuple[Mapping[str, float], Mapping[str, float]]]:
     """Measures comparable native material crops across all represented positions."""
-    pairs = tuple((own, real) for own, real in kit.matched if kit.kind is Kind.MATERIAL and not kit.faults and own.crop and own.view is None and min(own.resolution or 0, real.resolution or 0) >= 64)
+    pairs = tuple(
+        (own, real) for own, real in kit.matched if kit.medium is Medium.MATERIAL and not kit.faults and own.crop and own.view is None and min(own.resolution or 0, real.resolution or 0) >= 64
+    )
 
     def texture(frame: Frame, /) -> Outcome[Texture]:
         path = kit.path(frame.file)

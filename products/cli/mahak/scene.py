@@ -1,4 +1,4 @@
-"""Draws one patch inside Blender: a surface formed by the shader build beside the job, or the maps beside it, lit by the rigs and seen by the cameras of its views."""
+"""Draws one window inside Blender: a surface formed by the shader build beside the job, or the maps beside it, lit by the rigs and seen by the cameras of its views."""
 
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
@@ -15,17 +15,20 @@ from mathutils import Vector
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from rasm.mahak.grading import Channel, Form, Lamp, Light, View
-from rasm.mahak.patches import Facts, Frame, Job, Patch, Relief
-from rasm.nodes.expressions.terms import Expr, Term
 
 from rasm.datablocks.rna.edits import assigned
 from rasm.datablocks.rna.paths import resolve_path
 from rasm.mahak.evidence import digest
+from rasm.mahak.rendering.drawings import Job, Relief, Report
+from rasm.mahak.views.frames import Frame
+from rasm.mahak.views.lights import Lamp, Light, Rig
+from rasm.mahak.views.shots import Channel, Form, View
+from rasm.mahak.views.windows import Window
 from rasm.materials.surfaces.fields import SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.materials.texture_maps.sets import DisplacementMap, Textured
 from rasm.nodes.expressions.lowering import lower_expressions
+from rasm.nodes.expressions.terms import Expr, Term
 from rasm.nodes.trees.editing import emptied, tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_eotf, srgb_oetf, xyz_to_oklab
@@ -67,11 +70,11 @@ class Plate(msgspec.Struct, frozen=True):
         self.library.texels_formed(packed.ctypes.data, len(packed), width, texels.ctypes.data)
         return texels
 
-    def baked(self, patch: Patch, /) -> tuple[MaterialMaps, Plane]:
+    def baked(self, window: Window, /) -> tuple[MaterialMaps, Plane]:
         """Evaluates rows in parallel and retains only varying planes at full resolution."""
-        width = patch.across / patch.texels
-        steps = (numpy.arange(patch.texels) + 0.5) * width
-        columns = (patch.origin[0] + steps).astype(numpy.float32)
+        width = window.across / window.texels
+        steps = (numpy.arange(window.texels) + 0.5) * width
+        columns = (window.origin[0] + steps).astype(numpy.float32)
         stored = self.listing.stored
 
         def row(y: float, /) -> tuple[MaterialMaps, Plane]:
@@ -81,7 +84,7 @@ class Plate(msgspec.Struct, frozen=True):
             return maps, lanes[:, -4:].copy()
 
         with ThreadPoolExecutor() as pool:
-            rows = tuple(pool.map(row, (float(y) for y in patch.origin[1] + steps)))
+            rows = tuple(pool.map(row, (float(y) for y in window.origin[1] + steps)))
 
         def assembled(name: str, /) -> Plane:
             planes = tuple(maps[name] for maps, _ in rows)
@@ -90,16 +93,16 @@ class Plate(msgspec.Struct, frozen=True):
                 case (1, 1, _) if all(numpy.array_equal(first, plane) for plane in planes):
                     return first
                 case _:
-                    return numpy.concatenate(tuple(numpy.broadcast_to(plane, (1, patch.texels, plane.shape[-1])) for plane in planes))
+                    return numpy.concatenate(tuple(numpy.broadcast_to(plane, (1, window.texels, plane.shape[-1])) for plane in planes))
 
-        maps = MaterialMaps(self.listing, {name: assembled(name) for name in stored}, (patch.texels, patch.texels))
+        maps = MaterialMaps(self.listing, {name: assembled(name) for name in stored}, (window.texels, window.texels))
         return maps, numpy.stack([appearance for _, appearance in rows])
 
-    def moved(self, patch: Patch, /) -> dict[str, float]:
+    def moved(self, window: Window, /) -> dict[str, float]:
         """Measures what a closing camera changes: the mean color between texels of 0.25, 1 and 4 mm, in shares of it, and the lightness of a texel over 16 shifts of a sixteenth of its width."""
-        points = numpy.random.default_rng(1).random((64 * 64, 2), numpy.float32) * patch.across + patch.origin
+        points = numpy.random.default_rng(1).random((64 * 64, 2), numpy.float32) * window.across + window.origin
         means = numpy.array([self.formed(points, width)[:, -4:-1].mean(0) for width in (0.25e-3, 1e-3, 4e-3)])
-        width = patch.across / patch.texels
+        width = window.across / window.texels
         shifted = [xyz_to_oklab(self.formed(numpy.add(points, (shift * width / 16.0, 0.0)), width)[:, -4:-1] @ BT709_RGB_TO_XYZ.T)[..., 0] for shift in range(16)]
         return {"drift": float(numpy.ptp(means, 0).max() / max(float(means.mean()), 1e-4)), "flicker": float(numpy.std(shifted, 0).mean())}
 
@@ -136,17 +139,17 @@ def installed(surface: Term, displacement: Term | None, thickness: Term = None, 
     return emptied(bpy.data.materials.new(__name__)).bind(lambda held: install_surface(held, surface, __name__, displacement=displacement, thickness=thickness, method="BOTH"))
 
 
-def formed(plate: Plate, patch: Patch, /) -> tuple[Outcome[bpy.types.Material], dict[Channel, Plane], Facts]:
-    """Bakes a patch into a material, with its color, roughness and height in meters and what makes it void."""
-    maps, appearance = plate.baked(patch)
+def formed(plate: Plate, window: Window, /) -> tuple[Outcome[bpy.types.Material], dict[Channel, Plane], Report]:
+    """Bakes a window into a material, with its color, roughness and height in meters and what makes it void."""
+    maps, appearance = plate.baked(window)
     terms = SurfaceFields.from_maps(maps, uv_map="UVMap", name="plate").outputs(1.0)
     planes = {Channel.COLOR: appearance[..., :3], Channel.ROUGHNESS: appearance[..., 3], Channel.HEIGHT: numpy.broadcast_to(maps["coat_height"][..., 0], maps.extent)}
-    motion = plate.moved(patch) if patch.frames[0].moving else {}
-    facts = Facts(faults=faults(maps, planes[Channel.COLOR]), motion=motion, settings={"binary": plate.binary})
+    motion = plate.moved(window) if window.frames[0].moving else {}
+    facts = Report(faults=faults(maps, planes[Channel.COLOR]), motion=motion, settings={"binary": plate.binary})
     return installed(terms["surface"], terms["displacement"], terms.get("thickness")), planes, facts
 
 
-def photographed(folder: Path, relief: Relief, /) -> tuple[Outcome[bpy.types.Material], dict[Channel, Plane], Facts]:
+def photographed(folder: Path, relief: Relief, /) -> tuple[Outcome[bpy.types.Material], dict[Channel, Plane], Report]:
     """Builds the material of the maps in a folder, with the planes those maps hold."""
 
     def loaded(kind: MapKind, path: str, /) -> Plane:
@@ -168,7 +171,7 @@ def photographed(folder: Path, relief: Relief, /) -> tuple[Outcome[bpy.types.Mat
         **({Channel.ROUGHNESS: inputs[MapKind.ROUGHNESS][..., 0]} if MapKind.ROUGHNESS in inputs else {}),
         **({Channel.HEIGHT: relief.meters * (inputs[MapKind.DISPLACEMENT][..., 0] - relief.datum)} if MapKind.DISPLACEMENT in inputs else {}),
     }
-    return installed(*textured.shader()), planes, Facts(omitted=tuple(f"unused map {file.name}" for file in unused))
+    return installed(*textured.shader()), planes, Report(omitted=tuple(f"unused map {file.name}" for file in unused))
 
 
 # --- [SCENE]
@@ -233,7 +236,7 @@ def solid(across: float, /) -> bpy.types.Mesh:
 
 
 def toward(elevation: float, azimuth: float, /) -> Vector:
-    """Direction from the middle of the patch toward a point at an elevation above its plane and a turn around it."""
+    """Direction from the middle of the window toward a point at an elevation above its plane and a turn around it."""
     return Vector((math.cos(elevation) * math.cos(azimuth), math.cos(elevation) * math.sin(azimuth), math.sin(elevation)))
 
 
@@ -244,13 +247,12 @@ def placed(scene: bpy.types.Scene, name: str, data: bpy.types.ID, /) -> bpy.type
     return held
 
 
-def lit(scene: bpy.types.Scene, frame: Frame, light: Light, across: float, /) -> None:
+def lit(scene: bpy.types.Scene, frame: Frame, across: float, /) -> None:
     """Replaces the lamps and the sky of the scene by one rig, scaled so every rig puts the same light on a card facing up.
 
-    Lamps are suns of the angle each spans, which light the whole patch alike and turn with a film.
-    The first stands where the plane mirrors it into the camera in a view that asks for it.
+    Lamps are suns of the angle each spans, which light the whole window alike. The frame states where they stand.
     """
-    rig, shot = light.rig, frame.shot
+    rig = frame.lighting or Rig(illuminance=1.0)
     previous = tuple(held for held in scene.objects if held.name.startswith("lit"))
     bpy.data.batch_remove(ids=(*previous, *(held.data for held in previous if held.data is not None)))
     world = scene.world or bpy.data.worlds.new("sky")
@@ -258,34 +260,31 @@ def lit(scene: bpy.types.Scene, frame: Frame, light: Light, across: float, /) ->
     graph = lower_expressions(bpy.types.ShaderNodeTree, Expr.of(bpy.types.ShaderNodeOutputWorld, sky))
     required(combined(graph, emptied(world).bind(tree_of)).bind(lambda nodes, tree: reconcile_tree(nodes, tree, __name__)))
     scene.world = world
-    turn = shot.turn * (frame.time or 0.0) / (shot.seconds or 1.0)
 
-    def placed_lamp(item: tuple[int, Lamp], /) -> None:
-        at, lamp = item
-        elevation, azimuth = (shot.elevation, math.pi / 2.0) if at == 0 and shot.mirrored else (lamp.elevation, lamp.azimuth + turn)
+    def placed_lamp(lamp: Lamp, /) -> None:
         match bpy.data.lights.new("lit", "SUN"):
             case bpy.types.SunLight() as sun:
-                sun.energy, sun.angle, sun.use_temperature, sun.temperature = lamp.share * math.pi / max(abs(math.sin(elevation)), 0.05), lamp.width, True, lamp.kelvin
-                placed(scene, "lit", sun).rotation_euler = toward(elevation, azimuth).to_track_quat("Z", "Y").to_euler()
+                sun.energy, sun.angle, sun.use_temperature, sun.temperature = lamp.share * math.pi / max(abs(lamp.direction[2]), 0.05), math.radians(lamp.width), True, lamp.kelvin
+                placed(scene, "lit", sun).rotation_euler = Vector(lamp.direction).to_track_quat("Z", "Y").to_euler()
             case refused:
                 raise TypeError(refused)
 
-    seq.iter(placed_lamp)(enumerate(rig.lamps))
+    seq.iter(placed_lamp)(rig.lamps)
     match rig.flag:
         case None:
             return
         case Lamp() as flag:
-            facing, side, black = toward(flag.elevation, flag.azimuth), 2.0 * across * math.tan(flag.width / 2.0), bpy.data.meshes.new("lit")
+            facing, side, black = Vector(flag.direction), 2.0 * across * math.tan(math.radians(flag.width) / 2.0), bpy.data.meshes.new("lit")
             black.from_pydata([(-side, -side, 0.0), (side, -side, 0.0), (side, side, 0.0), (-side, side, 0.0)], (), [(0, 1, 2, 3)])
             black.materials.append(required(emptied(bpy.data.materials.new("lit"))))
             card = placed(scene, "lit", black)
             card.location, card.rotation_euler = 2.0 * across * facing, facing.to_track_quat("Z", "Y").to_euler()
 
 
-def shot(scene: bpy.types.Scene, frame: Frame, light: Light, across: float, path: Path, /) -> None:
-    """Traces one frame from a camera straight above the patch or `elevation` above its plane."""
-    lit(scene, frame, light, across)
-    camera, elevation, away = bpy.data.cameras.new("camera"), frame.shot.elevation, 3.0 * across
+def shot(scene: bpy.types.Scene, frame: Frame, across: float, path: Path, /) -> None:
+    """Traces one frame from a camera straight above the window or `elevation` above its plane."""
+    lit(scene, frame, across)
+    camera, elevation, away = bpy.data.cameras.new("camera"), math.radians(90.0 if frame.elevation is None else frame.elevation), frame.distance or 3.0 * across
     camera.type = "ORTHO" if elevation >= math.pi / 2.0 else "PERSP"
     camera.ortho_scale, camera.angle = across, 2.0 * math.atan(0.5 * across / away)
     camera.clip_start, camera.clip_end = 0.01 * across, 100.0 * across
@@ -313,7 +312,7 @@ def mapped(channel: Channel, plane: Plane, path: Path, /) -> None:
 
 
 def rendered(here: Path, shared: Path, /) -> None:
-    """Draws the patch of the job in a folder, and writes its planes and what it found beside the pictures."""
+    """Draws the window of the job in a folder, and writes its planes and what it found beside the pictures."""
     out = shared / "out" / here.name
     out.mkdir()
     job = msgspec.json.decode(here.joinpath("job.json").read_bytes(), type=Job)
@@ -334,9 +333,9 @@ def rendered(here: Path, shared: Path, /) -> None:
     scene.render.use_persistent_data = True
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format, scene.render.image_settings.color_mode = "PNG", "RGB"
-    material, planes, facts = photographed(here / "maps", job.relief) if job.relief is not None else formed(Plate.open(shared), job.patch)
-    first = job.patch.frames[0]
-    mesh = (panel if first.form is Form.PANEL else solid)(job.patch.across)
+    material, planes, facts = photographed(here / "maps", job.relief) if job.relief is not None else formed(Plate.open(shared), job.window)
+    first = job.window.frames[0]
+    mesh = (panel if first.form is Form.PANEL else solid)(job.window.across)
     mesh.materials.append(required(material))
     placed(scene, "patch", mesh)
     seq.iter(lambda channel: numpy.save(out / f"{channel}.npy", planes[channel], allow_pickle=False))(channel for channel in planes if first.crop or first.view is View.MAPS)
@@ -357,12 +356,12 @@ def rendered(here: Path, shared: Path, /) -> None:
         match frame:
             case Frame(channel=Channel() as channel) if channel in planes:
                 mapped(channel, planes[channel], out / frame.file)
-            case Frame(light=Light() as light, width=float(width)):
-                shot(scene, frame, light, width, out / frame.file)
+            case Frame(light=Light(), span=float(across)):
+                shot(scene, frame, across, out / frame.file)
             case _:
                 return
 
-    seq.iter(exposed)(job.patch.frames)
+    seq.iter(exposed)(job.window.frames)
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------

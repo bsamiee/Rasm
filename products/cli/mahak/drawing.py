@@ -1,4 +1,4 @@
-"""Drawing: each patch a kit lacks is one job for a Linux sandbox, sent and fetched through `navgan` and kept by the content that forms it."""
+"""Drawing: each window a kit lacks is one job for a Linux sandbox, sent and fetched through `navgan` and kept by the content that forms it."""
 
 from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -25,9 +25,11 @@ import OpenImageIO
 
 from rasm.mahak.evidence import digest, Provenance, Route
 from rasm.mahak.kits import CACHE, read, written
-from rasm.mahak.patches import Frame, Job, Patch, Relief
+from rasm.mahak.rendering.drawings import Job, Relief
 from rasm.mahak.subjects import Design, Maps
 from rasm.mahak.tasks import gathered
+from rasm.mahak.views.frames import Frame
+from rasm.mahak.views.windows import Window
 from rasm.rasters.analysis.texture import relief
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.records.files import make_folder, move
@@ -86,19 +88,17 @@ class Drawing(msgspec.Struct, frozen=True, kw_only=True):
         """Largest native spacing in meters, zero for a procedural surface."""
         return max((meters / pixels for meters, pixels in zip(self.bounds or (), self.native or (), strict=True)), default=0.0)
 
-    def sampled(self, patch: Patch, frame: Frame, /) -> Frame:
+    def sampled(self, window: Window, frame: Frame, /) -> Frame:
         """Carries the rounded source window and its effective resolution into the image."""
         match self.bounds, self.native:
             case (dx, dy), (columns, rows):
-                left, top, wide, high = patch.window((columns, rows), (dx, dy))
-                resolution = min(frame.columns, round(min(wide, high) * (frame.width or patch.across) / patch.across))
+                left, top, wide, high = window.region((columns, rows), (dx, dy))
+                resolution = min(frame.columns, round(min(wide, high) * (frame.width or window.across) / window.across))
                 match frame.origin:
                     case None:
                         return msgspec.structs.replace(frame, resolution=resolution)
                     case _:
-                        return msgspec.structs.replace(
-                            frame, resolution=resolution, source_size=self.native, bounds=(left, top, wide, high), origin=(left * dx / columns, top * dy / rows), width=wide * dx / columns
-                        )
+                        return msgspec.structs.replace(frame, resolution=resolution, bounds=(left, top, wide, high), origin=(left * dx / columns, top * dy / rows), width=wide * dx / columns)
             case _:
                 return frame
 
@@ -218,13 +218,13 @@ def chained(stages: Sequence[Mapping[str, object]], /) -> tuple[Mapping[str, Map
     return records, f"static auto formed(const Surface_state held) -> Surface_state {{\n{''.join(starmap(line, steps))}    return {result};\n}}\n"
 
 
-def sampled(image: OpenImageIO.ImageBuf, patch: Patch, bounds: tuple[float, float], /) -> OpenImageIO.ImageBuf:
+def sampled(image: OpenImageIO.ImageBuf, window: Window, bounds: tuple[float, float], /) -> OpenImageIO.ImageBuf:
     """Samples one physical window at no more than its available native density."""
     spec = image.spec()
-    x, y, width, height = patch.window((spec.width, spec.height), bounds)
+    x, y, width, height = window.region((spec.width, spec.height), bounds)
     left, top = spec.x + x, spec.y + y
     part = OpenImageIO.ImageBufAlgo.cut(image, OpenImageIO.ROI(left, left + width, top, top + height))
-    side = min(width, height, patch.texels)
+    side = min(width, height, window.texels)
     return part if width == height == side else OpenImageIO.ImageBufAlgo.resize(part, roi=OpenImageIO.ROI(0, side, 0, side))
 
 
@@ -252,7 +252,7 @@ def mapped(maps: Maps, /) -> Outcome[Drawing]:
         texel = max(bounds[0] / native[0], bounds[1] / native[1])
         across = min(*bounds, 2048 * texel)
         side = max(1, round(across / texel))
-        sample = Patch(across=across, texels=side, origin=(0.0, 0.0), frames=())
+        sample = Window(across=across, texels=side, origin=(0.0, 0.0), frames=())
 
         def plane(file: Path, /) -> NDArray[numpy.float32]:
             return numpy.asarray(sampled(images[file], sample, bounds).get_pixels(OpenImageIO.FLOAT), numpy.float32)
@@ -278,22 +278,22 @@ def mapped(maps: Maps, /) -> Outcome[Drawing]:
         return Error(Fault.of(Reason.UNREADABLE, maps.folder, error))
 
 
-def cut(maps: Maps, bounds: tuple[float, float], patches: Sequence[Patch], scratch: Path, /) -> Outcome[tuple[Mapping[str, Path], ...]]:
-    """Cuts the square each patch covers out of every map of a set, each map read once and no square enlarged."""
+def cut(maps: Maps, bounds: tuple[float, float], windows: Sequence[Window], scratch: Path, /) -> Outcome[tuple[Mapping[str, Path], ...]]:
+    """Cuts the square each window covers out of every map of a set, each map read once and no square enlarged."""
 
     def squares(file: Path, /) -> Iterator[Outcome[Path]]:
         image = OpenImageIO.ImageBuf(str(file))
 
-        def cutout(at: int, patch: Patch, /) -> Outcome[Path]:
-            sized = sampled(image, patch, bounds)
+        def cutout(at: int, window: Window, /) -> Outcome[Path]:
+            sized = sampled(image, window, bounds)
             target = scratch / f"{at}" / f"{file.stem}.tif"
             target.parent.mkdir(exist_ok=True)
             return Ok(target) if sized.write(str(target)) else Error(Fault.of(Reason.UNREADABLE, file, sized.geterror() or image.geterror()))
 
-        return starmap(cutout, enumerate(patches))
+        return starmap(cutout, enumerate(windows))
 
     return completed(outcome for file in maps.files for outcome in squares(file)).map(
-        lambda files: tuple({f"maps/{held.name}": held for held in files[at :: len(patches)]} for at in range(len(patches)))
+        lambda files: tuple({f"maps/{held.name}": held for held in files[at :: len(windows)]} for at in range(len(windows)))
     )
 
 
@@ -301,7 +301,7 @@ def cut(maps: Maps, bounds: tuple[float, float], patches: Sequence[Patch], scrat
 
 
 async def sent(root: Path, jobs: tuple[tuple[Job, Mapping[str, Path], Path], ...], shared: Mapping[str, bytes], limiter: anyio.CapacityLimiter, /) -> Outcome[None]:
-    """Draws a group sharing one compiler output, and publishes every completed patch."""
+    """Draws a group sharing one compiler output, and publishes every completed window."""
 
     def packed() -> bytes:
         held = io.BytesIO()
@@ -346,7 +346,7 @@ async def sent(root: Path, jobs: tuple[tuple[Job, Mapping[str, Path], Path], ...
                 await anyio.run_process(("navgan", "run", "--sh", line), input=load, cwd=root, stdout=pictures, stderr=subprocess.PIPE)
                 return await to_thread.run_sync(unpacked, pictures)
     except subprocess.CalledProcessError as error:
-        return Error(Fault.of(Reason.FAILED, jobs[0][0].patch.frames[0].file, error.stderr.decode(errors="replace")[-1200:]))
+        return Error(Fault.of(Reason.FAILED, jobs[0][0].window.frames[0].file, error.stderr.decode(errors="replace")[-1200:]))
     except (OSError, tarfile.TarError) as error:
         return Error(Fault.of(Reason.FAILED, "Cycles rendering", error))
 
@@ -358,16 +358,19 @@ def renderer(pins: tuple[Path, ...], /) -> tuple[str, Mapping[str, bytes]]:
     sources = sorted((path for portion in sys.modules[namespace].__path__ for path in Path(portion).iterdir() if path.is_dir() and path.name != package), key=lambda path: path.name)
     files = {
         "draw.sh": (HERE / "draw.sh").read_bytes(),
-        **{f"python/{namespace}/{package}/{name}": (HERE / name).read_bytes() for name in ("__init__.py", "scene.py", "patches.py", "grading.py", "evidence.py")},
+        **{
+            f"python/{namespace}/{package}/{name}": (HERE / name).read_bytes()
+            for name in ("__init__.py", "scene.py", "evidence.py", *(str(file.relative_to(HERE)) for part in ("rubric", "views", "rendering") for file in sorted((HERE / part).glob("*.py"))))
+        },
         **{f"python/{namespace}/{module.name}/{file.relative_to(module)}": file.read_bytes() for module in sources for file in sorted(module.rglob("*.py"))},
     }
     return digest(*files, *files.values(), *pins, Path(__file__)), files
 
 
-async def drawn(root: Path, pins: tuple[Path, ...], drawing: Drawing, patches: Sequence[Patch], limiter: anyio.CapacityLimiter, /) -> Outcome[tuple[Path, ...]]:
+async def drawn(root: Path, pins: tuple[Path, ...], drawing: Drawing, windows: Sequence[Window], limiter: anyio.CapacityLimiter, /) -> Outcome[tuple[Path, ...]]:
     """Reuses produced views, source preparation and compilation across compatible jobs."""
     runner, package = renderer(pins)
-    requested = tuple(Job(patch=patch, relief=drawing.relief) for patch in patches)
+    requested = tuple(Job(window=window, relief=drawing.relief) for window in windows)
     folders = tuple(CACHE / "views" / digest(drawing.name, msgspec.json.encode(job), runner) for job in requested)
     lacking = tuple({folder: job for folder, job in zip(folders, requested, strict=True) if not folder.is_dir()}.items())
     match lacking:
@@ -377,7 +380,7 @@ async def drawn(root: Path, pins: tuple[Path, ...], drawing: Drawing, patches: S
             shared = {**drawing.shared, **package}
     with tempfile.TemporaryDirectory(dir=CACHE) as scratch:
         files: Outcome[tuple[Mapping[str, Path], ...]] = (
-            await to_thread.run_sync(cut, drawing.maps, drawing.bounds, tuple(job.patch for _, job in lacking), Path(scratch))
+            await to_thread.run_sync(cut, drawing.maps, drawing.bounds, tuple(job.window for _, job in lacking), Path(scratch))
             if drawing.maps is not None and drawing.bounds is not None
             else Ok(({},) * len(lacking))
         )
