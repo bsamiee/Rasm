@@ -172,9 +172,7 @@ auto carried(const Print_proof& proof, const scheduling_request& request, const 
         within("motion.span", includes(request.held, print_role_motion) ? std::abs(double{proof.motion.span}) : 1.0, least_normal, greatest_finite))
         .and_then([&] {
             const auto& head = proof.head;
-            return head.marks.resolution.x > 0.0F
-                       ? within_limits(proof, head.errors, head.sizes).and_then([&] { return passes_on(head.errors); })
-                       : accepted;
+            return head.marks.resolution.x > 0.0F ? within_limits(proof, head.errors, head.sizes).and_then([&] { return passes_on(head.errors); }) : accepted;
         })
         .and_then([&] { return printable(shop.job.plates, std::max(shop.job.process.size.x, shop.job.process.size.y)); })
         .and_then([&] { return includes(request.wanted, print_role_bits) ? exposable(proof.setter) : accepted; });

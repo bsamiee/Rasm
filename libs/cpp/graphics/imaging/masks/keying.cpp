@@ -37,9 +37,8 @@ auto planned(const imaging_peak_key& key, const scheduling_request& request) -> 
         const auto light = plan.run({.function = "imaging_peak_key"}, content, {.resources = {plan.supplied(imaging_peak_key_role_picture)}, .records = {Record{key}}});
         const auto levels = downsampled(plan, light, content, static_cast<std::uint32_t>(std::bit_width(widest)) + 1U);
         const auto brightest = reduced(plan, light, content, most_levels(content) - 1U, greatest);
-        plan.output({.function = "imaging_peak_key"},
-            as_role(imaging_peak_key_role_matte, plan.picture(scheduling_format_r16_unorm)),
-            {.resources = {light, levels, brightest}, .records = {Record{key}}});
+        plan.output(
+            {.function = "imaging_peak_key"}, as_role(imaging_peak_key_role_matte, plan.picture(scheduling_format_r16_unorm)), {.resources = {light, levels, brightest}, .records = {Record{key}}});
         return plan;
     });
 }

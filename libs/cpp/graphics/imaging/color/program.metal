@@ -46,7 +46,8 @@ static inline auto part_drawn(const imaging_color_part part, const uint2 extent)
 }
 
 [[fragment]] auto imaging_color_program_drawn(
-    const float4 at [[position]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const device uchar* steps [[buffer(0)]], constant imaging_color_part& part [[buffer(1)]]) -> float4 {
+    const float4 at [[position]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const device uchar* steps [[buffer(0)]], constant imaging_color_part& part [[buffer(1)]])
+    -> float4 {
     const uint2 position = uint2(at.xy);
     return imaging_color_steps(input.read(position), position, part_drawn(part, texture_extent(input)), steps);
 }
