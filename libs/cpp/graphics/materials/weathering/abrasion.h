@@ -288,8 +288,6 @@ inline auto Abraded::joined(const Abraded& other, const Dual<2>& area) const -> 
     };
 }
 
-static inline auto bruised(const float3 color, const float bruising) -> float3 { return bruising > 0.0F ? reflectance_scaled(color, float3(1.0F), float3(1.0F + bruising)) : color; }
-
 inline auto Abraded::finished(const metal_surface_properties surface) const -> metal_surface_properties {
     constexpr float groove = 0.55F;
     const auto worked = [&] {
@@ -300,7 +298,7 @@ inline auto Abraded::finished(const metal_surface_properties surface) const -> m
         const float bare = 1.0F - surface.coat.a;
         const float core = metal::min(surface.roughness, groove);
         const float film = metal::min(surface.coat_roughness, groove);
-        const auto scratched = [&](const float4 color) { return float4(metal::mix(color.rgb, bruised(color.rgb, pale), bare), color.a); };
+        const auto scratched = [&](const float4 color) { return float4(metal::mix(color.rgb, reflectance_scaled(color.rgb, float3(1.0F), float3(1.0F + pale)), bare), color.a); };
         const auto face = with<&metal_surface_properties::base,
             &metal_surface_properties::subsurface,
             &metal_surface_properties::subsurface_radius,

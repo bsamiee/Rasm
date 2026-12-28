@@ -75,17 +75,8 @@ static inline auto answered(const Knots knots, const uint count, const field_ble
     const bool mixed = blend == field_blend_pigment;
     const bool even = blend == field_blend_perceptual;
     const bool converted = mixed || even;
-    const auto shown = [&](const float4 held) {
-        const auto pigment = [&] {
-            const float3 seen = kubelka_munk_reflectance(metal::abs(held.rgb), float3(1.0F));
-            return metal::select(seen, 1.0F / seen, held.rgb < 0.0F);
-        };
-        return converted ? float4(mixed ? pigment() : oklab_to_rgb(held.rgb), held.a) : held;
-    };
-    const auto mixable = [&](const float4 value) {
-        const auto pigment = [&] { return metal::copysign(kubelka_munk_ratio(metal::min(value.rgb, 1.0F / metal::max(value.rgb, FLT_MIN))), 1.0F - value.rgb); };
-        return converted ? float4(mixed ? pigment() : rgb_to_oklab(value.rgb), value.a) : value;
-    };
+    const auto shown = [&](const float4 held) { return even ? float4(oklab_to_rgb(held.rgb), held.a) : held; };
+    const auto mixable = [&](const float4 value) { return even ? float4(rgb_to_oklab(value.rgb), value.a) : value; };
     const auto knot = [&](const uint index) {
         const field_knot held = knots(metal::min(index, last));
         return Knot{held.at, mixable(float4(held.value))};
@@ -128,7 +119,9 @@ static inline auto answered(const Knots knots, const uint count, const field_ble
             return unrolled<0, 3>(held, [&](const int node, const Averaged sum) {
                 const float s = middle + float(node - 1) * (0.5F * outer_node) * (seen.y - seen.x);
                 const float weight = share * weights[node];
-                const float4 level = shown(from.value + s * (entering + s * (second + s * third)));
+                const float4 interpolated = shown(from.value + s * (entering + s * (second + s * third)));
+                const auto stirred = [&] { return float4(pigment_mix(from.value.rgb, to.value.rgb, s * inverse), interpolated.a); };
+                const float4 level = mixed ? stirred() : interpolated;
                 const float4 rate = converted ? chord : entering + s * (2.0F * second + 3.0F * s * third);
                 const float4 bend = converted ? float4(0.0F) : 2.0F * second + 6.0F * s * third;
                 return Averaged{sum.level + weight * level, sum.square + weight * level * level, sum.rate + weight * rate, sum.steepness + weight * rate * rate, sum.bend + weight * bend, sum.jump};
