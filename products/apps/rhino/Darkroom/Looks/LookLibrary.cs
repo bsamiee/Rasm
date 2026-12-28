@@ -194,13 +194,15 @@ internal sealed record LookLibrary {
                from paths in (effect.Needs.Images.Map(path => (Path: path, Read: files.Resolve(path).Bind(files.Images.Read).Map(unit)))
                        + effect.Needs.Luts.Map(path => (Path: path, Read: files.Resolve(path).Bind(files.Luts.Read).Map(unit)))
                        + effect.Needs.Clips.Map(path => (Path: path, Read: files.Resolve(path).Bind(files.Clips.Read).Map(unit))))
-                   .ChooseM(static ((string Path, IO<Unit> Read) file) => file.Read.Map(static _ => Option<string>.None)
-                       | @catch(RhinoResults.NotCancelled, (Error _) => IO.pure(Some(Path.GetFileName(file.Path)))))
+                   .ChooseM(MissingFile)
                let missing = (paths + owners.Map(static id => id.ToString("D", CultureInfo.InvariantCulture))).Strict()
                select (Effect: missing.IsEmpty ? effect : effect with { On = false }, Missing: missing))
            from usable in IO.lift(effects.ForAll(static row => row.Missing.IsEmpty)
                ? look.Effects : EffectChain.Validated(effects.Map(static row => row.Effect), look.Effects.Unread))
            select (Look: (Look)(look with { Effects = usable }), Missing: effects.Bind(static row => row.Missing).Distinct().Strict());
+
+    private static IO<Option<string>> MissingFile((string Path, IO<Unit> Read) file)
+        => file.Read.Map(static _ => Option<string>.None) | @catch(RhinoResults.NotCancelled, _ => IO.pure(Some(Path.GetFileName(file.Path))));
 
     private static IO<Seq<Guid>> Absent(RhinoDoc doc, EffectNeeds needs)
         => IO.lift(() => needs.Owners.Filter(id => Wording.OwnerName(doc, id).IsNone).Strict()).OnMainThread;
