@@ -107,6 +107,16 @@ public sealed unsafe class MaterialProgram : IDisposable {
     [Description("The regular patterns its design lays, and the tiles on which they close")]
     public IO<MaterialSpacings> Spacings => MaterialSpacings.Of(this);
 
+    [Description("Radii within which its stages read convexity, the least first. Measure an object within these alone, and give a supply for each")]
+    public Seq<UnitsNet.Length> Radii
+        => Native.Retained(address => {
+            nuint count = Library.Table->program_radii_read((material_program*)address, null, 0);
+            float[] radii = new float[count];
+            fixed (float* first = radii)
+                _ = Library.Table->program_radii_read((material_program*)address, first, count);
+            return toSeq(radii).Map(static radius => UnitsNet.Length.FromMeters(radius)).Strict();
+        });
+
     [Description("Forms properties of a domain into memory at once, all stored ones where none is named")]
     public IO<MaterialMaps> Bake(MaterialDomain domain, Seq<material_property> properties = default, Option<IProgress<double>> progress = default)
         => (from raster in use(Raster(domain))
