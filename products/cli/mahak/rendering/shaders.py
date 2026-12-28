@@ -17,6 +17,7 @@ from expression import Error, Ok
 import msgspec
 
 from rasm.mahak.rendering.drawings import Drawing
+from rasm.mahak.rendering.workers import refusal
 from rasm.mahak.subjects.captures import Provenance, Route
 from rasm.mahak.subjects.designs import Design
 from rasm.records.faults import Fault, Outcome, Reason
@@ -53,10 +54,10 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.run("bash", self.materials / "listing.sh", "/dev/stdout", ".", self.materials / "program.h")
 
     def run(self, *command: str | Path) -> Outcome[bytes]:
-        """Runs one tool on the source, with the toolchain of its checkout where a development shell supplies one, and returns what it printed or the last lines of what it refused."""
+        """Runs one tool on the source, with the toolchain of its checkout where a development shell supplies one, and returns what it printed or why it refused."""
         enter, place = ((), self.folder) if shutil.which("flakenv") is None else (("flakenv", "exec", "--dev-shell", "default", "--", "env", f"--chdir={self.folder}"), self.source)
         done = subprocess.run((*enter, *command), cwd=place, capture_output=True, check=False)
-        return Ok(done.stdout) if done.returncode == 0 else Error(Fault.of(Reason.INVALID, "design", done.stderr.decode(errors="replace").strip()[-600:]))
+        return Ok(done.stdout) if done.returncode == 0 else Error(Fault.of(Reason.INVALID, "design", refusal(done.stderr)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

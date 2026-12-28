@@ -40,6 +40,7 @@ WORKER: Final = "worker.json"
 OUT: Final = "out"
 TOGETHER: Final = 6
 SPOKEN: Final = 2000
+LAST: Final = 20
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -152,9 +153,9 @@ def draw(folder: Path, blender: Path | None = None, /) -> Outcome[None]:
 def answered(folder: Path, program: str, /) -> Outcome[None]:
     """Forms the surface of a request once, then draws each window by a Blender of its own, so all it held is free before the next."""
 
-    def spoken(*command: str | Path) -> tuple[int, str]:
+    def spoken(*command: str | Path) -> tuple[int, bytes]:
         done = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
-        return done.returncode, done.stdout.decode(errors="replace").strip()
+        return done.returncode, done.stdout
 
     def finished(name: str, content: msgspec.Struct, /) -> None:
         (folder / OUT / name).write_bytes(msgspec.json.encode(content))
@@ -165,22 +166,28 @@ def answered(folder: Path, program: str, /) -> Outcome[None]:
 
     script, add = folder / "build.sh", f"import site; site.addsitedir({sysconfig.get_path('purelib')!r})"
     (folder / OUT).mkdir()
-    match spoken(program, "--version"), spoken("bash", script, folder) if script.is_file() else (0, ""):
+    match spoken(program, "--version"), spoken("bash", script, folder) if script.is_file() else (0, b""):
         case (0, build), (0, _):
-            finished(WORKER, Worker(code=drawing_code(), blender=build))
+            finished(WORKER, Worker(code=drawing_code(), blender=build.decode().strip()))
             named(WORKER)
         case (0, _), (_, said):
-            return Error(Fault.of(Reason.FAILED, "forming the surface", said[-SPOKEN:]))
+            return Error(Fault.of(Reason.FAILED, "forming the surface", refusal(said)))
         case (_, said), _:
-            return Error(Fault.of(Reason.FAILED, program, said[-SPOKEN:]))
+            return Error(Fault.of(Reason.FAILED, program, refusal(said)))
     for job in sorted((folder / "jobs").glob("*")):
         target = folder / OUT / job.name
         target.mkdir()
         status, printed = spoken(program, "--background", "--factory-startup", "--python-exit-code", "1", "--python-expr", add, "--python", SCENE, "--", job, target)
         if not (target / REPORT).is_file():
-            finished(f"{job.name}/{REPORT}", Report(refused=(f"Blender ended with status {status}. {printed[-SPOKEN:]}",)))
+            finished(f"{job.name}/{REPORT}", Report(refused=(f"Blender ended with status {status}. {refusal(printed)}",)))
         named(job.name)
     return Ok(None)
+
+
+def refusal(printed: bytes, /) -> str:
+    """Tells why a tool refused by what it printed, the lines that name an error before the last ones."""
+    lines = printed.decode(errors="replace").strip().splitlines()
+    return "\n".join(dict.fromkeys((*(line for line in lines if "error" in line.casefold()), *lines[-LAST:])))[:SPOKEN]
 
 
 def found(blender: Path | None, /) -> Outcome[str]:
