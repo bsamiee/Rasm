@@ -67,18 +67,28 @@ public sealed record Printer(string Name) {
            from printed in AppKitPrinting.Print(ink.ToArray(), Name, Copies)
            select printed;
 
+    [Description("Finds what this printer cannot draw true on each layout, including layouts printed as pictures under marks on Windows")]
+    public IO<Seq<PrintPreflight>> Preflight(RhinoDoc doc, PageCapture capture, Option<UnitsNet.Length> finest = default)
+        => capture.Pages(doc).Bind(sheets => sheets.MapM(sheet => sheet.Layout.Traverse(layout =>
+            from prepared in sheet.Prepared
+            from report in sheet.Print.Preflight(layout, finest)
+            select report with { Rasterized = prepared.Rasterized }).As().Bracket())).Map(static reports => reports.Somes().Strict()).Bracket();
+
     private IO<Unit> Hosted(Seq<PrintedPage> sheets)
-        => from possible in IO.lift(Fault.Unless(OperatingSystem.IsWindows() || sheets.ForAll(static sheet => sheet.Settings.IsSome), RhinoReason.Unsupported, nameof(PageMark)))
-           from unmarked in sheets.Filter(static sheet => sheet.Settings.IsSome).IterM(static sheet => sheet.Unmarked)
-           let runs = toSeq(sheets.Segment(static (sheet, before, _) => sheet.Settings.IsSome != before.Settings.IsSome || sheet.Print.Paper != before.Print.Paper
-               || Seq(sheet, before).Exists(static either => !either.Print.Reduced.IsFull))).Map(static run => toSeq(run).Strict()).Strict()
-           from printed in Collated(runs, Copies, (run, each) => (OperatingSystem.IsWindows() && run.ForAll(static sheet => sheet.Settings.IsNone)
-               ? GdiPrinting.Print(run, Name, each) : Sent(run, [], each)).Bracket())
+        => from ready in sheets.MapM(static sheet => sheet.Prepared)
+           from possible in IO.lift(Fault.Unless(OperatingSystem.IsWindows() || ready.ForAll(static sheet => sheet.Page.Settings.IsSome && sheet.Marks.IsEmpty),
+               RhinoReason.Unsupported, nameof(PageMark)))
+           let runs = toSeq(ready.Segment(static (sheet, before, _) => sheet.Page.Settings.IsNone || before.Page.Settings.IsNone
+               || sheet.Rasterized || before.Rasterized || sheet.Page.Print.Paper != before.Page.Print.Paper
+               || !sheet.Page.Print.Reduced.IsFull || !before.Page.Print.Reduced.IsFull)).Map(static run => toSeq(run).Strict()).Strict()
+           from printed in Collated(runs, Copies, (run, each) => (OperatingSystem.IsWindows() && (run[0].Page.Settings.IsNone || run[0].Rasterized)
+               ? GdiPrinting.Print(run[0].Page, run[0].Marks, Name, each) : Sent(run.Map(static row => row.Page), [], each)).Bracket())
            select printed;
 
     private IO<Unit> Sent(Seq<PrintedPage> sheets, Seq<ViewCaptureSettings> ready, int copies)
         => sheets.Head.Match(
-            Some: sheet => sheet.Plain(settings => Sent(sheets.Tail, ready.Add(settings), copies)),
+            Some: sheet => IO.lift(sheet.Settings.ToFin(Fault.Of(RhinoReason.Missing, nameof(ViewCaptureSettings))))
+                .Bind(stated => sheet.Drawn(stated, settings => Sent(sheets.Tail, ready.Add(settings), copies))),
             None: () => Calls.Accepted(() => ViewCapture.SendToPrinter(Name, [.. ready], copies)).OnMainThread);
 
     internal static IO<Unit> Collated<T>(Seq<T> runs, int copies, Func<T, int, IO<Unit>> job)

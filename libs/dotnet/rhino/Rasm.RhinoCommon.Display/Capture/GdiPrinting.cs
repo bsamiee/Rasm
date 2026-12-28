@@ -1,8 +1,13 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Drawing.Printing;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Rasm.RhinoCommon.Display.Viewport;
 using Rasm.Traversals;
+using Rhino.Display;
+using Rhino.Runtime;
 using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Display.Capture;
@@ -10,16 +15,16 @@ namespace Rasm.RhinoCommon.Display.Capture;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [SupportedOSPlatform("windows")]
-internal static class GdiPrinting {
+internal static partial class GdiPrinting {
     private const float PerInch = (float)PagePrint.PointsPerInch;
 
-    internal static IO<Unit> Print(Seq<PrintedPage> pages, string printer, int copies)
-        => from worded in pages.MapM(static page => page.Capture.Marks.Bind(marks => marks.MapM(mark => mark is PageMark.Text text
-               ? page.Format(text.Content).Map(words => (Mark: mark, Words: words)) : IO.pure((Mark: mark, Words: "")))).Map(marks => (page.Print, Marks: marks)))
-           from printed in Printer.Collated(worded, copies, (page, each) => Job(page.Print, page.Marks, printer, each).Bracket())
-           select printed;
+    internal static IO<Unit> Print(PrintedPage page, Seq<PageMark> marks, string printer, int copies)
+        => marks.MapM(mark => mark is PageMark.Text text ? page.Format(text.Content).Map(words => (Mark: mark, Words: words))
+            : IO.pure((Mark: mark, Words: ""))).Bind(worded => page.Settings.Match(
+                Some: stated => page.Drawn(stated, settings => Job(page.Ink, worded, printer, copies, settings)),
+                None: () => Job(page.Ink, worded, printer, copies, null))).OnMainThread;
 
-    private static IO<Unit> Job(PagePrint print, Seq<(PageMark Mark, string Words)> marks, string printer, int copies)
+    private static IO<Unit> Job(PagePrint print, Seq<(PageMark Mark, string Words)> marks, string printer, int copies, ViewCaptureSettings? layout)
         => from job in use(static () => new PrintDocument { PrintController = new StandardPrintController() })
            from present in IO.lift(() => {
                (job.PrinterSettings.PrinterName, job.PrinterSettings.Copies) = (printer, short.CreateChecked(copies));
@@ -31,17 +36,65 @@ internal static class GdiPrinting {
                job.DefaultPageSettings.PaperSize = toSeq(job.PrinterSettings.PaperSizes.Cast<PaperSize>()).Find(size => int.Abs(size.Width - narrow) <= 2 && int.Abs(size.Height - tall) <= 2)
                    .IfNone(() => new PaperSize(nameof(PrintPaper), narrow, tall));
                job.DefaultPageSettings.Landscape = across > up;
-               job.PrintPage += (_, sheet) => ignore(Optional(sheet.Graphics).Iter(ink => {
+               job.PrintPage += (_, sheet) => {
+                   Graphics ink = Conversions.Required(sheet.Graphics).ThrowIfFail();
+                   _ = Optional(layout).Iter(settings => Background(ink, settings));
                    ink.PageUnit = GraphicsUnit.Point;
                    ink.InterpolationMode = InterpolationMode.HighQualityBicubic;
                    ink.TranslateTransform(-PerInch / 100f * sheet.PageSettings.HardMarginX, -PerInch / 100f * sheet.PageSettings.HardMarginY);
                    _ = marks.Iter(row => Draw(ink, print, row.Mark, row.Words));
-               }));
+               };
                job.Print();
            })
            select printed;
 
     private static int Hundredths(UnitsNet.Length side) => (int)double.Round(side.Inches.ToDouble() * 100d, MidpointRounding.ToEven);
+
+    // --- [LAYOUTS]
+
+    private static void Background(Graphics printer, ViewCaptureSettings settings) {
+        nint info = Interop.NativeNonConstPointer(settings);
+        Device(printer, dc => UpdateFromPrinterDC(info, dc, 1));
+        printer.PageUnit = GraphicsUnit.Pixel;
+        Size size = Size.Ceiling(printer.VisibleClipBounds.Size);
+        foreach (PictureTile tile in new PictureTiles(4_096) { Border = 0 }.Of(size).ThrowIfFail().AsSpan()) {
+            Rectangle area = tile.Area;
+            using Bitmap bitmap = new(area.Width, area.Height, PixelFormat.Format32bppRgb);
+            bitmap.SetResolution(printer.DpiX, printer.DpiY);
+            using (Graphics surface = Graphics.FromImage(bitmap)) {
+                surface.Clear(Color.White);
+                Device(surface, dc => {
+                    _ = Fault.Unless(SetViewportOrgEx(dc, -area.X, -area.Y, 0) != 0 && DrawWithGDI(info, dc, 0, 1) != 0,
+                        RhinoReason.Declined, area).ThrowIfFail();
+                    _ = Fault.Unless((string.IsNullOrEmpty(settings.HeaderText) && string.IsNullOrEmpty(settings.FooterText))
+                        || DrawHeaderAndFooter(info, dc) != 0, RhinoReason.Declined, area).ThrowIfFail();
+                });
+            }
+            printer.DrawImageUnscaled(bitmap, area.Location);
+        }
+        GC.KeepAlive(settings);
+    }
+
+    private static void Device(Graphics graphics, Action<nint> draw) {
+        nint dc = graphics.GetHdc();
+        try {
+            draw(dc);
+        } finally {
+            graphics.ReleaseHdc(dc);
+        }
+    }
+
+    [LibraryImport("gdi32")]
+    private static partial int SetViewportOrgEx(nint dc, int x, int y, nint previous);
+
+    [LibraryImport("RhinoCore.dll", EntryPoint = "?UpdateFromPrinterDC@CRhinoPrintInfo@@QEAAXPEAUHDC__@@_N@Z")]
+    private static partial void UpdateFromPrinterDC(nint info, nint dc, byte maintainMargins);
+
+    [LibraryImport("RhinoCore.dll", EntryPoint = "?DrawWithGDI@CRhinoPrintInfo@@QEBA_NPEAUHDC__@@PEBVCDisplayPipelineAttributes@@_N@Z")]
+    private static partial byte DrawWithGDI(nint info, nint dc, nint attributes, byte printing);
+
+    [LibraryImport("RhinoCore.dll", EntryPoint = "?DrawHeaderAndFooter@CRhinoPrintInfo@@QEBA_NPEAUHDC__@@@Z")]
+    private static partial byte DrawHeaderAndFooter(nint info, nint dc);
 
     // --- [MARKS]
 

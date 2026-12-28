@@ -43,7 +43,10 @@ public sealed record PrintPreflight(
     [property: Description("Details where a dot covers more of the model than asked for")] Seq<(Guid Detail, UnitsNet.Length Dot)> Coarse,
     [property: Description("Hatches that follow the paper, and so measure true at one scale only")] Seq<(Guid Detail, DetailHatch Hatch)> PaperHatches,
     [property: Description("Objects whose section hatch keeps its pen on a reduced print")] Seq<Guid> SectionPens) {
-    public bool IsTrue => Cropped.IsEmpty && Unscaled.IsEmpty && Coarse.IsEmpty && PaperHatches.IsEmpty && SectionPens.IsEmpty;
+    [Description("The printer draws the layout as a picture underneath the marks")]
+    public bool Rasterized { get; init; }
+
+    public bool IsTrue => !Rasterized && Cropped.IsEmpty && Unscaled.IsEmpty && Coarse.IsEmpty && PaperHatches.IsEmpty && SectionPens.IsEmpty;
 }
 
 [Description("One sheet from a printer or in a file: its paper, the dots of an inch, and the scale of what is on it")]

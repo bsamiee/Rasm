@@ -58,7 +58,7 @@ public sealed record PageCapture {
     [Description("A saved view, shown in place of what the view shows, with the view left as it is")]
     public Option<string> Named { get; init; }
 
-    [Description("Made when a page is drawn and released after it. A PDF takes them, and a printer where the whole page is made of them or on a Mac")]
+    [Description("Made when a page is drawn and released after it. A PDF and a printer take them. Windows prints the page beneath them as a picture at printer resolution")]
     public IO<Seq<PageMark>> Marks { get; init; } = IO.pure(Seq<PageMark>());
 
     public Option<FieldText> Header { get; init; }
@@ -137,9 +137,9 @@ internal sealed record PrintedPage(PageCapture Capture, PagePrint Print, Func<st
 
     internal Option<RhinoPageView> Layout { get; init; }
 
-    private PagePrint Ink => Settings.IsSome && Layout.IsNone ? Print with { Scale = None } : Print;
+    internal PagePrint Ink => Settings.IsSome && Layout.IsNone ? Print with { Scale = None } : Print;
 
-    private IO<T> Drawn<T>(IO<ViewCaptureSettings> stated, Func<ViewCaptureSettings, IO<T>> draw)
+    internal IO<T> Drawn<T>(IO<ViewCaptureSettings> stated, Func<ViewCaptureSettings, IO<T>> draw)
         => IO.env.Bind(scope =>
             from settings in use(stated)
             from header in Capture.Header.Traverse(words => Format(words)).As()
@@ -153,11 +153,12 @@ internal sealed record PrintedPage(PageCapture Capture, PagePrint Print, Func<st
                 None: () => draw(settings))
             select drawn);
 
-    internal IO<Unit> Unmarked => Capture.Marks.Bind(static marks => IO.lift(Fault.Unless(marks.IsEmpty, RhinoReason.Unsupported, nameof(PageMark)))).Bracket();
+    internal IO<(PrintedPage Page, Seq<PageMark> Marks, bool Rasterized)> Prepared
+        => Capture.Marks.Map(marks => (this, marks, OperatingSystem.IsWindows() && Settings.IsSome && !marks.IsEmpty));
 
     internal IO<T> Plain<T>(Func<ViewCaptureSettings, IO<T>> draw)
         => from stated in IO.lift(Settings.ToFin(Fault.Of(RhinoReason.Unsupported, nameof(PageMark))))
-           from unmarked in Unmarked
+           from unmarked in Capture.Marks.Bind(static marks => IO.lift(Fault.Unless(marks.IsEmpty, RhinoReason.Unsupported, nameof(PageMark)))).Bracket()
            from drawn in Drawn(stated, draw)
            select drawn;
 
