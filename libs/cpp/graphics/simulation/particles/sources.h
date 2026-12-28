@@ -52,7 +52,10 @@ typedef struct SUBJECT(motion) simulation_particle_birth {
     float cone PARAMETER(parameter_unit_radian, 0.0F, 3.14159265F, "Angle around the direction they fill evenly, to each side of it. Half a turn for every direction") USUAL(0.0F, 1.0F);
     float temperature PARAMETER(parameter_unit_kelvin, 0.0F, 6000.0F, "Temperature") USUAL(250.0F, 2500.0F);
     float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, INFINITY, "Mass over volume") USUAL(1.0F, 10000.0F);
-    packed_float4 color MEANING("Color it keeps for life, linear and premultiplied, which a look can follow. Following a picture, each takes that of its place. All zeros for the color of its parent");
+    packed_float4 color PARAMETER(parameter_unit_one,
+        0.0F,
+        INFINITY,
+        "Color it keeps for life, linear and premultiplied, which a look can follow. Following a picture, each takes that of its place. All zeros for the color of its parent") USUAL(0.0F, 1.0F);
 } simulation_particle_birth;
 
 typedef struct simulation_source_lattice {
