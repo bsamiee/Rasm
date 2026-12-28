@@ -82,11 +82,12 @@ private func frames(_ rate: Int, to end: Double) -> [Double] { (0...Int((end * D
     }
 
     @Test func aTapeSoughtShowsThePictureItPlaysAndRunsOnlyWhatDecidesIt() async throws {
-        let (tape, preview, sent) = (PlayedVideo(display: imaging_display()), try Film(), Mutex(0))
+        let (tape, preview) = (PlayedVideo(display: imaging_display()), try Film())
+        var sent = 0
         try await preview.play(tape, through: frames(30, to: 4))
         let shown = try await preview.show(tape, at: 4)
-        let sought = try await Film().render(tape, at: 4) { sent.withLock { count in count += 1 } }
-        #expect(sent.withLock(\.self) < 60)
+        let sought = try await Film().render(tape, at: 4) { sent += 1 }
+        #expect(sent < 60)
         expectNoDifference(sought.values, shown.values)
     }
 
