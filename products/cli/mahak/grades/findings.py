@@ -12,10 +12,10 @@ import msgspec
 import numpy
 
 from rasm.mahak.comparisons.comparison import Comparison
-from rasm.mahak.comparisons.pictures import Codes, displayed
 from rasm.mahak.judging.responses import Defect, Difference, Judgment
 from rasm.mahak.judging.sessions import fitted
 from rasm.mahak.rubric.attributes import Attribute, Severity
+from rasm.mahak.subjects.captures import Codes, displayed
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.matching import RUN
 from rasm.mahak.views.shots import CROP

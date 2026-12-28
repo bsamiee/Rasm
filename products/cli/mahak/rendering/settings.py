@@ -13,10 +13,13 @@ from cyclopts import Group, Parameter
 from cyclopts.types import PositiveInt
 from expression import Error, Ok
 
-from rasm.mahak.rendering.shaders import Shaders, shaders
+from rasm.mahak.rendering.drawings import Drawing
+from rasm.mahak.rendering.prints import printed
+from rasm.mahak.rendering.shaders import designed, Shaders, shaders
 from rasm.mahak.rendering.workers import Renderer
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.catalog import Catalog
+from rasm.mahak.subjects.surfaces import Design
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -40,12 +43,12 @@ class Sources:
         return Catalog(cache=cache, library=tuple(folder.expanduser() for folder in self.library), presets=self.source is not None, medium=medium, width=width, rate=rate)
 
     @contextmanager
-    def snapshot(self) -> Generator[Outcome[Shaders | None]]:
-        """Lends the native library as it stands now or as its revision has it, none where nobody names one, or says why it cannot be read."""
+    def snapshot(self) -> Generator[Outcome[Shaders]]:
+        """Lends the native library as it stands now or as its revision has it, or says why there is none."""
         with ExitStack() as scope:
             match self.source:
                 case None:
-                    yield Ok(None)
+                    yield Error(Fault.of(Reason.UNMET, "a design", member="--source, which forms it"))
                 case source:
                     yield _lent(scope, source, self.revision)
 
@@ -67,7 +70,12 @@ class Machines:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _lent(scope: ExitStack, source: Path, revision: str, /) -> Outcome[Shaders | None]:
+def formed(source: Shaders, design: Design, subject: str, /) -> Outcome[Drawing]:
+    """Resolves a design by the native library, a print or stages laid over each other."""
+    return (printed if design.document.printed else designed)(design, source, subject)
+
+
+def _lent(scope: ExitStack, source: Path, revision: str, /) -> Outcome[Shaders]:
     try:
         return Ok(scope.enter_context(shaders(source.expanduser(), revision)))
     except (OSError, subprocess.SubprocessError) as error:

@@ -7,7 +7,7 @@ from itertools import combinations, islice
 import msgspec
 import numpy
 
-from rasm.mahak.comparisons.pictures import Codes
+from rasm.mahak.subjects.captures import Codes
 from rasm.mahak.views.frames import differences, Frame
 from rasm.mahak.views.matching import shared
 from rasm.mahak.views.shots import CROP

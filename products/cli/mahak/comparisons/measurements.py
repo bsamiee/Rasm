@@ -11,8 +11,8 @@ import msgspec
 import numpy
 
 from rasm.mahak.comparisons.comparison import Comparison
-from rasm.mahak.comparisons.pictures import displayed
 from rasm.mahak.rubric.media import Medium
+from rasm.mahak.subjects.captures import displayed
 from rasm.mahak.views.frames import Frame
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.matching import crops, cut_alike

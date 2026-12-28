@@ -13,10 +13,10 @@ import numpy
 
 from rasm.mahak.comparisons.comparison import Comparison
 from rasm.mahak.comparisons.pairs import degraded, Position, Role
-from rasm.mahak.comparisons.pictures import displayed, Request, shown
 from rasm.mahak.judging.responses import Assessment, Defect, Diagnosis, Difference, Judgment, Preference, Rating, Recognition
 from rasm.mahak.rubric.attributes import Attribute, Discrimination, tables
 from rasm.mahak.rubric.media import Medium
+from rasm.mahak.subjects.captures import displayed, write_shown
 from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.matching import RUN, RUNS
 from rasm.mahak.views.shots import CROP, WHOLE
@@ -237,7 +237,7 @@ def drawn(comparison: Comparison, sessions: Iterable[Session[Response]], folder:
     """Writes the pictures of some questions a folder does not hold yet, each cut out of its source at the size a judge sees and each source read once."""
     lacking = {path: (session.pictures[name], name == session.spoiled) for session in sessions for name, path in session.files(folder).items() if not path.is_file()}
     spoiled = (displayed(frame, comparison.source(frame)).map(degraded).bind(partial(write_codes, path)) for path, (frame, ruined) in lacking.items() if ruined)
-    return completed(spoiled).bind(lambda _: shown(Request(frame, comparison.source(frame), path) for path, (frame, ruined) in lacking.items() if not ruined))
+    return completed(spoiled).bind(lambda _: write_shown((frame, comparison.source(frame), path) for path, (frame, ruined) in lacking.items() if not ruined))
 
 
 def fitted(frame: Frame, /) -> Frame:

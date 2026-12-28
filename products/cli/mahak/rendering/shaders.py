@@ -20,7 +20,7 @@ import msgspec
 
 from rasm.mahak.rendering.drawings import Drawing
 from rasm.mahak.rendering.workers import refusal
-from rasm.mahak.subjects.captures import Provenance, Route
+from rasm.mahak.subjects.sources import Provenance, Route
 from rasm.mahak.subjects.surfaces import Design
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import content_hash
@@ -183,7 +183,12 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
 
         def drawing(_: bytes, channels: bytes, /) -> Drawing:
             emulation = {str(EMULATION / file.name): file.read_bytes() for file in sorted((source.folder / EMULATION).iterdir()) if file.suffix in {".sh", ".sed", ".rsp", ".cpp", ".h", ".hpp"}}
-            files = {**emulation, "plate.ii": re.sub(rf"{re.escape(str(source.folder))}/|{re.escape(own.name)}/".encode(), b"", own.joinpath("plate.ii").read_bytes()), "channels.json": channels, "build.sh": (HERE / "draw.sh").read_bytes()}
+            files = {
+                **emulation,
+                "plate.ii": re.sub(rf"{re.escape(str(source.folder))}/|{re.escape(own.name)}/".encode(), b"", own.joinpath("plate.ii").read_bytes()),
+                "channels.json": channels,
+                "build.sh": (HERE / "draw.sh").read_bytes(),
+            }
             name = content_hash(Drawing, files).hex()
             provenance = Provenance(route=Route.CPU, producer="plate.cpp", revision=source.revision or name, specimen=subject, input=msgspec.json.encode(design.document).decode())
             return Drawing(name=name, provenance=provenance, files=files)

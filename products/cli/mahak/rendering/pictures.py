@@ -1,6 +1,6 @@
 """Pictures of a subject at any width, in any light and as a study views it, for whoever is making it."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from functools import partial
 from itertools import batched, chain, product
 from pathlib import Path
@@ -16,12 +16,9 @@ import msgspec
 from rasm.cli.folders import Folders
 from rasm.mahak.rendering import workers
 from rasm.mahak.rendering.drawings import Drawing
-from rasm.mahak.rendering.settings import Machines, Sources
+from rasm.mahak.rendering.settings import formed, Machines, Sources
 from rasm.mahak.rendering.shaders import Shaders
-from rasm.mahak.rendering.surfaces import surfaced
-from rasm.mahak.subjects.captures import Evidence
-from rasm.mahak.subjects.catalog import Subject
-from rasm.mahak.subjects.surfaces import Design
+from rasm.mahak.subjects.sources import Evidence, Subject
 from rasm.mahak.tasks import gathered
 from rasm.mahak.views.frames import Frame, requested, Side
 from rasm.mahak.views.lights import Light
@@ -59,11 +56,15 @@ class Picture(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 
 
 class Sheet(msgspec.Struct, frozen=True, kw_only=True):
-    """A subject ready to draw, with the revision of the shader source that forms it, empty for maps."""
+    """A subject ready to draw, or one sheet of a print."""
 
     subject: str
-    revision: str
     drawing: Drawing
+
+    @property
+    def revision(self) -> str:
+        """The one of the shader source that forms it, empty for maps."""
+        return self.drawing.provenance.revision if self.drawing.files else ""
 
     def file(self, frame: Frame, seed: int, /) -> str:
         """Names a picture by its subject, view or width, light, place and revision, and by a few digits of all its pixels follow from, which tell apart two designs of one name."""
@@ -168,7 +169,8 @@ async def draw(
 
     def ready() -> tuple[Outcome[Sheet], ...]:
         with looked.snapshot() as library:
-            return tuple(named.bind(partial(prepared, library)) for named in chain.from_iterable(map(catalog.subjects, subjects)))
+            read = tuple(named.bind(partial(prepared, library)) for named in chain.from_iterable(map(catalog.subjects, subjects)))
+        return tuple(sheet for outcome in read for sheet in (tuple(map(Ok, outcome.ok)) if isinstance(outcome, Ok) else (outcome,)))
 
     match await drawing.opened(folders.cache):
         case Error(faults):
@@ -207,11 +209,14 @@ def framed(across: float, light: Light, /, *, pixels: int, thickness: float | No
     )
 
 
-def prepared(source: Outcome[Shaders | None], subject: Subject, /) -> Outcome[Sheet]:
-    """Forms a design from the shader source, or measures the maps of a set."""
+def prepared(library: Outcome[Shaders], subject: Subject, /) -> Outcome[tuple[Sheet, ...]]:
+    """Forms the surfaces of a subject, one for each sheet of a print, or refuses pictures, which need no drawing."""
 
-    def sheet(library: Shaders | None, /) -> Outcome[Sheet]:
-        revision = library.revision if library is not None and isinstance(subject.source, Design) else ""
-        return surfaced(subject, library).map(lambda drawing: Sheet(subject=subject.name, revision=revision, drawing=drawing))
+    def sheets(held: Evidence | Mapping[str, Drawing], /) -> Outcome[tuple[Sheet, ...]]:
+        match held:
+            case Evidence():
+                return Error(Fault.of(Reason.OUTSIDE, "draw", subject.word, member="a design or a map set"))
+            case pieces:
+                return Ok(tuple(Sheet(subject="-".join(filter(None, (subject.name, piece))), drawing=drawing) for piece, drawing in pieces.items()))
 
-    return (source if isinstance(subject.source, Design) else Ok(None)).bind(sheet)
+    return subject.source.shown(subject.name, library.map(lambda source: partial(formed, source))).bind(sheets)

@@ -19,7 +19,7 @@ from rasm.mahak.grades.record import Grade, scales
 from rasm.mahak.judging.responses import Judgment, Rating
 from rasm.mahak.judging.sessions import rubric
 from rasm.mahak.rubric.attributes import Attribute, CONTESTS, Discrimination, FEWEST, FLOOR, HALVES, overall, PASS, UNNAMED
-from rasm.mahak.subjects.captures import Provenance
+from rasm.mahak.subjects.sources import Provenance
 from rasm.mahak.views.frames import Side
 from rasm.mahak.views.matching import worded
 

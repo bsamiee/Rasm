@@ -34,7 +34,8 @@ from rasm.mahak.rendering.settings import DRAWING, Machines, Sources
 from rasm.mahak.rendering.workers import Renderer
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.catalog import LIST, owned, spelled, Subject
+from rasm.mahak.subjects.catalog import LIST, owned, spelled
+from rasm.mahak.subjects.sources import Subject
 from rasm.mahak.tasks import finished, gathered
 from rasm.mahak.views.frames import Side
 from rasm.mahak.views.lights import Light
@@ -215,7 +216,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
     def planned(self, shown: Comparison, row: Prepared | None = None, /) -> Plan:
         """Says what is known of a comparison, what is left to draw of its sides and what is left to ask."""
         left, independent = {judge.name: workload((shown,), judge) for judge in self.judges}, len({judge.model.casefold() for judge in self.judges})
-        sides = () if row is None else tuple("" if side is None else side.source.description for side in (row.candidate, row.reference))
+        sides = () if row is None else tuple("" if side is None else side.source.described(side.medium) for side in (row.candidate, row.reference))
         candidate, reference = sides or ("as this study showed it, its pictures not being on this machine", "")
         return Plan(
             subject=shown.subject,
