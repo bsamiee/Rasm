@@ -555,7 +555,7 @@ public sealed record MaterialListing {
            let at = parameter switch {
                { Count.IsSome: true, Stride: var stride } => size <= stride ? Some(inside / stride) : None,
                MaterialParameter.Valued { Lanes: > 1 } valued when size <= valued.Scalar.Size => inside / valued.Scalar.Size,
-               _ => Option<int>.None,
+               MaterialParameter.Valued or MaterialParameter.Part or MaterialParameter.Rows or MaterialParameter.Picture or MaterialParameter.Guide or MaterialParameter.Response => Option<int>.None,
            }
            let left = inside - at.Filter(_ => parameter.Count.IsSome).IfNone(0) * parameter.Stride
            let member = Member(record, within, parameter, at)

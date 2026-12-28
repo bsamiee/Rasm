@@ -329,7 +329,7 @@ public sealed unsafe class MaterialStep {
         => Start(record, place).Bind(start => (place.Parameter, place.Entry) switch {
             (MaterialParameter.Rows, { IsSome: true }) => Row(start, place),
             (MaterialParameter.Rows, _) => None,
-            _ => Some(start + place.Offset),
+            (MaterialParameter.Valued or MaterialParameter.Part or MaterialParameter.Picture or MaterialParameter.Guide or MaterialParameter.Response, _) => Some(start + place.Offset),
         });
 
     [Description("Start of the record or list entry the offset of a place is counted from")]
@@ -342,7 +342,7 @@ public sealed unsafe class MaterialStep {
         field_knot_rows rows = *(field_knot_rows*)(start + list.Offset);
         int entry = list.Entry.IfNone(0);
         nint first = (nint)rows.first;
-        return Listing.Inside(list.Parameter).Filter(_ => entry < rows.count).Map(row => first + entry * row.Size);
+        return Listing.Inside(list.Parameter).Filter(_ => entry < rows.count).Map(row => first + (nint)entry * row.Size);
     }
 
     private Option<int> Entered(nint record, MaterialPlace list)
@@ -352,7 +352,7 @@ public sealed unsafe class MaterialStep {
                 (new ReadOnlySpan<byte>((void*)(start + list.Offset), most.IfNone(0) * stride).LastIndexOfAnyExcept((byte)0) + stride) / stride,
                 Entries.Choose(entry => entry.Place.StartsWith($"{list.Path}[", StringComparison.Ordinal) ? parseInt(entry.Place[(list.Path.Length + 1)..].Split(']')[0]) : None)
                     .Map(static entry => entry + 1).Max(0)),
-            _ => 0,
+            (MaterialParameter.Valued or MaterialParameter.Part or MaterialParameter.Picture or MaterialParameter.Guide or MaterialParameter.Response, _) => 0,
         });
 
     private Option<Seq<double>> Read(nint record, MaterialPlace place)
