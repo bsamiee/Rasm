@@ -6,7 +6,6 @@ from types import MappingProxyType
 from typing import Final
 
 import bpy
-from expression import NOTHING, option
 from MaterialX.PyMaterialXCore import Node, NodeDef, PortElement
 import msgspec
 from msgspec import Struct
@@ -117,7 +116,7 @@ def recorded(expr: Expr, held: Callable[[Expr], Term], inputs: Mapping[str, Inpu
             case _:
                 return term
 
-    content = expr.content.to_optional()
+    content = expr.content
     return Record(
         node=rna_definition(expr.kind).identifier,
         socket=expr.socket,
@@ -147,7 +146,7 @@ def restored(record: Record, linked: Callable[[str], Input], inputs: Mapping[str
         kind=kind,
         members=record.members,
         inputs=tuple((int(name) if name.isdigit() else name, term) for name, term in given.items() if term is not None),
-        content=option.of_optional(None if record.content is None else msgspec.convert(record.content, CONTENTS[kind], strict=False)),
+        content=None if record.content is None else msgspec.convert(record.content, CONTENTS[kind], strict=False),
         socket=record.socket,
         socket_type=next(shape for shape, name in reversed(SOCKET_KINDS.items()) if name == record.shape),
     )
@@ -211,7 +210,7 @@ def live_tree(tree: bpy.types.ShaderNodeTree, target: str, /) -> LiveTree:
     @cache
     def placed(node: bpy.types.Node, groups: tuple[bpy.types.Node, ...], /) -> Expr:
         state = SocketOccurrence(node.outputs[0], groups)
-        content = CONTENTS[type(node)].read(node).to_option() if type(node) in CONTENTS else NOTHING
+        content = CONTENTS[type(node)].read(node).to_optional() if type(node) in CONTENTS else None
         made = Expr(
             kind=type(node),
             members=node_settings(node) | ({OUTPUT_VALUE: plain_value(node.outputs[0].default_value)} if isinstance(node, bpy.types.ShaderNodeValue | bpy.types.ShaderNodeRGB) else {}),
