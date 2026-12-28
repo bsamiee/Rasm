@@ -78,7 +78,7 @@ public sealed unsafe class SimulationWorld : IDisposable {
             static (foams, stated, error) => NativeMethods.simulation_foams_edit((simulation_foams*)foams, (simulation_foam_scene*)stated, error),
             static foams => NativeMethods.simulation_foams_destroy((simulation_foams*)foams));
 
-    [Description("Sparks, dust, embers, confetti or a flock, at most so many at once, in a box of their own")]
+    [Description("Sparks, dust, embers, confetti or a flock, at most so many at once, in a box of their own. Those that end stay for that one step, so leave room for the births of a step beside the living")]
     public IO<Solver<ParticleDesign>> Particles(SimulationDomain box, uint capacity, ParticleDesign design) => Particles(box, capacity, design, None);
 
     [Description("Particles carried by the air of a fluid of this world, whose bodies stop them and whose box they take")]
@@ -180,7 +180,7 @@ internal sealed record BoundScene(Func<nint, PinnedMemory, nint> Stated) {
 
 // --- [FRAMES]
 
-[Description("Living particles of one frame, with the time they stand at")]
+[Description("Particles of one frame, the living and those that ended in its last step, with the time they stand at")]
 internal sealed record LivingParticles(KernelRows Particles, KernelRows Homes, KernelRows Order, KernelRows Store, KernelRows Count, double Time);
 
 [Description("Every solver at one time. What it gives stays whole for as long as it is held, so dispose it once the GPU has drawn what reads it")]
@@ -232,8 +232,9 @@ public sealed unsafe class SimulationFrame : IDisposable {
 
     // --- [PARTICLES]
 
-    [Description("Living particles for a kernel of the caller's own. Particles holds a simulation_particle at each place the order lists, and homes a simulation_particle_home with its color and where it was born. "
-        + "The order lists the living, those born first before those born later, and the count says how many they are, both in uints")]
+    [Description("Particles for a kernel of the caller's own. Particles holds a simulation_particle at each place the order lists, and homes a simulation_particle_home with its color and where it was born. "
+        + "The order lists the living and those that ended in the last step, those born first before those born later, and the count says how many they are, both in uints. "
+        + "A picture shows the ended for the part of its exposure they lived. A kernel that wants the living alone leaves out each whose age is not below its life")]
     public IO<(KernelRows Particles, KernelRows Homes, KernelRows Order, KernelRows Count)> Particles(Solver<ParticleDesign> particles)
         => Living(particles).Map(static held => (held.Particles, held.Homes, held.Order, held.Count));
 
