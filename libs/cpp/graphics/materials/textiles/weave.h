@@ -417,7 +417,7 @@ template <bool Embedded>
         const float width = metal::max(metal::length(footprint[0]), metal::length(footprint[1]));
         const auto traced = drawn ? figured(place, width) : Dual_vector<2, 2>{{{1.0F, 0.0F}}};
         const auto inside = [&](const float2 at) { return traced[0].value + metal::dot(traced[0].slope, at - place) < 0.0F; };
-        const auto beside = [&](const uint side) {
+        const auto beside = [&](const uint side) __attribute__((always_inline)) {
             const float number = wound(side, place[side], false).number;
             return collected<window>([&](const uint index) { return feed(side, number + float(index) - float(middle)); });
         };
@@ -624,7 +624,7 @@ template <bool Embedded>
     // --- [DISTANCE]
 
     const auto near = [&](const float2 straight, const metal::float2x2 footprint) __attribute__((always_inline)) { return tapped(straight, footprint, false); };
-    const auto far = [&](const float) {
+    const auto far = [&](const float) __attribute__((always_inline)) {
         const auto repeated = [&](const uint side) {
             constexpr float fewest = 8.0F;
             const uint drafted = drawn ? yarn_repeat(ground.repeat()[side], pattern.repeat()[side]) : ground.repeat()[side];
@@ -671,7 +671,7 @@ template <bool Embedded>
         };
         return told_apart > 0.0F ? found() : 1.0F;
     };
-    return hairs.brushed<material_strand_visits / (Embedded ? 2U : 1U)>(drawn_out.x + drawn_out.y > 0.0F ? teaseled() : cloth, opacity, rooted, share);
+    return hairs.brushed<material_strand_visits / (Embedded ? 2U : 1U)>(drawn_out.x + drawn_out.y > 0.0F ? by_reference(teaseled) : cloth, opacity, rooted, share);
 }
 
 [[gnu::always_inline]] inline auto material_weave::operator()(const Surface_state held) const -> Surface_state { return woven<false>(held).state; }
