@@ -23,6 +23,7 @@ namespace graphics::imaging {
 
 namespace {
 
+using scheduling::each_row;
 using scheduling::Field_chain;
 using scheduling::Handle;
 using scheduling::listed;
@@ -94,13 +95,10 @@ auto handles_of(std::span<const Layer_parameters> layers, std::span<const Resour
 auto carried(std::span<const Layer_parameters> layers, std::uint64_t pictures, const Chains& chains) -> std::expected<void, scheduling_refusal> {
     constexpr auto roles = 64U;
     const auto followed = std::ranges::fold_left(chains.chains | std::views::transform(&Field_chain::pictures), 0U, std::plus{});
-    const auto rows = std::ranges::fold_left(std::views::indices(layers.size()), std::expected<void, scheduling_refusal>{}, [&](const auto& held, std::size_t at) {
-        const auto row = static_cast<std::uint32_t>(at) + 1U;
-        return held.and_then([&] { return within("layers.picture", layers[at].picture.handle, 1.0, pictures, row); }).and_then([&] {
-            return within("layers.fields", layers[at].fields, 0.0, chains.chains.size(), row);
-        });
-    });
-    return rows.and_then([&] { return within("layers", pictures + followed, 0.0, roles - imaging_layers_role_laid); });
+    const auto drawable = [&](const Layer_parameters& layer, std::uint32_t row) {
+        return within("layers.picture", layer.picture.handle, 1.0, pictures, row).and_then([&] { return within("layers.fields", layer.fields, 0.0, chains.chains.size(), row); });
+    };
+    return each_row(layers, drawable).and_then([&] { return within("layers", pictures + followed, 0.0, roles - imaging_layers_role_laid); });
 }
 
 // --- [PLANS]
