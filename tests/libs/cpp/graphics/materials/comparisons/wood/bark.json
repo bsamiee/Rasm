@@ -13,16 +13,44 @@
         "reference": "King Palm Bark 1_Textures",
         "width": 1.2,
         "formed": [
-            { "stage": "material_bark", "base": "palm", "faces": [{ "base": "palm", "skin": { "relief": 0.00046 } }], "rings": { "rise": -0.00086 } },
+            {
+                "stage": "material_bark",
+                "base": "palm",
+                "faces": [{ "base": "palm", "skin": { "relief": 0.00017, "body": { "color": [0.134, 0.088, 0.063] }, "mottle": 0.43, "patch": 0.18 } }],
+                "rings": { "rise": -0.00246, "rhythm": { "thickness": 0.16, "variation": 0.23, "correlation": 0.43, "pinching": 0.075, "extent": 2.5, "doublings": 2 }, "width": 0.0065, "torn": 0.58 }
+            },
+            {
+                "stage": "material_growth",
+                "base": "moss",
+                "years": { "age": 22 },
+                "cover": {
+                    "thickness": 0.00081,
+                    "fronts": { "preference": { "least": 0, "soil": 0.1, "moisture": 0.6, "pit": 1.4 }, "sites": { "delay": 14, "speed": 0.0029, "sizes": { "least": 0.001, "most": 0.157, "exponent": 1.13, "reach": 0.46, "contrast": 1, "bare": 0.18 } }, "seed": 81 },
+                    "matter": { "fresh": { "color": [0.105, 0.089, 0.021] }, "aged": { "color": [0.048, 0.045, 0.018] } }
+                }
+            },
             {
                 "stage": "material_growth",
                 "base": "lichen",
-                "years": { "age": 24 },
+                "years": { "age": 20 },
                 "cover": {
-                    "fronts": { "sites": { "delay": 8, "speed": 0.0023, "raggedness": 0.54, "sizes": { "least": 0.0007187, "most": 0.092, "exponent": 1.36, "reach": 0.276, "contrast": 0.72, "bare": 0.2 } } },
-                    "matter": { "fresh": { "color": [0.274, 0.256, 0.201] }, "aged": { "color": [0.23, 0.217, 0.17] } },
-                    "thickness": 0.0018
+                    "fronts": { "sites": { "delay": 37, "speed": 0.0017, "speed_spread": 1.2, "raggedness": 0.23, "sizes": { "least": 0.0006, "most": 0.12, "exponent": 0.93, "reach": 0.44, "contrast": 0.42, "bare": 0.1 } }, "seed": 32 },
+                    "matter": { "fresh": { "color": [0.319, 0.293, 0.261] }, "aged": { "color": [0.37, 0.34, 0.31] }, "dried": { "color": [0.3, 0.276, 0.24] } },
+                    "thickness": 0.00052,
+                    "crust": { "relief": 0.13, "crumble": 0.1 }
                 }
+            },
+            {
+                "stage": "material_growth",
+                "base": "lichen",
+                "years": { "age": 20 },
+                "cover": {
+                    "fronts": { "sites": { "delay": 39, "speed": 0.0017, "speed_spread": 1.2, "raggedness": 0.23, "sizes": { "least": 0.0006, "most": 0.12, "exponent": 0.93, "reach": 0.48, "contrast": 0.42, "bare": 0.1 } }, "seed": 128 },
+                    "matter": { "fresh": { "color": [0.262, 0.156, 0.071] }, "aged": { "color": [0.214, 0.139, 0.062] }, "dried": { "color": [0.19, 0.117, 0.04] } },
+                    "thickness": 0.00052,
+                    "crust": { "relief": 0.13, "crumble": 0.1 }
+                },
+                "name": "ochre"
             }
         ]
     },
