@@ -121,7 +121,8 @@ public struct RasterSnapshot: Equatable, Sendable {
         try RenderingError.require(pixelFormat == topLeftAligned.pixelFormat, .pixelFormat(pixelFormat))
         try RenderingError.require(colorSpace == topLeftAligned.colorSpace, .parameters)
         let (width, height) = (max(pixelWidth, topLeftAligned.pixelWidth), max(pixelHeight, topLeftAligned.pixelHeight))
-        let isHeld = width == pixelWidth && height == pixelHeight && topLeftAligned.tiles.allSatisfy { coordinate, tile in tiles[coordinate] == tile }
+        let holdsTiles = topLeftAligned.tiles.allSatisfy { coordinate, tile in tiles[coordinate] == tile }
+        let isHeld = holdsTiles && width == pixelWidth && height == pixelHeight
         return isHeld ? self : holding(tiles.merging(topLeftAligned.tiles) { _, incoming in incoming }, width: width, height: height)
     }
 
@@ -153,8 +154,9 @@ public struct RasterSnapshot: Equatable, Sendable {
         let side = Self.tileDimension
         let (left, top) = (corner.left + coordinate.left, corner.top + coordinate.top)
         let (right, bottom) = (min(left + side, corner.left + size.width), min(top + side, corner.top + size.height))
-        let (rows, columns): (ClosedRange<Int>, ClosedRange<Int>) = ((top / side)...((bottom - 1) / side), (left / side)...((right - 1) / side))
-        let sources = product(rows, columns).compactMap { row, column in
+        let (firstRow, lastRow) = (top / side, (bottom - 1) / side)
+        let (firstColumn, lastColumn) = (left / side, (right - 1) / side)
+        let sources = product(firstRow...lastRow, firstColumn...lastColumn).compactMap { row, column in
             tiles[TileCoordinate(x: Int32(column), y: Int32(row), level: coordinate.level)].map { tile in (left: column * side, top: row * side, tile: tile) }
         }
         var texels = Data(count: side * side * bytesPerPixel)
