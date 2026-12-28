@@ -1,0 +1,106 @@
+#import <Metal/Metal.h>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <ranges>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include "graphics/imaging/print/proof.h"
+#include "metal/image.hpp"
+#include "metal/operation.hpp"
+#include "testing/tolerance.hpp"
+
+namespace imaging {
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+namespace {
+
+constexpr std::uint32_t side = 8U;
+
+struct Single_plate {
+    Print_process process;
+    Print_plate plate;
+};
+
+auto faultless(std::span<const Print_plate> plates) -> std::vector<Print_plate> {
+    return plates | std::views::transform([](Print_plate plate) static {
+        plate.press = {.film = plate.press.film, .roughness = plate.press.roughness};
+        return plate;
+    }) | std::ranges::to<std::vector>();
+}
+
+auto proof_of(std::span<const Print_plate> plates) -> Print_proof {
+    return {
+        .process =
+            {.texel_size = 1.0e-3F,
+                .size = {side * 1.0e-3F, side * 1.0e-3F},
+                .separation = {.ink_limit = 4.0F, .absolute = 1.0F, .economy = 1.0e-5F},
+                .stock =
+                    {.reflectance = reflectance_coated_paper, .scattering = 4.0e-5F, .tooth_size = 6.0e-5F, .fiber_aspect = 3.0F, .formation_size = 3.0e-3F, .roughness = 0.35F, .relaxation = 0.02F}},
+        .plates = plates.data(),
+        .plate_count = plates.size(),
+        .columns = side,
+        .rows = side,
+        .rounds = 1U,
+        .sheet = {.size = {side * 1.0e-3F, side * 1.0e-3F}, .age = {.color = {1.0F, 1.0F, 1.0F}, .edge_reach = 0.01F, .tide_width = 5.0e-4F}, .light = {.toward = {0.0F, 0.0F, 1.0F}, .ambient = 1.0F}}
+    };
+}
+
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE("A faultless press prints the color it is given", "[gpu][print]") {
+    @autoreleasepool {
+        const auto color = GENERATE(std::array{0.45F, 0.45F, 0.45F, 1.0F}, std::array{0.6F, 0.3F, 0.2F, 1.0F}, std::array{0.25F, 0.4F, 0.55F, 1.0F});
+        CAPTURE(color);
+        const auto plates = faultless(print_plates_offset);
+        const auto proof = proof_of(plates);
+        const test::metal::Operation_stage stage{side, side};
+        const auto picture = stage.plane([&](std::uint32_t, std::uint32_t) { return color; });
+        const auto printed = stage.picture(imaging_print_plan, proof, print_role_sheet, {{.role = print_role_picture, .texture = picture}});
+        CHECK_THAT(printed[(std::size_t{side} * (side / 2U)) + (side / 2U)], Catch::Matchers::RangeEquals(color, test::Tolerance{0.02}));
+    }
+}
+
+TEST_CASE("A covering ink hides the plates printed before it and none printed after", "[gpu][print]") {
+    @autoreleasepool {
+        const Print_plate white{.ink = ink_opaque_white, .press = {.film = 2.0e-5F}};
+        const Print_plate black{.ink = ink_carbon_black, .press = {.film = 2.0e-5F}};
+        const auto both_printed = [](const Print_plate& first, const Print_plate& last) {
+            const std::array plates{first, last};
+            const auto proof = proof_of(plates);
+            return test::metal::Operation_stage{2U, 2U}.picture(imaging_print_plan, proof, print_role_chart).back()[1];
+        };
+        CHECK(both_printed(black, white) > 5.0F * both_printed(white, black));
+    }
+}
+
+TEST_CASE("A plate image holds the first dot of a row in the highest bit", "[gpu][print]") {
+    with_image(1U, 1U, [](const Image& image) static {
+        constexpr float pitch = 1.0e-3F;
+        constexpr std::array<float, 8> tones{1.0F, 1.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F};
+        const auto texels = tones | std::views::transform([](float tone) static { return std::array{tone, 0.0F, 0.0F, 0.0F}; }) | std::ranges::to<std::vector>();
+        const auto separations = checked(image.gpu.texture(MTLSizeMake(8U, 1U, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{texels}), {.slices = 1U}));
+        const auto exposed = checked(image.gpu.texture(MTLSizeMake(1U, 1U, 1U), MTLPixelFormatR8Unorm, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, {}, {.slices = 1U}));
+        const Single_plate job{.process = {.count = 1U, .texel_size = pitch, .size = {8.0F * pitch, pitch}}, .plate = {}};
+        const Plate_setter setter{.resolution = 0.0254F / pitch, .trim = {8.0F * pitch, pitch}};
+        const std::array<Step, 1> steps{test::metal::Dispatch{
+            .entry = "imaging_plate_bits",
+            .grid = image.extent,
+            .buffers = {{.index = 0U, .buffer = image.uniform(job)}, {.index = 2U, .buffer = image.uniform(setter)}},
+            .textures = {{.index = 0U, .texture = exposed}, {.index = 1U, .texture = separations}, {.index = 2U, .texture = image.solid({})}}
+        }};
+        const auto row = checked(image.gpu.run(steps).and_then([&](const test::metal::Commit_timing&) { return image.gpu.read_texture<std::byte>(exposed, 0U); }));
+        CHECK(row.front() == std::byte{0b1110'0001});
+    });
+}
+
+}
