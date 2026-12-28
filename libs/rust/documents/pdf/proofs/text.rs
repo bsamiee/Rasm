@@ -41,7 +41,22 @@ enum Key<'text> {
 }
 
 pub fn differences<'text>([before, after]: [&'text [Text]; 2], options: Options) -> impl Iterator<Item = Change<'text>> {
-    let [(old, old_keys), (new, new_keys)] = [before, after].map(|pages| tokens(pages, options).unzip::<_, _, Vec<_>, Vec<_>>());
+    selected([before, after], options, |_, _| true)
+}
+
+pub(super) fn selected<'text, F>(
+    [before, after]: [&'text [Text]; 2],
+    options: Options,
+    includes: F,
+) -> impl Iterator<Item = Change<'text>>
+where F: Fn(usize, &Passage<'text>) -> bool {
+    let selections = [before, after];
+    let [(old, old_keys), (new, new_keys)] = [0_usize, 1].map(|side| {
+        tokens(selections[side], options).enumerate()
+            .filter(|(_, (passage, _))| includes(side, passage))
+            .map(|(index, (passage, key))| ((index, passage), key))
+            .unzip::<_, _, Vec<_>, Vec<_>>()
+    });
     capture_diff_slices(options.algorithm, &old_keys, &new_keys).into_iter().filter_map(move |operation| match operation.as_tag_tuple() {
         (DiffTag::Equal, ..) => None,
         (tag, removed, added) => Some(Change { tag, before: located(before, &old, removed), after: located(after, &new, added) }),
@@ -65,10 +80,10 @@ fn tokens(pages: &[Text], options: Options) -> impl Iterator<Item = (Passage<'_>
     })
 }
 
-fn located<'text>(pages: &'text [Text], positions: &[Passage<'text>], range: Range<usize>) -> Vec<Passage<'text>> {
+fn located<'text>(pages: &'text [Text], positions: &[(usize, Passage<'text>)], range: Range<usize>) -> Vec<Passage<'text>> {
     match &positions[range.clone()] {
         [] => match (positions.get(range.start), pages.last()) {
-            (Some(next), _) => vec![Passage { page: next.page, bytes: next.bytes.start..next.bytes.start }],
+            (Some((_, next)), _) => vec![Passage { page: next.page, bytes: next.bytes.start..next.bytes.start }],
             (None, Some(page)) => {
                 let end = page.as_ref().len();
                 vec![Passage { page, bytes: end..end }]
@@ -77,11 +92,13 @@ fn located<'text>(pages: &'text [Text], positions: &[Passage<'text>], range: Ran
         },
         selected => selected
             .iter()
-            .chunk_by(|passage| ptr::from_ref(passage.page))
+            .enumerate()
+            .chunk_by(|(offset, (position, passage))| (ptr::from_ref(passage.page), *position - *offset))
             .into_iter()
             .filter_map(|(_, mut group)| {
-                let first = group.next()?;
-                Some(Passage { page: first.page, bytes: first.bytes.start..group.last().unwrap_or(first).bytes.end })
+                let (_, (_, first)) = group.next()?;
+                let end = group.last().map_or(first.bytes.end, |(_, (_, last))| last.bytes.end);
+                Some(Passage { page: first.page, bytes: first.bytes.start..end })
             })
             .collect(),
     }

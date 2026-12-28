@@ -22,12 +22,16 @@ use crate::{Document, PdfError};
 mod appearance;
 mod comparison;
 pub mod overlay;
+pub mod review;
 mod svg;
 pub mod text;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const MAX_TILE: NonZero<u16> = NonZero::new(u16::MAX - (Tile::WIDTH.max(Tile::HEIGHT) - 1)).unwrap();
+const MAX_TILE: NonZero<u16> = {
+    let alignment = match Tile::WIDTH > Tile::HEIGHT { true => Tile::WIDTH, false => Tile::HEIGHT };
+    NonZero::new(u16::MAX - (alignment - 1)).unwrap()
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -131,25 +135,25 @@ impl<'document> Renderer<'document> {
         let edge = f64::from(tile);
         let Size { width, height } = (page_size * self.density).ceil();
         let axis = move |start: f64, extent: u32| {
-            let first = (start / edge).to_int_saturating::<u32>();
-            let after = (extent != 0).then(|| ((start + f64::from(extent)) / edge).ceil().to_int_saturating::<u32>()).unwrap_or(first);
-            first..after
+            let first = (start / edge).floor();
+            let count = (extent != 0).then(|| (((start + f64::from(extent)) / edge).ceil() - first).to_int_saturating::<u32>()).unwrap_or_default();
+            (first * edge, 0..count)
         };
-        let x = axis(origin.x, columns);
-        let y = axis(origin.y, rows);
-        let first = x.start;
+        let (left, x) = axis(origin.x, columns);
+        let (top, y) = axis(origin.y, rows);
         let after = x.end;
         let band = match tile.is_multiple_of(Tile::WIDTH) && tile <= MAX_TILE.get() / 2 { true => 2, false => 1 };
         let placement = placement.then_scale(self.density);
         self.painter.prepared = None;
         Ok(y.flat_map(move |row| x.clone().map(move |column| (column, row))).map(move |(column, row)| {
-            let origin = Point::new(f64::from(column) * edge, f64::from(row) * edge);
+            let origin = Point::new(left + f64::from(column) * edge, top + f64::from(row) * edge);
             let extent = [width - origin.x, height - origin.y].map(|remaining| remaining.min(edge).to_int_saturating::<u16>());
             let [columns, rows] = extent.map(u32::from);
-            let start = (column / band * band).max(first);
-            let end = (column / band * band).saturating_add(band).min(after);
+            let start = column / band * band;
+            let end = start.saturating_add(band).min(after);
             let scene_width = f64::from(end - start) * edge;
-            let start = f64::from(start) * edge;
+            let skip = f64::from(column - start) * edge;
+            let start = left + f64::from(start) * edge;
             let scene = Scene {
                 page,
                 placement: placement.then_translate(-Vec2::new(start, origin.y)),
@@ -157,7 +161,8 @@ impl<'document> Renderer<'document> {
             };
             let mut image = RgbaImage::default();
             size_image(&mut image, [columns, rows])?;
-            self.painter.draw(scene, ((start - origin.x).to_int_saturating::<i32>(), 0), extent, image.as_mut())?;
+            image.set_color_space(self.painter.appearance.encoding)?;
+            self.painter.draw(scene, (-skip.to_int_saturating::<i32>(), 0), extent, &mut image)?;
             Ok(Rasterized { image, pixels_to_page: Window { origin, extent: [columns, rows] }.pixels_to_page(self.density) })
         }))
     }
@@ -181,6 +186,7 @@ impl<'document> Renderer<'document> {
     fn paint(&mut self, page: &'document Page<'document>, placement: Affine, window: Window, density: f64, image: &mut RgbaImage) -> Result<Affine, PdfError> {
         let [columns, rows] = window.extent;
         size_image(image, window.extent)?;
+        image.set_color_space(self.painter.appearance.encoding)?;
         let placement = placement.then_scale(density).then_translate(-window.origin.to_vec2());
         let painter = &mut self.painter;
         painter.prepared = None;
@@ -279,10 +285,10 @@ fn samples([width, height]: [u32; 2]) -> Result<usize, PdfError> {
 fn raster_error([width, height]: [u32; 2]) -> PdfError { PdfError::Raster { width: width.into(), height: height.into() } }
 
 fn size_image(image: &mut RgbaImage, extent @ [width, height]: [u32; 2]) -> Result<(), PdfError> {
+    let length = samples(extent)?;
     match image.dimensions() {
-        current if current == (width, height) && image.as_raw().len() == samples(extent)? => Ok(()),
+        current if current == (width, height) && image.as_raw().len() == length => Ok(()),
         (old_width, old_height) => {
-            let length = samples(extent)?;
             let mut pixels = mem::take(image).into_raw();
             let resized = resize(&mut pixels, length);
             let [width, height] = resized.as_ref().map_or([old_width, old_height], |()| extent);

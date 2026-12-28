@@ -8,7 +8,9 @@ use nonempty_collections::NEVec;
 
 use super::{Intent, Sheet};
 use crate::conformance::{OutputIntent, output_intents};
-use crate::objects::{entry, import, page_id, resolved, stream_content};
+use crate::objects::graph::import;
+use crate::objects::streams;
+use crate::objects::{entry, page_id, resolved};
 use crate::{Document, PdfError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -35,7 +37,7 @@ impl Intents {
                 let source = Source::Declared(ptr::from_ref(intents));
                 self.cached.get(&source).copied().map_or_else(
                     || self.intern(output, source, identity(structure, intents)?, |output| {
-                        Ok(import(output, structure, intents.iter().cloned())?.0)
+                        Ok(import(output, structure, intents.iter().cloned(), |_, object| Ok(object.is_some()))?.0)
                     }),
                     Ok,
                 ).map(Some)
@@ -126,7 +128,7 @@ fn condition(structure: &lopdf::Document, dictionary: &Dictionary) -> Result<Dic
         canonical.map(|value| (key.clone(), value))
     }).filter_ok(|(_, value)| !value.is_null()).collect::<Result<Dictionary, _>>()?;
     embedded.map(|profile| {
-        let bytes = stream_content(profile.as_stream()?)?;
+        let bytes = streams::content(structure, profile.as_stream()?)?;
         identity.set(DEST_OUTPUT_PROFILE, Object::string_literal(bytes.into_owned()));
         Ok::<_, lopdf::Error>(())
     }).transpose()?;
@@ -145,7 +147,7 @@ fn normalized(structure: &lopdf::Document, value: &Object, ancestors: &mut HashS
     let result = match value {
         Object::Array(items) => items.iter().map(|item| normalized(structure, item, ancestors)).collect::<Result<Vec<_>, _>>().map(Object::Array),
         Object::Dictionary(dictionary) => fields(dictionary, false).map(Object::Dictionary),
-        Object::Stream(stream) => fields(&stream.dict, true).and_then(|dict| stream_content(stream).map(|bytes| Object::Stream(Stream::new(dict, bytes.into_owned())))),
+        Object::Stream(stream) => fields(&stream.dict, true).and_then(|dict| streams::content(structure, stream).map(|bytes| Object::Stream(Stream::new(dict, bytes.into_owned())))),
         object => Ok(object.clone()),
     };
     id.into_iter().for_each(|id| {

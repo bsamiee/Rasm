@@ -283,7 +283,8 @@ fn selective_annotations_bake_the_transformed_appearance_and_keep_other_annotati
     artwork.bbox(pdf_writer::Rect::new(0.0, 0.0, 40.0, 10.0)).matrix([0.0, 1.0, -1.0, 0.0, 10.0, 0.0]);
     artwork.finish();
     let mut mark = pdf.annotation(stamp);
-    mark.page(page).subtype(AnnotationType::Stamp).rect(pdf_writer::Rect::new(8.0, 20.0, 48.0, 80.0)).contents(TextStr("Approval mark"));
+    mark.pair(Name(b"Subtype"), Name(b"Stamp"));
+    mark.page(page).rect(pdf_writer::Rect::new(8.0, 20.0, 48.0, 80.0)).contents(TextStr("Approval mark"));
     mark.appearance().normal().stream(appearance);
     mark.finish();
     let mut comment = pdf.annotation(note);

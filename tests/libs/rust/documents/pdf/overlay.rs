@@ -8,6 +8,7 @@ use pdf_writer::{Pdf, Ref};
 use rasm_drawing::Visibility;
 use rasm_drawing::pages::Layer;
 use rasm_pdf::authoring::author;
+use rasm_pdf::extraction::resources::inventory;
 use rasm_pdf::layers::{Event, Group, Session, groups};
 use rasm_pdf::proofs::Renderer;
 use rasm_pdf::proofs::overlay::{Overlay, Registration, align_points, align_regions, overlay};
@@ -60,6 +61,8 @@ fn region_alignment_maps_both_axes_and_rejects_degenerate_controls() -> Result<(
     assert!(align_points(&[[Point::ORIGIN; 2]; 2]).is_none());
     let collinear = [Point::new(4., 0.), Point::new(12., 2.), Point::new(20., 4.)];
     assert!(align_points(&collinear.map(|point| [point, point + Vec2::new(4., 2.)])).is_none());
+    let triangle = [Point::ORIGIN, Point::new(1., 3.), Point::new(2., 2.)];
+    assert!(align_points(&core::array::from_fn::<_, 3, _>(|index| [triangle[index], collinear[index]])).is_none());
     Ok(())
 }
 
@@ -156,6 +159,7 @@ fn native_overlay_keeps_source_forms_and_independent_revision_visibility() -> Re
     let (revision, _) = groups.iter().find(|(_, group)| group == &revisions[1]).ok_or(Location::caller())?;
     assert_eq!(groups.iter().filter(|(_, group)| group.name.as_ref() == "Hidden" && group.view == Visibility::Hidden).count(), 2);
     assert_eq!(output.page(0)?.render_dimensions(), (75., 70.));
+    assert!(inventory(&output, 0, &Default::default())?.images.is_empty());
 
     let resolution = raster(72.)?;
     let image = Renderer::new(&output, &resolution)?.render(0, None)?.image;
@@ -164,7 +168,7 @@ fn native_overlay_keeps_source_forms_and_independent_revision_visibility() -> Re
     assert_eq!(image.get_pixel(45, 45).0, [255; 4]);
 
     let mut session = Session::new(&output)?.ok_or(Location::caller())?;
-    session.show(*revision, Visibility::Hidden)?;
+    session.show(pdf_oxide::object::ObjectRef::new(revision.0, revision.1), Visibility::Hidden)?;
     let preview = session.preview(Event::View)?;
     let image = Renderer::new(&preview, &resolution)?.render(0, None)?.image;
     assert_eq!(image.get_pixel(15, 15).0, [255, 0, 0, 255]);

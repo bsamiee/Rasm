@@ -16,8 +16,8 @@ use krilla::error::KrillaError;
 use krilla::geom::{self, Transform};
 use krilla::metadata::{DateTime, Metadata};
 use krilla::outline::Outline;
-use krilla::page::PageSettings;
-use kurbo::{Point, Size};
+use krilla::page::{PageLabel, PageSettings};
+use kurbo::{Affine, Point, Size, Vec2};
 use nonempty_collections::{IntoNonEmptyIterator, NonEmptyIterator as _, nev};
 use pdf_oxide::compliance::validate_pdf_x;
 use rasm_drawing::pages::{self, Destination, Link, Page};
@@ -30,8 +30,10 @@ use self::content::Drawing;
 use self::standards::Standards;
 use self::tagging::Marks;
 use crate::layers::{self, Group};
+use crate::measurement::rectilinear;
 use crate::navigation::{self, Navigation};
-use crate::{Document, PdfError, Refusal, Subject, measurement, metadata};
+use crate::placement::Boundary;
+use crate::{Document, PdfError, Refusal, Subject, metadata};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
@@ -41,11 +43,31 @@ mod rasters;
 pub mod standards;
 mod tagging;
 
-// --- [EXPORTS] -------------------------------------------------------------------------
-
-pub use tagging::{Structure, TagError};
-
 // --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default)]
+pub struct Paper {
+    pub surface: Option<geom::Size> = None,
+    pub boxes: BTreeMap<Boundary, Option<geom::Rect>> = BTreeMap::new(),
+    pub label: Option<PageLabel> = None,
+}
+
+impl Paper {
+    fn settings(&self, size: geom::Size) -> PageSettings {
+        let mut settings = PageSettings::new(self.surface.unwrap_or(size));
+        settings = match &self.label {
+            None => settings,
+            Some(label) => settings.with_page_label(label.clone()),
+        };
+        self.boxes.iter().fold(settings, |settings, (boundary, &bounds)| match boundary {
+            Boundary::Media => settings.with_media_box(bounds),
+            Boundary::Crop => settings.with_crop_box(bounds),
+            Boundary::Trim => settings.with_trim_box(bounds),
+            Boundary::Bleed => settings.with_bleed_box(bounds),
+            Boundary::Art => settings.with_art_box(bounds),
+        })
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -56,7 +78,7 @@ pub struct Options {
     pub serializer: Option<SerializeSettings> = None,
 
     pub navigation: Navigation = Navigation { outline: Vec::new(), labels: Vec::new() },
-    pub page_settings: BTreeMap<usize, PageSettings> = BTreeMap::new(),
+    pub page_settings: BTreeMap<usize, Paper> = BTreeMap::new(),
     pub structure: Vec<Structure> = Vec::new(),
     pub measurement_unit: Option<Units> = Some(Units::meter),
     pub attachments: Vec<EmbeddedFile> = Vec::new(),
@@ -195,7 +217,7 @@ pub fn scan(tiff: &[u8], options: &Options) -> Result<Document, PdfError> {
 pub(crate) fn extent(size: Size) -> Result<geom::Size, PdfError> { geom::Size::from_wh(size.width.cast::<f32>(), size.height.cast::<f32>()).ok_or(PdfError::Area(size.to_rect())) }
 
 fn dimensioned(size: geom::Size, options: &Options, index: usize) -> PageSettings {
-    options.page_settings.get(&index).cloned().unwrap_or_else(|| PageSettings::new(size).with_trim_box(geom::Rect::from_xywh(0.0, 0.0, size.width(), size.height())))
+    options.page_settings.get(&index).map_or_else(|| PageSettings::new(size).with_trim_box(geom::Rect::from_xywh(0.0, 0.0, size.width(), size.height())), |paper| paper.settings(size))
 }
 
 fn page_indices(options: &Options, count: usize) -> Result<(), PdfError> {
@@ -245,7 +267,14 @@ fn closed<'page>(authored: krilla::Document, sheets: impl IntoIterator<Item = &'
         let identifiers = structure.page_iter().collect::<Vec<_>>();
         press.map(|press| standards::close(&mut structure, press, standards::archival(options))).transpose()?;
         layered.then(|| layers::bind(&mut structure, &identifiers, groups, application)).transpose()?;
-        measured.map(|unit| measurement::write(&mut structure, &identifiers, sheets.clone(), unit)).transpose()?;
+        measured.map(|unit| {
+            let pages = sheets.clone().into_iter().enumerate().map(|(index, page)| {
+                let scale = page.unit.get::<point_computer>();
+                let height = options.page_settings.get(&index).and_then(|paper| paper.surface).map_or_else(|| (page.size.height * scale).cast::<f32>(), |surface| surface.height());
+                (page, Affine::scale_non_uniform(scale, -scale).then_translate(Vec2::new(0.0, f64::from(height))))
+            });
+            rectilinear::write(&mut structure, &identifiers, pages, unit)
+        }).transpose()?;
         navigated.then(|| navigation::write(&mut structure, &identifiers, &options.navigation)).transpose()?;
         fields.map(|(application, created)| {
             iter::zip(identifiers, sheets).filter(|(_, sheet)| !sheet.fields.is_empty()).try_for_each(|(identifier, sheet)| {
@@ -263,3 +292,7 @@ fn closed<'page>(authored: krilla::Document, sheets: impl IntoIterator<Item = &'
         Ok(document)
     }).map_or_else(|| Document::new(bytes, None), convert::identity)
 }
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+pub use tagging::{Structure, TagError};

@@ -42,12 +42,12 @@ impl<'xml> Value<'xml> {
             .map(|kind| (kind, node))
     }
 
-    pub fn array(self) -> Option<(RdfCollectionType, impl Iterator<Item = Self> + use<'xml>)> {
+    pub fn array(self) -> Option<(RdfCollectionType, impl Iterator<Item = Self>)> {
         let (kind, node) = self.array_node()?;
         Some((kind, self.items(node)))
     }
 
-    pub(super) fn items(self, node: Node) -> impl Iterator<Item = Self> + use<'xml> {
+    pub(super) fn items(self, node: Node) -> impl Iterator<Item = Self> {
         self.tree.children(node).filter(move |&node| self.name(node) == (Namespace::Rdf.url(), "li")).map(move |node| Self { node, ..self })
     }
 

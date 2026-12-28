@@ -6,11 +6,11 @@ use hayro_syntax::object::dict::keys::{
     SCHEMA, SIZE, SORT, SUBTYPE, TYPE, V, VERSION, VIEW,
 };
 use itertools::Itertools as _;
-use lopdf::{Dictionary, Object, StringFormat, decode_text_string, dictionary, text_string};
+use lopdf::{Dictionary, Object, StringFormat, decode_text_string, text_string};
 use pdf_oxide::viewer::{Collection, CollectionValue};
 
 use super::{directory, directory_root_mut};
-use crate::objects::trees::{Kind, Leaf, Slot};
+use crate::objects::trees::{Kind, Leaf};
 use crate::objects::{entry, nested, place};
 use crate::{Document, PdfError};
 
@@ -63,10 +63,10 @@ pub fn write<'data, Cells>(
 where Cells: IntoIterator<Item = (&'data str, CollectionValue, Option<&'data str>)> {
     document.rewrite(|structure| {
         let aliases = directory(structure)?.map(|leaf| {
-            let Leaf { key, value, slot } = leaf?;
-            Ok::<_, lopdf::Error>((decode_text_string(key)?, (key.as_str()?.to_vec(), value.clone(), slot)))
+            let Leaf { key, slot, .. } = leaf?;
+            Ok::<_, lopdf::Error>((decode_text_string(key)?, (key.as_str()?.to_vec(), slot)))
         }).process_results(|entries| entries.into_group_map())?;
-        let initial = settings.initial_document.as_ref().map(|alias| member(&aliases, alias).map(|(key, _, _)| Object::String(key.clone(), StringFormat::Hexadecimal))).transpose()?;
+        let initial = settings.initial_document.as_ref().map(|alias| member(&aliases, alias).map(|(key, _)| Object::String(key.clone(), StringFormat::Hexadecimal))).transpose()?;
         let catalog = structure.catalog()?;
         let mut collection = nested(structure, catalog, &[COLLECTION])?.cloned().unwrap_or_default();
         let declared = nested(structure, &collection, &[SCHEMA])?;
@@ -82,8 +82,9 @@ where Cells: IntoIterator<Item = (&'data str, CollectionValue, Option<&'data str
         catalog.set(COLLECTION, collection);
         (document.as_ref().version() < PdfVersion::Pdf17).then(|| catalog.set(VERSION, "1.7"));
         items.into_iter().try_for_each(|(alias, values)| {
-            let (_, entry, slot) = member(&aliases, alias)?;
-            collection_item(structure, &schema, entry, values)?.map(|updated| slot.replace(structure, Kind::Names, directory_root_mut, updated)).transpose()?;
+            let (_, slot) = member(&aliases, alias)?;
+            let entry = slot.read(structure, Kind::Names, super::directory_root)?.clone();
+            collection_item(structure, &schema, &entry, values)?.map(|updated| slot.edit(structure, Kind::Names, directory_root_mut, |entry| Ok(*entry = updated))).transpose()?;
             Ok::<_, lopdf::Error>(())
         })?;
         Ok(())
@@ -106,10 +107,23 @@ fn columns_at<'data>(
     settings.schema.iter().try_for_each(|field| {
         field_at(structure, &mut schema, &field.key, &field.name, field.subtype.as_bytes(), field.order, [field.visible, field.editable])
     })?;
-    let top = settings.schema.iter().filter_map(|field| field.order).max().unwrap_or(-1);
-    columns.into_iter().enumerate().try_for_each(|(position, column)| {
-        let order = i64::try_from(i128::from(top) + 1 + i128::try_from(position)?)?;
-        field_at(structure, &mut schema, column.key, column.label, column.field.key(), Some(order), [column.visible, column.editable])
+    let orders = schema.iter().filter(|(key, _)| key.as_slice() != TYPE).map(|(key, field)| {
+        let field = crate::objects::resolved(structure, field)?.as_dict()?;
+        let order = entry(structure, field, O)?.map(Object::as_i64).transpose()?;
+        Ok::<_, lopdf::Error>((key.clone(), order))
+    }).collect::<Result<HashMap<_, _>, _>>()?;
+    let mut top = orders.values().copied().flatten().max().unwrap_or(-1);
+    let mut orders = orders;
+    columns.into_iter().try_for_each(|column| {
+        let order = match orders.get(column.key.as_bytes()) {
+            Some(&order) => order,
+            None => {
+                top = top.checked_add(1).ok_or_else(|| lopdf::Error::NumericCast("collection field order".to_owned()))?;
+                orders.insert(column.key.as_bytes().to_vec(), Some(top));
+                Some(top)
+            }
+        };
+        field_at(structure, &mut schema, column.key, column.label, column.field.key(), order, [column.visible, column.editable])
     })?;
     (!schema.is_empty()).then(|| schema.set(TYPE, Object::Name(COLLECTION_SCHEMA.to_vec())));
     Ok(schema)
@@ -153,7 +167,10 @@ fn collection_item<'data>(
     let (id, object) = structure.dereference(specification)?;
     let source = object.as_dict()?;
     let mut item = nested(structure, source, &[CI])?.cloned().unwrap_or_default();
-    let updated = values.into_iter().map(|(key, value, prefix)| cell(structure, schema, key, value, prefix).map(|cell| (key, cell))).collect::<Result<Vec<_>, _>>()?;
+    let updated = values.into_iter().map(|(key, value, prefix)| {
+        let prior = entry(structure, &item, key)?;
+        cell(structure, schema, key, value, prefix, prior.and_then(|object| object.as_dict().ok())).map(|cell| (key, cell))
+    }).collect::<Result<Vec<_>, _>>()?;
     match updated.as_slice() {
         [] => Ok(None),
         _ => {
@@ -172,7 +189,7 @@ fn collection_item<'data>(
     }
 }
 
-fn cell(structure: &lopdf::Document, schema: &Dictionary, key: &str, value: CollectionValue, prefix: Option<&str>) -> Result<Object, lopdf::Error> {
+fn cell(structure: &lopdf::Document, schema: &Dictionary, key: &str, value: CollectionValue, prefix: Option<&str>, prior: Option<&Dictionary>) -> Result<Object, lopdf::Error> {
     let definition = nested(structure, schema, &[key.as_bytes()])?.ok_or_else(|| lopdf::Error::DictKey(key.to_owned()))?;
     let kind = entry(structure, definition, SUBTYPE)?.map(Object::as_name).transpose()?.unwrap_or_default();
     let value = match (kind, value) {
@@ -181,8 +198,14 @@ fn cell(structure: &lopdf::Document, schema: &Dictionary, key: &str, value: Coll
         (N, CollectionValue::Number(value)) if value.is_finite() => Ok(Object::Real(value)),
         _ => Err(lopdf::Error::Syntax(format!("invalid collection value for {key}"))),
     }?;
-    Ok(match prefix {
-        Some(prefix) => dictionary! { TYPE => Object::Name(COLLECTION_SUBITEM.to_vec()), D => value, P => text_string(prefix) }.into(),
-        None => value,
+    Ok(match (prefix, prior) {
+        (None, None) => value,
+        (prefix, prior) => {
+            let mut subitem = prior.cloned().unwrap_or_default();
+            subitem.set(TYPE, Object::Name(COLLECTION_SUBITEM.to_vec()));
+            subitem.set(D, value);
+            place(&mut subitem, P, prefix.map(text_string));
+            subitem.into()
+        }
     })
 }

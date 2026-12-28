@@ -24,6 +24,8 @@ use super::page_results;
 use crate::document::frame;
 use crate::{Document, PageError, PdfError};
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Matching {
     pub ignore_case: bool,
@@ -48,6 +50,7 @@ pub struct Text {
     pub mut(self) size: Size,
     content: String,
     positions: Vec<Position>,
+    marked: HashMap<(McidScope, u32), Vec<Range<usize>>>,
 }
 
 #[derive(Debug)]
@@ -72,7 +75,7 @@ impl Position {
 }
 
 impl Text {
-    pub(super) fn from_spans(index: usize, page: &Page<'_>, spans: &[TextSpan]) -> Self {
+    fn from_spans(index: u32, page: &Page<'_>, spans: &[TextSpan]) -> Self {
         let (transform, size) = frame(page);
         let paper = size.to_rect();
         let viewport = corners(paper);
@@ -82,6 +85,7 @@ impl Text {
         };
         let mut content = String::new();
         let mut positions = Vec::new();
+        let mut marked = HashMap::<_, Vec<_>>::new();
         let mut previous = None;
         spans.iter().filter(|span| !span.clipped && !span.text.is_empty()).for_each(|span| {
             let (glyphs, clipped): (Vec<_>, Vec<_>) = positioned(span, transform).partition(visible);
@@ -95,6 +99,10 @@ impl Text {
                 });
                 let start = content.len();
                 content.push_str(&span.text[range.clone()]);
+                span.mcid.into_iter().for_each(|mcid| {
+                    let scope = span.mcid_scope.clone().unwrap_or(McidScope::Page(index));
+                    marked.entry((scope, mcid)).or_default().push(start..content.len());
+                });
                 let first = glyphs.partition_point(|position| position.bytes.end <= range.start);
                 positions.extend(glyphs[first..].iter().take_while(|position| position.bytes.start < range.end).map(|position| {
                     let shifted = |offset| start + (offset - range.start);
@@ -108,7 +116,17 @@ impl Text {
                     .coalesce(join_ranges).for_each(append),
             }
         });
-        Self { index, size, content, positions }
+        Self { index: index as usize, size, content, positions, marked }
+    }
+
+    #[must_use]
+    pub fn marked(&self, scope: McidScope, mcid: u32) -> &[Range<usize>] { self.marked.get(&(scope, mcid)).map_or(&[], Vec::as_slice) }
+
+    pub(super) fn centers(&self) -> impl Iterator<Item = (Point, Range<usize>)> {
+        self.positions.iter().map(|position| {
+            let [_, along, across] = position.corners;
+            (along.midpoint(across), covering_graphemes(&self.content, position.bytes.clone()))
+        })
     }
 
     pub fn words(&self) -> impl Iterator<Item = Range<usize>> { self.content.unicode_word_indices().map(|(start, word)| start..start + word.len()) }
@@ -160,7 +178,7 @@ impl Text {
     }
 }
 
-fn join_ranges(left: Range<usize>, right: Range<usize>) -> Result<Range<usize>, (Range<usize>, Range<usize>)> {
+pub(super) fn join_ranges(left: Range<usize>, right: Range<usize>) -> Result<Range<usize>, (Range<usize>, Range<usize>)> {
     (left.end >= right.start).then(|| left.start..left.end.max(right.end)).ok_or((left, right))
 }
 
@@ -203,14 +221,18 @@ impl AsRef<str> for Search<'_> {
     fn as_ref(&self) -> &str { &self.content }
 }
 
-pub fn pages<I>(document: &Document, indices: I, order: ReadingOrder) -> Result<impl Iterator<Item = Result<Text, PageError>>, PdfError>
-where I: IntoIterator<Item = usize> {
-    let structure = OnceCell::new();
-    page_results(document, indices, move |engine, index, page| {
+#[derive(Default)]
+pub(super) struct Reader(OnceCell<HashMap<usize, ReadingOrderContext>>);
+
+impl Reader {
+    pub(super) fn context(&self, engine: &PdfDocument, index: usize) -> Option<&ReadingOrderContext> {
+        self.0.get_or_init(|| structure_order(engine)).get(&index)
+    }
+
+    pub(super) fn read(&self, engine: &PdfDocument, index: usize, page: &Page<'_>, order: ReadingOrder) -> Result<Text, PdfError> {
         let (order, context) = match order {
             ReadingOrder::Structure => {
-                let page = u32::try_from(index).map_err(lopdf::Error::from)?;
-                let context = structure.get_or_init(|| structure_order(engine)).get(&page);
+                let context = self.context(engine, index);
                 (context.map_or(ReadingOrder::ColumnAware, |_| ReadingOrder::ContentStream), context)
             }
             order => (order, None),
@@ -220,18 +242,29 @@ where I: IntoIterator<Item = usize> {
             Some(context) => StructureTreeStrategy::new().apply(spans, context)?.into_iter().map(|ordered| ordered.span).collect(),
             None => spans,
         };
-        Ok(Text::from_spans(index, page, &spans))
-    })
+        Ok(Text::from_spans(u32::try_from(index).map_err(lopdf::Error::from)?, page, &spans))
+    }
 }
 
-fn structure_order(engine: &PdfDocument) -> HashMap<u32, ReadingOrderContext> {
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+pub fn pages<I>(document: &Document, indices: I, order: ReadingOrder) -> Result<impl Iterator<Item = Result<Text, PageError>>, PdfError>
+where I: IntoIterator<Item = usize> {
+    let reader = Reader::default();
+    page_results(document, indices, move |engine, index, page| reader.read(engine, index, page, order))
+}
+
+fn structure_order(engine: &PdfDocument) -> HashMap<usize, ReadingOrderContext> {
     let tree = engine.structure_tree().unwrap_or_else(|error| {
         engine.push_structured_warning(Warning { category: WarningCategory::SpecViolation, page: None, message: error.to_string(), spec_section: Some("14.7.2") });
         None
     });
     tree.into_iter().flat_map(|tree| traverse_structure_tree_all_pages(&tree)).filter_map(|(page, content)| {
+        let rows = content.iter().filter(|item| item.in_table && item.object.is_none()).filter_map(|item| {
+            Some(((item.mcid_scope.clone()?, item.mcid?), item.row_id?))
+        }).collect();
         let order = content.into_iter().filter_map(|item| Some((item.mcid_scope.unwrap_or(McidScope::Page(page)), item.mcid?))).collect::<Vec<_>>();
-        (!order.is_empty()).then(|| (page, ReadingOrderContext::new().with_page(page).with_mcid_order(order)))
+        (!order.is_empty()).then(|| (page as usize, ReadingOrderContext::new().with_page(page).with_mcid_order(order).with_mcid_rows(rows)))
     }).collect()
 }
 
@@ -273,12 +306,12 @@ fn positioned(span: &TextSpan, frame: Affine) -> impl Iterator<Item = Position> 
     }
 }
 
-fn corners(rect: Rect) -> [Point; 4] {
+pub(super) fn corners(rect: Rect) -> [Point; 4] {
     let Rect { x0, y0, x1, y1 } = rect;
     [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(Point::from)
 }
 
-fn intersects(first: [Point; 4], second: [Point; 4]) -> bool {
+pub(super) fn intersects(first: [Point; 4], second: [Point; 4]) -> bool {
     [first, second]
         .into_iter()
         .flat_map(|[origin, along, _, across]| [along - origin, across - origin])
