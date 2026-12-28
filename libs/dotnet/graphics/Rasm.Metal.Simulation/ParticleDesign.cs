@@ -201,7 +201,15 @@ public sealed record ParticleView(Camera Camera) {
         };
 
     private unsafe KernelPlan Shown(BoundFields fields, Seq<FollowingRecord> looks, LivingParticles living, Solver<ParticleDesign> particles, NodaTime.Duration interval) {
-        return new KernelPlan(typeof(ParticleView).Assembly, BundledNativeLibrary.Export(nameof(NativeMethods.simulation_particle_sprites_plan)), Camera.Lens.Extent, Stated) {
+        return new KernelPlan(typeof(ParticleView).Assembly, BundledNativeLibrary.Export(nameof(NativeMethods.simulation_particle_sprites_plan)), Camera.Lens.Extent, () => {
+            PinnedMemory pins = new();
+            try {
+                return (Drawing(pins), pins);
+            } catch {
+                pins.Dispose();
+                throw;
+            }
+        }) {
             Reads = [
                 ((uint)simulation_particle_sprites_role.particles, living.Particles), ((uint)simulation_particle_sprites_role.homes, living.Homes),
                 ((uint)simulation_particle_sprites_role.order, living.Order), ((uint)simulation_particle_sprites_role.store, living.Store),
@@ -210,16 +218,6 @@ public sealed record ParticleView(Camera Camera) {
             ],
             Writes = [(uint)simulation_particle_sprites_role.sprites],
         };
-
-        (nint Address, IDisposable Owner) Stated() {
-            PinnedMemory pins = new();
-            try {
-                return (Drawing(pins), pins);
-            } catch {
-                pins.Dispose();
-                throw;
-            }
-        }
 
         nint Drawing(PinnedMemory pins) {
             (field_node[] nodes, field_node[] rows) = (fields.Nodes(pins), fields.Nodes(looks, pins));
@@ -238,8 +236,8 @@ public sealed record ParticleView(Camera Camera) {
         }
 
         Seq<IMTLTexture> Pictures() {
-            (nint address, IDisposable owner) = Stated();
-            using (owner) {
+            using (PinnedMemory pins = new()) {
+                nint address = Drawing(pins);
                 field_picture_slot[] slots = new field_picture_slot[NativeMethods.simulation_particles_picture_limit];
                 fixed (field_picture_slot* first = slots) {
                     int count = (int)NativeMethods.simulation_particle_sprites_pictures_read((simulation_particle_drawing*)address, first, (nuint)slots.Length);
