@@ -368,7 +368,7 @@ auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
                 const auto add = [&](const glz::generic& look) -> std::expected<void, Failure> {
                     const auto name = text_in(look, "name");
                     const auto own = written(look);
-                    const auto same = find(looks, name, [](const glz::generic& one) static { return text_in(one, "name"); }).transform(written);
+                    const auto same = find(looks, name, [](const glz::generic& one [[clang::lifetimebound]]) static { return text_in(one, "name"); }).transform(written);
                     looks.insert(looks.end(), same ? 0U : 1U, look);
                     return same.value_or(own) == own ? std::expected<void, Failure>{} : failure(Cause::invalid, std::format("two listings give the look {} of {} different values", name, held.name));
                 };
