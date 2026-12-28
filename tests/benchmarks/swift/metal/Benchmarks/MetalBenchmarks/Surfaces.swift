@@ -6,6 +6,7 @@ internal import Rendering
 internal import SwiftUI
 internal import Vector
 internal import VectorLayout
+internal import Viewport
 internal import simd
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -180,14 +181,19 @@ extension Camera {
     }
 }
 
+internal func worldPlace(_ x: Int, _ y: Int, width: Int, height: Int, frame: UInt32) -> SIMD4<Float> {
+    let (across, down) = (Float(x) / Float(width) * 2 - 1, Float(y) / Float(height) * 2 - 1)
+    let depth: Float = 3.0 + 1.5 * sin(across * 2.5 + (frame == 0 ? 0 : 0.35)) * cos(down * 2.5)
+    return SIMD4(across * depth * 0.6, down * depth * 0.4, -depth, 1)
+}
+
+internal func worldNormal(_ x: Int, _ y: Int, width: Int, height: Int, frame: UInt32) -> SIMD3<Float> {
+    let (across, down) = (Float(x) / Float(width) * 2 - 1, Float(y) / Float(height) * 2 - 1)
+    return simd_normalize(SIMD3<Float>(0.35 * sin(across * 3 + (frame == 0 ? 0 : 0.25)), 0.35 * cos(down * 3), 1))
+}
+
 internal func worldPositionTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let shift: Float = frame == 0 ? 0 : 0.35
-    return try sampledTexture(device: device, width: width, height: height, texels: .rgba32) { x, y -> SIMD4<Float> in
-        let across = Float(x) / Float(width) * 2 - 1
-        let down = Float(y) / Float(height) * 2 - 1
-        let depth: Float = 3.0 + 1.5 * sin(across * 2.5 + shift) * cos(down * 2.5)
-        return SIMD4(across * depth * 0.6, down * depth * 0.4, -depth, 1)
-    }
+    try sampledTexture(device: device, width: width, height: height, texels: .rgba32) { x, y in worldPlace(x, y, width: width, height: height, frame: frame) }
 }
 
 internal func worldNormalTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
@@ -195,13 +201,7 @@ internal func worldNormalTexture(device: any MTLDevice, width: Int, height: Int,
 }
 
 internal func normalTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32, _ encode: (SIMD3<Float>) -> SIMD3<Float>) throws(RenderingError) -> any MTLTexture {
-    let shift: Float = frame == 0 ? 0 : 0.25
-    return try sampledTexture(device: device, width: width, height: height, texels: .rgba32) { x, y -> SIMD4<Float> in
-        let across = Float(x) / Float(width) * 2 - 1
-        let down = Float(y) / Float(height) * 2 - 1
-        let normal = simd_normalize(SIMD3<Float>(0.35 * sin(across * 3 + shift), 0.35 * cos(down * 3), 1))
-        return SIMD4(encode(normal), 1)
-    }
+    try sampledTexture(device: device, width: width, height: height, texels: .rgba32) { x, y in SIMD4(encode(worldNormal(x, y, width: width, height: height, frame: frame)), 1) }
 }
 
 internal func objectIDTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
@@ -311,14 +311,14 @@ internal func defaultViewportCamera(width: Int, height: Int, shift: Float = 0) t
     }
 }
 
-internal func defaultViewportPlane(normal: SIMD3<Float> = SIMD3(0, 1, 0)) throws(RenderingError) -> ViewportPlane {
-    switch ViewportPlane(origin: SIMD3(0, 0, -4), normal: normal, xAxis: SIMD3(1, 0, 0)) {
+internal func levelPlane() throws(RenderingError) -> ModelPlane {
+    switch ModelPlane(origin: .zero, normal: SIMD3(0, 0, 1), across: SIMD3(1, 0, 0)) {
     case let plane?: plane
     case nil: throw RenderingError.unmet(.parameters)
     }
 }
 
-internal func makeViewportAcceleration(renderer: Renderer) async throws(RenderingError) -> ViewportAcceleration {
+internal func makeSurfaceRays(renderer: Renderer) async throws(RenderingError) -> SurfaceRays {
     let device = renderer.device
     let vertices: [SIMD3<Float>] = [SIMD3(-2, -1, -4), SIMD3(2, -1, -4), SIMD3(0, 2, -4), SIMD3(-1.5, -0.5, -2.5), SIMD3(1.5, -0.5, -2.5), SIMD3(0, 1.5, -2.5)]
     let vertexBuffer = try makeBuffer(vertices, device: device)
@@ -340,7 +340,7 @@ internal func makeViewportAcceleration(renderer: Renderer) async throws(Renderin
     instanceDescriptor.instanceCount = 1
     instanceDescriptor.instanceDescriptorStride = MemoryLayout<MTLIndirectAccelerationStructureInstanceDescriptor>.stride
     let tlas = try await renderer.buildAccelerationStructure(instanceDescriptor, reading: [instanceBuffer, blas])
-    return ViewportAcceleration(instance: tlas, dependencies: [blas, vertexBuffer, instanceBuffer])
+    return SurfaceRays(tlas, dependencies: [blas, vertexBuffer, instanceBuffer])
 }
 
 internal func makeLineSegments(count: Int, device: any MTLDevice) throws(RenderingError) -> ViewportGeometryBuffer<ViewportLineSegment> {

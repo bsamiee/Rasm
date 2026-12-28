@@ -75,8 +75,8 @@ extension StreakLayer {
         let vectors = try graph.effectTexture(like: field.vectors, format: .rgba16Float, label: "Chart.Field")
         let streaks = try graph.effectTexture(like: page.target, format: .rgba16Float, label: "Chart.Streaks")
         let picture = try graph.effectTexture(like: page.target, format: .rgba16Float, label: "Chart.Picture")
-        let colored = try unsafe colors.pass(streaks, in: .x, covering: .y, toned: streaks, into: picture) { drawn in
-            unsafe (drawn.record.tone, drawn.record.tones, drawn.record.encoding) = (.z, SIMD2(tones.lowerBound, tones.upperBound), page.record.encoding)
+        let colored = try unsafe colors.pass(streaks, in: .x, covering: .y, lit: (streaks, SIMD2(tones.lowerBound, tones.upperBound)), into: picture) { drawn in
+            unsafe (drawn.record.tone, drawn.record.encoding) = (.z, page.record.encoding)
         }
         let arranged = EffectLibrary.pass(
             "chart_flow_field", textures: [vectors, field.vectors], buffers: [.value(flow)], grid: .threads(MTLSize(width: field.vectors.width, height: field.vectors.height, depth: 1)))

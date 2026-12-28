@@ -72,14 +72,16 @@ final class RetainedModel: Sendable {
         return buffer
     }
 
-    func holds(_ surfaces: Surfaces, in planes: SurfacePlanes) -> Bool { state.withLock { held in held.drawn.map { drawn in drawn.planes.depth === planes.depth && drawn.surfaces == surfaces } ?? false } }
+    func holds(_ surfaces: Surfaces, in planes: SurfacePlanes) -> Bool {
+        state.withLock { held in held.drawn.map { drawn in drawn.planes.depth === planes.depth && drawn.surfaces == surfaces } ?? false }
+    }
 
     func hold(_ surfaces: Surfaces, in planes: SurfacePlanes) { state.withLock { held in held.drawn = (planes, surfaces) } }
 }
 
 struct ModelDrawing {
-    let camera: Camera
-    let cuts: [viewport_plane]
+    private let camera: Camera
+    private let cuts: [viewport_plane]
     private let empty: Float
     private let draws: ModelDraws
     private let isNotched: Bool
@@ -87,9 +89,8 @@ struct ModelDrawing {
     private let bodies: Pass.Argument
     private let shown: Pass.Argument
 
-    init(
-        _ draws: ModelDraws, of bodies: ModelBodies, in buffer: any MTLBuffer, from camera: Camera, cut section: ModelSection, width: Int, height: Int, graph: inout PassGraph
-    ) throws(RenderingError) {
+    init(_ draws: ModelDraws, of bodies: ModelBodies, in buffer: any MTLBuffer, from camera: Camera, cut section: ModelSection, width: Int, height: Int, graph: inout PassGraph) throws(RenderingError)
+    {
         let limit = Int(viewport_section_most_planes)
         let cuts = section.planes.map { plane in plane.record(in: camera) }
         try RenderingError.require(cuts.count <= limit, .capacity(cuts.count, limit: limit))
@@ -104,20 +105,17 @@ struct ModelDrawing {
         self.shown = .buffer(shown.buffer, offset: shown.offset)
     }
 
-    private func fullscreen(
-        _ fragment: String, with bindings: [Pass.Binding: Pass.Argument], writing masks: [MTLColorWriteMask], state: RenderState = RenderState()
-    ) -> Pass.RenderCommand {
+    private func fullscreen(_ fragment: String, with bindings: [Pass.Binding: Pass.Argument], writing masks: [MTLColorWriteMask], state: RenderState = RenderState()) -> Pass.RenderCommand {
         command("viewport_fullscreen_vertex", fragment, .primitives(.triangle, vertexCount: 3), fragmentBindings: bindings, writing: masks, state: state)
     }
 
     private func command(
-        _ vertex: String, _ fragment: String, _ draw: Pass.Draw, vertexBindings: [Pass.Binding: Pass.Argument] = [:], fragmentBindings: [Pass.Binding: Pass.Argument], writing masks: [MTLColorWriteMask],
-        state: RenderState = RenderState()
+        _ vertex: String, _ fragment: String, _ draw: Pass.Draw, vertexBindings: [Pass.Binding: Pass.Argument] = [:], fragmentBindings: [Pass.Binding: Pass.Argument],
+        writing masks: [MTLColorWriteMask], state: RenderState = RenderState()
     ) -> Pass.RenderCommand {
         .draw(
-            .functions(
-                vertex: vertex, fragment: fragment, library: .bundle(EffectLibrary.bundle), constants: [Int(viewport_section_constant_notched.rawValue): .bool(isNotched)], writeMasks: masks), draw,
-            vertexBindings: vertexBindings, fragmentBindings: fragmentBindings, state: state)
+            .functions(vertex: vertex, fragment: fragment, library: .bundle(EffectLibrary.bundle), constants: [Int(viewport_section_constant_notched.rawValue): .bool(isNotched)], writeMasks: masks),
+            draw, vertexBindings: vertexBindings, fragmentBindings: fragmentBindings, state: state)
     }
 
     // --- [SURFACES]
@@ -134,7 +132,9 @@ struct ModelDrawing {
         let written: [MTLColorWriteMask] = [.all, .all, .all, []]
         let nearer = RenderState(depthStencil: try device.depthStencilState(camera.order == .reversed ? .greater : .less, writes: true))
         let caps = try isCut ? self.caps(writing: written, on: device) : []
-        let shown = draw.map { draw in command("viewport_surface_vertex", "viewport_surface_fragment", draw, vertexBindings: vertexInputs, fragmentBindings: fragmentInputs, writing: written, state: nearer) }
+        let shown = draw.map { draw in
+            command("viewport_surface_vertex", "viewport_surface_fragment", draw, vertexBindings: vertexInputs, fragmentBindings: fragmentInputs, writing: written, state: nearer)
+        }
         let commands: [Pass.RenderCommand] = caps + [shown].compactMap(\.self)
         return .render(descriptor: planes.pass(counting: isCut, empty: empty), label: "Viewport.Surfaces") { commands }
     }
@@ -143,7 +143,9 @@ struct ModelDrawing {
         let counted: [MTLColorWriteMask] = [[], [], [], .all]
         let filled = RenderState(depthStencil: try device.depthStencilState(.always, writes: true))
         let open = fullscreen("viewport_section_open", with: [.buffer(0): section], writing: counted)
-        let solids = draws.solids.map { draw in command("viewport_section_count_vertex", "viewport_section_count", draw, vertexBindings: vertexInputs, fragmentBindings: fragmentInputs, writing: counted) }
+        let solids = draws.solids.map { draw in
+            command("viewport_section_count_vertex", "viewport_section_count", draw, vertexBindings: vertexInputs, fragmentBindings: fragmentInputs, writing: counted)
+        }
         let curves = draws.curves.map { draw in
             command("viewport_section_curve_vertex", "viewport_section_curve", draw, vertexBindings: vertexInputs, fragmentBindings: [.buffer(1): bodies], writing: counted)
         }
@@ -152,9 +154,7 @@ struct ModelDrawing {
 
     // --- [LAYERS]
 
-    func layers(
-        _ layers: [SurfaceLayers], of bodies: ModelBodies, behind depth: any MTLTexture, through planes: LayerPlanes, over picture: any MTLTexture
-    ) -> [Pass] {
+    func layers(_ layers: [SurfaceLayers], of bodies: ModelBodies, behind depth: any MTLTexture, through planes: LayerPlanes, over picture: any MTLTexture) -> [Pass] {
         let gathered: [MTLColorWriteMask] = [[], .all, .all, .all, .all, .all]
         let resolved: [MTLColorWriteMask] = [.all, [], [], [], [], []]
         return zip(layers, draws.layers).compactMap { layer, draw in
@@ -198,9 +198,10 @@ struct ModelPicture {
             graph.onSubmission(of: held.planes.depth) { [retained] in retained.hold(surfaces, in: held.planes) }
         }
 
-        let picture = SurfacePicture(
-            planes: held.planes, camera: camera, pixel: pixel, cuts: drawing.cuts, colors: (bodies.colors, UInt32(scene.materials.count)), number: { material in scene.number(of: material) },
-            isFaceted: style.isFaceted)
+        var picture = SurfacePicture(
+            points: .positions(held.planes.positions), normals: style.isFaceted ? nil : held.planes.normals, identities: held.planes.identities, camera: camera, pixel: pixel,
+            colors: scene.materials.map(\.color), cuts: style.section.planes)
+        picture.number = { material in scene.number(of: material) }
         try picture.encode(style.surface, relief: style.relief, marks: style.marks, into: held.picture, graph: &graph)
         switch style.layers.isEmpty {
         case true: ()

@@ -27,6 +27,23 @@ public import ShadingLayout
     public var smoothing: Float = 0
 }
 
+extension hatch_family {
+    public static let lines = Self(
+        angle: 0, origin: .zero, line: 0, repeat: 0, spacing: 1, shift: 0, pen: 0, wander: 0, wave: 2,
+        marks: Stroke_marks(length: 0, width: 1, onset: 0, full: 1, breaking: 0, jitter: 0, shortening: 0, thinning: 0, unevenness: 0, leaning: 0, pressure: .zero, taper: .zero), dashes: 0,
+        lengths: (0, 0, 0, 0, 0, 0))
+
+    public static let dots = Self.lines.with { family in (family.dashes, family.lengths) = (2, (0, -1, 0, 0, 0, 0)) }
+
+    public func with(_ change: (inout Self) -> Void) -> Self {
+        var changed = self
+        change(&changed)
+        return changed
+    }
+}
+
+func held(_ value: Float, in range: ClosedRange<Float>) -> Float { min(max(value, range.lowerBound), range.upperBound) }
+
 extension value_scale: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
 
 extension hatch_family: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
@@ -51,15 +68,15 @@ extension ColorScale {
     }
 
     public func pass(
-        _ values: any MTLTexture, in lane: field_lane = .x, covering coverage: field_lane = .w, toned tones: (any MTLTexture)? = nil, around labels: (any MTLTexture)? = nil,
-        into target: any MTLTexture
-    ) throws(RenderingError) -> Pass { try unsafe pass(values, in: lane, covering: coverage, toned: tones, around: labels, into: target) { _ in } }
+        _ values: any MTLTexture, in lane: field_lane = .x, covering coverage: field_lane = .w, lit light: (picture: any MTLTexture, levels: SIMD2<Float>)? = nil,
+        around labels: (any MTLTexture)? = nil, into target: any MTLTexture
+    ) throws(RenderingError) -> Pass { try unsafe pass(values, in: lane, covering: coverage, lit: light, around: labels, into: target) { _ in } }
 
     var knots: [field_knot] { stops.map { stop in field_knot(at: stop.share, value: SIMD4(stop.color.x, stop.color.y, stop.color.z, stop.color.w * held(opacity, in: 0...1))) } }
 
     @unsafe func pass(
-        _ values: any MTLTexture, in lane: field_lane, covering coverage: field_lane, toned tones: (any MTLTexture)? = nil, around labels: (any MTLTexture)? = nil, into target: any MTLTexture,
-        placing place: (inout ScaledPicture) -> Void
+        _ values: any MTLTexture, in lane: field_lane, covering coverage: field_lane, lit light: (picture: any MTLTexture, levels: SIMD2<Float>)? = nil, around labels: (any MTLTexture)? = nil,
+        into target: any MTLTexture, placing place: (inout ScaledPicture) -> Void
     ) throws(RenderingError) -> Pass {
         let isRising = zip(stops, stops.dropFirst()).allSatisfy { former, latter in former.share <= latter.share }
         let isDrawable = scale.transfer != .ranked && scale.lowest.isFinite && scale.highest.isFinite && (lines?.interval ?? 0) >= 0
@@ -68,7 +85,7 @@ extension ColorScale {
             unsafe (picture.record.missing, picture.record.hatch, picture.record.hatch_ink) = (missing.color, missing.hatch, missing.ink)
             unsafe (picture.record.value, picture.record.coverage, picture.record.smoothing) = (lane, coverage, held(smoothing, in: 0...1))
             unsafe picture.record.lines = lines ?? picture.record.lines
-            unsafe (picture.tones, picture.labels) = (tones, labels)
+            unsafe (picture.tones, picture.record.tones, picture.labels) = (light?.picture, light?.levels ?? picture.record.tones, labels)
             unsafe place(&picture)
         }.pass(knots, blend: blend)
     }
