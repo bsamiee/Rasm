@@ -22,7 +22,7 @@ from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.progress import run_steps
 from rasm.records.transactions import unwrap
-from rasm.textures.geometry import MeshAtlas, MeshBody, MeshPlacement, MeshScene, MeshShape, Space
+from rasm.textures.geometry import MeshAtlas, MeshBody, MeshPlacement, MeshScene, MeshShape, Openness, Space
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import Window
 from rasm.textures.materials.programs import Atlas
@@ -41,11 +41,11 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
     - `uv_map`: Layer on the evaluated geometry
     - `corner`: UV under the lower left corner
     - `pitch`: Meters a texel spans on the median of the covered area
-    - `positions`: Points in the chosen frame in meters, coverage in the fourth lane. It is below 0 where the surface goes on past the border of a chart
-    - `charts`: Chart numbers from 1, 0 outside the charts
-    - `slots`: Material slot of each texel counted from 1, 0 outside the charts
+    - `positions`: Points in the chosen frame in meters, coverage in the fourth lane. It is below 0 where a texel past the border of a chart shows the surface go on
+    - `charts`: Chart numbers from 1, 0 where nothing lies
+    - `slots`: Material slot of each texel counted from 1, 0 where nothing lies
     - `mesh`: Principal curvatures in 1/m and scene openness where a reach was supplied
-    - `attributes`: What is painted on the mesh by name, each plane formed when it is first asked for. Colors are in linear Rec.709 with their alpha, and it is 0 outside the charts
+    - `attributes`: What is painted on the mesh by name, each plane formed when it is first asked for. Colors are in linear Rec.709 with their alpha, and it is 0 where nothing lies
     """
 
     receiver: bpy.types.Object
@@ -65,22 +65,23 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
         return rows, columns
 
     @cached_property
-    def atlas(self) -> Callable[[frozenset[int], float | None], Atlas]:
-        """Gives the texels of some material slots at a stated or measured pitch, one object for each choice, as a device keeps its planes for as long as that object lives."""
-        positions, charts, slots, measured = self.positions, self.charts, self.slots, self.pitch
+    def atlas(self) -> Callable[[tuple[frozenset[int], ...], float | None], Atlas]:
+        """Gives the texels at a stated or measured pitch, those of each group of material slots under a number from 1, or without numbers where one group holds them all.
+
+        One group of choices is one value, as a device keeps its planes for as long as that value lives.
+        """
+        positions, charts, slots, measured, last = self.positions, self.charts, self.slots, self.pitch, int(self.slots.max())
         laid = partial(Atlas, uv_map=self.uv_map, given={} if self.mesh is None else {"mesh": self.mesh})
 
         @cache
-        def worn(chosen: frozenset[int], pitch: float | None, /) -> Atlas:
-            held = numpy.isin(slots, [slot + 1 for slot in chosen])
-            spacing = measured if pitch is None else pitch
-            if numpy.array_equal(held, charts > 0):
-                return laid(positions, charts, spacing)
-            covered = positions.copy()
-            covered[..., 3] *= held
-            return laid(covered, charts * held, spacing)
+        def grouped(groups: tuple[frozenset[int], ...], pitch: float | None, /) -> Atlas:
+            numbers = numpy.zeros(last + 1, numpy.uint32)
+            for number, group in enumerate(groups, 1):
+                numbers[[slot + 1 for slot in group]] = number
+            apart = len(groups) > 1 or not numbers[numpy.unique(slots[slots > 0])].all()
+            return laid(positions, charts, measured if pitch is None else pitch, slots=numbers[slots] if apart else None)
 
-        return worn
+        return grouped
 
 
 class _Painted(Mapping[str, Plane]):
@@ -201,7 +202,7 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     _paint: _Paint
     _shape: MeshShape
     _scene: MeshScene
-    _sheltered: tuple[float, int, ContentHash] | None
+    _sheltered: tuple[Openness, ContentHash] | None
     _identities: dict[int, ContentHash] = msgspec.field(default_factory=dict)
 
     @classmethod
@@ -214,7 +215,7 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         uv_map: str = "",
         space: Literal["OBJECT", "WORLD"] = "OBJECT",
         reach: float | None = None,
-        samples: int = 64,
+        error: float = 0.02,
         excluded: Iterable[bpy.types.Object] = (),
         groups: Collection[str] | None = None,
     ) -> Outcome[Self]:
@@ -222,7 +223,7 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         Vertex groups count as painted, all of them or those named in `groups`, as Blender gives their
         weights one vertex at a time. With a `reach` in meters the object is measured among everything
-        else a render shows, apart from what is `excluded`.
+        else a render shows, apart from what is `excluded`, to an `error` in the share of the sky each place sees.
 
         Returns:
             The object, or the fault of its mesh or its UV map.
@@ -265,7 +266,7 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 _placed=_split(matrix, Vector(), unit)[1],
                 _mesh=body,
                 _paint=_Paint.of(receiver, mesh, rows, groups),
-                _sheltered=None if reach is None else (reach, samples, _surroundings(((body, placed), *around))),
+                _sheltered=None if reach is None else (Openness(reach=reach, error=error), _surroundings(((body, placed), *around))),
             )
             return _scene(((body, placed), *around)).map(lambda held: made(_shape=held[0], _scene=held[1]))
 
@@ -273,12 +274,14 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     # --- [TEXELS]
 
-    def domain(self, tile: int, shape: tuple[int, int], /) -> Outcome[SurfaceDomain]:
+    def domain(self, tile: int, shape: tuple[int, int], /, *, reach: int = 0) -> Outcome[SurfaceDomain]:
         """Finds the texels of one tile without stopping between its bands."""
-        return run_steps(self.measuring(tile, shape))
+        return run_steps(self.measuring(tile, shape, reach=reach))
 
-    def measuring(self, tile: int, shape: tuple[int, int], /) -> Generator[float, None, Outcome[SurfaceDomain]]:
-        """Finds where every texel of one UDIM tile lies, its chart, its slot and, where a reach was given, how far it is sheltered.
+    def measuring(self, tile: int, shape: tuple[int, int], /, *, reach: int = 0) -> Generator[float, None, Outcome[SurfaceDomain]]:
+        """Finds where every texel of one UDIM tile lies, its chart, its slot and, for an object read among others, how far it is sheltered.
+
+        Texels past the border of a chart, `reach` of them, show the surface where it goes on across the seam.
 
         Returns:
             Planes of `shape` rows and columns, or a fault for a tile without faces.
@@ -289,18 +292,18 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         rows, columns = shape
         corner = _corner(tile)
         charts, slots = numpy.zeros((2, rows, columns), numpy.uint32)
-        positions, mesh = numpy.zeros((rows, columns, 4), numpy.float32), None if self._sheltered is None else numpy.zeros((rows, columns, 4), numpy.float32)
-        laid = self._shape.atlas(shape, corner=corner)
+        positions, mesh = numpy.zeros((rows, columns, 4), numpy.float32), None if self._sheltered is None else numpy.ones((rows, columns, 4), numpy.float32)
+        laid = self._shape.atlas(shape, corner=corner, reach=reach)
         for window in Window.cut(shape, (max(1, _BAND // columns), columns)):
             band = slice(window.top, window.top + window.height)
             match laid.bind(partial(self._found, window, max(1.0, min(shape) / 1024.0))):
                 case Error(faults):
                     return Error(faults)
-                case Ok((numbers, triangles, points, form)):
-                    covered = numbers > 0
-                    charts[band], slots[band][covered], positions[band][covered] = numbers, self._mesh.slots[triangles] + 1, points + self._origin
-                    if mesh is not None:
-                        mesh[band][covered] = form
+                case Ok((sites, numbers, points, form)):
+                    there = sites["coverage"] != 0.0
+                    charts[band], slots[band][there], positions[band][there] = numbers, self._mesh.slots[sites["triangle"][there]] + 1, points + self._origin
+                    if mesh is not None and form is not None:
+                        mesh[band][..., :3] = form
             yield (window.top + window.height) / rows
 
         def described(atlas: MeshAtlas, /) -> Outcome[SurfaceDomain]:
@@ -329,33 +332,31 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         rows, columns = atlas.shape
         plane = numpy.zeros((rows, columns, self._paint.corners(name, numpy.zeros(1, numpy.int64)).shape[-1]), numpy.float32)
         for window in Window.cut(atlas.shape, (max(1, _BAND // columns), columns)):
-            sites, charts = unwrap(atlas.sites((window.left, window.top, window.width, window.height)))
-            inner = sites[charts > 0]
+            sites, _ = unwrap(atlas.sites((window.left, window.top, window.width, window.height)))
+            there = sites["coverage"] != 0.0
+            inner = sites[there]
             shares = numpy.column_stack((1.0 - inner["weights"].sum(axis=1), inner["weights"]))[..., None]
-            plane[window.top : window.top + window.height][charts > 0] = (self._paint.corners(name, inner["triangle"]) * shares).sum(axis=1)
+            plane[window.top : window.top + window.height][there] = (self._paint.corners(name, inner["triangle"]) * shares).sum(axis=1)
         plane.setflags(write=False)
         return plane
 
-    def _found(self, window: Window, finest: float, atlas: MeshAtlas, /) -> Outcome[tuple[NDArray[numpy.uint32], NDArray[numpy.uint32], Plane, Plane | None]]:
-        """Measures the covered texels of one window.
+    def _found(self, window: Window, finest: float, atlas: MeshAtlas, /) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32], Plane, Plane | None]]:
+        """Measures one window.
 
         Returns:
-            Charts of the window, then for each covered texel its triangle, its place, and its curvatures and openness.
+            Sites and charts of the window, the place of each site there is, and curvatures with openness.
         """
+        part = (window.left, window.top, window.width, window.height)
 
-        def measured(sites: NDArray[numpy.void], charts: NDArray[numpy.uint32], /) -> Outcome[tuple[NDArray[numpy.uint32], NDArray[numpy.uint32], Plane, Plane | None]]:
-            inner = sites[charts > 0]
-            if not len(inner):
-                return Ok((charts, inner["triangle"], numpy.empty((0, 4), numpy.float32), numpy.empty((0, 4), numpy.float32)))
-            return combined(self._scene.positions(inner, space=self._space), Ok(None) if self._sheltered is None else formed(inner, *self._sheltered[:2])).map(
-                lambda points, form: (charts, inner["triangle"], points, form)
-            )
+        def formed(asked: Openness, /) -> Outcome[Plane]:
+            measures = combined(atlas.curvature((finest * atlas.pitch,), part), atlas.openness(self._scene, asked, part))
+            return measures.map(lambda curved, sky: numpy.concatenate((curved[0], sky[0][..., 3:]), axis=-1))
 
-        def formed(sites: NDArray[numpy.void], reach: float, samples: int, /) -> Outcome[Plane]:
-            measures = combined(self._scene.curvature(sites, (finest * atlas.pitch,)), self._scene.openness(sites, reach=reach, samples=samples))
-            return measures.map(lambda curved, sky: numpy.column_stack((curved[0][0], sky[0][:, 3], numpy.ones(len(sites), numpy.float32))))
+        def placed(sites: NDArray[numpy.void], charts: NDArray[numpy.uint32], /) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32], Plane, Plane | None]]:
+            points = self._scene.positions(sites[sites["coverage"] != 0.0], space=self._space)
+            return combined(points, Ok(None) if self._sheltered is None else formed(self._sheltered[0])).map(lambda places, form: (sites, charts, places, form))
 
-        return atlas.sites((window.left, window.top, window.width, window.height)).bind(lambda found: measured(*found))
+        return atlas.sites(part).bind(lambda found: placed(*found))
 
     # --- [IDENTITY]
 

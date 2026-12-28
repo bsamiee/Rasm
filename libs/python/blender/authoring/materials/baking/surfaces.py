@@ -67,7 +67,7 @@ class BakeSettings(msgspec.Struct, frozen=True, kw_only=True):
     - `space`: Axes the material is patterned in
     - `texels`: Side of the image of a tile, or its rows and columns
     - `pitch`: Meters between texels, measured on the mesh where unstated
-    - `padding`: Texels within which the gutter takes the value of the nearest chart. Past them it takes that of any chart nearby
+    - `padding`: Texels past the border of a chart that show the surface where it goes on, else the nearest texel. Farther ones take that of any chart nearby
     - `surroundings`: Meters within which the object and the scene shelter a texel, `None` for a bare object
     - `subdivided`: Whether the object divides to two texels when it renders, so relief shows in its outline
     - `white_luminance`: Emission in cd/m² that renders as 1.0
@@ -105,12 +105,17 @@ class BakeSettings(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             One surface that reads every slot where it lies alone, or a fault naming what a slot refused.
         """
-        pitch = domain.pitch if self.pitch is None else self.pitch
+        pitch, groups = domain.pitch if self.pitch is None else self.pitch, tuple(slots for slots, _ in formed)
+
+        def placed(design: Design, options: RasterOptions, slots: frozenset[int], /) -> Outcome[Raster]:
+            atlas = domain.atlas(groups, self.pitch)
+            chosen: RasterOptions = options if atlas.slots is None else {**options, "slot": groups.index(slots) + 1}
+            return design.program().bind(lambda program: program.raster(atlas, **chosen))
 
         def laid(slots: frozenset[int], surface: Formed, /) -> Outcome[tuple[frozenset[int], Raster]]:
             match surface:
                 case PlacedDesign(design, options):
-                    raster = design.program().bind(lambda program: program.raster(domain.atlas(slots, self.pitch), **options))
+                    raster = placed(design, options, slots)
                 case MaterialMaps():
                     raster = _held(surface, domain, pitch)
                 case Raster():

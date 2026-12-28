@@ -52,7 +52,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     - `surfaces`: Surface of each slot that has a design or was given one
     - `origins`: What gives each slot its look, the tree of its design or the material its shader nodes are in
     - `asked`: What the object was read with
-    - `domains`: Tiles measured before, by their number and shape
+    - `domains`: Tiles measured before, by their number, shape and margin
     """
 
     context: bpy.types.Context
@@ -62,7 +62,7 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     surfaces: Mapping[int, Surface]
     origins: Mapping[int, bpy.types.ID]
     asked: tuple[object, ...]
-    domains: dict[tuple[int, tuple[int, int]], SurfaceDomain]
+    domains: dict[tuple[int, tuple[int, int], int], SurfaceDomain]
 
     @classmethod
     def of(
@@ -284,11 +284,12 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def _measuring(self, tile: int, /) -> Generator[float, None, Outcome[SurfaceDomain]]:
         """Measures a tile, or takes it from before. Tiles are kept while all of them together are small."""
         rows, columns = shape = self.settings.shape
-        if (tile, shape) in self.domains:
-            return Ok(self.domains[tile, shape])
-        measured = yield from self.unwrapped.measuring(tile, shape)
+        key = (tile, shape, self.settings.padding)
+        if key in self.domains:
+            return Ok(self.domains[key])
+        measured = yield from self.unwrapped.measuring(tile, shape, reach=self.settings.padding)
         if isinstance(measured, Ok) and len(self.tiles) * rows * columns <= _KEPT_TEXELS:
-            self.domains[tile, shape] = measured.ok
+            self.domains[key] = measured.ok
         return measured
 
     def _lit(self, domain: SurfaceDomain, /) -> Mapping[int, bpy.types.Material]:
