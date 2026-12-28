@@ -112,10 +112,9 @@ internal static class FileRows {
 
         View Toggle(string key, bool active, Func<bool, OutputTarget> edit)
             => Clause(key, active, [false, true], on => Word(on ? "Files.Option.On" : "Files.Option.Off"), edit);
-        View Quality(int quality, Func<int, OutputTarget> edit) => PanelLayout.Line(Word("Files.Quality"),
-            PanelLayout.Button(quality.ToString(state.Format.Culture), Conversions.Present(!busy,
-                StockDialog.Number(Word("Files.Quality"), JpegCodec.Qualities, workspace.Document, Some(quality))
-                    .Bind(value => UpdateTarget(workspace, "Files.Quality", target, _ => Some(edit(value)))))));
+        View Quality(int quality, Func<int, OutputTarget> edit)
+            => PanelLayout.Number(new Key.Named("Files.Quality").Under(PanelInterface.KeyOf(target.Recipe)), Word("Files.Quality"), quality, JpegCodec.Qualities,
+                Conversions.Present<Func<int, IO<Unit>>>(!busy, value => UpdateTarget(workspace, "Files.Quality", target, _ => Some(edit(value)))));
         Seq<View> specific = target switch {
             OutputTarget.Exr exr => [Clause("Files.Layers", exr.HasLayers, [false, true], enabled => Word(enabled ? "Files.Layers.DepthMattes" : "Files.Layers.PictureAlone"),
                 enabled => enabled ? exr with { ExtraLayers = true } : exr with { ExtraLayers = false, Position = false, Reader = None }),

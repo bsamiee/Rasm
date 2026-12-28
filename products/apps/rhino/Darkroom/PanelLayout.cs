@@ -1,6 +1,7 @@
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
@@ -105,6 +106,13 @@ internal static class PanelLayout {
             Face = value => new Item<T>(label(value)),
         });
     }
+
+    internal static View Number<T>(Key key, string name, T current, Scale scale, Option<Func<T, IO<Unit>>> update) where T : notnull
+        => Line(name, new Slider<T>(new Bound<T>(key, name, Some(current), edit => update
+            .Filter(_ => edit.Phase == EditPhase.Commit || edit.Phase == EditPhase.Step)
+            .Map(write => IO.lift(() => edit.Change(current)).Bind(write)).IfNone(unitIO)) {
+            Settable = update.IsSome, Domain = new Domain<T>.Measured(scale),
+        }) { Kind = ControlKind.Scrub });
 
     internal static Arrangement.List Thumbnails(float width, float height)
         => new() { Thumbnail = Some(new BoxSizing(PanelInterface.Fixed(width), PanelInterface.Fixed(height))), Separators = true };

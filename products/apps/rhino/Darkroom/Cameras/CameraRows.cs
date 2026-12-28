@@ -156,15 +156,8 @@ internal static class CameraRows {
         };
     }
 
-    internal static View Number<T>(QueuedRender entry, string key, T value, Scale scale, Func<T, IO<Unit>> write, Option<Key> location = default) where T : notnull {
-        string caption = Wording.Write(LocalText.Culture, key);
-        Key address = new Key.Named(key).Under(location.IfNone(() => PanelInterface.KeyOf(entry.Id)));
-        Bound<T> field = new(address, caption, Some(value), edit =>
-            when(edit.Phase == EditPhase.Commit || edit.Phase == EditPhase.Step, IO.lift(() => edit.Change(value)).Bind(write)).As()) {
-            Settable = true, Domain = new Domain<T>.Measured(scale),
-        };
-        return PanelLayout.Line(caption, new Slider<T>(field) { Kind = ControlKind.Scrub });
-    }
+    internal static View Number<T>(QueuedRender entry, string key, T value, Scale scale, Func<T, IO<Unit>> write, Option<Key> location = default) where T : notnull
+        => PanelLayout.Number(new Key.Named(key).Under(location.IfNone(() => PanelInterface.KeyOf(entry.Id))), Wording.Write(LocalText.Culture, key), value, scale, Some(write));
 
     private static IO<Unit> Lens(RhinoDoc doc, QueuedRender entry, CameraView camera, CameraFraming framing)
         => IO.lift(framing.Apply(camera)).Bind(_ => Edited(doc, entry.Id, "Camera.EditLens", held => held with { Framing = Some(framing) }));
