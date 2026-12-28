@@ -177,22 +177,22 @@ internal sealed record Workspace(
 
     public Workspace CloseSheet() => this with { View = View with { Sheet = new SheetState.Closed(Run.Work.Map(static item => item.Id) || View.Sheet.Seen), Preview = None } };
 
-    public StripContent PictureStrip
-        => LastOpen.Bind(static effect => effect.Kind.Strength.Map<StripContent>(member => new StripContent.Strengths(new StripSource.Strengths(effect.Id, member.Key))))
-            .IfNone(static () => new StripContent.Looks());
+    public StripSource PictureStrip
+        => LastOpen.Bind(static effect => effect.Kind.Strength.Map<StripSource>(member => new StripSource.Strengths(effect.Id, member.Key)))
+            .IfNone(static () => new StripSource.Looks());
 
     public Option<StripContent> Strip(SessionView session)
         => session switch {
             _ when session.Panel == PanelState.Closed || session.Hidden || View.PlacingCamera || ShowsResults || session.Tool == PanelInterface.Files
                 || StripLayout.Of(session).IsNone || HasWordsPill(session) => None,
             _ when View.Sheet is SheetState.Compare && (session.Tool == PanelInterface.Picture || session.Tool == PanelInterface.Views)
-                => Some<StripContent>(new StripContent.Looks()),
+                => Some<StripContent>(new StripContent.Bands(new StripSource.Looks())),
             _ when Run.InProgress => Some<StripContent>(new StripContent.Run()),
             _ when session.Tool == PanelInterface.Views => Some<StripContent>(new StripContent.Views()),
             _ when session.Tool != PanelInterface.Picture || Picture.Frame.IsNone => None,
             _ when View.Held<PictureTool.Stops>().IsSome => Some<StripContent>(new StripContent.Levels()),
             _ when View.ViewsStrip => Some<StripContent>(new StripContent.Views()),
-            _ => Some(PictureStrip),
+            _ => Some<StripContent>(new StripContent.Bands(PictureStrip)),
         };
 
     public PictureKind Shown(SessionView session)
