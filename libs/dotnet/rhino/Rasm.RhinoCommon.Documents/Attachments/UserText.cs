@@ -176,7 +176,7 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
 
             return changes.Map(source => Execution.Direct(WatchSubscription.FromEvents<(string Key, ChangeKind Kind)>(
                 channel, prefix, deliver => source.OnMainThread
-                    .Bind(raised => raised.Observe(rows => rows.Iter(row => deliver(Some(row))))),
+                    .Bind(raised => raised.Subscribe(rows => rows.Iter(row => deliver(Some(row)))).Map(static _ => unitIO)),
                 row => Now.Map(at => row.Match(
                     Some: held => new ChangeNotice(channel, held.Key, held.Kind, None, at),
                     None: () => new ChangeNotice(channel, "", ChangeKind.Invalidated, None, at))),
@@ -359,14 +359,4 @@ public static class UserText {
             => IO.lift(() => changes.Traverse(static edit => Qualified(edit.Key)).As()
                 .Map(_ => changes.Iter(edit => edit.Value.Match(Some: text => set(edit.Key, text), None: () => delete(edit.Key)))));
     }
-}
-
-public static class HostObservations {
-    extension<T>(HostEvent<T> source) {
-        public IO<IO<Unit>> Observe(Action<T> receive)
-            => IO.env.Bind(caller => IO.lift(() => EnvIO.New(token: CancellationToken.None, syncContext: caller.SyncContext))
-                .Transferring(scope => source.Subscribe(receive).Scoped(Some(scope)).OnMainThread.Map(_ => Released(scope)), Released));
-    }
-
-    private static IO<Unit> Released(EnvIO scope) => IO.lift(scope.Dispose).OnMainThread.Uninterrupted;
 }

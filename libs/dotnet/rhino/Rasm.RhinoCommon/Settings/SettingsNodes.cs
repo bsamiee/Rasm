@@ -244,7 +244,7 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
     protected override Fin<Execution<WatchSubscription>> OpenWatch(string channel, Option<string> prefix)
         => address.Changed.Match<Fin<Execution<WatchSubscription>>>(
             Some: changed => Execution.Direct(WatchSubscription.FromEvents<Unit>(channel, prefix,
-                deliver => changed.Observe(_ => deliver(None)),
+                deliver => changed.Subscribe(_ => deliver(None)).Map(static _ => unitIO),
                 _ => Now.Map(at => new ChangeNotice(channel, "", ChangeKind.Invalidated, None, at)))),
             None: () => Fault.Of(StorageReason.Unsupported, (address, Channel: channel)));
 }
