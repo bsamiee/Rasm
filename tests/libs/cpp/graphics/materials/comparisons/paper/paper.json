@@ -448,7 +448,9 @@
                     "depth": -0.00041,
                     "turn": 0.067
                 },
-                "unevenness": 0.38
+                "unevenness": 0.38,
+                "wander": 0.00084,
+                "reach": 0.052
             }
         ]
     },

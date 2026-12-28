@@ -20,6 +20,8 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(form) material_corrugation {
     material_liner liner;
     float residue PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Extra light scattered by glue and torn fibers on an exposed liner, over what the liner scatters");
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of that depth from flute to flute over its mean") USUAL(0.0F, 0.3F);
+    float wander PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Standard deviation of a glue line from its path across the sheet");
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance the medium runs between sideways bends");
     uint32_t seed SEED("Draw of the flutes");
 #ifdef __METAL_VERSION__
     auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{flutes.steps()}}; }
@@ -88,14 +90,16 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_book_block {
     const float2 origin = float2(flutes.origin) + (back ? 0.5F * pitch : 0.0F) * heading;
     const float radius = width * sag > 0.0F ? width * (pitch * pitch + 4.0F * sag * sag) / (8.0F * sag * pitch) : flutes.fillet;
     const field_pressing section = with<&field_pressing::origin, &field_pressing::fillet>(flutes, packed_float2(origin), radius);
-    const auto varied = [&] { return undulation(lay_axes(flutes.turn + M_PI_2_F, straightest) * held.stock, 2.0F * pitch, seed) * unevenness + 1.0F; };
+    const auto bent = [&] { return held.stock.moved(float3(heading, 0.0F), undulation(held.stock, reach, branch(seed, 1U)) * wander); };
+    const Surface_location at = wander * reach > 0.0F ? bent() : held.stock;
+    const auto varied = [&] { return undulation(lay_axes(flutes.turn + M_PI_2_F, straightest) * at, 2.0F * pitch, seed) * unevenness + 1.0F; };
     const auto exposed = [&]() __attribute__((always_inline)) {
-        const auto axes = metal::transpose(repeating(section.steps(), held.period.on(held.stock)).stated);
-        const Dual<2> across = plane_axis(held.stock, axes[0]) - metal::dot(origin, heading);
+        const auto axes = metal::transpose(repeating(section.steps(), held.period.on(at)).stated);
+        const Dual<2> across = plane_axis(at, axes[0]) - metal::dot(origin, heading);
         return turbid(held.surface, residue * periodic_coverage(across, pitch, width).value);
     };
     return held.with<&Surface_state::surface>(residue * width > 0.0F ? exposed() : held.surface)
-        .raised(section(held.stock, held.period, section.corners.first) * (unevenness * pitch > 0.0F ? varied() : Dual<2>(1.0F)));
+        .raised(section(at, held.period, section.corners.first) * (unevenness * pitch > 0.0F ? varied() : Dual<2>(1.0F)));
 }
 
 [[gnu::always_inline]] inline auto material_board_edge::operator()(const Surface_state held) const -> Surface_state {
