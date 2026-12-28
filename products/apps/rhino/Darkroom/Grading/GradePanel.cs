@@ -122,12 +122,11 @@ internal static class GradePanel {
             .. workspace.Picture.Levels.IsSome && unmeasured.IsNone ? ToneScope.ClippingRows(workspace.Picture, culture, compact: true) : [],
             toneFields,
             .. workspace.BaseLook.Map(active => LookFields(workspace, form, active)).ToSeq(),
-            .. workspace.View.Held<PictureTool.Light>().Map<View>(_ => new View.Opening(
-                new View.Text(Wording.Write(culture, "Light.Actions")) { Role = TypeRole.Label },
-                new Lazy<View>(() => new Menu<Workspace>(LightPoint.Actions(culture).Filter(action => action.Shown(workspace))
-                    .Map(static action => (Row<Workspace>)action), form.State))) {
+            .. workspace.View.Held<PictureTool.Light>().Map(_ => Form.Button(new Group<Workspace>(LightPoint.Actions(culture).Map(static Row<Workspace> (action) => action)) {
                 Key = new Key.Named(nameof(LightPoint.Actions)),
-            }).ToSeq(),
+                Name = Wording.Write(culture, "Light.Actions"),
+                Folded = true,
+            }, form.State)).ToSeq(),
         ]) { Gap = Gap.Inset }.Stretched(PhysicalAxis.Horizontal);
         string add = Wording.Write(culture, listed.IsEmpty ? "Picture.First" : "Picture.AddEffect");
         View effects = new View.Flex(PhysicalAxis.Vertical, [
@@ -159,8 +158,7 @@ internal static class GradePanel {
             Form<Workspace> fields = form with {
                 Key = PanelInterface.KeyOf(effect.Id),
                 Groups = effect.Read(new EffectParameters(Some(workspace))).Map(group =>
-                    group.Under<Workspace>(state => state.Stack.Find(effect.Id), static (state, held) =>
-                        state.Stack.Applied(new EffectEdit.Replace(held)).Map(stack => state with { Stack = stack }))),
+                    group.Under<Workspace>(state => state.Stack.Find(effect.Id), static (state, held) => state.Edited(held.Id, _ => held))),
             };
             Seq<View> proof = effect.Kind.Strength.Filter(_ => comparable).Map<View>(main => {
                 string test = Wording.Write(culture, "Picture.Test");
