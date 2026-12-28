@@ -62,7 +62,7 @@ public sealed record Glitch(
                 }),
                 Least = 0.2f,
             },
-            Evenness = 0.75f, Sizes = Patterns.Distribution.PerLevel(1f, 3), Levels = 3,
+            Evenness = 0.75f, Sizes = Distribution.PerLevel(1f, 3), Levels = 3,
         },
         Factor.Unit, ShortSideLength.Create(float.Tau / 20f), Angle.Zero, 0f, 0f, MatrixCoefficients.Rec709, 0f, 0f, WrapMode.Clamp, 0) {
         BlockShift = ShortSideLength.Create(0.02f),

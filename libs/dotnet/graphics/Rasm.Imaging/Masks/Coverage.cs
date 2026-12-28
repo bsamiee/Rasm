@@ -43,7 +43,7 @@ public closed record CoverageSource {
     public sealed record Scattered(
         Scatter Elements, [property: Description("0 draws sharp discs, 1 discs that fade from their center")][property: Range(0d, 1d)] float Softness = 1f)
         : CoverageSource {
-        public static Scattered Default { get; } = new(new Scatter(ShortSideLength.Create(0.34f), ShortSideLength.Create(0.075f)) { Density = 0.6f, Sizes = Patterns.Distribution.PerLevel(1f, 1) });
+        public static Scattered Default { get; } = new(new Scatter(ShortSideLength.Create(0.34f), ShortSideLength.Create(0.075f)) { Density = 0.6f, Sizes = Distribution.PerLevel(1f, 1) });
 
         public EffectClock Clock { get; init; } = EffectClock.Default;
     }
