@@ -41,9 +41,9 @@
     };
     const auto outlined = [&](const float3 level) {
         const float2 reach = float2(camera.detail_time / raster.picture, step.y);
-        const auto luma = [&](const float2 offset) { return metal::dot(video::luma_weights, taken(center + offset)); };
+        const auto luma = [&](const float2 offset) { return metal::dot(rec601_luma_weights, taken(center + offset)); };
         const float around = 0.25F * (luma(float2(reach.x, 0.0F)) + luma(float2(-reach.x, 0.0F)) + luma(float2(0.0F, reach.y)) + luma(float2(0.0F, -reach.y)));
-        return level + camera.detail * (metal::dot(video::luma_weights, level) - around);
+        return level + camera.detail * (metal::dot(rec601_luma_weights, level) - around);
     };
     const auto encoded = [&] {
         const float3 level = taken(center);

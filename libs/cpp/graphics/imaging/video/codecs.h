@@ -6,6 +6,7 @@
 #include "graphics/shading/random/hash.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
@@ -301,7 +302,6 @@ constexpr constant uint tile_blocks = tile_texels / block_samples;
 constexpr constant uint tile_samples = 4U * tile_texels;
 constexpr constant float level = 128.0F;
 constexpr constant float white = 255.0F;
-constexpr constant float2 weights(0.299F, 0.114F);
 
 constexpr constant uchar quantization[2][side][side] = {
     {{16, 11, 10, 16, 24, 40, 51, 61},
@@ -342,12 +342,12 @@ constexpr constant metal::array<float, side * side> waves = waves_of(metal::make
 
 // --- [COLOR]
 
-static inline auto split(const float3 rgb, const float2 shares = weights) -> float3 {
+static inline auto split(const float3 rgb, const float2 shares = rec601_luma_weights.xz) -> float3 {
     const float luma = rgb.g + metal::dot(rgb.rb - rgb.g, shares);
     return float3(luma, 0.5F * (rgb.br - luma) / (1.0F - shares.yx));
 }
 
-static inline auto joined(const float3 signal, const float2 shares = weights) -> float3 {
+static inline auto joined(const float3 signal, const float2 shares = rec601_luma_weights.xz) -> float3 {
     const float2 span = 2.0F * signal.zy * (1.0F - shares);
     return signal.x + float3(span.x, -metal::dot(shares, span) / (1.0F - shares.x - shares.y), span.y);
 }
