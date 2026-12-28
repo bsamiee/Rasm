@@ -80,23 +80,22 @@ auto planned(const viewport_terrain_view& view, const scheduling_request& reques
         const auto suns = listed(view.suns, view.exposure.suns);
         const auto whole = suns.empty() ? view.exposure.rays : view.exposure.suns;
         const auto rounds = std::max((whole + most - 1U) / most, 1U);
-        const auto earlier = plan.supplied(viewport_terrain_role_before, picture(scheduling_format_any));
-        std::ranges::fold_left(std::views::indices(rounds), earlier, [&](Resource before, std::uint32_t round) {
+        const auto shone = [&](Resource before, std::uint32_t round, const std::array<scheduling_resource, 2>& sums) {
             const auto first = round * most;
             const auto count = std::min(whole - first, most);
-            const bool last = round + 1U == rounds;
             auto pass = view.exposure;
             pass.suns = suns.empty() ? 0U : count;
             pass.rays = count;
             pass.sequence += first;
-            const std::array sums{
-                last ? as_role(viewport_terrain_role_exposure, picture(scheduling_format_rg32_float)) : scheduling_resource{},
-                last ? as_role(viewport_terrain_role_total, picture(scheduling_format_rg32_float)) : picture(scheduling_format_rg32_float)
-            };
             return plan.run({.function = "viewport_terrain_exposed", .weight = static_cast<float>(count) * static_cast<float>(view.terrain.steps)},
                 sums,
                 {.resources = {surface[0], normals, heights, ceilings, before}, .records = {Record{pass}, ground, suns.empty() ? Record{viewport_sun{}} : Record{suns.subspan(first, count)}}})[1];
-        });
+        };
+        const auto sum = picture(scheduling_format_rg32_float);
+        const auto earlier = std::ranges::fold_left(std::views::indices(rounds - 1U),
+            plan.supplied(viewport_terrain_role_before, picture(scheduling_format_any)),
+            [&](Resource before, std::uint32_t round) { return shone(before, round, {scheduling_resource{}, sum}); });
+        shone(earlier, rounds - 1U, {as_role(viewport_terrain_role_exposure, sum), as_role(viewport_terrain_role_total, sum)});
         return plan;
     });
 }
