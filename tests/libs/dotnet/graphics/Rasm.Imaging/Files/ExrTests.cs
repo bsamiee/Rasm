@@ -197,6 +197,34 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
         Assert.Equal([1f, 2f, 3f, 4f], MemoryMarshal.Cast<float, Vector4>(region.Block).ToArray().Select(static sample => sample.X));
     }
 
+    [Fact]
+    public async Task EachRowOfAPlainFileStartsWhereItsPlaneSaysAndAPackedFileNamesNone() {
+        PixelExtent extent = PixelExtent.Validated(3, 4).ThrowIfFail();
+        PixelFrame depth = new(Point.Empty, extent, extent, new PixelContent.Values(), PixelSamples.Fill(extent.Width, extent.Height, static at => new(at.Index)));
+        PixelFrame places = new(Point.Empty, extent, extent, new PixelContent.Values(), PixelSamples.Fill(extent.Width, extent.Height, static at => new(100f + at.Index, 200f + at.Index, 300f + at.Index, 1f)));
+        byte[] plain = await WrittenAsync(ExrCompression.Uncompressed);
+
+        Seq<ImmutableArray<long>> rows = Assert.Single((await RowsAsync(plain)).ToSeq());
+
+        Assert.Equal(["place.X", "place.Y", "place.Z"], await ImageFile.Exr.Open(new("plain", plain), static file => IO.pure(Place(file).Channels)).RunAsync(TestContext.Current.CancellationToken));
+        Assert.All(rows.Map(static (starts, lane) => (Starts: starts, Lane: lane)), row => Assert.Equal(Enumerable.Range(0, 4).Select(y => 100f * (row.Lane + 1) + 3 * y),
+            row.Starts.Select(start => BitConverter.ToSingle(plain, (int)start))));
+        Assert.True((await RowsAsync(await WrittenAsync(ExrCompression.Zip))).IsNone);
+        Assert.True((await RowsAsync(plain[..^1])).IsNone);
+
+        async Task<byte[]> WrittenAsync(ExrCompression compression) {
+            await using MemoryStream stream = new();
+            await new ImageFile.Exr([new("depth", depth, ExrChannels.Z), new("place", places, ExrChannels.Xyz)], OutputDepth.Float32, compression, Multipart: false)
+                .Write(FileMetadata.Empty, stream).RunAsync(TestContext.Current.CancellationToken);
+            return stream.ToArray();
+        }
+
+        static async Task<Option<Seq<ImmutableArray<long>>>> RowsAsync(byte[] file)
+            => await ImageFile.Exr.Open(new("plain", file), static source => IO.lift(() => source.Rows(Place(source)))).RunAsync(TestContext.Current.CancellationToken);
+
+        static ExrPlane Place(ExrSource file) => file.Planes.Single(static plane => plane.Name == Some("place"));
+    }
+
     // --- [DAMAGE]
 
     [Fact]

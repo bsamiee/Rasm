@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Numerics.Tensors;
@@ -80,6 +82,21 @@ public sealed class ExrSource {
         => Resolved(plane, level).Bind(resolved => Flat(resolved.Plane, channel.Match(
             Some: name => resolved.Channels.Find(held => string.Equals(held.Name, name, StringComparison.Ordinal)).Map(ExrLayout.Scalar),
             None: () => Whole(resolved.Channels, resolved.Layout)))).Bind(view => Streamed(view, level, _partial));
+
+    [Description("Byte at which each row of each channel of a plane starts, for a caller that maps the file. None unless its part holds every row as plain 32-bit floats")]
+    public Option<Seq<ImmutableArray<long>>> Rows(ExrPlane plane)
+        => from resolved in Resolved(plane, 0).ToOption()
+           let header = Parts[plane.Part]
+           let row = sizeof(float) * header.DataWindow.Width
+           let width = row * header.Channels.Count
+           from plain in Some(header).Filter(static held => held is { Compression: TinyEXR.Compression.None, IsTiled: false, IsDeep: false }
+               && held.Channels.All(static channel => channel is { PixelType: PixelType.Float, XSampling: 1, YSampling: 1 }))
+           let blocks = Blocks(plane.Part, 0, plain.DataWindow, reach: 0).ToArray()
+           from whole in Some(_bytes.Length).Filter(length => System.Array.TrueForAll(blocks, block => !block.IsMissing && block.FileOffset + block.ChunkHeaderByteCount + (block.Region.Height * width) <= length))
+           select plane.Channels.Map(name => {
+               long lane = row * plain.Channels.TakeWhile(channel => !string.Equals(channel.Name, name, StringComparison.Ordinal)).Count();
+               return (ImmutableArray<long>)[.. blocks.SelectMany(block => Enumerable.Range(0, (int)block.Region.Height).Select(at => block.FileOffset + block.ChunkHeaderByteCount + (at * width) + lane))];
+           }).Strict();
 
     private Fin<PixelStream> Streamed((int Part, ExrLayout Layout) view, int level, bool partial)
         => Canvas(Parts[view.Part], level).Map(canvas => new PixelStream(canvas.Extent, canvas.Window, ExrHeader.Content(Parts[view.Part], view.Layout.Alpha),
