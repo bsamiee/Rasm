@@ -53,7 +53,7 @@ def test_an_exact_and_a_baked_file_give_the_grade_they_were_written_from(tmp_pat
     weights = numpy.array([[0.8, 0.15, 0.05], [0.1, 0.85, 0.05], [0.05, 0.1, 0.85]])
     grade = PyOpenColorIO.GroupTransform([processors.matrix(weights)])
     probes = numpy.array([[0.1, 0.2, 0.3], [0.8, 0.5, 0.2], [0.4, 0.9, 0.6]], dtype=numpy.float32)
-    cube = LutOutput(format=next(row for row in LutFormat.bakeable() if row.extension == "cube"), lattice=Some(Lattice(size=17)))
+    cube = LutOutput(format=next(row for row in LutFormat.bakeable() if row.extension == "cube"), lattice=Lattice(size=17))
     for path, output in ((tmp_path / "exact.clf", LutOutput.clf()), (tmp_path / "baked.cube", cube)):
         settled(output.written({path: grade}))
         read = probes.copy()

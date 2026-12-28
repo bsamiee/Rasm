@@ -64,16 +64,14 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return tuple((value.shape, value.tobytes()) if isinstance(value, numpy.ndarray) else value for value in msgspec.structs.astuple(self))
 
     @classmethod
-    def for_encoding(
-        cls, config: PyOpenColorIO.Config, display: str, view: Option[str] = NOTHING, *, working: WorkingSpace | str | None = None
-    ) -> Outcome[Option[tuple[Self, PyOpenColorIO.Processor]]]:
+    def for_encoding(cls, config: PyOpenColorIO.Config, display: str, view: str | None = None, *, working: WorkingSpace | str | None = None) -> Outcome[Option[tuple[Self, PyOpenColorIO.Processor]]]:
         """Returns first lookless matrix-only scene view with its processor, absent when none qualifies."""
         absent: Outcome[Option[tuple[Self, PyOpenColorIO.Processor]]] = Ok(NOTHING)
 
         def selected(source: PyOpenColorIO.ColorSpace) -> Outcome[Option[tuple[Self, PyOpenColorIO.Processor]]]:
             candidates = (
                 (candidate, operation, direction)
-                for candidate in (cls(display=display, view=name) for name in view.to_list() or config.getViews(display))
+                for candidate in (cls(display=display, view=name) for name in (config.getViews(display) if view is None else (view,)))
                 for native in option.of_optional(config.getViewTransform(config.getDisplayViewTransformName(display, candidate.view))).to_list()
                 if native.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE and not config.getDisplayViewLooks(display, candidate.view)
                 for space in candidate.colorspace(config).to_list()

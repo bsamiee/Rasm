@@ -8,7 +8,7 @@ import pathlib
 import struct
 from typing import Self
 
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -41,7 +41,7 @@ class PixelLayer(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     color: NDArray[Coded]
     alpha: NDArray[Coded]
     origin: tuple[int, int] = (0, 0)
-    mask: Option[NDArray[Coded]] = NOTHING
+    mask: NDArray[Coded] | None = None
     mode: psdtags.PsdBlendMode = psdtags.PsdBlendMode.NORMAL
     opacity: float = 1.0
     visible: bool = True
@@ -128,8 +128,8 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     (left, top), (rows, columns) = node.origin, node.alpha.shape
                     rectangle = psdtags.PsdRectangle(top, left, top + rows, left + columns)
                     color = numpy.broadcast_to(node.color, (rows, columns, 3))
-                    channels = (*zip(ids, (*(color[..., index] for index in range(3)), node.alpha)), *((psdtags.PsdChannelId.USER_LAYER_MASK, mask) for mask in node.mask.to_list()))
-                    mask = node.mask.map(lambda _: psdtags.PsdLayerMask(rectangle=rectangle)).default_with(psdtags.PsdLayerMask)
+                    channels = (*zip(ids, (*(color[..., index] for index in range(3)), node.alpha)), *(() if node.mask is None else ((psdtags.PsdChannelId.USER_LAYER_MASK, node.mask),)))
+                    mask = psdtags.PsdLayerMask() if node.mask is None else psdtags.PsdLayerMask(rectangle=rectangle)
                     return (record(node.name, blend=(node.mode, node.opacity), visible=node.visible, channels=channels, rectangle=rectangle, mask=mask, info=()),)
                 case LayerGroup():
                     bounding = psdtags.PsdSectionDividerSetting(psdtags.PsdSectionDividerType.BOUNDING_SECTION_DIVIDER)
@@ -183,7 +183,7 @@ class LinearRaw(msgspec.Struct, frozen=True, kw_only=True):
 
     camera: Camera
     exposure: Finite = 0.0
-    optics: Option[Optics] = NOTHING
+    optics: Optics | None = None
 
     def written(self, path: pathlib.Path, frame: NDArray[numpy.float32], basis: NDArray[numpy.float64]) -> Outcome[pathlib.Path]:
         """Writes C-contiguous `(height, width, 3)` scene-linear frame as Linear Raw DNG, `basis` the frame's linear RGB-to-XYZ D65 matrix.
@@ -207,15 +207,10 @@ class LinearRaw(msgspec.Struct, frozen=True, kw_only=True):
                 ("CalibrationIlluminant1", tifffile.DATATYPE.SHORT, 1, 21),
                 ("AsShotNeutral", tifffile.DATATYPE.RATIONAL, 3, (tifffile.rational(1.0),) * 3),
                 ("BaselineExposure", tifffile.DATATYPE.SRATIONAL, 1, signed(self.exposure)),
-                *(
-                    row
-                    for optics in self.optics.to_list()
-                    for row in (
-                        ("FocalLength", tifffile.DATATYPE.RATIONAL, 1, tifffile.rational(optics.focal_length * 1000.0)),
-                        ("FNumber", tifffile.DATATYPE.RATIONAL, 1, tifffile.rational(optics.f_number)),
-                    )
-                ),
             )
+            if self.optics is not None:
+                lens = (("FocalLength", self.optics.focal_length * 1000.0), ("FNumber", self.optics.f_number))
+                rows = (*rows, *((name, tifffile.DATATYPE.RATIONAL, 1, tifffile.rational(value)) for name, value in lens))
             return [(name, kind, count, value, True) for name, kind, count, value in rows]
 
         return (
@@ -325,11 +320,7 @@ def rebuild_layer_tree(records: Sequence[psdtags.PsdLayer], dtype: numpy.dtype[C
         rgb = numpy.stack(tuple(place_channel(by_id.get(psdtags.PsdChannelId(index)), within, within, dtype) for index in range(3)), axis=-1)
         alpha = place_channel(by_id.get(psdtags.PsdChannelId.TRANSPARENCY_MASK), within, within, dtype, fill=opaque)
         mask_plane = by_id.get(psdtags.PsdChannelId.USER_LAYER_MASK)
-        mask: Option[NDArray[Coded]] = (
-            Some(place_channel(mask_plane, rectangle, within, dtype, fill=opaque * (layer.mask.default_color or 0) / 255.0))
-            if mask_plane is not None and (rectangle := layer.mask.rectangle) is not None
-            else NOTHING
-        )
+        mask = None if mask_plane is None or (rectangle := layer.mask.rectangle) is None else place_channel(mask_plane, rectangle, within, dtype, fill=opaque * (layer.mask.default_color or 0) / 255.0)
         return PixelLayer(name=name, color=rgb, alpha=alpha, origin=(within.left, within.top), mask=mask, mode=layer.blendmode, opacity=opacity, visible=visible)
 
     def children(group: str | None = None) -> Iterator[PixelLayer | LayerGroup]:

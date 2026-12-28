@@ -188,7 +188,7 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def exported(source: CompletedRender) -> Outcome[Finished]:
             def written(file: ImageFile, exposure: DisplayView, optics: Option[Optics], matrix: NDArray[numpy.float64]) -> Outcome[Finished]:
-                dng = LinearRaw(camera=Camera(make="Blender", model=bpy.app.version_string), exposure=exposure.exposure, optics=optics)
+                dng = LinearRaw(camera=Camera(make="Blender", model=bpy.app.version_string), exposure=exposure.exposure, optics=optics.to_optional())
                 return dng.written(target, file.pixels[..., :3], matrix).map(lambda _: Finished.wrote((target,)))
 
             def formed(raw: RenderSource) -> Outcome[Finished]:

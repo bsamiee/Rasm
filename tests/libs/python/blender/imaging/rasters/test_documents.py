@@ -2,7 +2,6 @@
 
 import pathlib
 
-from expression import Some
 import numpy
 from PIL import Image
 from PIL.ExifTags import Base
@@ -28,8 +27,8 @@ def test_layered_tiff_preserves_unicode_tree_and_native_planes(ocio_config: PyOp
     alpha = ((1 + row + col) * unit).astype(dtype)
     mask = ((4 * row + col) * unit).astype(dtype)
     composite = numpy.concatenate((color, alpha[..., None]), axis=-1)
-    base = PixelLayer(name="Base", color=color[1, 2], alpha=alpha[:2, :3], origin=(2, 1), mask=Some(mask[:2, :3]))
-    child = PixelLayer(name="Masked_層", color=color[::-1, ::-1].copy(), alpha=alpha, mask=Some(mask), mode=psdtags.PsdBlendMode.MULTIPLY, opacity=128 / 255, visible=False)
+    base = PixelLayer(name="Base", color=color[1, 2], alpha=alpha[:2, :3], origin=(2, 1), mask=mask[:2, :3])
+    child = PixelLayer(name="Masked_層", color=color[::-1, ::-1].copy(), alpha=alpha, mask=mask, mode=psdtags.PsdBlendMode.MULTIPLY, opacity=128 / 255, visible=False)
     doc = Document(layers=(base, LayerGroup(name="グループ", layers=(child,))), composite=composite, colorspace="sRGB - Display", density=96.0 / 0.0254)
     path = settled(doc.written(tmp_path / "layered.tif", ocio_config))
     with tifffile.TiffFile(path) as tif:
@@ -57,7 +56,7 @@ def test_layered_tiff_preserves_unicode_tree_and_native_planes(ocio_config: PyOp
         assert (found.name, found.origin, found.mode, found.opacity, found.visible) == (written.name, written.origin, written.mode, written.opacity, written.visible)
         numpy.testing.assert_array_equal(found.color, numpy.broadcast_to(written.color, found.color.shape))
         numpy.testing.assert_array_equal(found.alpha, written.alpha, strict=True)
-        numpy.testing.assert_array_equal(found.mask.to_list(), written.mask.to_list(), strict=True)
+        numpy.testing.assert_array_equal(found.mask, written.mask, strict=True)
 
 
 def test_a_tiff_that_leaves_its_unit_out_counts_pixels_an_inch(tmp_path: pathlib.Path) -> None:
@@ -71,7 +70,7 @@ def test_a_linear_dng_states_how_xyz_becomes_camera_color(tmp_path: pathlib.Path
     """The DNG specification takes ColorMatrix1 from XYZ to the camera, the inverse of the basis, exposure in stops and focal length in millimeters."""
     basis = numpy.array([[2.0, 1.0, 0.0], [0.0, 4.0, 2.0], [0.0, 0.0, 5.0]])
     frame = numpy.linspace(-0.125, 1.25, 72, dtype=numpy.float32).reshape(4, 6, 3)
-    raw = LinearRaw(camera=Camera(make="Camera", model="Model A"), exposure=-1.5, optics=Some(Optics(focal_length=0.05, f_number=2.8)))
+    raw = LinearRaw(camera=Camera(make="Camera", model="Model A"), exposure=-1.5, optics=Optics(focal_length=0.05, f_number=2.8))
     with tifffile.TiffFile(settled(raw.written(tmp_path / "frame.dng", frame, basis))) as tif:
         page = tif.pages[0]
         assert isinstance(page, tifffile.TiffPage)
