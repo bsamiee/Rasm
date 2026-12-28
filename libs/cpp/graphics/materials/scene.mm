@@ -102,7 +102,8 @@ constexpr auto wall_rows = material_stored_rows(material_property_wall, material
 constexpr auto sheet_rows = material_stored_rows(material_property_sheet_ior, material_property_sheet_height, material_property_sheet_color, material_property_reverse_color);
 constexpr auto wanted_rows = (material_stored_rows(material_property_pores) - 1U)
                              | material_stored_rows(material_property_glint_density, material_property_coarse_glint_density, material_property_slope_covariance, material_property_sky)
-                             | wall_rows | sheet_rows;
+                             | wall_rows
+                             | sheet_rows;
 constexpr auto coat_row = material_row(material_property_coat_height);
 constexpr auto usual_texels = 1024U;
 constexpr auto most_usual_cells = 1024U;
@@ -718,10 +719,11 @@ auto measured(const Library& library, Surface_rows surface) -> std::expected<Sur
     const auto levels = static_cast<std::size_t>(std::bit_width(level_side(std::max(rows.width, rows.height), 1U)));
     const auto ranged = [&] {
         Storing storing{.memory = library.queue->memory()};
-        const id<MTLTexture> ranges = storing.image({.format = MTLPixelFormatRG32Float, .extent = MTLSizeMake(level_side(rows.width, 1U), level_side(rows.height, 1U), 1U), .levels = levels});
-        const id<MTLBuffer> whole = storing.room<packed_float2>(1U, MTLResourceStorageModeShared);
         const auto ground = material_row_slice(surface.row_mask, coat_row);
         const auto layer = surface.varies(material_property_sheet_height) ? material_row_slice(surface.row_mask, material_row(material_property_sheet_height)) : ground;
+        const auto format = layer == ground ? MTLPixelFormatRG32Float : MTLPixelFormatRGBA32Float;
+        const id<MTLTexture> ranges = storing.image({.format = format, .extent = MTLSizeMake(level_side(rows.width, 1U), level_side(rows.height, 1U), 1U), .levels = levels});
+        const id<MTLBuffer> whole = storing.room<packed_float2>(1U, MTLResourceStorageModeShared);
         const auto narrowed = [&](Schedule& schedule, std::size_t level) {
             return schedule.run(Pass{
                 .kernel = {.name = "material_relief_ranges"},

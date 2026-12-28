@@ -74,7 +74,9 @@ constexpr constant uint opacity_row = material_property_geometry_opacity / 4U;
 constexpr constant uint opacity_lane = material_property_geometry_opacity % 4U;
 constexpr constant uint relief_row = material_property_coat_height / 4U;
 constexpr constant uint sheet_row = material_property_sheet_height / 4U;
+
 enum : uint { support, sheet_face = 4U, sheet_back, sheet_rim };
+
 constexpr constant uint relief_most_steps = 2048U;
 constexpr constant uint relief_halvings = 12U;
 constexpr constant uint relief_most_pieces = 8U;
@@ -268,7 +270,7 @@ Scattering_response(Response) -> Scattering_response<Response>;
 
 auto pixel_footprint(constant shading_camera_view& camera, const float2 pixel, const Patch& patch) -> metal::float2x2 {
     const float3 normal = patch.plane.geometric_normal();
-    const auto axes = patch.plane.dual_basis(facing);
+    const auto axes = patch.plane.dual_basis(normal);
     const auto covered = [&](const float3 outward) {
         const auto met = [&](const float2 step) {
             const Ray ray = world_ray(camera, pixel + step);
@@ -387,9 +389,7 @@ MEANING("Height between four texels, then its rise per texel right and down") au
     constexpr metal::sampler tiled(metal::filter::linear, metal::address::repeat);
     const float2 middle = (metal::floor(at) + 1.0F) / float2(texture_extent(part.rows));
     const uint slice = material_row_slice(part.varying, layer == support ? relief_row : sheet_row);
-    const float4 held = layer == sheet_rim ? part.rows.gather(tiled, middle, slice, int2(0), metal::component::z)
-                        : layer == sheet_back ? part.rows.gather(tiled, middle, slice, int2(0), metal::component::y)
-                                              : part.rows.gather(tiled, middle, slice, int2(0), metal::component::x);
+    const auto front = [&] { return part.rows.gather(tiled, middle, slice, int2(0), metal::component::x); };
     const float2 share = at - metal::floor(at);
     const auto sampled = [&](const float4 values) {
         const float2 rows = metal::mix(values.wx, values.zy, share.x);
@@ -398,11 +398,16 @@ MEANING("Height between four texels, then its rise per texel right and down") au
     const auto covered = [&] {
         const float4 areas = part.rows.gather(tiled, middle, slice, int2(0), metal::component::z);
         const float3 total = sampled(areas);
-        const float3 sum = sampled(areas * held);
-        const float height = safe_div(sum.x, total.x);
-        return float3(height, (sum.yz - height * total.yz) * safe_div(1.0F, total.x));
+        const auto surface = [&] {
+            const float4 held = layer == sheet_back ? part.rows.gather(tiled, middle, slice, int2(0), metal::component::y) : front();
+            const float3 sum = sampled(areas * held);
+            const float inverse = safe_div(1.0F, total.x);
+            const float height = sum.x * inverse;
+            return float3(height, (sum.yz - height * total.yz) * inverse);
+        };
+        return layer == sheet_rim ? total : surface();
     };
-    return layer == sheet_face || layer == sheet_back ? covered() : sampled(held);
+    return layer == support ? sampled(front()) : covered();
 }
 
 auto relief_gap(const device material_part& part, const float4 point, const uint layer) -> float {
@@ -484,14 +489,16 @@ auto relief_crossing(const device material_part& part, const uint layer, const f
         const float leaves = metal::max(metal::min3(walls.x, walls.y, length), metal::nextafter(held.at, INFINITY));
         const auto clears = [&] {
             const float4 beyond = start + leaves * way;
-            const float4 tops = sense * part.ranges.read(cell, level - 1U).xyxy * float4(point.ww, beyond.ww);
-            return metal::min(sense * point.z, sense * beyond.z) > metal::max(metal::max(tops.x, tops.y), metal::max(tops.z, tops.w));
+            const float4 bounds = part.ranges.read(cell, level - 1U);
+            const float4 tops = sense * bounds.xyxy * float4(point.ww, beyond.ww);
+            return layer == sheet_rim ? (sense > 0.0F ? bounds.w < 0.5F : bounds.z > 0.5F)
+                                      : metal::min(sense * point.z, sense * beyond.z) > metal::max(metal::max(tops.x, tops.y), metal::max(tops.z, tops.w));
         };
-        return level == 0U || (layer != sheet_rim && clears()) ? leaves : held.at;
+        return level == 0U || clears() ? leaves : held.at;
     };
     const Crossing<Relief_read> found = first_crossing<relief_halvings>(
         Steps<relief_most_steps>(), Crossing<Relief_read>{from, from, {0.0F, from, opening}}, next, gap, [&](const Crossing<Relief_read> held) { return held.at < length; });
-    return found.met || !(found.at < length) ? found : Crossing<Relief_read>{found.at, found.at, found.read, true};
+    return layer == support && !found.met && found.at < length ? Crossing<Relief_read>{found.at, found.at, found.read, true} : found;
 }
 
 template <typename Stops>
@@ -537,8 +544,7 @@ template <typename Stops>
                 const Hit found{.distance = distance, .primitive = primitive, .at = located(distance), .side = layer, .raised = true};
                 const auto present_sheet = [&] {
                     const float4 point = mapped(found.at);
-                    return layer == sheet_rim ? relief_gap(part, point, sheet_face) <= 0.0F && relief_gap(part, point, sheet_back) >= 0.0F
-                                              : relief_gap(part, point, sheet_rim) <= 0.0F;
+                    return layer == sheet_rim ? relief_gap(part, point, sheet_face) <= 0.0F && relief_gap(part, point, sheet_back) >= 0.0F : relief_gap(part, point, sheet_rim) <= 0.0F;
                 };
                 const bool blocked = layer == support ? stops(found) : present_sheet();
                 return blocked ? Walk{pieces, length, held.sense, found} : Walk{held.piece, before + crossing.at, -held.sense, Hit{}};
@@ -596,8 +602,7 @@ auto triangle_patch(const device material_shape_instance& shape, const device ma
         const float2 size = float2(texture_extent(part.rows));
         const float2 place = shell.place(share) / float2(part.extent);
         const float2 slope = relief_pitch(part) * relief_at(part, (place - metal::floor(place)) * size - 0.5F, layer).yz;
-        return layer == sheet_rim ? safe_normalize(-(smooth.dual_basis(outward) * slope))
-                                 : (layer == sheet_back ? -1.0F : 1.0F) * smooth.tilted(shell.risen(share) * slope);
+        return layer == sheet_rim ? safe_normalize(-(smooth.dual_basis(outward) * slope)) : (layer == sheet_back ? -1.0F : 1.0F) * smooth.tilted(shell.risen(share) * slope);
     };
     const auto cut = [&] {
         const float3 normal = safe_normalize(metal::cross(corner(hit.side + 1U) - corner(hit.side), outward));
@@ -612,7 +617,7 @@ auto triangle_patch(const device material_shape_instance& shape, const device ma
     };
     const float3 facing = hit.side > 0U && layer == support ? cut() : raised ? relieved() : face();
     const auto detached = [&] {
-        const auto axes_on_face = basis(normal);
+        const auto axes_on_face = basis(facing);
         return Tangent_plane{axes_on_face[0], -axes_on_face[1], facing};
     };
     return {
@@ -670,13 +675,17 @@ auto row_at(const device material_part& part, const float2 place, const uint row
     return (part.varying >> row & 1UL) != 0UL ? part.rows.sample(tiled, place / float2(part.extent), slice, metal::level(0.0F)) : reinterpret_cast<const device float4*>(&part.uniform_texel)[row];
 }
 
+auto texel_weights(const device material_part& part, const float2 uv) -> float4 {
+    const float2 t = metal::fract(uv * float2(texture_extent(part.rows)) - 0.5F);
+    return float4(1.0F - t.x, t.xx, 1.0F - t.x) * float4(t.yy, 1.0F - t.yy);
+}
+
 auto filter_slope_covariance(const device material_part& part, const float2 place, const uint row, const float2 mean) -> float3 {
     constexpr metal::sampler tiled(metal::filter::linear, metal::address::repeat);
     const auto gathered = [&] {
         const uint slice = material_row_slice(part.varying, row);
         const float2 uv = place / float2(part.extent);
-        const float2 t = metal::fract(uv * float2(texture_extent(part.rows)) - 0.5F);
-        const float4 weight = float4(1.0F - t.x, t.xx, 1.0F - t.x) * float4(t.yy, 1.0F - t.yy);
+        const float4 weight = texel_weights(part, uv);
         const float4 x = part.rows.gather(tiled, uv, slice, int2(0), metal::component::y) - mean.x;
         const float4 y = part.rows.gather(tiled, uv, slice, int2(0), metal::component::z) - mean.y;
         const float xx = metal::dot(weight, x * x);
@@ -773,10 +782,24 @@ template <uint Rows = shaded_rows>
     };
     const bool walks = traced && ((part.flags & material_part_flags_sheet) == 0U || texel.surface.thickness <= 0.0F);
     const auto suspended = [&]() __attribute__((always_inline)) -> Shading_point {
+        constexpr metal::sampler tiled(metal::filter::linear, metal::address::repeat);
+        const float2 uv = patch.place / float2(part.extent);
+        const float4 areas = texel_weights(part, uv) * part.rows.gather(tiled, uv, material_row_slice(part.varying, sheet_row), int2(0), metal::component::z);
+        const float4 weight = areas * safe_div(1.0F, metal::dot(areas, float4(1.0F)));
+        const auto colored = [&](const uint row) {
+            const uint slice = material_row_slice(part.varying, row);
+            const auto gathered = [&] {
+                return float4(metal::dot(weight, part.rows.gather(tiled, uv, slice, int2(0), metal::component::x)),
+                    metal::dot(weight, part.rows.gather(tiled, uv, slice, int2(0), metal::component::y)),
+                    metal::dot(weight, part.rows.gather(tiled, uv, slice, int2(0), metal::component::z)),
+                    metal::dot(weight, part.rows.gather(tiled, uv, slice, int2(0), metal::component::w)));
+            };
+            return (part.varying >> row & 1UL) != 0UL ? gathered() : row_at(part, patch.place, row);
+        };
         const bool front = patch.sheet == sheet_face;
-        const float4 tint = row_at(part, patch.place, (front ? material_property_sheet_color : material_property_reverse_color) / 4U);
-        const float4 optics = row_at(part, patch.place, material_property_sheet_ior / 4U);
-        const float rough = front ? row_at(part, patch.place, sheet_row).w : optics.w;
+        const float4 tint = colored((front ? material_property_sheet_color : material_property_reverse_color) / 4U);
+        const float4 optics = colored(material_property_sheet_ior / 4U);
+        const float rough = front ? colored(sheet_row).w : optics.w;
         const auto face = with<&shading_surface_properties::conductor, &shading_surface_properties::ior>(dielectric_surface(tint.rgb, rough), tint, optics.z);
         const auto sheet = with<&material_texel::surface>(material_texel_unformed(), face);
         return {lit_surface(sheet, patch.plane, toward), patch};
@@ -1436,18 +1459,19 @@ auto panorama_radiance(const metal::texture2d<float, metal::access::sample> pano
     const uint2 size = opens ? texture_extent(rows) : texture_extent(finer);
     const uint2 first = metal::min(2U * at, size - 1U);
     const uint2 count = metal::select(metal::min(2U * at + 2U, size), size, at + 1U == extent) - first + uint(opens);
-    const float2 found = fold(Steps<16U>(count.x * count.y), float2(INFINITY, -INFINITY), [&](const uint index, const float2 held) {
+    const float4 found = fold(Steps<16U>(count.x * count.y), float4(INFINITY, -INFINITY, INFINITY, -INFINITY), [&](const uint index, const float4 held) {
         const uint2 texel = first + uint2(index % count.x, index / count.x);
         const auto span = [&] {
             const float ground = rows.read(texel % size, slices.x).x;
-            const float3 layer = rows.read(texel % size, slices.y).xyz;
-            return slices.x != slices.y && layer.z > 0.0F ? float2(metal::min(ground, layer.y), metal::max(ground, layer.x)) : float2(ground);
+            const float3 layer = slices.x != slices.y ? rows.read(texel % size, slices.y).xyz : float3(0.0F);
+            const float2 range = layer.z > 0.0F ? float2(metal::min(ground, layer.y), metal::max(ground, layer.x)) : float2(ground);
+            return float4(range, layer.zz);
         };
-        const float2 read = opens ? span() : finer.read(texel).xy;
-        return float2(metal::fmin(held.x, read.x), metal::fmax(held.y, read.y));
+        const float4 read = opens ? span() : finer.read(texel);
+        return float4(metal::fmin(held.xz, read.xz), metal::fmax(held.yw, read.yw)).xzyw;
     });
-    ranges.write(float4(found, 0.0F, 0.0F), at);
-    metal::all(extent == 1U) ? void(whole = found) : void();
+    ranges.write(found, at);
+    metal::all(extent == 1U) ? void(whole = found.xy) : void();
 }
 
 [[kernel]] void material_relief_boxes(device packed_float3* boxes [[buffer(0)]], const device material_part& part [[buffer(1)]]) {
