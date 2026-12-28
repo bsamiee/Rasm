@@ -91,8 +91,8 @@ def doubts(medium: Medium, own: Frame, other: Frame, /) -> Iterator[tuple[Side, 
 
 
 def opened(medium: Medium, frame: Frame, /) -> Iterator[Doubt]:
-    """Names what neither the producer of a picture states nor its pixels settle. A recording that is itself the real thing brings its own light and exposure."""
-    lights = frame.view.shot.lights if frame.view is not None else tuple(Light) if medium is Medium.MATERIAL else ()
+    """Names what neither the producer of a picture states nor its pixels settle."""
+    lights = frame.view.shot.lights if frame.view is not None else tuple(Light) if medium.lit else ()
     lit = bool(lights) or frame.light is not None
     whole = frame.view is not None and frame.view.shot.whole > 0
     held = {

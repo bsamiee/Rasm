@@ -127,6 +127,11 @@ class Medium(StrEnum):
         return self not in {Medium.MATERIAL, Medium.SCENE}
 
     @property
+    def lit(self) -> bool:
+        """Whether a lamp and a camera of somebody's choice light and expose the thing, as a surface or a sheet. Films, screens, flames and scenes bring a light of their own, which is graded with them."""
+        return self in {Medium.MATERIAL, Medium.PRINT, Medium.PATTERN}
+
+    @property
     def scaled(self) -> bool:
         """Whether a thing has a size in meters by which its relief, variety and detail are judged, which the frame of a film, a scene or a screen leaves to whoever sees it."""
         return self in {Medium.MATERIAL, Medium.EFFECT, Medium.PRINT, Medium.PATTERN}

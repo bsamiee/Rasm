@@ -135,12 +135,12 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def exposed(self) -> "Outcome[Comparison]":
         """Shows each made picture as bright as the photograph beside it where neither side settles the exposure of both, as a camera would have, and shuffles its trials.
 
-        How bright the thing itself is stays open then. A recording that is itself the real thing keeps its own light.
+        How bright the thing itself is stays open then. Media that bring a light of their own keep it.
 
         Returns:
             Comparison with the light each picture is shown with, or the fault of a picture that cannot be read.
         """
-        wholes = grouped((pair[0].track, pair) for pair in self.matched if not pair[0].crop and pair[0].channel is None and None in {pair[0].white, pair[1].white} and not self.medium.digitized)
+        wholes = grouped((pair[0].track, pair) for pair in self.matched if not pair[0].crop and pair[0].channel is None and None in {pair[0].white, pair[1].white} and self.medium.lit)
 
         def gained(track: object, pair: tuple[Frame, Frame], /) -> Outcome[tuple[object, float]]:
             return completed(luminance(frame, self.source(frame)) for frame in pair).map(lambda levels: (track, levels[1] / max(levels[0], 1e-6)))
