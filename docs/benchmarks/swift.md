@@ -217,6 +217,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Pipeline` `Pipeline.compileUncached`: shader helpers inline or unroll further (`wall_ns`, `pipeline_archive_bytes`), or a header instantiates kernels no host names (`library_bytes`)
 - `Print` `HatchedLines.encode`, by `relief`: `relief_shift` takes a gradient of many taps in place of one central difference (`gpu_ns`)
 - `Print` `PrintedSheet.encode`: `imaging_print_plan` solves its tables of inks, films and thresholds again for each frame (`gpu_ns`)
+- `Print` `HalftonePrint.encode`: `halftone_applied` separates the color again for each plate in place of once for four (`gpu_ns`)
 - `Simulation` `FieldSimulation.fluid`: pressure dispatches over the full grid per half sweep (`gpu_ns`)
 - `Simulation` `Waves.field`: a lower `stable_crossing` in `simulation_waves_plan` divides a step into more passes (`gpu_ns`)
 - `Simulation` `ReactionDiffusion.encode`: `ReactionDiffusion` cache keys on time, reallocating its fields (`alloc_count`)
