@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
@@ -5,11 +6,14 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using Metal;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
 using Rasm.Traversals;
 
@@ -19,6 +23,9 @@ namespace Rasm.Metal.Pipelines;
 
 [Description("A lowered graph: the record with its even numbers in place, the chain that answers the others, and the pictures the chain reads by number")]
 internal sealed record FieldChain(ReadOnlyMemory<byte> Record, ReadOnlyMemory<byte> Bytes, Seq<Picture> Pictures) {
+    [Description("Farthest any of its fields reads what lies under a drawing, 0 where none does")]
+    internal float Reach { get; init; }
+
     [Description("The record with the chain and the handles of its pictures behind it. A word of the record at the offset states how far on the chain begins")]
     internal BoundRecord Behind(Seq<(int Offset, KernelResource Source)> handles, Option<int> offset = default) {
         int start = checked((Record.Length + ShadingTypes.field_alignment - 1) / ShadingTypes.field_alignment * ShadingTypes.field_alignment);
@@ -79,7 +86,7 @@ internal sealed record FieldGraph(params Seq<Field> Results) {
         field_lowered lowered = sized.refusal is field_refusal.none ? NativeMethods.field_graph_lower(&graph, &room) : sized;
         GC.KeepAlive(held);
         return Fault.Unless(lowered.refusal is field_refusal.none, MetalReason.Invalid, (lowered.refusal, lowered.field, lowered.reason, lowered.entry, lowered.part))
-            .Map(_ => new FieldChain(answered, chain, toSeq(slots).Map(slot => sources[(int)(nint)slot.texture - 1]).Strict()));
+            .Map(_ => new FieldChain(answered, chain, toSeq(slots).Map(slot => sources[(int)(nint)slot.texture - 1]).Strict()) { Reach = lowered.reach });
 
         uint Number(Field field) => (uint)fields.IndexOf(field.Source) + 1u;
 
@@ -112,6 +119,9 @@ internal sealed record FieldGraph(params Seq<Field> Results) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class DrawnEffect {
+    [Description("What a plan draws: an effect with the rows that stand beside it on a canvas")]
+    internal delegate TScene Scene<TEffect, TScene>(TEffect effect, nint rows, effect_canvas canvas) where TEffect : unmanaged where TScene : unmanaged;
+
     [Description("Linear colors as an effect reads them, their light times their coverage")]
     internal static ReadOnlyMemory<byte> Inks(ReadOnlySpan<Vector4> colors) {
         Vector4[] lit = System.Array.ConvertAll(colors.ToArray(), static color => new Vector4(color.AsVector3() * color.W, color.W));
@@ -120,49 +130,21 @@ internal static class DrawnEffect {
         return MemoryMarshal.AsBytes<Half>(inks).ToArray();
     }
 
-    [Description("Whether a pixel of a picture this large can visit every place an effect asks for, as the library that draws it counts them. Past that, elements would go missing. "
-        + "A refusal names the control to change and the nearest value that passes")]
-    internal static unsafe Fin<Unit> Fits<T>(string check, Func<Func<Picture, shading_texture_table>, T> record, PixelExtent extent) where T : unmanaged {
-        T stated = record(static _ => new shading_texture_table { handle = ulong.MaxValue });
-        scheduling_refusal refusal = default;
-        return ((delegate* unmanaged[Cdecl]<void*, uint, uint, scheduling_refusal*, byte>)BundledNativeLibrary.Export(check))(&stated, (uint)extent.Width, (uint)extent.Height, &refusal) is not 0
-            ? unit
-            : PlannedOperation.Refused(refusal);
-    }
+    [Description("An effect whose numbers follow fields, drawn by its plan over a whole picture or a part of one. What the plan refuses is refused before anything is recorded")]
+    internal static unsafe Fin<Work> Of<TEffect, TScene, TRole>(
+        string planner, (TRole Picture, TRole Followed) roles, BoundRecord effect, FieldGraph graph, ReadOnlyMemory<byte> colors, PixelExtent extent, Scene<TEffect, TScene> scene,
+        Option<(PixelExtent Extent, Point Origin)> window = default, ReadOnlyMemory<byte> rows = default) where TEffect : unmanaged where TScene : unmanaged where TRole : unmanaged, Enum {
+        return from chain in graph.Lowered(effect.Bytes)
+               let drawn = effect with { Bytes = chain.Record }
+               from asked in Stated(chain, drawn.Bytes).Asked(extent)
+               select Work.Operation((Planner: planner, Effect: drawn, Chain: chain, graph.Time, graph.Shutter, Colors: colors, Window: window, Rows: rows), extent, (held, _, textures) =>
+                   held.Effect.Named(textures).Map(bytes => Stated(held.Chain, bytes) with { Reached = held.Effect.Resources }));
 
-    [Description("Kernel of an effect whose numbers follow fields, on a canvas where every pixel is a point. Followers count their offsets from the record of the effect. "
-        + "A window draws its part of a larger canvas, and what the effect reads behind its record stands in the steps")]
-    internal static unsafe Fin<KernelRecord> Of<T>(
-        ShaderFunction even, ShaderFunction varied, Func<Func<Picture, shading_texture_table>, T> record, FieldGraph graph, ReadOnlyMemory<byte> colors,
-        Option<(PixelExtent Drawn, PixelExtent Canvas, Point Origin)> window = default, Seq<BoundRecord> steps = default) where T : unmanaged {
-        BoundRecord stated = BoundRecord.Of<T>(bind => record(source => bind(source)));
-        byte[] whole = [
-            .. MemoryMarshal.AsBytes<effect_placement>([
-                new() {
-                    mix = 1f, reads = 1u, blending = new shading_blend_settings { mode = shading_blend_mode.normal }, time = graph.Time, shutter = graph.Shutter, pixel = 1f,
-                    margin = window.Map(static held => -new Vector4(
-                        held.Origin.X, held.Origin.Y, held.Canvas.Width - held.Origin.X - held.Drawn.Width, held.Canvas.Height - held.Origin.Y - held.Drawn.Height)).IfNone(Vector4.Zero),
-                    across = WrapMode.Clamp, down = WrapMode.Clamp,
-                },
-            ]), .. stated.Bytes.Span,
-        ];
-        return (graph with { Controls = graph.Controls.Map(static control => control with { Offset = control.Offset + sizeof(effect_placement) }) }).Lowered(whole).Map(chain => new KernelRecord(chain.Bytes.IsEmpty ? even : varied) with {
-            Record = new(Placed(chain), []),
-            Buffers = [
-                (stated with { Bytes = chain.Record[sizeof(effect_placement)..] }).Followed(steps), new BoundRecord(colors, []),
-                new BoundRecord(new byte[int.Max(chain.Pictures.Count, 1) * sizeof(shading_texture_table)],
-                    chain.Pictures.Map(static (picture, index) => (index * sizeof(shading_texture_table), (KernelResource)picture)).Strict()),
-            ],
-        });
-
-        byte[] Placed(FieldChain chain) {
-            Vector4 area = window.Map(static held => new Vector4(-held.Origin.X, -held.Origin.Y, held.Canvas.Width, held.Canvas.Height)
-                / new Vector4(held.Drawn.Width, held.Drawn.Height, held.Drawn.Width, held.Drawn.Height)).IfNone(new Vector4(0f, 0f, 1f, 1f));
-            ReadOnlySpan<byte> parts = MemoryMarshal.AsBytes<effect_picture_part>([.. chain.Pictures.Map(_ => new effect_picture_part { area = area })]);
-            int start = (sizeof(effect_placement) + parts.Length + ShadingTypes.field_alignment - 1) / ShadingTypes.field_alignment * ShadingTypes.field_alignment;
-            effect_placement placement = MemoryMarshal.Read<effect_placement>(chain.Record.Span) with { chain = chain.Bytes.IsEmpty ? 0u : (uint)start };
-            return [.. MemoryMarshal.AsBytes<effect_placement>([placement]), .. parts, .. new byte[start - sizeof(effect_placement) - parts.Length], .. chain.Bytes.Span];
-        }
+        PlannedOperation Stated(FieldChain chain, ReadOnlyMemory<byte> record)
+            => PlannedOperation.Of(planner, pins => scene(MemoryMarshal.Read<TEffect>(record.Span), (nint)pins.Of(rows), new effect_canvas {
+                origin = window.Corner, whole = window.Size, time = graph.Time, shutter = graph.Shutter, reach = chain.Reach, color_count = (uint)(colors.Length / sizeof(Vector64<Half>)),
+                colors = (Vector64<Half>*)pins.Of(colors), fields = chain.Bytes.IsEmpty ? null : pins.Of(chain.Bytes),
+            }), roles.Picture, chain.Pictures.Map((read, index) => (Unsafe.BitCast<uint, TRole>(PlannedOperation.Number(roles.Followed) + (uint)index), new PlannedSource(read))));
     }
 }
 
@@ -174,6 +156,19 @@ internal static class FollowedNumbers {
     }
 
     extension(BoundRecord record) {
+        [Description("What the record names by the handle of a texture")]
+        internal Seq<PlannedSource> Resources => record.Handles.Map(static handle => new PlannedSource(handle.Source)).Strict();
+
+        [Description("The bytes of the record with the handle of each texture where it names its picture")]
+        internal Fin<ReadOnlyMemory<byte>> Named(Func<Picture, Fin<IMTLTexture>> textures)
+            => record.Handles.TraverseM(Fin<(int Offset, ulong Handle)> (handle) => handle.Source is Picture picture
+                ? textures(picture).Map(texture => (handle.Offset, texture.GpuResourceId.Impl)) : Fault.Of(ImagingReason.Unsupported, handle.Source.GetType()))
+                .As().Map(ReadOnlyMemory<byte> (named) => {
+                    byte[] bytes = record.Bytes.ToArray();
+                    ignore(named.Iter(row => BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(row.Offset), row.Handle)));
+                    return bytes;
+                });
+
         [Description("The record with a number following the picture it varies with. The word at the offset states where the chain begins")]
         internal Fin<BoundRecord> Following<TRecord>(VaryingNumber number, FieldMember<TRecord, float> member, FieldMember<TRecord, uint> start)
             where TRecord : unmanaged

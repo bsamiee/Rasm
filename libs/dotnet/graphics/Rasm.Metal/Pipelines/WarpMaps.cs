@@ -1,10 +1,8 @@
-using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
-using Metal;
 using MetalPerformanceShaders;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
@@ -47,8 +45,8 @@ internal static class WarpMaps {
             float absent = pass.Role == Some(PlaneRole.Depth) ? float.PositiveInfinity : 0f;
             BoundRecord frames = BoundRecord.Stacked(pass.Input.Cons(pass.Warp.Earlier).Map(frame => BoundRecord.Of<imaging_warp_frame>(bind => new imaging_warp_frame { picture = bind(frame), absent = absent })));
             return Work.Operation((Record: record, Frames: frames, Content: content, pass.Warp.Window), pass.Input, static (held, size, textures) =>
-                (Named(held.Record, textures), Named(held.Frames, textures)).Apply((moments, pictures) => Stated(moments, held.Window, size, imaging_warp_role.plane, default, pictures, [held.Content]) with {
-                    Reached = (held.Record.Handles + held.Frames.Handles).Map(static handle => new PlannedSource(handle.Source)).Strict(),
+                (held.Record.Named(textures), held.Frames.Named(textures)).Apply((moments, pictures) => Stated(moments, held.Window, size, imaging_warp_role.plane, default, pictures, [held.Content]) with {
+                    Reached = held.Record.Resources + held.Frames.Resources,
                 }).As());
         });
 
@@ -72,8 +70,8 @@ internal static class WarpMaps {
         => Chained(warp, input).Map(record => Traced((Record: record, Source: Option<PixelExtent>.None, Placement: default(imaging_warp_placement)), input));
 
     private static Work Traced((BoundRecord Record, Option<PixelExtent> Source, imaging_warp_placement Placement) places, WorkSize over)
-        => Work.Operation(places, over, static (held, size, textures) => Named(held.Record, textures)
-            .Map(moments => Stated(moments, None, held.Source.IfNone(size), imaging_warp_role.places, held.Placement) with { Reached = held.Record.Handles.Map(static handle => new PlannedSource(handle.Source)).Strict() }));
+        => Work.Operation(places, over, static (held, size, textures) => held.Record.Named(textures)
+            .Map(moments => Stated(moments, None, held.Source.IfNone(size), imaging_warp_role.places, held.Placement) with { Reached = held.Record.Resources }));
 
     [Description("How far a pixel reads through maps, which the numbers of the chain bound before any picture stands")]
     internal static Fin<EffectReach> Reach(ProceduralField.STMap map, PixelExtent whole)
@@ -101,15 +99,6 @@ internal static class WarpMaps {
 
         static Point Rounded(Vector2 at) => new((int)float.Round(at.X, MidpointRounding.ToEven), (int)float.Round(at.Y, MidpointRounding.ToEven));
     }
-
-    [Description("The bytes of a record with the handle of each texture where the record names its picture")]
-    private static Fin<ReadOnlyMemory<byte>> Named(BoundRecord record, Func<Picture, Fin<IMTLTexture>> textures)
-        => record.Handles.TraverseM(Fin<(int Offset, ulong Handle)> (handle) => handle.Source is Picture picture ? textures(picture).Map(texture => (handle.Offset, texture.GpuResourceId.Impl)) : Fault.Of(ImagingReason.Unsupported, handle.Source.GetType()))
-            .As().Map(ReadOnlyMemory<byte> (named) => {
-                byte[] bytes = record.Bytes.ToArray();
-                ignore(named.Iter(row => BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(row.Offset), row.Handle)));
-                return bytes;
-            });
 
     private static Fin<BoundRecord> Chained(Warp warp, Picture input, Option<PixelExtent> source = default)
         => from chains in warp.Moments.Traverse(maps => Within(maps, warp.Sampler, input).Traverse(map => Step(map, input, warp.Window.Map(static held => held.Extent) || source)).As()

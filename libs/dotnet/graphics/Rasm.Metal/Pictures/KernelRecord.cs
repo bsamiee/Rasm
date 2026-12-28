@@ -57,8 +57,6 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
 
     internal static Seq<string> Names { get; } = toSeq(s_names.Values).Strict();
 
-    internal static Picture Clear { get; } = Picture.Table([Vector4.Zero]).ThrowIfFail();
-
     internal Seq<KernelBuffer> Buffers { get; init; } = [];
     internal Seq<(int Index, uint Value)> Constants { get; init; } = [];
     internal Seq<(Assembly Library, string Function)> Steps { get; init; } = [];

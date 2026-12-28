@@ -322,12 +322,6 @@ internal sealed class CommandScope {
                 Some: target => Wrap(target).Bind(destination => Stitched(chain, source, destination, Deferred).Map(_ => destination)),
                 None: () => Transform(node, chain.Source, Fin.Succ, (read, destination) => Stitched(chain, read, destination, identity)))).Map(static image => new Made(image)),
             Work.Layers layers => Operated(node, layers.Backdrop, _ => Passes.Layers.Stated(layers.Backdrop, layers.Laid)),
-            Work.Kernel kernel =>
-                (from reads in kernel.Reads.MapM(Texture)
-                 from extent in kernel.Extent.Match(Some: static stated => IO.pure(stated), None: () => Sized(reads.Head))
-                 from image in Produced(node, extent, destination => Handles(kernel.Record, kernel.Record.Buffers).Bind(handles =>
-                     kernel.Record.Encode(Stream, Some(destination.Texture).Cons(reads.Map(static read => Some(read))), handles)))
-                 select new Made(image)).Bracket(),
             Work.Run run => Ran(node, run).Bracket(),
             Work.Planned { Stated.Outputs: var outputs, Plan: var plan } => Planned(node, plan, outputs).Bracket(),
             Work.Output output => IO.lift(() => Claimed(node, output)),
@@ -417,7 +411,7 @@ internal sealed class CommandScope {
     }
 
     private Fin<Made> Claimed(Node node, Work.Output output)
-        => (_made.TryGetValue(output.Run, out Made made) && made is Seq<RunOutput> outputs ? outputs.At(output.Index) : None).ToFin(Fault.Of(MetalReason.Missing, output))
+        => (_made.TryGetValue(output.Producer, out Made made) && made is Seq<RunOutput> outputs ? outputs.At(output.Index) : None).ToFin(Fault.Of(MetalReason.Missing, output))
             .Bind(claimed => claimed is TextureLease lease ? node.Key.Match(
                 Some: key => lease.Retain().ToFin(Fault.Of(MetalReason.Missing, lease.Shape)).Map(kept => new Made(Stream.Resources.Made(key, kept, node.Ancestors, node.Stamps))),
                 None: () => Fin.Succ(Alone(claimed))) : Alone(claimed));

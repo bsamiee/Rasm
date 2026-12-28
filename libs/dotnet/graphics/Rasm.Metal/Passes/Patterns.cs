@@ -4,7 +4,6 @@ using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
@@ -32,14 +31,14 @@ internal static class Patterns {
     }
 
     [Description("Colors that run together from points, by the effect layers take")]
-    internal static Fin<Work> Encode(ProceduralField.ColorFieldLayer layer, PixelExtent extent)
-        => from counted in Fault.Unless(layer.Points.Count <= InternalMetalTypes.effect_background_most_points, ImagingReason.Miscounted, layer.Points.Count)
-           from drawn in DrawnEffect.Of(ShaderFunction.EffectBackgroundPoints, ShaderFunction.EffectBackgroundPointsVaried, _ => new effect_background_points {
-               grain = new effect_background_grain { strength = layer.Grain / (byte.MaxValue * float.Sqrt(12f)), seed = layer.Seed.Hashed },
-               mixing = shading_color_mixing.oklab, falloff = layer.Falloff, points = (uint)layer.Points.Count,
-           }, new FieldGraph(), DrawnEffect.Inks([.. layer.Points.Map(static point => point.Light)]), layer.Window.Map(held => (extent, held.Extent, held.Origin)),
-               [BoundRecord.Stacked(layer.Points.Map(static point => BoundRecord.Of(new effect_background_point { position = point.At })))])
-           select (Work)new Work.Kernel(drawn, [new Picture.Filtered(KernelRecord.Clear.Opaque, new ImageFilter.Scale(extent, Resampling.Linear))]);
+    internal static unsafe Fin<Work> Encode(ProceduralField.ColorFieldLayer layer, PixelExtent extent)
+        => DrawnEffect.Of(
+            nameof(Planners.effect_background_points_plan), (effect_background_points_role.picture, effect_background_points_role.followed), BoundRecord.Of(new effect_background_points {
+                grain = new effect_background_grain { strength = layer.Grain / (byte.MaxValue * float.Sqrt(12f)), seed = layer.Seed.Hashed },
+                mixing = shading_color_mixing.oklab, falloff = layer.Falloff, points = (uint)layer.Points.Count,
+            }), new FieldGraph(), DrawnEffect.Inks([.. layer.Points.Map(static point => point.Light)]), extent,
+            static (effect_background_points drawn, nint points, effect_canvas canvas) => new effect_background_points_scene { background = drawn, points = (effect_background_point*)points, canvas = canvas },
+            layer.Window, BoundRecord.Stacked(layer.Points.Map(static point => BoundRecord.Of(new effect_background_point { position = point.At }))).Bytes);
 
     internal static unsafe Work Encode(ProceduralField.ReferencePicture reference, PixelExtent extent)
         => Work.Operation(reference.Lighting, extent, static (setup, _, _) => PlannedOperation.Of(nameof(Planners.imaging_rig_picture_plan), pins => new imaging_rig_picture {

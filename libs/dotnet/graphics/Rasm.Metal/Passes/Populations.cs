@@ -1,8 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
-using MetalPerformanceShaders;
 using Rasm.Imaging;
-using Rasm.Imaging.Filters;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
@@ -24,21 +22,15 @@ public static class Populations {
     // --- [PICTURES]
 
     [Description("The elements over nothing. What is behind them is laid under the picture this makes")]
-    internal static Fin<Work> Encode(ProceduralField.PopulationLayer layer, PixelExtent extent)
-        => from outline in layer.Outline.Traverse(static held => KernelRecord.Plain(held.Field, Matrix3x2.CreateScale(s_down))).As()
-           let program = outline.Map(static held => held.Header).IfNone(default(field_program))
-           from fits in DrawnEffect.Fits(nameof(Planners.effect_population_layer_fits),
-               bind => Record(layer with { Crowding = Crowded(layer.Points, layer.Crowding) }, program, bind), layer.Window.Map(static held => held.Extent).IfNone(extent))
-           let elements = Followed(
-               new FieldGraph { Time = (float)layer.Points.Elements.Time }, layer.Points.Elements, Field.Offset(static (ref effect_population_scatter held) => ref held.elements))
-           let followed = layer.Points.Clusters.Fold(elements, static (graph, clusters) =>
-               Followed(graph, clusters.Places, Field.Offset(static (ref effect_population_scatter held) => ref held.clusters)))
-           from drawn in DrawnEffect.Of(ShaderFunction.EffectPopulationLayer, ShaderFunction.EffectPopulationLayerVaried, bind => Record(layer, program, bind), followed,
-               DrawnEffect.Inks([.. layer.Colors.Samples, layer.Ink]), layer.Window.Map(held => (extent, held.Extent, held.Origin)), outline.Map(KernelRecord.Walked).IfNone([]))
-           select (Work)new Work.Kernel(drawn, [new Picture.Filtered(KernelRecord.Clear, new ImageFilter.Scale(extent, Resampling.Linear))]);
-
-    [Description("Elements from which a level is drawn as its mean, as a count of places takes it. None does where density follows a field, as that thins the level elsewhere")]
-    internal static float Crowded(PointPopulation points, float crowding) => points.Elements.Density.IsVarying ? 0f : crowding;
+    internal static unsafe Fin<Work> Encode(ProceduralField.PopulationLayer layer, PixelExtent extent)
+        => layer.Outline.Traverse(static held => KernelRecord.Plain(held.Field, Matrix3x2.CreateScale(s_down))).As().Bind(outline => DrawnEffect.Of(
+            nameof(Planners.effect_population_layer_plan), (effect_population_layer_role.picture, effect_population_layer_role.followed),
+            BoundRecord.Of<effect_population_layer>(bind => Record(layer, outline.Map(static held => held.Header).IfNone(default(field_program)), source => bind(source))),
+            layer.Points.Clusters.Fold(Followed(new FieldGraph { Time = (float)layer.Points.Elements.Time }, layer.Points.Elements, Field.Offset(static (ref effect_population_scatter held) => ref held.elements)),
+                static (graph, clusters) => Followed(graph, clusters.Places, Field.Offset(static (ref effect_population_scatter held) => ref held.clusters))),
+            DrawnEffect.Inks([.. layer.Colors.Samples, layer.Ink]), extent,
+            static (effect_population_layer drawn, nint steps, effect_canvas canvas) => new effect_population_layer_scene { layer = drawn, outline = (void*)steps, canvas = canvas },
+            layer.Window, outline.Map(static held => new BoundRecord(default, []).Followed(KernelRecord.Walked(held)).Bytes).IfNone(ReadOnlyMemory<byte>.Empty)));
 
     private static effect_population_layer Record(ProceduralField.PopulationLayer layer, field_program program, Func<Picture, shading_texture_table> bind)
         => new() {
@@ -79,17 +71,11 @@ public static class Populations {
 
     // --- [PLACES]
 
-    internal static IO<Unit> Relaxed(CommandScope scope, (ProceduralField.ScatterSites Sites, PixelExtent Extent) state, MPSImage destination) {
-        ((uint seed, Relaxation relaxation), PixelExtent extent) = state;
-        KernelRecord pushed = KernelRecord.Of(new effect_population_relaxation { seed = seed, reach = relaxation.Reach, step = relaxation.Step }).Called(ShaderFunction.PopulationRelax);
-        return (from valid in IO.lift(Fault.Unless(relaxation is { Rounds: >= 0, Reach: > 0f and <= 2f, Step: >= 0f and <= 1f }, ImagingReason.Range, relaxation))
-                from filled in scope.Scratch(extent)
-                from drawn in scope.Dispatch(pushed, filled, [])
-                from held in toSeq(Range(1, relaxation.Rounds)).FoldM(filled, (prior, _) =>
-                    scope.Chain(extent, prior, (read, write) => scope.Dispatch(pushed, write, [read])))
-                from settled in scope.Copy(held, destination, extent)
-                select settled).Bracket();
-    }
+    [Description("Places of a tile that repeats, pushed apart round by round")]
+    internal static PlannedOperation Stated(ProceduralField.ScatterSites sites)
+        => PlannedOperation.Of(nameof(Planners.effect_population_sites_plan), new effect_population_relaxation {
+            seed = sites.Seed, rounds = (uint)sites.Relaxation.Rounds, reach = sites.Relaxation.Reach, step = sites.Relaxation.Step,
+        }, effect_population_sites_role.sites);
 
     [Description("Elements a population stands for. Their number is found first, for a buffer of exact room, and the places it was found by serve the elements too")]
     private static IO<ReadOnlyMemory<effect_population_element>> Emitted(MetalRenderer renderer, effect_population_emission emission) {

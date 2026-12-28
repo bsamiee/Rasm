@@ -270,6 +270,8 @@ internal static class PictureOperations {
                     held.Origin.X, held.Origin.Y, held.Extent.Width - held.Origin.X - size.Width, held.Extent.Height - held.Origin.Y - size.Height)).IfNone(Vector4.Zero),
             }, effect_light_net_role.picture, [(effect_light_net_role.scene, net.Scene)]),
             ProceduralField.Volumes volumes => LitVolumes.Stated(volumes),
+            ProceduralField.PaintedFlame flame => LitVolumes.Stated(flame),
+            ProceduralField.ScatterSites sites => Populations.Stated(sites),
             ProceduralField.Bolt bolt => Bolts.Stated(bolt),
             ProceduralField.IndirectLight light => PlannedOperation.Of(nameof(Planners.effect_indirect_light_plan),
                 light.Settings.Parameters(working: Gamut.StandardRgb, given_source: default, destination: default), effect_indirect_light_role.picture,
@@ -289,7 +291,7 @@ internal static class PictureOperations {
                 domain = mask.Domain, frames = (uint)mask.Frames, seed = mask.Seed, spread = mask.Deviation, persistence = mask.Persistence,
             }, imaging_noise_mask_role.mask),
             DrawnIsolines or Matching or Printing or Tiling or VectorView or ProceduralField.DepthMeters or ProceduralField.UnitNormals
-                or ProceduralField.PaintedFlame or ProceduralField.Slice or ProceduralField.Starfield or ProceduralField.ScatterSites or ProceduralField.PopulationLayer or ProceduralField.ReferencePicture
+                or ProceduralField.Slice or ProceduralField.Starfield or ProceduralField.PopulationLayer or ProceduralField.ReferencePicture
                 or ProceduralField.DensityLayer or ProceduralField.ColorFieldLayer or ProceduralField.DamagedSignal or ProceduralField.STMap or SurfacePlane => Fault.Of(ImagingReason.Unsupported, field.GetType()),
         };
 

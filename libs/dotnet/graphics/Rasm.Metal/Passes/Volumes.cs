@@ -33,13 +33,12 @@ internal static class LitVolumes {
             .. volumes.Shades.Map(static (shade, number) => (effect_volume_role.shade + (uint)number, new PlannedSource(shade.Depth))),
         ]).Following(stream.IsSome);
 
-    internal static Fin<Work> Encode(ProceduralField.PaintedFlame painted) {
+    internal static Fin<PlannedOperation> Stated(ProceduralField.PaintedFlame painted) {
         effect_volume placed = Placed(painted.Burning, painted.Time, painted.Stream, []);
-        return Fault.Unless(placed.medium.code is shading_medium_form.smoke && painted.Burning.Turn.IsIdentity, MetalReason.Unsupported, (painted.Burning.Medium, painted.Burning.Turn)).Map(Work (_) =>
-            new Work.Kernel(KernelRecord.Of(bind => new effect_flame_picture {
-                glow = bind(ColorKernels.Table(painted.Colors.Samples.AsSpan(), painted.Encoding.Transfer)), frame = painted.Frame, extinction = placed.medium.smoke.extinction,
-                slices = uint.Clamp((uint)painted.Slices, 1u, (uint)InternalMetalTypes.effect_flame_most_slices), flame = placed.flame,
-            }).Called(ShaderFunction.EffectFlameDrawn), []));
+        return Fault.Unless(placed.medium.code is shading_medium_form.smoke && painted.Burning.Turn.IsIdentity, MetalReason.Unsupported, (painted.Burning.Medium, painted.Burning.Turn))
+            .Map(_ => PlannedOperation.Of(nameof(Planners.effect_flame_picture_plan), new effect_flame_picture {
+                frame = painted.Frame, extinction = placed.medium.smoke.extinction, slices = uint.Clamp((uint)painted.Slices, 1u, (uint)InternalMetalTypes.effect_flame_most_slices), flame = placed.flame,
+            }, effect_flame_picture_role.picture, [(effect_flame_picture_role.glow, ColorKernels.Table(painted.Colors.Samples.AsSpan(), painted.Encoding.Transfer))]));
     }
 
     // --- [RECORDS]

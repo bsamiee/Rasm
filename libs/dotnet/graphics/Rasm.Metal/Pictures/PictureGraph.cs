@@ -41,10 +41,9 @@ internal closed record Work {
     public sealed record Cached(IMTLTexture Texture) : Work;
     public sealed record FusedChain(Picture Source, Seq<KernelRecord> Steps, Option<(PixelExtent Extent, Point Origin)> Window = default) : Work;
     public sealed record Layers(Picture Backdrop, Seq<LaidPicture> Laid) : Work;
-    public sealed record Kernel(KernelRecord Record, Seq<KernelResource> Reads, Option<PixelExtent> Extent = default) : Work;
     public sealed record Run(KernelRun Stated, KernelRecord Record) : Work;
     public sealed record Planned(KernelRun Stated, KernelPlan Plan) : Work;
-    public sealed record Output(UInt128 Run, int Index, bool Textured) : Work;
+    public sealed record Output(UInt128 Producer, int Index, bool Textured) : Work;
 
     public sealed record Render(
         Func<PictureDigest, Fin<(XxHash128 Digest, Seq<UInt128> Edges)>> Digest,
@@ -197,10 +196,10 @@ internal sealed class PictureGraph {
             Option<Seq<UInt128>> bound = work switch {
                 Work.Supplied => Some(Seq(key)),
                 Work.Render { Stable: false } or Work.Data { Source: PixelSource.Held { Resource.Version.IsNone: true } } => None,
-                Work.Render or Work.Kernel when item is Picture pass && PictureDigest.Inputs(pass).Bind(static read => read.Cons(Rowed(read))).Exists(static read => Held(read).Exists(static held => held.Version.IsNone)) => None,
+                Work.Render when item is Picture pass && PictureDigest.Inputs(pass).Bind(static read => read.Cons(Rowed(read))).Exists(static read => Held(read).Exists(static held => held.Version.IsNone)) => None,
                 Work.Run { Stated: var run } when Held(run).Exists(static held => held.Version.IsNone) || run.Outputs.Exists(static output => output is KernelOutput.Updated { Prior: var prior } && Held(prior).IsSome) => None,
                 Work.Planned { Stated: var run, Plan.Version: var version } when version.IsNone || Held(run).Exists(static held => held.Version.IsNone) => None,
-                Work.Data or Work.Cached or Work.FusedChain or Work.Layers or Work.Kernel or Work.Run or Work.Planned or Work.Output or Work.Render =>
+                Work.Data or Work.Cached or Work.FusedChain or Work.Layers or Work.Run or Work.Planned or Work.Output or Work.Render =>
                     inputs.Traverse(input => _lowered[input].Bound).As().Map(static dependencies => dependencies.Flatten().Distinct().Strict()),
             };
             _lowered.TryAdd(key, new Node(key, work, inputs, Readers: 0, bound, Key: None));
@@ -225,8 +224,6 @@ internal sealed class PictureGraph {
                     written.Integer(window.Extent.Width).Integer(window.Extent.Height).Integer(window.Origin.X).Integer(window.Origin.Y)), Edges: Seq(source)), HashRecord).As()),
             Work.Layers layers => Walked(layers.Backdrop).Bind(backdrop =>
                 new PictureDigest(self.Identity, HashRead, Content).Appended((new XxHash128().Integer(3).Integer(backdrop), Seq(backdrop)), layers.Laid)),
-            Work.Kernel kernel => HashRecord((new XxHash128().Integer(2).Integer(kernel.Reads.Count).Optional(kernel.Extent, static (written, extent) => written.Integer(extent.Width).Integer(extent.Height)), []), kernel.Record)
-                .Bind(record => kernel.Reads.FoldM(record, HashRead).As()),
             Work.Run run => HashRecord((new XxHash128().Integer(4).Integer(run.Stated.Reads.Count).Integer(run.Stated.Outputs.Count), []), run.Record)
                 .Bind(record => run.Stated.Reads.FoldM(record, HashRead).As())
                 .Bind(read => run.Stated.Outputs.FoldM(read, HashOutput).As()),
@@ -236,7 +233,7 @@ internal sealed class PictureGraph {
                     (read, given) => HashRead((read.Digest.Integer(given.Role), read.Edges), given.Resource)).As()
                 .Bind(read => plan.Reached.FoldM(read, HashRead).As())
                 .Bind(read => run.Outputs.FoldM(read, HashOutput).As()),
-            Work.Output output => (new XxHash128().Integer(5).Integer(output.Run).Integer(output.Index), Seq(output.Run)),
+            Work.Output output => (new XxHash128().Integer(5).Integer(output.Producer).Integer(output.Index), Seq(output.Producer)),
             Work.Render render => render.Digest(new PictureDigest(self.Identity, HashRead, Content)),
             Work.Supplied or Work.Data or Work.Cached => new PictureDigest(self.Identity, HashRead, Content).Appended((new XxHash128(), []), work),
         };
@@ -454,14 +451,13 @@ internal sealed class PictureGraph {
             : new Work.FusedChain(input, Straight(input, [QuantizationKernels.Uniform(uniform)]));
 
     private static Fin<Work> Generated(Picture.Generated generated)
-        => (generated.Field switch {
+        => generated.Field switch {
             ProceduralField.DepthMeters depth => new Work.FusedChain(depth.Distances, [KernelRecord.Of(new shading_camera_depth { scale = depth.Meters }).Called(ShaderFunction.ImagingDepth)]),
             ProceduralField.UnitNormals normals => new Work.FusedChain(normals.Sums, [new KernelRecord(ShaderFunction.ImagingNormals)]),
             Reprojection.Velocity moved => Work.Operation(moved, moved.Depth, static (held, _, _) => AccumulatedPicture.Moved(held)),
             SurfacePicture { Work: ModelLayers layers } drawn => Models.Layered(drawn, layers, generated.Extent),
             ProceduralField.SkyView sky => Atmospheres.Encode(sky, generated.Extent),
             ProceduralField.Fog fog => Atmospheres.Encode(fog, generated.Extent),
-            ProceduralField.PaintedFlame flame => LitVolumes.Encode(flame),
             ProceduralField.Slice slice => Atmospheres.Encode(slice, generated.Extent),
             DrawnIsolines lines => Surfaces.Encode(lines, generated.Extent),
             Matching match => ColorMatching.Encode(match, generated.Extent),
@@ -469,7 +465,6 @@ internal sealed class PictureGraph {
             Tiling tiles => Tilings.Encode(tiles, generated.Extent),
             VectorView view => VectorPicture.Lowered(view),
             ProceduralField.Starfield stars => Starfields.Encode(stars, generated.Extent),
-            ProceduralField.ScatterSites sites => Work.Draw((sites, generated.Extent), generated.Extent, Populations.Relaxed),
             ProceduralField.PopulationLayer population => Populations.Encode(population, generated.Extent),
             ProceduralField.ReferencePicture reference => Patterns.Encode(reference, generated.Extent),
             ProceduralField.DensityLayer layer => Patterns.Encode(layer, generated.Extent),
@@ -478,6 +473,5 @@ internal sealed class PictureGraph {
             ProceduralField.STMap map => WarpMaps.Places(map, generated.Extent),
             StreamFrame => Fault.Of(ImagingReason.Unsupported, generated.Field.GetType()),
             var field => PictureOperations.Plan(field, generated.Extent),
-        })
-        .Map(work => work is Work.Kernel kernel ? kernel with { Extent = Some(generated.Extent) } : work);
+        };
 }

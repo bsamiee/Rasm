@@ -174,11 +174,12 @@ internal static class Atmospheres {
 internal static class Starfields {
     private static readonly Vector2 s_down = new(1f, -1f);
 
+    [Description("The stars before black, for a layer that adds its light")]
     internal static Fin<Work> Encode(ProceduralField.Starfield field, PixelExtent extent)
-        => from fits in DrawnEffect.Fits(nameof(Planners.effect_star_field_fits), bind => Record(field, extent, bind) with { crowding = Populations.Crowded(field.Stars, field.Settings.Crowding) }, extent)
-           from drawn in DrawnEffect.Of(ShaderFunction.EffectStarField, ShaderFunction.EffectStarFieldVaried, bind => Record(field, extent, bind), Followed(field, extent),
-               DrawnEffect.Inks([.. field.StarColors.Samples, .. field.NebulaColors.Samples]))
-           select (Work)new Work.Kernel(drawn, []);
+        => DrawnEffect.Of(
+            nameof(Planners.effect_star_field_plan), (effect_star_field_role.picture, effect_star_field_role.followed), BoundRecord.Of<effect_star_field>(bind => Record(field, extent, source => bind(source))),
+            Followed(field, extent), DrawnEffect.Inks([.. field.StarColors.Samples, .. field.NebulaColors.Samples]), extent,
+            static (effect_star_field drawn, nint _, effect_canvas canvas) => new effect_star_field_scene { field = drawn, canvas = canvas });
 
     [Description("Way from the middle of the picture to that of the field, in short sides and down")]
     private static Vector2 Center(Starfield sky, PixelExtent extent) => DistanceField.Point(extent, sky.Placement.Center) * s_down;
