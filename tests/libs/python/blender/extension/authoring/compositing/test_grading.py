@@ -13,8 +13,8 @@ from rasm.blender_host.pixels import assert_pixels_close
 from rasm.compositing.color import grading, luts, transforms
 from rasm.compositing.color.luts import curved
 from rasm.compositing.color.transforms import from_ycc, hsy, logarithmic, matrixed, nonnegative, preserved, ycc
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.records import Mix
+from rasm.compositing.effects.declaration import Mix
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr
 from rasm.nodes.geometry.attributes import named_attribute
 from rasm.nodes.geometry.evaluation import evaluate_fields

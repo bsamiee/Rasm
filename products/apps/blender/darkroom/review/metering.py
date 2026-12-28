@@ -17,6 +17,7 @@ from rasm.addons.rectangles import Rect
 from rasm.addons.screens.quads import PickPoint, rectangle_picker
 from rasm.addons.tools import Tool, Toolbar
 from rasm.compositing.effects.color.exposure import Exposure, exposure, gain
+from rasm.compositing.effects.entries import placed_effects
 from rasm.compositing.panels.viewers import READ
 from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.structs import context_member
@@ -36,9 +37,9 @@ def meter_exposure(call: Call) -> Outcome[OperatorResult]:
     def metered(scene: bpy.types.Scene) -> Outcome[None]:
         return (
             option
-            .of_optional(next(exposure.entries(call.addon, scene), None))
+            .of_optional(next(iter(placed_effects(scene, exposure, call.addon.manifest.id)), None))
             .to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=exposure.title))
-            .bind(lambda entry: READ.entering(call.addon, scene, entry, auto_exposure.consumed))
+            .bind(lambda held: READ.entering(call.addon, scene, held.owner.name, auto_exposure.consumed))
         )
 
     return context_member(call.context, bpy.types.Scene).bind(metered).map(lambda _: Finished(reports=(("INFO", "Metering the picture before its exposure"),)))
@@ -56,7 +57,7 @@ def pick_meter_region(call: Call[PickPoint], box: Rect) -> Outcome[OperatorResul
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-auto_exposure: Final = AutoExposure(rows=effect_chain.rows, exposure=exposure, stops=item_key(Exposure.stops), gain=gain)
+auto_exposure: Final = AutoExposure(catalog=effect_chain.catalog, exposure=exposure, stops=item_key(Exposure.stops), gain=gain)
 meter_pick: Final = rectangle_picker("CROSSHAIR", PickPoint, pick_meter_region)
 meter: Final = Panel(
     key=AutoExposure.attachment.key,

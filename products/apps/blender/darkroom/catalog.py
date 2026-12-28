@@ -21,7 +21,7 @@ from rasm.compositing.effects.film.damage import film_damage, light_leak
 from rasm.compositing.effects.film.grain import film_grain
 from rasm.compositing.effects.film.halation import halation
 from rasm.compositing.effects.film.stocks import film_stock
-from rasm.compositing.effects.filters.detail import denoise, filtering, sharpen
+from rasm.compositing.effects.filters.detail import denoise, sharpen
 from rasm.compositing.effects.filters.outline import outline
 from rasm.compositing.effects.fog import fog
 from rasm.compositing.effects.halftone import halftone
@@ -130,5 +130,4 @@ effect_chain: Final = EffectChain(
     closing=view_transform,
     looks=looks,
     view=formed_view,
-    filtering=filtering,
 )

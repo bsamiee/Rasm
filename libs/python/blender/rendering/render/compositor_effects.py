@@ -7,11 +7,12 @@ from functools import partial
 from typing import Final
 
 import bpy
+from bpy_extras import anim_utils
 from expression import Ok
 from expression.extra.result import catch
 
 from rasm.datablocks.animation.curves import clear_animation, copy_animation
-from rasm.datablocks.errors import BlenderReason
+from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -105,9 +106,40 @@ def remove_effect(scene: bpy.types.Scene, effect: bpy.types.SceneCompositorEffec
     return _cleared(scene, effect).bind(lambda _: catch(effects.remove, exception=RuntimeError)(effect).map_error(partial(Fault.of, BlenderReason.REFUSED, effects)))
 
 
-def _cleared(scene: bpy.types.Scene, effect: bpy.types.SceneCompositorEffect, /) -> Outcome[int]:
+def effect_curves(scene: bpy.types.Scene, effect: bpy.types.SceneCompositorEffect, /) -> tuple[bpy.types.FCurve, ...]:
+    """Returns the F-curves and drivers of an effect and its inputs."""
+    data = scene.animation_data
+    bag = None if data is None else anim_utils.animdata_get_channelbag_for_assigned_slot(data)
+    held = () if data is None else (*(() if bag is None else bag.fcurves), *data.drivers)
+    prefix = f"{effect.path_from_id()}."
+    return tuple(curve for curve in held if curve.data_path.startswith(prefix))
+
+
+def drop_lost_curves(scene: bpy.types.Scene, effect: bpy.types.SceneCompositorEffect, /) -> Outcome[None]:
+    """Removes the F-curves and drivers of inputs the group of an effect no longer has.
+
+    Returns:
+        Nothing, or the refusal of Blender. A scene that shares its action with another keeps them, as they may run the other one's effect.
+    """
+    lost = () if _shared(scene) else tuple(curve for curve in effect_curves(scene, effect) if catch(scene.path_resolve, exception=ValueError)(curve.data_path).is_error())
+    data = scene.animation_data
+    bag = None if data is None else anim_utils.animdata_get_channelbag_for_assigned_slot(data)
+
+    def dropped(curve: bpy.types.FCurve) -> Outcome[None]:
+        if curve.driver is not None:
+            return Ok(None) if data is None else bpy_call(effect, data.drivers.remove, curve)
+        return Ok(None) if bag is None else bpy_call(effect, bag.fcurves.remove, curve)
+
+    return accumulated(map(dropped, lost)).map(lambda _: None)
+
+
+def _shared(scene: bpy.types.Scene, /) -> bool:
     slot = None if scene.animation_data is None else scene.animation_data.action_slot
-    return Ok(0) if slot is not None and any(user != scene for user in slot.users()) else clear_animation(effect)
+    return slot is not None and any(user != scene for user in slot.users())
+
+
+def _cleared(scene: bpy.types.Scene, effect: bpy.types.SceneCompositorEffect, /) -> Outcome[int]:
+    return Ok(0) if _shared(scene) else clear_animation(effect)
 
 
 @contextmanager
@@ -125,4 +157,4 @@ def keeping_active(scene: bpy.types.Scene, /) -> Generator[None]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["COLOR_INPUT", "COLOR_RESULT", "COMPOSITING", "Enabled", "add_effect", "duplicate_effect", "keeping_active", "move_effect", "remove_effect"]
+__all__ = ["COLOR_INPUT", "COLOR_RESULT", "COMPOSITING", "Enabled", "add_effect", "drop_lost_curves", "duplicate_effect", "effect_curves", "keeping_active", "move_effect", "remove_effect"]

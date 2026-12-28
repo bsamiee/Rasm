@@ -11,10 +11,8 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.compositing.effects.color.exposure import LATER, later
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.inputs import DerivedInputs
-from rasm.compositing.effects.installation import CompositorEffect, precise
-from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, DerivedInputs, Mix
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import dimensions, uv_mapped, WarpSampling
 from rasm.compositing.operations.filters import blurred, gradient
 from rasm.compositing.operations.masks import luminance
@@ -34,6 +32,7 @@ from rasm.rasters.color.processors import GRAY
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -61,7 +60,7 @@ class Twirl(CompositorRecord, frozen=True, kw_only=True):
         turn = smoothstep(math("SUBTRACT", 1.0, reach, clamp=True)) * sector * self.angle
         return Ok(self.sampling.warped(inputs.color, arm - vector_rotate(arm, -turn), frame))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [WAVES]
@@ -132,7 +131,7 @@ class WaveWarp(CompositorRecord, frozen=True, kw_only=True):
         shift = menu_switch(self.front, {WaveFront.LINEAR: crests.linear, **{front: vector_math("SCALE", way, crests.circular) for front, way in ways.items()}})
         return Ok(self.sampling.warped(inputs.color, vector_math("MULTIPLY", shift, self.axes), frame))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [TURBULENCE]
@@ -157,7 +156,7 @@ class TurbulentDisplace(CompositorRecord, frozen=True, kw_only=True):
         shift = vector_math("MULTIPLY", combine_xyz(across * 2.0 - 1.0, up * 2.0 - 1.0), self.axes)
         return Ok(self.sampling.warped(inputs.color, vector_math("SCALE", shift, self.amplitude), frame))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [BULGE]
@@ -183,7 +182,7 @@ class Bulge(CompositorRecord, frozen=True, kw_only=True):
         share = (target - inside) / inside * (distance < 1.0) * math("ABSOLUTE", self.amount)
         return Ok(self.sampling.warped(inputs.color, vector_math("SCALE", arm, -share), frame))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [MAP]
@@ -254,7 +253,7 @@ class DisplacementMap(CompositorRecord, frozen=True, kw_only=True):
                 texel = read(plane)
                 return Ok(shifted(frame.point - vector_rotate(vector_math("MULTIPLY", combine_xyz(texel["Red"], texel["Green"]), frame.extent), turn), texel["Blue"]))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -279,8 +278,8 @@ displacement_map: Final = CompositorEffect(
     category="Transform",
     mix=Mix.RESULT,
     synonyms=("displace", "displacement", "st map", "uv map", "distortion map", "refraction", "bubbles", "luma displacement", "emboss warp"),
-    derives=(DerivedInputs(of=lambda _addon, _scene, _entry: Ok({}), sockets=(LATER,)),),
-    animates=Some(later),
+    derives=(DerivedInputs(sockets=(LATER,)),),
+    animates=later,
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

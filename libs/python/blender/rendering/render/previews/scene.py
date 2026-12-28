@@ -6,7 +6,7 @@ from functools import partial
 from typing import ClassVar
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, option, Some
 from expression.extra.result import catch
 from mathutils import Vector
 import msgspec
@@ -29,7 +29,6 @@ from rasm.nodes.trees.editing import tree_of
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.color.processors import space_processor, WorkingSpace
 from rasm.rasters.files.buffers import applied
-from rasm.rasters.frames import Raster
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.render.cameras.framing import framed
@@ -226,7 +225,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         viewpoint: CameraPose | bpy.types.Object | None = None,
         working: WorkingSpace | str | None = None,
         time: SceneFrame | None = None,
-        place: Callable[[ExitStack, Addon, bpy.types.Scene, bpy.types.Scene, Option[tuple[Raster, Raster]]], Outcome[None]] | None = None,
+        place: Callable[[ExitStack, Addon, bpy.types.Scene, bpy.types.Scene], Outcome[None]] | None = None,
     ) -> Outcome[NDArray[numpy.float32]]:
         """Renders pixels through entries and those `place` adds, using a camera viewpoint or framing an object, with an optional working-space round trip."""
         channels = pixels.shape[2]

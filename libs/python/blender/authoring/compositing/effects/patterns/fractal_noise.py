@@ -5,9 +5,8 @@ from typing import Annotated, Final, override
 import bpy
 import msgspec
 
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect, precise
-from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.emission import Emission, Incandescence, OptionalEmission, SpectrumKind
 from rasm.compositing.operations.motion import Clock
 from rasm.compositing.operations.procedural import Perlin, TextureBasis
@@ -19,6 +18,7 @@ from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -89,7 +89,7 @@ class FractalNoise(CompositorRecord, frozen=True, kw_only=True):
 
         return self.glow.emitter(inputs.config).map(lambda emit: lit(emit(tone)))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

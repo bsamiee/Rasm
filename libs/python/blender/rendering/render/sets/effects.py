@@ -14,9 +14,8 @@ from rasm.addons.layout.items import Content
 from rasm.addons.layout.presets import PresetList
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.settings.presets import Preset
-from rasm.compositing.effects.presets import applied, projected, recorded, Valued
-from rasm.compositing.effects.records import CompositorRecord, Entry
-from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.effects.catalog import EffectCatalog, merged, SceneEffects
+from rasm.compositing.effects.declaration import CompositorRecord, Entry
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import accumulated, combined, Outcome
@@ -66,19 +65,19 @@ class EffectSetup[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen
     """Category settings of a scene and its view layers, and the compositor entries it holds by name in stack order."""
 
     settings: CategorySettings
-    effects: Mapping[Name, Valued[Entry[R]]]
+    effects: Mapping[Name, Entry[R]]
 
 
 class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Capture of category settings on a scene and its view layers with owned compositor entries, keeping setting and entry locks."""
 
-    effects: SceneEffects
-    tile: Option[Callable[[Addon, bpy.types.Scene, Identifier, tuple[Valued[Entry], ...]], Option[int]]] = NOTHING
+    catalog: EffectCatalog
+    tile: Option[Callable[[Addon, bpy.types.Scene, Identifier, tuple[Entry, ...]], Option[int]]] = NOTHING
 
     @cached_property
     def preset(self) -> Preset[EffectSetup]:
         """Setup presets of the setup record over the offered effect records."""
-        return Preset(key=KEY, decoder=msgspec.json.Decoder(GenericAlias(EffectSetup, (self.effects.form,))))
+        return Preset(key=KEY, decoder=msgspec.json.Decoder(GenericAlias(EffectSetup, (self.catalog.form,))))
 
     def captured(self, members: Members, scene: bpy.types.Scene, /) -> Outcome[EffectSetup]:
         """Captures scene and view layer category settings and owned entries."""
@@ -86,7 +85,7 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return combined(
             Snapshot.capture(scene, Some(members.selected(bpy.types.Scene))),
             accumulated(Snapshot.capture(layer, Some(layers)).map(lambda snapshot: (layer.name, snapshot)) for layer in scene.view_layers) if layers else Ok(()),
-            recorded(self.effects, members.addon, scene),
+            SceneEffects(scene, self.catalog, members.addon.manifest.id).read(),
         ).map(lambda capture, layer_captures, effects: EffectSetup(settings=CategorySettings(scene=capture, layers=dict(layer_captures)), effects=effects))
 
     @staticmethod
@@ -106,7 +105,7 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
 
         return combined(SETTING_LOCKS.read(members.addon, scene).bind(held), ENTRY_LOCKS.read(members.addon, scene)).map(
-            lambda settings, locks: (EffectSetup(settings=settings[0], effects=recipe.effects), EffectSetup(settings=settings[1], effects=projected(current.effects, recipe.effects, locks=locks.held)))
+            lambda settings, locks: (EffectSetup(settings=settings[0], effects=recipe.effects), EffectSetup(settings=settings[1], effects=merged(current.effects, recipe.effects, locks.held)))
         )
 
     def applied(self, members: Members, scene: bpy.types.Scene, sparse: EffectSetup, /) -> Outcome[None]:
@@ -115,25 +114,27 @@ class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             sparse.settings.scene.apply(scene).outcome.bind(
                 lambda _: accumulated(layer_of(scene, name).bind(lambda layer: snapshot.apply(layer).outcome) for name, snapshot in sparse.settings.layers.items())
             ),
-            ENTRY_LOCKS.read(members.addon, scene).bind(lambda locks: applied(self.effects, members.addon, scene, sparse.effects, locks=locks.held)),
+            ENTRY_LOCKS.read(members.addon, scene).bind(lambda locks: SceneEffects(scene, self.catalog, members.addon.manifest.id).write(sparse.effects, locks=locks.held)),
         ).map(lambda *_: None)
 
     def rows(self, _members: Members, scope: "SetupScope[EffectSetup]", /) -> tuple[Content, ...]:
         """Draws setup presets as tiles above the member lists while a tile source is given."""
         return tuple(scope.listing.gallery(partial(self.tiled, tile)) for tile in self.tile.to_list())
 
-    def tiled(self, tile: Callable[[Addon, bpy.types.Scene, Identifier, tuple[Valued[Entry], ...]], Option[int]], addon: Addon, context: bpy.types.Context | None, setup: EffectSetup) -> Option[int]:
+    def tiled(self, tile: Callable[[Addon, bpy.types.Scene, Identifier, tuple[Entry, ...]], Option[int]], addon: Addon, context: bpy.types.Context | None, setup: EffectSetup) -> Option[int]:
         """Returns the icon of the preview-enabled entries a setup projects over the context scene's entries, locks kept."""
 
-        def shown_entries(scene: bpy.types.Scene, current: Mapping[Name, Valued[Entry]], locks: Locks) -> Option[int]:
-            entries = tuple(held for held in projected(current, setup.effects, locks=locks.held).values() if Enabled.PREVIEW in held.enables)
+        def shown_entries(scene: bpy.types.Scene, current: Mapping[Name, Entry], locks: Locks) -> Option[int]:
+            entries = tuple(held for held in merged(current, setup.effects, locks.held).values() if held.enables is None or Enabled.PREVIEW in held.enables)
             return tile(addon, scene, f"{KEY}_{content_hash(EffectSetups, setup).hex()}", entries)
 
         return (
             option
             .of_optional(context)
             .bind(lambda held: context_member(held, bpy.types.Scene).to_option())
-            .bind(lambda scene: combined(recorded(self.effects, addon, scene), ENTRY_LOCKS.read(addon, scene)).outcome.to_option().bind(lambda parts: shown_entries(scene, *parts)))
+            .bind(
+                lambda scene: combined(SceneEffects(scene, self.catalog, addon.manifest.id).read(), ENTRY_LOCKS.read(addon, scene)).outcome.to_option().bind(lambda parts: shown_entries(scene, *parts))
+            )
         )
 
 

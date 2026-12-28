@@ -8,9 +8,8 @@ import bpy
 from expression import Ok
 import msgspec
 
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect, precise
-from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import Border, extended, shorter
 from rasm.compositing.operations.optics import camera_info, projected, to_camera_space
 from rasm.compositing.operations.shapes import turned
@@ -21,6 +20,7 @@ from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector
 from rasm.nodes.interfaces.sockets import Fixed
 from rasm.rasters.camera.panoramas import Equirectangular, folded, from_polar, Panoramas, to_polar
 from rasm.records.faults import Outcome
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -44,7 +44,7 @@ class Kaleidoscope(CompositorRecord, frozen=True, kw_only=True):
         source = vector_math("SCALE", vector_rotate(wedge, self.angle), math("DIVIDE", 1.0, self.zoom)) + center
         return Ok(extended(inputs.color, frame.sampled(source / frame.extent), self.extension, clipped=True))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 class Tile(CompositorRecord, frozen=True, kw_only=True):
@@ -60,7 +60,7 @@ class Tile(CompositorRecord, frozen=True, kw_only=True):
         uv = vector_math("ADD", vector_math("SCALE", vector_math("SUBTRACT", inputs.space.fraction, self.center), self.count), self.center)
         return Ok(extended(inputs.color, inputs.space.sampled(uv), self.extension, clipped=True))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 class PolarConversion(DescribedEnum):
@@ -88,7 +88,7 @@ class PolarCoordinates(CompositorRecord, frozen=True, kw_only=True):
         uv = menu_switch(self.conversion, {PolarConversion.RECTANGULAR_TO_POLAR: frame.sampled(combine_xyz(s, t)), PolarConversion.POLAR_TO_RECTANGULAR: frame.sampled(unwrapped)})
         return Ok(extended(inputs.color, uv, self.extension, clipped=True))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 class Panorama(CompositorRecord, frozen=True, kw_only=True):
@@ -110,7 +110,7 @@ class Panorama(CompositorRecord, frozen=True, kw_only=True):
         leveled = Expr.of(bpy.types.FunctionNodeRotateVector, ray, level, socket_type=bpy.types.NodeSocketVector) if self.projection.upright else ray
         return Ok(extended(inputs.color, projected(leveled, camera_info("Projection Matrix"), coverage), self.extension, clipped=True))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

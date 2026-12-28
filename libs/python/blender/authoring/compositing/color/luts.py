@@ -1,8 +1,8 @@
 """Look-up tables in the compositor: transforms sampled into node tables, and files read again once they change."""
 
-from collections.abc import Generator, Mapping
-from contextlib import contextmanager
-from functools import partial
+import atexit
+from collections.abc import Mapping
+from functools import cache, partial
 import os
 from pathlib import Path
 import shutil
@@ -16,8 +16,6 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.addons.addon import Addon
-from rasm.addons.lifecycle.resources import Resource
 from rasm.compositing.color.transforms import AXES, space_item
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.image_data.generated import GeneratedImage
@@ -134,17 +132,17 @@ def curved(config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform, 
     return processor(config, transform_op).map(tables)
 
 
-@contextmanager
-def lut_session(addon: Addon) -> Generator[LutSession]:
-    """Holds a session-scoped temporary folder for modified LUT reload aliases until extension unregister."""
-    base = bpy.app.tempdir if bpy.app.tempdir and Path(bpy.app.tempdir).is_dir() else None
-    with TemporaryDirectory(prefix=f"{addon.manifest.id}_luts_", dir=base) as folder:
-        yield LutSession(Path(folder))
+@cache
+def _session() -> LutSession:
+    base = Path(bpy.app.tempdir) if bpy.app.tempdir and Path(bpy.app.tempdir).is_dir() else None
+    folder = TemporaryDirectory(prefix="luts_", dir=base)
+    atexit.register(folder.cleanup)
+    return LutSession(Path(folder.name))
 
 
-def reloaded(addon: Addon, path: str, config: PyOpenColorIO.Config) -> Outcome[str]:
+def reloaded(path: str, config: PyOpenColorIO.Config, /) -> Outcome[str]:
     """Returns a resolved LUT path bypassing OCIO's C++ file cache on disk changes via stamp-keyed session aliases without global cache eviction."""
-    resolved, session = Path(bpy.path.abspath(path)).resolve(), STAMPS[addon]
+    resolved, session = Path(bpy.path.abspath(path)).resolve(), _session()
     name = str(resolved)
 
     def link_alias(alias: Path) -> Outcome[str]:
@@ -180,11 +178,6 @@ def reloaded(addon: Addon, path: str, config: PyOpenColorIO.Config) -> Outcome[s
         return link_alias(alias).bind(lambda active: catch(record, exception=OSError)(active).map_error(partial(Fault.of, Reason.UNWRITABLE, alias)))
 
     return catch(resolved.stat, exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, resolved)).bind(held)
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-STAMPS: Final = Resource[LutSession](made=lut_session)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

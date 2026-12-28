@@ -1,11 +1,10 @@
 """Light scattered inside a lens: bloom, veiling glare, streaks, aperture diffraction and ghosts."""
 
-from functools import partial
 from math import cos, hypot, pi, sin, tau
 from typing import Annotated, ClassVar, Final, override
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, Some
 from mathutils import Matrix
 import msgspec
 import numpy
@@ -18,10 +17,9 @@ from rasm.addons.gizmos import Drag, Gizmo, GizmoGroup, GizmoShape
 from rasm.addons.operators.gestures import Travel
 from rasm.addons.rectangles import Rect
 from rasm.addons.screens.image_editor import image_rect
-from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.inputs import entered, entry_value
-from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.records import CompositorRecord, Prepared, Stage, StagedEffect
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Prepared, Stage, StagedEffect
+from rasm.compositing.effects.entries import placed_effects, PlacedEffect
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations import filters
 from rasm.compositing.operations.coordinates import dimensions, uv_mapped
 from rasm.compositing.operations.filters import bloomed, convolved, Highlights, iris_convolved, streaked
@@ -44,7 +42,7 @@ from rasm.nodes.settings.images import image_texture
 from rasm.rasters.camera.lenses import Pupil
 from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.noise import Specks
-from rasm.records.faults import Outcome, typed
+from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 from rasm.records.hashes import content_hash
 
@@ -136,7 +134,7 @@ class Glare(StagedEffect, frozen=True, kw_only=True):
         spanned = math("MULTIPLY", self.veil.view_angle, math("MAXIMUM", sides["X"], sides["Y"]) / inputs.space.greater)
         size = math("DIVIDE", pi - spanned, pi * 17.0 / 18.0, clamp=True) ** 3.0
         veiled = switch(self.veil.use, inputs.color, filters.glare(inputs.color, "Fog Glow", inputs={"Size": size}))
-        return Ok(inputs.rasters.map(lambda rasters: switch(self.diffraction, veiled, convolved(veiled, pupil_kernel(self.pupil, inputs.config, rasters)))).default_value(veiled))
+        return Ok(veiled if inputs.rasters is None else switch(self.diffraction, veiled, convolved(veiled, pupil_kernel(self.pupil, inputs.config, inputs.rasters))))
 
     @override
     def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
@@ -166,7 +164,7 @@ class ApertureDiffraction(StagedEffect, frozen=True, kw_only=True):
             }
             return mix(1.0, inputs.color, filters.glare(inputs.color, "Kernel", inputs=controls), blend="ADD")
 
-        return Ok(inputs.rasters.map(starred).default_value(inputs.color))
+        return Ok(inputs.color if inputs.rasters is None else starred(inputs.rasters))
 
     @override
     def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
@@ -259,24 +257,19 @@ def pupil_kernel(pupil: Pupil, config: PyOpenColorIO.Config, rasters: tuple[Rast
 # --- [GIZMO]
 
 
-def read_bloom_ring(addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[bpy.types.Scene, bpy.types.SceneCompositorEffect, float, Rect]]]:
+def read_bloom_ring(addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[PlacedEffect[Bloom], float, Rect]]]:
     """Reads the active Bloom entry's size and the displayed Image Editor frame rectangle."""
     match context_member(context, bpy.types.Scene).to_option(), context_member(context, bpy.types.Region).to_option():
         case Some(scene), Some(region) if (frame := image_rect(region)).width > 0.0 and frame.height > 0.0:
-            return (
-                option
-                .of_optional(scene.compositor_effects.active)
-                .bind(lambda active: bloom.named(addon, scene, active.name).to_option())
-                .map(lambda entry: entry_value(addon, entry, item_key(Bloom.size)).bind(partial(typed, float, Bloom.size)).map(lambda size: Some((scene, entry, size, frame))))
-                .default_value(Ok(NOTHING))
-            )
+            active = next((held for held in placed_effects(scene, bloom, addon.manifest.id) if held.owner == scene.compositor_effects.active), None)
+            return Ok(NOTHING) if active is None else active.read().map(lambda held: Some((active, float(held.record.size), frame)))
         case _:
             return Ok(NOTHING)
 
 
-def place_bloom_ring(state: tuple[bpy.types.Scene, bpy.types.SceneCompositorEffect, float, Rect]) -> Outcome[Option[Matrix]]:
+def place_bloom_ring(state: tuple[PlacedEffect[Bloom], float, Rect]) -> Outcome[Option[Matrix]]:
     """Centers and scales the unit circle onto the active Bloom radius in region pixels."""
-    _, _, size, frame = state
+    _, size, frame = state
     radius = max(size * max(frame.width, frame.height), 4.0)
     return Ok(Some(Matrix.Translation((*frame.center, 0.0)) @ Matrix.Diagonal((radius, radius, 1.0, 1.0))))
 
@@ -284,20 +277,17 @@ def place_bloom_ring(state: tuple[bpy.types.Scene, bpy.types.SceneCompositorEffe
 def drag_bloom_ring(addon: Addon, _gizmo: bpy.types.Gizmo, context: bpy.types.Context) -> Outcome[Option[Drag]]:
     """Captures the Bloom entry and maps radial travel from the press to its size."""
 
-    def bound(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, initial: float, frame: Rect) -> Drag:
+    def bound(placed: PlacedEffect[Bloom], initial: float, frame: Rect) -> Drag:
         center_x, center_y = frame.center
         extent = max(frame.width, frame.height)
-        owner, name, address = IdReference.of(scene), entry.name, entry.as_pointer()
+        owner, address = IdReference.of(placed.scene), placed.owner.as_pointer()
 
         def write(value: float) -> Outcome[None]:
             return (
                 owner
                 .resolve()
-                .bind(lambda live: bloom.named(addon, live, name))
-                .to_option()
-                .filter(lambda live: live.as_pointer() == address)
-                .map(lambda live: entered(addon, live, {item_key(Bloom.size): value}).map(lambda _: None))
-                .default_value(Ok(None))
+                .map(lambda live: next((held for held in placed_effects(live, bloom, addon.manifest.id) if held.owner.as_pointer() == address), None))
+                .bind(lambda live: Ok(None) if live is None else live.enter({item_key(Bloom.size): value}).map(lambda _: None))
             )
 
         def move(travel: Travel) -> Outcome[None]:

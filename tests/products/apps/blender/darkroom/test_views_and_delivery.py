@@ -11,7 +11,6 @@ from rasm.addons.addon import Addon
 from rasm.blender_host.compositing import EffectPlacement
 from rasm.blender_host.plugin import Extension
 from rasm.blender_host.scenes import emission_plane, use_cycles
-from rasm.compositing.effects.inputs import entered
 from rasm.datablocks.operators import call_operator
 from rasm.render.capture.frames import source_file
 from rasm.render.execution.render import RenderCall
@@ -36,7 +35,6 @@ def views_of(extension: Extension, addon: Addon, scene: bpy.types.Scene, cameras
 def test_a_grade_copied_again_keeps_the_three_views_corrected_since(extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
     """Twelve cameras share a lamp, and take a grade twice. Three of them were corrected between the copies and stay as they were."""
     exposure = extension.module("rasm.compositing.effects.color.exposure")
-    enter = extension.vendored(entered)
     lamp = bpy.data.objects.new("Evening", bpy.data.lights.new("Evening", "SUN"))
     camera_scene.collection.objects.link(lamp)
     graded = place_effect(camera_scene, exposure.exposure, values={"stops": 1.0})
@@ -48,12 +46,12 @@ def test_a_grade_copied_again_keeps_the_three_views_corrected_since(extension: E
     others = tuple(scene for scene in scenes if scene != camera_scene)
     corrected = dict(zip(others[:3], (0.25, 1.5, -1.0), strict=True))
     for scene, stops in corrected.items():
-        (entry,) = exposure.exposure.entries(addon, scene)
-        settled(enter(addon, entry, {"stops": stops}))
+        (placed,) = place_effect.on(scene).entries(exposure.exposure)
+        settled(placed.enter({"stops": stops}))
 
-    settled(enter(addon, graded, {"stops": 2.0}))
+    settled(place_effect.held(graded).enter({"stops": 2.0}))
     assert settled(call_operator(addon.name(bpy.types.Operator, extension.module("views").copy_grade.key), {})) == {"FINISHED"}
-    held = {scene.name: settled(exposure.exposure.read(addon, entry)).record.stops for scene in scenes for entry in exposure.exposure.entries(addon, scene)}
+    held = {scene.name: settled(placed.read()).record.stops for scene in scenes for placed in place_effect.on(scene).entries(exposure.exposure)}
     assert held == pytest.approx({scene.name: corrected.get(scene, 2.0) for scene in scenes}, abs=1e-5)
 
 

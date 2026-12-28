@@ -10,11 +10,9 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 
-from rasm.addons.addon import Addon
-from rasm.compositing.effects.graph_inputs import FRAME_SCALE, GraphInputs
-from rasm.compositing.effects.inputs import captured, CompositorOwner, DerivedInputs, valued
-from rasm.compositing.effects.installation import CompositorEffect, precise
-from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, DerivedInputs, Mix
+from rasm.compositing.effects.entries import PlacedEffect
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.coordinates import Border, dimensions, extended, FrameSpace, PIN_ROWS, pin_rows, pinned
 from rasm.compositing.operations.motion import Clock, LENGTH, OPENING, origin, RATE, shutter, ShutterPoses, timing, trailed
 from rasm.compositing.operations.optics import camera_info, turned_camera
@@ -23,7 +21,7 @@ from rasm.nodes.expressions.conditions import switch
 from rasm.nodes.expressions.matrices import invert_matrix, multiply_matrices, transform_point
 from rasm.nodes.expressions.textures import Noise
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
-from rasm.nodes.interfaces.controls import decode_controls, item_key, replace_controls
+from rasm.nodes.interfaces.controls import item_key, replace_controls
 from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.frames import Homography, Quad
@@ -31,6 +29,7 @@ from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier, NonNegative
 from rasm.render.cameras.views import camera_type
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -109,7 +108,7 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
         Returns:
             The moved picture. Positions keep the coverage of the picture in Z on their way through every step.
         """
-        frame, lens, share, source = inputs.space, camera_info("Projection Matrix"), inputs.input(FRAME_SCALE), inputs.color
+        frame, lens, share, source = inputs.space, camera_info("Projection Matrix"), inputs.frame.scale, inputs.color
         first, second, third = (inputs.input(socket) for socket in PIN_ROWS)
         length, opening, rate = inputs.input(LENGTH), inputs.input(OPENING), inputs.input(RATE)
 
@@ -171,7 +170,7 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
         amounts = (*(math("ABSOLUTE", amount) for amount in (view.heading, view.elevation, blur.turn, blur.zoom)), vector_math("LENGTH", blur.travel))
         return reduce(mul, (*(math("COMPARE", amount, 0.0, 0.0) for amount in amounts), *(switch(use, 1.0, 0.0) for use in (self.corner_pin.use, self.shake.use))))
 
-    requested = staticmethod(precise)
+    requested = PassRequest(precise=True)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -182,28 +181,22 @@ def stated_point(corner: object, /) -> TypeIs[tuple[float, float]]:
     return isinstance(corner, tuple)
 
 
-def corner_pin_of(addon: Addon, entry: CompositorOwner, /) -> Outcome[Option[Quad]]:
-    """Reads the pinned corners an entry holds, none while its pin is off."""
-    return captured(addon, entry).map(valued).bind(lambda values: decode_controls(CornerPin(), values, Transform.corner_pin)).map(lambda pin: pin.quad)
-
-
-def pinned_rows(addon: Addon, _scene: bpy.types.Scene, entry: CompositorOwner) -> Outcome[Mapping[Identifier, Value]]:
+def pinned_rows(placed: PlacedEffect[Transform], /) -> Outcome[Mapping[Identifier, Value]]:
     """Computes the matrix rows of the corner pin, which change nothing while the pin is off or its corners cross."""
-    return corner_pin_of(addon, entry).bind(lambda quad: quad.map(Homography.of).default_value(Ok(NOTHING))).map(pin_rows)
+    return placed.read().bind(lambda held: held.record.corner_pin.quad.map(Homography.of).default_value(Ok(NOTHING))).map(pin_rows)
 
 
-def checked(addon: Addon, scene: bpy.types.Scene, entry: Option[bpy.types.SceneCompositorEffect]) -> Outcome[None]:
+def checked(placed: PlacedEffect[Transform], /) -> Outcome[None]:
     """Refuses pinned corners that cross or fold, and a tilted view through a camera without perspective."""
 
-    def refused(held: bpy.types.SceneCompositorEffect) -> Outcome[None]:
-        def convex(quad: Quad) -> Outcome[None]:
-            return Ok(None) if quad.convex else Error(Fault.of(Reason.OUTSIDE, item_key(Transform.corner_pin), quad.corners, member="corners of a strictly convex quad"))
+    def convex(quad: Quad) -> Outcome[None]:
+        return Ok(None) if quad.convex else Error(Fault.of(Reason.OUTSIDE, item_key(Transform.corner_pin), quad.corners, member="corners of a strictly convex quad"))
 
-        view = captured(addon, held).map(valued).bind(lambda values: decode_controls(Perspective(), values, Transform.perspective))
-        tilted = view.bind(lambda turned: Ok(None) if turned == Perspective() else camera_type("PERSP").check(bpy.context, Some(scene)))
-        return accumulated((corner_pin_of(addon, held).bind(lambda quad: quad.map(convex).default_value(Ok(None))), tilted)).map(lambda _: None)
+    def refused(held: Transform) -> Outcome[None]:
+        tilted = Ok(None) if held.perspective == Perspective() else camera_type("PERSP").check(bpy.context, Some(placed.scene))
+        return accumulated((held.corner_pin.quad.map(convex).default_value(Ok(None)), tilted)).map(lambda _: None)
 
-    return entry.map(refused).default_value(Ok(None))
+    return placed.read().bind(lambda held: refused(held.record))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -217,9 +210,9 @@ transform: Final = CompositorEffect(
     mix=Mix.RESULT,
     main=(Transform.placement, Placement.rotation),
     synonyms=("move", "rotate", "scale", "zoom", "flip", "mirror", "shear", "skew", "corner pin", "keystone", "perspective", "tilt", "camera shake", "handheld", "jitter", "motion blur"),
-    check=Some(checked),
+    check=checked,
     derives=(timing, DerivedInputs(of=pinned_rows, sockets=PIN_ROWS), DerivedInputs(of=POSES.posed, sockets=POSES.poses, reads=shutter.reads)),
-    animates=Some(POSES.keyed),
+    animates=POSES.keyed,
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

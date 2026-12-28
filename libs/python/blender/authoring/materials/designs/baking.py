@@ -16,6 +16,7 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT
 from rasm.datablocks.rna.enums import enum_items
+from rasm.materials.baking.nodes import node_losses
 from rasm.materials.baking.objects import ObjectBake
 from rasm.materials.baking.surfaces import install_maps, ShownMaps
 from rasm.materials.designs.definitions import Offered
@@ -175,7 +176,8 @@ def export_material_textures(call: Call[SetChoices]) -> Outcome[Steps]:
             delivered.append((yield from portion(written, start=index / len(tiles), share=1.0 / len(tiles))))
             if delivered[-1].is_error():
                 break
-        return finished(completed(delivered).map(lambda held: Delivery(tuple(path for one in held for path in one.paths), tuple(loss for one in held for loss in one.losses))))
+        lost = node_losses(bake.nodes.values())
+        return finished(completed(delivered).map(lambda held: Delivery(tuple(path for one in held for path in one.paths), (*lost, *(loss for one in held for loss in one.losses)))))
 
     if form.use_object:
         return _active_bake(call).map(worn)
@@ -189,7 +191,8 @@ def export_material_atlas(call: Call) -> Outcome[Steps]:
     path = call.paths[0]
 
     def steps(bake: ObjectBake, /) -> Steps:
-        return (yield from bake.write(path.parent, name=path.stem)).map(lambda held: Finished.wrote(file.file.path for file in held.values()))
+        written = yield from bake.write(path.parent, name=path.stem)
+        return written.map(lambda held: msgspec.structs.replace(Finished.wrote(file.file.path for file in held.values()), skipped=node_losses(bake.nodes.values())))
 
     return _active_bake(call).map(steps)
 

@@ -16,16 +16,16 @@ import PyOpenColorIO
 from rasm.addons.operators.files import SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
-from rasm.compositing.effects.entries import Named
-from rasm.compositing.effects.graph_inputs import FRAME_METERS, GraphInputs
-from rasm.compositing.effects.installation import CompositorEffect, depth_precise
-from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
+from rasm.compositing.effects.entries import PlacedEffect
+from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.operations.coordinates import Border, extended, shorter
 from rasm.compositing.operations.filters import blurred, bokeh_blurred, iris_convolved
 from rasm.compositing.operations.masks import edge, MaskOutline
 from rasm.compositing.operations.optics import chief_ray, confusion, Iris, lens_mapped
 from rasm.compositing.operations.shapes import box, ellipse, turned
+from rasm.compositing.panels.effect_commands import EffectForm
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
@@ -44,6 +44,7 @@ from rasm.rasters.frames import Raster, StMap
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.resolution.regions import Framing, Whole
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -102,7 +103,7 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
             The blurred picture. Depth radii spread outward from blurred surfaces and then take the smaller of both, so a sharp edge in front keeps its outline.
         """
         frame, cap, ellipse_area, band = inputs.space, self.max_blur, self.radial, self.tilt_shift
-        projected = confusion(inputs.layer("Depth"), self.depth_of_field.f_stop, inputs.input(FRAME_METERS), cap)
+        projected = confusion(inputs.layer("Depth"), self.depth_of_field.f_stop, inputs.frame.meters, cap)
         spread = blurred(projected, frame.pixel_size(cap), socket_type=bpy.types.NodeSocketFloat)
 
         beyond = math("MAXIMUM", vector_math("LENGTH", vector_math("DIVIDE", turned(frame, ellipse_area.center, ellipse_area.angle), ellipse_area.size)) - 1.0, 0.0)
@@ -118,7 +119,7 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
         varying, even = bokeh_blurred(inputs.color, bokeh, frame.pixels(radius)), iris_convolved(inputs.color, bokeh, frame.pixels(cap))
         return Ok(switch(radius.at(MenuItem.of(FocusMode.UNIFORM).name), varying, even))
 
-    requested = staticmethod(depth_precise)
+    requested = PassRequest(passes=frozenset({"use_pass_z"}), precise=True)
 
     def through(self, camera: bpy.types.CameraDOFSettings) -> Outcome["Defocus"]:
         """Returns the blur by depth through a camera's own f-stop and iris."""
@@ -267,25 +268,25 @@ class Vignette(CompositorRecord, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def match_camera_iris(call: Call[Named]) -> Outcome[OperatorResult]:
+def match_camera_iris(call: Call[EffectForm]) -> Outcome[OperatorResult]:
     """Set f-stop and iris from scene camera."""
 
-    def copied(scene: bpy.types.Scene, camera: tuple[str, bpy.types.CameraDOFSettings], entry: bpy.types.SceneCompositorEffect) -> Outcome[OperatorResult]:
+    def copied(camera: tuple[str, bpy.types.CameraDOFSettings], placed: PlacedEffect[Defocus]) -> Outcome[OperatorResult]:
         name, dof = camera
-        return defocus.revised(call.addon, scene, entry, lambda held: held.through(dof)).map(
-            lambda changed: Finished(reports=(("INFO", f"Copied f-stop and iris from {name}"),)) if changed else Cancelled(reason=f"{entry.name} matches {name} f-stop and iris")
+        return placed.change(lambda held: held.through(dof)).map(
+            lambda changed: Finished(reports=(("INFO", f"Copied f-stop and iris from {name}"),)) if changed else Cancelled(reason=f"{call.properties.name} matches {name} f-stop and iris")
         )
 
     def matching(scene: bpy.types.Scene) -> Outcome[OperatorResult]:
         camera = option.of_optional(scene.camera).bind(
             lambda held: option.of_optional(try_downcast(bpy.types.Camera, held.data)).bind(lambda data: option.of_optional(data.dof)).map(lambda dof: (held.name, dof))
         )
-        return combined(camera.to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="camera")), defocus.named(call.addon, scene, call.properties.name)).bind(partial(copied, scene))
+        return combined(camera.to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="camera")), EffectForm.placed(call, defocus)).bind(copied)
 
     return context_member(call.context, bpy.types.Scene).bind(matching)
 
 
-def export_st_map(call: Call[Named]) -> Outcome[Finished]:
+def export_st_map(call: Call[EffectForm]) -> Outcome[Finished]:
     """Write the lens map as a float OpenEXR image for other compositors."""
 
     def written(lens: LensDistortion, camera: Raster) -> Outcome[Finished]:
@@ -296,7 +297,7 @@ def export_st_map(call: Call[Named]) -> Outcome[Finished]:
         return lens.st_map(camera).bind(saved)
 
     def exported(scene: bpy.types.Scene) -> Outcome[Finished]:
-        lens = lens_distortion.named(call.addon, scene, call.properties.name).bind(partial(lens_distortion.read, call.addon)).map(lambda held: held.record)
+        lens = EffectForm.placed(call, lens_distortion).bind(PlacedEffect.read).map(lambda held: held.record)
         whole = msgspec.structs.replace(Framing.of(scene.render), extent=Whole()).rendered()
         return combined(lens, whole.map(lambda framing: framing.rasters(framing)[1])).bind(written)
 
@@ -311,14 +312,14 @@ defocus: Final = CompositorEffect(
     mix=Mix.RESULT,
     synonyms=("blur", "depth of field", "dof", "bokeh", "tilt shift", "lens blur", "aperture", "point spread", "iris"),
     holds=Holds(cameras=Snapshot.of(bpy.types.Camera, {"dof.use_dof": False})),
-    registers=(Operator(form=Named, run=match_camera_iris, icon="CAMERA_DATA"),),
+    registers=(Operator(form=EffectForm, run=match_camera_iris, icon="CAMERA_DATA"),),
 )
 lens_distortion: Final = CompositorEffect(
     LensDistortion,
     category="Camera & Lens",
     mix=Mix.RESULT,
     synonyms=("barrel", "pincushion", "undistort", "st map", "fisheye"),
-    registers=(Operator(form=Named, run=export_st_map, invoke=SaveFile[Named](extensions=lambda _: (".exr",)), options=frozenset()),),
+    registers=(Operator(form=EffectForm, run=export_st_map, invoke=SaveFile[EffectForm](extensions=lambda _: (".exr",)), options=frozenset()),),
 )
 chromatic_aberration: Final = CompositorEffect(ChromaticAberration, category="Camera & Lens", mix=Mix.RESULT, synonyms=("color fringe", "purple fringe", "dispersion", "ca", "rgb split"))
 vignette: Final = CompositorEffect(Vignette, category="Camera & Lens", synonyms=("dark corners", "edge falloff", "vignetting", "light falloff"))

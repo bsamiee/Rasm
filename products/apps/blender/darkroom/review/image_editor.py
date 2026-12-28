@@ -11,6 +11,7 @@ from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
 from rasm.compositing.color.displays import scene_view
 from rasm.compositing.effects.color.exposure import gain
+from rasm.datablocks.rna.structs import context_member
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import combined, Outcome
 from rasm.review.comparison import ComparisonLayout, EffectComparison
@@ -41,10 +42,10 @@ scopes: Final = Scopes(frames=frames)
 proof: Final = SoftProof(frames=frames)
 history: Final = HistoryBrowser(icon="SPLIT_VERTICAL", view=exposed)
 comparison: Final = EffectComparison(
-    rows=effect_chain.rows,
+    catalog=effect_chain.catalog,
     tiles=effect_chain.tiles,
     looks=effect_chain.stack_editor.looks,
-    apply=lambda addon, context, look: effect_chain.stack_editor.applied_look(addon, context, look, 100).map(lambda _: None),
+    apply=lambda addon, context, look: context_member(context, bpy.types.Scene).bind(lambda scene: effect_chain.stack_editor.apply_look(addon, scene, look)).map(lambda _: None),
 )
 declarations: Final = (
     frames,
