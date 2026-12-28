@@ -327,6 +327,27 @@
                 { "stage": "material_stitching", "base": "brick_ties" }
             ]
         },
+        "couched_stems": {
+            "synonyms": ["goldwork with broken ties", "worn couched gold"],
+            "width": 0.05,
+            "stages": [
+                { "stage": "material_weave", "base": "satin" },
+                { "stage": "material_laid_work", "base": "gaping_stem" },
+                { "stage": "material_stitching", "base": "stem_ties" }
+            ]
+        },
+        "needle_lace": {
+            "synonyms": ["Venetian lace", "point de Venise", "gros point"],
+            "source": "Sizes of Rijksmuseum BK-1958-130-A, public domain, by eye within 15%: holes of 0.4 to 0.5 mm in the filling, flat and padded outlines, bars with knots. The figures are drawn here",
+            "width": 0.04,
+            "stages": [
+                { "stage": "material_knit", "base": "net", "yarn": { "fiber": "cotton", "color": [0.76, 0.73, 0.66], "diameter": 0.0002 }, "loop": { "gauge": [0.0007, 0.0007] } },
+                { "stage": "material_laid_work", "base": "lace_bars" },
+                { "stage": "material_stitching", "base": "lace_picots" },
+                { "stage": "material_laid_work", "base": "lace_outlines" },
+                { "stage": "material_stitching", "base": "lace_padding" }
+            ]
+        },
         "crewel_work": {
             "synonyms": ["chain stitch embroidery"],
             "width": 0.09,
