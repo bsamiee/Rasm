@@ -61,7 +61,7 @@ public sealed record MaterialImage(string Place, string Path, bool Color) {
 public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     private delegate material_status Making(material_library* library, material_design** made, material_error** error);
 
-    internal sealed unsafe class Held {
+    internal sealed unsafe class Held : IDisposable {
         private readonly NativeResource _resource;
         private readonly Lazy<(string Text, int Hash)> _text;
         private readonly Lazy<Option<JsonNode>> _document;
@@ -97,6 +97,8 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         }
 
         internal T Retained<T>(Func<T> use) => _resource.Retained(_ => use());
+
+        public void Dispose() => _resource.Dispose();
 
         [Description("What the text of the design states at a place")]
         internal Option<JsonNode> Stated(string place)
@@ -315,13 +317,13 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
         Fin<MaterialDesign> made = held.Retained(() => Made(held.Library,
             (_, changed, error) => held.Library.Table->design_edit(held.Native, first, count, changed, error), changes.Map(static change => change.Place), Origin, pictures));
         GC.KeepAlive(changes);
-        return made.MapFail(error => error is Fault<MaterialReason> { Subject: MaterialRefusal refusal } fault && fault.HasReason(MaterialReason.Approved)
+        return made.MapFail(error => Error.Many(error.FoldM(leaf => Seq(leaf is Fault<MaterialReason> { Subject: MaterialRefusal refusal } fault && fault.HasReason(MaterialReason.Approved)
             ? fault with {
                 Subject = refusal with {
                     Approved = held.States.Find(state => string.Equals($"variants.{state.Name}", refusal.Place, StringComparison.Ordinal)).Bind(static state => state.Approved),
                 },
             }
-            : error);
+            : leaf)).As()));
     }
 
     [Description("The stage, field or list at a place as a design of its own, with the fields and chains it uses")]
