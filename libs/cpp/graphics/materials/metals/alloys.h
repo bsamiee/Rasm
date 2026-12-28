@@ -121,10 +121,9 @@ inline auto material_glow::operator()(const Surface_state held) const -> Surface
     const float hot = heat.kelvin() - chill * (1.0F - surface.conductor.a);
     const auto glowing = [&] {
         const metal_thermal_emitter emitter{.temperature = hot, .optical_depth = opaque};
-        const float3 black = observed(visible_light, emitter).light();
+        const float3 black = observed(glowing_light, emitter).light();
         const auto exposed = [&] {
-            const Band_spectrum rays = Band_spectrum::sampled(emitter);
-            const float3 mirrored = (held.metal_bands() * rays).color() * safe_div(luminance(black), luminance(rays.color()));
+            const float3 mirrored = observed(glowing_light, emitter, held.metal_bands()).light();
             const float3 crusted = black * (1.0F - metal::saturate(surface.base.rgb * surface.base.a));
             return metal::mix(crusted, black - surface.conductor_weight * mirrored, surface.conductor.a);
         };
