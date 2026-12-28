@@ -1076,7 +1076,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     };
 
     const Paint_layer start{Painted::of(painting, at), paints.within(paint_ground(ground, at))};
-    const auto followed = [&] {
+    const auto followed = [&]() __attribute__((always_inline)) {
         struct Walk {
             float2 place;
             float reached;
@@ -1093,7 +1093,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
             }).reached;
         };
         const float4 laid = metal::is_null_texture(drawing) ? float4(0.0F, 0.0F, metal::exp(-place.x / brush.spending), float(place.z > 0.0F)) : whole;
-        const auto drawn = [&] {
+        const auto drawn = [&]() __attribute__((always_inline)) {
             const float solid = film * brush.pigment;
             const float left = metal::is_null_texture(contact) ? endless : ending();
             const Paint_mark mark{place.x, place.x + reach, left, metal::clamp(place.y, -1.0F, 1.0F), place.z, laid.w, laid.z, bearing(place.w), 0.0F, brush.seed};
@@ -1101,7 +1101,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
         };
         return laid.w > 0.0F ? by_reference(drawn) : start;
     };
-    const auto painted = [&] {
+    const auto painted = [&]() __attribute__((always_inline)) {
         const float farthest = float(imaging_paint_limit_reach) * side;
         const int2 first = int2(metal::floor(point / side)) + int(imaging_paint_limit_margin) - int(imaging_paint_limit_reach);
         const auto cell = [&](const uint visit) { return first + int2(uint2(visit % stroke_side, visit / stroke_side)); };
@@ -1121,7 +1121,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
         });
         return fold(Steps<most_marks>(), start, [&](const uint turn, const thread Paint_layer& held) __attribute__((always_inline)) {
             const uint rank = most_marks - 1U - turn;
-            const auto painted_by = [&] {
+            const auto painted_by = [&]() __attribute__((always_inline)) {
                 const uint2 place = uint2(cell(crossing.visit(rank)));
                 const Paint_stroke stroke = Paint_stroke::of(strokes, place);
                 const float2 local = stroke.place(point);
