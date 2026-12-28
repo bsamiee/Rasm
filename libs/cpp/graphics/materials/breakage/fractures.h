@@ -335,8 +335,9 @@ struct Fractured {
                 with<&Fractured::altered, &Fractured::nearest, &Fractured::stock>(nearer ? next : *this, metal::max(altered, next.altered), nearest.nearer(next.nearest), next.stock);
             const auto rounded = [&]() __attribute__((always_inline)) {
                 const Dual<2> share = contact_share(0.5F + 0.5F * (edge - next.edge) / blend);
+                const Dual<2> pocket = blend * share * (1.0F - share);
                 return with<&Fractured::edge, &Fractured::opening, &Fractured::presence, &Fractured::side>(
-                    face, smooth_minimum(edge, next.edge, blend.value), mix(opening, next.opening, share), mix(presence, next.presence, share), mix(side, next.side, share));
+                    face, mix(edge, next.edge, share) - pocket, mix(opening, next.opening, share) + pocket, mix(presence, next.presence, share), mix(side, next.side, share));
             };
             return blend.value > 0.0F && metal::abs(edge.value - next.edge.value) < blend.value ? rounded() : face;
         });
