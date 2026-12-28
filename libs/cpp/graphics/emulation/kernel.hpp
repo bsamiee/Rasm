@@ -44,8 +44,8 @@ struct Kernel {
     std::string_view name;
     bool grouped;
     std::array<std::uint32_t, 3U> group;
-    void (*run)(const Bindings& bindings, const Threads& threads);
-    const Kernel* next;
+    void (*_Nonnull run)(const Bindings& bindings, const Threads& threads);
+    const Kernel* _Nullable next;
 };
 
 struct Registration {
