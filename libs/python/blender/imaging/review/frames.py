@@ -319,7 +319,7 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def filed(file: PictureFile) -> Outcome[Frame]:
             def read(held: Multilayer) -> Outcome[ImageFile]:
                 if any(layer.name for layer in held.layers):
-                    return CompletedRender.stored(held, config, space=Some(file.space or PyOpenColorIO.ROLE_SCENE_LINEAR)).read()
+                    return CompletedRender.stored(held, config, space=file.space or PyOpenColorIO.ROLE_SCENE_LINEAR).read()
                 return read_file(file.path, config, colorspace=file.space)
 
             def opened(held: ImageFile) -> Outcome[Frame]:

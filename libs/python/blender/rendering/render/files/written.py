@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import Self
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import Ok
 from expression.collections import Map
 import msgspec
 import OpenImageIO
@@ -34,22 +34,22 @@ class Written(msgspec.Struct, frozen=True, kw_only=True):
     path: str
     output: Output | None
     format: OutputFormat
-    layer: Option[str]
+    layer: str | None
     node: str | None = None
     channels: Mapping[str, str] = MappingProxyType({})
     passes: Map[str, str] = Map.empty()
-    display: Option[OpenImageIO.ROI] = NOTHING
-    view: Option[str] = NOTHING
+    display: OpenImageIO.ROI | None = None
+    view: str | None = None
     views: tuple[str, ...] = ()
     save_as_render: bool | None = None
 
     @classmethod
-    def scene(cls, scene: bpy.types.Scene, paths: tuple[tuple[Path, Option[str]], ...]) -> tuple[Self, ...]:
+    def scene(cls, scene: bpy.types.Scene, paths: tuple[tuple[Path, str | None], ...]) -> tuple[Self, ...]:
         """Record caller-owned paths for the scene's output format."""
         views = tuple(camera.name for camera in render_views(scene.render))
         settings = scene.render.image_settings
         return tuple(
-            cls(path=str(path), output=Output.PREVIEW, format=form, layer=NOTHING, view=view, views=tuple(view.to_list()) or views, save_as_render=True)
+            cls(path=str(path), output=Output.PREVIEW, format=form, layer=None, view=view, views=views if view is None else (view,), save_as_render=True)
             for form in (OutputFormat.stored(settings),)
             for path, view in paths
         )
@@ -70,17 +70,15 @@ class Written(msgspec.Struct, frozen=True, kw_only=True):
 def _scene_files(scene: bpy.types.Scene, path: str | Path) -> tuple[Written, ...]:
     render = scene.render
     cameras = render_views(render)
-    views = tuple(map(Some, cameras)) if len(cameras) > 1 and render.image_settings.views_format == "INDIVIDUAL" else (NOTHING,)
-    return Written.scene(scene, tuple((Path(path_suffix(str(path), view.map(lambda camera: camera.file_suffix).default_value(""))), view.map(lambda camera: camera.name)) for view in views))
+    split = len(cameras) > 1 and render.image_settings.views_format == "INDIVIDUAL"
+    return Written.scene(scene, tuple((Path(path_suffix(str(path), camera.file_suffix)), camera.name) for camera in cameras) if split else ((Path(path), None),))
 
 
 def native_files(scene: bpy.types.Scene, *, animation: bool, frame: int | None = None) -> Outcome[tuple[Written, ...]]:
     """Returns the files the scene's own output writes for a frame, the current one unless given, one per camera view where it splits them."""
     render = scene.render
     path = (
-        frame_file(render, scene.frame_current if frame is None else frame)
-        if animation
-        else image_path(scene, render.filepath, render.file_extension, NOTHING, use_extension=render.use_file_extension)
+        frame_file(render, scene.frame_current if frame is None else frame) if animation else image_path(scene, render.filepath, render.file_extension, None, use_extension=render.use_file_extension)
     )
     return path.map(partial(_scene_files, scene))
 
@@ -88,7 +86,7 @@ def native_files(scene: bpy.types.Scene, *, animation: bool, frame: int | None =
 def movie_files(scene: bpy.types.Scene) -> Outcome[tuple[Written, ...]]:
     """Returns the movies the scene's own output writes over its frame range, one per camera view where it splits them."""
     return accumulated(
-        frame_file(scene.render, scene.frame_start, view=view).map(lambda path, view=view: Written.scene(scene, ((path, view.map(lambda camera: camera.name)),))) for view in frame_views(scene.render)
+        frame_file(scene.render, scene.frame_start, view=view).map(lambda path, view=view: Written.scene(scene, ((path, None if view is None else view.name),))) for view in frame_views(scene.render)
     ).map(lambda groups: tuple(chain.from_iterable(groups)))
 
 
@@ -117,24 +115,22 @@ def _node_files(scene: bpy.types.Scene, live: bpy.types.CompositorNodeOutputFile
         pass_file = item is None or (settings.file_format == "OPEN_EXR" and (settings.views_format != "STEREO_3D" or len(cameras) != 2))
         individual = settings.views_format == "INDIVIDUAL" or (item is None and settings.views_format != "MULTIVIEW")
 
-        def file(view: Option[bpy.types.SceneRenderView], path: Path) -> Written:
-            suffix = view.map(lambda camera: camera.file_suffix).default_value("") if not pass_file else ""
-            named = view.map(lambda camera: camera.name)
+        def file(view: bpy.types.SceneRenderView | None, path: Path) -> Written:
             return Written(
-                path=path_suffix(str(path), suffix),
+                path=path_suffix(str(path), "" if pass_file or view is None else view.file_suffix),
                 output=None if labels is None else labels.output,
                 format=OutputFormat.stored(settings),
-                layer=NOTHING if labels is None else Some(labels.layer),
+                layer=None if labels is None else labels.layer,
                 node=live.name,
                 channels=MappingProxyType({}) if labels is None else labels.channels,
                 passes=passes,
-                view=named,
-                views=tuple(named.to_list()) or views,
+                view=None if view is None else view.name,
+                views=views if view is None else (view.name,),
                 save_as_render=pass_file or owner.save_as_render,
             )
 
         return accumulated(
-            file_output_path(scene, live, scene.frame_current, animation=Some(animation), item=option.of_optional(item), view=view if pass_file else NOTHING).map(partial(file, view))
+            file_output_path(scene, live, scene.frame_current, animation=animation, item=item, view=view if pass_file else None).map(partial(file, view))
             for view in frame_views(scene.render, individual=individual)
         )
 

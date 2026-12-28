@@ -25,7 +25,8 @@ from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.rectangles import Rect
 from rasm.addons.screens.areas import view_rect
 from rasm.addons.theme import Metrics
-from rasm.datablocks.errors import BlenderReason, bpy_call
+from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.ids.blocks import copy_id
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
@@ -122,7 +123,7 @@ def wanted_pictures(addon: Addon, preview: PreviewScene, shown: Mapping[Cell, Th
         @cache
         def upstream(editor: Editor) -> Outcome[Option[ContentHash]]:
             """Hashes the object as it enters the previewed modifier."""
-            return editor.item.resolve().bind(lambda item: content_fingerprint(item, before_modifier=Some(editor.modifier)))
+            return editor.item.resolve().bind(lambda item: content_fingerprint(item, before_modifier=editor.modifier))
 
         def read(rows: tuple[Row, ...]) -> Outcome[None]:
             """Hashes what new targets are drawn from, and those of a scene that changed where the settings follow it."""
@@ -254,12 +255,7 @@ def _node(tree: bpy.types.NodeTree, name: str) -> Outcome[bpy.types.Node]:
 
 def _copied[T: bpy.types.ID](addon: Addon, block: T, copies: ExitStack) -> Outcome[T]:
     """Copies a block under the preview route ownership for the copies' scope."""
-    refused = partial(Fault.of, BlenderReason.REFUSED, block)
-
-    def built() -> Outcome[T]:
-        return catch(block.copy, exception=RuntimeError)().map_error(refused).bind(lambda copied: option.of_optional(copied).to_result_with(refused))
-
-    return Ownership(kind=type(block), key="preview_route", persistence=Persistence.RUNTIME, single=False).acquire(addon.manifest.id, built, scope=copies)
+    return Ownership(kind=type(block), key="preview_route", persistence=Persistence.RUNTIME, single=False).acquire(addon.manifest.id, lambda: copy_id(block), scope=copies)
 
 
 def rendered(addon: Addon, preview: PreviewScene, target: PreviewTarget, size: int, lighting: PreviewLighting, view: DisplayView) -> Outcome[Readback]:

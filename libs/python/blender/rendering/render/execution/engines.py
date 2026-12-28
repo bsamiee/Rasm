@@ -34,12 +34,12 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
     render: Callable[[bpy.types.RenderEngine, bpy.types.Depsgraph], Iterable[Outcome[Tile]]]
     flags: Mapping[bpy.types.BoolProperty, bool] = MappingProxyType({})
     passes: tuple[EnginePass, ...] = ()
-    pass_builder: Option[Callable[[bpy.types.Scene, bpy.types.ViewLayer], tuple[EnginePass, ...]]] = NOTHING
-    update: Option[Callable[[bpy.types.RenderEngine, bpy.types.BlendData | None, bpy.types.Depsgraph | None], Outcome[None]]] = NOTHING
-    render_frame_finish: Option[Callable[[bpy.types.RenderEngine], Outcome[None]]] = NOTHING
-    view_update: Option[Callable[[bpy.types.RenderEngine, bpy.types.Context, bpy.types.Depsgraph], Outcome[None]]] = NOTHING
-    view_draw: Option[Callable[[bpy.types.RenderEngine, bpy.types.Context, bpy.types.Depsgraph], Outcome[None]]] = NOTHING
-    bake: Option[Callable[[bpy.types.RenderEngine, bpy.types.Depsgraph, bpy.types.Object, "rna_enums.BakePassTypeItems", int, int, int], Outcome[None]]] = NOTHING
+    pass_builder: Callable[[bpy.types.Scene, bpy.types.ViewLayer], tuple[EnginePass, ...]] | None = None
+    update: Callable[[bpy.types.RenderEngine, bpy.types.BlendData | None, bpy.types.Depsgraph | None], Outcome[None]] | None = None
+    render_frame_finish: Callable[[bpy.types.RenderEngine], Outcome[None]] | None = None
+    view_update: Callable[[bpy.types.RenderEngine, bpy.types.Context, bpy.types.Depsgraph], Outcome[None]] | None = None
+    view_draw: Callable[[bpy.types.RenderEngine, bpy.types.Context, bpy.types.Depsgraph], Outcome[None]] | None = None
+    bake: Callable[[bpy.types.RenderEngine, bpy.types.Depsgraph, bpy.types.Object, "rna_enums.BakePassTypeItems", int, int, int], Outcome[None]] | None = None
     compat_engines: frozenset[str] = frozenset()
 
     def built(self, addon: Addon) -> type[bpy.types.RenderEngine]:
@@ -47,7 +47,7 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
 
         def update_render_passes(engine: bpy.types.RenderEngine, scene: bpy.types.Scene, renderlayer: bpy.types.ViewLayer) -> None:
             """Registers Combined, then engine passes."""
-            register_passes(engine, scene, renderlayer, (COLOR_PASS, *self.passes, *self.pass_builder.map(lambda build: build(scene, renderlayer)).default_value(())))
+            register_passes(engine, scene, renderlayer, (COLOR_PASS, *self.passes, *(() if self.pass_builder is None else self.pass_builder(scene, renderlayer))))
 
         def render(engine: bpy.types.RenderEngine, depsgraph: bpy.types.Depsgraph) -> None:
             layer = depsgraph.view_layer
@@ -55,34 +55,39 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
             report_faults(engine, missing if layer is None else write_tiles(engine, layer.name, self.render(engine, depsgraph)))
 
         def update(engine: bpy.types.RenderEngine, data: bpy.types.BlendData | None, depsgraph: bpy.types.Depsgraph | None) -> None:
-            seq.iter(lambda body: report_faults(engine, body(engine, data, depsgraph)))(self.update.to_list())
+            if self.update is not None:
+                report_faults(engine, self.update(engine, data, depsgraph))
 
         def render_frame_finish(engine: bpy.types.RenderEngine) -> None:
-            seq.iter(lambda body: report_faults(engine, body(engine)))(self.render_frame_finish.to_list())
+            if self.render_frame_finish is not None:
+                report_faults(engine, self.render_frame_finish(engine))
 
         def view_update(engine: bpy.types.RenderEngine, context: bpy.types.Context, depsgraph: bpy.types.Depsgraph) -> None:
             """Runs viewport update, logging faults."""
-            seq.iter(lambda body: addon.log.faults(body(engine, context, depsgraph)))(self.view_update.to_list())
+            if self.view_update is not None:
+                addon.log.faults(self.view_update(engine, context, depsgraph))
 
         def view_draw(engine: bpy.types.RenderEngine, context: bpy.types.Context, depsgraph: bpy.types.Depsgraph) -> None:
             """Draws under scene display space shader, unbinding it after, logging faults."""
             with ExitStack() as scope:
                 engine.bind_display_space_shader(depsgraph.scene)
                 scope.callback(engine.unbind_display_space_shader)
-                seq.iter(lambda body: addon.log.faults(body(engine, context, depsgraph)))(self.view_draw.to_list())
+                if self.view_draw is not None:
+                    addon.log.faults(self.view_draw(engine, context, depsgraph))
 
         def bake(engine: bpy.types.RenderEngine, depsgraph: bpy.types.Depsgraph, target: bpy.types.Object, pass_type: "rna_enums.BakePassTypeItems", pass_filter: int, width: int, height: int) -> None:
-            seq.iter(lambda body: report_faults(engine, body(engine, depsgraph, target, pass_type, pass_filter, width, height)))(self.bake.to_list())
+            if self.bake is not None:
+                report_faults(engine, self.bake(engine, depsgraph, target, pass_type, pass_filter, width, height))
 
         name = addon.name(bpy.types.RenderEngine, self.key)
         callbacks = (
             (True, render),
             (True, update_render_passes),
-            (self.update.is_some(), update),
-            (self.render_frame_finish.is_some(), render_frame_finish),
-            (self.view_update.is_some(), view_update),
-            (self.view_draw.is_some(), view_draw),
-            (self.bake.is_some(), bake),
+            (self.update is not None, update),
+            (self.render_frame_finish is not None, render_frame_finish),
+            (self.view_update is not None, view_update),
+            (self.view_draw is not None, view_draw),
+            (self.bake is not None, bake),
         )
         namespace: dict[str, object] = {
             "__module__": addon.package,

@@ -79,9 +79,7 @@ class RenderHistory:
         current = config.getCacheID(config.getCurrentContext())
 
         def opened(file: Multilayer) -> CompletedRender:
-            frame = msgspec.structs.replace(
-                CompletedRender.stored(file, config, space=Some(render.space), raw=option.of_optional(render.raw), origin=render.origin), picture=render.picture, codes=Ok(files.codes.to_optional())
-            )
+            frame = msgspec.structs.replace(CompletedRender.stored(file, config, space=render.space, raw=render.raw, origin=render.origin), picture=render.picture, codes=Ok(files.codes.to_optional()))
             self._opened[render.key] = current, render, frame
             return frame
 
@@ -181,8 +179,8 @@ class RenderHistory:
             return files.keep_frame(file.path).bind(lambda _: files.settings.write(settings))
 
         def stored(picture: ContentHash, space: str, capacity: int) -> Outcome[None]:
-            origin, session = completed.origin, completed.scene.map(lambda scene: self._named(scene.uid)).default_value("")
-            raw, spec = completed.raw.to_optional(), next(iter(file.parts.values()))
+            origin, session = completed.origin, "" if completed.scene is None else self._named(completed.scene.uid)
+            raw, spec = completed.raw, next(iter(file.parts.values()))
             made = origin.blend_file or session, origin.scene_name, origin.camera_name, tuple(layer.name for layer in file.layers)
             key = content_hash(StoredRender, made, settings, space, raw, *option.of_optional(origin.sample).to_list(), picture)
             render = StoredRender(key=key, picture=picture, space=space, raw=raw, size=(spec.full_width, spec.full_height), moment=moment, session=session, origin=origin)

@@ -147,8 +147,8 @@ def write_diffused_copy(scene: bpy.types.Scene, file: Written, addon: Addon) -> 
             )
 
         def displayed(source: ImageFile) -> Outcome[ImageFile]:
-            window = file.display.filter(lambda held: (held.height, held.width) != source.pixels.shape[:2])
-            return window.map(partial(cropped, source)).default_value(Ok(source))
+            window = file.display
+            return Ok(source) if window is None or (window.height, window.width) == source.pixels.shape[:2] else cropped(source, window)
 
         return read_file(path, config).bind(displayed).bind(diffused)
 

@@ -82,16 +82,14 @@ class SceneRevisions:
 
 
 @overload
-def content_fingerprint(owner: Subject, *, weighted: bool = False, before_modifier: Option[str] = NOTHING) -> Outcome[Option[ContentHash]]: ...
+def content_fingerprint(owner: Subject, *, weighted: bool = False, before_modifier: str | None = None) -> Outcome[Option[ContentHash]]: ...
 
 
 @overload
-def content_fingerprint(owner: tuple[Subject, ...], *, weighted: bool = False, before_modifier: Option[str] = NOTHING) -> Outcome[tuple[Option[ContentHash], ...]]: ...
+def content_fingerprint(owner: tuple[Subject, ...], *, weighted: bool = False, before_modifier: str | None = None) -> Outcome[tuple[Option[ContentHash], ...]]: ...
 
 
-def content_fingerprint(
-    owner: Subject | tuple[Subject, ...], *, weighted: bool = False, before_modifier: Option[str] = NOTHING
-) -> Outcome[Option[ContentHash]] | Outcome[tuple[Option[ContentHash], ...]]:
+def content_fingerprint(owner: Subject | tuple[Subject, ...], *, weighted: bool = False, before_modifier: str | None = None) -> Outcome[Option[ContentHash]] | Outcome[tuple[Option[ContentHash], ...]]:
     """Hash shared dependencies once. Transient images and uncaptured external content leave the preview uncached."""
     roots = frozenset(owner if isinstance(owner, tuple) else (owner,))
 
@@ -291,7 +289,7 @@ def content_fingerprint(
         return sealed(block, (captured,), bones)
 
     def item(block: bpy.types.Object) -> Outcome[Option[ContentHash]]:
-        earlier = tuple(takewhile(lambda modifier: block not in roots or before_modifier != Some(modifier.name), block.modifiers))
+        earlier = tuple(takewhile(lambda modifier: block not in roots or before_modifier != modifier.name, block.modifiers))
         data = tuple(option.of_optional(block.data).to_list())
         selection = Descriptor.saved(block, lambda prop: prop != bpy.types.Object.bl_rna.properties["modifiers"])
         return sealed(
