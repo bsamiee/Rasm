@@ -28,7 +28,7 @@ public import ShadingLayout
         public let flags: material_parameter_flags
 
         public var id: String { name }
-        public var isWhole: Bool { scalar != parameter_scalar_float32 }
+        public var isWhole: Bool { ![parameter_scalar_float32, parameter_scalar_float16].contains(scalar) }
         public var isSeed: Bool { flags.contains(.seed) }
         var width: Int { Int(parameter_scalar_size(scalar)) }
     }
