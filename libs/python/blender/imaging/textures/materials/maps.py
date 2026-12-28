@@ -38,6 +38,7 @@ _EDGE: Final = "material:edge-meters"
 _UNIFORM: Final = "material:texel"
 _LIMITS: Final = "material:limits"
 _PROPERTIES: Final = "material:properties"
+_IDENTITY: Final = "material:identity"
 _ADDRESSES: Final = ("material:uaddressmode", "material:vaddressmode")
 _WIRED: Final = frozenset({"conductor", "edge_tint", "scattering", "dispersion", "conductor_weight", "anisotropy", "coat_anisotropy", "coat_thickness"})
 _HAZE: Final = frozenset({"haze", "haze_roughness", "haze_anisotropy"})
@@ -133,7 +134,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             case None, _:
                 plane = self[name]
                 return numpy.stack((plane.min(axis=(0, 1)), plane.max(axis=(0, 1))))
-            case stated, _:
+            case numpy.ndarray() as stated, _:
                 return stated
 
     @property
@@ -161,7 +162,8 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
     @property
     def laid(self) -> Plane:
         """Depth in meters of the coat that lies on the substance, its reference depth where neither height tells."""
-        return numpy.where(self.outermost > self["height"], self.outermost - self["height"], self["coat_thickness"])
+        outer, body, thickness = self.outermost, self["height"], self["coat_thickness"]
+        return thickness if outer is body else numpy.where(outer > body, outer - body, thickness)
 
     @classmethod
     def of(
@@ -243,9 +245,11 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         metalness, share = numpy.maximum(conductor[..., 3:], given["base_metalness"]), haze[..., :3] * haze[..., 3:]
 
         def joined(body: Plane, metal: Plane, /) -> Plane:
-            return body + metalness * (metal - body) if metalness.any() else body
+            return body if numpy.array_equal(body, metal) or not metalness.any() else body + metalness * (metal - body)
 
         def highlight(roughness: Plane, moment: Plane, variance: Plane, covariance: Plane, /) -> tuple[Plane, Plane]:
+            if not (moment.any() or covariance.any()):
+                return (numpy.minimum(roughness**4 + variance, 1.0) ** 0.25 if variance.any() else roughness), numpy.zeros((1, 1, 2), numpy.float32)
             power = roughness**4
             hidden = power + variance
             leaning = power * moment + covariance
@@ -291,7 +295,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         )
         carried = _WIRED | _RELIEF | {name for name, _ in fed.values()} | (frozenset() if share.any() else _HAZE)
         return OpenPBR(
-            terms={term: plane for term, plane in terms.items() if not term.startswith(idle)},
+            terms={term: numpy.asarray(plane, numpy.float32) for term, plane in terms.items() if not term.startswith(idle)},
             axes={"specular": along, "coat": across, "haze": crossed},
             haze=_beside(share, wide) if share.any() else numpy.zeros((1, 1, 4), numpy.float32),
             omitted=tuple(name for name in self.listing.stored if name not in carried and (self.reach(name) != numpy.array(self.listing.channels[name].unformed, numpy.float32)).any()),
@@ -345,12 +349,21 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
 
     @classmethod
     def stream(
-        cls, path: Path, shape: tuple[int, int], read: Callable[[Window], Generator[float, None, Outcome[Self]]], /, *, texels: int = 2**22, metadata: Mapping[str, str] = MappingProxyType({})
+        cls,
+        path: Path,
+        shape: tuple[int, int],
+        read: Callable[[Window], Generator[float, None, Outcome[Self]]],
+        /,
+        *,
+        texels: int = 2**22,
+        identity: str = "",
+        metadata: Mapping[str, str] = MappingProxyType({}),
     ) -> Generator[float, None, Outcome[Path]]:
         """Writes a surface of `shape` rows and columns that `read` forms in full-width windows from the top down, about `texels` of it in memory at once.
 
         The first window names the properties of the file, and every other one holds them. Closing the
-        generator before its end leaves the path as it was.
+        generator before its end leaves the path as it was. `identity` states what the texels were
+        formed from, for whoever would form them again.
 
         Returns:
             Path, or the fault of the window that failed.
@@ -363,7 +376,7 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         def opened(scope: ExitStack, first: Self, /) -> Outcome[tuple[BandFile, Mapping[str, Plane]]]:
             planes, channels = first._planes, first.listing.channels
             limits = {name: numpy.repeat(numpy.array(((math.inf,), (-math.inf,)), numpy.float32), channels[name].lanes, axis=1) for name in planes}
-            stated = {**first.attributes(planes, metadata=metadata), _LIMITS: _limits_text(limits)}
+            stated = {**first.attributes(planes, metadata={**metadata, **({_IDENTITY: identity} if identity else {})}), _LIMITS: _limits_text(limits)}
             return BandFile.open(scope, path, shape, tuple(f"{name}.{lane}" for name in planes for lane in _lanes(channels[name])), stated).map(lambda file: (file, limits))
 
         def appended(scope: ExitStack, window: Window, held: tuple[BandFile, Mapping[str, Plane]] | None, maps: Self, /) -> Outcome[tuple[BandFile, Mapping[str, Plane]]]:
@@ -423,7 +436,7 @@ class BandFile(msgspec.Struct, frozen=True, eq=False):
         output = option.of_optional(OpenImageIO.ImageOutput.create("openexr")).to_result_with(lambda: Fault.of(Reason.UNWRITABLE, path, OpenImageIO.geterror()))
         hidden = catch(TemporaryDirectory, exception=OSError)
         folder = make_folder(path.parent).bind(lambda parent: hidden(dir=parent, prefix=".", ignore_cleanup_errors=True).map_error(partial(Fault.of, Reason.UNWRITABLE, path)))
-        return combined(folder.map(scope.enter_context).map(Path), output).bind(started)
+        return combined(folder.map(lambda held: Path(scope.enter_context(held))), output).bind(started)
 
     def write(self, top: int, pixels: Plane, /) -> Outcome[None]:
         """Writes a band whose first row is `top`."""
@@ -455,6 +468,17 @@ class MaterialFile(msgspec.Struct, frozen=True, eq=False):
     file: Multilayer
     summary: MaterialMaps
     layers: Mapping[str, Layer]
+
+    @property
+    def source(self) -> str:
+        """Identity of what its texels were formed from, blank where the file states none."""
+        return self.summary.metadata.get(_IDENTITY, "")
+
+    @property
+    def identity(self) -> str:
+        """Tells its texels from those of another file, by their source or else by when the file was written."""
+        written = self.file.path.stat()
+        return self.source or f"{written.st_mtime_ns} {written.st_size}"
 
     @classmethod
     def read(cls, path: Path, listing: Listing | None = None, /) -> Outcome[Self]:
@@ -490,7 +514,7 @@ class MaterialFile(msgspec.Struct, frozen=True, eq=False):
                 level = {name: reach[None, :1] for name, reach in reaches.items() if (reach[0] == reach[1]).all()}
                 values = level | {name: numpy.array([[lanes]], numpy.float32) for name, lanes in (uniform or {}).items()}
                 texts = {name: value for name, value in file.metadata().items() if name.startswith("material:") and isinstance(value, str)}
-                pitch, edge = (float(text) if (text := texts.get(name)) else None for name in (_PITCH, _EDGE))
+                pitch, edge = (float(texts[name]) if name in texts else None for name in (_PITCH, _EDGE))
                 spec = file.parts[layers[0][1].part]
                 metadata = {name: value for name, value in texts.items() if name not in {_PITCH, _CHART, _EDGE, _UNIFORM, _LIMITS, _PROPERTIES, *_ADDRESSES}}
                 summary = MaterialMaps(held, values, (spec.full_height, spec.full_width), metadata, pitch, texts.get(_CHART) or None, edge, reaches)
@@ -577,7 +601,7 @@ def _windowed(file: Multilayer, picks: tuple[tuple[tuple[int, str], ...], ...], 
         return numpy.ascontiguousarray(plane[..., [file.parts[part].channelindex(name) - first for part, name in pick]])
 
     read = opened(file.path, lambda image: completed(rows(image, part, indices).map(lambda held, part=part: (part, held)) for part, indices in lanes.items()))
-    return read.map(dict).map(lambda held: tuple(cut(held, pick) for pick in picks))
+    return read.map(lambda held: tuple(cut(dict(held), pick) for pick in picks))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -1,21 +1,23 @@
 """Material fields, coats and the shader inputs they supply."""
 
 from collections import ChainMap
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
+from contextlib import ExitStack
 from functools import partial
-from itertools import batched, chain, islice, starmap
+from itertools import batched, chain, islice
 from math import inf
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Final, get_args, get_origin, get_type_hints, Literal, Self
 
 import bpy
-from expression import Some
+from expression import Error, Ok
 from mathutils import Color
 import msgspec
 import numpy
 import PyOpenColorIO
 
+from rasm.image_data.settings import ImageSettings
 from rasm.materials.surfaces.anisotropy import aspect_fit, geometry_normal, lobe_inputs, Orientation
 from rasm.materials.surfaces.closures import Bsdf, bsdf, bsdf_inputs, bsdf_socket, conductor_bsdf, input_value, mix_shader, openpbr_role, openpbr_term, ports, socket_name, ThinFilm
 from rasm.materials.surfaces.inputs import arithmetic, given, product, unit_factor, value_or
@@ -23,13 +25,14 @@ from rasm.materials.surfaces.layers import layered, mix_fields, mix_terms
 from rasm.materials.surfaces.normals import bump, displacement, tangent_normal, uv_frame
 from rasm.materials.texture_maps.sampling import DATA_SETTINGS, image_fields, ImagePlane, ImageSource
 from rasm.nodes.expressions.terms import Expr, math, Scalar, Term, vector
-from rasm.rasters.files.formats import Storage
-from rasm.rasters.files.images import ImageFile
-from rasm.records.faults import completed, Outcome
-from rasm.records.hashes import content_hash, ContentHash
+from rasm.rasters.files.multilayer import Multilayer
+from rasm.records.faults import accumulated, combined, completed, Outcome
+from rasm.records.files import remove_file
+from rasm.records.hashes import content_hash
 from rasm.records.names import label
 from rasm.textures.materials.listing import Listing, Plane
-from rasm.textures.materials.maps import COVERAGE, MaterialMaps
+from rasm.textures.materials.maps import BandFile, COVERAGE, MaterialFile, MaterialMaps, Window
+from rasm.textures.materials.progress import portion
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -38,6 +41,8 @@ _FACING: Final = "facing"
 _COAT_FACING: Final = "coat_facing"
 _SIGNED: Final = frozenset({"subsurface_radius_scale", _FACING, _COAT_FACING})
 _WHITE: Final = (1.0, 1.0, 1.0, 1.0)
+_SOURCE: Final = "material:source"
+_CHANNELS: Final[Mapping[int, tuple[str, ...]]] = MappingProxyType({1: ("Y",), 2: ("R", "G", "B"), 3: ("R", "G", "B"), 4: ("R", "G", "B", "A")})
 _SCENE_SETTINGS: Final = msgspec.structs.replace(DATA_SETTINGS, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR)
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -138,6 +143,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         padding: float = inf,
         repeat: tuple[float, float] = (1.0, 1.0),
         extension: Literal["REPEAT", "EXTEND", "CLIP", "MIRROR"] | None = None,
+        image: Callable[[ImagePlane, ImageSettings], ImageSource] = lambda plane, _: plane,
     ) -> Self:
         """Binds a bake with its chart gutters filled to every OpenPBR input it holds.
 
@@ -146,7 +152,8 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         repeats `repeat` times over the unit square of its UV map. `extension` says what lies past the
         edge of the maps. A tile repeats and a chart extends its edge, so a window cut from a tile needs
         `EXTEND` to keep its edges from blending with the opposite ones. Images form one after the other
-        as a material takes them, from maps that stay in memory until then.
+        as a material takes them, from maps that stay in memory until then, and are packed. `image` can
+        give another image to sample in their place.
 
         Returns:
             Surface terms with uniform properties as literals and lobes of zero weight left out.
@@ -154,82 +161,65 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         beyond = extension or ("REPEAT" if maps.uv_map is None else "EXTEND")
         planes = _restated(maps.extended(padding, periodic=(beyond == "REPEAT", beyond == "REPEAT")), white_luminance)
         match geometry_m:
-            case numpy.ndarray():
-                held, mesh = {**planes, "coarse_m": geometry_m}, None
+            case numpy.ndarray() as coarse:
+                held, mesh = {**planes, "coarse_m": numpy.asarray(coarse, numpy.float32)}, None
             case _:
                 held, mesh = planes, geometry_m
 
-        def image(pack: tuple[str, ...], /) -> ImagePlane:
-            return ImagePlane(f"{name} {', '.join(map(label, pack))}", tuple(held[key] for key in pack))
+        def source(pack: tuple[str, ...], settings: ImageSettings, /) -> ImageSource:
+            return image(ImagePlane(f"{name} {', '.join(map(label, pack))}", tuple(held[key] for key in pack)), settings)
 
-        terms = _sampled(_spanned(held), _whole(maps.listing), image, _scaled(uv_map or maps.uv_map or "", repeat), extension=beyond)
+        terms = _sampled(_spanned(held), _whole(maps.listing), source, _scaled(uv_map or maps.uv_map or "", repeat), extension=beyond)
         return cls._bound(maps.listing, terms, uv_map or maps.uv_map or "", mesh)
 
     @classmethod
     def from_tiles(
         cls,
-        tiles: Mapping[int, Callable[[], Outcome[MaterialMaps]]],
+        files: Mapping[int, MaterialFile],
         folder: Path,
         /,
         *,
         name: str,
-        grid: tuple[int, int],
+        grid: tuple[int, int] = (1, 1),
         uv_map: str = "",
         white_luminance: float = REFERENCE_WHITE,
-        geometry: Callable[[MaterialMaps], Plane | None] = lambda _: None,
-        padding: float = inf,
-    ) -> Outcome[Self]:
-        """Binds a bake read tile by tile, each under its UDIM number, with one tile in memory at a time.
+        relief: Callable[[MaterialFile], Outcome[Plane]] | None = None,
+        texels: int = 2**22,
+    ) -> Generator[float, None, Outcome[tuple[Self, frozenset[Path]]]]:
+        """Binds a bake held in files, one under each UDIM number, about `texels` texels of it in memory at once.
 
-        The tiles divide the unit square of the UV map into `grid` columns and rows. Lanes that vary go
-        to image files in `folder`, one file for each tile and pack, which the material samples.
+        Lanes that vary go to image files the material samples, `<name>.textures/<name>_<index>.<tile>.exr`
+        in `folder`. One is written anew only where its tile, the lanes it holds or the scale of the whole
+        surface changed. A tile where all its lanes are uniform takes an image of one texel. `relief`
+        gives the height of a tile in meters left to the mesh. A `grid` of tiles can divide the unit square
+        of the UV map in place of UDIM tiles beside it.
 
         Returns:
-            Surface terms as `from_maps` gives them, or the fault of a tile that could not be read or stored.
+            Surface terms as `from_maps` gives them and the files written, or the fault of a tile that could not be read or stored.
+
+        Yields:
+            Share done.
         """
-
-        def restated(read: Callable[[], Outcome[MaterialMaps]], /) -> Outcome[tuple[MaterialMaps, _Planes]]:
-            def terms(maps: MaterialMaps, /) -> tuple[MaterialMaps, _Planes]:
-                coarse = geometry(maps)
-                return maps, _restated(maps.extended(padding), white_luminance) | ({} if coarse is None else {"coarse_m": coarse})
-
-            return read().map(terms)
-
-        def surveyed(read: Callable[[], Outcome[MaterialMaps]], /) -> Outcome[tuple[MaterialMaps, _Limits, ContentHash]]:
-            return restated(read).map(
-                lambda held: (msgspec.structs.replace(held[0], values={}), _spanned(held[1]), content_hash(cls, *held[1], arrays=tuple(map(numpy.ascontiguousarray, held[1].values()))))
-            )
-
-        def bound(surveys: tuple[tuple[MaterialMaps, _Limits, ContentHash], ...], /) -> Outcome[Self]:
-            (first, *_), limits, hashes = zip(*surveys, strict=True)
-            merged = {key: numpy.stack((numpy.min([each[key][0] for each in limits], axis=0), numpy.max([each[key][1] for each in limits], axis=0))) for key in limits[0]}
-            whole, stem, chart = _whole(first.listing), f"{name}_{content_hash(cls, hashes).hex()[:8]}", uv_map or first.uv_map or ""
-            packs = _packs(merged, whole)
-
-            def path(index: int, tile: int | str, /) -> Path:
-                return folder / f"{stem}_{index}.{tile}.exr"
-
-            def stored(number: int, read: Callable[[], Outcome[MaterialMaps]], /) -> Outcome[tuple[Path, ...]]:
-                config = PyOpenColorIO.GetCurrentConfig()
-
-                def files(held: tuple[MaterialMaps, _Planes], /) -> Outcome[tuple[Path, ...]]:
-                    maps, planes = held
-                    return completed(
-                        ImageFile(
-                            pixels=numpy.concatenate([numpy.broadcast_to(planes[key], (*maps.extent, planes[key].shape[-1])) for key in pack.names], axis=-1, dtype=numpy.float32),
-                            colorspace=PyOpenColorIO.ROLE_DATA,
-                        ).written(path(index, number), Storage(), {}, config, straight=True)
-                        for index, pack in enumerate(packs)
-                    )
-
-                return restated(read).bind(files)
-
-            places = {pack.names: path(index, "<UDIM>") for index, pack in enumerate(packs)}
-            return completed(starmap(stored, tiles.items())).map(
-                lambda _: cls._bound(first.listing, _sampled(merged, whole, places.__getitem__, _scaled(chart, grid), extension="EXTEND"), chart, None)
-            )
-
-        return completed(map(surveyed, tiles.values())).bind(bound)
+        surveyed = completed(file.surveyed(texels=texels).map(lambda held, tile=tile: (tile, held)) for tile, file in files.items())
+        if isinstance(surveyed, Error):
+            return surveyed
+        tiles = _Tiles.of(dict(surveyed.ok), white_luminance, relief)
+        packs, chart = _packs(tiles.limits, _whole(tiles.listing)), uv_map or tiles.uv_map
+        place = folder / f"{name}.textures"
+        paths = {(tile, pack): place / f"{name}_{index}.{tile}.exr" for index, pack in enumerate(packs) for tile in tiles.files}
+        states = {(tile, pack): tiles.identity(tile, pack) for tile, pack in paths}
+        stale = tuple(
+            (tile, wanted) for tile in tiles.files if (wanted := {pack: (path, states[tile, pack]) for (held, pack), path in paths.items() if held == tile and _stated(path) != states[tile, pack]})
+        )
+        for index, (tile, wanted) in enumerate(stale):
+            stored = yield from portion(tiles.stored(tile, wanted, texels), start=index / len(stale), share=1.0 / len(stale))
+            if isinstance(stored, Error):
+                return stored
+        kept = frozenset(paths.values())
+        sources = {pack.names: place / f"{name}_{index}.<UDIM>.exr" for index, pack in enumerate(packs)}
+        terms = _sampled(tiles.limits, _whole(tiles.listing), lambda pack, _: sources[pack], _scaled(chart, grid), extension="EXTEND")
+        cleared = accumulated(remove_file(path) for path in place.glob(f"{name}_*.*.exr") if path not in kept)
+        return cleared.map(lambda _: (cls._bound(tiles.listing, terms, chart, None), frozenset(path for _, wanted in stale for path, _ in wanted.values())))
 
     @classmethod
     def _bound(cls, listing: Listing, sampled: tuple[dict[str, Term], dict[str, Scalar], frozenset[str]], uv_map: str, geometry_m: Scalar | None, /) -> Self:
@@ -467,8 +457,7 @@ def _units_per_meter(meters_per_unit: Scalar, /) -> Scalar:
 
 def _restated(maps: MaterialMaps, white_luminance: float, /) -> _Planes:
     """States a bake as its OpenPBR terms in the scene's own color space, with its single-lane fields by listed name and each highlight's stretch as double-angle UV axes."""
-    surface, channels = maps.openpbr(white_luminance=white_luminance), maps.listing.channels
-    linear = numpy.array([Color(axis).from_rec709_linear_to_scene_linear()[:] for axis in numpy.eye(3).tolist()], numpy.float32)
+    surface, channels, linear = maps.openpbr(white_luminance=white_luminance), maps.listing.channels, _scene_primaries()
     native = numpy.allclose(linear, numpy.eye(3), atol=1e-6)
 
     def converted(color: Plane, /) -> Plane:
@@ -486,6 +475,11 @@ def _restated(maps: MaterialMaps, white_luminance: float, /) -> _Planes:
         "element": (maps["element"] @ numpy.array(((2.0**-32,), (2.0**-16,)))).astype(numpy.float32),
         **{f"{lobe}_{axis}": plane[..., lane : lane + 1] for lobe, plane in surface.axes.items() for lane, axis in enumerate(("cosine", "sine"))},
     }
+
+
+def _scene_primaries() -> Plane:
+    """Linear Rec.709 primaries in the working space of the scene, one to a row."""
+    return numpy.array([Color(axis).from_rec709_linear_to_scene_linear()[:] for axis in numpy.eye(3).tolist()], numpy.float32)
 
 
 def _hazed(share: Plane, terms: Mapping[str, Plane], /) -> _Planes:
@@ -534,7 +528,7 @@ def _packs(limits: _Limits, whole: frozenset[str], /) -> tuple[_Pack, ...]:
 
 
 def _sampled(
-    limits: _Limits, whole: frozenset[str], source: Callable[[tuple[str, ...]], ImageSource], coordinates: Expr, /, *, extension: str
+    limits: _Limits, whole: frozenset[str], source: Callable[[tuple[str, ...], ImageSettings], ImageSource], coordinates: Expr, /, *, extension: str
 ) -> tuple[dict[str, Term], dict[str, Scalar], frozenset[str]]:
     """Reads values that are the same everywhere as literals and the rest from the image that holds them.
 
@@ -546,7 +540,7 @@ def _sampled(
     def placed(names: tuple[str, ...], interpolation: str, /) -> tuple[Mapping[str, Expr], Mapping[str, Scalar]]:
         wide = limits[names[0]].shape[-1] == 3
         settings = _SCENE_SETTINGS if wide and names[0] not in _SIGNED else DATA_SETTINGS
-        image, *lanes = image_fields(source(names), coordinates=coordinates, settings=settings, members={"interpolation": interpolation, "extension": extension})
+        image, *lanes = image_fields(source(names, settings), coordinates=coordinates, settings=settings, members={"interpolation": interpolation, "extension": extension})
         return ({names[0]: image}, dict(zip(names[1:], lanes[3:], strict=False))) if wide else ({}, dict(zip(names, lanes, strict=False)))
 
     images, scalars = zip(*(placed(pack.names, pack.interpolation) for pack in packs), strict=True) if packs else ((), ())
@@ -557,6 +551,107 @@ def _sampled(
         {key: lanes[0] for key, lanes in literals.items() if len(lanes) == 1} | dict(ChainMap(*scalars)),
         varying,
     )
+
+
+# --- [TILES]
+
+
+class _Tiles(msgspec.Struct, frozen=True, eq=False):
+    """Files of one bake restated on one scale, every tile stating the same properties.
+
+    - `reaches`: Least and most of each property over all tiles
+    - `limits`: Value of each term that is the same everywhere, and 0 to 1 for one that varies somewhere
+    """
+
+    files: Mapping[int, MaterialFile]
+    reaches: Mapping[str, Plane]
+    limits: _Limits
+    white_luminance: float
+    relief: Callable[[MaterialFile], Outcome[Plane]] | None
+
+    @classmethod
+    def of(cls, files: Mapping[int, MaterialFile], white_luminance: float, relief: Callable[[MaterialFile], Outcome[Plane]] | None, /) -> Self:
+        """Joins the limits that the files state."""
+        summaries = tuple(file.summary for file in files.values())
+        channels = summaries[0].listing.channels
+        held = dict.fromkeys(name for summary in summaries for name in (*summary.values, *summary.limits))
+        names = tuple(name for name in held if not channels[name].derived or all(name in summary.values or name in summary.limits for summary in summaries))
+        ends = {name: tuple(summary.reach(_present(summary, name)) for summary in summaries) for name in names}
+        reaches = {name: numpy.stack((numpy.min([least for least, _ in rows], axis=0), numpy.max([most for _, most in rows], axis=0))) for name, rows in ends.items()}
+        joined = cls(files, reaches, {}, white_luminance, relief)
+        return msgspec.structs.replace(joined, limits=joined.reached(reaches))
+
+    @property
+    def listing(self) -> Listing:
+        """Properties of the first file, which all of them share."""
+        return next(iter(self.files.values())).summary.listing
+
+    @property
+    def uv_map(self) -> str:
+        """UV layer the first file states."""
+        return next(iter(self.files.values())).summary.uv_map or ""
+
+    def identity(self, tile: int, pack: _Pack, /) -> str:
+        """Tells an image of a tile from any other: the bake, the lanes it holds and what scales them."""
+        scale = tuple(self.reaches[name].tolist() for name in ("transmission_color", "scattering", "subsurface_radius_scale") if name in self.reaches)
+        return content_hash(SurfaceFields, self.files[tile].identity, pack.names, self.white_luminance, scale, self.relief is not None, arrays=(_scene_primaries(),)).hex()
+
+    def restated(self, maps: MaterialMaps, /) -> _Planes:
+        """Terms of some texels of one tile."""
+        held = msgspec.structs.replace(maps, values={name: maps[_present(maps, name)] for name in self.reaches}, limits=self.reaches)
+        return _restated(held, self.white_luminance) | ({} if self.relief is None else {"coarse_m": held.outermost})
+
+    def reached(self, reaches: Mapping[str, Plane], /) -> _Limits:
+        """Finds which terms vary where the properties a tile states reach some limits, from three texels at their ends with neighboring lanes apart in one."""
+
+        def texels(least: Plane, most: Plane, /) -> Plane:
+            return least[None, None] if (least == most).all() else numpy.stack((least, most, numpy.where(numpy.arange(least.size) % 2, most, least)))[:, None]
+
+        planes = self.restated(MaterialMaps(self.listing, {name: texels(*ends) for name, ends in reaches.items()}, (3, 1)))
+        ends = numpy.array(((0.0,), (1.0,)), numpy.float32)
+        return {name: plane[0].repeat(2, axis=0) if plane.shape[:2] == (1, 1) else ends.repeat(plane.shape[-1], axis=1) for name, plane in planes.items()}
+
+    def stored(self, tile: int, wanted: Mapping[_Pack, tuple[Path, str]], texels: int, /) -> Generator[float, None, Outcome[None]]:
+        """Writes some images of a tile in bands, one that holds a single value as one texel."""
+        file = self.files[tile]
+        rows, columns = file.summary.extent
+        limits = self.reached({name: file.summary.reach(name) for name in self.reaches if name in file.summary.values or name in file.summary.limits})
+        flat = frozenset(pack for pack in wanted if all((limits[name][0] == limits[name][1]).all() for name in pack.names))
+        lanes = {pack: sum(limits[name].shape[-1] for name in pack.names) for pack in wanted}
+        coarse = Ok(None) if self.relief is None or not any("coarse_m" in pack.names for pack in wanted.keys() - flat) else self.relief(file)
+
+        def pixels(pack: _Pack, planes: _Planes, shape: tuple[int, int], /) -> Plane:
+            held = numpy.concatenate([numpy.broadcast_to(planes[name][: shape[0], : shape[1]], (*shape, planes[name].shape[-1])) for name in pack.names], axis=-1, dtype=numpy.float32)
+            return numpy.pad(held, ((0, 0), (0, 0), (0, 1))) if lanes[pack] == 2 else held
+
+        def written(window: Window, outputs: Mapping[_Pack, BandFile], height: Plane | None, maps: MaterialMaps, /) -> Outcome[None]:
+            band = {} if height is None else {"coarse_m": height[window.top : window.top + window.height]}
+            planes = self.restated(maps) | band
+            shapes = {pack: (1, 1) if pack in flat else (window.height, columns) for pack in outputs if pack not in flat or window.top == 0}
+            return completed(outputs[pack].write(window.top, pixels(pack, planes, shape)) for pack, shape in shapes.items()).map(lambda _: None)
+
+        with ExitStack() as scope:
+            opened = completed(
+                BandFile.open(scope, path, (1, 1) if pack in flat else (rows, columns), _CHANNELS[lanes[pack]], {_SOURCE: state}).map(lambda output, pack=pack: (pack, output))
+                for pack, (path, state) in wanted.items()
+            )
+            held = combined(opened.map(dict[_Pack, BandFile]), coarse).outcome
+            for window in Window.cut((rows, columns), (max(1, texels // columns), columns)):
+                held = held.bind(lambda state, window=window: file.maps(window=window).bind(partial(written, window, *state)).map(lambda _: state))
+                if held.is_error():
+                    break
+                yield (window.top + window.height) / rows
+            return held.bind(lambda state: completed(output.publish() for output in state[0].values())).map(lambda _: None)
+
+
+def _present(maps: MaterialMaps, name: str, /) -> str:
+    """Property that states one a tile leaves out, the height of the body for a coat it does not have."""
+    return "height" if name == "coat_height" and maps.sampled(name) is None and name not in maps.limits else name
+
+
+def _stated(path: Path, /) -> str:
+    """What an image file says it was made from, blank for one that is not there."""
+    return Multilayer.read(path).map(lambda file: str(file.metadata().get(_SOURCE, ""))).default_value("") if path.is_file() else ""
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
