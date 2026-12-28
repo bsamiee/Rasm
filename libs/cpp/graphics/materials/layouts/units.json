@@ -345,7 +345,7 @@
             "turns": 4,
             "seed": 6
         },
-        "fish_scale_slates": { "base": "slates", "source": "The size and the lap are estimates", "bond": { "base": "scale", "tiling": { "scatter": [0.03, 0.03] } }, "size": [0.215, 0.32], "depth": 0.006, "breadth": 0.006, "lap": [0, 0.035] },
+        "fish_scale_slates": {"base": "slates", "source": "SRCA General Installation Guidelines, https://www.slateroofers.org/downloads/SRCA_Installation_Guidelines_V2.pdf#page=5. Beveled natural cleft slate. A 3/8 inch edge and a 320 mm gauge give a lap of 0.030 radians. Shape and bevel depth estimated.", "bond": {"base": "scale", "tiling": {"scatter": [0.03, 0.03]}}, "size": [0.215, 0.32], "depth": 0.009525, "breadth": 0.009525, "lap": [0, 0.02977], "edge": {"width": 0.004, "depth": 0.003, "fullness": 1.25}},
         "graduated_slates": {
             "base": "slates",
             "synonyms": ["Swithland slates", "random slates", "diminishing slates"],
