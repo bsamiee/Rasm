@@ -263,22 +263,26 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
                 OnFailure = error => WorkOutcome.Retry(worker.Delay, Some(error.Message)),
                 OnShutdown = () => Returned,
             }, scope => Rendered(scope, models))
-            from settled in Settled(outcome)
+            from settled in Settled(outcome, models)
             from written in _unwritten.ValueIO.Bind(static refusal => refusal.Match(Some: IO.fail<Unit>, None: static () => unitIO))
             select unit).Bracket();
 
     private Seq<QueuedJob> Submitted(Seq<QueuedJob> jobs) => jobs.Filter(job => job.Submission == opening.Submission);
 
-    private IO<Unit> Settled(LeaseRunOutcome outcome)
+    private IO<Unit> Settled(LeaseRunOutcome outcome, OpenModel models)
         => outcome.Lease is LeaseOutcome.Lost ? worker.Report(new QueueEvent.Failed(Job, Fault.Of(StorageReason.Fenced, (opening.Title, owner.Host), inner: outcome.Cause), Again: true)) :
             from after in worker.Queue.Read(store, worker.Programs)
             let job = after.Find(found => found.Id == opening.Id).IfNone(() => Job)
             let together = Submitted(after).Strict()
+            from finished in when(job.Ended, IO.lift(worker.Queue.Model(opening.Submission)).Bind(path => models.At(path)).Bind(doc => On(doc)(job).Finish)
+                | @catch(static error => !error.Is(Errors.Cancelled) && !error.IsCancellation, static error => IO.lift(() => Session.Failed(error)))).As()
             from tiles in when(job.State is JobState.Finished or JobState.Cancelled, IO.lift(Tiles).Bind(RenderQueue.Removed)).As()
             from model in when(together.Count >= opening.Together && together.ForAll(static found => found.State is JobState.Finished),
                 IO.lift(worker.Queue.Model(opening.Submission)).Bind(static file => IO.lift(() => File.Delete(file.To())))).As()
             from told in worker.Report(new QueueEvent.Settled(job, after))
             select unit;
+
+    private Func<QueuedJob, (IO<JobPlan> Plan, IO<Unit> Finish)> On(RhinoDoc doc) => program.On(doc, _job.ValueIO.Map(static job => job.Kept), Keep);
 
     private IO<WorkOutcome> Rendered(LeaseScope<JsonElement, JsonElement> scope, OpenModel models)
         => IO.liftVAsync(async env => {
@@ -305,11 +309,9 @@ internal sealed class JobTurn(RenderWorker worker, Store store, Lease<JsonElemen
     private IO<WorkOutcome> Rendered(LeaseScope<JsonElement, JsonElement> scope, RhinoDoc doc)
         => (from shown in Scopes.Acquired(_document.SwapIO(_ => Some(doc)), _ => _document.SwapIO(static _ => None).Map(unit))
             from closing in DocumentEvents.Closing.In(doc).Within(_ => _yields.SwapIO(_ => Conversions.Present(RhinoApp.IsClosing, Returned)) >> Stopped)
-            let turn = program.On(doc, _job.ValueIO.Map(static job => job.Kept), Keep)
-            from plan in turn(Job).Plan
+            from plan in On(doc)(Job).Plan
             from rendered in RhinoApp.IsRunningHeadless ? Planned(scope, doc, plan, new WorkProgress<Unit>(opening.Frames))
                 : WorkProgress.Metered<Unit>(opening.Title, opening.Frames, meter => Planned(scope, doc, plan, meter))
-            from finished in turn(Job).Finish
             select WorkOutcome.Complete).Bracket()
             | @catch(error => error.Is(Errors.Cancelled) && _yields.Value.IsSome, _ => IO.lift(() => _yields.Value.IfNone(Returned)))
             | @catch(Recoverable, error => Failed(scope, error));

@@ -18,7 +18,7 @@ public sealed record JobFrame(Option<SequenceNumber> Number, Option<NodaTime.Dur
     public Seq<Step<RenderSettings>> Settings { get; init; }
     public Option<CameraView> Camera { get; init; }
 
-    internal SequenceNumber Position => Number.IfNone(SequenceNumber.MinValue);
+    public SequenceNumber Position => Number.IfNone(SequenceNumber.MinValue);
 
     public static Fin<Seq<JobFrame>> Of(SunWindow window, double frameRate = 24d, Seq<Step<Sun>> site = default)
         => window.Frames.Map((local, index) => Numbered(index, frameRate).Map(frame => frame with {
