@@ -304,6 +304,8 @@ Member options from `package.cmake`:
 - LLVM clang takes `-Wno-lifetime-safety-lifetimebound-violation`, since it reports borrows through `std::expected` and range adaptors falsely
 - Lint trees verify public and private file sets with `VERIFY_<SCOPE>_HEADER_SETS`
 - An explicit source `LANGUAGE` wins there. Otherwise `.h` takes C, and `.hpp` takes Objective-C++ in a target with `.mm` units and C++ in others
+- `-Wno-align-mismatch` accepts packed vectors in templates, which drop the alignment of the typedef. Loads from a 4-byte address are safe on x86-64 and arm64
+- Sanitizer presets still stop at a reference to such a vector off its 8-byte boundary. Pass the vector by value there
 - Header units skip the `clang_module` set, which holds the module map and API notes
 - `-Wno-empty-translation-unit` accepts shader-only headers, which leave a C unit empty
 - Reuse precompiled headers between targets with the same language and compile options. Give declarations consumed without the SDK their own interface target when that lets C++ consumers use them independently
