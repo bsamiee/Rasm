@@ -391,7 +391,7 @@ public sealed unsafe record RenderJob {
                 from files in picture.Tiles.Map((tile, index) => (Tile: tile, Index: index)).MapM(row => Finished(view, gamma, folder, row.Tile, row.Index).Map(path => (row.Tile, Path: path)))
                 from frames in files.MapM(static row => use(FrameFile.Open(row.Path)).Bind(frame =>
                     IO.lift(Fault.Unless(frame.Size == row.Tile.Drawn.Size, RhinoReason.Mismatched, (row.Path, frame.Size)).Map(_ => (row.Tile, (IRenderedFrame)frame)))))
-                from joined in IO.lift(IRenderedFrame.Joined(size, frames))
+                from joined in IO.lift(TiledFrame.Of(size, frames))
                 from previous in IO.lift(() => PreviousCamera.Traverse(earlier => whole.Placed(earlier.In(picture.Camera.Unit))).As())
                 from value in work(new RenderedView(joined, doc, picture.Camera) { Time = Time, PreviousCamera = previous, Window = whole.Window })
                 select value).Bracket();
@@ -401,14 +401,14 @@ public sealed unsafe record RenderJob {
                from done in IO.lift(() => File.Exists(path.To()))
                from written in unless(done, IO.lift(whole.Of(tile, size, gamma)).Bind(placement =>
                    Placed(doc, invocation with { Tile = Some((index, picture.Tiles.Count)) }, view, placement, session =>
-                       FilePublication.WritePath(path, target => session.Frame.Write(target), durability: Durability.Content)))).As()
+                       FilePublication.WritePath(path, target => session.Frame.Write(new FrameSave.Frame(), target), durability: Durability.Content)))).As()
                select path;
     }
 
     // --- [TILES]
 
     private static Fin<FilePath> TileFile(FolderPath folder, PictureTile tile, Size picture)
-        => NamePart.From($"{picture.Width}x{picture.Height} {tile.Drawn.Width}x{tile.Drawn.Height}+{tile.Drawn.X}+{tile.Drawn.Y}").Map(name => folder[name, FrameFile.Extension]);
+        => NamePart.From($"{picture.Width}x{picture.Height} {tile.Drawn.Width}x{tile.Drawn.Height}+{tile.Drawn.X}+{tile.Drawn.Y}").Map(name => folder[name, new FrameSave.Frame().Extension]);
 
     internal static Step<RenderSettings> Backdrop(PictureTile tile, Size picture, float gamma)
         => Step.Write<RenderSettings>(settings => IO.lift(() => Backed(settings, tile.Drawn, picture, gamma)));

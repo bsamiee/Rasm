@@ -134,7 +134,7 @@ internal static class GradeCommands {
         => from next in IO.lift(() => Applied(before, edit))
            from name in text.Map(static value => IO.pure(value)).IfNone(() => IO.lift(() => Wording.Undo(edit, before, run.Document, RhinoQuantities.Of(run.Document))).OnMainThread)
            from committed in when(next != before,
-               run.Commit(name, EffectList.Source<GradeEffect, EffectChain>(run.Document).Write(new Commit<EffectChain>(name,
+               run.Commit(name, StackEffect.Of<GradeEffect>(run.Document).Write(new Commit<EffectChain>(name,
                    current => Fault.Unless(current == before, RhinoReason.Mismatched, name).Map(_ => next))))
                >> Notice.Tell(name)).As()
            select unit;
