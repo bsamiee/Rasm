@@ -121,7 +121,7 @@ extension PictureTransition: RenderedTransition {
             return try baked { target, graph throws(RenderingError) in
                 var shape = wipe.guide
                 shape.inverted = 0
-                try EffectDraw(CoverageFunction.coverage, shape).encode(source: nil, destination: target, context: pair.stage.frame.context, into: &graph)
+                try EffectDraw(CoverageFunction.coverage, shape).encode(source: nil, destination: target, in: EffectFrame(covering: target, context: pair.stage.frame.context), into: &graph)
             }
         }
     }

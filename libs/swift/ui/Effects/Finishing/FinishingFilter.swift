@@ -20,7 +20,7 @@ extension FinishingEffect {
             let source = try textures.content()
             try textures.destination.requireExtent(of: [source, guide].compactMap(\.self))
             switch radius {
-            case 0: try EffectDraw.unchanged.encode(source: source, destination: textures.destination, context: frame.context, into: &graph)
+            case 0: try EffectDraw.unchanged.encode(source: source, destination: textures.destination, in: frame, into: &graph)
             default:
                 let smoothing = imaging_guided_filter(radius: Int(radius), tolerance: edgeTolerance, reduction: downsample)
                 try EffectLibrary.filter(Self.self, source: source, image: guide, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {

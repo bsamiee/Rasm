@@ -91,7 +91,9 @@ internal enum GeneratedLayer {
                     }
                 default: picture = nil
                 }
-                try EffectDraw(CoverageFunction.coverage, field).encode(source: field.kind == .light ? source : nil, destination: baked, context: working, into: &graph, image: picture)
+                try EffectDraw(CoverageFunction.coverage, field).encode(
+                    source: field.kind == .light ? source : nil, destination: baked, in: EffectFrame(covering: baked, context: working),
+                    into: &graph, image: picture.map { picture in .texture(picture) })
                 return baked
             case (.some, nil): return nil
             }

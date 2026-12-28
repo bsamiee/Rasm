@@ -12,7 +12,6 @@
 
 #include "body.h"
 #include "forms.h"
-#include "graphics/effects/coverage.h"
 #include "graphics/effects/effect.h"
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/distance_transform.hpp"
@@ -268,18 +267,17 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
         const auto beside = measures && !plan.holds(effect_layer_role_beside) ? measured(plan, layer, request, drawing.pixel) : plan.supplied(effect_layer_role_beside, any_size(whole));
         const auto record = rows.behind(rows.counted_by(drawing.layer.body));
         const auto spread = thrown(drawing.layer, stated, width - margin.x - margin.z, height - margin.y - margin.w);
-        const shader_effect_frame frame{.pixel = drawing.pixel, .encoding = drawing.encoding, .size = static_cast<std::int32_t>(record.bytes.size())};
+        const auto pictures = beside == Resource::none ? 0U : 1U;
         const effect_placement placement{
-            .limit = {.mix = 1.0F, .blending = {.white = 1.0F}, .least = 1.0F},
-            .margin = margin,
-            .picture = {0.0F, 0.0F, 1.0F, 1.0F},
-            .mask = {0.0F, 0.0F, 1.0F, 1.0F},
-            .spread = {spread, spread},
-            .reads = drawing.reads
+            .mix = 1.0F, .reads = drawing.reads, .blending = {.white = 1.0F}, .margin = margin, .spread = {spread, spread}, .pixel = drawing.pixel, .encoding = drawing.encoding, .image = pictures
         };
+        const std::vector whole_picture(pictures, effect_picture_part{.area = {0.0F, 0.0F, 1.0F, 1.0F}, .lanes = 4U});
+        const std::vector images(pictures, std::uint64_t{});
         plan.output({.function = covers(drawing) ? "effect_layer_body" : "effect_layer_styles", .weight = 1.0F + static_cast<float>(rows.styles.size())},
             as_role(effect_layer_role_picture, whole),
-            {.resources = {layer, beside, Resource::none, levels}, .records = {Record{frame}, record, Record{rows.colors}, Record{placement}}});
+            {.resources = {layer, levels},
+                .records = {Record{placement, whole_picture}, record, Record{rows.colors}, Record{images}},
+                .handles = std::vector(pictures, scheduling::Handle{.record = 3U, .offset = 0U, .texture = beside})});
         return std::move(plan);
     });
 }

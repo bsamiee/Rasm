@@ -9,6 +9,8 @@ public import Foundation
 
     package init() {}
 
+    package static func aligned(_ count: Int) -> Int { (count + alignment - 1) / alignment * alignment }
+
     @unsafe package func room(_ count: Int) -> UnsafeMutableRawPointer {
         let block = UnsafeMutableRawBufferPointer.allocate(byteCount: max(count, 1), alignment: Self.alignment)
         unsafe held.append(block)

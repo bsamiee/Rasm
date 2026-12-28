@@ -44,7 +44,8 @@ private struct BackgroundSurface<Background: BackgroundEffect>: FiniteSurfaceEff
 
 extension BackgroundEffect {
     public func encode(to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle) throws(RenderingError) {
-        try draw(in: EffectFrame(covering: output, context: context)).encode(source: nil, destination: output, context: context, into: &graph)
+        let frame = EffectFrame(covering: output, context: context)
+        try draw(in: frame).encode(source: nil, destination: output, in: frame, into: &graph)
     }
 
     @MainActor public func view(configuration: MetalSurfaceConfiguration = .init()) -> some View {

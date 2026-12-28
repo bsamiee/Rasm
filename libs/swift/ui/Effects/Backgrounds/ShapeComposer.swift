@@ -93,7 +93,7 @@ public import SwiftUI
             let space = frame.context.destination
             let staged = StorageIdentity.overlaps(source, textures.destination) || space.stored(in: source.pixelFormat) != space.stored(in: textures.destination.pixelFormat)
             let target = try staged ? graph.effectTexture(like: source, label: "Shape.Destination") : textures.destination
-            try draw(in: frame).encode(source: source, destination: target, context: frame.context, into: &graph)
+            try draw(in: frame).encode(source: source, destination: target, in: frame, into: &graph)
             try graph.transferEffect(target, into: textures.destination, context: frame.context)
         }
     }
