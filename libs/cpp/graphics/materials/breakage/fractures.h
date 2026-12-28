@@ -970,10 +970,10 @@ template <typename State, typename Step>
     return fold(Steps<Fracture_sheets::layers>(float(set.sized() && seen > 0.0F) * (metal::floor(column + laid.bound) - first + 1.0F)), state, [&](const uint index, const State& found) {
         const Fracture_sheets::Sheet sheet = laid.at(set, int(first) + int(index), frame.at.yz);
         const Dual<2> open = sheet.open * metal::sqrt(seen);
-        const auto grown = [&] {
-            const auto visited = [&](const auto course, const State& before) {
+        const auto grown = [&]() __attribute__((always_inline)) {
+            const auto visited = [&](const auto course, const State& before) __attribute__((always_inline)) {
                 const Fracture_sheets::Course here = course(sheet.run);
-                const auto passed = [&] {
+                const auto passed = [&]() __attribute__((always_inline)) {
                     const float offside = frame.at.x - here.center;
                     const float3 across(1.0F, -here.climb, -sheet.dip * held.z);
                     const Route route = frame.routed(offside, across, [&](const Unit& unit) { return unit.place.x - course(sheet.run + (unit.place.yz - frame.at.yz) * held.yz).center; }, {});
@@ -995,18 +995,17 @@ template <typename State, typename Step>
                 };
                 return here.closing > 0.0F ? passed() : before;
             };
-            const auto whole = [&](const float2 to) { return sheet.course(to); };
-            return fold(Steps<material_fracture_branches>(set.branch_length > 0.0F ? set.branches : 0U), visited(whole, found), [&](const uint child, const State& before) {
-                const float4 fork = signed_draws(hashed(int4(sheet.key.xyz, Fracture_sheets::first_fork + int(child) + Fracture_sheets::pose_of_patch), laid.seed));
+            return fold(Steps<material_fracture_branches + 1U>((set.branch_length > 0.0F ? set.branches : 0U) + 1U), found, [&](const uint child, const State& before) __attribute__((always_inline)) {
+                const bool whole = child == 0U;
+                const float4 fork = whole ? float4(0.0F) : signed_draws(hashed(int4(sheet.key.xyz, Fracture_sheets::first_fork + int(child) - 1 + Fracture_sheets::pose_of_patch), laid.seed));
                 const float heading = metal::copysign(1.0F, fork.x);
                 const float root = 2.0F * metal::abs(fork.x) - 1.0F;
                 const float2 smaller = 1.0F - (1.0F - laid.ratio) * metal::abs(fork.yw);
                 const float side = metal::copysign(forking, fork.z) * smaller.y;
-                const float shortness = 1.0F / (2.0F * set.branch_length * sheet.half_length * smaller.x);
+                const float shortness = safe_div(1.0F, 2.0F * set.branch_length * sheet.half_length * smaller.x);
                 const float travelled = (sheet.run.x - root * sheet.half_length) * heading;
                 const float begun = (root - sheet.flaw) / sheet.run_out;
-                const auto forked = [&](const float2 to) -> Fracture_sheets::Course {
-                    const Fracture_sheets::Course stem = sheet.course(to);
+                const auto forked = [&](const Fracture_sheets::Course stem, const float2 to) -> Fracture_sheets::Course {
                     const float travel = (to.x - root * sheet.half_length) * heading;
                     const float rest = 1.0F - travel * shortness;
                     const float deep = to.y * sheet.shallow;
@@ -1019,7 +1018,11 @@ template <typename State, typename Step>
                         stem.width
                     };
                 };
-                return travelled > 0.0F && travelled * shortness < 1.0F ? visited(forked, before) : before;
+                const auto course = [&](const float2 to) {
+                    const Fracture_sheets::Course stem = sheet.course(to);
+                    return whole ? stem : forked(stem, to);
+                };
+                return whole || (travelled > 0.0F && travelled * shortness < 1.0F) ? visited(course, before) : before;
             });
         };
         return open.value * sheet.run_out > 0.0F ? grown() : found;
