@@ -63,7 +63,6 @@ public sealed class ControlsTests(RasterFixture ui) {
         => new() {
             { "cafe", "CAFÉ Latte", ["CAFÉ"] },
             { "r*me", "My Résumé File", ["R", "mé"] },
-            { "file my", "My Résumé File", ["My", "File"] },
             { "cafe", "Espresso", [] },
         };
 

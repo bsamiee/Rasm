@@ -113,7 +113,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
             snap_points = programs.Lowered(drag.SnapPoints, DisplayPrograms.At),
             snap_curves = _snapCurves.Add(drag.SnapCurves, curve => new rhino_snap_curve {
                 rail = Track(curve.Track),
-                extent = curve.Extent.Lowered,
+                extent = (rhino_snap_curve_extent)curve.Extent,
                 flags = (rhino_snap_curve_flags)curve.Snaps,
                 inference = (rhino_inference_flags)curve.Inference,
             }),

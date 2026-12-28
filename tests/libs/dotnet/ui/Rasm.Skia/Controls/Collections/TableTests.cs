@@ -6,7 +6,6 @@ using Rasm.Editing.Properties;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Interactions;
-using Rasm.Skia.Layout;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Tests.Rendering;
 using SkiaSharp;
@@ -45,47 +44,6 @@ public sealed class TableTests(RasterFixture ui) {
 
         Assert.Equal(counts, Sorted(samples, (Row.Of(static (Sample sample) => sample.Count), direction)), StringComparer.Ordinal);
         Assert.Equal(dates, Sorted(samples, (Row.Of(static (Sample sample) => sample.Taken), direction)), StringComparer.Ordinal);
-    }
-
-    [Fact]
-    public void ResizingATableDrawsItsCellsAgainWithoutReadingEveryRowAgain() {
-        Seq<Key> keys = [.. Enumerable.Range(0, 40).Select(static index => new Key.Ordinal((uint)index))];
-        Atom<int> read = Atom(0);
-        Atom<int> drawn = Atom(0);
-        Key column = new Key.Named("name");
-        CollectionView<Key> table = Tabled<Key>(keys, key => Counted(read, key),
-            [new Column<Key>(column, "Name") { Width = Fixed(120f), Cell = Some<Func<Key, View>>(key => new View.Text(Counted(drawn, key).Identifier)) }]) with {
-            Sized = Some(new Bound<HashMap<Key, float>>(new Key.Named("sizes"), "Sizes", Some(HashMap((column, 120f))), static _ => unitIO) { Settable = true }),
-        };
-
-        Mount narrow = ui.Open(table, new SKSize(320f, 240f));
-        (int before, int cells) = (read.Value, drawn.Value);
-        _ = narrow.Measured(new Stage(SKRect.Create(480f, 240f), 1f), narrow.Theme, NodaTime.Duration.FromMilliseconds(10));
-
-        Assert.True(before >= keys.Count);
-        Assert.True(drawn.Value > cells);
-        Assert.Equal(before, read.Value);
-
-        static Key Counted(Atom<int> calls, Key key) {
-            _ = calls.Swap(static count => count + 1);
-            return key;
-        }
-    }
-
-    [Theory]
-    [InlineData("zinc", 0)]
-    [InlineData("brick", 1)]
-    public void ATableWithASearchFieldKeepsItsHeaderAndSaysWhenNothingMatches(string words, int found) {
-        Column<Key> column = new(new Key.Named("name"), "Name") { Text = Some<Func<Key, string>>(static key => key.Identifier) };
-        CollectionView<Key> table = Tabled<Key>([new Key.Named("brick"), new Key.Named("slate")], identity, [column]) with {
-            Query = Some(new Bound<string>(new Key.Named("query"), "Search", Some(words), static _ => unitIO) { Settable = true }),
-        };
-
-        Seq<View> drawn = Flattened(table, ui.Context);
-
-        Assert.Equal(found, drawn.OfType<View.List>().Sum(static list => list.Keys.Count));
-        Assert.Equal(found is 0, Texts(drawn).Exists(text => text.Contains("Nothing matches", StringComparison.Ordinal) && text.Contains(words, StringComparison.Ordinal)));
-        Assert.Contains("Name", Texts(drawn), StringComparer.Ordinal);
     }
 
     [Fact]

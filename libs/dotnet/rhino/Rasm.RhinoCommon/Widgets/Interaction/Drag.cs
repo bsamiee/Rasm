@@ -526,7 +526,7 @@ public sealed record Drag(params Seq<PartMotion> Motions) {
                 None: () => (ruler.Map(static held => held.Graduations).IfNone([]), false, false));
             Seq<double> ticks = adaptive ? steps.Bind(tick => tick.Marks.Choose(mark => {
                 double station = mark.Value(scope);
-                return Conversions.Present(mapping.Map(map => map.Reverse(scope, station)).IfNone(station));
+                return Conversions.Present(mapping.Map(map => map.Reverse(station).Value(scope)).IfNone(station));
             })) : [];
             Seq<double> marks = scale.Detents.Bind(mark => scale.Signed && mark.At is not 0d ? Seq(mark.At, -mark.At) : Seq(mark.At))
                 + row.Resting.ToSeq() + ticks;

@@ -44,8 +44,8 @@ internal static class ArchParts {
                     : run));
             }),
         }) with {
-            Appearance = (handle.Appearance is HandlePaint.Directed { Axis.IsNone: true }
-                ? new HandlePaint.Paint(GuideDrawing.Active) : handle.Appearance) with { Feedback = (GuideDrawing.Caught, GuideDrawing.Fault) },
+            Paint = handle.Paint | Some<WidgetPaint>(GuideDrawing.Active),
+            Feedback = (GuideDrawing.Caught, GuideDrawing.Fault),
         })
             .Map(handle => ArchParameters.Incremented(state, handle)));
 
@@ -101,7 +101,7 @@ internal static class ArchParts {
         => grip with { Rank = rank, Style = grip.Style with { PickboxRadius = pickbox, Reveal = WidgetReveal.Near(near) } };
 
     private static Handle Quiet(Handle handle, int rank, double pickbox, double near)
-        => (handle with { Appearance = new HandlePaint.Paint(GuideDrawing.Ink) }).Gripped(grip => Near(grip, rank, pickbox, near));
+        => (handle with { Paint = Some<WidgetPaint>(GuideDrawing.Ink) }).Gripped(grip => Near(grip, rank, pickbox, near));
 
     private static Scalar Fits(WidgetPart grip, Arch arch, double share, double points) => share * arch.Length >= points * new Scalar.PointAt(grip);
 

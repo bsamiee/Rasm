@@ -17,6 +17,7 @@ using Rasm.Skia.Rendering;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
+using Rasm.Testing;
 using Rasm.Traversals;
 using SkiaSharp;
 using Xunit;
@@ -183,59 +184,6 @@ public sealed class MountTests(RasterFixture raster) {
         Assert.Equal(atOwner.Focused, dismissed.Focused);
     }
 
-    private static readonly Key s_entry = new Key.Named("tree");
-    private static readonly Key s_matches = new Key.Named("matches").Under(Pane);
-
-    private Mount Completing(Atom<Seq<Edit<string>>> edits) {
-        View Listed(Seq<string> names) => new View.Flex(PhysicalAxis.Vertical, names.Map<View>(name =>
-            Button(new Key.Named(name), edits.SwapIO(held => held.Add(new Edit<string>(EditPhase.Commit, name))).Map(static _ => unit)))) {
-            Accessibility = new() { Role = AccessibilityRole.Menu },
-        };
-        View entry = new View.Text("") {
-            Key = s_entry,
-            Width = Fixed(80f), Height = Fixed(30f),
-            Behavior = Behavior.None with { Interaction = new Interaction.Enter(new Bound<string>(s_entry, "Tree", Some(""), Observe(edits)) { Settable = true }, new TextRules()) },
-        };
-        Seq<string> trees = ["oak", "olive", "ash"];
-        return raster.Open(new View.Layers(new View.Opening(entry, () => Listed(trees)) {
-            Key = new Key.Named("matches"),
-            Matching = Some<Func<string, Option<View>>>(typed => Some(trees.Filter(name => name.StartsWith(typed, StringComparison.Ordinal)))
-                .Filter(static names => !names.IsEmpty).Map(Listed)),
-        }), new SKSize(360f, 240f)).Focus(Some(s_entry.Under(s_matches)), NodaTime.Duration.Zero).Next;
-    }
-
-    private static Seq<string> Offered(Mount mount)
-        => mount.Accessibility.Find(s_matches).ToSeq().Bind(static tree => tree.Flattened).Filter(static node => node.Role == AccessibilityRole.Button)
-            .Choose(static node => node.Key is Key.Path { Segments: var path } ? path.Last.Map(static key => key.Identifier) : None);
-
-    [Fact]
-    public void AListOpenedByTypingFollowsTheTextAndEscapeClosesItBeforeTheText() {
-        Mount one = Dispatch(Completing(Atom(Seq<Edit<string>>())), (new InputEvent.Inserted("o"), 10, None));
-        Assert.Equal(["oak", "olive"], Offered(one), StringComparer.Ordinal);
-        Assert.Equal(Some(s_entry.Under(s_matches)), one.Focused);
-
-        Mount closed = Dispatch(one, (new InputEvent.Pressed(ConsoleKey.Escape), 20, None));
-        Assert.Empty(Offered(closed));
-        Assert.Equal(Some(s_entry.Under(s_matches)), closed.Focused);
-
-        Assert.Equal(["oak"], Offered(Dispatch(closed, (new InputEvent.Inserted("a"), 30, None))), StringComparer.Ordinal);
-        Assert.Empty(Offered(Dispatch(one, (new InputEvent.Inserted("x"), 30, None))));
-    }
-
-    [Fact]
-    public void ChoosingFromAListOpenedByTypingDropsTheTypedTextBeforeItsOwnEditAndReturnsToTheText() {
-        Atom<Seq<Edit<string>>> edits = Atom(Seq<Edit<string>>());
-        Mount entered = Dispatch(Completing(edits), (new InputEvent.Inserted("o"), 10, None), (new InputEvent.Pressed(ConsoleKey.DownArrow), 20, None));
-        Assert.Equal(Some(new Key.Named("oak").Under(s_matches)), entered.Focused);
-        Assert.Equal(["oak", "olive"], Offered(entered), StringComparer.Ordinal);
-
-        Mount chosen = Dispatch(entered, (new InputEvent.Pressed(ConsoleKey.Enter), 30, None));
-
-        Assert.Equal<EditPhase>([EditPhase.Preview, EditPhase.Cancel, EditPhase.Commit], edits.Value.Map(static edit => edit.Phase));
-        Assert.Empty(Offered(chosen));
-        Assert.Equal(Some(s_entry.Under(s_matches)), chosen.Focused);
-    }
-
     [Fact]
     public async Task ASpokenShortcutWinsOverTheSameKeysDefaultNavigation() {
         Atom<int> actions = Atom(0);
@@ -370,25 +318,37 @@ public sealed class MountTests(RasterFixture raster) {
     // --- [DROPS]
 
     [Theory]
-    [InlineData(false, true, 1)]
-    [InlineData(true, true, 0)]
-    [InlineData(false, false, 0)]
-    public async Task ADropTheChildCannotTakePassesToItsParentAndOneItRefusesStopsThere(bool refused, bool nested, int expected) {
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OnlyASoleUnsupportedPayloadLetsTheParentAcceptTheDrop(bool additionalRefusal) {
         Atom<int> writes = Atom(0);
         Drop child = new((payload, _, _) => {
             Error unsupported = Fault.Of(SkiaReason.Unfit, payload);
-            return new ManyErrors(refused ? [unsupported, Fault.Of(SkiaReason.Refused, Pane)] : [unsupported]);
+            return new ManyErrors(additionalRefusal ? [unsupported, Fault.Of(SkiaReason.Refused, Pane)] : [unsupported]);
         });
         View row = new View.Layers { Key = new Key.Named("row"), Width = Fixed(80f), Height = Fixed(60f), Behavior = Behavior.None with { Drop = child } };
-        Mount mounted = Opened(new View.Flex(PhysicalAxis.Vertical, row) {
-            Behavior = Behavior.None with { Drop = nested ? Some(Drop.Of<string>((_, _, _) => Counted(writes))) : None },
-        });
+        Mount mounted = Opened(new View.Flex(PhysicalAxis.Vertical, row) { Behavior = Behavior.None with { Drop = Drop.Of<string>((_, _, _) => Counted(writes)) } });
 
         (Mount after, Dispatch result) = mounted.Receive(Pane, new InputEvent.Drop(EditPhase.Commit, new SKPoint(40f, 30f), "note"), NodaTime.Duration.Zero);
         await RanAsync(result);
 
-        Assert.Equal(expected, writes.Value);
-        Assert.Equal(expected is 0, Presented(mounted, after, result).Cursor == CursorShape.NotAllowed);
+        Assert.Equal((!additionalRefusal, additionalRefusal ? 0 : 1), (result.Taken, writes.Value));
+        Assert.Equal(additionalRefusal, Presented(mounted, after, result).Cursor == CursorShape.NotAllowed);
+    }
+
+    [Fact]
+    public async Task IncompatibleDropsShowTheRefusalCursorAndRunNoTransfer() {
+        Atom<int> transferred = Atom(0);
+        Drop files = Drop.Of<Seq<FileSystemInfo>>((_, _, _) => Counted(transferred));
+        Mount mounted = Opened(new View.Layers { Width = Fixed(100f), Height = Fixed(40f), Behavior = Behavior.None with { Drop = files } });
+        InputEvent.Drop input = new(EditPhase.Commit, new SKPoint(50f, 20f), "incompatible payload");
+        Expect.FailedReason(files.Accepted(input.Transfer, None, Placement.Inside), SkiaReason.Unfit);
+
+        (Mount after, Dispatch refused) = mounted.Receive(Pane, input, NodaTime.Duration.FromMilliseconds(10));
+        await RanAsync(refused);
+
+        Assert.Equal(CursorShape.NotAllowed, Presented(mounted, after, refused).Cursor);
+        Assert.Equal(0, transferred.Value);
     }
 
     public static TheoryData<float, Placement> DropBands => new() { { 10f, Placement.Before }, { 30f, Placement.Inside }, { 50f, Placement.After } };

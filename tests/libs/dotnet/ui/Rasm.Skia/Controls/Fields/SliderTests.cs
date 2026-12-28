@@ -5,9 +5,11 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Sessions;
+using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using Rasm.Testing;
 using SkiaSharp;
@@ -28,6 +30,19 @@ public sealed class SliderTests(RasterFixture ui) {
 
     private static T Moved<T>(Interaction.Drag<T> drag, T value, uint thumb, float share) where T : notnull
         => drag.Grips.Moved(value, [new Grip(new Key.Ordinal(thumb), new Vector2(share, 0.5f))], KeyModifiers.None).Value;
+
+    // --- [MARKS]
+
+    [Fact]
+    public void ScaleMarksTickAcrossTheBandOfTheTrackAndNotTheWholeBox() {
+        Scale scale = new Scale(new Notation.Number(1)).Within(0d, 8d) with { Landmarks = [new Landmark(2d, "2"), new Landmark(6d, "6")] };
+        View bar = new Slider<double>(Measured(4d, scale)).Styled(new SliderStyle { Band = AxisRange.Validated(0.3f, 0.7f).ToOption() });
+
+        Seq<Seq<Vector2>> ticks = toSeq(Flattened(bar, ui.Context).OfType<View.Mark>()).Filter(static mark => mark.Style.Role == Some(StyleRole.Grid))
+            .Choose(static mark => mark.Figure is Figure.Path { Vertices: var points } ? Some(points) : None).Strict();
+
+        Assert.Equal<Vector2>([new(0.25f, 0.3f), new(0.25f, 0.7f), new(0.75f, 0.3f), new(0.75f, 0.7f)], ticks.Flatten());
+    }
 
     // --- [DRAGGING]
 
@@ -82,20 +97,32 @@ public sealed class SliderTests(RasterFixture ui) {
 
     // --- [TYPING]
 
+    [Fact]
+    public void AValueTypedPastALimitRefusesThroughTheBoundAndLeavesTheEntryWithoutAnInlineRefusal() {
+        Atom<Seq<Edit<double>>> edits = Atom(Seq<Edit<double>>());
+        Scale scale = new Scale(new Notation.Number(2)).Within(-4d, 10d);
+        View.Opening opening = Flattened(new Slider<double>(Measured(3d, scale) with { Edited = Observe(edits) }), ui.Context).OfType<View.Opening>().First();
+        TextField entry = Assert.IsType<TextField>(opening.Opened.Value);
+
+        _ = entry.Value.Write(EditPhase.Commit, "14").Run();
+
+        Edit<double> refusal = Assert.Single(edits.Value);
+        Assert.Equal((EditPhase.Preview, $"Up to {ui.Context.Format.Write(scale.Notation, 10d)}. Enter takes it"), (refusal.Phase, refusal.Change(3d).RequireFailure().Message));
+        Assert.DoesNotContain(Flattened(entry, ui.Context).OfType<View.Text>(), static text => text.Style.States.Contains(StyleState.Refused));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void ANumberTypedPastItsLimitNamesTheLimitAndOnlyASecondConfirmationInARowTakesIt(bool cancel) {
+    public void OnlyAnUninterruptedSecondConfirmationCommitsTheLimitAfterTypedOverflow(bool cancel) {
         Atom<Seq<Edit<double>>> changes = Atom(Seq<Edit<double>>());
-        Bound<double> gain = Measured(1d, Scale.Free.Within(-8d, 8d)) with { Edited = Observe(changes) };
-        Mount shown = ui.Open(new Slider<double>(gain), new SKSize(400f, 300f));
+        Mount shown = ui.Open(new Slider<double>(Measured(1d, Scale.Free.Within(-8d, 8d)) with { Edited = Observe(changes) }), new SKSize(400f, 300f));
         InputEvent.Perform confirm = new(InputAction.Confirm, new EventTarget.Focused());
         Mount refused = Dispatch(shown,
             (new InputEvent.Perform(InputAction.Next, new EventTarget.Focused()), 1, None),
             (new InputEvent.Pressed('9'), 2, None),
             (confirm, 3, None));
         Assert.DoesNotContain(changes.Value, static edit => edit.Phase == EditPhase.Commit);
-        Assert.StartsWith("Up to 8", changes.Value[^1].Change(1d).RequireFailure().Message, StringComparison.Ordinal);
         Mount next = cancel ? Dispatch(refused, (new InputEvent.Perform(InputAction.Cancel, new EventTarget.Focused()), 4, None)) : refused;
         _ = Dispatch(next, (confirm, 5, None));
 
