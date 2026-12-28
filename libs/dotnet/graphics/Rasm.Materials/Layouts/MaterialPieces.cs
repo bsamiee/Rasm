@@ -75,6 +75,9 @@ public sealed record LayoutRing {
     [Description("Kind its first and last voussoir are. Omit for that of the others")]
     public Option<LayoutEntry> Springers { get; init; }
 
+    [Description("Kind every second voussoir is, counted from the left foot. Omit for that of the others")]
+    public Option<LayoutEntry> Alternate { get; init; }
+
     [Description("Joint between its voussoirs, by its place among the joints of the bond, from 1. Omit for that of the wall")]
     public Option<int> Joint { get; init; }
 
@@ -83,7 +86,7 @@ public sealed record LayoutRing {
             return new() {
                 crown = Meters(Crown), courses = (uint)Courses.IfNone(0), springing = Meters(Springing), unit = Meters(Width),
                 voussoirs = (uint)Voussoirs.IfNone(0), headers = (uint)Headers.IfNone(0), joint = (uint)Joint.IfNone(0),
-                kind = Number(Kind), key = Number(Key), springers = Number(Springers),
+                kind = Number(Kind), key = Number(Key), springers = Number(Springers), alternate = Number(Alternate),
             };
 
             static uint Number(Option<LayoutEntry> entry) => entry.Map(static held => held.Number).IfNone(0u);
