@@ -36,7 +36,7 @@ tests/
 └── support/cpp/
     ├── bench/                            # rasm-bench: runner, oracle, metrics, seeded generator
     ├── metal/                            # rasm-bench-metal: GPU cases and pipeline metrics
-    └── rhino/                            # rasm-rhino-bench: Rhino SDK links
+    └── rhino_host/                       # rasm-rhino-bench: Rhino SDK links
 ```
 
 - Root `CMakeLists.txt` adds each suite in the group of its library

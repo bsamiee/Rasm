@@ -6,34 +6,34 @@ CMake workspace of C, C++, Objective-C, Objective-C++, and MSL sources: presets,
 
 Files of the C++ workspace, each the one place to edit what it owns:
 
-| [INDEX] | [PATH]                                         | [OWNS]                                                                     |
-| :-----: | :--------------------------------------------- | :------------------------------------------------------------------------- |
-|  [01]   | `CMakeLists.txt`                               | Target policy, member order, project include, overlay inputs               |
-|  [02]   | `CMakePresets.json`                            | Families, standards, build types, sanitizers, port features, step presets  |
-|  [03]   | `vcpkg.json`                                   | Port catalog as features, registry baseline, overlay roots                 |
-|  [04]   | `.config/cmake/toolchains/clang.cmake`         | Flags of every family: hardening, sanitizers, debug info, source paths     |
-|  [05]   | `.config/cmake/toolchains/<family>.cmake`      | Compiler, standard library, and linker of one family                       |
-|  [06]   | `.config/cmake/triplets/<triplet>.cmake`       | Architecture, linkage, build type, ABI hash inputs, sanitizer of ports     |
-|  [07]   | `.config/cmake/ports/<port>/`                  | Port the registry lacks or needs patched: `version`, `SHA512`, patches     |
-|  [08]   | `.config/cmake/package.cmake`                  | Warnings, ARC, dSYMs, lint header units, file set installation, SBOM, CPack |
-|  [09]   | `.config/cmake/digest.cmake`                   | Interface digest of a header set                                           |
-|  [10]   | `.config/cmake/Find<package>.cmake`            | Imported targets of `rhino_sdk_cpp` and `compiler-rt` and their components |
-|  [11]   | `assets/sdks/rhino/rhino/cpp/`                 | Reference Windows libraries, Mac link stubs, and Xcode settings            |
-|  [12]   | `libs/cpp/<category>/<package>/CMakeLists.txt` | Targets, file sets, and links of one member                                |
-|  [13]   | `tests/libs/cpp/<category>/<package>/`         | Suites of one member, `package/` installing and consuming it               |
-|  [14]   | `tests/benchmarks/cpp/<category>/<suite>/`     | Benchmark executables                                                      |
-|  [15]   | `tests/support/cpp/catch2/`                    | Catch2 support target, test and fuzz registration functions                |
-|  [16]   | `tests/support/cpp/metal/`                     | Metal support target and the function compiling a suite's shader library   |
-|  [17]   | `tests/support/cpp/package/`                   | `test_package` and the `test_consumer` every package consumer calls        |
-|  [18]   | `tests/support/cpp/{bench,rhino,background}/`  | Benchmark harness, Rhino benchmark harness, and background-app library     |
-|  [19]   | `.clang-tidy`                                  | Checks, check options, `CustomChecks` queries, `ExtraArgs`                 |
-|  [20]   | `.clang-format`                                | Format of C, C++, Objective-C, Objective-C++ and Metal                     |
-|  [21]   | `.clangd`                                      | Compile database per folder, editor diagnostics, index scope               |
-|  [22]   | `.config/hk.pkl` step `gersemi`                | CMake format: line length, command definitions                             |
-|  [23]   | `products/developer/nx/cpp/`                   | `@rasm/nx-cpp` plugin, executors, version actions                          |
-|  [24]   | `nx.json` `@rasm/nx-cpp` options               | Output path of reports and archives, host packages                         |
-|  [25]   | `.config/nix/shells.nix` C++ and `sysroot`     | Tools, environment variables, LLVM major                                   |
-|  [26]   | `flake.lock`                                   | Forge releases of every C++ tool and the Rhino C++ SDK                     |
+| [INDEX] | [PATH]                                             | [OWNS]                                                                      |
+| :-----: | :------------------------------------------------- | :-------------------------------------------------------------------------- |
+|  [01]   | `CMakeLists.txt`                                   | Target policy, member order, project include, overlay inputs                |
+|  [02]   | `CMakePresets.json`                                | Families, standards, build types, sanitizers, port features, step presets   |
+|  [03]   | `vcpkg.json`                                       | Port catalog as features, registry baseline, overlay roots                  |
+|  [04]   | `.config/cmake/toolchains/clang.cmake`             | Flags of every family: hardening, sanitizers, debug info, source paths      |
+|  [05]   | `.config/cmake/toolchains/<family>.cmake`          | Compiler, standard library, and linker of one family                        |
+|  [06]   | `.config/cmake/triplets/<triplet>.cmake`           | Architecture, linkage, build type, ABI hash inputs, sanitizer of ports      |
+|  [07]   | `.config/cmake/ports/<port>/`                      | Port the registry lacks or needs patched: `version`, `SHA512`, patches      |
+|  [08]   | `.config/cmake/package.cmake`                      | Warnings, ARC, dSYMs, lint header units, file set installation, SBOM, CPack |
+|  [09]   | `.config/cmake/digest.cmake`                       | Interface digest of a header set                                            |
+|  [10]   | `.config/cmake/Find<package>.cmake`                | Imported targets of `rhino_sdk_cpp` and `compiler-rt` and their components  |
+|  [11]   | `assets/sdks/rhino/rhino/cpp/`                     | Reference Windows libraries, Mac link stubs, and Xcode settings             |
+|  [12]   | `libs/cpp/<category>/<package>/CMakeLists.txt`     | Targets, file sets, and links of one member                                 |
+|  [13]   | `tests/libs/cpp/<category>/<package>/`             | Suites of one member, `package/` installing and consuming it                |
+|  [14]   | `tests/benchmarks/cpp/<category>/<suite>/`         | Benchmark executables                                                       |
+|  [15]   | `tests/support/cpp/testing/`                       | Catch2 support target, test and fuzz registration functions                 |
+|  [16]   | `tests/support/cpp/metal/`                         | Metal support target and the function compiling a suite's shader library    |
+|  [17]   | `tests/support/cpp/package/`                       | `test_package` and the `test_consumer` every package consumer calls         |
+|  [18]   | `tests/support/cpp/{bench,rhino_host,background}/` | Benchmark harness, Rhino suites and benchmarks, and background-app library  |
+|  [19]   | `.clang-tidy`                                      | Checks, check options, `CustomChecks` queries, `ExtraArgs`                  |
+|  [20]   | `.clang-format`                                    | Format of C, C++, Objective-C, Objective-C++ and Metal                      |
+|  [21]   | `.clangd`                                          | Compile database per folder, editor diagnostics, index scope                |
+|  [22]   | `.config/hk.pkl` step `gersemi`                    | CMake format: line length, command definitions                              |
+|  [23]   | `products/developer/nx/cpp/`                       | `@rasm/nx-cpp` plugin, executors, version actions                           |
+|  [24]   | `nx.json` `@rasm/nx-cpp` options                   | Output path of reports and archives, host packages                          |
+|  [25]   | `.config/nix/shells.nix` C++ and `sysroot`         | Tools, environment variables, LLVM major                                    |
+|  [26]   | `flake.lock`                                       | Forge releases of every C++ tool and the Rhino C++ SDK                      |
 
 Generated paths, which Git ignores:
 
@@ -257,7 +257,7 @@ Clang tooling:
 - VS Code gives clangd one worker, a low-priority background index and in-memory preambles. The Nx process skips background indexing and keeps its preambles in memory too
 - `.clangd` supplies the language for standalone sources outside CMake, including SwiftPM headers and the Objective-C templates. Fixtures use C++2d. Background indexing skips `.hpp`
 - The shading tests compile `math.metal` and `noise.metal` as C and as Metal. Clangd reads their C2y declarations through the lint database
-- It reports nothing on Metal code that C++ suites compile after `lower.sed` rewrites it, in `tests/support/cpp/msl`, `products/cli/mahak` and `limits`
+- It reports nothing on Metal code that C++ suites compile after `lower.sed` rewrites it, in `tests/support/cpp/msl`, `products/cli/mahak` and the `limits` suites
 - `.clangd` and `.clang-tidy` leave Rhino SDK headers out of include analysis, as SDK names arrive through its precompile headers
 - `gersemi` reads vcpkg's, Catch2's, `.config/cmake`, and `tests/support/cpp` command definitions, and formats their keyword arguments
 
