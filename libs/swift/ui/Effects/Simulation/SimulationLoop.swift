@@ -1,10 +1,13 @@
+internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal protocol Simulated { var clock: SimulationClock { get } }
+internal protocol Paced { var pace: SimulationClock? { get } }
+
+internal protocol Simulated: Paced { var clock: SimulationClock { get } }
 
 internal struct LoopPart: Sendable {
     let frame: EffectFrame
@@ -17,6 +20,8 @@ internal struct LoopPart: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension Simulated { var pace: SimulationClock? { clock } }
+
 extension Reaction: Simulated {}
 extension Waves: Simulated {}
 extension ParticleSystem: Simulated {}
@@ -24,17 +29,22 @@ extension Ribbons: Simulated {}
 extension TrailAgents: Simulated {}
 extension LiquidParticles: Simulated {}
 
+extension RowGuides: Paced { var pace: SimulationClock? { pictures[.motion].map { _ in clock } } }
+extension Mosaic: Paced { var pace: SimulationClock? { guides.pace } }
+extension GlyphMosaic: Paced { var pace: SimulationClock? { guides.pace } }
+extension HatchedLines: Paced { var pace: SimulationClock? { guides.pace } }
+
 extension EffectContext { internal var turn: Int? { overlap == nil ? loop.flatMap { seconds in seconds > 0 ? Int((time / seconds).rounded(.down)) : nil } : nil } }
 
 extension EffectFrame {
     internal var inClip: Self { context.overlap == nil ? self : with { frame in (frame.context.time, frame.context.overlap) = (context.looped(context.time), nil) } }
 
-    fileprivate func whole(for simulated: Any) -> Self { simulated is any Simulated ? self : inClip }
+    fileprivate func whole(for effect: Any) -> Self { (effect as? any Paced)?.pace == nil ? inClip : self }
 
-    fileprivate func parts(of simulated: Any) -> [LoopPart] {
-        switch (simulated as? any Simulated, context.loop, context.turn) {
-        case (let simulated?, let seconds?, let turn?):
-            let overlap = min(max(simulated.clock.loopOverlap, 0), seconds)
+    fileprivate func parts(of effect: Any) -> [LoopPart] {
+        switch ((effect as? any Paced)?.pace, context.loop, context.turn) {
+        case (let pace?, let seconds?, let turn?):
+            let overlap = min(max(pace.loopOverlap, 0), seconds)
             let left = seconds * Double(turn + 1) - context.time
             func part(_ turn: Int, share: Double) -> LoopPart {
                 let shift = seconds * Double(turn) - overlap
