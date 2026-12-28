@@ -100,7 +100,7 @@ struct Dual {
         });
     }
 
-    [[gnu::always_inline]] friend auto operator-(const Dual& a) -> Dual { return {-a.value, -a.slope, -a.curvature, a.variance, a.slope_covariance}; }
+    [[gnu::always_inline]] friend auto operator-(const Dual& a) -> Dual { return a * -1.0F; }
 
     [[gnu::always_inline]] friend auto operator+(const Dual& a, const float level) -> Dual { return {a.value + level, a.slope, a.curvature, a.variance, a.slope_covariance}; }
 
