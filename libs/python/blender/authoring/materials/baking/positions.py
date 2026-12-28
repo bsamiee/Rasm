@@ -272,7 +272,7 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 _placed=_split(matrix, Vector(), unit)[1],
                 _mesh=body,
                 _paint=_Paint.of(receiver, mesh, rows, groups),
-                _sheltered=None if reach is None else (Openness(reach=reach, error=error), _surroundings(((body, placed), *around))),
+                _sheltered=None if reach is None else (Openness(toward=(0.0, 0.0, 1.0), reach=reach, error=error), _surroundings(((body, placed), *around))),
             )
 
             def joined(shape: MeshShape, scene: MeshScene, /) -> Outcome[Self]:
