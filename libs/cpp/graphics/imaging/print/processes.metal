@@ -1,8 +1,8 @@
 #include <metal_stdlib>
 
+#include "controls.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
@@ -93,26 +93,6 @@ struct Separation {
 
 // --- [SEPARATIONS]
 
-template <typename Tone>
-inline auto brush_loss(const device imaging_print_press& press, const float dryness, const float2 point, const Tone tone) -> float {
-    constexpr uint bands = 5U;
-    const float2 step = bearing(press.streaks.angle + M_PI_2_F) * (0.5F * press.brush / float(bands));
-    const float edge = 0.5F * tone(point);
-    const uint band = fold(Steps<bands - 1U>(), bands - 1U, [&](const uint index, const uint nearest) {
-        const float2 offset = float(index + 1U) * step;
-        return metal::min(tone(point - offset), tone(point + offset)) < edge ? metal::min(nearest, index) : nearest;
-    });
-    const auto stated = [&](const imaging_brush_profile profile) {
-        const float4 sides(profile.sides);
-        return float2((metal::dot(sides, float4(1.0F)) + profile.middle) / float(bands), band < bands - 1U ? sides[band] : profile.middle);
-    };
-    const float2 thinning = stated(press.thinning);
-    const float2 depleted = stated(press.depleted);
-    const float2 low = dryness < thinning.x ? float2(0.0F) : dryness < depleted.x ? thinning : depleted;
-    const float2 high = dryness < thinning.x ? thinning : dryness < depleted.x ? depleted : float2(1.0F);
-    return metal::mix(low.y, high.y, linearstep(low.x, high.x, dryness));
-}
-
 inline auto curve_level(const imaging_plate_curve curve, const float tone) -> float {
     return curve.full > curve.onset ? metal::mix(curve.onset, curve.full, metal::powr(metal::saturate(tone), metal::exp2(curve.lift))) : tone;
 }
@@ -138,6 +118,39 @@ inline auto plate_tone(const device imaging_print_plate& plate, const float solv
 }
 
 // --- [MARKS]
+
+template <typename Tone>
+inline auto brush_loss(const device imaging_print_press& press, const float dryness, const float2 point, const Tone tone) -> float {
+    constexpr uint bands = 5U;
+    const float edge = 0.5F * tone(point);
+    const float2 along = bearing(press.streaks.angle);
+    const auto distance = [&](const float2 way) {
+        constexpr uint probes = 2U * bands;
+        const auto next = [&](const uint index, const Crossing<float>) { return press.brush * (float(index + 1U) / float(probes)); };
+        const auto gap = [&](const float away, const float) { return tone(point + away * way) - edge; };
+        const auto found = first_crossing<6U>(Steps<probes>(), Crossing<float>{0.0F, 0.0F, edge}, next, gap);
+        return found.met ? 0.5F * (found.before + found.at) : press.brush;
+    };
+    const auto span = [&](const float2 direction) {
+        const float first = distance(direction);
+        const float last = distance(-direction);
+        return float2(first + last, metal::min(first, last));
+    };
+    const float2 across = span(float2(-along.y, along.x));
+    const float2 down = span(along);
+    const float2 stroke = down.x < across.x ? down : across;
+    const float side = 2.0F * stroke.y / metal::min(stroke.x, press.brush);
+    const uint band = metal::min(uint(side * float(bands)), bands - 1U);
+    const auto stated = [&](const imaging_brush_profile profile) {
+        const float4 sides(profile.sides);
+        return float2((metal::dot(sides, float4(1.0F)) + profile.middle) / float(bands), band < bands - 1U ? sides[band] : profile.middle);
+    };
+    const float2 thinning = stated(press.thinning);
+    const float2 depleted = stated(press.depleted);
+    const float2 low = dryness < thinning.x ? float2(0.0F) : dryness < depleted.x ? thinning : depleted;
+    const float2 high = dryness < thinning.x ? thinning : dryness < depleted.x ? depleted : float2(1.0F);
+    return metal::mix(low.y, high.y, linearstep(low.x, high.x, dryness));
+}
 
 inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, const float2 point) -> float {
     const float2 beyond = metal::abs(point) - half_trim;
@@ -378,6 +391,7 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
     metal::array<metal::texture2d<float, metal::access::read>, imaging_screen_tile_fields> swell_waves [[texture(30)]],
     metal::texture2d<float, metal::access::read> mark [[texture(38)]],
     const device imaging_print_process& process [[buffer(0)]],
+    const device uchar* fields [[buffer(1)]],
     constant imaging_plate_setter& setter [[buffer(2)]]) {
     constexpr metal::sampler nearest(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::nearest);
     constexpr uint patches = 11U;
@@ -395,8 +409,11 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
 
     const auto screened = [&](const float2 point, const auto tone) {
         const float2 within = point - float2(process.place);
-        const Screen_bend bend = followed_bend(plate.screen, screen_bend(bends, size, within), stripes, waves, swells, swell_waves, size, within);
-        return exposed_edge(plate, thresholds, mark, index, tone, point, pitch, chance, bend, process.separation.gain_compensation) < 0.0F;
+        const Plate_setting setting = Plate_fields{process, fields}.at(index, point, pitch);
+        const uint which = screen_index(process, index, setting.choice);
+        const imaging_print_screen screen = screen_at(process, which);
+        const Screen_bend bend = followed_bend(screen, screen_bend(bends, size, within), stripes, waves, swells, swell_waves, size, within);
+        return exposed_edge(plate, screen, thresholds, mark, which, tone, point, pitch, chance, bend, process.separation.gain_compensation) < 0.0F;
     };
     const auto pictured = [&](const float2 point) {
         const float2 uv = picture_place(process, point);
@@ -436,8 +453,7 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
     metal::texture2d<float, metal::access::read> places [[texture(6)]],
     metal::texture2d<float, metal::access::read> toner [[texture(7)]],
     const device imaging_print_process& process [[buffer(0)]],
-    const device uchar* fields [[buffer(1)]],
-    constant float& time [[buffer(2)]]) {
+    const device uchar* fields [[buffer(1)]]) {
     const uint3 position = grid_index();
     const uint group = position.z;
     const uint groups = print_groups(process);
@@ -449,7 +465,9 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
     const auto struck = [&](const uint index) {
         const device imaging_print_plate& plate = print_plates(process)[index];
         const device imaging_print_press& press = plate.press;
-        const imaging_print_screen screen = plate.screen;
+        const float2 at = plate_place(process, index, point);
+        const Plate_setting setting = Plate_fields{process, fields}.at(index, at, texel);
+        const imaging_print_screen screen = screen_at(process, screen_index(process, index, setting.choice));
         const uint own = branch(seeded(process.press), index);
         const float band = metal::length(float3(texel, press.raggedness * texel * metal::length(level.slope), press.raggedness * metal::sqrt(12.0F * level.variance)));
         const float mottled = varied(press.mottle, point, texel, branch(own, 1U));
@@ -468,18 +486,11 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
         };
         const float edge = edges.read(position.xy, group)[index % 4U];
         const float2 mark = inked(press.chatter.amount > 0.0F ? standing(edge) : edge);
-        const float2 at = plate_place(process, index, point);
         const auto tone = [&](const float2 site) { return separations.sample(bounded_picture, picture_place(process, site), group)[index % 4U]; };
         const float deepened = press.depth > 0.0F ? press.deepened(tone(at)) : 1.0F;
         const float film = deepened * press.laid(mark.y, texel, press.mottle.amount * mottled + press.streaks.amount * streaked);
         const float2 pool = washed(press.wash, point, texel, branch(own, 4U));
-        const auto followed = [&] {
-            const uint first = index * uint(sizeof(imaging_print_plate)) + uint(__builtin_offsetof(imaging_print_plate, press.dryness));
-            const Field_site site(Surface_location{float3(at, 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F)}, time);
-            const auto pictures = Field_textures::behind(fields, float2(process.size), float2(process.place) - 0.5F * float2(process.size));
-            return fields_followed(fields, shared_fields(fields_form), site, pictures, press.dryness, field_reach_texel, first);
-        };
-        const float dryness = fields_form == field_chain_form_none ? press.dryness : metal::saturate(followed());
+        const float dryness = setting.dryness;
         const auto missing = [&] {
             const float gaps = press.brush > 0.0F ? brush_loss(press, dryness, at, tone) : dryness;
             return press.streaks.width > 0.0F ? share_below(gaps, M_SQRT1_2_F * (streaked + level.value), texel / press.streaks.width) : share_below(gaps, level);

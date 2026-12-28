@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "controls.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
@@ -619,7 +620,8 @@ template <typename Reached>
     metal::texture2d<float, metal::access::sample> stock_light [[texture(19)]],
     const device imaging_print_process& process [[buffer(0)]],
     const device imaging_print_process& around [[buffer(1)]],
-    const device imaging_whole_sheet& given [[buffer(2)]]) {
+    const device imaging_whole_sheet& given [[buffer(2)]],
+    const device uchar* fields [[buffer(3)]]) {
     const uint2 position = grid_position();
     const imaging_paper_stock stock = process.stock;
     const Paper_rows rows{&given};
@@ -702,7 +704,11 @@ template <typename Reached>
     const Band_spectrum twice = behind * behind;
     const Band_spectrum ground = (stacked ? Band_spectrum::reflecting(below.rgb) * Band_spectrum(below.a) : pile) * Band_spectrum(sheet.contact) * (front ? twice : Band_spectrum(1.0F));
 
-    const Print_face face = print_face(process, inks, look);
+    const auto choice = [&](const uint index) {
+        const auto selected = [&] { return Plate_fields{process, fields}.at(index, plate_place(process, index, facing * point), texel).choice; };
+        return process.alternatives > 0U ? screen_index(process, index, selected()) : index;
+    };
+    const Print_face face = print_face(process, inks, look, choice);
     const Lamp_response seen{lamp, inks, process.count};
     const Lamp_light light = seen(
         printed_reflectance(body.over(ground) * (front ? Band_spectrum(1.0F) : twice), face.inks.light),

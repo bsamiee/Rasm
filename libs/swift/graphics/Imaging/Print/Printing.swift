@@ -50,6 +50,7 @@ public import ShadingLayout
     public struct Screens: Sendable {
         public var process: imaging_print_process
         private let plates: [imaging_print_plate]
+        private let alternatives: [imaging_print_screen]
         private let films: any MTLTexture
         private let inks: any MTLTexture
         private let thresholds: any MTLTexture
@@ -59,24 +60,40 @@ public import ShadingLayout
                 try ImageGPU.texture(on: device, width: width, height: height, format: format, storage: .private, usage: [.shaderRead, .shaderWrite])
             }
             let (count, side) = (print.plates.count, Int(imaging_separation_table.side.rawValue))
-            (process, plates) = (print.process, print.plates.map(\.record))
+            func ruled(_ screen: imaging_print_screen) -> imaging_print_screen {
+                var held = screen
+                held.ruling = imaging_screen_ruling(screen)
+                return held
+            }
+            process = print.process
+            plates = print.plates.map { plate in
+                var record = plate.record
+                record.screen = ruled(record.screen)
+                return record
+            }
+            alternatives = print.alternatives.map(ruled)
             process.count = UInt32(clamping: count)
+            process.alternatives = UInt32(clamping: alternatives.count)
             films = try table(side * side, side * ((count + 3) / 4))
             inks = try table(Int(imaging_ink_table.width.rawValue), count)
-            thresholds = try table(Int(imaging_screen_tile.width.rawValue), Int(imaging_screen_tile.side.rawValue) * count, .r32Float)
+            thresholds = try table(Int(imaging_screen_tile.width.rawValue), Int(imaging_screen_tile.side.rawValue) * (count + alternatives.count), .r32Float)
         }
 
         fileprivate var planes: [imaging_print_role: any MTLTexture] { [.films: films, .inks: inks, .thresholds: thresholds] }
 
         func step(at corner: SIMD2<Float>?) -> ImageColorStep {
-            ImageColorStep(
-                .halftone, imaging_halftone(films: .init(), inks: .init(), thresholds: .init(), corner: corner ?? process.center, process: process), rows: RecordRows(plates),
+            var process = process
+            process.count = UInt32(clamping: plates.count)
+            process.alternatives = UInt32(clamping: alternatives.count)
+            return ImageColorStep(
+                .halftone, imaging_halftone(films: .init(), inks: .init(), thresholds: .init(), corner: corner ?? process.center, process: process), rows: RecordRows(plates) + RecordRows(alternatives),
                 reading: [(\.films, films), (\.inks, inks), (\.thresholds, thresholds)])
         }
     }
 
     public var process: imaging_print_process
     public var plates: [Plate]
+    public var alternatives: [imaging_print_screen] = []
     public var impression: Int = 0
     public var sheet: Sheet = Sheet()
     public var lamp: shading_viewing_lamp = shading_viewing_lamp()
@@ -90,6 +107,7 @@ public import ShadingLayout
 
     public mutating func hold(in holder: inout RecordHolder) {
         holder.hold(&process)
+        holder.hold(&alternatives)
         plates.indices.forEach { index in holder.hold(&plates[index].record) }
         sheet.hold(in: &holder)
         holder.hold(&lamp)
@@ -113,26 +131,28 @@ public import ShadingLayout
         let extent = SIMD2<Int>(shown?.width ?? 1, shown?.height ?? 1)
         let (columns, rows) = (drawn?.width ?? 1, drawn?.height ?? 1)
         let content = reading[.picture] ?? reading[.toner]
-        let conditions = FieldConditions(extent: process.size, time: time, content: content.map { .texture($0, holds: .color) })
+        let conditions = FieldConditions(extent: process.size.min() > 0 ? process.size : sheet.paper.size, time: time, content: content.map { .texture($0, holds: .color) })
         let authored = plates.contains { !$0.members.isEmpty } ? plates.map { AuthoredRecord($0.record, $0.members) } : []
         let lowered = try authored.first.map { first throws(RenderingError) in
             let records = authored.dropFirst().reduce(first) { held, next in held.followed(by: next, alignment: MemoryLayout<imaging_print_plate>.alignment) }
             return try records.lowered(under: conditions)
         }
-        let pictures = try (lowered?.pictures ?? []).map { picture throws(RenderingError) in
+        let named = try imaging_print_role.followed.numbering(lowered?.pictures ?? [], limit: UInt64.bitWidth - Int(imaging_print_role.followed.rawValue))
+        let pictures = try named.mapValues { picture throws(RenderingError) in
             try RenderingError.require(picture.region == nil, .region)
             switch shown ?? planes.values.first {
             case let target?: return try picture.texture(on: target.device, made: made)
             case nil: throw .unmet(.requiredInput)
             }
         }
-        let inputs = try imaging_print_role.followed.resources(following: pictures, beside: reading, limit: UInt64.bitWidth - Int(imaging_print_role.followed.rawValue))
+        let inputs = reading.merging(pictures) { _, picture in picture }.mapValues { Pass.Plan.Resource.texture($0) }
         return Pass.Plan(size: window ?? extent, reading: inputs, writing: planes.mapValues { .texture($0) }, stream: stream, library: .imaging) {
             [self] request, storage, size, refusal in
             let arena = RecordArena()
             let records = unsafe lowered.map { record in unsafe arena.copy(record.bytes).bindMemory(to: imaging_print_plate.self, capacity: plates.count) } ?? arena.list(plates.map(\.record))
             let proof = unsafe imaging_print_proof(
-                process: process, plates: .init(first: records, count: UInt32(clamping: plates.count), offset: 0), impression: UInt32(clamping: impression),
+                process: process, plates: .init(first: records, count: UInt32(clamping: plates.count), offset: 0),
+                screens: .init(first: arena.list(alternatives), count: UInt32(clamping: alternatives.count), offset: 0), impression: UInt32(clamping: impression),
                 columns: UInt32(clamping: columns), rows: UInt32(clamping: rows), exposed_rows: UInt32(clamping: exposedRows), head: head ?? imaging_print_head(),
                 setter: arena.list([setter].compactMap(\.self)), lamp: lamp, light: light, sheet: sheet.whole(in: arena), slack: slack, interval: interval, motion: motion,
                 fields: lowered.flatMap { record in unsafe record.chain.isEmpty ? nil : UnsafeRawPointer(arena.copy(record.chain)) }, time: Float(time))
@@ -144,6 +164,9 @@ public import ShadingLayout
         try RenderingError.checkCancellation()
         let limit = Int(imaging_plate_limit.count.rawValue)
         try RenderingError.require((1...limit).contains(plates.count), .capacity(plates.count, limit: limit))
+        let count = plates.count + alternatives.count
+        let most = Int(imaging_screen_tile.limit.rawValue)
+        try RenderingError.require(count <= most, .capacity(count, limit: most))
         let screens = try Screens(self, on: renderer.device)
         let marked: [imaging_print_role: any MTLTexture] = mark.map { mark in [.mark: mark] } ?? [:]
         _ = try await renderer.run([.plan(plan(reading: marked, writing: screens.planes))])
@@ -170,7 +193,7 @@ extension ImagePrint {
         process.stock = stock ?? process.stock
         let plates = (inks.isEmpty ? own : inked).enumerated().map { index, record in Plate(name: "\(index + 1)", record: record) }
         let head: imaging_print_head? = unsafe press.head.marks.resolution.x > 0 ? press.head : nil
-        self.init(process: process, plates: plates, sheet: unsafe Sheet(press.sheet), lamp: unsafe press.lamp, light: unsafe press.light, head: head)
+        self.init(process: process, plates: plates, alternatives: unsafe listed(press.screens.first, press.screens.count), sheet: unsafe Sheet(press.sheet), lamp: unsafe press.lamp, light: unsafe press.light, head: head)
     }
 }
 

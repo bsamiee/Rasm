@@ -39,7 +39,7 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_print_role : uint
     imaging_print_role_mark MEANING("Picture whose dark parts print first in every cell, in place of the drawn mark"),
     imaging_print_role_labels MEANING("Name of each plate, one plane a plate"),
     imaging_print_role_films MEANING("Tones of every plate over all colors"),
-    imaging_print_role_thresholds MEANING("Screens of all plates one below another"),
+    imaging_print_role_thresholds MEANING("Screens of all plates one below another, then the other screens in their order"),
     imaging_print_role_separations MEANING("Gray separations, trapped, grown and curved, with no fault of the press, four plates to a plane"),
     imaging_print_role_edges MEANING("Screened plates where each one landed on the sheet as it lies, with their slur, as the distance to the edge of a mark, pixels, below 0 where they print"),
     imaging_print_role_bits MEANING("Plates at the setter's dots, eight to a byte with the first in the highest bit, one plane a plate"),
@@ -84,11 +84,13 @@ typedef struct imaging_print_head {
 } imaging_print_head;
 
 ROWS(imaging_print_plate);
+ROWS(imaging_print_screen);
 
 typedef struct imaging_print_proof {
     imaging_print_process process
         MEANING("The plan takes the count from the plates, the size of the whole sheet where size is 0, and the scale from the width of the picture asked for where texel_size is 0");
     imaging_print_plate_rows plates MEANING("Plates in print order, first ink lowest");
+    imaging_print_screen_rows screens MEANING("Other screens any plate can take by number, starting at 1. Their threshold tiles follow those of the plates");
     uint32_t impression SUPPLIED("Sheets of the run printed before this one. Each sheet has fibers, register and faults of the press of its own, and finds the plates worn by the ones before");
     uint32_t columns SUPPLIED("Pixels of the picture and its separations, over the whole printed size");
     uint32_t rows SUPPLIED("Rows of them");

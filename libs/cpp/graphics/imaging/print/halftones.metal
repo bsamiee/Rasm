@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "controls.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
@@ -165,17 +166,21 @@ inline auto share_under(const metal::texture2d<float, metal::access::read> sorte
     metal::array<metal::texture2d<float, metal::access::read>, imaging_screen_tile_fields> swells [[texture(21)]],
     metal::array<metal::texture2d<float, metal::access::read>, imaging_screen_tile_fields> swell_waves [[texture(29)]],
     metal::texture2d<float, metal::access::read> mark [[texture(37)]],
-    const device imaging_print_process& process [[buffer(0)]]) {
+    const device imaging_print_process& process [[buffer(0)]],
+    const device uchar* fields [[buffer(1)]]) {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
     const uint3 position = grid_index();
     const float texel = process.texel_size;
     const float2 sheet = printed_place(process, places, position.xy, texture_extent(output));
     const auto edge = [&](const uint index, const uint lane, const float2 point) {
         const device imaging_print_plate& plate = print_plates(process)[index];
+        const Plate_setting setting = Plate_fields{process, fields}.at(index, point, texel);
+        const uint which = screen_index(process, index, setting.choice);
+        const imaging_print_screen screen = screen_at(process, which);
         const float2 pictured = point - float2(process.place);
-        const Screen_bend followed = followed_bend(plate.screen, screen_bend(bends, float2(process.size), pictured), stripes, waves, swells, swell_waves, float2(process.size), pictured);
+        const Screen_bend followed = followed_bend(screen, screen_bend(bends, float2(process.size), pictured), stripes, waves, swells, swell_waves, float2(process.size), pictured);
         const auto toned = [&](const float2 at) { return separations.sample(smooth, picture_place(process, at), position.z)[lane]; };
-        return exposed_edge(plate, thresholds, mark, index, toned, point, texel, branch(seeded(process.screen), index), followed, process.separation.gain_compensation);
+        return exposed_edge(plate, screen, thresholds, mark, which, toned, point, texel, branch(seeded(process.screen), index), followed, process.separation.gain_compensation);
     };
     const auto exposed = [&](const uint index, const uint lane) { return smeared(process, index, sheet, [&](const float2 point) { return edge(index, lane, point); }); };
     output.write(plate_lanes(process, position.z, 0.5F, exposed), position.xy, position.z);

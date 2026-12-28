@@ -136,6 +136,7 @@ typedef struct SUBJECT(tone) imaging_print_plate {
     packed_float2 offset PARAMETER(parameter_unit_meter, -0.05F, 0.05F, "Shift of the plate from register") LANES("right", "down") USUAL(-0.001F, 0.001F);
     float turn PARAMETER(parameter_unit_radian, -0.1F, 0.1F, "Rotation of the plate from register");
     float stretch PARAMETER(parameter_unit_one, -0.1F, 0.1F, "Growth of the printed picture as a share of the plate's length");
+    uint32_t choice PARAMETER(parameter_unit_one, 0U, imaging_screen_tile_limit - 1U, "Screen by object number, 0 for this plate's own screen, 1 for the first other screen");
 
 #ifdef __METAL_VERSION__
     auto tinted(float tone) const -> float;
@@ -198,7 +199,8 @@ typedef struct SUBJECT(tone) imaging_print_process {
     shading_random_seed press MEANING("Draw of clouds, streaks, starvation, washes and drops");
     imaging_print_separation separation;
     imaging_paper_stock stock;
-    uint32_t reserved[2];
+    uint32_t alternatives SUPPLIED("Number of other screens following the last plate");
+    float time SUPPLIED("Seconds at which the plate fields are read");
 } imaging_print_process;
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_separation_table {
@@ -217,7 +219,7 @@ typedef struct SUBJECT(tone) imaging_halftone {
 static_assert(sizeof(imaging_ink_wash) == 24U && sizeof(imaging_feed_roller) == 16U);
 static_assert(sizeof(imaging_brush_profile) == 20U && sizeof(imaging_print_press) == 292U && alignof(imaging_print_press) == 4U && __builtin_offsetof(imaging_print_press, mottle) == 116U
               && __builtin_offsetof(imaging_print_press, wash) == 164U);
-static_assert(sizeof(imaging_print_plate) == sizeof(imaging_ink) + sizeof(imaging_print_screen) + sizeof(imaging_print_press) + 64U && alignof(imaging_print_plate) == 4U);
+static_assert(sizeof(imaging_print_plate) == sizeof(imaging_ink) + sizeof(imaging_print_screen) + sizeof(imaging_print_press) + 68U && alignof(imaging_print_plate) == 4U);
 static_assert(sizeof(imaging_plate_curve) == 12U && sizeof(imaging_plate_marks) == 24U && sizeof(imaging_plate_setter) == 52U && __builtin_offsetof(imaging_plate_setter, marks) == 28U);
 static_assert(sizeof(imaging_print_separation) == 20U && alignof(imaging_print_separation) == 4U);
 static_assert(sizeof(imaging_print_process) % 16U == 0U && sizeof(imaging_print_process) == 60U + 4U * sizeof(shading_random_seed) + sizeof(imaging_paper_stock));
@@ -317,6 +319,16 @@ static inline imaging_plate_extent imaging_plate_setter_extent(const imaging_pla
 // --- [JOB]
 
 static inline auto print_plates(const device imaging_print_process& process) -> const device imaging_print_plate* { return reinterpret_cast<const device imaging_print_plate*>(&process + 1); }
+
+static inline auto screen_index(const device imaging_print_process& process, const uint index, const uint choice) -> uint {
+    return choice > 0U && choice <= process.alternatives ? process.count + choice - 1U : index;
+}
+
+static inline auto screen_at(const device imaging_print_process& process, const uint which) -> const device imaging_print_screen& {
+    const device imaging_print_plate* const plates = print_plates(process);
+    const device imaging_print_screen* const others = reinterpret_cast<const device imaging_print_screen*>(plates + process.count);
+    return which < process.count ? plates[which].screen : others[which - process.count];
+}
 
 static inline auto print_groups(const device imaging_print_process& process) -> uint { return (process.count + 3U) / 4U; }
 
@@ -490,6 +502,7 @@ template <typename Fields>
 
 template <typename Table, typename Tone>
 static inline auto exposed_edge(const device imaging_print_plate& plate,
+    const thread imaging_print_screen& screen,
     const Table thresholds,
     const metal::texture2d<float, metal::access::read> mark,
     const uint index,
@@ -499,7 +512,6 @@ static inline auto exposed_edge(const device imaging_print_plate& plate,
     const uint field,
     const Screen_bend& bend,
     const float compensation) -> float {
-    const imaging_print_screen screen = plate.screen;
     const auto cut = [&](const float2 at) {
         const imaging_screen_mesh mesh = screen.mesh;
         const auto stepped = [&] {
@@ -569,14 +581,16 @@ static inline auto halftone_applied(const float4 color, const float2 point, cons
     const auto struck = [&](const uint index, const uint lane, const float4 tones, const Laid_inks& held) __attribute__((always_inline)) {
         const device imaging_print_plate& plate = plates[index];
         const float tone = plate.tinted(tones[lane]);
-        const imaging_print_screen screen = plate.screen;
+        const uint which = screen_index(process, index, plate.choice);
+        const imaging_print_screen screen = screen_at(process, which);
         const float spread = plate.press.spread;
         const float2 at = plate_place(process, index, place);
         const float edge = exposed_edge(
             plate,
+            screen,
             halftone.thresholds,
             metal::texture2d<float, metal::access::read>{},
-            index,
+            which,
             [&](const float2) { return tone; },
             at,
             texel,
@@ -610,8 +624,8 @@ static inline auto plate_films(const metal::texture2d_array<float, metal::access
     return {impressions.read(position, group), impressions.read(position, group + groups)};
 }
 
-template <typename Table, typename Look>
-[[gnu::always_inline]] static inline auto print_face(const device imaging_print_process& process, const Table inks, const Look look) -> Print_face {
+template <typename Table, typename Look, typename Choice>
+[[gnu::always_inline]] static inline auto print_face(const device imaging_print_process& process, const Table inks, const Look look, const Choice choice) -> Print_face {
     const device imaging_print_plate* const plates = print_plates(process);
     const float texel = process.texel_size;
     const float spread = process.stock.spread;
@@ -621,7 +635,8 @@ template <typename Table, typename Look>
         const float2 wide = place.wide[index % 4U];
         const auto covered = [&]() __attribute__((always_inline)) {
             const Ink_layer ink = solved_ink(inks, index);
-            const float contrast = plate.screen.unresolved_contrast(spread, texel);
+            const imaging_print_screen screen = screen_at(process, choice(index));
+            const float contrast = screen.unresolved_contrast(spread, texel);
             const float own = near.x * plate.ink.metal.cover;
             const float4 facing = inks.read(uint2(imaging_ink_table_facing, index));
             const float4 edge = inks.read(uint2(imaging_ink_table_edge, index));

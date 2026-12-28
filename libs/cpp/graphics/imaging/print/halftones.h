@@ -21,7 +21,8 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_print_limit { i
 typedef enum __attribute__((enum_extensibility(closed))) imaging_screen_tile {
     imaging_screen_tile_side = 256U,
     imaging_screen_tile_width MEANING("Columns of the screens: those of a tile, then one with the order a mark starts at for each step of its share") = imaging_screen_tile_side + 1U,
-    imaging_screen_tile_fields = 8U
+    imaging_screen_tile_fields = 8U,
+    imaging_screen_tile_limit MEANING("Most screens whose threshold tiles fit in one table") = STATIC_CAST(uint32_t, shading_grid_longest_side) / imaging_screen_tile_side
 } imaging_screen_tile;
 
 enum { imaging_screen_constant_upright = 1 };
