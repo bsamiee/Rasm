@@ -71,7 +71,7 @@ class Jobs:
     The step after a share of 1 is taken inside an operator, so what a job changes in the file is one undo step and
     its result is reported. That operator waits for a timer event, as Blender shows no report of one that a script
     called and that ended in the call. Another file and disabling the add-on close every job, and undo those that
-    change the file, as they hold data it replaces. A render has them wait.
+    change the file, as they hold data it replaces. A render and a stroke have them wait, their last step included.
     """
 
     addon: Addon
@@ -99,7 +99,7 @@ class Jobs:
             self.addon.scheduler.repeat(self._advance, persistent=False)
 
     def wait(self, operator: bpy.types.Operator, context: bpy.types.Context, /) -> set["rna_enums.OperatorReturnItems"]:
-        """Has an operator end the running job on the next timer event, or at once where no window gives one."""
+        """Has an operator end the running job on the first timer event that finds nothing in its way, or at once where no window gives one."""
         job, window, manager = self.running, context.window, context.window_manager
         if job is None or window is None or manager is None or not manager.modal_handler_add(operator):
             return self.end(operator)
@@ -168,7 +168,7 @@ def _ending_operator(addon: Addon, /) -> Declarations:
         return JOBS[addon].wait(operator, context)
 
     def modal(operator: bpy.types.Operator, _context: bpy.types.Context, event: bpy.types.Event) -> set["rna_enums.OperatorReturnItems"]:
-        return JOBS[addon].end(operator) if event.type == "TIMER" else {"PASS_THROUGH"}
+        return JOBS[addon].end(operator) if event.type == "TIMER" and not blocked() else {"PASS_THROUGH"}
 
     def cancel(_operator: bpy.types.Operator, _context: bpy.types.Context) -> None:
         JOBS[addon].wake()
