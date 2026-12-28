@@ -156,26 +156,11 @@ extension EffectDraw {
         case let refusal?: throw .refused(refusal)
         case nil: ()
         }
-        let lowered = try lowered(behind: heading, under: FieldConditions(extent: frame.bounds.size.extent, time: now), preparing: prepare)
+        let lowered = try authored.lowered(behind: heading, under: FieldConditions(extent: frame.bounds.size.extent, time: now), types: .keys, preparing: prepare)
         let pictures = lowered.pictures + [picture].compactMap(\.self).filter { picture in isTexture || !lowered.pictures.contains(picture) }
         var settled = lowered.heading(as: effect_placement.self)
         settled.image = picture.flatMap { picture in pictures.lastIndex(of: picture) }.map { index in UInt32(index + 1) } ?? 0
         return Placed(placement: settled, record: lowered.bytes, chain: lowered.chain, pictures: pictures, reach: CGFloat(lowered.reach))
-    }
-
-    private func lowered(behind heading: AuthoredRecord, under conditions: FieldConditions, preparing prepare: (Field) throws(RenderingError) -> Field?) throws(RenderingError) -> LoweredRecord {
-        switch Result(catching: { () throws(FieldRefusal) in try authored.lowered(behind: heading, under: conditions, types: .keys) }) {
-        case .success(let lowered): return lowered
-        case .failure(let refusal):
-            let long = refusal.overflowing.flatMap { field in conditions.prepared[field] == nil ? field : nil }
-            switch try long.flatMap({ field throws(RenderingError) in try prepare(field).map { picture in (field: field, picture: picture) } }) {
-            case let prepared?:
-                var eased = conditions
-                eased.prepared[prepared.field] = prepared.picture
-                return try lowered(behind: heading, under: eased, preparing: prepare)
-            case nil: throw RenderingError(refusal)
-            }
-        }
     }
 
     // --- [DRAWING]

@@ -162,12 +162,6 @@ extension RecordOverRows {
     }
 }
 
-extension FieldLists {
-    internal init(stating rows: [[(type: UInt32, record: AuthoredRecord)]], under conditions: FieldConditions, types: FieldTypes = .shared) throws(RenderingError) {
-        self = try Result { () throws(FieldRefusal) in try Self(rows, under: conditions, types: types) }.mapError { refusal in RenderingError(refusal) }.get()
-    }
-}
-
 // --- [FRAMES]
 
 extension PassGraph {

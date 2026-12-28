@@ -39,7 +39,7 @@ internal struct SkyTextures: Sendable {
         case (true, _): return nil
         case (false, nil): throw .unmet(.requiredInput)
         case (false, let device?):
-            let record = try Result { () throws(FieldRefusal) in try AuthoredRecord(form, members).lowered(under: FieldConditions(time: time)) }.mapError { refusal in RenderingError(refusal) }.get()
+            let record = try AuthoredRecord(form, members).lowered(under: FieldConditions(time: time))
             let pictures = try record.pictures.map { picture throws(RenderingError) in try picture.texture(on: Optional(device)) }
             let followed = Followed(record: record, first: UInt32(bound.count + 1))
             bound += pictures
