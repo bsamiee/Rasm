@@ -66,6 +66,9 @@ final class FrameSchedule: Sendable {
         var isWatched = false
         var overdue: RenderingError?
         var fault: Fault?
+        var retiring = 0
+
+        var isIdle: Bool { frames.isEmpty && retiring == 0 }
 
         func check() throws(RenderingError) {
             switch (overdue, fault) {
@@ -92,7 +95,7 @@ final class FrameSchedule: Sendable {
         }
 
         mutating func drain() -> Deferred<Void, RenderingError>? {
-            draining = draining ?? (frames.isEmpty ? nil : Deferred())
+            draining = draining ?? (isIdle ? nil : Deferred())
             return draining
         }
 
@@ -101,6 +104,7 @@ final class FrameSchedule: Sendable {
         mutating func retired() -> [(frame: Frame, outcome: Result<Feedback, RenderingError>)] {
             let finished = frames.prefix { $0.feedback != nil }
             completed = finished.last?.id ?? completed
+            retiring += finished.count
             defer { frames.removeFirst(finished.count) }
             return finished.compactMap { frame in frame.outcome(after: fault).map { (frame, $0) } }
         }
@@ -216,7 +220,10 @@ final class FrameSchedule: Sendable {
             frame.answer?(outcome)
             release(frame.slot)
         }
-        state.withLock { held in held.frames.isEmpty || held.fault?.isRecoverable == false ? held.draining.take() : nil }?.resolve()
+        state.withLock { held in
+            held.retiring -= retired.count
+            return held.isIdle || held.fault?.isRecoverable == false ? held.draining.take() : nil
+        }?.resolve()
     }
 
     // --- [DEADLINE]
@@ -297,11 +304,14 @@ final class FrameSchedule: Sendable {
     }
 
     func waitingForMemory<Value: Sendable>(attempts: Int, _ submit: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
-        do throws(RenderingError) { return try await submit() } catch .unmet(.workingSet) where attempts > 0 && inFlightCount > 0 {
+        let ended = completedThrough
+        do throws(RenderingError) { return try await submit() } catch .unmet(.workingSet) where attempts > 0 && returnsMemory(since: ended) {
             try await drained()
             return try await waitingForMemory(attempts: attempts - 1, submit)
         }
     }
+
+    private func returnsMemory(since ended: GPUCommitMetrics.ID) -> Bool { state.withLock { held in !held.isIdle || held.completed != ended } }
 
     func clearFault() throws(RenderingError) -> Bool {
         try access.check()

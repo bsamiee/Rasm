@@ -89,13 +89,9 @@ struct RecordLayoutTests {
         #expect(packed.refusal(of: host, count: 2, named: "origins") == .recordField(binding: "origins", host: nil, shader: "", offset: 12))
     }
 
-    @Test func takesAnAddressInTheFieldOfAHandle() {
+    @Test func findsTheAddressAnyElementHoldsInTheFieldOfAHandle() throws {
         let shader = RecordLayout(.members([("rows", 0, .init(.pointer)), ("count", 8, .init(.uint))]), stride: 16)
         #expect(shader.refusal(of: RecordLayout(of: Table.self), named: "table") == nil)
-    }
-
-    @Test func findsTheHandleOfEachElementUnlessItIsNull() throws {
-        let shader = RecordLayout(.members([("rows", 0, .init(.pointer)), ("count", 8, .init(.uint))]), stride: 16)
         let tables = [[Table(count: 1), Table(count: 2)], [Table(count: 1), Table(address: 1 << 40, count: 2)]]
         let held = try tables.map { rows in
             switch Pass.Argument.array(rows) {
