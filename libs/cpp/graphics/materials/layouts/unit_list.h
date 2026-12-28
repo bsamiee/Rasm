@@ -17,7 +17,7 @@ typedef struct material_set_corner {
     uint16_t sawn MEANING("1 where the side that leaves it was cut, 0 where it was molded");
 } material_set_corner;
 
-MATERIAL_ROWS(material_set_corner);
+ROWS(material_set_corner);
 
 typedef struct material_set_unit {
     packed_float2 middle PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of the face of the whole unit it came from, y up");
@@ -36,7 +36,7 @@ typedef struct material_set_unit {
     packed_float3 stock PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Sides of the unit it is sawn from, as the yard sells it, 0 for one bought in its own size");
 } material_set_unit;
 
-MATERIAL_ROWS(material_set_unit);
+ROWS(material_set_unit);
 
 typedef struct material_unit_choice {
     int32_t address MEANING("Place the unit lies in: along its course, course, and leaf into the wall")[3];
@@ -45,7 +45,7 @@ typedef struct material_unit_choice {
     uint32_t lot ENTRY("lots", "Lot it takes, none where the draw decides");
 } material_unit_choice;
 
-MATERIAL_ROWS(material_unit_choice);
+ROWS(material_unit_choice);
 
 typedef enum __attribute__((enum_extensibility(closed))) material_unit_state : uint32_t {
     material_unit_state_set_out MEANING("As drawn, every side straight and every joint as wide as the row makes it"),
@@ -68,7 +68,7 @@ typedef struct material_unit_object {
     material_unit_choice_rows choices MEANING("Units the object keeps or exchanges");
 } material_unit_object;
 
-MATERIAL_ROWS(material_unit_object);
+ROWS(material_unit_object);
 
 typedef struct material_unit_search {
     packed_float3 low MEANING("Corner of the region on the wall");

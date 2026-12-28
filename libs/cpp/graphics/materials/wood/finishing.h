@@ -135,7 +135,7 @@ struct Weathered_wood {
 // --- [MACHINING]
 
 [[gnu::always_inline]] inline auto material_tooling::marked(const Surface_location board, const uint key) const -> Dual<2> {
-    return fold(Steps<material_rows_limit>(tools.count), Worked_relief{}, [&](const uint index, const Worked_relief met) -> Worked_relief {
+    return fold(Steps<field_rows_limit>(tools.count), Worked_relief{}, [&](const uint index, const Worked_relief met) -> Worked_relief {
         const material_tool_marks tool = tools.first[index];
         return tool.share > 0.0F ? tool.over(met, board, branch(branch(seed, key), index)).relief : met;
     }).height;

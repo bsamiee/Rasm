@@ -15,9 +15,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_curve_knots = 8, material_rows_limit = field_rows_limit };
-
-#define MATERIAL_ROWS(record) ROWS(record)
+enum { material_curve_knots = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,23 +36,6 @@ typedef struct material_curve {
 } material_curve;
 
 // --- [SLOTS]
-
-typedef enum __attribute__((enum_extensibility(closed))) material_picture_content : uint32_t {
-    material_picture_content_data MEANING("Numbers, taken as they are stored"),
-    material_picture_content_color MEANING("Color, taken into linear Rec.709")
-} material_picture_content;
-
-typedef struct SLOT(picture) material_picture_slot {
-#ifdef __METAL_VERSION__
-    metal::texture2d<float, metal::access::sample> texture;
-    uint64_t path;
-#else
-    void* _Nullable texture MEANING("Texture on the device of the library, kept alive by the program");
-    const char* _Nullable path MEANING("Path a design names the picture by");
-#endif
-    material_picture_content content;
-    uint32_t reserved;
-} material_picture_slot;
 
 typedef struct material_field_map {
 #ifdef __METAL_VERSION__
@@ -84,7 +65,7 @@ typedef struct SLOT(guide) material_guide {
 #endif
 } material_guide;
 
-static_assert(sizeof(material_curve) == 68U && sizeof(material_picture_slot) == 24U && sizeof(material_field_map) == 32U);
+static_assert(sizeof(material_curve) == 68U && sizeof(material_field_map) == 32U);
 static_assert(sizeof(material_guide) == 72U && alignof(material_guide) == 8U && __builtin_offsetof(material_guide, field) == 56U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -113,7 +113,7 @@ typedef struct material_branch {
     float shed PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Distance along it at which the stem grew over its stump") USUAL(0.1F, 1.0F);
 } material_branch;
 
-MATERIAL_ROWS(material_branch);
+ROWS(material_branch);
 
 typedef struct material_branches {
     material_branch_rows placed MEANING("Branches that stand where the maker put them, in every tree, beside those that grew by chance");
@@ -587,7 +587,7 @@ static inline auto branched(const material_branches set, const Stem_point stem, 
             return own.joined(set, stem, held, eccentricity, cut);
         });
     });
-    return fold(Steps<material_rows_limit>(set.placed.count), grown, [&](const uint index, const Stem_point held) {
+    return fold(Steps<field_rows_limit>(set.placed.count), grown, [&](const uint index, const Stem_point held) {
         const material_branch row = set.placed.first[index];
         const Grown_branch own{row.height, bearing(row.direction + M_PI_2_F), bearing(row.rise), row.size, row.life, metal::max(row.shed, row.life), metal::max(branch(field, index + 1U), 1U)};
         return own.joined(set, stem, held, eccentricity, cut);

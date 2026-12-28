@@ -174,7 +174,7 @@ struct Worked_metal {
     return {
         .surface = phase_mixed(met.surface, finished, area),
         .relief = contact.relief.marked(bare, 0.0F, blows.raised * tool.share, blows.depth * tool.share, blows.size),
-        .form = fold(Steps<material_rows_limit>(waves.count),
+        .form = fold(Steps<field_rows_limit>(waves.count),
             met.form,
             [&](const uint index, const Dual<2> sum) { return sum + undulating(at, tool.lay.direction, waves.first[index], branch(seed, 32U + index), period); }),
         .metal = met.metal,
@@ -233,7 +233,7 @@ inline auto material_parting_line::operator()(const Surface_state held) const ->
     const Finished_face met = Finished_face::of(held, grain);
     const Dual<2> cast = met.relief.height + parting.flash(held.stock, held.period).without_unresolved_variance();
     const Finished_face stock = with<&Finished_face::relief>(met, met.relief.marked(cast, 0.0F, parting.rise(), parting.rise(), parting.width));
-    const Finished_face made = fold(Steps<material_rows_limit>(passes.count), stock, [&](const uint index, const Finished_face before) -> Finished_face {
+    const Finished_face made = fold(Steps<field_rows_limit>(passes.count), stock, [&](const uint index, const Finished_face before) -> Finished_face {
         const material_metal_finish pass = passes.first[index];
         return pass.tool.share > 0.0F ? pass.over(before, held.stock, film, held.period) : before;
     });

@@ -55,7 +55,7 @@ typedef struct material_paper_inclusion {
     float lift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of their thickness standing out of the face");
 } material_paper_inclusion;
 
-MATERIAL_ROWS(material_paper_inclusion);
+ROWS(material_paper_inclusion);
 
 typedef struct ROLE(substance, 0.1F) material_paper {
     material_pulp pulp;

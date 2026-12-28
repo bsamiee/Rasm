@@ -124,7 +124,7 @@ inline auto material_folding::operator()(const Surface_state held) const -> Surf
     const auto sheet = with<&Sheet_stiffness::thickness>(stiffness, stated ? held.surface.thickness : stiffness.thickness);
 
     const Creased_sheet flat = Creased_sheet::laid(axis(heading), axis(float2(-heading.y, heading.x)));
-    const Creased_sheet folded = fold(Steps<material_rows_limit>(folds.count), flat, [&](const uint index, const thread Creased_sheet& before) __attribute__((always_inline)) {
+    const Creased_sheet folded = fold(Steps<field_rows_limit>(folds.count), flat, [&](const uint index, const thread Creased_sheet& before) __attribute__((always_inline)) {
         const Sheet_crease line = folds.first[index];
         const auto strayed = [&] { return gradient_noise(branch(seed, index)).repeating(held.period.length, wander_length)(at) * (wander / noise_deviation); };
         return creased(before, with<&Sheet_crease::angle>(line, line.angle * memory * left), sheet, wander > 0.0F ? strayed() : Dual<2>());

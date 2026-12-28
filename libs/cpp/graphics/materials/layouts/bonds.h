@@ -36,7 +36,7 @@ typedef struct material_division_unit {
     uint32_t quarters PARAMETER(parameter_unit_one, 0, 3, "Quarter turns of the piece in its place");
 } material_division_unit;
 
-MATERIAL_ROWS(material_division_unit);
+ROWS(material_division_unit);
 
 typedef struct material_division {
     material_division_unit_rows units MEANING("Units in the order they are laid");
@@ -61,13 +61,13 @@ typedef struct material_division {
 #endif
 } material_division;
 
-MATERIAL_ROWS(material_division);
+ROWS(material_division);
 
 typedef struct material_unit_kind {
     float projection PARAMETER(parameter_unit_meter, -0.5F, 0.5F, "Distance its face stands proud of the wall line, set back below 0") USUAL(-0.02F, 0.03F);
 } material_unit_kind;
 
-MATERIAL_ROWS(material_unit_kind);
+ROWS(material_unit_kind);
 
 typedef struct material_joint_width {
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of the gap between two units") USUAL(0.0F, 0.02F);
@@ -76,7 +76,7 @@ typedef struct material_joint_width {
     float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of the gap where nothing fills it") USUAL(0.002F, 0.05F);
 } material_joint_width;
 
-MATERIAL_ROWS(material_joint_width);
+ROWS(material_joint_width);
 
 typedef struct material_bond {
     material_unit_kind_rows kinds MEANING("Kinds of unit the divisions name");
@@ -124,7 +124,7 @@ struct Unit_place {
 // --- [ROWS]
 
 inline auto material_division::measured(const float2 pitch) const -> Row_measure {
-    return fold(Steps<material_rows_limit>(units.count), Row_measure{}, [&](const uint index, const Row_measure held) {
+    return fold(Steps<field_rows_limit>(units.count), Row_measure{}, [&](const uint index, const Row_measure held) {
         const material_division_unit unit = units.first[index];
         const uint3 own = uint3(uint3(0U, 1U, 2U) == uint(unit.laid)) * metal::max(unit.count, 1U);
         return Row_measure{held.spans + float3(own) * metal::dot(float2(unit.span), pitch), held.counts + own};
@@ -141,7 +141,7 @@ inline auto material_division::entry(const float offset, const material_laying s
         const float end = held.reached + float(times) * span;
         return unit.laid == set ? Row_entry{index, held.passed + place, held.reached + float(place) * span, span, held.passed + times, end, offset < end} : held;
     };
-    return fold(Steps<material_rows_limit>(units.count), Row_entry{}, passed, [](const Row_entry held) { return !held.found; });
+    return fold(Steps<field_rows_limit>(units.count), Row_entry{}, passed, [](const Row_entry held) { return !held.found; });
 }
 
 // --- [BONDS]
@@ -149,7 +149,7 @@ inline auto material_division::entry(const float offset, const material_laying s
 inline auto material_bond::windings(const float2 pitch) const -> uint {
     const uint courses = divisions.first[0].measured(pitch).counts.x;
     const auto closes = [&](const uint repeats) {
-        return fold(Steps<material_rows_limit>(divisions.count), true, [&](const uint index, const bool held) {
+        return fold(Steps<field_rows_limit>(divisions.count), true, [&](const uint index, const bool held) {
             const material_division row = divisions.first[index];
             const float turns = float(repeats * courses) * safe_div(metal::dot(float2(row.advance), pitch), row.measured(pitch).spans.x);
             return held && metal::abs(turns - metal::rint(turns)) <= 4.0F * FLT_EPSILON * metal::max(1.0F, metal::abs(turns));
