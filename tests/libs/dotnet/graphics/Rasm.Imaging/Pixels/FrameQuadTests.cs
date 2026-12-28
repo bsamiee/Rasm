@@ -23,5 +23,13 @@ public sealed class FrameQuadTests {
         });
 
     [Fact]
+    public void MarkingOneCornerAPixelAwayKeepsTheProportionsOfAWallSeenFromTheSide() {
+        PixelExtent picture = PixelExtent.Validated(1200, 900).ThrowIfFail();
+        FrameQuad wall = FrameQuad.Validated(new(240f, 270f), new(701f, 350f), new(700f, 550f), new(240f, 630f)).ThrowIfFail();
+
+        Assert.Equal(2.5f, PictureRegion.Straightened(wall, picture).Proportion, 0.025f);
+    }
+
+    [Fact]
     public void CrossingTheFrameEdgesCannotFoldThePictureInTwo() => Expect.FailedReason(FrameQuad.Validated(new(0f, 0f), new(10f, 0f), new(0f, 10f), new(10f, 10f)), ImagingReason.Degenerate);
 }

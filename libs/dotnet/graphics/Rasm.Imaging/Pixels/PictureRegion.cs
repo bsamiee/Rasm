@@ -30,8 +30,6 @@ public sealed record PictureRegion {
         }
     }
 
-    private const float UsualFocalLength = 0.75f;
-
     private PictureRegion(FrameQuad corners, float proportion) => (Corners, Proportion) = (corners, proportion);
 
     public FrameQuad Corners { get; }
@@ -50,20 +48,28 @@ public sealed record PictureRegion {
         => FrameQuad.Validated(new(box.Left, box.Top), new(box.Right, box.Top), new(box.Right, box.Bottom), new(box.Left, box.Bottom))
             .Map(corners => new PictureRegion(corners, float.Abs(box.Width / box.Height)));
 
-    [Description("Rectangle a lens saw at an angle. Its proportion follows from the perspective, as two sides of a rectangle meet squarely")]
+    [Description("Rectangle seen at an angle. Where one pair of sides stays nearly parallel, the corners tell little about the lens and a typical focal length carries more weight")]
     public static PictureRegion Straightened(
         FrameQuad corners, PixelExtent picture, [Description("Focal length in pixels, solved from the corners when none")] Option<float> focalLength = default) {
         Vector2 center = picture.Point(new Vector2(0.5f));
+        float longest = int.Max(picture.Width, picture.Height);
         (Vector2 Run, float Depth) across = Side(corners.Homography.X);
         (Vector2 Run, float Depth) down = Side(corners.Homography.Y);
-        float longest = int.Max(picture.Width, picture.Height);
-        float solved = float.Sqrt(-Vector2.Dot(across.Run, down.Run) / (across.Depth * down.Depth));
-        float focal = focalLength.IfNone(solved / longest is > 0.3f and < 10f ? solved : UsualFocalLength * longest);
-        return new PictureRegion(corners, Reach(across) / Reach(down));
+        float width = across.Run.Length();
+        float height = down.Run.Length();
+        float scale = focalLength.Map(focal => longest / focal).IfNone(Estimated);
+        return new PictureRegion(corners, float.Hypot(width * scale, across.Depth) / float.Hypot(height * scale, down.Depth));
 
-        (Vector2 Run, float Depth) Side(Vector4 direction) => (direction.AsVector2() - center * direction.W, direction.W);
+        (Vector2 Run, float Depth) Side(Vector4 direction) => ((direction.AsVector2() - center * direction.W) / longest, direction.W);
 
-        float Reach((Vector2 Run, float Depth) side) => float.Hypot(side.Run.Length() / focal, side.Depth);
+        float Estimated() {
+            const float UsualFocalLength = 0.75f;
+            float lean = Vector2.Dot(across.Run, down.Run);
+            float uncertainty = 0.05f * width * height;
+            float weight = uncertainty * uncertainty;
+            float inverseSquare = (weight / (UsualFocalLength * UsualFocalLength) - lean * across.Depth * down.Depth) / (weight + lean * lean);
+            return float.Sqrt(float.MaxNumber(0.01f, inverseSquare));
+        }
     }
 
     [Description("The same part at the size that gives a line drawn on the picture its known length")]
