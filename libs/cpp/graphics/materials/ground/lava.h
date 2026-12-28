@@ -112,12 +112,14 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_lava {
 
         const auto exposed = [&] {
             const float span = metal::max(ropes.wavelength, lobe);
-            const float3 patch(ropes.wavelength * metal::max(1.0F, refolding), span, span);
-            const float torn = rough<5U>(folded, patch, brownian, branch(seed, 3U)).value;
-            return metal::exp(-renewal * normal_survival(torn + streamed.value));
+            const float run = ropes.run > 0.0F ? metal::min(span, ropes.wavelength * ropes.run) : span;
+            const float3 patch(ropes.wavelength * metal::max(1.0F, refolding), run, span);
+            const float torn = rough<6U>(folded, patch, brownian, branch(seed, 3U)).value;
+            return metal::exp(-renewal * normal_survival(torn + streamed.value * safe_div(drag, span)));
         };
         const float exposure = spread && renewal > 0.0F && ropes.active() ? exposed() : 1.0F;
-        const float thinned = ropes.active() ? metal::mix(thinnest, 1.0F, metal::saturate(crest.value)) : 1.0F;
+        const float thickness = safe_div(roped.value, ropes.height() * (1.0F + refolding));
+        const float thinned = ropes.active() ? metal::mix(thinnest, 1.0F, metal::saturate(thickness)) : 1.0F;
         const float face = skin_temperature(hours * exposure * thinned * thinned);
         const float floor = metal::mix(face, metal::max(core, face), metal::saturate(safe_div(depth, setting * metal::sqrt(hours))));
         const float opened = cracked ? found.presence.value * metal::exp(-safe_div(metal::max(found.edge.value, 0.0F), halo * depth)) : 0.0F;
