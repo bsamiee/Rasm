@@ -248,10 +248,7 @@ public static class MaterialSampling {
             from slot in Of(channel.Role)
             select (property, channel, slot, channel.Beside.Bind(Of))).Strict();
         return from shared in toSeq(rows.Choose(static row => row.Beside).DistinctBy(static slot => slot.Role)).Strict().MapM(slot => picture(slot).Map(frame => (slot.Role, Frame: frame)))
-               from read in rows.MapM(row => from own in Picture(shared, row.Slot)
-                                             from beside in row.Beside.Traverse(slot => Picture(shared, slot)).As()
-                                             from plane in IO.lift(() => Plane(row, own, beside.Bind(identity))).OffMainThread
-                                             select plane)
+               from read in rows.MapM(row => Sample(shared, row))
                from texel in IO.lift(PixelExtent.Validated(1, 1))
                let shape = read.Choose(static row => row.Varying).Head.Map(static plane => (plane.Extent, plane.Window)).IfNone((texel, new Rectangle(0, 0, 1, 1)))
                from maps in IO.lift(() => MaterialMaps.Of(MaterialValues.Empty,
@@ -259,6 +256,13 @@ public static class MaterialSampling {
                select maps;
 
         Option<MaterialSlot> Of(TextureType role) => slots.Find(slot => slot.Role == role);
+
+        IO<(MaterialProperty Property, Vector4 Level, Option<PropertyPlane> Varying)> Sample(Seq<(TextureType Role, Option<PixelFrame> Frame)> shared,
+            (MaterialProperty Property, Channel Channel, MaterialSlot Slot, Option<MaterialSlot> Beside) row)
+            => from own in Picture(shared, row.Slot)
+               from beside in row.Beside.Traverse(slot => Picture(shared, slot)).As()
+               from plane in IO.lift(() => Plane(row, own, beside.Bind(identity))).OffMainThread
+               select plane;
 
         IO<Option<PixelFrame>> Picture(Seq<(TextureType Role, Option<PixelFrame> Frame)> held, MaterialSlot slot)
             => held.Find(row => row.Role == slot.Role).Match(Some: static row => IO.pure(row.Frame), None: () => picture(slot));

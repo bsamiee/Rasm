@@ -38,18 +38,19 @@ public sealed record SceneView(CameraView Camera) {
            select new SceneView(opening.Camera) { Viewport = viewport };
 
     [Description("Every detail of a layout page, those in perspective included")]
-    public static IO<Seq<SceneView>> Printed(RhinoDoc doc, RhinoPageView page, PagePrint print)
-        => (from details in Details.Read(new DetailSource.Page(page))
-            from views in IO.lift(() => {
-                double density = 1d / Quantities.As(print.Dot(DrawingScale.Full), doc.PageUnits);
-                return details.Traverse(detail => {
-                    Vector3d frame = detail.Boundary.GetBoundingBox(accurate: false).Diagonal;
-                    return from dots in PagePrint.Pixels(frame.X, frame.Y, density, MidpointRounding.ToPositiveInfinity)
-                           from camera in CameraView.Of(detail.Viewport, dots, doc.ModelUnits)
-                           select new SceneView(camera) { Viewport = Some(detail.Viewport.Id) };
-                }).As();
-            })
-            select views).Bracket().OnMainThread;
+    public static IO<Seq<SceneView>> Printed(RhinoDoc doc, RhinoPageView page, PagePrint print) {
+        return Details.Read(new DetailSource.Page(page)).Bind(details => IO.lift(() => {
+            double density = 1d / Quantities.As(print.Dot(DrawingScale.Full), doc.PageUnits);
+            return details.Traverse(detail => PrintedView(detail, density)).As();
+        })).Bracket().OnMainThread;
+
+        Fin<SceneView> PrintedView(DetailReading detail, double density) {
+            Vector3d frame = detail.Boundary.GetBoundingBox(accurate: false).Diagonal;
+            return from dots in PagePrint.Pixels(frame.X, frame.Y, density, MidpointRounding.ToPositiveInfinity)
+                   from camera in CameraView.Of(detail.Viewport, dots, doc.ModelUnits)
+                   select new SceneView(camera) { Viewport = Some(detail.Viewport.Id) };
+        }
+    }
 }
 
 internal readonly record struct ShownRepeat(double Across, double Up, double Meters, double Share) {
@@ -152,7 +153,7 @@ file sealed record WornMaterial(Guid Id, bool IsClear, Seq<WornMap> Maps) {
                             Picture: Conversions.Present(image.Filename).IfNone(image.Name)))
                         : None))
                 .GroupBy(static row => row.Map, static row => row.Picture))
-                .Map(static alike => alike.Key with { Pictures = toSeq(alike.Distinct()).Strict() }).Strict()),
+                .Map(static alike => alike.Key with { Pictures = toSeq(alike.Distinct(StringComparer.Ordinal)).Strict() }).Strict()),
         }).Map(maps => new WornMaterial(material.Id, IsClear(), maps));
 
         bool IsClear() {
@@ -182,6 +183,7 @@ file sealed record ShownSurface(Mesh Shape, Guid Front, Guid Back, Func<WornMap,
 
     internal static IO<Seq<ShownSurface>> Of(PlacedObject piece) {
         return from laid in TexturePlacement.Read(piece.Object)
+               from parameters in Scopes.Acquired(Calls.Of(TextureMapping.CreateSurfaceParameterMapping))
                from meshes in IO.lift(() => {
                    RhinoObject item = piece.Object;
                    using MeshingParameters meshing = item.GetRenderMeshParameters() ?? MeshingParameters.Default;
@@ -198,7 +200,7 @@ file sealed record ShownSurface(Mesh Shape, Guid Front, Guid Back, Func<WornMap,
                    }))
                    from shape in piece.Placement.IsIdentity ? IO.pure(source) : Scopes.Acquired(Calls.Copied(source, mesh => _ = mesh.Transform(piece.Placement)))
                    let worn = Worn(row.Face)
-                   select new ShownSurface(shape, worn.Front, worn.Back, Charts(source, laid, piece.Placement)) { IsMirrored = piece.Placement.Determinant < 0d })
+                   select new ShownSurface(shape, worn.Front, worn.Back, Charts(source, laid, piece.Placement, parameters)) { IsMirrored = piece.Placement.Determinant < 0d })
                select surfaces.Filter(static surface => surface.Shape.Faces.Count > 0).Strict();
 
         (Guid Front, Guid Back) Worn(ComponentIndex face) {
@@ -209,9 +211,9 @@ file sealed record ShownSurface(Mesh Shape, Guid Front, Guid Back, Func<WornMap,
             return (Conversions.Unset(front.Map(static material => material.Id)), Conversions.Unset(back.Map(static material => material.Id)));
         }
 
-        static Func<WornMap, Func<int, Triangle, Triangle>> Charts(Mesh source, Seq<TexturePlacement> laid, Transform placement) {
+        static Func<WornMap, Func<int, Triangle, Triangle>> Charts(Mesh source, Seq<TexturePlacement> laid, Transform placement, TextureMapping parameters) {
             Transform frame = TexturePlacement.Frame(laid).Map(own => own * (placement.TryGetInverse(out Transform back) ? back : Transform.Identity)).IfNone(Transform.Identity);
-            Func<int, Func<int, Triangle, Triangle>> unwrapped = memoUnsafe((int channel) => Unwrapped(source, laid.Find(row => row.Channel == channel)));
+            Func<int, Func<int, Triangle, Triangle>> unwrapped = memoUnsafe((int channel) => Unwrapped(source, laid.Find(row => row.Channel == channel), parameters));
             return map => map.Projection switch {
                 TextureProjectionMode.MappingChannel => unwrapped(map.Channel),
                 TextureProjectionMode.WcsBox => (_, place) => Boxed(frame * place),
@@ -222,9 +224,8 @@ file sealed record ShownSurface(Mesh Shape, Guid Front, Guid Back, Func<WornMap,
         static Triangle Boxed(Triangle at) => new(
             RenderTexture.GetWcsBoxMapping(at.A, at.Normal), RenderTexture.GetWcsBoxMapping(at.B, at.Normal), RenderTexture.GetWcsBoxMapping(at.C, at.Normal));
 
-        static Func<int, Triangle, Triangle> Unwrapped(Mesh source, Option<TexturePlacement> laid) {
+        static Func<int, Triangle, Triangle> Unwrapped(Mesh source, Option<TexturePlacement> laid, TextureMapping parameters) {
             using Mesh copy = source.DuplicateMesh();
-            using TextureMapping parameters = TextureMapping.CreateSurfaceParameterMapping();
             copy.SetTextureCoordinates(laid.Map(static row => row.Mapping).IfNone(parameters), laid.Bind(static row => row.Local).IfNone(Transform.Identity), lazy: false, seamCheck: true);
             (int[] corners, float[] coordinates) = (copy.Faces.ToIntArray(asTriangles: true), copy.TextureCoordinates.ToFloatArray());
             return coordinates.Length is 0 ? static (_, _) => default : (index, _) => new(At(3 * index), At(3 * index + 1), At(3 * index + 2));
