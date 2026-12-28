@@ -1,24 +1,24 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/coverage.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/textures.h"
+#include "luminance.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr constant uint luma_threads = 256U;
+constexpr constant uint luminance_threads = 256U;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel, max_total_threads_per_threadgroup(luma_threads)]] void surface_luma_reduce(const metal::texture2d<float, metal::access::read> source [[texture(0)]],
-    device shader_luma_reduce_result& result [[buffer(0)]],
-    constant shader_luma_sampling& sampling [[buffer(1)]],
+[[kernel, max_total_threads_per_threadgroup(luminance_threads)]] void effect_luminance_reduce(const metal::texture2d<float, metal::access::read> source [[texture(0)]],
+    device effect_luminance_sum& result [[buffer(0)]],
+    constant effect_luminance_sampling& sampling [[buffer(1)]],
     const uint2 position [[thread_position_in_grid]],
     const uint index [[thread_index_in_threadgroup]],
     const uint wave [[simdgroup_index_in_threadgroup]],
     const uint waves [[simdgroups_per_threadgroup]]) {
-    threadgroup float2 subtotals[luma_threads / least_lanes];
+    threadgroup float2 subtotals[luminance_threads / least_lanes];
     threadgroup float2 total;
     const uint2 extent = texture_extent(source);
     const auto read = [&](const uint2 at) {
@@ -36,5 +36,5 @@ constexpr constant uint luma_threads = 256U;
     };
     const float2 sum = group_sum(metal::all(sampling.grid == extent) ? read(position) : spread(), subtotals, total, {wave, waves});
     const auto publish = [&](device metal::atomic_float& held, const float part) { return metal::atomic_fetch_add_explicit(&held, part, metal::memory_order_relaxed); };
-    each(Steps<1U>(uint(index == 0U && sum.y > 0.0F)), [&](const uint) { return float2(publish(result.sum_luma, sum.x), publish(result.sum_weight, sum.y)); });
+    each(Steps<1U>(uint(index == 0U && sum.y > 0.0F)), [&](const uint) { return float2(publish(result.light, sum.x), publish(result.weight, sum.y)); });
 }

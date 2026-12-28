@@ -52,7 +52,7 @@ private let lights = [
         answer: changes(light: 1.0005...1.1, detail: 0.9...1.3, touched: 0.002...0.05)),
     EffectCase(LayerBody.backlitIconTile, ["variant": "backlitIconTile"], over: .cutout, answer: changes(light: 1...3, detail: 0.8...1.2, touched: 0.3...0.8, balance: nil)),
     EffectCase(wash) { source, output in
-        let kept = 1 - Float(wash.limit.mix)
+        let kept = 1 - Float(wash.limit.mix.value)
         return changes(light: 0.75...1.4, detail: 0.7...0.8, touched: 0.8...1, balance: nil)(source, output) + [
             Claim("share of the picture's texture under the wash", output.kept(of: source), in: (kept - 0.02)...(kept + 0.02))
         ]

@@ -362,7 +362,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin", "PresetsPlugin"]),
         Suite(
             ["EffectsLayout", "Imaging", "ImagingLayout", "Interface", "Rendering", "SchedulingLayout", "ShadingLayout", "SimulationLayout", "Tagged"],
-            metal: ["Color", "EffectsLayout", "Imaging", "ImagingLayout", "Rendering", "ShadingLayout", "SimulationLayout"])
+            metal: ["Color", "Concurrency", "EffectsLayout", "Imaging", "ImagingLayout", "Rendering", "ShadingLayout", "SimulationLayout"])
     ),
     (
         library(
@@ -395,7 +395,7 @@ let layouts: [Target] = [
     .target(
         name: "EffectsLayout", dependencies: ["ChartsLayout", "ImagingLayout", "ReconstructionLayout", "SchedulingLayout", "ShadingLayout", "ViewportLayout"], path: "libs/cpp/graphics/effects",
         exclude: [
-            "charts.metal", "environment", "ground/cover.json", "ground/cover.metal", "ground/weather.json", "ground/weather.metal", "imaging", "layers/drawing.metal", "layers/indirect_light.metal",
+            "charts.metal", "environment", "ground/cover.json", "ground/cover.metal", "ground/weather.json", "ground/weather.metal", "imaging", "layers/drawing.metal", "layers/indirect_light.metal", "luminance.metal",
             "particles/populations.metal", "particles/sprites.metal", "sky/air.json", "sky/air.metal", "sky/aurora.metal", "sky/clouds.json", "sky/clouds.metal", "sky/fog.metal", "sky/halos.metal", "sky/lightning.json", "sky/lightning.metal", "sky/picture.metal", "sky/star_field.json", "sky/stars.json", "sky/stars.metal",
             "transitions/shatter.metal", "transitions/transitions.metal", "volumes/fire.json", "volumes/fire.metal", "volumes/scene.json", "volumes/scene.metal", "water/drops.json", "water/drops.metal", "water/precipitation.json", "water/precipitation.metal",
             "water/surface.metal"

@@ -36,7 +36,6 @@ internal import simd
         let height = destination.height
         let device = graph.commandQueue.device
         try destination.requireExtent(of: [food])
-        try RenderingError.require(starts?.pictures(in: CGSize(width: width, height: height)).isEmpty != false, .requiredInput)
         let scalar = [sensorDistance, sensorAngle, turnRate, angularDiffusion, speed, foodWeight, depositRate, decay, diffusion, diffusionRadius]
         try RenderingError.require(
             1...min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && width * height <= Int(UInt32.max)
@@ -50,21 +49,21 @@ internal import simd
                     trails: try (0..<2).map { _ throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.History") })
             },
             step: { state, step, graph throws(RenderingError) in
-                try EffectLibrary.encode(passes(of: step, on: state, food: food), into: &graph, label: "Effects.TrailAgents")
+                try EffectLibrary.encode(passes(of: step, on: state, food: food, over: frame.bounds.size.extent), into: &graph, label: "Effects.TrailAgents")
             })
         let (before, after) = last.states(in: state.trails)
         try EffectLibrary.encode(
             [EffectLibrary.pass("trail_agents_ink", textures: [destination, before, after], buffers: [.value(Float(share)), .value(ink)])], into: &graph, label: "Effects.TrailAgents")
     }
 
-    private func passes(of step: SimulationStep, on state: State, food: any MTLTexture) throws(RenderingError) -> [Pass] {
+    private func passes(of step: SimulationStep, on state: State, food: any MTLTexture, over extent: SIMD2<Float>) throws(RenderingError) -> [Pass] {
         let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
         let (before, after) = step.states(in: state.trails)
         switch step.index {
         case 0:
             return [
                 EffectLibrary.pass(
-                    "trail_agents_seed", textures: [food], buffers: [.buffer(state.agents), .value(seed), .value(starts?.record(at: step.time) ?? shader_scatter())], grid: points),
+                    "trail_agents_seed", textures: [food], buffers: [.buffer(state.agents), .value(seed)] + (try starts.arguments(at: step.time, over: extent, on: food.device)), grid: points),
                 EffectLibrary.pass("field_zero", textures: [after])
             ]
         default:

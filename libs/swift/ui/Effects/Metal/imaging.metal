@@ -9,20 +9,21 @@
 // --- [PICTURES]
 
 INSTANTIATE_VIEW(effect_image);
+INSTANTIATE_VIEW(effect_alpha_outline);
 INSTANTIATE_VIEW(effect_grade);
 INSTANTIATE_VIEW(effect_display);
 INSTANTIATE_VIEW(imaging_mosaic);
 INSTANTIATE_VIEW(imaging_glyph_page);
-INSTANTIATE_NAMED_VIEW("effect_glitch_view", Glitch);
-INSTANTIATE_NAMED_VIEW("effect_gain_decode_view", Gain_decode);
-INSTANTIATE_NAMED_VIEW("effect_edge_matte_view", Edge_matte);
-INSTANTIATE_NAMED_VIEW("effect_deband_view", Deband);
-INSTANTIATE_NAMED_VIEW("effect_antialias_view", Antialias);
+INSTANTIATE_VIEW(Glitch);
+INSTANTIATE_VIEW(Gain_decode);
+INSTANTIATE_VIEW(Edge_matte);
+INSTANTIATE_VIEW(Deband);
+INSTANTIATE_VIEW(Antialias);
 INSTANTIATE_VIEW(Imaging_guided);
 INSTANTIATE_VIEW(Nearby_tone);
 INSTANTIATE_VIEW(Adaptive_sharpen_parameters);
 INSTANTIATE_VIEW(imaging_kuwahara);
-INSTANTIATE_NAMED_VIEW("effect_hatching_view", Hatching);
+INSTANTIATE_VIEW(Hatching);
 INSTANTIATE_VIEW(imaging_blur);
 INSTANTIATE_VIEW(imaging_path_blur);
 

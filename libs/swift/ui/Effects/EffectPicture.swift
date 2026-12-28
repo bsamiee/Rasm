@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import ConcurrencyExtras
 internal import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
@@ -11,16 +12,25 @@ internal import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal struct DrawnPicture: PictureSource {
+    private struct Drawing: Equatable, Sendable {
+        let id: ConcurrencyExtras.AnyHashableSendable
+        let content: @Sendable (inout GraphicsContext, CGSize) -> Void
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    }
+
     private enum Content: Equatable {
         case image(Image)
-        case drawing(Coverage.Drawing)
+        case drawing(Drawing)
     }
 
     private let content: Content
 
     init(_ image: Image) { content = .image(image) }
 
-    init(_ drawing: Coverage.Drawing) { content = .drawing(drawing) }
+    init(id: some Hashable & Sendable, _ content: @escaping @Sendable (inout GraphicsContext, CGSize) -> Void) {
+        self.content = .drawing(Drawing(id: ConcurrencyExtras.AnyHashableSendable(id), content: content))
+    }
 
     func hash(into _: inout Hasher) {}
 
@@ -112,20 +122,36 @@ extension effect_placement {
     }
 }
 
-extension Field { internal func image(in frame: EffectFrame) throws(InlinePass.Requirement) -> Image { try EffectDraw(showing: .following(Following(self))).image(in: frame) } }
+extension FieldPicture { public static func image(_ image: Image) -> Self { .made(DrawnPicture(image)) } }
+
+extension Field { internal func image(in frame: EffectFrame) throws(InlinePass.Requirement) -> Image { try FieldPreview(Following(self)).draw(in: frame).image(in: frame) } }
 
 // --- [FIELDS]
 
+extension Following {
+    fileprivate func stored(like texture: any MTLTexture, in frame: EffectFrame) -> (any MTLTexture)? {
+        switch field.record.pictures.first?.source {
+        case .texture(let held)? where self == .picture(.texture(held), lane: .x) && (held.width, held.height) == (texture.width, texture.height) && frame.margin == .zero: held
+        case .content, .texture, .file, .image, .made, nil: nil
+        }
+    }
+}
+
 extension PassGraph {
-    internal mutating func prepared(
-        _ field: Field, over source: (any MTLTexture)?, like texture: any MTLTexture, format: MTLPixelFormat, in frame: EffectFrame
-    ) throws(RenderingError) -> any MTLTexture {
-        let target = try effectTexture(like: texture, format: format, label: "Effects.Field")
-        let read = field.readsContent ? source : nil
+    internal mutating func picture(of mask: Following, over textures: EffectTextures, in frame: EffectFrame) throws(RenderingError) -> any MTLTexture {
+        switch mask.stored(like: textures.destination, in: frame) {
+        case let held?: return held
+        case nil: return try picture(of: mask.answered, over: textures, format: .r16Float, in: frame)
+        }
+    }
+
+    internal mutating func picture(of field: Field, over textures: EffectTextures, format: MTLPixelFormat, in frame: EffectFrame) throws(RenderingError) -> any MTLTexture {
+        let target = try effectTexture(like: textures.destination, format: format, label: "Effects.Field")
+        let read = field.readsContent ? textures.source : nil
         let content = try read.map { source throws(RenderingError) in try FieldPicture.texture(lightened(source, in: frame.context), holds: .color) }
         let (size, margin) = (frame.bounds.size.extent, frame.margin)
         let box = FieldBox(size + margin.lowHalf + margin.highHalf, at: -margin.lowHalf)
-        let passes = try Pass.fields([FieldTarget(field, into: target)], over: box, extent: size, time: frame.context.time, content: content).passes
+        let passes = try Pass.fields([FieldTarget(field, into: target)], over: box, extent: size, time: frame.context.time, content: content, made: textures.standingIn).passes
         try EffectLibrary.encode(passes, into: &self, label: "Effects.Field")
         return target
     }

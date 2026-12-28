@@ -25,19 +25,14 @@ internal import simd
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let side = Float(max(frame.context.pixelLength, min(frame.bounds.width, frame.bounds.height)))
         var glitch = damage
-        glitch.blocks = blocks.record(at: frame.context.time, stream: Glitch.self).elements
+        glitch.blocks = blocks.record(at: frame.context.time, stream: Glitch.self)
         glitch.blocks.spacing = max(glitch.blocks.spacing, Float(frame.context.pixelLength) / side)
         glitch.blocks.seed.draw = frame.context.period(rate)
         let slid = abs(glitch.tear) + abs(glitch.drift) + abs(glitch.ragged) + simd_length(glitch.split)
         let moved = side * (simd_abs(glitch.shift) * max(1, abs(glitch.follow.x), abs(glitch.follow.y), abs(glitch.follow.z)) + slid)
         return EffectDraw(
-            PictureFunction.glitch, glitch, members: blocks.members(at: \Glitch.blocks, in: frame), reach: CGSize(width: CGFloat(moved.x), height: CGFloat(moved.y)), reads: [motion].compactMap(\.self)
+            glitch, members: blocks.members(at: \.blocks), picture: motion.map { motion in .texture(motion) }, reach: CGSize(width: CGFloat(moved.x), height: CGFloat(moved.y))
         )
-    }
-
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let followed = motion.map { picture in FieldPicture.texture(picture) }
-        try draw(in: frame).encode(source: textures.content(), destination: textures.destination, in: frame, into: &graph, image: followed, limit: textures.limit)
     }
 }
 

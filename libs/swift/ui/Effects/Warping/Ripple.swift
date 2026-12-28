@@ -51,11 +51,7 @@ internal import simd
         let records = records(in: frame)
         let reach = records.reduce(0) { total, wave in total + abs(wave.amplitude) } * frame.bounds.size.extent.min()
         let record = effect_ripples(count: UInt32(records.count), pinned: movesOutline ? 0 : 1)
-        return records.isEmpty ? .unchanged : EffectDraw(WarpFunction.ripples, record, payload: Data(elements: records), reach: SIMD2(repeating: reach))
-    }
-
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try draw(in: frame).encode(source: textures.content(), destination: textures.destination, in: frame, into: &graph, limit: textures.limit)
+        return records.isEmpty ? .unchanged : EffectDraw(record, payload: Data(elements: records), reach: .square(reach))
     }
 }
 

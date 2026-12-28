@@ -85,13 +85,13 @@ internal import simd
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         EffectDraw(
-            PictureFunction.hatching, record(), payload: Data(elements: layers), colors: [ink, paper].map(frame.context.resolveRGBA), images: [map], inlineFailure: failure)
+            record(), payload: Data(elements: layers), colors: [ink, paper].map(frame.context.resolveRGBA), picture: map.map(FieldPicture.image), refusal: failure)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         return try isStraight
-            ? draw(in: frame).encode(source: source, destination: textures.destination, in: frame, into: &graph, image: textures.image)
+            ? draw(in: frame).encode(textures, in: frame, into: &graph)
             : EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, graph throws(RenderingError) in try solved(input, into: output, by: textures, weighed: frame.context.working(for: source), in: frame, &graph)
             }

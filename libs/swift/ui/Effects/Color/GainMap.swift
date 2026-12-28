@@ -50,13 +50,12 @@ internal import simd
         let gain = Gain_decode(
             minimum: lanes(minimumLogGain), maximum: lanes(maximumLogGain), gamma: lanes(gamma), standard_offset: lanes(standardOffset), alternate_offset: lanes(hdrOffset),
             weight: weight(on: frame.context.headroom), channels: channels == .rgb ? 3 : 1)
-        return fault == nil ? EffectDraw(PictureFunction.gainMap, gain, images: [image]) : .unchanged
+        return fault == nil ? EffectDraw(gain, picture: .image(image)) : .unchanged
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try refuseFault()
-        try RenderingError.require(textures.picture != nil, .requiredInput)
-        try draw(in: frame).encode(source: textures.content(), destination: textures.destination, in: frame, into: &graph, image: textures.image)
+        try draw(in: frame).encode(textures, in: frame, into: &graph)
     }
 
     public func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, in gamut: Gamut = .sRGB, to gain: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {

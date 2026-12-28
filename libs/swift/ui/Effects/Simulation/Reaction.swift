@@ -121,7 +121,7 @@ public import SwiftUI
 
     private func grown(from textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> Grown {
         let grid = try grid(in: frame)
-        let begun = raised ?? scattered(over: grid, in: frame)
+        let begun = raised ?? scattered(over: grid)
         let content = try textures.content(for: [begun, quieted, rates, pace, grain, walls], in: frame, into: &graph)
         let (stream, last, share) = try textures.session.shared.instance(id).evolve(
             Self.self, for: (space.across, space.down, space.inward), over: grid.extent, clock: clock, to: frame.context.time, into: &graph,
@@ -148,15 +148,12 @@ public import SwiftUI
 
     private func begins(at step: SimulationStep) -> Bool { step.index == 0 || starts.contains { start in start > step.time - step.seconds && start <= step.time } }
 
-    private func scattered(over grid: SimulationSpace.Grid, in frame: EffectFrame) -> Field {
+    private func scattered(over grid: SimulationSpace.Grid) -> Field {
         let meters = Double(space.metersAcross)
         var spots = spots
         (spots.spacing, spots.attraction) = (spots.spacing * meters, spots.attraction * meters)
-        spots.size = Varying(spots.size.value * meters, follows: spots.size.follows, least: spots.size.least)
-        let sheet = EffectFrame(size: CGSize(width: Double(grid.size.x), height: Double(grid.size.y)), context: frame.context)
-        let middle = field_placement(basis: .site, origin: .init(x: 0.5 * grid.size.x, y: 0.5 * grid.size.y, z: 0), turn: .init())
-        let scatter = field_scatter(elements: spots.record(at: 0).elements, place: middle, clock: 0, drift: .zero, softness: 0.25, reading: .covered)
-        return Field(AuthoredRecord(scatter, spots.members(at: \.elements, in: sheet)))
+        spots.size = spots.size.scaled(by: meters)
+        return spots.covered(at: field_placement(basis: .site, origin: .init(x: 0.5 * grid.size.x, y: 0.5 * grid.size.y, z: 0), turn: .init()), softness: 0.25, stream: Scatter.self)
     }
 
     private func record(of step: SimulationStep, over grid: SimulationSpace.Grid) -> simulation_reaction_step {

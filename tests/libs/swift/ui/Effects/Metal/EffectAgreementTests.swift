@@ -58,9 +58,20 @@ struct EffectAgreementTests {
             [PixelSort(low: 0, high: 2, path: .motion(.grid([SIMD4(0.6, 0.8, 1, 1)], columns: 1), field: motion_field_displacement(1)), length: 8)]
         ] as [[any InlineSurfaceEffect & ComputeEffect]]) func aViewAndATextureShowTheSamePicture(_ effects: [any InlineSurfaceEffect & ComputeEffect]) async throws
     {
-        let card = try await Self.viewed([])
-        let shown = try await Self.viewed(effects)
+        try await Self.expectSamePicture(of: effects)
+    }
+
+    @Test(.gpu) func twoMasksOfAChainAndOfAnEffectEachHoldAPictureOfTheirOwn() async throws {
+        func mask(_ level: @escaping (Int) -> UInt8) throws -> Following { .picture(.image(try Raster(width: 24, height: 1) { x, _ in SIMD4(repeating: level(x)) }.image())) }
+        let (ramp, bars) = (try mask { x in UInt8(11 * x) }, try mask { x in x / 6 % 2 == 0 ? 255 : 0 })
+        try await Self.expectSamePicture(of: [Self.dim.limited(to: ramp, mix: 0.5), Self.twirl.limited(to: bars, least: 0.2)])
+        try await Self.expectSamePicture(of: [Self.dim.limited(to: ramp).limited(to: bars)])
+    }
+
+    private static func expectSamePicture(of effects: [any InlineSurfaceEffect & ComputeEffect]) async throws {
+        let card = try await viewed([])
+        let shown = try await viewed(effects)
         #expect(shown.difference(from: card, within: 6).share > 0.1)
-        try await shown.expect(matches: Self.textured(effects, over: card), within: 6)
+        try await shown.expect(matches: textured(effects, over: card), within: 6)
     }
 }

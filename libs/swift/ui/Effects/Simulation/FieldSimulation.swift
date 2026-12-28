@@ -24,7 +24,7 @@ public enum FieldSimulation: Sendable {
 
     @discardableResult public static func fluid(
         _ fluid: Fluid, deltaTime: Float, force: any MTLTexture, injection: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, into graph: inout PassGraph,
-        obstacles: Coverage? = nil, obstacleImage: (any MTLTexture)? = nil, context: EffectContext = .idle
+        obstacles: Following? = nil, obstacleImage: (any MTLTexture)? = nil, context: EffectContext = .idle
     ) throws(RenderingError) -> Warp.Motion {
         try destination.requireExtent(of: [force, injection])
         let settings = [deltaTime, fluid.damping, fluid.dissipation, fluid.lightReach, fluid.shadowDepth, fluid.sourceHeight, fluid.injectionRate]
@@ -93,19 +93,10 @@ public enum FieldSimulation: Sendable {
     }
 
     private static func blocked(
-        by coverage: Coverage?, image: (any MTLTexture)?, over source: any MTLTexture, in context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph
+        by obstacles: Following?, image: (any MTLTexture)?, over source: any MTLTexture, in context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) -> (any MTLTexture)? {
-        switch coverage {
-        case .constant(0)?, nil: return nil
-        case let coverage?:
-            let width = source.width
-            let height = source.height
-            let mask = try session.resources(of: Coverage.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
-                try allocator.texture(width: width, height: height, pixelFormat: .r16Float, label: "Simulation.Obstacles")
-            }
-            try coverage.encode(EffectTextures(source: source, picture: image, destination: mask, session: session), in: EffectFrame(covering: mask, context: context), into: &graph)
-            return mask
-        }
+        let textures = EffectTextures(source: source, picture: image, destination: source, session: session)
+        return try obstacles.map { obstacles throws(RenderingError) in try graph.picture(of: obstacles, over: textures, in: EffectFrame(covering: source, context: context)) }
     }
 
     private static func stored(

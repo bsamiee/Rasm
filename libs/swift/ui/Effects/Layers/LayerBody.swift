@@ -10,25 +10,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum LayerFunction: String, EffectFunction {
-    case body = "effect_layer_body"
-    case styles = "effect_layer_styles"
-    case finish = "effect_layer_finish"
-    case sweep = "effect_layer_sweep"
-    case tube = "effect_layer_tube"
-    case bleed = "effect_layer_bleed"
-    case indirect = "effect_indirect_light"
-
-    var name: String { "\(rawValue)_view" }
-    var textureName: String? { self == .indirect ? nil : rawValue }
-    var usage: Shader.UsageType {
-        switch self {
-        case .body, .styles, .finish, .indirect: .layerEffect
-        case .sweep, .tube, .bleed: .colorEffect
-        }
-    }
-}
-
 @MemberwiseInit(.public) public struct LayerBody: RenderedEffect {
     @unsafe internal struct Lowered {
         let record: effect_layer_body
@@ -69,7 +50,7 @@ internal enum LayerFunction: String, EffectFunction {
         unsafe foil == nil && flakes == nil
             ? nil
             : effect_layer_finish(
-                body: body, flakes: flakes?.scatter.record(at: frame.context.time).elements ?? metal_scatter_parameters(), flake: flakes?.record(in: frame) ?? effect_layer_flake(),
+                body: body, flakes: flakes?.scatter.record(at: frame.context.time) ?? metal_scatter_parameters(), flake: flakes?.record(in: frame) ?? effect_layer_flake(),
                 foil: foil?.record(in: frame) ?? effect_layer_foil(), reserved: (0, 0, 0))
     }
 
@@ -79,17 +60,20 @@ internal enum LayerFunction: String, EffectFunction {
         let pixel = Float(frame.context.pixelLength)
         let reach = unsafe CGSize.square(max(lowered.reach, pixel))
         let spread = unsafe lowered.spread(in: frame.bounds.size, over: pixel)
-        let images = unsafe [lowered.edge.image, heights]
-        let driven = flakes?.scatter.members(at: \effect_layer_finish.flakes, in: frame) ?? []
-        return switch unsafe finish(over: record, in: frame) {
-        case nil: unsafe EffectDraw(surface == nil ? LayerFunction.styles : .body, record, payload: lowered.rows, colors: lowered.colors, images: images, reach: reach, spread: spread)
-        case let finish?: unsafe EffectDraw(LayerFunction.finish, finish, members: driven, payload: lowered.rows, colors: lowered.colors, images: images, reach: reach, spread: spread)
+        let picture = unsafe (lowered.edge.image ?? heights).map(FieldPicture.image)
+        let refusal: InlinePass.Requirement? = unsafe lowered.edge.image != nil && heights != nil && lowered.edge.image != heights ? .distinctImages : nil
+        let driven = flakes?.scatter.members(at: \effect_layer_finish.flakes) ?? []
+        return switch unsafe (finish(over: record, in: frame), surface) {
+        case (let finish?, _):
+            unsafe EffectDraw(finish, members: driven, payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
+        case (nil, nil): unsafe EffectDraw(effect_layer_styles(body: record), payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
+        case (nil, .some): unsafe EffectDraw(record, payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
         }
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.given()
-        switch flakes?.scatter.members(at: \effect_layer_finish.flakes, in: frame).first {
+        switch flakes?.scatter.members(at: \effect_layer_finish.flakes).first {
         case .some: try draw(in: frame).encode(source: source, destination: textures.destination, in: frame, into: &graph, image: textures.image)
         case nil: try graph.encode(plan(from: source, beside: textures.picture, into: textures.destination, in: frame))
         }

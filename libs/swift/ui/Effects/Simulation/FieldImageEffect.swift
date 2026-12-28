@@ -36,7 +36,7 @@ public enum FieldImageEffect: ComputeEffect {
         try graph.encode(Self.edge(of: mask, above: threshold).plan(of: mask, field: output))
     }
 
-    fileprivate static func edge(of mask: any MTLTexture, above threshold: Float) -> imaging_distance_transform { .edge(of: mask.pixelFormat.defaultCoverageChannel.rawValue, above: threshold) }
+    fileprivate static func edge(of mask: any MTLTexture, above threshold: Float) -> imaging_distance_transform { .edge(of: mask.pixelFormat.hasAlpha ? 3 : 0, above: threshold) }
 }
 
 @MemberwiseInit(.public) public struct AlphaOutline: ComputeEffect, Equatable {
@@ -46,19 +46,19 @@ public enum FieldImageEffect: ComputeEffect {
         case outside = 1
     }
 
-    private struct Frame: DrawnEffect {
+    private struct Drawn: DrawnEffect {
         let outline: AlphaOutline
-        let distance: Image
+        let distance: FieldPicture
         let range: Float
 
         var drivers: EffectDriver { outline.drivers }
         var authoredColors: Set<Color> { outline.authoredColors }
 
         func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = outline.record(at: frame.context.time, range: range)
-            let reach = min(CGFloat(record.reach), CGFloat(range)) + frame.context.pixelLength
+            let record = effect_alpha_outline(width: Float(outline.width.value), reach: Float(outline.maxDistance), alignment: outline.position.rawValue, range: range, margin: frame.margin)
+            let reach = Float(range > 0 ? min(outline.maxDistance, CGFloat(range)) : outline.maxDistance) + Float(frame.context.pixelLength)
             return EffectDraw(
-                ProceduralFunction.alphaOutline, record, colors: [frame.context.resolveColor(outline.color, fallback: \.accent)], images: [distance], reach: CGSize(width: reach, height: reach))
+                record, members: outline.width.members(at: \.width, reach: .element), colors: [frame.context.resolveColor(outline.color, fallback: \.accent)], picture: distance, reach: .square(reach))
         }
     }
 
@@ -68,47 +68,18 @@ public enum FieldImageEffect: ComputeEffect {
     public var alphaThreshold: Float = 0.5
     public var color: Color? = nil
 
-    public var drivers: EffectDriver { width.follows?.drivers ?? [] }
-    public var authoredColors: Set<Color> { Set([color].compactMap(\.self)) }
+    public var drivers: EffectDriver { width.drivers }
+    public var authoredColors: Set<Color> { .stated(color) }
+    public var appliesLimit: Bool { true }
 
-    public func frame(distance: Image, range: CGFloat) throws(RenderingError) -> some DrawnEffect {
-        try validate()
-        try RenderingError.require(Float(range).isFinite && Float(range) > 0, .parameters)
-        try RenderingError.require(width.follows?.readsPicture != true, .parameters)
-        return Frame(outline: self, distance: distance, range: Float(range))
-    }
+    public func frame(distance: Image, range: CGFloat) -> some DrawnEffect { Drawn(outline: self, distance: .image(distance), range: Float(range)) }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        try textures.destination.requireExtent(of: [source])
-        try RenderingError.require((width.follows?.readsPicture == true) == (textures.picture != nil), .requiredInput)
-        try validate()
-        let input = frame.context.destination.stored(in: source.pixelFormat).displayEncoding
-        let destinationSpace = frame.context.destination.stored(in: textures.destination.pixelFormat).linear
-        let ink = EffectContext.convertLinearDisplayP3(frame.context.resolveColor(color, fallback: \.accent), to: destinationSpace)
-        let premultiplied = SIMD4(ink.x * ink.w, ink.y * ink.w, ink.z * ink.w, ink.w)
-        let outline = record(at: frame.context.time, range: 0)
-        let placed = shader_effect_frame(frame.context, in: textures.destination.pixelFormat, size: MemoryLayout<shader_alpha_outline>.size)
-        try RenderingError.require(placed.pixel > 0 && placed.pixel.isFinite, .parameters)
-        let reach = min(outline.reach, 0.5 * (1 + abs(outline.alignment)) * outline.width.value)
-        let active = reach > 0 && ink.w > 0
-        let sites: (any MTLTexture)? =
-            active
-            ? try textures.session.resources(of: Self.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
-                try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Unorm, label: "Effects.AlphaOutline.Sites")
-            } : nil
-        let nearest = sites.map { sites in [Pass.plan(FieldImageEffect.edge(of: source, above: alphaThreshold).plan(of: source, sites: sites))] } ?? []
-        let paint = EffectLibrary.pass(
-            "alpha_outline_field", textures: [textures.destination, source, sites, textures.picture], buffers: [.value(placed), .value(outline), .value(premultiplied), .value(input)])
-        try EffectLibrary.encode(nearest + [paint], into: &graph, label: "Alpha Outline")
-    }
-
-    private func validate() throws(RenderingError) {
-        try RenderingError.require(
-            Float(width.value).isFinite && width.value >= 0 && width.least.isFinite && Float(maxDistance).isFinite && maxDistance >= 0 && (0...1).contains(alphaThreshold), .parameters)
-    }
-
-    private func record(at time: Double, range: Float) -> shader_alpha_outline {
-        shader_alpha_outline(width: width.record(at: time), reach: Float(maxDistance), alignment: position.rawValue, range: range)
+        let field = try graph.effectTexture(like: source, format: .rgba16Float, label: "Effects.AlphaOutline")
+        var edge = FieldImageEffect.edge(of: source, above: alphaThreshold)
+        edge.texel_size = .init(x: Float(frame.context.pixelLength), y: Float(frame.context.pixelLength))
+        try graph.encode(edge.plan(of: source, field: field))
+        try Drawn(outline: self, distance: .texture(field), range: 0).encode(textures, in: frame, into: &graph)
     }
 }

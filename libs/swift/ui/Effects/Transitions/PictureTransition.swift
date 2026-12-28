@@ -148,15 +148,6 @@ extension PictureTransition: Equatable {
     }
 }
 
-extension Field {
-    fileprivate var isMoving: Bool {
-        switch Result(catching: { () throws(FieldRefusal) in try AuthoredRecord(UInt32.zero, [.field(self, at: \.self)]).lowered().isMoving }) {
-        case .success(let isMoving): isMoving
-        case .failure: false
-        }
-    }
-}
-
 extension TransitionGuide {
     internal var field: Field? {
         switch self {

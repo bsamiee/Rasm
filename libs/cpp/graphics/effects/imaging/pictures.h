@@ -18,6 +18,7 @@
 #include "graphics/imaging/painting/hatching.h"
 #include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/imaging/video/glitch.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
 #endif
@@ -30,7 +31,16 @@ enum { effect_grade_most_answers = 16 };
 
 typedef struct effect_image {
     shading_color_encoding encoding MEANING("Form of the colors of the picture, premultiplied");
+    packed_float4 margin MEANING("Points the picture runs on past the layer: left, top, right and bottom");
 } effect_image;
+
+typedef struct SUBJECT(form) effect_alpha_outline {
+    float width PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Width of the line. A field it follows is read at the edge the line marks") USUAL(0.5F, 8.0F);
+    float reach PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Farthest the line runs from the edge") USUAL(1.0F, 16.0F);
+    float alignment PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Side of the edge the line lies on: -1 inside, 0 across it, 1 outside");
+    float range PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance an opaque and an empty point of the picture of distances stand for, 0 where its red holds the distance itself");
+    packed_float4 margin MEANING("Points that picture runs on past the layer: left, top, right and bottom");
+} effect_alpha_outline;
 
 typedef struct SUBJECT(tone) effect_grade {
     uint32_t count PARAMETER(parameter_unit_one,
@@ -43,7 +53,8 @@ typedef struct effect_display {
     Display_view view MEANING("How the display is looked at. Its imaging_display follows the record");
 } effect_display;
 
-static_assert(sizeof(effect_image) == 4U && alignof(effect_image) == 2U);
+static_assert(sizeof(effect_image) == 20U && alignof(effect_image) == 4U);
+static_assert(sizeof(effect_alpha_outline) == 32U && alignof(effect_alpha_outline) == 4U);
 static_assert(sizeof(effect_grade) == 4U && alignof(effect_grade) == 4U);
 static_assert(sizeof(effect_display) == 88U && alignof(effect_display) == 4U);
 
@@ -83,10 +94,36 @@ struct Mosaic_cell {
 // --- [PICTURES]
 
 static inline auto drawn(const effect_image record, const Site at) -> float4 {
-    const float2 cells = metal::rint(at.bounds.zw / at.pixel);
-    const bool matched = metal::all(at.image.size() == cells) && at.contains(at.position);
-    const float4 color = matched ? at.image.read(uint2(at.texel())) : at.image.sample(at.uv());
+    const float4 margin(record.margin);
+    const float2 whole = at.extent() + margin.xy + margin.zw;
+    const float2 place = at.position - at.bounds.xy + margin.xy;
+    const bool matched = metal::all(at.image.size() == metal::rint(whole / at.pixel)) && metal::all(place >= 0.0F && place < whole);
+    const float4 color = matched ? at.image.read(uint2(place / at.pixel)) : at.image.sample(place / whole);
     return at.image.held() ? convert_display_encoding(color, record.encoding, at.encoding) : at.color;
+}
+
+template <typename Layer, typename Element>
+[[gnu::always_inline]] static inline auto drawn(const thread effect_alpha_outline& record, const Layer_site<Layer> at, const Effect_elements<Element> elements) -> float4 {
+    const Site site = at;
+    const float4 margin(record.margin);
+    const auto distance = [&](const float2 place) {
+        const float4 stored = site.image.sample((place - site.bounds.xy + margin.xy) / (site.extent() + margin.xy + margin.zw));
+        return record.range > 0.0F ? (2.0F * stored.a - 1.0F) * record.range : stored.r;
+    };
+    const float d = distance(site.position);
+    const auto edge = [&] {
+        const float2 rise = central_difference(distance, site.position, site.pixel) / (2.0F * site.pixel);
+        const float2 shift = d * rise / metal::max(metal::length_squared(rise), 1e-4F);
+        return site.position - metal::clamp(shift, -metal::abs(d), metal::abs(d));
+    };
+    const auto covered = [&] {
+        const float radius = 0.5F * metal::max(elements(edge()).width, 0.0F);
+        const float inner = metal::min(record.reach, radius * (1.0F - record.alignment));
+        const float outer = metal::min(record.reach, radius * (1.0F + record.alignment));
+        return outline_coverage(d - 0.5F * (outer - inner), inner + outer, site.pixel);
+    };
+    const float amount = metal::abs(d) < record.reach + site.pixel ? covered() : 0.0F;
+    return amount > 0.0F ? site.shown(source_over(site.linear(site.color), amount * site.linear(site.colors[0]))) : site.color;
 }
 
 // --- [COLOR]

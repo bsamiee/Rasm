@@ -45,7 +45,7 @@ internal import Synchronization
         let placed = placed(in: grout, over: frame)
         let isGrid = placed.arrangement == .lattice && laid.isEmpty && placed.cuts.scatter == 0 && placed.cuts.wander == 0
         return EffectDraw(
-            PictureFunction.mosaic, placed, colors: [grout], reach: frame.reach(of: placed.size, proportion: placed.proportion), inlineFailure: isGrid ? nil : .textureInputs)
+            placed, colors: [grout], reach: frame.reach(of: placed.size, proportion: placed.proportion), refusal: isGrid ? nil : .textureInputs)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -121,8 +121,8 @@ internal import Synchronization
         let placed = placed(in: inks, setting: sheet, over: frame)
         let isRanked = placed.shaping == 0 && placed.evenness == 1 && placed.jitter == 0 && placed.coloring != .glyph_coloring_code_per_cell
         return EffectDraw(
-            PictureFunction.glyphs, placed, colors: inks, images: [sheet.drawn.map { drawn in Image(decorative: drawn.image, scale: 1) }],
-            reach: frame.reach(of: placed.size, proportion: placed.aspect, turned: placed.follow > 0), inlineFailure: isRanked ? nil : .textureInputs)
+            placed, colors: inks, picture: sheet.drawn.map { drawn in .image(drawn.image) },
+            reach: frame.reach(of: placed.size, proportion: placed.aspect, turned: placed.follow > 0), refusal: isRanked ? nil : .textureInputs)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {

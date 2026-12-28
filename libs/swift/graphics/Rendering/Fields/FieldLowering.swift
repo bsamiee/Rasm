@@ -60,12 +60,12 @@ package struct FieldMeasurement: Equatable, Sendable {
     package var time: Double = 0
     package var shutter: Double = 0
     package var measurements: [FieldMeasurement] = []
-    package var prepared: [Field: FieldPicture] = [:]
+    package var prepared: [Field: Field] = [:]
     package var content: FieldPicture? = nil
 
     fileprivate func shown(_ record: AuthoredRecord) -> AuthoredRecord { content.map(record.showing) ?? record }
 
-    fileprivate func record(of field: Field) -> AuthoredRecord { shown(prepared[field].map { picture in Field.picture(picture).record } ?? field.record) }
+    fileprivate func record(of field: Field) -> AuthoredRecord { shown((prepared[field] ?? field).record(over: extent)) }
 
     fileprivate func order(of roots: [Field]) -> OrderedSet<Field> {
         func visit(_ field: Field, _ order: inout OrderedSet<Field>) {
@@ -132,7 +132,7 @@ package struct LoweredRecord: Equatable, Sendable {
 extension Field {
     package var readsContent: Bool { FieldConditions().order(of: [self]).contains { field in field.record.pictures.contains { picture in picture.source == .content } } }
 
-    package var isMoving: Bool {
+    internal var isEverMoving: Bool {
         let root = AuthoredRecord(UInt32.zero, [.field(self, at: \.self)])
         return switch Result(catching: { () throws(FieldRefusal) in try root.lowered() }) {
         case .success(let lowered): lowered.isMoving
