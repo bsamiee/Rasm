@@ -2,6 +2,8 @@ using System.ComponentModel;
 using System.Numerics;
 using Metal;
 using Rasm.ClangSharp;
+using Rasm.Geometry.Curves;
+using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Relief;
 using Rasm.Materials.Layouts;
@@ -39,24 +41,97 @@ public closed record GivenRelief {
     }
 }
 
-[Description("Picture of units the caller drew, as slabs, cobbles or letters, covered inside each")]
-public sealed record GivenOutline(IMTLTexture Mask) {
-    public uint Channel { get; init; }
+[Description("Unit the caller drew, as a slab, a cobble or a letter")]
+public sealed record DrawnUnit(
+    [property: Description("Outline on the face with the holes in it, in meters of the material with y up. It may touch another unit and never overlap it")] VectorPath Outline) {
+    [Description("Number everything the unit draws starts from. Omit for its place among the units, counted from 1")]
+    public Option<uint> Element { get; init; }
 
-    [Description("Coverage at the edge of a unit")]
-    public float Level { get; init; } = 0.5f;
+    public Option<LayoutPlace> Place { get; init; }
+    public Option<LayoutEntry> Kind { get; init; }
+    public Option<LayoutEntry> Lot { get; init; }
 
-    [Description("Joins texels that touch at a corner alone")]
-    public bool Diagonal { get; init; }
+    [Description("Distance its face stands out from the wall, below 0 where it is set back")]
+    public UnitsNet.Length Projection { get; init; } = UnitsNet.Length.Zero;
 
-    [Description("Most units. Omit for one in every 16 texels")]
-    public Option<uint> Capacity { get; init; }
+    [Description("Distance it reaches in from its face, where it was split behind it. Omit for the depth of the whole unit")]
+    public Option<UnitsNet.Length> Depth { get; init; }
+
+    [Description("Middle, direction and sides in meters of the whole unit it was cut from. Omit to take them from the area of the outline")]
+    public Option<(Complex Middle, Complex Along, (double Length, double Height, double Depth) Size)> Whole { get; init; }
+
+    [Description("The unit a wall was found to hold, to be formed as it is or after an edit of its outline")]
+    public static DrawnUnit Of(MaterialPiece piece) => new(VectorPath.Of(piece.Outline)) {
+        Element = piece.Element, Place = piece.Place, Kind = piece.Kind, Lot = piece.Lot,
+        Projection = UnitsNet.Length.FromMeters(piece.Projection), Depth = UnitsNet.Length.FromMeters(piece.Depth), Whole = (piece.Middle, piece.Along, piece.Size),
+    };
+
+    internal material_set_unit Parameters(int index) {
+        (Complex middle, Complex along, (double Length, double Height, double Depth) size) = Whole.IfNone((Complex.Zero, Complex.Zero, (0d, 0d, 0d)));
+        LayoutPlace place = Place.IfNone(default(LayoutPlace));
+        material_set_unit unit = new() {
+            middle = new((float)middle.Real, (float)middle.Imaginary), along = new((float)along.Real, (float)along.Imaginary), size = new((float)size.Length, (float)size.Height),
+            depth = (float)size.Depth, piece_depth = (float)Depth.Map(static depth => depth.Meters).IfNone(size.Depth), projection = (float)Projection.Meters, element = Element.IfNone((uint)index + 1u),
+            kind = Kind.Map(static kind => kind.Number).IfNone(0u), lot = Lot.Map(static lot => lot.Number).IfNone(0u),
+        };
+        (unit.address[0], unit.address[1], unit.address[2]) = (place.Along, place.Course, place.Leaf);
+        return unit;
+    }
+}
+
+[Description("Units the caller drew, which every stage takes as units of its own")]
+public closed record GivenOutline {
+    [Description("Picture of the units, covered inside each")]
+    public sealed record Mask(IMTLTexture Texture) : GivenOutline {
+        public uint Channel { get; init; }
+
+        [Description("Coverage at the edge of a unit")]
+        public float Level { get; init; } = 0.5f;
+
+        [Description("Joins texels that touch at a corner alone")]
+        public bool Diagonal { get; init; }
+
+        [Description("Most units. Omit for one in every 16 texels")]
+        public Option<uint> Capacity { get; init; }
+    }
+
+    [Description("Outlines of the units, whose edges stay exact at any size")]
+    public sealed record Drawing(params Seq<DrawnUnit> Units) : GivenOutline {
+        public VectorFillRule Rule { get; init; }
+
+        [Description("Most an edge may leave its curve by. Omit for the finest a drawing holds")]
+        public Option<UnitsNet.Length> Flatness { get; init; }
+
+        internal unsafe material_drawing* Parameters(PinnedMemory pins) {
+            VectorOutlines outlines = new();
+            ignore(Units.Iter(unit => ignore(outlines.Add(unit.Outline))));
+            return pins.Of<material_drawing>(new[] {
+                new material_drawing {
+                    paths = pins.Of<vector_paths>(new[] {
+                        new vector_paths {
+                            paths = pins.Of<vector_path>(outlines.Paths.ToArray()), path_count = (nuint)outlines.Paths.Count,
+                            verbs = pins.Of<vector_verb>(outlines.Verbs.ToArray()), verb_count = (nuint)outlines.Verbs.Count,
+                            points = pins.Of<Vector2>(outlines.Points.ToArray()), point_count = (nuint)outlines.Points.Count,
+                            weights = pins.Of<float>(outlines.Weights.ToArray()), weight_count = (nuint)outlines.Weights.Count,
+                        },
+                    }),
+                    units = pins.Of<material_set_unit>(Units.Map(static (unit, index) => unit.Parameters(index)).ToArray()),
+                    rule = Rule.Code, flatness = (float)Flatness.IfNone(UnitsNet.Length.Zero).Meters,
+                },
+            });
+        }
+    }
 
     [Description("Where in the raw block each unit is cut from, and how it is laid")]
     public Region_stock Stock { get; init; }
 
-    internal unsafe material_outline Parameters
-        => new() { mask = (void*)(nint)Mask.Handle, channel = Channel, level = Level, diagonal = Diagonal ? 1u : 0u, capacity = Capacity.IfNone(0u), stock = Stock };
+    internal unsafe material_outline Parameters(PinnedMemory pins)
+        => this switch {
+            Mask mask => new() {
+                mask = (void*)(nint)mask.Texture.Handle, channel = mask.Channel, level = mask.Level, diagonal = mask.Diagonal ? 1u : 0u, capacity = mask.Capacity.IfNone(0u), stock = Stock,
+            },
+            Drawing drawing => new() { drawing = drawing.Parameters(pins), stock = Stock },
+        };
 }
 
 [Description("What stands around a surface before it forms: maps measured on the object, and how the rest is measured. Every map spans the domain, at a size of its own")]
@@ -129,7 +204,7 @@ public sealed record MaterialSurroundings {
                 weathering = Pinned(Erosion),
                 wash = Pinned(Wash),
                 grouping = Pinned(Grouping),
-                outline = Pinned(Outline.Map(static held => held.Parameters)),
+                outline = Pinned(Outline.Map(held => held.Parameters(pins))),
                 finest = (float)Finest.IfNone(UnitsNet.Length.Zero).Meters,
             },
         };
