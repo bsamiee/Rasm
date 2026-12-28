@@ -56,13 +56,10 @@ public sealed partial class MaterialSeed : DomainType<MaterialSeed, uint> {
         => target.Reached(doc).Bind(reached => Record.Edit(doc, reached.Map(static row => row.Placed).Strict(), held => Fin.Succ(change(held.Value)), modes));
 }
 
-[Description("What lies at a place of a wall: the draw of the unit at Drawn, made for Seed. The draw decides the lot where none is named")]
-public sealed record KeptUnit(LayoutPlace Place, LayoutPlace Drawn, MaterialSeed Seed, Option<LayoutEntry> Lot);
-
 [Description("Units a person kept or swapped on one object, beside the number that decides the rest")]
-public sealed record KeptUnits(MaterialSeed Seed, Seq<KeptUnit> Rows) {
+public sealed record KeptUnits(MaterialSeed Seed, Seq<LayoutChoice> Rows) {
     [Description("Where an object keeps its units, for pieces a caller already holds")]
-    public static PlacedRecord<Seq<KeptUnit>> Record { get; } = PlacedRecord.Of(DictionaryCodec.Json<Seq<KeptUnit>>(nameof(KeptUnits), 1), static _ => Seq<KeptUnit>());
+    public static PlacedRecord<Seq<LayoutChoice>> Record { get; } = PlacedRecord.Of(DictionaryCodec.Json<Seq<LayoutChoice>>(nameof(KeptUnits), 1), static _ => Seq<LayoutChoice>());
 
     // --- [CHOICES]
 
@@ -71,26 +68,23 @@ public sealed record KeptUnits(MaterialSeed Seed, Seq<KeptUnit> Rows) {
 
     [Description("Gives each of two places what the other shows. The same call again gives the wall back")]
     public KeptUnits Swap(MaterialPiece first, MaterialPiece second) {
-        (KeptUnit here, KeptUnit there) = (At(first), At(second));
+        (LayoutChoice here, LayoutChoice there) = (At(first), At(second));
         return With(there with { Place = first.Place }).With(here with { Place = second.Place });
     }
 
     [Description("Lets the number of the object decide again at these places")]
     public KeptUnits Release(params Seq<LayoutPlace> places) => this with { Rows = Rows.Filter(row => !places.Exists(place => place == row.Place)).Strict() };
 
-    private KeptUnit At(MaterialPiece unit) => Rows.Find(row => row.Place == unit.Place).IfNone(() => new KeptUnit(unit.Place, unit.Place, Seed, unit.Lot));
+    private LayoutChoice At(MaterialPiece unit)
+        => Rows.Find(row => row.Place == unit.Place).IfNone(() => new LayoutChoice(unit.Place) { Drawn = Some(new LayoutDraw(unit.Place, unit.Middle, Seed.To())), Lot = unit.Lot });
 
-    private KeptUnits With(KeptUnit unit)
+    private KeptUnits With(LayoutChoice unit)
         => this with { Rows = (Rows.Exists(row => row.Place == unit.Place) ? Rows.Map(row => row.Place == unit.Place ? unit : row) : Rows.Add(unit)).Strict() };
 
     // --- [FORMING]
 
     [Description("The wall with the number and the units of the object, as the layout of a design takes them")]
-    public LayoutWall On(LayoutWall wall)
-        => wall with {
-            Object = Seed.To(),
-            Choices = Rows.Map(static row => new LayoutChoice(row.Place) { Taken = Some(row.Drawn), Object = row.Seed.To(), Lot = row.Lot }).Strict(),
-        };
+    public LayoutWall On(LayoutWall wall) => wall with { Object = Seed.To(), Choices = Rows };
 
     // --- [DOCUMENTS]
 
@@ -105,7 +99,7 @@ public sealed record KeptUnits(MaterialSeed Seed, Seq<KeptUnit> Rows) {
         => from held in Read(doc, target)
            let units = held.DistinctBy(static row => row.Placed.Path).ToFrozenDictionary(static row => row.Placed.Path, static row => row.Units)
            from edited in Record.Edit(doc, held.Map(static row => row.Placed).Strict(), row => change(units[row.Placed.Path]).Rows switch {
-               [] => Option<Seq<KeptUnit>>.None,
+               [] => Option<Seq<LayoutChoice>>.None,
                var rows => Some(rows),
            }, modes)
            select edited.Map(row => (row.Placed, Units: units[row.Placed.Path] with { Rows = row.Value })).Strict();

@@ -57,6 +57,29 @@ public sealed class MaterialOrderTests : IDisposable {
     }
 
     [Fact]
+    public async Task UnitsTakenFromOtherPlacesOfAnotherWallBringTheirLotsAlong() {
+        MaterialDesign stacked = Stacked();
+        MaterialDesign design = stacked.Edit(
+            stacked.Rows("wall", static (ref material_fired_clay stage) => ref stage.units.lots).Set(("red", new material_lot { share = 1f, gathered = 1f }), ("pale", new material_lot { share = 1f, gathered = 1f })),
+            MaterialEdit.Set("wall.units.gathering.pack", 0.42, 0.18)).ThrowIfFail();
+        LayoutWall first = new() { High = new Vector3(0.83f, 0.71f, 0.1f), Object = 1u };
+        LayoutWall second = first with { Object = 2u };
+
+        MaterialPieces given = await Listed(first);
+        MaterialPieces own = await Listed(second);
+        MaterialPieces taken = await Listed(second with {
+            Choices = given.Pieces.Zip(given.Pieces.Rev()).Map(static row => new LayoutChoice(row.First.Place) { Drawn = Some(new LayoutDraw(row.Second.Place, row.Second.Middle, 1u)) }).Strict(),
+        });
+
+        Assert.NotEqual(Lots(given), Lots(own));
+        Assert.Equal(Lots(given).Rev(), Lots(taken));
+
+        Task<MaterialPieces> Listed(LayoutWall wall) => MaterialPieces.Of(design, new LayoutRequest { Instance = MaterialInstance.Of(wall) }).RunAsync(TestContext.Current.CancellationToken).AsTask();
+
+        static Seq<Option<string>> Lots(MaterialPieces pieces) => pieces.Pieces.Map(static piece => piece.Lot.Bind(static lot => lot.Name)).Strict();
+    }
+
+    [Fact]
     public async Task ADesignOnNoWallListsOneRepeatOfItsBond() {
         MaterialPieces listed = await MaterialPieces.Of(Stacked(), new LayoutRequest()).RunAsync(TestContext.Current.CancellationToken);
 
