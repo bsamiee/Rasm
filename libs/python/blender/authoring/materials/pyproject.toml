@@ -23,7 +23,7 @@ dependencies = [
     "rasm-blender-nodes",
     "rasm-rasters",
     "rasm-records",
-    "rasm-textures[bake,materialx]",
+    "rasm-textures[metal]",
     "scipy",
 ]
 

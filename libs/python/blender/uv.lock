@@ -1644,7 +1644,7 @@ dependencies = [
     { name = "rasm-blender-nodes" },
     { name = "rasm-rasters" },
     { name = "rasm-records" },
-    { name = "rasm-textures", extra = ["bake", "materialx"] },
+    { name = "rasm-textures", extra = ["metal"] },
     { name = "scipy" },
 ]
 
