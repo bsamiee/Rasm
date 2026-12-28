@@ -328,6 +328,8 @@ struct Surface_state {
     float4 spread MEANING("Variance over the texel of oxide, deposit, wear and heat, where a mixture averaged them") = 0.0F;
     float gap_depth MEANING("Meters the joint lies below the faces, above 0 where it waits to be cut and below 0 once it was");
     Filtered cells MEANING("Share of the body hollow in cells too fine for a filler, a scratch or the eye, which pores counts too"){};
+    float pore_light MEANING("Share of the depth of its open pores that light fills from inside the body, where it wanders farther than their walls stand apart. It shows in no stage, only in the "
+                             "relief a texel gives") = 0.0F;
     float moisture_ior MEANING("Refractive index of that liquid") = 1.333F;
     shading::Soaked_face soaked MEANING("What the face shows once that liquid fills its pores"){};
     float local_visibility = 1.0F;
@@ -459,13 +461,20 @@ struct Surface_state {
         const Dual<2> left = mix(pores, open, share);
         const float kept = safe_div(metal::min(left.value, pores.value), pores.value, 1.0F);
         const bool covered = dominated_by(other, share.value);
-        return with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::rind, &Surface_state::color_ior, &Surface_state::pores, &Surface_state::cells, &Surface_state::soaked>(
-            phase_mixed(surface, other, share.value),
+        return with<&Surface_state::surface,
+            &Surface_state::constituent,
+            &Surface_state::rind,
+            &Surface_state::color_ior,
+            &Surface_state::pores,
+            &Surface_state::cells,
+            &Surface_state::pore_light,
+            &Surface_state::soaked>(phase_mixed(surface, other, share.value),
             covered ? kind : constituent,
             covered ? Surface_rind{} : rind,
             color_ior_beside(index, open.value, share.value),
             left,
             cells.field() * kept,
+            pore_light * (1.0F - share.value),
             soaked_beside(other, {}, share.value));
     }
 
@@ -604,12 +613,26 @@ static inline auto number_of(const float held) -> float {
 
 [[gnu::always_inline]] static inline auto texel_of(const Surface_state held, const float coverage) -> material_texel {
     const auto& around = held.surroundings;
-    const auto coat = metric_relief(held.site, held.coat);
+    const Dual<2> lit = held.opened() * held.pore_depth * held.pore_light;
+    const auto shown = [&](const Dual<2> relief, const float faced) -> Dual<2> {
+        const float raised = 1.0F - held.surface.coat.a;
+        const float taken = metal::min(faced * safe_div(2.0F - held.pore_light, held.pore_light), safe_div(relief.slope_variance(), lit.slope_variance()));
+        return {
+            relief.value + lit.value * raised,
+            relief.slope + lit.slope * faced,
+            relief.curvature + lit.curvature * faced,
+            metal::fdim(relief.variance, lit.variance * taken),
+            relief.slope_covariance - lit.slope_covariance * taken
+        };
+    };
+    const Dual<2> body = shown(held.height, 1.0F);
+    const Dual<2> outermost = shown(held.coat, 1.0F - held.surface.coat.a);
+    const auto coat = metric_relief(held.site, outermost);
     const auto directional = [](const metal::float2x2 covariance) { return float2(covariance[0].x - covariance[1].y, covariance[0].y + covariance[1].x); };
     const auto surface = held.pores.value * held.moisture.value > 0.0F
                              ? shading::wetted(held.surface, held.pores.value, held.moisture.value, held.moisture_ior, held.soaked, metal::saturate(safe_div(held.cells.value, held.pores.value)))
                              : held.surface;
-    const auto base = around.loose.value > 0.0F && surface.coat.a <= 0.0F ? coat : metric_relief(held.site, held.height);
+    const auto base = around.loose.value > 0.0F && surface.coat.a <= 0.0F ? coat : metric_relief(held.site, body);
     const bool visible = coverage * surface.opacity > 0.0F;
     const auto named = [&](const uint key) { return visible ? float(key) : 0.0F; };
     const auto halves = [&](const uint key) { return float2(named(key & 0xFFFFU), named(key >> 16U)); };
@@ -619,7 +642,8 @@ static inline auto number_of(const float held) -> float {
     const Surface_wall wall = held.pieces.wall();
     const bool walled = metal::isfinite(wall.distance.value);
     const float2 way = walled ? metric_relief(held.site, wall.distance.field()).slope * -wall.distance.value : float2(FLT_MAX);
-    return {.surface = surface, MATERIAL_PROPERTIES(HELD_TEXEL, AROUND_TEXEL, SEEN_TEXEL)};
+    const material_texel texel = {.surface = surface, MATERIAL_PROPERTIES(HELD_TEXEL, AROUND_TEXEL, SEEN_TEXEL)};
+    return with<&material_texel::height, &material_texel::coat_height>(texel, body.value, outermost.value);
 }
 
 #endif

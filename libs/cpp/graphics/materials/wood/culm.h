@@ -154,7 +154,7 @@ struct Culm_node {
     const Dual<2> depth = (radius - reach) / wall;
     const auto standing = [&](const float beyond) __attribute__((always_inline)) { return 1.0F - thinning * saturate(depth - beyond / wall); };
     const auto bundled = [&] { return strands.seen(frayed, normal.yz, fibers.length, branch(stalk, 4U), standing(0.0F), [&](const float beyond) { return standing(beyond).value; }); };
-    const Lumen_sample cut = strands.crowding * strands.diameter > 0.0F ? bundled().shaded(strands.diameter, light_spread * fibers.light_depth) : Lumen_sample{};
+    const Lumen_sample cut = strands.crowding * strands.diameter > 0.0F ? bundled() : Lumen_sample{};
     const float inside = float(depth.value > 0.0F && depth.value < 1.0F);
     const Dual<2> share = saturate(cut.share) * inside;
 
@@ -177,7 +177,8 @@ struct Culm_node {
     };
     const Dual<2> crack = jointed && splitting * split > 0.0F ? parted() : Dual<2>();
     const Dual<2> open = share * exposed;
-    const Lumen_sample pore = Lumen_sample{open, cut.depth * exposed / max(cut.share, 1.0F)}.crossed({crack, crack * metal::min(4.0F * split, wall)});
+    const Lumen_sample pore =
+        Lumen_sample{open, cut.depth * exposed / max(cut.share, 1.0F), inner_light(strands.diameter, light_spread * fibers.light_depth)}.crossed({crack, crack * metal::min(4.0F * split, wall)});
     const Dual<2> solid = saturate(mix(ground_density * (1.0F + bundle * fibers.contrast), Dual<2>(strand_density), max(share, covered)) * (1.0F / wall_density));
 
     // --- [COLOR]
