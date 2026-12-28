@@ -280,8 +280,8 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
         inner = [max(1, round(max(1, round(length / coarse / step)) * step if step is not None else length / coarse)) for length, step in zip(self.size[::-1], steps, strict=True)]
         measured = numpy.clip(4.0 * numpy.median(alike, axis=0), numpy.maximum(24, least / 6.0), numpy.maximum(24, least / 2.5)) if self.patch is None else numpy.asarray(self.patch[::-1]) / coarse
         height, width = numpy.minimum(numpy.maximum(3, numpy.rint(measured)), numpy.minimum(least, numpy.maximum(3, numpy.multiply(inner, 0.75)))).astype(int).tolist()
-        rows, columns = shape = tuple(extent if wraps else extent + math.ceil(1.6 * edge) for extent, wraps, edge in zip(inner, self.periodic, (height, width), strict=True))
-        period = (columns * coarse, rows * coarse)
+        rows, columns = (extent if wraps else extent + math.ceil(1.6 * edge) for extent, wraps, edge in zip(inner, self.periodic, (height, width), strict=True))
+        shape, period = (rows, columns), (columns * coarse, rows * coarse)
         if held is not None and not numpy.allclose(held[0].period, period):
             return Error(Fault.of(Reason.OUTSIDE, Synthesis, held[0].period, member=f"an earlier plan of the period {period}"))
         stopped = held is not None and held[0].pitch > pitch * (1.0 + 1e-6)
@@ -327,11 +327,11 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
             generator=rng(content_hash(Synthesis), self.seed),
         )
         for patch, placement in kept.items():
-            texels = (begun == patch).nonzero()
-            index = candidates.index(placement, *texels, period)
+            down, across = (begun == patch).nonzero()
+            index = candidates.index(placement, down, across, period)
             if not candidates.look(index)[1].all():
                 return Error(Fault.of(Reason.UNMET, Synthesis, placement, member="usable texels under a held patch"))
-            canvas.lay(texels, index, patch, placement.datum * unit)
+            canvas.lay((down, across), index, patch, placement.datum * unit)
         owners, work = canvas.owners, Patchwork(scans, placements, coarse, period)
 
         def plan() -> Outcome[PatchPlan]:
@@ -496,7 +496,9 @@ def _guided(
 ) -> Outcome[tuple[Plane, Plane, list[Plane]]]:
     """Lays a guide over the coarse target: what it asks, how much, and the same measures of each exemplar, each spread as far as a compared feature is."""
     grain = [_grain(plane, scan.usable, min(patch) / 6.0) for plane, scan in zip(values, scans, strict=True)]
-    told = [(numpy.zeros((*shape, 0)), numpy.zeros((*shape, 0)), [numpy.zeros((*scan.usable.shape, 0)) for scan in scans])]
+    told: list[tuple[NDArray[numpy.generic], NDArray[numpy.generic], Sequence[NDArray[numpy.generic]]]] = [
+        (numpy.zeros((*shape, 0)), numpy.zeros((*shape, 0)), [numpy.zeros((*scan.usable.shape, 0)) for scan in scans])
+    ]
 
     def ask(sought: Plane, shown: list[Plane], /) -> None:
         unit = numpy.maximum(numpy.concatenate([plane.reshape(-1, sought.shape[2]) for plane in shown]).std(axis=0), 1e-6)

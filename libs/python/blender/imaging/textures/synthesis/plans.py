@@ -39,7 +39,7 @@ class _Cells(msgspec.Struct, frozen=True, eq=False):
     extent: tuple[int, int]
     grid: tuple[int, int]
     keys: NDArray[numpy.int64]
-    area: NDArray[numpy.int64]
+    area: NDArray[numpy.float64]
     row: NDArray[numpy.intp]
     column: NDArray[numpy.intp]
 
@@ -262,7 +262,7 @@ class _Reading(msgspec.Struct, frozen=True, eq=False):
                         values[:, lane] = _shifted(values[:, lane], channels[name], _taken(self.shifts[source], *near))
             return values, usable
 
-        plane = numpy.concatenate([numpy.broadcast_to(numpy.float32(channel.unformed), (*shape, channel.lanes)) for channel in channels.values()], axis=2)
+        plane = numpy.concatenate([numpy.broadcast_to(numpy.asarray(channel.unformed, numpy.float32), (*shape, channel.lanes)) for channel in channels.values()], axis=2)
         texels = numpy.stack(laid.nonzero())
         plane[laid] = leveled(owners[inner][laid], texels, texels)[0]
         if margin:
@@ -316,7 +316,8 @@ def _held(sources: tuple[Exemplar, ...], name: str, /) -> bool:
 
 def _key(rows: NDArray[numpy.int64], columns: NDArray[numpy.int64], grid: tuple[int, int], extent: tuple[int, int], patches: NDArray[numpy.int32], /) -> NDArray[numpy.int64]:
     """Cell of a grid under places of an extent, with a patch, as one number."""
-    return ((rows % extent[0] * grid[0] // extent[0] * grid[1] + columns % extent[1] * grid[1] // extent[1]) << 32) + patches
+    cells = rows % extent[0] * grid[0] // extent[0] * grid[1] + columns % extent[1] * grid[1] // extent[1]
+    return numpy.asarray((cells << 32) + patches, numpy.int64)
 
 
 def _taken(shifts: Plane, parts: NDArray[numpy.intp], shares: Plane, /) -> Plane:
@@ -352,11 +353,11 @@ def _shifted(values: Plane, channel: Channel, shift: Plane, /) -> Plane:
         case Transform.GRADIENT:
             return values + shift[:, 1:]
         case Transform.DIRECTION_UP:
-            tipped = numpy.concatenate((values[:, :2] + values[:, 2:] * shift[:, 1:] * numpy.float32((-1.0, 1.0)), values[:, 2:]), axis=1)
+            tipped = numpy.concatenate((values[:, :2] + values[:, 2:] * shift[:, 1:] * numpy.asarray((-1.0, 1.0), numpy.float32), values[:, 2:]), axis=1)
             return tipped / numpy.maximum(numpy.linalg.norm(tipped, axis=1, keepdims=True), 1e-12)
         case _:
             tone = numpy.concatenate((values[:, :3] * numpy.exp(shift[:, :3]), values[:, 3:] + shift[:, 3:]), axis=1) if channel.color else values + shift
-            return tone.clip(channel.least, channel.most)
+            return numpy.clip(tone, channel.least, channel.most)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
