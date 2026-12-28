@@ -17,7 +17,7 @@ from rasm.compositing.effects.graphs import CameraFrame, GroupContext
 from rasm.compositing.stacks.graph import SourceNode, stack_group
 from rasm.compositing.stacks.layers import Adjustment, filled, LayerStack, NestedStack, NodeSource, OWNERSHIP, PictureFile, RenderPass, Source, StackLayer, StackPlace, structure, TITLE, values
 from rasm.compositing.stacks.recombination import LightGroups, Recombined
-from rasm.datablocks.ids.blocks import remove_ids
+from rasm.datablocks.ids.blocks import build_id, copy_id, remove_ids
 from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.operators import call_operator
@@ -34,7 +34,7 @@ from rasm.nodes.groups.definitions import group_input, NodeGroup
 from rasm.nodes.settings.contents import EditorSettings
 from rasm.nodes.trees.editing import group_tree, new_group, new_node, set_group_tree
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.records.faults import accumulated, combined, converted_value, Outcome, present, typed
+from rasm.records.faults import accumulated, combined, converted_value, Outcome, present
 from rasm.records.fields import Identifier
 from rasm.records.transactions import commit, remove_on_exit
 from rasm.render.compositor_effects import add_effect, COLOR_INPUT, Enabled, move_effect, remove_effect
@@ -539,7 +539,7 @@ def copy_group(source: bpy.types.NodeTree, target: bpy.types.NodeTree, old: Iden
     if held is None or new not in nodes:
         return Ok(False)
     before = group_tree(nodes[new]).to_optional()
-    copy = remove_on_exit(scope, bpy.data.node_groups.remove, typed(bpy.types.CompositorNodeTree, held, held.copy()))
+    copy = build_id(copy_id(held), Ok, scope)
     if before is not None:
         scope.callback(set_group_tree, nodes[new], before)
     return copy.bind(lambda made: set_group_tree(nodes[new], made)).map(lambda _: True)

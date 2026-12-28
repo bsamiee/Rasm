@@ -11,7 +11,6 @@ from typing import Self, TYPE_CHECKING
 import bpy
 from expression import Error, NOTHING, Ok, option, try_downcast
 from expression.collections import seq
-from expression.extra.result import catch
 import msgspec
 import OpenImageIO
 import PyOpenColorIO
@@ -23,6 +22,7 @@ from rasm.compositing.operations.coordinates import dimensions, FrameSpace
 from rasm.compositing.stacks.layers import StackLayer
 from rasm.compositing.stacks.store import PlacedStack
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
+from rasm.datablocks.ids.blocks import build_id, copy_id
 from rasm.datablocks.ids.ownership import Persistence
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.writes import write
@@ -128,7 +128,11 @@ class StagedScene:
         scope.enter_context(staged(*self.sources))
         scope.enter_context(private(*self.sources))
         seq.iter(locked)(self.sources)
-        return private_slot(scope, self.scene).bind(lambda _: accumulated(copied_group(scope, tree).map(lambda clone: (tree, clone)) for tree in nested(tree for _, tree in entries))).bind(applied)
+        return (
+            private_slot(scope, self.scene)
+            .bind(lambda _: accumulated(build_id(copy_id(tree), Ok, scope).map(lambda clone: (tree, clone)) for tree in nested(tree for _, tree in entries)))
+            .bind(applied)
+        )
 
     @staticmethod
     def output(name: str, raster: Expr, directory: Path, frame: CameraFrame, linear: PyOpenColorIO.ColorSpace, data: PyOpenColorIO.ColorSpace) -> tuple[Expr, ...]:
@@ -169,7 +173,7 @@ class StagedScene:
         """Returns what the last step of a path runs its group with, and the group. A scope gets a copy of each group on the way, free to change."""
 
         def reached(owner: Owner, tree: bpy.types.NodeTree) -> Outcome[tuple[Owner, bpy.types.NodeTree]]:
-            return Ok((owner, tree)) if scope is None else copied_group(scope, tree).bind(lambda copy: repointed(owner, copy).map(lambda _: (owner, copy)))
+            return Ok((owner, tree)) if scope is None else build_id(copy_id(tree), Ok, scope).bind(lambda copy: repointed(owner, copy).map(lambda _: (owner, copy)))
 
         def step(found: tuple[Owner, bpy.types.NodeTree], original: bpy.types.CompositorNodeGroup) -> Outcome[tuple[Owner, bpy.types.NodeTree]]:
             tree = found[1]
@@ -253,13 +257,6 @@ def relinked(tree: bpy.types.NodeTree, outlet: bpy.types.NodeSocket, link: bpy.t
         tree.links.remove(link)
 
     return new_link(tree, outlet, inlet, verify_limits=False).map(replace)
-
-
-def copied_group[T: bpy.types.NodeTree](scope: ExitStack, tree: T) -> Outcome[T]:
-    """Keeps a native node tree copy alive through the caller's scope."""
-    copy = tree.copy
-    failed = partial(Fault.of, Reason.FAILED, copy)
-    return remove_on_exit(scope, bpy.data.node_groups.remove, catch(copy, exception=RuntimeError)().map_error(failed).bind(lambda clone: option.of_optional(clone).to_result_with(failed)))
 
 
 # --- [TARGETS]
