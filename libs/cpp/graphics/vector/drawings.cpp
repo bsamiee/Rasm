@@ -251,12 +251,17 @@ auto checked(const vector_node& node, const Drawing_rows& rows) -> std::expected
 
 auto same_plate_geometry(const vector_paint& first, const vector_paint& next, const Drawing_rows& rows) -> bool {
     const auto alike = [](const auto& a, const auto& b) static { return std::ranges::equal(std::as_bytes(std::span{&a, 1UZ}), std::as_bytes(std::span{&b, 1UZ})); };
-    const auto aligned = [&](const auto& points, const auto... colors) {
-        const auto shape = [=](auto point) {
-            ((point.*colors = packed_float4{0.0F, 0.0F, 0.0F, (point.*colors).w}), ...);
-            return point;
-        };
-        return std::ranges::equal(run_of(points, first.first, first.count), run_of(points, next.first, next.count), alike, shape, shape);
+    const auto shape = [](auto point) static {
+        point.color = packed_float4{0.0F, 0.0F, 0.0F, point.color.w};
+        return point;
+    };
+    const auto site = [&](vector_color_site point) {
+        const bool line = std::islessgreater(point.start.x, point.end.x) || std::islessgreater(point.start.y, point.end.y);
+        point.end_color = packed_float4{0.0F, 0.0F, 0.0F, line ? point.end_color.w : 0.0F};
+        return point.spread > 0.0F ? shape(point) : vector_color_site{};
+    };
+    const auto aligned = [&](const auto& points, const auto geometry) {
+        return std::ranges::equal(run_of(points, first.first, first.count), run_of(points, next.first, next.count), alike, geometry, geometry);
     };
     const auto shared = [&](const auto... member) { return (... && alike(first.*member, next.*member)); };
     return first.kind == next.kind && alike(first.tint.w, next.tint.w)
@@ -269,8 +274,8 @@ auto same_plate_geometry(const vector_paint& first, const vector_paint& next, co
                &vector_paint::sweep,
                &vector_paint::focal_radius,
                &vector_paint::focal_point)
-           && (!vector_paint_has_ramp(first.kind) || aligned(rows.stops, &vector_stop::color)) && (first.kind != vector_paint_kind_mesh || aligned(rows.mesh_points, &vector_mesh_point::color))
-           && (first.kind != vector_paint_kind_freeform || aligned(rows.sites, &vector_color_site::color, &vector_color_site::end_color));
+           && (!vector_paint_has_ramp(first.kind) || aligned(rows.stops, shape)) && (first.kind != vector_paint_kind_mesh || aligned(rows.mesh_points, shape))
+           && (first.kind != vector_paint_kind_freeform || aligned(rows.sites, site));
 }
 
 auto checked(const Drawing_rows& rows) -> std::expected<void, scheduling_refusal> {
