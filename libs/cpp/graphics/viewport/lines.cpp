@@ -166,30 +166,27 @@ auto edged(const viewport_mesh& mesh, viewport_edge* edges, std::uint32_t* sides
         next[low] += 1U;
     });
     const auto around = [&](std::uint32_t low) { return std::span{uses}.subspan(starts[low], starts[low + 1UZ] - starts[low]); };
-    const auto each_edge = [&](auto visit) {
-        std::ranges::for_each(std::views::indices(mesh.vertex_count), [&](std::uint32_t low) {
-            std::ranges::for_each(around(low) | std::views::chunk_by([](const Edge_use& one, const Edge_use& other) static { return one.high == other.high; }), [&](auto same) { visit(low, same); });
-        });
-    };
     std::ranges::for_each(std::views::indices(mesh.vertex_count), [&](std::uint32_t low) { std::ranges::sort(around(low)); });
-    std::vector<std::uint8_t> smooth{};
-    each_edge([&](std::uint32_t, auto same) { smooth.push_back(std::uint8_t{is_smooth(same)}); });
-    const auto drawn = static_cast<std::uint32_t>(std::ranges::count(smooth, 0U));
-    std::array<std::uint32_t, 2> numbers{0U, drawn};
-    each_edge([&, kind = smooth.begin()](std::uint32_t low, auto same) mutable {
-        const auto edge = numbers[*kind]++;
+    const auto each_edge = [&] {
+        return uses | std::views::chunk_by([&](const Edge_use& one, const Edge_use& other) { return one.high == other.high && ends(one.place).first == ends(other.place).first; });
+    };
+    std::vector<std::uint32_t> drawn{0U};
+    std::ranges::for_each(each_edge(), [&](auto same) { drawn.push_back(drawn.back() + std::uint32_t{!is_smooth(same)}); });
+    std::ranges::for_each(std::views::zip(std::views::iota(0U), each_edge()), [&](const auto& row) {
+        const auto [at, same] = row;
+        const auto before = drawn[at];
+        const auto edge = drawn[at + 1UZ] > before ? before : drawn.back() + at - before;
         const auto lines = std::ranges::subrange{std::ranges::lower_bound(same, corners, {}, &Edge_use::place), same.end()};
         const auto faces = std::ranges::subrange{same.begin(), lines.begin()};
         const auto triangles = faces | std::views::transform([](const Edge_use& use) static { return use.place / 3U; });
         std::array<std::uint32_t, 2> beside{};
         beside.fill(triangles.empty() || std::ranges::any_of(triangles, spans) ? std::uint32_t{viewport_none} : triangles.front());
         std::ranges::copy(triangles | std::views::filter(spans) | std::views::take(2), beside.begin());
-        written[edge] = {.ends = {low, same.front().high}, .faces = {beside[0], beside[1]}};
+        written[edge] = {.ends = {ends(same.front().place).first, same.front().high}, .faces = {beside[0], beside[1]}};
         std::ranges::for_each(faces | std::views::take(sided.empty() ? 0 : std::ranges::distance(faces)), [&](const Edge_use& use) { sided[use.place] = edge; });
         std::ranges::fill(marked | std::views::drop(edge) | std::views::take(1), lines.empty() ? 0U : 1U);
-        ++kind;
     });
-    return {.written = numbers[1], .drawn = drawn};
+    return {.written = static_cast<std::uint32_t>(drawn.size() - 1UZ), .drawn = drawn.back()};
 }
 
 // --- [PASSES]
