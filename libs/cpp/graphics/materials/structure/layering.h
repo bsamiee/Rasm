@@ -1,13 +1,19 @@
 #pragma once
 
+#include "constituents.h"
+#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/composition.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "relief.h"
 #endif
@@ -60,6 +66,8 @@ typedef struct material_accretion {
         USUAL(0.0F, 0.08F);
     float leveling PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Growth that levels the hollows before the next floor begins, 0 for one floor alone") USUAL(0.02F, 0.6F);
 #ifdef __METAL_VERSION__
+    auto active() const -> bool { return metal::min(nuclei.x, nuclei.y) * relief > 0.0F; }
+
     auto grown(const struct Strata_point floor, const uint field) const -> struct Strata_point;
 #endif
 } material_accretion;
@@ -97,7 +105,7 @@ typedef struct material_layering {
 #ifdef __METAL_VERSION__
     auto bed(const struct Strata_point at, const struct Layer_grading graded) const -> struct Layer;
     auto graded_layer(const struct Strata_point at, const material_variation variation) const -> struct Layer;
-    auto laminated(const struct Strata_point at, const struct Layer bed, const struct Layer_grading graded) const -> struct Stratigraphy_sample;
+    auto laminated(const struct Strata_point at, const struct Layer bed, const struct Layer_grading graded, const bool renewed = false) const -> struct Stratigraphy_sample;
 #endif
 } material_layering;
 
@@ -107,6 +115,8 @@ typedef struct material_cloud {
     float contrast PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of the content between clouds");
     float persistence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength each halving of a cloud keeps, soft clouds at 0 and wisps toward 1");
 #ifdef __METAL_VERSION__
+    auto drift(const struct Strata_point at, const uint field) const -> Dual<2>;
+
     auto density(const struct Strata_point at, const uint field) const -> Dual<2>;
 #endif
 } material_cloud;
@@ -120,6 +130,67 @@ typedef struct material_dispersion {
     auto content(const material_layering& layers, const struct Strata_point at, const Dual<2> strain, const uint field) const -> Dual<2>;
 #endif
 } material_dispersion;
+
+// --- [LAYUP]
+
+typedef enum __attribute__((enum_extensibility(closed))) material_ply_body : uint32_t {
+    material_ply_body_sheet MEANING("Veneer or cloth, its grain or warp along the turn of the ply"),
+    material_ply_body_mat MEANING("Flakes, strands or chopped tow pressed flat over one another"),
+    material_ply_body_core MEANING("Honeycomb or another light body between the skins")
+} material_ply_body;
+
+typedef struct material_ply {
+    material_ply_body body MEANING("What it is made of");
+    uint32_t count PARAMETER(parameter_unit_one, 0, 1024, "Plies alike laid one under another, a single one below 2") USUAL(1, 24);
+    float thickness PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Thickness of one of them once pressed or cured, a flake's or a tow's in a mat") USUAL(0.0001F, 0.02F);
+    float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the first of them in the panel");
+    float crossing PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Further turn of each one against the one over it, a quarter turn in plywood");
+    float coarsening PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Doublings of the length and width of its flakes over those the panel states, finer below 0") USUAL(-1.0F, 1.0F);
+#ifdef __METAL_VERSION__
+    auto plies() const -> uint { return metal::max(count, 1U); }
+
+    auto depth() const -> float { return float(plies()) * thickness; }
+#endif
+} material_ply;
+
+ROWS(material_ply);
+
+typedef enum __attribute__((enum_extensibility(closed))) material_layup_symmetry : uint32_t {
+    material_layup_symmetry_none MEANING("Laid once through"),
+    material_layup_symmetry_even MEANING("Turned back at its middle, so its last ply lies there twice"),
+    material_layup_symmetry_odd MEANING("Turned back within its last ply, as skins about one core or veneers about the middle one")
+} material_layup_symmetry;
+
+typedef struct material_layup {
+    material_ply_rows plies MEANING("Plies from the face inward, each row a run of equal ones");
+    uint32_t repeats PARAMETER(parameter_unit_one, 0, 1024, "Times the order is laid before it turns back, once below 2") USUAL(1, 12);
+    material_layup_symmetry symmetry MEANING("Whether the other half mirrors this one, as in a panel that stays flat");
+    float waviness PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a ply's height from a flat one, fading out at both faces") USUAL(0.0F, 0.0005F);
+    float wave PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between two rises of a ply, 30 times their height or more") USUAL(0.005F, 0.5F);
+    material_constituent adhesive MEANING("Glue or resin between the plies, as a cut shows it");
+    float bond PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of it between two plies") USUAL(0.0F, 0.0002F);
+    float voids PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a bond left without it") USUAL(0.0F, 0.1F);
+    float void_size PARAMETER(parameter_unit_meter, 0.0F, 3.0F, "Distance between the places left without it") USUAL(0.005F, 0.1F);
+    float gap PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth such a place runs in from a cut edge") USUAL(0.0F, 0.002F);
+    uint32_t seed SEED("Draw of the layup");
+    uint32_t reserved;
+#ifdef __METAL_VERSION__
+    auto whole() const -> struct Ply_stack;
+    auto holds(const material_ply_body body) const -> bool;
+    auto laid(const uint index, const struct Ply_stack stack) const -> struct Laid_ply;
+
+    template <typename Form>
+    auto cut(const Surface_state held, const uint joint, const Form form) const -> Surface_state;
+
+private:
+    template <typename Beyond>
+    auto run(const Beyond beyond) const -> struct Ply_run;
+
+    auto met(const float below, const struct Ply_stack stack) const -> uint;
+#endif
+} material_layup;
+
+static_assert(sizeof(material_ply) == 24U && sizeof(material_layup) == 104U && alignof(material_layup) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -238,6 +309,8 @@ struct Layer {
     int nearest;
     int index;
     uint key;
+    uint beside;
+    Dual<3> inside;
 
     auto above() const -> Dual<3> { return nearest == index ? contact : -contact; }
 };
@@ -255,43 +328,30 @@ struct Stratigraphy_sample {
     Dual_vector<4, 3> unseen;
 };
 
-struct Ply_section {
-    uint index = 0U;
-    uint neighbor = 0U;
-    Dual<2> contact = INFINITY;
+struct Ply_run {
+    material_ply ply;
+    uint first;
+    float top;
+};
 
-    static auto at(const Dual<2> depth, const float face, const float ply, const uint count) -> Ply_section {
-        const uint inside = count > 2U ? count - 2U : 0U;
-        const float bottom = face + float(inside) * ply;
-        const uint index = depth.value < face ? 0U : depth.value >= bottom ? inside + 1U : 1U + uint((depth.value - face) / ply);
-        const Dual<2> upper = index > 0U ? depth - (face + float(index - 1U) * ply) : Dual<2>(INFINITY);
-        const Dual<2> lower = index <= inside ? face + float(index) * ply - depth : Dual<2>(INFINITY);
-        const bool above = upper.value < lower.value;
-        return count > 1U ? Ply_section{index, above ? index - 1U : index + 1U, above ? upper : lower} : Ply_section{};
-    }
+struct Ply_stack {
+    uint order;
+    float period;
+    uint laps;
+    uint count;
+    float depth;
+};
 
-    template <typename Ply, typename Binder>
-    auto joined(const float thickness, const Ply ply, const Binder binder) const -> Surface_state {
-        const Surface_state face = ply(index);
-        const Dual<2> reach = coverage(contact - 0.5F * thickness);
-        const auto bonded = [&] {
-            const Dual<2> beyond = coverage(contact + 0.5F * thickness);
-            const Dual<2> bond = reach - beyond;
-            const Surface_state other = beyond.value > 0.0F ? ply(neighbor) : face;
-            const Surface_state seam = bond.value > 0.0F ? binder(metal::min(index, neighbor)) : face;
-            const auto section = [&](const auto a, const auto b, const auto glue) { return a + (b - a) * beyond + (glue - a) * bond; };
-            const float2 sides = float2(1.0F - reach.value, beyond.value) * float2(face.surface.opacity, other.surface.opacity);
-            const auto& layer = sides.y > sides.x ? other : face;
-            const auto& seen = bond.value * seam.surface.opacity > metal::max(sides.x, sides.y) ? seam : layer;
-            const auto laminate = phase_mixed(face.surface, other.surface, safe_div(beyond.value, 1.0F - bond.value));
-            return seen.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::pores, &Surface_state::local_visibility>(
-                phase_mixed(laminate, seam.surface, bond.value),
-                section(face.height, other.height, seam.height),
-                section(face.coat, other.coat, seam.coat),
-                section(face.pores, other.pores, seam.pores),
-                section(face.local_visibility, other.local_visibility, seam.local_visibility).value);
-        };
-        return reach.value > 0.0F ? bonded() : face;
+struct Laid_ply {
+    material_ply ply;
+    uint index;
+    float top;
+    float turn;
+
+    auto seat(const Surface_location at, const float turned = 0.0F, const float above = 0.0F) const -> Surface_location {
+        const auto axis = rotation(turned - turn);
+        const auto into = [&](const float3 way) { return float3(axis * way.xy, way.z); };
+        return {into(at.point) + float3(0.0F, 0.0F, top - above), into(at.dx), into(at.dy)};
     }
 };
 
@@ -381,7 +441,7 @@ inline auto material_accretion::grown(const Strata_point floor, const uint field
         };
         return with<&Strata_point::along, &Strata_point::depth, &Strata_point::strike>(floor, fanned(floor.along, 0), crust.base + crust.reach, fanned(floor.strike, 1));
     };
-    return metal::min(pitch.x, pitch.y) * relief > 0.0F ? domed() : floor;
+    return active() ? domed() : floor;
 }
 
 // --- [DEPOSITION]
@@ -479,11 +539,10 @@ static inline auto layer(const material_rhythm sequence, const Layer_grading gra
     const Dual<3> rate = length(direction);
     const Dual<3> unit = rate.value > 0.0F ? 1.0F / rate : Dual<3>(1.0F);
     const Dual<3> width = at.blur(margin);
-    const auto blended = [&] {
-        const Dual<3> inside = saturate(0.5F + margin / width);
-        const auto beyond = sample_layer_group(sequence, gradings, at, depth + (upper ? 2.0F : -2.0F) * margin, field).grade;
-        return Dual_vector<4, 3>::made([&](const int axis) { return mix(beyond[axis], own.grade[axis], inside); });
-    };
+    const bool near = margin.value < 0.5F * width.value;
+    const Dual<3> inside = near ? saturate(0.5F + margin / width) : Dual<3>(1.0F);
+    const Layer_group other = near ? sample_layer_group(sequence, gradings, at, depth + (upper ? 2.0F : -2.0F) * margin, field) : own;
+    const auto blended = [&] { return Dual_vector<4, 3>::made([&](const int axis) { return mix(other.grade[axis], own.grade[axis], inside); }); };
     return {
         .height = above,
         .span = thickness,
@@ -492,11 +551,13 @@ static inline auto layer(const material_rhythm sequence, const Layer_grading gra
         .normal = (upper ? -unit.value : unit.value) * direction.value(),
         .thickness = own.resolved.value > 0.0F ? thickness * unit : Dual<3>(sequence.thickness),
         .resolved = own.resolved,
-        .grade = metal::any(gradings.contrast > 0.0F) && margin.value < 0.5F * width.value ? blended() : own.grade,
+        .grade = near && metal::any(gradings.contrast > 0.0F) ? blended() : own.grade,
         .unseen = own.unseen,
         .nearest = own.index + int(upper),
         .index = own.index,
-        .key = own.key
+        .key = own.key,
+        .beside = other.key,
+        .inside = inside
     };
 }
 
@@ -512,10 +573,11 @@ static inline auto dipping(const material_layering layers, const Strata_point at
 
 inline auto material_layering::bed(const Strata_point at, const Layer_grading graded) const -> Layer { return layer(beds, graded, at, branch(seed, beds.seed)); }
 
-inline auto material_layering::laminated(const Strata_point at, const Layer bed, const Layer_grading graded) const -> Stratigraphy_sample {
+inline auto material_layering::laminated(const Strata_point at, const Layer bed, const Layer_grading graded, const bool renewed) const -> Stratigraphy_sample {
     const bool dipped = foreset > 0.0F && beds.thickness > 0.0F;
-    const Layer lamina = layer(laminae, graded, dipped ? dipping(*this, at, bed) : at, branch(dipped ? bed.key : branch(seed, beds.seed), laminae.seed));
-    const Dual<3> seen = dipped ? saturate(2.0F * bed.contact / at.blur(bed.contact)) : Dual<3>(1.0F);
+    const bool own = dipped || renewed;
+    const Layer lamina = layer(laminae, graded, dipped ? dipping(*this, at, bed) : at, branch(own ? bed.key : branch(seed, beds.seed), laminae.seed));
+    const Dual<3> seen = own ? saturate(2.0F * bed.contact / at.blur(bed.contact)) : Dual<3>(1.0F);
     const float4 variance = log_variance(graded.contrast);
     const auto grade = [&](const int axis) { return bed.grade[axis] * mix(1.0F, lamina.grade[axis], seen); };
     const auto unseen = [&](const int axis) { return bed.unseen[axis] + mix(variance[axis], lamina.unseen[axis], squared(seen)); };
@@ -537,10 +599,12 @@ inline auto material_layering::graded_layer(const Strata_point at, const materia
 
 // --- [DISPERSION]
 
+inline auto material_cloud::drift(const Strata_point at, const uint field) const -> Dual<2> { return ruggedness(at.location(), size * float3(stretch, 1.0F, stretch), persistence, field); }
+
 inline auto material_cloud::density(const Strata_point at, const uint field) const -> Dual<2> {
     const auto drifting = [&] {
-        const Dual<2> drift = ruggedness(at.location(), size * float3(stretch, 1.0F, stretch), persistence, field);
-        return exp((drift - 0.5F * contrast * metal::saturate(1.0F - drift.variance)) * contrast);
+        const Dual<2> level = drift(at, field);
+        return exp((level - 0.5F * contrast * metal::saturate(1.0F - level.variance)) * contrast);
     };
     return size * contrast > 0.0F ? drifting() : Dual<2>(1.0F);
 }
