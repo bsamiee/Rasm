@@ -317,10 +317,10 @@
         "brick_front": {
             "width": 5.5,
             "synonyms": ["brick house front", "terraced house", "row house", "town house", "Georgian front", "colonial brickwork", "storey rod"],
-            "source": "A street front laid to a storey rod. Give the width of the house, the height of its storeys, the width of an opening and the size of a brick once. Openings come to the nearest width that leaves the bond whole at both reveals, a brick and a half apart in Flemish bond and a brick in the others, storeys to the nearest pair of courses, and the joints take up the rest. Rod counts courses from the ground, and upper rod from each floor above: to the top of the plinth, the sills and the springing, then the courses of the string course. Even counts keep the bond across each line. Bond is 0 for Flemish, 1 for English and 2 for heading bond, each with a quarter lap and its quoins and closers at both ends of every pier. Rubbed brick turns the corners and the reveals course by course. A front takes any number of bays and up to three storeys. Its flat arches are those of Rosewell in Virginia, HABS, studies/evidence/references/brickwork.md [02]: a brick and a half deep, a long and a short brick changing places from one voussoir to the next, here over four courses with the back on a bed joint. They come down with the string course where a storey is low. The door stands in the bay it counts, with none past the last, and bricked up fills it with later stock brick. New brick gives the middle and half the size of a repair in whole bricks, right of the house and up from the ground. Left and ground place the house, so several laid in turn make a terrace. Later pointing, frost and soot are laid after it. Its brick and joints are those of Kiskiack, HABS VA-183-6, studies/evidence/references/brickwork.md, a plinth stands out about a quarter brick, as Rivington and Mitchell have it, here as far as the splay of its top course falls back, and bonds and flat arches follow studies/evidence/masonry/bonds.md. Unglazed is the share of burnt headers the fire hole missed, shed the share of the glass gone since, and torn takes arrises from handled to worn. The string course has a cut ogee at its foot and a bullnose at its top. How far it stands out and all other sizes are a choice",
+            "source": "A street front laid to a storey rod. Give the width of the house, the height of its storeys, the width of an opening and the size of a brick once. Openings come to the nearest width that leaves the bond whole at both reveals, a brick and a half apart in Flemish bond and a brick in the others, storeys to the nearest pair of courses, and the joints take up the rest. In Flemish bond that keeps them within 5 mm of the stated one from 8 m on, and lets them grow to 33 mm in a front of 3.2 m. Rod counts courses from the ground, and upper rod from each floor above: to the top of the plinth, the sills and the springing, then the courses of the string course. Even counts keep the bond across each line. Bond is 0 for Flemish, 1 for English and 2 for heading bond, each with a quarter lap and its quoins and closers at both ends of every pier. Rubbed brick turns the corners and the reveals course by course. A front takes any number of bays and up to three storeys. Its flat arches are those of Rosewell in Virginia, HABS, studies/evidence/references/brickwork.md [02]: a brick and a half deep, a long and a short brick changing places from one voussoir to the next, here over four courses with the back on a bed joint. They come down with the string course where a storey is low. The door stands in the bay it counts, with none past the last, and bricked up fills it with later stock brick. New brick gives the middle and half the size of a repair in whole bricks, right of the house and up from the ground. Left and ground place the house, so several laid in turn make a terrace. Later pointing, frost and soot are laid after it. Its brick and joints are those of Kiskiack, HABS VA-183-6, studies/evidence/references/brickwork.md, a plinth stands out about a quarter brick, as Rivington and Mitchell have it, here as far as the splay of its top course falls back, and bonds and flat arches follow studies/evidence/masonry/bonds.md. Unglazed is the share of burnt headers the fire hole missed, shed the share of the glass gone since, and torn takes arrises from handled to worn. The string course has a cut ogee at its foot and a bullnose at its top. It stands out 0.435 of the height of a brick, which clears both, and that and all other sizes are a choice",
             "fields": {
                 "left": { "stage": "field_value", "value": 0.0, "least": -100.0, "most": 100.0, "unit": "meter" },
-                "width": { "stage": "field_value", "value": 5.5, "least": 3.0, "most": 30.0, "unit": "meter" },
+                "width": { "stage": "field_value", "value": 5.37, "least": 3.0, "most": 30.0, "unit": "meter" },
                 "storeys": { "stage": "field_value", "value": 2.0, "least": 1.0, "most": 3.0 },
                 "storey": { "stage": "field_value", "value": 3.3, "least": 2.2, "most": 6.0, "unit": "meter" },
                 "upper": { "stage": "field_value", "value": 2.85, "least": 2.0, "most": 5.0, "unit": "meter" },
@@ -332,7 +332,10 @@
                 "bond": { "stage": "field_value", "value": 0.0, "least": 0.0, "most": 2.0 },
                 "door": { "stage": "field_value", "value": 1.0, "least": 1.0, "most": 100.0 },
                 "bricked_up": { "stage": "field_value", "value": 0.0, "least": 0.0, "most": 1.0 },
-                "proud": { "stage": "field_value", "value": [0.0594, 0.03, 0.0, 0.0] },
+                "proud": {
+                    "stage": "field_value",
+                    "value": [{ "field": { "stage": "field_combination", "operation": "product", "first": "brick", "first_lane": "y", "other": 0.86154, "share": 1.0 } }, { "field": { "stage": "field_combination", "operation": "product", "first": "brick", "first_lane": "y", "other": 0.43478, "share": 1.0 } }, 0.0, 0.0]
+                },
                 "torn": { "stage": "field_value", "value": 0.0, "least": 0.0, "most": 1.0 },
                 "clay": { "stage": "field_value", "value": [0.285, 0.103, 0.067, 1.0] },
                 "rubbed": { "stage": "field_value", "value": [0.34, 0.108, 0.05, 1.0] },
@@ -581,17 +584,27 @@
                                         ],
                                         "last": [{ "span": [0, 1, 0], "size": "brick", "inside": "bevels" }]
                                     },
-                                    { "base": "courses", "name": "string_courses", "first": [{ "span": [0, 1, 0], "size": "brick", "inside": "ogees" }], "units": [{ "span": [0, 1, 0], "size": "brick", "inside": "string" }], "last": [{ "span": [0, 1, 0], "size": "brick", "inside": "bullnoses" }] },
+                                    {
+                                        "base": "courses",
+                                        "name": "string_courses",
+                                        "first": [{ "span": [0, 1, 0], "size": "brick", "inside": "ogees" }],
+                                        "units": [
+                                            { "span": [0, 1, 0], "size": "brick", "inside": "lapped_string" },
+                                            { "span": [0, 1, 0], "size": "brick", "inside": "string" }
+                                        ],
+                                        "last": [{ "span": [0, 1, 0], "size": "brick", "inside": "bullnoses" }]
+                                    },
                                     { "name": "stretcher_first", "least": [0.25, 0.0, 0.0], "first": [{ "base": "stretcher", "kind": "jamb" }], "endings": [], "units": [{ "base": "header", "span": [0.5, 0, 0] }, "stretcher"] },
                                     { "name": "header_first", "first": [{ "base": "header", "span": [0.5, 0, 0], "kind": "jamb" }, "queen_closer"], "endings": [], "units": ["stretcher", { "base": "header", "span": [0.5, 0, 0] }] },
                                     { "base": "stretchers", "cut": "last", "first": [{ "base": "stretcher", "kind": "jamb" }], "endings": [], "last": [{ "base": "stretcher", "kind": "jamb" }] },
                                     { "base": "headers", "first": [{ "base": "header", "span": [0.5, 0, 0], "kind": "jamb" }, "queen_closer"], "endings": [], "units": [{ "base": "header", "span": [0.5, 0, 0] }] },
                                     { "base": "headers", "name": "stretcher_and_headers", "first": [{ "base": "stretcher", "kind": "jamb" }], "endings": [], "units": [{ "base": "header", "span": [0.5, 0, 0] }] },
                                     { "base": "headers", "name": "bat_and_headers", "first": [{ "base": "three_quarter_bat", "kind": "jamb" }], "endings": [], "units": [{ "base": "header", "span": [0.5, 0, 0] }] },
-                                    { "base": "stretchers", "name": "string", "cut": "last", "advance": [0.25, 0.0, 0.0], "endings": [], "units": [{ "base": "stretcher", "kind": "string" }] },
+                                    { "base": "stretchers", "name": "string", "cut": "last", "first": [{ "base": "stretcher", "kind": "string" }], "endings": [], "units": [{ "base": "stretcher", "kind": "string" }], "last": [{ "base": "stretcher", "kind": "string" }] },
+                                    { "base": "stretchers", "name": "lapped_string", "cut": "last", "first": [{ "base": "three_quarter_bat", "kind": "string" }], "endings": [], "units": [{ "base": "stretcher", "kind": "string" }], "last": [{ "base": "three_quarter_bat", "kind": "string" }] },
                                     { "base": "stretchers", "name": "bevels", "cut": "last", "first": [{ "base": "three_quarter_bat", "kind": "bevel" }], "endings": [], "units": [{ "base": "stretcher", "kind": "bevel" }], "last": [{ "base": "three_quarter_bat", "kind": "bevel" }] },
-                                    { "base": "stretchers", "name": "ogees", "cut": "last", "endings": [], "units": [{ "base": "stretcher", "kind": "cut_ogee" }] },
-                                    { "base": "stretchers", "name": "bullnoses", "cut": "last", "advance": [0.25, 0.0, 0.0], "endings": [], "units": [{ "base": "stretcher", "kind": "small_bullnose" }] }
+                                    { "base": "stretchers", "name": "ogees", "cut": "last", "first": [{ "base": "stretcher", "kind": "cut_ogee" }], "endings": [], "units": [{ "base": "stretcher", "kind": "cut_ogee" }], "last": [{ "base": "stretcher", "kind": "cut_ogee" }] },
+                                    { "base": "stretchers", "name": "bullnoses", "cut": "last", "first": [{ "base": "three_quarter_bat", "kind": "small_bullnose" }], "endings": [], "units": [{ "base": "stretcher", "kind": "small_bullnose" }], "last": [{ "base": "three_quarter_bat", "kind": "small_bullnose" }] }
                                 ]
                             },
                             "zones": [

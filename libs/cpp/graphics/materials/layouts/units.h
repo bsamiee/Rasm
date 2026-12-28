@@ -345,6 +345,7 @@ private:
         uint quarters = 0U;
         uint side = 0U;
         uint sawn = 0U;
+        uint entry MEANING("Kind it is, by its place among those of the bond") = 0U;
         uint turned MEANING("End of its course where it belongs to the wall that meets this one, 1 the first and 2 the last") = 0U;
         metal::packed_float4 set_out
             MEANING("Low and high corner of its place with half of each joint, infinite where the wall ends and empty where its sides are not square to its courses"){0.0F, 0.0F, 0.0F, 0.0F};
@@ -464,6 +465,7 @@ public:
             .quarters = unit.quarters,
             .side = outline.side,
             .sawn = uint(clipped || outline.sawn),
+            .entry = unit.kind,
             .quoin = units.quoin(unit.name(), wall) != 0U
         };
     }
@@ -514,16 +516,15 @@ public:
         const Dual<2> arris = arris_fall(found.turn, plane_axis(local, float2(1.0F, 0.0F)), along);
         const Dual<2> leaned = plane_axis(local, units.lap * float2(1.0F, -1.0F) + pose.lean) + pose.proud - arris;
         const bool fronted = lanes.x == 0 && lanes.y == 1;
-        const field_section molded = units.molding(found.own.kind);
+        const field_section molded = row_at(units.bond.kinds, found.entry).section;
         const bool ringed = found.thickness > 0.0F;
         const float tall = ringed ? found.thickness : 2.0F * spanned(axes, half_extent).y;
-        const Dual<2> fallen = molded.stated() && lanes.y != 2 ? molded(ringed ? found.outward : plane_axis(local, float2(0.0F, 1.0F)), tall) : Dual<2>();
+        const Dual<2> fallen = molded.stated() ? molded(ringed ? found.outward : plane_axis(local, float2(0.0F, 1.0F)), tall) : Dual<2>();
         const Dual<2> face = fronted ? leaned * visible + hidden(leaned, 1.0F, visible) + found.rise + fallen : Dual<2>();
         const auto carved = [&] {
             const int deep = lanes.x == 2 ? 0 : 1;
             const float front = found.frame.middle[deep] - spanned(rotation(found.frame.axis), found.frame.half_extent)[deep];
-            const Dual<2> level = lanes.y == 2 ? Dual<2>(molded(Dual<2>(0.5F * tall), tall).value) : fallen;
-            const Dual<2> past = -(level + found.rise) - abs(square.along(float3(0.0F, 0.0F, 1.0F)));
+            const Dual<2> past = -(fallen + found.rise) - abs(square.along(float3(0.0F, 0.0F, 1.0F)));
             return front <= finest_relief ? past * metal::rsqrt(metal::max(metal::length_squared(metric_relief(at, past).slope), 1.0F)) : Dual<2>(-INFINITY);
         };
         const Dual<2> gone = molded.stated() && !fronted && !ringed ? carved() : Dual<2>(-INFINITY);
@@ -1053,7 +1054,8 @@ template <typename Distort>
         const Unit_identity taken = own.lot != 0U || own.standing != 0.5F || own.element == 0U ? own : batched(held);
         const Unit_distortion distortion = distorted(taken, float3(held.unit.center), held.period.length);
         const field_section molded = molding(taken.kind);
-        const Dual<2> fallen = molded.stated() ? molded(plane_axis(held.unit.within, float2(0.0F, 1.0F)), 2.0F * drawn_extent.y) : Dual<2>();
+        const float2 up = held.unit.address[2] == material_leaf_voussoir ? float2(1.0F, 0.0F) : float3(held.unit.along).yx;
+        const Dual<2> fallen = molded.stated() ? molded(plane_axis(held.unit.within, up), 2.0F * metal::dot(metal::abs(up), drawn_extent)) : Dual<2>();
         const Dual<2> face = present(drawn_extent) ? crown.raised(held.unit.within, drawn_extent, 0.5F * distortion.curvature * drawn_extent * drawn_extent) + fallen : Dual<2>();
         const Unit unit{with<&Surface_unit::own>(held.unit, taken), held.edge, face, held.stock, 1.0F};
         return finished(unit, unit, false, held.edge, held.unit.opening, {.across = held.edge, .visibility = 1.0F}, 0U, distortion.soundness);

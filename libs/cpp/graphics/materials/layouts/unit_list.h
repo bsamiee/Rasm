@@ -30,7 +30,7 @@ typedef struct SUBJECT(pattern) material_set_unit {
     packed_float2 along PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction of the length of that unit, the longer side of a voussoir");
     packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length and height of the face of that unit");
     uint32_t first_corner MEANING("First of its corners in the list all units share, counted from 0");
-    uint32_t corner_count MEANING("Corners of its outline and then of each hole in it. 0 where a drawing gives the outline");
+    uint32_t corner_count MEANING("Corners of its outline and then of each hole in it, what the section of its kind takes off a return or a top left on. 0 where a drawing gives the outline");
     uint32_t element MEANING("Identity shared by every piece and every face of one unit");
     uint32_t piece MEANING("Number of the piece where a cut parted the unit, 0 for the first");
     uint32_t kind WORD("Name of its kind, as stretcher, header or voussoir, 0 for none");
