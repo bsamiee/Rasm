@@ -199,14 +199,14 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
                from forward in Fault.Unless(source.Emits && target.Receives, GraphReason.Direction, target.Title)
                from apart in Fault.Unless(Schema.SelfLoops || joined.From.Node != joined.To.Node, GraphReason.SelfLoop, target.Title)
                from fit in Schema.Accepts(source.Port, target.Port)
-               from single in Fault.Unless(kept.FindWire(joined.Identity).IsNone && Schema.Parallel.Switch(
-                   forbidden: () => !kept.Held.WiresByNode[joined.From.Node].Any(other => other.From.Node == joined.From.Node && other.To.Node == joined.To.Node),
-                   distinctPorts: () => !kept.Held.WiresByPort[joined.From].Any(other => other.From == joined.From && other.To == joined.To),
-                   allowed: static () => true), GraphReason.Repeated, target.Title)
-               let incoming = target.Room is int.MaxValue ? 0 : kept.Held.WiresByPort[joined.To].Count(other => other.To == joined.To)
+               from single in Fault.Unless(kept.FindWire(joined.Identity).IsNone && Schema.Parallel.Switch((kept.Held, joined.From, joined.To),
+                   forbidden: static state => !state.Held.WiresByNode[state.From.Node].Any(other => other.From.Node == state.From.Node && other.To.Node == state.To.Node),
+                   distinctPorts: static state => !state.Held.WiresByPort[state.From].Any(other => other.From == state.From && other.To == state.To),
+                   allowed: static _ => true), GraphReason.Repeated, target.Title)
+               let incoming = target.Room is int.MaxValue ? 0 : kept.Held.WiresByPort[joined.To].Where(other => other.To == joined.To).Take(target.Room).Count()
                let replaces = target.Room is 1 && incoming > 0
                from leaving in Fault.Unless(source.Room is int.MaxValue || kept.Held.WiresByPort[joined.From]
-                   .Count(other => other.From == joined.From && (!replaces || other.To != joined.To)) < source.Room, GraphReason.Full, source.Title)
+                   .Where(other => other.From == joined.From && (!replaces || other.To != joined.To)).Take(source.Room).Count() < source.Room, GraphReason.Full, source.Title)
                from arriving in Fault.Unless(replaces || incoming < target.Room, GraphReason.Full, target.Title)
                let others = replaces ? kept.Wires.Filter(other => other.To != joined.To).Strict() : kept.Wires
                let next = kept with { Wires = others.Add(joined) }
