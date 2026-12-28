@@ -338,7 +338,7 @@ auto ordered(std::vector<Item> items, float saw) -> std::vector<material_unit_or
 
 auto counted(std::span<const material_set_unit> units, std::span<const material_set_corner> corners, std::span<const std::uint32_t> molded, float saw) -> Unit_count {
     const auto batch = [](const material_set_unit& unit) static { return std::tuple{unit.kind, unit.lot}; };
-    const auto named = [](const material_set_unit& unit) static { return std::tuple{unit.element, unit.address[0], unit.address[1], unit.address[2]}; };
+    const auto named = [](const material_set_unit& unit) static { return std::tuple{unit.element, unit.zone, unit.address[0], unit.address[1], unit.address[2]}; };
     const auto sorted = [&] {
         auto held = std::ranges::to<std::vector<std::reference_wrapper<const material_set_unit>>>(units);
         std::ranges::sort(held, {}, [&](const material_set_unit& unit) { return std::tuple_cat(batch(unit), named(unit), std::tuple{unit.piece, -unit.size.x}); });
