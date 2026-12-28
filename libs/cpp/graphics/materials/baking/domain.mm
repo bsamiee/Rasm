@@ -208,7 +208,7 @@ auto Domain::at_pitch(float pitch) const -> Domain {
     over.height = texels(whole.y);
     const simd_float2 step = whole / simd_float2{static_cast<float>(over.width), static_cast<float>(over.height)};
     over.placement.texel = simd_reduce_max(step);
-    return {.bounds = over, .owner = owner, .relief = {.texel_size = step, .across = bounds.across, .down = bounds.down}};
+    return {.bounds = over, .owner = owner, .spatial = spatial, .relief = {.texel_size = step, .across = bounds.across, .down = bounds.down}};
 }
 
 auto Domain::over(const Window& window) const -> imaging_relief_domain {
