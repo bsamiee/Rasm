@@ -1,3 +1,4 @@
+internal import Algorithms
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -32,10 +33,11 @@ public struct CellEditor: View {
     }
 
     private var rows: Int { max(1, (marks.count + columns - 1) / columns) }
-    private var isEditable: Bool { isEnabled && paint != nil }
+    private var isEditable: Bool { isEnabled && paint != nil && !marks.isEmpty }
+    private var held: Int? { marks.indices.last.map { last in min(cursor, last) } }
 
     public var body: some View {
-        let focus = isFocused ? min(cursor, marks.count - 1) : nil
+        let focus = isFocused ? held : nil
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             title.font(theme.typography.callout).foregroundStyle(.theme(isEnabled ? .primary : .disabled)).accessibilityHidden(true)
             Canvas { context, size in draw(in: context, size: size, around: focus) }.aspectRatio(CGFloat(columns) / CGFloat(rows), contentMode: .fit).frame(maxWidth: CGFloat(columns) * side).contentShape(
@@ -47,7 +49,7 @@ public struct CellEditor: View {
             }.pointerDrag(Drag.Configuration(minimumDistance: 0), isEnabled: isEditable, onTransition: drag).focusable(isEditable).focused($isFocused).onRovingMoveCommand(perform: move).onKeyPress(
                 keys: [.space, .return]
             ) { _ in
-                press(min(cursor, marks.count - 1))
+                held.map(press)
                 return .handled
             }.accessibilityElement(children: .contain).accessibilityLabel(title).accessibilityChildren {
                 ForEach(marks.enumerated(), id: \.offset) { cell, mark in
@@ -92,8 +94,7 @@ public struct CellEditor: View {
     }
 
     private func move(_ delta: RovingDelta) -> Bool {
-        let cells = (0..<rows).map { row in (0..<columns).map { column in row * columns + column } }
-        cursor = RovingFocus.step2D(in: cells, current: cursor, delta: delta, layoutDirection: layoutDirection) ?? cursor
+        cursor = RovingFocus.step2D(in: marks.indices.chunks(ofCount: columns).map(Array.init), current: held, delta: delta, layoutDirection: layoutDirection) ?? cursor
         return true
     }
 
