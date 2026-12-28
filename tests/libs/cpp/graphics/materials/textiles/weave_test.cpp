@@ -1,20 +1,21 @@
-#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
-#include <concepts>
 #include <cstddef>
 #include <format>
 #include <functional>
-#include <memory>
 #include <ranges>
 #include <string>
 #include <string_view>
 
+#include "graphics/materials/answers.hpp"
 #include "graphics/materials/interface.h"
-#include "graphics/materials/interface_digest.h"
 
 namespace {
+
+using material::finished;
+using material::library;
+using material::made_by;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -23,24 +24,9 @@ constexpr std::size_t stripe = 50U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto finished(std::invocable<const material_error**> auto call) -> void {
-    const material_error* error{};
-    const auto status = call(&error);
-    const std::unique_ptr<const material_error, std::constant_wrapper<material_error_destroy>> held{error};
-    INFO((held != nullptr ? held->message : ""));
-    REQUIRE(status == material_status_done);
-}
-
-template <typename Made, auto Destroy>
-auto made_by(std::invocable<Made**, const material_error**> auto call) -> std::unique_ptr<Made, std::constant_wrapper<Destroy>> {
-    Made* made{};
-    finished([&](const material_error** error) { return call(&made, error); });
-    return std::unique_ptr<Made, std::constant_wrapper<Destroy>>{made};
-}
-
-auto design_of(const material_library& library, std::string_view text) {
+auto design_of(std::string_view text) {
     return made_by<material_design, material_design_destroy>(
-        [&](material_design** made, const material_error** error) { return material_design_read(&library, text.data(), text.size(), made, error); });
+        [&](material_design** made, const material_error** error) { return material_design_read(&library(), text.data(), text.size(), made, error); });
 }
 
 auto written(const material_design& design) -> std::string {
@@ -76,9 +62,7 @@ auto undulating_twill() -> std::string {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("a draft of a weaving file changes in one stripe and leaves as a file that weaves the same cloth", "[materials][textiles]") {
-    const auto library = made_by<material_library, material_library_destroy>(
-        [](material_library** made, const material_error** error) static { return material_library_open(materials_interface_digest, nullptr, nullptr, 0U, nullptr, made, error); });
-    const auto cloth = design_of(*library, undulating_twill());
+    const auto cloth = design_of(undulating_twill());
     constexpr std::array red{1.0, 0.0, 0.0};
     const std::array edits{material_edit{.place = "formed[0].dyes.color_2.color", .value = red.data(), .count = red.size(), .kind = material_edit_kind_lanes}};
     const auto changed = made_by<material_design, material_design_destroy>(
@@ -92,5 +76,5 @@ TEST_CASE("a draft of a weaving file changes in one stripe and leaves as a file 
     CHECK(file.contains("\n[TIEUP]\n1=5,6,7,8\n2=1,6,7,8\n"));
     CHECK(file.contains(std::format("\n[THREADING]\n{}", lines(ends, undulating))));
     CHECK(file.contains(std::format("\n[WARP COLORS]\n{}", lines(ends, [](std::size_t end) static { return end / stripe % 2U + 1U; }))));
-    CHECK(written(*design_of(*library, file)) == file);
+    CHECK(written(*design_of(file)) == file);
 }
