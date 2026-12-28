@@ -81,8 +81,15 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_bed {
 
 [[gnu::always_inline]] inline auto material_bed::operator()(const Surface_state held) const -> Surface_state {
     const float dry = 1.0F - fines.moisture;
-    const Particle_bed spread = fines.formed(held, {.diameter = stones.aggregate.packing.grading.diameter(), .standing = dry});
-    const Surface_state level = spread.state.with<&Surface_state::constituent>(0U).raised(swell(held.stock, branch(fines.seed, 3U)));
+    const Dual<2> rise = swell(held.stock, branch(fines.seed, 3U));
+    const float contrast = swell.active() ? fines.mottle * safe_div(swell.amplitude, swell.amplitude + dry * fines.relief) : 0.0F;
+    const auto drained = [&] {
+        const float tone = surface_tone(held, swell.wavelength, safe_div(rise.value, swell.amplitude), contrast);
+        return with<&material_matrix::mottle>(fines.colored(tinted(float3(fines.body.color), float3(tone))), fines.mottle - contrast);
+    };
+    const auto ground = contrast > 0.0F ? drained() : fines;
+    const Particle_bed spread = ground.formed(held, {.diameter = stones.aggregate.packing.grading.diameter(), .standing = dry});
+    const Surface_state level = spread.state.with<&Surface_state::constituent>(0U).raised(rise);
     const Surface_state paved = stones.settled(with<&Particle_bed::state>(spread, level), max(stones.exposure.recess - max(held.surroundings.worn, 0.0F), 0.0F), stones.exposure.hold);
     return paved.with<&Surface_state::surroundings>(paved.surroundings.settled(loose * dry, spread.host));
 }

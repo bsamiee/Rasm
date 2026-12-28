@@ -211,7 +211,8 @@ struct Uneven_depth {
         const Dual<2> seen_on = Uneven_depth::of(thickness, thickness.variance, metal::min(2.0F * seam, thickness.value), around.narrowed).lying(standing);
         const float depth = metal::max(safe_div(standing.value, seen_on.value), 0.0F);
         const float gathered = metal::clamp(thickness.value / metal::max(depth, finest), 1.0F, dirtiest);
-        const float3 absorption = float3(grains.absorption) * settled + float3(dirt) * gathered;
+        const float washed = metal::any(float3(dirt) > 0.0F) && swell.active() ? surface_tone(ground, swell.wavelength, (thickness.value - lying) / swell.amplitude, snow.moisture) : 1.0F;
+        const float3 absorption = float3(grains.absorption) * settled + float3(dirt) * (gathered / washed);
         const float boundaries = shadow * settled / grain;
         const float3 inclusions = float3(grains.scattering) * settled;
         const float inside = metal::dot(inclusions, float3(1.0F / 3.0F));

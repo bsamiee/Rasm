@@ -648,7 +648,12 @@ struct Bed_reading {
         const Dual<2> shown = at.above.exposed;
         const bool vein = at.above.shown() < 0.5F;
         const float splits_along = metal::copysign(1.0F, metal::dot(cut.grain.pole, outward));
-        const Surface_state formed = at.above.over(body, 1.0F, laying).laid(sawn, vein ? uint(material_rock_minerals) : texture.dominant());
+        const auto exposed = [&] {
+            const float tone = surface_tone(sawn, splitting.walls.wavelength, laying.rise.value / splitting.walls.amplitude, cut.kind.porosity);
+            return with<&material_constituent::color>(body, packed_float3(tinted(float3(body.color), float3(tone))));
+        };
+        const material_constituent face_body = splitting.active() && cut.kind.porosity > 0.0F ? exposed() : body;
+        const Surface_state formed = at.above.over(face_body, 1.0F, laying).laid(sawn, vein ? uint(material_rock_minerals) : texture.dominant());
         return formed.with<&Surface_state::pores,
             &Surface_state::pore_depth,
             &Surface_state::local_visibility,
