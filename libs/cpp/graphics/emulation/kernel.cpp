@@ -8,7 +8,6 @@
 #include <utility>
 
 #include "groups.h"
-#include "rows.h"
 
 namespace graphics::emulation {
 

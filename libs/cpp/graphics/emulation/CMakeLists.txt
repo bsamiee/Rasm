@@ -19,11 +19,10 @@ add_library(
     memory/bytes.cpp
     plans.cpp
     raster.cpp
-    rows.cpp
 )
 target_sources(
     ${PROJECT_NAME}
-    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES formats.hpp groups.h image.hpp kernel.hpp memory/bytes.hpp plans.hpp raster.hpp rows.h surface.h
+    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES formats.hpp groups.h image.hpp kernel.hpp memory/bytes.hpp plans.hpp raster.hpp surface.h
     INTERFACE
         FILE_SET metal
             TYPE SOURCES
