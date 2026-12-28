@@ -53,12 +53,10 @@ internal static class ArchEditing {
 
     // --- [VALUES]
 
-    private static readonly Domain<ArchType>.Offered s_profiles = new(toSeq(ArchType.Items));
-
     private static readonly HashSet<Key> s_ofRow = HashSet(ArchParameters.Bays.Key, ArchParameters.Piers.Key, ArchParameters.Heading.Key, ArchParameters.Tilt.Key, ArchParameters.Thrust.Key);
 
     private static readonly Seq<PropertyHandle<ArchState>> s_values = ArchParts.All.Filter(static handle => handle.Value.Key != ArchParameters.Pier.Key).Map(static handle =>
-        handle is PropertyHandle<ArchState, ArchType> profile ? profile with { Member = profile.Member with { Domain = static _ => s_profiles } } : handle).Strict();
+        handle is PropertyHandle<ArchState, ArchType> profile ? profile with { Member = profile.Member with { Domain = static _ => ArchParameters.Types } } : handle).Strict();
 
     internal static Seq<Property<ArchState>> Values { get; } = s_values.Map(static handle => handle.Value).Strict();
 
@@ -149,11 +147,9 @@ internal static class ArchEditing {
 
     public static CommandDefinition Thrust { get; } = new("ArchThrust", static run =>
         from request in new Stages<ThrustVisibility, (Seq<Guid> Ids, ThrustVisibility Shown)>(ThrustVisibility.Toggle, shown => Arches(run)
-            .Bind(ids => IO.pure<StageStep<ThrustVisibility, (Seq<Guid>, ThrustVisibility)>>(new StageStep<ThrustVisibility, (Seq<Guid>, ThrustVisibility)>.Done((ids, shown)))) with {
-            Options = PromptOptions.Choose(toSeq(Enum.GetValues<ThrustVisibility>()).Map(choice => (choice.ToString(),
-                fun((RhinoDoc _) => IO.pure<StageStep<ThrustVisibility, (Seq<Guid>, ThrustVisibility)>>(
-                    new StageStep<ThrustVisibility, (Seq<Guid>, ThrustVisibility)>.Next(choice) { Undoable = false })))).Strict()),
-        }).Ask(run.Document)
+            .Bind(ids => IO.pure<StageStep<ThrustVisibility, (Seq<Guid>, ThrustVisibility)>>(new StageStep<ThrustVisibility, (Seq<Guid>, ThrustVisibility)>.Done((ids, shown))))) {
+            Rows = [.. Enum.GetValues<ThrustVisibility>().Select(static choice => Row.Change<ThrustVisibility>(choice.ToString(), _ => choice))],
+        }.Ask(run.Document)
         from arches in IO.lift(() => request.Ids.Choose(id => Optional(run.Document.Objects.FindId(id)).Bind(static owner => ArchObjects.Definition.State(owner).ToOption())
             .Filter(static arch => arch.Ring.IsSome).Map(arch => (Id: id, Arch: WallOpening.Current(run.Document, id, arch)))).Strict())
         from available in IO.lift(() => Fault.Unless(!arches.IsEmpty, ArchReason.NoStones, request.Ids))
@@ -171,7 +167,7 @@ internal static class ArchEditing {
     };
 
     private static IO<string> Pushed(Arch arch, QuantityFormat format)
-        => arch.Standard.Map(bay => ThrustSolutions.Solve(bay).Map(standing => ThrustReadout.Sentence(standing, format, bay))
+        => arch.Standard.Map(bay => ThrustSolutions.Solve(bay).Map(standing => ThrustSolutions.Sentence(standing, format, bay))
             | @catch(static error => error.IsExpected && !error.IsCancellation, error => IO.pure(ThrustSolutions.Unavailable(bay, error)))).IfNone(IO.pure(ArchReason.NoStones.Message))
             .Map(said => $"{ArchState.Titled(arch.Shape)} · {said}");
 

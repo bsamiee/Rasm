@@ -58,6 +58,10 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
 
     public double Metre => 1d / Metres;
 
+    public bool Leads => Primary.ForAll(primary => primary.Owner == Owner);
+
+    public ArchSpan Springings => Draft.Map(static draft => draft.Span).IfNone(Arch.Span);
+
     private bool Named => Draft.Exists(static draft => draft.Named);
 
     public Option<Scale> Reach => (Named ? Type.Own : Type.Reach).Map(static range => range.ToScale());
@@ -88,7 +92,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
     public bool Turned => Draft.Exists(static draft => draft.Turned);
 
     public Fin<ArchState> Spanned(double still, Func<ArchSpan, double, Fin<ArchSpan>> change)
-        => change(Draft.Map(static draft => draft.Span).IfNone(Arch.Span), Turned ? 1d - still : still).Bind(span => Draft.Match(
+        => change(Springings, Turned ? 1d - still : still).Bind(span => Draft.Match(
             Some: draft => {
                 bool faces = draft.Faces(span);
                 ArchSpan held = faces ? span : span.Reversed;
