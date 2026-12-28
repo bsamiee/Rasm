@@ -65,3 +65,9 @@ snapshots:
       style: primary
       start: 90
       end: 125
+  "template <uint Most, typename Step> static inline void walked(const uint count, const Step step) { const auto rows = [&] { for (uint index = 0U; index < count; ++index) { step(index); } }; rows(); }":
+    labels:
+    - source: for (uint index = 0U; index < count; ++index) { step(index); }
+      style: primary
+      start: 123
+      end: 185

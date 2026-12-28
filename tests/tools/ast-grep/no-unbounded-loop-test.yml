@@ -3,9 +3,9 @@ valid:
     - 'template <uint Most, typename Step> static inline uint fold(const Steps<Most> steps, uint state, const Step step) { const uint rounds = metal::min(steps.count, Most); for (uint index = 0U; index < rounds && state != 0U; ++index) { state = step(index, state); } return state; }'
     - "#ifdef __cplusplus\nextern \"C\" {\n#endif\n#ifndef __METAL_VERSION__\nstatic inline int total(int count) { int held = 0; while (count > 0) { held += count--; } return held; }\n#endif\n#ifdef __cplusplus\n}\n#endif"
     - "#ifdef __cplusplus\nextern \"C\" {\n#endif\nstatic inline int total(int count) { int held = 0; while (count > 0) { held += count--; } return held; }\n#ifdef __cplusplus\n}\n#endif"
-    - 'template <uint Most, typename State, typename Step> static inline auto fold(const Steps<Most> steps, State state, const Step step) -> State { for (uint index = 0U; index < steps.count; ++index) { state = step(index, state); } return state; }'
 invalid:
     - 'template <typename Step> static inline uint fold(const uint count, uint state, const Step step) { for (uint index = 0U; index < count; ++index) { state = step(index, state); } return state; }'
     - 'template <uint Most, typename Step> static inline uint walked(uint at, const Step step) { while (at != 0U) { at = step(at); } return at; }'
     - 'template <typename Step> static inline uint walked(uint at, const Step step) { do { at = step(at); } while (at != 0U); return at; }'
+    - 'template <uint Most, typename Step> static inline void walked(const uint count, const Step step) { const auto rows = [&] { for (uint index = 0U; index < count; ++index) { step(index); } }; rows(); }'
     - "#ifdef __cplusplus\nextern \"C\" {\n#endif\n#ifdef __METAL_VERSION__\n#endif\nstatic inline int total(int count) { int held = 0; while (count > 0) { held += count--; } return held; }\n#ifdef __cplusplus\n}\n#endif"

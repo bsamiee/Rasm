@@ -10,6 +10,6 @@ rule:
             - inside: { kind: call_expression, field: function }
             - { nthChild: 1, inside: { kind: argument_list, inside: { kind: call_expression, has: { field: function, regex: '^std::invoke$' } } } }
         inside:
-            stopBy: &function { kind: 'function_definition, lambda_expression' }
-            all: [*function]
+            stopBy: end
+            kind: 'function_definition, lambda_expression'
             has: { field: declarator, has: { stopBy: end, kind: parameter_declaration, has: { field: declarator, any: [{ pattern: $STEP }, { has: { stopBy: end, kind: identifier, pattern: $STEP } }] } } }
