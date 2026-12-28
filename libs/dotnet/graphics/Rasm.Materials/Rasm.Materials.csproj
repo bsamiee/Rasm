@@ -50,8 +50,10 @@
 
     <ItemGroup Label="Tables">
         <EmbeddedResource Include="$(NativeSources)materials/deliveries.json" LogicalName="deliveries.json" WithCulture="false" />
-        <EmbeddedResource Include="$(RepositoryRoot)libs/python/blender/imaging/textures/materials/profiles.json" LogicalName="profiles.json" WithCulture="false" />
+        <FetchedResource Include="$(MaterialX)/bxdf/gltf_pbr.mtlx" Sha256="d1dffba044057c0e74186be56e9d4a415fa79636a51b4a15d34b021af28c976c" />
         <FetchedResource Include="$(MaterialX)/bxdf/open_pbr_surface.mtlx" Sha256="c4f44f9ec1445857a54850f2d70cba2becc9a3a0c15ede608c6c84640fe17cfb" />
+        <FetchedResource Include="$(MaterialX)/bxdf/standard_surface.mtlx" Sha256="f026f71721ac3ab200b477653bd84a1c7c39d5adae7f197cb55ace289c3439b9" />
+        <FetchedResource Include="$(MaterialX)/bxdf/usd_preview_surface.mtlx" Sha256="66f6c5034beb9ea73637d8dee6d75a4cb9ab95508b71ab5afe181551a7ee28f3" />
         <FetchedResource Include="$(MaterialX)/pbrlib/pbrlib_defs.mtlx" Sha256="12619a78adbe1e1613f0df367496bb658b66074a05ec7ac2447c0d410f8a06bc" />
         <FetchedResource Include="$(MaterialX)/stdlib/stdlib_defs.mtlx" Sha256="865e73cc599b6e8a9a9e0bd31255937e26b066bfe81e238cb459015de85835c7" />
     </ItemGroup>

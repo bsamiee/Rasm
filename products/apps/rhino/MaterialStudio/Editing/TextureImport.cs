@@ -42,12 +42,17 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
     internal static IO<Unit> Choose(StudioState state, Seq<FilePath> files, bool add = false)
         => files.Distinct().MapM(file => Images(state.Document, file)).Bind(sources => sources.Bind(identity).Distinct().Strict() switch {
             [] => unitIO,
-            var images => MaterialBake.InBackground(TextureSet.Read(images.Map(static file => file.To()))).Bind(packed => packed.Match(
-                Some: maps => MaterialBake.Import(maps, Some(state.Document)).Bind(material => add
-                    ? state.Mapped(current => current.WithTextures(maps, material))
-                    : StudioState.Draft(state.Document, material, files.Head.Map(static file => Path.GetFileNameWithoutExtension(file.To())))),
+            var images => MaterialBake.InBackground(TextureSet.Match(images.Map(static file => file.To())).Bind(static matches => Converts(matches)
+                    ? new TextureSet().Read(matches).Map(static read => read.Head) : IO.pure(Option<MaterialImport>.None))).Bind(read => read.Match(
+                Some: import => MaterialBake.Import(import.Maps, Some(state.Document)).Bind(material => add
+                    ? state.Mapped(current => current.WithTextures(import.Maps, material))
+                    : StudioState.Draft(state.Document, material, Some(import.Name))),
                 None: () => StudioPanel.Interface.Ask(state.Document, Plan(images, add), chosen => chosen.Create(state, add)))),
         });
+
+    private static bool Converts(Seq<TextureMatch> matches)
+        => matches.ForAll(static match => match.File.IsSome) && matches.Exists(static match => match.Evidence is TextureEvidence.Stated
+            || match.File.Exists(static file => file.Channels.Exists(static lane => lane.Inverted) || file.Channels.Map(static lane => lane.Channel.Property).Distinct().Count > 1));
 
     private static IO<Seq<FilePath>> Images(RhinoDoc doc, FilePath file)
         => file.Extension.Exists(static extension => string.Equals(extension.Name, "zip", StringComparison.OrdinalIgnoreCase))
