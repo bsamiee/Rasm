@@ -265,8 +265,8 @@ extension metal_seed_parameters {
 }
 
 extension packed_float3 { package init(_ value: SIMD3<Float>) { self.init(x: value.x, y: value.y, z: value.z) } }
-extension Light_weights { public init(_ weights: SIMD3<Float>) { self.init(rgb: .init(weights)) } }
 
+extension Light_weights { public init(_ weights: SIMD3<Float>) { self.init(rgb: .init(weights)) } }
 
 extension metal_packed_float4x4 { fileprivate static let identity = Self(rows: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1))) }
 
