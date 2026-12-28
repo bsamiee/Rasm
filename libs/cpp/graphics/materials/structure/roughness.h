@@ -62,6 +62,7 @@ typedef struct ROLE(field, 1.0F) SUBJECT(variation) material_patches {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float patch_wavelength MEANING("Wavelength of a noise over the size stated for its patches, which then rise 3.3 sizes apart") = M_SQRT2_F;
+constexpr constant float patch_distance MEANING("Distance between neighboring patches of a noise over its wavelength") = 2.3F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
