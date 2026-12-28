@@ -1,11 +1,30 @@
 using HarfBuzzSharp;
 using Rasm.Skia.Media;
 using SkiaSharp;
-using Topten.RichTextKit;
 
 namespace Rasm.Skia.Typography;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+public enum FontVariant {
+    Normal,
+    Superscript,
+    Subscript,
+}
+
+public enum UnderlineStyle {
+    None,
+    Solid,
+    Gapped,
+    ImeInput,
+    ImeConverted,
+    ImeTargetConverted,
+}
+
+public enum StrikeThroughStyle {
+    None,
+    Solid,
+}
 
 public sealed record Halo(ColorValue Color, float Width, float Blur);
 

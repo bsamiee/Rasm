@@ -7,11 +7,9 @@ using BitFaster.Caching.Lru;
 using HarfBuzzSharp;
 using ICU4N.Text;
 using Meziantou.Framework;
-using Rasm.Editing.Values;
 using Singulink.Collections;
 using SkiaSharp;
 using SkiaSharp.HarfBuzz;
-using Topten.RichTextKit;
 
 namespace Rasm.Skia.Typography;
 
@@ -178,7 +176,7 @@ public sealed class Shaping(Seq<SKTypeface> embedded = default, SKFontManager? f
         TextStyle style = Typesetting.Face(this, face, size, 0f);
         Seq<(string Text, TextStyle Style)> faces = runs.Map((run, index) => (run.Text,
             (ReferenceEquals(run.Face, TextFace.Empty) ? style : Typesetting.Face(this, face.Combine(run.Face), size, 0f)) with { Ordinal = index })).Strict();
-        Paragraph paragraph = new(new Passage(this, culture, style, faces, TextAlignment.Auto, None, None, Fraction.MaxValue));
+        Paragraph paragraph = new(new Passage(this, culture, style, faces, new ParagraphStyle()));
         return lineWidth.Map(paragraph.At).IfNone(() => paragraph.Natural);
     }
 

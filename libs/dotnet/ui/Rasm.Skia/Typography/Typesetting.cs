@@ -5,7 +5,6 @@ using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 using SuperLinq;
-using Topten.RichTextKit;
 
 namespace Rasm.Skia.Typography;
 
@@ -113,7 +112,7 @@ internal static class Typesetting {
                     : Resolved(shaping, cascade.Resolve(held.Span.Role.IfNone(style.Role), held.Span.States.Union(states))),
                     inputColor, convertedColor, targetColor))).Strict();
         return (new Passage(shaping, culture, plain.Face, spans.Map(static span => (span.Text, span.Style))
-            .Strict(), text.Alignment, text.MaxLines, text.MaxHeight, text.Truncation),
+            .Strict(), new ParagraphStyle { Alignment = text.Alignment, MaxLines = text.MaxLines, MaxHeight = text.MaxHeight, Truncation = text.Truncation }),
             new Inking(plain.Ink, spans.Map(static span => span.Ink).Strict(), style.Face.Stroked | style.Type.Face.Stroked,
                 from held in selection
                 let chosen = cascade.Resolve(StyleRole.Selection, [])

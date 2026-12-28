@@ -46,7 +46,6 @@
         <PackageReference Include="System.Reactive" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
-        <PackageReference Include="Topten.RichTextKit" />
         <PackageReference Include="UnitsNet" />
         <PackageReference Include="Wacton.Unicolour" />
         <PackageReference Include="Wacton.Unicolour.Datasets" />

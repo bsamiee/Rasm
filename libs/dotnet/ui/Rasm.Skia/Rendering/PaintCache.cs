@@ -6,7 +6,6 @@ using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Typography;
 using SkiaSharp;
-using Topten.RichTextKit;
 
 namespace Rasm.Skia.Rendering;
 

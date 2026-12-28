@@ -4,6 +4,7 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
+using Rasm.Skia.Mounting;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
@@ -68,6 +69,18 @@ public sealed class TypesettingTests(RasterFixture raster) {
         Assert.Equal(18f, theme.Typed(TypeRole.Heading).Size);
         Assert.Equal(expectedPixels.GetPixelSpan().ToArray(), actualPixels.GetPixelSpan().ToArray());
         Assert.False(expectedPixels.GetPixelSpan().SequenceEqual(undottedPixels.GetPixelSpan()));
+    }
+
+    [Theory]
+    [InlineData("آجرهای نسوز در کوره‌های سنتی با رنگ‌های سرخ و قهوه‌ای پخته می‌شوند و هر یک چهرهٔ خود را دارند")]
+    [InlineData("Bricks fired in an old kiln come out red and brown and every one of them keeps a face of its own")]
+    public void AJustifiedLineFillsItsWidthAndTheLastLineKeepsItsOwn(string words) {
+        Mount mount = raster.Open(new View.Text(words) { Alignment = TextAlignment.Justified }, new SKSize(180f, 400f));
+        Typeset set = Assert.Single(mount.Laid.Trees[RasterFixture.Pane].Layout.Preorder.Choose(static node => node.TextNode)).Typeset;
+
+        Assert.True(set.Lines.Count > 2);
+        Assert.All(set.Lines.Init, line => Assert.Equal(set.Width, line.Width, 0.05f));
+        Assert.True(set.Lines.Last.Exists(line => line.Width < set.Width));
     }
 
     [Fact]

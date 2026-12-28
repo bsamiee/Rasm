@@ -1,127 +1,76 @@
 using System.Collections.Generic;
 using System.Globalization;
-using System.Text;
 using Meziantou.Framework;
 using SuperLinq;
-using Topten.RichTextKit;
 
 namespace Rasm.Skia.Typography;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-internal static class Bidi {
-    internal sealed class Result(string text, byte[] levels, (int End, byte Level)[] paragraphs, bool simpleLtr) {
-        private readonly int[] _ends = System.Array.ConvertAll(paragraphs, static paragraph => paragraph.End);
-        internal ReadOnlyMemory<byte> Levels => levels;
-        internal bool IsSimpleLtr => simpleLtr;
-        internal byte BaseLevel => paragraphs[0].Level;
-        internal TextDirection BaseDirection => Direction(BaseLevel);
+internal sealed class Bidi {
+    private const char PopDirectionalIsolate = '\u2069';
 
-        internal byte LevelAt(int offset) => paragraphs[int.Min(Paragraph.Past(_ends, offset), paragraphs.Length - 1)].Level;
+    private readonly string _text;
+    private readonly byte[] _levels;
+    private readonly int[] _ends;
+    private readonly byte[] _bases;
 
-        internal byte[] LineLevels(int start, int end) {
-            byte[] line = levels[start..end];
-            UnicodeBidi.ResetLineLevels(text.AsSpan(start, end - start), LevelAt(start), line);
-            return line;
-        }
-    }
+    internal ReadOnlyMemory<byte> Levels => _levels;
+    internal bool IsLeftToRight { get; }
+    internal byte BaseLevel => _bases[0];
+    internal TextDirection BaseDirection => Direction(BaseLevel);
 
-    internal static Result Resolve(string text, TextDirection requested, CultureInfo culture, Seq<(int Start, int Length, TextStyle Style)> styles = default) {
-        if (text.Length is 0) {
-            byte emptyLevel = requested is TextDirection.RTL || (requested is TextDirection.Auto && culture.TextInfo.IsRightToLeft) ? (byte)1 : (byte)0;
-            return new Result(text, [], [(0, emptyLevel)], emptyLevel is 0);
-        }
-
-        byte[] levels = new byte[text.Length];
-        Seq<(int Start, int End, TextDirection Direction)> overrides = toSeq(styles
+    internal Bidi(string text, TextDirection requested, CultureInfo culture, Seq<(int Start, int Length, TextStyle Style)> styles = default) {
+        (_text, _levels) = (text, new byte[text.Length]);
+        Seq<(int Start, int End, TextDirection Direction)> isolates = toSeq(styles
             .Filter(run => run.Style.TextDirection is not TextDirection.Auto && run.Style.TextDirection != requested).AsEnumerable()
             .Segment(static (run, before, _) => run.Start != before.Start + before.Length || run.Style.TextDirection != before.Style.TextDirection || run.Style.Part != before.Style.Part)
             .Select(static joined => (joined[0].Start, joined[^1].Start + joined[^1].Length, joined[0].Style.TextDirection))).Strict();
-        List<(int End, byte Level)> paragraphs = [];
-        bool simpleLtr = true;
-        int start = 0;
-        for (int end = 1; end <= text.Length; end++) {
-            if (end != text.Length && (!IsParagraphSeparator(text[end - 1]) || (text[end - 1] is '\r' && text[end] is '\n')))
-                continue;
-            (byte level, bool simple) = ResolveParagraph(start, end);
-            paragraphs.Add((end, level));
-            (start, simpleLtr) = (end, simpleLtr && simple);
-        }
-
-        return new Result(text, levels, [.. paragraphs], simpleLtr);
-
-        (byte Level, bool Simple) ResolveParagraph(int first, int end) {
-            int contentEnd = end;
-            while (contentEnd > first && IsParagraphSeparator(text[contentEnd - 1]))
-                contentEnd--;
-            Seq<(int First, int Last, TextDirection Direction)> isolated = (
-                from row in overrides
-                where row.Start < contentEnd && row.End > first
-                select (int.Max(row.Start, first), int.Min(row.End, contentEnd), row.Direction)).Strict();
-            if (!isolated.IsEmpty)
-                return (Isolated(text, first, end, isolated, requested, culture, levels), false);
-            ReadOnlySpan<char> span = text.AsSpan(first, end - first);
-            UnicodeBidiDirection direction = Requested(span, requested, culture);
-            return direction is not UnicodeBidiDirection.RightToLeft && !UnicodeBidi.MayRequireBidi(span)
-                ? ((byte)0, true)
-                : ((byte)UnicodeBidi.ResolveLevels(span, direction, levels.AsSpan(first, end - first)), false);
-        }
+        _ends = [.. Enumerable.Range(1, int.Max(0, text.Length - 1))
+            .Where(end => IsSeparator(text[end - 1]) && (text[end - 1] is not '\r' || text[end] is not '\n')), text.Length];
+        _bases = [.. _ends.Prepend(0).Zip(_ends, (first, end) => Resolved(first, end, isolates, requested, culture))];
+        IsLeftToRight = !_levels.AsSpan().ContainsAnyExcept((byte)0) && !_bases.AsSpan().ContainsAnyExcept((byte)0);
     }
 
-    private static bool IsParagraphSeparator(char value) => UnicodeProperties.GetBidiClass(value) is UnicodeBidirectionalCategory.ParagraphSeparator;
+    private static bool IsSeparator(char value) => UnicodeProperties.GetBidiClass(value) is UnicodeBidirectionalCategory.ParagraphSeparator;
 
-    private static byte Isolated(string text, int start, int end, Seq<(int First, int Last, TextDirection Direction)> isolated, TextDirection requested,
-        CultureInfo culture, byte[] levels) {
-        const char LeftToRightIsolate = '\u2066';
-        const char RightToLeftIsolate = '\u2067';
-        const char PopDirectionalIsolate = '\u2069';
-        StringBuilder expanded = new();
-        int cursor = start;
-        foreach ((int first, int last, TextDirection direction) in isolated) {
-            _ = expanded.Append(text, cursor, first - cursor).Append(direction is TextDirection.LTR ? LeftToRightIsolate : RightToLeftIsolate)
-                .Append(text, first, last - first).Append(PopDirectionalIsolate);
-            cursor = last;
+    // --- [LEVELS]
+
+    private byte Resolved(int first, int end, Seq<(int Start, int End, TextDirection Direction)> isolates, TextDirection requested, CultureInfo culture) {
+        int last = end;
+        while (last > first && IsSeparator(_text[last - 1]))
+            last--;
+        Seq<(int Open, int Close, char Mark)> spans = isolates.Filter(run => run.Start < last && run.End > first).Map((run, index) => (
+            Open: int.Max(run.Start, first) - first + 2 * index, Close: int.Min(run.End, last) - first + 2 * index + 1,
+            Mark: run.Direction is TextDirection.LeftToRight ? '\u2066' : '\u2067')).Strict();
+        string marked = spans.Fold(_text[first..end], static (text, span) => text.Insert(span.Open, char.ToString(span.Mark)).Insert(span.Close, char.ToString(PopDirectionalIsolate)));
+        byte[] levels = new byte[marked.Length];
+        int level = UnicodeBidi.ResolveLevels(marked, requested switch {
+            TextDirection.LeftToRight => UnicodeBidiDirection.LeftToRight,
+            TextDirection.RightToLeft => UnicodeBidiDirection.RightToLeft,
+            TextDirection.Auto when culture.TextInfo.IsRightToLeft && UnicodeBidi.GetParagraphLevel($"{marked}{PopDirectionalIsolate}\u200F") is 1 => UnicodeBidiDirection.RightToLeft,
+            TextDirection.Auto => UnicodeBidiDirection.Auto,
+        }, levels);
+        int source = 0;
+        foreach (int mark in spans.Bind(static span => Seq(span.Open, span.Close)).Add(levels.Length)) {
+            levels.AsSpan(source..mark).CopyTo(_levels.AsSpan(first));
+            (first, source) = (first + mark - source, mark + 1);
         }
 
-        string marked = expanded.Append(text, cursor, end - cursor).ToString();
-        byte[] resolved = new byte[marked.Length];
-        int level = UnicodeBidi.ResolveLevels(marked, Requested(marked, requested, culture), resolved);
-        ReadOnlySpan<byte> rest = resolved;
-        cursor = start;
-        foreach ((int first, int last, _) in isolated) {
-            rest[..(first - cursor)].CopyTo(levels.AsSpan(cursor));
-            rest[(first - cursor + 1)..(last - cursor + 1)].CopyTo(levels.AsSpan(first));
-            rest = rest[(last - cursor + 2)..];
-            cursor = last;
-        }
-
-        rest.CopyTo(levels.AsSpan(cursor));
         return (byte)level;
     }
 
-    private static UnicodeBidiDirection Requested(ReadOnlySpan<char> text, TextDirection requested, CultureInfo culture)
-        => requested switch {
-            TextDirection.LTR => UnicodeBidiDirection.LeftToRight,
-            TextDirection.RTL => UnicodeBidiDirection.RightToLeft,
-            TextDirection.Auto => culture.TextInfo.IsRightToLeft && !HasStrong(text)
-                ? UnicodeBidiDirection.RightToLeft
-                : UnicodeBidiDirection.Auto,
-        };
+    internal byte LevelAt(int offset) => _bases[int.Min(_ends.UpperBound(offset), _bases.Length - 1)];
 
-    private static bool HasStrong(ReadOnlySpan<char> text) {
-        int depth = 0;
-        foreach (Rune rune in text.EnumerateRunes()) {
-            UnicodeBidirectionalCategory category = UnicodeProperties.GetBidiClass(rune.Value);
-            if (category is UnicodeBidirectionalCategory.LeftToRightIsolate or UnicodeBidirectionalCategory.RightToLeftIsolate or UnicodeBidirectionalCategory.FirstStrongIsolate)
-                depth++;
-            else if (category is UnicodeBidirectionalCategory.PopDirectionalIsolate)
-                depth = int.Max(0, depth - 1);
-            else if (depth is 0 && category is UnicodeBidirectionalCategory.LeftToRight or UnicodeBidirectionalCategory.RightToLeft or UnicodeBidirectionalCategory.RightToLeftArabic)
-                return true;
-        }
-
-        return false;
+    internal byte[] LineLevels(int start, int end) {
+        byte[] line = _levels[start..end];
+        UnicodeBidi.ResetLineLevels(_text.AsSpan(start..end), LevelAt(start), line);
+        return line;
     }
+
+    // --- [ORDER]
+
+    internal static TextDirection Direction(byte level) => (level & 1) is 1 ? TextDirection.RightToLeft : TextDirection.LeftToRight;
 
     internal static Seq<(int Start, int End, byte Level)> Segments(ReadOnlySpan<byte> levels, int start) {
         List<(int Start, int End, byte Level)> runs = [];
@@ -135,8 +84,6 @@ internal static class Bidi {
 
         return toSeq(runs).Strict();
     }
-
-    internal static TextDirection Direction(byte level) => (level & 1) is 1 ? TextDirection.RTL : TextDirection.LTR;
 
     internal static Seq<T> VisualOrder<T>(Seq<T> logical, Func<T, byte> levelOf) {
         if (logical.Count <= 1)

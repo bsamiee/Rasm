@@ -48,7 +48,7 @@ public sealed class AccessibilityText(AccessibilityNode node, Option<TextSession
 
     public (int Start, int End) Character(int offset, bool previousAtEnd = false) {
         Seq<int> edges = Graphemes;
-        int index = int.Clamp(Paragraph.Past(edges.AsSpan(), offset) - 1, 0, int.Max(0, edges.Count - (previousAtEnd ? 2 : 1)));
+        int index = int.Clamp(edges.AsSpan().UpperBound(offset) - 1, 0, int.Max(0, edges.Count - (previousAtEnd ? 2 : 1)));
         return (edges[index], edges[int.Min(index + 1, edges.Count - 1)]);
     }
 

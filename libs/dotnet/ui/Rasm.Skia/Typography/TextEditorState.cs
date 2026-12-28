@@ -5,7 +5,6 @@ using ICU4N.Text;
 using Meziantou.Framework;
 using Rasm.Editing.Properties;
 using SkiaSharp;
-using Topten.RichTextKit;
 
 namespace Rasm.Skia.Typography;
 
@@ -153,7 +152,7 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
         Option<TextCaret> caret = matched.Map(set => set.CaretAt(focus, Selection.Affinity));
         bool forward = (move is TextMove.Right or TextMove.WordRight) != caret.Exists(static held => held.IsRtl);
         bool ending = move is TextMove.LineEnd || (move is TextMove.LineLeft or TextMove.LineRight
-            && (move is TextMove.LineRight) != matched.Exists(set => set.DirectionAt(focus) is TextDirection.RTL));
+            && (move is TextMove.LineRight) != matched.Exists(set => set.DirectionAt(focus) is TextDirection.RightToLeft));
         ((int Offset, CaretAffinity Affinity) Stop, Option<float> PreferredX) step = move switch {
             TextMove.Left or TextMove.Right when !extend && start < end => ((forward ? end : start, CaretAffinity.Leading), None),
             TextMove.Left or TextMove.Right => (matched.Map(set => set.StepVisual(focus, Selection.Affinity, move is TextMove.Right))
@@ -249,7 +248,7 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
 
     private static int GraphemeStep(string text, int offset, bool forward, Option<Typeset> typeset) {
         ReadOnlySpan<int> edges = TextSource.Graphemes(text, typeset).AsSpan();
-        return edges[int.Clamp(forward ? Paragraph.Past(edges, offset) : Paragraph.Past(edges, offset - 1) - 1, 0, edges.Length - 1)];
+        return edges[int.Clamp(forward ? edges.UpperBound(offset) : edges.UpperBound(offset - 1) - 1, 0, edges.Length - 1)];
     }
 
     private static int ErasedFrom(string text, int offset, Option<Typeset> typeset) {
@@ -272,7 +271,7 @@ public sealed record TextEditorState(TextSelection Selection, string BaselineTex
 
     internal static (int Start, int End) WordBounds(string text, int offset, Option<Typeset> typeset) {
         ReadOnlySpan<int> breaks = WordBreaks(text, typeset).AsSpan();
-        int next = Paragraph.Past(breaks, TextSelection.ClampUtf16(text, offset));
+        int next = breaks.UpperBound(TextSelection.ClampUtf16(text, offset));
         return (next > 0 ? breaks[next - 1] : 0, next < breaks.Length ? breaks[next] : text.Length);
     }
 

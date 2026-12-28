@@ -5,7 +5,6 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Media;
 using Rasm.Skia.Typography;
 using SkiaSharp;
-using Topten.RichTextKit;
 using Wacton.Unicolour;
 
 namespace Rasm.Skia.Styling;

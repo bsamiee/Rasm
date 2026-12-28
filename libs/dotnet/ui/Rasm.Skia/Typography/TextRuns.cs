@@ -4,7 +4,6 @@ using System.Text;
 using HarfBuzzSharp;
 using Meziantou.Framework;
 using SkiaSharp;
-using Topten.RichTextKit;
 
 namespace Rasm.Skia.Typography;
 
@@ -19,7 +18,7 @@ internal enum RunKind {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class TextRuns {
-    private readonly record struct Glyph(ushort Id, int Cluster, GlyphPosition Position, bool Unsafe);
+    private readonly record struct Glyph(ushort Id, int Cluster, GlyphPosition Position, GlyphFlags Flags = 0);
 
     private const int TextPresentation = 0xFE0E;
     private const int EmojiPresentation = 0xFE0F;
@@ -31,7 +30,7 @@ internal static class TextRuns {
     // --- [ITEMIZATION]
 
     internal static Seq<(int Start, int Length, TextStyle Style, SKTypeface Typeface, byte Level)> Itemize(
-        Shaping shaping, string fullText, Seq<(int Start, int Length, TextStyle Style)> styleRuns, Bidi.Result bidi, CultureInfo culture)
+        Shaping shaping, string fullText, Seq<(int Start, int Length, TextStyle Style)> styleRuns, Bidi bidi, CultureInfo culture)
         => (from run in styleRuns
             from face in FaceSegments(shaping, fullText.AsSpan(run.Start, run.Length), run.Style, culture)
             let instance = shaping.Instance(face.Typeface, run.Style)
@@ -138,7 +137,7 @@ internal static class TextRuns {
     internal static float Alignment(TextAlignment alignment, TextDirection direction)
         => (alignment, direction) switch {
             (TextAlignment.Center, _) => 0.5f,
-            (TextAlignment.Right, _) or (TextAlignment.Auto, TextDirection.RTL) => 1f,
+            (TextAlignment.Right, _) or (TextAlignment.Auto or TextAlignment.Justified, TextDirection.RightToLeft) => 1f,
             _ => 0f,
         };
 
@@ -148,7 +147,7 @@ internal static class TextRuns {
         SKTypeface typeface, byte bidiLevel, CultureInfo culture, RunKind kind = RunKind.Normal) {
         using Shaping.Scope scope = shaping.Borrow();
         Font font = shaping.HarfBuzzFont(typeface);
-        bool rtl = Bidi.Direction(bidiLevel) is TextDirection.RTL;
+        bool rtl = Bidi.Direction(bidiLevel) is TextDirection.RightToLeft;
         bool masked = style.ReplacementCharacter is not '\0';
         Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> variant = style.Variant.Filter(_ => !masked).Bind(Variant);
         int[] graphemes = [.. Shaping.GraphemeBreaks(context.AsSpan(contextOffset, length)).Map(offset => offset + start)];
@@ -173,6 +172,7 @@ internal static class TextRuns {
         SKPoint[] positions = new SKPoint[glyphs.Length];
         float[] carets = new float[length + 1];
         List<int> unsafeClusters = [];
+        List<int> joins = [];
         float pen = 0f;
         int end = start + length;
         int previous = end;
@@ -180,18 +180,20 @@ internal static class TextRuns {
             int cluster = glyphs[first].Cluster;
             int next = first;
             float advance = 0f;
-            bool unsafeCut = false;
+            GlyphFlags flags = 0;
             do {
                 Glyph glyph = glyphs[next];
                 (glyphIds[next], clusters[next]) = (glyph.Id, cluster);
                 float step = glyph.Position.XAdvance is 0 && cluster >= start && cluster < end && context[contextOffset + (cluster - start)] is '\u2029'
                     ? style.FontSize * 2f / 3f : glyph.Position.XAdvance * unit;
                 advances[next++] = step;
-                (advance, unsafeCut) = (advance + step, unsafeCut || glyph.Unsafe);
+                (advance, flags) = (advance + step, flags | glyph.Flags);
             } while (next < glyphs.Length && glyphs[next].Cluster == cluster);
 
-            if (unsafeCut)
+            if (flags.HasFlag(GlyphFlags.UnsafeToBreak))
                 unsafeClusters.Add(cluster);
+            if (flags.HasFlag(GlyphFlags.SafeToInsertTatweel))
+                joins.Add(cluster);
             float cell = style.Cell.Filter(_ => !masked && advance > 0f)
                 .Map(width => float.Max(1f, MathF.Round(advance / width, MidpointRounding.ToEven)) * width).IfNone(advance);
             float edge = pen + (cell > 0f ? float.Max(0f, cell + (next < glyphs.Length || continues ? spacing : 0f)) : cell);
@@ -213,11 +215,11 @@ internal static class TextRuns {
             carets[length] = pen;
         using SKFont sized = FontAt(typeface, style.FontSize * em);
         return new Typeset.Run(start, length, style, typeface, bidiLevel,
-            glyphIds, positions, advances, clusters, carets, unsafeClusters.ToArray(),
+            glyphIds, positions, advances, clusters, carets, unsafeClusters.ToArray(), joins.ToArray(),
             sized.Metrics, em, raised, kind, shaping.HasColorBitmaps(typeface));
 
         void WriteCarets(int lo, int hi, float lead, float trail) {
-            (int first, int last) = (Paragraph.Past(graphemes, lo - 1), Paragraph.Past(graphemes, hi - 1));
+            (int first, int last) = (graphemes.UpperBound(lo - 1), graphemes.UpperBound(hi - 1));
             carets.AsSpan(lo - start, int.Min(graphemes[first], hi) - lo).Fill(lead);
             for (int index = first; index < last; index++)
                 carets.AsSpan(graphemes[index] - start, int.Min(hi, graphemes[index + 1]) - graphemes[index])
@@ -228,7 +230,7 @@ internal static class TextRuns {
             uint id = font.TryGetGlyph(style.ReplacementCharacter, out uint mask) ? mask : 0u;
             GlyphPosition advance = new() { XAdvance = font.GetHorizontalGlyphAdvance(id) };
             int count = graphemes.Length - 1;
-            return [.. Enumerable.Range(0, count).Select(index => new Glyph((ushort)id, graphemes[rtl ? count - 1 - index : index], advance, Unsafe: false))];
+            return [.. Enumerable.Range(0, count).Select(index => new Glyph((ushort)id, graphemes[rtl ? count - 1 - index : index], advance))];
         }
 
         Glyph[] Shape(Feature[] features) {
@@ -236,7 +238,7 @@ internal static class TextRuns {
             HarfBuzzSharp.Buffer buffer = shaping.Buffer;
             buffer.Reset();
             buffer.ClusterLevel = ClusterLevel.MonotoneGraphemes;
-            buffer.Flags = (contextOffset is 0 ? BufferFlags.BeginningOfText : BufferFlags.Default)
+            buffer.Flags = BufferFlags.ProduceSafeToInsertTatweel | (contextOffset is 0 ? BufferFlags.BeginningOfText : BufferFlags.Default)
                 | (contextOffset + length == context.Length ? BufferFlags.EndOfText : BufferFlags.Default);
             buffer.Direction = rtl ? Direction.RightToLeft : Direction.LeftToRight;
             buffer.Language = language;
@@ -249,7 +251,7 @@ internal static class TextRuns {
             Glyph[] result = new Glyph[infos.Length];
             for (int index = 0; index < infos.Length; index++)
                 result[index] = new((ushort)infos[index].Codepoint, start + ((int)infos[index].Cluster - contextOffset),
-                    placed[index], infos[index].GlyphFlags.HasFlag(GlyphFlags.UnsafeToBreak));
+                    placed[index], infos[index].GlyphFlags);
             GC.KeepAlive(buffer);
             return result;
         }
@@ -257,8 +259,8 @@ internal static class TextRuns {
 
     internal static Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> Variant(FontVariant variant)
         => variant switch {
-            FontVariant.SuperScript => (new Feature(Tag.Parse("sups")), OpenTypeMetricsTag.SuperScriptEmYSize, OpenTypeMetricsTag.SuperScriptEmYOffset, 1f),
-            FontVariant.SubScript => (new Feature(Tag.Parse("subs")), OpenTypeMetricsTag.SubScriptEmYSize, OpenTypeMetricsTag.SubScriptEmYOffset, -1f),
+            FontVariant.Superscript => (new Feature(Tag.Parse("sups")), OpenTypeMetricsTag.SuperScriptEmYSize, OpenTypeMetricsTag.SuperScriptEmYOffset, 1f),
+            FontVariant.Subscript => (new Feature(Tag.Parse("subs")), OpenTypeMetricsTag.SubScriptEmYSize, OpenTypeMetricsTag.SubScriptEmYOffset, -1f),
             FontVariant.Normal => None,
         };
 

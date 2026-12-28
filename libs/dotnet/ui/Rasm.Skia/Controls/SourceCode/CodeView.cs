@@ -11,7 +11,6 @@ using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Typography;
 using SkiaSharp;
-using Topten.RichTextKit;
 
 namespace Rasm.Skia.Controls.SourceCode;
 
@@ -50,7 +49,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
     public bool Wrap { get; init; }
     public bool Numbered { get; init; } = true;
     public int TabSize { get; init; } = 4;
-    public TextDirection Direction { get; init; } = TextDirection.LTR;
+    public TextDirection Direction { get; init; } = TextDirection.LeftToRight;
 
     public TextFlow Flow => TextFlow.Of(Lines);
 
