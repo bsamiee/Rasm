@@ -19,6 +19,7 @@ const TARGET_COMMANDS = new Set(['add_library', 'add_executable']);
 const DEFAULT_HOST_PACKAGES: Record.ReadonlyRecord<string, string> = { Vulkan: 'gpu', CUDA: 'gpu', OpenCL: 'gpu', OpenGL: 'gpu' };
 const DEFAULT_HOST_LINKS: Record.ReadonlyRecord<string, string> = { '^(?:-framework\\s+)?(?:Metal(?:FX)?|AppKit|UIKit)$|\\.metal$|\\.app/Contents/+(?:Frameworks|MacOS)(?:/|$)': 'metal' };
 const TEST_COMMANDS = /^(?:add_test|\w+_(?:add|discover)_tests)$/v;
+const ARCHIVE_TIME = 946_684_800;
 const UNBOUNDED = { concurrency: 'unbounded' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -280,12 +281,13 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                     ...when(packed, (workflows) => {
                         const packageOptions = ({ archive, step, folder }: (typeof workflows)[number]) => {
                             const archives = outputAt(folder, 'packages', 'cpack');
+                            const built = relativeFrom(folder, directory(folder));
                             return {
                                 tree,
                                 steps: [step],
                                 commands: [
                                     ['cmake', '-E', 'rm', '-rf', relativeFrom(tree, archives)],
-                                    ['cpack', '--preset', archive, '--config', relativeFrom(folder, posix.join(directory(folder), 'CPackConfig.cmake')), '-B', relativeFrom(folder, directory(folder)), '-D', `CPACK_OUTPUT_FILE_PREFIX=${relativeFrom(folder, archives)}`],
+                                    ['cmake', '-E', 'env', `SOURCE_DATE_EPOCH=${ARCHIVE_TIME}`, 'cpack', '--preset', archive, '--config', posix.join(built, 'CPackConfig.cmake'), '-B', built, '-D', `CPACK_OUTPUT_FILE_PREFIX=${relativeFrom(folder, archives)}`],
                                 ],
                                 outputs: [NxWorkspace.fileset(archives)],
                             };
