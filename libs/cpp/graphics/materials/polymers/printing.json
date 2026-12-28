@@ -10,9 +10,7 @@
             "lift": 0.0002
         }
     },
-    "material_stress_whitening": {
-        "support_scars": { "source": "Stubs of posts snapped off a resin print, assumed", "marks": { "share": 0.006, "size": 0.0005, "least": 0.7, "depth": -0.35, "spread": 0.7, "easing": 0.6, "seed": 6 }, "wall": 0.002, "yield_strain": 0.02, "scattering": 2.0 }
-    },
+    "material_stress_whitening": { "support_scars": { "source": "Stubs of posts snapped off a resin print, assumed", "marks": { "share": 0.006, "size": 0.0005, "least": 0.7, "depth": -0.35, "spread": 0.7, "easing": 0.6, "seed": 6 }, "wall": 0.002, "yield_strain": 0.02, "scattering": 2.0 } },
     "material_printing": {
         "side": { "layer": 0.0002, "incline": 1.5708, "bulge": 0.35, "wobble": 1.2e-5, "reach": 0.012, "loop": 0.18, "seam": 0.0001, "scatter": 0.0006, "ringing": { "height": 1.2e-5, "wavelength": 0.0022, "decay": 0.006 }, "seed": 1 },
         "slope": { "base": "side", "source": "Stair step from the layer and the angle", "incline": 0.42, "width": 0.00045, "crown": 0.1, "seam": 0.0 },
