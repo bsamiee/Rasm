@@ -75,7 +75,7 @@ internal static class FileRows {
 
     public static Seq<Group<Workspace>> Groups => [new(OpenFile, Export, Marked)];
 
-    private static View Heading(Workspace workspace, string waiting)
+    private static Heading Heading(Workspace workspace, string waiting)
         => new Heading(Wording.Write(LocalText.Culture, "Files.Title")) {
             Summary = workspace.Delivery.Plan.Filter(static plan => !plan.Files.IsEmpty).Map(plan => Wording.Write(LocalText.Culture, "Files.Summary",
                 ("count", plan.Files.Count), ("size", SizeText(plan.Size)))).IfNone(waiting),
@@ -125,7 +125,7 @@ internal static class FileRows {
                         ("folder", Path.Join([.. beside.Segments.Map(static segment => segment.To())]))),
                 }, None: static () => Wording.Write(LocalText.Culture, "Files.ChooseFolder")),
                 next => next.Match(Some: path => Change(workspace, "Files.Folder", capture => capture with { Folder = path }), None: () => Browse(workspace))),
-        ], Some(AddFormat.Button(form.State)));
+        ], [AddFormat.Button(form.State)]);
         Seq<PlannedFile.Print> prints = plan.Map(static current => toSeq(current.Files.OfType<PlannedFile.Print>()).Strict()).IfNone([]);
         FileProgress<PlannedFile.Print> progress = new(delivery, prints);
         string count = progress.Finished ? Wording.Write(LocalText.Culture, "Files.Written")
@@ -291,7 +291,7 @@ internal static class CompanionRows {
         Seq<string> excluded = workspace.Picture.LutOmitted.Map(static effect => effect.Kind.Name).Distinct().Strict();
         Seq<PlannedFile.Auxiliary> maps = Planned<OutputExport.StMap>();
         Property<Workspace, bool> proofed = Property.Of(static (Workspace state) => state.Queue.Output.Proof)
-            .Mapped(static proof => proof.IsSome, static on => Fin.Succ(Conversions.Present(on, new ProofPaper())));
+            .Mapped(static proof => proof.IsSome, static on => Conversions.Present(on, new ProofPaper()));
         return [
             new(Toggle(Property.Of(static (Workspace state) => state.Queue.Output.ExportLut), Wording.Write(LocalText.Culture, "Files.Lut", ("look", FileRows.LookName(workspace)))),
                 Planned<OutputExport.Lut>(), LutFormat.Cube.Extension,

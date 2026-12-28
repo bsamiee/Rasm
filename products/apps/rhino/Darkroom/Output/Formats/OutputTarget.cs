@@ -335,7 +335,7 @@ internal closed record OutputTarget {
 
     internal IO<PixelFrame> Proof(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width, LayerKey key, Option<DifferenceGain> difference = default) {
         return (this, key) switch {
-            (Exr exr, LayerKey.Beauty or LayerKey.Raw) => Raster(print, stack.Through(EffectStage.SceneLight), width, exr.Depth, graph => Fin.Succ(ExrPicture(graph, key))).Bind(Whole),
+            (Exr exr, LayerKey.Beauty or LayerKey.Raw) => Raster(print, stack.Through(EffectStage.SceneLight), width, exr.Depth, graph => ExrPicture(graph, key)).Bind(Whole),
             (Layered layered, LayerKey.Effect effect) when difference.IsSome => Raster(print, stack, width, layered.Depth, graph =>
                 from gain in difference.ToFin(Fault.Of(FinishingReason.Missing, effect))
                 from current in graph.Until(effect.Id)
