@@ -64,7 +64,7 @@ private actor ClipWriter {
             case .some: writer.inputTaggedPixelBufferGroupReceiver(for: input, pixelBufferAttributes: buffers)
             }
         sound =
-            switch try await mix?.samples(until: timeline.shown(timeline.count)) {
+            switch try mix?.samples(until: timeline.shown(timeline.count)) {
             case let samples?: (samples, writer.inputReceiver(for: AVAssetWriterInput(mediaType: .audio, outputSettings: heard)))
             case nil: nil
             }

@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Color
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------

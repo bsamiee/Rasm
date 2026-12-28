@@ -104,7 +104,7 @@ private struct NotchShadow: View {
             VStack(spacing: 0) {
                 LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: isAttached ? scene.barHeight : 0)
                 Color.black
-            }.padding([.horizontal, .bottom], -reach).padding(.top, isAttached ? 0 : -reach).overlay { shape.fill(.black).blendMode(.destination_out) }.compositingGroup()
+            }.padding([.horizontal, .bottom], -reach).padding(.top, isAttached ? 0 : -reach).overlay { shape.fill(.black).blendMode(.destinationOut) }.compositingGroup()
         }.allowsHitTesting(false).accessibilityHidden(true)
     }
 }

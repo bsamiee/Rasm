@@ -152,7 +152,7 @@ private struct SurfaceModifier<Outline: Shape>: ViewModifier {
                 ForEach(shadows.enumerated(), id: \.offset) { _, shadow in
                     outline.fill(.black).shadow(color: theme.colors[shadow.role].swiftUIColor.opacity(shadow.opacity), radius: shadow.radius, x: shadow.xOffset, y: shadow.yOffset)
                 }
-            }.overlay { outline.fill(.white).blendMode(.destination_out) }.compositingGroup().allowsHitTesting(false).accessibilityHidden(true)
+            }.overlay { outline.fill(.white).blendMode(.destinationOut) }.compositingGroup().allowsHitTesting(false).accessibilityHidden(true)
             switch (shadows.isEmpty, shadowEdges) {
             case (true, _): EmptyView()
             case (false, .all): casting

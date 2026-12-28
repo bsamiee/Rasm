@@ -53,10 +53,10 @@ extension ClipSound {
         let volumes: AVMutableAudioMix
         let format: Format
 
-        func samples(until end: CMTime) async throws(RenderingError) -> ClipSamples {
-            try await RenderingError.bridging(as: { _ in .unreadable(nil, as: "a mix of sounds") }) {
+        func samples(until end: CMTime) throws(RenderingError) -> ClipSamples {
+            try RenderingError.bridging(as: { _ in .unreadable(nil, as: "a mix of sounds") }) {
                 let settings = (pcm as [String: Any]).merging(format.settings) { _, stated in stated }
-                let output = AVAssetReaderAudioMixOutput(audioTracks: try await composition.loadTracks(withMediaType: .audio), audioSettings: settings)
+                let output = AVAssetReaderAudioMixOutput(audioTracks: composition.tracks, audioSettings: settings)
                 output.audioMix = volumes
                 return try ClipSamples(output, of: composition, in: CMTimeRange(start: .zero, end: end))
             }
@@ -111,8 +111,7 @@ extension ClipSound {
         let samples = try ClipSamples(AVAssetReaderTrackOutput(track: track, outputSettings: pcm), of: asset, in: heard)
         var chunks: [AVAudioPCMBuffer] = []
         while let sample = try await samples.next() {
-            let chunk = try sample.withUnsafeSampleBuffer { buffer throws(any Error) in try buffer.reversed() }
-            chunks.append(contentsOf: [chunk].compacted())
+            try sample.withUnsafeSampleBuffer { buffer throws(any Error) in chunks.append(contentsOf: [try buffer.reversed()].compacted()) }
         }
         let url = folder.appending(component: "\(UUID().uuidString).caf")
         switch chunks.first?.format {
