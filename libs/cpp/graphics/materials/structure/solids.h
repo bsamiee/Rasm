@@ -182,7 +182,12 @@ inline auto material_figure::operator()(const Surface_location at, const uint fi
         });
         const float seen = frequency_clamp(metal::max(metal::length(across.slope), metal::length(along.slope)));
         const float power = depth * depth * 4.0F * crest * crest / (2.0F * crest - 1.0F);
-        return (met * metal::exp2(crest) + 1.0F) * (seen * depth) + hidden(across, power, seen) + hidden(along, power, seen);
+        const float steepness = metal::exp2(crest);
+        const float ways = 1.0F + ended;
+        const float strewn = metal::exp(0.05F * crest * (crest + 1.0F) * scatter * scatter);
+        const float fallen = strewn * ways / (crest + ways) * metal::powr(1.0F + ended / 3.0F, 0.5F * crest);
+        const float level = 1.0F - fallen + steepness * ways * (softness * softness + 0.045F * spread * spread);
+        return ((met * steepness + 1.0F - level) * seen + level) * depth + hidden(across, power, seen) + hidden(along, power, seen);
     };
     return depth != 0.0F && rate.x > 0.0F ? impressed() : Dual<2>();
 }
