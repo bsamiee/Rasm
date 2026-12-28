@@ -166,18 +166,19 @@ struct Placed_sprite {
         };
     }
 
+    auto half_sides() const -> float2 { return 2.0F * pixel_reach + (rounded(sprite.shape) ? metal::sqrt(axes[0] * axes[0] + axes[1] * axes[1]) : metal::abs(axes[0]) + metal::abs(axes[1])); }
+
     auto bounds() const -> metal::float2x2 {
-        const float2 reach = 2.0F * pixel_reach + (rounded(sprite.shape) ? metal::sqrt(axes[0] * axes[0] + axes[1] * axes[1]) : metal::abs(axes[0]) + metal::abs(axes[1]));
         const float2 place(sprite.place);
         const float2 before = place - float3(sprite.travel).xy;
-        return metal::float2x2(metal::min(place, before) - reach, metal::max(place, before) + reach);
+        return metal::float2x2(metal::min(place, before) - half_sides(), metal::max(place, before) + half_sides());
     }
 
     auto radius() const -> float { return meters * metal::sqrt(metal::abs(metal::determinant(axes)) * inner.x * inner.y); }
 
     auto bulge() const -> float { return sprite.shape == effect_sprite_shape_sphere ? radius() : 0.0F; }
 
-    auto nearest() const -> float { return sprite.depth + metal::min(-float3(sprite.travel).z, 0.0F) - bulge(); }
+    auto nearest() const -> float { return sprite.depth + metal::min(-float3(sprite.travel).z, 0.0F) - metal::dot(metal::abs(float2(sprite.slope)), half_sides()) - bulge(); }
 
     auto widths() const -> float2 { return float2(metal::length(float2(inverse[0].x, inverse[1].x)), metal::length(float2(inverse[0].y, inverse[1].y))); }
 
