@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -15,7 +16,7 @@ enum { field_rows_limit = 1U << 16U };
 #endif
 
 #define ROWS(record) \
-    typedef struct record##_rows { \
+    typedef struct SLOT(rows) record##_rows { \
         ROWS_OF(record) first; \
         uint32_t count; \
         uint32_t reserved; \
