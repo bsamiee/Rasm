@@ -152,7 +152,7 @@ public sealed record CellGrid<T>(int Columns, ImmutableArray<T> Cells) where T :
         return alone.Match(
             Some: one => {
                 Seq<CellPlace> last = toSeq(held.Rev().DistinctBy(one.Line.Of)).Strict();
-                return Changed(last.Map(at => (at, kind)) + last.Bind(at => Through(one.Line, at)).Map(at => (at, one.Ground)));
+                return Changed(last.Map(at => (at, kind)) + last.Bind(at => Through(one.Line, at)).Map(at => (at, kind: one.Ground)));
             },
             None: () => Changed(held.Map(at => (at, kind))));
     }
