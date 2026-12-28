@@ -376,12 +376,8 @@ extension [UInt8] {
         var changes = Self(repeating: 0, count: count)
         var length = uLongf(count)
         let status = unsafe uncompress(&changes, &length, self, uLong(self.count))
-        switch status == Z_OK && Int(length) == count {
-        case false: return nil
-        case true:
-            (1..<Swift.max(count, 1)).forEach { index in changes[index] = changes[index - 1] &+ changes[index] &- 128 }
-            let half = (count + 1) / 2
-            return changes.indices.map { index in changes[index.isMultiple(of: 2) ? index / 2 : half + index / 2] }
-        }
+        (1..<Swift.max(count, 1)).forEach { index in changes[index] = changes[index - 1] &+ changes[index] &- 128 }
+        let half = (count + 1) / 2
+        return status == Z_OK && Int(length) == count ? changes.indices.map { index in changes[index.isMultiple(of: 2) ? index / 2 : half + index / 2] } : nil
     }
 }
