@@ -118,7 +118,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
         }
 
         View Submenu(Row<TState> row, Seq<Row<TState>> children, Option<string> badge)
-            => new Opening(Face(row, [Label(row)], badge, Some(CommandAppearance.Chevron(context.RightToLeft ? Some(180f) : None)), context),
+            => new Opening(Face(row, [Label(row)], badge, Some(CommandAppearance.Chevron(UnitPoint.Trailing, [StyleState.Changed])), context),
                 () => new Menu<TState>(children, State) {
                     Badges = Badges, EmptyContent = EmptyContent, Preview = Preview, LivePreview = LivePreview, SubmenuDelay = SubmenuDelay, Messages = Messages,
                 }) {

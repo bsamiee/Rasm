@@ -4,6 +4,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Interactions;
@@ -230,16 +231,11 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
     private Flex Between(Measurement<T> measured, ValueTrack track, View middle, BuildContext context) {
         PhysicalAxis along = track.Along;
         int rising = along == PhysicalAxis.Vertical || context.RightToLeft ? -1 : 1;
-        return new(along, Arrow(-rising), middle, Arrow(rising)) { Align = UnitPoint.Center, Gap = Gap.Row };
+        return new(along, Arrow(-rising, along.Map(horizontal: UnitPoint.Leading, vertical: UnitPoint.Top)), middle, Arrow(rising, along.Map(horizontal: UnitPoint.Trailing, vertical: UnitPoint.Bottom))) { Align = UnitPoint.Center, Gap = Gap.Row };
 
-        Layers Arrow(int sign)
-            => new() {
+        View Arrow(int sign, UnitPoint end)
+            => CommandAppearance.Chevron(end, Value.Settable ? [] : [StyleState.Disabled]) with {
                 Key = new Key.Named(sign < 0 ? "Decrease" : "Increase").Under(Value.Key),
-                Style = new(StyleRole.Chevron) {
-                    States = Value.Settable ? [] : [StyleState.Disabled],
-                    Transform = along == PhysicalAxis.Vertical ? Some(SKMatrix.CreateRotation(-sign * float.Pi / 2f))
-                        : sign < 0 ? Some(SKMatrix.CreateScale(-1f, 1f)) : None,
-                },
                 Behavior = Behavior.None with {
                     Interaction = Value.Settable ? Some<Interaction>(new Interaction.Press(_ => Stepped(EditPhase.Commit, sign)) {
                         Repeats = context.Theme.Host.Repeat,

@@ -1,8 +1,10 @@
 using System.Globalization;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
@@ -12,7 +14,7 @@ namespace Rasm.Skia.Controls.Navigation;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Breadcrumbs(Seq<Destination> Path, Func<Key, IO<Unit>> Pressed) : View.Component {
-    private static readonly View s_separator = new Layers { Style = StyleRole.Chevron };
+    private static readonly View s_separator = CommandAppearance.Chevron(UnitPoint.Trailing);
 
     public override View Build(BuildContext context) {
         CultureInfo culture = context.Format.Culture;

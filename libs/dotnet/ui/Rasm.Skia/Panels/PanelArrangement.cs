@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
@@ -12,7 +11,6 @@ using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
-using SkiaSharp;
 
 namespace Rasm.Skia.Panels;
 
@@ -27,9 +25,8 @@ internal sealed record EdgeHandle : View.Component {
     public override View Build(BuildContext context) {
         PanelState state = Panel.Value.IfNone(PanelState.Docked);
         bool collapsed = state == PanelState.Collapsed;
-        Vector2 toward = Edge.Vector - UnitPoint.Center.Vector;
-        float turn = float.RadiansToDegrees(float.Atan2(toward.Y, toward.X)) + (collapsed != context.RightToLeft ? 180f : 0f);
-        return state == PanelState.Closed ? Empty : Buttons.Pressable([new Layers { Style = new(StyleRole.Chevron) { Transform = SKMatrix.CreateRotationDegrees(turn) } }],
+        UnitPoint toward = collapsed ? new(Edge.X.Complement, Edge.Y.Complement) : Edge;
+        return state == PanelState.Closed ? Empty : Buttons.Pressable([CommandAppearance.Chevron(context.RightToLeft ? toward with { X = toward.X.Complement } : toward)],
             Panel.Settable ? Some<Interaction>(new Interaction.Press(_ => Panel.Write(EditPhase.Commit, collapsed ? PanelState.Docked : PanelState.Collapsed))) : None,
             new AccessibilityProperties { Label = Readout.Words.Write(context.Format.Culture, collapsed ? "Panel.Show" : "Panel.Hide"), Expanded = !collapsed },
             DisclosureState.Marks(collapsed, Panel.Settable), StyleRole.EdgeHandle) with { Key = Panel.Key };

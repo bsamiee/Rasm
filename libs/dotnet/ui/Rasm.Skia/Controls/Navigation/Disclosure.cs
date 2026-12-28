@@ -30,9 +30,8 @@ public sealed partial class DisclosureState {
         => HashSet<StyleState>().Union(expanded ? [StyleState.Chosen] : []).Union(enabled ? [] : [StyleState.Disabled]);
 
     public View Drawn(Option<IO<Unit>> toggle, Option<Key> owner = default, Option<string> label = default)
-        => Expanded.Map(shown => (View)new View.Layers {
+        => Expanded.Map(shown => CommandAppearance.Chevron(UnitPoint.Trailing, Marks(shown, toggle.IsSome)) with {
             Key = owner.Map(static key => new Key.Named(nameof(Disclosure)).Under(key)),
-            Style = new(StyleRole.Chevron) { States = Marks(shown, toggle.IsSome) },
             Accessibility = new() { Role = AccessibilityRole.Disclosure, Label = label, Expanded = shown },
             Behavior = Behavior.None with { Interaction = toggle.Map(static run => (Interaction)new Interaction.Press(_ => run)) },
         }).IfNone(Spacer);
@@ -76,7 +75,7 @@ public sealed record Disclosure(Heading Header, Func<View> Content) : View.Compo
 
         View Trigger(Bound<bool> bound, Seq<View> face) {
             HashSet<StyleState> marks = DisclosureState.Marks(open, bound.Settable).Union(HeaderStyle.States);
-            View chevron = new Layers { Style = new(StyleRole.Chevron) { States = marks } };
+            View chevron = CommandAppearance.Chevron(UnitPoint.Trailing, marks);
             AccessibilityProperties spoken = new AccessibilityProperties {
                 Role = AccessibilityRole.Disclosure,
                 Label = Header.Title,

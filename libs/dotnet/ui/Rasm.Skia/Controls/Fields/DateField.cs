@@ -135,7 +135,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
             Option<LocalDate> max = In(Max, calendar);
             return (new Flex(PhysicalAxis.Horizontal,
                 Daily(Endpoint(start: true), min, interval.Value.Map(held => max.Fold(held.End, LocalDate.Min)) || max),
-                FieldGrips.Chevron(context.RightToLeft),
+                CommandAppearance.Chevron(UnitPoint.Trailing),
                 Daily(Endpoint(start: false), interval.Value.Map(held => min.Fold(held.Start, LocalDate.Max)) || min, max)) {
                 Align = UnitPoint.Center,
                 Width = Sizing.Fill,
@@ -335,7 +335,7 @@ file static class Clock {
         };
         Option<TDate> destination = move(shown);
         CultureInfo culture = bound.Formatted(context.Format).Culture;
-        View chevron = FieldGrips.Chevron((sign < 0) != context.RightToLeft);
+        View chevron = CommandAppearance.Chevron(sign < 0 ? UnitPoint.Leading : UnitPoint.Trailing);
         return Buttons.Pressable([year && doubleChevron ? new View.Flex(PhysicalAxis.Horizontal, chevron, chevron) { Align = UnitPoint.Center } : chevron],
             destination.Map<Interaction>(_ => new Interaction.Press(_ => bound.Edited(new Edit<TDate>(EditPhase.Commit, current => move(current).IfNone(current))))),
             new AccessibilityProperties { Label = Readout.Words.Write(culture, key, ("period", destination.Map(describe).IfNone("none"))) }) with {

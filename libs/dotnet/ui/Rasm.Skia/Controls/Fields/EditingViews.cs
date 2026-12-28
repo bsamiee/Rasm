@@ -15,7 +15,6 @@ using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
 using Rasm.Traversals;
-using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Fields;
 
@@ -40,7 +39,7 @@ internal sealed record FieldFrame(Bound Value, params Seq<View> Content) {
             + Cleared.Filter(_ => Value.Settable).Map<View>(clear => Buttons.Dismiss(new Key.Named(nameof(Cleared)).Under(Value.Key),
                 Readout.Words.Write(culture, "Value.Clear", ("field", Value.Name)), clear)).ToSeq()
             + Actions
-            + opens.Map<View>(static _ => new View.Layers { Style = new(StyleRole.Chevron) { States = [StyleState.Chosen] } }).ToSeq()) {
+            + opens.Map(static _ => CommandAppearance.Chevron(UnitPoint.Bottom, [StyleState.Changed])).ToSeq()) {
             Wraps = Wraps,
             Gap = Wraps ? Gap.Row : Gap.Cell,
             Align = UnitPoint.Center,
@@ -201,9 +200,6 @@ public static class EditingViews {
 
 internal static class FieldGrips {
     private static readonly StyleSheet s_hidden = new([(StyleRole.Handle, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Extent, new StyleLength())] })]);
-
-    internal static View Chevron(bool flipped)
-        => new View.Layers { Style = new(StyleRole.Chevron) { Transform = flipped ? Some(SKMatrix.CreateScale(-1f, 1f)) : None } };
 
     internal static View.Grid Scrubbed<T>(Interaction.Drag<T> drag, View entry, Option<View> help = default, Option<Key> shared = default) where T : notnull
         => new(new Tracks(Sizing.Content, Sizing.Fill) { Shared = shared }, Seq(

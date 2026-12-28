@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -81,7 +82,7 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
         HashSet<StyleState> states = CommandAppearance.Emphasized(row);
         bool opens = resolved is CommandState<TState>.Offered || row is Group<TState>;
         AccessibilityProperties spoken = CommandAppearance.Spoken(row, opens ? AccessibilityRole.MenuButton : AccessibilityRole.Button, badge, resolved.Refusal);
-        View face = Faced(row, badge, opens ? Some(CommandAppearance.Chevron(90f)) : None);
+        View face = Faced(row, badge, opens ? Some(CommandAppearance.Chevron(UnitPoint.Bottom, [StyleState.Changed])) : None);
         View control = resolved switch {
             CommandState<TState>.Offered { Choices: var choices } => new View.Opening(face, () => Menu(choices)),
             CommandState<TState>.Executable or CommandState<TState>.Refused => new View.Layers(face),
@@ -95,7 +96,7 @@ internal sealed record CommandButton<TState>(Snapshot<TState> State) where TStat
 
     private View.Opening Held(Group<TState> group, Command<TState> lead, Seq<Row<TState>> members, View leading)
         => new(Grouping != Some(GroupPresentation.Split) ? leading
-            : new View.Flex(PhysicalAxis.Horizontal, leading, new View.Opening(CommandAppearance.Chevron(90f), () => Menu(members)) {
+            : new View.Flex(PhysicalAxis.Horizontal, leading, new View.Opening(CommandAppearance.Chevron(UnitPoint.Bottom, [StyleState.Changed]), () => Menu(members)) {
                 Key = Slots.Overflow,
                 Style = StyleRole.Button,
                 Accessibility = CommandAppearance.Spoken(group with { Name = group.Name || lead.Name }, AccessibilityRole.MenuButton, None, None),
@@ -179,8 +180,13 @@ internal static class CommandAppearance {
 
     internal static View Overlay(string text) => new View.Flex(PhysicalAxis.Horizontal, Badge(text)) { Align = UnitPoint.TopTrailing }.Grown();
 
-    internal static View Chevron(Option<float> turn)
-        => new View.Layers { Style = ElementStyle.Styled(StyleRole.Chevron, new ViewStyle { Turn = turn }).WithState(StyleState.Changed) };
+    [Description("An arrow head toward an edge as its reader takes it, so that trailing is left from right to left. Changed, it shows where a row hides its own until a person reaches for them")]
+    internal static View Chevron(UnitPoint toward, HashSet<StyleState> states = default) {
+        Vector2 reach = toward.Vector - UnitPoint.Center.Vector;
+        return new View.Layers {
+            Style = ElementStyle.Styled(StyleRole.Chevron, new ViewStyle { Turn = float.RadiansToDegrees(float.Atan2(reach.Y, reach.X)) }) with { States = states },
+        };
+    }
 
     internal static Interaction.Choose Hover<TState>(Snapshot<TState> state, Seq<(Key Key, Option<IO<Unit>> Preview)> items, bool live) where TState : notnull {
         Seq<(Key Key, IO<Unit> Apply)> actions = live ? items.Choose(static item => item.Preview.Map(preview => (item.Key, preview))).Strict() : [];
