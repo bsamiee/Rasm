@@ -27,7 +27,7 @@ typedef struct SUBJECT(pattern) material_terrazzo_mix {
     uint32_t kind WORD("Kind of panel it fills, every kind where none is stated. A figure is a panel of this kind");
     uint32_t lot WORD("Lot of panels it fills, every lot where none is stated. A figure is of this lot");
     float age PARAMETER(parameter_unit_year, 0.0F, 100000.0F, "Years since it was poured, 0 where it is as old as the floor. Later wear spares a repair for the years before it") USUAL(0.0F, 100.0F);
-    material_matrix matrix MEANING("Cement or resin with its fines, before any pigment. Without one each panel is a slab of one of the rocks below, and the next mix fills the joints");
+    material_matrix matrix MEANING("Cement or resin with its fines, before any pigment. Without one each panel is a slab of one of the rocks below, and the next mix that has one fills the joints");
     metal_colorant_rows pigments MEANING("Pigments stirred into it, each by its share of the volume");
     material_aggregate chips MEANING("Marble, glass, shell or metal in it, by size, shape and share, and how much more was rolled in at the face");
     material_packing air MEANING("Bubbles left in it, open where a face cuts them");
@@ -130,7 +130,7 @@ struct Terrazzo_floor {
     const uint paving = row_where(mixes, [&](const uint at) { return mixes.first[at].fits(own); });
     const bool divided = divider < strips.count;
     const bool slabs = paving < mixes.count && !mixes.first[paving].matrix.body.stated();
-    const uint pointing = slabs && !divided ? row_where(mixes, [&](const uint at) { return at > paving && mixes.first[at].fits(own); }) : mixes.count;
+    const uint pointing = slabs && !divided ? row_where(mixes, [&](const uint at) { return at > paving && mixes.first[at].matrix.body.stated() && mixes.first[at].fits(own); }) : mixes.count;
 
     const auto parted = [](const Surface_state bed) { return bed.with<&Surface_state::pieces>(bed.pieces.parted(bed.unit.piece(bed.edge))); };
     const auto jointed = [&](const Surface_state piece) { return material_joint{}.bedded(piece); };
