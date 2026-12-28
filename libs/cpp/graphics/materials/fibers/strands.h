@@ -516,55 +516,53 @@ template <typename Finish>
 
 template <typename Finish>
 [[gnu::always_inline]] inline auto material_strands::paced(const Strand_guide guide, const Finish finish) const -> Strand_sample {
-    return by_reference([&]() __attribute__((always_inline)) -> Strand_sample {
-        constexpr float averaged = float(material_strand_lines) - 2.0F;
-        const bool closed = guide.closed;
-        const Shape shape = Shape::of(*this);
-        const float longest = this->longest();
-        const float least_stride = longest + gap;
-        const float pixel = guide.footprint()[0].value;
-        const float reach = lanes(closed, 1U).farthest + 0.5F * (wander * pitch + pixel);
-        const Dual<2> seen = frequency_clamp(guide.footprint()[0] / (averaged * pitch));
+    constexpr float averaged = float(material_strand_lines) - 2.0F;
+    const bool closed = guide.closed;
+    const Shape shape = Shape::of(*this);
+    const float longest = this->longest();
+    const float least_stride = longest + gap;
+    const float pixel = guide.footprint()[0].value;
+    const float reach = lanes(closed, 1U).farthest + 0.5F * (wander * pitch + pixel);
+    const Dual<2> seen = frequency_clamp(guide.footprint()[0] / (averaged * pitch));
 
-        const auto along_way = [&](const uint way, const Strand_sample held) __attribute__((always_inline)) -> Strand_sample {
-            const float side = (float(way) - 0.5F * float(ways() - 1U)) * crossing;
-            const auto stated = rotation(closed ? 0.0F : orientation + side);
-            const Repeating_lattice tile = guide.fitted(metal::float2x2(stated[0] * (repeat > 0.0F ? repeat : least_stride), stated[1] * pitch));
-            const float run = metal::length(tile.cell[0]);
-            const auto axes = closed ? stated : rotation(tile.cell[0] / run);
-            const float2 step = closed ? float2(0.0F, pitch) : tile.cell[1] * axes;
-            const int rows = tile.rows();
-            const auto component = [&](const float2 axis)
-                                       __attribute__((always_inline)) { return guide.along.without_unresolved_variance() * axis.x + guide.across.without_unresolved_variance() * axis.y; };
-            const Dual<2> x = component(axes[0]);
-            const Dual<2> y = component(axes[1]);
-            const float first = metal::max(metal::ceil((y.value - reach) / step.y), metal::rint(y.value / step.y) - float(material_strand_lines / 2U));
-            const auto met_on = [&](const uint index, const Strand_sample sum) __attribute__((always_inline)) -> Strand_sample {
-                const float line = first + float(index);
-                const int row = wrapped_index(int(line), rows);
-                const float2 set = unit_draws(pcg(uint4(as_type<uint>(row), way, seed, 5U)).xy);
-                const float offset = step.y * (line + wander * (set.x - 0.5F));
-                const float circuit = closed ? math_tau * offset : repeat > 0.0F ? run : 0.0F;
-                const float sites = circuit > 0.0F ? metal::max(metal::floor(circuit / least_stride), 1.0F) : 0.0F;
-                const float stride = sites > 0.0F ? circuit / sites : run;
-                const float position = (closed ? x.value * sites : (x.value - line * step.x) / stride) - set.y;
-                const float site = metal::floor(position);
-                const int2 place = sites > 0.0F ? int2(int(site - sites * metal::floor(site / sites)), row) : tile.wrapped(int2(int(site), int(line)));
-                const uint4 words = pcg(uint4(as_type<uint2>(place), way, branch(seed, 1U)));
-                const auto draws = paired_draws(words);
-                const float fit = metal::min((stride - gap) / longest, 1.0F);
-                const float half_length = 0.5F * fit * length * metal::exp2(length_spread * triangular_quantile(draws[0].z));
-                const float shift = (position - site - 0.5F) * stride - (draws[0].x - 0.5F) * metal::max(stride - gap - 2.0F * half_length, 0.0F);
-                const float2 lean = bearing((closed ? orientation + side : 0.0F) + orientation_spread * triangular_quantile(draws[1].y));
-                const Dual<2> path = closed ? Dual<2>(shift / offset, math_tau * x.slope, math_tau * x.curvature) * y : Dual<2>(shift, x.slope, x.curvature);
-                const Chord own = chord(path, y - offset, lean, half_length, bend(draws), triangular_quantile(draws[0].w), words.x);
-                const bool present = draws[1].x < density && fit > 0.0F && (!closed || offset > 0.0F) && metal::abs(own.travel.value) < 1.0F;
-                return present ? met(own, shape, Weight{.seen = seen, .order = draws[1].w * seen.value}, sum, finish) : sum;
-            };
-            return fold(Steps<material_strand_lines>(metal::floor((y.value + reach) / step.y) - first + 1.0F), held, met_on);
+    const auto along_way = [&](const uint way, const Strand_sample held) __attribute__((always_inline)) -> Strand_sample {
+        const float side = (float(way) - 0.5F * float(ways() - 1U)) * crossing;
+        const auto stated = rotation(closed ? 0.0F : orientation + side);
+        const Repeating_lattice tile = guide.fitted(metal::float2x2(stated[0] * (repeat > 0.0F ? repeat : least_stride), stated[1] * pitch));
+        const float run = metal::length(tile.cell[0]);
+        const auto axes = closed ? stated : rotation(tile.cell[0] / run);
+        const float2 step = closed ? float2(0.0F, pitch) : tile.cell[1] * axes;
+        const int rows = tile.rows();
+        const auto component = [&](const float2 axis)
+                                   __attribute__((always_inline)) { return guide.along.without_unresolved_variance() * axis.x + guide.across.without_unresolved_variance() * axis.y; };
+        const Dual<2> x = component(axes[0]);
+        const Dual<2> y = component(axes[1]);
+        const float first = metal::max(metal::ceil((y.value - reach) / step.y), metal::rint(y.value / step.y) - float(material_strand_lines / 2U));
+        const auto met_on = [&](const uint index, const Strand_sample sum) __attribute__((always_inline)) -> Strand_sample {
+            const float line = first + float(index);
+            const int row = wrapped_index(int(line), rows);
+            const float2 set = unit_draws(pcg(uint4(as_type<uint>(row), way, seed, 5U)).xy);
+            const float offset = step.y * (line + wander * (set.x - 0.5F));
+            const float circuit = closed ? math_tau * offset : repeat > 0.0F ? run : 0.0F;
+            const float sites = circuit > 0.0F ? metal::max(metal::floor(circuit / least_stride), 1.0F) : 0.0F;
+            const float stride = sites > 0.0F ? circuit / sites : run;
+            const float position = (closed ? x.value * sites : (x.value - line * step.x) / stride) - set.y;
+            const float site = metal::floor(position);
+            const int2 place = sites > 0.0F ? int2(int(site - sites * metal::floor(site / sites)), row) : tile.wrapped(int2(int(site), int(line)));
+            const uint4 words = pcg(uint4(as_type<uint2>(place), way, branch(seed, 1U)));
+            const auto draws = paired_draws(words);
+            const float fit = metal::min((stride - gap) / longest, 1.0F);
+            const float half_length = 0.5F * fit * length * metal::exp2(length_spread * triangular_quantile(draws[0].z));
+            const float shift = (position - site - 0.5F) * stride - (draws[0].x - 0.5F) * metal::max(stride - gap - 2.0F * half_length, 0.0F);
+            const float2 lean = bearing((closed ? orientation + side : 0.0F) + orientation_spread * triangular_quantile(draws[1].y));
+            const Dual<2> path = closed ? Dual<2>(shift / offset, math_tau * x.slope, math_tau * x.curvature) * y : Dual<2>(shift, x.slope, x.curvature);
+            const Chord own = chord(path, y - offset, lean, half_length, bend(draws), triangular_quantile(draws[0].w), words.x);
+            const bool present = draws[1].x < density && fit > 0.0F && (!closed || offset > 0.0F) && metal::abs(own.travel.value) < 1.0F;
+            return present ? met(own, shape, Weight{.seen = seen, .order = draws[1].w * seen.value}, sum, finish) : sum;
         };
-        return laid(fold(Steps<2U>(seen.value > 0.0F ? ways() : 0U), Strand_sample{}, along_way), undrawn(guide, shape, 1.0F, seen, 1.0F));
-    });
+        return fold(Steps<material_strand_lines>(metal::floor((y.value + reach) / step.y) - first + 1.0F), held, met_on);
+    };
+    return laid(fold(Steps<2U>(seen.value > 0.0F ? ways() : 0U), Strand_sample{}, along_way), undrawn(guide, shape, 1.0F, seen, 1.0F));
 }
 
 // --- [STREWN_STRANDS]

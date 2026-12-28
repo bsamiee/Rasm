@@ -101,7 +101,8 @@ struct Stage_controls {
     }
 };
 
-MEANING("Where a surface is read: at its texel, or in the middle of the piece there or of the whole, by steps as wide as either. The whole of an object is read at its origin") struct Read_place {
+MEANING("Where a surface is read: at its texel, or in the middle of the piece there or of the whole, by steps as wide as either. The whole of an object is read at its origin") struct
+    Sampled_location {
     const thread Surface_state& held;
     constant material_region& region;
     field_reach reach;
@@ -148,9 +149,9 @@ struct Material_host {
     constant material_supply_row* supplies;
     field_reach reach MEANING("field_reach_piece or field_reach_surface where a field is read once for either");
 
-    auto place() const -> Read_place { return {held, region, reach}; }
+    auto location() const -> Sampled_location { return {held, region, reach}; }
 
-    auto once() const -> bool { return place().once(); }
+    auto once() const -> bool { return location().once(); }
 
     auto extent() const -> float2 { return textures.extent(); }
 
@@ -161,9 +162,9 @@ struct Material_host {
         case field_basis_site:
             return at;
         case field_basis_stock:
-            return Field_site(place().stock(), at.time, at.shutter);
+            return Field_site(location().stock(), at.time, at.shutter);
         case field_basis_piece:
-            return Field_site(place().within(), at.time, at.shutter);
+            return Field_site(location().within(), at.time, at.shutter);
         case field_basis_frame:
         case field_basis_side:
             return textures.placed(Field_site(within(at.location(), region), at.time, at.shutter), basis);
@@ -173,7 +174,7 @@ struct Material_host {
     [[gnu::always_inline]] auto surface(const uint number) const -> Surface_state {
         return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
             Surface_state own = number != 0U ? surfaces[number - 1U].texels[texel.index] : held;
-            once() ? seat(own) : void();
+            once() ? center(own) : void();
             return own;
         });
     }
@@ -185,7 +186,7 @@ struct Material_host {
         const bool counted = once() && !metal::is_null_texture(pieces);
         const Supplied whole = counted ? Piece_means{pieces}.of(reach == field_reach_piece && present(float3(held.unit.half_extent).xy) ? held.element : 0U) : Supplied{{}, 0.0F};
         const auto read = [&]() __attribute__((always_inline)) {
-            const Surface_location site = place().site();
+            const Surface_location site = location().site();
             const Surface_location there = within(site, region);
             const bool middle = once() && region.solid == 0U;
             const Raster_place seat = middle ? Raster_place::of(there, region) : raster_place(texel.pixel, site, region);
@@ -210,8 +211,8 @@ struct Material_host {
     }
 
 private:
-    MEANING("Moves a surface to the middle it is read at") auto seat(thread Surface_state& own) const -> void {
-        const Read_place there{own, region, reach};
+    MEANING("Moves a surface to the middle it is read at") auto center(thread Surface_state& own) const -> void {
+        const Sampled_location there{own, region, reach};
         const Surface_location site = there.site();
         const Surface_location stock = there.stock();
         own.unit.within = there.within();
@@ -236,7 +237,7 @@ struct Followed_relief {
 template <typename Pages>
 [[gnu::always_inline]] static inline auto sited_once(const thread Material_host<Pages>& host, const Field_site at, const field_reach reach) -> Sited_host<Material_host<Pages>> {
     const auto own = with<&Material_host<Pages>::reach>(host, field_reach(metal::max(uint(host.reach), uint(reach))));
-    return {own, Field_site(own.place().site(), at.time, at.shutter)};
+    return {own, Field_site(own.location().site(), at.time, at.shutter)};
 }
 
 // --- [STAGES]
@@ -393,7 +394,7 @@ template <typename... Type>
     const auto run = [&] {
         const Surface_state held = material_has_losses ? past().given(before[texel.index]) : before[texel.index];
         const Material_host host{held, surfaces, region, Field_textures::behind(chain, size_of(region)), texel, pages, supplies, reach};
-        fields_taken(chain, Field_types<Type...>{}, Field_site(host.place().site()), host, [&](const uint index, const Field_sample found) {
+        fields_taken(chain, Field_types<Type...>{}, Field_site(host.location().site()), host, [&](const uint index, const Field_sample found) {
             const uint samples = reach == field_reach_surface ? 1U : region.stride * region.stride;
             after[index * samples + texel.index] = host.once() ? Field_sample(found.value) : found;
         });

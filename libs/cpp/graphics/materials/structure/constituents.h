@@ -77,7 +77,7 @@ typedef struct SUBJECT(color) material_constituent {
         return 1.0F - metal::powr(index(), -2.66F);
     }
 
-    MEANING("What matter alone sends back and lets through, of a piece measured with its faces") [[gnu::always_inline]] auto bare(const shading::Sheet seen) const -> shading::Sheet {
+    MEANING("What matter alone sends back and lets through, of a piece measured with its faces") auto bare(const shading::Sheet seen) const -> shading::Sheet {
         return seen.faced(kept() / (kept() - 1.0F));
     }
 
@@ -427,7 +427,7 @@ static inline auto read_through(const material_constituent face, const float3 in
     const float clouded = 1.0F - front.transmitted(reach).a;
     const auto edge = [&](const float share) { return reach * share * metal::mix(1.0F, share, clouded); };
     const auto layered = [&] {
-        const auto light = fold(Steps<slices>(), shading::Sheet{}, [&](const uint index, const shading::Sheet after) __attribute__((always_inline)) {
+        const auto light = fold(Steps<slices>(), shading::Sheet{}, [&](const uint index, const shading::Sheet after) {
             const uint slice = slices - 1U - index;
             const float2 span(edge(float(slice) / float(slices)), edge(float(slice + 1U) / float(slices)));
             const float middle = 0.5F * (span.x + span.y);

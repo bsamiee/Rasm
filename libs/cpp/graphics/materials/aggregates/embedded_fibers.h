@@ -69,21 +69,19 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(pattern) material_embedded_fibers {
 }
 
 [[gnu::always_inline]] inline auto material_embedded_fibers::spanning(const Surface_state held, const Strand_guide path, const Dual<2> inside, const Dual<2> level) const -> Surface_state {
-    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
-        const auto hanging = [&]() __attribute__((always_inline)) {
-            const Strand_sample fiber = strands.sampled(path);
-            const auto held_fast = [&]() __attribute__((always_inline)) {
-                const float2 ahead = metric_relief(held.site, fiber.run).slope;
-                const float climb = metal::dot(metric_relief(held.site, inside).slope, safe_normalize(ahead));
-                const Dual<2> middle = inside - fiber.run * climb;
-                const Dual<2> anchored = fiber.element != 0U ? shape_coverage(-middle) : 0.5F * saturate(1.0F + inside * (2.0F / strands.length));
-                const float gone = fiber.element != 0U ? float(unit_draws(fiber.element, strands.seed).y < shed) : 0.0F;
-                return shown(held, fiber, anchored * (1.0F - gone), level);
-            };
-            return fiber.coverage() > 0.0F ? held_fast() : held;
+    const auto hanging = [&]() __attribute__((always_inline)) {
+        const Strand_sample fiber = strands.sampled(path);
+        const auto held_fast = [&]() __attribute__((always_inline)) {
+            const float2 ahead = metric_relief(held.site, fiber.run).slope;
+            const float climb = metal::dot(metric_relief(held.site, inside).slope, safe_normalize(ahead));
+            const Dual<2> middle = inside - fiber.run * climb;
+            const Dual<2> anchored = fiber.element != 0U ? shape_coverage(-middle) : 0.5F * saturate(1.0F + inside * (2.0F / strands.length));
+            const float gone = fiber.element != 0U ? float(unit_draws(fiber.element, strands.seed).y < shed) : 0.0F;
+            return shown(held, fiber, anchored * (1.0F - gone), level);
         };
-        return strands.active() && inside.value < 0.0F && inside.value > -0.5F * strands.length ? hanging() : held;
-    });
+        return fiber.coverage() > 0.0F ? held_fast() : held;
+    };
+    return strands.active() && inside.value < 0.0F && inside.value > -0.5F * strands.length ? hanging() : held;
 }
 
 [[gnu::always_inline]] inline auto material_embedded_fibers::operator()(const Surface_state held) const -> Surface_state {

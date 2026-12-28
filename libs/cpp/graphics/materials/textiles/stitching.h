@@ -427,32 +427,30 @@ inline auto material_stitch_lines::spacings(const float step, const float cycle)
 
 MEANING("A row beside a drawn line, which runs on round a hairpin into the next one where they are one cord") [[gnu::always_inline]] inline auto Stitch_rows::echoed(
     const Stitch_line line, const Stitch_pass pass, const float row) const -> Stitch_line {
-    return by_reference([&]() __attribute__((always_inline)) -> Stitch_line {
-        const float half_way = 0.5F * echo;
-        const float aside = line.across.value - row * echo;
-        const bool even = row == 2.0F * metal::floor(0.5F * row);
-        const float past = metal::sign(pass.beside.x);
-        const auto partner = [&](const float end) { return (even ? 1.0F : -1.0F) * end; };
-        const auto joined = [&](const float end) { return returning && metal::abs(row + partner(end)) <= echoes ? 0x1p20F : 0.0F; };
-        const float2 turned(joined(-1.0F), joined(1.0F));
-        const float side = partner(past);
-        const float2 spoke(metal::abs(pass.beside.x), half_way - side * aside);
-        const bool rounds = past != 0.0F && (past > 0.0F ? turned.y : turned.x) > 0.0F;
-        const metal::float2x2 axes = rotation(line.heading);
-        const auto bent = [&]() __attribute__((always_inline)) -> Stitch_line {
-            const float reach = metal::length(spoke);
-            const float2 turn = safe_div(spoke.yx, float2(reach), float2(1.0F, 0.0F));
-            const float2 heading = axes * float2(turn.x, past * side * turn.y);
-            const float angle = metal::precise::atan2(turn.y, turn.x);
-            const float start = line.along.value - pass.beside.x;
-            return with<&Stitch_line::along, &Stitch_line::across, &Stitch_line::heading>(
-                line, Dual<2>(start + past * angle * half_way, heading), Dual<2>(side * (half_way - reach), float2(-heading.y, heading.x)), heading);
-        };
-        const Stitch_line own = rounds ? bent() : with<&Stitch_line::across>(line, Dual<2>(aside, axes[1]));
-        const int cord = returning ? 0 : int(row);
-        return with<&Stitch_line::number, &Stitch_line::draw, &Stitch_line::pitch, &Stitch_line::beside, &Stitch_line::turned>(
-            own, returning ? line.number : row, pcg(uint4(line.draw.x, as_type<uint>(cord), seed, 4U)), echo, row * echo, rounds && spoke.y < 0.0F ? float2(0.0F) : turned);
-    });
+    const float half_way = 0.5F * echo;
+    const float aside = line.across.value - row * echo;
+    const bool even = row == 2.0F * metal::floor(0.5F * row);
+    const float past = metal::sign(pass.beside.x);
+    const auto partner = [&](const float end) { return (even ? 1.0F : -1.0F) * end; };
+    const auto joined = [&](const float end) { return returning && metal::abs(row + partner(end)) <= echoes ? 0x1p20F : 0.0F; };
+    const float2 turned(joined(-1.0F), joined(1.0F));
+    const float side = partner(past);
+    const float2 spoke(metal::abs(pass.beside.x), half_way - side * aside);
+    const bool rounds = past != 0.0F && (past > 0.0F ? turned.y : turned.x) > 0.0F;
+    const metal::float2x2 axes = rotation(line.heading);
+    const auto bent = [&]() __attribute__((always_inline)) -> Stitch_line {
+        const float reach = metal::length(spoke);
+        const float2 turn = safe_div(spoke.yx, float2(reach), float2(1.0F, 0.0F));
+        const float2 heading = axes * float2(turn.x, past * side * turn.y);
+        const float angle = metal::precise::atan2(turn.y, turn.x);
+        const float start = line.along.value - pass.beside.x;
+        return with<&Stitch_line::along, &Stitch_line::across, &Stitch_line::heading>(
+            line, Dual<2>(start + past * angle * half_way, heading), Dual<2>(side * (half_way - reach), float2(-heading.y, heading.x)), heading);
+    };
+    const Stitch_line own = rounds ? bent() : with<&Stitch_line::across>(line, Dual<2>(aside, axes[1]));
+    const int cord = returning ? 0 : int(row);
+    return with<&Stitch_line::number, &Stitch_line::draw, &Stitch_line::pitch, &Stitch_line::beside, &Stitch_line::turned>(
+        own, returning ? line.number : row, pcg(uint4(line.draw.x, as_type<uint>(cord), seed, 4U)), echo, row * echo, rounds && spoke.y < 0.0F ? float2(0.0F) : turned);
 }
 
 [[gnu::always_inline]] inline auto Stitch_rows::passes(const float2 point, const float reach) const -> Stitch_passes {
