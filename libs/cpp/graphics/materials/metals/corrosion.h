@@ -400,7 +400,8 @@ static inline auto crust_matter(const material_corrosion_system& system, const f
 [[gnu::always_inline]] inline auto material_protective_paint::operator()(const Surface_state held) const -> Surface_state {
     const Local_air air = system.air(held, climate);
     const Layer_loss top = paint.loss.lost(held);
-    const Layer_loss gone = paint.torn(top, paint.coats.count);
+    const uint above = metal::subsat(paint.coats.count, 1U);
+    const Layer_loss gone = paint.torn(top, above);
     const auto painted = [&]() __attribute__((always_inline)) {
         const Corrosion_balance closed = system.balanced(with<&Local_air::first_year, &Local_air::washing>(air, air.first_year * supply, 0.0F), gone.standing);
         const Dual<2> swollen = max(closed.film + closed.crust - closed.loss, 0.0F) * gone.loosened;
@@ -412,7 +413,7 @@ static inline auto crust_matter(const material_corrosion_system& system, const f
         return covered(sealed, system.over(held, climate, {.age = open + (gone.standing - open) * supply, .covered = 1.0F}), gone.share);
     };
     const Surface_state coated = gone.share.value > 0.0F ? broken() : sealed;
-    const float oldest = metal::max(paint.years(paint.coats.count) - paint.loss.holding, 0.0F);
+    const float oldest = metal::max(paint.years(above) - paint.loss.holding, 0.0F);
     const Dual<2> halo = gone.beside(system.bleed) * (1.0F - gone.share) * system.balanced(air, oldest).spilled;
     return leaks.over(stained(coated, system.outer[0].matter, halo), held, paint.loss.fronts, climate.rain > 0.0F ? oldest : 0.0F);
 }

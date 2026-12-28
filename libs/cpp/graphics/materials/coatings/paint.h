@@ -521,8 +521,10 @@ template <typename Body, typename Top>
         const uint last = metal::max(coats.count, 1U) - 1U;
         const uint back = undercoat >= 1.0F ? 0U : last;
         const float caliper = (back == 0U ? stack : coats.first[back].film.total()) * (1.0F - spared) - laying.worn.value;
-        const Sheet_roll flap =
-            roll.turned(bare, laying.place, caliper, metal::max(loss.age, coats.first[last].loss.age), loss.fronts.sites.raggedness * 0.5F, branch(loss.seed, coats.first[last].seed));
+        const float years_open = metal::max(loss.age, coats.first[last].loss.age);
+        const uint field = branch(loss.seed, coats.first[last].seed);
+        const Sheet_roll flap = loss.active() ? roll.following(bare, laying.place, top.inside, caliper, years_open, loss.fronts.sites.raggedness, field)
+                                              : roll.turned(bare, laying.place, caliper, years_open, loss.fronts.sites.raggedness, field);
         const Dual<2> removed = metal::isfinite(flap.outside.value) ? shape_coverage(flap.outside) : Dual<2>();
         const Painted all = fold(laid, Painted{bare, bare, through, through, 0.0F}, [&](const uint index, const Painted below) __attribute__((always_inline)) -> Painted {
             const material_coating stated = coats.first[index];

@@ -32,6 +32,8 @@ typedef struct SUBJECT(relief) material_sheet_curl {
     float relaxation PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time after release to reach half the free length, 0 for the full length at once");
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return radius * length * sizes.most * spacing > 0.0F; }
+    auto following(const Surface_state& held, const Surface_location& at, const Dual<2> remaining, const float thickness, const float years, const float raggedness, const uint seed) const
+        -> struct Sheet_roll;
     auto turned(const Surface_state& held, const Surface_location& at, const float thickness, const float years, const float raggedness, const uint seed) const -> struct Sheet_roll;
 #endif
 } material_sheet_curl;
@@ -72,6 +74,26 @@ struct Sheet_roll {
         return share.value > 0.0F ? curved.supporting(reverse, ground.surface, ground.coat.value + rise.value, thickness, share.value * kept.value) : curved;
     }
 };
+
+[[gnu::noinline]] inline auto material_sheet_curl::following(
+    const Surface_state& held, const Surface_location& at, const Dual<2> remaining, const float thickness, const float years, const float raggedness, const uint seed) const -> Sheet_roll {
+    const float freed = length * thickness * (relaxation > 0.0F ? years / (years + relaxation) : 1.0F);
+    const auto curled = [&]() __attribute__((always_inline)) {
+        const auto normal = slope_field(at, remaining);
+        const Dual<2> gradient = sqrt(length_squared(normal));
+        const Dual<2> distance = remaining / max(gradient, 1.0F);
+        const float2 toward = safe_normalize(normal.value());
+        const auto edge = at.moved(float3(toward, 0.0F), -distance);
+        const float facing = metal::mix(1.0F, metal::saturate(metal::dot(toward, bearing(direction))), bias);
+        const float density = sizes.most / spacing;
+        const float share = -metal::expm1(-M_PI_F * density * density);
+        const Dual<2> loosened = sizes.level(held, edge, seed, 1.0F - metal::saturate(raggedness)) + normal_quantile(share);
+        const Dual<2> tip = smoothstep(-1.0F, 1.0F, loosened) * (facing * metal::min(freed, sizes.most));
+        const Sheet_roll strip = Sheet_roll::arc(distance, metal::max(radius, 0.5F) * thickness, tip);
+        return Sheet_roll{.lip = strip.lip * shape_coverage(-remaining), .share = strip.share, .rise = strip.rise};
+    };
+    return active() && freed > 0.0F && metal::isfinite(remaining.value) && remaining.value >= -at.footprint() ? curled() : Sheet_roll{};
+}
 
 inline auto material_sheet_curl::turned(const Surface_state& held, const Surface_location& at, const float thickness, const float years, const float raggedness, const uint seed) const -> Sheet_roll {
     const auto torn = [&]() __attribute__((always_inline)) {
