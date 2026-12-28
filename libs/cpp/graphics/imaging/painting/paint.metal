@@ -55,6 +55,11 @@ struct Paint_film {
 
     auto operator[](const uint plane) const -> float4 { return planes[int(plane)]; }
 
+    template <typename Write>
+    static auto each_plane(const uint count, const Write write) -> void {
+        [&]<uint... Plane>(metal::integer_sequence<uint, Plane...>) { ((Plane < count ? write(Plane) : void()), ...); }(metal::make_integer_sequence<uint, imaging_paint_limit_planes>{});
+    }
+
     template <typename Plane>
     static auto of(const uint count, const Plane plane) -> Paint_film {
         static_assert(imaging_paint_limit_planes == 3U);
@@ -110,7 +115,7 @@ struct Painted {
 
     auto write(const metal::texture2d_array<float, metal::access::write> output, const uint2 at) const -> void {
         const uint planes = paint_planes(output);
-        each(Steps<imaging_paint_limit_planes>(planes), [&](const uint plane) {
+        Paint_film::each_plane(planes, [&](const uint plane) {
             output.write(floating[plane], at, plane);
             output.write(settled[plane], at, planes + plane);
         });
@@ -509,7 +514,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     };
     const Paint_film even = unit.mapped([&](const uint, const float4 pigment) { return metal::select(float4(0.0F), float4(1.0F / float(count)), pigment > 0.0F); });
     const Paint_film mixture = poured(fold(Steps<rounds>(), body > 0.0F ? even : Paint_film{}, improved));
-    each(Steps<imaging_paint_limit_planes>(planes), [&](const uint plane) { output.write(mixture[plane], at, plane); });
+    Paint_film::each_plane(planes, [&](const uint plane) { output.write(mixture[plane], at, plane); });
 }
 
 // --- [SHEET]
@@ -717,7 +722,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
         const float left = runs ? metal::max(volume - wide * depth * lanes.stride, 0.0F) : volume;
         const uint2 at(lane, row);
         output.write(float4(since, runs ? since + volume / (wide * depth) : 0.0F, micrometers * depth, breadth), at, 0U);
-        each(Steps<imaging_paint_limit_planes>(planes), [&](const uint plane) { output.write(safe_div(pigment[plane], float4(volume)), at, 1U + plane); });
+        Paint_film::each_plane(planes, [&](const uint plane) { output.write(safe_div(pigment[plane], float4(volume)), at, 1U + plane); });
         return Gathered{left, pigment * safe_div(left, volume), since, depth, breadth};
     });
 }
@@ -1092,8 +1097,10 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const Loaded made = found.stands() ? loaded() : Loaded{found, {}};
     strokes.write(float4(made.stroke.center, made.stroke.heading, made.stroke.order), position, 0U);
     strokes.write(float4(made.stroke.behind, made.stroke.ahead, made.stroke.bow, made.stroke.load), position, 1U);
-    each(Steps<stroke_colors * imaging_paint_limit_planes>(stroke_colors * paints.planes),
-        [&](const uint index) { strokes.write(made.colors[index / paints.planes][index % paints.planes], position, stroke_planes + index); });
+    Paint_film::each_plane(paints.planes, [&](const uint plane) {
+        strokes.write(made.colors[0][plane], position, stroke_planes + plane);
+        strokes.write(made.colors[1][plane], position, stroke_planes + paints.planes + plane);
+    });
 }
 
 [[kernel]] void imaging_paint_mark(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
