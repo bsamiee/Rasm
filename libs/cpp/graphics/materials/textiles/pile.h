@@ -194,7 +194,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
             const auto laid = [&]() -> Canopy {
                 const Cloth_sample sample = shaded(shade_yarn_section(own, section, dyed(found.tuft, pixel), footprint), metal::max(crown - section.height.value, 0.0F));
                 const Dual<2> area = section.area();
-                return {above.cloth + with<&Cloth_sample::element>(sample, found.tuft.thread) * (above.clear * area), above.clear * (1.0F - area)};
+                return {above.cloth + with<&Cloth_sample::element>(sample, found.tuft.yarn) * (above.clear * area), above.clear * (1.0F - area)};
             };
             return section.cover > 0.0F && above.clear.value > 0.0F ? laid() : above;
         });
