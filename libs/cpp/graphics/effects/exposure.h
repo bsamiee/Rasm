@@ -40,18 +40,19 @@ typedef struct SUBJECT(motion) effect_flash {
         USUAL(0.0F, 0.5F);
 #ifdef __METAL_VERSION__
     MEANING("Mean of what an exposure sees, from what it sees between two moments before the shutter closes, as shares of it") template <typename Seen>
-    [[gnu::always_inline]] auto operator()(const Seen seen) const -> decltype(seen(float2(0.0F, 1.0F))) {
+    [[gnu::always_inline]] auto operator()(const Seen seen) const {
         constexpr uint parts = 4U;
+        constexpr float2 whole(0.0F, 1.0F);
         const float left = 1.0F - moment;
         const float reach = decay > 0.0F ? -expm1(-left / decay) : 0.0F;
         const auto before = [&](const uint part) { return decay > 0.0F ? metal::max(left + decay * metal::log(1.0F - reach * float(part) / float(parts)), 0.0F) : left; };
         const auto lit = [&] {
-            const auto even = share < 1.0F ? (1.0F - share) * seen(float2(0.0F, 1.0F)) : decltype(seen(float2(0.0F)))(0.0F);
+            const auto even = share < 1.0F ? (1.0F - share) * seen(whole) : decltype(seen(whole))(0.0F);
             return fold(Steps<parts>(reach > 0.0F ? parts : 1U), even, [&](const uint part, const auto held) {
                 return held + share / (reach > 0.0F ? float(parts) : 1.0F) * seen(float2(before(part + 1U), before(part)));
             });
         };
-        return share > 0.0F ? lit() : seen(float2(0.0F, 1.0F));
+        return share > 0.0F ? lit() : seen(whole);
     }
 #endif
 } effect_flash;
