@@ -33,6 +33,8 @@ extension RowGuides: Paced { var pace: SimulationClock? { pictures[.motion].map 
 extension Mosaic: Paced { var pace: SimulationClock? { guides.pace } }
 extension GlyphMosaic: Paced { var pace: SimulationClock? { guides.pace } }
 extension HatchedLines: Paced { var pace: SimulationClock? { guides.pace } }
+extension Painting: Paced { var pace: SimulationClock? { motion.map { _ in clock } } }
+extension Stipple: Paced {}
 
 extension EffectContext { internal var turn: Int? { overlap == nil ? loop.flatMap { seconds in seconds > 0 ? Int((time / seconds).rounded(.down)) : nil } : nil } }
 

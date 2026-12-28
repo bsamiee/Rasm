@@ -25,7 +25,7 @@ internal import SwiftUI
         (ink ?? .light(drawing.ink, opacity: drawing.inking), paper ?? .light(drawing.paper, opacity: drawing.covering))
     }
 
-    private var pace: SimulationClock? { clock ?? motion.map { _ in SimulationClock(stepsPerSecond: 24) } }
+    internal var pace: SimulationClock? { clock ?? motion.map { _ in SimulationClock(stepsPerSecond: 24) } }
     public var drivers: EffectDriver { pace == nil ? [] : .clock }
     public var authoredColors: [EffectColor] { [colors.ink, colors.paper] }
 

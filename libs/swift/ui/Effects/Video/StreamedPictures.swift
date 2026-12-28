@@ -58,7 +58,7 @@ extension EffectTextures {
         _ plan: (SimulationStep, any MTLTexture, Pass.Plan.Stream, [any MTLTexture], (any PictureSource) throws(RenderingError) -> any MTLTexture) throws(RenderingError) -> Pass.Plan
     ) throws(RenderingError) -> (picture: any MTLTexture, last: SimulationStep) {
         func stated(_ step: SimulationStep, into shown: [any MTLTexture], on stream: Pass.Plan.Stream, in graph: inout PassGraph) throws(RenderingError) -> Pass.Plan {
-            let moment = frame.at(frame.context.looped(step.time))
+            let moment = frame.at(step.time)
             let read = try fields.map { field throws(RenderingError) in try graph.picture(of: field, over: self, format: .rgba16Float, in: moment) }
             return try plan(step, step.states(in: shown).after, stream, read) { source throws(RenderingError) in try graph.standing(for: source, in: self, of: moment) }
         }
