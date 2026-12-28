@@ -139,10 +139,10 @@ struct Void_candidates {
     const uint2 extent = texture_extent(errors);
     const float2 ratio(pass.ratio);
     const int2 origin(uint2(held.dither.origin.x, held.dither.origin.y));
-    const uint2 thread = grid_position();
-    const Front_row row = Front_row::of(thread.y, pass, origin.y);
+    const uint2 cell = grid_position();
+    const Front_row row = Front_row::of(cell.y, pass, origin.y);
     const bool opens = pass.distance == 0U;
-    const int first_place = row.first_place(origin.x, int(extent.x)) + int(thread.x) * row.length;
+    const int first_place = row.first_place(origin.x, int(extent.x)) + int(cell.x) * row.length;
     const uint own = spread.offset + 1U;
     const uint ahead = spread.columns - own;
     const uint later = metal::min(spread.columns * pass.rows, uint(palette_limit_weights)) - spread.columns;
