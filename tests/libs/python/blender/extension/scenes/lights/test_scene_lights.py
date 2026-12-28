@@ -1,11 +1,10 @@
-"""Camera framing and native light operators."""
+"""Light linking, the commands and list of a scene's lights, and its sun."""
+
+from contextlib import ExitStack
 
 import bpy
-from bpy_extras.object_utils import world_to_camera_view
-from expression import NOTHING
 from mathutils import Vector
 import msgspec
-import numpy
 import pytest
 
 from rasm.addons.addon import Addon
@@ -15,54 +14,35 @@ from rasm.blender_host.windows import drawn_texts, Window
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.rna.writes import write
+from rasm.lights.linking import link_light, RECEIVERS
 from rasm.lights.panels.groups import light_groups_assign, light_split, light_split_toggle, light_unsplit
 from rasm.lights.panels.lists import light_bulk, light_solo, light_unsolo, LightList
 from rasm.lights.panels.world import sun_place, sun_remove, SUN_SETTINGS
-from rasm.records.faults import Reason
-from rasm.render.cameras.framing import framed, widened
-from rasm.testing.outcomes import refused, settled
+from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_cameras_widened_and_framed(scene: bpy.types.Scene) -> None:
-    """`widened` preserves center on PERSP/ORTHO and returns `NOTHING` on PANO; `framed` fits clip planes."""
-    persp = bpy.data.cameras.new("PerspCam")
-    persp.sensor_width = 36.0
-    persp.shift_x = 0.2
-    persp.shift_y = -0.1
-    snap_p = widened(persp, 2.0)
-    assert snap_p.is_some()
-    settled(snap_p.value.apply(persp).outcome)
-    assert persp.sensor_width == pytest.approx(72.0)
-    assert persp.shift_x == pytest.approx(0.1)
-    assert persp.shift_y == pytest.approx(-0.05)
+def test_receiver_states_preserve_mixed_members_and_restore_on_scope_exit(scene: bpy.types.Scene) -> None:
+    """Restore the original include and exclude states of every receiver."""
+    emitter = bpy.data.objects.new("Lamp", bpy.data.lights.new("Lamp", "AREA"))
+    subject = bpy.data.objects.new("Subject", None)
+    bounce = bpy.data.objects.new("Bounce", None)
+    flag = bpy.data.collections.new("Flag")
+    scene.collection.children.link(flag)
+    for item in (emitter, subject, bounce):
+        scene.collection.objects.link(item)
 
-    ortho = bpy.data.cameras.new("OrthoCam")
-    ortho.type = "ORTHO"
-    ortho.ortho_scale = 5.0
-    snap_o = widened(ortho, 1.5)
-    assert snap_o.is_some()
-    settled(snap_o.value.apply(ortho).outcome)
-    assert ortho.ortho_scale == pytest.approx(7.5)
+    receivers = settled(link_light(emitter, RECEIVERS, (subject,), emitter, "studio"))
+    with ExitStack() as restore:
+        settled(link_light(emitter, RECEIVERS, {subject: "EXCLUDE", bounce: "INCLUDE", flag: "INCLUDE"}, emitter, "studio", scope=restore))
+        assert emitter.light_linking.receiver_collection == receivers
+        assert {member: entry.light_linking.link_state for member, entry in zip(receivers.objects, receivers.collection_objects, strict=True)} == {subject: "EXCLUDE", bounce: "INCLUDE"}
+        assert {member: entry.light_linking.link_state for member, entry in zip(receivers.children, receivers.collection_children, strict=True)} == {flag: "INCLUDE"}
 
-    pano = bpy.data.cameras.new("PanoCam")
-    pano.type = "PANO"
-    assert widened(pano, 1.2) == NOTHING
-
-    cam_obj = bpy.data.objects.new("FitCam", persp)
-    scene.collection.objects.link(cam_obj)
-    scene.camera = cam_obj
-
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    pts = numpy.array([[-1.0, 0.0, -1.0], [1.0, 0.0, 1.0], [0.0, 2.0, 0.0]], dtype=numpy.float32)
-    settled(framed(cam_obj, pts, depsgraph))
-    evaluated = cam_obj.evaluated_get(depsgraph)
-    depths = tuple(world_to_camera_view(scene, evaluated, Vector(point.tolist())).z for point in pts)
-    assert persp.clip_start <= min(depths) < max(depths) <= persp.clip_end
-    assert (persp.clip_start, persp.clip_end) == pytest.approx((min(depths), max(depths)), abs=1e-5)
-    refused(framed(cam_obj, numpy.array([[0.0, 0.0, 0.0]], dtype=numpy.float32), depsgraph), Reason.OUTSIDE)
-    refused(framed(cam_obj, numpy.array([[numpy.nan, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=numpy.float32), depsgraph), Reason.OUTSIDE)
+    assert emitter.light_linking.receiver_collection == receivers
+    assert {member: entry.light_linking.link_state for member, entry in zip(receivers.objects, receivers.collection_objects, strict=True)} == {subject: "INCLUDE"}
+    assert not receivers.children
 
 
 def test_lights_solo_bulk_groups_split_and_sun_study(registered: Registered, scene: bpy.types.Scene) -> None:
