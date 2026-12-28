@@ -4,7 +4,7 @@ using Rasm.Skia.Styling;
 using SkiaSharp;
 using Wacton.Unicolour;
 
-namespace MaterialStudio.Interface;
+namespace MaterialStudio;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
