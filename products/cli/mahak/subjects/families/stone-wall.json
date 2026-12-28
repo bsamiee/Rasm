@@ -4,14 +4,14 @@
         "reference": "Japanese Stone Wall_Poly Haven",
         "width": 1.9,
         "formed": [
-            { "stage": "material_units", "base": "random_rubble", "size": [0.3895, 0.2413], "joint": [0.0285, 0.0285] },
+            { "stage": "material_units", "base": "random_rubble", "size": [0.3895, 0.2413], "joint": [0.0285, 0.0285], "crown": { "rise": [0.014, 0.014], "fullness": 2.0, "share": 1.0, "rolls": 1 }, "edge": { "base": "hammer_dressed", "width": 0.018, "depth": 0.018 } },
             {
                 "stage": "material_rock",
                 "base": "sandstone",
                 "minerals": { "quartz": { "body": { "color": [0.2, 0.19, 0.164] } }, "iron": { "body": { "color": [0.095, 0.09, 0.078] } }, "clay": { "body": { "color": [0.114, 0.108, 0.094] } }, "feldspar": { "body": { "color": [0.286, 0.272, 0.235] } } },
                 "strata": { "sand": { "content": [0.24, 0.07, 0.18] } }
             },
-            { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.0095, "wavelength": 0.18 } },
+            { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.0022, "wavelength": 0.09 } },
             { "stage": "material_rind", "base": "patina", "tint": [1.3, 0.85, 0.5], "loss": { "torn": { "share": 0.93 } } },
             { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.15, 0.15, 0.15] } } },
             { "stage": "material_pointing", "base": "lime", "mortar": { "matrix": { "body": { "color": [0.3, 0.28, 0.24] } } }, "joint": { "recess": 0.02 } }
