@@ -79,7 +79,7 @@ public unsafe class MaterialLibrary : IDisposable {
                     from sources in ShaderSources.Read(pins, shaderLibraries)
                     from library in Apart(_ => {
                         material_interface* table = (material_interface*)s_table.Value;
-                        return Opened(table, null, pins, sources, null).Map(native => new MaterialLibrary(table, native, sources));
+                        return Opened(table, queue: null, pins, sources, opening: null).Map(native => new MaterialLibrary(table, native, sources));
                     })
                     select library).Bracket());
 
@@ -87,7 +87,7 @@ public unsafe class MaterialLibrary : IDisposable {
         => table is null ? throw new InvalidOperationException($"{nameof(material_interface)} rejected headers 0x{NativeMethods.InterfaceDigest:X16}") : (nint)table;
 
     internal static Fin<NativeResource> Opened(material_interface* table, void* queue, PinnedMemory pins, ShaderSources sources, scheduling_opening* opening)
-        => Answered(table, null, (_, error) => {
+        => Answered(table, library: null, (_, error) => {
             material_library* made = null;
             material_status status = table->library_open(
                 NativeMethods.InterfaceDigest, queue, pins.Of<material_shaders>(sources.Shaders.ToArray()), (nuint)sources.Shaders.Count, opening, &made, error);
