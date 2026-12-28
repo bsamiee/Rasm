@@ -161,16 +161,6 @@ public enum ParticleLayers: Sendable {
         case world(Float)
     }
 
-    public enum RibbonStep: Sendable {
-        case authored(seconds: Float)
-        case elapsed(seconds: Double, maximumSeconds: Double)
-    }
-
-    private struct RibbonHistory: Sendable {
-        let samples: any MTLBuffer
-        let head: any MTLBuffer
-    }
-
     private static let quadVertices = 4
 
     private static func capacity<Element>(for _: Element.Type, on device: any MTLDevice) -> Int { min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<Element>.stride) }
@@ -303,9 +293,13 @@ public enum ParticleLayers: Sendable {
 
     // --- [RIBBONS]
 
+    private static func ribbonHead(after steps: Int, length: Int) -> SIMD4<UInt32> {
+        SIMD4(UInt32(steps % length), UInt32(steps == 0 ? 0 : min(length, steps + 1)), UInt32(truncatingIfNeeded: steps), 0)
+    }
+
     public static func curlRibbons(
-        destination: any MTLTexture, session: ComputeEffectSession, count: Int, halfWidth: RibbonWidth, step: RibbonStep, root: SIMD4<Float>, tip: SIMD4<Float>, flow: RibbonFlow,
-        into graph: inout PassGraph, length: Int = 32, softness: Float = 0.35, starts: Scatter? = nil, startGuide: (any MTLTexture)? = nil, context: EffectContext = .idle, seed: UInt32 = 0
+        destination: any MTLTexture, session: ComputeEffectSession, count: Int, halfWidth: RibbonWidth, root: SIMD4<Float>, tip: SIMD4<Float>, flow: RibbonFlow, in frame: EffectFrame,
+        into graph: inout PassGraph, length: Int = 32, softness: Float = 0.35, starts: Scatter? = nil, startGuide: (any MTLTexture)? = nil, clock: SimulationClock = .init(), seed: UInt32 = 0
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
         let pixels = SIMD2(Float(destination.width), Float(destination.height))
@@ -329,12 +323,6 @@ public enum ParticleLayers: Sendable {
             case .world(let amount) where volume: (amount, true)
             case .world: throw RenderingError.unmet(.parameters)
             }
-        let interval: Float =
-            switch step {
-            case .authored(let seconds): seconds
-            case .elapsed(let seconds, let maximum) where seconds.isFinite && seconds >= 0 && maximum.isFinite && maximum > 0: Float(min(seconds, maximum))
-            case .elapsed: throw RenderingError.unmet(.parameters)
-            }
         let flowTextures = [domain.velocity].compactMap(\.self)
         let samples = capacity(for: shader_ribbon_sample.self, on: device)
         switch flowTextures.first(where: { !device.supports32BitFloatFiltering && ![.rg16Float, .rgba16Float].contains($0.pixelFormat) }) {
@@ -342,8 +330,7 @@ public enum ParticleLayers: Sendable {
         case nil: ()
         }
         try RenderingError.require(
-            length > 1 && length <= Int(UInt32.max) / 2 && count > 0 && count <= samples / length && width.amount.isFinite && width.amount > 0 && interval.isFinite && interval >= 0
-                && 0...1 ~= softness, .parameters)
+            length > 1 && length <= Int(UInt32.max) / 2 && count > 0 && count <= samples / length && width.amount.isFinite && width.amount > 0 && 0...1 ~= softness, .parameters)
         let side = Double(pixels.min())
         let spacing = max(1, (Double(destination.width) * Double(destination.height) / Double(count)).squareRoot()) / side
         let starts = starts ?? Scatter(spacing: spacing, size: Varying(spacing / 2), density: 1, seed: seed)
@@ -353,26 +340,29 @@ public enum ParticleLayers: Sendable {
             .mesh("curl_ribbons"), fragment: "curl_ribbons_ink", attachments: [.init(destination.pixelFormat, blend: .additive)], geometryConstants: [1: .bool(volume)],
             sampleCount: destination.sampleCount)
         let pipeline = try EffectLibrary.pipelineLibrary(on: device).prepared(request)
-        let shape = (domain.minimum, domain.extent, count, length, seed)
-        let cache: RibbonHistory = try session.resources(of: RibbonHistory.self, for: shape, in: graph) { allocator throws(RenderingError) in
-            let samples = try allocator.buffer(of: shader_ribbon_sample.self, count: count * length, label: "Ribbons.Samples")
-            let head = try allocator.buffer(copying: SIMD4<UInt32>.zero, label: "Ribbons.Head")
-            return RibbonHistory(samples: samples, head: head)
-        }
         let settings = SIMD3(UInt32(length), seed, UInt32(count))
         let constants: FunctionConstants = [0: .bool(domain.velocity != nil && !volume), 1: .bool(volume)]
-        switch interval {
-        case 0: ()
-        default:
-            let encoding = startGuide.map { context.destination.stored(in: $0.pixelFormat) } ?? context.destination
-            let integration = shader_ribbon_domain(minimum: SIMD4(domain.minimum, domain.curlScale), extent: SIMD4(domain.extent, interval), viewport: pixels, encoding: encoding.displayEncoding)
-            let bindings = Pass.bindings(flowTextures, buffers: [.buffer(cache.samples), .buffer(cache.head), .value(settings), .value(integration), .value(starts.record(at: context.time))])
-            let advance = Pass(
-                "curl_ribbons_step", bindings: bindings.merging([.texture(1): .texture(startGuide)]) { _, value in value }, library: .bundle(EffectLibrary.bundle), constants: constants,
-                grid: .threads(MTLSize(width: count, height: 1, depth: 1)))
-            let turn = EffectLibrary.pass("curl_ribbons_advance", buffers: [.buffer(cache.head), .value(settings)], grid: .threads(MTLSize(width: 1, height: 1, depth: 1)))
-            try EffectLibrary.encode([advance, turn], into: &graph)
-        }
+        let encoding = startGuide.map { frame.context.destination.stored(in: $0.pixelFormat) } ?? frame.context.destination
+        let (history, last, _) = try session.evolve(
+            RibbonFlow.self, for: (domain.minimum, domain.extent, count, length, seed), clock: clock, in: frame, into: &graph,
+            make: { allocator throws(RenderingError) in try allocator.buffer(of: shader_ribbon_sample.self, count: count * length, label: "Ribbons.Samples") },
+            step: { history, step, graph throws(RenderingError) in
+                switch step.index {
+                case 0: ()
+                default:
+                    let integration = shader_ribbon_domain(
+                        minimum: SIMD4(domain.minimum, domain.curlScale), extent: SIMD4(domain.extent, Float(step.seconds)), viewport: pixels, encoding: encoding.displayEncoding)
+                    let bindings = Pass.bindings(
+                        flowTextures,
+                        buffers: [
+                            .buffer(history), .value(ribbonHead(after: step.index - 1, length: length)), .value(settings), .value(integration), .value(starts.record(at: step.time))
+                        ])
+                    let advance = Pass(
+                        "curl_ribbons_step", bindings: bindings.merging([.texture(1): .texture(startGuide)]) { _, value in value }, library: .bundle(EffectLibrary.bundle), constants: constants,
+                        grid: .threads(MTLSize(width: count, height: 1, depth: 1)))
+                    try EffectLibrary.encode([advance], into: &graph)
+                }
+            })
         let style = shader_ribbon_style(viewport: SIMD4(pixels.x, pixels.y, width.amount, width.worldSpace ? 1 : 0), root: root, tip: tip, softness: softness)
         let view = try domain.camera.map { camera throws(RenderingError) in Pass.Argument.value(try camera.view(of: destination)) }
         let pieces = 1 + (length - 2) / Int(ribbon_segments)
@@ -381,7 +371,7 @@ public enum ParticleLayers: Sendable {
         let threads = MTLSize(width: Int(ribbon_lanes), height: 1, depth: 1)
         let batches = stride(from: 0, to: total, by: limit).map { first in
             let grid = SIMD3(UInt32(length), UInt32(pieces), UInt32(first))
-            let buffers: [Pass.Argument?] = [.buffer(cache.samples), .buffer(cache.head), .value(grid), .value(style), view]
+            let buffers: [Pass.Argument?] = [.buffer(history), .value(ribbonHead(after: last.index, length: length)), .value(grid), .value(style), view]
             let groups = MTLSize(width: min(limit, total - first), height: 1, depth: 1)
             return Pass.RenderCommand.mesh(.compiled(pipeline), .threadgroups(groups), meshThreads: threads, meshBindings: Pass.bindings(buffers: buffers))
         }

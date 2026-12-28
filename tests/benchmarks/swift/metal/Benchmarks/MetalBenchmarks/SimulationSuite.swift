@@ -5,11 +5,14 @@ internal import Foundation
 internal import ReconstructionLayout
 internal import Rendering
 internal import ShadingLayout
+internal import Synchronization
 internal import simd
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private let spatialGrids: [(points: Int, cellSize: Float)] = [(4_096, 16), (32_768, 8)]
+
+extension Atomic<Int> { fileprivate func nextFrame() -> EffectContext { EffectContext(time: Double(wrappingAdd(1, ordering: .relaxed).oldValue) / 60) } }
 
 private let particleCounts: [(particles: UInt32, flocking: Bool)] = [(512, false), (2_048, false), (512, true)]
 
@@ -167,13 +170,15 @@ internal enum SimulationSuite {
             }
         }
 
-        registerMetalWorkload("ReactionDiffusion.encodeStep", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
+        registerMetalWorkload("ReactionDiffusion.encode", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
             let output = try resolution.output()
             let session = ComputeEffectSession(device: output.device)
-            let field = ReactionDiffusion()
-            return WorkloadDescriptor(label: "Sim.fieldStep", outputTexture: output, evolves: true) { frame, graph throws(RenderingError) in
-                let stepped = try field.encodeStep(session: session, width: resolution.width, height: resolution.height, context: EffectContext(time: Double(frame) * 0.1), budget: .full, into: &graph)
-                try field.encode(EffectTextures(source: stepped, destination: output, session: session), in: EffectFrame(covering: output), into: &graph)
+            let pictures = try resolution.sources(on: output.device)
+            let pattern = ReactionDiffusion(cells: min(resolution.width, resolution.height))
+            let frames = Atomic(0)
+            return WorkloadDescriptor(label: "Sim.reactionDiffusion", outputTexture: output, inputs: pictures, evolves: true) { frame, graph throws(RenderingError) in
+                try pattern.encode(
+                    EffectTextures(source: pictures[frame], destination: output, session: session), in: EffectFrame(covering: output, context: frames.nextFrame()), into: &graph)
             }
         }
 
@@ -313,10 +318,11 @@ internal enum SimulationSuite {
                     let output = try resolution.output()
                     let (flow, inputs) = try field.prepare(for: output)
                     let session = ComputeEffectSession(device: output.device)
-                    return WorkloadDescriptor(label: "Sim.ribbons", outputTexture: output, inputs: inputs, evolves: true) { frame, graph throws(RenderingError) in
+                    let frames = Atomic(0)
+                    return WorkloadDescriptor(label: "Sim.ribbons", outputTexture: output, inputs: inputs, evolves: true) { _, graph throws(RenderingError) in
                         try ParticleLayers.curlRibbons(
-                            destination: output, session: session, count: count, halfWidth: .pixels(2.5), step: .authored(seconds: 1 / 60), root: SIMD4(0.2, 0.7, 1, 0.9), tip: SIMD4(1, 0.4, 0.8, 0.1),
-                            flow: flow, into: &graph, context: EffectContext(time: Double(frame) / 60), seed: 3)
+                            destination: output, session: session, count: count, halfWidth: .pixels(2.5), root: SIMD4(0.2, 0.7, 1, 0.9), tip: SIMD4(1, 0.4, 0.8, 0.1), flow: flow,
+                            in: EffectFrame(covering: output, context: frames.nextFrame()), into: &graph, seed: 3)
                     }
                 }
             }
@@ -409,8 +415,10 @@ internal enum SimulationSuite {
                 let foods = try resolution.textures(on: output.device, scalarR16Texture)
                 let session = ComputeEffectSession(device: output.device)
                 let trails = TrailAgents(count: agents, seed: 17)
+                let frames = Atomic(0)
                 return WorkloadDescriptor(label: "Sim.trailAgents", outputTexture: output, inputs: foods, evolves: true) { frame, graph throws(RenderingError) in
-                    try trails.encode(food: foods[frame], destination: output, ink: SIMD4(0.95, 0.85, 0.3, 1), frame: UInt32(frame + 1), deltaTime: 1 / 60, session: session, into: &graph)
+                    try trails.encode(
+                        food: foods[frame], destination: output, ink: SIMD4(0.95, 0.85, 0.3, 1), session: session, in: EffectFrame(covering: output, context: frames.nextFrame()), into: &graph)
                 }
             }
         }
