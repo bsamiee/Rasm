@@ -3,6 +3,7 @@
 import math
 from pathlib import Path
 
+import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
@@ -12,6 +13,7 @@ from rasm.testing.outcomes import settled
 from rasm.testing.shaders import material_listing
 from rasm.textures.materials.channels import MapKind
 from rasm.textures.materials.listing import Listing
+from rasm.textures.materials.maps import Window
 from rasm.textures.materials.texture_sets import Area, TextureSet
 
 DEPTH, SIZE = 0.006, (1.0, 0.5)
@@ -50,8 +52,16 @@ def test_every_map_is_cut_to_one_area_at_its_own_density(scan: tuple[TextureSet,
     assert part.size == pytest.approx((64 / 256, 51 / 256))
 
 
-@pytest.mark.parametrize("area", [None, Area(0.25, 0.1, 0.25, 0.2)])
-def test_relief_is_measured_in_the_meters_the_normals_show(scan: tuple[TextureSet, NDArray[numpy.float64]], area: Area | None) -> None:
+def test_a_window_of_texels_needs_no_size(scan: tuple[TextureSet, NDArray[numpy.float64]]) -> None:
+    """Cut a set nobody measured by its own texels, where an area in meters means nothing."""
+    unmeasured = msgspec.structs.replace(scan[0], size=None)
+    planes = settled(unmeasured.planes(Window(40, 16, 32, 24)))
+    assert {plane.shape[:2] for plane in planes.values()} == {(24, 32)}
+    numpy.testing.assert_array_equal(planes[MapKind.DISPLACEMENT], settled(unmeasured.planes())[MapKind.DISPLACEMENT][16:40, 40:72])
+
+
+@pytest.mark.parametrize("area", [None, Area(0.25, 0.1, 0.25, 0.2), Window(64, 26, 64, 51)])
+def test_relief_is_measured_in_the_meters_the_normals_show(scan: tuple[TextureSet, NDArray[numpy.float64]], area: Area | Window | None) -> None:
     """Fit the same depth on the whole surface and on a part of it."""
     relief = settled(scan[0].relief(area))
     assert relief.depth == pytest.approx(DEPTH, rel=0.02)
