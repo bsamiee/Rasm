@@ -234,13 +234,8 @@ file sealed record Clock<TDate>(
                 current => headerPattern.Format(days.Get(current).ToYearMonth()));
         }
 
-        Bound<Selection> selected = bound.Focused(
-            heldValue => Some<Selection>(new Selection.One(Some<Key>(DayKey(days.Get(heldValue))))),
-            (heldValue, selection) => selection.Lead
-                .Bind(byKey.Find)
-                .Bind(date => bounded(days.Set(date, heldValue)))
-                .ToFin(Fault.Of(SkiaReason.Range, bound.Key)));
-        Part.Choose choose = new(enabled.Map(static cell => cell.Key), selected);
+        Part.Choose choose = new(enabled.Map(static cell => cell.Key), Keyed.Chosen(bound, current => Some<Key>(DayKey(days.Get(current))),
+            (current, key) => byKey.Find(key).Bind(date => bounded(days.Set(date, current)))));
         Seq<View> headers = weekdays.Map(offset => (View)new View.Text(culture.DateTimeFormat.GetAbbreviatedDayName((DayOfWeek)(((int)first + offset) % NodaConstants.DaysPerWeek))) {
             Role = TypeRole.Note,
             Spoken = Accessible.Derived with {
@@ -342,16 +337,11 @@ file static class Clock {
         };
         Option<TDate> destination = move(shown);
         CultureInfo culture = bound.Formatted(context.Format).Culture;
-        string label = Messages.Of(typeof(View).Assembly).Write(culture, key, ("period", destination.Map(describe).IfNone("none")));
         View chevron = FieldGrips.Chevron((sign < 0) != context.RightToLeft);
-        View glyph = year && doubleChevron ? new View.Flex(PhysicalAxis.Horizontal, chevron, chevron) { Align = UnitPoint.Center } : chevron;
-        return new View.Layers(glyph) {
+        return Forms.Form.Pressable([year && doubleChevron ? new View.Flex(PhysicalAxis.Horizontal, chevron, chevron) { Align = UnitPoint.Center } : chevron],
+            destination.Map<Part>(_ => new Part.Press(_ => bound.Edited(new Edit<TDate>(EditPhase.Commit, current => move(current).IfNone(current))))),
+            Accessible.Derived with { Label = Reading.Words.Write(culture, key, ("period", destination.Map(describe).IfNone("none"))) }) with {
             Key = new Key.Named(key).Under(bound.Key),
-            Style = new(StyleRole.Button) { States = destination.IsSome ? [] : [StyleState.Disabled] },
-            Behavior = Behavior.None with {
-                Part = destination.Map<Part>(_ => new Part.Press(_ => bound.Edited(new Edit<TDate>(EditPhase.Commit, current => move(current).IfNone(current))))),
-            },
-            Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = label },
         };
     }
 

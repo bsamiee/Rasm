@@ -3,6 +3,7 @@ using System.Text;
 using LanguageExt.ClassInstances;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
@@ -88,11 +89,9 @@ public sealed record TextField(Bound<string> Value) : View.Component {
                 },
             }),
         };
-        View Suggested(string suggestion, int index) => new Flex(PhysicalAxis.Horizontal, new Text(suggestion) { Role = TypeRole.Body, MaxLines = 1 }) {
+        View Suggested(string suggestion, int index) => Forms.Form.Pressable([new Text(suggestion) { Role = TypeRole.Body, MaxLines = 1 }],
+            Some<Part>(new Part.Press(_ => Commit(suggestion))), Accessible.Derived with { Role = AccessRole.MenuItem, Label = suggestion }, role: StyleRole.ListRow) with {
             Key = new Key.Ordinal((uint)index).Under(suggestKey),
-            Style = new(StyleRole.ListRow),
-            Behavior = Behavior.None with { Part = new Part.Press(_ => Commit(suggestion)) },
-            Spoken = Accessible.Derived with { Role = AccessRole.MenuItem, Label = suggestion },
         };
 
         Option<View> suggestionPicker = !matchingSuggestions.IsEmpty
@@ -122,12 +121,18 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Behavior = Behavior.None with {
-                Help = (Value.Refused.Map(static error => error.Message) || Value.Help).Map<View>(static help => new Text(help)),
+                Help = CommandAppearance.HelpTip(Value.Refused.Map(static error => error.Message) || Value.Help),
                 Lift = secret ? None : Some(Lift.Text(_ => Value.Value)),
                 Drop = Value.Settable ? Some(Drop.Of<Transfer.Text>((dropped, _, _) => editor.Validate(dropped.Value).Map(Apply))) : None,
             },
         };
     }
+
+    internal static View Inline(View caption, Bound<string> text)
+        => caption with {
+            Behavior = caption.Behavior with { Part = new Part.Enter(text, new TextRules()) },
+            Spoken = Accessible.Derived with { Role = AccessRole.TextBox, Label = text.Name, Value = text.Value.Map<AccessValue>(static held => new AccessValue.Text(held)) },
+        };
 
     internal static bool Masked<T>(Domain<T> domain, Option<ControlForm> form) where T : notnull
         => domain is Domain<T>.Text { Rules.Secret: true } || form.Exists(static held => held == ControlForm.Secret);
@@ -197,10 +202,7 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
             face.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
             + Seq<View>(new Text(face.Name) { Role = TypeRole.Body, MaxLines = 1 })
             + (Value.Settable
-                ? Seq(Form.Dismiss(remove) with {
-                    Key = new Key.Named("Remove").Under(key),
-                    Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = Messages.Of(typeof(View).Assembly).Write(culture, "Item.Remove", ("item", face.Name)) },
-                })
+                ? Seq(Form.Dismiss(new Key.Named("Remove").Under(key), Reading.Words.Write(culture, "Item.Remove", ("item", face.Name)), remove))
                 : [])) {
             Align = UnitPoint.Center,
             Style = new(StyleRole.Chip),
@@ -230,8 +232,7 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
 public sealed record ShortcutField(Bound<Shortcut> Value) : View.Component {
     public override View Drawn(Context context) {
         CultureInfo culture = Value.Formatted(context.Format).Culture;
-        Messages messages = Messages.Of(typeof(View).Assembly);
-        Option<string> label = Value.Value.Map(chord => chord.Spell(context.Theme.Host.Modifiers, culture, messages));
+        Option<string> label = Value.Value.Map(chord => chord.Spell(context.Theme.Host.Modifiers, culture, Reading.Words));
         return Reading.Marked(new Flex(PhysicalAxis.Horizontal,
             label.Map<View>(static text => new Text(text) { Role = TypeRole.Code, Style = new(StyleRole.Keycap) }).IfNone(Bound.Blank)) {
             Align = UnitPoint.Center,
@@ -288,11 +289,9 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
             None: () => Value.Value.Map(value => (View)new Text(named(value)) { Role = TypeRole.Body, MaxLines = 1, Truncation = Fraction.Half }).IfNone(Bound.Blank));
         return Reading.Marked(new Flex(PhysicalAxis.Horizontal,
             Seq(shown with { BoxSizing = shown.BoxSizing with { Width = Sizing.Fill } })
-            + picker.Filter(_ => Value.Settable).Map(part => (View)new Flex(PhysicalAxis.Horizontal, new Layers { Style = new(StyleRole.Overflow) }) {
+            + picker.Filter(_ => Value.Settable).Map<View>(part => Forms.Form.Pressable([new Layers { Style = new(StyleRole.Overflow) }], Some(part),
+                Accessible.Derived with { Label = Reading.Words.Write(culture, "Value.Browse", ("field", Value.Name)) }) with {
                 Key = new Key.Named("Browse").Under(Value.Key),
-                Style = new(StyleRole.Button),
-                Behavior = Behavior.None with { Part = part },
-                Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = Messages.Of(typeof(View).Assembly).Write(culture, "Value.Browse", ("field", Value.Name)) },
             }).ToSeq()) {
             Align = UnitPoint.Center,
             Style = new(StyleRole.Field),

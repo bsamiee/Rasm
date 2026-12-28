@@ -1,4 +1,5 @@
 using System.Numerics;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
@@ -23,13 +24,9 @@ public sealed partial record CollectionView<T> where T : notnull {
 
     private View Captioned(Snapshot<T> held, Item<T> face, View caption)
         => (from rename in Renamed
-            where !Disabled
             from item in held.Targets.Head
-            let name = new Bound<string>(Identity(item), face.Name, Some(face.Name), edit => rename(item, edit)) { Settable = true, Format = Items.Format }
-            select caption with {
-                Behavior = caption.Behavior with { Part = new Part.Enter(name, new TextRules()) },
-                Spoken = Accessible.Derived with { Role = AccessRole.TextBox, Label = name.Name, Value = name.Value.Map(static text => (AccessValue)new AccessValue.Text(text)) },
-            }).IfNone(caption);
+            select TextField.Inline(caption, new Bound<string>(Identity(item), face.Name, Some(face.Name), edit => rename(item, edit)) { Settable = true, Format = Items.Format }))
+            .IfNone(caption);
 
     private View Carded(Projection projection, OutlineRow<CollectionItem> row, int index, BoxSizing sizing, Look style, Arrangement.Frames? film = null,
         Option<Look> overlay = default, Option<SKSize> footprint = default, Option<FootprintPolicy> policy = default, Option<View> pictureOverride = default, bool captioned = true) {
@@ -220,7 +217,7 @@ public sealed partial record CollectionView<T> where T : notnull {
                 .IfNone(() => new Layers { Style = new(StyleRole.Well) }).Grown(),
             new Flex(PhysicalAxis.Vertical,
                 Seq<View>(new Flex(PhysicalAxis.Horizontal,
-                    shortcut.Map(static key => (View)new Text(key.Spelled) { Style = new(StyleRole.Badge), VerticalAlignment = Fraction.Half }).ToSeq()
+                    shortcut.Map(static key => CommandAppearance.Badge(key.Spelled)).ToSeq()
                     + face.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
                     + caption.ToSeq()
                     + Caption(face.Reading, TypeRole.Value)

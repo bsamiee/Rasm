@@ -131,26 +131,26 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             SharedColumns);
     }
 
-    private View Arrow(NumericField<T> field, NodaTime.Duration repeat, int sign) {
-        View face = Forms.Form.Arrow(sign, new Part.Press(_ => Shifted(field, EditPhase.Commit, sign)) {
-            Repeats = repeat,
-            RepeatAction = Some<Func<SKRect, IO<Unit>>>(_ => Shifted(field, EditPhase.Step, sign)),
-            Cancelled = Value.Edited(new Edit<T>(EditPhase.Cancel, static value => value)),
-        });
-        return face with {
+    private Layers Arrow(NumericField<T> field, NodaTime.Duration repeat, int sign)
+        => new() {
             Key = new Key.Named(sign < 0 ? "Decrease" : "Increase").Under(Value.Key),
-            Style = face.Style with {
+            Style = new(StyleRole.Chevron) {
                 States = Value.Settable ? [] : [StyleState.Disabled],
-                Transform = Along == PhysicalAxis.Vertical && Form != ControlForm.Stepper
-                    ? Some(SKMatrix.CreateRotation(-sign * float.Pi / 2f))
-                    : face.Style.Transform,
+                Transform = Along == PhysicalAxis.Vertical && Form != ControlForm.Stepper ? Some(SKMatrix.CreateRotation(-sign * float.Pi / 2f))
+                    : sign < 0 ? Some(SKMatrix.CreateScale(-1f, 1f)) : None,
             },
-            Behavior = Value.Settable ? face.Behavior : Behavior.None,
-            Spoken = face.Spoken with {
-                Label = Messages.Of(typeof(View).Assembly).Write(field.Format.Culture, sign < 0 ? "Value.Decrease" : "Value.Increase", ("field", Value.Name)),
+            Behavior = Behavior.None with {
+                Part = Value.Settable ? Some<Part>(new Part.Press(_ => Shifted(field, EditPhase.Commit, sign)) {
+                    Repeats = repeat,
+                    RepeatAction = Some<Func<SKRect, IO<Unit>>>(_ => Shifted(field, EditPhase.Step, sign)),
+                    Cancelled = Value.Edited(new Edit<T>(EditPhase.Cancel, static value => value)),
+                }) : None,
+            },
+            Spoken = Accessible.Derived with {
+                Role = AccessRole.Button,
+                Label = Reading.Words.Write(field.Format.Culture, sign < 0 ? "Value.Decrease" : "Value.Increase", ("field", Value.Name)),
             },
         };
-    }
 
     private IO<Unit> Shifted(NumericField<T> field, EditPhase phase, int sign)
         => Value.Edited(new Edit<T>(phase, current => {

@@ -59,7 +59,7 @@ public sealed partial record CollectionView<T> where T : notnull {
     }
 
     private View Resized(View list, float full)
-        => (from layout in Layout.Filter(_ => !Disabled)
+        => (from layout in Layout
             let key = Unfolding(new Key.Named(nameof(SessionLayout.Sized)))
             from range in AxisRange.Validated(full, 0f).ToOption()
             let plane = new PlotPlane.Track(PhysicalAxis.Vertical, new Axis.Linear(range))
@@ -84,10 +84,10 @@ public sealed partial record CollectionView<T> where T : notnull {
         Option<IO<Unit>> Toggle(Key key)
             => hierarchical && !Find.Terms.IsEmpty && row.Disclosure == DisclosureState.Open ? None
                 : list.ExpandSelection
-                ? Selectable.Filter(static chosen => chosen.Settable).Map(chosen => chosen.Edited(new Edit<Selection>(EditPhase.Commit,
+                ? Chosen.Filter(static chosen => chosen.Settable).Map(chosen => chosen.Edited(new Edit<Selection>(EditPhase.Commit,
                     selection => selection.Pressed(projection.Keys, key, KeyModifiers.Primary, clicked: true))))
-                : Open.Map(open => !Disabled && open.Settable ? Some(open.Edited(new Edit<HashSet<Key>>(EditPhase.Commit, held => held.SymmetricExcept([key])))) : None)
-                    .IfNone(() => Layout.Filter(_ => !Disabled).Map(_ => Relaid(layout => layout with { Unfolded = layout.Unfolded.SymmetricExcept([Unfolding(key)]) })));
+                : Open.Map(open => Keyed.Toggled(open, key))
+                    .IfNone(() => Layout.Map(_ => Relaid(layout => layout with { Unfolded = layout.Unfolded.SymmetricExcept([Unfolding(key)]) })));
         bool bodyDisclosure = !face.Body.IsEmpty && (!hierarchical || row.Disclosure == DisclosureState.Leaf);
         DisclosureState disclosure = bodyDisclosure ? DisclosureState.Of(open) : row.Disclosure;
         Seq<View> leading = hierarchical || bodyDisclosure ? (row with { Disclosure = disclosure }).Indented(Toggle, face.Name) : [];

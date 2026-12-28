@@ -208,18 +208,11 @@ public sealed record EdgeHandle : View.Component {
     public override View Drawn(Context context) {
         PanelState state = Panel.Value.IfNone(PanelState.Docked);
         bool collapsed = state == PanelState.Collapsed;
-        PanelState next = collapsed ? PanelState.Docked : PanelState.Collapsed;
         float turn = Side.Map(near: 180f, far: 0f, top: -90f, bottom: 90f) + (collapsed ? 180f : 0f);
-        return state == PanelState.Closed ? Empty : new Layers(new Layers { Style = new(StyleRole.Chevron) { Transform = SKMatrix.CreateRotationDegrees(turn) } }) {
-            Key = Panel.Key,
-            Style = new(StyleRole.EdgeHandle) { States = DisclosureState.Marks(collapsed, Panel.Settable) },
-            Behavior = Behavior.None with { Part = Panel.Settable ? new Part.Press(_ => Panel.Write(EditPhase.Commit, next)) : None },
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.Button,
-                Label = Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, collapsed ? "Panel.Show" : "Panel.Hide"),
-                Expanded = !collapsed,
-            },
-        };
+        return state == PanelState.Closed ? Empty : Form.Pressable([new Layers { Style = new(StyleRole.Chevron) { Transform = SKMatrix.CreateRotationDegrees(turn) } }],
+            Panel.Settable ? Some<Part>(new Part.Press(_ => Panel.Write(EditPhase.Commit, collapsed ? PanelState.Docked : PanelState.Collapsed))) : None,
+            Accessible.Derived with { Label = Reading.Words.Write(context.Format.Culture, collapsed ? "Panel.Show" : "Panel.Hide"), Expanded = !collapsed },
+            DisclosureState.Marks(collapsed, Panel.Settable), StyleRole.EdgeHandle) with { Key = Panel.Key };
     }
 }
 
@@ -248,10 +241,7 @@ public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifeti
             + toast.Action.Map<View>(action => Form.Button(action.Name, Some(action.Run)) with {
                 Key = new Key.Named(nameof(Toast.Action)).Under(key),
             }).ToSeq()
-            + Seq(Form.Dismiss(dismiss) with {
-                Key = new Key.Named(nameof(Form.Dismiss)).Under(key),
-                Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = Messages.Of(typeof(View).Assembly).Write(culture, "Dismiss") },
-            })) {
+            + Seq(Form.Dismiss(new Key.Named(nameof(Form.Dismiss)).Under(key), Reading.Words.Write(culture, "Dismiss"), dismiss))) {
             Key = key,
             Align = UnitPoint.Center,
             Style = new(StyleRole.Popover) {

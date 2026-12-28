@@ -60,8 +60,6 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
 
     internal static Seq<Row<TState>> Within(Seq<Row<TState>> rows)
         => rows.Bind(static row => toSeq(SuperEnumerable.TraverseDepthFirst(row, static child => child.Children)));
-
-    internal static Seq<Row<TState>> Members(Group<TState> group) => group.Children;
 }
 
 public sealed record LivePicturePolicy {

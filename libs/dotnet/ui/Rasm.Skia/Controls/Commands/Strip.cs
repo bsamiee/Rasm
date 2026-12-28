@@ -1,7 +1,9 @@
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
@@ -58,6 +60,8 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
     public UnitPoint Align { get; init; }
     public bool LivePreview { get; init; }
 
+    private CommandButton<TState> Buttons => new(State) { Badges = Badges, LivePreview = LivePreview };
+
     internal static Strip<TState> Horizontal(Seq<Command<TState>> commands, Snapshot<TState> state)
         => new(commands.Map(static Row<TState> (command) => command), state) { Axis = PhysicalAxis.Horizontal };
 
@@ -87,8 +91,8 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
 
         View Overflowed(Option<bool> icons) => Toolbar(new Overflowing(Axis, slots.Map(slot => Draw(slot, icons, withDivider: true)), hidden => Tabs.Overflow(() => {
             HashSet<Key> keys = toHashSet(hidden);
-            return new Menu<TState>(CommandState.GroupedBySection(slots.Filter(slot => keys.Contains(slot.Entry.Key))
-                .Map(static slot => (slot.Entry.Scope, slot.Entry.Section, slot.Entry.Row))), State) { Badges = Badges, LivePreview = LivePreview };
+            return Buttons.Menu(CommandState.GroupedBySection(slots.Filter(slot => keys.Contains(slot.Entry.Key))
+                .Map(static slot => (slot.Entry.Scope, slot.Entry.Section, slot.Entry.Row))));
         }, context.Format.Culture)) {
             From = CollapseFrom,
             Align = Align,
@@ -134,15 +138,15 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
 
     private Slot Prepared(CommandEntry<TState> entry, bool separated) {
         Option<string> badge = State.Targets.Head.Bind(target => Badges(target, entry.Identity));
-        Menu<TState> Menu(Seq<Row<TState>> rows) => new(rows, State) { Badges = Badges, LivePreview = LivePreview };
-
-        Slot Action(Row<TState> row, CommandState<TState> resolved) => new(entry, separated, resolved.PreviewAction, icons => Button(row, resolved, icons, badge));
-
         return entry.Row switch {
             Command<TState> command => Action(command, CommandState.Resolve(command, State)),
-            Field<TState> or Display<TState> => new(entry, separated, None, icons => Badged(Form.Button(entry.Row, State, icons))),
+            Field<TState> or Display<TState> => new(entry, separated, None, icons => Badged(Labeled(icons).Drawn(entry.Row))),
             Group<TState> group => Grouped(group),
         };
+
+        CommandButton<TState> Labeled(Option<bool> icons) => Buttons with { IconOnly = icons };
+
+        Slot Action(Command<TState> command, CommandState<TState> resolved) => new(entry, separated, resolved.PreviewAction, icons => Labeled(icons).Action(command, resolved, badge));
 
         View Badged(View control) => badge.Map<View>(mark => new Layers(control with {
             Key = None,
@@ -150,62 +154,23 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
         }, CommandAppearance.Overlay(mark)) { BoxSizing = control.BoxSizing }).IfNone(control);
 
         Slot Grouped(Group<TState> group) {
-            Seq<CommandEntry<TState>> children = entry.Members(group, State).Strict();
-            Seq<Row<TState>> members = children.Map(static child => child.Row);
-            bool split = Grouping.Map(inline: group.Name.IsNone, separated: false, dropdown: false, split: true);
-            Option<(Command<TState> Command, CommandState<TState>.Executable Executable)> primary = split
-                ? toSeq(members.OfType<Command<TState>>()).Head.Bind(command => CommandState.Resolve(command, State) is CommandState<TState>.Executable ready
-                    ? Some((Command: command, Executable: ready)) : None)
-                : None;
-            return primary.Match(
-                Some: first => new Slot(entry, separated, first.Executable.Preview, icons => {
-                    View leading = Button(first.Command, first.Executable, icons, badge);
-                    View owner = Grouping == GroupPresentation.Split
-                        ? new Flex(PhysicalAxis.Horizontal, leading, new Opening(CommandAppearance.Chevron(90f), () => Menu(members)) {
+            Seq<Row<TState>> members = entry.Members(group, State).Map(static child => child.Row).Strict();
+            return (Grouping.Map(inline: group.Name.IsNone, separated: false, dropdown: false, split: true) ? Buttons.Lead(members) : None).Match(
+                Some: lead => new Slot(entry, separated, lead.State.Preview, icons => {
+                    View leading = Labeled(icons).Action(lead.Command, lead.State, badge);
+                    return Buttons.Held(group, lead.Command, members, Grouping == GroupPresentation.Split
+                        ? new Flex(PhysicalAxis.Horizontal, leading, new Opening(CommandAppearance.Chevron(90f), () => Buttons.Menu(members)) {
                             Key = Editing.Key.Slot.Overflow,
                             Style = new(StyleRole.Button),
-                            Spoken = CommandAppearance.Spoken(group with { Name = group.Name || first.Command.Name }, AccessRole.MenuButton, None, None),
+                            Spoken = CommandAppearance.Spoken(group with { Name = group.Name || lead.Command.Name }, AccessRole.MenuButton, None, None),
                         }) { Align = UnitPoint.Center }
-                        : leading;
-                    return new Opening(owner, () => Menu(members)) {
-                        Trigger = new Trigger.Held(),
-                        Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(group.Help || first.Command.Help) },
-                        Spoken = Accessible.Derived with { Label = group.Name || first.Command.Name, Shortcut = group.Keys || first.Command.Keys },
-                    };
+                        : leading);
                 }),
-                None: () => Action(group, children.IsEmpty ? new CommandState<TState>.Refused(Fault.Of(SkiaReason.Missing, entry.Identity))
-                    : new CommandState<TState>.Offered(members)));
+                None: () => new Slot(entry, separated, None, icons => Labeled(icons).Opened(group, members, badge)));
         }
-
-        View Button(Row<TState> row, CommandState<TState> resolved, Option<bool> icons, Option<string> mark) {
-            View shown = Faced(row, icons, mark);
-            HashSet<StyleState> states = Emphasized(row);
-            Option<string> help = resolved.Refusal.Map(static reason => reason.Message) || row.Help || row.Name.Filter(_ => icons.IfNone(row.Icon.IsSome));
-            View control = resolved switch {
-                CommandState<TState>.Offered { Choices: var choices } => new Opening(shown, () => Menu(choices)),
-                CommandState<TState>.Executable or CommandState<TState>.Refused => new Layers(shown),
-            };
-            return control with {
-                Style = new(StyleRole.Button) { States = resolved.IsEnabled ? states : states.TryAdd(StyleState.Disabled) },
-                Behavior = Behavior.None with { Part = resolved.Action.Map<Part>(static run => new Part.Press(_ => run)), Help = CommandAppearance.HelpTip(help) },
-                Spoken = CommandAppearance.Spoken(row, resolved is CommandState<TState>.Offered || row is Group<TState> ? AccessRole.MenuButton : AccessRole.Button,
-                    mark, resolved.Refusal),
-            };
-        }
-    }
-
-    private static View Faced(Row<TState> row, Option<bool> icons, Option<string> badge) {
-        Seq<View> caption = CommandAppearance.Caption(row, static name => new Text(name) { Role = TypeRole.Label, MaxLines = 1, VerticalAlignment = Fraction.Half }).Strict();
-        static View Face(Seq<View> parts) => new Flex(PhysicalAxis.Horizontal, parts) { Align = UnitPoint.Center };
-        View face = caption is [var icon, _] ? icons.Match(Some: only => Face(only ? Seq(icon) : caption),
-            None: () => new Fitted(Face(caption), Face([icon])) { Along = PhysicalAxis.Horizontal }) : Face(caption);
-        return badge.Map<View>(mark => new Layers(face, CommandAppearance.Overlay(mark))).IfNone(face);
     }
 
     // --- [COMMANDS]
-
-    internal static HashSet<StyleState> Emphasized(Row<TState> row)
-        => row is Command<TState> command ? command.Emphasis.Map<HashSet<StyleState>>(standard: [], primary: [StyleState.Primary], destructive: [StyleState.Destructive]) : [];
 
     internal static Seq<Row<TState>> Shown(Seq<Row<TState>> rows, Snapshot<TState> state)
         => CommandEntry<TState>.Shown(rows, state).Map(static entry => entry.Row);
@@ -235,6 +200,86 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
         });
 }
 
+internal sealed record CommandButton<TState>(Snapshot<TState> State) where TState : notnull {
+    internal Option<bool> IconOnly { get; init; }
+    internal Func<TState, Key, Option<string>> Badges { get; init; } = static (_, _) => None;
+    internal bool LivePreview { get; init; } = true;
+
+    internal View Drawn(Row<TState> row) {
+        View control = row switch {
+            Field<TState, bool> flag => Flagged(flag),
+            Field<TState> field => Form.Control(field, State),
+            Command<TState> command => Action(command, CommandState.Resolve(command, State)),
+            Display<TState> display => State.Targets.Head.Bind(target => display.View(target, None)).IfNone(View.Empty),
+            Group<TState> group => Grouped(group, Strip<TState>.Shown(group.Children, State).Strict()),
+        };
+        return control with {
+            Key = row.Key || control.Key || row.Name.Map(static Key (name) => new Key.Named(name)),
+            Spoken = control.Spoken.Combine(Accessible.Derived with { Label = row.Name, Help = row.Help, Shortcut = row.Keys }),
+            Behavior = control.Behavior with { Help = control.Behavior.Help || Hinted(row, row.Help) },
+        };
+
+        Toggle Flagged(Field<TState, bool> flag) {
+            Bound<bool> bound = flag.Member.In(State);
+            Accessible refused = Reading.Refused(bound.Refused);
+            return new(bound with { Settable = bound.Settable && bound.Refused.IsNone }) {
+                Form = flag.Form == Some(ControlForm.Momentary) ? ControlForm.Momentary : ControlForm.Button,
+                Content = [Faced(flag, None)],
+                Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(refused.Help) },
+                Spoken = refused,
+            };
+        }
+
+        View Grouped(Group<TState> group, Seq<Row<TState>> members)
+            => Lead(members).Match(Some: lead => Held(group, lead.Command, members, Action(lead.Command, lead.State)), None: () => Opened(group, members));
+    }
+
+    internal View Action(Row<TState> row, CommandState<TState> resolved, Option<string> badge = default) {
+        HashSet<StyleState> states = CommandAppearance.Emphasized(row);
+        Accessible spoken = CommandAppearance.Spoken(row, resolved is CommandState<TState>.Offered || row is Group<TState> ? AccessRole.MenuButton : AccessRole.Button,
+            badge, resolved.Refusal);
+        View face = Faced(row, badge);
+        View control = resolved switch {
+            CommandState<TState>.Offered { Choices: var choices } => new View.Opening(face, () => Menu(choices)),
+            CommandState<TState>.Executable or CommandState<TState>.Refused => new View.Layers(face),
+        };
+        return control with {
+            Style = new(StyleRole.Button) { States = resolved.IsEnabled ? states : states.TryAdd(StyleState.Disabled) },
+            Behavior = Behavior.None with { Part = resolved.Action.Map<Part>(static run => new Part.Press(_ => run)), Help = Hinted(row, spoken.Help) },
+            Spoken = spoken,
+        };
+    }
+
+    // --- [GROUPS]
+
+    internal Option<(Command<TState> Command, CommandState<TState>.Executable State)> Lead(Seq<Row<TState>> members)
+        => toSeq(members.OfType<Command<TState>>()).Head
+            .Bind(command => CommandState.Resolve(command, State) is CommandState<TState>.Executable ready ? Some((Command: command, State: ready)) : None);
+
+    internal View Held(Group<TState> group, Command<TState> lead, Seq<Row<TState>> members, View owner)
+        => new View.Opening(owner, () => Menu(members)) {
+            Trigger = new Trigger.Held(),
+            Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(group.Help || lead.Help) },
+            Spoken = Accessible.Derived with { Label = group.Name || lead.Name, Help = group.Help || lead.Help, Shortcut = group.Keys || lead.Keys },
+        };
+
+    internal View Opened(Group<TState> group, Seq<Row<TState>> members, Option<string> badge = default)
+        => Action(group, members.IsEmpty ? new CommandState<TState>.Refused(Fault.Of(SkiaReason.Missing, group.Key)) : new CommandState<TState>.Offered(members), badge);
+
+    internal Menu<TState> Menu(Seq<Row<TState>> rows) => new(rows, State) { Badges = Badges, LivePreview = LivePreview };
+
+    // --- [FACES]
+
+    private View Faced(Row<TState> row, Option<string> badge) {
+        View face = CommandAppearance.Faced(CommandAppearance.Caption(row, static name => new View.Text(name) {
+            Role = TypeRole.Label, MaxLines = 1, VerticalAlignment = Fraction.Half,
+        }), IconOnly);
+        return badge.Map<View>(mark => new View.Layers(face, CommandAppearance.Overlay(mark))).IfNone(face);
+    }
+
+    private Option<View> Hinted(Row<TState> row, Option<string> help) => CommandAppearance.HelpTip(help || row.Name.Filter(_ => IconOnly.IfNone(row.Icon.IsSome)));
+}
+
 internal readonly record struct CommandEntry<TState>(Key Key, Row<TState> Row, Option<Key> Scope, Option<string> Section) where TState : notnull {
     internal Key Identity => Row.Key.IfNone(Key);
 
@@ -257,14 +302,21 @@ internal static class CommandAppearance {
     internal static Seq<View> Caption<TState>(Row<TState> row, Func<string, View> label) where TState : notnull
         => row.Icon.Map<View>(static icon => new View.Glyph(icon)).ToSeq() + row.Name.Map(label).ToSeq();
 
+    internal static View Faced(Seq<View> parts, Option<bool> iconOnly) {
+        return parts.Strict() is [var icon, _, ..] and var caption
+            ? iconOnly.Match(Some: only => Line(only ? Seq(icon) : caption), None: () => new View.Fitted(Line(caption), Line([icon])) { Along = PhysicalAxis.Horizontal })
+            : Line(parts);
+
+        static View Line(Seq<View> views) => new View.Flex(PhysicalAxis.Horizontal, views) { Align = UnitPoint.Center };
+    }
+
+    internal static HashSet<StyleState> Emphasized(Emphasis emphasis)
+        => emphasis.Map<HashSet<StyleState>>(standard: [], primary: [StyleState.Primary], destructive: [StyleState.Destructive]);
+
+    internal static HashSet<StyleState> Emphasized<TState>(Row<TState> row) where TState : notnull => row is Command<TState> command ? Emphasized(command.Emphasis) : [];
+
     internal static Accessible Spoken<TState>(Row<TState> row, AccessRole role, Option<string> badge, Option<Error> refusal) where TState : notnull
-        => Accessible.Derived with {
-            Role = role,
-            Label = Accessible.Joined(Seq(row.Name, badge).Somes()),
-            Help = refusal.Map(static reason => reason.Message) || row.Help,
-            Shortcut = row.Keys,
-            Validation = refusal.Map(static reason => new AccessValidation(Invalid: true) { Message = reason.Message }),
-        };
+        => Reading.Refused(refusal).Combine(Accessible.Derived with { Role = role, Label = Accessible.Joined(Seq(row.Name, badge).Somes()), Help = row.Help, Shortcut = row.Keys });
 
     internal static Option<View> HelpTip(Option<string> text) => text.Map<View>(static help => new View.Text(help) { Role = TypeRole.Note });
 

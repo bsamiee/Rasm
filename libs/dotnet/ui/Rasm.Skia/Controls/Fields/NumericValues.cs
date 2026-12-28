@@ -125,7 +125,7 @@ internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, Quanti
             Side = UnitPoint.Center,
             Spoken = Reading.Described(bound, Accessible.Derived with {
                 Role = AccessRole.Button,
-                Label = Messages.Of(typeof(View).Assembly).Write(format.Culture, "Value.Edit", ("field", bound.Name)),
+                Label = Reading.Words.Write(format.Culture, "Value.Edit", ("field", bound.Name)),
                 Value = Spoken,
             }),
         } : Text;
@@ -148,7 +148,7 @@ internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, Quanti
 
         Option<Error> Refusal(Seq<(double Number, Limit Stop)> limits)
             => limits.Choose(item => item.Stop.Refusal.Map(reason => Error.New(reason.Code,
-                Messages.Of(typeof(View).Assembly).Write(format.Culture, item.Number > item.Stop.At ? "Limit.Above" : "Limit.Below",
+                Reading.Words.Write(format.Culture, item.Number > item.Stop.At ? "Limit.Above" : "Limit.Below",
                     ("limit", format.Write(Scale.Notation, item.Stop.At))), reason))).Head;
 
         Fin<string> ClampedText(Seq<double> stops) {
@@ -172,16 +172,10 @@ internal sealed class NumericField<T>(Numbers<T> numbers, Bound<T> bound, Quanti
     // --- [DRAGGING]
 
     internal Part.Drag<T> Drag(Seq<int> channels, Func<double, Vector2> project, Func<Vector2, Gear, double> place, bool snaps) {
-        Grips<T> grips = FieldGrips.Fixed<T>(value => {
+        Grips<T> grips = Ticks.Stepping(FieldGrips.Fixed<T>(value => {
             Seq<double> values = numbers.Read(value).Strict();
             return channels.Choose(index => values.At(index).Map(number => new Grip(Grips.Keyed(index), project(Scale.Share(number)))));
-        }, (value, key, to, gear) => Adjust(value, key, (_, _) => place(to, gear))) with {
-            Incremented = Some<Func<T, Key, int, Gear, KeyModifiers, Option<T>>>((value, key, steps, gear, _) => Adjust(value, key, (current, _) => Ticks.Stepped(current, steps, gear))),
-            Endpoint = Some<Func<T, Key, int, Option<T>>>((value, key, sign) => Scale.Curve is ScaleCurve.Periodic ? None
-                : Adjust(value, key, (_, limits) => sign < 0 ? limits.Low : limits.High)),
-            Assigned = Some<Func<T, Key, double, Option<T>>>((value, key, target) => Adjust(value, key, (_, limits) =>
-                Scale.Nearest(target) is { Refusal.IsNone: true, At: var at } && at >= limits.Low && at <= limits.High ? at : double.NaN)),
-        };
+        }, (value, key, to, gear) => Adjust(value, key, (_, _) => place(to, gear))), Adjust);
         return new(bound, grips) {
             Fine = fine,
             Snaps = snaps,
@@ -244,6 +238,15 @@ internal sealed class Ticks(Scale scale, Option<Factor> fine, Option<double> neu
                 ? double.Lerp(current, scale.Nudged(current, steps, gear), (float)factor / gear.Factor)
                 : scale.Moved(current, steps * Scale.Percent.Step * ((float)factor / gear.Factor), gear))
             .IfNone(() => Tuned(gear).Nudged(current, steps, gear));
+
+    internal Grips<T> Stepping<T>(Grips<T> grips, Func<T, Key, Func<double, (double Low, double High), double>, Option<T>> adjust) where T : notnull
+        => grips with {
+            Incremented = Some<Func<T, Key, int, Gear, KeyModifiers, Option<T>>>((value, key, steps, gear, _) => adjust(value, key, (current, _) => Stepped(current, steps, gear))),
+            Endpoint = Some<Func<T, Key, int, Option<T>>>((value, key, sign) => scale.Curve is ScaleCurve.Periodic ? None
+                : adjust(value, key, (_, limits) => sign < 0 ? limits.Low : limits.High)),
+            Assigned = Some<Func<T, Key, double, Option<T>>>((value, key, target) => adjust(value, key, (_, limits) =>
+                scale.Nearest(target) is { Refusal.IsNone: true, At: var at } && at >= limits.Low && at <= limits.High ? at : double.NaN)),
+        };
 
     private Scale Tuned(Gear gear)
         => fine.Filter(_ => gear == Gear.Fine && Discrete).Map(factor => scale with { Step = scale.Step * ((float)factor / gear.Factor) }).IfNone(scale);

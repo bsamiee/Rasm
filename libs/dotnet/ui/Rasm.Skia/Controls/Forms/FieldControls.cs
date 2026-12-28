@@ -23,8 +23,7 @@ internal sealed record FieldControls<TState>(Snapshot<TState> State) : FieldRead
     private sealed record ChosenReader(Snapshot<TState> Held) : FieldReader<TState, Option<Bound<Selection>>> {
         public override Option<Bound<Selection>> Read<T>(Field<TState, T> field)
             => field.Member.In(Held) switch {
-                Bound<Key> one => Some(one.Focused(static key => Some<Selection>(new Selection.One(Some(key))),
-                    static (_, chosen) => chosen.Lead.ToFin(Fault.Of(SkiaReason.Missing, chosen)))),
+                Bound<Key> one => Some(Keyed.Chosen(one, static key => Some(key), static (_, key) => Some(key))),
                 Bound<Option<Key>> lead => Some(lead.Focused(static key => Some<Selection>(new Selection.One(key)), static (_, chosen) => chosen.Lead)),
                 Bound<Seq<Key>> ordered => Some(ordered.Focused(static keys => Some<Selection>(new Selection.Many(keys)),
                     static (_, chosen) => chosen.Ordered)),
@@ -166,7 +165,6 @@ internal sealed record FieldControls {
         Option<(int Count, Option<T> Value, Func<T, Fin<Option<ItemPicture>>> Picture)> steps = default,
         Option<Func<Option<View>>> nested = default) where T : notnull {
         CultureInfo culture = source.Format.Culture;
-        Messages messages = Messages.Of(typeof(View).Assembly);
         Option<Numbers<T>> numeric = Numbers<T>.Derived;
         Option<(SessionLayout Layout, Numbers<T> Numbers)> link =
             from held in Layout
@@ -191,7 +189,7 @@ internal sealed record FieldControls {
         };
         View control = (from held in link
                         let lockKey = new Key.Named(nameof(SessionLayout.Linked)).Under(bound.Key)
-                        let linkLabel = messages.Write(culture, "Value.Link", ("field", bound.Name))
+                        let linkLabel = Reading.Words.Write(culture, "Value.Link", ("field", bound.Name))
                         select (View)new View.Flex(PhysicalAxis.Horizontal, patched with { BoxSizing = patched.BoxSizing with { Width = Sizing.Fill } }, new Toggle(
                             Form.LayoutFlag(bound.Key, linkLabel, held.Layout, Relaid,
                                 static state => state.Linked, static (state, linked) => state with { Linked = linked }) with {
@@ -207,7 +205,7 @@ internal sealed record FieldControls {
                 Menu = bound.Settable
                     ? [.. control.Behavior.Menu,
                         .. bound.Default.IsSome
-                            ? Seq<Command<Unit>>(Row.Run<Unit>(messages.Write(culture, "Reset"), _ => bound.Reset) with {
+                            ? Seq<Command<Unit>>(Row.Run<Unit>(Reading.Words.Write(culture, "Reset"), _ => bound.Reset) with {
                                 Key = new Key.Named(nameof(Bound.Reset)).Under(bound.Key),
                             })
                             : [],
@@ -225,7 +223,7 @@ internal sealed record FieldControls {
                 Label = control.Spoken.Label || Some(bound.Name),
                 Help = control.Spoken.Help || bound.Help,
                 Value = masked ? None : control.Spoken.Value || bound.Text.Map<AccessValue>(static text => new AccessValue.Text(text)),
-                Validation = control.Spoken.Validation || bound.Refused.Map(static error => new AccessValidation(Invalid: true) { Message = error.Message }),
+                Validation = control.Spoken.Validation || Reading.Refused(bound.Refused).Validation,
             },
         };
     }
@@ -287,7 +285,7 @@ internal sealed record FieldControls {
         => new(choices) {
             Form = form, Arrangement = arrangement, Face = face.IfNone(static () => Item.Of),
             Query = Layout.Map(layout => Form.LayoutValue(new Key.Named(nameof(SessionLayout.Queries)).Under(bound.Key),
-                Messages.Of(typeof(View).Assembly).Write(bound.Format.Culture, "Search"), layout, Relaid,
+                Reading.Words.Write(bound.Format.Culture, "Search"), layout, Relaid,
                 held => held.Queries.Find(bound.Key), (held, text) => held with { Queries = held.Queries.AddOrUpdate(bound.Key, text) }) with { Format = bound.Format }),
             Pictures = Pictures, Find = Find, Hover = Hover,
         };

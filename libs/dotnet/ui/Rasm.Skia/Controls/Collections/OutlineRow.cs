@@ -1,6 +1,10 @@
 using System.Globalization;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
+using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Parts;
@@ -25,10 +29,8 @@ internal sealed record OutlineRow<T>(T Item, Key Key, int Depth, DisclosureState
         };
 
     internal Option<View> Count(CultureInfo culture)
-        => ChildCount > 0 ? Some<View>(new View.Text(ChildCount.ToString(culture)) {
-            Style = new(StyleRole.Badge),
-            VerticalAlignment = Fraction.Half,
-            Spoken = Accessible.Derived with { Label = Messages.Of(typeof(View).Assembly).Write(culture, "Item.Count", ("count", ChildCount)) },
+        => ChildCount > 0 ? Some(CommandAppearance.Badge(ChildCount.ToString(culture)) with {
+            Spoken = Accessible.Derived with { Label = Reading.Words.Write(culture, "Item.Count", ("count", ChildCount)) },
         }) : None;
 
     internal Seq<View> Indented(Func<Key, Option<IO<Unit>>> toggle, Option<string> label = default)
@@ -100,6 +102,19 @@ internal static class Keyed {
 
     internal static Key Address(Seq<Key> path, bool scopeDescendants)
         => scopeDescendants && path is [_, _, ..] ? Key.Composed(path) : path[^1];
+
+    internal static Bound<Selection> Chosen<T>(Bound<T> value, Func<T, Option<Key>> key, Func<T, Key, Option<T>> pick) where T : notnull
+        => value.Focused(held => Some<Selection>(new Selection.One(key(held))),
+            (held, chosen) => chosen.Lead.Bind(lead => pick(held, lead)).ToFin(Fault.Of(SkiaReason.Missing, value.Key)));
+
+    internal static Option<IO<Unit>> Toggled(Bound<HashSet<Key>> opened, Key key)
+        => opened.Settable ? Some(opened.Edited(new Edit<HashSet<Key>>(EditPhase.Commit, held => held.SymmetricExcept([key])) { Value = opened.Value.IfNone([]) })) : None;
+
+    internal static Snapshot<T> Held<T>(Seq<T> targets, QuantityFormat format, Option<Func<Edit<T>, IO<Unit>>> edited) where T : notnull
+        => new(targets, (property, edit) => edited.Map(run => run(edit)).IfNone(() => IO.fail<Unit>(Fault.Of(SkiaReason.Derived, property.Key)))) {
+            Format = format,
+            Locked = edited.IsSome ? [] : [new Key.Path([])],
+        };
 
     internal static Option<Seq<Key>> Placed(Seq<Key> order, Seq<Key> moving, Key target, Placement placement) {
         HashSet<Key> lifted = toHashSet(moving);
