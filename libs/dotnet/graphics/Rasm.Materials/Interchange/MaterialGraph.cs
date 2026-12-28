@@ -165,12 +165,10 @@ internal sealed record MaterialExpression(Seq<XAttribute> Attributes, Seq<XEleme
 }
 
 internal sealed class MaterialGraph {
-    private delegate Vector4 Operation(ReadOnlySpan<Vector4> values, int lanes);
-
     private sealed record Signal(Func<int, Vector4> At, bool Varies) {
         internal static Signal Of(Vector4 value) => new(_ => value, Varies: false);
 
-        internal static Signal From(Operation operation, int lanes, ImmutableArray<Signal> inputs) {
+        internal static Signal From(Func<ReadOnlySpan<Vector4>, int, Vector4> operation, int lanes, ImmutableArray<Signal> inputs) {
             return inputs.Any(static input => input.Varies) ? new(Applied, Varies: true) : Of(Applied(0));
 
             Vector4 Applied(int index) {
@@ -208,7 +206,7 @@ internal sealed class MaterialGraph {
         ["g18_rec709"] = new(Gamut.StandardRgb, Transfer.Gamma.Of(1.8f).ThrowIfFail()), ["g22_ap1"] = new(Gamut.Acescg, Transfer.Gamma.Of(2.2f).ThrowIfFail()), ["rec709_display"] = new(Gamut.StandardRgb, Transfer.Gamma.Rec709),
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
-    private static readonly FrozenDictionary<string, (ImmutableArray<string> Ports, Operation Apply)> s_operations = new (string Node, ImmutableArray<string> Ports, Operation Apply)[] {
+    private static readonly FrozenDictionary<string, (ImmutableArray<string> Ports, Func<ReadOnlySpan<Vector4>, int, Vector4> Apply)> s_operations = new (string Node, ImmutableArray<string> Ports, Func<ReadOnlySpan<Vector4>, int, Vector4> Apply)[] {
         ("constant", ["value"], static (v, _) => v[0]), ("dot", ["in"], static (v, _) => v[0]), ("convert", ["in"], static (v, _) => v[0]),
         ("add", ["in1", "in2"], static (v, _) => v[0] + v[1]), ("subtract", ["in1", "in2"], static (v, _) => v[0] - v[1]),
         ("multiply", ["in1", "in2"], static (v, _) => v[0] * v[1]), ("divide", ["in1", "in2"], static (v, _) => v[0] / v[1]),
@@ -332,7 +330,7 @@ internal sealed class MaterialGraph {
         "nodegraph" => Outlet(node, output).Bind(Source),
         "swizzle" => (Input(node, "in"), Port(node, "channels").Map(Written).Bind(static input => Optional((string?)input.Attribute("value")))).Apply(static (signal, channels) => signal.Map(value => Swizzled(value, channels))).As(),
         var category when s_images.Contains(category) => Optional(_pictures.GetValueOrDefault(node)).Map(picture => Component(Pictured(node, picture), output)),
-        var category when s_operations.TryGetValue(category, out (ImmutableArray<string> Ports, Operation Apply) operation) => toSeq(operation.Ports).Traverse(port => Input(node, port)).As()
+        var category when s_operations.TryGetValue(category, out (ImmutableArray<string> Ports, Func<ReadOnlySpan<Vector4>, int, Vector4> Apply) operation) => toSeq(operation.Ports).Traverse(port => Input(node, port)).As()
             .Map(inputs => Component(Signal.From(operation.Apply, Lanes(node, operation.Ports), [.. inputs]), output)),
         var category when !IsKnown(category) => toSeq(node.Elements("input")).Filter(input => (string?)input.Attribute("type") == (string?)node.Attribute("type")).Choose(Source).Head,
         _ => None,
