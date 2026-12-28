@@ -1,9 +1,10 @@
 """The objects of a scene read at each step of a simulation, as the records its solver takes, in the axes of the box and in meters."""
 
-from collections.abc import Generator, Mapping
+from collections.abc import Generator, Iterable, Mapping
 from contextlib import ExitStack
 from functools import partial
 import math
+from time import monotonic
 from types import MappingProxyType
 from typing import Final, Self
 
@@ -18,11 +19,13 @@ from numpy.typing import NDArray
 from rasm.addons.addon import Addon
 from rasm.addons.settings.attachments import Attached
 from rasm.bindings.values import Records
-from rasm.datablocks.evaluation.depsgraph import evaluate_frames, SceneFrame
+from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph, SceneFrame
 from rasm.datablocks.evaluation.geometry import evaluated_mesh
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.descriptors import member_values
 from rasm.datablocks.rna.values import length_scale
+from rasm.datablocks.rna.writes import write
+from rasm.nodes.trees.links import nested
 from rasm.physics.settings import BODY, BoxSide, FluidBody, FluidDomain, FluidFuel, FluidPart, FluidRole, FluidShape, FluidSource, Medium, PART, SOURCE, SourceKind
 from rasm.physics.shapes import MeshField, Surface
 from rasm.physics.volumes import DOMAIN
@@ -149,12 +152,46 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         values = self.records.listing.descriptions[record].presets[name].values
         return {path: tuple(lane for lane in lanes if lane is not None) for path, lanes in values.items()}
 
-    def sample(self, frame: SceneFrame, before: _Moment | None, /) -> Outcome[_Moment]:
-        """Reads a step and restores the artist's frame and camera before the next event."""
+    def sample(self, moments: list[_Moment], count: int, /) -> Outcome[None]:
+        """Reads a slice, or a whole simulation that loses its state on a jump, before returning the frame and camera."""
 
-        def read(scene: bpy.types.Scene, domain: bpy.types.Object) -> Outcome[_Moment]:
+        def read(scene: bpy.types.Scene, domain: bpy.types.Object) -> Outcome[None]:
             found = next((layer for layer in scene.view_layers if layer.as_pointer() == self.layer), None)
-            return present(scene, bpy.types.ViewLayer, found).bind(lambda layer: evaluate_frames(layer, (frame,), partial(self.moment, scene, layer, domain, before)).map(lambda values: values[0]))
+            return present(scene, bpy.types.ViewLayer, found).bind(partial(advance, scene, domain))
+
+        def advance(scene: bpy.types.Scene, domain: bpy.types.Object, layer: bpy.types.ViewLayer) -> Outcome[None]:
+            start, stride = self.span.start, self.stride
+            first = None if moments else min(_starts(scene, layer, self.span), default=None)
+            manager = bpy.context.window_manager if first is not None else None
+            with ExitStack() as restore:
+                SceneFrame.preserve(restore, scene)
+                if manager is not None:
+                    manager.progress_begin(0.0, 1.0)
+                    restore.callback(manager.progress_end)
+                if first is not None:
+                    if stride > 1:
+                        cached = accumulated(write(item, {"use_simulation_cache": True}, scope=restore) for item in layer.objects if not item.use_simulation_cache and _zones(item))
+                        if isinstance(cached, Error):
+                            return cached
+                    for frame in range(first, start):
+                        scene.frame_set(frame)
+                until = monotonic() + self.step * stride
+                for index in range(len(moments), count):
+                    whole, part = divmod(index, stride)
+                    if first is not None and part == 1:
+                        scene.frame_set(start + whole + 1)
+                    position = SceneFrame(start + whole, part / stride)
+                    if SceneFrame.of(scene) != position:
+                        position.apply(scene)
+                    answer = evaluated_depsgraph(layer).bind(partial(self.moment, scene, layer, domain, moments[-1] if moments else None))
+                    if isinstance(answer, Error):
+                        return answer
+                    moments.append(answer.ok)
+                    if manager is not None:
+                        manager.progress_update(len(moments) / count)
+                    if first is None and monotonic() >= until:
+                        break
+            return Ok(None)
 
         return combined(self.scene.resolve(), self.domain.resolve()).bind(read)
 
@@ -364,19 +401,50 @@ def recorded(addon: Addon, scene: bpy.types.Scene, view_layer: bpy.types.ViewLay
     return continued(reader, partial(_recording, addon))
 
 
+def _zones(item: bpy.types.Object, /) -> bool:
+    """Whether any modifier on this object evaluates a simulation zone, whose bake state Blender does not expose."""
+    groups = (modifier.node_group for modifier in item.modifiers if isinstance(modifier, bpy.types.NodesModifier) and modifier.show_viewport and modifier.node_group is not None)
+    return any(isinstance(node, bpy.types.GeometryNodeSimulationOutput) for tree in nested(groups) for node in tree.nodes)
+
+
+def _starts(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, span: range, /) -> Iterable[int]:
+    """First frames of the simulations that have to advance one whole frame at a time."""
+
+    def caches() -> Iterable[bpy.types.PointCache]:
+        world = scene.rigidbody_world
+        if world is not None and world.enabled:
+            yield world.point_cache
+        for item in layer.objects:
+            yield from (particle.point_cache for particle in item.particle_systems)
+            for modifier in item.modifiers:
+                match modifier:
+                    case bpy.types.ClothModifier(point_cache=cache) | bpy.types.SoftBodyModifier(point_cache=cache):
+                        yield cache
+                    case bpy.types.DynamicPaintModifier(canvas_settings=bpy.types.DynamicPaintCanvasSettings(canvas_surfaces=surfaces)):
+                        yield from (surface.point_cache for surface in surfaces)
+
+    yield from (cache.frame_start for cache in caches() if not cache.is_baked and cache.frame_start < span.stop)
+    for item in layer.objects:
+        if _zones(item):
+            yield scene.frame_start
+            yield from (bake.frame_start for modifier in item.modifiers if isinstance(modifier, bpy.types.NodesModifier) for bake in modifier.bakes if bake.use_custom_simulation_frame_range)
+        for modifier in item.modifiers:
+            match modifier:
+                case bpy.types.FluidModifier(domain_settings=bpy.types.FluidDomainSettings(has_cache_baked_data=False) as domain):
+                    yield domain.cache_frame_start
+
+
 def _recording(addon: Addon, reader: _Reader, /) -> Generator[float, None, Outcome[Recording]]:
     """Reads detached steps, returning control only after the scene is restored."""
-    start, stride = reader.span.start, reader.stride
-    count = (len(reader.span) - 1) * stride + 1
+    count = (len(reader.span) - 1) * reader.stride + 1
     moments = list[_Moment]()
-    for index in range(count):
+    while len(moments) < count:
         if addon.scheduler.playing or bpy.app.is_job_running("RENDER") or bpy.app.is_job_running("RENDER_PREVIEW"):
             return Error(Fault.of(Reason.UNMET, reader.scene, member="a stopped timeline and no render while reading smoke"))
-        read = reader.sample(SceneFrame(start + index // stride, index % stride / stride), moments[-1] if moments else None)
+        read = reader.sample(moments, count)
         if isinstance(read, Error):
             return read
-        moments.append(read.ok)
-        yield (index + 1) / count
+        yield len(moments) / count
     return Ok(reader.recording(tuple(moments)))
 
 

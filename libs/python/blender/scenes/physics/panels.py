@@ -261,7 +261,7 @@ def smoke_add(call: Call[SmokeAround]) -> Outcome[OperatorResult]:
 def smoke_solve(call: Call) -> Generator[float, None, Outcome[OperatorResult]]:
     """Solve the smoke and fire of the box on this Mac, on from the first frame that changed.
 
-    The scene is read frame by frame first, and the solver then runs while Blender goes on being used.
+    Blender waits while it reads a scene with an unbaked simulation or a Geometry Nodes simulation zone. You can work again while the solver runs.
 
     Returns:
         Count of the frames shown, or the fault of a scene that cannot be read, a machine without Metal or a file without a place.
