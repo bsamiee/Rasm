@@ -126,6 +126,7 @@
             "support": 1.524
         },
         "standing_seam": {
+            "source": "Zinc trays 430 mm apart. Buckles rise between the 1 mm of rise a meter of length RHEINZINK allows a sheet as supplied and the 2 mm of DIN EN 988, as handling and heat after laying add an amount nobody states. Fold sizes are estimates",
             "section": {
                 "corners": [
                     { "place": 0.0024, "height": 0.025, "radius": 0.0008 },
@@ -135,7 +136,7 @@
             },
             "pitch": 0.43,
             "gauge": 0.0007,
-            "canning": 0.007,
+            "canning": 0.0035,
             "buckle": 0.9
         },
         "tall_seam": {
@@ -166,11 +167,11 @@
             "angle": 1.5708
         },
         "double_lock": {
-            "source": "Double lock standing seam 25 mm high in 0.7 mm zinc, trays 530 mm apart. The outline folds over itself and hides the inner welt. Fold widths are estimates",
+            "source": "Double lock standing seam 25 mm high in 0.7 mm zinc, trays 530 mm apart. The outline folds over itself and hides the inner welt. Buckles rise between the 1 mm of rise a meter of length RHEINZINK allows a sheet as supplied and the 2 mm of DIN EN 988, as handling and heat after laying add an amount nobody states. Fold widths are estimates",
             "section": { "corners": [{ "radius": 0.0015 }, { "height": 0.0245, "radius": 0.0008 }, { "place": 0.0065, "height": 0.0245, "radius": 0.0008 }, { "place": 0.0065, "height": 0.0125, "radius": 0.0006 }, { "place": 0.0022, "height": 0.0125, "radius": 0.0006 }, { "place": 0.0022, "radius": 0.0015 }] },
             "pitch": 0.53,
             "gauge": 0.0007,
-            "canning": 0.006,
+            "canning": 0.003,
             "buckle": 0.8,
             "seed": 8,
             "support": 0.4
