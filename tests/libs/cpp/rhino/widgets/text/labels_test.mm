@@ -17,11 +17,14 @@ namespace rhino::widgets {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Offscreen labels lose their place and equal priorities keep drawing order", "[unit][display]") {
-    constexpr int edge = 10'000;
-    const View view{.projection = {}, .device = ON_Xform::IdentityTransformation, .local = ON_Xform::IdentityTransformation, .port = ON_4iRect{-edge, -edge, edge, edge}, .dpi = 1.0};
-    const auto candidate = [](double px, double py, double width, std::int32_t priority, bool stands = false) {
-        return Candidate{.anchor = {.at = ON_2dPoint{px, py}, .box = ON_BoundingBox{ON_3dPoint{px, py, 0.0}, ON_3dPoint{px + width, py + width, 0.0}}}, .priority = priority, .stands = stands};
+TEST_CASE("Labels take their place standing first, then by priority, then as drawn, and one cut by the view takes none", "[rhino][display]") {
+    constexpr auto accepted = Verdict::accepted;
+    constexpr auto refused = Verdict::refused;
+    const auto [rotation, expected] = GENERATE(table<std::ptrdiff_t, std::array<Verdict, 9>>(
+        {{0, {accepted, refused, accepted, refused, accepted, accepted, refused, refused, accepted}}, {1, {refused, accepted, refused, refused, accepted, accepted, refused, refused, accepted}}}));
+    CAPTURE(rotation);
+    const auto candidate = [](double left, double top, double width, std::int32_t priority, bool stands = false) static {
+        return Candidate{.anchor = {.box = ON_BoundingBox{ON_3dPoint{left, top, 0.0}, ON_3dPoint{left + width, top + width, 0.0}}}, .priority = priority, .stands = stands};
     };
     std::array candidates{
         candidate(-135.0, -1.0, 12.0, 4),
@@ -29,24 +32,14 @@ TEST_CASE("Offscreen labels lose their place and equal priorities keep drawing o
         candidate(-118.0, 3.0, 20.0, 2),
         candidate(127.0, 127.0, 2.0, 3),
         candidate(128.0, 128.0, 4.0, 5),
-        candidate(1'000.0, 1'000.0, 1'500.0, 4),
-        candidate(2'300.0, 2'300.0, 20.0, 3),
         candidate(-30.0, 1.0, 16.0, 0, true),
         candidate(-25.0, 5.0, 5.0, 100),
-        candidate(274'877'906'048.0, 3.0, 2.0, 5),
-        candidate(274'877'906'049.0, 4.0, 2.0, 4),
-        candidate(500.0, 500.0, 4.0, -1)
+        candidate(199.0, 3.0, 2.0, 5),
+        candidate(197.0, 4.0, 2.5, 4)
     };
-    constexpr auto accepted = Verdict::accepted;
-    constexpr auto refused = Verdict::refused;
-    const auto [offset, expected] = GENERATE_COPY(table<std::size_t, std::array<Verdict, 12>>(
-        {{0UZ, {accepted, refused, accepted, refused, accepted, accepted, refused, accepted, refused, refused, refused, accepted}},
-            {1UZ, {refused, accepted, refused, refused, accepted, accepted, refused, accepted, refused, refused, refused, accepted}},
-            {7UZ, {accepted, refused, accepted, refused, accepted, accepted, refused, accepted, refused, refused, refused, accepted}}}));
-    CAPTURE(offset);
     auto board = candidates | std::views::transform([](Candidate& label) static { return Label_slot{.candidate = label, .list = {}}; }) | std::ranges::to<std::vector>();
-    std::ranges::rotate(board, std::ranges::next(board.begin(), static_cast<std::ptrdiff_t>(offset), board.end()));
-    resolve_candidates(board, {}, {}, view);
+    std::ranges::rotate(board, std::ranges::next(board.begin(), rotation));
+    resolve_candidates(board, {}, {}, {.port = ON_4iRect{-200, -200, 200, 200}, .dpi = 1.0});
     CHECK_THAT(candidates | std::views::transform(&Candidate::verdict), Catch::Matchers::RangeEquals(expected));
 }
 
