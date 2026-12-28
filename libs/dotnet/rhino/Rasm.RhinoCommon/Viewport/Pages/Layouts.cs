@@ -91,11 +91,15 @@ public static class Layouts {
         }).OnMainThread;
 
     public static IO<(UnitsNet.Length Width, UnitsNet.Length Height)> Extent(RhinoPageView page)
-        => Calls.Of(() => page.Document)
-            .Map(doc => (Width: Quantities.From(page.PageWidth, doc.PageUnits), Height: Quantities.From(page.PageHeight, doc.PageUnits))).OnMainThread;
+        => IO.lift(() => {
+            LengthUnit units = page.Document.PageUnits;
+            return (Width: Quantities.From(page.PageWidth, units), Height: Quantities.From(page.PageHeight, units));
+        }).OnMainThread;
 
     public static IO<Option<Sheet>> SheetOf(RhinoDoc doc, RhinoPageView page, Seq<SheetSize> sizes)
-        => Extent(page).Map(extent => Sheet.Match(sizes, extent.Width, extent.Height, Quantities.From(doc.PageAbsoluteTolerance, doc.PageUnits))).OnMainThread;
+        => (from extent in Extent(page)
+            from sheet in IO.lift(() => Sheet.Match(sizes, extent.Width, extent.Height, Quantities.From(doc.PageAbsoluteTolerance, doc.PageUnits)))
+            select sheet).OnMainThread;
 
     public static IO<Option<string>> Zone(RhinoDoc doc, RhinoObject placed, Seq<SheetSize> sizes)
         => IO.lift(() => placed.Attributes.Space is ActiveSpace.PageSpace && doc.Views.Find(placed.Attributes.ViewportId) is RhinoPageView page ? Some(page) : None)

@@ -1,8 +1,13 @@
+using System.Drawing;
+using Rasm.Drafting.Scales;
+using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Viewport.Pages;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -74,6 +79,61 @@ public sealed class PageTests(Fixtures fixtures) {
                 Assert.Equivalent(new[] { first, second }, all.Tail.Map(static row => row.Viewport.Id).ToArray(), strict: true);
             })
             select unit).Bracket().OnMainThread);
+    }
+
+    [Fact]
+    public async Task ADetailAtAScaleLocksItsProjectionAndKeepsItsPensToItself() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        DrawingScale twentieth = DrawingScale.FromTerms(1, 20).ThrowIfFail();
+        DrawingScale fifth = DrawingScale.FromTerms(1, 5).ThrowIfFail();
+        LayerViewportOverride fine = new(PlotWeight: PlotWeight.FromHost(0.13d));
+        (Guid joints, DetailState elevation, DetailState sill) = await RhinoHost.RunAsync((
+            from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), 594d, 420d, setActive: true)), static held => held.Close())
+            from layer in IO.lift(() => doc.Layers[doc.Layers.Add("Joints", Color.Black)].Id)
+            from wall in Details.Add(page, "Elevation", new BoundingBox(20, 20, 0, 270, 400, 0), DefinedViewportProjection.Front,
+                new DetailState(Scale: twentieth, Layers: HashMap((layer, fine))))
+            from closer in Details.Add(page, "Sill", new BoundingBox(290, 20, 0, 540, 400, 0), DefinedViewportProjection.Front,
+                new DetailState(Scale: fifth, ProjectionLocked: false))
+            from read in Details.Read(new DetailSource.Page(page)).Map(static rows => toHashMap(rows.Map(static row => (row.Id, row.State))))
+            select (layer, read[wall], read[closer])).Bracket().OnMainThread);
+
+        Assert.Equal(Some(twentieth), elevation.Scale);
+        Assert.Equal(Some(true), elevation.ProjectionLocked);
+        Assert.Equal(Some(HashMap((joints, fine))), elevation.Layers);
+        Assert.Equal(Some(fifth), sill.Scale);
+        Assert.Equal(Some(false), sill.ProjectionLocked);
+        Assert.Equal(Some(HashMap<Guid, LayerViewportOverride>()), sill.Layers);
+    }
+
+    // --- [PRINTS]
+
+    [Fact]
+    public async Task AHalfSizePrintMeasuresHalfThePageAndDrawsItsLinesHalfAsWide() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        PrintPaper paper = new(UnitsNet.Length.FromMillimeters(100), UnitsNet.Length.FromMillimeters(60)) {
+            Margins = PrinterMargins.None with { Left = UnitsNet.Length.FromMillimeters(5) },
+        };
+        PagePrint print = PagePrint.Validated((UnitsNet.Length.FromMillimeters(200), UnitsNet.Length.FromMillimeters(100)), paper,
+            DrawingScale.FromTerms(1, 2).ThrowIfFail(), density: 254d).ThrowIfFail();
+        bool[] inked = await RhinoHost.RunAsync((
+            from adjusted in Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: false, LengthUnit.Millimeters, scale: false))
+            from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), 200d, 100d, setActive: true)), static held => held.Close())
+            from drawn in Seq(40d, 160d).MapM(x => Calls.Accepted(() => doc.Objects.AddLine(new Point3d(x, 10, 0), new Point3d(x, 90, 0), new ObjectAttributes {
+                Space = ActiveSpace.PageSpace, ViewportId = page.MainViewport.Id, ColorSource = ObjectColorSource.ColorFromObject, ObjectColor = Color.Black,
+                PlotWeightSource = ObjectPlotWeightSource.PlotWeightFromObject, PlotWeight = 1d,
+            }) != Guid.Empty))
+            from rows in Captures.Each(doc, new PictureSource.Printed(new PageSource.Views(
+                    new ViewportSet.One(new ViewportTarget.Id(page.MainViewport.Id)), print.Request)),
+                static (bitmap, _) => IO.lift(() => Enumerable.Range(0, bitmap.Width)
+                    .Select(x => bitmap.GetPixel(x, bitmap.Height / 2) is { A: > 127 } pixel && pixel.GetBrightness() < 0.5f).ToArray()))
+            select Assert.Single(rows)).Bracket().OnMainThread);
+
+        Assert.Equal(1000, inked.Length);
+        int[] dots = [.. inked.Index().Where(static dot => dot.Item).Select(static dot => dot.Index)];
+        Assert.All(Seq((Center: 200, Side: dots.Where(static at => at < 500)), (Center: 800, Side: dots.Where(static at => at >= 500))), static line => {
+            Assert.InRange(line.Side.Count(), 4, 6);
+            Assert.InRange(line.Side.Average(), line.Center - 1.5d, line.Center + 1.5d);
+        });
     }
 
     // --- [FOCUS]
