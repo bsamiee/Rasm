@@ -105,18 +105,16 @@ auto among(const Record& record, const Members&... members) {
             const auto start = static_cast<std::size_t>(std::ranges::distance(first, member.data()));
             return limit.offset >= start && limit.offset < start + member.size();
         };
-        return (holds(held) || ...);
+        return sizeof...(Members) == 0U || (holds(held) || ...);
     };
 }
 
 template <typename Record, typename... Members>
-    requires(sizeof...(Members) > 0U)
 auto within_limits(const Record& record, const Members&... members) -> std::expected<void, scheduling_refusal> {
     return kept_within(std::as_bytes(std::span{&record, 1UZ}), limits_of<Record>() | std::views::filter(among(record, members...)));
 }
 
 template <auto List, typename Entry, typename... Members>
-    requires(sizeof...(Members) > 0U)
 auto entry_within_limits(const Entry& entry, std::uint32_t row, const Members&... members) -> std::expected<void, scheduling_refusal> {
     return kept_within(std::as_bytes(std::span{&entry, 1UZ}), limits_in<List>() | std::views::filter(among(entry, members...)), row);
 }
