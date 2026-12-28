@@ -119,12 +119,16 @@ extension MTLAllocation {
 
     var residentAllocations: [any MTLAllocation] {
         switch self {
-        case let texture as any MTLTexture where texture.storageMode == .memoryless: []
-        case let pipeline as any MTLComputePipelineState where !pipeline.supportIndirectCommandBuffers: []
-        case let pipeline as any MTLRenderPipelineState where !pipeline.supportIndirectCommandBuffers: []
-        case let texture as any MTLTexture where VolumePages.of(texture) != nil: [texture] + [VolumePages.of(texture)?.heap].compactMap { $0 }
-        case let tensor as any MTLTensor: [tensor, tensor.storageRoot] + tensor.auxiliaryBuffers
-        default: [(storageRoot as? any MTLResource)?.heap ?? storageRoot]
+        case let texture as any MTLTexture where texture.storageMode == .memoryless: return []
+        case let pipeline as any MTLComputePipelineState where !pipeline.supportIndirectCommandBuffers: return []
+        case let pipeline as any MTLRenderPipelineState where !pipeline.supportIndirectCommandBuffers: return []
+        case let tensor as any MTLTensor: return [tensor, tensor.storageRoot] + tensor.auxiliaryBuffers
+        default:
+            let root = storageRoot
+            return switch (root as? any MTLTexture).flatMap(VolumePages.of) {
+            case let pages?: [root, pages.heap]
+            case nil: [(root as? any MTLResource)?.heap ?? root]
+            }
         }
     }
 
