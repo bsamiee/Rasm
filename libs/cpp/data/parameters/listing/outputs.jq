@@ -56,7 +56,7 @@ def in_order($book; $record): if type != "object" then . else . as $held | [$boo
 def declared($book; $record; $symbol): reduce assigned($book; $record; literal) as $part ({lists: [], held: null};
         if $part.looks == null then .held |= setpath($part.path; $part.text)
         else "\($symbol)_\($part.name)" as $name | [$part.looks | to_entries[] | "\($name)_\(.key)" as $entry | .value | declared($book; $part.part; $entry)] as $entries
-            | .lists += [$entries[].lists[], "static const \($part.part) \($name)[] = {\($entries | map(.text) | join(", "))};"] | .held |= setpath($part.path; "{\($name), \($entries | length)}") end)
+            | .lists += [$entries[].lists[], "static const \($part.part) \($name)[] = {\($entries | map(.text) | join(", "))};"] | .held |= setpath($part.path; "{.first = \($name), .count = \($entries | length)}") end)
     | {lists, text: (.held | in_order($book; $record) | braced)};
 
 def headers(first): . as $book | first, (.included[] | select(owned($book.own)) | "#include \"\(relative)\"");
@@ -128,7 +128,8 @@ def swift: (modules[] | select(.kind == "module") | "public import \(.name)"), $
     "\nprivate func chosen<Raw, Choice>(_ raw: Raw) -> Choice { unsafe unsafeBitCast(raw, to: Choice.self) }",
     "\nprivate func kept<Row>(_ rows: [Row]) -> UnsafePointer<Row> {\n    let held = UnsafeMutablePointer<Row>.allocate(capacity: rows.count)\n    unsafe held.initialize(from: rows, count: rows.count)\n    return unsafe UnsafePointer(held)\n}",
     controls,
-    ([shipped((.name | gsub("_(?<letter>[a-z])"; .letter | ascii_upcase)) as $name | {record, title, source, $name, mark: (.book as $book | .record | marked($book)), lines: [swift_lines(.book; .record; "value")]})] | group_by(.record)[]
+    (.constants |= with_entries(.key as $type | (.value[].symbol | select(startswith("\($type)_"))) |= "\($type).\(short($type))")
+     | [shipped((.name | gsub("_(?<letter>[a-z])"; .letter | ascii_upcase)) as $name | {record, title, source, $name, mark: (.book as $book | .record | marked($book)), lines: [swift_lines(.book; .record; "value")]})] | group_by(.record)[]
         | .[0].record as $record | .[0].mark as $mark | (if $mark == "" then "public" else "public nonisolated(unsafe)" end) as $access
         | "\nextension \($record) {", "    private enum Looks {", (.[] | "        static func `\(.name)`() -> \($record) {", "            \(if .lines == [] then "let" else "var" end) value = \($mark)\($record)()", "            \(.lines[])", "            return \($mark)value", "        }"), "    }", (.[] | "    \($access) static let `\(.name)`: \($record) = \($mark)Looks.`\(.name)`()"),
           "    \($access) static let presets: [(name: String, title: String, source: String?, value: \($record))] = \($mark)[\n        \(map("(\(.name | tojson), \(.title | tojson), \(.source | tojson | if . == "null" then "nil" else . end), `\(.name)`)") | join(",\n        "))\n    ]", "}");

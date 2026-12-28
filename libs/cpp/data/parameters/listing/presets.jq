@@ -83,15 +83,15 @@ def formed($book; $record; $place; $node): . as $before | $book.fields[$record] 
             elif $type == "object" then followed($member; $at; $value)
             elif $member.kind == "choice" then $value | choice($member; $at)
             elif $type == "string" and ($member.kind | IN("entry", "surface", "word")) then {entry: $value}
-            elif $type == "string" and $book.constants[$member.type][$value] != null then {constant: $value}
+            elif $type == "string" and $book.constants[$member.type][$value] != null then {constant: $book.constants[$member.type][$value].symbol}
             elif $type == "string" and $member.kind == "color" and $member.count == null then
-                first($book.constants | to_entries[] | select(.value[$value] != null) | $book.records[.key].fields[0] | select($book.scalars[.type].lanes == $member.lanes) | {constant: "\($value).\(.name)"})
+                first($book.constants | to_entries[] | .value[$value].symbol as $symbol | select($symbol != null) | $book.records[.key].fields[0] | select($book.scalars[.type].lanes == $member.lanes) | {constant: "\($symbol).\(.name)"})
                 // refused($at; "is \($value | tojson), no measured color")
             else $value | lanes($member; $at) end;
     (if $base == null then $before // {held: {}}
        elif $book.taken["\($record).\($base)"] then error({at: "\($place).base", what: "\($place) stands on itself"})
        elif $looks[$base] != null then null | formed($book | .taken["\($record).\($base)"] = true; $record; "\($record).\($base)"; $looks[$base])
-       elif $constants[$base] != null then {constant: $base, source: $constants[$base].source, held: {}}
+       elif $constants[$base] != null then ($constants[$base] | {constant: .symbol, source, held: {}})
        else error({at: "\($place).base", what: "\($place) stands on \($base), no preset of \($record)"}) end)
     | reduce ($node | del(.[$words[]]) | to_entries[]) as $value (.;
         if .constant != null then refused("\($place).\($value.key)"; "changes \(.constant), a measured constant") else .held[$value.key] |= if faulty then . else try member($value.key; "\($place).\($value.key)"; $value.value) catch {"?": [.]} end end)
