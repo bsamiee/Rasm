@@ -2,37 +2,12 @@
 
 #include "graphics/effects/visualization.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/textures.h"
-#include "visualization.h"
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-constexpr constant float sqrt_three = 1.7320508075688772F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-struct Scatter_vertex {
-    float4 position [[position]];
-    float4 fill [[flat]];
-    float4 outline [[flat]];
-    float2 local;
-    float radius [[flat]];
-    float corner [[flat]];
-    float outline_width [[flat]];
-    uint shape [[flat]];
-};
-
-struct Treemap_vertex {
-    float4 position [[position]];
-    float4 color [[flat]];
-    float2 local;
-    float2 slope;
-    float2 half_size [[flat]];
-};
 
 struct Series_nearest {
     shader_series_column column;
@@ -40,29 +15,6 @@ struct Series_nearest {
 
     auto nearer(const float2 other) const -> float2 { return metal::length_squared(other) < metal::length_squared(offset) ? other : offset; }
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto diamond(const float radius) {
-    return [=](const auto x, const auto y) { return Shape_sample{(abs(x) + abs(y) - radius) * M_SQRT1_2_F, M_SQRT2_F * radius}; };
-}
-
-static inline auto hexagon(const float inradius) {
-    return [=](const auto x, const auto y) {
-        const auto across = abs(x);
-        return Shape_sample{max(across, across * 0.5F + abs(y) * (0.5F * sqrt_three)) - inradius, 2.0F * inradius};
-    };
-}
-
-static inline auto grid_cell(const float2 point, const shader_density_grid grid) -> float2 {
-    const float2 local = (point - grid.origin) / grid.cell_size;
-    return grid.hexagonal != 0U ? hexagon_rounded(float2(local.x * (sqrt_three / 3.0F) - local.y / 3.0F, local.y * (2.0F / 3.0F))) : metal::floor(local);
-}
-
-static inline auto grid_index(const float2 cell, const shader_density_grid grid) -> uint {
-    const uint2 at = metal::all(cell >= 0.0F && cell < 0x1p32F) ? uint2(cell) : uint2(~0U);
-    return metal::all(at < grid.cells) ? at.y * grid.cells.x + at.x : ~0U;
-}
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -177,112 +129,4 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
         return premultiply(tint, peaks * metal::mix(1.0F - style.rms_contrast, 1.0F, loudness));
     };
     return bar.finite_count > 0U ? shaded() : float4(0.0F);
-}
-
-// --- [DENSITY]
-
-[[kernel]] void density_accumulate(const device uchar* const points [[buffer(0)]],
-    device metal::atomic_uint* const bins [[buffer(1)]],
-    constant shader_density_grid& grid [[buffer(2)]],
-    constant uint& stride [[buffer(3)]],
-    const uint index [[thread_position_in_grid]]) {
-    const uint bin = grid_index(grid_cell(*reinterpret_cast<const device float2*>(points + size_t(index) * stride), grid), grid);
-    bin != ~0U ? void(metal::atomic_fetch_add_explicit(&bins[bin], 1U, metal::memory_order_relaxed)) : void();
-}
-
-[[kernel]] void density_resolve(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const device uint* const bins [[buffer(0)]],
-    constant shader_density_style& style [[buffer(1)]],
-    constant float4* const colors [[buffer(2)]],
-    const uint2 gid [[thread_position_in_grid]]) {
-    const shader_density_grid grid = style.grid;
-    const float2 pixel = style.region.extent / float2(texture_extent(output));
-    const float2 point = style.region.minimum + shading::sample_position(gid) * pixel;
-    const float2 cell = grid_cell(point, grid);
-    const uint bin = grid_index(cell, grid);
-    const float count = bin != ~0U ? float(bins[bin]) : 0.0F;
-    const auto shaded = [&] {
-        const float level = style.logarithmic != 0U ? metal::log2(1.0F + count) / metal::log2(1.0F + style.reference) : count / style.reference;
-        const bool hexagonal = grid.hexagonal != 0U;
-        const auto covered = [&] {
-            const float inradius = hexagonal ? 0.5F * sqrt_three : 0.5F;
-            const float radius = inradius * metal::mix(1.0F, metal::sqrt(metal::saturate(level)), style.sizing) - 0.5F * style.gap;
-            const float2 center = hexagonal ? float2(sqrt_three * (cell.x + 0.5F * cell.y), 1.5F * cell.y) : cell + 0.5F;
-            const float2 local = (point - grid.origin) / grid.cell_size - center;
-            const float2 step = pixel / grid.cell_size;
-            const auto inked = [&](const auto shape, const Shape_bounds bounds) { return shape_coverage(shape, local, bounds, metal::float2x2(float2(step.x, 0.0F), float2(0.0F, step.y))); };
-            const auto drawn = [&] {
-                return hexagonal ? inked(hexagon(radius), {radius * float2(1.0F, 2.0F / sqrt_three), 0.75F})
-                                 : inked(rounded_box(float2(radius), radius * style.roundness), Shape_bounds::box(float2(radius), radius * style.roundness));
-            };
-            return radius > 0.0F ? drawn() : 0.0F;
-        };
-        return premultiply(ramp_sample(colors, 0U, style.colors, 0.0F, level), hexagonal || metal::any(float3(style.gap, style.sizing, style.roundness) > 0.0F) ? covered() : 1.0F);
-    };
-    output.write(count > 0.0F ? shaded() : float4(0.0F), gid);
-}
-
-// --- [SCATTER]
-
-[[vertex]] auto scatter_vertex(const device shader_scatter_mark* const marks [[buffer(0)]],
-    constant shader_scatter_style& style [[buffer(1)]],
-    constant float4* const palette [[buffer(2)]],
-    const device uint* const bins [[buffer(3)]],
-    const uint corner [[vertex_id]],
-    const uint item [[instance_id]]) -> Scatter_vertex {
-    constexpr float least = 0.5F;
-    const shader_scatter_mark mark = marks[item];
-    const uint bin = grid_index(grid_cell(mark.location, style.grid), style.grid);
-    const float neighbors = bin != ~0U ? float(metal::subsat(bins[bin], 1U)) : 0.0F;
-    const float radius = metal::max(mark.radius, least);
-    const float shrunk = mark.radius / radius;
-    const float strength = mark.opacity * shrunk * shrunk / (1.0F + style.crowding * neighbors);
-    const float2 local = (2.0F * quad_corner(corner) - 1.0F) * (radius + 0.5F * style.outline_width + 1.0F);
-    const float2 at = (mark.location - style.region.minimum) / style.region.extent * style.viewport;
-    return {
-        clip_position(at + local, style.viewport),
-        premultiply(palette[mark.category]) * strength,
-        premultiply(style.outline) * strength,
-        local,
-        radius,
-        radius * mark.corner,
-        style.outline_width,
-        mark.shape
-    };
-}
-
-[[fragment]] auto scatter_marks(const Scatter_vertex input [[stage_in]]) -> float4 {
-    const float radius = input.radius;
-    const float2 half_size(radius);
-    const auto drawn = [&](const auto shape, const Shape_bounds bounds) {
-        const float line = input.outline_width > 0.0F ? Shape_contour::of(shape, input.local).outlined(input.outline_width).area() : 0.0F;
-        return source_over(input.fill * shape_coverage(shape, input.local, bounds), input.outline * line);
-    };
-    switch (static_cast<shader_scatter_shape>(input.shape)) {
-    case shader_scatter_shape_disk:
-        return drawn(rounded_box(half_size, radius), Shape_bounds::disc(half_size));
-    case shader_scatter_shape_square:
-        return drawn(rounded_box(half_size, input.corner), Shape_bounds::box(half_size, input.corner));
-    case shader_scatter_shape_triangle:
-        return drawn([=](const auto x, const auto y) { return triangle(half_size, 0.0F, 0.0F)(x, -y); }, {half_size, 0.5F});
-    case shader_scatter_shape_diamond:
-        return drawn(diamond(radius), {half_size, 0.5F});
-    }
-}
-
-// --- [TREEMAPS]
-
-[[vertex]] auto treemap_vertex(
-    const device shader_treemap_node* const nodes [[buffer(0)]], constant shader_treemap_style& style [[buffer(1)]], const uint corner [[vertex_id]], const uint item [[instance_id]])
-    -> Treemap_vertex {
-    const shader_treemap_node node = nodes[item];
-    const float2 local = (quad_corner(corner) - 0.5F) * node.size;
-    const float2 at = node.origin + 0.5F * node.size + local;
-    return {clip_position(at, style.viewport), node.color, local, metal::fma(node.curvature, at / style.viewport, node.slope), 0.5F * node.size};
-}
-
-[[fragment]] auto treemap_cushion(const Treemap_vertex input [[stage_in]], constant shader_treemap_style& style [[buffer(1)]]) -> float4 {
-    const float3 normal = metal::normalize(float3(-input.slope, 1.0F));
-    const float light = metal::mix(style.ambient, 1.0F, metal::saturate(metal::dot(normal, style.light)));
-    return premultiply(float4(input.color.rgb * light, input.color.a), Shape_contour::of(rounded_box(input.half_size, 0.0F), input.local).area());
 }

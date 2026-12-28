@@ -27,13 +27,6 @@ enum : uint32_t {
 
 // --- [CHARTS]
 
-typedef enum __attribute__((enum_extensibility(closed))) shader_scatter_shape : uint32_t {
-    shader_scatter_shape_disk,
-    shader_scatter_shape_square,
-    shader_scatter_shape_triangle,
-    shader_scatter_shape_diamond
-} shader_scatter_shape;
-
 typedef struct shader_series_reduction {
     simd_uint2 samples;
     uint32_t columns;
@@ -72,62 +65,6 @@ typedef struct shader_waveform_style {
     float rms_contrast PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity peaks lose beyond the root mean square");
     uint32_t columns;
 } shader_waveform_style;
-
-typedef struct shader_plot_region {
-    simd_float2 minimum;
-    simd_float2 extent;
-} shader_plot_region;
-
-typedef struct shader_density_grid {
-    simd_float2 origin;
-    simd_uint2 cells;
-    float cell_size;
-    uint32_t hexagonal;
-} shader_density_grid;
-
-typedef struct shader_density_style {
-    shader_density_grid grid;
-    shader_plot_region region;
-    float reference MEANING("Points in a cell that reach the end of the ramp");
-    float gap MEANING("Share of a cell left between two");
-    float sizing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far a cell shrinks with its points");
-    float roundness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Corner radius over half the cell");
-    uint32_t logarithmic;
-    uint32_t colors;
-} shader_density_style;
-
-typedef struct shader_scatter_mark {
-    simd_float2 location;
-    float radius;
-    shader_scatter_shape shape;
-    uint32_t category;
-    float opacity;
-    float corner;
-    uint32_t reserved;
-} shader_scatter_mark;
-
-typedef struct shader_scatter_style {
-    simd_float4 outline;
-    shader_density_grid grid;
-    shader_plot_region region;
-    simd_float2 viewport;
-    float outline_width MEANING("Pixels the outline covers, centered on the edge");
-    float crowding MEANING("Opacity a mark divides by for each neighbor in its cell");
-} shader_scatter_style;
-
-typedef struct shader_treemap_node {
-    simd_float4 color;
-    simd_float2 origin;
-    simd_float2 size;
-    simd_float2 curvature MEANING("Change of the cushion's slope across the viewport");
-    simd_float2 slope MEANING("Slope of the cushion at the viewport's origin");
-} shader_treemap_node;
-
-typedef struct shader_treemap_style {
-    simd_float3 light MEANING("Unit direction toward the light");
-    simd_float2 viewport;
-    float ambient PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light a side facing away keeps");
-} shader_treemap_style;
 
 // --- [RASTERS]
 
@@ -371,13 +308,6 @@ static_assert(sizeof(shader_series_reduction) == 24U && alignof(shader_series_re
 static_assert(sizeof(shader_series_column) == 32U && alignof(shader_series_column) == 8U);
 static_assert(sizeof(shader_series_style) == 64U && alignof(shader_series_style) == 16U);
 static_assert(sizeof(shader_waveform_style) == 64U && alignof(shader_waveform_style) == 16U);
-static_assert(sizeof(shader_plot_region) == 16U && alignof(shader_plot_region) == 8U);
-static_assert(sizeof(shader_density_grid) == 24U && alignof(shader_density_grid) == 8U);
-static_assert(sizeof(shader_density_style) == 64U && alignof(shader_density_style) == 8U);
-static_assert(sizeof(shader_scatter_mark) == 32U && alignof(shader_scatter_mark) == 8U);
-static_assert(sizeof(shader_scatter_style) == 80U && alignof(shader_scatter_style) == 16U);
-static_assert(sizeof(shader_treemap_node) == 48U && alignof(shader_treemap_node) == 16U);
-static_assert(sizeof(shader_treemap_style) == 32U && alignof(shader_treemap_style) == 16U);
 static_assert(sizeof(shader_image_comparison) == 52U && alignof(shader_image_comparison) == 4U);
 static_assert(sizeof(shader_convolution_field) == 12U && alignof(shader_convolution_field) == 4U);
 static_assert(sizeof(shader_line_convolution) == 40U && alignof(shader_line_convolution) == 8U);
