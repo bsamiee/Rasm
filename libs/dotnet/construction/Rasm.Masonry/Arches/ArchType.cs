@@ -365,7 +365,7 @@ public sealed partial class ArchType {
         Marking = SettingOut.Quartered,
     };
     public static readonly ArchType ShakhBozi = Plumbed(nameof(ShakhBozi), "Shakh-bozi", 1d / 3d, "Haunches of a third of the span turning into arcs struck from plumb below the opposite foot", [
-        new("Shakh-bozi, steep", Crowned(1d / 3d, 2d * s_equilateral * 2d / 3d)) { Persian = "شاخ بزی تند", Spellings = ["shakh-e bozi", "goat horn arch"], Source = ArchSource.Artair },
+        new("Shakh-bozi, steep", Crowned(1d / 3d, 2d * s_equilateral * 2d / 3d)) { Persian = "شاخ بزی تند", Spellings = ["shakh-e bozi", "goat horn arch"], Source = ArchSource.PlanPajuhesh },
         new("Se-bakhshi, steep", Crowned(1d / 3d, 0.5)) { Persian = "سه بخشی تند", Spellings = ["se-bakhshi-ye tond", "three-part arch"], Source = ArchSource.PlanPajuhesh },
     ]);
     public static readonly ArchType SeBakhshi = Plumbed(nameof(SeBakhshi), "Se-bakhshi", 0.25, "Haunches of a quarter of the span turning into arcs struck from plumb below the opposite foot", [

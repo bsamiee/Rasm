@@ -164,7 +164,7 @@ internal static class ArchParameters {
             Help = "Any name an arch goes by, in Persian or Latin letters. It sets the profile and the rise",
             Domain = static _ => new Domain<string>.Text(new TextRules { Placeholder = "panj-o-haft tond" }),
             Write = Some<Func<TState, string, Fin<TState>>>((state, text) => string.Equals(text, title(state), StringComparison.Ordinal) ? state
-                : (string.IsNullOrWhiteSpace(text) ? None : ArchName.Search(text).Head).ToFin(Fault.Of(ArchReason.NameUnknown, text)).Bind(row => taking(state, row.Shape))),
+                : ArchName.Search(text).Head.ToFin(Fault.Of(ArchReason.NameUnknown, text)).Bind(row => taking(state, row.Shape))),
         };
 
     public static Property<ArchState, ArchFamily> Family { get; } =

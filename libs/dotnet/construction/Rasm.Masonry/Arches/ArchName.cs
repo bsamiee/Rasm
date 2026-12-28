@@ -69,11 +69,13 @@ public sealed record ArchName(string Title, double Rise = 0d) {
 
     // --- [SEARCH]
 
-    [Description("Arches whose name holds every word, in Persian or Latin letters, the closest first. Hyphens, spaces, vowel marks and Arabic forms of a letter make no difference")]
+    [Description("Arches whose name holds every word, in Persian or Latin letters, the closest first. A name several arches share finds the best and oldest source first, in the order of SourceKind. Hyphens, spaces, vowel marks and Arabic forms of a letter make no difference")]
     public static Seq<(ArchName Name, ArchShape Shape)> Search(string text) {
-        Seq<string> words = toSeq(text.Split(default(char[]), StringSplitOptions.RemoveEmptyEntries));
-        return toSeq(All.Choose(row => row.Name.Rank(text, words).Map(rank => (Row: row, Rank: rank)))
-            .OrderBy(static found => found.Rank)).Map(static found => found.Row).Strict();
+        Seq<string> words = toSeq(text.Split(default(char[]), StringSplitOptions.RemoveEmptyEntries)).Filter(static word => word.Any(char.IsLetterOrDigit)).Strict();
+        return words.IsEmpty ? [] : toSeq(All.Choose(row => row.Name.Rank(text, words).Map(rank => (Row: row, Rank: rank)))
+            .OrderBy(static found => found.Rank)
+            .ThenBy(static found => found.Row.Name.Source.Map(static source => (source.Kind, source.Year)).IfNone((SourceKind.Notes, int.MaxValue))))
+            .Map(static found => found.Row).Strict();
     }
 
     private Option<int> Rank(string text, Seq<string> words)

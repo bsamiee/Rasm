@@ -93,6 +93,24 @@ public sealed class ArchNameTests {
     public void ANameIsFoundInPersianAndLatinLettersHoweverItIsSpelled(string text, string type)
         => Assert.Equal(type, Found(text).Type.Key);
 
+    [Theory]
+    [InlineData("شبدری کند", 2009)]
+    [InlineData("shabdari-ye tond", 2009)]
+    [InlineData("shakh-e bozi-ye kond", 2009)]
+    [InlineData("arc en tiers-point", 1737)]
+    [InlineData("Persian arch", 2012)]
+    public void ANameSeveralArchesShareFindsTheOneWithTheBestAndOldestSourceFirst(string name, int year) {
+        Seq<(ArchName Name, ArchShape Shape)> found = ArchName.Search(name);
+        Assert.True(found.Map(static row => row.Shape.Rise).Distinct().Count > 1);
+        Assert.Equal(year, found.Head.Bind(static row => row.Name.Source).ToFin().ThrowIfFail().Year);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData(" - \u200c")]
+    public void TextWithoutALetterFindsNoArch(string text) => Assert.Empty(ArchName.Search(text));
+
     [Fact]
     public void AnArchMovedOntoTheCurveOfAnotherIsToldEveryNameOfIt() {
         static Seq<string> Named(ArchShape shape) => shape.Named().Map(static row => row.Name.Title);
