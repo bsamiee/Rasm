@@ -12,7 +12,6 @@ using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Solutions;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.Grasshopper.Widgets;
-using Rasm.Grasshopper.Tests.Components;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
