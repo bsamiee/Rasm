@@ -7,6 +7,7 @@
 #include <expected>
 #include <limits>
 #include <ranges>
+#include <span>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
@@ -52,7 +53,10 @@ auto drawable(const effect_water_scene& scene, const scheduling_request& request
 
 auto over_bed(const effect_water_scene& scene, const shading_camera_view& whole, const shading_light& sun) -> effect_water_gathering {
     const auto& [place, lens] = whole.camera;
-    const auto column = [&](std::size_t axis) { return simd_make_float3(place.rows[axis].x, place.rows[axis].y, place.rows[axis].z); };
+    const auto column = [&](std::size_t axis) {
+        const auto& vector = std::span{place.rows}[axis];
+        return simd_make_float3(vector.x, vector.y, vector.z);
+    };
     const auto eye = column(3U);
     const auto depth = scene.look.depth;
     const auto index = scene.look.ior;
