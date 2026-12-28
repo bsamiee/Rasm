@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "body.h"
+#include "body.h" // IWYU pragma: export
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -87,8 +87,9 @@ static_assert(sizeof(mesh_edge) == 16U && sizeof(mesh_placement) == 64U && sizeo
 // --- [SHAPES]
 
 [[gnu::nothrow]] MEANING("Prepares each mesh to be measured in any number of scenes, from a copy of its rows. Rows a shape still in use holds give that shape again, so equal meshes and unchanged "
-                         "ones cost nothing. Refused gives the index of the mesh whose rows are invalid. In every call that takes them, another thread sets cancelled above 0 to end the work, and "
-                         "reads in share how much of it is done, from 0 to 1, both as atomic values") mesh_status
+                         "ones cost nothing. What only some measures need, as the tree rays are traced in, is prepared by the first call that needs it. Refused gives the index of the mesh whose "
+                         "rows are invalid. In every call that takes them, another thread sets cancelled above 0 to end the work, and reads in share how much of it is done, from 0 to 1, both as "
+                         "atomic values") mesh_status
 mesh_shapes_create(const mesh_body* _Nullable bodies, size_t count, const uint32_t* _Nullable cancelled, double* _Nullable share, size_t* _Nullable refused, mesh_shape* _Nullable* _Nullable shapes);
 
 [[gnu::nothrow]] MEANING("Edges between places, and the three edges of each triangle, from each corner to the next. Both live as long as the shape") mesh_status mesh_shape_edges_read(
@@ -123,14 +124,19 @@ mesh_sites_find(const mesh_scene* scene,
     float* _Nullable distances);
 
 [[gnu::nothrow]]
-MEANING("Points in meters and unit normals, unit tangents along rising u with the sign of the bitangent in the fourth lane, unit gravity to the right and down the texture with the normal against up, "
-        "and the identity of the part under each place, which stays the same while other parts change. Points, normals and gravity hold the coverage in the fourth lane. Null for what is not wanted")
-mesh_status
+MEANING("Sites of the places, and the number of the chart at each texel from 1, 0 where no chart lies and for places listed one by one. The top bit of that number is set where the chart lies "
+        "mirrored over the shape, seen from outside, which a mirrored placement turns over. A texel whose center lies past a border takes the site the surface goes on at and the number of the "
+        "chart it lies past, so both join, with a coverage of -1 where no chart covers any of it. A chart keeps its number in every tile. Where charts lie over each other the first shows. Points "
+        "in meters and unit normals, unit tangents along rising u with the sign of the bitangent in the fourth lane, unit gravity to the right and down the texture with the normal against up, "
+        "and the identity of the part under each place, which stays the same while other parts change. Points, normals and gravity hold the coverage in the fourth lane. Null for what is not "
+        "wanted") mesh_status
 mesh_sites_read(const mesh_places* places,
     mesh_space space,
     packed_float3 up,
     const uint32_t* _Nullable cancelled,
     double* _Nullable share,
+    mesh_site* _Nullable sites,
+    uint32_t* _Nullable charts,
     packed_float4* _Nullable positions,
     packed_float4* _Nullable normals,
     packed_float4* _Nullable tangents,

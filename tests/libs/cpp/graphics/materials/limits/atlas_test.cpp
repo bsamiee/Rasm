@@ -50,9 +50,9 @@ TEST_CASE("a texel past the border of a chart bears the number of that chart, so
     mesh_atlas* laid{};
     REQUIRE(mesh_atlas_create(shape.get(), &raster, nullptr, nullptr, nullptr, &laid) == mesh_status_done);
     const std::unique_ptr<mesh_atlas, std::constant_wrapper<mesh_atlas_destroy>> atlas{laid};
-    const mesh_window row{.x = 0U, .y = 40U, .width = 64U, .height = 1U};
+    const mesh_places row{.scene = nullptr, .sites = nullptr, .count = 0U, .atlas = atlas.get(), .window = {.x = 0U, .y = 40U, .width = 64U, .height = 1U}, .body = 0U, .detail = 0.0F};
     std::array<std::uint32_t, 64> charts{};
-    REQUIRE(mesh_atlas_sites_read(atlas.get(), &row, 0U, nullptr, nullptr, nullptr, charts.data()) == mesh_status_done);
+    REQUIRE(mesh_sites_read(&row, mesh_space_scene, {}, nullptr, nullptr, nullptr, charts.data(), nullptr, nullptr, nullptr, nullptr, nullptr) == mesh_status_done);
     CHECK(charts[19] == 1U);
     CHECK(charts[20] == 1U);
     CHECK(charts[30] == 0U);

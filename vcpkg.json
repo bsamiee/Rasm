@@ -22,7 +22,8 @@
     "oidn",
     "sqlite-vec",
     "unordered-dense",
-    "utf8proc"
+    "utf8proc",
+    "xxhash"
   ],
   "features": {
     "benchmark": {
@@ -84,6 +85,7 @@
           "name": "embree",
           "default-features": false,
           "features": [
+            "geometry-instance",
             "geometry-triangle",
             "geometry-user",
             "tasking-tbb"
