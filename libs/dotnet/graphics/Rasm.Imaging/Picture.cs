@@ -44,7 +44,7 @@ public closed class Picture : KernelResource {
         public PositionalOperation Operation { get; } = operation;
 
         [Description("Larger picture this one is a part of, with the place of its first pixel there, from which the operation counts its places. Unset, it counts them in this one alone")]
-        public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
+        public Option<(PixelExtent Extent, System.Drawing.Point Origin)> Window { get; init; }
     }
 
     public sealed class Filtered(Picture input, ImageFilter filter) : InputPass(input) {
@@ -201,7 +201,7 @@ public closed class Picture : KernelResource {
                 _ => s_values,
             },
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints or Print.Printing.Captured))
-                or ProceduralField.NoiseMask or ProceduralField.DamagedSignal { Moves: true }
+                or ProceduralField.NoiseMask or ProceduralField.Sunlight or ProceduralField.DamagedSignal { Moves: true }
                 or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity or Depth.Reprojection.Joined or Depth.SurfacePicture { Counts: true } ? s_values : s_colors,
             Pattern pattern => pattern.Stated,
             Kernel kernel => kernel.Stated,

@@ -14,6 +14,13 @@ public closed record MapPlacement((WrapMode Across, WrapMode Down) Edges) {
     public sealed record Constant : MapPlacement {
         internal Constant() : base((WrapMode.Clamp, WrapMode.Clamp)) { }
     }
+
+    [Description("Width of a texel of a raster laid like this, where it is known")]
+    public Option<UnitsNet.Length> Pitched(PixelExtent extent) => this switch {
+        Tile tile => tile.Width.Map(width => width / extent.Width),
+        Unwrapped map => map.Pitch,
+        Constant => None,
+    };
 }
 
 public sealed record MaterialValues {

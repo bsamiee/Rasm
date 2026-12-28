@@ -43,13 +43,6 @@ internal sealed class ScaleTicks(Axis.Continuous axis) {
 
     private double Reference => _scale.Origin is > 0d and < double.PositiveInfinity and var origin ? origin : Unit;
 
-    private Seq<(double Step, int Divisions)> Ladder
-        => _scale.Notation switch {
-            Notation.Time => s_clock,
-            Notation.Angle { Unit: AngleUnit.Degree } => s_degrees,
-            Notation.Number or Notation.Spatial or Notation.Angle or Notation.Physical => [],
-        };
-
     // --- [INTERVALS]
 
     internal static double Share(float least) => double.Clamp(double.MinNumber(least, 1d), 1d / Densest, 1d);
@@ -73,12 +66,16 @@ internal sealed class ScaleTicks(Axis.Continuous axis) {
 
     private Option<(double Step, int Divisions)> Interval(float least) {
         double needed = double.Max(double.Max(Share(least) * Math.Abs((double)axis.Domain.Span), axis.Quantum), Pitch);
-        return (Nice(needed / Unit, Ladder).Map(nice => (Step: nice.Step * Unit, nice.Divisions)).Filter(nice => Lands(nice.Step))
+        return (Nice(needed / Unit, _scale.Notation switch {
+                    Notation.Time => s_clock,
+                    Notation.Angle { Unit: AngleUnit.Degree } => s_degrees,
+                    Notation.Number or Notation.Spatial or Notation.Angle or Notation.Physical => [],
+                }).Map(nice => (Step: nice.Step * Unit, nice.Divisions)).Filter(nice => Lands(nice.Step))
                 || Nice(needed / Pitch).Map(nice => (Step: nice.Step * Pitch, nice.Divisions)))
             .Map(nice => (nice.Step, Divisions: Lands(nice.Step / nice.Divisions) ? nice.Divisions : 1));
 
         bool Lands(double step)
-            => Pitch is 0d || (step / Pitch is var count && double.Round(count) is >= 1d and var whole && Precision.AlmostEqualRelative(count, whole, 1e-6d));
+            => Pitch is 0d || (step / Pitch is var count && double.Round(count, MidpointRounding.ToEven) is >= 1d and var whole && Precision.AlmostEqualRelative(count, whole, 1e-6d));
     }
 
     internal float Snapped(float value, int steps, float least) => axis.Rounded(value, steps, Interval(least).Map(static nice => nice.Step), Origin);

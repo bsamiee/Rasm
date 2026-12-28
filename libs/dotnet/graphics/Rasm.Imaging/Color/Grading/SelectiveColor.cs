@@ -43,7 +43,7 @@ public sealed partial class HueRange {
 
     [Description("The range as masks over a picture in the signal of a style")]
     public Seq<Mask> Selection(GradingStyle style, Gamut working) {
-        bool encoded = style.Encoding.IsSome;
+        bool encoded = style.Stops;
         return Seq(
             Window(new MaskKey(PixelMeasure.Hue), Center.X, Width.X, Softness.X),
             Window(new MaskKey(encoded ? PixelMeasure.RelativeColorfulness : PixelMeasure.Colorfulness), Center.Y, Width.Y, Softness.Y, scale: 1f / style.SaturationScale),

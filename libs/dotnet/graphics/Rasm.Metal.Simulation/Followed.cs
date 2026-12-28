@@ -117,7 +117,7 @@ internal sealed record BoundFields(Seq<Field> Fields, Seq<(KernelResource Shown,
         Fin<Unit> Reduced(IMTLTexture texture)
             => Optional(renderer.Queue.CommandBuffer()).ToFin(Fault.Of(MetalReason.Refused, frame.Extent)).Bind(command => {
                 IMTLBlitCommandEncoder blit = command.BlitCommandEncoder;
-                blit.GenerateMipmaps(texture);
+                blit.GenerateMipmapsForTexture(texture);
                 blit.EndEncoding();
                 command.Commit();
                 command.WaitUntilCompleted();

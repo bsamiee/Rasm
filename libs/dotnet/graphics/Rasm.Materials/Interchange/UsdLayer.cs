@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO.Compression;
 using System.IO.Hashing;
@@ -245,8 +246,8 @@ internal static partial class UsdText {
     private static (UsdValue Value, int Next) Value(Tokens tokens, int at) {
         ReadOnlySpan<char> token = tokens[at];
         return token switch {
-            "(" => Grouped(tokens, at + 1),
-            "[" => Listed(tokens, at + 1),
+            "(" => Items(tokens, at + 1, ')', static items => items.ForAll(static item => item is UsdValue.Number) ? new UsdValue.Tuple(items.Bind(static item => item.Amounts).Strict()) : new UsdValue.List(items)),
+            "[" => Items(tokens, at + 1, ']', static items => new UsdValue.List(items)),
             "{" => Keyed(tokens, at + 1),
             "None" => (new UsdValue.Unread(), at + 1),
             ['@', ..] => (new UsdValue.Asset(token.Trim('@').ToString()), Shifted(tokens, tokens[at + 1] is ['<', ..] ? at + 2 : at + 1)),
@@ -258,19 +259,12 @@ internal static partial class UsdText {
 
     private static int Shifted(Tokens tokens, int at) => tokens[at] is "(" && tokens[at + 1] is "offset" or "scale" ? Skipped(tokens, at) : at;
 
-    private static (UsdValue Value, int Next) Grouped(Tokens tokens, int at) {
-        (Seq<UsdValue> items, int next) = Many<UsdValue>(tokens, at, ')', index => Item(tokens, index));
-        return (items.ForAll(static item => item is UsdValue.Number) ? new UsdValue.Tuple(items.Bind(static item => item.Amounts).Strict()) : new UsdValue.List(items), next);
-    }
-
-    private static (UsdValue Value, int Next) Listed(Tokens tokens, int at) {
-        (Seq<UsdValue> items, int next) = Many<UsdValue>(tokens, at, ']', index => Item(tokens, index));
-        return (new UsdValue.List(items), next);
-    }
-
-    private static (Option<UsdValue> Item, int Next) Item(Tokens tokens, int at) {
-        (UsdValue value, int next) = Value(tokens, at);
-        return (value, next);
+    private static (UsdValue Value, int Next) Items(Tokens tokens, int at, char close, Func<Seq<UsdValue>, UsdValue> made) {
+        (Seq<UsdValue> items, int next) = Many<UsdValue>(tokens, at, close, index => {
+            (UsdValue value, int after) = Value(tokens, index);
+            return (value, after);
+        });
+        return (made(items), next);
     }
 
     private static (UsdValue Value, int Next) Keyed(Tokens tokens, int at) {
@@ -489,100 +483,49 @@ internal sealed class UsdCrate {
 // --- [PACKAGE]
 
 internal static class UsdPackage {
-    private const int Alignment = 64;
-    private const int LocalHeader = 30;
-    private const int CentralHeader = 46;
-    private const int EndHeader = 22;
-    private const int PaddingHeader = 4;
-    private const ushort PaddingField = 0x1986;
-
-    // --- [WRITING]
-
+    [Description("Files lie uncompressed at multiples of 64 bytes, for which the zip writer of .NET has no option")]
     internal static IO<Unit> Write(Stream stream, Seq<(string Name, BlobSource Source)> files)
-        => files.FoldM((At: 0L, Entries: Seq<(string Name, uint Checksum, uint Size, uint At)>()), (held, file) =>
-                from data in Held(file.Source)
-                from sized in IO.lift(Fault.Unless(held.At + data.Length + Alignment + LocalHeader < uint.MaxValue, ImagingReason.Oversize, file.Name))
-                let entry = (file.Name, Checksum: Crc32.HashToUInt32(data.Span), Size: (uint)data.Length, At: (uint)held.At)
-                let header = Local(entry)
-                from written in IO.liftVAsync(async env => {
-                    await stream.WriteAsync(header, env.Token).ConfigureAwait(false);
-                    await stream.WriteAsync(data, env.Token).ConfigureAwait(false);
-                    return unit;
-                })
-                select (held.At + header.Length + data.Length, held.Entries.Add(entry)))
-            .Bind(held => IO.liftVAsync(async env => {
-                await stream.WriteAsync(Directory(held.Entries, (uint)held.At), env.Token).ConfigureAwait(false);
-                return unit;
-            }));
+        => files.FoldM((At: 0L, Directory: Seq<byte>()), (held, file) =>
+                from data in file.Source switch {
+                    BlobSource.Bytes bytes => IO.pure(bytes.Data),
+                    BlobSource.Writer writer => PackedPicture.Held(writer.Encode).Map(static data => (ReadOnlyMemory<byte>)data),
+                    BlobSource.File or BlobSource.PathWriter or BlobSource.Stored => IO.fail<ReadOnlyMemory<byte>>(Fault.Of(ImagingReason.Unsupported, file.Source)),
+                }
+                let name = Encoding.UTF8.GetBytes(file.Name)
+                let start = held.At + 30 + name.Length + 4
+                let padding = (int)((64 - (start % 64)) % 64)
+                from sized in IO.lift(Fault.Unless(start + padding + data.Length < uint.MaxValue, ImagingReason.Oversize, file.Name))
+                let described = Seq<(long Value, int Size)>((10, 2), (1 << 11, 2), (0, 4), ((1 << 5) | 1, 2), (Crc32.HashToUInt32(data.Span), 4), (data.Length, 4), (data.Length, 4), (name.Length, 2))
+                from headed in Sent(stream, (byte[])[.. Fields([(0x04034B50, 4), .. described, (4 + padding, 2)]), .. name, .. Fields([(0x1986, 2), (padding, 2)]), .. new byte[padding]])
+                from written in Sent(stream, data)
+                select (start + padding + data.Length, (held.Directory + Fields([(0x02014B50, 4), (10, 2), .. described, (0, 12), (held.At, 4)]) + toSeq(name)).Strict()))
+            .Bind(held => Sent(stream, (byte[])[.. held.Directory, .. Fields([(0x06054B50, 4), (0, 4), (files.Count, 2), (files.Count, 2), (held.Directory.Count, 4), (held.At, 4), (0, 2)])]));
 
-    private static IO<ReadOnlyMemory<byte>> Held(BlobSource source) => source switch {
-        BlobSource.Bytes bytes => IO.pure(bytes.Data),
-        BlobSource.Writer writer => MaterialPictures.Held(writer.Encode).Map(static data => (ReadOnlyMemory<byte>)data),
-        BlobSource.File or BlobSource.PathWriter or BlobSource.Stored => IO.fail<ReadOnlyMemory<byte>>(Fault.Of(ImagingReason.Unsupported, source)),
-    };
+    private static Seq<byte> Fields(Seq<(long Value, int Size)> fields)
+        => fields.Bind(static field => toSeq(Enumerable.Range(0, field.Size)).Map(at => at < sizeof(long) ? unchecked((byte)(field.Value >> (8 * at))) : (byte)0)).Strict();
 
-    private static byte[] Local((string Name, uint Checksum, uint Size, uint At) entry) {
-        byte[] name = Encoding.UTF8.GetBytes(entry.Name);
-        int bare = checked((int)((entry.At + LocalHeader + name.Length + PaddingHeader) % Alignment));
-        int padding = PaddingHeader + ((Alignment - bare) % Alignment);
-        byte[] header = new byte[LocalHeader + name.Length + padding];
-        BinaryPrimitives.WriteUInt32LittleEndian(header, 0x04034B50);
-        Described(header.AsSpan(4), entry, name.Length, padding);
-        name.CopyTo(header, LocalHeader);
-        BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(LocalHeader + name.Length), PaddingField);
-        BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(LocalHeader + name.Length + 2), (ushort)(padding - PaddingHeader));
-        return header;
-    }
-
-    private static void Described(Span<byte> fields, (string Name, uint Checksum, uint Size, uint At) entry, int name, int extra) {
-        const ushort Version = 10;
-        const ushort Unicode = 1 << 11;
-        const ushort FirstDay = (1 << 5) | 1;
-        BinaryPrimitives.WriteUInt16LittleEndian(fields, Version);
-        BinaryPrimitives.WriteUInt16LittleEndian(fields[2..], Unicode);
-        BinaryPrimitives.WriteUInt16LittleEndian(fields[8..], FirstDay);
-        BinaryPrimitives.WriteUInt32LittleEndian(fields[10..], entry.Checksum);
-        BinaryPrimitives.WriteUInt32LittleEndian(fields[14..], entry.Size);
-        BinaryPrimitives.WriteUInt32LittleEndian(fields[18..], entry.Size);
-        BinaryPrimitives.WriteUInt16LittleEndian(fields[22..], (ushort)name);
-        BinaryPrimitives.WriteUInt16LittleEndian(fields[24..], (ushort)extra);
-    }
-
-    private static byte[] Directory(Seq<(string Name, uint Checksum, uint Size, uint At)> entries, uint start) {
-        byte[] rows = [.. entries.Bind(static entry => {
-            byte[] name = Encoding.UTF8.GetBytes(entry.Name);
-            byte[] row = new byte[CentralHeader + name.Length];
-            BinaryPrimitives.WriteUInt32LittleEndian(row, 0x02014B50);
-            Described(row.AsSpan(6), entry, name.Length, extra: 0);
-            BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(42), entry.At);
-            name.CopyTo(row, CentralHeader);
-            return toSeq(row);
-        })];
-        byte[] end = new byte[EndHeader];
-        BinaryPrimitives.WriteUInt32LittleEndian(end, 0x06054B50);
-        BinaryPrimitives.WriteUInt16LittleEndian(end.AsSpan(8), (ushort)entries.Count);
-        BinaryPrimitives.WriteUInt16LittleEndian(end.AsSpan(10), (ushort)entries.Count);
-        BinaryPrimitives.WriteUInt32LittleEndian(end.AsSpan(12), (uint)rows.Length);
-        BinaryPrimitives.WriteUInt32LittleEndian(end.AsSpan(16), start);
-        return [.. rows, .. end];
-    }
-
-    // --- [READING]
+    private static IO<Unit> Sent(Stream stream, ReadOnlyMemory<byte> data) => IO.liftVAsync(env => stream.WriteAsync(data, env.Token).ToUnit());
 
     internal static IO<(ReadOnlyMemory<byte> Layer, Func<string, IO<byte[]>> Asset)> Read(byte[] data)
+        => Entries(() => new MemoryStream(data, writable: false), static _ => true).Bind(static files => IO.lift(() => {
+            (string root, byte[] layer) = files[0];
+            FrozenDictionary<string, byte[]> held = files.ToFrozenDictionary(static file => file.Name, static file => file.Data, StringComparer.Ordinal);
+            Uri folder = new($"file:///{root[..(root.LastIndexOf('/') + 1)]}");
+            return ((ReadOnlyMemory<byte>)layer, (Func<string, IO<byte[]>>)(asset =>
+                IO.lift(Optional(held.GetValueOrDefault(Uri.UnescapeDataString(new Uri(folder, asset).AbsolutePath)[1..])).ToFin(Fault.Of(ImagingReason.Missing, asset)))));
+        }));
+
+    internal static IO<Seq<(string Name, byte[] Data)>> Entries(Func<Stream> open, Func<ZipArchiveEntry, bool> wanted)
         => IO.liftAsync(async env => {
-            using ZipArchive archive = new(new MemoryStream(data, writable: false), ZipArchiveMode.Read);
-            Dictionary<string, byte[]> files = new(StringComparer.Ordinal);
-            foreach (ZipArchiveEntry entry in archive.Entries) {
+            await using ZipArchive archive = new(open(), ZipArchiveMode.Read);
+            ImmutableArray<(string Name, byte[] Data)>.Builder files = ImmutableArray.CreateBuilder<(string Name, byte[] Data)>();
+            foreach (ZipArchiveEntry entry in archive.Entries.Where(wanted)) {
                 byte[] content = new byte[entry.Length];
                 await using Stream stream = await entry.OpenAsync(env.Token).ConfigureAwait(false);
                 await stream.ReadExactlyAsync(content, env.Token).ConfigureAwait(false);
-                files[entry.FullName] = content;
+                files.Add((entry.FullName, content));
             }
 
-            string root = archive.Entries[0].FullName;
-            Uri folder = new($"file:///{root[..(root.LastIndexOf('/') + 1)]}");
-            return ((ReadOnlyMemory<byte>)files[root], (Func<string, IO<byte[]>>)(asset =>
-                IO.lift(Optional(files.GetValueOrDefault(Uri.UnescapeDataString(new Uri(folder, asset).AbsolutePath)[1..])).ToFin(Fault.Of(ImagingReason.Missing, asset)))));
+            return toSeq(files.DrainToImmutable());
         });
 }

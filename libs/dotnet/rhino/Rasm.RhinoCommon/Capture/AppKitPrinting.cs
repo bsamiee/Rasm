@@ -20,7 +20,7 @@ internal static class AppKitPrinting {
             from document in use(() => new PdfDocument(data))
             from pages in Calls.Many(() => Enumerable.Range(0, (int)document.PageCount).Select(index => document.GetPage(index)))
             let runs = toSeq(pages.GroupAdjacent(static page => page.GetBoundsForBox(PdfDisplayBox.Media).Size)).Strict()
-            from printed in Printers.Collated(runs, copies, (run, each) => Job(toSeq(run).Strict(), run.Key, chosen, each).Bracket())
+            from printed in Printer.Collated(runs, copies, (run, each) => Job(toSeq(run).Strict(), run.Key, chosen, each).Bracket())
             select printed).Bracket().OnMainThread;
 
     private static IO<Unit> Job(Seq<PdfPage> pages, CGSize paper, NSPrinter printer, int copies)

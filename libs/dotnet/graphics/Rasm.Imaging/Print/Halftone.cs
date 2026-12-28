@@ -4,7 +4,6 @@ using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using UnitsNet;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Print;
@@ -14,7 +13,7 @@ namespace Rasm.Imaging.Print;
 public sealed record Halftone(
     [property: Description("Plates in print order with their inks and screens, and the paper")] PrintProof Print,
     [property: Description("Distance between neighboring dots of the first plate")][property: Usual(0.005d, 0.08d)] ShortSideLength Size) : IEffect<Halftone> {
-    private static readonly float s_inch = (float)Length.FromInches(1m).Meters;
+    private static readonly float s_inch = (float)UnitsNet.Length.FromInches(1m).Meters;
 
     public static Halftone Default { get; } = new(PrintProof.BlackNewsprint, ShortSideLength.Create(PixelExtent.Reference.Share(8d)));
 
@@ -57,7 +56,7 @@ public sealed record Halftone(
                let print = followed with {
                    Head = new(),
                    Light = new() { TowardNear = 1f, Ambient = 1f },
-                   Sheet = WholeSheet.Flat.Sized(Length.FromMeters(whole.X), Length.FromMeters(whole.Y)),
+                   Sheet = WholeSheet.Flat.Sized(UnitsNet.Length.FromMeters(whole.X), UnitsNet.Length.FromMeters(whole.Y)),
                }
                from sheet in Form.IfNone(static () => new FormGuides()).Lead(PrintedSheet.Of(input, context, texel, print), context)
                select sheet;

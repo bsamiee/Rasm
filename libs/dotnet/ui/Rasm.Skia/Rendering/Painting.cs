@@ -15,7 +15,7 @@ namespace Rasm.Skia.Rendering;
 
 public sealed record Painting {
     internal LayoutNode Root { get; }
-    internal FontCollection Fonts { get; }
+    internal FontCatalog Fonts { get; }
     internal NodaTime.Duration Now { get; }
     internal Option<Placements> PlacementIndex { get; init; }
     internal HashMap<Seq<Key>, SKPoint> Shifts { get; init; }
@@ -30,7 +30,7 @@ public sealed record Painting {
     internal HashMap<Seq<Key>, BackdropShape> Backed { get; init; }
     internal Option<TextSession> Entering { get; init; }
 
-    internal Painting(LayoutNode root, FontCollection fonts, NodaTime.Duration now) => (Root, Fonts, Now) = (root, fonts, now);
+    internal Painting(LayoutNode root, FontCatalog fonts, NodaTime.Duration now) => (Root, Fonts, Now) = (root, fonts, now);
 
     public SKRect Bounds => Root.SubtreeBounds;
 

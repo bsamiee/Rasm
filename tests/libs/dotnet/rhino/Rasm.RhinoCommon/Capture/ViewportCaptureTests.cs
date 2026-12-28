@@ -41,7 +41,7 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
             from lamp in use(static () => new Light { LightStyle = LightStyle.WorldDirectional, Direction = -Vector3d.ZAxis, Diffuse = Color.White, Intensity = 50d })
             from lit in Calls.Accepted(() => doc.Lights.Add(lamp) >= 0)
             let pixel = Pixel(staged.Camera, SteppedScene.OnBlock)
-            from greens in Seq(1.4f, 2.2f).MapM(gamma => new ViewportCapture(staged.Target, staged.Camera, DisplayModeDescription.RenderedId) { Style = Some((Shown(gamma), Option<Guid>.None)) }
+            from greens in Seq(1.4f, 2.2f).MapM(gamma => new ViewportCapture(staged.Target) { Cameras = [staged.Camera], Style = Some((Shown(gamma), Option<Guid>.None)) }
                 .Whole(doc, tile => tile.Light((light, _) => light[pixel.Y, pixel.X].Y)))
             from compared in IO.lift(() => {
                 Assert.True(greens[0] > 1f, $"The block sends {greens[0]}");
@@ -64,7 +64,7 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await Expect.FailReasonAsync(RhinoHost.Native(
             from staged in Staged(doc, new Size(460, 320))
-            from tiles in new ViewportCapture(staged.Target, staged.Camera, DisplayModeDescription.ShadedId) { Tiles = new PictureTiles(new Size(230, 320)) { Border = 0 } }
+            from tiles in new ViewportCapture(staged.Target) { Cameras = [staged.Camera], Mode = DisplayModeDescription.ShadedId, Tiles = new PictureTiles(new Size(230, 320)) { Border = 0 } }
                 .Read(doc, _ => MainLoop.Post(IO.lift(() => ignore(doc.Objects.AddPoint(Point3d.Origin)))))
             select tiles), RhinoReason.Mismatched);
     }
@@ -74,7 +74,7 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(RhinoHost.Native(
             from staged in Staged(doc, new Size(120, 80))
-            from read in Seq(1, 64).MapM(samples => new ViewportCapture(staged.Target, staged.Camera, DisplayModeDescription.RaytracedId) { Samples = Some(samples) }
+            from read in Seq(1, 64).MapM(samples => new ViewportCapture(staged.Target) { Cameras = [staged.Camera], Mode = DisplayModeDescription.RaytracedId, Samples = Some(samples) }
                 .Whole(doc, static tile => tile.Light(static (light, taken) => (Variation: Variation(light.ToArray()), Samples: taken))))
             from compared in IO.lift(() => {
                 Assert.Equal(Seq(Some(1), Some(64)), read.Map(static row => row.Samples));

@@ -12,6 +12,7 @@ using Rasm.Imaging.Print;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Passes;
 
@@ -75,7 +76,7 @@ internal static unsafe class Impressions {
         return new Work.Render(hash => hash.Appended((new XxHash128(), []), (settings, operation.Written, operation.Read)), (scope, node) =>
             (from made in scope.Record(operation, sheet.View.Extent)
              from planes in IO.lift(operation.Written.Traverse(role => made.Find(role).Bind(static held => held.As<IMTLTexture>()).ToFin(Fault.Of(MetalReason.Missing, (imaging_print_role)role))).As())
-             from size in IO.lift(PixelExtent.Validated((int)planes[0].Width, (int)planes[0].Height))
+             from size in IO.lift(planes[0].Dimensions)
              from kept in scope.Produced(node, size, held => scope.Stream.Blit(blit => planes.Map(static (texture, plane) => (Texture: texture, Plane: (nuint)plane))
                  .Iter(row => blit.Copy(row.Texture, 0, 0, held.Texture, row.Plane, 0, 1, 1))), 4 * planes.Count)
              select new Made(kept)).Bracket());

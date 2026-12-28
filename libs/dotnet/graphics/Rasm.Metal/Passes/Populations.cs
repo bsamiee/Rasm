@@ -8,6 +8,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
 
@@ -32,7 +33,7 @@ public static class Populations {
                new FieldGraph { Time = (float)layer.Points.Elements.Time }, layer.Points.Elements, Field.Offset(static (ref metal_population_parameters held) => ref held.elements))
            let followed = layer.Points.Clusters.Fold(elements, static (graph, clusters) =>
                Followed(graph, clusters.Places, Field.Offset(static (ref metal_population_parameters held) => ref held.clusters)))
-           from drawn in DrawnEffect.Of(ShaderFunction.EffectPopulationLayer, ShaderFunction.EffectPopulationLayerVaried, bind => Record(layer, program, plane => bind(plane)), followed,
+           from drawn in DrawnEffect.Of(ShaderFunction.EffectPopulationLayer, ShaderFunction.EffectPopulationLayerVaried, bind => Record(layer, program, bind), followed,
                DrawnEffect.Inks([.. layer.Colors.Samples, layer.Ink]), layer.Window.Map(held => (extent, held.Extent, held.Origin)), outline.Map(KernelRecord.Walked).IfNone([]))
            select (Work)new Work.Kernel(drawn, [new Picture.Filtered(KernelRecord.Clear, new ImageFilter.Scale(extent, Resampling.Linear))]);
 
@@ -91,16 +92,22 @@ public static class Populations {
             => KernelRecord.Of(new population_relaxation { seed = seed, round = (uint)round, reach = relaxation.Reach, step = relaxation.Step }).Called(ShaderFunction.PopulationRelax);
     }
 
-    [Description("Elements a population stands for. Their number is found first, for a buffer of exact room")]
+    [Description("Elements a population stands for. Their number is found first, for a buffer of exact room, and the places it was found by serve the elements too")]
     private static IO<ReadOnlyMemory<population_element>> Emitted(MetalRenderer renderer, population_emission emission) {
-        return from counted in Read<uint>(effect_population_role.count, 1, capacity: 0u)
-               let found = counted.Span[0]
-               from elements in found is 0u ? IO.pure(ReadOnlyMemory<population_element>.Empty) : Read<population_element>(effect_population_role.elements, (int)found, found)
-               select (ReadOnlyMemory<population_element>)elements.ToArray().Where(static element => element.share > 0f).ToArray();
+        return (from extent in IO.lift(PixelExtent.Validated((int)emission.tiles, (int)emission.tiles))
+                from room in IO.lift(() => Stated([effect_population_role.starts], 0u).Asked(extent))
+                from held in use(IO.lift(() => renderer.Textures.Leased((nuint)room.Bytes)))
+                let starts = new KernelRows.Held(held, (int)(room.Bytes / sizeof(uint)), sizeof(uint))
+                from counted in renderer.Measured(Stated([effect_population_role.count, effect_population_role.starts], 0u)
+                    .Run(extent, None, KernelOutput.Rows.Of<uint>(1), new KernelOutput.Updated(starts)).Rows().Read<uint>())
+                let found = counted.Span[0]
+                from elements in found is 0u ? IO.pure(ReadOnlyMemory<population_element>.Empty)
+                    : renderer.Measured(Stated([effect_population_role.elements], found, [(effect_population_role.starts, starts)])
+                        .Run(extent, None, KernelOutput.Rows.Of<population_element>((int)found)).Rows().Read<population_element>())
+                select (ReadOnlyMemory<population_element>)elements.ToArray().Where(static element => element.share > 0f).ToArray()).Bracket();
 
-        IO<ReadOnlyMemory<T>> Read<T>(effect_population_role role, int count, uint capacity) where T : unmanaged
-            => IO.lift(PixelExtent.Validated((int)emission.tiles, (int)emission.tiles)).Bind(extent => renderer.Measured(PlannedOperation.Of(nameof(Planners.effect_population_plan),
-                new effect_population { emission = emission with { capacity = capacity } }, role).Run(extent, None, KernelOutput.Rows.Of<T>(count)).Rows().Read<T>()));
+        PlannedOperation Stated(Seq<effect_population_role> written, uint capacity, Seq<(effect_population_role Role, PlannedSource Source)> read = default)
+            => PlannedOperation.Of(nameof(Planners.effect_population_plan), _ => new effect_population { emission = emission with { capacity = capacity } }, written, read);
     }
 
     extension(population_element element) {

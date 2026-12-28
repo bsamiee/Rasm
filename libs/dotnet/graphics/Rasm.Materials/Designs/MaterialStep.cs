@@ -23,6 +23,7 @@ public sealed unsafe class MaterialStep {
     private readonly MaterialDesign.Held _design;
     private readonly material_node* _node;
     private readonly Lazy<bool> _earlier;
+    private readonly Seq<MaterialStep> _before;
 
     [Description("Where it stands, as formed[1].with[0] or fields.heat")]
     public string Place { get; }
@@ -48,6 +49,9 @@ public sealed unsafe class MaterialStep {
     [Description("What a person reads of the preset it stands on")]
     public Option<string> Preset => Entry("").Bind(static entry => entry.Base).Bind(Stage.Preset).Map(static preset => preset.Title);
 
+    [Description("Chain of the design it is a stage of, none where it stands in a list by itself")]
+    public Option<string> Chain => Place.Split('.') is ["chains", var chain, ..] ? Some(chain) : None;
+
     [Description("What edits and controls call it: its name, else its place")]
     public string Key => Name.IfNone(Place);
 
@@ -60,8 +64,8 @@ public sealed unsafe class MaterialStep {
     internal MaterialListing Listing => _design.Library.Listing;
     internal Seq<MaterialStep> Fields => _design.Fields;
 
-    [Description("Stages that form before it")]
-    internal Seq<MaterialStep> Earlier { get; }
+    [Description("Stages whose surface it can read by their number: those that form before a stage, and every one for a field, which stands beside them")]
+    internal Seq<MaterialStep> Earlier => Stage.Role == Some(MaterialRole.Field) ? _design.Steps : _before;
 
     [Description("Surfaces a stage takes, the one it starts from first")]
     internal static Seq<(Func<string, StageList> List, string Title, Func<MaterialStep, Option<MaterialStep>> Source)> Inputs { get; } = [
@@ -79,7 +83,7 @@ public sealed unsafe class MaterialStep {
         Name = Entries.Find(static entry => entry.Place.Length is 0).Bind(static entry => entry.Name)
             || Some(Place.LastIndexOf(fields, StringComparison.Ordinal)).Filter(static at => at >= 0)
                 .Map(at => Place[(at + fields.Length)..]).Filter(static name => !name.AsSpan().ContainsAny('.', '['));
-        (Earlier, Before, Second) = (earlier, Counted(earlier, node->before), Counted(earlier, node->second));
+        (_before, Before, Second) = (earlier, Counted(earlier, node->before), Counted(earlier, node->second));
         _earlier = new(() => Places(Stage).Exists(place => !place.IsList && Origin(place.Path) == Some(MaterialOrigin.Earlier)));
 
         static Option<string> Given(sbyte* text) => MaterialLibrary.Text(text) switch { "" => None, var held => held };
@@ -269,6 +273,15 @@ public sealed unsafe class MaterialStep {
                 .Choose(path => (Response(path).Filter(static held => held.Curve.InUse).Bind(static held => FieldDriver.Read(held.Curve.Driver)).Map(static driver => driver.Field)
                     || Lanes(path).Bind(static lanes => lanes.Head).Bind(number => Counted(_design.Fields, (uint)number)).Map(static source => source.Key))
                     .Map(source => (Path: path, Field: source)))).Strict());
+
+    [Description("Every place that reads the surface of a stage by its number, with that stage")]
+    internal Seq<(string Path, string Field)> Surfaces
+        => Held.Filter(static place => place is { IsList: false, Parameter: MaterialParameter.Surface }).Map(static place => place.Path)
+            .Choose(path => Lanes(path).Bind(static lanes => lanes.Head).Bind(number => Counted(Earlier, (uint)number)).Map(stage => (Path: path, Field: stage.Key))).Strict();
+
+    [Description("Paths of the controls that follow one of these fields, or keep it to follow again")]
+    internal Seq<string> Keeping(Func<string, bool> fields)
+        => _design.Retained(() => Controls.Filter(held => Counted(_design.Fields, held.Control.field).Exists(step => fields(step.Key))).Choose(held => Path(held.Control)).Distinct().Strict());
 
     private Seq<(field_control Control, bool InUse)> Controls
         => toSeq(new ReadOnlySpan<field_control>(_node->controls, (int)_node->control_count).ToArray()).Map(static control => (Control: control, InUse: true))

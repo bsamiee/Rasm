@@ -19,6 +19,8 @@ internal static class TextureStorage {
 
         internal bool Drawn => texture.Usage.HasFlag(MTLTextureUsage.RenderTarget) && !texture.Usage.HasFlag(MTLTextureUsage.ShaderWrite);
 
+        internal Fin<PixelExtent> Dimensions => PixelExtent.Validated((int)texture.Width, (int)texture.Height);
+
         internal MTLSize DispatchSize => new((nint)texture.Width, (nint)texture.Height, (nint)nuint.Max(texture.Depth, texture.ArrayLength));
 
         private IMTLTexture Allocation => texture.ParentTexture?.Allocation ?? texture;
@@ -76,10 +78,6 @@ internal static class TextureStorage {
 
     extension(MPSImage image) {
         internal Fin<PixelExtent> Dimensions => PixelExtent.Validated((int)image.Width, (int)image.Height);
-
-        internal IO<PixelExtent> Colored
-            => IO.lift(Fault.Unless(image.PixelFormat is MTLPixelFormat.RGBA32Float, ImagingReason.Unsupported, image.PixelFormat)
-                .Bind(_ => image.Dimensions));
     }
 
     extension(MPSTemporaryImage image) {

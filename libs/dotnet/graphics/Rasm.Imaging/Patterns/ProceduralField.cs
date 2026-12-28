@@ -13,7 +13,6 @@ using Rasm.Imaging.Skies;
 using Rasm.Imaging.Video;
 using Rasm.Imaging.Volumes;
 using Rasm.Imaging.Warping;
-using UnitsNet;
 
 namespace Rasm.Imaging.Patterns;
 
@@ -72,6 +71,9 @@ public closed record ProceduralField {
         public Seq<KernelVolume> Volumes { get; init; }
     }
 
+    [Description("Share of the light of the strongest sun or moon of a sky that its clouds let through to each surface, and to open water or ground at a height")]
+    public sealed record Sunlight(SkyView Above, UnitsNet.Length Level) : ProceduralField;
+
     public sealed record Slice(Picture Table, int Index) : ProceduralField;
 
     public sealed record SkyProfile(Picture Input, float Band = 0.14f, Option<Picture> Matte = default) : ProceduralField;
@@ -126,7 +128,7 @@ public closed record ProceduralField {
     [Description("Elements scattered over nothing, each a soft disc or a shape, sharp or spread by a lens, still or swayed by wind. Linear light in the primaries of its colors")]
     public sealed record PopulationLayer(PointPopulation Points, RampTable Colors) : ProceduralField {
         [Description("Middle of the field in short sides from that of the picture, up")] public Vector2 Center { get; init; }
-        [Description("Turn of the field about that middle")] public Angle Turn { get; init; }
+        [Description("Turn of the field about that middle")] public UnitsNet.Angle Turn { get; init; }
         [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
         [Description("Shape of an element with its radius in its own units. None draws discs")] public Option<(DistanceField Field, float Radius)> Outline { get; init; }
         [Description("Feather, outline and rough edge, with the width over which an edge blends")] public Option<(ShapeStyle Style, float Band)> Style { get; init; }
@@ -173,11 +175,13 @@ public closed record ProceduralField {
     public sealed record IndirectLight(Filters.IndirectLight Settings, Picture Scene) : ProceduralField {
         [Description("Share of its light each pixel sheds, in red")] public Option<Picture> Sources { get; init; }
         [Description("Share of light each pixel holds back, in red")] public Option<Picture> Walls { get; init; }
+        [Description("Unit normals of what the light falls on, to the right, down and out of the picture")] public Option<Picture> Normals { get; init; }
     }
 
     [Description("A scene with water in it. Linear Rec.709")]
     public sealed record Sea(Skies.Sea Settings, Picture Scene, Camera Camera) : ProceduralField {
         public Option<Picture> Depth { get; init; }
+        [Description("Share of the light of its sun and moon that reaches each pixel, in red")] public Option<Picture> Sunlight { get; init; }
         [Description("The waves, their foam and what else rides on them")] public Option<SeaRelief> Relief { get; init; }
         [Description("Light around the scene past the edges of the picture")] public Option<(KernelVolume Radiance, metal_environment Environment)> Surroundings { get; init; }
         [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
@@ -189,6 +193,7 @@ public closed record ProceduralField {
     public sealed record GroundWeather(Skies.GroundWeather Settings, Picture Scene, Camera Camera, [property: Description("Seconds since the storm began")] double Time) : ProceduralField {
         public Option<Picture> Depth { get; init; }
         [Description("Share of the weather each place takes, in red")] public Option<Picture> Cover { get; init; }
+        [Description("Share of the light of its sun that reaches each pixel, in red")] public Option<Picture> Sunlight { get; init; }
         [Description("Larger picture this one is a part of, with the place of its first pixel there")] public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
         [Description("Light of that larger picture at any size. Without it wet ground mirrors this part alone")] public Option<Picture> Whole { get; init; }
         public Option<Picture> WholeDepth { get; init; }

@@ -130,30 +130,26 @@ internal sealed record FlowSelection(Interaction.Select Select, HitTarget Aim, L
 }
 
 internal sealed record TextEntry(Interaction.Enter Enter, HitTarget Aim) {
-    private bool Settable => Enter.Text.Settable;
-
-    private bool Secret => Enter.Rules.Secret;
-
     private float Height => Aim.Tree.At(Aim.Owner.Path).Map(static placed => placed.Frame.Height).IfNone(Aim.Owner.Bounds.Height);
 
     private TextEditorState State
         => Enter.Limited(Enter.Editor.Map(held => held.IsComposing ? held
                 : Enter.Text.Value.Filter(value => !string.Equals(value, held.Selection.Text, StringComparison.Ordinal)).Map(value => held.Synced(new TextSelection(value))).IfNone(held))
             .IfNone(() => new TextEditorState(Enter.Selection.Bind(static selection => selection.Value).Filter(selection => Enter.Text.Value == Some(selection.Text))
-                .IfNone(() => new TextSelection(Enter.Text.Value.IfNone(""))))));
+                .IfNone(() => Enter.Text.Value.Map(static value => new TextSelection(value)).IfNone(static () => new TextSelection(""))))));
 
     // --- [ANSWERS]
 
     internal bool CanPerform(InputAction act)
-        => act == InputAction.Copy ? !Secret
-            : act == InputAction.Cut ? Settable && !Secret
-            : act == InputAction.SelectAll ? Settable || !Secret
-            : Settable && (act.Activates || act == InputAction.Cancel || act == InputAction.Delete || act == InputAction.Paste);
+        => act == InputAction.Copy ? !Enter.Rules.Secret
+            : act == InputAction.Cut ? Enter.Text.Settable && !Enter.Rules.Secret
+            : act == InputAction.SelectAll ? Enter.Text.Settable || !Enter.Rules.Secret
+            : Enter.Text.Settable && (act.Activates || act == InputAction.Cancel || act == InputAction.Delete || act == InputAction.Paste);
 
     internal Option<Reply> Began(Gesture.Press press) {
         TextEditorState current = State;
         TextEditorState state = current.FinishComposition();
-        return !Settable && Secret ? None
+        return !Enter.Text.Settable && Enter.Rules.Secret ? None
             : Aim.Owner.Layout.TextNode.Match(Some: node => {
                 TextLayout laid = Drafted(node, state.Selection);
                 TextPress pressed = new(press, TextGeometry.Of(Aim.Tree, node, laid).ToSeq(), state.Selection);
@@ -168,8 +164,8 @@ internal sealed record TextEntry(Interaction.Enter Enter, HitTarget Aim) {
 
     internal Option<Reply> Performed(Gesture gesture) {
         TextEditorState state = State;
-        return !Settable && Secret ? None : gesture switch {
-            Gesture.Text { Input: var input } when Settable && input.Field.ForAll(target => target == new Key.Path(Aim.Owner.Path))
+        return !Enter.Text.Settable && Enter.Rules.Secret ? None : gesture switch {
+            Gesture.Text { Input: var input } when Enter.Text.Settable && input.Field.ForAll(target => target == new Key.Path(Aim.Owner.Path))
                 && input.Revision.ForAll(expected => expected == state.Revision) => input switch {
                     InputEvent.Inserted inserted => Preview(state, state.Commit(inserted.Text, inserted.Replaced, inserted.Unmark)),
                     InputEvent.Composed composed => Session(state.Compose(composed.Marked with {
@@ -182,12 +178,12 @@ internal sealed record TextEntry(Interaction.Enter Enter, HitTarget Aim) {
                 (This: this, State: state, Perform: perform),
                 @default: static (held, act) => held.Perform.Convention.TextMoveFor(act, held.Perform.Modifiers)
                     .Bind(move => held.This.Commanded(held.State, new TextEditCommand.Move(move.Direction, move.By, move.Extend))),
-                press: static held => held.This.Settable ? Some(held.This.Session(held.State, [])) : None,
-                confirm: static held => held.This.Settable ? Some(held.This.Confirmed(held.State, held.Perform.Convention.IsCommand(held.Perform.Modifiers))) : None,
-                cancel: static held => held.This.Settable ? Some(held.This.Cancelled(held.State)) : None,
+                press: static held => held.This.Enter.Text.Settable ? Some(held.This.Session(held.State, [])) : None,
+                confirm: static held => held.This.Enter.Text.Settable ? Some(held.This.Confirmed(held.State, held.Perform.Convention.IsCommand(held.Perform.Modifiers))) : None,
+                cancel: static held => held.This.Enter.Text.Settable ? Some(held.This.Cancelled(held.State)) : None,
                 delete: static held => held.This.Commanded(held.State, held.Perform.Convention.DeleteFor(held.Perform.Modifiers, forward: false)),
                 copy: static held => held.This.Copied(held.State, held.State, cut: false),
-                cut: static held => held.This.Settable ? held.This.Copied(held.State, held.State.FinishComposition(), cut: true) : None,
+                cut: static held => held.This.Enter.Text.Settable ? held.This.Copied(held.State, held.State.FinishComposition(), cut: true) : None,
                 selectAll: static held => Some(held.This.Preview(held.State, held.State.SelectAll()))),
             Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Text => None,
         };
@@ -198,13 +194,13 @@ internal sealed record TextEntry(Interaction.Enter Enter, HitTarget Aim) {
     private Option<Reply> Commanded(TextEditorState state, TextEditCommand command) {
         return command switch {
             TextEditCommand.Move move => Drafted((draft, laid) => draft.Move(move.Direction, move.By, move.Extend, laid, Height)),
-            TextEditCommand.Select selection when !Secret && selection.Fits(state.Selection)
+            TextEditCommand.Select selection when !Enter.Rules.Secret && selection.Fits(state.Selection)
                 => Drafted((draft, laid) => selection.Fits(draft.Selection) ? draft.Select(selection.Within(draft.Selection, laid)) : draft),
             TextEditCommand.Select => None,
-            TextEditCommand when !Settable => None,
+            TextEditCommand when !Enter.Text.Settable => None,
             TextEditCommand.Delete delete => Drafted((draft, laid) => draft.Delete(delete.Direction, delete.By, laid, Height)),
             TextEditCommand.Paste paste => Preview(state, state.FinishComposition().Commit(paste.Text)),
-            TextEditCommand.Assign assign when !Secret => Submitted(state, Some(assign.Text)),
+            TextEditCommand.Assign assign when !Enter.Rules.Secret => Submitted(state, Some(assign.Text)),
             TextEditCommand.Assign => None,
             TextEditCommand.Undo => Preview(state, state.Undo()),
             TextEditCommand.Redo => Preview(state, state.Redo()),
@@ -220,7 +216,7 @@ internal sealed record TextEntry(Interaction.Enter Enter, HitTarget Aim) {
     }
 
     private Option<Reply> Copied(TextEditorState state, TextEditorState draft, bool cut)
-        => Secret || !draft.Selection.HasSelection ? None
+        => Enter.Rules.Secret || !draft.Selection.HasSelection ? None
             : Some(Preview(state, cut ? draft.Delete(CaretDirection.Backward) : state, Some(IO.pure<DataTransfer>(draft.Selection.Selected))));
 
     private Reply Confirmed(TextEditorState state, bool command) {
@@ -258,7 +254,7 @@ internal sealed record TextEntry(Interaction.Enter Enter, HitTarget Aim) {
         => Session(next, Previewed(before, next), lifted: lifted, laid: laid, tells: Enter.Editor.IsNone || before.Selection != next.Selection);
 
     private Seq<IO<Unit>> Previewed(TextEditorState before, TextEditorState next)
-        => Settable && !next.IsComposing && !string.Equals(before.FinishComposition(commit: false).Selection.Text, next.Selection.Text, StringComparison.Ordinal)
+        => Enter.Text.Settable && !next.IsComposing && !string.Equals(before.FinishComposition(commit: false).Selection.Text, next.Selection.Text, StringComparison.Ordinal)
             ? [Enter.Text.Write(EditPhase.Preview, next.Selection.Text)] : [];
 
     private Reply Session(TextEditorState state, Seq<IO<Unit>> effects, Option<Error> refused = default, Option<string> unconfirmed = default,
@@ -270,13 +266,13 @@ internal sealed record TextEntry(Interaction.Enter Enter, HitTarget Aim) {
                 laid.Filter(held => !state.Selection.HasMarkedText && string.Equals(held.Text, state.Selection.Text, StringComparison.Ordinal))
                     .IfNone(() => Drafted(node, state.Selection)))),
             Revision = state.Revision,
-            ReadOnly = !Settable,
+            ReadOnly = !Enter.Text.Settable,
             CanUndo = state.CanUndo,
             CanRedo = state.CanRedo,
             Refused = refused | Enter.Text.Refused,
             Unconfirmed = unconfirmed,
             Editor = Some(state),
-            Cancelled = Settable && state.IsModified && !Enter.PreserveOnBlur ? Enter.Text.Write(EditPhase.Cancel, state.SavedText) : unitIO,
+            Cancelled = Enter.Text.Settable && state.IsModified && !Enter.PreserveOnBlur ? Enter.Text.Write(EditPhase.Cancel, state.SavedText) : unitIO,
             PreserveOnBlur = Enter.PreserveOnBlur,
         };
         return new(effects + (tells ? Enter.Selection.Map(bound => bound.Write(EditPhase.Preview, state.Selection)).ToSeq() : []), Some(Held()));

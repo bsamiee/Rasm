@@ -19,36 +19,23 @@ namespace Rasm.Metal.Simulation;
 
 // --- [FORCES]
 
-[Description("Pull on every particle, which also states which way is down")]
-public sealed record ParticleGravity {
-    public static ParticleGravity Earth { get; } = new();
-
-    [Description("Acceleration of a free particle in meters a second squared")]
-    public Followed<Vector3> Acceleration { get; init; } = new Vector3(0f, 0f, -9.80665f);
-}
-
 [Description("What moves or changes a particle. Pushes add up until a move applies them")]
 public readonly union ParticleForce(
     ParticleGravity, ParticleAir, ParticleTurbulence, ParticleAttraction, ParticleFlock, ParticleLimit, ParticleBurning, ParticleHeat, ParticleMove, ParticleCollision, ParticleEnd) {
-    internal FollowingRecord Stated {
-        get {
-            return this switch {
-                ParticleGravity held => Pulled(held.Acceleration.Stated<simulation_particle_gravity>(nameof(simulation_particle_gravity.acceleration), 3u, static way => new(way, 0f))),
-                ParticleAir held => FollowingRecord.Of((uint)simulation_particle_force.air, held.Stated()),
-                ParticleTurbulence held => FollowingRecord.Of((uint)simulation_particle_force.turbulence, held.Stated()),
-                ParticleAttraction held => FollowingRecord.Of((uint)simulation_particle_force.attraction, held.Stated()),
-                ParticleFlock held => FollowingRecord.Of((uint)simulation_particle_force.flock, held.Stated()),
-                ParticleLimit held => FollowingRecord.Of((uint)simulation_particle_force.limit, held.Stated()),
-                ParticleBurning held => FollowingRecord.Of((uint)simulation_particle_force.burning, held.Stated()),
-                ParticleHeat held => FollowingRecord.Of((uint)simulation_particle_force.heat, held.Stated()),
-                ParticleMove held => FollowingRecord.Of((uint)simulation_particle_force.move, held.Stated()),
-                ParticleCollision held => FollowingRecord.Of((uint)simulation_particle_force.collision, held.Stated()),
-                ParticleEnd held => FollowingRecord.Of((uint)simulation_particle_force.end, held.Stated()),
-            };
-
-            static FollowingRecord Pulled(StatedNumber pull) => FollowingRecord.Of((uint)simulation_particle_force.gravity, pull.Follows, _ => new simulation_particle_gravity { acceleration = pull.Value.AsVector3() });
-        }
-    }
+    internal FollowingRecord Stated
+        => this switch {
+            ParticleGravity held => FollowingRecord.Of((uint)simulation_particle_force.gravity, held.Stated()),
+            ParticleAir held => FollowingRecord.Of((uint)simulation_particle_force.air, held.Stated()),
+            ParticleTurbulence held => FollowingRecord.Of((uint)simulation_particle_force.turbulence, held.Stated()),
+            ParticleAttraction held => FollowingRecord.Of((uint)simulation_particle_force.attraction, held.Stated()),
+            ParticleFlock held => FollowingRecord.Of((uint)simulation_particle_force.flock, held.Stated()),
+            ParticleLimit held => FollowingRecord.Of((uint)simulation_particle_force.limit, held.Stated()),
+            ParticleBurning held => FollowingRecord.Of((uint)simulation_particle_force.burning, held.Stated()),
+            ParticleHeat held => FollowingRecord.Of((uint)simulation_particle_force.heat, held.Stated()),
+            ParticleMove held => FollowingRecord.Of((uint)simulation_particle_force.move, held.Stated()),
+            ParticleCollision held => FollowingRecord.Of((uint)simulation_particle_force.collision, held.Stated()),
+            ParticleEnd held => FollowingRecord.Of((uint)simulation_particle_force.end, held.Stated()),
+        };
 }
 
 // --- [SOURCES]

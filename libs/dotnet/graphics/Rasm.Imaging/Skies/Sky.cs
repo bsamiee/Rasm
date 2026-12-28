@@ -74,10 +74,8 @@ public sealed partial record SkyNight : IDomains<SkyNight> {
 // --- [CLOUDS]
 
 public sealed partial record CloudDeck {
-    private Option<uint> Grid => Body is CloudVolume { Grid: var number } ? Some(number) : None;
-
-    [Description("Whether the volume it is read from is among so many given with the picture")]
-    internal bool Given(int volumes) => Grid.ForAll(number => number > 0u && number <= volumes);
+    [Description("Number of the volume it is read from")]
+    internal Option<uint> Grid => Body is CloudVolume { Grid: var number } ? Some(number) : None;
 
     internal bool Moves
         => Grid.IsSome || WindX != UnitsNet.Speed.Zero || WindZ != UnitsNet.Speed.Zero || Edge.Boiling > UnitsNet.Speed.Zero || Life.Growing > NodaTime.Duration.Zero || Life.Lasting > NodaTime.Duration.Zero;
@@ -122,6 +120,9 @@ public sealed record Sky : IEffect<Sky> {
     [Description("Decks of cloud, in any order"), MaxLength(8)]
     public Seq<CloudDeck> Clouds { get; init; }
 
+    [Description("Lets the clouds shade the water and the wet ground of the effects that follow. The strongest of these lights is their sun or moon")]
+    public bool Shades { get; init; } = true;
+
     [Description("Lamps within the clouds or beside them, which light the clouds alone. Those of a bolt let a strike glow from within"), MaxLength(16)]
     public Seq<EffectLamp> Lamps { get; init; }
 
@@ -149,6 +150,11 @@ public sealed record Sky : IEffect<Sky> {
            from seen in Seen(context with { Camera = Some(new Camera(s_middle, new LensProjection.Equirectangular(context.Extent), None)) })
            select context.Field(seen).Converted(s_light, context.Encoding);
 
+    [Description("Share of the light of the strongest sun or moon that the clouds let through to each surface of the scene, and to open water or ground at a height. It dims a lamp of this sky, which has passed the air")]
+    public Fin<Picture> Sunlight(EffectContext context, UnitsNet.Length level = default) => Seen(context).Map(seen => context.Sunlight(seen, level));
+
+    public EffectContext After(float mix, EffectContext context) => Shades && mix > 0f && !Clouds.IsEmpty ? context with { Above = Seen(context).ToOption() } : context;
+
     [Description("Air and clouds lie along the ray of each pixel, so a window reads its own pixels and those a smaller drawing of the clouds is laid back from")]
     public Option<EffectReach> Reach(EffectContext context)
         => from reads in context.Reads
@@ -165,13 +171,15 @@ public sealed record Sky : IEffect<Sky> {
            select Some<EffectResult>(Distance ? behind : BlendingMode.Normal.Mixed(input, behind.Opaque, 1f, open).IfNone(input));
 
     private Fin<ProceduralField.SkyView> Seen(EffectContext context) {
-        CloudDrawing drawing = Drawing.IfNone(context.Rendering ? CloudDrawing.Still : CloudDrawing.Live);
+        CloudDrawing drawing = Drawing.IfNone(context.Live ? CloudDrawing.Live : CloudDrawing.Still);
         Option<AuroraCurrent> current = Aurora.Bind(static aurora => aurora.Current);
-        return (context.View, Lights.Traverse(light => Pictured(light.Face)).As(), Pictured(Night.Bind(static night => night.Galaxy)), Pictured(current.Map(static held => held.Picture)), Pictured(current.Bind(static held => held.Energy)))
+        Fin<Unit> given = Clouds.Choose(static deck => deck.Grid).Find(number => number < 1u || number > context.Volumes.Count)
+            .Match<Fin<Unit>>(Some: static number => Fault.Of(ImagingReason.Missing, (nameof(CloudVolume), number)), None: static () => unit);
+        return given.Bind(_ => (context.View, Lights.Traverse(light => Pictured(light.Face)).As(), Pictured(Night.Bind(static night => night.Galaxy)), Pictured(current.Map(static held => held.Picture)), Pictured(current.Bind(static held => held.Energy)))
             .Apply((camera, faces, galaxy, electrons, energy) => new ProceduralField.SkyView(
-                this with { Clouds = Clouds.Filter(deck => deck.Given(context.Volumes.Count)).Strict() }, context.Time.IsSome && !context.Rendering ? drawing : drawing with { HalfLife = NodaTime.Duration.Zero }, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
+                this, context.Live && context.Time.IsSome ? drawing : drawing with { HalfLife = NodaTime.Duration.Zero }, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
                 Faces = faces, Galaxy = galaxy, Electrons = electrons, Energy = energy, Volumes = context.Volumes.Map(static grid => grid.Cells),
-            }).As();
+            }).As());
 
         Fin<Option<Picture>> Pictured(Option<string> path) => path.Traverse(file => context.Image(file).Map(static frame => Picture.Of(frame, s_light))).As();
     }

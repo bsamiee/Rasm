@@ -30,12 +30,11 @@ public closed record Paint {
             SKMatrix local = UnitTransform.IsIdentity || !unit.TryInvert(out SKMatrix inverse)
                 ? SKMatrix.Identity
                 : inverse.PostConcat(ToMatrix(UnitTransform)).PostConcat(unit);
-            return ImageRules.FinitePositive(target.Frame.Size) ? Solved(target).Bind(ramp => ramp.Shader(Shape, target.Frame, target.Boundary, Tile, local)) : None;
+            return ImageRules.FinitePositive(target.Frame.Size)
+                ? (Stops.IsEmpty ? Some(Ramp) : Stops.Traverse(stop => target.ResolvePigment(stop.Color).Map(color => new RampStop(color, stop.At))).As().Map(Ramp.WithStops))
+                    .Bind(ramp => ramp.Shader(Shape, target.Frame, target.Boundary, Tile, local))
+                : None;
         }
-
-        private Option<ColorRamp> Solved(PaintTarget target)
-            => Stops.IsEmpty ? Some(Ramp)
-                : Stops.Traverse(stop => target.ResolvePigment(stop.Color).Map(color => new RampStop(color, stop.At))).As().Map(Ramp.WithStops);
     }
 
     public sealed record Effect : Paint {

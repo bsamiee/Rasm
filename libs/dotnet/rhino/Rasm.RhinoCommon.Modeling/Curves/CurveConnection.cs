@@ -7,7 +7,7 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record CurvePick(Curve Curve, CurveAddress At) {
+public sealed record CurvePick(Curve Curve, GeometryAddress At) {
     public bool Reversed { get; init; }
 }
 

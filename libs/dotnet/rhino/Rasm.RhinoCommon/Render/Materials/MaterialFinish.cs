@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Globalization;
+using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Print;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Forming;
@@ -67,6 +69,20 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     public static IO<MaterialFinish> Open(FilePath file)
         => IO.liftAsync(env => File.ReadAllTextAsync(file.To(), env.Token))
             .Bind(text => IO.lift(() => MaterialDesign.From(text).Map(design => new MaterialFinish(design.At(file.Folder.To()))))).OffMainThread;
+
+    [Description("""
+        A finished print as a material: the sheet once in each repeat at its true size, margins included, and nothing around it, with a texel for each of its pixels.
+        It takes a graphics processor to draw the print, and none to show it later
+        """)]
+    public static IO<MaterialFinish> Of(string name, PrintedSheet print)
+        => (from opened in IO.lift(static () => DesignMaterial.Forming.Bind(static forming => forming.Renderer.ToFin(Fault.Of(RhinoReason.Unsupported, nameof(IRenderer)))))
+            from renderer in opened
+            from view in IO.lift(print.Window.Match(Some: Fin.Succ, None: () => print.Whole))
+            from edit in MaterialEdit.Add(name, print with { Window = view }, renderer)
+            from design in IO.lift(MaterialDesign.Of(edit))
+            select new MaterialFinish(design) {
+                Placed = Some(UnitsNet.Length.FromMeters(Quantities.Exact(double.Max(view.Size.X, view.Size.Y)))), Texels = int.Max(view.Extent.Width, view.Extent.Height),
+            }).Bracket().OffMainThread;
 
     public static Fin<Option<MaterialFinish>> Of(RenderMaterial material)
         => material switch {

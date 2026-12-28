@@ -172,8 +172,8 @@ public static class DisplayModes {
                return Fault.Unless(Viewports.Mode(viewport) == Some(id), RhinoReason.Declined, (viewport.Id, Mode: id));
            }))
            from stale in Native.Available ? held.ToSeq().Bind(prior => Seq(prior, id)).MapM(KeepsPipeline) : IO.pure(Seq<bool>())
-           from renewed in when(stale.Exists(identity), IO.lift(() => Conversions.Required(viewport.ParentView?.Document).Bind(static doc =>
-               Native.Value<Unit>(doc.RuntimeSerialNumber, _ => HostNative.rhino_display_pipelines_reset(doc.RuntimeSerialNumber))))).As().OnMainThread
+           from renewed in when(stale.Exists(identity), IO.lift(() => Optional(viewport.ParentView?.Document).Traverse(static doc =>
+               Native.Value<Unit>(doc.RuntimeSerialNumber, _ => HostNative.rhino_display_pipelines_reset(doc.RuntimeSerialNumber))).As().Map(static _ => unit))).As().OnMainThread
            select renewed;
 
     private static IO<bool> KeepsPipeline(Guid mode)

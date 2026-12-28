@@ -24,7 +24,7 @@ internal sealed record Inking(GlyphInk Plain, Seq<GlyphInk> Spans, Option<Stroke
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Typesetting {
-    internal static (TextLayout Laid, Inking Inking) Composed(FontCollection fonts, Cascade cascade, View.Text text, Option<TextSelection> selection, CultureInfo culture,
+    internal static (TextLayout Laid, Inking Inking) Composed(FontCatalog fonts, Cascade cascade, View.Text text, Option<TextSelection> selection, CultureInfo culture,
         float width = float.PositiveInfinity) {
         RoleStyle style = cascade.Enclosing;
         (TextStyle Style, GlyphInk Ink) inherited = Resolved(style);

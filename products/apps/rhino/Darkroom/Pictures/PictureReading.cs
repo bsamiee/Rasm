@@ -43,24 +43,48 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     [Description("What the tones of a picture are measured of: the light of a revision, through the chain of the document and the one that shows")]
     private sealed record Grade(long Revision, EffectChain Stack, EffectChain Shown, bool Stops, Option<VideoScope> Plot);
 
-    [Description("What was asked for last, worked out beside the reads that ask. They go on with the last answer, which is let go once the next has arrived. After a failure the next read asks again")]
+    [Description("What was asked for last, worked out beside the reads that ask. They go on with the last answer, which is let go once the next has arrived. A question that is replaced has a moment to end, so answers keep coming while a slider is dragged, and is given up after it. After a failure the next read asks again")]
     private sealed class Answers<TKey, T>(EnvIO lifetime, IO<Unit> arrived) where TKey : notnull {
+        private sealed record Question(TKey Key) {
+            internal CancellationTokenSource Ends { get; } = new();
+        }
+
         private readonly Channel<Unit> _turn = Channel.CreateBounded<Unit>(1);
-        private readonly Atom<Option<TKey>> _asked = Atom(Option<TKey>.None);
+        private readonly Atom<Option<Question>> _asked = Atom(Option<Question>.None);
         private readonly Ref<Option<Owned<(TKey Key, T Value)>>> _held = Ref(Option<Owned<(TKey, T)>>.None);
 
         internal IO<Option<(TKey Key, T Value)>> Held => atomicIO(() => _held.Value.Map(static owned => owned.Value));
 
         internal IO<Option<(TKey Key, T Value)>> Read(TKey key, Func<Option<(TKey Key, T Value)>, IO<T>> answer)
             => from asked in _asked.ValueIO
-               from started in when(asked != Some(key), _asked.SwapIO(_ => Some(key)) >> IO.lift(() => ignore(Session.StartAsync(
-                   PictureCache.Serialized(_turn, _asked.ValueIO.Bind(last => when(last == Some(key), Answered(key, answer)).As())).Scoped(Some(lifetime)), nameof(PictureReading))))).As()
+               from started in when(asked.Map(static last => last.Key) != Some(key), IO.lift(() => {
+                   Question next = new(key);
+                   ignore(_asked.Swap(_ => Some(next)));
+                   asked.Iter(static prior => prior.Ends.CancelAfter(s_grace));
+                   return ignore(Session.StartAsync(Answered(next, answer), nameof(PictureReading)));
+               })).As()
                from held in Held
                select held;
 
-        private IO<Unit> Answered(TKey key, Func<Option<(TKey Key, T Value)>, IO<T>> answer)
-            => Held.Bind(held => Scopes.Replace(_held, answer(held).Map(value => (key, value)))).Bind(_ => arrived)
-                | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error)) >> _asked.SwapIO(static _ => None).Map(unit));
+        private IO<Unit> Answered(Question question, Func<Option<(TKey Key, T Value)>, IO<T>> answer)
+            => (from linked in use(() => CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, question.Ends.Token))
+                from scope in use(() => EnvIO.New(lifetime.Resources, linked.Token))
+                from done in PictureCache.Serialized(_turn, _asked.ValueIO.Bind(last => when(last == Some(question), Held.Bind(held =>
+                    Scopes.Replace(_held, answer(held).Map(value => (question.Key, value)))) >> arrived).As())).Scoped(Some(scope))
+                select done).Bracket()
+                | @catch(static error => error.IsCancellation, static _ => unitIO)
+                | @catch(static _ => true, error => IO.lift(() => Session.Failed(error)) >> _asked.SwapIO(held => held.Filter(last => last != question)).Map(unit));
+    }
+
+    [Description("What is on its way to the reads of a document: answers that arrived, and the grade a viewport drew since the last read, which runs ahead of the stored one while a slider is dragged")]
+    private sealed class Arrivals {
+        internal Conduit<Unit, Unit> Posts { get; } = Conduit.make(Buffer<Unit>.Newest(1));
+        private readonly Ref<(EffectChain Stored, EffectChain Drawn)> _grades = Ref((EffectChain.Empty, EffectChain.Empty));
+
+        internal IO<EffectChain> Shown(EffectChain stored) => atomicIO(() => _grades.Swap(held => held.Stored == stored ? held : (stored, stored)).Drawn);
+
+        internal IO<Unit> Drew(EffectChain stack)
+            => _grades.Exchange(held => (held.Stored, stack)).Bind(prior => when(prior.Drawn != stack, Posts.Post(unit)).As());
     }
 
     private sealed class Exposure(PictureReading opened, DocumentMark mark, Option<Guid> session, Option<Size> printed, Answers<Grade, PictureReading> measured) {
@@ -89,13 +113,16 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                     .IfNone(() => Plain(proxy, prior.Map(static last => last.Picture).IfNone(opened)))
                 from graded in (
                         from lit in Measured(proxy, grade.Shown, graph => Lit(graph, grade))
-                        from omitted in grade.Shown == grade.Stack ? IO.pure(lit.Omitted) : Measured(proxy, grade.Stack, static graph => Fin.Succ(Reading.Pure(graph.Omitted.Strict()).As()))
+                        from omitted in grade.Shown == grade.Stack ? IO.pure(lit.Omitted)
+                            : prior.Exists(last => (last.Grade.Revision, last.Grade.Stack) == (grade.Revision, grade.Stack)) ? IO.pure(plain.LutOmitted) : Measured(proxy, grade.Stack, static graph => Fin.Succ(Reading.Pure(graph.Omitted.Strict()).As()))
                         select plain with { LutOmitted = omitted, Levels = Some(lit.Levels) })
                     | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error)).Map(_ => plain with { Levels = None }))
                 select graded);
     }
 
+    private static readonly TimeSpan s_grace = TimeSpan.FromSeconds(1);
     private static readonly ConditionalWeakTable<RhinoDoc, StateReading<PictureReading>> s_readings = [];
+    private static readonly ConditionalWeakTable<RhinoDoc, Arrivals> s_arrivals = [];
     private static readonly PixelExtent s_grid = PixelExtent.Validated(108, 74).ThrowIfFail();
     private static readonly Measurement.Tones s_legible = new(s_grid, Fraction.Clamped(0.12f), Fraction.Clamped(0.88f));
     private static readonly ColorEncoding s_linearDisplay = new(ColorEncoding.Srgb.Gamut, new Transfer.Linear());
@@ -173,6 +200,9 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     public static StateReading<PictureReading> Of(RhinoDoc doc, StateSource<WorkspaceView> view)
         => s_readings.GetValue(doc, target => Followed(target, view, PictureCache.Of(target)));
 
+    [Description("Measures the grade a viewport has just drawn, so the levels follow a slider while it is dragged")]
+    internal static IO<Unit> Drew(RhinoDoc doc, EffectChain stack) => s_arrivals.GetOrCreateValue(doc).Drew(stack);
+
     private static StateReading<PictureReading> Followed(RhinoDoc doc, StateSource<WorkspaceView> view, PictureCache cache) {
         StateSource<EffectChain> stacks = EffectList.Source<GradeEffect, EffectChain>(doc);
         StateReading<Option<(Guid Viewport, CameraView Camera)>> live = CameraView.Live(doc, ViewportTarget.Active);
@@ -189,7 +219,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             .Choose(ids => Some(ports.Swap(revisions => ids.Distinct().Fold(revisions,
                 static (all, id) => all.AddOrUpdate(id, all.Find(id).IfNone(0L) + 1))))).Signal();
         IO<long> changed = revisions.SwapIO(static value => value + 1);
-        Conduit<Unit, Unit> arrived = Conduit.make(Buffer<Unit>.Newest(1));
+        Arrivals arrivals = s_arrivals.GetOrCreateValue(doc);
+        Conduit<Unit, Unit> arrived = arrivals.Posts;
         Answers<Option<Subject>, Option<Exposure>> pictures = new(cache.Lifetime, arrived.Post(unit));
         Answers<Option<KeptGeneration>, Option<GradedFrame>> comparisons = new(cache.Lifetime, arrived.Post(unit));
         Answers<bool, Option<DocumentMark>> scenes = new(cache.Lifetime, arrived.Post(unit));
@@ -270,7 +301,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             let selected = saved.IsNone && wanted.IsNone ? held.Filter(static prior => prior.SessionId.IsSome) : wanted.Bind(_ => answer).Bind(static last => last.Value)
             from previous in comparisons.Read(earlier, _ => earlier.Traverse(kept => Scopes.Acquired(KeptFrames.Find(doc, kept, KeptSize.Picture))).As().Map(static found => found.Flatten()))
             from revision in revisions.ValueIO
-            from picture in selected.Traverse(exposure => exposure.Read(doc, new Grade(revision, stack, displayed, stops, shown.Scope.Plot.Filter(_ => stops)))).As()
+            from drawn in arrivals.Shown(displayed)
+            from picture in selected.Traverse(exposure => exposure.Read(doc, new Grade(revision, stack, drawn, stops, shown.Scope.Plot.Filter(_ => stops)))).As()
             from scene in scenes.Read(staged, _ => staged ? watchScene.Map(Some) : IO.pure(Option<DocumentMark>.None))
             from stamp in scene.Bind(static last => last.Value).Filter(_ => staged).Traverse(static mark => mark.Stamp).As()
             from tolerances in Tolerances.Read(doc)

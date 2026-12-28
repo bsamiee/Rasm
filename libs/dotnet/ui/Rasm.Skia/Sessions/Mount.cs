@@ -70,7 +70,7 @@ internal sealed record Mount {
 
     // --- [TRANSITIONS]
 
-    public static Mount Over(Stage stage, SolvedTheme theme, FontCollection fonts) => new(new StageLayout(stage, theme, fonts));
+    public static Mount Over(Stage stage, SolvedTheme theme, FontCatalog fonts) => new(new StageLayout(stage, theme, fonts));
 
     public Fin<(Mount Next, Dispatch Dispatch)> Show(Seq<PaneContent> panes, NodaTime.Duration now)
         => from _ in guard<Error>(toHashSet(panes.Map(static content => content.Pane)).Count == panes.Count,

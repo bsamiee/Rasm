@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -12,12 +13,12 @@ using Rasm.Imaging.Pixels;
 using Rasm.Materials.Maps;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
-using static Rasm.Imaging.Shading.ShadingTypes;
 
 namespace Rasm.Materials.Interchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("USD for film tools, viewers and phones: a layer with its pictures beside it, or a package that holds both")]
 public sealed record UsdMaterials : MaterialFormat {
     private const string Package = ".usdz";
     private const string Text = ".usda";
@@ -25,6 +26,8 @@ public sealed record UsdMaterials : MaterialFormat {
     private const string Either = ".usd";
 
     public Option<MaterialShape> Shape { get; init; }
+
+    [Description("States the material as OpenPBR in MaterialX nodes too, for renderers that know more than the preview surface")]
     public bool OpenPbr { get; init; } = true;
 
     public override string Name => "USD";
@@ -53,7 +56,7 @@ public sealed record UsdMaterials : MaterialFormat {
                    IO.liftAsync(env => File.ReadAllBytesAsync(Path.GetFullPath(asset, Path.GetDirectoryName(Path.GetFullPath(path)) ?? ""), env.Token))))
            from layer in IO.lift(UsdLayer.Read(source.Layer).MapFail(error => Fault.Wrap(error, ImagingReason.Unreadable, path)))
            let materials = layer.Prims.Filter(static prim => prim.Type is "Material")
-           from followed in IO.lift(Fault.Unless(!materials.IsEmpty || layer.Arcs.IsEmpty, ImagingReason.Unsupported, UsdNetwork.Named(layer.Arcs)))
+           from any in IO.lift(Fault.Unless(!materials.IsEmpty, ImagingReason.NoSamples, $"{path}: {string.Join(", ", layer.Arcs.Map(static arc => $"{arc.Path} {arc.Kind}"))}"))
            from read in materials.MapM(material => new UsdNetwork(layer, material, source.Asset).Read)
            select read;
 }
@@ -75,9 +78,7 @@ internal sealed class UsdAsset {
     private static readonly SurfacePicture s_color = new("preview_color", SurfacePicture.Substrate, static point => new Vector4(Vector3.Lerp(point.matte, point.metal, point.metalness), 1f)) { Color = true };
     private static readonly SurfacePicture s_surface = new("preview_orm", [MaterialProperty.Visibility, MaterialProperty.Conductor, .. SurfacePicture.Highlight],
         static point => new Vector4(point.visibility, point.roughness, point.metalness, 1f));
-    private static readonly SurfacePicture s_light = new("preview_emissive", [MaterialProperty.Emission, MaterialProperty.Coat], static point => new Vector4(point.emission, 1f)) { Color = true, Colors = LaneFit.Peak };
-    private static readonly Func<float, SurfacePicture> s_coat = static index => new SurfacePicture(CoatSuffix, [.. SurfacePicture.Coated, MaterialProperty.CoatRoughness, MaterialProperty.CoatSlopeVariance],
-        point => new Vector4(surface_coat_cover(point.coat, point.coat_index, index), point.coat_roughness, 0f, 1f));
+    private static readonly SurfacePicture s_light = SurfacePicture.Light with { Suffix = "preview_emissive" };
     private static readonly SurfacePicture s_presence = new("preview_opacity", [MaterialProperty.GeometryOpacity, MaterialProperty.Transmission, MaterialProperty.Conductor],
         static point => new Vector4(point.opacity * (1f - (point.transmission * (1f - point.metalness))), 0f, 0f, 1f));
     private static readonly SurfacePicture s_normal = SurfacePicture.Normal with { Suffix = "preview_normal" };
@@ -115,7 +116,7 @@ internal sealed class UsdAsset {
         return [
             .. coated || maps.Mixed || maps.Matters(MaterialProperty.Specular) || maps.Varies(MaterialProperty.SpecularIor) ? Seq(s_body, s_facing) : [s_color], s_surface, s_normal, s_presence,
             .. maps.Reaches(MaterialProperty.Emission, 3) ? Seq(s_light) : [],
-            .. coated ? Seq(s_coat(maps.Range(MaterialProperty.SpecularIor).Most.X)) : [],
+            .. coated ? Seq(SurfacePicture.Coat(maps.Range(MaterialProperty.SpecularIor).Most.X) with { Suffix = CoatSuffix }) : [],
             .. maps.Varies(MaterialProperty.CoatHeight) ? Seq(s_relief) : [],
         ];
     }
@@ -127,7 +128,7 @@ internal sealed class UsdAsset {
 
     internal Seq<(string Name, BlobSource Source)> Files(string file) => [
         (file, new BlobSource.Bytes(Encoding.UTF8.GetBytes(UsdText.Write(Layer)))),
-        .. toSeq(_pictures.Values).Filter(static picture => picture.IsMap).Map(picture => (picture.FileName(_stem), (BlobSource)new BlobSource.Writer(picture.Write))),
+        .. toSeq(_pictures.Values).Filter(static picture => picture.IsMap).Map(picture => (PackedPicture.FileName(_stem, picture.Picture.Suffix), (BlobSource)new BlobSource.Writer(picture.Packed.Write))),
         .. _graph.Map(static graph => graph.Images).ToSeq().Flatten(),
     ];
 
@@ -204,11 +205,11 @@ internal sealed class UsdAsset {
     private UsdPrim Texture(string path, MeasuredPicture picture) {
         bool normal = picture.Picture == s_normal;
         Vector4 scale = normal ? new Vector4(2f, 2f, 2f, 1f) : picture.Scale;
-        Vector4 bias = normal ? new Vector4(-1f, -1f, -1f, 0f) : picture.Offset;
+        Vector4 bias = normal ? new Vector4(-1f, -1f, -1f, 0f) : picture.Bias;
         return new UsdPrim($"{path}/{picture.Picture.Suffix}", "Shader") {
             Attributes = [
                 Id(TextureId),
-                UsdAttribute.Of("asset", "inputs:file", new UsdValue.Asset(picture.FileName(_stem))),
+                UsdAttribute.Of("asset", "inputs:file", new UsdValue.Asset(PackedPicture.FileName(_stem, picture.Picture.Suffix))),
                 UsdAttribute.Of("token", "inputs:sourceColorSpace", new UsdValue.Text(picture.Picture.Color ? "sRGB" : "raw")),
                 UsdAttribute.From("float2", "inputs:st", $"{path}/Coordinates.outputs:result"),
                 UsdAttribute.Of("token", "inputs:wrapS", new UsdValue.Text(Wrap(_maps.Placement.Edges.Across))),
@@ -307,35 +308,35 @@ internal sealed class UsdNetwork {
     private readonly Func<string, IO<byte[]>> _asset;
     private readonly FrozenDictionary<string, UsdPrim> _prims;
     private readonly Seq<UsdPrim> _shaders;
-    private readonly Seq<(string Path, string Kind)> _arcs;
+    private readonly Seq<string> _arcs;
     private readonly double _meters;
 
     internal UsdNetwork(UsdLayer layer, UsdPrim material, Func<string, IO<byte[]>> asset) {
         (_material, _asset) = (material, asset);
         _prims = layer.Prims.ToFrozenDictionary(static prim => prim.Path, StringComparer.Ordinal);
         _shaders = layer.Prims.Filter(prim => prim.Type is "Shader" && Within(prim.Path, material.Path)).Strict();
-        _arcs = layer.Arcs.Filter(arc => arc.Path is "/" || Within(material.Path, arc.Path) || Within(arc.Path, material.Path)).Strict();
+        _arcs = layer.Arcs.Filter(arc => arc.Path is "/" || Within(material.Path, arc.Path) || Within(arc.Path, material.Path)).Map(static arc => $"{arc.Path} {arc.Kind}").Strict();
         _meters = layer.Metadata.Find(static row => row.Key is "metersPerUnit").Bind(static row => row.Value.Amounts.Head).IfNone(0.01d);
 
         static bool Within(string path, string ancestor) => path.StartsWith($"{ancestor}/", StringComparison.Ordinal) || string.Equals(path, ancestor, StringComparison.Ordinal);
     }
 
-    internal static string Named(Seq<(string Path, string Kind)> arcs) => string.Join(", ", arcs.Map(static arc => $"{arc.Path} {arc.Kind}"));
-
-    internal IO<MaterialImport> Read
-        => from whole in IO.lift(Fault.Unless(_arcs.IsEmpty, ImagingReason.Unsupported, Named(_arcs)))
-           let surfaces = (Terminal("outputs:mtlx:surface").ToSeq() + Terminal("outputs:surface").ToSeq()).Strict()
-           from read in surfaces.Filter(static node => MaterialExpression.Described(Identifier(node)).IsSome).Strict() switch {
-               [var full, var plain] => +Opened(full).Catch(static error => error.IsExpected, _ => Opened(plain).Map(import => import with { Unread = import.Unread.Add(Identifier(full)) })),
-               [var only] => Opened(only),
-               _ => IO.fail<MaterialImport>(Fault.Of(ImagingReason.Unsupported, $"{_material.Path}: {surfaces.Head.Map(Identifier).IfNone("no surface")}")),
-           }
-           select read;
+    internal IO<MaterialImport> Read {
+        get {
+            (Seq<UsdPrim> known, Seq<UsdPrim> strange) = (Terminal("outputs:mtlx:surface").ToSeq() + Terminal("outputs:surface").ToSeq()).Partition(static node => MaterialExpression.Described(Identifier(node)).IsSome);
+            Seq<string> unread = (strange.Map(Identifier) + _arcs).Strict();
+            IO<MaterialImport> read = known.Strict() switch {
+                [var full, var plain] => +Opened(full).Catch(static error => error.IsExpected, _ => Opened(plain).Map(import => import with { Unread = import.Unread.Add(Identifier(full)) })),
+                [var only] => Opened(only),
+                _ => IO.fail<MaterialImport>(Fault.Of(ImagingReason.Unsupported, $"{_material.Path}: {string.Join(", ", unread)}")),
+            };
+            return read.Map(import => import with { Unread = import.Unread + unread });
+        }
+    }
 
     private IO<MaterialImport> Opened(UsdPrim surface)
-        => from read in MaterialX.Read(Document(surface), path => _asset(path).Bind(data => PictureFile.Read(new(path, data), values: true)))
-           from import in IO.lift(read.Head.ToFin(Fault.Of(ImagingReason.Missing, _material.Path)))
-           select import;
+        => MaterialX.Read(Document(surface), path => _asset(path).Bind(data => PictureFile.Read(new(path, data), values: true)))
+            .Bind(read => IO.lift(read.Head.ToFin(Fault.Of(ImagingReason.Missing, _material.Path))));
 
     // --- [LINKS]
 
@@ -384,16 +385,15 @@ internal sealed class UsdNetwork {
         Seq<UsdAttribute> inputs = prim.Attributes.Filter(static held => held.Name.StartsWith(Inputs, StringComparison.Ordinal)).Strict();
         return new(category, new XAttribute("name", Flat(prim.Path)), new XAttribute("type", kinds is [var only] ? only : "multioutput"),
             identifier.StartsWith("ND_", StringComparison.Ordinal) ? Seq(new XAttribute("nodedef", identifier)) : [],
-            inputs.Filter(static held => held.Name is not $"{Inputs}sourceColorSpace").Map(held => Input(held, category)),
-            category is UsdAsset.TextureId ? Seq(new XElement("input", new XAttribute("name", "sourceColorSpace"), new XAttribute("type", "string"), new XAttribute("value", Space()))) : []);
+            inputs.Map(held => Input(held, category, category is UsdAsset.TextureId && held.Name is $"{Inputs}file" && IsCoded() ? [new XAttribute("colorspace", "srgb_texture")] : [])));
 
-        string Space() => Read("sourceColorSpace").Filter(static space => space is "sRGB" or "raw").IfNone(() =>
-            colors.Contains(prim.Path) && Read("file").ForAll(static file => Path.GetExtension(file).ToUpperInvariant() is not (".EXR" or ".HDR")) ? "sRGB" : "raw");
+        bool IsCoded() => Read("sourceColorSpace").Filter(static space => space is "sRGB" or "raw").Map(static space => space is "sRGB").IfNone(() =>
+            colors.Contains(prim.Path) && Read("file").ForAll(static file => Path.GetExtension(file).ToUpperInvariant() is not (".EXR" or ".HDR")));
 
         Option<string> Read(string name) => prim.Attribute($"{Inputs}{name}").Bind(Value).Bind(static value => value.Word);
     }
 
-    private XElement Input(UsdAttribute attribute, string category) {
+    private XElement Input(UsdAttribute attribute, string category, Seq<XAttribute> coding) {
         string name = attribute.Name[Inputs.Length..];
         Option<UsdValue> data = attribute.Stated("customData");
         Option<string> unit = Stated(data, UsdAsset.UnitKey).Bind(static held => held.Word)
@@ -405,7 +405,7 @@ internal sealed class UsdNetwork {
             _ => None,
         };
         return new("input", new XAttribute("name", name), new XAttribute("type", UsdAsset.MaterialXOf(attribute.Type)),
-            attribute.Stated("colorSpace").Bind(static space => space.Word).Map(static space => new XAttribute("colorspace", space)).ToSeq(),
+            (coding + attribute.Stated("colorSpace").Bind(static space => space.Word).Map(static space => new XAttribute("colorspace", space)).ToSeq()).Take(1),
             unit.Map(static held => new XAttribute("unit", held)).ToSeq(), gain.Map(static held => new XAttribute(MaterialExpression.GainAttribute, held)).ToSeq(),
             attribute.Sources.Head.Bind(Producer).Match(
                 Some: Source,

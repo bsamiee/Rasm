@@ -41,6 +41,7 @@ public sealed class CloudCutTests {
 }
 
 public sealed class CloudEditTests {
+    private static Seq<ComponentIndex> Picks(params Seq<int> points) => points.Map(static at => new ComponentIndex(ComponentIndexType.PointCloudPoint, at)).Strict();
 
     // --- [RETURNS]
 
@@ -49,7 +50,7 @@ public sealed class CloudEditTests {
         using PointCloud scan = new([Point3d.Origin, new(1, 0, 0), new(2, 0, 0), new(3, 0, 0)]);
         scan[0].Hidden = true;
         scan[3].Hidden = true;
-        using PointCloud kept = await RhinoHost.RunAsync(new CloudEdit.Remove([0, 2]).Run(ModelGrid.Model, scan));
+        using PointCloud kept = await RhinoHost.RunAsync(new GeometryEdit.Delete(Picks(0, 2)).Run<PointCloud>(ModelGrid.Model, scan));
         Assert.Equal([(1d, false), (3d, true)], kept.Select(static item => (item.X, item.Hidden)));
         Assert.Equal(1, kept.HiddenPointCount);
         Assert.False(kept.ContainsColors || kept.ContainsNormals || kept.ContainsPointValues);
@@ -64,13 +65,13 @@ public sealed class CloudEditTests {
         first.Add(Point3d.Origin, Vector3d.YAxis, Color.Green, 12d);
         second.Add(shared, -Vector3d.XAxis, Color.Blue, 21d);
         second.Add(new Point3d(8, 0, 0), Vector3d.ZAxis, Color.White, 22d);
-        EditSequence<PointCloud> edit = new(new CloudEdit.Merge(second), new CloudEdit.Remove([3, 0, 3]));
-        using PointCloud kept = await RhinoHost.RunAsync(edit.Run(ModelGrid.Model, first));
+        EditSequence edit = new(new CloudEdit.Merge(second), new GeometryEdit.Delete(Picks(3, 0, 3)));
+        using PointCloud kept = await RhinoHost.RunAsync(edit.Run<PointCloud>(ModelGrid.Model, first));
         Assert.Equal([(Point3d.Origin, Vector3d.YAxis, Color.Green.ToArgb(), 12d), (shared, -Vector3d.XAxis, Color.Blue.ToArgb(), 21d)],
             kept.Select(static item => (item.Location, item.Normal, item.Color.ToArgb(), item.PointValue)));
         Assert.Equal([11d, 12d], first.Select(static item => item.PointValue));
         Assert.Equal([21d, 22d], second.Select(static item => item.PointValue));
-        Assert.Equal(Some(2), (await Expect.FailReasonAsync(new CloudEdit.Remove([0, 0, 2]).Stepped(ModelGrid.Model).Run(first), RhinoReason.OutOfRange)).Index);
+        Assert.Equal(Some(2), (await Expect.FailReasonAsync(new GeometryEdit.Delete(Picks(0, 0, 2)).Stepped(ModelGrid.Model).Run(first), RhinoReason.OutOfRange)).Index);
     }
 
     [Fact]
@@ -78,7 +79,7 @@ public sealed class CloudEditTests {
         using PointCloud cloud = new();
         cloud.Add(Point3d.Origin, Vector3d.XAxis);
         cloud.Add(new Point3d(2, 1, 4), Vector3d.YAxis);
-        EditSequence<PointCloud> edit = new(new CloudEdit.Remove([1]), new CloudEdit.Subsample(-1));
+        EditSequence edit = new(new GeometryEdit.Delete(Picks(1)), new CloudEdit.Subsample(-1));
         Assert.Equal(Some(1), (await Expect.FailReasonAsync(edit.Run(ModelGrid.Model, cloud), RhinoReason.OutOfRange)).Index);
         Assert.Equal([Vector3d.XAxis, Vector3d.YAxis], cloud.Select(static item => item.Normal));
     }
@@ -91,7 +92,7 @@ public sealed class CloudEditTests {
         using PointCloud square = new([new Point3d(-1, -1, 0), new(1, -1, 0), new(1, 1, 0), new(-1, 1, 0)]);
         _ = await Expect.FailReasonAsync(new CloudEdit.Normals(3).Run(ModelGrid.Model, line), RhinoReason.Declined);
         Assert.False(line.ContainsNormals);
-        using PointCloud oriented = await RhinoHost.RunAsync(new CloudEdit.Normals(4).Run(ModelGrid.Model, square));
+        using PointCloud oriented = await RhinoHost.RunAsync(new CloudEdit.Normals(4).Run<PointCloud>(ModelGrid.Model, square));
         Assert.Equal(4, oriented.Count);
         Assert.All(oriented, static item => Assert.Equal(1d, double.Abs(item.Normal.Z), ModelGrid.Model.Angle));
     }
@@ -107,7 +108,7 @@ public sealed class CloudEditTests {
                 return placement.PointAt(9d * radius * cos, 7d * radius * sin, 6d * height);
             })];
             using PointCloud cloud = new(scan);
-            using PointCloud oriented = await RhinoHost.RunAsync(new CloudEdit.Normals(12).Run(ModelGrid.Model, cloud));
+            using PointCloud oriented = await RhinoHost.RunAsync(new CloudEdit.Normals(12).Run<PointCloud>(ModelGrid.Model, cloud));
             Assert.Equal(scan, oriented.Select(static item => item.Location));
             Assert.All(oriented, item => {
                 Vector3d radial = item.Location - placement.Origin;

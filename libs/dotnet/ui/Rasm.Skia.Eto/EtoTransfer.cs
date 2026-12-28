@@ -42,15 +42,12 @@ public static class EtoTransfer {
     public static Option<DataTransfer> Read(IDataObject source)
         => (OperatingSystem.IsMacOS() ? ReadAppKit(source) : None)
             || DataTransfer.Read(Optional(source.GetString(DataTransfer.Format)))
-            || ReadFiles(source)
+            || DataTransfer.Files(toSeq(source.Uris ?? []).Where(static uri => uri.IsAbsoluteUri && uri.IsFile).Select(static uri => uri.LocalPath))
             || Optional(source.Text).Map(static DataTransfer (text) => text);
 
     [SupportedOSPlatform("macos")]
     private static Option<DataTransfer> ReadAppKit(IDataObject source)
         => Optional((source as Widget)?.ControlObject as NSPasteboard).Bind(AppKitPasteboard.Read);
-
-    private static Option<DataTransfer> ReadFiles(IDataObject source)
-        => DataTransfer.Files(toSeq(source.Uris ?? []).Where(static uri => uri.IsAbsoluteUri && uri.IsFile).Select(static uri => uri.LocalPath));
 
     // --- [DRAGGING]
 

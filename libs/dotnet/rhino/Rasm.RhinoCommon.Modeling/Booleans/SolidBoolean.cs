@@ -147,7 +147,7 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
            from manifold in IO.lift(() => !ManifoldOnly || valid.IsManifold
                ? Fin.Succ(unit)
                : Fault.Of(RhinoReason.Mismatched, Diagnosis.Located(conditions.Tolerances.Absolute, [valid], DefectKind.NonManifoldEdges)))
-           from ready in Prepare ? Scopes.Acquired(BrepEdit.PrepareForBooleans.Run(conditions, valid)) : IO.pure(valid)
+           from ready in Prepare ? Scopes.Acquired(BrepEdit.PrepareForBooleans.Run<Brep>(conditions, valid)) : IO.pure(valid)
            select ready;
 
     private IO<SolidGroup> Combined(double tolerance, SolidGroup part, Seq<Fin<Brep>> inputs, Seq<Fin<Brep>> cutters) {

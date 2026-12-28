@@ -92,7 +92,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
             from cameras in CameraPresentation.Open(document)
             from history in IO.lift(static () => new WidgetHistory())
             from drawing in atomIO(s_empty)
-            from fonts in Scopes.Acquired(IO.lift(static () => new FontCollection()))
+            from fonts in Scopes.Acquired(IO.lift(static () => new FontCatalog()))
             from hosting in atomIO(Option<SolvedTheme>.None)
             from window in IO.lift(() => Optional(RhinoEtoApp.MainWindowForDocument(document))).OnMainThread
             let appearance = live.ValueIO.Bind(active => when(active,
@@ -170,7 +170,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
         RhinoDoc document,
         Store<TState> store,
         WidgetHistory history,
-        FontCollection fonts,
+        FontCatalog fonts,
         Atom<Option<SolvedTheme>> hosting,
         WidgetMotion transitions,
         WidgetPreparation preparation,

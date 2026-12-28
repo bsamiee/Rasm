@@ -61,62 +61,30 @@ public sealed record DuplicateIndex(ModelComponentType Type, int Index, Guid Kep
 
 public sealed record ArchiveDiff(FrozenSet<ComponentIdentity> Added, FrozenSet<ComponentIdentity> Removed, FrozenSet<ComponentRelation> Linked, FrozenSet<ComponentRelation> Unlinked);
 
-public sealed record ArchiveGraph {
+public sealed class ArchiveGraph(IBidirectionalGraph<ComponentIdentity, ComponentRelation> components, Seq<DanglingLink> dangling, HashMap<Guid, string> sources) {
     private static readonly FrozenSet<ModelComponentType> s_targets = RelationKind.Items.Select(static kind => kind.Target).ToFrozenSet();
 
-    private readonly FrozenSet<ComponentIdentity> _vertices;
-    private readonly FrozenSet<ComponentRelation> _edges;
-    private readonly FrozenSet<ComponentIdentity> _system;
-    private readonly Lazy<HashMap<RelationKind, int>> _coverage;
-    private readonly Lazy<Seq<ComponentIdentity>> _unreferenced;
+    private FrozenSet<ComponentIdentity> Supplied { get; init; } = [];
 
-    public IBidirectionalGraph<ComponentIdentity, ComponentRelation> Components { get; }
+    public IBidirectionalGraph<ComponentIdentity, ComponentRelation> Components { get; } = components.ToArrayBidirectionalGraph();
 
-    public Seq<DanglingLink> Dangling { get; }
+    public Seq<DanglingLink> Dangling { get; } = dangling.Strict();
 
-    public HashMap<Guid, string> Sources { get; }
+    public HashMap<Guid, string> Sources { get; } = sources;
 
-    public Seq<DuplicateIndex> Duplicates { get; }
-
-    public ArchiveGraph(IBidirectionalGraph<ComponentIdentity, ComponentRelation> components, Seq<DanglingLink> dangling, HashMap<Guid, string> sources)
-        : this(
-            components.ToArrayBidirectionalGraph(),
-            components.Vertices.ToFrozenSet(),
-            components.Edges.ToFrozenSet(),
-            [],
-            dangling.Strict(),
-            sources,
-            []) { }
-
-    private ArchiveGraph(
-        ArrayBidirectionalGraph<ComponentIdentity, ComponentRelation> components,
-        FrozenSet<ComponentIdentity> vertices,
-        FrozenSet<ComponentRelation> edges,
-        FrozenSet<ComponentIdentity> system,
-        Seq<DanglingLink> dangling,
-        HashMap<Guid, string> sources,
-        Seq<DuplicateIndex> duplicates) {
-        Components = components;
-        _vertices = vertices;
-        _edges = edges;
-        _system = system;
-        Dangling = dangling;
-        Sources = sources;
-        Duplicates = duplicates;
-        _coverage = new(() => LanguageExt.HashMap.createRange(Components.Edges.CountBy(static edge => edge.Kind)));
-        _unreferenced = new(() => toSeq(Components.Vertices.Where(vertex => !_system.Contains(vertex) && s_targets.Contains(vertex.Type) && Components.IsInEdgesEmpty(vertex))).Strict());
-    }
+    public Seq<DuplicateIndex> Duplicates { get; private init; }
 
     // --- [MEASURES]
 
-    public Seq<ComponentIdentity> Unreferenced => _unreferenced.Value;
+    public Seq<ComponentIdentity> Unreferenced
+        => toSeq(Components.Vertices.Where(vertex => !Supplied.Contains(vertex) && s_targets.Contains(vertex.Type) && Components.IsInEdgesEmpty(vertex))).Strict();
 
-    public HashMap<RelationKind, int> Coverage => _coverage.Value;
+    public HashMap<RelationKind, int> Coverage => LanguageExt.HashMap.createRange(Components.Edges.CountBy(static edge => edge.Kind));
 
     public ArchiveDiff Since(ArchiveGraph earlier)
-        => new(Delta(_vertices, earlier._vertices), Delta(earlier._vertices, _vertices), Delta(_edges, earlier._edges), Delta(earlier._edges, _edges));
-
-    private static FrozenSet<T> Delta<T>(FrozenSet<T> source, FrozenSet<T> excluded) => source.Where(item => !excluded.Contains(item)).ToFrozenSet(source.Comparer);
+        => new(
+            Components.Vertices.Except(earlier.Components.Vertices).ToFrozenSet(), earlier.Components.Vertices.Except(Components.Vertices).ToFrozenSet(),
+            Components.Edges.Except(earlier.Components.Edges).ToFrozenSet(), earlier.Components.Edges.Except(Components.Edges).ToFrozenSet());
 
     // --- [READS]
 
@@ -136,7 +104,6 @@ public sealed record ArchiveGraph {
         Seq<(ComponentIdentity Identity, ModelComponent Row)> active = rows.Filter(static item => !item.Row.IsSystemComponent).Strict();
         FrozenSet<ComponentIdentity> vertices = rows.Select(static item => item.Identity).ToFrozenSet();
         FrozenSet<ComponentIdentity> activeIds = active.Select(static item => item.Identity).ToFrozenSet();
-        FrozenSet<ComponentIdentity> system = vertices.Where(id => !activeIds.Contains(id)).ToFrozenSet();
         Seq<((ModelComponentType Type, int Index) Key, Seq<(ComponentIdentity Identity, ModelComponent Row)> Rows)> grouped = toSeq(
             from item in rows
             where item.Row.Index >= 0 && s_targets.Contains(item.Identity.Type)
@@ -151,16 +118,17 @@ public sealed record ArchiveGraph {
         });
         Seq<(DanglingLink Link, Option<ComponentRelation> Edge)> links = active
             .Bind(item => Relations(item.Identity, item.Row, model.AllDimStyles.FindId).Map(link => (link, Resolve(item.Identity, link)))).Strict();
-        Seq<ComponentRelation> edges = links.Choose(static row => row.Edge).Strict();
         BidirectionalGraph<ComponentIdentity, ComponentRelation> graph = new(allowParallelEdges: true, vertices.Count);
         _ = graph.AddVertexRange(vertices);
-        _ = graph.AddEdgeRange(edges);
+        _ = graph.AddEdgeRange(links.Choose(static row => row.Edge));
         return new(
-            graph.ToArrayBidirectionalGraph(), vertices, edges.ToFrozenSet(), system,
-            links.Filter(static row => row.Edge.IsNone).Map(static row => row.Link).Strict(),
+            graph,
+            links.Filter(static row => row.Edge.IsNone).Map(static row => row.Link),
             toHashMap(active.Choose(static item => item.Row is InstanceDefinitionGeometry { IsLinkedType: true } definition
-                ? Conversions.Present(definition.SourceArchive).Map(path => (item.Identity.Id, path)) : None)),
-            duplicates.Strict());
+                ? Conversions.Present(definition.SourceArchive).Map(path => (item.Identity.Id, path)) : None))) {
+            Supplied = vertices.Where(id => !activeIds.Contains(id)).ToFrozenSet(),
+            Duplicates = duplicates.Strict(),
+        };
 
         Option<ComponentRelation> Resolve(ComponentIdentity origin, DanglingLink link)
             => from source in link.Kind == RelationKind.MemberOf ? Geometry(link.Source) : Some(origin)

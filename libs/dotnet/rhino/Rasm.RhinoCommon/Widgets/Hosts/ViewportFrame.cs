@@ -30,7 +30,7 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 
 internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPresence presence, HashMap<ThemeKey, Unicolour> palette,
     ScalarScope scope, Atom<Option<(Guid Viewport, Point2d Client)>> pointer, Func<Guid, WidgetPart, WidgetStyleState, bool> stated,
-    Option<SolvedTheme> theme, FontCollection fonts,
+    Option<SolvedTheme> theme, FontCatalog fonts,
     Func<Paintings.Asset, DisplayPipeline, Rectangle, Unit> present, object request) {
     private readonly record struct Placement(WidgetPart Part, WidgetAppearance Appearance, Option<WidgetAppearance> Focused, double Reveal, Transform Model) {
         internal Option<Seq<(Primitive.Label Label, LabelPlace Place, PlacedReadout Placed)>> Spaced { get; init; }

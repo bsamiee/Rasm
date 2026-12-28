@@ -152,7 +152,8 @@ public sealed class EffectCatalog {
         Registered("grading-primary", EffectStage.SceneLight, EffectFamily.Grading,
             ["lift gamma gain", "offset", "printer points", "opencolorio", "primaries"], static (GradingPrimary state) => state.Saturation) with { Preset = "Lift, Gamma and Gain" },
         Registered("tone-zones", EffectStage.SceneLight, EffectFamily.Grading,
-            ["highlights", "shadows", "blacks", "whites"], static (ToneZones state) => state.SContrast),
+            ["highlights", "shadows", "blacks", "whites"], static (ToneZones state) => state.Contrast),
+        Registered("night-sight", EffectStage.SceneLight, EffectFamily.Grading, ["night vision", "moonlight", "scotopic", "purkinje"], static (NightSight state) => state.Share),
         Registered("point-curve-grade", EffectStage.SceneLight, EffectFamily.Grading,
             ["rgb curve", "s-curve", "tone curve"], static (ColorCurves state) => state.PreserveHue) with {
             Preset = "Curves",
@@ -323,7 +324,7 @@ public sealed class EffectCatalog {
     private static Property<Effect> Dusted<T>(Expression<Func<CoverageSource.Dust, T>> setting) where T : notnull
         => Effect.Setting(Property.Of(setting).Under<Healing>(
             static healing => healing.Holes.Layers.Choose(static layer => layer.Source is CoverageSource.Dust dust ? Some(dust) : None).Head,
-            static (healing, dust) => healing with { Holes = healing.Holes.Edited(static layer => layer.Source is CoverageSource.Dust, layer => layer.Map(held => held with { Source = dust })) }));
+            static (healing, dust) => healing with { Holes = healing.Holes.Edited(dust, layer => layer.Map(held => held with { Source = dust })) }));
 
     private static Property<Effect> Graded<T>(Expression<Func<GradingPrimary.Linear, T>> setting) where T : notnull
         => Effect.Setting(Property.Of(setting).Under<GradingPrimary>(static grade => grade is GradingPrimary.Linear light ? Some(light) : None, static (_, light) => light));

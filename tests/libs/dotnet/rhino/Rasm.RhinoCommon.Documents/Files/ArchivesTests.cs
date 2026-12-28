@@ -50,6 +50,6 @@ public sealed class ArchivesTests(Fixtures fixtures) {
         byte[] framed = [.. prefix, .. second.ToByteArray(), 0xff];
 
         Assert.Equal(marker, await RhinoHost.RunAsync(Archives.Use((ReadOnlyMemory<byte>)framed.AsMemory(prefix.Length..^1),
-            static archive => IO.lift(() => Assert.Single(archive.Model.Objects).Id))));
+            static archive => IO.lift(() => Assert.Single(archive.Objects).Id))));
     }
 }

@@ -18,7 +18,7 @@ public sealed class BrepEditTests {
     public async Task ThreeSelectedFacesCannotFallBackToMergingTheEntireBrep() {
         using Brep box = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep();
         Assert.NotNull(box);
-        BrepEdit.MergeFaces merge = new() { Faces = [0, 1, 2] };
+        GeometryEdit.MergeFaces merge = new() { Parts = Seq(0, 1, 2).Map(static face => new ComponentIndex(ComponentIndexType.BrepFace, face)) };
         _ = await Expect.FailReasonAsync(merge.Run(ModelGrid.Model, box), RhinoReason.Mismatched);
     }
 
@@ -27,7 +27,7 @@ public sealed class BrepEditTests {
         using Brep box = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep();
         Assert.NotNull(box);
         int outer = box.Loops.Last(static loop => loop.LoopType is BrepLoopType.Outer).LoopIndex;
-        Fault<RhinoReason> fault = (await new BrepEdit.RemoveHoles { Loops = Some(Seq(outer)) }.Stepped(ModelGrid.Model).Run(box).RequireFailureAsync())
+        Fault<RhinoReason> fault = (await new GeometryEdit.FillHoles { Parts = [new(ComponentIndexType.BrepLoop, outer)] }.Stepped(ModelGrid.Model).Run(box).RequireFailureAsync())
             .Single<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.Mismatched), Some(0)), (fault.Reason, fault.Index));
         Assert.Equal((outer, BrepLoopType.Outer), Assert.IsType<(int, BrepLoopType)>(fault.Subject));
@@ -41,7 +41,7 @@ public sealed class BrepEditTests {
         using PolylineCurve retained = new(new Rectangle3d(Plane.WorldXY, new Interval(5, 6), new Interval(2, 4)).ToPolyline());
         using Brep source = Assert.Single(Brep.CreatePlanarBreps([outer, inner, retained], ModelGrid.Model.Absolute));
         int hole = Assert.Single(source.Loops, static loop => loop.LoopType is BrepLoopType.Inner && loop.Trims[0].StartVertex.Location.X < 5d).LoopIndex;
-        using Brep filled = await RhinoHost.RunAsync(new BrepEdit.RemoveHoles { Loops = Some(Seq(hole)) }.Run(ModelGrid.Model, source));
+        using Brep filled = await RhinoHost.RunAsync(new GeometryEdit.FillHoles { Parts = [new(ComponentIndexType.BrepLoop, hole)] }.Run<Brep>(ModelGrid.Model, source));
         Assert.Equal(46d, filled.GetArea(), ModelGrid.Model.Absolute);
         BrepLoop remaining = Assert.Single(filled.Loops, static loop => loop.LoopType is BrepLoopType.Inner);
         using Curve? outline = remaining.To3dCurve();
@@ -86,7 +86,7 @@ public sealed class BrepEditTests {
                 toSeq(Enumerable.Repeat(absent, 1).Select(static edge => {
                     Assert.True(RhinoApp.IsOnMainThread);
                     return edge;
-                })), BrepReplaceEdgeMethod.Curve) { Path = Some(guide) }.Run(ModelGrid.Model, piece))
+                })), BrepReplaceEdgeMethod.Curve) { Path = Some(guide) }.Run<Brep>(ModelGrid.Model, piece))
             from outcome in IO.liftVAsync(scope => new ValueTask<Fin<Brep>>(worker.WaitAsync(scope.Token)))
             select outcome));
         _ = Expect.FailedReason(result, RhinoReason.OutOfRange);
@@ -103,13 +103,13 @@ public sealed class BrepEditTests {
         Assert.NotNull(source);
         BrepFace face = Assert.Single(source.Faces);
         using LineCurve path = new(Point3d.Origin, new Point3d(0, 0, rise));
-        BrepEdit.Extrude extrusion = new(path);
+        GeometryEdit.Extrude extrusion = new(path);
         await Assert.AllAsync([
             extrusion,
-            extrusion with { Faces = [face.FaceIndex] },
-            extrusion with { Loop = Some(face.OuterLoop.LoopIndex) },
+            extrusion with { Parts = [face.ComponentIndex()] },
+            extrusion with { Parts = [face.OuterLoop.ComponentIndex()] },
         ], async asked => {
-            using Brep solid = await RhinoHost.RunAsync(asked.Run(ModelGrid.Model, source));
+            using Brep solid = await RhinoHost.RunAsync(asked.Run<Brep>(ModelGrid.Model, source));
             Assert.Equal(BrepSolidOrientation.Outward, solid.SolidOrientation);
             Assert.Equal(12d * Math.Abs(rise), solid.GetVolume(), solid.GetArea() * ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(new Point3d(2, 1.5, rise / 2d), solid.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
@@ -122,7 +122,7 @@ public sealed class BrepEditTests {
         Assert.NotNull(box);
         using LineCurve path = new(Point3d.Origin, new Point3d(0, 0, 5));
         BrepFace top = box.Faces.Single(static face => face.GetBoundingBox(accurate: true).Min.Z is 2d);
-        using Brep body = await RhinoHost.RunAsync(new BrepEdit.Extrude(path) { Faces = [top.FaceIndex] }.Run(ModelGrid.Model, box));
+        using Brep body = await RhinoHost.RunAsync(new GeometryEdit.Extrude(path) { Parts = [top.ComponentIndex()] }.Run<Brep>(ModelGrid.Model, box));
         Assert.True(body.IsSolid);
         Assert.Equal(60d, body.GetVolume(), body.GetArea() * ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new Point3d(2, 1.5, 4.5), body.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
@@ -135,8 +135,8 @@ public sealed class BrepEditTests {
         using LineCurve path = new(Point3d.Origin, new Point3d(0, 0, 5));
         BrepFace top = box.Faces.Single(static face => face.GetBoundingBox(accurate: true).Min.Z is 2d);
         BrepFace bottom = box.Faces.Single(static face => face.GetBoundingBox(accurate: true).Max.Z is 0d);
-        BrepEdit.Extrude extrusion = new(path) { Faces = [top.FaceIndex], Loop = Some(bottom.OuterLoop.LoopIndex) };
+        GeometryEdit.Extrude extrusion = new(path) { Parts = [top.ComponentIndex(), bottom.OuterLoop.ComponentIndex()] };
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(extrusion.Run(ModelGrid.Model, box), RhinoReason.Unsupported);
-        Assert.Equal((extrusion.Faces, extrusion.Loop), Assert.IsType<(Seq<int>, Option<int>)>(fault.Subject));
+        Assert.Equal(extrusion.Parts, Assert.IsType<Seq<ComponentIndex>>(fault.Subject));
     }
 }

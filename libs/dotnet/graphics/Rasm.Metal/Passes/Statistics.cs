@@ -130,8 +130,8 @@ internal static class Statistics {
 
     // --- [ANSWERS]
 
-    private static unsafe Fin<PlannedOperation> Stated(Sample sample, Measurement measurement, PixelExtent size)
-        => measurement switch {
+    private static unsafe Fin<PlannedOperation> Stated(Sample sample, Measurement measurement, PixelExtent size) {
+        return measurement switch {
             Measurement.Statistics statistics => Described(sample, statistics),
             Measurement.Luminance { Statistic: var statistic } => Summarized(sample, (statistic.PerChannel ? sample.Colors : sample.Levels(PixelMeasure.Light)) with { stops = statistic.Logarithmic.Flag }, statistic),
             Measurement.Percentiles percentiles => Ranked(sample, sample.Levels(percentiles.Of), percentiles.Shares.Map(static share => (float)share).Strict()),
@@ -152,7 +152,7 @@ internal static class Statistics {
             Measurement.Difference or Measurement.Histogram or Measurement.Lighting or Measurement.Noise => Fault.Of(ImagingReason.Unsupported, measurement.GetType()),
         };
 
-    Imaging_measured Beyond(float low, float high) => sample.Read(imaging_reading.clipping) with { limits = new Vector2(low, high) };
+        Imaging_measured Beyond(float low, float high) => sample.Read(imaging_reading.clipping) with { limits = new Vector2(low, high) };
     }
 
     private static PlannedOperation Ranked(Sample sample, Imaging_measured pixels, Seq<float> shares)

@@ -124,6 +124,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     [Description("Width of the whole picture on paper, which halftones, ink and film marks measure against")]
     public Option<UnitsNet.Length> PrintWidth => _printWidth.Value;
     private StackRun Grading => _run with { PrintWidth = PrintWidth };
+    private StackRun Shown(EffectChain stack) => Grading with { Stack = stack, Live = true };
     public Source<Unit> Changed => _changes.Source;
     public Seq<RenderChannel> Channels => Source.Channels;
 
@@ -263,7 +264,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         Func<EffectGraph, Fin<(Picture Output, Reading<T> Reading)>> choose, EffectChain stack, PixelExtent size,
         MTLPixelFormat format = MTLPixelFormat.RGBA16Float, Option<Rectangle> crop = default, EffectNeeds? needs = null)
         => Stable(frame => from extent in IO.pure(crop.IsSome ? Extent : size)
-                           from graph in Graph(frame, Grading with { Stack = stack }, extent, needs)
+                           from graph in Graph(frame, Shown(stack), extent, needs)
                            from chosen in IO.lift(choose(graph))
                            from ran in Targeted(frame, chosen.Output, extent, size, chosen.Reading, format, crop)
                            select ran);
@@ -382,7 +383,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     private IO<(Picture Pass, ColorEncoding Encoding)> Pictured(Exposure frame, FramePicture picture, PixelExtent size)
         => picture switch {
-            EffectChain stack => Graph(frame, Grading with { Stack = stack }, size).Map(static graph => (graph.Root, graph.Context.Encoding)),
+            EffectChain stack => Graph(frame, Shown(stack), size).Map(static graph => (graph.Root, graph.Context.Encoding)),
             GradedFrame prior => IO.lift(() => prior.Source).Map(source => (StackRun.Scaled(Picture.Of(source.Light), prior.Extent, size, Resampling.Lanczos), ColorEncoding.Linear(source.Working))),
             RenderChannel channel => IO.lift(Plane(frame, channel)).Map(source => (StackRun.Scaled(source.Pass, Extent, size, source.Sampling),
                 channel == RenderChannel.Rgba || channel == RenderGuide.Albedo.Channel ? ColorEncoding.Linear(Working) : ColorEncoding.Srgb)),

@@ -25,8 +25,6 @@ public sealed partial class SurfaceDirection {
     public partial bool IncreaseDegree(NurbsSurface surface, int degree);
 }
 
-public readonly union SurfaceAddress(Point2d, Point3d, (Point3d To, double Within));
-
 public sealed record SurfaceEvaluation(Point2d Parameter, Point3d Point, Vector3d Normal, Seq<Vector3d> Derivatives) {
     public Option<Vector3d> Partial(int du, int dv)
         => (du, dv, (long)du + dv) switch {
@@ -82,12 +80,13 @@ public static class SurfaceReading {
                     RhinoReason.OutOfRange, (axis, at), index);
         }
 
-        public Fin<Point2d> Parameter(SurfaceAddress at, Option<int> index = default, bool coveringSpace = false)
+        public Fin<Point2d> Parameter(GeometryAddress at, Option<int> index = default, bool coveringSpace = false)
             => at switch {
                 Point2d parameter => surface.Within(parameter, index, coveringSpace),
                 Point3d to => surface.Foot(to, double.PositiveInfinity, index),
                 ValueTuple<Point3d, double>(var to, var within) => surface.Foot(to, within, index),
-                null => Fault.Of(RhinoReason.Missing, nameof(SurfaceAddress), index),
+                null => Fault.Of(RhinoReason.Missing, nameof(GeometryAddress), index),
+                _ => Fault.Of(RhinoReason.Mismatched, (at, surface.ObjectType), index),
             };
 
         private Fin<Point2d> Foot(Point3d to, double within, Option<int> index)
@@ -95,7 +94,7 @@ public static class SurfaceReading {
                 .Bind(_ => Fault.Unless(surface.PointAt(u, v).DistanceTo(to) <= within, RhinoReason.OutOfRange, (to, within), index))
                 .Map(_ => new Point2d(u, v));
 
-        public Fin<SurfaceEvaluation> At(SurfaceAddress at, int order = 2)
+        public Fin<SurfaceEvaluation> At(GeometryAddress at, int order = 2)
             => from held in surface.Parameter(at)
                from valid in Fault.Unless(order >= 0 && (order + 1L) * (order + 2L) / 2 <= System.Array.MaxLength / 3, RhinoReason.OutOfRange, order)
                from evaluated in Fault.Unless(surface.Evaluate(held.X, held.Y, order, out Point3d point, out Vector3d[] partials), RhinoReason.Declined, held)

@@ -10,7 +10,7 @@ public sealed class TextLayoutTests {
 
     [Fact]
     public void AJustifiedLineWithoutSpacesFillsItsWidthAndTheLastLineKeepsItsOwn() {
-        using FontCollection fonts = new();
+        using FontCatalog fonts = new();
 
         TextLayout layout = fonts.Layout(["古い窯で焼かれた煉瓦は赤や茶に染まり一つ一つが自分の顔を持っているので同じものは二つとない"], s_face, CultureInfo.GetCultureInfo("ja-JP"),
             new ParagraphStyle { Alignment = TextAlignment.Justified }, width: 180f);
@@ -22,7 +22,7 @@ public sealed class TextLayoutTests {
 
     [Fact]
     public void ATabAfterAWrapIsMeasuredFromTheStartOfItsLine() {
-        using FontCollection fonts = new();
+        using FontCatalog fonts = new();
         TextStyle face = s_face with { Tab = 8 };
         TextLayout alone = fonts.Layout(["b\tc"], face, CultureInfo.InvariantCulture);
         float width = fonts.Layout(["aaaa aaaa aaaa"], face, CultureInfo.InvariantCulture).Size.Width + 1f;

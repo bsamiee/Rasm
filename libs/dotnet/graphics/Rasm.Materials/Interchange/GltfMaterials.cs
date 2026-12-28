@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -22,17 +23,20 @@ namespace Rasm.Materials.Interchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("glTF for web pages, viewers and engines, one file as .glb or with its pictures beside it as .gltf")]
 public sealed record GltfMaterials : MaterialFormat {
-    private const string Binary = ".glb";
     private const string Separate = ".gltf";
 
     public Option<MaterialShape> Shape { get; init; }
+
+    [Description("Most the whole delivery takes. Its pictures are then coded with loss and made smaller until it fits, and one that cannot fails")]
+    public Option<UnitsNet.Information> Limit { get; init; }
 
     static GltfMaterials() => ExtensionsFactory.RegisterExtension<Material, Retroreflection>(Retroreflection.Schema, static _ => new Retroreflection());
 
     public override string Name => FidelityTable.Gltf.Reader;
 
-    public override Seq<string> Extensions => [Binary, Separate];
+    public override Seq<string> Extensions => [".glb", Separate];
 
     public override Seq<MaterialProperty> Properties => FidelityTable.Gltf.Stated;
 
@@ -40,8 +44,8 @@ public sealed record GltfMaterials : MaterialFormat {
 
     public override IO<Seq<(string Name, BlobSource Source)>> Files(MaterialMaps maps, string file)
         => from asset in IO.lift(GltfAsset.Of(maps, Path.GetFileNameWithoutExtension(file), Shape))
-           from files in file.EndsWith(Separate, StringComparison.OrdinalIgnoreCase) ? asset.Files(file) : IO.pure(Seq((file, (BlobSource)new BlobSource.Writer(asset.Write))))
-           select files;
+           from files in asset.Fitted(file, file.EndsWith(Separate, StringComparison.OrdinalIgnoreCase), Limit, [(1, None), (1, 95), (1, 85), (2, 90), (4, 90), (8, 90)])
+           select files.Map(static held => (held.Name, (BlobSource)new BlobSource.Bytes(held.Data))).Strict();
 
     public override IO<Seq<MaterialImport>> Read(string path)
         => from model in IO.lift(() => ModelRoot.Load(Path.GetFullPath(path), new ReadSettings { Validation = ValidationMode.TryFix }))
@@ -61,12 +65,10 @@ internal sealed class GltfAsset {
     internal const string SpecularGlossinessChannel = "SpecularGlossiness";
     private const string SpecularSuffix = "specular";
 
-    private static readonly SurfacePicture s_color = new("basecolor", [.. SurfacePicture.Substrate, MaterialProperty.GeometryOpacity], static point => new Vector4(point.Color, point.opacity)) { Color = true };
+    private static readonly SurfacePicture s_color = new("basecolor", [.. SurfacePicture.Substrate, MaterialProperty.GeometryOpacity], static point => new Vector4(Vector3.Lerp(point.body, point.metal, point.metalness), point.opacity)) { Color = true };
     private static readonly SurfacePicture s_surface = new("orm", [MaterialProperty.Visibility, MaterialProperty.Conductor, .. SurfacePicture.Highlight],
         static point => new Vector4(point.visibility, surface_roughness_narrow(point.roughness, point.stretch.Length()), point.metalness, 1f));
-    private static readonly SurfacePicture s_light = new("emissive", [MaterialProperty.Emission, MaterialProperty.Coat], static point => new Vector4(point.emission, 1f)) { Color = true, Colors = LaneFit.Peak };
-    private static readonly SurfacePicture s_coat = new("clearcoat", [.. SurfacePicture.Coated, MaterialProperty.CoatRoughness, MaterialProperty.CoatSlopeVariance],
-        static point => new Vector4(surface_coat_cover(point.coat, point.coat_index, SurfaceModel.GltfCoatIndex), point.coat_roughness, 0f, 1f));
+    private static readonly SurfacePicture s_coat = SurfacePicture.Coat(SurfaceModel.GltfCoatIndex);
     private static readonly SurfacePicture s_coatNormal = new("clearcoat_normal", [MaterialProperty.CoatSlope], static point => SurfacePicture.Facing(point.coat_slope)) { Whole = true };
     private static readonly SurfacePicture s_clear = new("transmission", [MaterialProperty.Transmission, MaterialProperty.Thickness, MaterialProperty.TransmissionDepth],
         static point => new Vector4(point.transmission, point.thickness, 0f, 1f)) { Second = LaneFit.Peak };
@@ -96,7 +98,7 @@ internal sealed class GltfAsset {
         new("iridescence", "Iridescence", s_film.Suffix, 0) { Factor = "IridescenceFactor" }, new("iridescence_thickness", "IridescenceThickness", s_film.Suffix, 1),
         new("diffuse_transmission_color", "DiffuseTransmissionColor", s_through.Suffix, 0, 1, 2) { Color = true },
         new("diffuse_transmission", "DiffuseTransmissionFactor", s_through.Suffix, 3) { Factor = "DiffuseTransmissionFactor" },
-        new("emissive", "Emissive", s_light.Suffix, 0, 1, 2) { Color = true }, new("anisotropy", "Anisotropy", s_grain.Suffix, 0, 1, 2),
+        new("emissive", "Emissive", SurfacePicture.Light.Suffix, 0, 1, 2) { Color = true }, new("anisotropy", "Anisotropy", s_grain.Suffix, 0, 1, 2),
     ];
 
     private readonly string _name;
@@ -118,7 +120,7 @@ internal sealed class GltfAsset {
     private static Seq<SurfacePicture> Pictures(MaterialMaps maps) {
         return [
             s_color, s_surface, SurfacePicture.Normal, s_specular(surface_index_reflect(maps.Range(MaterialProperty.SpecularIor).Most.X)),
-            .. Held(MaterialProperty.Emission, 3, s_light), .. Held(MaterialProperty.Coat, 3, s_coat, s_coatNormal), .. Held(MaterialProperty.Transmission, 3, s_clear),
+            .. Held(MaterialProperty.Emission, 3, SurfacePicture.Light), .. Held(MaterialProperty.Coat, 3, s_coat, s_coatNormal), .. Held(MaterialProperty.Transmission, 3, s_clear),
             .. Held(MaterialProperty.Fuzz, 3, s_sheen), .. Held(MaterialProperty.ThinFilmWeight, 0, s_film), .. Held(MaterialProperty.Retroreflection, 0, s_returned),
             .. maps.Reaches(MaterialProperty.GeometryThinWalled) ? Held(MaterialProperty.Subsurface, 3, s_through) : [],
             .. maps.Matters(MaterialProperty.Anisotropy) || maps.Matters(MaterialProperty.HazeAnisotropy) || maps.Matters(MaterialProperty.SlopeCovariance) ? Seq(s_grain) : [],
@@ -129,72 +131,63 @@ internal sealed class GltfAsset {
 
     // --- [WRITING]
 
-    internal IO<Unit> Write(Stream stream)
-        => from images in Encoded
-           from written in IO.lift(() => Model(images, static picture => picture.Picture.Suffix).WriteGLB(stream))
-           select unit;
+    internal IO<Seq<(string Name, ReadOnlyMemory<byte> Data)>> Fitted(string file, bool apart, Option<UnitsNet.Information> limit, Seq<(int Divisor, Option<int> Quality)> codings)
+        => from coding in IO.lift(codings.Head.ToFin(Fault.Of(ImagingReason.Oversize, limit)))
+           from images in toSeq(_pictures.Values).Filter(static picture => picture.IsMap).MapM(picture =>
+               PackedPicture.Held(stream => picture.Packed.Write(stream, coding.Divisor, coding.Quality)).Map(bytes => (picture.Picture.Suffix, Content: new MemoryImage(bytes))))
+           from files in IO.lift(() => apart ? Apart(file, Model(images)) : Seq((file, (ReadOnlyMemory<byte>)Model(images).WriteGLB())))
+           from fitted in limit.ForAll(most => UnitsNet.Information.FromBytes(files.Sum(static held => held.Data.Length)) <= most) ? IO.pure(files) : Fitted(file, apart, limit, codings.Tail)
+           select fitted;
 
-    internal IO<Seq<(string Name, BlobSource Source)>> Files(string file)
-        => from images in Encoded
-           from files in IO.lift(() => {
-               Dictionary<string, ArraySegment<byte>> held = new(StringComparer.Ordinal);
-               WriteContext.CreateFromDictionary(held).WithTextSettings().WriteTextSchema2(Uri.EscapeDataString(file), Model(images, picture => Uri.EscapeDataString(picture.FileName(_name))));
-               return toSeq(held).Map(static row => (Uri.UnescapeDataString(row.Key), (BlobSource)new BlobSource.Bytes(row.Value))).Strict();
-           })
-           select files;
+    private static Seq<(string Name, ReadOnlyMemory<byte> Data)> Apart(string file, ModelRoot model) {
+        Dictionary<string, ArraySegment<byte>> held = new(StringComparer.Ordinal);
+        WriteContext.CreateFromDictionary(held).WithTextSettings().WriteTextSchema2(Uri.EscapeDataString(file), model);
+        return toSeq(held).Map(static row => (Uri.UnescapeDataString(row.Key), (ReadOnlyMemory<byte>)row.Value)).Strict();
+    }
 
-    private IO<Seq<(string Suffix, MemoryImage Content)>> Encoded
-        => toSeq(_pictures.Values).Filter(static picture => picture.IsMap)
-            .MapM(static picture => picture.Bytes.Map(bytes => (picture.Picture.Suffix, new MemoryImage(bytes))));
-
-    private ModelRoot Model(Seq<(string Suffix, MemoryImage Content)> images, Func<MeasuredPicture, string> name) {
+    private ModelRoot Model(Seq<(string Suffix, MemoryImage Content)> images) {
         ModelRoot root = ModelRoot.CreateModel();
         Material material = root.CreateMaterial(_name);
         FrozenDictionary<string, Texture> textures = images.ToFrozenDictionary(static row => row.Suffix, row => {
             SharpGLTF.Schema2.Image image = root.UseImage(row.Content);
             image.Name = row.Suffix;
-            image.AlternateWriteFileName = name(_pictures[row.Suffix]);
+            image.AlternateWriteFileName = Path.ChangeExtension(Uri.EscapeDataString(PackedPicture.FileName(_name, row.Suffix)), ".*");
             return root.UseTexture(image, root.UseTextureSampler(Wrap(_maps.Placement.Edges.Across), Wrap(_maps.Placement.Edges.Down), TextureMipMapFilter.DEFAULT, TextureInterpolationFilter.DEFAULT));
         }, StringComparer.Ordinal);
-        bool solid = _maps.Range(MaterialProperty.GeometryThinWalled).Least.X < 1f;
-        material.InitializePBRMetallicRoughness([.. Extensions(solid)]);
+        material.InitializePBRMetallicRoughness([.. Extensions]);
         material.Extras = JsonNode.Parse(FidelityTable.Gltf.Statement(_maps, finish: true));
         material.Alpha = _maps.Range(MaterialProperty.GeometryOpacity).Least.X is 1f ? AlphaMode.OPAQUE
             : _maps.Any(MaterialProperty.GeometryOpacity, [], static (_, opacity) => opacity.X is > 0f and < 1f) ? AlphaMode.BLEND : AlphaMode.MASK;
-        material.DoubleSided = !solid;
+        material.DoubleSided = !IsSolid;
         material.IndexOfRefraction = _maps.Range(MaterialProperty.SpecularIor).Most.X;
-        foreach ((Slot slot, SharpGLTF.Schema2.MaterialChannel channel, MeasuredPicture picture) in Slots.Choose(slot =>
-            from channel in Optional(material.FindChannel(slot.Channel))
-            from picture in Optional(_pictures.GetValueOrDefault(slot.Picture))
-            select (slot, channel, picture))) {
-            if (slot.Lanes.Exists(picture.Range.Varies))
-                channel.SetTexture(0, textures[slot.Picture]);
-            if (slot is { Color: true, Port: not "emissive" })
-                channel.Color = Factors(picture);
-            _ = slot.Factor.Iter(factor => channel.SetFactor(factor, Factor(picture, slot.Lanes[0])));
-        }
-
-        Light(material);
-        Film(material);
-        Grain(material);
-        Volume(material, solid);
-        Returned(material, textures);
+        _ = Slots.Iter(slot => {
+            if (material.FindChannel(slot.Channel) is { } channel && Found(slot.Picture).Exists(picture => slot.Lanes.Exists(picture.Range.Varies))) channel.SetTexture(0, textures[slot.Picture]);
+        });
+        _ = Colors.Iter(row => {
+            if (material.FindChannel(row.Channel) is { } channel) channel.Color = row.Color;
+        });
+        _ = Factors.Iter(row => material.FindChannel(row.Channel)?.SetFactor(row.Factor, row.Value));
+        material.Dispersion = IsDeep ? AbbeOfUnitDispersion * Mean(MaterialProperty.Dispersion).X : 0f;
+        _ = Found(s_returned.Suffix).Iter(picture => {
+            Retroreflection extension = material.UseExtension<Retroreflection>();
+            extension.Factor = Factor(picture, 0);
+            extension.Texture = textures.TryGetValue(s_returned.Suffix, out Texture? texture) ? new Retroreflection.Map(texture) : null;
+        });
         _ = _mesh.Iter(mesh => Placed(root, material, mesh));
+        root.MergeBuffers();
         return root;
     }
 
-    private Seq<string> Extensions(bool solid)
+    private bool IsSolid => _maps.Range(MaterialProperty.GeometryThinWalled).Least.X < 1f;
+
+    private bool IsDeep => IsSolid && Found(s_clear.Suffix).IsSome;
+
+    private Seq<string> Extensions
         => Seq<(string Name, string Picture, bool Used)>(
-            ("ClearCoat", s_coat.Suffix, true), ("Transmission", s_clear.Suffix, true), ("Volume", s_clear.Suffix, solid), ("Sheen", s_sheen.Suffix, true), ("Iridescence", s_film.Suffix, true),
+            ("ClearCoat", s_coat.Suffix, true), ("Transmission", s_clear.Suffix, true), ("Volume", s_clear.Suffix, IsSolid), ("Sheen", s_sheen.Suffix, true), ("Iridescence", s_film.Suffix, true),
             ("Anisotropy", s_grain.Suffix, true), ("DiffuseTransmission", s_through.Suffix, true),
             ("Specular", SpecularSuffix, _pictures[SpecularSuffix].ColorVaries || _pictures[SpecularSuffix].Color != Vector3.One))
             .Filter(row => row.Used && _pictures.ContainsKey(row.Picture)).Map(static row => row.Name);
-
-    private static float Factor(MeasuredPicture picture, int lane) => picture.Range.Varies(lane) ? picture.Scale[lane] : picture.Value[lane];
-
-    private static Vector4 Factors(MeasuredPicture picture)
-        => Vector4.Clamp(new Vector4(picture.ColorVaries ? picture.Scale.AsVector3() : picture.Color, Factor(picture, 3)), Vector4.Zero,
-            picture.Picture.Colors is LaneFit.Peak ? new Vector4(float.MaxValue) : Vector4.One);
 
     private static TextureWrapMode Wrap(WrapMode mode)
         => mode switch {
@@ -203,51 +196,34 @@ internal sealed class GltfAsset {
             WrapMode.Mirror => TextureWrapMode.MIRRORED_REPEAT,
         };
 
-    private void Light(Material material) {
-        if (!_pictures.TryGetValue(s_light.Suffix, out MeasuredPicture? picture) || material.FindChannel("Emissive") is not { } channel)
-            return;
-        float strongest = SurfaceModel.Largest(picture.Color);
-        channel.Color = new Vector4(picture.ColorVaries ? Vector3.One : picture.Color / strongest, 1f);
-        channel.SetFactor("EmissiveStrength", strongest);
-    }
+    // --- [CONSTANTS]
 
-    private void Film(Material material) {
-        if (!_pictures.TryGetValue(s_film.Suffix, out MeasuredPicture? picture) || material.FindChannel("IridescenceThickness") is not { } channel)
-            return;
-        channel.SetFactor("Maximum", picture.Range.Most.Y);
-        channel.SetFactor("Minimum", picture.Range.Least.Y);
-        material.FindChannel("Iridescence")?.SetFactor("IndexOfRefraction", Mean(MaterialProperty.ThinFilmIor).X);
-    }
-
-    private void Grain(Material material) {
-        if (!_pictures.TryGetValue(s_grain.Suffix, out MeasuredPicture? picture) || material.FindChannel("Anisotropy") is not { } channel)
-            return;
-        Vector2 direction = (new Vector2(picture.Value.X, picture.Value.Y) * 2f) - Vector2.One;
-        channel.SetFactor("AnisotropyStrength", picture.IsMap ? 1f : picture.Value.Z);
-        channel.SetFactor("AnisotropyRotation", picture.IsMap ? 0f : float.Atan2(direction.Y, direction.X));
-    }
-
-    private void Volume(Material material, bool solid) {
-        if (!solid || material.FindChannel("VolumeAttenuation") is not { } channel)
-            return;
-        float depth = Mean(MaterialProperty.TransmissionDepth).X;
-        if (depth > 0f) {
-            channel.Color = Mean(MaterialProperty.Transmission);
-            channel.SetFactor("AttenuationDistance", depth);
-        }
-
-        material.Dispersion = AbbeOfUnitDispersion * Mean(MaterialProperty.Dispersion).X;
-    }
-
-    private void Returned(Material material, FrozenDictionary<string, Texture> textures) {
-        if (!_pictures.TryGetValue(s_returned.Suffix, out MeasuredPicture? picture))
-            return;
-        Retroreflection extension = material.UseExtension<Retroreflection>();
-        extension.Factor = Factor(picture, 0);
-        extension.Texture = textures.TryGetValue(s_returned.Suffix, out Texture? texture) ? new Retroreflection.Map(texture) : null;
-    }
+    private Option<MeasuredPicture> Found(string suffix) => Optional(_pictures.GetValueOrDefault(suffix));
 
     private Vector4 Mean(MaterialProperty property) => _maps.Plane(property).Map(static plane => plane.Mean).IfNone(() => _maps.Values.Texel.Values(property));
+
+    private static float Factor(MeasuredPicture picture, int lane) => picture.Range.Varies(lane) ? picture.Scale[lane] : picture.Value[lane];
+
+    private Option<float> Depth => Some(Mean(MaterialProperty.TransmissionDepth).X).Filter(depth => IsDeep && depth > 0f);
+
+    private Seq<(string Channel, Vector4 Color)> Colors => [
+        .. Slots.Filter(static slot => slot is { Color: true, Port: not "emissive" }).Choose(slot => Found(slot.Picture).Map(picture => (slot.Channel,
+            Vector4.Clamp(new Vector4(picture.ColorVaries ? picture.Scale.AsVector3() : picture.Color, Factor(picture, 3)), Vector4.Zero, picture.Picture.Colors is LaneFit.Peak ? new Vector4(float.MaxValue) : Vector4.One)))),
+        .. Found(SurfacePicture.Light.Suffix).Map(static picture => ("Emissive", new Vector4(picture.ColorVaries ? Vector3.One : picture.Color / SurfaceModel.Largest(picture.Color), 1f))).ToSeq(),
+        .. Depth.Map(_ => ("VolumeAttenuation", Mean(MaterialProperty.Transmission))).ToSeq(),
+    ];
+
+    private Seq<(string Channel, string Factor, float Value)> Factors => [
+        .. Slots.Choose(slot => (Found(slot.Picture), slot.Factor).Apply((picture, factor) => (slot.Channel, factor, Factor(picture, slot.Lanes[0]))).As()),
+        .. Found(SurfacePicture.Light.Suffix).Map(static picture => ("Emissive", "EmissiveStrength", SurfaceModel.Largest(picture.Color))).ToSeq(),
+        .. Found(s_film.Suffix).ToSeq().Bind(picture => Seq(("IridescenceThickness", "Maximum", picture.Range.Most.Y), ("IridescenceThickness", "Minimum", picture.Range.Least.Y),
+            ("Iridescence", "IndexOfRefraction", Mean(MaterialProperty.ThinFilmIor).X))),
+        .. Found(s_grain.Suffix).ToSeq().Bind(static picture => Seq(("Anisotropy", "AnisotropyStrength", picture.IsMap ? 1f : picture.Value.Z),
+            ("Anisotropy", "AnisotropyRotation", picture.IsMap ? 0f : float.Atan2((picture.Value.Y * 2f) - 1f, (picture.Value.X * 2f) - 1f)))),
+        .. Depth.Map(static depth => ("VolumeAttenuation", "AttenuationDistance", depth)).ToSeq(),
+    ];
+
+    // --- [GEOMETRY]
 
     private void Placed(ModelRoot root, Material material, MeshBody mesh) {
         MeshPrimitive primitive = root.CreateMesh(_name).CreatePrimitive();
@@ -256,19 +232,17 @@ internal sealed class GltfAsset {
         Seq<(string Semantic, byte[] Data, AttributeFormat Format)> attributes = [
             ("POSITION", Bytes(mesh.Positions), AttributeFormat.Float3), ("NORMAL", Bytes(mesh.Normals.Values), AttributeFormat.Float3),
             ("TEXCOORD_0", Bytes<Vector2>(MemoryMarshal.ToEnumerable(mesh.Coordinates.Values).Select(static at => at with { Y = 1f - at.Y }).ToArray()), AttributeFormat.Float2),
-            .. Seq(SurfacePicture.Normal, s_coatNormal, s_grain).Exists(picture => _pictures.TryGetValue(picture.Suffix, out MeasuredPicture? held) && (held.IsMap || picture == s_grain))
-                ? Seq(("TANGENT", Bytes<Vector4>(mesh.Tangents), AttributeFormat.Float4)) : [],
+            .. Seq(SurfacePicture.Normal, s_coatNormal, s_grain).Exists(picture => Found(picture.Suffix).Exists(held => held.IsMap || picture == s_grain))
+                ? Seq(("TANGENT", Bytes<Vector4>(mesh.Tangents()), AttributeFormat.Float4)) : [],
         ];
-        byte[] triangles = Bytes(mesh.Triangles);
-        SharpGLTF.Schema2.Buffer buffer = root.UseBuffer([.. attributes.Bind(static row => toSeq(row.Data)), .. triangles]);
-        int end = attributes.Fold(0, (start, row) => {
+        foreach ((string semantic, byte[] data, AttributeFormat format) in attributes) {
             Accessor accessor = root.CreateAccessor();
-            accessor.SetVertexData(root.UseBufferView(buffer, start, row.Data.Length, target: BufferMode.ARRAY_BUFFER), 0, mesh.Positions.Length, row.Format);
-            primitive.SetVertexAccessor(row.Semantic, accessor);
-            return start + row.Data.Length;
-        });
+            accessor.SetVertexData(root.UseBufferView(data, target: BufferMode.ARRAY_BUFFER), 0, mesh.Positions.Length, format);
+            primitive.SetVertexAccessor(semantic, accessor);
+        }
+
         Accessor indices = root.CreateAccessor();
-        indices.SetIndexData(root.UseBufferView(buffer, end, triangles.Length, target: BufferMode.ELEMENT_ARRAY_BUFFER), 0, mesh.Triangles.Length, IndexEncodingType.UNSIGNED_INT);
+        indices.SetIndexData(root.UseBufferView(Bytes(mesh.Triangles), target: BufferMode.ELEMENT_ARRAY_BUFFER), 0, mesh.Triangles.Length, IndexEncodingType.UNSIGNED_INT);
         primitive.SetIndexAccessor(indices);
         Node node = root.UseScene(0).CreateNode(_name);
         node.Mesh = primitive.LogicalParent;

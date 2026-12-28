@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using NodaTime;
@@ -63,6 +64,9 @@ internal closed record QueueNotice {
                     : Wording.Write(LocalText.Culture, "Run.Next", ("frame", job.Job.Saved + 1), ("view", job.Entry.Label))));
     }
 
+    [Description("The files of a view cannot be written for now, and the queue waits for it")]
+    internal sealed record Held(string View) : QueueNotice;
+
     internal sealed record Failed(Error Reason) : QueueNotice;
 
     public Notification.Severity Severity => Row.Severity;
@@ -81,6 +85,7 @@ internal closed record QueueNotice {
             Stopped stop => stop.NextView.Match(
                 Some: next => Wording.Write(culture, "Run.StoppedToast", ("done", stop.Done), ("total", stop.Total), ("next", next)),
                 None: () => Wording.Write(culture, "Run.Stopped", ("done", stop.Done), ("total", stop.Total))),
+            Held held => Wording.Write(culture, "Notice.Queue.Unwritable", ("view", held.View)),
             Failed failed => failed.Reason.Message,
         };
 
@@ -91,6 +96,7 @@ internal closed record QueueNotice {
             Complete { Skipped.IsEmpty: true } => (Notification.Severity.Info, "white_check_mark", "Notice.Queue.Complete"),
             Complete => (Notification.Severity.Warning, "warning", "Notice.Queue.Short"),
             Stopped => (Notification.Severity.Warning, "warning", "Notice.Queue.Stopped"),
+            Held => (Notification.Severity.Warning, "floppy_disk", "Notice.Queue.Held"),
             Failed => (Notification.Severity.Serious, "x", "Notice.Queue.Failed"),
         };
 
@@ -124,7 +130,7 @@ internal static partial class NoticeSender {
                     let description = notice.Description(DarkroomPlugIn.Zone, culture)
                     from logged in IO.lift(() => Session.Logger.Iter(logger => Noticed(logger, title, description)))
                     from shown in when(settings.Here, Reported(Posted(notice, title, description, action, document))).As()
-                    from sent in settings.Topic.Filter(_ => settings.Phone && notice is QueueNotice.Complete or QueueNotice.Stopped or QueueNotice.Failed)
+                    from sent in settings.Topic.Filter(_ => settings.Phone && notice is QueueNotice.Complete or QueueNotice.Stopped or QueueNotice.Held or QueueNotice.Failed)
                         .Traverse(topic => (new PushTopic(settings.Server, topic) { Timeout = settings.Wait }).Send(notice.Pushed(title, description), DarkroomPlugIn.Clock, client)).As()
                     select unit);
 

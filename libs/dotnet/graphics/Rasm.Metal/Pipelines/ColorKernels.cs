@@ -22,10 +22,10 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ColorKernels {
-    private static readonly ConditionalWeakTable<RampTable, StrongBox<(Picture Colors, Fin<PixelFrame> Opacity)>> s_ramps = [];
+    private static readonly ConditionalWeakTable<RampTable, StrongBox<(Picture Colors, Picture Opacity)>> s_ramps = [];
     private static readonly Seq<HueCurveKind> s_hues = toSeq(HueCurveKind.Items.OrderBy(static kind => kind.Code())).Strict();
     private static readonly ConditionalWeakTable<SignalLight, Picture> s_lights = [];
-    private static readonly ConditionalWeakTable<object, Fin<PixelFrame>> s_tables = [];
+    private static readonly ConditionalWeakTable<object, Picture> s_tables = [];
     private static readonly PixelExtent s_hueTable = PixelExtent.Validated(InternalMetalTypes.imaging_aces_table_width, InternalMetalTypes.imaging_aces_table_rows).ThrowIfFail();
     private static readonly Func<(float Peak, Gamut Limit), (Aces_rendering Rendering, Picture Tables)> s_renderings = memoUnsafe<(float Peak, Gamut Limit), (Aces_rendering Rendering, Picture Tables)>(Rendered);
 
@@ -70,7 +70,7 @@ internal static class ColorKernels {
             ColorTransform.Primary primary => Call(KernelRecord.Of(primary.Parameters(primary.Working.Luminance))),
             ColorTransform.Tone tone => Call(KernelRecord.Of(bind => {
                 Grading_style_parameters style = tone.Style.Parameters();
-                (Fin<PixelFrame> table, uint count) = Zones(tone.Zones, style.style);
+                (Picture table, uint count) = Zones(tone.Zones, style.style);
                 return new Tone_parameters { zones = bind(table), style = style, zone_count = count };
             })),
             ColorTransform.RgbCurve curve => Call(KernelRecord.Of(bind => new Rgb_curve_parameters {
@@ -96,7 +96,7 @@ internal static class ColorKernels {
                 luminance = working.Luminance, saturation = new Vector3(grade.ShadowSaturation, grade.MidtoneSaturation, grade.HighlightSaturation),
             })),
             ColorTransform.Ramp ramp => Call(KernelRecord.Of(bind => {
-                (Picture colors, Fin<PixelFrame> opacity) = Ramped(ramp.Colors);
+                (Picture colors, Picture opacity) = Ramped(ramp.Colors);
                 return new Ramp_parameters {
                     luminance = ramp.Working.Luminance,
                     offset = ramp.Colors.Offset,
@@ -126,6 +126,7 @@ internal static class ColorKernels {
                 metal_table_texture Read(FrameStatistic statistic) => statistics.Exists(stat => stat.Equals(statistic))
                     ? bind(Statistic(input, statistic, receptor.Working)) : default;
             })),
+            ColorTransform.Night { Sight: var sight, Working: var working } => Call(KernelRecord.Of(sight.Parameters(working))),
             ColorTransform.Film film => Call(KernelRecord.Of(bind => new Film_parameters { table = bind(film.Table) })),
             ColorTransform.Sequence sequence => sequence.Steps.Bind(step => Encode(step, input)),
         };
@@ -136,41 +137,36 @@ internal static class ColorKernels {
     }
 
     [Description("Colors of a table of a file as texels, folded into rows where they are more than a texture is wide")]
-    private static Fin<PixelFrame> Tabled<T>(T table, Func<T, ReadOnlySpan<float>> colors) where T : class
+    private static Picture Tabled<T>(T table, Func<T, ReadOnlySpan<float>> colors) where T : class
         => s_tables.GetOrAdd(table, static (held, read) => {
             int count = read((T)held).Length / 3;
-            return PixelExtent.Validated(int.Min(count, TexturePool.MaximumExtent), (count - 1) / TexturePool.MaximumExtent + 1).Map(extent => new PixelFrame(default, extent, extent, new PixelContent.Values(), texels => {
+            return PixelExtent.Validated(int.Min(count, TexturePool.MaximumExtent), (count - 1) / TexturePool.MaximumExtent + 1).Map(extent => Picture.Of(new PixelFrame(default, extent, extent, new PixelContent.Values(), texels => {
                 texels.Clear();
                 read((T)held).AsSpan2D(count, 3).CopyTo(texels.AsSpan2D(texels.Length / 4, 4)[..count, ..3]);
-            }));
+            }))).ThrowIfFail();
         }, colors);
 
-    private static (Picture Colors, Fin<PixelFrame> Opacity) Ramped(RampTable ramp)
-        => s_ramps.GetValue(ramp, static held => new(Picture.Table([.. held.Samples.Select(static sample => new Vector4(sample.AsVector3(), 1f))]).Map(colors => (
-            colors,
-            PixelFrame.Row([.. held.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))], new PixelContent.Values()))).ThrowIfFail())).Value;
+    private static (Picture Colors, Picture Opacity) Ramped(RampTable ramp)
+        => s_ramps.GetValue(ramp, static held => new((
+            Picture.Table([.. held.Samples.Select(static sample => new Vector4(sample.AsVector3(), 1f))]).ThrowIfFail(),
+            Picture.Table([.. held.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))]).ThrowIfFail()))).Value;
 
-    private static unsafe (Fin<PixelFrame> Table, uint Count) Zones(ToneZones tone, Grading_style_code style) {
+    private static unsafe (Picture Table, uint Count) Zones(ToneZones tone, Grading_style_code style) {
         Vector4[] texels = new Vector4[InternalMetalTypes.imaging_tone_table_rows * InternalMetalTypes.imaging_tone_table_width];
         fixed (Vector4* written = texels) {
             uint count = ((delegate* unmanaged<imaging_tone_zones, Grading_style_code, Vector4*, uint>)BundledNativeLibrary.Export(nameof(InternalMetalTypes.imaging_tone_zones_table)))(
-                new() {
-                    blacks = Zone(tone.Blacks), shadows = Zone(tone.Shadows), midtones = Zone(tone.Midtones), highlights = Zone(tone.Highlights), whites = Zone(tone.Whites),
-                    contrast = tone.SContrast,
-                }, style, written);
-            return (PixelFrame.Row(texels, new PixelContent.Values(), InternalMetalTypes.imaging_tone_table_width), count);
+                tone.Parameters(), style, written);
+            return (Picture.Table(texels, InternalMetalTypes.imaging_tone_table_width).ThrowIfFail(), count);
         }
-
-        static imaging_tone_zone Zone(GradingRgbmsw zone) => new() { red = zone.Red, green = zone.Green, blue = zone.Blue, master = zone.Master, start = zone.Start, width = zone.Width };
     }
 
-    private static Fin<PixelFrame> Knotted(Seq<(Arr<Vector3> Knots, Option<float> Period)> curves)
+    private static Picture Knotted(Seq<(Arr<Vector3> Knots, Option<float> Period)> curves)
         => Rows(curves.Map(static curve => new Vector4(curve.Knots.Length, curve.Period.IfNone(0f), curve.Period.IsSome ? 1f : 0f, 0f)
             .Cons(toSeq(curve.Knots).Map(static knot => new Vector4(knot, 0f)))));
 
-    private static Fin<PixelFrame> Rows(Seq<Seq<Vector4>> rows) {
+    private static Picture Rows(Seq<Seq<Vector4>> rows) {
         int width = rows.Map(static row => row.Count).Max(1);
-        return PixelFrame.Row([.. rows.Bind(row => row + toSeq(Enumerable.Repeat(Vector4.Zero, width - row.Count)))], new PixelContent.Values(), width);
+        return Picture.Table([.. rows.Bind(row => row + toSeq(Enumerable.Repeat(Vector4.Zero, width - row.Count)))], width).ThrowIfFail();
     }
 
     private static Monotonic_span_parameters Spanned(Option<Seq<(bool Rising, int Start, int End)>> inversion, int channel)
@@ -182,7 +178,7 @@ internal static class ColorKernels {
     private static Ink_change Ink(InkChange change) => new() { ink = change.Ink, black = change.Black };
 
     [Description("Density each channel gains by hue. A turn before and after the stated one closes the curves")]
-    private static Fin<PixelFrame> Families(Seq<(float Center, InkChange Change)> hues) {
+    private static Picture Families(Seq<(float Center, InkChange Change)> hues) {
         Seq<(float Center, InkChange Change)> ordered = toSeq(hues.OrderBy(static hue => hue.Center)).Strict();
         Seq<(float Center, Vector3 Density)> around = Seq(-1f, 0f, 1f).Bind(turn => ordered.Map(hue => (hue.Center + turn, hue.Change.Ink + new Vector3(hue.Change.Black)))).Strict();
         return Knotted(Seq(0, 1, 2).Map<(Arr<Vector3> Knots, Option<float> Period)>(channel => ([.. around.Map(family => new Vector3(family.Center, family.Density[channel], 0f))], Some(0f))));
@@ -215,7 +211,7 @@ internal static class ColorKernels {
             fields = (!windows.IsEmpty).Flag, light = range.Working.Weights, style = range.Style.Parameters(),
         }).Called(ShaderFunction.ImagingSelectiveGrade);
         return graded with {
-            Record = Selections.Chain(input, windows, metal_pixel_alpha.premultiplied, record: graded.Record.Bytes).ThrowIfFail().Behind(graded.Record.Handles, static picture => (KernelSource)picture),
+            Record = Selections.Chain(input, windows, metal_pixel_alpha.premultiplied, record: graded.Record.Bytes).ThrowIfFail().Behind(graded.Record.Handles),
         };
     }
 
@@ -248,7 +244,7 @@ internal static class ColorKernels {
             return curve with { statistic = statistic, white = white };
         }).Called(ShaderFunction.ImagingToneCurveRational);
 
-    private static (metal_table_texture Statistic, float Value) Leveled(WhiteLevel level, Gamut working, Picture input, Func<KernelSource, metal_table_texture> bind)
+    private static (metal_table_texture Statistic, float Value) Leveled(WhiteLevel level, Gamut working, Picture input, Func<Picture, metal_table_texture> bind)
         => level switch {
             float stated => (default, stated),
             FrameStatistic statistic => (bind(Statistic(input, statistic, working)), 0f),

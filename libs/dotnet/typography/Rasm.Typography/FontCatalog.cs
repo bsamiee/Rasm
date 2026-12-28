@@ -14,7 +14,7 @@ namespace Rasm.Typography;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class FontCollection(Seq<SKTypeface> embedded = default, SKFontManager? manager = null) : IDisposable {
+public sealed class FontCatalog(Seq<SKTypeface> embedded = default, SKFontManager? manager = null) : IDisposable {
     private sealed class Instanced : IDisposable {
         private readonly bool _ownsFace;
         private readonly Lazy<Face> _face;
@@ -185,7 +185,7 @@ public sealed class FontCollection(Seq<SKTypeface> embedded = default, SKFontMan
         if (!_disposed)
             return new Scope(_lifetime);
         _lifetime.ExitReadLock();
-        throw new ObjectDisposedException(nameof(FontCollection));
+        throw new ObjectDisposedException(nameof(FontCatalog));
     }
 
     internal T Read<T>(Lazy<T> value) {

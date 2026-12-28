@@ -160,8 +160,10 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement, IAXChart {
         set => ignore(value);
     }
 
+    private static string Titled(Option<string> title) => title.IfNone("");
+
     private static AXChartDescriptor Described(ChartDescription chart, QuantityFormat format) {
-        Seq<(PhysicalAxis Along, AXNumericDataAxisDescriptor Axis)> axes = chart.Axes.Map(held => (held.Along, new AXNumericDataAxisDescriptor(held.Title.IfNone(""),
+        Seq<(PhysicalAxis Along, AXNumericDataAxisDescriptor Axis)> axes = chart.Axes.Map(held => (held.Along, new AXNumericDataAxisDescriptor(Titled(held.Title),
             held.Axis.Domain.Low, held.Axis.Domain.High, [.. chart.Gridlines.Find(held.Along).IfNone([]).Map(static at => NSNumber.FromFloat(at))],
             value => new NSString(held.Axis.Spoken((float)value, format))))).Strict();
         Option<AXNumericDataAxisDescriptor> across = axes.Find(static held => held.Along == PhysicalAxis.Horizontal).Map(static held => held.Axis);
@@ -413,21 +415,18 @@ internal sealed class AppKitAccessibilityTree(NSView pane, Func<InputEvent, bool
         Seq<NSString> names = Seq<(AccessibilityChangeKind When, NSString Name)>(
                 (AccessibilityChangeKind.Label, NSView.TitleChangedNotification),
                 (Value, NSView.ValueChangedNotification),
-                (AccessibilityChangeKind.Selection, node.Map(static held => Selection(held)).IfNone(NSView.SelectedChildrenChangedNotification)),
+                (AccessibilityChangeKind.Selection, node.Map(static held => held switch {
+                    { Properties.Secret: false, HasText: true } => NSView.SelectedTextChangedNotification,
+                    _ when !Rows(held).IsEmpty || held.Role == AccessibilityRole.Tree => NSView.SelectedRowsChangedNotification,
+                    { HasGrid: true } => NSView.SelectedCellsChangedNotification,
+                    _ => NSView.SelectedChildrenChangedNotification,
+                }).IfNone(NSView.SelectedChildrenChangedNotification)),
                 (AccessibilityChangeKind.Expanded, node.Exists(static held => held.Properties.Expanded.Exists(identity)) ? NSView.RowExpandedNotification : NSView.RowCollapsedNotification),
                 (AccessibilityChangeKind.Grid, NSView.RowCountChangedNotification),
                 (Layout, NSView.LayoutChangedNotification))
             .Filter(row => (details & row.When) is not AccessibilityChangeKind.None).Map(static row => row.Name).Strict();
         return names.IsEmpty ? [NSView.ValueChangedNotification] : names;
     }
-
-    private static NSString Selection(AccessibilityNode node)
-        => node switch {
-            { Properties.Secret: false, HasText: true } => NSView.SelectedTextChangedNotification,
-            _ when !Rows(node).IsEmpty || node.Role == AccessibilityRole.Tree => NSView.SelectedRowsChangedNotification,
-            { HasGrid: true } => NSView.SelectedCellsChangedNotification,
-            _ => NSView.SelectedChildrenChangedNotification,
-        };
 
     private static Unit Notified(Option<NSObject> target, NSString notification) => target.Iter(held => NSAccessibility.PostNotification(held, notification));
 

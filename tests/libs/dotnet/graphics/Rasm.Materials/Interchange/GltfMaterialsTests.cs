@@ -51,7 +51,7 @@ public sealed class GltfMaterialsTests(Fixtures fixtures) {
             Normals = new(new[] { Vector3.UnitZ }, new uint[] { 0, 0, 0 }), Coordinates = new(new[] { Vector2.Zero, Vector2.UnitX, Vector2.UnitY }),
         };
         MaterialMaps brushed = MaterialMaps.Of(MaterialValues.Empty.With(MaterialProperty.Anisotropy, [0.5f, 0f])).ThrowIfFail();
-        (JsonNode root, string path) = await WrittenAsync(brushed, Some<MaterialShape>(new MaterialShape.Mesh(body)));
+        (JsonNode root, string path) = await WrittenAsync(brushed, Some(MaterialShape.Mesh(body)));
 
         byte[] data = await File.ReadAllBytesAsync(Path.ChangeExtension(path, ".bin"), TestContext.Current.CancellationToken);
         Assert.Equal(Seq(4f, 5f, 6f), Listed(root["nodes"]![0]!["translation"]));

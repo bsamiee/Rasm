@@ -50,9 +50,9 @@ public sealed record GlyphRun {
 
     public SKFont Font(SKSurfaceProperties? surface = null) => TextRuns.FontAt(Typeface, Size, surface, HasColorBitmaps);
 
-    internal Option<SKTextBlob> Blob(SKSurfaceProperties? surface = null) {
+    internal SKTextBlob? Blob(SKSurfaceProperties? surface = null) {
         using SKFont font = Font(surface);
-        return Optional(SKTextBlob.CreatePositioned(MemoryMarshal.AsBytes(Glyphs.Span), SKTextEncoding.GlyphId, font, Positions.Span));
+        return SKTextBlob.CreatePositioned(MemoryMarshal.AsBytes(Glyphs.Span), SKTextEncoding.GlyphId, font, Positions.Span);
     }
 
     internal (Seq<SKRect> Through, Seq<SKRect> Under) Lines(TextStyle style, SKTextBlob letters) {

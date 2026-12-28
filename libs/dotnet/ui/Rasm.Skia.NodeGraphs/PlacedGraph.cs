@@ -16,7 +16,7 @@ public sealed record PlacedPort(PortKey Key, Port Port, Vector2 At, Vector2 Outw
     public bool Emits { get; init; }
 
     [Description("The node it is on, or the collapsed frame in place of it")]
-    public Key Owner { get; init; } = Key.Node;
+    public Key Owner { get => field ?? Key.Node; init; }
 }
 
 [Description("Box and ports of a node or a frame. A frame has ports while it is collapsed, those of its nodes that wires outside can reach")]

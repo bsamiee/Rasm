@@ -23,7 +23,7 @@ public static class PlantedGround {
             => PlannedOperation.Of(nameof(NativeMethods.effect_ground_cover_plan), pins => Stated(planting, clip, eye, comparison, pins), effect_ground_cover_role.picture, [
                 (effect_ground_cover_role.depth, Lent(depth)), (effect_ground_cover_role.terrain, PlannedSource.Of(planting.Terrain)),
                 (effect_ground_cover_role.density, PlannedSource.Of(planting.Density)), (effect_ground_cover_role.sunlight, PlannedSource.Of(planting.Sunlight)),
-            ]).Run(PixelExtent.Validated((int)picture.Width, (int)picture.Height).ThrowIfFail(), version: None, new KernelOutput.Updated(Lent(picture)));
+            ]).Run(picture.Dimensions.ThrowIfFail(), version: None, new KernelOutput.Updated(Lent(picture)));
     }
 
     private static KernelResource Lent(IMTLTexture texture) => new KernelVolume.Held(TextureLease.Lent(texture));

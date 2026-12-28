@@ -85,8 +85,6 @@ public closed record ComparisonMode {
 }
 
 public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : View.Component {
-    internal delegate View Stage(Func<Option<ImageRendering>, View> pictured, Seq<View> dividers, Seq<View> captions);
-
     private static readonly StyleRole s_revealed = new();
     private static readonly StyleRole s_blended = new();
     private static readonly Shape s_rectangle = new Shape.Rounded();
@@ -98,7 +96,6 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
     public ImageRules Rules { get; init; } = ImageRules.Default with { Fit = ImageFit.Contain };
     public ElementStyle Backing { get; init; } = ElementStyle.None;
     public Option<StyleLength> Spacing { get; init; }
-    public bool Captions { get; init; } = true;
     public Option<Bound<Selection>> Chosen { get; init; }
     public Option<Key> Hover { get; init; }
     internal Option<TrackPartition> Partition { get; init; }
@@ -130,7 +127,8 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
 
     // --- [MODES]
 
-    internal View Staged(BuildContext context, Option<Factor> aspect, bool mirrors, Func<ComparedPicture, Option<ImageRendering>, View> place, Stage stage) {
+    internal View Staged(BuildContext context, Option<Factor> aspect, bool mirrors, Func<ComparedPicture, Option<ImageRendering>, View> place,
+        Func<Func<Option<ImageRendering>, View>, Seq<View>, Seq<View>, View> stage) {
         Seq<(Key Key, ComparedPicture Picture)> pictures = Keyed;
         return (Shown, pictures) switch {
             (_, []) => Empty,
@@ -218,7 +216,7 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
             Vector2 at = names.Count is 1 ? UnitPoint.Bottom.Vector : Shown.Along.With(ground, (float)index / (names.Count - 1));
             return new Positioned(at, new Text(text) { Role = TypeRole.Label, MaxLines = 1, Style = StyleRole.OverlayCaption }) { Align = UnitPoint.Clamped(at) };
         })).Somes().Strict();
-        return Captions && Face.IsNone && !captions.IsEmpty ? [new Plotted(ImageView.Plane, captions).Grown()] : [];
+        return Face.IsNone && !captions.IsEmpty ? [new Plotted(ImageView.Plane, captions).Grown()] : [];
     }
 
     private static Seq<View> Divided(ComparisonMode.Wipe wipe, TrackPartition partition) {

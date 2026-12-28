@@ -1,14 +1,76 @@
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Relief;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("Storms over a picture of heights, which wear it, carry what they wore and lay it down. A material takes the same process as MaterialSurroundings.Erosion")]
-public sealed record Erosion(ReliefGrid Grid, [property: Description("The storms, and how the ground gives way to them")] Relief_erosion Process) {
+[Description("Storms alike that follow one another")]
+public sealed record ErosionStorm(
+    [property: Description("Depth of water one brings to the mean plane, or to open ground where a picture tells what reaches each face")] UnitsNet.Length Rain,
+    [property: Description("How many there are")] float Storms) {
+    [Description("Direction that is up, to the right, down and out of a face drawn flat, (0, 0, 1) on a floor. Omit for the way each texel stands")] public Option<Vector3> Up { get; init; }
+    [Description("Way rain crosses a face for each meter it comes closer, to the right and down, on an object that of a wall it meets")] public Vector2 Slant { get; init; }
+    [Description("Deviation of the slant over its mean, as drops differ. A shelter ends in an edge this soft")][Range(0f, 1f)] public float Scatter { get; init; }
+    [Description("Depth water runs at over what a storm sends past a meter of width. A deep film drowns the relief under it")] public UnitsNet.ReciprocalLength Film { get; init; }
+    [Description("Depth of loose matter one lets fall on the mean plane, and the color of that matter when dry")] public Option<(UnitsNet.Length Depth, Unicolour Color)> Fall { get; init; }
+    [Description("Loose matter one blows over a line, as its depth over the meter before it, on an object as seen from above")] public (UnitsNet.Length Right, UnitsNet.Length Down) Push { get; init; }
+    [Description("Slope of the line from the top of an obstacle to where the wind behind it starts to return, 0 for none behind any")][Range(0f, 100f)] public float Wake { get; init; }
+}
+
+[Description("How ground gives way to storms, takes in their water and lets go of what lies loose")]
+public sealed record ErosionGround(
+    [property: Description("Way water and wind are followed at each level of detail, several times that over which water soaks in")] UnitsNet.Length Travel,
+    [property: Description("Slope at which loose matter comes to rest. Below 1 it slides off a wall, over 1 it clings")] float Repose,
+    [property: Description("Slope past which bare bed crumbles")] float Strength) {
+    [Description("Finest relief that steers water and loose matter, 2.7 mm for water, which levels what is finer, 0 for every texel")] public UnitsNet.Length Scale { get; init; }
+
+    // --- [WATER]
+
+    [Description("How far water keeps to the steepest way down and cuts deeper where it ran together, a sheet at 0 and single streams at 4")][Range(0f, 8f)] public float Gathering { get; init; }
+    [Description("Share of the water that ground all of pores takes in along the way it runs")] public UnitsNet.ReciprocalLength Soaking { get; init; }
+    [Description("Depth of water the air takes in one storm, which ends a thin film before a deep one")] public UnitsNet.Length Drying { get; init; }
+    [Description("Share of its matter water throws clear with drops along its way down an upright face")] public UnitsNet.ReciprocalLength Shedding { get; init; }
+
+    // --- [WEAR]
+
+    [Description("Power of its hardness by which the bed resists, 0 giving way alike and 4.5 from loose earth to marble")][Range(0f, 16f)] public float Selectivity { get; init; }
+    [Description("Depth of loose earth that a meter of rain knocks off where it strikes")][Range(0f, 1f)] public float Beating { get; init; }
+    [Description("Depth to which weather loosens the bed. An edge is met from both sides and wears faster within it")] public UnitsNet.Length Rounding { get; init; }
+    [Description("Volume of matter that a volume of water moving down a unit slope can hold")] public float Capacity { get; init; }
+    [Description("Share of missing load that water picks from loose earth along the way it runs")] public UnitsNet.ReciprocalLength Abrasion { get; init; }
+    [Description("Share by which water and wind take up or drop what their load wants or is over by, along the way they run")] public UnitsNet.ReciprocalLength Settling { get; init; }
+
+    // --- [SUBSTANCES]
+
+    [Description("Depth of each of two substances one storm dissolves from ground that is all source")] public (UnitsNet.Length First, UnitsNet.Length Second) Dissolving { get; init; }
+    [Description("Share of each that stains the ground along its way. The rest dries where the water ends, as a rim")] public (UnitsNet.ReciprocalLength First, UnitsNet.ReciprocalLength Second) Fixing { get; init; }
+}
+
+[Description("Storms that wear a surface, carry what they wore and lay it down, for a picture of heights as for a material")]
+public sealed record ReliefErosion(ErosionStorm Storm, ErosionGround Ground) {
+    public Relief_erosion Parameters() => new() {
+        storm = new() {
+            up = Storm.Up.IfNone(Vector3.Zero), slant = Storm.Slant, push = new Vector2((float)Storm.Push.Right.Meters, (float)Storm.Push.Down.Meters), scatter = Storm.Scatter, wake = Storm.Wake,
+            rain = (float)Storm.Rain.Meters, film = (float)Storm.Film.InverseMeters, storms = Storm.Storms, fall = Storm.Fall.Map(static fallen => (float)fallen.Depth.Meters).IfNone(0f),
+            dust = Storm.Fall.Map(static fallen => Gamut.StandardRgb.Linear(fallen.Color).AsVector3()).IfNone(Vector3.Zero),
+        },
+        ground = new() {
+            scale = (float)Ground.Scale.Meters, travel = (float)Ground.Travel.Meters, gathering = Ground.Gathering, soaking = (float)Ground.Soaking.InverseMeters, drying = (float)Ground.Drying.Meters,
+            shedding = (float)Ground.Shedding.InverseMeters, repose = Ground.Repose, strength = Ground.Strength, selectivity = Ground.Selectivity, beating = Ground.Beating,
+            rounding = (float)Ground.Rounding.Meters, capacity = Ground.Capacity, abrasion = (float)Ground.Abrasion.InverseMeters, settling = (float)Ground.Settling.InverseMeters,
+            dissolving = new Vector2((float)Ground.Dissolving.First.Meters, (float)Ground.Dissolving.Second.Meters),
+            fixing = new Vector2((float)Ground.Fixing.First.InverseMeters, (float)Ground.Fixing.Second.InverseMeters),
+        },
+    };
+}
+
+[Description("Storms over a picture of heights. A material takes the same process as MaterialSurroundings.Erosion")]
+public sealed record Erosion(ReliefGrid Grid, ReliefErosion Process) {
     [Description("Channel of the picture that holds the heights, not a number where there is none")] public int Channel { get; init; }
     [Description("Mesh the heights lie on. Water then goes on across its charts")] public Option<ReliefMesh> Mesh { get; init; }
 

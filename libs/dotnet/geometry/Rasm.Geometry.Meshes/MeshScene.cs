@@ -3,10 +3,11 @@ using System.ComponentModel;
 using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Traversals;
-using UnitsNet;
 using static Rasm.Geometry.Meshes.MeshCalls;
 
 namespace Rasm.Geometry.Meshes;
+
+using UnitsNet;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

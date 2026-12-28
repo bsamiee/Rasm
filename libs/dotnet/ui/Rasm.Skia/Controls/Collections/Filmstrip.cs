@@ -18,8 +18,6 @@ namespace Rasm.Skia.Controls.Collections;
 
 internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows<T> Rows, Arrangement.Frames Frames) where T : notnull {
     private sealed record Frame(CollectionRows<T> Rows, Seq<float> Weights, Interaction.Choose Choose, Option<int> Lead, Option<int> Over, BuildContext Context) {
-        internal SolvedTheme Theme => Context.Theme;
-        internal int Count => Rows.Keys.Count;
     }
 
     private static readonly Key s_cancel = new Key.Named(nameof(InputAction.Cancel));
@@ -40,7 +38,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
             None: () => Composed(Frames));
 
         View Composed(Arrangement.Frames film)
-            => Collection.Compared.Filter(compared => frame.Count > 0 && (compared.Shown is ComparisonMode.Slices || compared.Pictures.Count + frame.Count > 1)).Match(
+            => Collection.Compared.Filter(compared => frame.Rows.Keys.Count > 0 && (compared.Shown is ComparisonMode.Slices || compared.Pictures.Count + frame.Rows.Keys.Count > 1)).Match(
                 Some: compared => Compared(film, frame, compared, new SKSize(width, float.Max(1f, film.Height.Based(theme.Control * (compared.Shown is ComparisonMode.Slices ? 4f : 6f), width, theme)))),
                 None: () => Strip(film, frame, new SKSize(width, float.Max(1f, film.Height.Based(theme.Control, width, theme)))));
     }
@@ -48,12 +46,12 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
     // --- [STRIP]
 
     private View Strip(Arrangement.Frames film, Frame frame, SKSize size) {
-        bool square = film.Height.Definite(frame.Theme).Exists(static height => height is 0f);
+        bool square = film.Height.Definite(frame.Context.Theme).Exists(static height => height is 0f);
         Option<View> addition = Collection.Addition(frame.Context.Format.Culture)
             .Map(add => add with { BoxSizing = BoxSizing.Fixed(new SKSize(size.Height, size.Height)) });
         (float spacing, Seq<float> settled, SKSize footprint) = Fitted(film, frame, size, addition.IsSome);
         TrackPartition target = TrackPartition.FromWidths(settled);
-        (TrackPartition sampled, Option<double> points) = Sampled(target, frame.Rows.Keys, None, frame.Theme);
+        (TrackPartition sampled, Option<double> points) = Sampled(target, frame.Rows.Keys, None, frame.Context.Theme);
         float natural = Extents.Summed(settled, 0f);
         float extent = points.Map(float.CreateSaturating).IfNone(natural);
         Seq<float> widths = sampled == target && extent.CompareTo(natural) is 0 ? settled : sampled.Widths.Map(share => share * extent).Strict();
@@ -77,7 +75,7 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
     }
 
     private (float Spacing, Seq<float> Widths, SKSize Footprint) Fitted(Arrangement.Frames film, Frame frame, SKSize size, bool adding) {
-        SolvedTheme theme = frame.Theme;
+        SolvedTheme theme = frame.Context.Theme;
         bool weighed = Collection.Weight.IsSome;
         float rest = float.Max(1f, film.Rest.Based(size.Height, size.Width, theme));
         float least = float.Max(1f, film.Rest.Bounds(theme).Least);
@@ -87,10 +85,10 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
         Seq<float> neighbors = film.Neighbours.Map(theme.Points).Strict();
         float gap = film.Spacing.Map(theme.Points).IfNone(() => theme.Points(Gap.Cell));
         bool dense = !weighed && film.Widths != FramePolicy.Preserved && least < rest
-            && frame.Count * rest + (frame.Lead.IsSome ? float.Max(0f, selected - rest) : 0f) > Extents.WithoutGaps(size.Width, gap, frame.Count);
+            && frame.Rows.Keys.Count * rest + (frame.Lead.IsSome ? float.Max(0f, selected - rest) : 0f) > Extents.WithoutGaps(size.Width, gap, frame.Rows.Keys.Count);
         float spacing = dense ? film.DenseGap.Map(theme.Points).IfNone(gap) : gap;
-        float room = float.Max(0f, Extents.WithoutGaps(size.Width, spacing, frame.Count) - (adding ? size.Height + spacing : 0f));
-        float share = float.Clamp((room - (frame.Lead.IsSome ? selected : 0f)) / int.Max(1, frame.Count - (frame.Lead.IsSome ? 1 : 0)), least, float.Max(rest, least));
+        float room = float.Max(0f, Extents.WithoutGaps(size.Width, spacing, frame.Rows.Keys.Count) - (adding ? size.Height + spacing : 0f));
+        float share = float.Clamp((room - (frame.Lead.IsSome ? selected : 0f)) / int.Max(1, frame.Rows.Keys.Count - (frame.Lead.IsSome ? 1 : 0)), least, float.Max(rest, least));
         Seq<float> widths = TrackSize.Distributed(frame.Weights.Map((weight, index) =>
             (weighed, frame.Lead == Some(index), frame.Over.Map(at => int.Abs(index - at)).ToNullable()) switch {
                 (true, _, _) => new TrackSize(0f, Weight: weight),
@@ -112,20 +110,20 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
         bool pieces = compared.Shown is ComparisonMode.SideBySide or ComparisonMode.Slices;
         int leading = compared.Pictures.Count;
         float extent = along.Of(size);
-        float gap = pieces ? float.Min(frame.Theme.Points(film.Spacing.IfNone(compared.Gutter)), extent / (leading + frame.Count)) : 0f;
-        float room = Extents.WithoutGaps(extent, gap, leading + frame.Count);
+        float gap = pieces ? float.Min(frame.Context.Theme.Points(film.Spacing.IfNone(compared.Gutter)), extent / (leading + frame.Rows.Keys.Count)) : 0f;
+        float room = Extents.WithoutGaps(extent, gap, leading + frame.Rows.Keys.Count);
         ImageRules rules = compared.Rules with { Fit = ImageFit.Cover, Footprint = compared.Rules.Footprint.IfNone(size), FootprintPolicy = compared.Rules.FootprintPolicy.Inherit(film.Footprint) };
         ImageComparison joined = compared with {
             Pictures = compared.Pictures + frame.Rows.Rows.Map(row => Pictured(row, rules)),
             Shown = compared.Shown is ComparisonMode.Slices slices
-                ? slices with { LeastShare = Fraction.Clamped(float.Max(slices.LeastShare, film.Rest.Bounds(frame.Theme).Least / room)) } : compared.Shown,
+                ? slices with { LeastShare = Fraction.Clamped(float.Max(slices.LeastShare, film.Rest.Bounds(frame.Context.Theme).Least / room)) } : compared.Shown,
             Rules = rules,
             Spacing = new StyleLength(gap),
             Hover = frame.Over.Map(index => frame.Rows.Keys[index]),
             Choice = Some(frame.Choose).Filter(_ => pieces),
         };
         TrackPartition partition = Sampled(joined.Partitioned(frame.Context), frame.Rows.Keys,
-            compared.Shown is ComparisonMode.Wipe wipe ? wipe.Edges.Head.Map(static edge => edge.Key) : None, frame.Theme).Partition;
+            compared.Shown is ComparisonMode.Wipe wipe ? wipe.Edges.Head.Map(static edge => edge.Key) : None, frame.Context.Theme).Partition;
         Seq<float> lengths = partition.Widths.Map(share => share * room).Strict();
         View stage = (joined with {
             Partition = partition,
@@ -155,11 +153,11 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
 
     private View Tile(Arrangement.Frames film, Frame frame, OutlineRow<CollectionItem<T>> row, int index, SKSize size, SKSize footprint, Option<View> piece = default) {
         bool hovered = frame.Over == Some(index);
-        bool captioned = film.CaptionMin.ForAll(minimum => size.Width >= frame.Theme.Points(minimum)
+        bool captioned = film.CaptionMin.ForAll(minimum => size.Width >= frame.Context.Theme.Points(minimum)
             && (piece.IsSome || hovered || frame.Lead == Some(index) || Collection.Weight.IsSome));
         Option<ElementStyle> overlay = film.CaptionMin.Map(_ => new ElementStyle(StyleRole.OverlayCaption) {
             Opacity = captioned ? Fraction.MaxValue : Fraction.MinValue,
-            Rules = new([(StyleRole.OverlayCaption, new ViewStyle { Transition = frame.Theme.Timing.Fade })]),
+            Rules = new([(StyleRole.OverlayCaption, new ViewStyle { Transition = frame.Context.Theme.Timing.Fade })]),
         });
         return new Card<T>(Collection, frame.Rows, row) {
             BoxSizing = BoxSizing.Fixed(size),

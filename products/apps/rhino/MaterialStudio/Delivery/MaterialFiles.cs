@@ -122,8 +122,8 @@ internal static class MaterialFiles {
         => IO.lift(() => state.Held.Entry.Bind(entry => Optional(state.Document.RenderMaterials.Find(entry.Id) as DesignMaterial)).Filter(static held => held.HasMaps)).OnMainThread;
 
     internal static IO<(MaterialMaps Maps, bool Former)> Maps(StudioState state, MaterialFinish finish, int texels, params Seq<MaterialProperty> properties)
-        => +(finish.Maps(texels, properties, Some(state.Document)).Map(static maps => (Maps: maps, Former: false))
-            | @catch(static error => !error.IsCancellation, error => LastFormed(state).Bind(last => IO.lift(last.ToFin(error))).Bind(held => held.Maps(properties)).Map(static maps => (Maps: maps, Former: true))));
+        => finish.Maps(texels, properties, Some(state.Document)).Map(static maps => (Maps: maps, Former: false))
+            | @catch(static error => !error.IsCancellation, error => LastFormed(state).Bind(last => IO.lift(last.ToFin(error))).Bind(held => held.Maps(properties)).Map(static maps => (Maps: maps, Former: true)));
 
     // --- [DESIGNS]
 
@@ -180,7 +180,8 @@ internal static class MaterialFiles {
         => from read in Maps(state, finish, state.Bench.Delivery.Texels, format.Properties)
            from laid in IO.lift(() => read.Maps.At(finish.Width))
            from saved in format.Write(laid, file.To()).OffMainThread
-           from told in when(read.Former, Notice.Tell(string.Create(LocalText.Culture, $"{Path.GetFileName(file.To())} holds the maps as they were last formed, {read.Maps.Extent.Width:N0} pixels a side."))).As()
+           from told in when(read.Former, Notice.Tell(LocalText.Write("{file} holds the maps as they were last formed, {width, number} pixels a side.",
+               ("file", LocalText.Isolated(Path.GetFileName(file.To()))), ("width", read.Maps.Extent.Width)))).As()
            select unit;
 
     private static IO<Unit> Streamed(RhinoDoc doc, MaterialFinish finish, int texels, FilePath file)
@@ -217,7 +218,9 @@ internal static class MaterialFiles {
         Row.Run<StudioState>("Open…", static state => Browse(state)) with {
             Help = "A design, a Rhino material, a MaterialX, glTF or USD file, an EXR with every channel, a ZIP of maps, or a weaving file. A weaving file weaves the cloth in hand, or makes a new one.",
         },
-        Row.Run<StudioState>("From Maps…", static state => TextureImport.Browse(state)) with { Help = "Make a Physically Based material from image files." },
+        Row.Run<StudioState>("From Maps…", static state => TextureImport.Browse(state)) with {
+            Help = "Make a Physically Based material from image files, or a poster, a sign or a printed panel from one picture.",
+        },
         Row.Run<StudioState>("New Physically Based", static state => IO.lift(static () => new PhysicalMaterial())
             .Bind(material => StudioState.Draft(state.Document, material)).OnMainThread),
     ];
@@ -246,11 +249,11 @@ internal static class MaterialFiles {
                 Name = "Pixels per side",
                 Presets = [("1K", 1_024), ("2K", 2_048), ("4K", 4_096), ("8K", 8_192)],
             },
-            Row.Of(Property.Of(static (StudioState state) => state.Bench.Delivery.Profile) with {
-                Domain = static _ => new Domain<TextureProfile>.Offered(toSeq(TextureProfile.Listed.Values.OrderBy(static profile => profile.Name, StringComparer.Ordinal)).Strict()),
+            Row.Of(Property.Of(static (StudioState state) => state.Bench.Delivery.Textures) with {
+                Domain = static _ => new Domain<TextureSet>.Offered(toSeq(TextureSet.Profiles.Values.OrderBy(static set => set.Profile, StringComparer.Ordinal)).Strict()),
             }) with {
                 Name = "Texture packing",
-                Face = static (_, profile) => new Item<TextureProfile>(profile.Name) { Note = Some(string.Join(", ", profile.Files.Map(static file => file.Suffix))) },
+                Face = static (_, set) => new Item<TextureSet>(set.Profile) { Note = Some(string.Join(", ", set.Textures.Map(static file => file.Suffix))) },
             },
             OfferedFile.Listed("Formats for a repeat", OfferedFile.Repeating, "Save…", Repeat)) {
             Name = "Repeating maps",

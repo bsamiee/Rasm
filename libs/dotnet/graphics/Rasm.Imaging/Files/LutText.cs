@@ -13,7 +13,7 @@ namespace Rasm.Imaging.Files;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal static class LutText {
-    private static readonly SearchValues<char> s_breaks = SearchValues.Create("\r\n");
+    internal static readonly SearchValues<char> s_breaks = SearchValues.Create("\r\n");
 
     // --- [NUMBERS]
 

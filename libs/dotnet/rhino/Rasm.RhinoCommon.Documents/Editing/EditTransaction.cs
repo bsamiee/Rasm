@@ -25,15 +25,21 @@ public sealed class EditTransaction {
 
         internal Option<RhinoObject> Replaceable { get; } = Optional(found).Filter(static held => !held.HasHistoryRecord());
 
-        internal Option<(GeometryBase Geometry, ObjectAttributes Attributes)> Copy { get; set; }
+        internal Option<(GeometryBase Geometry, ObjectAttributes Attributes)> Copy { get; private set; }
+
+        internal void Keep(Option<(GeometryBase Geometry, ObjectAttributes Attributes)> copy) => Copy = Copy || copy;
     }
 
-    private sealed record DocumentWrites(uint Document) {
+    private sealed class DocumentWrites(uint document) {
+        internal uint Document { get; } = document;
+
         internal Dictionary<Guid, uint> Revisions { get; } = [];
 
         internal System.Collections.Generic.HashSet<Guid> Restyled { get; } = [];
 
-        internal bool Shared { get; set; }
+        internal bool Shared { get; private set; }
+
+        internal void Share(bool elsewhere) => Shared |= elsewhere;
     }
 
     private static readonly System.Threading.AsyncLocal<EditTransaction?> s_running = new();
@@ -112,8 +118,8 @@ public sealed class EditTransaction {
     }
 
     private bool Adopt(Guid id, Option<Prior> later) {
-        if (!_objects.ContainsKey(id)) return _covers is 0 && _objects.TryAdd(id, later);
-        _ = _objects[id].Filter(static held => held.Copy.IsNone).Iter(held => later.Filter(row => row.Serial == held.Serial).Iter(row => held.Copy = row.Copy));
+        if (!_objects.TryGetValue(id, out Option<Prior> prior)) return _covers is 0 && _objects.TryAdd(id, later);
+        _ = prior.Iter(held => later.Filter(row => row.Serial == held.Serial).Iter(row => held.Keep(row.Copy)));
         return false;
     }
 
@@ -182,14 +188,14 @@ public sealed class EditTransaction {
                         .Iter(serial => writes.Revisions[row.ObjectId] = serial);
                 },
                 None: () => {
-                    writes.Shared = true;
+                    writes.Share(elsewhere: true);
                     if (row.Left.IsNone) writes.Restyled.Add(row.ObjectId);
                 }))
             >> (DocumentEvents.LayersChanged.In(doc).Signal() + DocumentEvents.LinetypesChanged.In(doc).Signal() + DocumentEvents.HatchPatternsChanged.In(doc).Signal()
                 + DocumentEvents.DimensionStylesChanged.In(doc).Signal() + DocumentEvents.SectionStylesChanged.In(doc).Signal()
                 + DocumentEvents.MaterialsChanged.In(doc).Signal() + DocumentEvents.LightsChanged.In(doc).Signal()
                 + DocumentEvents.GroupsChanged.In(doc).Signal() + DocumentEvents.BlocksChanged.In(doc).Signal())
-            .Subscribe(_ => writes.Shared |= Running(writes).IsNone);
+            .Subscribe(_ => writes.Share(Running(writes).IsNone));
 
     private static Option<EditTransaction> Running(DocumentWrites writes) => Optional(s_running.Value).Filter(edit => edit.Within(writes));
 
@@ -207,7 +213,7 @@ public sealed class EditTransaction {
                     (GeometryBase geometry, ObjectAttributes style) = (row.Geometry.Duplicate(), held.Attributes.Map(static prior => prior.Duplicate()).IfNone(row.Attributes.Duplicate));
                     _scope.Resources.Acquire(geometry);
                     _scope.Resources.Acquire(style);
-                    held.Copy = (geometry, style);
+                    held.Keep((geometry, style));
                 }));
         });
 
@@ -233,7 +239,7 @@ public sealed class EditTransaction {
 
     private static Fin<Unit> Restored(RhinoDoc doc, Guid id, Option<Prior> prior, DocumentWrites writes) {
         Option<RhinoObject> live = Optional(doc.Objects.FindId(id));
-        return live.Map(static held => held.RuntimeSerialNumber).IfNone(0u) != writes.Revisions[id]
+        return live.Map(static held => held.RuntimeSerialNumber).IfNone(0u) != writes.Revisions.GetValueOrDefault(id)
             ? unit
             : prior.Match(
                 Some: row => from present in live.Match(

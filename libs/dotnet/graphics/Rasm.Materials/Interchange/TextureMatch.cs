@@ -1,9 +1,7 @@
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.IO.Compression;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
@@ -15,14 +13,19 @@ namespace Rasm.Materials.Interchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum TextureEvidence { Stated, Named, Measured }
-
-public sealed record TextureMatch(string Path, string Material) {
+[Description("A picture and what it was taken for")]
+public sealed record TextureMatch(string Path, [property: Description("Pictures with one name make one material")] string Material) {
     private const string Archive = ".zip";
 
+    [Description("Layer of a file that holds several")]
     public Option<string> Layer { get; init; }
+
+    [Description("What its channels hold, none where nothing tells")]
     public Option<TextureFile> File { get; init; }
-    public TextureEvidence Evidence { get; init; }
+
+    [Description("Told by its pixels alone, so worth a look")]
+    public bool IsMeasured { get; init; }
+
     internal FileMetadata Metadata { get; init; } = FileMetadata.Empty;
     internal int Resolution { get; init; }
     internal Seq<TextureLane> Assumed { get; init; }
@@ -30,6 +33,12 @@ public sealed record TextureMatch(string Path, string Material) {
     private string Folder { get; init; } = "";
 
     internal string Label => Layer.Match(Some: layer => $"{System.IO.Path.GetFileName(Path)}: {layer}", None: () => System.IO.Path.GetFileName(Path));
+
+    internal bool IsStated => Lanes.Exists(static lane => lane.Range.IsSome);
+
+    internal Seq<TextureLane> Lanes => File.ToSeq().Bind(static file => file.Channels);
+
+    internal bool Holds(MaterialProperty property) => Lanes.Exists(lane => lane.Property == property);
 
     internal IO<TexturePicture> Opened => Picture(File.Exists(static file => file.Color)).Map(values => new TexturePicture(this, values));
 
@@ -44,22 +53,12 @@ public sealed record TextureMatch(string Path, string Material) {
         })))
            from layered in held.Flatten().Filter(static match => PictureFile.Extensions.Contains(System.IO.Path.GetExtension(match.Path))).MapM(static match => match.Layers)
            from read in Named(layered.Flatten().Strict()).MapM(static match => match.File.IsSome && match.Assumed.IsEmpty ? IO.pure(match)
-               : +(match.Picture(color: false).Map(match.Measured) | @catch(static error => !error.Is(Errors.Cancelled), _ => IO.pure(match))))
+               : match.Picture(color: false).Map(match.Measured) | @catch(static error => !error.Is(Errors.Cancelled), _ => IO.pure(match)))
            select Joined(read);
 
     private static IO<Seq<TextureMatch>> Entries(string path)
-        => IO.liftAsync(async env => {
-            await using ZipArchive archive = await ZipFile.OpenAsync(path, ZipArchiveMode.Read, env.Token).ConfigureAwait(false);
-            ImmutableArray<TextureMatch>.Builder entries = ImmutableArray.CreateBuilder<TextureMatch>();
-            foreach (ZipArchiveEntry entry in archive.Entries.Where(static entry => !entry.Name.StartsWith("._", StringComparison.Ordinal) && PictureFile.Extensions.Contains(System.IO.Path.GetExtension(entry.Name)))) {
-                byte[] data = new byte[entry.Length];
-                await using Stream stream = await entry.OpenAsync(env.Token).ConfigureAwait(false);
-                await stream.ReadExactlyAsync(data, env.Token).ConfigureAwait(false);
-                entries.Add(new TextureMatch(entry.FullName, "") { Data = Some((ReadOnlyMemory<byte>)data), Folder = System.IO.Path.GetFileNameWithoutExtension(path) });
-            }
-
-            return toSeq(entries.DrainToImmutable());
-        });
+        => UsdPackage.Entries(() => System.IO.File.OpenRead(path), static entry => !entry.Name.StartsWith("._", StringComparison.Ordinal) && PictureFile.Extensions.Contains(System.IO.Path.GetExtension(entry.Name)))
+            .Map(files => files.Map(file => new TextureMatch(file.Name, "") { Data = Some((ReadOnlyMemory<byte>)file.Data), Folder = System.IO.Path.GetFileNameWithoutExtension(path) }).Strict());
 
     private IO<Seq<TextureMatch>> Layers
         => PictureFile.Open(new(Path, Data), image =>
@@ -70,12 +69,12 @@ public sealed record TextureMatch(string Path, string Material) {
     private static Seq<TextureMatch> Named(Seq<TextureMatch> matches) {
         Seq<(TextureMatch Match, TextureName Name)> read = matches.Map(static match => (match, TextureName.Of(match.Layer.IfNone(() => System.IO.Path.GetFileNameWithoutExtension(match.Path))))).Strict();
         ILookup<string, string> following = read.Bind(static row => row.Name.Following).ToLookup(static row => row.Lead, static row => row.Next, StringComparer.OrdinalIgnoreCase);
-        ILookup<string, (TextureMatch Match, TextureName Name, Option<TextureFile> Stated, Option<TextureKnown> Found)> sets = read.Map(row => (row.Match, row.Name,
-                Stated: row.Match.Metadata.Fields.Find(TextureSet.LayoutField).Bind(static layout => Optional(JsonSerializer.Deserialize<TextureFile>(layout, TextureListing.Json))), Found: row.Name.Found(following)))
+        ILookup<string, (TextureMatch Match, TextureName Name, Option<TextureFile> Stated, Option<TextureKnown> Found)> sets = read
+            .Map(row => (row.Match, row.Name, Stated: TextureSet.Stated(row.Match.Metadata.Fields), Found: row.Name.Found(following)))
             .ToLookup(static row => row.Found.Map(static found => found.Material).IfNone(row.Name.Whole), StringComparer.OrdinalIgnoreCase);
         return toSeq(sets).Bind(static set => {
-            Seq<TextureFile> told = toSeq(set).Choose(static row => row.Stated || row.Found.Map(static found => found.File)).Strict();
-            bool both = Seq(MaterialProperty.Base, MaterialProperty.GeometryNormal).ForAll(property => told.Exists(file => file.Channels.Exists(lane => lane.Stored.Property == property)));
+            Seq<TextureLane> told = toSeq(set).Choose(static row => row.Stated || row.Found.Map(static found => found.File)).Bind(static file => file.Channels).Strict();
+            bool both = Seq(MaterialProperty.Base, MaterialProperty.GeometryNormal).ForAll(property => told.Exists(lane => lane.Stored.Property == property));
             bool spelled = both || set.Any(static row => row.Stated.IsSome || row.Found.Exists(static found => found.Letters is 0));
             return toSeq(set).Map(row => {
                 Option<TextureKnown> found = row.Found.Filter(held => held.Letters switch { 0 => true, 1 => both, _ => spelled });
@@ -84,7 +83,6 @@ public sealed record TextureMatch(string Path, string Material) {
                     Material = material.Length > 0 ? material : row.Match.Folder,
                     Resolution = row.Name.Resolution,
                     File = row.Stated || found.Map(static held => held.File),
-                    Evidence = row.Stated.IsSome ? TextureEvidence.Stated : TextureEvidence.Named,
                     Assumed = found.Filter(_ => row.Stated.IsNone).Map(static held => held.Assumed).IfNone([]),
                 };
             });
@@ -93,7 +91,7 @@ public sealed record TextureMatch(string Path, string Material) {
 
     private TextureMatch Measured(PixelFrame picture) {
         TextureMatch read = File.IsSome ? this : PictureReading.Kind(picture).Match(
-            Some: kind => this with { File = Some(kind.File), Assumed = kind.Assumed, Evidence = TextureEvidence.Measured }, None: () => this);
+            Some: kind => this with { File = Some(kind.File), Assumed = kind.Assumed, IsMeasured = true }, None: () => this);
         return read.Assumed.IsEmpty ? read : PictureReading.PointsDown(picture).Match(Some: read.Facing, None: () => read);
     }
 
@@ -104,7 +102,7 @@ public sealed record TextureMatch(string Path, string Material) {
     };
 
     private static Seq<TextureMatch> Joined(Seq<TextureMatch> matches) {
-        Seq<TextureMatch> known = matches.Filter(static match => match.File.IsSome && match.Evidence is not TextureEvidence.Measured).Strict();
+        Seq<TextureMatch> known = matches.Filter(static match => match is { File.IsSome: true, IsMeasured: false }).Strict();
         bool down = known.Exists(static match => match.File.Exists(TextureName.PointsDown));
         return matches.Map(match => (match.Assumed.IsEmpty ? match : match.Facing(down)) with {
             Material = known.Exists(held => string.Equals(held.Material, match.Material, StringComparison.OrdinalIgnoreCase)) ? match.Material
@@ -113,42 +111,37 @@ public sealed record TextureMatch(string Path, string Material) {
     }
 
     internal static (Seq<TextureMatch> Kept, Seq<TextureMatch> Left) Chosen(Seq<TextureMatch> matches)
-        => toSeq(matches.OrderBy(static match => match.Evidence).ThenBy(static match => match.File.Exists(static file => file.Channels.Exists(static lane => lane.Inverted)))
-                .ThenByDescending(static match => match.Resolution).ThenBy(static match => ImageFormat.Of(match.Path) == Some(ImageFormat.Jpeg)))
-            .Fold((Kept: Seq<TextureMatch>(), Left: Seq<TextureMatch>()), static (held, match) => match.File.Exists(file => file.Channels.Exists(lane =>
-                !held.Kept.Exists(kept => kept.File.Exists(other => other.Channels.Exists(peer => peer.Address == lane.Address)))))
-                    ? (held.Kept.Add(match), held.Left) : (held.Kept, held.Left.Add(match)));
+        => toSeq(matches.OrderBy(static match => (match.IsMeasured, !match.IsStated, match.Lanes.Exists(static lane => lane.Inverted), -match.Resolution, ImageFormat.Of(match.Path) == Some(ImageFormat.Jpeg))))
+            .Fold((Kept: Seq<TextureMatch>(), Left: Seq<TextureMatch>()), static (held, match) => match.Lanes.Exists(lane => !held.Kept.Exists(kept => kept.Lanes.Exists(peer => peer.Address == lane.Address)))
+                ? (held.Kept.Add(match), held.Left) : (held.Kept, held.Left.Add(match)));
 }
 
 internal sealed record TexturePart(TextureLane Lane, LevelRange Range, int Component, Func<int, Vector4> Sample) {
+    internal bool Cut { get; init; }
+
     internal float At(int index) => float.Clamp(float.Lerp(Range.Low, Range.High, Sample(index)[Component]), Lane.Channel.Least, Lane.Channel.Most);
 }
 
 internal sealed record TexturePicture(TextureMatch Match, PixelFrame Values) {
     internal Seq<TexturePart> Parts(PixelExtent size, (WrapMode Across, WrapMode Down) edges, Option<LevelRange> relief) {
-        Func<int, Vector4> sample = MaterialMaps.Resized(Values, size, edges, !Match.File.Exists(static file => file.Channels.Exists(static lane => lane.Channel.Transform is material_transform.identity)));
-        return Match.File.ToSeq().Bind(file => file.Channels.Map((lane, index) => (
-                Match.Metadata.Fields.Find(TextureSet.RangeField(lane)).Bind(TextureSet.Span) || lane.Limits(file.Color && index < 3) || relief.Filter(_ => lane.Channel.Property is MaterialProperty.Height))
-            .Filter(_ => lane.Channel.Property is not MaterialProperty.Visibility || Values.Bounds.High[index] > 0f)
-            .Map(range => new TexturePart(lane, lane.Inverted ? new LevelRange(range.High, range.Low) : range, index, sample))).Somes()).Strict();
+        Func<int, Vector4> sample = MaterialMaps.Resized(Values, size, edges, !Match.Lanes.Exists(static lane => lane.Channel.Transform is material_transform.identity));
+        Seq<TexturePart> stated = Match.Lanes.Map((lane, index) => (lane.Limits(Match.File.Exists(static file => file.Color) && index < 3) || relief.Filter(_ => lane.Property is MaterialProperty.Height))
+            .Filter(_ => lane.Property is not MaterialProperty.Visibility || Values.Bounds.High[index] > 0f)
+            .Map(range => new TexturePart(lane, lane.Inverted ? new LevelRange(range.High, range.Low) : range, index, sample))).Somes().Strict();
+        return Values.Bounds.Low.W < 1f && stated.Exists(static part => part.Lane is { Property: MaterialProperty.Color, Index: 0 })
+            ? stated.Add(new TexturePart(new TextureLane(MaterialProperty.Color, 3), new LevelRange(0f, 1f), 3, sample) { Cut = true }) : stated;
     }
-
-    internal bool Holds(MaterialProperty property) => Match.File.Exists(file => file.Channels.Exists(lane => lane.Channel.Property == property));
-
-    internal Seq<TexturePart> Cutout(PixelExtent size, (WrapMode Across, WrapMode Down) edges)
-        => Match.File.Exists(static file => file.Channels.Exists(static lane => lane is { Channel.Property: MaterialProperty.Color, Index: 0 })) && Values.Bounds.Low.W < 1f
-            ? [new TexturePart(new TextureLane(MaterialProperty.Color.Channel, 3), new LevelRange(0f, 1f), 3, MaterialMaps.Resized(Values, size, edges))] : [];
 }
 
 internal sealed record TextureKnown(TextureFile File, Seq<TextureLane> Assumed, [property: Description("Letters that each stand for a channel, 0 where a word or capitals say it")] int Letters, string Material);
 
 internal sealed partial record TextureName(Seq<(string Text, int Start, bool Alone)> Words, string Text) {
-    private static readonly FrozenDictionary<string, (TextureFile File, Seq<TextureLane> Assumed)> s_named = TextureListing.Current.FileNames.Values
+    private static readonly FrozenDictionary<string, (TextureFile File, Seq<TextureLane> Assumed)> s_named = FormatListing.Current.FileNames.Values
         .SelectMany(static kind => (kind.Names + kind.FinalLetters).Map(name => (File: new TextureFile(name, kind.Channels) { Color = kind.Color }, kind.Assumed)))
-        .Concat(TextureProfile.OpenPbr.Files.Map(static file => (File: file, Assumed: Seq<TextureLane>())))
+        .Concat(TextureSet.OpenPbr.Textures.Map(static file => (File: file, Assumed: Seq<TextureLane>())))
         .DistinctBy(static row => Bare(row.File), StringComparer.Ordinal).ToFrozenDictionary(static row => Bare(row.File), StringComparer.Ordinal);
 
-    private static readonly Seq<(string Letters, TextureLane Lane)> s_packed = toSeq(TextureListing.Current.PackedLetters.OrderByDescending(static row => row.Key.Length)).Map(static row => (row.Key, row.Value)).Strict();
+    private static readonly Seq<(string Letters, TextureLane Lane)> s_packed = toSeq(FormatListing.Current.PackedLetters.OrderByDescending(static row => row.Key.Length)).Map(static row => (row.Key, row.Value)).Strict();
 
     private static readonly FrozenSet<string> s_down = Suffixes(down: true).Except(Suffixes(down: false), StringComparer.Ordinal).ToFrozenSet(StringComparer.Ordinal);
 
@@ -175,7 +168,7 @@ internal sealed partial record TextureName(Seq<(string Text, int Start, bool Alo
         return toSeq(from first in Enumerable.Range(0, Words.Count)
                      from count in Enumerable.Range(1, Words.Count - first)
                      from kind in Kind(first, count).ToSeq()
-                     where !(first is 0 && Parts(count)) && !(kind.File.Channels.Exists(lane => lane.Channel != kind.File.Channels[0].Channel) && Enumerable.Range(first + 1, count - 1).Any(Parts))
+                     where !(first is 0 && Parts(count)) && !(kind.File.Channels.Exists(lane => lane.Property != kind.File.Channels[0].Property) && Enumerable.Range(first + 1, count - 1).Any(Parts))
                      orderby first + count descending, count descending
                      select new TextureKnown(kind.File, kind.Assumed, kind.Letters, Material(first, count))).Head;
 
@@ -199,8 +192,8 @@ internal sealed partial record TextureName(Seq<(string Text, int Start, bool Alo
     }
 
     private static IEnumerable<string> Suffixes(bool down)
-        => TextureProfile.Listed.Values.Where(profile => down == profile.Files.Exists(static file => file.Channels.Exists(static lane => lane is { Inverted: true, Channel.Property: MaterialProperty.GeometryNormal })))
-            .SelectMany(static profile => profile.Files.Map(Bare));
+        => TextureSet.Profiles.Values.Where(set => down == set.Textures.Exists(static file => file.Channels.Exists(static lane => lane is { Inverted: true, Property: MaterialProperty.GeometryNormal })))
+            .SelectMany(static set => set.Textures.Map(Bare));
 
     private string Joined(int first, int count) => string.Concat(Words.Skip(first).Take(count).Map(static word => word.Text)).ToLowerInvariant();
 
@@ -271,9 +264,10 @@ internal static class PictureReading {
         return float.Abs(share) > 0.02f ? Some(share < 0f) : None;
     }
 
+    [Description("Height from black to white in repeats, from a normal map of the same surface")]
     internal static Option<float> Relief(Seq<TexturePicture> pictures)
-        => (pictures.Find(static picture => picture.Holds(MaterialProperty.GeometryNormal)), pictures.Find(static picture => picture.Holds(MaterialProperty.Height))).Apply(static (normals, heights) => {
-            bool down = normals.Match.File.Exists(static file => file.Channels.Exists(static lane => lane.Inverted));
+        => (pictures.Find(static picture => picture.Match.Holds(MaterialProperty.GeometryNormal)), pictures.Find(static picture => picture.Match.Holds(MaterialProperty.Height))).Apply(static (normals, heights) => {
+            bool down = normals.Match.Lanes.Exists(static lane => lane.Inverted);
             Coarse facing = Coarse.Of(normals.Values);
             Coarse raised = Coarse.Of(new PixelFrame(default, normals.Values.Size, normals.Values.Size, new PixelContent.Values(), block => {
                 Func<int, Vector4> sample = MaterialMaps.Resized(heights.Values, normals.Values.Size, (WrapMode.Periodic, WrapMode.Periodic));
@@ -281,8 +275,7 @@ internal static class PictureReading {
                 for (int index = 0; index < texels.Length; index++)
                     texels[index] = sample(index);
             }));
-            int component = heights.Match.File.Bind(static file => file.Channels.Map(static (lane, index) => (lane, index)).Find(static row => row.lane.Channel.Property is MaterialProperty.Height))
-                .Map(static row => row.index).IfNone(0);
+            int component = heights.Match.Lanes.TakeWhile(static lane => lane.Property is not MaterialProperty.Height).Count;
             (float together, float slopes, float steps) = facing.Compared((x, y) => (facing.Slope(x, y) * new Vector2(1f, down ? -1f : 1f), new Vector2(
                 (raised[x + 1, y] - raised[x - 1, y])[component] * raised.Across / 2f, (raised[x, y + 1] - raised[x, y - 1])[component] * raised.Down / (2f * raised.Aspect))));
             return (Share: together / float.Max(steps, float.Epsilon), Alike: together / float.Max(float.Sqrt(slopes * steps), float.Epsilon));

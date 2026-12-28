@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Runtime.Versioning;
 using AppKit;
 using Foundation;
@@ -39,13 +40,18 @@ public closed record DocumentSource {
 
     public sealed record Headless(Option<FilePath> Template = default) : DocumentSource;
 
-    public sealed record Read(FilePath Path, ReadFormat Format = default) : DocumentSource;
+    public sealed record Read(FilePath Path, ReadFormat Format = default) : DocumentSource {
+        [Description("Opens what is left of a damaged 3dm file, which is refused otherwise")]
+        public bool AllowDamage { get; init; }
+    }
 
     public sealed record Holding(Seq<GeometryPair> Members, Option<DocumentUnits> Units = default) : DocumentSource;
 
     private static readonly FileExtension s_worksession = FileExtension.Create(".rws");
 
     public static implicit operator DocumentSource(RhinoDoc document) => new Live(document);
+
+    public static implicit operator DocumentSource(FilePath path) => new Read(path);
 
     // --- [SCOPES]
 
@@ -60,7 +66,7 @@ public closed record DocumentSource {
             Window window => Shown(window),
             NewWindow fresh => IO.lift(() => Conversions.Required(RhinoDoc.Create(Conversions.Unset(fresh.Template.Map(static template => template.To()))))),
             Headless headless => Owned(Created(headless.Template)),
-            Read read => Owned(read.Format.OpenHeadless(read.Path)),
+            Read read => Owned(read.Format.OpenHeadless(read.Path, read.AllowDamage)),
             Holding holding =>
                 from doc in Owned(Created(None))
                 from units in holding.Units.Traverse(units => units.Write(doc)).As()
@@ -87,11 +93,11 @@ public closed record DocumentSource {
                 }).OnMainThread)
             .Map(static held => held.Document);
 
-    private static IO<RhinoDoc> Created(Option<FilePath> template) {
-        IO<RhinoDoc> create = IO.lift(() => Conversions.Required(RhinoDoc.CreateHeadless(Conversions.Unset(template.Map(static path => path.To())))))
-            .MapFail(error => error.HasException<ArgumentException>() ? Fault.Of(RhinoReason.Unreadable, template, inner: error) : error);
-        return template.IsSome ? ReadHeadless(create) : create;
-    }
+    private static IO<RhinoDoc> Created(Option<FilePath> template)
+        => from readable in template.Traverse(static path => IO.lift(Fault.Unless(ModelFormat.Accepts(path), RhinoReason.Unreadable, path)) >> path.Readable(allowDamage: true)).As()
+           let create = IO.lift(() => Conversions.Required(RhinoDoc.CreateHeadless(Conversions.Unset(readable.Map(static path => path.To())))))
+           from doc in (readable.IsSome ? ReadHeadless(create) : create).OnMainThread
+           select doc;
 
     internal static IO<RhinoDoc> ReadHeadless(IO<RhinoDoc> open)
         => IO.lift(static () => new ConcurrentBag<RhinoDoc>()).Bind(held =>
@@ -102,7 +108,8 @@ public closed record DocumentSource {
 
     private static IO<RhinoDoc> Shown(Window window) {
         bool session = FileTypeRow.Accepts([s_worksession], window.Path);
-        return from caller in IO.env
+        return window.Path.Readable(allowDamage: true).Bind(_ => (
+               from caller in IO.env
                from turns in IO.lift(static () => new AsyncAutoResetEvent())
                from viewsReady in atomIO(HashSet<uint>())
                from watch in Scopes.Owned(
@@ -117,7 +124,7 @@ public closed record DocumentSource {
                    .Bind(ready => unless(ready, Session.Waited(token => turns.WaitAsync(token).ToUnit())).As().Map(_ => ready))
                    .RepeatUntil(static ready => ready)
                from released in watch.Release
-               select opened.Document;
+               select opened.Document).OnMainThread);
     }
 
     private static IO<(RhinoDoc Document, uint Serial, bool Reused)> Claim(Window window, IO<(RhinoDoc Document, bool Reused)> open)

@@ -55,6 +55,47 @@ file sealed class LayeredProperty<T>(Func<T> read, Action<T> write) {
     private void Write() => write(_changes.Aggregate(_original!, static (held, change) => change(held)));
 }
 
+[Description("Work of which the newest alone counts, such as moving a view. Each run cancels the one before it and starts once that has ended")]
+public sealed class LatestWork {
+    private sealed class Turn {
+        internal CancellationTokenSource Cancellation { get; } = new();
+
+        internal TaskCompletionSource Ended { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private readonly Atom<Option<Turn>> _running = Atom(Option<Turn>.None);
+
+    public IO<T> Run<T>(IO<T> work)
+        => IO.lift(() => {
+            Option<Turn> prior = Canceled();
+            Turn turn = new();
+            _ = _running.Swap(_ => Some(turn));
+            return (Turn: turn, Prior: prior);
+        }).OnMainThread.Using(
+            held => Over(held.Prior) >> (
+                from caller in IO.env
+                from linked in use(() => CancellationTokenSource.CreateLinkedTokenSource(caller.Token, held.Turn.Cancellation.Token))
+                from scope in use(() => EnvIO.New(token: linked.Token, syncContext: caller.SyncContext))
+                from value in (IO.lift(linked.Token.ThrowIfCancellationRequested) >> work).Scoped(Some(scope))
+                select value).Bracket(),
+            held => IO.lift(() => {
+                _ = _running.Swap(running => running.Filter(turn => !ReferenceEquals(turn, held.Turn)));
+                held.Turn.Cancellation.Dispose();
+                _ = held.Turn.Ended.TrySetResult();
+            }).OnMainThread);
+
+    [Description("Cancels the work and answers once it has ended")]
+    public IO<Unit> Stop() => IO.lift(Canceled).OnMainThread.Bind(Over);
+
+    private Option<Turn> Canceled()
+        => _running.Value.Map(static turn => {
+            turn.Cancellation.Cancel();
+            return turn;
+        });
+
+    private static IO<Unit> Over(Option<Turn> turn) => turn.Map(static held => Session.Waited(token => held.Ended.Task.WaitAsync(token).ToUnit())).IfNone(unitIO);
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Scopes {
@@ -121,10 +162,10 @@ public static class Scopes {
     public static IO<ForkIO<T>> Forked<T>(IO<T> body)
         => IO.env.Bind(parent => Owned(Acquired(Transfer(
                 () => EnvIO.New(token: parent.Token),
-                scope => Session.StartFork(body, scope).Map(worker => (Scope: scope, Worker: worker))), static run =>
+                scope => IO.lift(() => Session.StartFork(body, scope).Map(worker => (Scope: scope, Worker: worker)))), static run =>
                     Calls.Each(Seq(
                             IO.liftAsync(() => run.Scope.Source.CancelAsync().ToUnit()),
-                            run.Worker.Join.Map(unit) | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(unit))))
+                            run.Worker.Await.Map(unit) | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(unit))))
                         .Map(unit).Ensuring(IO.lift(run.Scope.Dispose)).Uninterrupted))
             .Map(static held => new ForkIO<T>(held.Release, held.Value.Worker.Await.Uninterrupted)).Uninterrupted);
 

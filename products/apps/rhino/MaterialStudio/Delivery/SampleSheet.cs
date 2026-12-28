@@ -25,7 +25,6 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia.Panels;
-using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
@@ -57,10 +56,6 @@ internal sealed record SampleLayout(SheetBounds Field, bool Aged) {
 
     internal SheetBounds Sample
         => Field with { Bottom = Foot.Top + s_gap + (Aged ? Leading + Side + s_gap : UnitsNet.Length.Zero) + s_gap * 2, Top = Field.Top - s_heading };
-}
-
-internal sealed record PrinterChoice(string Printer) {
-    public int Copies { get; init; } = 1;
 }
 
 internal sealed record AgedDesign(MaterialDesign Design, Seq<(string Place, Seq<double> Years)> Controls) {
@@ -161,50 +156,48 @@ internal static class SampleSheet {
 
     private static Sheet Asked(DeliverySettings asked) => new(asked.Paper, asked.Orientation);
 
-    private static IO<PdfSource> Drawn(StudioState state, MaterialFinish finish, PagePrint print)
+    private static IO<PageCapture> Drawn(StudioState state, MaterialFinish finish, PagePrint print)
         => from design in DesignMaterial.Resolve(finish.Design, state.Document)
            from marks in Marks(state, finish with { Design = design }, Asked(state.Bench.Delivery))
-           select (PdfSource)new PdfSource.Blank(print, marks);
+           select new PageCapture(print, marks);
 
     private static IO<Unit> Saved(StudioState state, MaterialFinish finish) {
         Sheet sheet = Asked(state.Bench.Delivery);
         return (from file in MaterialFiles.Ask(state.Document, FileChoice.Save, "Save Sample Sheet", ".pdf")
-                from stem in IO.lift(NamePart.From(Path.GetFileNameWithoutExtension(file.To())))
-                from print in IO.lift(PagePrint.Validated(sheet.Extent, PrintPaper.Of(sheet), DrawingScale.Full, state.Bench.Delivery.Density))
+                from print in IO.lift(PagePrint.Validated(PrintPaper.Of(sheet), state.Bench.Delivery.Density))
                 from page in Drawn(state, finish, print)
-                from saved in Captures.Save(state.Document, new CaptureOutput.Pdf(IterableNE.singleton(page), new PageText()),
-                    new FileOutput(new OutputFolder.Absolute(file.Folder), new Stem.Literal(stem), FileWriteMode.Overwrite))
-                from shown in FileViewer.Reveal(saved.Map(static row => row.Path).Strict())
+                from saved in Captures.Save(state.Document, file, page)
+                from shown in FileViewer.Reveal(Seq(file))
                 select shown).Bracket();
     }
 
     // --- [PRINTER]
 
     private static IO<Unit> Chosen(StudioState state, MaterialFinish finish)
-        => from names in Printers.Names
-           from first in IO.lift(names.Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(Printers))))
-           from sent in StudioPanel.Interface.Ask(state.Document, new Question<PrinterChoice>("Print Sample Sheet", new PrinterChoice(first), new Group<PrinterChoice>(
-               Row.Of(Property.Of(static (PrinterChoice choice) => choice.Printer) with { Domain = _ => new Domain<string>.Offered(names) }) with { Name = "Printer" },
-               Row.Of(Property.Of(static (PrinterChoice choice) => choice.Copies) with { Domain = static _ => new Domain<int>.Measured(Scale.Count.Above(0d)) }) with { Name = "Copies" })) {
+        => from printers in Printer.Installed
+           from first in IO.lift(printers.Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(Printer))))
+           from sent in StudioPanel.Interface.Ask(state.Document, new Question<Printer>("Print Sample Sheet", first, new Group<Printer>(
+               Row.Of(Property.Of(static (Printer printer) => printer.Name) with { Domain = _ => new Domain<string>.Offered(printers.Map(static printer => printer.Name).Strict()) }) with { Name = "Printer" },
+               Row.Of(Property.Of(static (Printer printer) => printer.Copies) with { Domain = static _ => new Domain<int>.Measured(Scale.Count.Above(0d)) }) with { Name = "Copies" })) {
                Accept = "Print",
-           }, choice => Sent(state, finish, choice))
+           }, printer => Sent(state, finish, printer))
            select sent;
 
-    private static IO<Unit> Sent(StudioState state, MaterialFinish finish, PrinterChoice choice) {
+    private static IO<Unit> Sent(StudioState state, MaterialFinish finish, Printer printer) {
         Sheet sheet = Asked(state.Bench.Delivery);
-        return (from forms in Printers.Forms(choice.Printer)
+        return (from papers in printer.Papers
                 from actual in IO.lift(ScaleSeries.Validated([DrawingScale.Full], static _ => None))
-                from print in IO.lift(PagePrint.Fitted(sheet.Extent, sheet.DrawingSpace, forms.Choose(form => form.Turned(sheet.Extent)).Strict(), actual, state.Bench.Delivery.Density)
-                    .ToFin(Fault.Of(RhinoReason.Missing, $"{choice.Printer}, {sheet.Size.Name}")))
+                from print in IO.lift(PagePrint.Fitted(sheet.Extent, sheet.DrawingSpace, papers, actual, state.Bench.Delivery.Density)
+                    .ToFin(Fault.Of(RhinoReason.Missing, $"{printer.Name}, {sheet.Size.Name}")))
                 from page in Drawn(state, finish, print)
-                from printed in Printers.Print(state.Document, IterableNE.singleton(page), new PageText(), choice.Printer, choice.Copies)
+                from printed in printer.Print(state.Document, page)
                 select printed).Bracket();
     }
 
     private static IO<Seq<PageMark>> Marks(StudioState state, MaterialFinish finish, Sheet sheet)
-        => +(Marks(state, finish, sheet, None) | @catch(static error => !error.IsCancellation, error => MaterialFiles.LastFormed(state).Bind(last => last.Match(
+        => Marks(state, finish, sheet, None) | @catch(static error => !error.IsCancellation, error => MaterialFiles.LastFormed(state).Bind(last => last.Match(
             Some: held => Marks(state, finish, sheet, Some(held)),
-            None: () => IO.fail<Seq<PageMark>>(error)))));
+            None: () => IO.fail<Seq<PageMark>>(error))));
 
     private static IO<Seq<PageMark>> Marks(StudioState state, MaterialFinish finish, Sheet sheet, Option<DesignMaterial> last) {
         DeliverySettings asked = state.Bench.Delivery;
@@ -235,17 +228,17 @@ internal static class SampleSheet {
 
     private static IO<Option<Fin<MaterialPieces>>> Repeat(MaterialFinish finish)
         => finish.Design.Controls<material_units>().IsEmpty ? IO.pure(Option<Fin<MaterialPieces>>.None)
-            : +(MaterialPieces.Of(finish.Design, new LayoutRequest { Tile = Some((finish.Formed, finish.Formed)) }).OffMainThread.Map(static read => Some(Fin.Succ(read)))
-                | @catch(static error => !error.IsCancellation, static error => IO.pure(Some(Fin.Fail<MaterialPieces>(error)))));
+            : MaterialPieces.Of(finish.Design, new LayoutRequest { Tile = Some((finish.Formed, finish.Formed)) }).OffMainThread.Map(static read => Some(Fin.Succ(read)))
+                | @catch(static error => !error.IsCancellation, static error => IO.pure(Some(Fin.Fail<MaterialPieces>(error))));
 
     private static string Heading(StudioState state, MaterialFinish finish, DeliverySettings asked, AgedDesign aged, bool last)
         => $"Shown at {Named(state, asked.Printed)}. It repeats every {state.Units.Format(finish.Width)}."
-            + (aged.Now > 0d ? string.Create(LocalText.Culture, $" The large picture is {aged.Now:N0} years old.") : "")
+            + (aged.Now > 0d ? LocalText.Write(" The large picture is {years, plural, one {{years, number} year} other {{years, number} years}} old.", ("years", double.Round(aged.Now))) : "")
             + (last ? " This is how it was last formed, by color alone." : "");
 
     private static string Aged(double years) => years switch {
         0d => "As laid",
-        _ => string.Create(LocalText.Culture, $"After {years:N0} years"),
+        _ => LocalText.Write("After {years, plural, one {{years, number} year} other {{years, number} years}}", ("years", double.Round(years))),
     };
 
     // --- [PICTURES]
@@ -347,7 +340,7 @@ internal static class SampleSheet {
         int columns = int.Max(1, (int)(at.Width / (SampleLayout.Lettering * 0.55m)).ToDouble());
         int most = int.Max(1, (int)(at.Height / SampleLayout.Leading).ToDouble());
         Seq<string> lines = notes.Bind(note => Wrapped(note, columns)).Strict();
-        Seq<string> shown = lines.Count > most ? lines.Take(most - 1).Add(string.Create(LocalText.Culture, $"and {lines.Count - most + 1:N0} more lines")) : lines;
+        Seq<string> shown = lines.Count > most ? lines.Take(most - 1).Add(LocalText.Write("and {count, number} more lines", ("count", lines.Count - most + 1))) : lines;
         return shown.Map((line, index) => lettered(line, at.Left, at.Top - SampleLayout.Leading * index)).Strict();
     }
 
@@ -371,11 +364,11 @@ internal static class SampleSheet {
             string.Equals(narrow, wide, StringComparison.Ordinal)
                 ? $"Units of {Sized(length)} by {Sized(height)}, joints of {wide}"
                 : $"Units of {Sized(length)} by {Sized(height)}, joints of {narrow} to {wide}",
-            string.Create(LocalText.Culture, $"{perArea:N1} units to a square meter"),
+            LocalText.Write("{count, number} units to a square meter", ("count", double.Round(perArea, 1))),
             .. wall.ToSeq().Bind(run => Told(state, run)),
             .. Mix(finish.Design).Map(lot => bought.TryGetValue(lot.Entry, out int count)
-                ? string.Create(LocalText.Culture, $"{lot.Name}: {lot.Share:P0} of the mix, {count:N0} to buy")
-                : string.Create(LocalText.Culture, $"{lot.Name}: {lot.Share:P0} of the mix, {lot.Share * perArea:N1} to a square meter")),
+                ? LocalText.Write("{name}: {share, number, percent} of the mix, {count, number} to buy", ("name", lot.Name), ("share", lot.Share), ("count", count))
+                : LocalText.Write("{name}: {share, number, percent} of the mix, {count, number} to a square meter", ("name", lot.Name), ("share", lot.Share), ("count", double.Round(lot.Share * perArea, 1)))),
         ];
 
         string Sized(double meters) => state.Units.Format(UnitsNet.Length.FromMeters(Quantities.Exact(meters * finish.Scale)));
@@ -383,11 +376,11 @@ internal static class SampleSheet {
 
     private static Seq<string> Told(StudioState state, LaidRun run) {
         double square = double.Pow(Quantities.From(1d, state.Units.Length).Meters.ToDouble(), 2d);
-        return Conversions.Present(!run.Faces.IsEmpty, string.Create(LocalText.Culture,
-                $"This wall: {square * run.Faces.Sum(static face => face.Area):N2} m², {run.Whole:N0} whole units and {run.Cuts.Count:N0} cut")).ToSeq()
-            + Conversions.Present(!run.Meshes.IsEmpty, string.Create(LocalText.Culture,
-                $"Faces on which it bends: {square * run.Meshes.Sum(static mesh => mesh.Area):N2} m², about {run.Meshes.Bind(static mesh => mesh.Order.Bought).Sum(static units => units.Count):N0} units")).ToSeq()
-            + Conversions.Present(!run.Orders.IsEmpty, string.Create(LocalText.Culture, $"{run.Bought:N0} units to buy before breakage")).ToSeq()
+        return Conversions.Present(!run.Faces.IsEmpty, LocalText.Write("This wall: {area, number} m², {whole, number} whole units and {cut, number} cut",
+                ("area", double.Round(square * run.Faces.Sum(static face => face.Area), 2)), ("whole", run.Whole), ("cut", run.Cuts.Count))).ToSeq()
+            + Conversions.Present(!run.Meshes.IsEmpty, LocalText.Write("Faces on which it bends: {area, number} m², about {count, number} units",
+                ("area", double.Round(square * run.Meshes.Sum(static mesh => mesh.Area), 2)), ("count", run.Meshes.Bind(static mesh => mesh.Order.Bought).Sum(static units => units.Count)))).ToSeq()
+            + Conversions.Present(!run.Orders.IsEmpty, LocalText.Write("{count, number} units to buy before breakage", ("count", run.Bought))).ToSeq()
             + Conversions.Present(LaidSurface.Told(run.Left, "nothing says how the bond runs over it").Trim()).ToSeq();
     }
 

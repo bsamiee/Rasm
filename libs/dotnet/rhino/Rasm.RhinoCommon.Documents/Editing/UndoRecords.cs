@@ -71,7 +71,7 @@ public static class UndoRecords {
                         from released in DocumentEvents.UndoRedone.PerTurn(unit, static (_, _) => unit).Within(_ => journal.Release)
                         select journal)
                     .Map(static life => life.Value);
-                return owner.Match(Some: session => session.Attached(followed), None: () => followed.Scoped(Some(EnvIO.New(token: CancellationToken.None))));
+                return owner.Match(Some: session => followed.Scoped(Some(session.Scope)), None: () => followed.Scoped(Some(EnvIO.New(token: CancellationToken.None))));
             }
         }
 
@@ -264,7 +264,7 @@ public static class UndoRecords {
                 IO<Unit> delivered = standing.Delivery is Delivery.Raised
                     ? replay
                     : ReplayJournal.Of(doc, standing.Owner).Bind(journal => journal.Enqueue(standing, replay));
-                _ = Session.RunIn(standing.Owner, delivered, nameof(Register)).IfFail(static error => ignore(s_refusals.Value?.Swap(refusals => refusals.Add(error))));
+                _ = Session.Run(delivered, nameof(Register), owner: standing.Owner).IfFail(static error => ignore(s_refusals.Value?.Swap(refusals => refusals.Add(error))));
                 _ = Placed(doc, standing, inverse, replay);
             });
     }

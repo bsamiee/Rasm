@@ -32,6 +32,7 @@ namespace MaterialStudio;
 internal static class StudioTools {
     internal static Key Find { get; } = new Key.Named(nameof(Find));
     internal static Key Edit { get; } = new Key.Named(nameof(Edit));
+    internal static Key Graph { get; } = new Key.Named(nameof(Graph));
     internal static Key Paint { get; } = new Key.Named(nameof(Paint));
     internal static Key Compare { get; } = new Key.Named(nameof(Compare));
     internal static Key Place { get; } = new Key.Named(nameof(Place));
@@ -55,6 +56,7 @@ internal static class StudioTools {
         Row.Run<StudioState>("Show in Rhino Materials", static state => Contents.ShowMaterials(state.Document, state.Stored.Map(static entry => entry.Id).ToSeq())) with {
             Shown = static state => state.Stored.IsSome,
         },
+        FormedView.Show,
         Row.Run<StudioState>("Make an Editable Copy", static state => state.Stored.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialEntry)))
             .Map(entry => entry.Content(state.Document).Bind(content => StudioState.Copied(state.Document, content)))) with {
             Shown = static state => state.Stored.Exists(static entry => !entry.Editable),
@@ -67,6 +69,11 @@ internal static class StudioTools {
         },
         new Tool<StudioState>(nameof(Edit), [s_material, StateEditor.Library, StateEditor.States, .. PhysicalEditor.Groups, MixEditor.Mix, Laying.Again, DrawingEditor.Drawing, BondEditor.Bond, JointEditor.Joints, HistoryEditor.Age, Building.Guide, ControlEditor.Controls]) {
             Help = "Find a control", Shown = static state => state.Appearance.IsSome,
+        },
+        new Tool<StudioState>(nameof(Graph), DesignGraph.Rows) {
+            Help = "Find a stage or a control", Actions = DesignGraph.Actions, Shown = static state => state.Finish.IsSome,
+            Drawn = Some<Func<Form<StudioState>, View>>(DesignGraph.Drawn),
+            Width = new Sizing.Share(Fraction.Create(0.6f)) { Min = new StyleLength(300f), Max = new StyleLength(640f) },
         },
         new Tool<StudioState>(nameof(Paint), RepairBrush.Groups) { Shown = static state => state.Stored.IsSome && state.Finish.IsSome },
         new Tool<StudioState>(nameof(Compare), Comparison.Groups) { Shown = static state => state.Appearance.IsSome },

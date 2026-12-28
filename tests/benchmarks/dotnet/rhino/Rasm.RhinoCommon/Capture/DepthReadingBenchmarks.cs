@@ -60,7 +60,7 @@ public class DepthReadingBenchmarks {
 
     private IO<(IO<ReadOnlyMemory2D<double>> Read, IO<Unit> Verify)> Prepared(RhinoDoc document, RhinoView view)
         => from warmed in DisplayBenchHarness.WarmUp(view)
-           let source = new DepthSource.Drawn(ViewportTarget.Of(view))
+           let source = new DepthSource.View(ViewportTarget.Of(view))
            from pixels in IO.lift(() => view.DisplayPipeline.FrameSize).OnMainThread
            from expected in DepthReading.Read(document, source, reading => IO.lift(() => Expected(reading.Depths, pixels, reading.Area)))
            let request = source with { Region = expected.Crop }

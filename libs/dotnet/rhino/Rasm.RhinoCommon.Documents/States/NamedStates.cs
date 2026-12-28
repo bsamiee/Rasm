@@ -64,7 +64,7 @@ public abstract record NamedState {
                     (settings.PageDistanceDisplayMode, settings.PageDistanceDisplayPrecision) = (doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision);
                 })
                     >> states.IterM(state => state.ArchiveCore(doc, archive))).OnMainThread
-                >> IO.liftAsync(env => Task.Run(() => Archives.Write(archive, path).RunAsync(env).AsTask(), env.Token)).Map(unit))
+                >> Archives.Write(archive, path))
             .Bracket();
 
     // --- [CONTRACT]

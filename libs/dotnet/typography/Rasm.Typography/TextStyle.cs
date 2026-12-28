@@ -99,8 +99,8 @@ internal sealed record ResolvedStyle(TextStyle Stated) {
     internal Option<int> Source { get; init; }
     internal Option<int> Group { get; init; }
 
-    internal static ResolvedStyle Of(FontCollection fonts, TextStyle stated) {
-        using FontCollection.Scope scope = fonts.Borrow();
+    internal static ResolvedStyle Of(FontCatalog fonts, TextStyle stated) {
+        using FontCatalog.Scope scope = fonts.Borrow();
         ResolvedStyle style = new(stated);
         SKTypeface primary = fonts.Instance(fonts.Typeface(style), style);
         Font font = fonts.HarfBuzzFont(primary);

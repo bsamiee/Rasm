@@ -38,17 +38,17 @@ public closed record Printing : ProceduralField {
 
 public sealed partial record PrintScreen {
     [Description("Distance from repeat to repeat of the figure this screen makes with another where both print. The eye finds none under two pitches. None where the rows of either are not straight, and where the figure has no end, as with a screen of the same ruling and angle")]
-    public Option<Length> Figure(PrintScreen other)
+    public Option<UnitsNet.Length> Figure(PrintScreen other)
         => from first in Straight
            from second in other.Straight
            let repeat = ScreenTypes.imaging_screen_figure(first, second)
            where float.IsNormal(repeat)
-           select Length.FromMeters(repeat);
+           select UnitsNet.Length.FromMeters(repeat);
 
     [Description("Angle to a second screen like this one at which their figure repeats after this distance")]
-    public Option<Angle> TurnFor(Length figure)
+    public Option<Angle> TurnFor(UnitsNet.Length figure)
         => Straight.Map(static screen => Seq(0u, 1u, 2u).Map(which => ScreenTypes.screen_wave(screen, which).Length()).Min(float.PositiveInfinity))
-            .Map(marks => Angle.FromRadians(ScreenTypes.imaging_screen_turn(marks * (float)Length.FromInches(1m).Meters, (float)figure.Meters)));
+            .Map(marks => Angle.FromRadians(ScreenTypes.imaging_screen_turn(marks * (float)UnitsNet.Length.FromInches(1m).Meters, (float)figure.Meters)));
 
     private Option<Print_screen> Straight
         => this is { Layout: ScreenLayout.Rows, Ruling: > 0f } ? Some(new Print_screen {
@@ -83,7 +83,7 @@ public sealed partial record WholeSheet {
         => this with { Rips = Rips.Add(rip with { First = (uint)Points.Count, Count = line.Count }), Points = Points + line };
 
     [Description("The same sheet cut to another size. Folds, rips and fasteners keep their place on it, and their radii, widths and heights stay as they are")]
-    public WholeSheet Sized(Length width, Length height) {
+    public WholeSheet Sized(UnitsNet.Length width, UnitsNet.Length height) {
         (double across, double down) = (width / Paper.SizeWidth, height / Paper.SizeHeight);
         return this with {
             Paper = Paper with {
@@ -164,21 +164,21 @@ public sealed partial record PrintProof {
         => EachPlate(static plate => plate with {
             Ink = plate.Ink with { Refusal = 0f },
             Press = plate.Press with {
-                Raggedness = Length.Zero,
-                Rim = Length.Zero,
+                Raggedness = UnitsNet.Length.Zero,
+                Rim = UnitsNet.Length.Zero,
                 RimGain = 0f,
                 GapLoss = 0f,
-                Rounding = Length.Zero,
-                Bite = Length.Zero,
+                Rounding = UnitsNet.Length.Zero,
+                Bite = UnitsNet.Length.Zero,
                 Starvation = 0f,
                 LeanRight = 0f,
                 LeanDown = 0f,
                 Dryness = 0f,
-                Wear = Length.Zero,
-                Misregistration = Length.Zero,
+                Wear = UnitsNet.Length.Zero,
+                Misregistration = UnitsNet.Length.Zero,
                 Skew = Angle.Zero,
-                SlurRight = Length.Zero,
-                SlurDown = Length.Zero,
+                SlurRight = UnitsNet.Length.Zero,
+                SlurDown = UnitsNet.Length.Zero,
                 Ghost = 0f,
                 Feed = new(),
                 Mottle = new(),
@@ -187,14 +187,14 @@ public sealed partial record PrintProof {
                 Wash = new(),
                 Splatter = new(),
             },
-            OffsetRight = Length.Zero,
-            OffsetDown = Length.Zero,
+            OffsetRight = UnitsNet.Length.Zero,
+            OffsetDown = UnitsNet.Length.Zero,
             Turn = Angle.Zero,
             Stretch = 0f,
         }) with {
             Process = Process with {
                 Stock = Process.Stock with {
-                    Tooth = Process.Stock.Tooth with { Height = Length.Zero, Mark = Length.Zero },
+                    Tooth = Process.Stock.Tooth with { Height = UnitsNet.Length.Zero, Mark = UnitsNet.Length.Zero },
                     Grade = Process.Stock.Grade with { Formation = 0f },
                     Flecks = Process.Stock.Flecks with { Scattered = new() },
                 },
@@ -239,7 +239,7 @@ public sealed partial record PrintProof {
         const double Deviations = 4d;
         const double RimReach = 5d;
         const double GapReach = 2.2d;
-        bool whole = !Fields.IsEmpty || Head.Marks.ResolutionAcross > 0f || Sheet.Marks.Exists(static mark => mark.Carrying > Length.Zero)
+        bool whole = !Fields.IsEmpty || Head.Marks.ResolutionAcross > 0f || Sheet.Marks.Exists(static mark => mark.Carrying > UnitsNet.Length.Zero)
             || Sheet is { Paper.Duplex: > 0f } or { Paper.Crushing.Count: > 0 } or { Folds.IsEmpty: false } or { Curls.IsEmpty: false } or { Rips.IsEmpty: false } or { Fasteners.IsEmpty: false };
         return whole ? None : Meters(Process.Separation.Trap) + Deviations * Meters(Process.Stock.Spread) + Plates.Map(plate => {
             PrintPress press = plate.Press;
@@ -250,9 +250,9 @@ public sealed partial record PrintProof {
                 + double.Max(press.Ghost > 0f ? Far(press.GhostOffsetRight, press.GhostOffsetDown) : 0d, press.Feed.Lift > 0f ? Meters(press.Feed.Circumference) : 0d);
         }).Max(0d);
 
-        static double Meters(Length length) => length.Meters.ToDouble();
+        static double Meters(UnitsNet.Length length) => length.Meters.ToDouble();
 
-        static double Far(Length across, Length down) => double.Hypot(Meters(across), Meters(down));
+        static double Far(UnitsNet.Length across, UnitsNet.Length down) => double.Hypot(Meters(across), Meters(down));
     }
 
     // --- [CHARTS]

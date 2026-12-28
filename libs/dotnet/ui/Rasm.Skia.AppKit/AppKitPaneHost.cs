@@ -253,18 +253,6 @@ public sealed class AppKitPaneHost : OverlayHost {
         Seats.Iter(seat => seat.Stack(toSeq(seated[seat]).Strict()));
     }
 
-    private void Order()
-        => Optional(Staging.Window).Iter(parent => {
-            Seq<NSPanel> panels = Ranked.Choose(static view => view.Floated).Map(static floated => floated.Panel).Strict();
-            panels.Filter(panel => !parent.Equals(panel.ParentWindow)).Iter(panel => {
-                Optional(panel.ParentWindow).Iter(prior => prior.RemoveChildWindow(panel));
-                parent.AddChildWindow(panel, NSWindowOrderingMode.Above);
-            });
-            if (panels != _ordered)
-                panels.Zip(panels.Tail, static (below, above) => (Below: below, Above: above)).Iter(static pair => pair.Above.OrderWindow(NSWindowOrderingMode.Above, pair.Below.WindowNumber));
-            _ordered = panels;
-        });
-
     protected override void Pointed() => Cursor.Set();
 
     // --- [KEYBOARD_FOCUS]
@@ -301,7 +289,16 @@ public sealed class AppKitPaneHost : OverlayHost {
             });
 
     protected override void Focused(bool asked) {
-        Order();
+        Optional(Staging.Window).Iter(parent => {
+            Seq<NSPanel> panels = Ranked.Choose(static view => view.Floated).Map(static floated => floated.Panel).Strict();
+            panels.Filter(panel => !parent.Equals(panel.ParentWindow)).Iter(panel => {
+                Optional(panel.ParentWindow).Iter(prior => prior.RemoveChildWindow(panel));
+                parent.AddChildWindow(panel, NSWindowOrderingMode.Above);
+            });
+            if (panels != _ordered)
+                panels.Zip(panels.Tail, static (below, above) => (Below: below, Above: above)).Iter(static pair => pair.Above.OrderWindow(NSWindowOrderingMode.Above, pair.Below.WindowNumber));
+            _ordered = panels;
+        });
         Rest();
         KeyboardTarget.Iter(target => {
             if (asked) Carry(target.Window);

@@ -109,7 +109,7 @@ public sealed record DocumentView(string Source) : View.Component {
         View Row(Key key) {
             int row = page.RowOf(key);
             Option<int> target = seen.Filter(part => page.RowOf(part) == row);
-            string heading = folding.Folds.Find(row).Bind(_ => page.PartIn(row)).Map(part => reader.Say("Section", ("heading", page.Text[part]))).IfNone("");
+            string heading = string.Concat(folding.Folds.Find(row).Bind(_ => page.PartIn(row)).Map(part => reader.Say("Section", ("heading", page.Text[part]))).ToSeq());
             View drawn = new Layers(Drawn(page.Rows[row])) {
                 Behavior = Behavior.None with { Interaction = target.Map<Interaction>(static part => new Interaction.Choose([PartKey(part)]) { Anchor = PartKey(part) }) },
             }.Stretched(PhysicalAxis.Horizontal);
@@ -344,7 +344,7 @@ public sealed record DocumentView(string Source) : View.Component {
 
         [Description("The value a style attribute gives a property")]
         internal static Option<string> Styled(IElement element, string property)
-            => toSeq((element.GetAttribute(AttributeNames.Style) ?? "").Split(';')).Choose(rule => rule.Split(':') is [var name, var value]
+            => Optional(element.GetAttribute(AttributeNames.Style)).ToSeq().Bind(static style => toSeq(style.Split(';'))).Choose(rule => rule.Split(':') is [var name, var value]
                 && string.Equals(name.Trim(), property, StringComparison.OrdinalIgnoreCase) ? Some(value.Trim()) : None).Head;
 
         private static string Converted(string markdown, MarkdownPipeline pipeline) {
@@ -389,7 +389,7 @@ public sealed record DocumentView(string Source) : View.Component {
                 IElement element when s_unread.Contains(element.LocalName) => [],
                 IElement element when IsMath(element) => [(Unquoted(element.TextContent), role.Map(StyleRole.Code.Over).IfNone(StyleRole.Code), address)],
                 IHtmlBreakRowElement => [("\n", role, address)],
-                IHtmlImageElement image => [(image.AlternativeText ?? image.Title ?? "", role, address)],
+                IHtmlImageElement image => [($"{image.AlternativeText ?? image.Title}", role, address)],
                 IHtmlInputElement box => [(IsCheckBox(box) ? box.IsDefaultChecked ? "\u2611 " : "\u2610 " : "", role, address)],
                 IElement element when element is IHtmlInlineFrameElement or IHtmlMediaElement => Stated(element, AttributeNames.Src).Map(source =>
                     (Text: Stated(element, AttributeNames.Title).IfNone(source), Role: Some(StyleRole.Link), Address: Some(source))).ToSeq(),

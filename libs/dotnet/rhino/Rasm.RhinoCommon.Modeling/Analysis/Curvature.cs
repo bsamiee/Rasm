@@ -32,7 +32,7 @@ public sealed record Curvature {
                 from sampled in Scopes.Captured(Vertices(mesh), static read => read.Vertices.Somes().AsEnumerable())
                 from found in Scopes.Transfer(points.Map(point => IO.lift(() => Blended(sampled.Vertices, mesh, mesh.ClosestMeshPoint(point, 0d)))))
                 select found).Bracket(),
-            Surface surface and not (BrepFace or Extrusion) => At(conditions, surface, points.Map(static SurfaceAddress (point) => point)),
+            Surface surface and not (BrepFace or Extrusion) => At(conditions, surface, points.Map(static GeometryAddress (point) => point)),
             _ => BrepConversion.Scoped(shape).Bind(brep => Scopes.Transfer(points.Map((point, index) => IO.lift(() =>
                 from face in brep.ClosestPoint(point, out _, out ComponentIndex component, out _, out _, 0d, out _)
                     ? brep.Faces[component.ComponentIndexType is ComponentIndexType.BrepEdge ? brep.Edges[component.Index].AdjacentFaces()[0] : component.Index]
@@ -41,7 +41,7 @@ public sealed record Curvature {
                 select Sampled(conditions.Tolerances, face, at))))).Bracket(),
         });
 
-    public IO<Seq<Option<SurfaceCurvature>>> At(Conditions conditions, Surface surface, Seq<SurfaceAddress> places)
+    public IO<Seq<Option<SurfaceCurvature>>> At(Conditions conditions, Surface surface, Seq<GeometryAddress> places)
         => Calls.OnGeometry([surface], Scopes.Transfer(places.Map((place, index) => IO.lift(() => surface.Parameter(place, index).Map(at => Sampled(conditions.Tolerances, surface, at))))));
 
     public IO<Seq<Option<SurfaceCurvature>>> At(SubD subd, Seq<SubDComponentParameter> places)

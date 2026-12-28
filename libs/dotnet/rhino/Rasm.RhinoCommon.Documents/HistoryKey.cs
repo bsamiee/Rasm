@@ -244,14 +244,14 @@ public static unsafe class HistoryKey {
 
     private static Fin<Unit> WriteObjRefs(RhinoDoc doc, HistoryRecord record, int slot, Seq<PickCapture> targets)
         => Written(record, slot, rhino_history_value_kind.obj_refs, targets.Map(target => new rhino_object_component {
-            @object = new rhino_object { document = doc.RuntimeSerialNumber, id = target.ObjectId },
+            @object = Native.Address(doc, target.ObjectId),
             component = Conversions.Unset(target.GeometryComponentIndex),
         }));
 
     private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<PolyEdge> edges)
         => Native.Pinned(
             edges.Bind(static edge => edge.Segments).Map(segment => new rhino_curve_proxy {
-                curve = new rhino_object_component { @object = new rhino_object { document = doc.RuntimeSerialNumber, id = segment.Object }, component = segment.Component },
+                curve = new rhino_object_component { @object = Native.Address(doc, segment.Object), component = segment.Component },
                 real_curve = segment.RealCurve,
                 sub_curve = segment.SubCurve,
                 proxy = segment.Proxy,
@@ -277,7 +277,7 @@ public static unsafe class HistoryKey {
             chains.Zip(
                 chains.Scan(0, static (at, chain) => at + chain.Edges.Count),
                 (chain, at) => new rhino_subd_edge_chain {
-                    subd = new rhino_object { document = doc.RuntimeSerialNumber, id = chain.SubD },
+                    subd = Native.Address(doc, chain.SubD),
                     edges = edges + at,
                     count = (nuint)chain.Edges.Count,
                 })));

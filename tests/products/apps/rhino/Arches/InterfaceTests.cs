@@ -113,7 +113,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         };
         ArchState across = ArchParameters.Span.Written(stage.Begun.ThrowIfFail(), 10d).ThrowIfFail();
         PlacementSession spanned = stage.Reached(across).ThrowIfFail();
-        ArchState named = spanned.Risen(spanned.AtSpan.ToFin().ThrowIfFail());
+        ArchState named = spanned.Risen(spanned.AtSpan.ToFin().ThrowIfFail().Draft);
         double fifth = double.Sqrt(55d);
         Expect.FailedReason(ArchParameters.Rise.Written(named, fifth), MasonryReason.ShortOfEquilateral);
         double equilateral = 5d * double.Sqrt(3d);

@@ -138,6 +138,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
             : Arrowed(new Layers(within ? [drawn, measured.Entry] : [drawn]) { Width = Sizing.Fill }) with {
                 Style = boxed ? new(StyleRole.Field) { States = Value.States } : ElementStyle.None,
             };
+        View sized = within || boxed || track is ValueTrack.Arc ? box : box.Resized(track.Along.Cross, Thickness());
         return place.Beside.Match(
             Some: beside => {
                 Option<View> refusal = Value.Refused.Map<View>(error => Form.Refusal(Value.Key, error));
@@ -149,7 +150,6 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
                         Gap = Gap.Inner,
                     }.Stretched(PhysicalAxis.Horizontal)
                     : measured.Entry;
-                View sized = boxed || track is ValueTrack.Arc ? box : box.Resized(track.Along.Cross, Thickness());
                 return new Flex(beside, place.Leads ? Seq(text, sized.Stretched(track.Along)) : Seq(sized.Stretched(track.Along), text)) {
                     Align = UnitPoint.Leading,
                     Gap = Gap.Inner,
@@ -159,7 +159,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
                         : new AccessibilityProperties { LabelledBy = caption },
                 };
             },
-            None: () => within || boxed || track is ValueTrack.Arc ? box : box.Resized(track.Along.Cross, Thickness()));
+            None: () => sized);
 
         Sizing Thickness()
             => style.Thumb.Map(thumb => track.Along.Cross.Map(horizontal: thumb.Width, vertical: thumb.Height)).Filter(static size => size is Sizing.Fixed)

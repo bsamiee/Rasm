@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using MathNet.Numerics.Interpolation;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Geometry.Intersect;

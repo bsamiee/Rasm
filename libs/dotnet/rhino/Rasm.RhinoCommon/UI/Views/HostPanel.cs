@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Eto.Drawing;
 using Eto.Forms;
 using Rasm.Editing.Values;
@@ -26,6 +27,8 @@ public closed record DockPlacement {
 }
 
 public sealed record HostPanel(Guid Id) {
+    private static readonly Ref<HashMap<Type, Owned<Unit>>> s_marked = Ref(HashMap<Type, Owned<Unit>>());
+
     public PanelType Kind { get; init; } = PanelType.PerDoc;
     public DockPlacement Placement { get; init; } = new DockPlacement.Last();
 
@@ -139,9 +142,15 @@ public sealed record HostPanel(Guid Id) {
     public IO<Unit> Mark(IconResource icon, Option<RhinoDoc> doc = default)
         => (from instance in Instance<object>(doc.Map(static open => open.RuntimeSerialNumber))
             from panel in IO.lift(instance.ToFin(Fault.Of(RhinoReason.Missing, Id)))
-            from drawn in Icons.DrawingIcon(icon, IconSlot.PanelTab)
-            from marked in IO.lift(() => Panels.ChangePanelIcon(panel.GetType(), drawn))
+            from marked in Marked(panel.GetType(), icon)
             select unit).OnMainThread;
+
+    [Description("Rhino redraws a tab for a theme only from a resource, and shows that resource over any other icon until it is taken away")]
+    internal static IO<Unit> Marked(Type control, IconResource icon)
+        => Scopes.Replace(s_marked, control, RhinoAppearance.Applied(None, Icons.DrawingIcon(icon, IconSlot.PanelTab).Bind(drawn => IO.lift(() => {
+            Panels.ChangePanelIcon(control, fullPathToResource: null);
+            Panels.ChangePanelIcon(control, drawn);
+        })))).Scoped();
 
     public IO<Unit> Close(Option<RhinoDoc> doc = default) => IO.lift(() => Panels.ClosePanel(Id, IsApplication ? null : doc.ValueUnsafe())).OnMainThread;
 }

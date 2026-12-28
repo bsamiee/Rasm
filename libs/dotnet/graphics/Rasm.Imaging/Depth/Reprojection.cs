@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Drawing;
 using System.Numerics;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Analysis;

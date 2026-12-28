@@ -34,7 +34,7 @@ internal static class Plates {
         Graded<GradingPrimary>(static (_, delta) => new GradingPrimary.Linear {
             Contrast = GradingRgbm.Unit with { Master = 1f + delta }, Pivot = 0.1f, Vibrance = 0.12f, Saturation = 1.04f,
         }),
-        Graded<ToneZones>(static (state, delta) => state with { SContrast = state.SContrast + delta }),
+        Graded<ToneZones>(static (state, delta) => state with { Contrast = state.Contrast + delta }),
         Graded<ColorDecisionList>(static (state, delta) => state with {
             Correction = state.Correction with { Slope = state.Correction.Slope + new Vector3(delta, 0f, -delta), Offset = new(0.01f), Power = new(1.02f), Saturation = 1.03f },
         }),

@@ -432,8 +432,8 @@ internal static partial class ProcessLists {
             },
             ColorTransform.Sequence sequence => Nodes(sequence.Steps, dialect),
             ColorTransform.Cube or ColorTransform.FixedFunction or ColorTransform.Transfer or ColorTransform.Primary or ColorTransform.Tone or ColorTransform.RgbCurve
-                or ColorTransform.HueCurve or ColorTransform.HueRange or ColorTransform.Moves or ColorTransform.GamutFit or ColorTransform.SelectiveColor or ColorTransform.Wheels or ColorTransform.Ramp
-                or ColorTransform.ToneCurve or ColorTransform.Aces or ColorTransform.Eetf or ColorTransform.Photoreceptor or ColorTransform.Film => None,
+                or ColorTransform.HueCurve or ColorTransform.HueRange or ColorTransform.Moves or ColorTransform.GamutFit or ColorTransform.SelectiveColor or ColorTransform.Wheels or ColorTransform.Night
+                or ColorTransform.Ramp or ColorTransform.ToneCurve or ColorTransform.Aces or ColorTransform.Eetf or ColorTransform.Photoreceptor or ColorTransform.Film => None,
         };
 
     private static Option<Seq<XElement>> Nodes(Seq<ColorTransform> steps, Dialect dialect) => steps.TraverseM(step => Nodes(step, dialect)).As().Map(static nodes => nodes.Flatten());

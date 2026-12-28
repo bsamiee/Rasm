@@ -86,18 +86,15 @@ internal static class WpfAccessibility {
                     live.Map(polite: AutomationNotificationProcessing.MostRecent, assertive: AutomationNotificationProcessing.ImportantMostRecent),
                     words,
                     nameof(AccessibilityNotice.Announced))),
-                AccessibilityNotice.Changed(var element, var details) => Changed(element, details, prior),
-                AccessibilityNotice.FocusChanged(var element) => Raised(element, AutomationEvents.AutomationFocusChanged,
-                    static peer => peer.RaiseAutomationEvent(AutomationEvents.AutomationFocusChanged)),
-            };
-
-        private Unit Changed(Option<Key> element, AccessibilityChangeKind details, AccessibilityPeers<WpfElementPeer, Control> prior)
-            => element.Match(
+                AccessibilityNotice.Changed(var element, var details) => element.Match(
                 Some: key => (from path in Tree.Find(key).Map(static node => node.FullPath)
                               from peer in _elements.Peers.Find(path)
                               from node in prior.Tree.FindByPath(path)
                               select (peer, node)).Iter(held => held.peer.Changed(held.node, prior.Tree.Format, details)),
-                None: () => Optional(UIElementAutomationPeer.FromElement(this)).Iter(static peer => peer.InvalidatePeer()));
+                None: () => Optional(UIElementAutomationPeer.FromElement(this)).Iter(static peer => peer.InvalidatePeer())),
+                AccessibilityNotice.FocusChanged(var element) => Raised(element, AutomationEvents.AutomationFocusChanged,
+                    static peer => peer.RaiseAutomationEvent(AutomationEvents.AutomationFocusChanged)),
+            };
 
         private Unit Raised(Option<Key> element, AutomationEvents raised, Action<AutomationPeer> raise)
             => AutomationPeer.ListenerExists(raised) switch {

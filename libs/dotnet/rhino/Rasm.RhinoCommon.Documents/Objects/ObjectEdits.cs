@@ -220,7 +220,7 @@ public static unsafe class ObjectEdits {
                     .Filter(row => mode.Admits(doc, row.Object)).Map(static row => (Owner: ObjectRevision.Of(row.Object), row.Index)).Strict())
                 from finished in atomIO(0)
                 let turn = new AsyncSemaphore(1)
-                from staged in rows.MapM(workers.IfNone(Environment.ProcessorCount), row =>
+                from staged in rows.MapM(workers.IfNone(System.Environment.ProcessorCount), row =>
                     from made in Scopes.Acquired(Scopes.Transfer(Copied(row.Owner, turn), Made)).Try().runFin.As()
                     from count in finished.SwapIO(static count => count + 1)
                     from told in IO.lift(() => progress.Iter(sink => sink.Report((double)count / rows.Count)))

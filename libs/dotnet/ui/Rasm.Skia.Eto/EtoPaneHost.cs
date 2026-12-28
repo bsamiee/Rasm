@@ -164,7 +164,7 @@ public sealed class EtoPaneHost : OverlayHost {
     private readonly Seat _docked;
     private readonly EventHandler _rendered;
     private readonly IDisposable _appearing;
-    private Option<CoveredWindows> _covered;
+    private CoveredWindows? _covered;
     private Option<Window> _window;
     private Option<(Seat Seat, DataTransfer Transfer)> _dropping;
     private Option<(Seat Seat, PointF At)> _pointed;
@@ -217,16 +217,16 @@ public sealed class EtoPaneHost : OverlayHost {
     protected override Fin<Unit> Covered(Seq<CoveredView> views) {
         if (!views.IsEmpty && !EtoAppearance.Wpf(Docked)) return Fault.Of(SkiaReason.Refused, Docked.Platform.ID);
         Uncover();
-        _covered = views.IsEmpty || !OperatingSystem.IsWindows() ? None : Some(new CoveredWindows(views, () => ignore(Restaged())));
+        _covered = views.IsEmpty || !OperatingSystem.IsWindows() ? null : new CoveredWindows(views, () => ignore(Restaged()));
         Views.Iter(Frame);
         return Restaged();
     }
 
-    private void Uncover() => _covered.Iter(static held => {
-        if (OperatingSystem.IsWindows()) held.Dispose();
-    });
+    private void Uncover() {
+        if (OperatingSystem.IsWindows()) _covered?.Dispose();
+    }
 
-    private Seq<(CoveredView Covered, nint Root, SKRect Frame)> Regions => _covered.ToSeq().Bind(static held => OperatingSystem.IsWindows() ? held.Regions : []);
+    private Seq<(CoveredView Covered, nint Root, SKRect Frame)> Regions => OperatingSystem.IsWindows() && _covered is { } held ? held.Regions : [];
 
     private Option<nint> Rooted(Option<Key> region) {
         Seq<(CoveredView Covered, nint Root, SKRect Frame)> regions = Regions;
@@ -316,7 +316,19 @@ public sealed class EtoPaneHost : OverlayHost {
     // --- [SEATS]
 
     protected override IO<IPaneView> Opened(PresentedPane pane)
-        => (pane.Plane == PanePlane.Docked ? IO.pure(_docked) : Floated(pane)).Map<IPaneView>(seat => new PaneView(this, seat, pane));
+        => (pane.Plane == PanePlane.Docked ? IO.pure(_docked) : IO.lift(() => Fault.Unless(!Regions.IsEmpty || Docked.ParentWindow is not null, SkiaReason.Refused, pane.Key))
+            .Bind(_ => IO.lift(() => Seated(Some(pane.Key), Some(new FloatingForm { WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false }))))
+            .Transferring(seat => IO.lift(() => {
+                seat.Form.Iter(form => {
+                    form.Content = seat.Surface;
+                    Frame(form, pane);
+                    form.Closed += (_, _) => {
+                        if (Viewed(pane.Key).Exists(held => ReferenceEquals(held.Seat, seat))) _ = Sent(pane.Key, new InputEvent.Closed());
+                    };
+                    form.Show();
+                });
+                return seat;
+            }), static seat => seat.Released)).Map<IPaneView>(seat => new PaneView(this, seat, pane));
 
     private Seat Seated(Option<Key> pane, Option<FloatingForm> form) {
         PixelLayout layout = new();
@@ -329,21 +341,6 @@ public sealed class EtoPaneHost : OverlayHost {
         Observe(seat);
         return seat;
     }
-
-    private IO<Seat> Floated(PresentedPane pane)
-        => IO.lift(() => Fault.Unless(!Regions.IsEmpty || Docked.ParentWindow is not null, SkiaReason.Refused, pane.Key))
-            .Bind(_ => IO.lift(() => Seated(Some(pane.Key), Some(new FloatingForm { WindowStyle = WindowStyle.None, ShowInTaskbar = false, ShowActivated = false }))))
-            .Transferring(seat => IO.lift(() => {
-                seat.Form.Iter(form => {
-                    form.Content = seat.Surface;
-                    Frame(form, pane);
-                    form.Closed += (_, _) => {
-                        if (Viewed(pane.Key).Exists(held => ReferenceEquals(held.Seat, seat))) _ = Sent(pane.Key, new InputEvent.Closed());
-                    };
-                    form.Show();
-                });
-                return seat;
-            }), static seat => seat.Released);
 
     private void Frame(PaneView held) => held.Seat.Form.Iter(form => Frame(form, held.Pane));
 

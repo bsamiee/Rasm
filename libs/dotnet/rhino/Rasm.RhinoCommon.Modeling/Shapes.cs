@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -69,6 +70,13 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
             _ => Calls.Disposed(owned).Return(Fault.Of(RhinoReason.Mismatched, Values.Count)),
         },
         None: static () => Fault.Of(RhinoReason.Unavailable, nameof(Only))));
+
+    [Description("Hands the pieces on as one kind, or refuses the first of another kind and releases them all")]
+    public IO<Shapes<TPiece>> Cast<TPiece>() where TPiece : GeometryBase
+        => IO.lift(() => Claim().ToFin(Fault.Of(RhinoReason.Unavailable, nameof(Cast))).Bind(owned => Shapes<TPiece>.Typed([.. Values])
+            .Map(pieces => Calls.Disposed(toSeq(owned.AsEnumerable().Except<IDisposable>(pieces.AsEnumerable(), ReferenceEqualityComparer.Instance)))
+                .Return(new Shapes<TPiece>(pieces) { Sources = Sources, Findings = Findings, Refused = Refused }))
+            .MapFail(error => Calls.Disposed(owned).Return(error))));
 
     internal Seq<Finding> Unused(int inputs)
         => !HasSources ? [] : toSeq(Enumerable.Range(0, inputs).Except(Sources.Flatten())).Strict() switch {

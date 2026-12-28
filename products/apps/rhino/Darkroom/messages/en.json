@@ -779,6 +779,8 @@
     "Notice.Queue.Stopped": "{owner} render queue stopped",
     "Notice.Queue.Failed": "{owner} render queue failed",
     "Notice.Queue.TakenOver": "Another Mac took over {view}",
+    "Notice.Queue.Held": "{owner} render queue waits",
+    "Notice.Queue.Unwritable": "{view} cannot be written now. Smaller views come first, and the rest goes on once its folder has room",
     "Run.Retries": "Retry after {clock} · {reason}",
     "Run.RetryAfter": "Second try, after {reason}",
     "Run.Starts": "Scheduled for {clock} · Priority {priority}",

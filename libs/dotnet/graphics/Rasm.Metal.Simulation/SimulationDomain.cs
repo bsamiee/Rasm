@@ -77,7 +77,7 @@ public sealed record SimulationBody(SimulationShape Shape) {
     public Followed<float> Openness { get; init; }
 
     [Description("Temperature of its skin, and how quickly matter beside it takes that. Omit for a body that gives and takes no heat")]
-    public Option<(Temperature Skin, Frequency Rate)> Heat { get; init; }
+    public Option<(UnitsNet.Temperature Skin, Frequency Rate)> Heat { get; init; }
 
     private StatedNumber Travel => Velocity.Stated<simulation_body>(nameof(simulation_body.velocity), 3u, static way => new(way, 0f));
 

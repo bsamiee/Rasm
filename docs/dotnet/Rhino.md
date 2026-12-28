@@ -60,6 +60,8 @@ Each host call converts its answer where it is made, so code past the call holds
 
 - Documents arrive with the run, event, or argument, and `DocumentSource.Use` opens any other, closing a headless one after its body
 - Windows it opens stay open. `Close` ends one with the scope on macOS alone, and refuses a file already open
+- Files are read before Rhino opens them, off the main thread, so a newer or damaged one fails with its path and reason. `AllowDamage` opens what is left
+- `DocumentFiles.Convert` works through many files while a person goes on in Rhino. `stop` ends it after the model at hand, with the result of each
 - Edits of one operation run inside one commit named for what the person did, which is one undo record
 - `run.Commit` serves a command, and `Commits.Commit(doc, name, edit)` a panel, widget, or event
 - Commits join a record already open, and library edits are commits, so a commit around them gives one step

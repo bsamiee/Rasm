@@ -184,7 +184,7 @@ internal static partial class RhinoProcess {
 
     internal static IO<Unit> Applied(Assembly body, IO<Unit> apply)
         => IO.liftAsync(environment => s_applied.GetOrAdd(body, static (assembly, register) => new AsyncLazy<Fin<Unit>>(() =>
-                (Grasshopper.Bind(plugIn => Session.Bind(plugIn, assembly, NullLogger.Instance)) >> register.Scoped()).OnMainThread.RunSafeAsync().AsTask()),
+                (Grasshopper.Bind(plugIn => Session.Open(plugIn, assembly, NullLogger.Instance)) >> register.Scoped()).OnMainThread.RunSafeAsync().AsTask()),
             apply).GetValueAsync(environment.Token))
             .Bind(static applied => IO.lift(applied));
 

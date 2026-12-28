@@ -16,6 +16,8 @@ public sealed record Backups(Option<FolderPath> Folder = default, bool OtherForm
 public sealed record ModelFormat {
     internal static FileExtension Extension { get; } = FileExtension.Create(".3dm");
 
+    internal static bool Accepts(FilePath path) => FileTypeRow.Accepts([Extension], path);
+
     public static ModelFormat Default { get; } = new() {
         RenderMeshes = true,
         PreviewImage = true,
@@ -72,27 +74,28 @@ public sealed record ModelFormat {
                 options.CreateOtherBackupFiles)),
         }).Bracket().OnMainThread;
 
-    internal Fin<(rhino_write_flags Stated, rhino_write_flags Values)> Apply(FileWriteOptions options, bool native) {
+    internal Fin<(rhino_write_flags Stated, rhino_write_flags Values)> Flags
+        => Seq(
+                (Setting: Textures, Flag: rhino_write_flags.textures),
+                (Setting: TemporaryFile, Flag: rhino_write_flags.temporary_file),
+                (Setting: Autosave, Flag: rhino_write_flags.autosave),
+                (Setting: IncludeNotes, Flag: rhino_write_flags.notes),
+                (Setting: IncludeReferenceModels, Flag: rhino_write_flags.reference_models),
+                (Setting: SelectedSubobjects, Flag: rhino_write_flags.selected_subobjects))
+            .FoldM((Stated: rhino_write_flags.none, Values: rhino_write_flags.none), static (held, row) => row.Setting.Apply(held, enabled => (
+                Stated: held.Stated | row.Flag,
+                Values: enabled ? held.Values | row.Flag : held.Values))).As()
+            .Bind(flags => Fault.Unless(flags.Stated is rhino_write_flags.none || Native.Available, RhinoReason.Unavailable, this).Map(_ => flags));
+
+    internal Fin<Unit> Apply(FileWriteOptions options) {
         (options.UseCompression, options.WriteGeometryOnly, options.IncludeRenderMeshes, options.IncludePreviewImage,
             options.IncludeBitmapTable, options.WriteUserData, options.IncludeHistory, options.CreateBackupFiles) =
             (Compressed, GeometryOnly, RenderMeshes, PreviewImage, Bitmaps, PlugInData, History, Backups.IsSome);
         _ = Version.Iter(version => options.FileVersion = version);
         _ = Placement.Iter(placement => options.Xform = placement);
         _ = Backups.Iter(backups => options.CreateOtherBackupFiles = backups.OtherFormats);
-        return from nativeFlags in Seq(
-                       (Setting: Textures, Flag: rhino_write_flags.textures),
-                       (Setting: TemporaryFile, Flag: rhino_write_flags.temporary_file),
-                       (Setting: Autosave, Flag: rhino_write_flags.autosave),
-                       (Setting: IncludeNotes, Flag: rhino_write_flags.notes),
-                       (Setting: IncludeReferenceModels, Flag: rhino_write_flags.reference_models),
-                       (Setting: SelectedSubobjects, Flag: rhino_write_flags.selected_subobjects))
-                   .FoldM((Stated: rhino_write_flags.none, Values: rhino_write_flags.none), static (held, row) => row.Setting.Apply(held, enabled => (
-                       Stated: held.Stated | row.Flag,
-                       Values: enabled ? held.Values | row.Flag : held.Values))).As()
-               from carried in Fault.Unless(native || nativeFlags.Stated is rhino_write_flags.none, RhinoReason.Unavailable, this)
-               from backed in Backups.Bind(static backups => backups.Folder).Traverse(folder =>
-                   Fault.Unless(Directory.Exists(folder), RhinoReason.Missing, folder).Map(_ => ignore(options.BackupFileFolder = folder))).As()
-               select nativeFlags;
+        return Backups.Bind(static backups => backups.Folder).Traverse(folder =>
+            Fault.Unless(Directory.Exists(folder), RhinoReason.Missing, folder).Map(_ => ignore(options.BackupFileFolder = folder))).As().Map(static _ => unit);
     }
 }
 
@@ -105,10 +108,12 @@ public readonly union WriteFormat(
     FileUsdWriteOptions, FileVdaWriteOptions, FileVrmlWriteOptions, FileX3dvWriteOptions, FileX_TWriteOptions, FileXamlWriteOptions) {
     public Seq<FileExtension> Extensions => Lowered.Extensions;
 
+    internal Fin<(rhino_write_flags Stated, rhino_write_flags Values)> Flags => this is ModelFormat model ? model.Flags : (rhino_write_flags.none, rhino_write_flags.none);
+
     internal (Seq<FileExtension> Extensions, Func<RhinoDoc, FilePath, DocumentFile, IO<DocumentSave>> Write) Lowered
         => this switch {
-            null => ([], Stated(static _ => (Stated: rhino_write_flags.none, Values: rhino_write_flags.none))),
-            ModelFormat model => ([ModelFormat.Extension], Stated(options => model.Apply(options, Native.Available))),
+            null => ([], Stated(static _ => unit)),
+            ModelFormat model => ([ModelFormat.Extension], Stated(model.Apply)),
             PlugInFormat plugIn => ([plugIn.Extension], Stated(options => Filled(options, plugIn.Options))),
             FilePdf pdf => (FileTypeRow.Named(".pdf"), (doc, path, file) => IO.lift(() => pdf.Write(path)).Map(_ => DocumentSave.Succeeded(doc, path, file))),
             FileObjWriteOptions options => (FileTypeRow.Named(".obj"), (doc, path, file) => (
@@ -150,12 +155,11 @@ public readonly union WriteFormat(
     private static (Seq<FileExtension> Extensions, Func<RhinoDoc, FilePath, DocumentFile, IO<DocumentSave>> Write) Typed(
         Func<ArchivableDictionary> options, params Seq<string> extensions) => (FileTypeRow.Named(extensions), Stated(host => Filled(host, options())));
 
-    private static Func<RhinoDoc, FilePath, DocumentFile, IO<DocumentSave>> Stated(
-        Func<FileWriteOptions, Fin<(rhino_write_flags Stated, rhino_write_flags Values)>> state) => (doc, path, file) => DocumentSave.Written(doc, path, file, state);
+    private static Func<RhinoDoc, FilePath, DocumentFile, IO<DocumentSave>> Stated(Func<FileWriteOptions, Fin<Unit>> state)
+        => (doc, path, file) => DocumentSave.Written(doc, path, file, state);
 
-    private static Fin<(rhino_write_flags Stated, rhino_write_flags Values)> Filled(FileWriteOptions host, ArchivableDictionary options)
-        => Fault.Unless(host.OptionsDictionary.ReplaceContentsWith(options), RhinoReason.Declined, options.Name)
-            .Map(static _ => (Stated: rhino_write_flags.none, Values: rhino_write_flags.none));
+    private static Fin<Unit> Filled(FileWriteOptions host, ArchivableDictionary options)
+        => Fault.Unless(host.OptionsDictionary.ReplaceContentsWith(options), RhinoReason.Declined, options.Name);
 
     private static IO<DocumentSave> Direct(FileWriteOptions options, RhinoDoc doc, FilePath path, DocumentFile file, Func<WriteFileResult> write)
         => (from stated in Scopes.Changed(
@@ -180,22 +184,22 @@ public readonly union ReadFormat(
     FileStlReadOptions, FileStpReadOptions, FileSvgReadOptions, FileSwReadOptions, FileTxtReadOptions, FileVrmlReadOptions) {
     public Seq<FileExtension> Extensions => Lowered.Extensions;
 
-    internal IO<RhinoDoc> OpenHeadless(FilePath path)
-        => (from format in IO.pure(this)
-            from present in path.Existing
-            from accepted in FileTypeRow.Accepts([ModelFormat.Extension], path)
-                ? IO.pure(value: true)
-                : DocumentFiles.FileTypes(PlugInType.FileImport).Map(rows => rows.Exists(row => row.Accepts(path)))
-            from supported in IO.lift(Fault.Unless(accepted, RhinoReason.Unsupported, path))
-            from reading in IO.lift(format.For(path))
-            from opened in reading switch {
-                Func<ArchivableDictionary> options => DocumentSource.ReadHeadless(
-                    IO.lift(() => Optional(RhinoDoc.OpenHeadless(path, options())).ToFin(Fault.Of(RhinoReason.Unreadable, path)))),
-                Func<RhinoDoc, FilePath, Fin<Unit>> read => Scopes.Transfer(static () => RhinoDoc.CreateHeadless(file3dmTemplatePath: null),
-                    doc => IO.lift(() => read(doc, path)).Map(_ => doc)),
-                null => IO.fail<RhinoDoc>(Fault.Of(RhinoReason.Unsupported, (path, format))),
-            }
-            select opened).OnMainThread;
+    internal IO<RhinoDoc> OpenHeadless(FilePath path, bool allowDamage)
+        => from format in IO.pure(this)
+           from readable in path.Readable(allowDamage)
+           from accepted in ModelFormat.Accepts(path)
+               ? IO.pure(value: true)
+               : DocumentFiles.FileTypes(PlugInType.FileImport).Map(rows => rows.Exists(row => row.Accepts(path)))
+           from supported in IO.lift(Fault.Unless(accepted, RhinoReason.Unsupported, path))
+           from reading in IO.lift(format.For(path))
+           from opened in (reading switch {
+               Func<ArchivableDictionary> options => DocumentSource.ReadHeadless(
+                   IO.lift(() => Optional(RhinoDoc.OpenHeadless(path, options())).ToFin(Fault.Of(RhinoReason.Unreadable, path)))),
+               Func<RhinoDoc, FilePath, Fin<Unit>> read => Scopes.Transfer(static () => RhinoDoc.CreateHeadless(file3dmTemplatePath: null),
+                   doc => IO.lift(() => read(doc, path)).Map(_ => doc)),
+               null => IO.fail<RhinoDoc>(Fault.Of(RhinoReason.Unsupported, (path, format))),
+           }).OnMainThread
+           select opened;
 
     internal (Seq<FileExtension> Extensions, Reading Reading) Lowered
         => this switch {

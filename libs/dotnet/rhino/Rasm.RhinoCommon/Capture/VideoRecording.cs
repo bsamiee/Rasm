@@ -1,11 +1,9 @@
 using System.ComponentModel;
 using System.Drawing;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -16,56 +14,20 @@ namespace Rasm.RhinoCommon.Capture;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record PictureSource {
-    public sealed record Printed(PageSource Source) : PictureSource;
+[Description("A film of a view, or of a part of the screen, for as long as the work given with it runs. The work can read how much is recorded")]
+public sealed record VideoRecording {
+    private readonly Option<ViewportTarget> _viewport;
+    private readonly Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> _during;
 
-    public sealed record Screen(ViewportSet Set, ViewCapture Capture) : PictureSource;
+    public VideoRecording(ViewportTarget viewport, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> during) => (_viewport, _during) = (Some(viewport), during);
 
-    [Description("Views as they are shown, or in a mode by its id, edited by steps on its attributes. With cameras, each view is taken from every one of them in turn, at the size asked for")]
-    public sealed record View(ViewportSet Set, Option<Guid> Mode = default, Option<Size> Pixels = default) : PictureSource {
-        public Seq<Step<DisplayPipelineAttributes>> Steps { get; init; }
-        public Seq<CameraView> Cameras { get; init; }
+    public VideoRecording(Rectangle screen, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> during) => (Region, _during) = (Some(screen), during);
 
-        internal IO<Bitmap> Taken(ViewportRef row)
-            => (from mode in IO.lift(() => (Mode || Viewports.Mode(row.Viewport)).ToFin(Fault.Of(RhinoReason.Missing, row.Id)))
-                from description in use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(mode)))
-                from edited in EditStage.InPlace<DisplayPipelineAttributes>().Apply(description.DisplayAttributes, Steps)
-                from bitmap in Calls.Of(() => row.View.CaptureToBitmap(Pixels.IfNone(() => row.Viewport.Size), edited))
-                select bitmap).Bracket().OnMainThread;
-    }
+    [Description("Part of the view to record, all of it without one")]
+    public Option<Rectangle> Region { get; init; }
 
-    public sealed record Depth(DepthSource Source) : PictureSource;
-
-    public sealed record Made(Seq<IO<Bitmap>> Pictures) : PictureSource;
-
-    internal IO<Seq<IO<(Bitmap Bitmap, Option<double> Density)>>> Shots(RhinoDoc doc)
-        => this switch {
-            Printed { Source: var source } => source.Pages(doc).Map(static pages => pages.Map(static page =>
-                page.Drawn(static settings => Captured(Calls.Of(() => ViewCapture.CaptureToBitmap(settings)).OnMainThread, Some(settings.Resolution))))),
-            Screen { Set: var set, Capture: var capture } => Viewports.Resolve(doc, set).Map(rows =>
-                Viewports.Views(rows).Map(view => Captured(Calls.Of(() => capture.CaptureToBitmap(view)).OnMainThread)).Strict()).OnMainThread,
-            View { Set: var set, Cameras: var cameras } shown => Viewports.Resolve(doc, set).Map(rows =>
-                toSeq(rows.DistinctBy(static row => row.View.RuntimeSerialNumber)).Bind(row => cameras.IsEmpty
-                    ? Seq(Captured(shown.Taken(row)))
-                    : cameras.Map(camera => Captured(IO.lift(camera.In(Viewports.Units(doc, Some(row.Viewport))).Sized(shown.Pixels.IfNone(row.Viewport.Size)))
-                        .Bind(framed => framed.Within(row, shown.Taken(row)))))).Strict()).OnMainThread,
-            Depth { Source: var source } => IO.pure(Seq(Captured(DepthReading.Read(doc, source, static reading => IO.lift(reading.Grayscale))))),
-            Made { Pictures: var pictures } => IO.pure(pictures.Map(static picture => Captured(picture))),
-        };
-
-    private static IO<(Bitmap Bitmap, Option<double> Density)> Captured(IO<Bitmap> capture, Option<double> density = default) => use(capture).Map(bitmap => (Bitmap: bitmap, Density: density));
-}
-
-public closed record VideoSource {
-    public sealed record View(ViewportTarget Viewport, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> During, Option<Rectangle> Region = default) : VideoSource;
-
-    public sealed record Screen(Rectangle Region, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> During) : VideoSource;
-
-    public sealed record Drawn(ViewportTarget Viewport, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> During) : VideoSource {
-        public SKSamplingOptions Sampling { get; init; } = new(SKCubicResampler.Mitchell);
-    }
-
-    public sealed record Pictures(IterableNE<PictureSource> Sources) : VideoSource;
+    [Description("Takes one frame each time the view is drawn, scaled this way to the size of the film, in place of frames at even times from the screen")]
+    public Option<SKSamplingOptions> Drawn { get; init; }
 
     private sealed class Frames(FilePath staged, VideoSettings settings, SKSamplingOptions sampling) : IDisposable {
         private readonly Lock _gate = new();
@@ -124,7 +86,7 @@ public closed record VideoSource {
                 lock (_gate) {
                     Fin<Unit> written = _buffer.Match(
                         Some: static frame => Finished(frame.Writer),
-                        None: () => Fault.Of(RhinoReason.Missing, nameof(Drawn)));
+                        None: () => Fault.Of(RhinoReason.Missing, nameof(Frames)));
                     Fin<Unit> copied = _errors.IsEmpty ? unit : Error.Many(_errors);
                     return (written, copied).Apply(static (_, _) => unit).As();
                 }
@@ -138,21 +100,20 @@ public closed record VideoSource {
 
     // --- [RECORDING]
 
-    internal IO<Unit> Recorded(RhinoDoc doc, FilePath staged, VideoSettings settings)
-        => IO.lift(() => Fault.Unless(
-               settings is { FramesPerSecond: >= 1 and <= 240, BitRate: >= 0, Width: >= 0, Height: >= 0 }
-                   && (this is Pictures or Drawn || settings.PlaybackSpeed is >= 0.1d and <= 1000d),
-               RhinoReason.OutOfRange, (settings.FramesPerSecond, settings.BitRate, settings.Width, settings.Height, settings.PlaybackSpeed))).Bind(_ => this switch {
-                   View { Region: var region } when region.Exists(static area => !area.IsEmpty && !Viewports.ContainsPixels(area)) =>
-                       IO.fail<Unit>(Fault.Of(RhinoReason.OutOfRange, region)),
-                   Screen { Region: var region } when !Viewports.ContainsPixels(region) => IO.fail<Unit>(Fault.Of(RhinoReason.OutOfRange, region)),
-                   View { Viewport: var viewport, During: var during, Region: var region } => Viewports.With(doc, viewport, row =>
-                       Watched(() => (ViewRecorder.Start(row.View, region.IfNone(Rectangle.Empty), staged.To(), settings, out string message), message), during)),
-                   Screen { Region: var region, During: var during } =>
-                       Watched(() => (ViewRecorder.StartScreenRegion(region, staged.To(), settings, out string message), message), during),
-                   Drawn drawn => Viewports.With(doc, drawn.Viewport, row => Framed(row, staged, settings, drawn)),
-                   Pictures { Sources: var sources } => Written(doc, staged, settings, sources),
-               });
+    internal static IO<Unit> Written(RhinoDoc doc, FilePath staged, VideoSettings settings, Seq<CaptureSource> sources)
+        => (IO.lift(Fault.Unless(settings is { FramesPerSecond: >= 1 and <= 240, BitRate: >= 0, Width: >= 0, Height: >= 0 }, RhinoReason.OutOfRange,
+                (settings.FramesPerSecond, settings.BitRate, settings.Width, settings.Height)))
+            >> (sources is [var only] && only is VideoRecording recording ? recording.Recorded(doc, staged, settings) : Filmed(doc, staged, settings, sources))).Bracket();
+
+    private IO<Unit> Recorded(RhinoDoc doc, FilePath staged, VideoSettings settings)
+        => from valid in IO.lift(() => Fault.Unless(Drawn.IsSome ? Region.IsNone : settings.PlaybackSpeed is >= 0.1d and <= 1000d && Region.ForAll(Viewports.ContainsPixels),
+               RhinoReason.OutOfRange, (settings.PlaybackSpeed, Region)))
+           from recorded in _viewport.Match(
+               Some: viewport => Viewports.With(doc, viewport, row => Drawn.Match(
+                   Some: sampling => Framed(row, staged, settings, sampling, _during),
+                   None: () => Watched(() => (ViewRecorder.Start(row.View, Region.IfNone(Rectangle.Empty), staged.To(), settings, out string message), message), _during))),
+               None: () => Watched(() => (ViewRecorder.StartScreenRegion(Region.IfNone(Rectangle.Empty), staged.To(), settings, out string message), message), _during))
+           select recorded;
 
     private static IO<Unit> Watched(Func<(ViewRecorder? Product, string Message)> start, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> during)
         => IO.lift(() => Open(start())).OnMainThread.Using(
@@ -160,25 +121,25 @@ public closed record VideoSource {
             static recorder => IO.lift(() => recorder.Stop() ? Fin.Succ(unit) : Refused(nameof(ViewRecorder), recorder.ErrorMessage))
                 .Ensuring(IO.lift(recorder.Dispose)).OnMainThread);
 
-    private static IO<Unit> Framed(ViewportRef row, FilePath staged, VideoSettings settings, Drawn drawn)
-        => use(() => new Frames(staged, settings, drawn.Sampling)).Bind(frames =>
+    private static IO<Unit> Framed(ViewportRef row, FilePath staged, VideoSettings settings, SKSamplingOptions sampling, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> during)
+        => use(() => new Frames(staged, settings, sampling)).Bind(frames =>
             (from linked in HostEvent.Of<PostProcessFrameBufferEventArgs>(
                        static handler => DisplayPipeline.PostProcessFrameBuffer += handler,
                        static handler => DisplayPipeline.PostProcessFrameBuffer -= handler)
                    .Choose(args => Conversions.Present(args.Viewport?.Id == row.Id, args)).Subscribe(frames.Append).OnMainThread
              from redrawn in IO.lift(row.View.Redraw).OnMainThread
-             from ran in drawn.During(frames.Progress)
+             from ran in during(frames.Progress)
              select ran).Bracket().Ensuring(frames.Finish));
 
-    private static IO<Unit> Written(RhinoDoc doc, FilePath staged, VideoSettings settings, IterableNE<PictureSource> sources)
-        => (from shots in sources.MapM(source => source.Shots(doc)).Map(static rows => rows.Flatten())
-            from first in IO.lift(Conversions.Required(shots.Head, subject: nameof(Pictures)))
-            from opening in first
-            let size = VideoSize(settings, opening.Bitmap.Size)
-            from writer in use(IO.lift(() => Open((Writer(staged, settings, size, out string message), message))).OnMainThread)
-            from recorded in (Appended(writer, opening.Bitmap).Bracket()
-                >> shots.Tail.IterM(shot => shot.Bind(picture => Appended(writer, picture.Bitmap)).Bracket())).Ensuring(IO.lift(() => Finished(writer)))
-            select recorded).Bracket();
+    private static IO<Unit> Filmed(RhinoDoc doc, FilePath staged, VideoSettings settings, Seq<CaptureSource> sources)
+        => from shots in sources.MapM(source => source.Shots(doc)).Map(static rows => rows.Flatten())
+           from first in IO.lift(Conversions.Required(shots.Head, subject: nameof(sources)))
+           from opening in first
+           let size = VideoSize(settings, opening.Bitmap.Size)
+           from writer in use(IO.lift(() => Open((Writer(staged, settings, size, out string message), message))).OnMainThread)
+           from recorded in (Appended(writer, opening.Bitmap).Bracket()
+               >> shots.Tail.IterM(shot => shot.Bind(picture => Appended(writer, picture.Bitmap)).Bracket())).Ensuring(IO.lift(() => Finished(writer)))
+           select recorded;
 
     // --- [WRITING]
 

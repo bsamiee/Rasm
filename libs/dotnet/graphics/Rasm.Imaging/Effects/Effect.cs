@@ -108,7 +108,7 @@ public closed record EffectResult {
                 pass.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending, lit),
             Movement { Warp: var warp, Finish: var finish } =>
                 from placed in effect.Blend == BlendingMode.Normal || finish.IsSome ? Placed(warp, masks, effect, context) : warp
-                let warped = input.Through(placed with { Taps = context.Rendering ? int.Max(warp.Taps, 256) : warp.Taps })
+                let warped = input.Through(placed with { Taps = context.Live ? warp.Taps : int.Max(warp.Taps, 256) })
                 from combined in finish.Match(
                     Some: step => step(warped).Map(finished => effect.Blend.Mixed(warped, finished.Exposed(effect.Exposure), effect.Mixed, masks, context.Blending).IfNone(warped)),
                     None: () => effect.Blend == BlendingMode.Normal ? warped : effect.Blend.Mixed(input, warped, effect.Mixed, masks, context.Blending).IfNone(input))

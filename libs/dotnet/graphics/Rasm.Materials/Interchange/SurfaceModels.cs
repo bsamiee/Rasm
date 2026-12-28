@@ -11,12 +11,6 @@ namespace Rasm.Materials.Interchange;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal static class SurfaceExchange {
-    extension(material_exchange surface) {
-        internal Vector3 Color => Vector3.Lerp(surface.body, surface.metal, surface.metalness);
-    }
-}
-
 internal sealed record SurfaceModel(
     Func<material_texel, Func<string, Vector4>, Option<metal_surface_properties>, material_texel> Raise, Seq<MaterialProperty> Always, params Seq<(string Port, Seq<MaterialProperty> Properties)> Given) {
     internal const string GltfName = "gltf_pbr";
@@ -33,6 +27,7 @@ internal sealed record SurfaceModel(
         MaterialProperty.Base, MaterialProperty.Conductor, MaterialProperty.Specular, MaterialProperty.SpecularRoughness, MaterialProperty.SpecularIor, MaterialProperty.GeometryOpacity,
         MaterialProperty.Slope, MaterialProperty.Visibility,
     ];
+    private static readonly Seq<MaterialChannel> s_ports = material_texel.Stored.Filter(static channel => !channel.Inputs.IsEmpty).Strict();
     private static readonly SurfaceModel s_openPbr = new(static (start, port, _) => OpenPbr(start, port), FidelityTable.OpenPbr.Own.Filter(static property => property is not (
         MaterialProperty.Height or MaterialProperty.CoatHeight or MaterialProperty.Haze or MaterialProperty.HazeRoughness or MaterialProperty.HazeAnisotropy or MaterialProperty.HazeWithin)).Strict());
     private static readonly SurfaceModel s_gltf = new(Gltf, s_seen,
@@ -41,6 +36,8 @@ internal sealed record SurfaceModel(
         ("diffuse_transmission", [MaterialProperty.Subsurface, MaterialProperty.SubsurfaceScatterAnisotropy, MaterialProperty.GeometryThinWalled]),
         ("sheen_color", [MaterialProperty.Fuzz, MaterialProperty.FuzzRoughness]),
         ("iridescence", [MaterialProperty.ThinFilmWeight, MaterialProperty.ThinFilmThickness, MaterialProperty.ThinFilmIor]));
+
+    private static readonly FrozenDictionary<string, string> s_standard = FormatListing.Current.Models["standard_surface"].ToFrozenDictionary(StringComparer.Ordinal);
 
     internal static FrozenDictionary<string, SurfaceModel> Listed { get; } = new Dictionary<string, SurfaceModel>(StringComparer.Ordinal) {
         ["open_pbr_surface"] = s_openPbr,
@@ -55,46 +52,24 @@ internal sealed record SurfaceModel(
     // --- [OPEN_PBR]
 
     private static material_texel OpenPbr(material_texel start, Func<string, Vector4> port) {
-        float metal = Share(port("base_metalness"));
-        Vector4 normal = port("geometry_normal");
-        Vector4 outer = port("geometry_coat_normal");
-        (Vector3 clear, float depth) = (Weighted(port("transmission_color"), Vector4.One).AsVector3(), float.Max(port("transmission_depth").X, 0f));
-        Vector3 optical = MaterialX.Each(Vector3.Max(clear, new Vector3(float.ScaleB(1f, -126))), static lane => -float.Log(lane));
+        material_texel read = s_ports.Fold(start, (held, channel) => held.With(channel.Property, Vector4.Clamp(
+            channel.Inputs.At(1).Fold(port(channel.Inputs[0]), (color, weight) => color with { W = port(weight).X }), new Vector4(channel.Least), new Vector4(channel.Most))));
+        metal_surface_properties own = read.surface;
+        (float metal, float depth, float abbe) = (Share(port("base_metalness")), own.transmission_depth, port("transmission_dispersion_abbe_number").X);
+        (Vector4 normal, Vector4 outer) = (port("geometry_normal"), port("geometry_coat_normal"));
+        Vector3 optical = MaterialX.Each(Vector3.Max(own.transmission.AsVector3(), new Vector3(float.ScaleB(1f, -126))), static lane => -float.Log(lane));
         Vector3 scattered = port("transmission_scatter").AsVector3();
-        float abbe = port("transmission_dispersion_abbe_number").X;
-        Vector4 specular = Weighted(port("specular_color"), port("specular_weight"));
-        Vector4 matte = Weighted(port("base_color"), port("base_weight"));
         Vector3 reflecting = Vector3.Clamp(port("base_color").AsVector3() * port("base_weight").X, Vector3.Zero, new Vector3(1.1f));
-        return start with {
-            surface = start.surface with {
-                @base = matte.AsVector128(),
+        return read with {
+            surface = own with {
                 conductor = new Vector4(metal > 0f ? reflecting : Vector3.One, metal).AsVector128(),
-                edge = metal > 0f ? specular.AsVector3() : Vector3.One,
-                conductor_weight = metal > 0f ? specular.W : 1f,
-                diffuse_roughness = Share(port("base_diffuse_roughness")),
-                specular = specular.AsVector128(),
-                roughness = Share(port("specular_roughness")),
-                ior = float.Clamp(port("specular_ior").X, 1f, 5f),
+                edge = metal > 0f ? own.specular.AsVector3() : Vector3.One,
+                conductor_weight = metal > 0f ? own.specular[3] : 1f,
                 anisotropy = Stretched(port("specular_roughness_anisotropy"), port("geometry_tangent"), normal),
-                transmission = Weighted(port("transmission_color"), port("transmission_weight")).AsVector128(),
-                transmission_depth = depth,
-                scattering = new Vector4(depth > 0f ? new Vector3(Part(scattered.X, optical.X), Part(scattered.Y, optical.Y), Part(scattered.Z, optical.Z)) : Vector3.Zero, port("transmission_scatter_anisotropy").X).AsVector128(),
+                scattering = new Vector4(depth > 0f ? new Vector3(Part(scattered.X, optical.X), Part(scattered.Y, optical.Y), Part(scattered.Z, optical.Z)) : Vector3.Zero, own.scattering[3]).AsVector128(),
                 dispersion = abbe > 0f ? float.Clamp(port("transmission_dispersion_scale").X / abbe, 0f, 0.2f) : 0f,
-                thin_wall = Share(port("geometry_thin_walled")),
-                subsurface = Weighted(port("subsurface_color"), port("subsurface_weight")).AsVector128(),
-                subsurface_radius = new Vector4(Vector3.Max(port("subsurface_radius_scale").AsVector3() * port("subsurface_radius").X, Vector3.Zero), port("subsurface_scatter_anisotropy").X).AsVector128(),
-                coat = Weighted(port("coat_color"), port("coat_weight")).AsVector128(),
-                coat_roughness = Share(port("coat_roughness")),
-                coat_ior = float.Clamp(port("coat_ior").X, 1f, 5f),
+                subsurface_radius = new Vector4(own.subsurface_radius.AsVector3() * float.Max(port("subsurface_radius").X, 0f), own.subsurface_radius[3]).AsVector128(),
                 coat_anisotropy = Stretched(port("coat_roughness_anisotropy"), port("geometry_coat_tangent"), outer),
-                coat_darkening = Share(port("coat_darkening")),
-                fuzz = Weighted(port("fuzz_color"), port("fuzz_weight")).AsVector128(),
-                fuzz_roughness = Share(port("fuzz_roughness")),
-                film_weight = Share(port("thin_film_weight")),
-                film_thickness = float.Max(port(FilmThickness).X, 0f),
-                film_ior = float.Clamp(port("thin_film_ior").X, 1f, 5f),
-                emission = new Vector4(Vector3.Max(port("emission_color").AsVector3(), Vector3.Zero), float.Max(port("emission_luminance").X, 0f)).AsVector128(),
-                opacity = Share(port("geometry_opacity")),
             },
             slope = SlopeOf(normal),
             coat_slope = SlopeOf(outer),
@@ -114,39 +89,17 @@ internal sealed record SurfaceModel(
     // --- [STANDARD_SURFACE]
 
     private static Vector4 Standard(Func<string, Vector4> port, string name) => name switch {
-        "base_weight" => port("base"),
-        "base_metalness" => port("metalness"),
-        "base_diffuse_roughness" => port("diffuse_roughness"),
-        "specular_weight" => port("specular"),
         "specular_roughness" => Widened(port("specular_roughness").X, port("specular_anisotropy").X),
-        "specular_ior" => port("specular_IOR"),
-        "specular_roughness_anisotropy" => port("specular_anisotropy"),
-        "transmission_weight" => port("transmission"),
         "transmission_dispersion_scale" => new Vector4(port("transmission_dispersion").X > 0f ? 1f : 0f),
-        "transmission_dispersion_abbe_number" => port("transmission_dispersion"),
-        "subsurface_weight" => port("subsurface"),
-        "subsurface_radius" => port("subsurface_scale"),
-        "subsurface_radius_scale" => port("subsurface_radius"),
-        "subsurface_scatter_anisotropy" => port("subsurface_anisotropy"),
-        "fuzz_weight" => port("sheen"),
-        "fuzz_color" => port("sheen_color"),
         "fuzz_roughness" => new Vector4(surface_sheen_fuzz(Share(port("sheen_roughness")))),
-        "coat_weight" => port("coat"),
         "coat_roughness" => Widened(port("coat_roughness").X, port("coat_anisotropy").X),
-        "coat_ior" => port("coat_IOR"),
-        "coat_roughness_anisotropy" => port("coat_anisotropy"),
         "coat_darkening" => Vector4.Zero,
         "thin_film_weight" => new Vector4(port(FilmThickness).X > 0f ? 1f : 0f),
         FilmThickness => port(FilmThickness) / 1000f,
-        "thin_film_ior" => port("thin_film_IOR"),
-        "emission_luminance" => port("emission"),
         "geometry_opacity" => new Vector4(Vector3.Dot(port("opacity").AsVector3(), new Vector3(1f / 3f))),
-        "geometry_thin_walled" => port("thin_walled"),
-        "geometry_normal" => port("normal"),
-        "geometry_coat_normal" => port("coat_normal"),
         "geometry_tangent" => Turned(port("tangent"), port("normal"), port("specular_rotation").X),
         "geometry_coat_tangent" => Turned(port("tangent"), port("coat_normal"), port("coat_rotation").X),
-        _ => port(name),
+        _ => port(s_standard.GetValueOrDefault(name, name)),
     };
 
     private static Vector4 Widened(float roughness, float anisotropy) {
@@ -258,7 +211,7 @@ internal sealed record SurfaceModel(
     // --- [ONE_HIGHLIGHT]
 
     internal static Option<metal_surface_properties> Coated(MaterialValues stated)
-        => Some(stated.Texel.surface).Filter(_ => stated.Includes(MaterialProperty.CoatIor) && stated.Includes(MaterialProperty.CoatDarkening) && MaterialProperty.Coat.Lanes.Take(3).All(stated.Lanes.Contains));
+        => Some(stated.Texel.surface).Filter(_ => stated.Includes(MaterialProperty.CoatIor) && stated.Includes(MaterialProperty.CoatDarkening) && MaterialProperty.Coat.Floats.Take(3).All(stated.Lanes.Contains));
 
     private static material_texel Raised(material_exchange seen, material_texel start, Option<metal_surface_properties> coated) {
         (Vector3 tint, float index, float darkening) = coated.Map(static finish => (finish.coat.AsVector3(), finish.coat_ior, finish.coat_darkening)).IfNone((Vector3.One, seen.coat_index, 0f));
@@ -268,7 +221,7 @@ internal sealed record SurfaceModel(
             var part => surface_coat_cover(part, seen.coat_index, index),
         }).IfNone(seen.coat);
         float trapped = surface_coat_trap(index);
-        Vector3 shown = seen.Color;
+        Vector3 shown = Vector3.Lerp(seen.body, seen.metal, seen.metalness);
         Vector3 bare = Vector3.Min(cover is 0f || (darkening is 0f && tint == Vector3.One) ? shown : new Vector3(Beneath(shown.X, tint.X), Beneath(shown.Y, tint.Y), Beneath(shown.Z, tint.Z)), Vector3.One);
         Vector3 filter = Vector3.Max(Vector3.Lerp(Vector3.One, tint, cover), new Vector3(1e-6f));
         float facing = surface_index_reflect(coated.IsSome ? surface_index_cover(seen.index, cover, index) : seen.index);
@@ -329,53 +282,47 @@ internal sealed record SurfaceModel(
 
     internal static material_texel Mixed(material_texel under, material_texel over, float share) {
         (metal_surface_properties a, metal_surface_properties b) = (under.surface, over.surface);
-        (float body, float metal) = (Part(1f - a.conductor[3], 1f - b.conductor[3]), Part(a.conductor[3], b.conductor[3]));
+        (metal_surface_properties bodies, metal_surface_properties metals) = (Between(Part(1f - a.conductor[3], 1f - b.conductor[3])).surface, Between(Part(a.conductor[3], b.conductor[3])).surface);
         bool parted = a.roughness != b.roughness || a.anisotropy != b.anisotropy;
         (metal_surface_properties narrow, metal_surface_properties wide, float broad) = a.roughness <= b.roughness ? (a, b, share) : (b, a, 1f - share);
         Vector3 taken = Reflected(wide) * broad;
-        Vector3 whole = Vector3.Max(taken + (Reflected(narrow) * (1f - broad)), new Vector3(1e-9f));
-        Vector3 haze = taken / whole;
+        Vector3 haze = taken / Vector3.Max(taken + (Reflected(narrow) * (1f - broad)), new Vector3(1e-9f));
         float strongest = Largest(haze);
-        return under with {
-            surface = a with {
-                @base = Between(a.@base, b.@base, body),
-                conductor = Between(a.conductor, b.conductor, metal).WithElement(3, float.Lerp(a.conductor[3], b.conductor[3], share)),
-                edge = Vector3.Lerp(a.edge, b.edge, metal),
-                conductor_weight = float.Lerp(a.conductor_weight, b.conductor_weight, metal),
-                diffuse_roughness = float.Lerp(a.diffuse_roughness, b.diffuse_roughness, body),
-                specular = Between(narrow.specular, parted ? narrow.specular : wide.specular, a.roughness <= b.roughness ? body : 1f - body),
-                ior = float.Lerp(a.ior, b.ior, body),
+        material_texel mixed = Between(share);
+        return mixed with {
+            surface = mixed.surface with {
+                @base = bodies.@base,
+                conductor = metals.conductor.WithElement(3, mixed.surface.conductor[3]),
+                edge = metals.edge,
+                conductor_weight = metals.conductor_weight,
+                diffuse_roughness = bodies.diffuse_roughness,
+                specular = parted ? narrow.specular : bodies.specular,
+                ior = bodies.ior,
                 roughness = narrow.roughness,
                 anisotropy = narrow.anisotropy,
-                haze = parted ? new Vector4(strongest > 0f ? haze / strongest : Vector3.One, strongest).AsVector128() : Between(a.haze, b.haze, share),
-                haze_roughness = parted ? wide.roughness : float.Lerp(a.haze_roughness, b.haze_roughness, share),
-                haze_anisotropy = parted ? wide.anisotropy : a.haze_anisotropy + (share * (b.haze_anisotropy - a.haze_anisotropy)),
-                transmission = Between(a.transmission, b.transmission, body),
-                transmission_depth = float.Lerp(a.transmission_depth, b.transmission_depth, body),
-                scattering = Between(a.scattering, b.scattering, body),
-                dispersion = float.Lerp(a.dispersion, b.dispersion, body),
-                thin_wall = float.Lerp(a.thin_wall, b.thin_wall, share),
-                subsurface = Between(a.subsurface, b.subsurface, body),
-                subsurface_radius = Between(a.subsurface_radius, b.subsurface_radius, body),
-                coat = Between(a.coat, b.coat, share),
-                coat_roughness = float.Lerp(a.coat_roughness, b.coat_roughness, share),
-                coat_ior = float.Lerp(a.coat_ior, b.coat_ior, share),
-                coat_darkening = float.Lerp(a.coat_darkening, b.coat_darkening, share),
-                fuzz = Between(a.fuzz, b.fuzz, share),
-                fuzz_roughness = float.Lerp(a.fuzz_roughness, b.fuzz_roughness, share),
-                film_weight = float.Lerp(a.film_weight, b.film_weight, share),
-                film_thickness = float.Lerp(a.film_thickness, b.film_thickness, share),
-                film_ior = float.Lerp(a.film_ior, b.film_ior, share),
-                emission = Between(a.emission, b.emission, share),
-                opacity = float.Lerp(a.opacity, b.opacity, share),
+                haze = parted ? new Vector4(strongest > 0f ? haze / strongest : Vector3.One, strongest).AsVector128() : mixed.surface.haze,
+                haze_roughness = parted ? wide.roughness : mixed.surface.haze_roughness,
+                haze_anisotropy = parted ? wide.anisotropy : mixed.surface.haze_anisotropy,
+                transmission = bodies.transmission,
+                transmission_depth = bodies.transmission_depth,
+                scattering = bodies.scattering,
+                dispersion = bodies.dispersion,
+                subsurface = bodies.subsurface,
+                subsurface_radius = bodies.subsurface_radius,
             },
-            slope = Vector2.Lerp(under.slope, over.slope, share),
-            coat_slope = Vector2.Lerp(under.coat_slope, over.coat_slope, share),
         };
 
         float Part(float first, float second) => ((first * (1f - share)) + (second * share)) switch { > 0f and var both => second * share / both, _ => share };
 
-        static Vector128<float> Between(Vector128<float> first, Vector128<float> second, float at) => first + (at * (second - first));
+        material_texel Between(float at) {
+            material_texel held = under;
+            material_texel last = over;
+            Span<float> lanes = MaterialTexels.Floats(ref held);
+            ReadOnlySpan<float> next = MaterialTexels.Floats(ref last);
+            for (int lane = 0; lane < lanes.Length; lane++)
+                lanes[lane] += at * (next[lane] - lanes[lane]);
+            return held;
+        }
 
         static Vector3 Reflected(metal_surface_properties surface)
             => Vector3.Lerp(surface.specular.AsVector3() * (surface.specular[3] * surface_index_reflect(surface.ior)), surface.conductor.AsVector3() * surface.conductor_weight, surface.conductor[3]);
@@ -388,8 +335,6 @@ internal sealed record SurfaceModel(
     private static Vector2 SlopeOf(Vector4 normal) => new Vector2(-normal.X, normal.Y) / float.Max(normal.Z, 1e-3f);
 
     private static Vector3 Unit(Vector4 value) => value.AsVector3() is var held && held.Length() is > 0f and var length ? held / length : Vector3.Zero;
-
-    private static Vector4 Weighted(Vector4 color, Vector4 weight) => Vector4.Clamp(new Vector4(color.AsVector3(), weight.X), Vector4.Zero, Vector4.One);
 
     private static float Share(Vector4 value) => float.Clamp(value.X, 0f, 1f);
 }

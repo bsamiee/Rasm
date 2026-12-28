@@ -14,7 +14,7 @@ public sealed class DeformedTests(Fixtures fixtures) {
     [Fact]
     public async Task AnUnsetSmoothingFactorIsRefusedBeforeEditingTheCurve() {
         using PolylineCurve corner = new([Point3d.Origin, new(3, 0, 0), new(3, 2, 0)]);
-        _ = await Expect.FailReasonAsync(new Smoothed<Curve>(RhinoMath.UnsetValue).Run(ModelGrid.Model, corner), RhinoReason.OutOfRange);
+        _ = await Expect.FailReasonAsync(new Smoothed(RhinoMath.UnsetValue).Run(ModelGrid.Model, corner), RhinoReason.OutOfRange);
     }
 
     [Fact]
@@ -24,11 +24,11 @@ public sealed class DeformedTests(Fixtures fixtures) {
         using NurbsCurve right = NurbsCurve.Create(periodic: false, 3, [new(1, 0, 0), new(2, 1, 1), new(3, 2, 1), new(4, 1, 0)]);
         Assert.NotNull(right);
         FormatException cause = new();
-        Deformed<NurbsCurve> deform = new(new Morph.Function(point =>
+        Deformed deform = new(new Morph.Function(point =>
             point.X < 0d ? throw cause : point + 5d * Vector3d.YAxis) { PreserveStructure = true });
         Fin<NurbsCurve>[] results = await Fixtures.TogetherAsync(
-            () => RhinoHost.RunSafeAsync(deform.Run(ModelGrid.Model, left)),
-            () => RhinoHost.RunSafeAsync(deform.Run(ModelGrid.Model, right)));
+            () => RhinoHost.RunSafeAsync(deform.Run<NurbsCurve>(ModelGrid.Model, left)),
+            () => RhinoHost.RunSafeAsync(deform.Run<NurbsCurve>(ModelGrid.Model, right)));
         using NurbsCurve shifted = results[1].ThrowIfFail();
         Assert.Same(cause, results[0].RequireFailure().ToException());
         Assert.Equal(new Point3d(-4, 1, 0), left.PointAtStart);
@@ -50,7 +50,7 @@ public sealed class DeformedTests(Fixtures fixtures) {
         (Guid original, Guid changed, int group) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in IO.lift(() => doc.Objects.AddExtrusion(extrusion))
             from grouped in IO.lift(() => doc.Groups.Add([id]))
-            from written in ObjectEdits.Edit<GeometryBase>(doc, new ObjectTarget.Ids([id]), _ => [new Deformed<GeometryBase>(shift).Stepped(ModelGrid.Model)])
+            from written in ObjectEdits.Edit<GeometryBase>(doc, new ObjectTarget.Ids([id]), _ => [new Deformed(shift).Stepped(ModelGrid.Model)])
             from saved in RhinoHost.Write(doc, path)
             select (id, Assert.Single(written), grouped)));
         using File3dm reopened = Assert.IsType<File3dm>(File3dm.Read(path));
@@ -90,7 +90,7 @@ public sealed class DeformedTests(Fixtures fixtures) {
                 ? Assert.IsType<Mesh>(Mesh.CreateFromBox(bounds, 1, 1, 1))
                 : Assert.IsType<Brep>(new Box(bounds).ToBrep());
             using GeometryBase reflected = await RhinoHost.RunAsync(
-                new Transformed<GeometryBase>(mirror).Run(ModelGrid.Model, source));
+                new Transformed(mirror).Run(ModelGrid.Model, source));
             Point3d center = mirror * bounds.Center;
 
             double outward = reflected switch {

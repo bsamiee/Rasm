@@ -16,13 +16,14 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component {
+    private const int Bins = 64;
+
     public ControlKind Kind { get; init; } = ControlKind.Bar;
     public Scale Along { get; init; } = Scale.Percent;
     public Scale Up { get; init; } = Scale.Percent;
     public Option<string> AlongName { get; init; }
     public Option<string> UpName { get; init; }
     public Option<EmpiricalDistribution> Distribution { get; init; }
-    public int Bins { get; init; } = 64;
     public Seq<ResponseBlend> Blends { get; init; } = ResponseBlend.Of<double>();
     public PlotPlane.Cartesian Plane { get; init; } = PlotPlane.Cartesian.Unit;
     public Func<Response<double>, Func<double, double>> Fit { get; init; } = static response => at => response.At(at).IfNone(double.NaN);
@@ -105,19 +106,16 @@ public sealed record CurveEditor(Bound<Response<double>> Value) : View.Component
 
     private Flex Tooled(Response<double> held, QuantityFormat format, Scale up)
         => new(PhysicalAxis.Horizontal, Seq<View>(Value.Blending(Blends, format.Culture)) + Tools
-            + Fitting(held, format).ToSeq()
+            + (from spread in Distribution
+               where held.Measure == ResponseMeasure.Value && spread.Least < spread.Most
+                   && held.Knots is [{ At: var first }, .., { At: var last }] && (first, last) != (spread.Least, spread.Most)
+               let label = Readout.Words.Write(format.Culture, "Curve.Fit")
+               select (View)(Buttons.Pressable([new Text(label) { Role = TypeRole.Label, MaxLines = 1 }],
+                   Some<Interaction>(new Interaction.Press(_ => Value.Edited(new Edit<Response<double>>(EditPhase.Commit, response => response.Fitted(spread.Least, spread.Most))))),
+                   new AccessibilityProperties { Label = label }) with { Key = new Key.Named(nameof(Response<double>.Fitted)).Under(Value.Key) })).ToSeq()
             + Distribution.Map(spread => (View)new Text(Readout.Words.Write(format.Culture, "Curve.Acts", ("share", format.Write(Scale.Percent.Notation, Acting(held, spread, up))))) {
                 Role = TypeRole.Note, MaxLines = 1, Style = StyleRole.Caption,
             }).ToSeq()) { Gap = Gap.Row, Align = UnitPoint.Center, Wraps = true, Width = Sizing.Fill };
-
-    private Option<View> Fitting(Response<double> held, QuantityFormat format)
-        => from spread in Distribution
-           where held.Measure == ResponseMeasure.Value && spread.Least < spread.Most
-               && held.Knots is [{ At: var first }, .., { At: var last }] && (first, last) != (spread.Least, spread.Most)
-           let label = Readout.Words.Write(format.Culture, "Curve.Fit")
-           select (View)(Buttons.Pressable([new Text(label) { Role = TypeRole.Label, MaxLines = 1 }],
-               Some<Interaction>(new Interaction.Press(_ => Value.Edited(new Edit<Response<double>>(EditPhase.Commit, response => response.Fitted(spread.Least, spread.Most))))),
-               new AccessibilityProperties { Label = label }) with { Key = new Key.Named(nameof(Response<double>.Fitted)).Under(Value.Key) });
 
     private double Acting(Response<double> held, EmpiricalDistribution spread, Scale up) {
         Func<double, double> level = Fit(held);

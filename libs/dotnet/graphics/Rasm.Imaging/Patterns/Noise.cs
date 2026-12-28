@@ -84,7 +84,7 @@ public sealed record NoiseSource(
     public float Swing {
         get {
             float detail = float.Min(Octaves.Roughness is 0f ? 0f : Octaves.Detail, (float)(Basis is Shard ? metal_octaves_limit.cells : metal_octaves_limit.count) - 1f);
-            float[] heights = [.. Range(0, (int)float.Ceiling(detail) + 1).Map(octave => float.Pow(Octaves.Roughness, octave) * float.Min(1f, detail - octave + 1f))];
+            float[] heights = [.. toSeq(Range(0, (int)float.Ceiling(detail) + 1)).Map(octave => float.Pow(Octaves.Roughness, octave) * float.Min(1f, detail - octave + 1f))];
             return 0.14f * Basis switch {
                 Perlin or Shard => TensorPrimitives.Norm(heights) / TensorPrimitives.Sum(heights),
                 Gabor => 1f,

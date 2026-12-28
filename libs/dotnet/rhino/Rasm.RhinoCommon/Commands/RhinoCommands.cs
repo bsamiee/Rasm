@@ -3,6 +3,7 @@ using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
 using Rhino.Input.Custom;
@@ -25,7 +26,7 @@ public sealed record PromptState(string Text, string Default, Seq<PromptOption> 
 
 public static class RhinoCommands {
     private static readonly AsyncSemaphore s_gate = new(1);
-    private static readonly System.Threading.AsyncLocal<int> s_depth = new();
+    private static readonly System.Threading.AsyncLocal<bool> s_serialized = new();
 
     // --- [ACTIVITY]
 
@@ -124,20 +125,9 @@ public static class RhinoCommands {
         => Try.lift(call).Run().MapFail(error => error.HasException<ApplicationException>() ? Fault.Of(RhinoReason.Unavailable, subject, inner: error) : error);
 
     internal static IO<T> Serialized<T>(IO<T> work)
-        => IO.lift(static () => s_depth.Value > 0).Bind(nested => nested
-            ? Nested(work)
+        => IO.lift(static () => s_serialized.Value).Bind(nested => nested
+            ? work
             : Scopes.Acquired(IO.liftAsync(static environment => s_gate.EnterAsync(environment.Token)))
-                .Bind(_ => Nested(work.OnMainThread))
+                .Bind(_ => work.OnMainThread.Holding(s_serialized, value: true))
                 .Bracket()).OnMainThread;
-
-    private static IO<T> Nested<T>(IO<T> work)
-        => IO.liftVAsync(async environment => {
-            int prior = s_depth.Value;
-            s_depth.Value = prior + 1;
-            try {
-                return await work.RunAsync(environment).ConfigureAwait(false);
-            } finally {
-                s_depth.Value = prior;
-            }
-        });
 }

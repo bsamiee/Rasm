@@ -148,7 +148,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     }
 
     [Description("Starts from one stage and one of its presets, which the design keeps")]
-    public static Fin<MaterialDesign> Of<TStage>(string name, MaterialPreset<TStage> preset, MaterialLibrary? library = null) where TStage : unmanaged => Of(MaterialEdit.Add(name, preset), library);
+    public static Fin<MaterialDesign> Of(string name, MaterialPreset preset, MaterialLibrary? library = null) => Of(MaterialEdit.Add(name, preset), library);
 
     public static Fin<MaterialDesign> Of<TStage>(string name, TStage record, MaterialLibrary? library = null) where TStage : unmanaged => Of(MaterialEdit.Add(name, record), library);
 
@@ -258,6 +258,15 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
     [Description("Name the design states at a place, as a word of a stage")]
     internal Option<string> Word(string place) => Stated(place).Bind(static node => node is JsonValue value && value.TryGetValue(out string? word) ? Optional(word) : None);
 
+    [Description("A name like the one wanted that no stage or field has yet")]
+    public string Unused(string wanted) => MaterialLinks.Unused(wanted, name => Step(name).IsSome);
+
+    [Description("What each stage and field takes from another: the surface it lies on, joins or reads, and the field behind each control")]
+    public Seq<MaterialLink> Links => MaterialLinks.Of(this);
+
+    [Description("Everything a stage or field can take from another, its surfaces first")]
+    public Seq<MaterialInput> Inputs(string step) => Step(step).ToSeq().Bind(MaterialLinks.Inputs);
+
     [Description("Names it gives its stages, parts, lots and kinds of unit, and those its fields look for, for a drawing that names its pieces after them")]
     public Seq<string> Names
         => toSeq((Steps + Fields).DistinctBy(static step => step.Place)).Bind(step => step.Entries.Choose(static entry => entry.Name) + step.Words.Choose(path => Word($"{step.Place}.{path}"))).Distinct().Strict();
@@ -309,6 +318,19 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
             sbyte* at = pins.Text(place);
             return held.Retained(() => Made(held.Library, (_, part, error) => held.Library.Table->design_lift(held.Native, at, part, error), place, Origin, Pictures));
         });
+
+    [Description("The stages and fields of these names or places as a design of their own, with the fields and chains they use. A stage between two of them is left out")]
+    public Fin<MaterialDesign> Lifted(Seq<string> steps) => MaterialLinks.Lifted(this with { Shown = None }, steps);
+
+    [Description("Lays the stages and fields of another design in front of a stage, or at the end. One whose name is taken gets a name like it")]
+    public Fin<MaterialDesign> With(MaterialDesign part, Option<string> before = default) => MaterialLinks.With(this, part, before);
+
+    [Description("""
+        The design once these are all its links, each by the input it goes to, as on, with or joints.width. Whole designs are added under names that links can use, and what is removed leaves.
+        A stage moves behind what it takes, one above a stage that leaves lies on what that lay on, and a control follows as it does when a person picks the field in its row
+        """)]
+    public Fin<MaterialDesign> Linked(Seq<(string From, string To, string Input)> links, Seq<(string Name, MaterialDesign Part)> added = default, Seq<string> removed = default)
+        => MaterialLinks.Linked(this, links, added, removed);
 
     [Description("""
         The weave at a place as a Weaving Information File, which looms and weaving programs open: threading, tie-up, treadling, and the color, spacing and thickness

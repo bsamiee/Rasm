@@ -52,6 +52,7 @@ dotnet_diagnostic.CA2225.severity = none # Operators of expression records state
 
 dotnet_code_quality.CA1003.api_surface = all
 dotnet_code_quality.CA1052.api_surface = all
+dotnet_code_quality.CA1711.allowed_suffixes = Queue|Stack
 dotnet_code_quality.CA1725.api_surface = all
 dotnet_code_quality.CA1802.api_surface = all
 dotnet_code_quality.CA2000.dispose_ownership_transfer_at_constructor = true

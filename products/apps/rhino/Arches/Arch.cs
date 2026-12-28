@@ -198,7 +198,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
            from wall in Fault.Unless(Wall.ForAll(static held => double.IsFinite(held.Top) && held.Depth is > 0d and < double.PositiveInfinity
                && held.CrestElevation.ForAll(double.IsFinite)),
                ArchReason.Degenerate, Wall)
-           from piers in Fault.Unless(Row.Piers.ForAll(static pier => pier is >= 0d and < double.PositiveInfinity), ArchReason.Degenerate, Row.Piers)
+           from piers in Fault.Unless(Row.Piers.ForAll(static pier => pier is >= 0d and < double.PositiveInfinity), ArchReason.PierUnmeasured, Row.Piers)
            from apart in Fault.Unless(Row.Piers.IsEmpty || Piers.Map((pier, bay) => pier >= FeetAfter(bay) - RhinoMath.ZeroTolerance).ForAll(identity),
                ArchReason.RingsOverlap, Row.Piers)
            from ring in Ring.Traverse(held => Accepted(held, tolerance)).As()
@@ -229,19 +229,10 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     public Fin<Arch> Rowed(Arcade row) {
         Arch next = this with { Row = row };
-        return from count in Fault.Unless(row.Bays > 0, ArchReason.NoArch, row.Bays)
-               from capacity in Fault.Unless(row.Bays <= next.RowCapacity, ArchReason.TooManyBays, row.Bays)
-               from fitted in row.Rail.Match(
-                   Some: rail => from chords in rail.Bays(row.Widths, next.Piers)
-                                 from lead in chords.At(row.Lead).ToFin(Fault.Of(ArchReason.NoArch, row.Bays))
-                                 from first in Span.Along(lead)
-                                 from spans in chords.Map(static (chord, bay) => (Chord: chord, Bay: bay))
-                                     .Traverse(place => place.Bay == row.Lead ? Fin.Succ(first) : first.Along(place.Chord)).As()
-                                 from accepted in (next with { Span = first, Wall = first.Frame.Equals(Span.Frame) ? Wall : None })
-                                     .Accepted(RhinoMath.ZeroTolerance, Some(spans))
-                                 select accepted,
-                   None: () => next.Accepted())
-               select fitted;
+        return row.Rail.IsNone ? next.Accepted() : row.Spans(next, filling: true).Bind(spans => {
+            ArchSpan lead = spans[row.Lead];
+            return (next with { Span = lead, Wall = lead.Frame.Equals(Span.Frame) ? Wall : None }).Accepted(RhinoMath.ZeroTolerance, Some(spans));
+        });
     }
 
     public Fin<Arch> Moved(Transform motion) => motion.IsIdentity ? this :

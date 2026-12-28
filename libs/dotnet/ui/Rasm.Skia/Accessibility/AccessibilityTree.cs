@@ -29,8 +29,6 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
     private static readonly Seq<InputAction> s_offered = toSeq(InputAction.Items).Filter(static act => act.Offered || act == InputAction.SelectAll).Strict();
     private static readonly Seq<InputAction> s_directions = toSeq(InputAction.Items).Filter(static act => act.Toward.IsSome).Strict();
 
-    private QuantityFormat Format => tree.Layout.Cascade.Theme.Host.Format;
-
     private References Refs => field ??= ReferencesIn(tree.Layout);
 
     internal Seq<AccessibilityNode> Project()
@@ -231,7 +229,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
         });
         (AccessibilityProperties description, Seq<InputAction> acts) = view switch {
             View.Opening opening when new OpenedView(layout, opening).IsSubmenu => (new() { Expanded = expanded }, opening.Trigger.Acts
-                + (expanded ? Seq(InputAction.Left, InputAction.Right) : Seq(Format.Culture.TextInfo.IsRightToLeft ? InputAction.Left : InputAction.Right))),
+                + (expanded ? Seq(InputAction.Left, InputAction.Right) : Seq(tree.Layout.Cascade.Theme.Host.Format.Culture.TextInfo.IsRightToLeft ? InputAction.Left : InputAction.Right))),
             View.Opening { Trigger: var trigger } when listed.IsSome => (AccessibilityProperties.Empty, trigger.Acts),
             View.Opening { Trigger: var trigger }
                 => (trigger.AnchorRole.Map(role => new AccessibilityProperties { Role = role, Expanded = expanded }).IfNone(AccessibilityProperties.Empty), trigger.Acts),
@@ -266,20 +264,18 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
             var role when role == description.Role => description,
             var role => description with { Role = role },
         });
-        return (described.Role.Exists(static role => role == AccessibilityRole.Slider || role == AccessibilityRole.Handle) && described.Range.IsNone ? Standing(layout, described)
+        return (described.Role.Exists(static role => role == AccessibilityRole.Slider || role == AccessibilityRole.Handle) && described.Range.IsNone
+                ? (from plotted in tree.Index.Find(layout.Path.Init).Bind(static parent => parent.View.Case<View.Plotted>())
+                   from placed in Layouts.Segments(plotted.Views.Map(static held => held.View)).Zip(plotted.Views).Find(pair => Some(pair.First.Segment) == layout.Path.Last)
+                   let at = placed.Second.At
+                   select described with {
+                       Value = described.Value || Some(plotted.Plane.Spoken(at, tree.Layout.Cascade.Theme.Host.Format)),
+                       Range = plotted.Plane.Dimensions is [var only] ? Some(new AccessibilityRange(only.Along.Of(at), only.Axis.Domain.Low, only.Axis.Domain.High)) : None,
+                       Orientation = described.Orientation || (plotted.Plane.Dimensions is [var track] ? Some(track.Along) : None),
+                   }).IfNone(described)
                 : described.Chart.IsSome ? described with { Chart = described.Chart.Map(chart => chart with { Gridlines = Gridlines(layout) }) } : described,
             view.Behavior.Menu.IsEmpty ? acts : acts.Add(InputAction.ShowMenu));
     }
-
-    private AccessibilityProperties Standing(LayoutNode layout, AccessibilityProperties described)
-        => (from plotted in tree.Index.Find(layout.Path.Init).Bind(static parent => parent.View.Case<View.Plotted>())
-            from placed in Layouts.Segments(plotted.Views.Map(static held => held.View)).Zip(plotted.Views).Find(pair => Some(pair.First.Segment) == layout.Path.Last)
-            let at = placed.Second.At
-            select described with {
-                Value = described.Value || Some(plotted.Plane.Spoken(at, Format)),
-                Range = plotted.Plane.Dimensions is [var only] ? Some(new AccessibilityRange(only.Along.Of(at), only.Axis.Domain.Low, only.Axis.Domain.High)) : None,
-                Orientation = described.Orientation || (plotted.Plane.Dimensions is [var track] ? Some(track.Along) : None),
-            }).IfNone(described);
 
     private static HashMap<PhysicalAxis, Seq<float>> Gridlines(LayoutNode layout)
         => toHashMap((from member in layout.Children

@@ -121,7 +121,7 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static unsafe class Histories {
-    private static readonly AsyncLocal<int> s_replayDepth = new();
+    private static readonly AsyncLocal<bool> s_replaying = new();
     private static readonly Atom<(int Depth, bool Prior)> s_replayPause = Atom((Depth: 0, Prior: false));
     private static readonly Atom<(int Depth, (bool Recording, bool NextCommand) Prior)> s_recordingPause
         = Atom((Depth: 0, Prior: (Recording: false, NextCommand: false)));
@@ -154,8 +154,7 @@ public static unsafe class Histories {
             : Fin.Succ<Func<RhinoObject, Seq<Guid>>>(static found => Conversions.Rows(found.HistoryChildren())));
 
     public static IO<(bool MissingAntecedents, bool Descendant, bool Antecedent)> Relation(RhinoDoc doc, Guid id, Guid other)
-        => IO.lift(() => Native.Value<rhino_history_relation>((id, other), relation => DocumentNative.rhino_history_relation_read(
-                new rhino_object { document = doc.RuntimeSerialNumber, id = id }, other, relation))
+        => IO.lift(() => Native.Value<rhino_history_relation>((id, other), relation => DocumentNative.rhino_history_relation_read(Native.Address(doc, id), other, relation))
             .Map(static relation => (relation.missing_antecedents, relation.descendant, relation.antecedent))).OnMainThread;
 
     public static IO<HistoryRecordInfo> RecordInfo(RhinoDoc doc, Guid recordId)
@@ -176,18 +175,9 @@ public static unsafe class Histories {
 
     // --- [REPLAY]
 
-    public static bool IsReplaying => s_replayDepth.Value > 0;
+    public static bool IsReplaying => s_replaying.Value;
 
-    internal static IO<T> Replaying<T>(IO<T> body)
-        => IO.liftVAsync(async environment => {
-            int prior = s_replayDepth.Value;
-            s_replayDepth.Value = prior + 1;
-            try {
-                return await body.RunAsync(environment).ConfigureAwait(false);
-            } finally {
-                s_replayDepth.Value = prior;
-            }
-        });
+    internal static IO<T> Replaying<T>(IO<T> body) => body.Holding(s_replaying, value: true);
 
     public static IO<T> PauseRecording<T>(RhinoDoc doc, IO<T> body)
         => IO.lift(static () => Native.Available).Bind(native => native

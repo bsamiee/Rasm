@@ -172,13 +172,13 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
 
     // --- [CLAYS]
 
-    private Command<StudioState>.Choose<MaterialPreset<material_clay>> Clay(MaterialRows fired, MaterialRows clays)
-        => Row.Choose<StudioState, MaterialPreset<material_clay>>("Add a clay", static _ => MaterialListing.Current.Presets<material_clay>(), (state, clay) => Added(state, clay, fired, clays)) with {
-            Face = static (_, preset) => new Item<MaterialPreset<material_clay>>(preset.Title) { Section = preset.Family, Terms = preset.Synonyms, Note = preset.Source },
+    private Command<StudioState>.Choose<MaterialPreset> Clay(MaterialRows fired, MaterialRows clays)
+        => Row.Choose<StudioState, MaterialPreset>("Add a clay", _ => clays.Presets, (state, clay) => Added(state, clay, fired, clays)) with {
+            Face = static (_, preset) => new Item<MaterialPreset>(preset.Title) { Section = preset.Family, Terms = preset.Synonyms, Note = preset.Source },
             Help = "The new lot starts at a tenth of the mix. Add a clay again for another firing of it, and give that lot its own heat.",
         };
 
-    private Fin<StudioState> Added(StudioState state, MaterialPreset<material_clay> clay, MaterialRows fired, MaterialRows clays)
+    private Fin<StudioState> Added(StudioState state, MaterialPreset clay, MaterialRows fired, MaterialRows clays)
         => from finish in state.Finish.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFinish)))
            from held in Read(state).ToFin(Fault.Of(RhinoReason.Missing, Lots.Step))
            from shares in held.Added(Started)
@@ -294,13 +294,13 @@ internal static class MixEditor {
     private static Widget Colored(StudioState state, MaterialFinish finish, Seq<Blend> blends)
         => blends.FoldM(finish.Design, static (design, blend) => blend.Alone(design)).As().ToOption()
             .Filter(even => DesignMaterial.Forming.IsSucc && state.Bench.Colors.ForAll(held => held.Design != even)).Map(even => state.Brought(even,
-                +(blends.MapM(blend => blend.Colored(state.Document, finish)).Map(static rows => toHashMap(rows.Flatten())) | @catch(static error => !error.IsCancellation, static _ => IO.pure(HashMap<Key, Unicolour>()))),
+                blends.MapM(blend => blend.Colored(state.Document, finish)).Map(static rows => toHashMap(rows.Flatten())) | @catch(static error => !error.IsCancellation, static _ => IO.pure(HashMap<Key, Unicolour>())),
                 (bench, colors) => bench with { Colors = Some(new LotColors(even, colors)) })).IfNone(Widget.Empty);
 
     private static Widget Ordered(StudioState state, MaterialFinish finish) {
         OrderedWalls walls = OrderedWalls.Of(state, finish);
         return state.Bench.Order.Exists(held => held.Of == walls) ? Widget.Empty : state.Brought(walls,
-            +(Placement.Ordered(state).Map(static orders => Fin.Succ(orders)) | @catch(static error => !error.IsCancellation, static error => IO.pure(Fin.Fail<Seq<MaterialOrder>>(error)))),
+            Placement.Ordered(state).Map(static orders => Fin.Succ(orders)) | @catch(static error => !error.IsCancellation, static error => IO.pure(Fin.Fail<Seq<MaterialOrder>>(error))),
             (bench, orders) => bench with { Order = Some(new WallOrder(walls, orders)) });
     }
 }

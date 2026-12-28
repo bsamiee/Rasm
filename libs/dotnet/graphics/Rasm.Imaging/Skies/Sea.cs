@@ -32,7 +32,7 @@ public sealed record Sea : IEffect<Sea> {
     public WaterLook Look { get; init; } = WaterLook.Sea;
 
     [Description("Number of the sea that raises it, among those given with the picture, counted from 1. The water is level without one")]
-    public Option<int> Waves { get; init; } = 1;
+    public Option<int> Waves { get; init; }
 
     [Description("Wind a solver raises those waves with, as that of the storm over the same shore")]
     public WeatherWind Wind { get; init; } = Blown(7d, 2.5d);
@@ -64,10 +64,10 @@ public sealed record Sea : IEffect<Sea> {
         => context.Mirrored(s_light).Bind(whole => Drawn(input, context, whole)).Map(water => Some<EffectResult>(context.Field(water).Converted(s_light, context.Encoding)));
 
     private Fin<ProceduralField.Sea> Drawn(Picture input, EffectContext context, (Option<Picture> Light, Option<Picture> Depth) whole)
-        => context.View.Map(camera => new ProceduralField.Sea(this, input.Converted(context.Encoding, s_light), camera) {
-            Depth = context.Guide(PlaneRole.Depth), Relief = Waves.Bind(number => context.Seas.At(number - 1)), Surroundings = context.Surroundings, Window = context.Window,
+        => (context.View, Waves.Traverse(number => context.Seas.At(number - 1).ToFin(Fault.Of(ImagingReason.Missing, (nameof(Waves), number)))).As()).Apply((camera, relief) => new ProceduralField.Sea(this, input.Converted(context.Encoding, s_light), camera) {
+            Depth = context.Guide(PlaneRole.Depth), Sunlight = context.Above.Map(sky => context.Sunlight(sky, Level)), Relief = relief, Surroundings = context.Surroundings, Window = context.Window,
             Whole = whole.Light, WholeDepth = whole.Depth,
-        });
+        }).As();
 
     private static WeatherWind Blown(double across, double along)
         => WeatherWind.Breeze with {

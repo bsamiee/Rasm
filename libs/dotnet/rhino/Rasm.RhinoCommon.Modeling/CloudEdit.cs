@@ -1,9 +1,9 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.RhinoCommon.Modeling.Deformation;
 using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling;
@@ -28,49 +28,45 @@ public sealed record CloudCut(Plane Plane) : IOperation<PointCloud, CloudHalves>
                 })));
 }
 
-public closed record CloudEdit : GeometryEdit<PointCloud> {
-    public sealed record Positions(params Seq<(int At, ControlChange Change)> Changes) : CloudEdit;
-
+[Description("What only a point cloud has. Every other change is a GeometryEdit")]
+public closed record CloudEdit : GeometryEdit {
     public sealed record Normals(int Neighbors) : CloudEdit;
 
     public sealed record Subsample(int Points) : CloudEdit;
 
     public sealed record Merge(PointCloud Other) : CloudEdit;
 
-    public sealed record Remove(Seq<int> Points) : CloudEdit;
+    internal override bool SelfContained => this is not Merge;
 
-    internal override bool SelfContained => this is not (Positions or Merge);
-
-    public override unsafe Step<PointCloud> Stepped(Conditions conditions)
+    internal override Option<Step<PointCloud>> OnCloud(Conditions conditions)
         => this switch {
-            Positions positions => Step.Write<PointCloud>(cloud => ControlChange.Moved(positions.Changes,
-                at => Conversions.Within(at, cloud.Count).Map(_ => cloud[at].Location), (at, point) => ignore(cloud[at].Location = point)).Map(unit)),
             Normals { Neighbors: var count } => Step.Write<PointCloud>(cloud =>
                 from token in cancelToken
                 from normals in IO.lift(() => Estimated(cloud, count, conditions.Tolerances.Absolute, token))
                 from written in IO.lift(() => normals.ForEach((normal, at) => cloud[at].Normal = normal))
                 select unit),
-            Subsample { Points: < 0 and var count } => Step.Then<PointCloud>(_ => IO.fail<PointCloud>(Fault.Of(RhinoReason.OutOfRange, count))),
+            Subsample { Points: < 0 } => Refused<PointCloud>(RhinoReason.OutOfRange),
             Subsample sample => Step.Then<PointCloud>(cloud => Shapes<PointCloud>.Computed(token => cloud.GetRandomSubsample((uint)sample.Points, token, conditions.Progress.ValueUnsafe()))),
             Merge merge => Step.Write<PointCloud>(cloud => Calls.OnGeometry([merge.Other], IO.lift(() => cloud.Merge(merge.Other)))),
-            Remove { Points.IsEmpty: true } => Step.Write<PointCloud>(static _ => unitIO),
-            Remove remove => Step.At<PointCloud>(ComponentIndexType.PointCloudPoint, remove.Points, static (cloud, held) => {
-                FrozenSet<int> removed = held.ToFrozenSet();
-                int[] kept = [.. Enumerable.Range(0, cloud.Count).Where(index => !removed.Contains(index))];
-                int[] hidden = cloud.ContainsHiddenFlags ? [.. kept.Index().Where(pair => cloud[pair.Item].Hidden).Select(static pair => pair.Index)] : [];
-                cloud.ClearHiddenFlags();
-                using (PointCloudUnsafeLock channels = cloud.GetUnsafeLock(writable: true)) {
-                    Gathered(channels.PointArray(out int points), points, kept);
-                    Gathered(channels.NormalArray(out int normals), normals, kept);
-                    Gathered(channels.ColorArray(out int colors), colors, kept);
-                    Gathered(channels.ValueArray(out int values), values, kept);
-                }
-
-                int count = cloud.RemoveRange(Enumerable.Range(kept.Length, removed.Count));
-                hidden.ForEach(index => cloud[index].Hidden = true);
-                return count == removed.Count;
-            }),
         };
+
+    internal static unsafe IO<Unit> Removed(PointCloud cloud, Seq<int> points)
+        => points.IsEmpty ? unitIO : IO.lift(() => {
+            FrozenSet<int> removed = points.ToFrozenSet();
+            int[] kept = [.. Enumerable.Range(0, cloud.Count).Where(index => !removed.Contains(index))];
+            int[] hidden = cloud.ContainsHiddenFlags ? [.. kept.Index().Where(pair => cloud[pair.Item].Hidden).Select(static pair => pair.Index)] : [];
+            cloud.ClearHiddenFlags();
+            using (PointCloudUnsafeLock channels = cloud.GetUnsafeLock(writable: true)) {
+                Gathered(channels.PointArray(out int points), points, kept);
+                Gathered(channels.NormalArray(out int normals), normals, kept);
+                Gathered(channels.ColorArray(out int colors), colors, kept);
+                Gathered(channels.ValueArray(out int values), values, kept);
+            }
+
+            int count = cloud.RemoveRange(Enumerable.Range(kept.Length, removed.Count));
+            hidden.ForEach(index => cloud[index].Hidden = true);
+            return Fault.Unless(count == removed.Count, RhinoReason.Declined, removed.Count);
+        });
 
     private static unsafe void Gathered<T>(T* channel, int length, int[] kept) where T : unmanaged => kept.TakeWhile(index => index < length).ForEach((index, at) => channel[at] = channel[index]);
 

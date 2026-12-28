@@ -88,7 +88,11 @@ internal sealed class ChartDrawing {
     // --- [PLOT]
 
     internal View Build(BuildContext context) {
-        Option<Nearest> cursor = Cursor;
+        Option<Nearest> cursor = _chart.Cursor.Bind(static bound => bound.Value).Bind(identity).Bind(held => Found(held)
+                || Some(new Nearest([], toHashMap(held.Point.Map(static point => (point.Series, point.Datum)).ToSeq())) { Position = held.At, Channel = held.Channel })
+                    .Filter(_ => HasAxes && held.Compatible(_plane, _chart.Channel)))
+            || _chart.Tools.Choose(static tool => tool is Bound<Vector2> scrub ? scrub.Value : None).Head.Filter(Figure.Placeable)
+                .Map(at => new Nearest([], default) { Position = _plane.Constrained(at), Channel = _chart.Channel });
         Seq<AxisGuide> guides = _chart.Guides.IfNone(() => HasAxes ? _plane.Dimensions.Map(static held => new AxisGuide(held.Along)) : []);
         Seq<Positioned> interior = _chart.Backgrounds
             + Covering(Stacked().Cons(_shown.Choose(static layer => layer.Series.LabelAt.Map(at =>
@@ -117,7 +121,10 @@ internal sealed class ChartDrawing {
             Accessibility = new() { Role = AccessibilityRole.Image, Label = _title, Chart = Described(guides, cursor) },
             Guides = guides,
             Hovered = _chart.Hovered,
-            Pointed = Pointed,
+            Pointed = _chart.Cursor.Filter(static bound => bound.Settable)
+                .Map<Func<Option<Nearest>, IO<Unit>>>(bound => nearest => _chart.Pointed.Map(report => report(nearest)).IfNone(unitIO)
+                    .Bind(_ => bound.Write(EditPhase.Preview, nearest.Bind(near => Linked(near)))))
+                || _chart.Pointed,
             Crosshair = Some<Func<Nearest, View>>(nearest => Read(nearest, linked: false)),
         };
         Seq<View> strips = _chart.Playhead.Filter(static head => head.Settable).Map(head => new Scrubber(_primary, head) {
@@ -241,13 +248,6 @@ internal sealed class ChartDrawing {
     private static View Spanned((AxisRange Range, PlotChannel Channel) held)
         => new View.Mark(Figure.Region.Across(held.Channel.Along, held.Range)) { Inspect = false, Style = StyleRole.Selection };
 
-    private Option<Nearest> Cursor
-        => _chart.Cursor.Bind(static bound => bound.Value).Bind(identity).Bind(held => Found(held)
-                || Some(new Nearest([], toHashMap(held.Point.Map(static point => (point.Series, point.Datum)).ToSeq())) { Position = held.At, Channel = held.Channel })
-                    .Filter(_ => HasAxes && held.Compatible(_plane, _chart.Channel)))
-            || _chart.Tools.Choose(static tool => tool is Bound<Vector2> scrub ? scrub.Value : None).Head.Filter(Figure.Placeable)
-                .Map(at => new Nearest([], default) { Position = _plane.Constrained(at), Channel = _chart.Channel });
-
     private Option<Nearest> Found(LinkedCursor cursor)
         => from point in cursor.Point
            from key in point.Key
@@ -257,12 +257,6 @@ internal sealed class ChartDrawing {
                Some: figure => layer.Series.Keys.Position(key).Bind(index => figure.Data.Find(held => held.Index == index)).Map(datum => (Key: point.Series, Datum: datum)),
                None: () => layer.Marks.Observations.Choose((index, held) => held.Key == key ? held.Center.Map(at => (Key: key, Datum: new DataPoint(index, at))) : None).Head)
            select new Nearest([], HashMap(read)) { Position = OnPlane(layer, read.Datum.Value, None), Channel = _chart.Channel || layer.Series.Channel };
-
-    private Option<Func<Option<Nearest>, IO<Unit>>> Pointed
-        => _chart.Cursor.Filter(static bound => bound.Settable)
-            .Map<Func<Option<Nearest>, IO<Unit>>>(bound => nearest => _chart.Pointed.Map(report => report(nearest)).IfNone(unitIO)
-                .Bind(_ => bound.Write(EditPhase.Preview, nearest.Bind(near => Linked(near)))))
-            || _chart.Pointed;
 
     private Option<LinkedCursor> Linked(Nearest nearest) {
         Option<Reading> read = Readings(nearest).Head;
@@ -352,7 +346,12 @@ internal sealed class ChartDrawing {
         Seq<(UnitPoint At, View View)> legend = (from at in _chart.Legend from view in Listing select (At: at, View: view)).ToSeq();
         Seq<(UnitPoint At, View View)> held = (from at in _chart.Zooms from navigation in _navigation select (At: at, View: navigation.Zooms)).ToSeq()
             + _chart.Controls
-            + (Saved.ToSeq() + Progress).Map(static view => (At: UnitPoint.Start, View: view))
+            + (Saved.ToSeq() + (_shown.Choose(static layer => layer.Placed.Match(
+                        Succ: _ => layer.Series.Marks is Content<Marks>.Pending pending ? Some<View>(new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting()))) : None,
+                        Fail: static error => Some(Chart.Refused(error))))
+                    + (_shown.ForAll(static layer => layer.Series.Marks is Content<Marks>.Empty)
+                        ? _shown.Choose(static layer => layer.Series.Marks.Message).Head.Map<View>(static text => new View.Text(text) { Role = TypeRole.Note }).ToSeq()
+                        : [])).Distinct()).Map(static view => (At: UnitPoint.Start, View: view))
             + _chart.Pointer.Map(at => (At: UnitPoint.BottomLeading, View: (View)new View.Text(_plane.Spoken(at, _format)) { Style = StyleRole.Readout })).ToSeq()
             + (from at in _chart.Minimap from navigation in _navigation select (At: at, View: Overview(context, navigation, cursor))).ToSeq();
         return toSeq((legend + held).GroupBy(static panel => panel.At)).Map(anchored => {
@@ -384,14 +383,6 @@ internal sealed class ChartDrawing {
             Offered = _chart.Saved.Map(static saved => saved.Plane),
             Face = plane => new Item<PlotPlane>(_chart.Saved.Find(saved => saved.Plane == plane).Map(static saved => saved.Name).IfNone(() => plane.Spoken(plane.Center, _format))),
         });
-
-    private Seq<View> Progress
-        => (_shown.Choose(static layer => layer.Placed.Match(
-                Succ: _ => layer.Series.Marks is Content<Marks>.Pending pending ? Some<View>(new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting()))) : None,
-                Fail: static error => Some(Chart.Refused(error))))
-            + (_shown.ForAll(static layer => layer.Series.Marks is Content<Marks>.Empty)
-                ? _shown.Choose(static layer => layer.Series.Marks.Message).Head.Map<View>(static text => new View.Text(text) { Role = TypeRole.Note }).ToSeq()
-                : [])).Distinct();
 
     // --- [OVERVIEW]
 

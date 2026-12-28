@@ -1,15 +1,11 @@
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.IO.Hashing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Metal;
 using Rasm.ClangSharp;
-using Rasm.Imaging.Color;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
-using Rasm.Storage.Digests;
-using TinyEXR;
 
 namespace Rasm.Metal.Textures;
 
@@ -31,8 +27,6 @@ internal sealed class TextureCache(TexturePool pool, Lock gate) {
         internal long Bytes { get; set; }
         internal long Use { get; set; }
     }
-
-    private static readonly ConditionalWeakTable<object, StrongBox<UInt128>> s_memo = [];
 
     private readonly Dictionary<TextureKey, Entry> _entries = [];
     private long _uses;
@@ -108,19 +102,6 @@ internal sealed class TextureCache(TexturePool pool, Lock gate) {
         _closed = true;
         return toSeq(_entries.Values).Strict().Iter(entry => Removed(entry));
     }
-
-    // --- [DIGESTS]
-
-    internal static UInt128 Digest(Lut3D table)
-        => Memoized(table, static held => new XxHash128().Integer(held.Size)
-            .Vector(held.DomainMinimum).Vector(held.DomainMaximum).Bytes(MemoryMarshal.AsBytes(held.Data)));
-
-    internal static UInt128 Digest(Lut1D table)
-        => Memoized(table, static held => new XxHash128().Integer(held.Length).Flag(held.HalfDomain)
-            .Vector(held.DomainMinimum).Vector(held.DomainMaximum).Bytes(MemoryMarshal.AsBytes(held.Data)));
-
-    private static UInt128 Memoized<T>(T value, Func<T, XxHash128> fields) where T : class
-        => s_memo.GetOrAdd(value, static (held, fields) => new StrongBox<UInt128>(fields((T)held).GetCurrentHashAsUInt128()), fields).Value;
 }
 
 [Description("Streams at rest, each after a picture its digest names, so the picture that follows goes on from there")]

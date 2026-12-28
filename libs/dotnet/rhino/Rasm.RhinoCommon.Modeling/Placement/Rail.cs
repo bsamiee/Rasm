@@ -55,14 +55,14 @@ public closed record Rail(Curve Path) {
                 Fault.Unless(Path.FrameAt(t, out Plane frame), RhinoReason.Declined, t, index).Map(_ => new Plane(frame.Origin, frame.YAxis, frame.ZAxis))),
             Roadlike { Up: var up } => Fault.Unless(up.Unitize(), RhinoReason.Invalid, up).Bind(_ => Railed(Path, at, up)),
             Surface { On: BrepTrim { Face: null } trim } => Fault.Of(RhinoReason.Missing, trim.ComponentIndex()),
-            Surface { On: var on } => Calls.Each(at.Map(t => (Parameter: t, Point: Path.PointAt(t), Tangent: Path.TangentAt(t))), (ray, index) =>
-                from normal in on switch {
+            Surface { On: var shape } => Calls.Each(at.Map(t => (Parameter: t, Point: Path.PointAt(t), Tangent: Path.TangentAt(t))), (ray, index) =>
+                from normal in shape switch {
                     BrepTrim { Face: var face } trim when Path is BrepEdge edge && ReferenceEquals(edge.Brep, trim.Brep) && edge.EdgeIndex == trim.Edge?.EdgeIndex =>
                         Fault.Unless(trim.GetTrimParameter(ray.Parameter, out double parameter), RhinoReason.Declined, ray.Parameter, index)
                             .Map(_ => trim.PointAt(parameter)).Map(uv => face.OrientedNormalAt(uv.X, uv.Y)),
                     BrepTrim { Face: var face } => Fault.Unless(face.ClosestPoint(ray.Point, out double u, out double v), RhinoReason.Declined, ray.Point, index)
                         .Map(_ => face.OrientedNormalAt(u, v)),
-                    _ => Closest.Foot(on, ray.Point, None).Bind(foot => foot.Bind(static held => held.Normal).ToFin(Fault.Of(RhinoReason.Missing, (on.ObjectType, ray.Point), index))),
+                    _ => Closest.Foot(shape, ray.Point, None).Bind(foot => foot.Bind(static held => held.Normal).ToFin(Fault.Of(RhinoReason.Missing, (shape.ObjectType, ray.Point), index))),
                 }
                 let side = Vector3d.CrossProduct(ray.Tangent, normal)
                 from crossed in Fault.Unless(side.IsValid && !side.IsTiny(), RhinoReason.Invalid, side, index)

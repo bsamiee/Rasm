@@ -25,7 +25,7 @@ public sealed record MaterialPlane(SurfaceTexture Texture, params Seq<TextureLan
 
     [Description("Every lane of a property, each as it is")]
     public static Seq<TextureLane> Every(MaterialProperty property)
-        => toSeq(Enumerable.Range(0, property.Channel.Lanes)).Map(lane => new TextureLane(property.Channel, lane)).Strict();
+        => toSeq(Enumerable.Range(0, property.Lanes)).Map(lane => new TextureLane(property, lane)).Strict();
 
     [Description("Lamp its colors are seen under, with the share of the lamp's own color that eyes take for white. Daylight where none is stated. Light the surface gives off keeps its color")]
     public Option<(LampEmitter Emitter, float Adaptation)> Lamp { get; init; }
@@ -45,7 +45,7 @@ public sealed record MaterialPlane(SurfaceTexture Texture, params Seq<TextureLan
         static material_lane Coded(TextureLane lane) {
             LevelRange range = lane.Range.IfNone(lane.Inverted ? new LevelRange(0f, 1f) : new LevelRange(0f, 0f));
             return new() {
-                property = lane.Channel.Property, lane = (uint)lane.Index,
+                property = lane.Property, lane = (uint)lane.Index,
                 least = lane.Inverted ? range.High : range.Low, most = lane.Inverted ? range.Low : range.High,
             };
         }

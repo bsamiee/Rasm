@@ -79,15 +79,15 @@ public sealed record BoundaryCurve(Curve Curve) {
 }
 
 public readonly union SurfaceSection(
-    Curve, Point3d, BoundaryCurve, (BoundaryCurve Curve, Plane Plane), (Curve Shape, CurveAddress At), (Curve Shape, CurveAddress First, CurveAddress Second),
+    Curve, Point3d, BoundaryCurve, (BoundaryCurve Curve, Plane Plane), (Curve Shape, GeometryAddress At), (Curve Shape, GeometryAddress First, GeometryAddress Second),
     (Curve Shape, Plane Basis, Spacing Spacing, LawPlacement Placement)) {
     internal Seq<GeometryBase> Held
         => this switch {
             Curve shape => [shape],
             BoundaryCurve curve => curve.Held,
             ValueTuple<BoundaryCurve, Plane>(var curve, _) => curve.Held,
-            ValueTuple<Curve, CurveAddress>(var shape, _) => [shape],
-            ValueTuple<Curve, CurveAddress, CurveAddress>(var shape, _, _) => [shape],
+            ValueTuple<Curve, GeometryAddress>(var shape, _) => [shape],
+            ValueTuple<Curve, GeometryAddress, GeometryAddress>(var shape, _, _) => [shape],
             ValueTuple<Curve, Plane, Spacing, LawPlacement>(var shape, _, _, _) => [shape],
             Point3d or null => [],
         };
@@ -97,7 +97,7 @@ public readonly union SurfaceSection(
             ? from placed in IO.lift(() => new FrameArray.Along(rail, spacing).Placements(conditions.Tolerances, basis, placement))
               from present in IO.lift(Fault.Unless(!placed.IsEmpty, RhinoReason.Missing, spacing))
               from copies in Scopes.Acquired(Transformed.Copies([shape], placed.Map(static row => row.Xform)))
-              select copies.Values.Zip(placed, static (copy, row) => new SurfaceSection((copy, new CurveAddress(row.Station.Parameter)))).Strict()
+              select copies.Values.Zip(placed, static (copy, row) => new SurfaceSection((copy, new GeometryAddress(row.Station.Parameter)))).Strict()
             : IO.pure(sections);
 }
 
@@ -113,7 +113,7 @@ internal sealed record SectionOrder(Option<Point3d> Start, Seq<(BoundaryCurve Cu
             .Filter(row => (start.IsNone || row.Index > 0) && (end.IsNone || row.Index < sections.Count - 1)).Strict();
         return from rows in Calls.Each(between, (row, _) => Read(row.Section, rails).Map(held => (held.Curve, held.Plane, held.At, row.Index)).MapFail(error => error.Indexed(row.Index)))
                from present in Fault.Unless(!rows.IsEmpty, RhinoReason.Missing, nameof(SurfaceSection))
-               from alike in Calls.Each(rows, (row, _) => Fault.Unless(row.At.Count == rows[0].At.Count, RhinoReason.Mismatched, (nameof(CurveAddress), row.At.Count), row.Index))
+               from alike in Calls.Each(rows, (row, _) => Fault.Unless(row.At.Count == rows[0].At.Count, RhinoReason.Mismatched, (nameof(GeometryAddress), row.At.Count), row.Index))
                select new SectionOrder(start, rows, end);
 
         static Option<Point3d> Apex(SurfaceSection section) => section is Point3d apex ? Some(apex) : None;
@@ -124,8 +124,8 @@ internal sealed record SectionOrder(Option<Point3d> Start, Seq<(BoundaryCurve Cu
             Curve curve => (new BoundaryCurve(curve), None, []),
             BoundaryCurve curve => (curve, None, []),
             ValueTuple<BoundaryCurve, Plane>(var curve, var plane) => (curve, Some(plane), []),
-            ValueTuple<Curve, CurveAddress>(var curve, var at) when rails is [var rail] => rail.Parameter(at).Map(t => (new BoundaryCurve(curve), Option<Plane>.None, Seq(t))),
-            ValueTuple<Curve, CurveAddress, CurveAddress>(var curve, var one, var two) when rails is [var first, var second] =>
+            ValueTuple<Curve, GeometryAddress>(var curve, var at) when rails is [var rail] => rail.Parameter(at).Map(t => (new BoundaryCurve(curve), Option<Plane>.None, Seq(t))),
+            ValueTuple<Curve, GeometryAddress, GeometryAddress>(var curve, var one, var two) when rails is [var first, var second] =>
                 (first.Parameter(one), second.Parameter(two)).Apply((a, b) => (new BoundaryCurve(curve), Option<Plane>.None, Seq(a, b))).As(),
             _ => Fault.Of(RhinoReason.Mismatched, (nameof(SurfaceSection), section.Value?.GetType())),
         };
