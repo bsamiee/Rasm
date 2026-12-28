@@ -1,4 +1,6 @@
+using System.IO.Hashing;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
@@ -82,7 +84,7 @@ internal static class ProceduralKernels {
             ProceduralField.FlickerStops lamp => Dispatch(new Flicker_stops {
                 depth = lamp.Depth, position = lamp.Position, octaves = lamp.Flutter.Parameters(), seed = lamp.Seed.Parameters(),
             }, []),
-            ProceduralField.ScatterSites sites => Work.Draw((sites, generated.Extent), new TensorImage(generated.Extent), Populations.Relaxed),
+            ProceduralField.ScatterSites sites => Work.Draw((sites, generated.Extent), generated.Extent, Populations.Relaxed),
             ProceduralField.PopulationLayer population =>
                 from visits in Populations.Visits(population)
                 let colors = ColorKernels.Table([.. population.Colors.Samples, Vector4.Zero], population.Encoding.Transfer)
@@ -152,19 +154,25 @@ internal static class ProceduralKernels {
                 tile = bind(tiled.Tile), frame = tiled.Frame, has_seed = tiled.Seed.IsSome.Flag,
                 seed = tiled.Seed.Map(static seed => seed.Parameters()).IfNone(new metal_seed_parameters()),
             })),
-            ProceduralField.NoiseMask mask => Work.Draw((mask, generated.Extent), new TensorImage(generated.Extent), NoiseMasks.Ranked),
-            ProceduralField.Spectral spectral => Work.Draw((spectral, generated.Extent), new TensorImage(generated.Extent), Fourier.Speckled),
+            ProceduralField.NoiseMask mask => Work.Draw((mask, generated.Extent), generated.Extent, NoiseMasks.Ranked),
+            ProceduralField.Patches patches => Dispatch(KernelRecord.Of(new field_patches {
+                reach = patches.Reach, finest = patches.Finest, exponent = patches.Exponent, share = patches.Share, rise = patches.Rise, stretch = patches.Stretch,
+                seed = XxHash32.HashToUInt32(MemoryMarshal.AsBytes<HashSeed>([patches.Seed])),
+            }).Called(ShaderFunction.ImagingPatches), []),
             ProceduralField.Distance distance => Interpreted(distance.Field, distance.Frame, static header => KernelRecord.Of(header).Called(ShaderFunction.Distance)),
             ProceduralField.ScatterCoverage scattered => new Work.Kernel(KernelRecord.Of(bind => new metal_scatter_coverage_parameters {
                 scatter = Scattering(scattered.Elements, plane => bind(plane)), softness = scattered.Softness,
             })),
             ProceduralField.Focus focus => Interpreted(focus.Region, focus.Frame, header =>
                 KernelRecord.Of(new metal_focus_parameters { program = header, feather = focus.Feather, power = focus.Power, cap = focus.Cap })),
-            ProceduralField.Spread spread => spread.Function switch {
-                PointSpread.Veiling veiling => Work.Draw((veiling, generated.Extent), Fourier.Layout(generated.Extent), Fourier.Veiled),
-                PointSpread.Diffraction diffraction => Work.Draw((diffraction, generated.Extent), Fourier.Layout(generated.Extent), Fourier.Diffracted),
-                PointSpread.Bokeh bokeh => Dispatch(new Defocus_spread {
-                    block = new Spread_block { width = generated.Extent.Width, height = generated.Extent.Height },
+            ProceduralField.Spread spread => (spread.Function, new Spread_block { width = generated.Extent.Width, height = generated.Extent.Height }) switch {
+                (PointSpread.Veiling veiling, var block) => Dispatch(new Eye_spread { block = block, degrees_per_pixel = (float)veiling.DegreesPerPixel }, []),
+                (PointSpread.Diffraction diffraction, var block) => Dispatch(new Diffraction_spread {
+                    block = block, iris = diffraction.Pupil.Parameters(), radius = (float)diffraction.Airy, dispersion = diffraction.SpectralSpread,
+                    gamut = diffraction.Working.Parameters(),
+                }, []),
+                (PointSpread.Bokeh bokeh, var block) => Dispatch(new Defocus_spread {
+                    block = block,
                     pupil = new Lens_pupil { iris = bokeh.Iris.Parameters(), axial_color = (float)bokeh.Fringe }, radii = bokeh.Radii,
                 }, []),
             },
@@ -421,7 +429,7 @@ internal static class ProceduralKernels {
         => flare.Occluders.Traverse(depth => {
             float radius = (float)flare.OcclusionRadius.Match(Some: length => length.Pixels(extent), None: () => (double)flare.HotspotSize * extent.ShortSide);
             int side = int.CreateSaturating(double.Ceiling(2d * radius) + 1d);
-            return PixelExtent.Validated(side, side).Bind(size => Resampling.Summed(PixelKernel.Of(new Flare_occlusion { anchor = Anchored(flare.Anchor), radius = radius }).Drawn(size, [depth]), size));
+            return PixelExtent.Validated(side, side).Map(size => Resampling.Summed(PixelKernel.Of(new Flare_occlusion { anchor = Anchored(flare.Anchor), radius = radius }).Drawn(size, [depth]), size));
         }).As().Map(visibility => visibility.IfNone(Clear));
 
     private static Anchor_parameters Anchored(LightAnchor anchor)

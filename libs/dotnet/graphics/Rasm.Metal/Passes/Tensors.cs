@@ -2,7 +2,6 @@ using Foundation;
 using Metal;
 using MetalPerformanceShaders;
 using MetalPerformanceShadersGraph;
-using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 
 namespace Rasm.Metal.Passes;
@@ -63,31 +62,5 @@ internal static class Tensors {
         internal MPSGraphTensor Colors(MPSGraphTensor image) => graph.Slice(image, 3, 0, 3, name: null);
 
         internal MPSGraphTensor Plane(MPSGraphTensor image, int channel, int count) => graph.Reshape(graph.Channel(image, channel), [count], name: null);
-
-        // --- [BORDERS]
-
-        internal MPSGraphTensor Pad(MPSGraphTensor image, PixelExtent extent, Margins margins, WrapMode border)
-            => border.Switch((Graph: graph, Image: image, Extent: extent, Margins: margins),
-                black: static state => state.Graph.Pad(state.Image, MPSGraphPaddingMode.Constant, state.Margins.Before, state.Margins.After, 0d, name: null),
-                clamp: static state => state.Graph.Pad(state.Image, MPSGraphPaddingMode.ClampToEdge, state.Margins.Before, state.Margins.After, 0d, name: null),
-                periodic: static state => state.Graph.Gather(state.Image, state.Extent, state.Margins, Cycled),
-                mirror: static state => state.Margins.Left <= state.Extent.Width && state.Margins.Right <= state.Extent.Width
-                    && state.Margins.Top <= state.Extent.Height && state.Margins.Bottom <= state.Extent.Height
-                        ? state.Graph.Pad(state.Image, MPSGraphPaddingMode.Symmetric, state.Margins.Before, state.Margins.After, 0d, name: null)
-                        : state.Graph.Gather(state.Image, state.Extent, state.Margins, Mirrored));
-
-        private MPSGraphTensor Gather(MPSGraphTensor image, PixelExtent extent, Margins margins, Func<int, int, int> wrap)
-            => graph.Pick(graph.Pick(image, graph.Positions(margins.Left, extent.Width, margins.Right, wrap), 2),
-                graph.Positions(margins.Top, extent.Height, margins.Bottom, wrap), 1);
-
-        private MPSGraphTensor Positions(int before, int size, int after, Func<int, int, int> wrap)
-            => graph.Values([.. Enumerable.Range(-before, before + size + after).Select(at => wrap(at, size))], MPSDataType.Int32);
-    }
-
-    private static int Cycled(int at, int period) => (at % period) switch { < 0 and var offset => offset + period, var offset => offset };
-
-    private static int Mirrored(int at, int size) {
-        int turn = Cycled(at, 2 * size);
-        return int.Min(turn, 2 * size - 1 - turn);
     }
 }

@@ -12,7 +12,7 @@ namespace Rasm.Metal.Tests;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class FourierTests {
+public sealed class ConvolutionTests {
     public static TheoryData<WrapMode, int, int, int> AsymmetricBorders { get; } = new() {
         { WrapMode.Black, 7, 11, 156 },
         { WrapMode.Black, 8, 11, 184 },
@@ -63,28 +63,12 @@ public sealed class FourierTests {
     }
 
     [Fact]
-    public void ZeroSpectralDensityLeavesAnEmptyFieldWithoutDividingByZero() {
+    public void PatchesThatCoverNothingLeaveAnEmptyField() {
         PixelExtent extent = PixelExtent.Validated(17, 9).ThrowIfFail();
-        HashSeed seed = new(7, 0, 0);
-        Picture empty = new Picture.Generated(extent, new ProceduralField.Spectral(2d, 1d, 0d, seed));
+        Picture empty = new Picture.Generated(extent, new ProceduralField.Patches(Reach: 0.05f, Share: 0f, new HashSeed(7, 0, 0)));
 
         PixelFrame actual = TestHost.Renderer.Rendered(empty, extent).Run();
 
         Assert.All(actual.Block.ToArray(), static channel => Assert.Equal(0f, channel));
-    }
-
-    [Theory]
-    [InlineData(0.25d, 192)]
-    [InlineData(0.75d, 64)]
-    public void SpectralDensitySelectsTheRequestedShareOfTexels(double density, int zeroCount) {
-        PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
-        Picture field = new Picture.Generated(extent, new ProceduralField.Spectral(2d, 1d, density, new HashSeed(7, 0, 0)));
-
-        PixelFrame actual = TestHost.Renderer.Rendered(field, extent).Run();
-
-        Vector4[] texels = [.. actual.View.Span];
-        float[] levels = [.. texels.Select(static pixel => pixel.X)];
-        Assert.Equal(zeroCount, levels.Count(static level => level is 0f));
-        Assert.Equal(1f, levels.Max(), 1e-5f);
     }
 }

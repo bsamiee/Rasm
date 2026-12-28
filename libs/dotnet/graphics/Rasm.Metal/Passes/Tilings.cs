@@ -17,7 +17,7 @@ internal static class Tilings {
 
     internal static Fin<Work> Encode(Tiling field, PixelExtent extent)
         => field switch {
-            Tiling.CellMeans means => Work.Draw((Means: means, Extent: extent), new TensorImage(extent),
+            Tiling.CellMeans means => Work.Draw((Means: means, Extent: extent), extent,
                 static (scope, state, destination) => (
                     from source in scope.Image(state.Means.Input)
                     from size in IO.lift(source.Dimensions)
@@ -58,7 +58,7 @@ internal static class Tilings {
                         ColorKernels.Table(tiles.Encoding, tiles.Text, tiles.Background),
                     ]),
             Tiling.Glyphs glyphs => Fault.Unless(extent == glyphs.Extent, MetalReason.Mismatch, (extent, glyphs.Extent))
-                .Map(_ => Work.Draw(glyphs, new TensorImage(glyphs.Extent), CoreImageRendering.Glyphs)),
+                .Map(_ => Work.Draw(glyphs, glyphs.Extent, CoreImageRendering.Glyphs)),
         };
 
     private static Fin<Work> Sites(Tiling.MosaicSites mosaic, PixelExtent extent) {

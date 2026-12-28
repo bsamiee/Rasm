@@ -19,9 +19,8 @@ internal static unsafe class AccumulatedPicture {
            from guides in Guides(layer).MapM(guide => scope.Image(guide.Picture).Map(image => Given(guide.Role, image.Texture)))
            from objects in (layer.Motion is CameraMotion { Moved: var moved } ? moved.Map(static held => held.Objects).Filter(static rows => !rows.IsEmpty).ToSeq() : [])
                .MapM(rows => Rows(scope, rows))
-           from stream in scope.Step(ReconstructedPicture.Layer(pass), GraphicsStream.Create)
-           from cleared in when(!stream.Continues, IO.lift(stream.State.Cleared)).As()
-           from recorded in scope.Record([Planned(layer, extent, history_role.picture, destination, [Given(history_role.light, source.Texture), .. guides, .. objects]) with { Stream = Some(stream.State) }], pass)
+           from stream in scope.Kept(ReconstructedPicture.Layer(pass))
+           from recorded in scope.Record([Planned(layer, extent, history_role.picture, destination, [Given(history_role.light, source.Texture), .. guides, .. objects]) with { Stream = Some(stream) }], pass)
            select unit;
 
     internal static IO<Unit> Moved(CommandScope scope, Reprojection.Velocity moved, MPSImage depth, MPSImage motion)
