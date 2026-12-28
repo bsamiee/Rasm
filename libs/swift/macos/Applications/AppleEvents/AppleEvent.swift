@@ -7,6 +7,14 @@ public import Privacy
 internal import Processes
 internal import Synchronization
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+private enum EventDispatch {
+    case queued
+    case admitted
+    case abandoned
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FixedWidthInteger where Self: UnsignedInteger {
@@ -87,22 +95,26 @@ extension NSAppleEventDescriptor {
     ) async throws(ApplicationError) -> Value {
         try ApplicationError.checkCancellation()
         let outcome = Deferred<Value, ApplicationError>()
-        let submitted = Mutex(false)
+        let dispatch = Mutex(EventDispatch.queued)
         let worker = Task(executorPreference: blockingCalls) {
             outcome.resolve(
                 with: Result { () throws(ApplicationError) -> Value in
                     try ApplicationError.checkCancellation()
                     guard application.isAlive else { throw .notRunning }
-                    let timeout = try submitted.withLock { admitted throws(ApplicationError) -> TimeInterval in
+                    let timeout = try dispatch.withLock { state throws(ApplicationError) -> TimeInterval in
                         try ApplicationError.checkCancellation()
+                        guard state == .queued else { throw .cancelled }
                         let remaining = deadline.map { ContinuousClock.now.duration(to: $0) }
                         guard remaining.map({ $0 > .zero }) ?? true else { throw .deadlineExpired }
-                        admitted = true
+                        state = .admitted
                         return remaining.map { $0 / .seconds(1) } ?? NSAppleEventTimeOutDefault
                     }
+                    try ApplicationError.checkCancellation()
                     let reply = try ApplicationError.catching { try event.sendEvent(options: options, timeout: timeout) }
                     let reported = reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))
-                    let status = reported?.coerce(toDescriptorType: DescType(typeSInt32))?.int32Value
+                    let status: OSStatus? = reported?.coerce(toDescriptorType: DescType(typeSInt32)).flatMap { code in
+                        code.data.count == MemoryLayout<OSStatus>.size ? code.int32Value : nil
+                    }
                     return switch (reported, status) {
                     case (nil, _), (_, noErr?): try reading(reply.paramDescriptor(forKeyword: AEKeyword(keyDirectObject)) ?? .null())
                     case (_?, nil): throw .invalidReply
@@ -115,8 +127,27 @@ extension NSAppleEventDescriptor {
                 })
         }
         defer { worker.cancel() }
-        return try await withDeadline(deadline, expiring: { submitted.withLock(\.self) ? .unanswered(AppleEventStatus(OSStatus(errAETimeout))) : .deadlineExpired }) {
-            () async throws(ApplicationError) in try await outcome.value()
+        return try await withTaskCancellationHandler {
+            () async throws(ApplicationError) -> Value in
+            do throws(ApplicationError) {
+                return try await withDeadline(
+                    deadline,
+                    expiring: {
+                        dispatch.withLock { state in
+                            switch state {
+                            case .admitted: return .unanswered(AppleEventStatus(OSStatus(Task.isCancelled ? errAEWaitCanceled : errAETimeout)))
+                            case .queued, .abandoned:
+                                state = .abandoned
+                                return Task.isCancelled ? .cancelled : .deadlineExpired
+                            }
+                        }
+                    }, outcome.value)
+            } catch .cancelled where dispatch.withLock({ $0 == .admitted }) {
+                throw .unanswered(AppleEventStatus(OSStatus(errAEWaitCanceled)))
+            }
+        } onCancel: {
+            dispatch.withLock { state in state = state == .queued ? .abandoned : state }
+            worker.cancel()
         }
     }
 }
@@ -130,8 +161,9 @@ extension RunningApplication {
         let worker = Task(executorPreference: blockingCalls) {
             outcome.resolve(with: Result { () throws(ApplicationError) in
                 try ApplicationError.checkCancellation()
-                guard deadline.map({ ContinuousClock.now < $0 }) ?? true else { throw .deadlineExpired }
                 let target = isAlive ? NSAppleEventDescriptor(processIdentifier: process.pid) : nil
+                try ApplicationError.checkCancellation()
+                guard deadline.map({ ContinuousClock.now < $0 }) ?? true else { throw .deadlineExpired }
                 let access: Permission.Status =
                     switch target.map({ target in unsafe AEDeterminePermissionToAutomateTarget(target.aeDesc, eventClass, eventID, prompting) }) {
                     case noErr?: .granted

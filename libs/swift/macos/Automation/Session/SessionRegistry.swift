@@ -111,7 +111,7 @@ public actor SessionRegistry {
                                 status: activity.status, active: activity.active, windows: activity.windows, usage: activity.usage, statusItems: counted.statusItems,
                                 statusItemFailure: counted.statusItemFailure, windowFailure: counted.windowFailure, inputFailure: counted.inputFailure)),
                             language: followed.language)
-                            case (nil, _), (_, nil): followed
+                    case (nil, _), (_, nil): followed
                     }
                 }
             }

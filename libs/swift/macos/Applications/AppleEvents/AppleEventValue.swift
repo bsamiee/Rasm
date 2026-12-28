@@ -205,10 +205,7 @@ extension AppleEventValue {
             case DescType(typeChar), DescType(typeCString), DescType(typePString), DescType(typeUnicodeText), DescType(typeUTF8Text), DescType(typeUTF16ExternalRepresentation),
                 DescType(typeStyledText), DescType(typeIntlText):
                 descriptor.stringValue.map(Self.text)
-            case DescType(typeAEList):
-                let count = descriptor.numberOfItems
-                let items = (1..<count + 1).compactMap(descriptor.atIndex)
-                items.count == count ? .list(items.map { item in Self(item, in: dictionary, depth: depth + 1) }) : nil
+            case DescType(typeAEList): Self.listValue(of: descriptor, in: dictionary, depth: depth)
             case DescType(typeType), DescType(typeKeyword): .type(ScriptingDictionary.name(of: descriptor.typeCodeValue, in: [dictionary.types, dictionary.properties]))
             case DescType(typeEnumerated): .enumerator(ScriptingDictionary.name(of: descriptor.enumCodeValue, in: [dictionary.enumerators]))
             case DescType(typeAbsoluteOrdinal): Self.ordinal(descriptor)
@@ -246,6 +243,12 @@ extension AppleEventValue {
     private static func exactNumber<Value: FixedWidthInteger & ConvertibleFromBytes>(_: Value.Type, from descriptor: NSAppleEventDescriptor) -> Self? {
         let data = descriptor.data
         return data.bytes.loadUnaligned(fromByteOffset: data.count == MemoryLayout<Value>.size ? 0 : nil, as: Value.self).flatMap { integer in Double(exactly: integer) }.map(Self.number)
+    }
+
+    private static func listValue(of descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary, depth: Int) -> Self? {
+        let count = descriptor.numberOfItems
+        let items = (1..<count + 1).compactMap(descriptor.atIndex)
+        return items.count == count ? .list(items.map { item in Self(item, in: dictionary, depth: depth + 1) }) : nil
     }
 
     private static func recordValue(of descriptor: NSAppleEventDescriptor, in dictionary: ScriptingDictionary, depth: Int) -> Self? {

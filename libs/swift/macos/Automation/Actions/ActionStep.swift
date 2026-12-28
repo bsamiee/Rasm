@@ -6,6 +6,7 @@ internal import Encoding
 internal import Foundation
 public import Keyboard
 internal import MemberwiseInit
+internal import Processes
 public import Pointer
 internal import WindowServer
 
@@ -368,6 +369,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         let clickState: Int64
         let route: InputRoute
         let window: WindowRecord
+        let receiver: ProcessInstance
         let release: InputRoute.Release
     }
 

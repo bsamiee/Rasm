@@ -99,10 +99,17 @@ extension SessionRegistry {
                         }
                     emit(.launched(instance: instance.process, identifier: installation.identifier, created: created, replacedOnDisk: installed?[case: \.success] == false))
                     _ = installed?[case: \.failure].map { failure in emit(.failed(failure: .event(failure))) }
-                    try await self.withSession(for: instance.process, matching: { $0 == installation.identifier }, retaining: true) { session async throws(AutomationError) in
+                    try await self.withSession(for: instance.process, matching: { $0 == installation.identifier }) { session async throws(AutomationError) in
                         await session.addOpenCommandDocuments(documents)
                         let opening = destination != nil || !parameters.isEmpty
                         let initial = try await session.launchState(within: remaining(), emitting: emit)
+                        _ = try remaining()
+                        switch activate {
+                        case true?:
+                            let activated = await Result { () async throws(AutomationError) in try await session.activate(clock: clock) }
+                            emit(.activated(activation: EncodedResult(activated)))
+                        default: ()
+                        }
                         switch opening && initial.exited == nil && initial.running?.prompting != true {
                         case true:
                             let opened = await Task.race { () async -> [LaunchEvent] in
@@ -118,13 +125,6 @@ extension SessionRegistry {
                             }
                             opened.forEach(emit)
                         case false: ()
-                        }
-                        _ = try remaining()
-                        switch activate {
-                        case true?:
-                            let activated = await Result { () async throws(AutomationError) in try await session.activate(clock: clock) }
-                            emit(.activated(activation: EncodedResult(activated)))
-                        default: ()
                         }
                         let final = await session.update(reconciling: created || activate != true)
                         switch final {

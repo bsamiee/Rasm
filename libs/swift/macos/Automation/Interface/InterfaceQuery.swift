@@ -560,6 +560,8 @@ extension InterfaceQuery.Selection {
                 switch (page.count, page.observation.projected?.list) {
                 case (let count?, let values?) where values.count >= min(limit, count) && values.prefix(limit).allSatisfy({ $0.element != nil }):
                     (values.prefix(limit).compactMap { $0.element?.element }, count > limit)
+                case (nil, let values?) where page.error == nil && values.prefix(limit).allSatisfy({ $0.element != nil }):
+                    (values.prefix(limit).compactMap { $0.element?.element }, page.countError != nil || values.count > limit)
                 default: try element.elements(.children, limit: limit)
                 }
             case (nil, let limit?, _): try element.elements(.children, limit: limit)
@@ -999,18 +1001,28 @@ extension ApplicationSession {
             try await AutomationError.catching {
                 try await target.read(in: process, via: client, timeout: timeout) { raw throws(AccessibilityError) in
                     let observed = try raw.unprotected { () throws(AccessibilityError) in try attribute.observation(passing: input, on: element, projecting: projecting) }
-                    return observed.map(InterfaceQuery.Results.Observation.init) ?? .protected
+                    return switch observed {
+                    case .value(.malformed)?: .malformed
+                    case let native?: .init(native)
+                    case nil: .protected
+                    }
                 }
             }
         }
         let observation: InterfaceQuery.Results.Observation<Element> =
             switch request {
             case .stringForRange(let start, let end):
-                try await observe(names.stringForRange, passing: range(start, end)) { .text(value: $0) }
+                try await observe(names.stringForRange, passing: range(start, end)) { text in
+                    text.utf16.count <= end - start ? .text(value: text) : .malformed
+                }
             case .boundsForRange(let start, let end):
-                try await observe(names.boundsForRange, passing: range(start, end)) { .rect(value: $0) }
+                try await observe(names.boundsForRange, passing: range(start, end)) { bounds in
+                    [bounds.origin.x, bounds.origin.y, bounds.width, bounds.height].allSatisfy(\.isFinite) ? .rect(value: bounds) : .malformed
+                }
             case .attributedStringForRange(let start, let end):
-                try await observe(names.attributedStringForRange, passing: range(start, end)) { .attributedText(value: $0) }
+                try await observe(names.attributedStringForRange, passing: range(start, end)) { attributed in
+                    attributed.text.utf16.count <= end - start ? .attributedText(value: attributed) : .malformed
+                }
             case .cellForColumnAndRow(let column, let row) where (0..<NSNotFound).contains(column) && (0..<NSNotFound).contains(row):
                 try await observe(names.cellForColumnAndRow, passing: (column: column, row: row)) { .element(id: $0) }
             case .cellForColumnAndRow: throw illegal

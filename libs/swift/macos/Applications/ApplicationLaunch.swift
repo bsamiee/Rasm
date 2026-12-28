@@ -98,7 +98,7 @@ extension Installation {
         until deadline: ContinuousClock.Instant? = nil, by open: (@escaping @Sendable (Application?, (any Error)?) -> Void) -> Void
     ) async throws(ApplicationError) -> Application {
         try ApplicationError.checkCancellation()
-        guard deadline.map({ ContinuousClock.now < $0 }) ?? true else { throw .launchTimedOut }
+        guard deadline.map({ ContinuousClock.now < $0 }) ?? true else { throw .deadlineExpired }
         let opened = Deferred<Application, ApplicationError>()
         open { application, error in opened.resolve(with: application.map(Result.success) ?? .failure(error.map { failure in ApplicationError(failure) } ?? .refused)) }
         return switch deadline {

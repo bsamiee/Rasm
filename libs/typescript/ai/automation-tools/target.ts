@@ -180,11 +180,12 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
             findUnclaimed: find(catalog.findUnclaimed),
             current: Effect.gen(function* () {
                 const [state, instances, listed] = yield* Effect.all([current, client.instances.get, catalog.byBundle]);
-                const target = Option.flatMap(state.selected, ({ bundle, instance }) => Option.all({ application: Record.get(listed, bundle), row: Option.filter(instances.get(instance), Instance.isRunning) }));
-                const { application, row } = yield* Effect.fromOption(target, () => refuseTarget(state, instances, listed));
-                const { instance } = row;
+                const target = Option.flatMap(state.selected, ({ bundle, instance }) => Option.map(Record.get(listed, bundle), (application) => ({ application, instance, row: instances.get(instance) }))).pipe(
+                    Option.filter(({ instance, row }) => Option.match(row, { onNone: () => state.opening.candidate?.instance === instance, onSome: Instance.isRunning })),
+                );
+                const { application, instance, row } = yield* Effect.fromOption(target, () => refuseTarget(state, instances, listed));
                 yield* lease([{ _tag: 'using', instance }]);
-                const watched = isWatched(row) ? row : yield* watch(instance);
+                const watched = yield* Option.match(Option.filter(row, isWatched), { onNone: () => watch(instance), onSome: Effect.succeed });
                 return yield* open(application, watched);
             }),
             currentOption: Effect.gen(function* () {

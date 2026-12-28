@@ -220,7 +220,7 @@ extension InputRoute {
     // --- [DELIVERY]
 
     func post<Proof: Sendable>(
-        _ input: consuming sending InputTimeline, for process: pid_t, connection: ServerConnection, clock: some Clock<Duration>, expected: WindowRecord? = nil,
+        _ input: consuming sending InputTimeline, for process: pid_t, connection: ServerConnection, clock: some Clock<Duration>, expected: (window: WindowRecord, process: ProcessInstance)? = nil,
         landing: (owner: pid_t, frame: CGRect, tolerance: CGFloat)? = nil,
         onActivated: (WindowActivation, Bool) async throws(AutomationError) -> Void = { _, _ in }, beforePrimaryInput: () async throws(AutomationError) -> Void = {},
         beforeStroke: () async throws(AutomationError) -> Void = {}, matching verify: @escaping @Sendable ((userData: ClosedRange<Int64>, stateID: Int64)?) async throws(AutomationError) -> Proof, onReleased: (InputTimeline.Control) -> Void = { _ in },
@@ -247,7 +247,7 @@ extension InputRoute {
         let keyboard = timeline.firstIndex { sample in Self.keyed.contains(sample.event.type) }
         let primary = keyboard ?? timeline.startIndex
         let points = timeline.filter { sample in !Self.keyed.contains(sample.event.type) }.map(\.event.location)
-        let target = try aimed(at: expected, host: process, pointing: points, landing: landing, authenticating: keyboard, connection: connection)
+        let target = try aimed(at: expected, host: process, pointing: points, landing: landing, authenticating: keyboard, activating: input.partials.first?.edge != .up, connection: connection)
         let receiving = target.process
         let receiver = receiving.pid
         let deliver = { @Sendable (event: CGEvent, stamp: Int64) -> Result<Void, AutomationError> in
@@ -273,8 +273,7 @@ extension InputRoute {
             default: nil
             }
         }
-        let activating = [target.activation].compactMap(\.self).first { _ in input.partials.first?.edge != .up }
-        let activated = try await Self.withActivation(activating, connection: connection, onActivated: onActivated) {
+        let activated = try await Self.withActivation(target.activation, connection: connection, onActivated: onActivated) {
             () async throws(AutomationError) -> (proof: Result<Proof, AutomationError>, posted: Int, extra: [AutomationError?]) in
             var delivery = DeliveryState(start: clock.now)
             do throws(AutomationError) {
@@ -287,6 +286,10 @@ extension InputRoute {
                         delivery.start = clock.now.advanced(by: .zero - sample.offset)
                     case (_, .press(.key)), (_, .update(.key)): try await beforeStroke()
                     default: break
+                    }
+                    switch sample.offset {
+                    case .zero: break
+                    default: _ = try await LoginSession.require(waking: .zero)
                     }
                     try AutomationError.checkCancellation()
                     let live = try AutomationError.catching { try connection.window(id: target.window.id, reading: []) }
@@ -334,7 +337,7 @@ extension InputRoute {
             case nil: onPosted(release)
             case .some: ()
             }
-            let proving: (userData: ClosedRange<Int64>, stateID: Int64)? = receiver == process ? last.map { ($0...$0, stateID) } : nil
+            let proving: (userData: ClosedRange<Int64>, stateID: Int64)? = last.map { ($0...$0, stateID) }
             let proof = await Result { () async throws(AutomationError) -> Proof in
                 switch stopped {
                 case let stopped?: throw stopped
@@ -363,8 +366,8 @@ extension InputRoute {
     }
 
     private func aimed(
-        at expected: WindowRecord?, host: pid_t, pointing points: [CGPoint], landing: (owner: pid_t, frame: CGRect, tolerance: CGFloat)?, authenticating keyboard: Int?,
-        connection: ServerConnection
+        at expected: (window: WindowRecord, process: ProcessInstance)?, host: pid_t, pointing points: [CGPoint], landing: (owner: pid_t, frame: CGRect, tolerance: CGFloat)?, authenticating keyboard: Int?,
+        activating: Bool, connection: ServerConnection
     ) throws(AutomationError) -> Target {
         let number: CGWindowID =
             switch self {
@@ -373,7 +376,7 @@ extension InputRoute {
             }
         let described: WindowRecord =
             switch try AutomationError.catching({ try connection.window(id: number, reading: []) }) {
-            case let current? where expected?.sameOwner(as: current) == false: throw .notOpen(nearest: nil)
+            case let current? where expected?.window.sameOwner(as: current) == false: throw .notOpen(nearest: nil)
             case let described?: described
             case nil: throw .absent
             }
@@ -400,14 +403,19 @@ extension InputRoute {
         case (.some, nil): throw .absent
         case (nil, _), (.some, .some): ()
         }
-        let process = try AutomationError.catching { try ProcessInstance(of: receiver) }
+        let process: ProcessInstance =
+            switch expected {
+            case let expected? where expected.process.hasExited: throw .system(.noSuchProcess)
+            case let expected?: expected.process
+            case nil: try AutomationError.catching { try ProcessInstance(of: receiver) }
+            }
         let field: CGEventField =
             switch CGEventField.windowNumber {
             case let field?: field
             case nil: throw .absent
             }
         let activation: WindowActivation? =
-            switch (kind == .focused, described.isTransientSurface) {
+            switch (activating && kind == .focused, described.isTransientSurface) {
             case (false, _), (true, true): nil
             case (true, false): try Self.activation(for: described, receiving: process, host: host, connection: connection, windowRecords: [])
             }

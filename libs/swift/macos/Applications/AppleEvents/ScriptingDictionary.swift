@@ -8,6 +8,7 @@ internal import Encoding
 internal import Files
 public import Foundation
 internal import OrderedCollections
+internal import Privacy
 internal import Processes
 internal import Search
 
@@ -346,7 +347,12 @@ extension ScriptingDictionary {
         let eventClass = AEEventClass(kASAppleScriptSuite)
         let eventID = getScriptingDefinitionEventID
         switch prompting {
-        case true: _ = try await application.automationStatus(eventClass: eventClass, eventID: eventID, prompting: true, by: deadline)
+        case true:
+            switch try await application.automationStatus(eventClass: eventClass, eventID: eventID, prompting: true, by: deadline) {
+            case .granted: ()
+            case .denied, .restricted: throw .notPermitted(AppleEventStatus(OSStatus(errAEEventNotPermitted)))
+            case .notDetermined: throw .notPermitted(AppleEventStatus(OSStatus(errAEEventWouldRequireUserConsent)))
+            }
         case false: ()
         }
         let target = NSAppleEventDescriptor(processIdentifier: application.process.pid)

@@ -192,7 +192,8 @@ extension AutomationError {
             case .file(let failure): .file(failure)
             case .process(let failure): .process(failure)
             case .aggregate(let errors): .aggregate(errors.map { error in Self(error) })
-            case .undeclared, .invalidDefinition, .encodingFailed, .activating, .osa, .notPermitted, .undelivered, .unanswered, .replied: .event(error)
+            case .launchTimedOut, .unsupportedOpenParameters, .undeclared, .invalidDefinition, .encodingFailed, .activating, .deadlineExpired, .invalidReply, .osa, .notPermitted, .undelivered, .unanswered, .replied:
+                .event(error)
             case .itemNotFound, .duplicateItem, .authenticationFailed, .userCanceled, .interactionNotAllowed, .invalidData, .security, .constraint: .foundation(error as NSError)
             }
     }
