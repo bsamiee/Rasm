@@ -3,8 +3,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
@@ -42,44 +44,32 @@ struct Distance_map {
     auto cut(Path_record& made, const Measured_contour& line) const -> void {
         const auto scale = simd_length(frame.across.xy()) + simd_length(frame.down.xy());
         const auto count = static_cast<std::size_t>(std::clamp(std::ceil(2 * scale * line.whole()), 1.0, double{vector_curve_limit}));
-        auto distances = line.distances;
-        distances.append_range(std::views::iota(1UZ, count) | std::views::transform([&](std::size_t at) { return line.whole() * static_cast<double>(at) / static_cast<double>(count); }));
-        std::ranges::sort(distances);
-        const auto point = [&](double along) { return line.at(along, 0U).place; };
-        const auto clear = [&](double along) { return outside(wide(point(along))); };
-        const auto sides = distances | std::views::transform(clear) | std::ranges::to<std::vector<std::uint8_t>>();
-        const auto starts = sides.front() != 0U;
-        const auto crossing = [&](double first, double last) {
-            const auto side = clear(first);
-            return shading::bisected<16>(shading::Bisection{first, last}, [&](double middle) { return clear(middle) == side; }).middle();
-        };
-        const auto cuts = std::views::iota(1UZ, distances.size()) | std::views::filter([&](std::size_t at) { return sides[at - 1UZ] != sides[at]; }) | std::views::transform([&](std::size_t at) {
-            return crossing(distances[at - 1UZ], distances[at]);
+        const auto clear = [&](double along) { return outside(line.point(along)); };
+        const auto distance = [&](std::size_t at) { return line.whole() * (static_cast<double>(at) / static_cast<double>(count)); };
+        std::vector<double> samples;
+        samples.reserve(count + line.distances.size());
+        std::ranges::merge(line.distances, std::views::iota(1UZ, count) | std::views::transform(distance), std::back_inserter(samples));
+        const auto sides = samples | std::views::transform(clear) | std::ranges::to<std::vector<std::uint8_t>>();
+        const bool starts = sides.front() != 0U;
+        auto ends = std::views::iota(1UZ, samples.size()) | std::views::filter([&](std::size_t i) { return sides[i - 1UZ] != sides[i]; }) | std::views::transform([&](std::size_t i) {
+            return shading::bisected<16>(shading::Bisection{samples[i - 1UZ], samples[i]}, [&](double middle) { return clear(middle) == (sides[i - 1UZ] != 0U); }).middle();
         }) | std::ranges::to<std::vector>();
-        const auto joined = starts && line.closed && !cuts.empty();
-        std::vector<double> ends{};
-        ends.append_range(std::views::repeat(0.0, starts && !joined ? 1 : 0));
-        ends.append_range(cuts);
+        const bool closed = line.closed && ends.empty();
+        const bool joined = starts && line.closed && !ends.empty();
+        ends.insert(ends.begin(), starts && !joined ? 1UZ : 0UZ, 0.0);
         ends.append_range(std::views::repeat(line.whole(), sides.back() != 0U && !joined ? 1 : 0));
         std::ranges::for_each(std::views::indices(ends.size() / 2UZ), [&](std::size_t run) {
-            const auto from = ends[2UZ * run + (joined ? 1UZ : 0UZ)];
-            const auto to = ends[(2UZ * run + (joined ? 2UZ : 1UZ)) % ends.size()];
-            std::vector<packed_float2> points{point(from)};
-            const auto extend = [&](double low, double high) {
-                const auto start = std::ranges::upper_bound(distances, low);
-                const auto piece = std::ranges::subrange(start, std::lower_bound(start, distances.end(), high));
-                points.append_range(piece | std::views::transform(point));
-            };
-            extend(from, from > to ? line.whole() : to);
-            std::ranges::for_each(std::views::repeat(to, from > to ? 1 : 0), [&](double end) {
-                points.push_back(point(0));
-                extend(0, end);
-            });
-            const auto closed = line.closed && cuts.empty();
-            points.append_range(std::views::repeat(point(to), closed ? 0 : 1));
+            const auto index = 2UZ * run + std::size_t{joined};
+            const auto from = ends[index];
+            const auto to = ends[(index + 1UZ) % ends.size()];
             const auto before = made.verbs.size();
-            made.polyline(points, closed);
-            made.finish(before, seed_at(points.front()));
+            const auto place = packed(line.point(from));
+            made.verbs.push_back(vector_verb_move);
+            made.points.push_back(place);
+            line.append(made, from, from > to ? line.whole() : to);
+            std::ranges::for_each(std::views::repeat(to, from > to ? 1 : 0), [&](double end) { line.append(made, 0, end); });
+            made.verbs.append_range(std::views::repeat(vector_verb_close, closed ? 1 : 0));
+            made.finish(before, seed_at(place));
         });
     }
 };
@@ -92,13 +82,13 @@ struct Course {
 
     auto point(double share) const -> simd_double2 {
         const auto along = start * line.whole() + length() * share;
-        return wide(line.at(line.closed && along >= line.whole() ? along - line.whole() : along, 0U).place);
+        return line.point(line.closed && along >= line.whole() ? along - line.whole() : along);
     }
 
     auto knots() const -> std::vector<double> {
         return line.distances | std::views::transform([&](double along) {
             const auto distance = along - start * line.whole();
-            return (line.closed && distance < 0 ? line.whole() + distance : distance) / length();
+            return length() > 0 ? (line.closed && distance < 0 ? line.whole() + distance : distance) / length() : 0.0;
         }) | std::views::filter([](double value) static {
             return value > 0 && value < 1;
         }) | std::ranges::to<std::vector>();
@@ -151,9 +141,11 @@ auto blended(const vector_paths& from, const vector_paths& to, vector_path_blend
         scheduling::within("start", blend.starts.y, 0, 1),
         scheduling::within("steps", static_cast<double>(blend.steps) * std::max(size, 1.0), 0, vector_curve_limit))
         .transform([&] {
-            const auto pairs = courses | std::views::filter([](const auto& pair) static { return pair.first.length() > 0 && pair.second.length() > 0; }) | std::views::transform([&](const auto& pair) {
-                return matched(pair.first, pair.second, blend.spacing);
-            }) | std::ranges::to<std::vector>();
+            const auto pairs =
+                courses
+                | std::views::filter([](const auto& pair) static { return pair.first.line.whole() > 0 && pair.second.line.whole() > 0 && (pair.first.length() > 0 || pair.second.length() > 0); })
+                | std::views::transform([&](const auto& pair) { return matched(pair.first, pair.second, blend.spacing); })
+                | std::ranges::to<std::vector>();
             Path_record made{};
             std::ranges::for_each(std::views::indices(blend.steps), [&](std::uint32_t step) {
                 const auto before = made.verbs.size();

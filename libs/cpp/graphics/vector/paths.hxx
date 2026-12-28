@@ -480,7 +480,7 @@ struct Measured_contour {
 
     auto whole() const -> double { return distances.back(); }
 
-    auto at(double along, std::uint32_t contour) const -> vector_mark {
+    auto parameter_at(double along) const -> std::pair<std::size_t, double> {
         const auto distance = std::clamp(along, 0.0, whole());
         const auto index = std::min(static_cast<std::size_t>(std::ranges::upper_bound(distances, distance) - distances.begin() - 1), curves.size() - 1UZ);
         const auto& curve = curves[index];
@@ -494,8 +494,46 @@ struct Measured_contour {
             const auto last = error > 0 ? t : high;
             return left == 0 || std::abs(error) <= span * 0x1p-24 ? t : solve(next > first && next < last ? next : std::midpoint(first, last), first, last, left - 1);
         };
-        const auto t = parameter(part / span, 0.0, 1.0, 20);
-        return {.place = packed(curve.at(t)), .tangent = packed(heading_of(curve, t)), .distance = static_cast<float>(distance), .contour = contour};
+        return {index, parameter(part / span, 0.0, 1.0, 20)};
+    }
+
+    auto append(Path_record& made, double low, double high) const -> void {
+        const auto [first, start] = parameter_at(low);
+        const auto [last, end] = parameter_at(high);
+        std::ranges::for_each(std::views::iota(first, last + std::size_t{end > 0.0}), [&](std::size_t index) {
+            const auto& curve = curves[index];
+            const auto from = index == first ? start : 0.0;
+            const auto to = index == last ? end : 1.0;
+            const auto cubic = [&] {
+                const auto part = (to - from) / 3.0;
+                made.verbs.push_back(vector_verb_cubic);
+                made.points.push_back(packed(curve.at(from) + part * curve.velocity(from)));
+                made.points.push_back(packed(curve.at(to) - part * curve.velocity(to)));
+            };
+            const auto conic = [&] {
+                const auto weight = 0.5 * (3 * curve.weights[1] - 1);
+                const auto control = 0.5 * (3 * curve.weights[1] * curve.controls[1] - curve.controls[0]);
+                const auto depth = [weight](double a, double b) { return (1 - a) * (1 - b) + (a + b - 2 * a * b) * weight + a * b; };
+                const auto middle = depth(from, to);
+                const auto homogeneous = (1 - from) * (1 - to) * curve.controls[0] + (from + to - 2 * from * to) * control + from * to * curve.controls[3];
+                made.verbs.push_back(vector_verb_conic);
+                made.points.push_back(packed(homogeneous / middle));
+                made.weights.push_back(static_cast<float>(middle / std::sqrt(depth(from, from) * depth(to, to))));
+            };
+            std::is_eq(curve.weights[1] <=> 1.0) ? cubic() : conic();
+            made.points.push_back(packed(curve.at(to)));
+        });
+    }
+
+    auto point(double along) const -> simd_double2 {
+        const auto [index, t] = parameter_at(along);
+        return curves[index].at(t);
+    }
+
+    auto at(double along, std::uint32_t contour) const -> vector_mark {
+        const auto [index, t] = parameter_at(along);
+        const auto& curve = curves[index];
+        return {.place = packed(curve.at(t)), .tangent = packed(heading_of(curve, t)), .distance = static_cast<float>(std::clamp(along, 0.0, whole())), .contour = contour};
     }
 
 private:
