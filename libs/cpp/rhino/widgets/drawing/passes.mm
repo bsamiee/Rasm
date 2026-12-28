@@ -80,9 +80,8 @@ auto Shaders::open(id<MTLDevice> device) -> std::expected<std::shared_ptr<Shader
     return viewport::library_of(device).and_then([device](id<MTLLibrary> library) {
         const auto load = [library](Entry entry) {
             const std::string_view name = magic_enum::enum_name(entry);
-            return [library newFunctionWithName:[[NSString alloc] initWithBytes:name.data() length:name.size() encoding:NSASCIIStringEncoding]
-                                 constantValues:[MTLFunctionConstantValues new]
-                                          error:nil];
+            NSString* const symbol = [[NSString alloc] initWithBytes:name.data() length:name.size() encoding:NSASCIIStringEncoding];
+            return symbol != nil ? [library newFunctionWithName:symbol constantValues:[MTLFunctionConstantValues new] error:nil] : nil;
         };
         const auto functions = std::apply([&load](auto... entries) { return std::array<id<MTLFunction>, sizeof...(entries)>{load(entries)...}; }, magic_enum::enum_values<Entry>());
         return require(std::ranges::none_of(functions, [](id<MTLFunction> function) static { return function == nil; }), values::Rhino_error::missing).transform([&] {
