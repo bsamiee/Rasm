@@ -97,7 +97,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     private IO<EffectContext> Scene(
         PixelExtent size, PixelExtent source, Seq<PlaneRole> held, Option<IO<PixelFrame>> subject, EffectNeeds needs, Option<Rectangle> window, bool loaded, Option<FrameOverview> overview = default)
-        => from view in Camera.Map(static chosen => IO.pure(Some(chosen))).IfNone(() => Document.Traverse(static doc => RenderView.Rendering.Read(doc)).As())
+        => from view in Camera.Map(static chosen => IO.pure(Some(chosen))).IfNone(() => Document.Traverse(static doc => RenderView.Rendering(doc)).As())
            from camera in IO.lift(Windowed(view, source, size, window))
            from previous in IO.lift(Windowed(PreviousCamera, source, size, window))
            let meters = view.Map(static chosen => (float)LengthUnit.Scale(chosen.Unit, in LengthUnit.Meters))
