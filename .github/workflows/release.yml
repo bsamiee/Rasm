@@ -83,15 +83,17 @@ jobs:
                       done
                   jq -r --argjson members "${members}" --arg tags "${tags}" '
                       def channel: .targets["nx-release-publish"].metadata.technologies[0];
-                      def linux: (((.targets.pack // .targets.build).metadata | .configurations.release.platforms // .platforms) // .metadata.platforms // ["linux"]) | index("linux") != null;
+                      def built: (.targets.pack // .targets.build).metadata;
+                      def parts: built.configurations.release.platforms // [];
+                      def linux: built.platforms // .metadata.platforms // ["linux"] | index("linux") != null;
                       def native: (.targets.pack.metadata.technologies // []) | index("cpp") != null;
                       .graph.nodes as $nodes
                       | [$tags | split("\n")[] as $tag | ($members[$tag] // [$tag])[] | $nodes[.].data
                           | select(.targets.attach or .targets["nx-release-publish"])]
                       | group_by(channel // .name)
-                      | map(all(.[]; linux) as $portable | .[]
-                          | ((select($portable) | "x86_64-linux"), (select(($portable | not) or native) | "aarch64-darwin")) as $system
-                          | {system: $system, channel: (channel // "archives"), project: .name})
+                      | map(all(.[] | select(parts == []); linux) as $portable | .[]
+                          | (parts[], (select(parts == []) | (select($portable) | "linux"), (select(($portable | not) or native) | "darwin"))) as $platform
+                          | {system: {darwin: "aarch64-darwin", linux: "x86_64-linux", win32: "x86_64-windows"}[$platform], channel: (channel // "archives"), project: .name})
                       | group_by(.system, .channel) | map({system: .[0].system, channel: .[0].channel, projects: (map(.project) | join(","))})
                       | "deliveries=\(tojson)"' "${graph}" >> "${GITHUB_OUTPUT}"
 
