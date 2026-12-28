@@ -19,8 +19,8 @@ from rasm.compositing.operations.procedural import Perlin, TextureBasis
 from rasm.compositing.preparation.planes import sampled_plane
 from rasm.nodes.expressions.textures import MapRange, Noise, Voronoi
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, vector_math
-from rasm.nodes.geometry.attributes import named_attribute, POSITION
 from rasm.nodes.geometry.evaluation import evaluate_fields
+from rasm.nodes.geometry.fields import named_attribute, POSITION
 from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.arithmetic import smoothstep
 from rasm.rasters.color.processors import Stops
@@ -46,7 +46,7 @@ class Dust(msgspec.Struct, frozen=True, kw_only=True):
     def covered(self, raster: Raster, precision: Precision, pattern: int, *, seed: int) -> Outcome[NDArray[numpy.float64]]:
         """Returns coverage and white coverage of each pixel, one plane per error replicate."""
         draws = stream(Dust, pattern, seed)
-        return self.specks.sampled(raster, lambda samples: numpy.stack(tuple(samples)), precision=precision, stream=draws, paint=lambda tone: float(tone < self.white))
+        return accumulated(self.specks.sampled(raster, precision=precision, stream=draws, paint=lambda tone: float(tone < self.white))).map(numpy.stack)
 
 
 class Scratches(msgspec.Struct, frozen=True, kw_only=True):
