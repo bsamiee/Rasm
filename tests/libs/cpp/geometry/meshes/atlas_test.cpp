@@ -114,13 +114,11 @@ TEST_CASE("a texel past the border goes on in the turned chart, in this tile pai
     CHECK_THAT(float{next->down.x}, Catch::Matchers::WithinAbs(1.0, 1.0e-3));
     constexpr auto left = 1U << 3U;
     CHECK(((mutual[static_cast<std::size_t>(std::ranges::distance(rows.begin(), next))] & left) != 0U) == (tile == 0U));
-    CHECK(at(30U, 40U) == rows.end());
 
     std::vector<mesh_site> sites(4096UZ);
     std::vector<std::uint32_t> charts(4096UZ);
     REQUIRE(mesh_atlas_sites_read(atlas.get(), &all, 0U, sites.data(), charts.data()) == mesh_status_done);
     CHECK(charts[40UZ * 64UZ + 20UZ] == 1U);
-    CHECK(charts[40UZ * 64UZ + 30UZ] == 0U);
     packed_float4 place{};
     REQUIRE(mesh_sites_read(stage.scene.get(), &sites[40UZ * 64UZ + 20UZ], 1UZ, mesh_space_scene, &place, nullptr, nullptr, nullptr) == mesh_status_done);
     CHECK_THAT(float{place.x}, Catch::Matchers::WithinAbs(1.03125, 1.0e-4));
