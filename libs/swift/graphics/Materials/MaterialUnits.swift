@@ -224,8 +224,8 @@ extension MaterialWall: Equatable {
     public static func == (one: Self, other: Self) -> Bool {
         let rows = one.outline.elementsEqual(other.outline, by: identical) && one.choices.elementsEqual(other.choices, by: identical) && one.zones == other.zones
         let ends = identical(one.left, other.left) && identical(one.right, other.right)
-        let box = (one.origin, one.low, one.high) == (other.origin, other.low, other.high)
-        return rows && ends && box && (one.along, one.up, one.object, one.fewestPieces) == (other.along, other.up, other.object, other.fewestPieces)
+        let box = (one.face, one.low, one.high) == (other.face, other.low, other.high)
+        return rows && ends && box && one.lines.elementsEqual(other.lines, by: identical) && (one.object, one.fewestPieces) == (other.object, other.fewestPieces)
     }
 }
 
