@@ -109,7 +109,7 @@ struct Floating_paint {
         return {place, color + paint * (open * share), painted + open * share, coats + open * share * thick, open * (1.0F - share)};
     }
 
-    auto bath(const float size, const uint field) const -> Place<2, 2, true> { return Place<2, 2, true>{place, metal::float2x2(1.0F), int2(0), field, 0U}.scaled(1.0F / size); }
+    [[gnu::always_inline]] auto bath(const float size, const uint field) const -> Place<2, 2, true> { return Place<2, 2, true>{place, metal::float2x2(1.0F), int2(0), field, 0U}.scaled(1.0F / size); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -145,7 +145,7 @@ inline auto material_marbling_throw::fallen(const Floating_paint& above, const u
         const float radius = full * metal::mix(least, 1.0F, unit_draws(int2(cell), field).z);
         return {offset, radius - away, max(reach - away, 0.0F), M_PI_F * radius * radius / (side.x * side.y)};
     };
-    const Floating_drop drop = cover > 0.0F ? pressed() : placed();
+    const Floating_drop drop = cover > 0.0F ? by_reference(pressed) : by_reference(placed);
     const Dual<2> away = length(drop.offset);
     const Dual<2> edge = max(away + drop.inside, away * 0x1p-8F);
     const float seen = frequency_clamp(0.5F * metal::length(away.slope) / widest);
