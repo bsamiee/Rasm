@@ -110,9 +110,9 @@ internal sealed class FileTypes<TOptions>(PlugInBody body, Seq<FileFormat<TOptio
                          ? Option<RhinoDoc>.None
                          : Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: false))
                              .Find(doc => RhinoEtoApp.MainWindowForDocument(doc) is { } window && window.NativeHandle == parentWindowHandle))
-                         .Match(Some: dialog.Ask, None: () => new DocumentSource.Active().Use(dialog.Ask)),
+                         .Match(Some: dialog.Show, None: () => new DocumentSource.Active().Use(dialog.Show)),
                      None: () => IO.fail<Unit>(Fault.Of(RhinoReason.Missing, (description, extension)))))
              select unit).OnMainThread
                 | @catch(static error => error.IsCancellation, static _ => unitIO),
-            $"{nameof(HostView.Dialog)}.{nameof(HostView.Dialog.Ask)}"));
+            $"{nameof(HostView.Dialog)}.{nameof(HostView.Show)}"));
 }

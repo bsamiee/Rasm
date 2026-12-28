@@ -123,7 +123,7 @@ internal sealed class DockedPane(
 
     internal static IO<DockedPane> Joined(RhinoDoc doc, Option<HostPanel> panel, Preference<SessionLayout> stored)
         => from saved in stored.Read
-           from visible in panel.Traverse(host => host.Visible(doc, isSelectedTab: true)).As()
+           from visible in panel.Traverse(host => host.Visible(doc)).As()
            let initial = visible.Match(
                Some: shown => (shown, saved.Panel) switch {
                    (true, _) => PanelState.Docked,

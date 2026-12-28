@@ -66,8 +66,6 @@ public closed record HostView {
         public Option<Action<CommandDialog>> Configure { get; init; }
         public Option<Preference<bool>> Suppression { get; init; }
         public Option<Redraw> Redraw { get; init; }
-
-        public IO<Unit> Ask(RhinoDoc doc) => Windows.Asked(this, doc);
     }
 
     public sealed record Popover : HostView {
@@ -143,7 +141,7 @@ public closed record HostView {
         => (this switch {
             Panel panel => panel.Host.Present(Panels.FloatPanelMode.Show, Some(doc)),
             Window window => HostedWindow.Present(window, doc),
-            Dialog dialog => dialog.Ask(doc),
+            Dialog dialog => Windows.Asked(dialog, doc),
             Popover popover => Calls.Of(() => RhinoEtoApp.MainWindowForDocument(doc)).Bind(owner =>
                 Windows.Popped(popover, owner, Some(new RectangleF(owner.PointFromScreen(Mouse.Position), SizeF.Empty)), Some(doc))),
             Page page => IO.lift(() => MacroStep.Word(page.Presentation.Name)).Bind(step => new Macro(page.Kind switch {

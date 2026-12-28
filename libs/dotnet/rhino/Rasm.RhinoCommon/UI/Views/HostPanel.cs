@@ -47,9 +47,8 @@ public sealed record HostPanel(Guid Id) {
 
     public IO<Seq<Guid>> DockBars => IO.lift(Bars).OnMainThread;
 
-    public IO<bool> Visible(bool isSelectedTab) => IO.lift(() => Panels.IsPanelVisible(Id, isSelectedTab)).OnMainThread;
-
-    public IO<bool> Visible(RhinoDoc doc, bool isSelectedTab) => IO.lift(() => Visibility(doc, isSelectedTab)).OnMainThread;
+    public IO<bool> Visible(Option<RhinoDoc> doc = default, bool isSelectedTab = true)
+        => IO.lift(() => doc.Match(Some: open => Visibility(open, isSelectedTab), None: () => Panels.IsPanelVisible(Id, isSelectedTab))).OnMainThread;
 
     private unsafe Fin<bool> Visibility(RhinoDoc doc, bool isSelectedTab)
         => IsApplication
@@ -95,8 +94,7 @@ public sealed record HostPanel(Guid Id) {
                 (DockPlacement.Floating, _) => Float(mode, owner),
                 (_, Panels.FloatPanelMode.Show) => Restore(owner),
                 (_, Panels.FloatPanelMode.Hide) => Close(owner),
-                (_, Panels.FloatPanelMode.Toggle) => owner.Match(
-                    Some: doc => Visible(doc, isSelectedTab: true), None: () => Visible(isSelectedTab: true)).Bind(shown => shown ? Close(owner) : Restore(owner)),
+                (_, Panels.FloatPanelMode.Toggle) => Visible(owner).Bind(shown => shown ? Close(owner) : Restore(owner)),
             }
             select unit).OnMainThread;
 
@@ -107,7 +105,7 @@ public sealed record HostPanel(Guid Id) {
                 None: () => WhileActive(doc, IO.lift(() => Panels.OpenPanel(Id, makeSelectedPanel))))
             select unit).OnMainThread;
 
-    public IO<Unit> Restore(Option<RhinoDoc> doc)
+    internal IO<Unit> Restore(Option<RhinoDoc> doc)
         => IO.lift(() => Placement switch {
             DockPlacement.Beside when doc.Exists(static open => RhinoDoc.ActiveDoc?.RuntimeSerialNumber != open.RuntimeSerialNumber) || !Bars().IsEmpty => new DockPlacement.Last(),
             DockPlacement.Beside { Panel: var sibling } when HostUtils.RunningOnOSX => new HostPanel(sibling).Bars() switch {
@@ -136,7 +134,7 @@ public sealed record HostPanel(Guid Id) {
            from accepted in Fault.Unless(HostUtils.RunningOnOSX ? Bars().Exists(id => id == bar) : placed == bar, RhinoReason.Declined, (Id, Requested: bar, Placed: placed))
            select unit;
 
-    public IO<Unit> Float(Panels.FloatPanelMode mode, Option<RhinoDoc> doc = default)
+    private IO<Unit> Float(Panels.FloatPanelMode mode, Option<RhinoDoc> doc)
         => WhileActive(doc, Calls.Accepted(() => Panels.FloatPanel(Id, mode)));
 
     private IO<Unit> WhileActive(Option<RhinoDoc> doc, IO<Unit> change)
