@@ -357,37 +357,39 @@ struct Bed_reading {
 // --- [SLABS]
 
 [[gnu::always_inline]] inline auto material_slabs::operator()(const Surface_state held) const -> Surface_state {
-    constexpr float quarry = 32.0F;
-    const Lattice_repeat lattice = Lattice_repeat::fitted(held.period.on(held.stock), float2(extent), row());
-    const float2 point = held.stock.point.xy;
-    const bool2 cut = lattice.pitch > 0.0F;
-    const float2 at = safe_div(point, lattice.pitch);
-    const float2 cell = metal::floor(at);
-    const float2 inside = at - cell - 0.5F;
-    const float2 page = lattice.wrapped(cell);
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        constexpr float quarry = 32.0F;
+        const Lattice_repeat lattice = Lattice_repeat::fitted(held.period.on(held.stock), float2(extent), row());
+        const float2 point = held.stock.point.xy;
+        const bool2 cut = lattice.pitch > 0.0F;
+        const float2 at = safe_div(point, lattice.pitch);
+        const float2 cell = metal::floor(at);
+        const float2 inside = at - cell - 0.5F;
+        const float2 page = lattice.wrapped(cell);
 
-    const bool parted = metal::any(cut) && match != material_match_continuous;
-    const Matched_piece piece = Matched_piece::of(match, page.yx, leaves);
-    const float2 facing = parted ? piece.facing.yx : float2(1.0F);
-    const float2 local = metal::select(point, facing * inside * lattice.pitch, cut && parted);
-    const int number = match == material_match_box ? 0 : int(page.y);
-    const uint wall = (held.object.object | held.object.instance) != 0U ? shading_mixed_word(shading_mixed_word(held.object.object) + held.object.instance) : 0U;
-    const float3 start = parted ? quarry * unit_draws(int4(int2(piece.block), number, 0), wall).xyz : float3(0.0F);
-    const float side = facing.x * facing.y;
-    const float depth = parted ? piece.depth(feed, kerf, side) : 0.0F;
+        const bool parted = metal::any(cut) && match != material_match_continuous;
+        const Matched_piece piece = Matched_piece::of(match, page.yx, leaves);
+        const float2 facing = parted ? piece.facing.yx : float2(1.0F);
+        const float2 local = metal::select(point, facing * inside * lattice.pitch, cut && parted);
+        const int number = match == material_match_box ? 0 : int(page.y);
+        const uint wall = (held.object.object | held.object.instance) != 0U ? shading_mixed_word(shading_mixed_word(held.object.object) + held.object.instance) : 0U;
+        const float3 start = parted ? quarry * unit_draws(int4(int2(piece.block), number, 0), wall).xyz : float3(0.0F);
+        const float side = facing.x * facing.y;
+        const float depth = parted ? piece.depth(feed, kerf, side) : 0.0F;
 
-    const metal::float3x3 block = turned(float3(0.0F, 0.0F, 1.0F), strike) * turned(float3(1.0F, 0.0F, 0.0F), dip) * turned(float3(0.0F, 0.0F, 1.0F), turn);
-    const auto carried = [&](const float3 step) { return block * float3(facing * step.xy, side * step.z); };
-    const Surface_location laid = held.stock.mapped(carried, 1.0F);
-    const float2 border = lattice.pitch * (0.5F - metal::abs(inside));
-    const bool across = !cut.y || (cut.x && border.x < border.y);
-    const float2 way = float2(across, !across) * metal::sign(inside);
-    const Dual<2> edge(-(across ? border.x : border.y), float2(metal::dot(way, held.stock.dx.xy), metal::dot(way, held.stock.dy.xy)));
-    return held.with<&Surface_state::stock, &Surface_state::edge, &Surface_state::element>(
-        with<&Surface_location::point, &Surface_location::sides>(
-            laid, block * (float3(local, side * held.stock.point.z - depth) + start) + float3(place), parted ? metal::array<metal::packed_float3, 2>{} : laid.sides),
-        metal::any(cut) ? max(edge, held.edge) : held.edge,
-        metal::any(cut) ? hashed(int4(int2(page), 0, 0), held.element).x : held.element);
+        const metal::float3x3 block = turned(float3(0.0F, 0.0F, 1.0F), strike) * turned(float3(1.0F, 0.0F, 0.0F), dip) * turned(float3(0.0F, 0.0F, 1.0F), turn);
+        const auto carried = [&](const float3 step) { return block * float3(facing * step.xy, side * step.z); };
+        const Surface_location laid = held.stock.mapped(carried, 1.0F);
+        const float2 border = lattice.pitch * (0.5F - metal::abs(inside));
+        const bool across = !cut.y || (cut.x && border.x < border.y);
+        const float2 way = float2(across, !across) * metal::sign(inside);
+        const Dual<2> edge(-(across ? border.x : border.y), float2(metal::dot(way, held.stock.dx.xy), metal::dot(way, held.stock.dy.xy)));
+        return held.with<&Surface_state::stock, &Surface_state::edge, &Surface_state::element>(
+            with<&Surface_location::point, &Surface_location::sides>(
+                laid, block * (float3(local, side * held.stock.point.z - depth) + start) + float3(place), parted ? metal::array<metal::packed_float3, 2>{} : laid.sides),
+            metal::any(cut) ? max(edge, held.edge) : held.edge,
+            metal::any(cut) ? hashed(int4(int2(page), 0, 0), held.element).x : held.element);
+    });
 }
 
 // --- [VEINS]

@@ -792,7 +792,7 @@ template <uint Count, typename Curve>
 // --- [APPEARANCE]
 
 MEANING("Color a depth of wear lays bare: the dye thinning through its ring, then the core") template <typename Gathered>
-[[gnu::always_inline]] static inline auto worn_color(const material_yarn yarn, const float3 dyed, const float crest, const float worn, const Gathered gathered) -> float3 {
+static inline auto worn_color(const material_yarn& yarn, const float3 dyed, const float crest, const float worn, const Gathered gathered) -> float3 {
     const auto thinned = [&] {
         const float3 load = metal::mix(kubelka_munk_ratio(dyed), kubelka_munk_ratio(float3(yarn.core)), yarn.dye_fade * metal::saturate(worn / yarn.dye_depth));
         return kubelka_munk_reflectance(load, float3(1.0F));
@@ -814,7 +814,7 @@ static inline auto average_slubs(const material_yarn& yarn) -> Yarn_slub {
 static inline auto average_yarn_width(const material_yarn& yarn) -> float { return yarn.diameter * (1.0F + average_slubs(yarn).swell.value); }
 
 template <typename Gathered>
-[[gnu::always_inline]] static inline auto spun_color(const material_yarn yarn, const float3 dyed, const uint ply, const Gathered gathered) -> float3 {
+static inline auto spun_color(const material_yarn& yarn, const float3 dyed, const uint ply, const Gathered gathered) -> float3 {
     struct Spun {
         float3 color;
         float share;

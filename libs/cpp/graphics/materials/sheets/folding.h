@@ -143,23 +143,29 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_tearing {
 
 MEANING("Breaks the face over a share of the surface, its tufts standing out of what they bared, and loosens the sheet around it") [[gnu::always_inline]] inline auto material_broken_face::operator()(
     const Surface_state held, const Dual<2> share, const float loosened, const uint field) const -> Surface_state {
-    constexpr float ragged = 0.5F;
-    constexpr float border = 0.4F;
-    constexpr float slightest = 0x1p-8F;
-    const auto torn = [&]() __attribute__((always_inline)) {
-        const shading_surface_properties sheet = held.surface;
-        const float left = 1.0F - baring;
-        const Dual<2> broken = share.value > 0.0F ? patches(rough(held.stock, tuft, ragged, field), share, border) : Dual<2>();
-        const auto bared = with<&shading_surface_properties::base,
-            &shading_surface_properties::metamerism,
-            &shading_surface_properties::roughness,
-            &shading_surface_properties::coat,
-            &shading_surface_properties::film_weight>(
-            sheet, float4(metal::mix(sheet.base.rgb, float3(core), baring), sheet.base.a), sheet.metamerism * left, roughness, float4(sheet.coat.rgb, sheet.coat.a * left), sheet.film_weight * left);
-        const auto clouded = turbid(phase_mixed(sheet, bared, broken.value), whitening * loosened, Pigment::from(float3(grime)).absorption * (gathered * loosened));
-        return held.with<&Surface_state::surface, &Surface_state::wear>(clouded, metal::max(held.wear, broken.value)).raised(broken * nap);
-    };
-    return metal::max(share.value, loosened) > slightest ? torn() : held;
+    return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
+        constexpr float ragged = 0.5F;
+        constexpr float border = 0.4F;
+        constexpr float slightest = 0x1p-8F;
+        const auto torn = [&]() __attribute__((always_inline)) {
+            const shading_surface_properties sheet = held.surface;
+            const float left = 1.0F - baring;
+            const Dual<2> broken = share.value > 0.0F ? patches(rough(held.stock, tuft, ragged, field), share, border) : Dual<2>();
+            const auto bared = with<&shading_surface_properties::base,
+                &shading_surface_properties::metamerism,
+                &shading_surface_properties::roughness,
+                &shading_surface_properties::coat,
+                &shading_surface_properties::film_weight>(sheet,
+                float4(metal::mix(sheet.base.rgb, float3(core), baring), sheet.base.a),
+                sheet.metamerism * left,
+                roughness,
+                float4(sheet.coat.rgb, sheet.coat.a * left),
+                sheet.film_weight * left);
+            const auto clouded = turbid(phase_mixed(sheet, bared, broken.value), whitening * loosened, Pigment::from(float3(grime)).absorption * (gathered * loosened));
+            return held.with<&Surface_state::surface, &Surface_state::wear>(clouded, metal::max(held.wear, broken.value)).raised(broken * nap);
+        };
+        return metal::max(share.value, loosened) > slightest ? torn() : held;
+    });
 }
 
 MEANING("Nearest of an opening along the nearest fold, one in from the edge and one at its crossing, where one of the two folds gives way") inline auto material_split::opened(

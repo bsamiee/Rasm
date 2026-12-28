@@ -140,7 +140,7 @@ typedef struct SUBJECT(age) material_run {
 
     auto on(const Surface_state& held) const -> Course;
     auto below(const Dual<2> down, const Dual<2> aside, const float scale = 1.0F, const float opening = 0.0F, const float stop = 0.0F) const -> Dual<2>;
-    auto operator()(const Front_ground field, const Surface_state held, const Dual<2> years, const float retention = 0.0F) const -> Dual<2>;
+    auto operator()(const Front_ground& field, const Surface_state& held, const Dual<2> years, const float retention = 0.0F) const -> Dual<2>;
     auto operator()(const material_line_source& line, const Surface_state& held, const Dual<2> years) const -> Dual<2>;
     auto operator()(const material_spring_rows springs, const material_fronts& sites, const Surface_state& held, const Dual<2> years) const -> Dual<2>;
 #endif
@@ -574,7 +574,7 @@ inline auto material_run::operator()(const material_spring_rows springs, const m
     return fold(Steps<field_rows_limit>(springs.count), Dual<2>(), poured) * filled(years);
 }
 
-[[gnu::always_inline]] inline auto material_run::operator()(const Front_ground field, const Surface_state held, const Dual<2> years, const float retention) const -> Dual<2> {
+inline auto material_run::operator()(const Front_ground& field, const Surface_state& held, const Dual<2> years, const float retention) const -> Dual<2> {
     constexpr float lasting = 0.9064F;
     constexpr float widening = 0.3064F;
     constexpr float outside = 0.1573F;

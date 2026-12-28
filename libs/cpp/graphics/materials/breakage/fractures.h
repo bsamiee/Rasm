@@ -613,7 +613,7 @@ struct Fracture_hold {
         });
     }
 
-    MEANING("Share left of a younger crack whose middle lies that far away, as its frame would give it") [[gnu::always_inline]] auto halted(
+    MEANING("Share left of a younger crack whose middle lies that far away, as its frame would give it") auto halted(
         const material_fracture_network& set, const float3 away, const float hold, const uint younger) const -> float {
         const Fracture_frame frame{
             .at = float3(at),
