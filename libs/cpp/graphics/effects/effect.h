@@ -261,7 +261,7 @@ struct Texture_layer {
 
     auto sample(const float2 at) const -> float4 { return read(texture, at, 0U, shading_texture_wrap_transparent_black, shading_texture_wrap_transparent_black); }
 
-    auto held(const metal::texture2d<float> picture, const Site site, const float2 at, const uint level = 0U) const -> float4 {
+    auto held(const metal::texture2d<float> picture, const Site& site, const float2 at, const uint level = 0U) const -> float4 {
         const float2 first = metal::max(site.bounds.xy, canvas.xy);
         const float2 last = metal::min(site.bounds.xy + site.bounds.zw, canvas.xy + canvas.zw);
         const auto within = [&] {
@@ -274,11 +274,11 @@ struct Texture_layer {
 };
 
 template <typename Layer>
-static inline auto held(const Site site, const Layer layer, const float2 at) -> float4 {
+static inline auto held(const Site& site, const Layer layer, const float2 at) -> float4 {
     return layer.sample(site.within(at));
 }
 
-static inline auto held(const Site site, const Texture_layer layer, const float2 at) -> float4 { return metal::is_null_texture(layer.texture) ? site.color : layer.held(layer.texture, site, at); }
+static inline auto held(const Site& site, const Texture_layer layer, const float2 at) -> float4 { return metal::is_null_texture(layer.texture) ? site.color : layer.held(layer.texture, site, at); }
 
 template <typename Layer>
 struct Layer_site {

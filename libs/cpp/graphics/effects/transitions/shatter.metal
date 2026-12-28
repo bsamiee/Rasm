@@ -18,8 +18,8 @@ struct Shard_outline {
     uint cracked = 0U;
 
     [[gnu::always_inline]] auto with(const float2 corner, const bool crack) const -> Shard_outline {
-        const auto placed = [&]<uint... Slot>(metal::integer_sequence<uint, Slot...>) { return metal::array<float2, Most>{{(Slot == count ? corner : corners[Slot])...}}; };
-        return {placed(metal::make_integer_sequence<uint, Most>{}), count + 1U, cracked | (crack && count < Most ? 1U << count : 0U)};
+        const auto placed = collected<Most>([&](const uint slot) { return slot == count ? corner : corners[slot]; });
+        return {placed, count + 1U, cracked | (crack && count < Most ? 1U << count : 0U)};
     }
 
     auto next(const uint index) const -> float2 { return corners[index + 1U < count ? index + 1U : 0U]; }

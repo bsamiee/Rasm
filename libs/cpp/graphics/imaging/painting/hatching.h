@@ -241,13 +241,13 @@ template <typename Layers, typename Rows, typename Ground = Even_ground>
         const auto patched = [&] { return with<&imaging_hatch_layer::marks>(layer, with<&shading_stroke_marks::length, &shading_stroke_marks::jitter>(layer.marks, layer.pitch, 0.0F)); };
         return layer.patch > 0.0F ? patched() : layer;
     };
-    const auto crosses = [&](const uint index, const imaging_hatch_layer layer) { return layer.counted > 0U && layer.counted <= record.layers && layer.counted != index + 1U; };
-    const auto parts = [](const imaging_hatch_layer layer, const imaging_hatch_layer by) { return layer.tool == imaging_hatch_tool_knife && by.tool == imaging_hatch_tool_pen; };
-    const auto toned = [&](const imaging_hatch_layer layer, const float area) { return (layer.tool == imaging_hatch_tool_knife ? 1.0F - darkness : darkness) * area; };
-    const auto placed = [&](const imaging_hatch_layer layer, const Ruled_place& found) {
+    const auto crosses = [&](const uint index, const imaging_hatch_layer& layer) { return layer.counted > 0U && layer.counted <= record.layers && layer.counted != index + 1U; };
+    const auto parts = [](const imaging_hatch_layer& layer, const imaging_hatch_layer& by) { return layer.tool == imaging_hatch_tool_knife && by.tool == imaging_hatch_tool_pen; };
+    const auto toned = [&](const imaging_hatch_layer& layer, const float area) { return (layer.tool == imaging_hatch_tool_knife ? 1.0F - darkness : darkness) * area; };
+    const auto placed = [&](const imaging_hatch_layer& layer, const Ruled_place& found) {
         return Ruled_place{found.cell + float2(metal::dot(found.along, shift), metal::dot(found.across, shift) - layer.phase), found.along, found.across};
     };
-    const auto counted = [&](const uint index, const imaging_hatch_layer layer, const Ruled_place& own) {
+    const auto counted = [&](const uint index, const imaging_hatch_layer& layer, const Ruled_place& own) {
         const auto met = [&] {
             const uint other = layer.counted - 1U;
             const imaging_hatch_layer by = layers(other);
@@ -257,7 +257,7 @@ template <typename Layers, typename Rows, typename Ground = Even_ground>
         };
         return crosses(index, layer) ? met() : own;
     };
-    const auto stated = [&](const uint index, const imaging_hatch_layer layer, const float dark) {
+    const auto stated = [&](const uint index, const imaging_hatch_layer& layer, const float dark) {
         const auto beside = [&] {
             const uint other = layer.counted - 1U;
             const imaging_hatch_layer by = layers(other);

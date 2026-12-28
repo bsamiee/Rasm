@@ -46,7 +46,7 @@ typedef struct imaging_region {
 #ifdef __METAL_VERSION__
 
     MEANING("A place of the surface rolled out flat about the center: meters along the axis and across it. The chord to it says how far the surface turned, as a point runs on over the edges of a "
-            "coarse mesh where the normal of its faces jumps") auto laid(Surface_location at) const -> Surface_location;
+            "coarse mesh where the normal of its faces jumps") auto laid(const Surface_location& at) const -> Surface_location;
 #endif
 } imaging_region;
 
@@ -108,7 +108,7 @@ MEANING("Passes that find the connected regions of a picture and measure each. N
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto imaging_region::laid(const Surface_location at) const -> Surface_location {
+inline auto imaging_region::laid(const Surface_location& at) const -> Surface_location {
     constexpr float faceted = 0.2F;
     const float3 along(axis);
     const float3 down(across);

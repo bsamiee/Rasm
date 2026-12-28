@@ -340,7 +340,7 @@ public:
         const float phase = field.phase();
         const uint flying = uint(phase > 0.0F);
         const uint own = levels + flying;
-        const auto kept = [&] {
+        const auto kept = by_reference([&]() __attribute__((always_inline)) {
             const float farthest = field.recession(field.layers() - 1);
             const bool shared = metal::all(metal::abs(float4(field.settings.ranks).xy) < 1.0F);
             Levels<decltype(mean(Scatter_lattice{}))> found{};
@@ -353,7 +353,7 @@ public:
                 found.means[index] = crowded ? mean(level) : decltype(mean(level))();
             });
             return found;
-        }();
+        });
         const auto level_at = [&](const Scatter_lattice lattice, const bool gathered) {
             return gathered ? uint(lattice.depth) + (phase > 0.0F ? own : 0U) : uint(metal::rint(lattice.depth - phase + float(flying)));
         };

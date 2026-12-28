@@ -170,7 +170,7 @@ struct Lightning {
             const float4 gap = length_of(y * way.z - z * way.y, z * way.x - x * way.z, x * way.y - y * way.x) - around - float4(node.width) - 0.75F * (pixel.x + farther * pixel.y);
             return metal::select(gap, float4(INFINITY), farther <= 0.0F);
         };
-        const auto measured = [&](const field_tree_leaf leaf, const uint, const Passings held) {
+        const auto measured = [&](const field_tree_leaf leaf, const uint, const Passings& held) {
             const float3 start = float3(leaf.start) - ray.origin;
             const float3 way = float3(leaf.end) - float3(leaf.start);
             const float3 across = flattened(way);
