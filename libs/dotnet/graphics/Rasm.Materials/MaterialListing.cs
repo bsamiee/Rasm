@@ -51,7 +51,7 @@ public sealed record ListedMaterial([property: Description("Tells it from every 
     [Description("How it looks at its own width. A finish or wear has the colors it brings, and none where it only shows what lies under it")]
     public Option<PictureAppearance> Appearance { get; init; }
 
-    [Description("Its base color without light, which repeats at all four edges: the name of a file beside the file of looks, and the real size of what it covers")]
+    [Description("Its base color without light, which repeats at all four edges: the name of a file in the folder named after the file of looks, and the real size of what it covers")]
     public Option<(string File, UnitsNet.Length Width, UnitsNet.Length Height)> Picture { get; init; }
 
     [Description("Text of its design, none for a material that has a name alone")]
@@ -434,7 +434,12 @@ public sealed record MaterialListing {
     internal static ReadOnlyMemory<byte> Source { get; } = Embedded();
 
     [Description("That of the library every design can use, on every system and without its native part")]
-    public static MaterialListing Current { get; } = Read(Source.Span);
+    public static MaterialListing Current { get; } = Read(Source.Span, Beside());
+
+    private static byte[] Beside() {
+        string file = Path.Combine(Path.GetDirectoryName(typeof(MaterialListing).Assembly.Location) ?? AppContext.BaseDirectory, "rasm-materials-looks.json");
+        return File.Exists(file) ? File.ReadAllBytes(file) : [];
+    }
 
     [Description("Property by the name files give it")]
     internal static Option<MaterialChannel> Channel(string exchange) => toSeq(Current.Channels).Find(channel => string.Equals(channel.Exchange, exchange, StringComparison.Ordinal));
