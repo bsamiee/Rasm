@@ -53,7 +53,8 @@ public import ShadingLayout
         let linear = shading_color_encoding()
         let light = try textures.source.map { _ throws(RenderingError) in try textures.working(in: linear, of: frame, into: &graph).picture }
         let target = try graph.effectTexture(like: textures.destination, format: .rgba16Float, label: "Effects.Aurora")
-        let given: [effect_aurora_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: scene.depth.map { .texture($0) }]
+        let seen = try scene.pictures(over: textures, in: frame, into: &graph)
+        let given: [effect_aurora_role: Pass.Plan.Resource?] = [.scene: light.map { .texture($0) }, .depth: seen.depth.map { .texture($0) }]
         _ = try graph.encode(plan(seen: scene.views(of: target).seen, at: frame.context.time, reading: given, writing: [.picture: .texture(target)]))
         try textures.present(target, as: metal_pixel_encoding(encoding: linear, alpha: .premultiplied), in: frame, into: &graph)
     }

@@ -96,7 +96,7 @@ auto planned(const imaging_guided_filter& settings, const scheduling_request& re
         const auto fitted = averages.pass(plan, "imaging_guided_average", averages.lines(plan), {rows}, {.down = averages.cells()}, {.down = true, .fitted = true});
         const auto smoothed = averages.pass(plan, "imaging_guided_average", averages.lines(plan), {fitted}, {.across = averages.cells()});
         const auto finished = averages.pass(plan, "imaging_guided_average", averages.lines(plan), {smoothed}, {.down = averages.cells()}, {.down = true});
-        averages.pass(plan, "imaging_guided", as_role(imaging_guided_role_smoothed, any), {guide, finished}, {.across = 1U, .down = 1U});
+        plan.deliver(imaging_guided_role_smoothed, averages.pass(plan, "imaging_guided", as_role(imaging_guided_role_smoothed, any), {guide, finished}, {.across = 1U, .down = 1U}));
         return plan;
     });
 }

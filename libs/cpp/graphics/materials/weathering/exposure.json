@@ -1,32 +1,21 @@
 {
     "material_eaves": { "house": { "synonyms": ["eave", "roof edge"], "overhang": 0.6, "height": 3.0, "slant": 1.5 }, "cornice": { "base": "house", "synonyms": ["string course", "sill"], "overhang": 0.15, "height": 0.6 }, "brow": { "base": "house", "overhang": 0.015, "height": 0.05 } },
+    "imaging_erosion_storm": {
+        "driving_rain": { "source": "Film: 0.12 mm at 10 liters an hour past a meter of concrete, after Beijer. Slant is an estimate", "slant": [0.15, 1.5], "scatter": 0.3, "rain": 0.012, "film": 0.004, "storms": 10.0 },
+        "heavy_rain": { "source": "Film of water on a slope of 0.15, after Nusselt. Slant is an estimate", "up": [0.0, 0.0, 1.0], "slant": [0.2, 0.1], "scatter": 0.3, "rain": 0.02, "film": 0.01, "fall": 0.0001, "dust": [0.3, 0.25, 0.19], "storms": 5.0 },
+        "dust": { "slant": [1.5, 0.3], "scatter": 0.5, "fall": 0.0002, "dust": [0.36, 0.28, 0.19], "storms": 3.0 },
+        "wind": { "source": "10 m/s for four hours over sand of 0.25 mm", "up": [0.0, 0.0, 1.0], "push": [0.18, 0.0], "wake": 0.1, "storms": 12.0 }
+    },
+    "imaging_erosion_ground": {
+        "masonry": { "scale": 0.0027, "travel": 0.5, "gathering": 1.0, "soaking": 3.0, "drying": 0.001, "shedding": 2.0, "repose": 0.7, "strength": 3.2, "selectivity": 4.5, "beating": 0.014, "rounding": 0.002, "capacity": 0.02, "abrasion": 0.3, "settling": 12.0 },
+        "road": { "base": "masonry", "travel": 1.0, "soaking": 0.3, "shedding": 0.0, "repose": 0.6, "strength": 1.1, "selectivity": 2.2, "beating": 0.02, "rounding": 0.0, "capacity": 0.7, "abrasion": 3.0, "settling": 8.0 },
+        "sand": { "travel": 2.5, "repose": 0.65, "strength": 1.1, "selectivity": 4.5, "settling": 1.7 }
+    },
     "material_weathering": {
-        "wall_rain": {
-            "source": "studies/evidence/masonry/cement.md, Loss to rain: 0.32 mm a year from bare earth at Grenoble, 12 mm for a meter of rain on weak soil, 0.22 of the loss under a roof. Slant, film and load of the water are estimates",
-            "sky": { "radius": 0.045, "slices": 8, "steps": 8 },
-            "weather": {
-                "storm": { "slant": [0.15, 1.5], "scatter": 0.3, "rain": 0.012, "film": 0.01, "storms": 10.0 },
-                "ground": { "scale": 0.0027, "travel": 0.5, "gathering": 1.0, "soaking": 3.0, "drying": 0.001, "shedding": 2.0, "repose": 0.7, "strength": 3.2, "selectivity": 4.5, "beating": 0.014, "rounding": 0.002, "capacity": 0.02, "abrasion": 0.3, "settling": 12.0 }
-            },
-            "finest": 0.001,
-            "reach": 0.05
-        },
+        "wall_rain": { "source": "studies/evidence/masonry/cement.md, Loss to rain: 0.32 mm a year from bare earth at Grenoble, 12 mm for a meter of rain on weak soil", "sky": { "radius": 0.045, "slices": 8, "steps": 8 }, "weather": { "storm": "driving_rain", "ground": "masonry" }, "finest": 0.001, "reach": 0.05 },
         "rain_worn_stone": { "base": "wall_rain", "source": "studies/materials.md, What one storm takes: 300 years of 25 storms, near 20 um a year from limestone of hardness 0.3", "weather": { "storm": { "storms": 7500.0 }, "ground": { "shedding": 6.0, "rounding": 0.01 } } },
-        "exposed_ground": {
-            "source": "studies/materials.md, What one storm takes: near 15 g of sediment in a liter of runoff from dirt roads, 38 to 45% of it from splash. Slant and film are estimates",
-            "sky": { "radius": 0.12, "slices": 8, "steps": 8 },
-            "weather": {
-                "storm": { "up": [0.0, 0.0, 1.0], "slant": [0.2, 0.1], "scatter": 0.3, "rain": 0.02, "film": 0.01, "fall": 0.0001, "dust": [0.3, 0.25, 0.19], "storms": 5.0 },
-                "ground": { "scale": 0.0027, "travel": 1.0, "gathering": 1.0, "soaking": 1.0, "drying": 0.001, "repose": 0.6, "strength": 1.1, "selectivity": 4.5, "beating": 0.004, "capacity": 0.3, "abrasion": 3.0, "settling": 8.0 }
-            },
-            "finest": 0.003
-        },
-        "dust_storm": { "sky": { "radius": 0.045, "slices": 8, "steps": 8 }, "weather": { "storm": { "slant": [1.5, 0.3], "scatter": 0.5, "fall": 0.0002, "dust": [0.36, 0.28, 0.19], "storms": 3.0 }, "ground": { "scale": 0.0027, "travel": 0.3, "repose": 1.3, "strength": 3.2, "selectivity": 4.5 } }, "finest": 0.001 },
-        "blown_sand": {
-            "source": "studies/materials.md, What one storm takes: sand of 0.25 mm in a wind of 10 m/s for four hours",
-            "sky": { "radius": 0.5, "slices": 8, "steps": 8 },
-            "weather": { "storm": { "up": [0.0, 0.0, 1.0], "push": [0.18, 0.0], "wake": 0.1, "storms": 12.0 }, "ground": { "travel": 2.5, "repose": 0.65, "strength": 1.1, "selectivity": 4.5, "settling": 1.7 } },
-            "finest": 0.01
-        }
+        "exposed_ground": { "source": "studies/materials.md, What one storm takes: 12 to 37 g of sediment in a liter from dirt roads, two fifths of it by splash", "sky": { "radius": 0.12, "slices": 8, "steps": 8 }, "weather": { "storm": "heavy_rain", "ground": "road" }, "finest": 0.003 },
+        "dust_storm": { "sky": { "radius": 0.045, "slices": 8, "steps": 8 }, "weather": { "storm": "dust", "ground": { "base": "masonry", "travel": 0.3, "repose": 1.3 } }, "finest": 0.001 },
+        "blown_sand": { "source": "studies/materials.md, What one storm takes", "sky": { "radius": 0.5, "slices": 8, "steps": 8 }, "weather": { "storm": "wind", "ground": "sand" }, "finest": 0.01 }
     }
 }

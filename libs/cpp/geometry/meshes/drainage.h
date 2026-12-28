@@ -16,8 +16,8 @@ extern "C" {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct mesh_rain {
-    packed_float3 up MEANING("Against gravity");
-    packed_float3 fall MEANING("Way the rain travels, zero for straight down");
+    packed_float3 up PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Direction against gravity, of any length but 0");
+    packed_float3 fall PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Direction the rain travels, of any length, 0 for straight down");
     float gusts PARAMETER(parameter_unit_radian, 0.0F, 1.5707964F, "Angle by which drops stray from that way") USUAL(0.0F, 0.3490659F);
     float spacing PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Width of the streams followed over the bodies, 0 for one that suits their area") USUAL(0.002F, 0.02F);
     float cling PARAMETER(parameter_unit_radian, 0.0F, 1.5707964F, "Overhang past upright water still runs along before it falls") USUAL(0.0F, 0.7853982F);

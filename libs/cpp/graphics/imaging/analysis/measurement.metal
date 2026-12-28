@@ -282,6 +282,14 @@ struct Share_search {
     }
 };
 
+// --- [PALETTES]
+
+struct Palette_sums {
+    uint words[palette_lanes][2];
+};
+
+static_assert(sizeof(Palette_sums) == palette_lanes * sizeof(ulong));
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [READINGS]

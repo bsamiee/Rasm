@@ -57,11 +57,7 @@ struct Ranks_found {
     uint32_t total MEANING("Pixels ranked");
 };
 
-struct Palette_sums {
-    uint32_t words MEANING("Low and high word of red, green, blue, the place across and down, and the weight, in steps of 2^-19")[palette_lanes][2];
-};
-
-static_assert(sizeof(Placed_reading) == 160U && sizeof(Measured_batch) == 24U && sizeof(Ranked_share) == 8U && sizeof(Ranks_turn) == 16U && sizeof(Ranks_found) == 16U && sizeof(Palette_sums) == 48U);
+static_assert(sizeof(Placed_reading) == 160U && sizeof(Measured_batch) == 24U && sizeof(Ranked_share) == 8U && sizeof(Ranks_turn) == 16U && sizeof(Ranks_found) == 16U);
 
 #ifndef __METAL_VERSION__
 #pragma clang assume_nonnull begin
@@ -69,15 +65,15 @@ static_assert(sizeof(Placed_reading) == 160U && sizeof(Measured_batch) == 24U &&
 namespace graphics::imaging {
 
 struct Measured_pictures {
-    scheduling::Resource picture;
+    scheduling::Resource picture{};
     scheduling::Resource other{};
     scheduling::Resource ranks{};
     scheduling::Resource selection{};
 };
 
 struct Measured_source {
-    Measured_pictures pictures;
-    Placed_reading reading;
+    Measured_pictures pictures{};
+    Placed_reading reading{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

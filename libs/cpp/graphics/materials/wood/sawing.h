@@ -84,25 +84,6 @@ struct Wood_cut {
         const float3 out = location().normal();
         return with<&Wood_cut::point>(*this, Dual_vector<3, 2>::made([&](const int axis) { return point[axis] + height * out[axis]; }));
     }
-
-    auto normal() const -> Dual_vector<3, 2> {
-        const auto step = [&](const int side) { return Dual_vector<3, 2>::made([&](const int axis) { return Dual<2>(point[axis].slope[side], point[axis].curvature[side]); }); };
-        const auto right = step(0);
-        const auto down = step(1);
-        const auto face = Dual_vector<3, 2>::made([&](const int axis) {
-            const int a = (axis + 1) % 3;
-            const int b = (axis + 2) % 3;
-            return right[a] * down[b] - right[b] * down[a];
-        });
-        const Dual<2> extent = length(face);
-        return extent.value > 0.0F ? face * (outward / extent) : Dual_vector<3, 2>{};
-    }
-
-    auto direction(const Dual<3> axis) const -> Dual_vector<3, 2> {
-        const auto heading = gradient(axis.without_unresolved_variance());
-        const Dual<3> extent = length(heading);
-        return Dual_vector<3, 2>::made([&](const int lane) { return extent.value > 0.0F ? composed<3>(heading[lane] / extent, point) : Dual<2>(); });
-    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

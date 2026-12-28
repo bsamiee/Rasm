@@ -5,9 +5,9 @@ set -euo pipefail
 
 math=(-lm)
 [[ ${OSTYPE} != msys* ]] || { PATH=/usr/bin:${PATH} && math=(); }
-resolved() { realpath -- "$@" | { cygpath -mf - 2>/dev/null || cat; }; }
+resolved() { xargs -0 realpath -- | { cygpath -mf - 2>/dev/null || cat; }; }
 output=$1
-folder=$(resolved "$(dirname "$0")")
+folder=$(dirname "$0" | tr '\n' '\0' | resolved)
 include=${folder%/*/*/*}
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
@@ -15,21 +15,18 @@ IFS=';' read -ra roots <<<"$2"
 IFS=';' read -ra own <<<"$3"
 shift 3
 cd -- "${include}"
-resolved "${own[@]}" >"${work}/own"
-resolved "${own[@]}" "${folder%/*}" "$@" >"${work}/packages"
+printf '%s\0' "${own[@]}" | resolved >"${work}/own"
+printf '%s\0' "${own[@]}" "${folder%/*}" "$@" | resolved >"${work}/packages"
 cd -- "${OLDPWD}"
-find "${roots[@]}" "${include}" -maxdepth 0 >"${work}/found" 2>/dev/null || true
-mapfile -t roots <"${work}/found"
-resolved "${roots[@]}" >"${work}/roots"
+{ find "${roots[@]}" "${include}" -maxdepth 0 -print0 2>/dev/null || true; } | resolved >"${work}/roots"
 mapfile -t own <"${work}/own"
 mapfile -t packages <"${work}/packages"
 mapfile -t roots <"${work}/roots"
 compiler=(clang -x c -std=c2y -w -ferror-limit=0 "-Dstatic_assert(...)=" "${roots[@]/#/-I}")
-depends() { { printf '%s:' "${output}" && sed 's/ /\\ /g; s/^/ /' "$@" | tr -d '\n' && echo; } >"${LISTING_DEPFILE:-/dev/null}"; }
-written() { { [[ -f ${output} ]] && cmp -s -- "$1" "${output}"; } || cat -- "$1" >"${output}"; }
 finished() {
-    depends "${work}/files"
-    written "${declarations}"; exit
+    { printf '%s:' "${output}" && sed 's/ /\\ /g; s/^/ /' "${work}"/{files,documents,callers} | tr -d '\n' && echo; } >"${LISTING_DEPFILE:-/dev/null}"
+    { [[ -f ${output} ]] && cmp -s -- "$1" "${output}"; } || cat -- "$1" >"${output}"
+    exit
 }
 
 within() { find "${packages[@]}" -type d -exec test -e '{}/CMakeCache.txt' ';' -prune -o -type f -name "$1" -print; }
@@ -49,9 +46,9 @@ declared() {
 }
 
 declarations=${LISTING_DECLARATIONS:-${work}/declarations.json}
-: >"${work}/files"
+touch "${work}"/{files,documents,callers}
 [[ -n ${LISTING_DECLARATIONS:-} ]] || declared
-[[ ${output} != *declarations.json ]] || finished
+[[ ${output} != *declarations.json ]] || finished "${declarations}"
 
 # --- [DOCUMENTS] ------------------------------------------------------------------------
 
@@ -71,7 +68,6 @@ jq -nc --stream "-L${folder}" 'include "declarations"; documents' "${documents[@
 find "${own[@]}" -type f -name '*.metal' -exec grep -lE '&\w+::\w+' {} + >"${work}/callers" || true
 tr '\n' '\0' <"${work}/callers" | xargs -0 cat /dev/null | tr -s '[:space:]' ' ' | { grep -oE '[A-Z_]+\(\w+(, ?&\w+::\w+)+\)' || true; } >"${work}/calls"
 grep -sHE '^(module | *exclude header )' /dev/null "${own[@]/%//module.modulemap}" >"${work}/modules" || true
-depends "${work}/files" "${work}/documents" "${work}/callers"
 
 # --- [OUTPUT] ---------------------------------------------------------------------------
 
@@ -87,4 +83,4 @@ filter=(jq -brc "${extensions[@]}" "-L${folder}" -f "${folder}/outputs.jq")
 "${filter[@]}" --slurpfile documents "${work}/stated.json" --rawfile packages "${work}/packages" --rawfile own "${work}/own" --rawfile roots "${work}/roots" --rawfile modules "${work}/modules" --rawfile calls "${work}/calls" \
     --arg output "${output##*.}" --arg interface "$(<"${INTERFACE_DIGEST:-/dev/null}")" --arg digest "$(<"${LISTING_DIGEST:-/dev/null}")" --arg exports "${LISTING_EXPORTS:-}" --arg imports "${LISTING_IMPORTS:-}" --arg protocols "${LISTING_PROTOCOLS:-}" "${declarations}" >"${work}/stated"
 [[ ${output} == *.@(h|swift|cpp) ]] || measured
-written "${work}/stated"
+finished "${work}/stated"

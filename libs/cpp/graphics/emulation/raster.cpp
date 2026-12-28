@@ -100,9 +100,7 @@ Raster::Raster(const Raster_shape& shape)
     levels_.reserve(shape.levels);
     std::ranges::transform(std::views::indices(shape.levels), std::back_inserter(levels_), [&, offset = 0UZ](std::uint32_t at) mutable {
         auto size = shape.level(at);
-#pragma clang unsafe_buffer_usage begin
-        size.first = pixels_.data() + std::exchange(offset, offset + size.slice * size.depth);
-#pragma clang unsafe_buffer_usage end
+        size.first = pixels_.view().subspan(std::exchange(offset, offset + size.slice * size.depth), size.slice * size.depth).data();
         return size;
     });
     image_.level = levels_.data();

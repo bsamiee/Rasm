@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <cstring>
 #include <deque>
 #include <format>
 #include <functional>
@@ -32,7 +31,7 @@ namespace {
 
 struct Held {
     const Image* _Nullable image{};
-    void* _Nullable buffer{};
+    std::span<std::byte> buffer{};
 };
 
 struct View {
@@ -51,7 +50,7 @@ struct Storage {
 // --- [RESOURCES]
 
 auto stored(Storage& storage, const scheduling_resource& resource) -> Held {
-    const auto buffer = [&] { return Held{.buffer = storage.buffers.emplace_back(resource.bytes).data()}; };
+    const auto buffer = [&] { return Held{.buffer = storage.buffers.emplace_back(resource.bytes)}; };
     const auto image = [&] { return Held{.image = &storage.rasters.emplace_back(shape_of(resource)).image()}; };
     return resource.kind == scheduling_resource_kind_buffer ? buffer() : image();
 }
@@ -75,36 +74,29 @@ struct Pass_storage {
 
     auto bind(const scheduling_argument& argument, std::span<const Held> held) -> void {
         const auto resource = argument.resource > 0U ? held[argument.resource - 1U] : Held{};
-        const auto viewed = [&](const Image& whole) -> const Image* {
+        const auto viewed = [&](const Image& whole) -> const Image& {
             auto& view = views.emplace_back(view_of(whole, argument));
             view.image.level = &view.level;
-            return &view.image;
+            return view.image;
         };
-        const auto part = [&]()->const Image* _Nullable {
-            const bool whole = resource.image == nullptr || (argument.level == 0U && argument.plane == 0U);
-            return whole ? resource.image : viewed(*resource.image);
-        };
-        const auto copied = [&](std::size_t size) -> std::vector<std::byte>& { return records.emplace_back(size); };
-        const auto address = [](void* _Nullable first [[clang::lifetimebound]], std::uint64_t offset) static->std::byte* _Nullable {
-#pragma clang unsafe_buffer_usage begin
-            return first != nullptr ? static_cast<std::byte*>(first) + offset : nullptr;
-#pragma clang unsafe_buffer_usage end
-        };
+        const bool whole = resource.image == nullptr || (argument.level == 0U && argument.plane == 0U);
+        const auto* image = whole ? resource.image : &viewed(*resource.image);
         const auto record = [&] {
-            auto& held_record = copied(argument.size);
+            auto& held_record = records.emplace_back(argument.size);
             std::ranges::copy(borrowed(static_cast<const std::byte*>(argument.bytes), argument.size), held_record.begin());
             bindings.buffers[argument.slot] = held_record.data();
         };
         const auto name = [&] {
-            const std::array image{part()};
-            std::ranges::copy(std::as_bytes(std::span{image}), address(bindings.buffers[argument.slot], argument.offset));
+            const std::array handle{image};
+            const auto target = borrowed(static_cast<std::byte*>(bindings.buffers[argument.slot]), argument.offset + sizeof(handle));
+            std::ranges::copy(std::as_bytes(std::span{handle}), target.subspan(argument.offset).begin());
         };
         const auto act = [&]() -> std::function<void()> {
             switch (argument.kind) {
             case scheduling_argument_kind_texture:
-                return [&] { bindings.textures[argument.slot] = part(); };
+                return [&] { bindings.textures[argument.slot] = image; };
             case scheduling_argument_kind_buffer:
-                return [&] { bindings.buffers[argument.slot] = address(resource.buffer, argument.offset); };
+                return [&] { bindings.buffers[argument.slot] = resource.buffer.empty() ? resource.buffer.data() : resource.buffer.subspan(argument.offset).data(); };
             case scheduling_argument_kind_record:
                 return record;
             case scheduling_argument_kind_handle:
@@ -143,9 +135,8 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
         std::ranges::copy(pass.origin, bindings.origin.begin());
         const auto counted = [&] {
             std::array<std::uint32_t, 3U> grid{};
-#pragma clang unsafe_buffer_usage begin
-            std::memcpy(grid.data(), static_cast<const std::byte*>(held[pass.counted - 1U].buffer) + pass.counted_offset, sizeof(grid));
-#pragma clang unsafe_buffer_usage end
+            const auto source = held[pass.counted - 1U].buffer.subspan(pass.counted_offset, sizeof(grid));
+            std::ranges::copy(source, std::as_writable_bytes(std::span{grid}).begin());
             return grid;
         };
         const auto grid = pass.counted > 0U ? counted() : std::to_array(pass.grid);
@@ -181,11 +172,11 @@ auto run(const scheduling_plan& plan, std::span<const Supplied> supplied, std::u
     const auto place = [&](const scheduling_resource& resource) -> std::expected<void, std::string> {
         const auto found = std::ranges::find(supplied, resource.role, &Supplied::role);
         const bool given = (resource.role != 0U || resource.source == scheduling_source_caller) && found != supplied.end();
-        const auto own = [&] { storage.held.push_back(given ? Held{.image = found->image, .buffer = found->buffer} : stored(storage, resource)); };
+        const auto own = [&] { storage.held.push_back(given ? Held{.image = found->image, .buffer = borrowed(static_cast<std::byte*>(found->buffer), resource.bytes)} : stored(storage, resource)); };
         const auto prepared = [&](const scheduling_plan& made) {
             std::vector<Supplied> known{std::from_range, supplied};
             own();
-            known.push_back({.role = resource.role, .image = storage.held.back().image, .buffer = storage.held.back().buffer});
+            known.push_back({.role = resource.role, .image = storage.held.back().image, .buffer = storage.held.back().buffer.data()});
             return run(made, known, workers);
         };
         switch (resource.source) {

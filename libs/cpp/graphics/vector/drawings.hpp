@@ -483,7 +483,7 @@ MEANING("What a mask shows of its group where its own nodes drew a premultiplied
     const auto colored = [&] {
         const float3 backdrop(mask.backdrop);
         const float3 over = (light ? transfer_decoded(drawn, encoding) : drawn).rgb + (1.0F - drawn.a) * (light ? transfer_decoded(backdrop, encoding) : backdrop);
-        const float3 usual = light ? luminance_weights(gamut_of(encoding)) : float3(0.3F, 0.59F, 0.11F);
+        const float3 usual = light ? luminance_weights(shading_encoding_gamut(encoding)) : float3(0.3F, 0.59F, 0.11F);
         const float3 stated(mask.weights);
         return luminance(over, metal::any(stated != 0.0F) ? stated : usual);
     };

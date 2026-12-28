@@ -41,6 +41,7 @@
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
 #include "rhino/pixels.hpp"
+#include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/frames.h"
 #include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/drawing/passes.hpp"
@@ -845,7 +846,9 @@ auto draw_geometry(const Draw_pass& target, const Reader& reader, const rhino_ge
             },
             [&](const std::shared_ptr<const ON_Annotation>&) {
                 std::ranges::for_each(solid, [&](const Solid& held) {
-                    std::ranges::for_each(painted(style.ink, style.opacity), [&](const ON_Color& written) { pipeline.DrawAnnotation(*held.annotation, written, nullptr, &built.filled); });
+                    const float thickness = pixel_length(style, style.width > 0.0 ? style.width : 1.0);
+                    std::ranges::for_each(painted(style.ink, style.opacity),
+                        [&](const ON_Color& written) { return viewport::draw_annotation(pipeline, *held.annotation, {.argb = values::argb_of(written)}, thickness, built.filled); });
                 });
             },
             [&](const std::shared_ptr<const ON_TextDot>& dot) { pipeline.DrawDot(*dot, fill, ink, stroke, &built.filled); },

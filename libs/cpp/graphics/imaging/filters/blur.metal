@@ -27,7 +27,7 @@ struct Path_stages {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto blur_site(const uint2 position, const uint2 size, const imaging_blur_pass pass) -> blurs::Site {
+static inline auto blur_site(const uint2 position, const uint2 size, const Blur_pass pass) -> blurs::Site {
     const float2 pixel = float2(pass.extent) / float2(size);
     return {float4(float2(0.0F), float2(pass.extent)), shading::sample_position(position) * pixel, metal::max(pixel.x, pixel.y), pass.reads};
 }
@@ -40,16 +40,15 @@ static inline auto blur_share(const metal::texture2d<float> shares, const blurs:
     return metal::is_null_texture(shares) ? 1.0F : read();
 }
 
-static inline auto blur_ended(const imaging_blur_pass pass, const float4 mean, const metal::texture2d<float> layer, const uint2 position) -> float4 {
+static inline auto blur_ended(const Blur_pass pass, const float4 mean, const metal::texture2d<float> layer, const uint2 position) -> float4 {
     const float4 restored = blurs::left(mean, pass.steadiness, pass.highlights);
     return metal::is_null_texture(layer) ? restored : blurs::kept(restored, layer.read(position).a);
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void imaging_blur_source(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> picture [[texture(1)]],
-    constant imaging_blur_pass& pass [[buffer(0)]]) {
+[[kernel]] void imaging_blur_source(
+    const metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant Blur_pass& pass [[buffer(0)]]) {
     const uint2 position = grid_position();
     output.write(blurs::entered(picture.read(position), pass.steadiness, pass.highlights), position);
 }
@@ -58,10 +57,10 @@ static inline auto blur_ended(const imaging_blur_pass pass, const float4 mean, c
     const metal::texture2d<float> picture [[texture(1)]],
     const metal::texture2d<float> shares [[texture(2)]],
     const metal::texture2d<float> layer [[texture(3)]],
-    constant imaging_blur_pass& pass [[buffer(0)]],
+    constant Blur_pass& pass [[buffer(0)]],
     constant packed_float3& spread [[buffer(1)]]) {
     const uint2 position = grid_position();
-    const imaging_blur_pass held = pass;
+    const Blur_pass held = pass;
     const blurs::Site site = blur_site(position, texture_extent(output), held);
     const float share = blur_share(shares, site);
     const blurs::Overlapping_levels levels{picture, site.bounds.zw, held.edge};
@@ -73,10 +72,10 @@ static inline auto blur_ended(const imaging_blur_pass pass, const float4 mean, c
     const metal::texture2d<float> shares [[texture(2)]],
     const metal::texture2d<float> layer [[texture(3)]],
     const metal::texture2d<float> opening [[texture(4)]],
-    constant imaging_blur_pass& pass [[buffer(0)]],
+    constant Blur_pass& pass [[buffer(0)]],
     constant imaging_blur& blur [[buffer(1)]]) {
     const uint2 position = grid_position();
-    const imaging_blur_pass held = pass;
+    const Blur_pass held = pass;
     const imaging_blur record = blur;
     const blurs::Site site = blur_site(position, texture_extent(output), held);
     const blurs::Overlapping_levels levels{picture, site.bounds.zw, held.edge};
@@ -92,16 +91,16 @@ static inline auto blur_ended(const imaging_blur_pass pass, const float4 mean, c
     const metal::texture2d<float> shares [[texture(4)]],
     const metal::texture2d<float> layer [[texture(5)]],
     const metal::texture2d<float> motion [[texture(6)]],
-    constant imaging_blur_pass& pass [[buffer(0)]],
+    constant Blur_pass& pass [[buffer(0)]],
     constant imaging_path_blur& blur [[buffer(1)]],
     constant imaging_blur_walk& walk [[buffer(2)]],
     constant motion_field& field [[buffer(3)]]) {
     const uint2 position = grid_position();
-    const imaging_blur_pass held = pass;
+    const Blur_pass held = pass;
     const imaging_path_blur record = blur;
     const blurs::Site site = blur_site(position, texture_extent(output), held);
     const auto reader = shading::Motion_reader::over(motion, field, site.bounds.zw);
     const auto flow = blurs::flow_of(record, site, [&](const float2 at, const float seconds) { return reader(at, seconds).offset; });
-    const float4 mean = blurs::along(record, site, Path_stages{pictures, site.bounds.zw, held.edge}, flow, walk, blur_share(shares, site), gamut_of({held.primaries, shading_color_transfer_linear}));
+    const float4 mean = blurs::along(record, site, Path_stages{pictures, site.bounds.zw, held.edge}, flow, walk, blur_share(shares, site), shading_encoding_gamut({held.primaries, shading_color_transfer_linear}));
     output.write(blur_ended(held, mean, layer, position), position);
 }

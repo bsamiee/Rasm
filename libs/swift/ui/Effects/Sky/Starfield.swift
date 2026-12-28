@@ -141,7 +141,10 @@ internal import simd
             .varying(\.gas_color, following: Following(gas, lane: .y))
         ]
         let dimmed: [FieldMember<effect_star_field>] = [.varying(\.dust, following: gathered(dark, over: dustRange, following: dustAlignment).scaled(from: 0, to: Double(field.dust)))]
-        return placement(in: frame.bounds.size).members(at: \.stars) + (clusters?.scatter.members(at: \.clusters) ?? []) + (field.gas > 0 && cover > 0 ? shining : []) + (field.dust > 0 ? dimmed : [])
+        let placed: [FieldMember<effect_star_field>] = placement(in: frame.bounds.size).members(at: \.stars)
+        let clustered: [FieldMember<effect_star_field>] = clusters?.scatter.members(at: \.clusters) ?? []
+        let parts: [[FieldMember<effect_star_field>]] = [placed, clustered, field.gas > 0 && cover > 0 ? shining : [], field.dust > 0 ? dimmed : []]
+        return Array(parts.joined())
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
