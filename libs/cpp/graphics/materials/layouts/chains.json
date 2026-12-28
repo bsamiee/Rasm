@@ -570,7 +570,17 @@
                             },
                             "zones": [
                                 { "name": "ground_windows", "base": "flat", "place": ["first_middle", "arch"], "step": ["bay_length", 0.0], "columns": "bays", "span": "clear", "jamb": 0.05, "rings": [{ "kind": "voussoir", "joint": "putty", "unit": 0.066, "courses": 4, "headers": 3 }] },
-                                { "name": "upper_windows", "base": "flat", "place": ["first_middle", "upper_arch"], "step": ["bay_length", "upper_height"], "columns": "bays", "rows": "floors", "span": "upper_span", "jamb": 0.05, "rings": [{ "kind": "voussoir", "joint": "putty", "unit": 0.066, "courses": 4, "headers": 3 }] }
+                                {
+                                    "name": "upper_windows",
+                                    "base": "flat",
+                                    "place": ["first_middle", "upper_arch"],
+                                    "step": ["bay_length", "upper_height"],
+                                    "columns": "bays",
+                                    "rows": "floors",
+                                    "span": "upper_span",
+                                    "jamb": 0.05,
+                                    "rings": [{ "kind": "voussoir", "joint": "putty", "unit": 0.066, "courses": 4, "headers": 3 }]
+                                }
                             ]
                         },
                         { "stage": "material_mixture", "share": { "field": "renewed", "reach": "piece" }, "contrast": 1.0, "with": [{ "stage": "material_units", "on": "wall", "size": [0.0, 0.0], "lots": [{ "name": "mend", "share": 1.0 }] }] },
