@@ -84,7 +84,7 @@ auto filtered(const scheduling_request& request, const char* function, std::uint
 
 auto planned(const imaging_edge_matte& edge, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     return every(supplies(request, imaging_edge_matte_role_picture, "picture"), within_limits(edge)).transform([&] {
-        return filtered(request, "imaging_edge_matte", imaging_edge_matte_role_picture, imaging_edge_matte_role_matte, edge, edge.reach);
+        return filtered(request, "imaging_edge_matte_picture", imaging_edge_matte_role_picture, imaging_edge_matte_role_matte, edge, edge.reach);
     });
 }
 

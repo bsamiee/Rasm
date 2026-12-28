@@ -162,7 +162,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     output.write(float4(float3(crests.read(position).r > 0.75F), 1.0F), position);
 }
 
-[[host_name("imaging_edge_matte")]] [[kernel]] void edge_matte(
+[[host_name("imaging_edge_matte_picture")]] [[kernel]] void edge_matte(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> source [[texture(1)]], constant imaging_edge_matte& edge [[buffer(0)]]) {
     const uint2 position = grid_position();
     output.write(edge_matted([&](const float2 at) { return source.sample(linear_clamp, at); }, graphics::shading::sample_position(position), edge), position);

@@ -131,7 +131,7 @@ auto planned(const imaging_antialias& edges, const scheduling_request& request) 
         const auto walked = static_cast<std::uint16_t>(std::max(edges.search, 1U) + 1U);
         const auto signal = plan.run(
             {.function = "imaging_antialias_signal", .cut = scheduling_axis_flags_all}, plan.picture(scheduling_format_rg16_float), {.resources = {picture}, .records = {record}, .reach = {Reach{}}});
-        plan.output({.function = "imaging_antialias", .cut = scheduling_axis_flags_all},
+        plan.output({.function = "imaging_antialias_picture", .cut = scheduling_axis_flags_all},
             as_role(imaging_antialiasing_role_smooth, plan.picture(scheduling_format_any)),
             {.resources = {picture, signal, kept}, .records = {record}, .reach = {beside, Reach{.across = walked, .down = walked}, beside}});
         return plan;
@@ -153,7 +153,7 @@ auto planned(const imaging_debanding& settings, const scheduling_request& reques
     const bool spreads = deband.radius > 0.0F && deband.threshold > 0.0F;
     return every(supplies(request, imaging_restoration_role_picture, "picture"), within_limits(settings, deband)).transform([&] {
         const auto rings = spreads ? std::max(std::ceil(std::log2(deband.radius)), 1.0F) : 0.0F;
-        return restored(request, {.function = "imaging_deband", .weight = 1.0F + 4.0F * rings}, settings, spreads ? deband.radius + 1.0F : 0.0F);
+        return restored(request, {.function = "imaging_deband_picture", .weight = 1.0F + 4.0F * rings}, settings, spreads ? deband.radius + 1.0F : 0.0F);
     });
 }
 

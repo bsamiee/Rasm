@@ -94,7 +94,7 @@ auto planned(const imaging_hatching_work& work, const scheduling_request& reques
         });
         auto record = work.hatching;
         record.layers = work.layer_count;
-        plan.output({.function = "imaging_hatching"},
+        plan.output({.function = "imaging_hatching_picture"},
             as_role(imaging_hatching_role_drawing, plan.picture(scheduling_format_any)),
             {.resources = std::move(bound), .records = {Record{record}, Record{layers}}});
         return std::move(plan);

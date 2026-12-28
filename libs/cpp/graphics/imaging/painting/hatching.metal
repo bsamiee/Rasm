@@ -15,7 +15,7 @@ constexpr metal::sampler relief_uv(metal::coord::normalized, metal::address::cla
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[host_name("imaging_hatching")]] [[kernel]] void hatching(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_hatching_picture")]] [[kernel]] void hatching(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float> relief [[texture(2)]],
     metal::array<metal::texture2d<float, metal::access::read>, imaging_hatch_most_layers> stripes [[texture(3)]],

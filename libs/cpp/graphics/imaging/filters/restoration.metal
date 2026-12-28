@@ -327,7 +327,7 @@ auto curvature(const Light light) {
     output.write(float4(edge_signal(source.read(pixel), settings), 0.0F, 1.0F), pixel);
 }
 
-[[host_name("imaging_antialias")]] [[kernel]] void antialias(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[host_name("imaging_antialias_picture")]] [[kernel]] void antialias(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> signal [[texture(2)]],
     metal::texture2d<float> protection [[texture(3)]],
@@ -341,7 +341,7 @@ auto curvature(const Light light) {
 
 // --- [BANDING]
 
-[[host_name("imaging_deband")]] [[kernel]] void deband(
+[[host_name("imaging_deband_picture")]] [[kernel]] void deband(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> source [[texture(1)]], constant imaging_debanding& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const auto tap = [&](const float2 point) { return transfer_encoded(source.sample(half_step, point), settings.output); };

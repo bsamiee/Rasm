@@ -212,7 +212,8 @@ struct Step : std::variant<Dispatch, Render_pass> {
 
 inline auto pipeline_script() -> NSString* _Nullable {
     NSString* const folder = NSProcessInfo.processInfo.environment[@"METAL_PIPELINE_SCRIPTS"];
-    return [folder stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"mtl4-json"]];
+    NSString* const file = [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"mtl4-json"];
+    return [folder stringByAppendingPathComponent:file];
 }
 
 auto ns_string(std::string_view text) -> NSString* _Nonnull;

@@ -76,7 +76,7 @@ TEST_CASE("Grain added against banding stays within one step of the output's cod
         const imaging_debanding settings{
             .deband = {.radius = 8.0F, .threshold = 0.02F, .dither = 1.0F, .step = step}, .output = {.law = shading_transfer_law_power, .exponent = {exponent, exponent, exponent}}
         };
-        const auto actual = image.pass("imaging_deband", {image.solid(gray(light), side, side)}, {image.uniform(settings)});
+        const auto actual = image.pass("imaging_deband_picture", {image.solid(gray(light), side, side)}, {image.uniform(settings)});
         const auto code = [](float level) static { return std::pow(level, 1.0F / exponent); };
         const auto furthest = std::ranges::max(actual | std::views::transform([&](const auto& texel) { return std::abs(code(texel[1]) - code(light)) / step; }));
         CHECK(furthest < 1.01F);

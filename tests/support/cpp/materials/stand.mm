@@ -231,7 +231,7 @@ auto objects(NSDictionary* scene, const Shown_design& design) -> std::vector<Nam
     const auto ball = [&](NSString* name) {
         NSDictionary* const held = scene[name];
         const auto around = 2.0F * std::numbers::pi_v<float> * number(held, @"radius") * side;
-        return even(name, material_form_sphere, {around, around}, triple(held[@"center"]), {});
+        return even(name, material_form_sphere, packed_float2{around, around}, triple(held[@"center"]), {});
     };
     NSDictionary* const block = scene[@"block"];
     NSDictionary* const floor = scene[@"floor"];
@@ -243,9 +243,9 @@ auto objects(NSDictionary* scene, const Shown_design& design) -> std::vector<Nam
     const auto bar = [&](int at) {
         return even(at % 2 == 0 ? @"card_black" : @"card_white",
             material_form_plane,
-            {wide * side, high * side},
-            {(static_cast<float>(at) + 0.5F) * wide - 0.5F * number(card, @"width"), number(card, @"y"), level + 0.5F * high},
-            turned(90.0F * degree, {1.0F, 0.0F, 0.0F}));
+            packed_float2{wide * side, high * side},
+            simd_float3{(static_cast<float>(at) + 0.5F) * wide - 0.5F * number(card, @"width"), number(card, @"y"), level + 0.5F * high},
+            turned(90.0F * degree, simd_float3{1.0F, 0.0F, 0.0F}));
     };
     std::vector<Named_shape> held{
         Named_shape{
@@ -257,10 +257,10 @@ auto objects(NSDictionary* scene, const Shown_design& design) -> std::vector<Nam
                     .size = {3.0F * side, 2.0F * side},
                     .rounding = 2.0F * number(block, @"rounding"),
                     .center = stored(side * triple(block[@"center"])),
-                    .turn = turned(degree * number(block, @"turn_about_z"), {0.0F, 0.0F, 1.0F}),
+                    .turn = turned(degree * number(block, @"turn_about_z"), simd_float3{0.0F, 0.0F, 1.0F}),
                     .object = 1U}
         },
-        even(@"floor", material_form_plane, {span, span}, {0.0F, 0.0F, level}, {}),
+        even(@"floor", material_form_plane, packed_float2{span, span}, simd_float3{0.0F, 0.0F, level}, {}),
         ball(@"gray_ball"),
         ball(@"mirror_ball")
     };
