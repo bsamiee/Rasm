@@ -11,7 +11,7 @@ using PolyType.Abstractions;
 using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Skia.Editing.Properties;
+using Rasm.Editing.Properties;
 
 namespace Rasm.Grasshopper.Components;
 

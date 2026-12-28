@@ -6,9 +6,9 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using GrasshopperIO;
 using PolyType.Abstractions;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Typography;
 
 namespace Rasm.Grasshopper.Components;

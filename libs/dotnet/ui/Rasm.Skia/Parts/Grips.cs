@@ -1,7 +1,7 @@
 using System.Numerics;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -46,8 +46,8 @@ public static class Grips {
         static (ramp, at) =>
             from position in Fraction.Validated(at.X).ToOption()
             from color in ramp.At(position)
-            select new Stop(color, position),
-        Some<Comparison<Stop>>(static (left, right) => left.At.CompareTo(right.At)));
+            select new RampStop(color, position),
+        Some<Comparison<RampStop>>(static (left, right) => left.At.CompareTo(right.At)));
 
     public static Grips<ToneCurve> Curve { get; } = Listed(
         static (ToneCurve curve) => curve.Knots,

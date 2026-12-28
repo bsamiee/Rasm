@@ -1,11 +1,10 @@
 using System.Globalization;
 using System.Numerics;
-using Rasm.Traversals;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
@@ -14,6 +13,7 @@ using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using Rasm.Skia.Typography;
+using Rasm.Traversals;
 using SkiaSharp;
 using Xunit;
 

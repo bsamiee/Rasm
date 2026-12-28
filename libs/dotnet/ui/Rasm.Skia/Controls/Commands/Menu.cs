@@ -1,10 +1,10 @@
 using System.Globalization;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
@@ -23,7 +23,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
     public Func<Key, Option<View>> Preview { get; init; } = s_noPreview;
     public Func<TState, Key, Option<string>> Badges { get; init; } = static (_, _) => None;
     public Option<View> EmptyContent { get; init; }
-    public Messages Messages { get; init; } = Messages.Of(typeof(TState).Assembly);
+    public Messages Messages { get; init => field = value | Messages.Of(typeof(View).Assembly); } = Messages.Of(typeof(TState).Assembly) | Messages.Of(typeof(View).Assembly);
     public bool LivePreview { get; init; } = true;
     public Option<NodaTime.Duration> SubmenuDelay { get; init; } = NodaTime.Duration.Zero;
 
@@ -59,7 +59,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             }).Grown());
         View body = ReferenceEquals(Preview, s_noPreview) ? list : Inspected();
         return new Flex(PhysicalAxis.Vertical, Query.Map<View>(query => new TextField(query) {
-            Key = Editing.Key.Slot.Search,
+            Key = Slots.Search,
             Form = ControlForm.Search,
             Clears = true,
             PreserveOnBlur = true,
@@ -74,7 +74,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
                 .Map(static item => item.Entry)
                 || State.Hovered.Bind(key => items.Find(item => item.Entry.Key == key || item.Entry.Identity == key).Map(static item => item.Entry))
                 || items.Head.Map(static item => item.Entry);
-            Flex plain = new(PhysicalAxis.Horizontal, list) { Key = Editing.Key.Slot.Fragment };
+            Flex plain = new(PhysicalAxis.Horizontal, list) { Key = Slots.Fragment };
             return active.Bind(entry => Preview(entry.Identity).Map<View>(pane => new Layers(pane) { Key = entry.Key, BoxSizing = pane.BoxSizing }))
                 .Match<View>(Some: pane => new Fitted(plain with { Views = plain.Views.Add(pane) }, plain), None: () => new Fitted(plain));
         }

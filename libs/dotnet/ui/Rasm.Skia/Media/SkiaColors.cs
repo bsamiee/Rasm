@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Rasm.Editing.Values;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -124,8 +125,6 @@ internal static class SkiaColors {
             Unicolour Scaled(RgbLinear light, double factor)
                 => new(gamut, ColourSpace.RgbLinear, light.R * factor, light.G * factor, light.B * factor, colour.Alpha.A);
         }
-
-        internal Unicolour WithAlpha(double alpha) => colour.Alpha.A.Equals(alpha) ? colour : new(colour.Configuration, ColourSpace.Rgb, colour.Rgb.Tuple, alpha);
 
         internal double ContrastOver(Unicolour ground) {
             Unicolour opaque = ground.Alpha.A is 1d ? ground : ground.WithAlpha(1d);

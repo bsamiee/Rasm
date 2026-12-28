@@ -1,8 +1,8 @@
 using System.Numerics;
 using MathNet.Numerics;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Skia.Editing.Values;
 
 namespace Rasm.Imaging.Grade;
 
@@ -37,7 +37,7 @@ public sealed class RampTable {
     public static Fin<RampTable> Of(ColorRamp ramp, Gamut gamut, RampSampling sampling, int count = 257)
         => from positions in sampling.Positions(count)
            from _ in Fault.Unless(!ramp.Stops.IsEmpty, ImagingReason.NoSamples, ramp)
-           from colors in positions.Traverse(position => ramp.At(Fraction.Clamped(position)).Bind(static color => color.Literal)).As().ToFin(Fault.Of(ImagingReason.Unsupported, ramp))
+           from colors in positions.Traverse(position => ramp.At(Fraction.Clamped(position))).As().ToFin(Fault.Of(ImagingReason.Unsupported, ramp))
            select new RampTable(sampling, [.. colors.Map(gamut.Linear)]);
 
     public static Fin<RampTable> Integral(ColorRamp ramp, Gamut gamut, int count = 4096) => Of(ramp, gamut, RampSampling.Midpoint, count);

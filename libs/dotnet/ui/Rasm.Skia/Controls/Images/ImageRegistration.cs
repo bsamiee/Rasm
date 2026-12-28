@@ -1,7 +1,7 @@
 using System.Numerics;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
@@ -241,7 +241,7 @@ public static class ImageBacking {
             Lengths = ImageRegistration.Viewport.Lengths.Add(LengthProperty.Spacing, cell.IfNone(static () => new Metric.Points(8f))),
         }) with {
             Series = new DataSeries(0u) {
-                Color = dark.IfNone(() => new ColorValue.Mixed(light.IfNone(s_light), new ColorValue.Ink(Ink.Strong), new Fraction(0.14f))),
+                Color = dark.IfNone(() => new ColorValue.Mixed(light.IfNone(s_light), new ColorValue.Ink(Ink.Strong), Fraction.Create(0.14f))),
             },
         };
 

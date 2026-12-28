@@ -1,7 +1,7 @@
 using System.Globalization;
 using BitFaster.Caching.Lru;
+using Rasm.Editing.Properties;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Typography;
 

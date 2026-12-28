@@ -1,7 +1,6 @@
 using System.Numerics;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Mounting;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Typography;

@@ -1,11 +1,11 @@
 using System.Globalization;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -151,7 +151,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
     private View Switcher(Seq<Tool<TState>> tools, Key active, PhysicalAxis axis) {
         HashMap<Key, Item<Key>> faces = toHashMap(tools.Map(static tool => (tool.Key, new Item<Key>(tool.Name) { Icon = tool.Icon, Note = tool.Help })));
         return Declared.Switcher is Arrangement.List
-            ? new Menu<TState>(tools.Map<Row<TState>>(tool => new Operation<TState>(_ => Open.Settable ? Open.Write(EditPhase.Commit, tool.Key) : Fault.Of(SkiaReason.Derived, Open.Key)) {
+            ? new Menu<TState>(tools.Map<Row<TState>>(tool => new Operation<TState>(_ => Open.Settable ? Open.Write(EditPhase.Commit, tool.Key) : Fault.Of(EditingReason.ReadOnly, Open.Key)) {
                 Key = tool.Key, Name = tool.Name, Icon = tool.Icon, Help = tool.Help,
             }), State)
             : new Tabs(tools.Map(static tool => tool.Key), key => faces[key], Open with { Value = active }) { Axis = axis, Style = StyleRole.Switcher };

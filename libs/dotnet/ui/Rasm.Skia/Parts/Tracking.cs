@@ -1,6 +1,6 @@
 using System.Numerics;
 using LanguageExt.ClassInstances;
-using Rasm.Skia.Editing;
+using Rasm.Editing;
 using Rasm.Skia.Input;
 using Rasm.Skia.Plotting;
 

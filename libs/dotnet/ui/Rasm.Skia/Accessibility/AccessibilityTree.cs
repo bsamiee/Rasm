@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
+using Rasm.Editing;
+using Rasm.Editing.Quantities;
 using Rasm.Skia.Input;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Parts;

@@ -6,7 +6,7 @@ using MathNet.Numerics;
 using MathNet.Numerics.Interpolation;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Operation.Buffer;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing.Values;
 using Rasm.Skia.Layout;
 using SkiaSharp;
 using SuperLinq;

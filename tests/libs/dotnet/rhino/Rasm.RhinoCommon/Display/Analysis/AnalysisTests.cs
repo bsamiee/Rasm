@@ -1,7 +1,6 @@
 using System.Drawing;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Display.Analysis;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Media;
 using Wacton.Unicolour.Datasets;
 using Xunit;
 
@@ -13,8 +12,8 @@ public sealed class AnalysisTests {
     [Fact]
     public void ADescendingAnalysisScaleClampsAtTheCorrectEndAndLeavesMissingSamplesTransparent() {
         ColorRamp ramp = new ColorRamp.Stepped([
-            new Stop(new ColorValue.Fixed(Css.Red), Fraction.MinValue),
-            new Stop(new ColorValue.Fixed(Css.Blue), Fraction.MaxValue),
+            new RampStop(Css.Red, Fraction.MinValue),
+            new RampStop(Css.Blue, Fraction.MaxValue),
         ]);
         FalseColorScale scale = new(new Interval(7, -3), ramp) { Samples = 2 };
         Func<double, Color> color = scale.Tabulate().ThrowIfFail();

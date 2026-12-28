@@ -5,6 +5,9 @@ using AppKit;
 using Eto.Drawing;
 using Eto.Forms;
 using Foundation;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Eto;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -15,9 +18,6 @@ using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
@@ -229,7 +229,7 @@ public sealed class SkinBody {
         => from control in use(() => new InterfaceControl(_definition.Clock))
            let name = nameof(SkinBody)
            from appearance in control.Host.Hosted.Appearance
-           from store in use(Skia.Editing.Store.Open(_load, appearance.Format))
+           from store in use(Editing.Store.Open(_load, appearance.Format))
            from session in control.Show(
                store,
                StateSource.Held(new SessionLayout(new Key.Named(name))),

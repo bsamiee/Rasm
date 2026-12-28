@@ -1,5 +1,5 @@
 using System.Numerics;
-using Rasm.Skia.Editing;
+using Rasm.Editing;
 using Rasm.Skia.Plotting;
 
 namespace Rasm.Skia.Graph;

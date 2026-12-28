@@ -7,7 +7,7 @@ using BitFaster.Caching.Lru;
 using HarfBuzzSharp;
 using ICU4N.Text;
 using Meziantou.Framework;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing.Values;
 using Singulink.Collections;
 using SkiaSharp;
 using SkiaSharp.HarfBuzz;

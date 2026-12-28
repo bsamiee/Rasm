@@ -1,7 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using BitFaster.Caching.Lru;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing.Values;
 using Rasm.Skia.Media;
 using Rasm.Skia.Typography;
 using SkiaSharp;
@@ -32,7 +32,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private static readonly ColorValue s_data = new ColorValue.Data();
     private static readonly ColorValue.Relative s_dark = new(s_ground, ColourSpace.Oklch) { Scale = Vector256.Create(0d, 1d, 1d, 0d), Offset = Vector256.Create(0d, 0d, 0d, 1d) };
     private static readonly ColorValue.Relative s_light = s_dark with { Offset = Vector256.Create(1d, 0d, 0d, 1d) };
-    private static readonly ColorValue s_wellText = s_light with { Alpha = new Fraction(0.7f) };
+    private static readonly ColorValue s_wellText = s_light with { Alpha = Fraction.Create(0.7f) };
 
     // --- [LENGTHS]
 
@@ -62,7 +62,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             return mix(half4(base.rgb * base.a, base.a), half4(sweep.rgb * sweep.a, sweep.a), a);
         }
         """,
-        colors: HashMap(("base", s_strong with { Alpha = new Fraction(0.12f) }), ("sweep", s_accent))).ThrowIfFail();
+        colors: HashMap(("base", s_strong with { Alpha = Fraction.Create(0.12f) }), ("sweep", s_accent))).ThrowIfFail();
 
     private static readonly Shape s_pill = new Shape.Capsule();
     private static readonly ViewStyle s_ringed = Stroked(s_accent);
@@ -115,7 +115,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Tag, s_floating with { States = s_floating.States.AddOrUpdate(StyleState.Refused, s_refused) }),
         (StyleRole.Menu, s_floating),
         (StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new Metric.Gaps(Gap.Cell, 2f))] }),
-        (StyleRole.Scrim, ViewStyle.Unpainted with { Fills = Solid(s_dark with { Alpha = new Fraction(0.32f) }) }),
+        (StyleRole.Scrim, ViewStyle.Unpainted with { Fills = Solid(s_dark with { Alpha = Fraction.Create(0.32f) }) }),
         (StyleRole.Button, new ViewStyle {
             Fills = Solid(s_fill), Text = s_strong, Lengths = s_controlLengths,
             States = s_picked + s_edits + s_bounded + HashMap((StyleState.Primary, s_chosen), (StyleState.Borderless, s_borderless),
@@ -182,7 +182,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
                 States = [(StyleState.LessMotion, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(s_accent)) })],
             })],
         }),
-        (StyleRole.Selection, Filled(s_accent with { Alpha = new Fraction(0.3f) })),
+        (StyleRole.Selection, Filled(s_accent with { Alpha = Fraction.Create(0.3f) })),
         (StyleRole.FocusRing, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(s_accent)), Lengths = [(LengthProperty.Stroke, new Metric.Stems(2f))],
             States = [(StyleState.Inactive, s_unstroked)] }),
         (StyleRole.Label, new ViewStyle { Type = TypeRole.Label, Lengths = [(LengthProperty.Gap, Gap.Row)], States = s_edits + s_signaled }),
@@ -192,7 +192,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Placeholder, s_quiet),
         (StyleRole.Quiet, s_quiet),
         (StyleRole.Code, ViewStyle.Unpainted with { Type = TypeRole.Code }),
-        (StyleRole.OverlayCaption, ViewStyle.Unpainted with { Text = s_strong, Face = new TextFace { Background = s_ground with { Alpha = new Fraction(0.6f) } } }),
+        (StyleRole.OverlayCaption, ViewStyle.Unpainted with { Text = s_strong, Face = new TextFace { Background = s_ground with { Alpha = Fraction.Create(0.6f) } } }),
         (StyleRole.Keycap, s_quiet with { Fills = Solid(s_fill), Type = TypeRole.Value }),
         (StyleRole.Badge, s_chosen with { Strokes = Seq<Stroke>(), Face = s_semiBold, Type = TypeRole.Note, Shape = s_pill,
             Lengths = [(LengthProperty.Extent, new Metric.Gaps(Gap.Row, 2f)), (LengthProperty.Inset, Gap.Row)] }),
@@ -219,7 +219,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Gutter, new ViewStyle { Fills = Solid(s_fill), Text = s_soft, Type = TypeRole.Note, Lengths = [(LengthProperty.Inset, Gap.Row), (LengthProperty.Gap, Gap.Row)],
             States = [(StyleState.Chosen, Texted(s_strong))] }),
         (StyleRole.Line, new ViewStyle { Type = TypeRole.Value, Lengths = [(LengthProperty.Extent, Gap.Inset), (LengthProperty.Inset, Gap.Row)],
-            States = Signals(static signal => Filled(signal with { Alpha = new Fraction(0.16f) })) + HashMap((StyleState.Chosen, s_nested)) }),
+            States = Signals(static signal => Filled(signal with { Alpha = Fraction.Create(0.16f) })) + HashMap((StyleState.Chosen, s_nested)) }),
         (StyleRole.Lane, new ViewStyle {
             Lengths = [(LengthProperty.Extent, s_tall), (LengthProperty.Inset, Gap.Row), (LengthProperty.Gap, Gap.Row)],
             States = s_tones + HashMap((StyleState.Chosen, Filled(new ColorValue.Fill(StyleState.Hovered)))),
@@ -249,7 +249,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Tick, s_quiet with { Type = TypeRole.Note, Lengths = [(LengthProperty.Gap, Gap.Row)], States = [(StyleState.Chosen, Texted(s_strong))] }),
         (StyleRole.Legend, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Extent, Gap.Inner)] }),
         (StyleRole.Crosshair, ViewStyle.Unpainted with { Strokes = Butt(s_strong with { Alpha = Fraction.Half }) }),
-        (StyleRole.Readout, ViewStyle.Unpainted with { Fills = Solid(s_ground with { Alpha = new Fraction(0.85f) }), Text = s_strong, Type = TypeRole.Value,
+        (StyleRole.Readout, ViewStyle.Unpainted with { Fills = Solid(s_ground with { Alpha = Fraction.Create(0.85f) }), Text = s_strong, Type = TypeRole.Value,
             Lengths = [(LengthProperty.Inset, Gap.Row), (LengthProperty.Radius, new Metric.Controls(1f / 6f))], States = s_signaled }),
         (StyleRole.Icon, ViewStyle.Unpainted with { Fills = Solid(s_inherited) }),
         (StyleRole.Well, new ViewStyle {
@@ -257,18 +257,18 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             Lengths = [(LengthProperty.Extent, new Metric.Controls(3f / 4f)), (LengthProperty.Reach, Gap.Cell), (LengthProperty.Inset, new Metric.Controls(0.3f)), (LengthProperty.Gap, Gap.Row),
                 (LengthProperty.Radius, new Metric.Controls(1f / 8f))],
             Within = [
-                (StyleRole.Field, new ViewStyle { Fills = Solid(s_light with { Alpha = new Fraction(0.16f) }), Strokes = Seq(new Stroke(s_light with { Alpha = new Fraction(0.2f) })),
+                (StyleRole.Field, new ViewStyle { Fills = Solid(s_light with { Alpha = Fraction.Create(0.16f) }), Strokes = Seq(new Stroke(s_light with { Alpha = Fraction.Create(0.2f) })),
                     Text = s_wellText }),
-                (StyleRole.Handle, new ViewStyle { Fills = Solid(s_dark), Strokes = Seq(new Stroke(s_light with { Alpha = new Fraction(0.75f) })), Text = s_wellText,
+                (StyleRole.Handle, new ViewStyle { Fills = Solid(s_dark), Strokes = Seq(new Stroke(s_light with { Alpha = Fraction.Create(0.75f) })), Text = s_wellText,
                     States = Between(s_dark, s_light) }),
-                (StyleRole.Grid, Ruled(new Fraction(0.2f), new Fraction(0.4f))),
-                (StyleRole.GridFine, Ruled(new Fraction(0.08f), new Fraction(0.2f))),
-                (StyleRole.Trace, new ViewStyle { Fills = Solid(s_light with { Alpha = new Fraction(0.25f) }), Strokes = Seq(new Stroke(s_light with { Alpha = new Fraction(0.75f) })),
+                (StyleRole.Grid, Ruled(Fraction.Create(0.2f), Fraction.Create(0.4f))),
+                (StyleRole.GridFine, Ruled(Fraction.Create(0.08f), Fraction.Create(0.2f))),
+                (StyleRole.Trace, new ViewStyle { Fills = Solid(s_light with { Alpha = Fraction.Create(0.25f) }), Strokes = Seq(new Stroke(s_light with { Alpha = Fraction.Create(0.75f) })),
                     Blend = Blenders.Plus }),
                 (StyleRole.Series, new ViewStyle {
-                    Fills = Solid(s_data with { Alpha = new Fraction(0.75f) }), Strokes = Seq(new Stroke(s_data)), Blend = Blenders.Plus,
+                    Fills = Solid(s_data with { Alpha = Fraction.Create(0.75f) }), Strokes = Seq(new Stroke(s_data)), Blend = Blenders.Plus,
                 }),
-                (StyleRole.Selection, Filled(s_light with { Alpha = new Fraction(0.39f) })),
+                (StyleRole.Selection, Filled(s_light with { Alpha = Fraction.Create(0.39f) })),
                 (StyleRole.Card, new ViewStyle { Text = s_strong, Lengths = [(LengthProperty.Inset, s_none), (LengthProperty.Extent, s_control)] }),
                 (StyleRole.Label, ViewStyle.Unpainted with { Text = s_wellText, Type = TypeRole.Value }),
             ],
@@ -355,7 +355,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
 
     private static ViewStyle Texted(ColorValue color) => new() { Text = color };
 
-    private static TextFace Marked(ColorValue signal) => new() { Background = signal with { Alpha = new Fraction(0.4f) } };
+    private static TextFace Marked(ColorValue signal) => new() { Background = signal with { Alpha = Fraction.Create(0.4f) } };
 
     private static Seq<Stroke> Butt(ColorValue color) => [new Stroke(color) { Cap = SKStrokeCap.Butt }];
 
@@ -363,8 +363,8 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         => ViewStyle.Unpainted with { Strokes = Butt(s_light with { Alpha = resting }), States = [(StyleState.MoreContrast, new ViewStyle { Strokes = Butt(s_light with { Alpha = enhanced }) })] };
 
     private static HashMap<StyleState, ViewStyle> Between(ColorValue start, ColorValue end)
-        => toHashMap(Seq((Tone: StyleState.Hovered, Amount: new Fraction(0.16f)), (Tone: StyleState.Pressed, Amount: new Fraction(0.24f)),
-            (Tone: StyleState.Dragged, Amount: new Fraction(0.24f))).Map(step => (step.Tone, Filled(new ColorValue.Mixed(start, end, step.Amount)))));
+        => toHashMap(Seq((Tone: StyleState.Hovered, Amount: Fraction.Create(0.16f)), (Tone: StyleState.Pressed, Amount: Fraction.Create(0.24f)),
+            (Tone: StyleState.Dragged, Amount: Fraction.Create(0.24f))).Map(step => (step.Tone, Filled(new ColorValue.Mixed(start, end, step.Amount)))));
 
     private static HashMap<StyleState, ViewStyle> Checked(ViewStyle style) => toHashMap(Seq(StyleState.Chosen, StyleState.Mixed).Map(state => (state, style with { Strokes = Seq<Stroke>() })));
 

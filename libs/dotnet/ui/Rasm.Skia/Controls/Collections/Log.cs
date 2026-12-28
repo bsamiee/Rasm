@@ -3,13 +3,13 @@ using System.Globalization;
 using BitFaster.Caching.Lru;
 using NodaTime;
 using NodaTime.Text;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.SourceCode;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
@@ -120,7 +120,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
                 Content = [new Layers { Style = new(StyleRole.Status) { States = Signal(level) } }, new Text(label),
                     new Text(group.Count.ToString(culture)) { Role = TypeRole.Note }],
             };
-        })).IfNone([]) + Query.Map(static query => (View)new TextField(query) { Key = Editing.Key.Slot.Search.Under(query.Key), Form = ControlForm.Search, Clears = true }).ToSeq();
+        })).IfNone([]) + Query.Map(static query => (View)new TextField(query) { Key = Slots.Search.Under(query.Key), Form = ControlForm.Search, Clears = true }).ToSeq();
         return entries.IsEmpty ? None : Some<View>(new Flex(PhysicalAxis.Horizontal, entries) {
             Style = StyleRole.Toolbar,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },

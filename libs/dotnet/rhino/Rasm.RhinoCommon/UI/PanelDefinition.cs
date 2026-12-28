@@ -1,3 +1,4 @@
+using Rasm.Editing;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -8,10 +9,9 @@ using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Traversals;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 

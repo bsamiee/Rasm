@@ -1,6 +1,9 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq.Expressions;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -12,13 +15,10 @@ using Rasm.RhinoCommon.Input.Gumballs;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.Traversals;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Typography;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 

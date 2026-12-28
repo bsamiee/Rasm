@@ -6,14 +6,14 @@ using Grasshopper2.Doc;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Interactions;
+using Rasm.Editing;
+using Rasm.Eto;
+using Rasm.Eto.Panes;
 using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
-using Rasm.Skia.Editing;
-using Rasm.Eto;
-using Rasm.Eto.Panes;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
@@ -39,7 +39,7 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
            from covered in host.Cover
            from appearance in host.Appearance
            from source in IO.lift(() => Bound(canvas, document, State(canvas, document)))
-           from store in Scopes.Acquired(Skia.Editing.Store.Open(source, appearance.Format))
+           from store in Scopes.Acquired(Editing.Store.Open(source, appearance.Format))
            from layout in Layout
            from session in Scopes.Acquired(Interface.Open(host, store, layout, Clock))
            from watched in host.Watch

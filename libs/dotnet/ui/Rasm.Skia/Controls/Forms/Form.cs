@@ -1,14 +1,14 @@
 using System.Globalization;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Navigation;
 using Rasm.Skia.Controls.Timelines;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -305,7 +305,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
 
         private CollectionView<(Key Key, T Value)> Offered<T>(Offer<TState, T> offer, Arrangement layout,
             Seq<(T Value, Key Key, Item<T> Face, CommandState<TState>.Executable Action)> choices, Search find) where T : notnull {
-            Key key = offer.Key.IfNone(Editing.Key.Slot.Handle);
+            Key key = offer.Key.IfNone(Slots.Handle);
             string name = offer.Name.IfNone(key.Identifier);
             StateScope<(Key Key, T Value), T> scope = new(static item => Some(item.Value));
             HashMap<Key, (Item<T> Face, CommandState<TState>.Executable Action)> byKey = toHashMap(choices.Map(static entry => (entry.Key, (entry.Face, entry.Action))));
@@ -350,7 +350,7 @@ public static class Form {
 
     public static View.Text Refusal(Key key, Error error)
         => new(error.Message) {
-            Key = Key.Slot.Refusal.Under(key),
+            Key = Slots.Refusal.Under(key),
             Role = TypeRole.Note,
             Style = new(StyleRole.Caption) { States = [StyleState.Refused] },
             Spoken = Accessible.Derived with { Role = AccessRole.Status, Live = AccessLive.Polite, StatusText = error.Message },

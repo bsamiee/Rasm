@@ -1,6 +1,6 @@
 using System.Globalization;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 
 namespace Rasm.Skia.Interfaces;
 
@@ -39,7 +39,7 @@ public sealed record StateScope<TOuter, TState>(Func<TOuter, Option<TState>> Rea
             Locked = toHashSet(toSeq(inner.Locked).Choose(key => owner.Within(key) ? Some<Key>(new Key.Path([])) : Relative(key, owner))),
         }, None: () => inner);
         return Write.IsSome ? keyed : keyed with {
-            Edited = (property, _) => IO.fail<Unit>(Fault.Of(SkiaReason.Derived, Qualify(property.Key))),
+            Edited = (property, _) => IO.fail<Unit>(Fault.Of(EditingReason.ReadOnly, Qualify(property.Key))),
             Locked = [new Key.Path([])],
         };
 
@@ -57,7 +57,7 @@ public sealed record StateScope<TOuter, TState>(Func<TOuter, Option<TState>> Rea
     internal Fin<TState> Require(TOuter outer) => Read(outer).Match<Fin<TState>>(static state => state, () => Fault.Of(SkiaReason.Missing, Subject));
 
     private Fin<Func<TOuter, TState, Fin<TOuter>>> Writer
-        => Write.Match<Fin<Func<TOuter, TState, Fin<TOuter>>>>(static write => write, () => Fault.Of(SkiaReason.Derived, Subject));
+        => Write.Match<Fin<Func<TOuter, TState, Fin<TOuter>>>>(static write => write, () => Fault.Of(EditingReason.ReadOnly, Subject));
 
     private object Subject => Key.Map<object>(static key => key).IfNone(typeof(TState));
 }

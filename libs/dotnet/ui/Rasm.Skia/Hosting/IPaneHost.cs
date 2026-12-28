@@ -1,5 +1,5 @@
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
+using Rasm.Editing;
+using Rasm.Editing.Quantities;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;

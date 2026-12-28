@@ -1,11 +1,11 @@
 using System.ComponentModel.DataAnnotations;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Placement;
-using Rasm.Skia.Editing.Properties;
 using Rhino;
 using Rhino.Runtime;
 using SuperLinq;

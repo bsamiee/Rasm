@@ -5,6 +5,7 @@ using CommunityToolkit.HighPerformance;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;
+using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Calibration;
@@ -16,7 +17,6 @@ using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Traversals;
 

@@ -1,5 +1,8 @@
 using System.Text.Json;
 using CsCheck;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Effects.Atmosphere;
@@ -8,9 +11,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Testing;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Styling;
 using Wacton.Unicolour;
 using Xunit;
 

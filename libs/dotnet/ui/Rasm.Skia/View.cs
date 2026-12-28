@@ -1,8 +1,8 @@
 using System.Numerics;
+using Rasm.Editing;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
@@ -12,7 +12,6 @@ using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Typography;
 using SkiaSharp;
-using Topten.RichTextKit;
 using UnitsNet;
 
 namespace Rasm.Skia;
@@ -263,7 +262,7 @@ public sealed record ElementStyle(Option<StyleRole> Role) {
             States = States + rhs.States,
             Tint = rhs.Tint | Tint,
             Series = rhs.Series | Series,
-            Opacity = new Fraction((float)Opacity * (float)rhs.Opacity),
+            Opacity = Fraction.Create((float)Opacity * (float)rhs.Opacity),
             Transform = Transform.Bind(first => rhs.Transform.Map(first.PostConcat)) || rhs.Transform || Transform,
             Motion = rhs.Motion | Motion,
             Rules = Rules.Combine(rhs.Rules),

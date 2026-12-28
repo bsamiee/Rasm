@@ -2,7 +2,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using QuikGraph;
 using QuikGraph.Algorithms;
-using Rasm.Skia.Editing;
+using Rasm.Editing;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Plotting;

@@ -4,7 +4,7 @@ using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.LinearReferencing;
 using QuikGraph;
-using Rasm.Skia.Editing;
+using Rasm.Editing;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Plotting;
 using Rasm.Traversals;

@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
 using Meziantou.Framework;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing.Values;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 using SuperLinq;

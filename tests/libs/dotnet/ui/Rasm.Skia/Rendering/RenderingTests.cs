@@ -1,8 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using Rasm.Testing;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -10,6 +9,7 @@ using Rasm.Skia.Mounting;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
+using Rasm.Testing;
 using SkiaSharp;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
@@ -324,7 +324,7 @@ public sealed class RenderingTests(RasterFixture raster) {
             : square;
         Figure.Field field = Figure.Field.Validated(2, 1, new Samples(new[] { float.MinValue, high * float.MaxValue })).ThrowIfFail();
         ViewStyle colors = ViewStyle.Unpainted with {
-            Scale = new ColorRamp.Stepped([new Stop(new ColorValue.Fixed(Css.Red), Fraction.MinValue), new Stop(new ColorValue.Fixed(Css.Blue), Fraction.Half)]),
+            Scale = new ColorRamp.Stepped([new RampStop(Css.Red, Fraction.MinValue), new RampStop(Css.Blue, Fraction.Half)]),
         };
         View mark = new View.Mark(field) { Style = RasterFixture.Styled(colors) }.Grown();
         View plot = new View.Plotted(plane, new Pinned(plane.Center, mark) { Span = Vector2.One }).Grown();
@@ -349,7 +349,7 @@ public sealed class RenderingTests(RasterFixture raster) {
 
         SKColor Render(Unicolour color) {
             StyleSheet sheet = new(HashMap((StyleRole.Series, ViewStyle.Unpainted with {
-                Scale = new ColorRamp.Stepped([new Stop(new ColorValue.Fixed(color), Fraction.MinValue)]),
+                Scale = new ColorRamp.Stepped([new RampStop(color, Fraction.MinValue)]),
             })));
             View mark = new View.Mark(field) { Style = new(StyleRole.Series) { Rules = sheet } }.Grown();
             View plot = new View.Plotted(PlotPlane.Cartesian.Unit, new Pinned(PlotPlane.Cartesian.Unit.Center, mark) { Span = new Vector2(1f, 1f) }).Grown();

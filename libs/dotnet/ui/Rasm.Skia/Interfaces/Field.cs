@@ -1,7 +1,7 @@
 using NodaTime;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Wacton.Unicolour;
 
 namespace Rasm.Skia.Interfaces;

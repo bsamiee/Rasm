@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using Microsoft.VisualStudio.Threading;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Skia.Editing;
 using Rasm.Traversals;
 using Rhino;
 

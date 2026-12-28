@@ -33,9 +33,3 @@ internal static class SeqOffsets {
         internal Seq<TResult> Offsets<TAt, TResult>(TAt seed, Func<TAt, T, TAt> step, Func<T, TAt, TResult> join) => items.Zip(items.Scan(seed, step), join);
     }
 }
-
-internal static class TextInfoLists {
-    extension(TextInfo text) {
-        internal string Listed(Seq<string> items) => string.Join($"{text.ListSeparator} ", items);
-    }
-}

@@ -6,6 +6,9 @@ using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using Darkroom.Styles;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
@@ -14,9 +17,6 @@ using Rasm.Skia;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -139,8 +139,8 @@ internal static class Filmstrip {
                 Text = Overlays.White,
                 Lengths = [(LengthProperty.Inset, new Metric.Points(5f))],
                 Fills = Seq<Paint>(new Paint.Gradient(new ColorRamp.Smooth([
-                    new Stop(Overlays.Black with { Alpha = Fraction.MinValue }, Fraction.Create(0.4f)),
-                    new Stop(Overlays.Black with { Alpha = Fraction.Create(0.62f) }, Fraction.MaxValue),
+                    new RampStop(Overlays.Black.Color.WithAlpha(0d), Fraction.Create(0.4f)),
+                    new RampStop(Overlays.Black.Color.WithAlpha(0.62d), Fraction.MaxValue),
                 ]), new GradientShape.Linear(90f))),
             }),
     ]);

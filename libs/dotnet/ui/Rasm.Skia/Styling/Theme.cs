@@ -1,5 +1,5 @@
 using System.Numerics;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
 using Rasm.Skia.Rendering;
@@ -96,7 +96,7 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
 }
 
 public sealed record Elevation(float Drop, float Spread, float Strength) {
-    public Seq<(float Drop, float Blur, Fraction Strength)> Layers { get; init; } = [(0.35f, 0.25f, new Fraction(0.45f)), (1f, 1f, Fraction.MaxValue)];
+    public Seq<(float Drop, float Blur, Fraction Strength)> Layers { get; init; } = [(0.35f, 0.25f, Fraction.Create(0.45f)), (1f, 1f, Fraction.MaxValue)];
 
     public Seq<Shadow> Shadows(float level, float control, Option<ColorValue> color = default)
         => (Depth: level * control, Drop, Spread, Strength) switch {
@@ -120,7 +120,7 @@ public sealed record ColorScheme(Unicolour Ground, Unicolour Ink, Unicolour Acce
     public (double Strong, double Soft, double Mark) MoreContrast { get; init; } = (10d, 7d, 4.5d);
     public double Distinction { get; init; } = 0.02d;
     public (int Resting, int Hover, int Press) Fills { get; init; } = (2, 4, 6);
-    public Fraction Faint { get; init; } = new(0.38f);
+    public Fraction Faint { get; init; } = Fraction.Create(0.38f);
     public Configuration Gamut { get; init; } = Configuration.Default;
     public Seq<Unicolour> Categorical { get; init; } = s_categorical;
 

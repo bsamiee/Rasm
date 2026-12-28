@@ -1,12 +1,12 @@
 using System.Globalization;
 using NodaTime;
 using NodaTime.Text;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
@@ -161,7 +161,7 @@ file sealed record Clock<TDate>(
         Option<LocalDate> maxDay = from days in Days from high in max select days.Get(high);
         IPattern<TDate> pattern = patterns((bound.Value || bound.Reference || bound.Default).IfNone(seed));
         string Display(TDate held) => pattern.Format(held);
-        View entry = TextField.Projected(bound, Display, (held, typed) => patterns(held.IfNone(seed)).Parse(TextField.DecimalDigits(typed)) switch {
+        View entry = TextField.Projected(bound, Display, (held, typed) => patterns(held.IfNone(seed)).Parse(QuantityFormat.DecimalDigits(typed)) switch {
             { Success: true } parsed => (normalize?.Invoke(parsed.Value) ?? parsed.Value)
                 .Bind<TDate>(value => Fits(value) ? value : Fault.Of(SkiaReason.Range, typed)),
             var failed => Fault.Of(SkiaReason.Unreadable, typed, inner: Error.New(failed.Exception)),

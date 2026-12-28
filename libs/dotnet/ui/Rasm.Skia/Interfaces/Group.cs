@@ -1,5 +1,5 @@
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
 
@@ -38,7 +38,7 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
                     state => Choices.Unmarshal(state).Bind(row => row.Index == Index && row.Payload is T held ? Some(held) : None)) {
                     Key = key,
                     Write = Some<Func<TState, T, Fin<TState>>>((_, held) => Choices.Marshal(Index, held).Bind(static payload => payload is TState state ? Some(state) : None)
-                        .ToFin(Fault.Of(SkiaReason.Derived, Choices.Type))),
+                        .ToFin(Fault.Of(EditingReason.Unfit, Choices.Type))),
                 }) with { Name = name, Key = key }];
             }
         }
@@ -54,7 +54,7 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
                     static (_, inner) => (Some(inner), inner) switch {
                         (TState made, _) => made,
                         (_, TState made) => made,
-                        _ => Fault.Of(SkiaReason.Derived, typeof(TState)),
+                        _ => Fault.Of(EditingReason.Unfit, typeof(TState)),
                     }).Rows;
         }
 
@@ -89,7 +89,7 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
     public Option<Field<TState, bool>> On { get; init; }
     public Seq<Command<TState>> Actions { get; init; }
     public Option<string> Template { get; init; }
-    public Messages Messages { get; init; } = Messages.Of(typeof(TState).Assembly);
+    public Messages Messages { get; init => field = value | Messages.Of(typeof(View).Assembly); } = Messages.Of(typeof(TState).Assembly) | Messages.Of(typeof(View).Assembly);
     public Func<TState, Seq<(string Name, MessageValue Value)>> Args { get; init; } = static _ => [];
     public bool Folded { get; init; }
     public Func<Snapshot<TState>, SessionView, SolvedTheme, Bound<string>, Seq<Row<TState>>> Content { get; init; } = s_empty;

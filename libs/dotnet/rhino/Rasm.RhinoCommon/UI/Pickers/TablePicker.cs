@@ -1,10 +1,10 @@
 using System.Collections.Generic;
 using System.Linq.Expressions;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Skia;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Interfaces;
 using Rasm.Traversals;
 using Rhino;

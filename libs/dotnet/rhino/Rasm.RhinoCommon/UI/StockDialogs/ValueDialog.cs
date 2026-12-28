@@ -1,4 +1,7 @@
 using Eto.Forms;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
@@ -9,9 +12,6 @@ using Rasm.RhinoCommon.UI.Pickers;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Interfaces;
 using Rasm.Storage.Files;
 using Rasm.Traversals;

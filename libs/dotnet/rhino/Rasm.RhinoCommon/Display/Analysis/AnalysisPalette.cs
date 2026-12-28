@@ -1,10 +1,10 @@
 using System.Drawing;
+using Rasm.Editing;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Media;
 using Rasm.Skia.Plotting;
 using Rhino;
@@ -56,7 +56,7 @@ public sealed record FalseColorScale(Interval Range, ColorRamp Ramp) : AnalysisP
            from scaled in Fault.Unless(RhinoMath.IsValidDouble(factor) && factor > 0d, RhinoReason.OutOfRange, factor)
            from count in Fault.Unless(Samples > 1 && Samples <= System.Array.MaxLength, RhinoReason.OutOfRange, Samples)
            from table in toSeq(Enumerable.Range(0, Samples)).TraverseM(sample => Ramp.At(Fraction.Clamped(sample / (float)(Samples - 1)))
-               .Bind(static color => color.Literal).Map(RhinoTheme.ToColor)
+               .Map(RhinoTheme.ToColor)
                .ToFin(Fault.Of(RhinoReason.Unsupported, (Ramp, Sample: sample)))).As()
            select Lookup([.. table], domain, factor);
 

@@ -1,17 +1,17 @@
-using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Runtime.Versioning;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Hosts;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Typography;
 
 namespace Rasm.RhinoCommon.Benchmarks.Widgets.Hosts;
@@ -61,7 +61,7 @@ public class DisplayListBenchmarks {
         _scope = RhinoBenchHost.OpenSession(
             DisplayBenchHarness.InDocument(document =>
                 from source in IO.lift(() => StateSource.Held(initial))
-                from store in Scopes.Acquired(Skia.Editing.Store.Open(source, RhinoQuantities.Of(document)))
+                from store in Scopes.Acquired(Editing.Store.Open(source, RhinoQuantities.Of(document)))
                 from shaping in Scopes.Acquired(IO.lift(static () => new Shaping()))
                 let history = new WidgetHistory()
                 let drawn = new WidgetSource<BaySpan>.State(source, new WidgetHost.Drawn(document)) { Together = store.Together }

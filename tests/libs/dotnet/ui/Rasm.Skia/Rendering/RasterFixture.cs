@@ -1,7 +1,7 @@
 using System.Globalization;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;

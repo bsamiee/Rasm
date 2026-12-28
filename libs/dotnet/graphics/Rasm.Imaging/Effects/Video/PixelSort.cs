@@ -1,9 +1,9 @@
 using System.ComponentModel;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 
 namespace Rasm.Imaging.Effects.Video;
 

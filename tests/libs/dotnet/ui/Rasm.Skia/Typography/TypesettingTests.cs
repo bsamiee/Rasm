@@ -1,14 +1,14 @@
 using System.Globalization;
 using CsCheck;
-using Rasm.Testing;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using Rasm.Skia.Typography;
+using Rasm.Testing;
 using SkiaSharp;
 using Wacton.Unicolour.Datasets;
 using Xunit;

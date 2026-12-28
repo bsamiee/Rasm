@@ -1,3 +1,5 @@
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Effects.Atmosphere;
@@ -5,8 +7,6 @@ using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
-using Rasm.Skia;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Testing;
 using Wacton.Unicolour;
 using Xunit;
@@ -141,7 +141,7 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
         EffectLut table = new EffectLut().BoundedBy(PixelExtent.Validated(16_384, 16_384).ThrowIfFail());
 
         Assert.Equal((645, 2), (size.Written(table, 645).ThrowIfFail().Size, size.Written(table, 2).ThrowIfFail().Size));
-        _ = Expect.FailedReason(size.Written(table, 646), SkiaReason.Range);
-        _ = Expect.FailedReason(size.Written(table, 1), SkiaReason.Range);
+        _ = Expect.FailedReason(size.Written(table, 646), EditingReason.Range);
+        _ = Expect.FailedReason(size.Written(table, 1), EditingReason.Range);
     }
 }

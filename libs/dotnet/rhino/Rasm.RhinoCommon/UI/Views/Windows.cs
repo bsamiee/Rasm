@@ -1,12 +1,12 @@
 using Eto.Drawing;
 using Eto.Forms;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.Skia.Editing;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.UI;

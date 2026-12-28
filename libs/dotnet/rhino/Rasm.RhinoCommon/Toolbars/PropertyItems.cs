@@ -1,8 +1,8 @@
 using System.Globalization;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Settings;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Interfaces;
 using Rhino;
 

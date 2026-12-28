@@ -12,6 +12,7 @@
     </Folder>
     <Folder Name="/libs/dotnet/data/">
         <Project Path="libs/dotnet/data/Rasm.Databases/Rasm.Databases.csproj" />
+        <Project Path="libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
         <Project Path="libs/dotnet/data/Rasm.S3/Rasm.S3.csproj" />
         <Project Path="libs/dotnet/data/Rasm.Sqlite/Rasm.Sqlite.csproj" />
         <Project Path="libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
@@ -90,6 +91,7 @@
     </Folder>
     <Folder Name="/tests/libs/dotnet/data/">
         <Project Path="tests/libs/dotnet/data/Rasm.Databases/Rasm.Databases.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/data/Rasm.Editing/Rasm.Editing.Tests.csproj" />
         <Project Path="tests/libs/dotnet/data/Rasm.S3/Rasm.S3.Tests.csproj" />
         <Project Path="tests/libs/dotnet/data/Rasm.Sqlite/Rasm.Sqlite.Tests.csproj" />
         <Project Path="tests/libs/dotnet/data/Rasm.Storage/Rasm.Storage.Tests.csproj" />

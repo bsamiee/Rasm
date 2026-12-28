@@ -1,3 +1,5 @@
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
@@ -5,8 +7,6 @@ using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Hosts;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Input;
@@ -25,7 +25,7 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
     private IO<TState> Now => Source.Read.Bind(static states => IO.lift(states.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState)))));
 
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TState, IO<T>> answered)
-        => (from store in Skia.Editing.Store.Scoped(Source, RhinoQuantities.Of(doc)).OnMainThread
+        => (from store in Editing.Store.Scoped(Source, RhinoQuantities.Of(doc)).OnMainThread
             from shown in Definition.Shown(
                 new WidgetSource<TState>.State(Source, new WidgetHost.Overlay { Document = Some(doc) }) { Held = Holding.Map(static value => value.Key) }, doc, store)
             from answer in Holding.Match(Some: value => Held(doc, asked, answered, value, shown, store), None: () => Asking(doc, asked, answered, shown))

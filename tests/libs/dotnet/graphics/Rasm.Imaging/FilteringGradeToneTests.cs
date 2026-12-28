@@ -1,14 +1,12 @@
 using System.Numerics;
 using CsCheck;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.Testing;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Media;
-using Rasm.Skia.Styling;
 using UnitsNet;
 using Wacton.Unicolour;
 using Xunit;
@@ -121,23 +119,13 @@ public sealed class FilteringGradeToneTests {
     [Fact]
     public void TransparentRedAddsNoRedAtTheMidpointOfAnOpaqueBlueFade() {
         ColorRamp ramp = new ColorRamp.Smooth([
-            new Stop(new ColorValue.Fixed(new Unicolour(ColourSpace.RgbLinear, 1d, 0d, 0d, 0d)), Fraction.MinValue),
-            new Stop(new ColorValue.Fixed(new Unicolour(ColourSpace.RgbLinear, 0d, 0d, 1d)), Fraction.MaxValue),
+            new RampStop(new Unicolour(ColourSpace.RgbLinear, 1d, 0d, 0d, 0d), Fraction.MinValue),
+            new RampStop(new Unicolour(ColourSpace.RgbLinear, 0d, 0d, 1d), Fraction.MaxValue),
         ]) { Space = ColourSpace.RgbLinear };
 
         Vector4 midpoint = RampTable.Levels(ramp, Gamut.StandardRgb, 3).ThrowIfFail().Samples[1];
 
         Expect.Close(new Vector4(0f, 0f, 1f, 0.5f), midpoint, 1e-5d);
-    }
-
-    [Fact]
-    public void AThemeDependentStopCannotBeBakedIntoAnImage() {
-        ColorRamp ramp = new ColorRamp.Stepped([
-            new Stop(new ColorValue.Fixed(new Unicolour(ColourSpace.RgbLinear, 0d)), Fraction.MinValue),
-            new Stop(new ColorValue.Ground(), Fraction.Half),
-        ]);
-
-        Expect.FailedReason(RampTable.Levels(ramp, Gamut.StandardRgb, 3), ImagingReason.Unsupported);
     }
 
     [Fact]
@@ -169,15 +157,15 @@ public sealed class FilteringGradeToneTests {
 
     private static ColorRamp.Smooth Ramp()
         => new([
-            new Stop(new ColorValue.Fixed(new Unicolour(ColourSpace.RgbLinear, 0.2d, 0.4d, 0.8d)), Fraction.Clamped(0.25f)),
-            new Stop(new ColorValue.Fixed(new Unicolour(ColourSpace.RgbLinear, 0.6d, 0.8d, 0.2d)), Fraction.Clamped(0.75f)),
+            new RampStop(new Unicolour(ColourSpace.RgbLinear, 0.2d, 0.4d, 0.8d), Fraction.Clamped(0.25f)),
+            new RampStop(new Unicolour(ColourSpace.RgbLinear, 0.6d, 0.8d, 0.2d), Fraction.Clamped(0.75f)),
         ]) { Space = ColourSpace.RgbLinear };
 
     [Fact]
     public void AnIntegralSamplesCellCentersEvenWhenThereIsOnlyOneCell() {
         ColorRamp ramp = new ColorRamp.Smooth([
-            new Stop(new ColorValue.Fixed(new Unicolour(ColourSpace.RgbLinear, 0d)), Fraction.MinValue),
-            new Stop(new ColorValue.Fixed(new Unicolour(ColourSpace.RgbLinear, 1d)), Fraction.MaxValue),
+            new RampStop(new Unicolour(ColourSpace.RgbLinear, 0d), Fraction.MinValue),
+            new RampStop(new Unicolour(ColourSpace.RgbLinear, 1d), Fraction.MaxValue),
         ]) { Space = ColourSpace.RgbLinear };
 
         Assert.Equal(0.5f, Assert.Single(RampTable.Integral(ramp, Gamut.StandardRgb, 1).ThrowIfFail().Samples).X, 1e-5f);

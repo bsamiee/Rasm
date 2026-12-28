@@ -6,7 +6,6 @@ using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
 using Rasm.Imaging.Tone;
-using Rasm.Skia.Media;
 using Rasm.Storage.Digests;
 using Wacton.Unicolour;
 
@@ -153,7 +152,7 @@ internal static class StandardLooks {
         => Stock(FilmGrain.Default with { Intensity = amount, Chroma = chroma, Stock = stock.IfNone(FilmGrain.Default.Stock) });
 
     private static ColorRamp.Smooth PrintRamp(params Seq<(float At, string Ink)> stops)
-        => new(stops.Map(static stop => new Stop(new ColorValue.Fixed(new Unicolour(stop.Ink)), Fraction.Clamped(stop.At))));
+        => new(stops.Map(static stop => new RampStop(new Unicolour(stop.Ink), Fraction.Clamped(stop.At))));
 
     private static Effect<T> Stock<T>(T state, float mix = 1f, EffectStage? stage = null) where T : class, IEffect<T> {
         EffectKind<T> kind = EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().Single(kind => stage is null || kind.Stage == stage);

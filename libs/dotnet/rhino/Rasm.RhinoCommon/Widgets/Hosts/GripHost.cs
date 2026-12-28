@@ -1,3 +1,4 @@
+using Rasm.Editing;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -10,7 +11,6 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
 using Rasm.Traversals;
 using Rhino;

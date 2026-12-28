@@ -1,8 +1,8 @@
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
@@ -158,7 +158,7 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
                     View leading = Labeled(icons).Action(lead.Command, lead.State, badge);
                     return Buttons.Held(group, lead.Command, members, Grouping == GroupPresentation.Split
                         ? new Flex(PhysicalAxis.Horizontal, leading, new Opening(CommandAppearance.Chevron(90f), () => Buttons.Menu(members)) {
-                            Key = Editing.Key.Slot.Overflow,
+                            Key = Slots.Overflow,
                             Style = StyleRole.Button,
                             Spoken = CommandAppearance.Spoken(group with { Name = group.Name || lead.Command.Name }, AccessRole.MenuButton, None, None),
                         }) { Align = UnitPoint.Center }

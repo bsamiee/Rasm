@@ -5,6 +5,9 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using Darkroom.Queue;
 using Darkroom.Queue.Planning;
+using Rasm.Editing;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -16,9 +19,6 @@ using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -397,11 +397,9 @@ internal sealed record CameraPlan(Workspace Room) : View.Component {
     private static ViewStyle Covered(KeyPlanCamera camera, TimingCurve timing) {
         ViewStyle Emphasis(float fill, float edge, float width)
             => new() {
-                Fills = camera.Field.Count < 3 ? [] : Seq<Paint>(new Paint.Gradient(new ColorRamp.Smooth([
-                    new Stop(Gray(fill), Fraction.MinValue),
-                    new Stop(Gray(fill * 0.42f), Fraction.Half),
-                    new Stop(Gray(0f), Fraction.MaxValue),
-                ]), camera.Fade)),
+                Fills = camera.Field.Count < 3 ? [] : Seq<Paint>(new Paint.Gradient(new ColorRamp.Smooth([]), camera.Fade) {
+                    Stops = [(Gray(fill), Fraction.MinValue), (Gray(fill * 0.42f), Fraction.Half), (Gray(0f), Fraction.MaxValue)],
+                }),
                 Strokes = Seq(new Stroke(new ColorValue.Relative(new ColorValue.Mixed(new ColorValue.Fill(), s_gray, Fraction.Clamped(edge)), ColourSpace.Oklab) {
                     Scale = Vector256.Create(1d, 0d, 0d, 0d), Offset = Vector256.Create(0d, 0d, 0d, 1d),
                 })),

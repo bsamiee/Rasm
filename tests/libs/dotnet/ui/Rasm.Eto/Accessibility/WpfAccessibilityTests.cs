@@ -1,8 +1,8 @@
 using System.Windows.Automation;
 using Eto.Drawing;
 using Eto.Forms;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
 using Xunit;

@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using Rasm.Editing;
 using Rasm.Skia.Input;
 using SuperLinq;
 
@@ -89,7 +90,7 @@ public closed record Shortcut(KeyName Key) {
 
     public string Spell(ModifierConvention? convention = null, CultureInfo? culture = null, Messages? messages = null) {
         ModifierConvention host = convention ?? ModifierConvention.Current;
-        Messages catalog = messages ?? Messages.Of(typeof(Shortcut).Assembly);
+        Messages catalog = (messages ?? Messages.Empty) | Messages.Of(typeof(Shortcut).Assembly);
         return string.Join(' ', Sequence.Map(stroke => host.Format(stroke.Modifiers) + Label(stroke.Key)));
 
         string Label(KeyName key)

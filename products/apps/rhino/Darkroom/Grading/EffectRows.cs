@@ -3,6 +3,9 @@ using Darkroom.Filmstrips;
 using Darkroom.Grading.Masks;
 using Darkroom.Looks;
 using Darkroom.Pictures;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Commands;
@@ -12,9 +15,6 @@ using Rasm.RhinoCommon.UI.Views;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -37,7 +37,7 @@ internal static class EffectRows {
                         : new View.Flex(PhysicalAxis.Horizontal, Caption.Stretched(PhysicalAxis.Horizontal),
                             new Reading<T>(bound) { Style = new(None) { Opacity = Ink } }) { Gap = Gap.Row }),
                 }
-                : Fault.Of(SkiaReason.Derived, Property.Key).Throw<Field<Effect>>();
+                : Fault.Of(EditingReason.Unfit, Property.Key).Throw<Field<Effect>>();
     }
 
     internal static SKSizeI PatchSize { get; } = new(66, 36);

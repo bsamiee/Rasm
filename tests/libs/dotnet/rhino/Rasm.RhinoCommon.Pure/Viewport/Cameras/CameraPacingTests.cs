@@ -1,7 +1,6 @@
 using CsCheck;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Styling;
 using Rhino.Geometry;
 using Xunit;
 

@@ -1,13 +1,13 @@
 using System.Globalization;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -229,7 +229,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
                 ? Some<Func<Seq<Key>, Key, Placement, Fin<IO<Unit>>>>((moving, target, placement) => Keyed.Placed(keys, moving, target, placement)
                     .Map(placed => Ordering(keys).Write(EditPhase.Commit, placed)).ToFin(Fault.Of(SkiaReason.Unfit, target))) : None,
             Edited = Items.Settable ? Some<Func<Key, Edit<T>, IO<Unit>>>((key, edit) => Lookup(key)
-                .Map(row => row.Path.Count is 1 || WithChildren.IsSome ? Applied([row.Path], edit) : IO.fail<Unit>(Fault.Of(SkiaReason.Derived, key)))
+                .Map(row => row.Path.Count is 1 || WithChildren.IsSome ? Applied([row.Path], edit) : IO.fail<Unit>(Fault.Of(EditingReason.ReadOnly, key)))
                 .IfNone(() => IO.fail<Unit>(Fault.Of(SkiaReason.Missing, key)))) : None,
             Editable = key => WithChildren.IsSome || roots.Contains(key),
             Sized = Layout.Map(layout => Form.Sized(Unfolding(new Key.Named(nameof(SessionLayout.Sized))), layout, Relaid)),

@@ -1,4 +1,7 @@
 using Darkroom.Looks;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Commands;
@@ -9,9 +12,6 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
 using Rasm.Traversals;

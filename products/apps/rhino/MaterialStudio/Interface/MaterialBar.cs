@@ -1,13 +1,13 @@
 using System.Globalization;
 using MaterialStudio.Surfaces;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;

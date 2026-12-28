@@ -3,7 +3,7 @@ using System.Globalization;
 using System.Text;
 using ICU4N.Text;
 using Meziantou.Framework;
-using Rasm.Skia.Editing.Properties;
+using Rasm.Editing.Properties;
 using SkiaSharp;
 using Topten.RichTextKit;
 

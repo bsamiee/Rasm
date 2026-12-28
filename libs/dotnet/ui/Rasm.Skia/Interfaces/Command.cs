@@ -1,5 +1,5 @@
 using System.Collections.Generic;
-using Rasm.Skia.Editing;
+using Rasm.Editing;
 
 namespace Rasm.Skia.Interfaces;
 

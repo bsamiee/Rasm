@@ -3,7 +3,7 @@ using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Operation.OverlayNG;
 using NetTopologySuite.Triangulate;
-using Rasm.Skia.Editing;
+using Rasm.Editing;
 using SkiaSharp;
 
 namespace Rasm.Skia.Plotting;

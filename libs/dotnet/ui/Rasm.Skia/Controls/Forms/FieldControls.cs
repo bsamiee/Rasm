@@ -1,12 +1,12 @@
 using System.Globalization;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -122,7 +122,7 @@ internal sealed record FieldControls {
 
             Fin<T> WritePair(T owner, double primary, double other)
                 => from before in member.Get(owner).ToFin(Fault.Of(SkiaReason.Missing, member.Key))
-                   from next in Domain.Numbered(Some(before), primary).IfNone(() => Fault.Of(SkiaReason.Derived, member.Key))
+                   from next in Domain.Numbered(Some(before), primary).IfNone(() => Fault.Of(EditingReason.Unfit, member.Key))
                    from changed in member.Write(owner, next)
                    from final in Share.Write(changed, primary is 0d ? 0f : float.Clamp((float)(other / primary), -1f, 1f))
                    select final;

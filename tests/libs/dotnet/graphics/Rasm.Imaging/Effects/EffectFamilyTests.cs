@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json;
+using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
@@ -14,7 +15,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Warping;
-using Rasm.Skia;
 using Rasm.Testing;
 using Wacton.Unicolour;
 using Xunit;
@@ -151,7 +151,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
         const int Most = (1 << ProceduralField.Bolt.Levels) - 1;
 
         Assert.True(branches.Written(Lightning.Default, Most).ThrowIfFail().Pass(new Picture.Frame(), EffectSamples.Context()).IsSucc);
-        _ = Expect.FailedReason(branches.Written(Lightning.Default, Most + 1), SkiaReason.Range);
+        _ = Expect.FailedReason(branches.Written(Lightning.Default, Most + 1), EditingReason.Range);
     }
 
     [Fact]

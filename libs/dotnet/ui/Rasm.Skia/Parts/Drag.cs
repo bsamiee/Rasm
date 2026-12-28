@@ -1,10 +1,10 @@
 using System.Numerics;
 using LanguageExt.ClassInstances;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
@@ -77,7 +77,7 @@ public closed partial record Part {
             View handles = new View.Plotted(plane, Value.Value.Map(Grips.Read).IfNone([]).Map(grip => new Pinned(grip.At,
                 Spoken(Changed(Face(grip.Key, grip.At)), grip, selected.Contains(grip.Key), plane, axis)) {
                 Span = Span(grip.Key),
-            })) { Key = Key.Slot.Grips }.Grown();
+            })) { Key = Slots.Grips }.Grown();
             return new View.Plotted(plane, ground.Map(node => new Pinned(plane.Center, Changed(node))).Add(new Pinned(plane.Center, handles))) {
                 Behavior = Behavior.None with { Part = Value.Settable ? Some<Part>(this) : None },
                 Style = ElementStyle.None with { States = Value.Settable ? [] : [StyleState.Disabled] },
@@ -148,10 +148,10 @@ public closed partial record Part {
                 .Bind(held => Stepped(held.current, start => held.assign(start.Value, held.grip.Key, value).Map(next => start with { Value = next })));
 
         internal override HashSet<Seq<Key>> Offered(LayoutNode owner)
-            => toHashSet(owner.Path.Cons(owner.Children.Find(static child => child.View.Key == Some(Key.Slot.Grips))
+            => toHashSet(owner.Path.Cons(owner.Children.Find(static child => child.View.Key == Some(Slots.Grips))
                 .Map(static layer => layer.Children.Map(static grip => grip.Path)).IfNone([])));
 
-        internal override Option<Seq<Key>> Led(LayoutNode layout) => Selected.Lead.Map(lead => layout.Path.Add(Key.Slot.Grips).Add(lead));
+        internal override Option<Seq<Key>> Led(LayoutNode layout) => Selected.Lead.Map(lead => layout.Path.Add(Slots.Grips).Add(lead));
 
         private Option<Reply> Commanded(T current, Gesture.Perform perform, HitTarget aim, PlotFrame frame)
             => perform.Act.SwitchPartially(
@@ -175,7 +175,7 @@ public closed partial record Part {
             int fractionSign = mapped ? toward.Sign * float.Sign(InputCoordinates.Finite(toward.Along.Of(direction)))
                 : toward.Along == PhysicalAxis.Vertical ? -toward.Sign : toward.Sign;
             int valueSign = mapped ? axis.Map(track => fractionSign * MathF.Sign(track.Axis.Domain.Span)).IfNone(fractionSign) : fractionSign;
-            Gear adjusted = Gear.Adjusting(modifiers);
+            Gear adjusted = modifiers.Gear;
             Gear gear = toward.Granularity == Granularity.Page && adjusted == Gear.Normal ? Gear.Coarse : adjusted;
             return fractionSign is 0 ? None : Aimed(current, aim).Bind(grip => Stepped(current, start =>
                 toward.Granularity.Distance(Extent(aim, grip.Key), aim.Owner.Layout.Styled(StyleRole.Grid)[LengthProperty.Spacing]).Match(
@@ -347,7 +347,7 @@ public closed partial record Part {
         private Option<DragState> Scrolled(DragState start, Grip grip, Gesture.Scroll scroll, PlotFrame frame, float notch) {
             Vector2 delta = scroll.DeviceDelta;
             KeyModifiers modifiers = scroll.Convention.Normalize(scroll.Modifiers);
-            Gear gear = Gear.Adjusting(modifiers);
+            Gear gear = modifiers.Gear;
             return delta == Vector2.Zero ? Some(start) : Grips.Incremented.Match(Some: move => Steps(scroll.Along) switch {
                 0 => Some(start),
                 var steps => move(start.Value, grip.Key, steps, gear, modifiers).Map(value => start with { Value = value }),
@@ -375,7 +375,7 @@ public closed partial record Part {
         }
 
         private Option<Reply> Incrementing(T current, HitTarget aim, PlotFrame frame, KeyModifiers modifiers, int sign) {
-            Gear gear = Gear.Adjusting(modifiers);
+            Gear gear = modifiers.Gear;
             return Aimed(current, aim).Bind(grip => Stepped(current, start => Grips.Incremented.Match(
                 Some: move => move(start.Value, grip.Key, sign, gear, modifiers).Map(value => start with { Value = value }),
                 None: () => {
@@ -398,7 +398,7 @@ public closed partial record Part {
                 var chosen => chosen,
             };
 
-        private static Seq<Key> Layer(HitTarget aim) => aim.Owner.Layout.Path.Add(Key.Slot.Grips);
+        private static Seq<Key> Layer(HitTarget aim) => aim.Owner.Layout.Path.Add(Slots.Grips);
 
         private static RoleStyle Style(HitTarget aim, Key key) => aim.Tree.Index.Find(Layer(aim).Add(key)).Map(static node => node.Style).IfNone(() => aim.Owner.Layout.Styled(StyleRole.Handle));
 

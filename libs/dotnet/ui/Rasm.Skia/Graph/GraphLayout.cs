@@ -6,7 +6,7 @@ using GraphShape;
 using GraphShape.Algorithms.Layout;
 using QuikGraph;
 using QuikGraph.Algorithms;
-using Rasm.Skia.Editing;
+using Rasm.Editing;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Plotting;
 using Rasm.Traversals;

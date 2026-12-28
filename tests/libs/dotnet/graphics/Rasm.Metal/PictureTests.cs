@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Numerics;
 using System.Text.Json;
 using CsCheck;
+using Rasm.Editing.Values;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -12,7 +13,6 @@ using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using Rasm.Testing;
-using Rasm.Skia.Editing.Values;
 using Xunit;
 
 namespace Rasm.Metal.Tests;

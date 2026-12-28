@@ -1,4 +1,5 @@
 using Eto.Drawing;
+using Rasm.Editing;
 using Rasm.Eto;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -8,14 +9,13 @@ using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Display;
 using SkiaSharp;
-using static Rasm.Skia.Editing.Store;
+using static Rasm.Editing.Store;
 
 namespace Rasm.RhinoCommon.UI;
 

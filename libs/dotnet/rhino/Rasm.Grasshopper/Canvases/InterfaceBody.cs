@@ -14,6 +14,13 @@ using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.UI.Tooltip;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
+using Rasm.Eto.Input;
+using Rasm.Eto.Panes;
+using Rasm.Eto.Rendering;
+using Rasm.Eto.Styling;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
@@ -22,13 +29,6 @@ using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Eto.Input;
-using Rasm.Eto.Panes;
-using Rasm.Eto.Rendering;
-using Rasm.Eto.Styling;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;
@@ -153,7 +153,7 @@ public static class InterfaceBody {
                 scope => (
                     from state in IO.lift(source)
                     from appearance in Appearance
-                    from store in Scopes.Acquired(Skia.Editing.Store.Open(state, appearance.Format))
+                    from store in Scopes.Acquired(Editing.Store.Open(state, appearance.Format))
                     let start = declaration.Start.IfNone(() => new Key.Named(owner.Nomen.Name))
                     from session in Scopes.Acquired(declaration.Open(this, store, StateSource.Held(new SessionLayout(start)), clock))
                     from raster in Scopes.Acquired(IO.lift(static () => new RasterSurface()))

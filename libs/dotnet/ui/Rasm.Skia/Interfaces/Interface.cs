@@ -1,8 +1,8 @@
 using System.Globalization;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -22,7 +22,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public Option<Func<TState, Seq<FileSystemInfo>, Fin<IO<Unit>>>> Dropped { get; init; }
     public Option<Func<SessionView, Tool<TState>, Option<View>, Option<TextField>, Form<TState>, View>> Panel { get; init; }
     public Option<Key> Start { get => field || Tools.Head.Map(static tool => tool.Key); init; }
-    public SessionLayout InitialLayout => new(Start.IfNone(Key.Slot.Tools));
+    public SessionLayout InitialLayout => new(Start.IfNone(Slots.Tools));
     public Place ToolsAt { get; init; } = new Place.Panel();
     public Place NoticesAt { get; init; } = new Place.Floating(UnitPoint.Top);
     public Arrangement Switcher { get; init; } = new Arrangement.Icons();
@@ -35,7 +35,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public Option<Arrangement> SearchArrangement { get; init; }
     public Func<TState, SessionView, Option<IO<Unit>>, Option<IO<Unit>>> Cancel { get; init; } = static (_, _, unhide) => unhide;
     public LivePicturePolicy LivePictures { get; init; } = new();
-    public Messages Messages { get; init; } = Messages.Of(typeof(TState).Assembly);
+    public Messages Messages { get; init => field = value | Messages.Of(typeof(View).Assembly); } = Messages.Of(typeof(TState).Assembly) | Messages.Of(typeof(View).Assembly);
 
     public IO<InterfaceSession<TState>> Open(IPaneHost host, Store<TState> store, StateSource<SessionLayout> layout, TimeProvider clock)
         => InterfaceSession<TState>.Opened(host, store, layout, this, clock);

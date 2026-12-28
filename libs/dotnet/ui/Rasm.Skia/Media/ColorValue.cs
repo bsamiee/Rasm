@@ -1,5 +1,5 @@
 using System.Runtime.Intrinsics;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing.Values;
 using Rasm.Skia.Styling;
 using Wacton.Unicolour;
 
@@ -72,5 +72,3 @@ public sealed record DataSeries(uint Ordinal) {
     public Option<ColorValue> Color { get; init; }
     public Option<double> Value { get; init; }
 }
-
-public sealed record Stop(ColorValue Color, Fraction At);

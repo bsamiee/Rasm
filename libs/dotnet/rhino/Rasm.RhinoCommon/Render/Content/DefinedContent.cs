@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Drawing;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -8,7 +9,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.Skia.Editing;
 using Rasm.Traversals;
 using Rhino.Display;
 using Rhino.DocObjects;

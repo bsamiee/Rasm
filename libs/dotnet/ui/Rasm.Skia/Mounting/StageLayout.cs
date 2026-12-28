@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;
@@ -165,9 +165,9 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                 Place.Beside { Source: var source } => source.ForAll(key => Located(key).IsSome),
                 Place.Panel or Place.Floating or Place.Modal => true,
             })
-            + pointers.Help.Map(help => new PaneContent(Key.Slot.Help, new Place.Beside(Some(Key.Slot.Help)), Tier.Tag,
+            + pointers.Help.Map(help => new PaneContent(Slots.Help, new Place.Beside(Some(Slots.Help)), Tier.Tag,
                 new View.Layers(help.Content) { Style = StyleRole.Tooltip })).ToSeq()
-            + pointers.Rejected(Map).Map(refusal => new PaneContent(Key.Slot.Refusal, new Place.Beside(Some(Key.Slot.Refusal)), Tier.Tag,
+            + pointers.Rejected(Map).Map(refusal => new PaneContent(Slots.Refusal, new Place.Beside(Some(Slots.Refusal)), Tier.Tag,
                 new View.Layers(new View.Text(refusal.Reason.Message) { Role = TypeRole.Note }) {
                     Style = new ElementStyle(StyleRole.Tag) { States = [StyleState.Refused] },
                 })).ToSeq()
@@ -178,7 +178,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
             });
 
     private static PaneContent Scrim(Key pane)
-        => new(Key.Slot.Scrim.Under(pane), new Place.Floating(UnitPoint.Center) { Region = Region.Stage, Overlaps = true }, Tier.Body,
+        => new(Slots.Scrim.Under(pane), new Place.Floating(UnitPoint.Center) { Region = Region.Stage, Overlaps = true }, Tier.Body,
             new View.Layers { Style = StyleRole.Scrim, BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill) }) {
             Width = Sizing.Fill,
             Height = Sizing.Fill,
@@ -239,8 +239,8 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
     private Option<(SKRect At, Option<Key> Region)> Source(Option<OpenedView> opening, PaneContent content, Pointers pointers)
         => opening.Bind(Option<(SKRect At, Option<Key> Region)> (view) =>
                 Openings.Open.Find(view.Anchor).Flatten().Map(point => (At: SKRect.Create(point, SKSize.Empty), Region: Map.Region(view.Anchor))) | Staged(view.Anchor))
-            | pointers.Help.Filter(_ => content.Pane == Key.Slot.Help).Bind(help => Staged(help.Node))
-            | pointers.Rejected(Map).Filter(_ => content.Pane == Key.Slot.Refusal).Bind(refusal => Staged(refusal.Node))
+            | pointers.Help.Filter(_ => content.Pane == Slots.Help).Bind(help => Staged(help.Node))
+            | pointers.Rejected(Map).Filter(_ => content.Pane == Slots.Refusal).Bind(refusal => Staged(refusal.Node))
             | content.Place switch {
                 Place.Beside { Source: var source } => source.Bind(Located),
                 Place.Pointer pointer => pointer.Anchor.Map(static spot => (At: SKRect.Create((SKPoint)spot.Point, SKSize.Empty), Region: Some(spot.Region)))
@@ -367,7 +367,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
             from at in entry.Tree.Frame(entry.Node.Path)
             let curve = entry.Node.Style.Transition.IfNone(() => Tweens.Timed(entry.Node).Move)
             where curve.Animates
-            let flight = new Key.Path(entry.Node.Path).Under(Key.Slot.Flight)
+            let flight = new Key.Path(entry.Node.Path).Under(Slots.Flight)
             select (flight, entry.Node.Path, gone.Node.Path, gone.Tree.Flown(flight, gone.Node), gone.At, NodePlace.Absolute(at, entry.Frame.Frame.Location), curve)).Strict();
     }
 

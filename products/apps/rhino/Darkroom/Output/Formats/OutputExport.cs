@@ -51,8 +51,8 @@ internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f
                 .Map(index => (double)Vector3.Dot(run.Working.Luminance, rendered.View.Span[0, index].AsVector3())).Strict());
 
     public IO<ColorRamp> Ramp(ImageFormation formation, StackRun run)
-        => Bands(formation, run).Map(ColorRamp (bands) => new ColorRamp.Stepped(bands.Map(band => new Stop(
-            new ColorValue.Fixed(new Unicolour(ColourSpace.Rgb, band.Color.X, band.Color.Y, band.Color.Z)),
+        => Bands(formation, run).Map(ColorRamp (bands) => new ColorRamp.Stepped(bands.Map(band => new RampStop(
+            new Unicolour(ColourSpace.Rgb, band.Color.X, band.Color.Y, band.Color.Z),
             Fraction.Clamped((band.Low - Low) / (High - Low))))));
 
     private IO<PixelFrame> Rendered(ToneMapping view, ImageFormation formation, StackRun run)

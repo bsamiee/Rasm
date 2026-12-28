@@ -1,11 +1,11 @@
 using System.Globalization;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
@@ -64,12 +64,12 @@ internal sealed class SessionPanes<TState>(
         });
         return state.Hidden ? panes : Received(declared, snapshot,
             Tools(declared, snapshot, mount, state, view, dockEdge, visible, query, Composed) + panes
-            + (toasts.IsEmpty ? Seq<PaneContent>() : Seq(new PaneContent(Key.Slot.Notices, declared.NoticesAt, Tier.Card,
+            + (toasts.IsEmpty ? Seq<PaneContent>() : Seq(new PaneContent(Slots.Notices, declared.NoticesAt, Tier.Card,
                 new Notices(toasts.Map(toast => (toast.Key, Toast: toast.Toast.In(messages, mount.Theme.Host.Format.Culture), toast.Lifetime)), dismissToast))))
             + question.ToSeq()
-            + search.Map(open => new PaneContent(Key.Slot.Search, new Place.Modal(), Tier.Menu, new Menu<TState>(Closing(open.Rows), Closing(snapshot, open.Rows)) {
+            + search.Map(open => new PaneContent(Slots.Search, new Place.Modal(), Tier.Menu, new Menu<TState>(Closing(open.Rows), Closing(snapshot, open.Rows)) {
                 Messages = messages,
-                Query = Some(new Bound<string>(Key.Slot.Search, nameof(Interface<>.Search), Some(open.Query), editSearch) { Settable = true }),
+                Query = Some(new Bound<string>(Slots.Search, nameof(Interface<>.Search), Some(open.Query), editSearch) { Settable = true }),
                 Preview = item => Recording(layout, open.Rows, item),
             })).ToSeq());
     }
@@ -88,7 +88,7 @@ internal sealed class SessionPanes<TState>(
             state => snapshot.Refused.Keys.ToSeq().Head.Match(
                 Some: refused => show(shown => shown with { Focused = Some(refused) }),
                 None: () => IO.lift(() => ignore(answered.TrySetResult(Some(state)))))) with { Emphasis = localized.Emphasis };
-        return (answered, new PaneContent(Key.Slot.Question, new Place.Modal(), Tier.Modal, new View.Flex(PhysicalAxis.Vertical,
+        return (answered, new PaneContent(Slots.Question, new Place.Modal(), Tier.Modal, new View.Flex(PhysicalAxis.Vertical,
             [
                 new View.Text(localized.Title) { Role = TypeRole.Title },
                 .. localized.Groups.IsEmpty ? [] : Seq(new View.Scroll(PhysicalAxis.Vertical,
@@ -115,7 +115,7 @@ internal sealed class SessionPanes<TState>(
             Layout = Some(Bounded(new Key.Named(nameof(SessionState.Layout)), Some(layout), static (_, next) => next)),
         };
         Seq<Row<TState>> switches = visible.Choose(static pane => pane.Open.Map(Row<TState> (open) => open with { Name = pane.Name, Keys = pane.Keys || open.Keys }));
-        Seq<PaneContent> actions = switches.IsEmpty ? [] : [new PaneContent(Key.Slot.Switches, new Place.Beside(), Tier.Strip, new Strip<TState>(switches, snapshot)) {
+        Seq<PaneContent> actions = switches.IsEmpty ? [] : [new PaneContent(Slots.Switches, new Place.Beside(), Tier.Strip, new Strip<TState>(switches, snapshot)) {
             WhileHeld = declared.WhileHeld,
         }];
         UnitPoint edge = (mount.Stage.Panel.Map(static panel => panel.Edge) || dockEdge)
@@ -124,10 +124,10 @@ internal sealed class SessionPanes<TState>(
             : edge == UnitPoint.Leading ? Side.Near : Side.Far;
         Seq<PaneContent> Edge(PanelState panel)
             => declared.Collapses
-                ? [new PaneContent(Key.Slot.Edge, new Place.Floating(edge) { Region = Region.Active }, Tier.Strip,
+                ? [new PaneContent(Slots.Edge, new Place.Floating(edge) { Region = Region.Active }, Tier.Strip,
                     new EdgeHandle(Bounded(new Key.Named(nameof(SessionLayout.Panel)), Some(panel), static (next, value) => next with { Panel = value }), side)) { WhileHeld = declared.WhileHeld }]
                 : [];
-        Seq<PaneContent> Panel(Place place, Seq<PaneContent> edge) => declared.Tools.IsEmpty ? actions : Kept(new PaneContent(Key.Slot.Tools, place, Tier.Panel, panel) {
+        Seq<PaneContent> Panel(Place place, Seq<PaneContent> edge) => declared.Tools.IsEmpty ? actions : Kept(new PaneContent(Slots.Tools, place, Tier.Panel, panel) {
             WhileHeld = declared.WhileHeld,
         }, layout).Cons(edge + actions);
         return layout.Panel.Switch(

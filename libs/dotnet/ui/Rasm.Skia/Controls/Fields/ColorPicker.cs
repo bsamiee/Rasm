@@ -1,10 +1,10 @@
 using System.Globalization;
 using System.Numerics;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -193,7 +193,7 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
         => color.Configuration == gamut ? color : color.ConvertToConfiguration(gamut);
 
     internal static ColorRamp.Smooth Ramp(ColourSpace space, params Seq<Unicolour> colors)
-        => new(colors.Zip(Fraction.Partition(colors.Count), static (color, at) => new Stop(new ColorValue.Fixed(color), at))) { Space = space };
+        => new(colors.Zip(Fraction.Partition(colors.Count), static (color, at) => new RampStop(color, at))) { Space = space };
 
     internal static Paint.Gradient Spread(Unicolour from, Unicolour to, ColourSpace space = ColourSpace.Rgb, float angle = 0f)
         => new(Ramp(space, from, to), new GradientShape.Linear(angle));
@@ -254,9 +254,9 @@ internal sealed class ColorChannels {
             _ => [
                 ColorBar.Spread(Color(low, middle), Color(high, middle), Space),
                 new Paint.Gradient(new ColorRamp.Smooth([
-                    new Stop(new ColorValue.Fixed(Color(low, top)), Fraction.MinValue),
-                    new Stop(new ColorValue.Fixed(Color(low, middle, 0d)), Fraction.Half),
-                    new Stop(new ColorValue.Fixed(Color(low, bottom)), Fraction.MaxValue),
+                    new RampStop(Color(low, top), Fraction.MinValue),
+                    new RampStop(Color(low, middle, 0d), Fraction.Half),
+                    new RampStop(Color(low, bottom), Fraction.MaxValue),
                 ]), new GradientShape.Linear(90f)),
             ],
         };
@@ -341,7 +341,7 @@ file static class ColorText {
         string input = typed.Trim();
         int open = input.IndexOf('(', StringComparison.Ordinal);
         return (open > 0 && input.EndsWith(')')
-            ? Function(input[..open].Trim().ToUpperInvariant(), TextField.DecimalDigits(input[(open + 1)..^1]), culture).ToFin(Fault.Of(SkiaReason.Unreadable, input))
+            ? Function(input[..open].Trim().ToUpperInvariant(), QuantityFormat.DecimalDigits(input[(open + 1)..^1]), culture).ToFin(Fault.Of(SkiaReason.Unreadable, input))
             : Optional(Css.FromName(input)).Match(
                 Some: static named => named,
                 None: () => Try.lift(() => new Unicolour(Expanded(input))).Run().MapFail(error => Fault.Of(SkiaReason.Unreadable, input, inner: error))))

@@ -1,4 +1,4 @@
-using Rasm.Skia.Editing;
+using Rasm.Editing;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
@@ -256,7 +256,7 @@ internal sealed class AccessibilityProjection(PaneTree tree, HashSet<Seq<Key>> o
         return ((from chart in described.Chart
                  from frame in layout.Plotted(SKPoint.Empty)
                  let grids = (from member in layout.Children
-                              where member.Path.Last == Some(Key.Slot.Grid)
+                              where member.Path.Last == Some(Slots.Grid)
                               from mark in member.Children
                               from grid in mark.View.Traced.Bind(static figure => figure is Figure.Grid { Major: true } held ? Some(held) : None).ToSeq()
                               select grid).Strict()

@@ -1,11 +1,11 @@
 using System.Globalization;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
@@ -109,8 +109,8 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
                 Role = AccessRole.PopUpButton,
                 Label = Reading.Words.Write(culture, "More"),
             },
-        }, new Lazy<View>(menu)) { Key = Editing.Key.Slot.Overflow };
+        }, new Lazy<View>(menu)) { Key = Slots.Overflow };
 
     internal static View Overflow(Func<View> menu)
-        => new Adaptive(context => Overflow(menu, context.Format.Culture) with { Key = None }) { Key = Editing.Key.Slot.Overflow };
+        => new Adaptive(context => Overflow(menu, context.Format.Culture) with { Key = None }) { Key = Slots.Overflow };
 }

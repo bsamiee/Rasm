@@ -1,5 +1,5 @@
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.Skia.Interfaces;
 using Rasm.Traversals;
 using SuperLinq;
@@ -49,7 +49,7 @@ public static class CommandState {
 
     private sealed record Resolver<TState>(Snapshot<TState> State, Option<Property<TState>> Member, Seq<TState> Targets) : CommandReader<TState, CommandState<TState>> where TState : notnull {
         public override CommandState<TState> Read(Update<TState> change) {
-            Key key = (change.Key || Member.Map(static member => member.Key)).IfNone(Key.Slot.Handle);
+            Key key = (change.Key || Member.Map(static member => member.Key)).IfNone(Slots.Handle);
             Property<TState> owner = Member.IfNone(() => new Property<TState, Unit>(key, change.Name.IfNone(nameof(Update<>)), static _ => None));
             Property<TState, Unit> preview = new(s_previewKey.Under(owner.Key), owner.Name, static _ => None);
             return (from unlocked in Unlocked(State, owner.Key, key)
@@ -77,7 +77,7 @@ public static class CommandState {
         public override Option<Seq<Row<TState>>> Read<T>(Offer<TState, T> offer) => OfferedRows(offer, State).ToOption();
     }
 
-    private static readonly Key.Path s_previewKey = new([Key.Slot.Handle, new Key.Named(nameof(EditPhase.Preview))]);
+    private static readonly Key.Path s_previewKey = new([Slots.Handle, new Key.Named(nameof(EditPhase.Preview))]);
 
     public static CommandState<TState> Resolve<TState>(Command<TState> command, Snapshot<TState> state, Option<Property<TState>> member = default) where TState : notnull {
         Seq<TState> targets = Targets(state);
@@ -100,7 +100,7 @@ public static class CommandState {
     internal static Fin<Seq<(T Value, Item<T> Face, Update<TState> Command)>> Candidates<TState, T>(
         Offer<TState, T> offer, Snapshot<TState> state, Option<Property<TState>> member = default) where TState : notnull where T : notnull {
         Seq<TState> targets = Targets(state);
-        Key ownerKey = (member.Map(static property => property.Key) || offer.Key).IfNone(Key.Slot.Handle);
+        Key ownerKey = (member.Map(static property => property.Key) || offer.Key).IfNone(Slots.Handle);
         Key offerKey = offer.Key.Map(key => key.Within(ownerKey) ? key : key.Under(ownerKey)).IfNone(ownerKey);
         Error missing = Fault.Of(SkiaReason.Missing, typeof(T));
         return from target in targets.Head.ToFin(Fault.Of(SkiaReason.Missing, typeof(TState)))
@@ -134,7 +134,7 @@ public static class CommandState {
         }).Strict();
 
     private static Fin<Unit> Unlocked<TState>(Snapshot<TState> state, Key owner, Key command) where TState : notnull
-        => Fault.Unless(!state.Locked.Exists(locked => owner.Within(locked) || command.Within(locked)), SkiaReason.Derived, owner);
+        => Fault.Unless(!state.Locked.Exists(locked => owner.Within(locked) || command.Within(locked)), EditingReason.ReadOnly, owner);
 
     private static Fin<Unit> Ready<TState>(Seq<TState> targets, Func<TState, Fin<Unit>> ready) where TState : notnull
         => targets.FoldM(unit, (_, target) => ready(target)).As();

@@ -1,3 +1,6 @@
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.RhinoCommon.Documents.Host;
@@ -5,9 +8,6 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets.Details;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rhino.Geometry.Intersect;
 
 namespace Rasm.RhinoCommon.Widgets.Pictures;

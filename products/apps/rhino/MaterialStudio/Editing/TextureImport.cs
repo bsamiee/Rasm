@@ -1,3 +1,4 @@
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Files;
 using Rasm.Materials.Exchange;
 using Rasm.RhinoCommon.Commands;
@@ -7,7 +8,6 @@ using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Skia;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Styling;
 using Rasm.Storage.Files;

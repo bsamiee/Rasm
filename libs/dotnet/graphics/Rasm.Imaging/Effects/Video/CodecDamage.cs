@@ -1,9 +1,9 @@
 using System.ComponentModel;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 
 namespace Rasm.Imaging.Effects.Video;
 

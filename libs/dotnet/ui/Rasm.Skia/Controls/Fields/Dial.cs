@@ -1,8 +1,8 @@
 using System.Numerics;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
@@ -12,7 +12,7 @@ namespace Rasm.Skia.Controls.Fields;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Dial<T>(Bound<T> Value) : View.Component where T : notnull {
-    public Fraction Sweep { get; init; } = new(0.75f);
+    public Fraction Sweep { get; init; } = Fraction.Create(0.75f);
     public Option<Factor> Fine { get; init; }
     public Option<double> Neutral { get; init; }
     public bool Snaps { get; init; }

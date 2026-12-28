@@ -1,6 +1,6 @@
 using System.Numerics;
 using MathNet.Numerics;
-using Rasm.Skia.Editing;
+using Rasm.Editing;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;

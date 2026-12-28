@@ -23,10 +23,8 @@
         <PackageReference Include="LanguageExt.Streaming" />
         <PackageReference Include="Markdig" />
         <PackageReference Include="MathNet.Numerics" />
-        <PackageReference Include="MessageFormat" />
         <PackageReference Include="Meziantou.Framework.Unicode" />
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
-        <PackageReference Include="NCalc.Core" />
         <PackageReference Include="NetTopologySuite" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="PolyType" />
@@ -56,6 +54,7 @@
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 </Project>

@@ -1,8 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using Rasm.Editing;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -164,7 +164,7 @@ internal sealed record PaneTree {
 
     internal static LayoutNode Fragmented(LayoutPass pass, LayoutNode plot, View overlay, Option<LayoutNode> held) {
         SKRect frame = overlay is View.Plotted && plot.View is View.Plotted ? plot.Data : SKRect.Create(plot.Frame.Size);
-        return Layouts.Framed(pass, Layouts.Built(pass, plot.Inner, plot.Path.Add(Key.Slot.Fragment), overlay, held, Some(frame.Size)), frame)
+        return Layouts.Framed(pass, Layouts.Built(pass, plot.Inner, plot.Path.Add(Slots.Fragment), overlay, held, Some(frame.Size)), frame)
             .Cornered(plot.Plotted(SKPoint.Empty));
     }
 

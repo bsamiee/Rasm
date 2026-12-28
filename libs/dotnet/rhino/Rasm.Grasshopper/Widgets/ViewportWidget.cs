@@ -3,6 +3,8 @@ using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Grasshopper2.Doc;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Components;
 using Rasm.RhinoCommon.Documents;
@@ -11,8 +13,6 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 
 namespace Rasm.Grasshopper.Widgets;

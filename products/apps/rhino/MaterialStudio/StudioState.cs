@@ -1,4 +1,5 @@
 using MaterialStudio.Surfaces;
+using Rasm.Editing;
 using Rasm.Materials.Exchange;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -7,7 +8,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
 using Rasm.Traversals;

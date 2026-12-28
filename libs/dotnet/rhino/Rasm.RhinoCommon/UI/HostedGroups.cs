@@ -1,15 +1,15 @@
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.Eto;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
 using Rasm.Traversals;
-using static Rasm.Skia.Editing.Store;
+using static Rasm.Editing.Store;
 
 namespace Rasm.RhinoCommon.UI;
 

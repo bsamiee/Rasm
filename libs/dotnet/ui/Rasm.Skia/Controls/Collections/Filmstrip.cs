@@ -1,11 +1,12 @@
 using System.Numerics;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
@@ -24,7 +25,7 @@ public closed record FrameComposition {
     public sealed record Filmstrip : FrameComposition;
 
     public sealed record Slices : FrameComposition {
-        public Fraction HoveredShare { get; init; } = new(0.55f);
+        public Fraction HoveredShare { get; init; } = Fraction.Create(0.55f);
         public Option<Fraction> ChosenShare { get; init; }
         public Option<SKSize> SourceSize { get; init; }
     }

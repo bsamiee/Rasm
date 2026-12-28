@@ -1,4 +1,5 @@
 using Eto.Forms;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -11,7 +12,6 @@ using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.Controls.Commands;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Typography;
@@ -71,7 +71,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
 
     internal IO<ShownWidget> Shown(WidgetSource<TState>.State source)
         => (from document in IO.lift(() => source.Host.Active)
-            from store in Skia.Editing.Store.Scoped(source.Source, RhinoQuantities.Of(document))
+            from store in Editing.Store.Scoped(source.Source, RhinoQuantities.Of(document))
             from shown in Shown(source, document, store)
             select shown).OnMainThread;
 

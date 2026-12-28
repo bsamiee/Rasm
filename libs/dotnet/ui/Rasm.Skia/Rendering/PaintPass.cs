@@ -1,4 +1,4 @@
-using Rasm.Skia.Editing;
+using Rasm.Editing;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -62,7 +62,7 @@ internal sealed record PaintContext(SKMatrix Device) {
 
     private static Option<ColorValue> Data(LayoutNode layout, RoleStyle style) {
         return layout.View.Style.Series.Bind(series => series.Color
-            || series.Value.Bind(at => style.Cascaded.Scale.Bind(ramp => ramp.Valued(at)))
+            || series.Value.Bind(at => style.Cascaded.Scale.Bind(ramp => ramp.At(at)).Map(static color => (ColorValue)new ColorValue.Fixed(color)))
             || style.Cascaded.Palette.Bind(palette => At(palette, series.Ordinal))
             || At(layout.Cascade.Theme.Categories, series.Ordinal).Map(static color => (ColorValue)new ColorValue.Fixed(color)));
 

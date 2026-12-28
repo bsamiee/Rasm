@@ -1,12 +1,11 @@
 using System.Globalization;
-using System.Text;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -133,10 +132,6 @@ public sealed record TextField(Bound<string> Value) : View.Component {
 
     internal static bool Masked<T>(Domain<T> domain, Option<ControlForm> form) where T : notnull
         => domain is Domain<T>.Text { Rules.Secret: true } || form.Exists(static held => held == ControlForm.Secret);
-
-    internal static string DecimalDigits(string text)
-        => Ascii.IsValid(text) ? text : string.Concat(text.EnumerateRunes().Select(static rune =>
-            Rune.GetUnicodeCategory(rune) is UnicodeCategory.DecimalDigitNumber ? ((char)('0' + (int)Rune.GetNumericValue(rune))).ToString() : rune.ToString()));
 
     internal static TextField Projected<T>(Bound<T> bound, Func<T, string> displayed, Func<Option<T>, string, Fin<T>> parsed) where T : notnull {
         return new(bound.Focused(value => Some(displayed(value)), (value, text) => Edited(Some(value), text), restored: bound.Restored)) {

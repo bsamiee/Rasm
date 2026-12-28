@@ -9,12 +9,12 @@ using Grasshopper2.UI;
 using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Toolbar;
+using Rasm.Editing.Properties;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
-using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.Grasshopper;
 

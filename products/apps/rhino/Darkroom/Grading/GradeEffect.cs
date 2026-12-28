@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Rasm.Editing;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
@@ -13,7 +14,6 @@ using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.PostEffects;
-using Rasm.Skia.Editing;
 using Rasm.Storage.Serialization;
 using Rhino;
 using Rhino.DocObjects.SnapShots;

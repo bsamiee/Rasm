@@ -1,8 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
+using Rasm.Editing;
+using Rasm.Editing.Quantities;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
@@ -226,7 +226,7 @@ internal closed record LayoutNode {
 
     internal Seq<LayoutNode> Preorder => toSeq(SuperEnumerable.TraverseDepthFirst(this, static held => held.Children));
 
-    internal bool IsHandle => Path.Last == Some(Key.Slot.Handle);
+    internal bool IsHandle => Path.Last == Some(Slots.Handle);
 
     internal Option<Text> TextNode => this is Text text ? Some(text) : None;
 

@@ -3,14 +3,14 @@ using System.ComponentModel.DataAnnotations;
 using System.Linq.Expressions;
 using System.Numerics;
 using MathNet.Numerics;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Media;
 using Wacton.Unicolour;
 
@@ -326,7 +326,7 @@ public sealed record GradientMapping(ColorRamp Ramp) : IEffect<GradientMapping> 
         new(nameof(Thermal), new GradientMapping(new ColorRamp.Smooth(Seq(
             new Unicolour(ColourSpace.Rgb, 0.05d, 0.08d, 0.35d), new Unicolour(ColourSpace.Rgb, 0.1d, 0.55d, 0.78d),
             new Unicolour(ColourSpace.Rgb, 0.95d, 0.62d, 0.12d), new Unicolour(ColourSpace.Rgb, 1d, 0.96d, 0.85d))
-            .Zip(Fraction.Partition(4), static (color, at) => new Stop(new ColorValue.Fixed(color), at)))));
+            .Zip(Fraction.Partition(4), static (color, at) => new RampStop(color, at)))));
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
         => context.Ramp(Ramp).Map(table => EffectResult.Graded(input, ColorTransform.Of([

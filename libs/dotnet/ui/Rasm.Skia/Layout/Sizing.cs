@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 using System.Numerics;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing.Values;
 using Rasm.Skia.Styling;
 using SkiaSharp;
 using SuperLinq;

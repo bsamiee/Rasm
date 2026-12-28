@@ -1,8 +1,8 @@
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -72,9 +72,8 @@ public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
         View Opened() {
             Configuration gamut = Gamut.IfNone(context.Theme.Theme.ColorScheme.Gamut);
             Bound<Unicolour> stopColor = Value.Focused(
-                held => held.Stops.At(key).Map(stop => (stop.Color.Literal || context.Enclosing.Bind(scope => scope.Enclosing.Color(stop.Color))
-                    .Map(color => color.ToUnicolour(gamut))).IfNone(() => new Unicolour(gamut, ColourSpace.Rgb, 0d))),
-                (held, color) => held.WithStops(held.Stops.Map((stop, index) => Grips.Keyed(index) == key ? stop with { Color = new ColorValue.Fixed(color) } : stop))) with {
+                held => held.Stops.At(key).Map(static stop => stop.Color),
+                (held, color) => held.WithStops(held.Stops.Map((stop, index) => Grips.Keyed(index) == key ? stop with { Color = color } : stop))) with {
                 Key = key.Under(Value.Key),
             };
             ColorBar editor = new(stopColor) { Alpha = Alpha, Gamut = Gamut, Space = Space, Fine = Fine, Snaps = Snaps };

@@ -5,9 +5,8 @@ using System.Numerics.Tensors;
 using CommunityToolkit.HighPerformance.Buffers;
 using MathNet.Numerics;
 using MathNet.Numerics.Interpolation;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Mounting;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 
 namespace Rasm.Skia.Plotting;
 

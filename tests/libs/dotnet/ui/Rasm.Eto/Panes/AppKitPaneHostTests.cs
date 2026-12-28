@@ -1,14 +1,14 @@
 using System.Globalization;
 using Eto.Forms;
 using ObjCRuntime;
-using Rasm.Testing;
+using Rasm.Editing;
+using Rasm.Eto.Panes;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Eto.Panes;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;
+using Rasm.Testing;
 using SkiaSharp;
 using Xunit;
 using Xunit.Sdk;

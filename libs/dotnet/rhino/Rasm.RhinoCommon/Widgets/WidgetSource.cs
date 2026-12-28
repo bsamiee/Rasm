@@ -1,4 +1,5 @@
 using Eto.Forms;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -7,7 +8,6 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Hosts;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
 using Rhino;

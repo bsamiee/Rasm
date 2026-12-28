@@ -3,12 +3,12 @@ using System.ComponentModel.DataAnnotations;
 using System.Linq.Expressions;
 using System.Numerics;
 using System.Numerics.Tensors;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using UnitsNet;
 
 namespace Rasm.Imaging.Warping;

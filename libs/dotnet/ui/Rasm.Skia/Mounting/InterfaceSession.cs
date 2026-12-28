@@ -1,10 +1,9 @@
 using System.Globalization;
 using Microsoft.VisualStudio.Threading;
-using Rasm.Traversals;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Controls.Commands;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;
@@ -13,6 +12,7 @@ using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
+using Rasm.Traversals;
 using SkiaSharp;
 using SuperLinq;
 
@@ -86,7 +86,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             return shown == current.Snapshot ? Unchanged(current) : Reshown(current with { Snapshot = shown }, current.State);
         }));
         _pictures = new LivePictures(declared.LivePictures);
-        _messages = declared.Messages | Messages.Of(typeof(Mount).Assembly);
+        _messages = declared.Messages;
         _localized = memo<CultureInfo, Interface<TState>>(declared.In);
         _panes = new SessionPanes<TState>(
             _messages,
@@ -184,7 +184,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             let answered = new TaskCompletionSource<Option<TAnswer>>(TaskCreationOptions.RunContinuationsAsynchronously)
             from dialog in use(Stepped(held => Reshown(held with {
                 Questions = held.Questions.Add(_panes.Questioned(question, first, answered, held.State.Layout, held.Mount)),
-            }, held.State, question.Focus.Map(static focus => (Pane: Key.Slot.Question, Node: focus)))).Map(_ => answered), asked => Posted(Stepped(held => Reshown(held with {
+            }, held.State, question.Focus.Map(static focus => (Pane: Slots.Question, Node: focus)))).Map(_ => answered), asked => Posted(Stepped(held => Reshown(held with {
                 Questions = held.Questions.Filter(open => !ReferenceEquals(open.Asked, asked)),
             }, held.State, held.Questions.Last.Filter(open => ReferenceEquals(open.Asked, asked)).Bind(static open => open.Returns))))).Uninterrupted
             from following in use(store.Changed.ReduceIO(unit, (_, next) => Posted(Stepped(held => Reshown(held with {
@@ -233,8 +233,8 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         Seq<Key> appeared = toSeq(contents.Map(static content => content.Pane).Except(held.Mount.Laid.Contents.Map(static content => content.Pane))).Strict();
         return held.Revision is 0L || held.State.Hidden != state.Hidden ? None
             : _declared.Panes.Filter(pane => appeared.Exists(pane.Key.Equals)).Choose(static pane => pane.Focus.Map(node => (Pane: pane.Key, Node: node))).Last
-                || _declared.Tools.Find(tool => tool.Key == state.Layout.Tool && (tool.Key != held.State.Layout.Tool || appeared.Exists(Key.Slot.Tools.Equals)))
-                    .Bind(static tool => tool.Focus).Map(static node => (Pane: Key.Slot.Tools, Node: node));
+                || _declared.Tools.Find(tool => tool.Key == state.Layout.Tool && (tool.Key != held.State.Layout.Tool || appeared.Exists(Slots.Tools.Equals)))
+                    .Bind(static tool => tool.Focus).Map(static node => (Pane: Slots.Tools, Node: node));
     }
 
     private Fin<(Held Next, Dispatch Dispatch)> Searched(Held held, Seq<Row<TState>> rows)
@@ -259,7 +259,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             HostSignal.Ticked ticked => Stepped(held => ticked.Target - _origin is var at && at < held.Mount.Laid.LastTick ? Unchanged(held)
                 : Settled(held with { Pictures = held.Pictures.Presented(held.Snapshot.Held.IsSome, at, _declared.LivePictures.InteractiveFrameInterval) }, held.Mount.Advance(at)))
                 .Map(static _ => false),
-            HostSignal.Closed closed => Responded(held => (closed.Pane == Key.Slot.Tools, closed.Pane == Key.Slot.Question, closed.Pane == Key.Slot.Search) switch {
+            HostSignal.Closed closed => Responded(held => (closed.Pane == Slots.Tools, closed.Pane == Slots.Question, closed.Pane == Slots.Search) switch {
                 (true, _, _) when _declared.Collapses => Ran(held, Relaid(static layout => layout with { Panel = PanelState.Closed })),
                 (true, _, _) => Ran(held, Relaid(identity)),
                 (false, true, _) => held.Questions.Last.Map(question => Ran(held, question.Dismissed)).IfNone(() => Unchanged(held)),

@@ -1,10 +1,10 @@
 using System.Globalization;
 using System.Numerics;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
@@ -23,7 +23,7 @@ public closed partial record Part {
         public bool Boxed { get; init; }
         public (float Least, float Most) Magnification { get; init; } = (0f, float.PositiveInfinity);
         public Option<Vector2> Natural { get; init; }
-        public Factor Notch { get; init; } = new(1.2f);
+        public Factor Notch { get; init; } = Factor.Create(1.2f);
 
         private bool CanMove => Plane.Settable && Plane.Value.Exists(plane => !Movable(plane).IsEmpty);
 

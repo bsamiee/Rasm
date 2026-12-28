@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Eto.Drawing;
 using Eto.Forms;
-using Rasm.Skia.Editing;
+using Rasm.Editing;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
 using Rasm.Skia.Styling;

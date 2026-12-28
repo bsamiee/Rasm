@@ -1,7 +1,7 @@
 using System.Numerics;
 using System.Numerics.Tensors;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using SkiaSharp;
@@ -158,7 +158,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
         SKRect content = layout.ContentBox;
         AvailableSpace room = available with { Pass = available.Pass with { Mirrors = false } };
         (Seq<LayoutNode> generated, Seq<LayoutNode> callers) = layout.Members.Partition(static member =>
-            member.Path.Last.Exists(static last => last == Key.Slot.Grid || last == Key.Slot.Guides));
+            member.Path.Last.Exists(static last => last == Slots.Grid || last == Slots.Guides));
         return available.Along == PhysicalAxis.Horizontal ? Place(content, plot.Plane.In(content), [], generated) : Measured();
 
         LayoutNode Place(SKRect data, PlotFrame frame, Seq<LayoutNode> front, Seq<LayoutNode> back, bool measured = false) {
@@ -181,9 +181,9 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
                 });
             SKRect data = reached.Inside(content);
             PlotFrame frame = plot.Plane.In(data);
-            return Place(data, frame, Contained(room, Key.Slot.Grid, marks.Bind(mark => mark.Lines(frame)).Distinct().Map((line, index) => (
-                    Layout: Built(room, Key.Slot.Grid, new Key.Ordinal((uint)index), None, new View.Mark(line.Figure) { Style = new(line.Role) }, prior), line.Frame))),
-                Contained(room, Key.Slot.Guides, marks.Bind(mark => mark.Placements(frame, gap)).Map(static placed => (placed.Layout, placed.Frame))), measured: true);
+            return Place(data, frame, Contained(room, Slots.Grid, marks.Bind(mark => mark.Lines(frame)).Distinct().Map((line, index) => (
+                    Layout: Built(room, Slots.Grid, new Key.Ordinal((uint)index), None, new View.Mark(line.Figure) { Style = new(line.Role) }, prior), line.Frame))),
+                Contained(room, Slots.Guides, marks.Bind(mark => mark.Placements(frame, gap)).Map(static placed => (placed.Layout, placed.Frame))), measured: true);
         }
     }
 
@@ -241,7 +241,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
                     .Map(written => Text(written, TypeRole.Note, new(StyleRole.Tick) { States = states }, guide.Angle, key));
 
             LayoutNode Text(string text, TypeRole type, ElementStyle style, float degrees, Key key)
-                => Built(available, Key.Slot.Guides, group, key, new View.Text(text) {
+                => Built(available, Slots.Guides, group, key, new View.Text(text) {
                     Role = type,
                     MaxLines = 1,
                     Style = style with { Transform = Some(degrees).Filter(static turn => turn is not 0f).Map(static turn => SKMatrix.CreateRotationDegrees(turn)) },

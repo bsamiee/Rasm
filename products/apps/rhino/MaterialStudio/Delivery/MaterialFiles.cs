@@ -1,6 +1,8 @@
 using System.Drawing;
 using System.Text.Json;
 using MaterialStudio.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Materials.Exchange;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Metal;
@@ -16,8 +18,6 @@ using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Interfaces;
 using Rasm.Storage.Files;
 using Rasm.Traversals;

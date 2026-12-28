@@ -1,10 +1,10 @@
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
@@ -50,7 +50,7 @@ public sealed record Section(Heading Header, Func<View> Body) : View.Component {
 
     public override View Drawn(Context context) {
         bool open = Open.ForAll(static bound => bound.Value.IfNone(noneValue: false));
-        Key key = (Key || Open.Map(static bound => bound.Key) || Header.Key || Header.Title.Map(static Key (name) => new Key.Named(name))).IfNone(Editing.Key.Slot.Handle);
+        Key key = (Key || Open.Map(static bound => bound.Key) || Header.Key || Header.Title.Map(static Key (name) => new Key.Named(name))).IfNone(Slots.Handle);
         Key bodyKey = new Key.Named(nameof(Body)).Under(key);
         Option<Func<Seq<View>, View>> trigger = Open.Map<Func<Seq<View>, View>>(bound => face => {
             Accessible spoken = Reading.Described(bound, Accessible.Derived with {

@@ -1,10 +1,10 @@
 using System.Numerics;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -22,7 +22,7 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
     public Option<Polarity> Polarity { get; init; }
     public Option<Seq<double>> Trend { get; init; }
     public Option<ColorMode> Coloring { get; init; } = ColorMode.Value;
-    public Fraction Sweep { get; init; } = new(0.75f);
+    public Fraction Sweep { get; init; } = Fraction.Create(0.75f);
 
     public override View Drawn(Context context) {
         QuantityFormat format = Value.Formatted(context.Format);
@@ -30,7 +30,7 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
         Scale domain = Numbers<T>.Scaled(Value.Domain);
         Scale scale = domain.Over(values.IfNone([]));
         Option<double> number = values.Bind(static held => held.Head).Filter(double.IsFinite);
-        Option<ColorValue> tint = from ramp in Thresholds from held in number from color in ramp.At(scale.Share(held)) select color;
+        Option<ColorValue> tint = from ramp in Thresholds from held in number from color in ramp.At(scale.Share(held)) select (ColorValue)new ColorValue.Fixed(color);
         Option<Seq<double>> series = values.Filter(static _ => StateShape.Of<T>() is StateShape.Sequence { Element: StateShape.Value });
         Option<string> label = Value.Value.Map(value => values.Map(shown => Domain<T>.Displayed(value, scale.Notation, format, shown))
             .Filter(static text => text.Length > 0).IfNone(() => Value.Domain.Written(format, value)));
@@ -63,7 +63,7 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
         return new Plotted(PlotPlane.Polar.Unit,
             (Reading.Arc(start, Sweep, Fraction.MinValue, Fraction.MaxValue, StyleRole.Track, None, []).ToSeq()
              + Thresholds.ToSeq().Bind(ramp => ramp.Stops.Zip(ramp.Stops.Tail.Map(static stop => stop.At).Add(Fraction.MaxValue))
-                 .Choose(band => Reading.Arc(start, Sweep, band.First.At, band.Second, StyleRole.Series, Some(band.First.Color), [StyleState.Muted])))
+                 .Choose(band => Reading.Arc(start, Sweep, band.First.At, band.Second, StyleRole.Series, Some<ColorValue>(new ColorValue.Fixed(band.First.Color)), [StyleState.Muted])))
              + Reading.Arc(start, Sweep, Fraction.MinValue, Fractioned(scale, number), StyleRole.Series, tint, []).ToSeq())
                 .Map(static arc => new Pinned(PlotPlane.Polar.Unit.Center, arc))
             + Seq(new Pinned(Vector2.Zero, text with { Style = new(StyleRole.Stat) { States = Value.Marks } }))) {
