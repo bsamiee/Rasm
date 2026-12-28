@@ -37,7 +37,6 @@ from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import ContentHash
 from rasm.render.compositor_effects import Enabled, move_effect
-from rasm.render.previews.cache import PreviewCache
 from rasm.render.previews.compositor import RoutedEntry, Staging
 from rasm.render.previews.queue import PreviewPriority
 from rasm.render.previews.readback import Readback
@@ -45,6 +44,8 @@ from rasm.render.previews.scene import PreviewScene
 from rasm.render.previews.studio import PreviewLighting
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+type TileRequest = tuple[Tiled, int, EffectScale, Option[Rectangle]]
 
 
 class TileEdit(msgspec.Struct, frozen=True, kw_only=True):
@@ -65,6 +66,33 @@ class TilePlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     stack: LayerStack | None = None
 
 
+class TileRequests:
+    """What each tile asks for, by its rank and slot, with the token its picture is published under and the picture once there is one."""
+
+    __slots__ = ("held",)
+
+    def __init__(self) -> None:
+        self.held: dict[tuple[PreviewPriority, Hashable], tuple[TileRequest, object, Option[EffectPreview | PreviewKey]]] = {}
+
+    def wanting(self, slot: tuple[PreviewPriority, Hashable], request: TileRequest, /) -> tuple[bool, object, Option[EffectPreview | PreviewKey]]:
+        """Asks for a tile and returns whether that is new, the token to publish under, and the picture it has."""
+        match self.held.get(slot):
+            case (prior, token, picture) if prior == request:
+                return False, token, picture
+            case _:
+                self.held[slot] = request, (token := object()), NOTHING
+                return True, token, NOTHING
+
+    def published(self, slot: tuple[PreviewPriority, Hashable], token: object, picture: EffectPreview | PreviewKey, /) -> bool:
+        """Gives a tile its picture, unless it asks for another by now."""
+        match self.held.get(slot):
+            case (request, prior, _) if prior is token:
+                self.held[slot] = request, token, Some(picture)
+                return True
+            case _:
+                return False
+
+
 class TileState:
     """Render proxy, tile cache, and active requests per source scene."""
 
@@ -75,7 +103,7 @@ class TileState:
         self.proxy: Option[Proxy] = NOTHING
         capacity = bpy.app.render_preview_size**2 * 4 * numpy.dtype(numpy.float32).itemsize * 256
         self.cache: LRUCache[ContentHash, EffectPreview] = LRUCache(capacity, getsizeof=lambda preview: int(preview.pixels.nbytes))
-        self.requests: PreviewCache[tuple[PreviewPriority, Hashable], tuple[Tiled, int, EffectScale, Option[Rectangle]], EffectPreview | PreviewKey] = PreviewCache()
+        self.requests = TileRequests()
 
     def invalidated(self, *, source_changed: bool = False) -> None:
         """Retires stale completions, drops LRU cache on source change, and requeues active requests."""

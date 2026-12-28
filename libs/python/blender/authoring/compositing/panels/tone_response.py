@@ -24,7 +24,7 @@ from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.menus import Append
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declarations
-from rasm.addons.screens.areas import AreaQuery, EditorArea
+from rasm.addons.screens.areas import AreaQuery
 from rasm.addons.screens.image_editor import image_editors, image_shown
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.theme import Metrics
@@ -38,7 +38,6 @@ from rasm.rasters.files.buffers import applied
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import label
-from rasm.render.previews.cache import visible_editors
 from rasm.render.previews.feeds import PictureFeed
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -118,11 +117,15 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             return combined(steps.state(), self.encoding(addon, scene, config)).map(request)
 
-        def charted(editors: tuple[EditorArea, ...]) -> Outcome[Mapping[int, ToneRequest]]:
-            chains = tuple(self.chain.steps(addon, scene) for scene in dict.fromkeys(at.window.scene for at in editors))
+        def charted(shown: tuple[tuple[bpy.types.Scene, bool], ...]) -> Outcome[Mapping[int, ToneRequest]]:
+            chains = tuple(self.chain.steps(addon, scene) for scene in dict.fromkeys(scene for scene, on in shown if on))
             return accumulated(asked(steps) for steps in chains if steps.entries and not steps.left).map(dict[int, ToneRequest])
 
-        return visible_editors(context, self.editors, lambda screen: CHARTED.read(addon, screen).map(lambda held: held.shown)).bind(charted)
+        def switched(window: bpy.types.Window) -> Outcome[tuple[bpy.types.Scene, bool]]:
+            return CHARTED.read(addon, window.screen).map(lambda held: (window.scene, held.shown))
+
+        windows = () if context.window_manager is None else dict.fromkeys(at.window for at in self.editors.areas(context.window_manager.windows))
+        return accumulated(map(switched, windows)).bind(charted)
 
     def plot(self, addon: Addon, _scene: int, request: ToneRequest) -> Outcome[Plot]:
         """Samples the stops through the effects and draws their encoded levels."""

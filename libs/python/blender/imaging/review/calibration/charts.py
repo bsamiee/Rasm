@@ -12,6 +12,7 @@ import bpy
 from expression import Ok, option, Some
 import msgspec
 import PyOpenColorIO
+from rasm.nodes.trees.insertion import insert_group, insert_on_links, select_node
 
 from rasm.addons.addon import Addon
 from rasm.addons.layout.buttons import Button
@@ -33,14 +34,14 @@ from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.materials.surfaces.inputs import color_matrix
-from rasm.nodes.trees.insertion import insert_group, insert_on_links, select_node
 from rasm.rasters.color.calibration import Calibration, Colors
 from rasm.rasters.color.charts import PublishedChart
 from rasm.records.faults import combined, Fault, Outcome
 from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.review.calibration.editing import ChartEditing
-from rasm.review.calibration.patches import Need, PlacedChart
+from rasm.review.calibration.patches import PlacedChart
+from rasm.review.errors import ReviewReason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -130,10 +131,12 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         target_space = reference_space if target is Aim.REFERENCE else linear
 
         def held(image: bpy.types.Image | None, role: str) -> Outcome[tuple[bpy.types.Image, PlacedChart]]:
-            return option.of_optional(image).to_result_with(lambda: Fault.of(Need.CHOSEN, role)).bind(lambda found: self.charts.charting.record(addon, found).map(lambda record: (found, record)))
+            return (
+                option.of_optional(image).to_result_with(lambda: Fault.of(ReviewReason.CHOSEN, role)).bind(lambda found: self.charts.charting.record(addon, found).map(lambda record: (found, record)))
+            )
 
         def samples(image: bpy.types.Image, chart: PlacedChart) -> Outcome[Colors]:
-            return chart.sampled(config).bind(lambda found: found.to_result_with(lambda: Fault.of(Need.SAMPLED, image.name)))
+            return chart.sampled(config).bind(lambda found: found.to_result_with(lambda: Fault.of(ReviewReason.SAMPLED, image.name)))
 
         def aimed(chart: PublishedChart) -> Outcome[Colors]:
             match target:
@@ -142,7 +145,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case Aim.IMAGE:
                     return (
                         held(chosen.image, "target")
-                        .filter_with(lambda pair: pair[1].placement.chart is chart, lambda pair: Fault.of(Need.MATCHED, f"{chart.name}, got {pair[1].placement.chart.name}"))
+                        .filter_with(lambda pair: pair[1].placement.chart is chart, lambda pair: Fault.of(ReviewReason.MATCHED, f"{chart.name}, got {pair[1].placement.chart.name}"))
                         .bind(lambda pair: samples(*pair))
                     )
 
@@ -157,7 +160,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 effective = kept if chosen.gain else msgspec.structs.replace(kept, color_matrix=tuple(map(tuple, kept.matrix.tolist())), exposure=0.0)
                 return Calibrated(chosen=chosen, calibration=effective, fit=fit)
 
-            return normalized.bind(lambda found: found.to_result_with(lambda: Fault.of(Need.LIT, image.name))).map(finished)
+            return normalized.bind(lambda found: found.to_result_with(lambda: Fault.of(ReviewReason.LIT, image.name))).map(finished)
 
         def fitted(pair: tuple[bpy.types.Image, PlacedChart]) -> Outcome[Calibrated]:
             image, record = pair
