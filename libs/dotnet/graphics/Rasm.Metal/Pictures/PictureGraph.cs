@@ -419,8 +419,7 @@ internal sealed class PictureGraph {
             Picture.Sorted sorted => Lower(sorted, Work.Transform(sorted.Input, sorted.Order, Sorting.Sorted)),
             Picture.Denoised denoised => Lower(denoised, Work.Transform(denoised.Input, denoised, DenoisedPicture.Encode,
                 retain: denoised.Filter is DenoiseFilter<Picture>.Beauty or DenoiseFilter<Picture>.Lightmap)),
-            Picture.Upscaled upscaled => Lower(upscaled, Work.Transform(upscaled.Input, upscaled, Upscaling.Encode,
-                static (pass, _) => pass.Extent, stable: upscaled.Method is UpscaleMethod.Spatial)),
+            Picture.Reconstructed view => Lower(view, Work.Transform(view.Input, view, ReconstructedPicture.Encode, static (pass, _) => pass.Extent, stable: false)),
             Picture.Kernel kernel => Fault.Of(ImagingReason.Unsupported, kernel.Run.Kernel.Entry),
         };
 

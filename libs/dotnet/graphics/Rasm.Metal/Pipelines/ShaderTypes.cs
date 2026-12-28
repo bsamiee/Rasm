@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Numerics;
-using MetalFX;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
@@ -13,7 +12,6 @@ using Rasm.Imaging.Media;
 using Rasm.Imaging.Painting;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Video;
 using Rasm.Imaging.Warping;
 using Riok.Mapperly.Abstractions;
@@ -214,9 +212,6 @@ public static partial class ShaderTypes {
 
     [MapEnum(EnumMappingStrategy.ByName, IgnoreCase = true)]
     internal static partial Lut_interpolation_code Code(this LutInterpolation value);
-
-    [MapEnum(EnumMappingStrategy.ByName)]
-    internal static partial MTLFXSpatialScalerColorProcessingMode Code(this UpscaleColorMode value);
 
     public static partial metal_seed_parameters Parameters(this HashSeed source);
 

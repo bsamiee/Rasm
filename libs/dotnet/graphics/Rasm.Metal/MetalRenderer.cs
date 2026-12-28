@@ -43,7 +43,6 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
         internal TexturePool Textures { get; }
         internal MpsKernelCache MpsKernels { get; }
         internal GraphCache Graphs { get; }
-        internal ScalerCache Scalers { get; }
         internal HeldResource<CIContext> Context { get; }
 
         internal SharedDevice(IMTLDevice device) {
@@ -52,7 +51,6 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
             Textures = new TexturePool(device);
             MpsKernels = new MpsKernelCache(device);
             Graphs = new GraphCache(device);
-            Scalers = new ScalerCache(device);
             Context = new HeldResource<CIContext>(() => CoreImageRendering.Context(Queue));
             _nativeQueue = new HeldResource<IMTL4CommandQueue>(() => Optional(device.CreateMTL4CommandQueue()).ToFin(Fault.Of(MetalReason.Refused, device.Name)));
         }
@@ -62,7 +60,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
         public void Dispose() {
             using NSAutoreleasePool pool = new();
-            _ = (toSeq(_opened.Values) + Seq<IDisposable>(_nativeQueue, Scalers, Graphs, MpsKernels, Pipelines, Textures, Context, Queue))
+            _ = (toSeq(_opened.Values) + Seq<IDisposable>(_nativeQueue, Graphs, MpsKernels, Pipelines, Textures, Context, Queue))
                 .Map(static owned => Try.lift(owned.Dispose).Run()).Strict().Traverse(identity).As().ThrowIfFail();
         }
     }
@@ -99,12 +97,17 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     public GpuSupport Support { get; }
     public PixelExtent Largest => Support.Largest;
 
+    [Description("Pixels to render for a moving view, rounded up so that no side is enlarged past what this GPU allows. An enlargement of 3 renders a third of each side")]
+    public unsafe Fin<PixelExtent> RenderExtent(PixelExtent output, float enlargement) {
+        reconstruction_size size = NativeMethods.reconstruction_render_size((void*)(nint)Device.Handle, new() { width = (uint)output.Width, height = (uint)output.Height }, enlargement);
+        return PixelExtent.Validated((int)size.width, (int)size.height);
+    }
+
     [Description("Pace of renders and measurements. A frame states its own")]
     public GpuPace Pace { get; }
 
     internal MpsKernelCache MpsKernels => _shared.MpsKernels;
     internal GraphCache Graphs => _shared.Graphs;
-    internal ScalerCache Scalers => _shared.Scalers;
     internal HeldResource<CIContext> Context => _shared.Context;
     internal Fin<IDenoiser> Denoiser => _denoiser.Value;
 

@@ -97,9 +97,9 @@ public closed class Picture : KernelResource {
         public Option<uint> MemoryBudgetMiB { get; init; }
     }
 
-    public sealed class Upscaled(Picture input, PixelExtent extent, UpscaleMethod method) : InputPass(input) {
+    public sealed class Reconstructed(Picture input, PixelExtent extent, ViewReconstruction method) : InputPass(input) {
         public PixelExtent Extent { get; } = extent;
-        public UpscaleMethod Method { get; } = method;
+        public ViewReconstruction Method { get; } = method;
     }
 
     public sealed class Kernel(KernelRun run, int output = 0) : Picture {
@@ -163,7 +163,7 @@ public closed class Picture : KernelResource {
                 or ProceduralField.FilmTable or ProceduralField.FlickerStops or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity ? s_values : s_colors,
             Placed => s_values,
             Filtered { Filter: ImageFilter.Film film } => new PixelContent.Colors(AlphaConvention.Associated, Some(film.Output)),
-            InputPass pass when pass is Filtered or Warped or Convolved or Upscaled => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
+            InputPass pass when pass is Filtered or Warped or Convolved or Reconstructed => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
             InputPass pass => pass.Input.Content,
         };
 

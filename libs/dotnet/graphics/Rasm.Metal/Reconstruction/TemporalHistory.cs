@@ -1,4 +1,8 @@
+using System.ComponentModel;
+using System.Numerics;
 using BitFaster.Caching;
+using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
 
 namespace Rasm.Metal.Reconstruction;
 
@@ -8,13 +12,14 @@ public sealed class TemporalHistory : IDisposable {
     private readonly Lock _gate = new();
     private Option<ImmutableList<(object Key, IDisposable State)>> _steps = Some(ImmutableList<(object Key, IDisposable State)>.Empty);
     private int _taken;
+    private uint _frames;
     private bool _whole;
 
     internal Fin<TemporalFrame> Begin(int steps, bool reset) {
         lock (_gate)
             return _steps.ToFin(Error.New(new ObjectDisposedException(nameof(TemporalHistory)))).Map(_ => {
                 bool continues = _whole && !reset && steps == _taken;
-                (_taken, _whole) = (steps, true);
+                (_taken, _whole, _frames) = (steps, true, _frames + 1u);
                 return new TemporalFrame(this, continues);
             });
     }
@@ -30,6 +35,13 @@ public sealed class TemporalHistory : IDisposable {
                         _steps = Some(steps.GetRange(0, index).Add((key, state)));
                         return (state.CreateLifetime(), false);
                     }));
+    }
+
+    [Description("Pixels to move the whole picture right and down in the next frame, at most half a pixel either way, so frames of a view at rest see between its pixels")]
+    public Vector2 Jitter(PixelExtent filled, PixelExtent output) {
+        lock (_gate)
+            return NativeMethods.reconstruction_jitter(_frames,
+                new() { width = (uint)filled.Width, height = (uint)filled.Height }, new() { width = (uint)output.Width, height = (uint)output.Height });
     }
 
     internal Unit Ended(bool completed) {
