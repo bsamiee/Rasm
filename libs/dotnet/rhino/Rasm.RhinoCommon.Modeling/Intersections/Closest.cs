@@ -22,8 +22,6 @@ public sealed record ClosestPair(ClosestPoint OnSubject, ClosestPoint OnOther) {
     public int Candidate { get; init; }
 
     public double Distance => OnSubject.Point.DistanceTo(OnOther.Point);
-
-    internal ClosestPair Swapped() => this with { OnSubject = OnOther, OnOther = OnSubject };
 }
 
 [Description("Where a shape comes nearest to any of a number of others, whatever kind each of them is")]
@@ -52,7 +50,7 @@ public sealed record Closest(params Seq<GeometryBase> To) {
             (PointCloud cloud, _) => IO.lift(() => Foot(other, cloud.PointAt(0), None).Map(_ => ParallelEnumerable.Range(0, cloud.Count)
                 .Select(index => Foot(other, cloud.PointAt(index), Within).ToOption().Flatten().Map(on => new ClosestPair(OnCloud(cloud, index), on)))
                 .Aggregate(Option<ClosestPair>.None, Nearest, Nearest, static nearest => nearest))),
-            (_, Curve or Point or PointCloud) => Apart(conditions, other, subject, reach).Map(static pair => pair.Map(static held => held.Swapped())),
+            (_, Curve or Point or PointCloud) => Apart(conditions, other, subject, reach).Map(static pair => pair.Map(static held => held with { OnSubject = held.OnOther, OnOther = held.OnSubject })),
             (Mesh first, Mesh second) => IO.lift(() => Native.Available ? Measured(first, second) : Fault.Of(RhinoReason.Unavailable, nameof(Closest))),
             _ => (from first in Crossing.Meshed(conditions, subject)
                   from second in Crossing.Meshed(conditions, other)

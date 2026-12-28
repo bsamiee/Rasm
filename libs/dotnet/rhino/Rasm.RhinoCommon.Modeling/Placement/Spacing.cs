@@ -208,14 +208,7 @@ public closed record Spacing {
     // --- [SCANS]
 
     internal static Seq<double> Breaks(Tolerances tolerances, Continuity kind, bool closed, Interval domain, Func<Continuity, double, double, double, double, Option<double>> next) {
-        Continuity read = (closed, kind) switch {
-            (true, Continuity.C0_continuous) => Continuity.C0_locus_continuous,
-            (true, Continuity.C1_continuous) => Continuity.C1_locus_continuous,
-            (true, Continuity.C2_continuous) => Continuity.C2_locus_continuous,
-            (true, Continuity.G1_continuous) => Continuity.G1_locus_continuous,
-            (true, Continuity.G2_continuous) => Continuity.G2_locus_continuous,
-            _ => kind,
-        };
+        Continuity read = closed && kind is >= Continuity.C0_continuous and <= Continuity.G2_continuous ? kind + (Continuity.C0_locus_continuous - Continuity.C0_continuous) : kind;
         double cosAngle = Math.Cos(tolerances.Angle);
         return toSeq(LanguageExt.List.unfold(domain.T0, t0 => t0 < domain.T1
             ? next(read, t0, domain.T1, cosAngle, RhinoMath.SqrtEpsilon).Filter(t => t > t0 && t <= domain.T1).Map(static t => (t, t))

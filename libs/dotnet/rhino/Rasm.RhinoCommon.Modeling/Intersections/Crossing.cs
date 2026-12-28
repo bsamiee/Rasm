@@ -60,8 +60,6 @@ public sealed record Contact(Option<ContactKind> Kind, Point3d Start, Point3d En
 
     [Description("Part of the subject's parameters the contact covers, where the subject is a curve")]
     public Option<Interval> Span => OnSubject.Bind(static place => place is Interval span ? Some(span) : None);
-
-    internal Contact Swapped() => this with { Subject = Other, Other = Subject, OnSubject = OnOther, OnOther = OnSubject };
 }
 
 public sealed record CrossingShapes : Shapes<Curve> {
@@ -91,7 +89,7 @@ public sealed record CrossingShapes : Shapes<Curve> {
         };
 
     internal CrossingShapes Swapped()
-        => new(Contacts.Map(static contact => contact.Swapped()).Strict()) { OverlapMeshes = OverlapMeshes, Findings = Findings, Refused = Refused };
+        => new(Contacts.Map(static contact => contact with { Subject = contact.Other, Other = contact.Subject, OnSubject = contact.OnOther, OnOther = contact.OnSubject }).Strict()) { OverlapMeshes = OverlapMeshes, Findings = Findings, Refused = Refused };
 
     [Description("Place they share nearest to a point, with the parameter there on the curve they share, or on the subject where that is a curve they meet at a point")]
     public Fin<(Contact Contact, Option<double> Parameter, Point3d Point)> Nearest(Point3d to)
@@ -132,7 +130,9 @@ public sealed record Crossing(Option<Operand> Other = default) : IOperation<Oper
 
     public IO<CrossingShapes> Attempt(Conditions conditions, Operand subject)
         => Detached(subject, (subjects, others) => (
-            from valid in IO.lift(Calls.Each(subjects + others.IfNone([]), static (item, index) => Fault.Unless(IsValid(item), RhinoReason.Invalid, item, index)))
+            from valid in IO.lift(Calls.Each(subjects + others.IfNone([]), static (item, index) => Fault.Unless(
+                item is not (Plane { IsValid: false } or Line { IsValid: false } or Circle { IsValid: false } or Arc { IsValid: false } or Sphere { IsValid: false }
+                    or Cylinder { IsValid: false } or Box { IsValid: false } or BoundingBox { IsValid: false }), RhinoReason.Invalid, item, index)))
             from tolerant in IO.lift(Fault.Unless(Seq(OverlapTolerance, FittingTolerance).Somes().ForAll(static value => value is > 0d and < double.PositiveInfinity),
                 RhinoReason.OutOfRange, (OverlapTolerance, FittingTolerance)))
             from pairs in Paired(conditions.Tolerances.Absolute, subjects, others)
@@ -160,22 +160,9 @@ public sealed record Crossing(Option<Operand> Other = default) : IOperation<Oper
                 where others.IsSome || first < second
                 select (First: first, Second: second)).Strict()),
         };
-
-        static Seq<BoundingBox> Boxes(Seq<object> shapes) => shapes.Choose(static shape => shape is GeometryBase held ? Some(held.GetBoundingBox(accurate: false)) : None).Strict();
     }
 
-    private static bool IsValid(object item)
-        => item switch {
-            Plane plane => plane.IsValid,
-            Line line => line.IsValid,
-            Circle circle => circle.IsValid,
-            Arc arc => arc.IsValid,
-            Sphere sphere => sphere.IsValid,
-            Cylinder cylinder => cylinder.IsValid,
-            Box box => box.IsValid,
-            BoundingBox bounds => bounds.IsValid,
-            _ => true,
-        };
+    private static Seq<BoundingBox> Boxes<T>(Seq<T> shapes) => shapes.Choose(static shape => shape is GeometryBase held ? Some(held.GetBoundingBox(accurate: false)) : None).Strict();
 
     // --- [PAIRS]
 
@@ -455,7 +442,7 @@ public sealed record Crossing(Option<Operand> Other = default) : IOperation<Oper
         => OnMeshes(conditions, subject, (first, second, token) => {
             Seq<(Mesh Mesh, object Source, int Index)> subjects = Distinct(first, subject.Geometry);
             Option<Seq<(Mesh Mesh, object Source, int Index)>> others = second.Map(meshes => Distinct(meshes, Other.Map(static other => other.Geometry).IfNone([])));
-            return from candidates in Search.Overlaps(Boxes(subjects), clearance, others.Map(Boxes))
+            return from candidates in Search.Overlaps(Boxes(subjects.Map(static row => row.Mesh)), clearance, others.Map(static rows => Boxes(rows.Map(static row => row.Mesh))))
                    from found in IO.lift(() => toSeq(candidates.AsEnumerable()
                        .TakeWhile(_ => !token.IsCancellationRequested)
                        .Select(pair => (A: subjects[pair.First], B: others.IfNone(subjects)[pair.Second]))
@@ -485,6 +472,4 @@ public sealed record Crossing(Option<Operand> Other = default) : IOperation<Oper
     private static Seq<(Mesh Mesh, object Source, int Index)> Distinct(Seq<Mesh> meshes, Seq<GeometryBase> sources)
         => toSeq(meshes.Map((mesh, index) => (Mesh: mesh, Source: sources.IsEmpty ? mesh : (object)sources[index], Index: index))
             .DistinctBy(static row => row.Source, ReferenceEqualityComparer.Instance)).Strict();
-
-    private static Seq<BoundingBox> Boxes(Seq<(Mesh Mesh, object Source, int Index)> meshes) => meshes.Map(static row => row.Mesh.GetBoundingBox(accurate: false)).Strict();
 }

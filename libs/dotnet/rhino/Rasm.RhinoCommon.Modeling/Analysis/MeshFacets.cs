@@ -8,29 +8,14 @@ namespace Rasm.RhinoCommon.Modeling.Analysis;
 
 internal readonly record struct EdgeSide(int Face, Vector3d Normal, Vector3d Into);
 
-internal readonly record struct EdgePiece(int Edge, Interval Span, Line Chord, EdgeSide First, Option<EdgeSide> Second) {
+internal sealed record EdgePiece(int Edge, Interval Span, Line Chord, EdgeSide First, Option<EdgeSide> Second) {
     internal Seq<EdgeSide> Sides => First.Cons(Second.ToSeq());
 
-    internal Seq<(int First, int Second)> Faces {
-        get {
-            int face = First.Face;
-            return Second.ToSeq().Map(other => (int.Min(face, other.Face), int.Max(face, other.Face)));
-        }
-    }
+    internal Seq<(int First, int Second)> Faces => Second.ToSeq().Map(other => (int.Min(First.Face, other.Face), int.Max(First.Face, other.Face)));
 
-    internal double Turn {
-        get {
-            Vector3d normal = First.Normal;
-            return Second.Map(other => Vector3d.VectorAngle(normal, other.Normal)).IfNone(0d);
-        }
-    }
+    internal double Turn => Second.Map(other => Vector3d.VectorAngle(First.Normal, other.Normal)).IfNone(0d);
 
-    internal EdgeKind Kind {
-        get {
-            Vector3d into = First.Into;
-            return Second.Map(other => into * other.Normal > 0d ? EdgeKind.InnerCorner : EdgeKind.Arris).IfNone(EdgeKind.Boundary);
-        }
-    }
+    internal EdgeKind Kind => Second.Map(other => First.Into * other.Normal > 0d ? EdgeKind.InnerCorner : EdgeKind.Arris).IfNone(EdgeKind.Boundary);
 }
 
 internal sealed record MeshFacets(Point3d[] Centers, Vector3d[] Normals, double[] Areas, Seq<EdgePiece> Edges) {
