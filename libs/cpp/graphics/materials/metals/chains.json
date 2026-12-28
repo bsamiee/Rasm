@@ -570,8 +570,7 @@
             "source": "Weathering steel plates hung clear of each other, as photographed for the metal study. Sizes are estimates",
             "width": 1.2,
             "stages": [
-                { "stage": "material_units", "base": "sheets", "size": [0.969, 2.989], "joint": [0.011, 0.011], "depth": 0.03 },
-                { "stage": "material_adjustment", "base": "open_joint" },
+                { "stage": "material_units", "base": "sheets", "size": [0.969, 2.989], "joint": [0.011, 0.011], "depth": 0.03, "breadth": 0.004 },
                 { "stage": "material_profile", "base": "flat_plate" },
                 { "stage": "material_stamping", "base": "countersunk_heads" },
                 { "stage": "material_stamping", "base": "head_slots" }
