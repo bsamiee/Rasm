@@ -1,6 +1,10 @@
 using System.ComponentModel;
 using System.Globalization;
+using Rasm.Imaging.Pixels;
+using Rasm.Materials;
 using Rasm.Materials.Designs;
+using Rasm.Materials.Forming;
+using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
@@ -8,6 +12,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Content;
+using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -18,7 +23,10 @@ namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("A design with its scale, how it lies and how finely it forms, as an object wears it")]
 public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance {
+    private const long HeldTexels = 1L << 24;
+
     internal (Option<MaterialDesign> Previous, Option<string> Shaders, Option<string> Origin) Reading { get; init; }
 
     public double Scale { get; init; } = 1d;
@@ -57,8 +65,8 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
     // --- [READING]
 
     public static IO<MaterialFinish> Open(FilePath file)
-        => MaterialBake.InBackground(IO.liftAsync(env => File.ReadAllTextAsync(file.To(), env.Token))
-            .Bind(text => IO.lift(() => MaterialDesign.From(text).Map(design => new MaterialFinish(design.At(file.Folder.To()))))));
+        => IO.liftAsync(env => File.ReadAllTextAsync(file.To(), env.Token))
+            .Bind(text => IO.lift(() => MaterialDesign.From(text).Map(design => new MaterialFinish(design.At(file.Folder.To()))))).OffMainThread;
 
     public static Fin<Option<MaterialFinish>> Of(RenderMaterial material)
         => material switch {
@@ -138,22 +146,47 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
 
     // --- [FORMING]
 
-    public IO<FinishMaps> Maps(Option<RhinoDoc> document = default)
+    [Description("One repeat of the design at its true size, as every map of it is formed")]
+    public MaterialDomain.Tile Tile(PixelExtent extent) => new(extent) { Width = Some(Formed) };
+
+    [Description("Properties of one repeat, so many texels on a side, or all where none is named. A repeat past 16 million texels lies in a file that is read where it is looked at")]
+    public IO<MaterialMaps> Maps(int texels, Seq<MaterialProperty> properties = default, Option<RhinoDoc> document = default)
+        => from extent in IO.lift(PixelExtent.Validated(texels, texels))
+           from source in Source(document)
+           from maps in source.Read(extent, properties).OffMainThread
+           select maps;
+
+    internal IO<FinishMaps> Source(Option<RhinoDoc> document)
         => from design in DesignMaterial.Resolve(Design, document)
            from forming in IO.lift(static () => DesignMaterial.Forming)
-           from maps in forming.Maps(this with { Design = design })
-           select maps;
+           from identity in design.Identity
+           select new FinishMaps(ContentKeys.Of("Repeat", hash => hash.Integer(identity).Number(Formed.Meters.ToDouble())), (extent, properties) =>
+               from library in forming.Library(design)
+               from maps in (long)extent.Width * extent.Height > HeldTexels
+                   ? IO.lift(static () => MaterialBake.Files).Bind(files => files.Maps(library, design, Tile(extent), properties))
+                   : use(library.Compile(design)).Bind(program => program.Bake(Tile(extent), properties)).Bracket()
+               select maps);
 
     [Description("Writes one repeat to an EXR while it forms, for repeats too large to hold")]
     public IO<Unit> Write(Stream stream, int texels, Option<RhinoDoc> document = default)
-        => from design in DesignMaterial.Resolve(Design, document)
-           from forming in IO.lift(static () => DesignMaterial.Forming)
-           from written in forming.Write(this with { Design = design }, texels, stream)
-           select written;
+        => (from design in DesignMaterial.Resolve(Design, document)
+            from forming in IO.lift(static () => DesignMaterial.Forming)
+            from library in forming.Library(design)
+            from extent in IO.lift(PixelExtent.Validated(texels, texels))
+            from program in use(library.Compile(design))
+            from raster in use(program.Raster(Tile(extent)))
+            from written in raster.Archive(stream, placement: Some<MapPlacement>(new MapPlacement.Tile(Some(Width))))
+            select written).Bracket().OffMainThread;
 
     public override Seq<IO<Material>> Simulated(RhinoDoc doc)
         => MaterialBake.Stages(this).Map(texels => MaterialBake.Of(this with { Texels = texels }, Some(doc)).Bind(bake => use(static () => new Material())
             .Bind(made => IO.lift(() => bake.Written(made, doc, this)).Map(_ => made)).OnMainThread)).Strict();
+
+    [Description("A Physically Based material that shows this design in any Rhino. It keeps the design, to be edited again")]
+    public IO<RenderMaterial> Physical(RhinoDoc doc, Option<string> name = default) => MaterialBake.Of(this, Some(doc)).Bind(bake => bake.Physical(doc, this, name));
+
+    [Description("Raises the mesh of objects by the relief of this design, at its true height")]
+    public IO<Unit> Displace(RhinoDoc doc, Seq<Guid> objects) => MaterialBake.Of(this, Some(doc)).Bind(bake => bake.Displace(doc, this, objects));
 
     // --- [RHINO_MATERIALS]
 
@@ -176,10 +209,10 @@ public sealed record MaterialFinish(MaterialDesign Design) : MaterialAppearance 
 
     private IO<MaterialFinish> Filed
         => Design.Images.Exists(static image => image.Picture.IsSome)
-            ? MaterialBake.InBackground(from folder in IO.lift(MaterialBake.Store)
-                                        from identity in Design.Identity
-                                        from saved in Design.Save(Path.Join(folder, string.Create(CultureInfo.InvariantCulture, $"{identity:x32}.json")))
-                                        select this with { Design = saved })
+            ? (from folder in IO.lift(MaterialBake.Store)
+               from identity in Design.Identity
+               from saved in Design.Save(Path.Join(folder, string.Create(CultureInfo.InvariantCulture, $"{identity:x32}.json")))
+               select this with { Design = saved }).OffMainThread
             : IO.pure(this);
 
     public override MaterialAppearance Mapped(int channel, Option<UnitsNet.Length> width)

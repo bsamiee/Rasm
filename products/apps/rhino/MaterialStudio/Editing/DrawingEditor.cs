@@ -8,6 +8,7 @@ using Rasm.Imaging.Shading;
 using Rasm.Materials.Designs;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Materials;
@@ -72,7 +73,7 @@ internal static class DrawingEditor {
             select laid);
 
     private static IO<Unit> Read(StudioState state, string path, FilePath file)
-        => from drawing in +(MaterialBake.InBackground(SvgFile.Read(file.To())) | @catch(static error => error.HasReason(ImagingReason.Unsupported), static error =>
+        => from drawing in +(SvgFile.Read(file.To()).OffMainThread | @catch(static error => error.HasReason(ImagingReason.Unsupported), static error =>
                IO.fail<VectorDrawing>(Error.New(error.Code, LocalText.Write("This drawing holds something that cannot come along: {what}. Turn text into outlines and flatten filters, then choose the file again.", ("what", error.Message)), error))))
            from slack in IO.lift(Slack(state))
            from places in IO.lift(drawing.Waypoints(slack, state.Bench.Clears))
@@ -87,7 +88,7 @@ internal static class DrawingEditor {
 
     private static IO<Unit> Led(StudioState state, string path, VectorDrawing drawing, Option<FilePath> file)
         => from slack in IO.lift(Slack(state))
-           from edit in MaterialBake.InBackground(IO.lift(() => MaterialEdit.Follow(path, drawing, slack, state.Bench.Clears, file.Map(static held => held.To()))))
+           from edit in IO.lift(() => MaterialEdit.Follow(path, drawing, slack, state.Bench.Clears, file.Map(static held => held.To()))).OffMainThread
            from written in StudioState.Source(state.Document).Write(new Commit<StudioState>("Follow a Drawing", now => StudioState.Designed.Changed(now, design => design.Edit(edit))))
            select written;
 

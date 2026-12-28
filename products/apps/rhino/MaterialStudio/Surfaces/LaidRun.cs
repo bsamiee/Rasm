@@ -264,7 +264,7 @@ internal sealed record LaidSurface(Seq<LaidFace> Faces, Seq<LaidMesh> Meshes, in
                 let flats = parts.Choose(static part => part.Flat).Strict()
                 from lies in finish.Lying(doc, placed, flats.Map(static face => new Rectangle3d(face.Frame, face.Across, face.Up)).Strict())
                 from worn in Calls.Maybe(() => placed.Object.GetRenderMaterial(surface.Faces.Head.IfNone(ComponentIndex.Unset)))
-                from own in worn.Bind(static material => Optional(material as FormedMaterial)).Filter(material => material.Finish.ToOption().Exists(held => held.Design == finish.Design))
+                from own in worn.Filter(material => ObjectForming.IsFormed(material) && MaterialFinish.Of(material).ToOption().Bind(identity).Exists(held => held.Design == finish.Design))
                     .Traverse(_ => MaterialOverrides.Read([placed]).Map(static held => held.Head.Map(static row => row.Overrides))).As()
                 let faces = flats.Zip(lies).Choose(row => row.Second.Bind(to => LaidFace.Of(row.First, to, placed.Placement)).Map(face => face with { Wall = placed.Owner.Id, Own = own.Bind(identity) })).Strict()
                 let bent = parts.Filter(part => !faces.Exists(face => part.Flat.Exists(flat => ReferenceEquals(face.Face, flat)))).Strict()
@@ -331,14 +331,13 @@ internal sealed record LaidRun(Seq<Seq<LaidFace>> Runs, Seq<LaidMesh> Meshes, Se
     private static double Shown(MaterialPiece piece) => piece.Outline.Area / (piece.Size.Length * piece.Size.Height);
 
     internal static IO<LaidRun> Read(MaterialFinish finish, LaidSurface surface)
-        => MaterialBake.InBackground(
-            from read in surface.Faces.MapM(face => face.Laid(finish))
+        => (from read in surface.Faces.MapM(face => face.Laid(finish))
             from meshes in surface.Meshes.MapM(mesh => mesh.Laid(finish))
             let longest = read.Bind(static face => face.Pieces).Map(static piece => piece.Size.Length).Max(0d)
             let joint = Width(read.Bind(static face => face.Read.Joints).Strict(), beside: true)
             let runs = Chains(read, (face, next) => face.RunsOn(next, longest, joint))
             from orders in runs.MapM(run => run is [var only] ? IO.pure(only.Read.Order) : MaterialOrder.Of(finish.Design, LaidSurface.Request(finish, run[0].Own, run.Map(static face => face.Outline).Strict())))
-            select new LaidRun(runs, meshes, (orders + meshes.Map(static mesh => mesh.Order)).Strict(), longest / 2d - 3d * joint / 4d, joint) { Left = surface.Left });
+            select new LaidRun(runs, meshes, (orders + meshes.Map(static mesh => mesh.Order)).Strict(), longest / 2d - 3d * joint / 4d, joint) { Left = surface.Left }).OffMainThread;
 
     internal static Seq<Seq<T>> Chains<T>(Seq<T> all, Func<T, T, bool> meets) where T : class {
         return all.Head.Map(first => {

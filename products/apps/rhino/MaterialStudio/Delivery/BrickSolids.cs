@@ -46,7 +46,7 @@ internal static class BrickSolids {
 
     private static IO<Unit> Model(StudioState state, MaterialFinish finish)
         => (from walls in state.Laid.MapM(held => Read(state, finish, held.Placed))
-            from made in walls.MapM(wall => Scopes.Acquired(MaterialBake.InBackground(Scopes.Transfer(wall.Bricks.Map(brick => brick.Solid.Run(state.Units.Tolerances, brick.Piece.Outline)).Strict())))
+            from made in walls.MapM(wall => Scopes.Acquired(Scopes.Transfer(wall.Bricks.Map(brick => brick.Solid.Run(state.Units.Tolerances, brick.Piece.Outline)).Strict()).OffMainThread)
                 .Map(solids => (wall.Wall, Parts: solids.Zip(wall.Bricks, (solid, brick) => (Shape: (GeometryBase)solid, Drawn: Some(Drawn(state, finish.Design, brick.Piece)))).Strict())))
             from written in Commits.Commit(state.Document, "Model the Bricks", s_bricks.Replace(state.Document, walls.Map(static wall => wall.Wall), made))
             from told in Notice.Tell(Messages.Of(typeof(BrickSolids).Assembly).Write(LocalText.Culture,
@@ -66,7 +66,7 @@ internal static class BrickSolids {
                (true, { IsEmpty: false } arched) => arched,
                (true, _) => toSeq(lined.OrderByDescending(static row => row.Face.Outline.Area)).Take(1),
            }
-           from bricks in MaterialBake.InBackground(modeled.MapM(row => Laid(finish, row.Face, placed.Placement, row.Openings)))
+           from bricks in modeled.MapM(row => Laid(finish, row.Face, placed.Placement, row.Openings)).OffMainThread
            select (string.Join('/', placed.Path), bricks.Flatten().Filter(brick => !state.Bench.CutsAlone || brick.Piece.IsCut).Strict(), surface.Left);
 
     private static IO<Seq<(MaterialPiece Piece, OutlineSolid Solid)>> Laid(MaterialFinish finish, LaidFace laid, Transform placement, Seq<Placed<MasonryOpening>> openings) {

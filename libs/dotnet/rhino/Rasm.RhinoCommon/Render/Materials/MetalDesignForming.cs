@@ -1,9 +1,11 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Metal;
 using Rasm.Imaging;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
@@ -17,6 +19,7 @@ using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -27,12 +30,48 @@ namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class MaterialPainter : ISurfacePainter {
-    private sealed record Subject(MaterialDesign Design, MaterialDomain.Tile Domain, TextureProjection Projection, LaidSurfaces Surfaces) {
-        internal bool Translucent { get; init; }
+[Description("Forms designs on the graphics processor of a Mac, lights their pictures as a photographer does and draws a preview at the pixels a view shows")]
+public sealed class MetalDesignForming(TimeProvider clock) : DesignForming {
+    [Description("Time the first picture of a preview may take. It is as coarse as that asks, and gets finer behind the person")]
+    public NodaTime.Duration Response { get; init; } = NodaTime.Duration.FromMilliseconds(50);
 
-        internal (LaidSurfaces Surfaces, TextureProjection Projection, Option<UnitsNet.Length> Width, bool Translucent) Laid => (Surfaces, Projection, Domain.Width, Translucent);
+    public override IO<MaterialLibrary> Library(MaterialDesign design) => MetalMaterials.For(design).Map<MaterialLibrary>(static library => library);
+
+    public override IO<MaterialLibrary> Open(Seq<string> shaderLibraries)
+        => MetalMaterials.Default.Bind(standard => MetalMaterials.Open(standard.Device, shaderLibraries: shaderLibraries)).Map<MaterialLibrary>(static library => library);
+
+    public override Option<IO<ISurfacePainter>> Painter(RhinoDoc document) => Some(MaterialPainter.Open(document, clock, Response));
+
+    // --- [PICTURES]
+
+    public override IO<PixelFrame> Picture(MaterialDesign design, DesignPicture asked)
+        => (from library in MetalMaterials.For(design)
+            from scene in IO.lift(() => Scene(design, asked))
+            let sampling = asked.Samples.Map(static samples => new SceneSampling { Samples = samples }).IfNone(static () => new SceneSampling())
+            from drawn in asked.Subject.Match(
+                Some: subject => library.Scenes.Follow(subject, scene, asked.Extent, sampling: sampling),
+                None: () => library.Scenes.Draw(scene, asked.Extent, sampling).Map(static frame => Some(frame)))
+            from frame in use(IO.lift(drawn.ToFin(Errors.Cancelled)))
+            from picture in frame.Pixels
+            select picture).Bracket();
+
+    private static Fin<MaterialScene> Scene(MaterialDesign design, DesignPicture asked) {
+        MaterialScene scene = MaterialScene.Swatch(design, asked.Width, asked.Extent, asked.Margin);
+        return asked.Orthographic
+            ? ViewWindow.Centered((float)asked.Width.Meters.ToDouble(), asked.Extent).Map(window => scene with {
+                Cameras = [new Camera(Matrix4x4.CreateTranslation(Vector3.UnitZ), new LensProjection.Orthographic(asked.Extent, window), None)],
+            })
+            : scene;
     }
+}
+
+internal sealed class MaterialPainter : ISurfacePainter {
+    [Description("Surfaces as the pass draws them, whatever design lies on them")]
+    private sealed record Laying(Seq<ReachedSurface> Surfaces, HashMap<Guid, TexturePlacement> Mappings, TextureProjection Projection, UnitsNet.Length Width) {
+        internal bool Translucent { get; init; }
+    }
+
+    private sealed record Subject(MaterialDesign Design, MaterialDomain.Tile Domain, Laying Laid);
 
     private sealed record Wanted(Option<Subject> Subject, HashMap<Guid, ulong> Views);
 
@@ -55,9 +94,8 @@ public sealed class MaterialPainter : ISurfacePainter {
         MaterialProperty.Sky, MaterialProperty.Visibility, MaterialProperty.GlintDensity, MaterialProperty.GlintRoughness,
     ];
 
-    private static readonly Seq<TextureLane> s_lit = material_texel.Stored
-        .Filter(static channel => (int)channel.Property * sizeof(float) < Unsafe.SizeOf<metal_surface_properties>() || s_relief.Contains(channel.Property))
-        .Bind(static channel => MaterialPlane.Every(channel.Property)).Strict();
+    private static readonly Seq<TextureLane> s_lit = material_texel.Properties
+        .Filter(static property => (int)property * sizeof(float) < Unsafe.SizeOf<metal_surface_properties>() || s_relief.Contains(property)).Bind(MaterialPlane.Every).Strict();
 
     private readonly RhinoDoc _document;
     private readonly TimeProvider _clock;
@@ -75,25 +113,27 @@ public sealed class MaterialPainter : ISurfacePainter {
     private MaterialPainter(RhinoDoc document, TimeProvider clock, NodaTime.Duration response, SurfaceShading shading, Atom<Wanted> wanted)
         => (_document, _clock, _response, _shading, _wanted) = (document, clock, response, shading, wanted);
 
-    public static IO<ISurfacePainter> Open(RhinoDoc document, TimeProvider clock, Option<NodaTime.Duration> response = default)
+    internal static IO<ISurfacePainter> Open(RhinoDoc document, TimeProvider clock, NodaTime.Duration response)
         => from wanted in atomIO(new Wanted(None, HashMap<Guid, ulong>()))
            from shading in SurfaceShading.Open(document, change => wanted.SwapIO(held => held with {
                Views = change.kind is rhino_shading_event_kind.closed ? held.Views.Remove(change.viewport) : held.Views.AddOrUpdate(change.viewport, change.generation),
            }).Map(static _ => unit))
-           let painter = new MaterialPainter(document, clock, response.IfNone(static () => NodaTime.Duration.FromMilliseconds(50)), shading, wanted)
+           let painter = new MaterialPainter(document, clock, response, shading, wanted)
            from asked in HostEvent.Of(wanted).OpenFeed(new BoundedChannelOptions(1) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest })
            from working in Scopes.Forked(asked.ReduceIO(unit, (_, next) => painter.Followed(next).Map(static _ => Reduced.Continue(unit))))
            select (ISurfacePainter)painter;
 
     // --- [SURFACES]
 
-    public IO<Seq<ReachedSurface>> Paint(MaterialAppearance appearance, LaidSurfaces surfaces)
+    public IO<Seq<ReachedSurface>> Paint(MaterialAppearance appearance, Seq<ReachedSurface> surfaces, HashMap<Guid, TexturePlacement> mappings)
         => appearance is MaterialFinish finish
             ? (from design in DesignMaterial.Resolve(finish.Design, _document)
                from extent in IO.lift(PixelExtent.Validated(finish.Texels, finish.Texels))
-               from stated in Stated(prior => Some(new Subject(design, DesignForming.Repeat(finish, extent), finish.Projected(finish.Formed), surfaces) { Translucent = prior.Exists(static held => held.Translucent) }))
-               select surfaces.Rows.Filter(static row => !IsDrawn(row)).Strict())
-            : Clear.Map(_ => surfaces.Rows);
+               from stated in Stated(prior => Some(new Subject(design, finish.Tile(extent), new Laying(surfaces, mappings, finish.Projected(finish.Formed), finish.Formed) {
+                   Translucent = prior.Exists(static held => held.Laid.Translucent),
+               })))
+               select surfaces.Filter(static row => !IsDrawn(row)).Strict())
+            : Clear.Map(_ => surfaces);
 
     public IO<Unit> Clear => Stated(static _ => None);
 
@@ -103,24 +143,24 @@ public sealed class MaterialPainter : ISurfacePainter {
         => (from prior in IO.lift(() => _wanted.Value.Subject)
             let next = change(prior)
             from laid in unless(prior.Map(static held => held.Laid) == next.Map(static held => held.Laid),
-                next.Match(Some: Shaded, None: static () => IO.pure(Seq<ShadedSurface>())).Bind(_shading.Set).Bracket()).As()
+                next.Match(Some: subject => Shaded(subject.Laid), None: static () => IO.pure(Seq<ShadedSurface>())).Bind(_shading.Set).Bracket()).As()
             from stated in _wanted.SwapIO(held => held with { Subject = next })
             select unit).OnMainThread;
 
-    private IO<Seq<ShadedSurface>> Shaded(Subject subject)
-        => from shift in IO.lift(() => subject.Projection.Local(_document))
-           let width = subject.Domain.Width.IfNone(subject.Design.Width).Meters.ToDouble()
+    private IO<Seq<ShadedSurface>> Shaded(Laying laid)
+        => from shift in IO.lift(() => laid.Projection.Local(_document))
+           let width = laid.Width.Meters.ToDouble()
            let placed = Transform.Translation(0d, width, 0d) * Transform.Diagonal(width, -width, 1d) * shift
-           let rows = subject.Surfaces.Rows.Filter(IsDrawn).Strict()
-           from mappings in toSeq(rows.Map(static row => row.Placed.Object).DistinctBy(static owner => owner.Id)).Strict().MapM(owner => Mapped(subject, owner).Map(mapping => (owner.Id, Mapping: mapping)))
+           let rows = laid.Surfaces.Filter(IsDrawn).Strict()
+           from mappings in toSeq(rows.Map(static row => row.Placed.Object).DistinctBy(static owner => owner.Id)).Strict().MapM(owner => Mapped(laid, owner).Map(mapping => (owner.Id, Mapping: mapping)))
            let mapped = mappings.ToFrozenDictionary(static row => row.Id, static row => row.Mapping)
-           select rows.Map(row => new ShadedSurface(row, mapped[row.Placed.Object.Id], placed, subject.Translucent)).Strict();
+           select rows.Map(row => new ShadedSurface(row, mapped[row.Placed.Object.Id], placed, laid.Translucent)).Strict();
 
-    private static IO<TextureMapping> Mapped(Subject subject, RhinoObject owner)
-        => subject.Surfaces.Mappings.Find(owner.Id).Map(static laid => laid.Mapping).Match(
+    private static IO<TextureMapping> Mapped(Laying laid, RhinoObject owner)
+        => laid.Mappings.Find(owner.Id).Map(static found => found.Mapping).Match(
             Some: IO.pure,
-            None: () => TexturePlacement.Of(owner, subject.Projection is TextureProjection.Mapped { Channel: var channel } ? channel : 0).Bind(static found => found.Match(
-                Some: static laid => IO.lift(() => Standing(laid)),
+            None: () => TexturePlacement.Of(owner, laid.Projection is TextureProjection.Mapped { Channel: var channel } ? channel : 0).Bind(static found => found.Match(
+                Some: static placed => IO.lift(() => Standing(placed)),
                 None: static () => Scopes.Acquired(Calls.Of(TextureMapping.CreateSurfaceParameterMapping)))));
 
     private static Fin<TextureMapping> Standing(TexturePlacement placed) {
@@ -177,7 +217,7 @@ public sealed class MaterialPainter : ISurfacePainter {
     // --- [LIGHT]
 
     private IO<Unit> Lit(MetalMaterials library)
-        => (from gamma in MaterialBake.Decoding(Some(_document))
+        => (from gamma in Lights.PreProcessGamma(_document)
             from environment in RenderSettingsSource.Read(_document, settings => IO.lift(() => Optional(_document.RenderEnvironments.Find(
                 settings.RenderEnvironmentId(RenderSettings.EnvironmentUsage.Reflection, RenderSettings.EnvironmentPurpose.Standard))))).OnMainThread
             let shown = (environment.Map(static held => held.RenderHash), gamma)
@@ -188,7 +228,7 @@ public sealed class MaterialPainter : ISurfacePainter {
                 select unit).As()
             select unit).Bracket();
 
-    private static IO<SceneSurroundings> Around(RenderEnvironment environment, float gamma)
+    internal static IO<SceneSurroundings> Around(RenderEnvironment environment, float gamma)
         => from color in use(() => environment.SimulateEnvironment(isForDataOnly: true)).Map(static held => new Color4f(held.BackgroundColor)).OnMainThread
            from texture in IO.lift(() => Optional(environment.FindChild(environment.TextureChildSlotName) as RenderTexture)).OnMainThread
            from evaluator in texture.Traverse(static held => use(Calls.Of(() => held.CreateEvaluator(RenderTexture.TextureEvaluatorFlags.Normal)))).As().OnMainThread
@@ -261,8 +301,8 @@ public sealed class MaterialPainter : ISurfacePainter {
            from shown in look.Snapshot.Show(view.Mean, sample.Pixels.Location, sample.Spacing, maps)
            from kept in _varying.SwapIO(_ => s_lit.Filter(varying.Contains).Strict())
            let translucent = view.Measure.Range(MaterialProperty.Transmission).Exists(static range => range.Most.W > 0f) || view.Measure.Range(MaterialProperty.GeometryOpacity).Exists(static range => range.Least.X < 1f)
-           from sorted in unless(translucent == subject.Translucent,
-               Stated(prior => prior.Map(held => ReferenceEquals(held.Surfaces, subject.Surfaces) ? held with { Translucent = translucent } : held))).As()
+           from sorted in unless(translucent == subject.Laid.Translucent,
+               Stated(prior => prior.Map(held => held.Laid == subject.Laid ? held with { Laid = held.Laid with { Translucent = translucent } } : held))).As()
            select varying.IsSubsetOf(lanes) ? sample.Spacing : 2 * sample.Spacing;
 
     private static bool Varies(MaterialMeasure measure, TextureLane lane)

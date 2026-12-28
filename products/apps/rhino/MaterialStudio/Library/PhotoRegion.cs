@@ -6,6 +6,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Images;
@@ -84,10 +85,10 @@ internal sealed record Photo(FilePath File, PixelFrame Pixels, ImageSource Pictu
         Atom(Option<(Seq<UnitPoint> Corners, Option<KnownLine> Known, Fin<PictureAppearance> Look)>.None);
 
     internal static IO<Photo> Open(FilePath file)
-        => MaterialBake.InBackground(from pixels in PictureFile.Open(file.To(), static image => image.Pixels(new())
-                                         .Bind(static stored => IO.lift(stored.Rebased().Bind(Small))).Bind(static small => small.Cut()))
-                                     from picture in IO.lift(MaterialSampling.Shown(pixels))
-                                     select new Photo(file, pixels, new ImageSource.Still(picture)));
+        => (from pixels in PictureFile.Open(file.To(), static image => image.Pixels(new())
+                .Bind(static stored => IO.lift(stored.Rebased().Bind(Small))).Bind(static small => small.Cut()))
+            from picture in IO.lift(MaterialSampling.Shown(pixels))
+            select new Photo(file, pixels, new ImageSource.Still(picture))).OffMainThread;
 
     private static Fin<PixelStream> Small(PixelStream whole) {
         double share = double.Min(1d, LongSide / int.Max(whole.Extent.Width, whole.Extent.Height));

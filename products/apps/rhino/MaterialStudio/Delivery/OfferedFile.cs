@@ -3,9 +3,9 @@ using Rasm.Drafting.Sheets;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
-using Rasm.Imaging.Pixels;
 using Rasm.Materials.Interchange;
 using Rasm.Materials.Maps;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Skia;
@@ -60,10 +60,8 @@ internal sealed record OfferedFile(string Name, MaterialFinish Finish, Option<Ma
     internal static IO<Unit> Weigh(StudioState state, Seq<OfferedFile> offered)
         => offered.Filter(file => !state.Bench.Delivery.Losses.ContainsKey(file.Key)).Strict() switch {
             [] => unitIO,
-            [var first, ..] fresh => from read in MaterialFiles.Maps(state, first.Finish)
-                                     from extent in IO.lift(PixelExtent.Validated(Texels, Texels))
-                                     from maps in MaterialBake.InBackground(read.Source.Read(extent, []))
-                                     from losses in MaterialBake.InBackground(IO.lift(() => fresh.Map(file => (file.Key, Lost: file.Lost(maps))).Strict()))
+            [var first, ..] fresh => from read in MaterialFiles.Maps(state, first.Finish, Texels)
+                                     from losses in IO.lift(() => fresh.Map(file => (file.Key, Lost: file.Lost(read.Maps))).Strict()).OffMainThread
                                      from kept in state.Bring(bench => bench with { Delivery = bench.Delivery with { Losses = bench.Delivery.Losses.AddOrUpdateRange(losses) } })
                                      select kept,
         };

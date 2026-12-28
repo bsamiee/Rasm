@@ -55,7 +55,7 @@ internal static class BondDrawing {
                     JointLines.BothEdges => false,
                     JointLines.Middle => true,
                 }
-                from drawn in MaterialBake.InBackground(IO.lift(() => run.Drawn(middles)))
+                from drawn in IO.lift(() => run.Drawn(middles)).OffMainThread
                 from walls in drawn.MapM(face => from sides in Scopes.Acquired(IO.lift(() => face.Lines.Map<Curve>(static line => new PolylineCurve(line)).Strict()))
                                                  from joined in face.Meshed ? Scopes.Acquired(Calls.Many(() => Curve.JoinCurves(sides, doc.ModelAbsoluteTolerance), minimum: 0)) : IO.pure(sides)
                                                  select (Wall: face.Wall.ToString(), Parts: joined.Map(static curve => (Shape: (GeometryBase)curve, Drawn: Option<Action<ObjectAttributes>>.None)).Strict()))
@@ -70,7 +70,7 @@ internal static class BondDrawing {
     // --- [HATCH]
 
     private static IO<Unit> Pattern(StudioState state, MaterialFinish finish) {
-        return from laid in MaterialBake.InBackground(MaterialPieces.Of(finish.Design, new LayoutRequest { Tile = Some((finish.Formed, finish.Formed)) }))
+        return from laid in MaterialPieces.Of(finish.Design, new LayoutRequest { Tile = Some((finish.Formed, finish.Formed)) }).OffMainThread
                from fill in IO.lift(() => HatchFill.Lined.Repeating((finish.Width, finish.Width),
                    Shown(laid.Pieces.Map(static piece => double.Min(piece.Size.Length, piece.Size.Height)).Min(finish.Formed.Meters.ToDouble())),
                    laid.Middles().Filter(static line => line[0].Bulge is 0d).Map(line => (Placed(line[0].Position), Placed(line[1].Position))).Strict(), trueSize: true, tolerance: Some(s_slack)))

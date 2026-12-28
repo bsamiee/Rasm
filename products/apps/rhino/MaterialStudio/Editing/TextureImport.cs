@@ -45,16 +45,16 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
     internal static IO<Unit> Choose(StudioState state, Seq<FilePath> files, bool add = false)
         => files.Distinct().MapM(file => Images(state.Document, file)).Bind(sources => sources.Bind(identity).Distinct().Strict() switch {
             [] => unitIO,
-            var images => MaterialBake.InBackground(TextureSet.Match(images.Map(static file => file.To())).Bind(static matches => Converts(matches)
-                    ? new TextureSet().Read(matches).Map(static read => read.Head) : IO.pure(Option<MaterialImport>.None))).Bind(read => read.Match(
+            var images => TextureSet.Match(images.Map(static file => file.To())).Bind(static matches => Converts(matches)
+                    ? new TextureSet().Read(matches).Map(static read => read.Head) : IO.pure(Option<MaterialImport>.None)).OffMainThread.Bind(read => read.Match(
                 Some: import => import.AssumedWidth.Match(
-                    Some: width => StudioPanel.Interface.Ask(state.Document, Sized("Size of the images", "Repeat width", width, "The images don't say how wide they are. Their relief grows with the width."), real => MaterialBake.InBackground(IO.lift(() => import.Maps.At(real))).Bind(maps => Laid(state, import.Name, maps, add))),
+                    Some: width => StudioPanel.Interface.Ask(state.Document, Sized("Size of the images", "Repeat width", width, "The images don't say how wide they are. Their relief grows with the width."), real => IO.lift(() => import.Maps.At(real)).OffMainThread.Bind(maps => Laid(state, import.Name, maps, add))),
                     None: () => Laid(state, import.Name, import.Maps, add)),
                 None: () => StudioPanel.Interface.Ask(state.Document, Plan(images, add), chosen => chosen.Create(state, add)))),
         });
 
     private static IO<Unit> Laid(StudioState state, string name, MaterialMaps maps, bool add)
-        => MaterialBake.Import(maps, Some(state.Document)).Bind(material => add
+        => MaterialSampling.Import(maps, Some(state.Document)).Bind(material => add
             ? state.Mapped(current => current.WithTextures(maps, material)) : StudioState.Draft(state.Document, material, Some(name)));
 
     internal static Question<UnitsNet.Length> Sized(string title, string side, UnitsNet.Length assumed, string help)
@@ -72,7 +72,7 @@ internal sealed record TextureImport(HashMap<TextureType, FilePath> Slots) {
               from folder in IO.lift(() => FolderPath.From(model.Match(
                   Some: static path => Path.Join(path.Folder.To(), $"{Path.GetFileNameWithoutExtension(path.To())} textures"),
                   None: static () => Path.Join(FileSettings.LocalProfileDataFolder, nameof(MaterialTexture))))).OnMainThread
-              from images in MaterialBake.InBackground(PictureFile.Extract(file, folder))
+              from images in PictureFile.Extract(file, folder).OffMainThread
               from told in when(model.IsNone, Notice.Tell($"This model has no file yet, so its images are in {folder.To()}")).As()
               select images
             : IO.pure(Seq(file));

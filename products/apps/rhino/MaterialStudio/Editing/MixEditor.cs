@@ -6,12 +6,12 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
-using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
 using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Widgets;
@@ -97,9 +97,8 @@ internal sealed record Blend(MaterialControl<material_units> Units, Option<(Mate
     internal IO<Seq<(Key Lot, Unicolour Color)>> Colored(RhinoDoc doc, MaterialFinish finish)
         => Names.Map((_, index) => index).MapM(index =>
                 from alone in IO.lift(Alone(finish.Design, Some(index)))
-                from source in (finish with { Design = alone }).Maps(Some(doc))
-                from extent in IO.lift(PixelExtent.Validated(Texels, Texels))
-                from color in MaterialBake.InBackground(source.Read(extent, [MaterialProperty.Base, MaterialProperty.EdgeDistance]).Bind(static maps => IO.lift(() => Mean(maps))))
+                from maps in (finish with { Design = alone }).Maps(Texels, [MaterialProperty.Base, MaterialProperty.EdgeDistance], Some(doc))
+                from color in IO.lift(() => Mean(maps)).OffMainThread
                 select color.Map(held => (KeyOf(index), held)))
             .Map(static rows => rows.Somes().Strict());
 

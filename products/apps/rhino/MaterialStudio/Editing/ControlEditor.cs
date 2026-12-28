@@ -7,6 +7,7 @@ using Rasm.Materials.Designs;
 using Rasm.Materials.Forming;
 using Rasm.RhinoCommon.Display.Analysis;
 using Rasm.RhinoCommon.Display.Drawing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Widgets;
 using Rhino;
@@ -59,15 +60,14 @@ internal static class ControlEditor {
     }
 
     private static IO<InfluenceProbe> Probe(RhinoDoc doc, MaterialFinish finish)
-        => MaterialBake.InBackground(
-            from design in DesignMaterial.Resolve(finish.Design, Some(doc))
+        => (from design in DesignMaterial.Resolve(finish.Design, Some(doc))
             from forming in IO.lift(static () => DesignMaterial.Forming)
             from library in forming.Library(design)
             from extent in IO.lift(PixelExtent.Validated(Texels, Texels))
             from program in use(library.Compile(design))
-            from raster in use(program.Raster(DesignForming.Repeat(finish, extent)))
+            from raster in use(program.Raster(finish.Tile(extent)))
             from probe in use(() => new InfluenceProbe(raster))
-            select probe);
+            select probe).OffMainThread;
 
     private static IO<Widget> Shown(RhinoDoc doc, Seq<Mesh> meshes, IO<Option<MaterialInfluence>> found)
         => from held in found

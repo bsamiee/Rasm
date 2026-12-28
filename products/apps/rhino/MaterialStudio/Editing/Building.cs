@@ -116,7 +116,7 @@ internal sealed class Building {
     private IO<Unit> Replaced(Seq<ReachedSurface> reached)
         => (from earlier in _reading.Exchange(static held => held with { IsMeasuring = true, Refusal = None })
             from made in Scopes.Acquired(Forming.Measurement.Measure(_document, reached, earlier.Walls), fresh => SurfaceMeasurement.Dropped(fresh, earlier.Walls))
-            from read in MaterialBake.InBackground(IO.lift(() => BuildingReading.Of(made)))
+            from read in IO.lift(() => BuildingReading.Of(made)).OffMainThread
             from settled in Settled(read)
             select settled).BracketFail();
 
@@ -137,7 +137,7 @@ internal sealed class Building {
            select unit;
 
     private IO<Unit> Shown(Seq<MeasuredObject> walls, WallMeasure measure, EmpiricalDistribution spread)
-        => from colors in walls.Show(_document, measure.Property,
+        => from colors in MeasuredObject.Show(_document, walls, measure.Property,
                new ColorScale.Continuous(measure.Scale, new ColorRamp.Mapped(Colourmaps.Viridis)).Fitted(new Interval(spread.ValueAt(Extremes), spread.ValueAt(1d - Extremes))), measure.Lane)
            from told in Told(now => now with { Colors = Some(colors) })
            select told;

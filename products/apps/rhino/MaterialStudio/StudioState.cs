@@ -38,7 +38,7 @@ internal sealed record MaterialEntry(Guid Id, string Name, string Kind, string T
     internal static MaterialEntry Of(RenderMaterial material)
         => new(material.Id, material.Name, material.TypeName, material.Tags, material.RenderHash,
             material is DesignMaterial || material.TypeId == ContentUuids.PhysicallyBasedMaterialType,
-            Optional(material as DesignMaterial).Bind(static design => design.Binding.Read().ToOption())) { IsShared = material is not FormedMaterial { Source.IsSome: true } };
+            Optional(material as DesignMaterial).Bind(static design => design.Binding.Read().ToOption())) { IsShared = material is not IAppearanceContent { Follows.IsSome: true } };
 
     internal IO<RenderMaterial> Content(RhinoDoc doc) => Calls.Of(() => doc.RenderMaterials.Find(Id)).OnMainThread;
 }
@@ -57,8 +57,9 @@ internal sealed record SelectedSurface(
             let whole = owner.Geometry.GetBoundingBox(accurate: false)
             let bounds = Optional(face.Geometry()).Filter(_ => target.Face.IsSet).Map(static part => part.GetBoundingBox(accurate: false))
                 .Filter(static box => box.IsValid).IfNone(whole)
-            let formed = toHashMap(toSeq(materials.AsIterable()).Choose(row => Optional(doc.RenderMaterials.Find(row.Value) as FormedMaterial).Map(held => (row.Key, held))))
-            select new SelectedSurface(target, materials.Map((face, id) => formed.Find(face).Bind(static held => held.Source).Map(static design => design.Id).IfNone(id)), bounds, layer.Id, layer.Name,
+            let formed = toHashMap(toSeq(materials.AsIterable()).Choose(row => Optional(doc.RenderMaterials.Find(row.Value)).Filter(ObjectForming.IsFormed)
+                .Map(held => (row.Key, Design: Optional(held as IAppearanceContent).Bind(static content => content.Follows)))))
+            select new SelectedSurface(target, materials.Map((face, id) => formed.Find(face).Bind(identity).IfNone(id)), bounds, layer.Id, layer.Name,
                 Optional(owner as InstanceObject).Map(static instance => instance.InstanceDefinition.Name)) { IsFormed = formed.ContainsKey(target.Face), Revision = owner.RuntimeSerialNumber }).Bracket();
 }
 
@@ -289,10 +290,9 @@ internal sealed record StudioState {
 
     internal static IO<Unit> Observe(RhinoDoc doc, StateReading<Option<SessionView>> view) {
         Session session = Mounted(doc);
-        Option<Func<RhinoDoc, IO<ISurfacePainter>>> painter = DesignMaterial.Forming.ToOption().Bind(static forming => forming.Painter);
         return from watched in session.Watched
-               from shownFirst in MaterialPreview.Open(doc, painter)
-               from shownBeside in MaterialPreview.Open(doc, painter)
+               from shownFirst in DesignMaterial.Preview(doc)
+               from shownBeside in DesignMaterial.Preview(doc)
                from gallery in MaterialGallery.Follow(doc,
                    HostEvent.Of(session.Bench).Choose(static bench => Some(bench.Gallery)).Distinct(static _ => unit, static place => place))
                from guided in Building.Follow(doc)
