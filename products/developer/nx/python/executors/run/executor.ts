@@ -6,6 +6,7 @@ import { normalizePath } from '@nx/devkit';
 import type { BatchExecutorTaskResult } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
 import { NxRuntime } from '@rasm/nx/runtime';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { runProcess } from '@rasm/process/run';
 import { Array, Clock, Effect, Formatter, Number, Option, Order, Predicate, Record, Schema, Semaphore, Stream, String, Struct } from 'effect';
 import { UvEnvironment } from '#/uv-environment';
@@ -28,6 +29,7 @@ const runExecutor = executor.batch(
         command: Schema.NonEmptyArray(Schema.NonEmptyString).annotate({ description: 'Program and arguments. Tasks of a batch that differ in source alone share one process' }),
         source: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Folder the program checks for this project, relative to cwd, passed after the arguments' }),
         base: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Folder other projects import source from, relative to cwd, added to MYPYPATH' }),
+        links: Schema.optionalKey(Schema.Record(Schema.String, Schema.NonEmptyString)).annotate({ description: 'Folders the command names by a link, each with the folder its findings are printed under, relative to cwd' }),
         env: executor.env,
     }).annotate({ description: 'Runs a program in an environment uv installs from the lock, checking the projects of a batch in one process and giving each its own findings' }),
     (tasks, { root, projectName, taskGraph, parallel }) => {
@@ -35,10 +37,16 @@ const runExecutor = executor.batch(
         const workers = Semaphore.makeUnsafe(parallel);
         const check = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<(typeof tasks)[number]>) {
             const [head] = group;
-            const { cwd, command, env, __unparsed__: words } = head.options;
+            const { cwd, command, env, links = {}, __unparsed__: words } = head.options;
             const uv = UvEnvironment.runCommand(head.options, cwd, env);
             const { jsonArgs = [], locksCache = false, syntaxError } = CHECKERS[Array.headNonEmpty(command)] ?? {};
             const directory = resolve(root, cwd);
+            const shownFolders = Record.toEntries(links).flatMap(([link, folder]) => {
+                const shown = NxWorkspace.isContained(folder) ? folder : resolve(directory, folder);
+                return [resolve(directory, link), link].map((path) => [`${path}/`, `${shown}/`] as const);
+            });
+            const readable = (output: string) => shownFolders.reduce((text, [link, folder]) => text.replaceAll(link, () => folder), stripVTControlCharacters(output));
+            const channel = shownFolders.length > 0 ? 'pipe' : stdio;
             const bases = Array.dedupe(group.flatMap(({ options }) => Array.fromNullishOr(options.base)).map((base) => resolve(directory, base)));
             const { values } = parseArgs({ args: [...command, ...words], options: { 'cache-dir': { type: 'string' }, output: { type: 'string', short: 'O' } }, strict: false });
             const structured = group.length > 1 && jsonArgs.length > 0 && values.output === undefined;
@@ -50,15 +58,15 @@ const runExecutor = executor.batch(
                 cwd: directory,
                 env: { ...env, ...uv.env, ...(bases.length > 0 && { MYPYPATH: [...bases, process.env['MYPYPATH'] ?? ''].filter(String.isNonEmpty).join(delimiter) }) },
                 extendEnv: true,
-                stdout: stdio,
-                stderr: stdio,
+                stdout: channel,
+                stderr: channel,
             }).pipe(
                 Effect.map((output) => ({ stdout: output.stdout, stderr: output.stderr, reason: undefined, message: '' })),
                 Effect.catchTag('ProcessError', Effect.succeed),
             );
             const endTime = yield* Clock.currentTimeMillis;
-            const outputText = stripVTControlCharacters(stdout);
-            const errorText = stripVTControlCharacters(stderr);
+            const outputText = readable(stdout);
+            const errorText = readable(stderr);
             const deepestFirst = Array.sortWith(group, ({ options: { source } }) => source?.length ?? -1, Order.flip(Order.Number));
             const locate = (file: string) =>
                 Array.findFirst(deepestFirst, ({ options: { source } }) => source !== undefined && (file === source || file.startsWith(`${source}/`))).pipe(
