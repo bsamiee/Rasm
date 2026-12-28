@@ -98,7 +98,7 @@ public closed record Graphic {
     public sealed record TechnicalWires(RhinoObject Subject, Color Color, DrawnLength Border, DrawnLength Contour, DrawnLength Crease) : Graphic;
     public sealed record Held(DrawState State, params Seq<Graphic> Graphics) : Graphic;
     public sealed record Custom(Func<BoundingBox> Area, Func<DisplayPipeline, Fin<Unit>> Draw) : Graphic {
-        public Func<rhino_handle> List { get; init; } = static () => default;
+        internal Func<rhino_handle> List { get; init; } = static () => default;
     }
 
     public Option<GraphicStage> Stage { get; init; }
@@ -164,5 +164,6 @@ public closed record Graphic {
         => Scopes.Owned(
             from scene in GraphicScene.Open(shown.Value)
             from subscribed in HostEvent.Of(shown).Within(graphics => scene.Update(graphics) >> redraw.IfNone(unitIO))
-            select (Bounds: fun(() => scene.Bounds), Draw: act((DisplayPipeline pipeline) => scene.Draw(pipeline, Enum.GetValues<GraphicStage>())))).Map(static held => held.Value);
+            let stages = Enum.GetValues<GraphicStage>()
+            select (Bounds: fun(() => scene.Bounds), Draw: act((DisplayPipeline pipeline) => scene.Draw(pipeline, stages)))).Map(static held => held.Value);
 }

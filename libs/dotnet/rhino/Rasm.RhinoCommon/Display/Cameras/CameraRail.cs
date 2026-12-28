@@ -27,7 +27,7 @@ public sealed class CameraRail {
             ArcCurve { Arc: var arc } => Fault.Unless(arc.IsValid, RhinoReason.Invalid, arc).Map(_ =>
                 new CameraRail(arc.Length, arc.IsCircle, share => arc.PointAt(arc.AngleDomain.ParameterAt(share)))),
             _ when curve.TryGetPolyline(out Polyline? line) => Linear(Distinct(toSeq(line)), timed: false),
-            _ => Measured(curve),
+            _ => Measured(curve, curve.GetLength()),
         };
 
     public static Fin<CameraRail> Through(Seq<Point3d> points, bool smooth = false, bool closed = false) {
@@ -45,7 +45,8 @@ public sealed class CameraRail {
         => closed
             ? Fault.Unless(!positions.IsEmpty && positions.ForAll(static point => point.IsValid), RhinoReason.Invalid, positions).Map(_ => {
                 Point3d[] keys = positions.ToArray();
-                return new CameraRail(new Polyline(positions + positions.Head.ToSeq()).Length, closed: true, Circled(keys, tolerance).IfNone(() => Cycled(keys)), Timed(keys.Length));
+                return new CameraRail(new Polyline(positions + positions.Head.ToSeq()).Length, closed: true, Circled(keys, tolerance).IfNone(() => Cycled(keys)),
+                    positions.Map((_, index) => (double)index / keys.Length).Strict());
             })
             : Linear(positions, timed: true);
 
@@ -65,25 +66,22 @@ public sealed class CameraRail {
     private static Seq<Point3d> Distinct(Seq<Point3d> points)
         => points.Head.ToSeq() + points.Zip(points.Skip(1)).Filter(static pair => pair.First != pair.Second).Map(static pair => pair.Second);
 
-    private static Seq<double> Timed(int count) => toSeq(Enumerable.Range(0, count)).Map(index => (double)index / count).Strict();
-
     private static Fin<CameraRail> Interpolated(Curve curve, int points) {
         using Curve owned = curve;
         double length = owned.GetLength();
-        Seq<double> passed = toSeq(owned.SpanVector()).Map(at => at > owned.Domain.T0 ? owned.GetLength(new Interval(owned.Domain.T0, at)) / length : 0d).Strict();
-        return Measured(owned, passed.Count == points ? passed : []);
+        double start = owned.Domain.T0;
+        double[] spans = owned.SpanVector();
+        return Measured(owned, length, spans.Length == points
+            ? toSeq(spans).Map(at => at > start ? owned.GetLength(new Interval(start, at)) / length : 0d).Strict() : []);
     }
 
-    private static Fin<CameraRail> Measured(Curve curve, Seq<double> marks = default) {
-        double length = curve.GetLength();
-        return from measured in Fault.Unless(length is > 0d and < double.PositiveInfinity, RhinoReason.Invalid, curve.ObjectType)
-               let closed = curve.IsClosed
-               from archive in RhinoArchive.FromObject(curve)
-               select new CameraRail(length, closed, share => archive.ToObject<Curve>().Bind(copy => {
-                   using (copy)
-                       return Conversions.Present(copy.PointAtNormalizedLength(share)).ToFin(Fault.Of(RhinoReason.Declined, (copy.ObjectType, share)));
-               }), marks);
-    }
+    private static Fin<CameraRail> Measured(Curve curve, double length, Seq<double> marks = default)
+        => from measured in Fault.Unless(length is > 0d and < double.PositiveInfinity, RhinoReason.Invalid, curve.ObjectType)
+           from archive in RhinoArchive.FromObject(curve)
+           select new CameraRail(length, curve.IsClosed, share => archive.ToObject<Curve>().Bind(copy => {
+               using (copy)
+                   return Conversions.Present(copy.PointAtNormalizedLength(share)).ToFin(Fault.Of(RhinoReason.Declined, (copy.ObjectType, share)));
+           }), marks);
 
     private static Fin<CameraRail> Linear(Seq<Point3d> points, bool timed)
         => from good in Fault.Unless(!points.IsEmpty && points.ForAll(static point => point.IsValid), RhinoReason.Invalid, points)
@@ -203,6 +201,7 @@ public sealed class CameraRail {
 
     private static Seq<(double Share, double Level)> Followed(ILookup<int, double> struck, double[] shares, double start)
         => toSeq(shares.Index()).Fold((Level: start, Steps: Seq<(double Share, double Level)>()), (walked, sample) =>
-            toSeq(struck[sample.Index].OrderBy(level => double.Abs(level - walked.Level))).Head
-                .Map(level => (level, walked.Steps.Add((sample.Item, level)))).IfNone(walked)).Steps.Strict();
+            struck.Contains(sample.Index) && struck[sample.Index].MinBy(level => double.Abs(level - walked.Level)) is var nearest
+                ? (nearest, walked.Steps.Add((sample.Item, nearest)))
+                : walked).Steps.Strict();
 }

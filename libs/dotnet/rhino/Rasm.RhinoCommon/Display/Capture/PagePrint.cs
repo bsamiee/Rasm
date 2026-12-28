@@ -67,11 +67,12 @@ public sealed record PagePrint {
            select new PagePrint(paper, density, media) { Scale = scale, Page = page };
 
     public static Option<PagePrint> Fitted(
-        (UnitsNet.Length Width, UnitsNet.Length Height) page, SheetBounds area, Seq<PrintPaper> papers, ScaleSeries series, double density)
-        => toSeq(papers.Choose(paper => Validated(paper, density, page: page).ToOption())
-            .Choose(print => toSeq(series.Members.OrderDescending()).Map(scale => print with { Scale = scale }).Find(scaled => scaled.Keeps(area)))
-            .OrderByDescending(static print => print.Reduced).ThenBy(static print => print.Paper.Width * print.Paper.Height)
-            .ThenByDescending(print => print.Paper.Width > print.Paper.Height == page.Width > page.Height)).Head;
+        (UnitsNet.Length Width, UnitsNet.Length Height) page, SheetBounds area, Seq<PrintPaper> papers, ScaleSeries series, double density) {
+        Seq<PagePrint> media = toSeq(papers.Choose(paper => Validated(paper, density, page: page).ToOption())
+            .OrderBy(static print => print.Paper.Width * print.Paper.Height)
+            .ThenByDescending(print => print.Paper.Width > print.Paper.Height == page.Width > page.Height));
+        return toSeq(series.Members.OrderDescending()).Choose(scale => media.Map(print => print with { Scale = scale }).Find(print => print.Keeps(area))).Head;
+    }
 
     public static Fin<Size> Pixels(double width, double height, double density, MidpointRounding rounding) {
         (double across, double down) = (double.Round(width * density, rounding), double.Round(height * density, rounding));

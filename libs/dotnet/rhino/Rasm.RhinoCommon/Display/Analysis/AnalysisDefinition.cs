@@ -52,21 +52,22 @@ public sealed record AnalysisSamples(params Seq<(ComponentIndexType Component, R
         double whole = At(Layer(ComponentIndexType.BrepFace), part);
         double factor = Unit.Filter(static unit => !LengthUnit.IsNone(in unit)).Map(static unit => LengthUnit.Scale(in unit, in LengthUnit.Meters)).IfNone(1d);
         MeshTopologyVertexList points = mesh.TopologyVertices;
-        double[] values = AroundFaces(mesh);
+        (double[] values, int[] counts) = AroundFaces(mesh);
         for (int index = 0; index < values.Length; index++) {
             int point = shared.IsEmpty && edges.IsEmpty ? -1 : points.TopologyVertexIndex(index);
-            values[index] = factor * First(At(vertices, index), At(shared, point), AroundEdges(points, point, edges), values[index], whole);
+            double face = counts.Length is 0 ? double.NaN : values[index] / counts[index];
+            values[index] = factor * First(At(vertices, index), At(shared, point), AroundEdges(points, point, edges), face, whole);
         }
 
         return values;
     }
 
-    private double[] AroundFaces(Mesh mesh) {
+    private (double[] Sums, int[] Counts) AroundFaces(Mesh mesh) {
         ReadOnlySpan<double> faces = Layer(ComponentIndexType.MeshFace);
         ReadOnlySpan<double> ngons = Layer(ComponentIndexType.MeshNgon);
         int[] corners = faces.IsEmpty && ngons.IsEmpty ? [] : mesh.Faces.ToIntArray(asTriangles: false);
         double[] sums = new double[mesh.Vertices.Count];
-        int[] counts = new int[sums.Length];
+        int[] counts = corners.Length is 0 ? [] : new int[sums.Length];
         for (int face = 0; face < corners.Length / 4; face++) {
             double value = First(At(faces, face), ngons.IsEmpty ? double.NaN : At(ngons, mesh.Ngons.NgonIndexFromFaceIndex(face)));
             ReadOnlySpan<int> around = corners.AsSpan(4 * face, 4);
@@ -76,7 +77,7 @@ public sealed record AnalysisSamples(params Seq<(ComponentIndexType Component, R
             }
         }
 
-        return [.. sums.Zip(counts, static (sum, count) => sum / count)];
+        return (sums, counts);
     }
 
     private static double AroundEdges(MeshTopologyVertexList points, int point, ReadOnlySpan<double> edges) {
@@ -163,7 +164,7 @@ public closed record AnalysisDefinition(LocalizeStringPair Name) {
 public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSelf : DefinedAnalysisMode<TSelf>, IDefined<AnalysisDefinition> {
     private sealed record Painted(MeshMeasure Measure, Seq<double[]> Samples, MappingTag Tag);
 
-    private sealed record Pictured(MeasuredTexture Measured, Option<string> Name);
+    private sealed record Pictured(MeasuredTexture Measured, string Name);
 
     private readonly AnalysisDefinition _definition = TSelf.Definition;
     private readonly AtomHashMap<(uint Document, Guid Object), Painted> _painted = AtomHashMap<(uint Document, Guid Object), Painted>();
@@ -211,17 +212,15 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
 
     private void Shade(RhinoObject obj, MeasuredTexture measured, DisplayPipelineAttributes attributes) {
         (uint Document, Guid Object) key = KeyOf(obj);
-        Pictured shown = _pictured.Find(key).Filter(held => held.Measured == measured with {
+        _ = _pictured.Find(key).Filter(held => held.Measured == measured with {
             Channel = held.Measured.Channel,
             FollowsMaterial = held.Measured.FollowsMaterial,
             Placement = held.Measured.Placement,
-        }).IfNone(() => {
-            Pictured fresh = new(measured, measured.Load().Match(
-                Succ: static name => Some(name),
-                Fail: static error => Session.Failed(error, nameof(SetUpDisplayAttributes)).Return(Option<string>.None)));
-            return Discard(key).Return(_pictured.AddOrUpdate(key, fresh)).Return(fresh);
-        });
-        _ = shown.Name.Iter(name => ignore(measured.Shade(obj, attributes, name).ThrowIfFail()));
+        }).Match(
+            Some: static held => Fin.Succ(held.Name),
+            None: () => measured.Load().Map(name => Discard(key).Return(_pictured.AddOrUpdate(key, new Pictured(measured, name))).Return(name)))
+            .Bind(name => measured.Shade(obj, attributes, name))
+            .IfFail(static error => Session.Failed(error, nameof(SetUpDisplayAttributes)));
     }
 
     protected sealed override void UpdateVertexColors(RhinoObject obj, Mesh[] meshes)
@@ -235,18 +234,22 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
         if (held.Exists(last => last.Measure == measure))
             return;
 
-        Seq<double[]> samples = held.Filter(last => last.Measure == measure with { Colors = last.Measure.Colors }).Map(static last => last.Samples)
-            .IfNone(() => Session.Run(measure.Read(meshes)).IfFail(error => Session.Failed(error, nameof(UpdateVertexColors))
-                .Return(meshes.Map(static mesh => Enumerable.Repeat(double.NaN, mesh.Vertices.Count).ToArray()).Strict())));
-        _ = measure.Colors.Paint(meshes.Zip(samples, static (mesh, values) => (mesh, values)).Strict()).Match(
-            Succ: _ => {
+        Fin<Seq<double[]>> sampled = held.Filter(last => last.Measure == measure with { Colors = last.Measure.Colors })
+            .Match(Some: static last => Fin.Succ(last.Samples), None: () => Session.Run(measure.Read(meshes)));
+        _ = sampled.Match(
+            Succ: samples => measure.Colors.Paint(meshes.Zip(samples, static (mesh, values) => (mesh, values)).Strict()).Map(_ => {
                 MappingTag tag = new() {
                     Id = Id, MappingCRC = unchecked((uint)HashCode.Combine(obj.RuntimeSerialNumber, measure)), MeshTransform = Transform.Identity,
                 };
                 Painted next = new(measure, samples, tag);
                 return meshes.Iter(mesh => { mesh.VertexColors.Tag = tag; })
                     .Return(ignore(_painted.SwapKey(key, current => current == previous ? Some(next) : current)));
-            }, Fail: static error => Session.Failed(error, nameof(UpdateVertexColors)));
+            }),
+            Fail: error => {
+                _ = Session.Failed(error, nameof(UpdateVertexColors));
+                _ = _painted.SwapKey(key, current => current == previous ? None : current);
+                return measure.Colors.Paint(meshes.Map(static mesh => (mesh, Enumerable.Repeat(double.NaN, mesh.Vertices.Count).ToArray())).Strict());
+            }).IfFail(static error => Session.Failed(error, nameof(UpdateVertexColors)));
     }
 
     // --- [DRAWING]
@@ -282,7 +285,7 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
         => Contain(() => (toSeq(_painted.Keys) + toSeq(_pictured.Keys)).Filter(leaves).Distinct().Strict().Iter(key => Discard(key)));
 
     private Unit Discard((uint Document, Guid Object) key) {
-        _ = _pictured.Find(key).Bind(static held => held.Name).Iter(static name => ignore(TextureCache.Remove(name)));
+        _ = _pictured.Find(key).Iter(static held => ignore(TextureCache.Remove(held.Name)));
         _ = _pictured.Remove(key);
         return _painted.Remove(key);
     }

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Drawing;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -13,7 +14,7 @@ namespace Rasm.RhinoCommon.Display.Drawing;
 
 internal sealed class GraphicScene : IDisposable {
     private sealed class Painting(Func<DisplayPipeline, Fin<Unit>> paint) {
-        private HashSet<Error> _told = HashSet<Error>();
+        private LanguageExt.HashSet<Error> _told = LanguageExt.HashSet<Error>.Empty;
 
         internal void Draw(DisplayPipeline pipeline)
             => Try.lift(() => paint(pipeline)).Run().Match(Succ: static _ => Option<Error>.None, Fail: static error => Some(error))
@@ -23,10 +24,8 @@ internal sealed class GraphicScene : IDisposable {
                 });
     }
 
-    private sealed record Image(DisplayImage Source, Owned<Func<DisplayPipeline, Rectangle, Fin<Unit>>> Loaded);
-
     private readonly EnvIO _resources = EnvIO.New(token: CancellationToken.None);
-    private Seq<Image> _images = [];
+    private readonly OrderedDictionary<DisplayImage, Owned<Func<DisplayPipeline, Rectangle, Fin<Unit>>>> _images = [with(ReferenceEqualityComparer.Instance)];
     private Option<Owned<HashMap<GraphicStage, Painting>>> _stages;
     private (BoundingBox Still, Seq<Graphic> Moving) _bounds = (BoundingBox.Empty, []);
 
@@ -57,11 +56,12 @@ internal sealed class GraphicScene : IDisposable {
             select released).Scoped(Some(_resources)).Uninterrupted.OnMainThread;
 
     private Seq<IO<Unit>> Shown(Seq<Graphic> graphics, Owned<HashMap<GraphicStage, Painting>> stages) {
-        Seq<DisplayImage> pictures = Pictures(graphics).Strict();
-        (Seq<Image> kept, Seq<Image> left) = _images.Partition(row => pictures.Exists(source => ReferenceEquals(source, row.Source)));
-        Seq<IO<Unit>> retired = (_stages.ToSeq().Map(static held => held.Release) + left.Map(static row => row.Loaded.Release)).Strict();
-        (_images, _stages) = (kept.Strict(), Some(stages));
-        _bounds = (Graphic.Joined(graphics.Filter(static graphic => !graphic.ReadsBounds), Transform.Identity), graphics.Filter(static graphic => graphic.ReadsBounds).Strict());
+        Seq<DisplayImage> left = toSeq(_images.Keys.Except(Pictures(graphics), _images.Comparer)).Strict();
+        Seq<IO<Unit>> retired = (_stages.ToSeq().Map(static held => held.Release) + left.Map(source => _images[source].Release)).Strict();
+        _ = left.Iter(source => ignore(_images.Remove(source)));
+        _stages = Some(stages);
+        (Seq<Graphic> moving, Seq<Graphic> still) = graphics.Partition(static graphic => graphic.ReadsBounds);
+        _bounds = (Graphic.Joined(still, Transform.Identity), moving.Strict());
         return retired;
     }
 
@@ -74,14 +74,15 @@ internal sealed class GraphicScene : IDisposable {
         });
 
     private IO<Func<DisplayPipeline, Rectangle, Fin<Unit>>> Loaded(DisplayImage source)
-        => IO.lift(() => _images.Find(row => ReferenceEquals(row.Source, source)).Map(static row => row.Loaded)).Bind(held => held.Match(
+        => IO.lift(() => Optional(_images.GetValueOrDefault(source))).Bind(held => held.Match(
             Some: IO.pure,
             None: () => from loaded in Scopes.Owned(source.Loaded)
-                        from kept in IO.lift(() => { _images = _images.Add(new Image(source, loaded)); })
+                        from kept in IO.lift(() => _images.Add(source, loaded))
                         select loaded)).Scoped(Some(_resources)).Map(static loaded => loaded.Value);
 
     public void Dispose() {
-        (_images, _stages, _bounds) = ([], None, (BoundingBox.Empty, []));
+        _images.Clear();
+        (_stages, _bounds) = (None, (BoundingBox.Empty, []));
         _resources.Dispose();
     }
 }

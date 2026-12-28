@@ -138,7 +138,7 @@ public closed record DisplayImage {
     private static Fin<Unit> Laid(DisplayPipeline pipeline, DisplayBitmap image, System.Drawing.Rectangle area)
         => Try.lift(() => pipeline.DrawBitmap(image, area.X, area.Y, area.Width, area.Height)).Run();
 
-    public unsafe IO<rhino_handle> Added
+    internal unsafe IO<rhino_handle> Added
         => this switch {
             Svg svg => svg.Raster.Bind(static pixels => pixels.Added),
             Pixels pixels => IO.lift(() => pixels.Stride).Bind(stride => Native.Acquire(pixels, (session, handle) => {
