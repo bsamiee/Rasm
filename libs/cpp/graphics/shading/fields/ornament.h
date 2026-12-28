@@ -7,6 +7,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "noise.h"
 #include "repeats.h"
@@ -17,7 +18,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { shading_ornament_most_bands = 65535U, shading_ornament_most_entries = 1024U, shading_ornament_most_cords = 8U, shading_ornament_no_piece = 65535U };
+enum : uint32_t { shading_ornament_most_bands = 65535U, shading_ornament_most_entries = 1024U, shading_ornament_most_cords = 8U, shading_ornament_no_piece = 65535U, shading_ornament_farthest_stray MEANING("Standard deviations past which no piece strays") = 2U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -130,6 +131,7 @@ typedef struct SUBJECT(pattern) shading_ornament_strap {
     float wander PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Standard deviation of an edge from its line, over the side of a tile") USUAL(0.0F, 0.02F) SUBJECT(variation);
     float wander_reach PARAMETER(parameter_unit_one, 0.001F, 10.0F, "Longest distance between those departures, over the side of a tile") USUAL(0.1F, 1.0F) SUBJECT(variation);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Departure each halving of that distance keeps") SUBJECT(variation);
+    float stray PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Standard deviation of a piece from its place along each axis, over the side of a tile, as in cut tile. The strap beside it widens on one side and narrows on the other") USUAL(0.0F, 0.02F) SUBJECT(variation);
     float second PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the tiles that take a choice of the second group, as crossings among bends") SUBJECT(variation);
     uint32_t seed SEED("Draw of the hand and of the choices of tiles");
 } shading_ornament_strap;
@@ -201,7 +203,7 @@ ROWS(shading_ornament_rows);
 
 static_assert(sizeof(shading_ornament_design) == 184U && alignof(shading_ornament_design) == 8U && __builtin_offsetof(shading_ornament_design, symmetry) == 80U);
 static_assert(sizeof(shading_ornament_courses) == 24U && __builtin_offsetof(shading_ornament_design, courses) == 156U);
-static_assert(sizeof(shading_ornament_strap) == 80U && alignof(shading_ornament_strap) == 4U);
+static_assert(sizeof(shading_ornament_strap) == 84U && alignof(shading_ornament_strap) == 4U);
 static_assert(sizeof(shading_ornament_end) == 52U && sizeof(shading_ornament_band) == 124U && alignof(shading_ornament_band) == 4U);
 static_assert(sizeof(shading_ornament_piece) == 16U && sizeof(shading_ornament_bucket) == 8U);
 static_assert(sizeof(shading_ornament_rows) == 96U && alignof(shading_ornament_rows) == 4U);
@@ -228,7 +230,7 @@ typedef struct SUBJECT(pattern) field_ornament {
 #endif
 } field_ornament;
 
-static_assert(sizeof(field_ornament) == 344U && alignof(field_ornament) == 8U && __builtin_offsetof(field_ornament, strap) == 200U && __builtin_offsetof(field_ornament, border) == 316U);
+static_assert(sizeof(field_ornament) == 344U && alignof(field_ornament) == 8U && __builtin_offsetof(field_ornament, strap) == 200U && __builtin_offsetof(field_ornament, border) == 320U);
 
 #ifndef __METAL_VERSION__
 
@@ -372,8 +374,7 @@ struct Ornament {
         const float2 bucket = metal::select(metal::clamp(within.value(), 0.0F, float(rows.side) - 0.5F), within.value(), open);
         const bool held = block != nullptr && metal::all(bucket >= 0.0F && bucket < float(rows.side));
         const View view{strap, bearing(metal::clamp(strap.contact, rows.contact.x, rows.contact.y)), pixel(drawn), place.reversed};
-        const auto found = [&]() __attribute__((always_inline)) { return walked(pattern, view, drawn.value() - moved, site + place.part, uint2(bucket)); };
-        const auto strayed = [&] {
+        const auto wandered = [&] {
             const metal_octaves_parameters spectrum{.detail = 8.0F, .roughness = strap.raggedness, .lacunarity = 2.0F};
             return strap.wander * fbm(strap.seed, spectrum).repeating(place.period.length, strap.wander_reach)(placed(place.at.value(), pixel(place.at))).value;
         };
@@ -383,7 +384,11 @@ struct Ornament {
             const int2 address = closed ? pattern.lattice.wrapped(site + place.part + step) : int2(0);
             return Laid_piece{closed ? laid.placed(tiled + moved + cell * float2(step) + float2(piece.middle)) : float2(0.0F), address};
         };
-        return seen(view, drawn - moved, held ? found() : Met{}, strap.wander > 0.0F ? strayed() : 0.0F, laid.axes, spanned(0) * spanned(1), copied);
+        const Found found = fold(Steps<2U>(held ? strap.stray > 0.0F ? 2U : 1U : 0U), Found{}, [&](const uint index, const Found before) __attribute__((always_inline)) {
+            const float2 shift = index > 0U && before.met.near_distance < INFINITY ? strap.stray * told_by(before.met, before.met.left, strap.seed, copied).strayed : float2(0.0F);
+            return Found{walked(pattern, view, drawn.value() - moved - shift, site + place.part, uint2(bucket)), shift};
+        });
+        return seen(view, drawn - moved - found.shift, found.met, strap.wander > 0.0F ? wandered() : 0.0F, laid.axes, spanned(0) * spanned(1), copied);
     }
 
 private:
@@ -411,6 +416,11 @@ private:
         bool left = false;
     };
 
+    struct Found {
+        Met met;
+        float2 shift MEANING("Way the piece beside the place has strayed");
+    };
+
     struct Laid {
         Dual<2> across MEANING("Distance to its middle line, positive on its left");
         Dual<2> edge MEANING("Distance to its edge, below 0 inside, turns rounded");
@@ -434,6 +444,7 @@ private:
     struct Told {
         float2 middle;
         float2 kind_and_draw;
+        float2 strayed MEANING("Way it lies from its place, in standard deviations. Ground that runs on stays");
     };
 
     template <typename Row>
@@ -450,6 +461,19 @@ private:
     }
 
     static auto unpacked(const uint word) -> Entry { return {metal::extract_bits(word, 0U, 16U), int2(metal::extract_bits(int2(as_type<int>(word)) >> int2(0, 8), 16U, 8U))}; }
+
+    template <typename Copied>
+    auto told_by(const Met met, const bool left, const uint seed, const Copied copied) const -> Told {
+        const device shading_ornament_band& band = row<shading_ornament_band>(rows.bands, met.near.band);
+        const Entry side = unpacked(left ? band.left : band.right);
+        const auto listed = [&] { return shading_ornament_piece(row<shading_ornament_piece>(rows.pieces, side.band)); };
+        const shading_ornament_piece piece = side.band != shading_ornament_no_piece ? listed() : shading_ornament_piece{.area = -1.0F};
+        const Laid_piece own = copied(met.near.step + side.step, piece);
+        const float4 draws = unit_draws(pcg(uint4(as_type<uint2>(own.address), side.band, seed)));
+        const float farthest = float(shading_ornament_farthest_stray);
+        const float2 strayed = metal::clamp(float2(normal_quantile(draws.y), normal_quantile(draws.z)), -farthest, farthest);
+        return {own.middle, float2(float(piece.kind), draws.x), piece.area >= 0.0F ? strayed : float2(0.0F)};
+    }
 
     auto chosen(const int2 address, const shading_ornament_strap strap) const -> uint {
         const float4 draw = unit_draws(pcg(uint4(as_type<uint2>(address), strap.seed, 1U)));
@@ -612,16 +636,8 @@ private:
 
         const bool reached = met.near_distance < INFINITY;
         const Laid beside = reached ? laid_at(met.near, view, at, shift) : Laid{};
-        const auto named = [&](const bool left) {
-            const device shading_ornament_band& band = row<shading_ornament_band>(rows.bands, met.near.band);
-            const Entry side = unpacked(left ? band.left : band.right);
-            const auto listed = [&] { return shading_ornament_piece(row<shading_ornament_piece>(rows.pieces, side.band)); };
-            const shading_ornament_piece piece = side.band != shading_ornament_no_piece ? listed() : shading_ornament_piece{.area = -1.0F};
-            const Laid_piece own = copied(met.near.step + side.step, piece);
-            return Told{own.middle, float2(float(piece.kind), unit_draws(pcg(uint4(as_type<uint2>(own.address), side.band, strap.seed))).x)};
-        };
-        const Told here = reached ? named(met.left) : Told{};
-        const Told beyond = reached ? named(!met.left) : Told{};
+        const Told here = reached ? told_by(met, met.left, strap.seed, copied) : Told{};
+        const Told beyond = reached ? told_by(met, !met.left, strap.seed, copied) : Told{};
         const Dual<2> kept = reached ? shape_coverage(-abs(beside.across)) : Dual<2>(1.0F);
         const auto afar = [&](const Dual<2> near, const float middle, const float spread) {
             const float drift = near.value - middle;

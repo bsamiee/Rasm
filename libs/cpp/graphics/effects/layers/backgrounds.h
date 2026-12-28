@@ -198,7 +198,7 @@ typedef struct SUBJECT(pattern) effect_background_ridges {
 } effect_background_ridges;
 
 static_assert(sizeof(effect_background_grain) == 20U && sizeof(effect_background_points) == 32U && sizeof(effect_background_wave) == 16U);
-static_assert(sizeof(effect_background_ornament) == 160U && sizeof(effect_background_studio) == 60U && sizeof(effect_background_curtains) == 100U);
+static_assert(sizeof(effect_background_ornament) == 164U && sizeof(effect_background_studio) == 60U && sizeof(effect_background_curtains) == 100U);
 static_assert(sizeof(effect_background_silk) == 116U && sizeof(effect_background_strands) == 72U && sizeof(effect_background_ridges) == 60U);
 
 #ifdef __METAL_VERSION__
