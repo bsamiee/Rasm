@@ -25,4 +25,12 @@ public sealed class ShapesTests {
         Assert.Equal(Some(3), (await Expect.FailReasonAsync(tried.Whole, RhinoReason.Declined)).Index);
         Assert.True(made.Disposed);
     }
+
+    [Fact]
+    public async Task TheOnlyPieceOfAPartialResultIsNotHandedOverAsIfNothingWereMissing() {
+        LineCurve made = new(Point3d.Origin, new Point3d(3, 4, 0));
+        using Shapes<Curve> tried = new(made) { Refused = [(Seq(3), Fault.Of(RhinoReason.Declined, nameof(made)))] };
+        Assert.Equal(Some(3), (await Expect.FailReasonAsync(tried.Only, RhinoReason.Declined)).Index);
+        Assert.True(made.Disposed);
+    }
 }

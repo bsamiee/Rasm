@@ -18,6 +18,10 @@ public abstract record Shapes : IDisposable {
 
     public Seq<(Seq<int> At, Error Error)> Refused { get; init; }
 
+    internal Fin<Unit> Complete => Refused.IsEmpty
+        ? unit
+        : Error.Many(Refused.Map(static row => row.At.Last.Fold(row.Error, static (error, at) => error.Indexed(at))).Strict());
+
     protected virtual IEnumerable<IDisposable> Owned => Geometry.AsEnumerable();
 
     internal static Fin<Seq<Seq<int>>> Owners(IEnumerable<int[]>? map, int count, [CallerArgumentExpression(nameof(map))] string expression = "")
@@ -61,8 +65,9 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
     public override Seq<GeometryBase> Geometry => [.. Values];
 
     public IO<T> Only => IO.lift(() => Claim().Match<Fin<T>>(
-        Some: owned => Values switch {
-            [T only] => Calls.Disposed(owned.Filter(piece => !ReferenceEquals(piece, only))).Return(only),
+        Some: owned => (Complete, Values) switch {
+            (Fin<Unit>.Fail { Error: var error }, _) => Calls.Disposed(owned).Return(error),
+            (_, [T only]) => Calls.Disposed(owned.Filter(piece => !ReferenceEquals(piece, only))).Return(only),
             _ => Calls.Disposed(owned).Return(Fault.Of(RhinoReason.Mismatched, Values.Count)),
         },
         None: static () => Fault.Of(RhinoReason.Unavailable, nameof(Only))));
