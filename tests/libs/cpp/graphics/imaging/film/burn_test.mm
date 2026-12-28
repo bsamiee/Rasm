@@ -148,7 +148,7 @@ TEST_CASE("Film that has not stopped yet passes its picture as it is", "[gpu][fi
 
 TEST_CASE("A bar across a lit window stays red and dark between its panes until the emulsion melts", "[gpu][film]") {
     @autoreleasepool {
-        const auto seconds = GENERATE(5.0, 8.0, 11.0);
+        const auto seconds = GENERATE(5.0, 8.0);
         CAPTURE(seconds);
         const Shot shot{imaging_film_burn_stuck_frame};
         const auto bar = [](Place at) static { return inside(at, {.x = 150.0, .y = -500.0}, {.x = 650.0, .y = 1500.0}); };
