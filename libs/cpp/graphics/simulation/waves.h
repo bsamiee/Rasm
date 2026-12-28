@@ -15,7 +15,7 @@
 typedef enum simulation_wave_role : uint32_t {
     simulation_wave_role_surface MEANING("Height, then its slope along each axis"),
     simulation_wave_role_state MEANING("Height in meters and its rate in m/s, kept from one frame to the next"),
-    simulation_wave_role_raised MEANING("Heights at rest the frame starts from, in place of the state before it"),
+    simulation_wave_role_raised MEANING("Heights at rest the frame starts from, in place of the state before it. This, the forcing and the speeds cover the domain at any size"),
     simulation_wave_role_forcing MEANING("Acceleration of the height, in m/s2"),
     simulation_wave_role_speeds MEANING("Share of the speed at each place, from 0 to 1"),
     simulation_wave_role_openness MEANING("Share of each cell that is open, in the fourth value. Waves reflect where it is a half or less")
