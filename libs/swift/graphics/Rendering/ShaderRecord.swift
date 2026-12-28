@@ -47,9 +47,11 @@ extension Pass {
 }
 
 extension metal_seed_parameters {
-    package init(seed: Int32, draw: UInt32, stream: Any.Type) {
-        self.init(seed: seed, draw: draw, stream: String(reflecting: stream).utf8.reduce(2_166_136_261) { key, byte in (key ^ UInt32(byte)) &* 16_777_619 })
-    }
+    package init(seed: some FixedWidthInteger, draw: UInt32 = 0, stream: String) { self.init(seed: Int32(truncatingIfNeeded: seed), draw: draw, stream: unsafe metal_seed_stream(stream)) }
+
+    package func use(_ number: UInt32, draw: UInt32 = 0) -> Self { Self(seed: seed, draw: draw, stream: metal_seed_use(stream, number)) }
+
+    package var hashed: UInt32 { metal_seed_hashed(self) }
 }
 
 extension packed_float3 { package init(_ value: SIMD3<Float>) { self.init(x: value.x, y: value.y, z: value.z) } }

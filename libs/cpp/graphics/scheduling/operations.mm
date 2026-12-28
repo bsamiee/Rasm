@@ -481,7 +481,7 @@ private:
 
     static auto served(const Operation& operation, const scheduling_plan& plan, const scheduling_resource& content) -> std::optional<Bound&> {
         const bool stated = std::ranges::any_of(resources_of(plan), [&](const scheduling_resource& other) { return other.source == scheduling_source_caller && other.role == content.role; });
-        const bool held = ((operation.request.held >> content.role) & 1U) != 0U;
+        const bool held = includes(operation.request.held, content.role);
         return content.source == scheduling_source_next && !stated && !held ? bound(operation, content.role) : std::nullopt;
     }
 
@@ -586,7 +586,7 @@ auto Queue::Lowering::supplied(const Operation& operation, const scheduling_reso
     const auto absent = [&] -> std::expected<Placed, Failure> { return failure(Cause::missing, "an operation lacks a resource it reads or fills"); };
     const bool empty = !given || given->resource == nil;
     const bool idle = !use.first;
-    const bool wanted = ((operation.request.wanted >> content.role) & 1U) != 0U;
+    const bool wanted = includes(operation.request.wanted, content.role);
     const bool waits = (given && given->passed != 0U) || (empty && ((idle && !wanted) || (lent_ && use.usage == MTLTextureUsageRenderTarget)));
     return (waits ? std::expected<Placed, Failure>{Placed{}} : !empty ? held() : given && (use.written || idle) ? made() : absent()).transform_error(named);
 }
@@ -631,7 +631,7 @@ auto Queue::Lowering::advanced(const Operation& operation, const scheduling_plan
     };
     const auto write = [&] { return (same && before->spare != nil ? std::expected<id<MTLResource>, Failure>{before->spare} : lasting(operation, content, every_usage)).transform(keep); };
     const auto alone = [&] {
-        const bool wanted = ((operation.request.wanted >> content.role) & 1U) != 0U;
+        const bool wanted = includes(operation.request.wanted, content.role);
         const auto given = served(operation, plan, content).transform([&](const Bound& stated) { return stated.resource != nil || (wanted && stated.passed == 0U); }).value_or(false);
         return given ? supplied(operation, content, use) : std::expected<Placed, Failure>{Placed{}};
     };
@@ -644,7 +644,7 @@ auto Queue::Lowering::serve(Section& section) -> std::expected<void, Failure> {
         const auto& [content, place] = row;
         const auto given = operation.stream != nullptr && place.resource != nil ? served(operation, section.plan, content) : std::nullopt;
         return each(given, [&](Bound& into) -> std::expected<void, Failure> {
-            const bool wanted = ((operation.request.wanted >> content.role) & 1U) != 0U;
+            const bool wanted = includes(operation.request.wanted, content.role);
             const auto copied = [&] {
                 const auto from = static_cast<id<MTLTexture>>(place.resource);
                 const bool same = !is_buffer(content) && fits(into.resource, into.offset, content, true) && static_cast<id<MTLTexture>>(into.resource).pixelFormat == from.pixelFormat;

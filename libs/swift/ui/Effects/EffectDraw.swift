@@ -175,7 +175,9 @@ extension EffectDraw {
         }
     }
 
-    private func shader(_ placed: Placed, in frame: EffectFrame, within bounds: Shader.Argument) throws(InlinePass.Requirement) -> Shader {
+    private func shader(_ placed: Placed, in frame: EffectFrame, from window: CGPoint?) throws(InlinePass.Requirement) -> Shader {
+        let layer = frame.bounds
+        let bounds = window.map { window in Shader.Argument.float4(layer.minX - window.x, layer.minY - window.y, layer.width, layer.height) } ?? .boundingRect
         let packed = try PackedPictures(placed.pictures, in: frame)
         let palette = Self.destinationColorProbes + colors.map(EffectContext.color(inLinearDisplayP3:))
         var shader = Shader(
@@ -187,8 +189,9 @@ extension EffectDraw {
 
     private func shown(in frame: EffectFrame, passes: Int) throws(InlinePass.Requirement) -> InlinePass {
         let placed = try placed(viewing: frame, passes: passes)
-        let extent = CGSize(width: max(reach.width, spread.width) + placed.reach, height: max(reach.height, spread.height) + placed.reach)
-        let shader = try shader(placed, in: frame, within: .boundingRect)
+        let most = frame.window.flatMap { _ in frame.canvas?.size } ?? CGSize(width: CGFloat.infinity, height: CGFloat.infinity)
+        let extent = CGSize(width: min(max(reach.width, spread.width) + placed.reach, most.width), height: min(max(reach.height, spread.height) + placed.reach, most.height))
+        let shader = try shader(placed, in: frame, from: frame.window)
         return switch function.usage {
         case _ where !extent.width.isFinite || !extent.height.isFinite: throw .samplingExtent
         case .layerEffect: .layer(shader, maxSampleOffset: extent, spread: spread)
@@ -206,8 +209,7 @@ extension EffectDraw {
 
     internal func image(in frame: EffectFrame) throws(InlinePass.Requirement) -> Image {
         let size = frame.bounds.size
-        let bounds = Shader.Argument.float4(0, 0, size.width, size.height)
-        let shader = try shader(placed(viewing: frame, passes: 1), in: frame, within: bounds)
+        let shader = try shader(placed(viewing: frame, passes: 1), in: frame, from: frame.bounds.origin)
         return Image(size: size, colorMode: .extendedLinear) { context in
             context.addFilter(.colorShader(shader))
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
@@ -221,9 +223,7 @@ extension EffectDraw {
         return converted * SIMD4(converted.w, converted.w, converted.w, 1)
     }
 
-    internal func encode(
-        _ textures: EffectTextures, in frame: EffectFrame, passes: Int = 1, into graph: inout PassGraph, levels: (any MTLTexture)? = nil, constants: FunctionConstants = [:]
-    ) throws(RenderingError) {
+    internal func encode(_ textures: EffectTextures, in frame: EffectFrame, passes: Int = 1, into graph: inout PassGraph) throws(RenderingError) {
         let (source, destination) = (textures.source, textures.destination)
         try destination.requireExtent(of: [source].compactMap(\.self))
         switch refusal {
@@ -242,13 +242,12 @@ extension EffectDraw {
         let palette = (colors.isEmpty ? [.zero] : colors).map { color in SIMD4<Float16>(Self.stored(color, in: frame.context, for: destination.pixelFormat)) }
         let read = { (textures: [any MTLTexture]) in textures.map { texture in PassResourceUsage(resource: texture, access: .read(stages: .dispatch)) } }
         let bindings = Pass.bindings(
-            [destination, source, levels],
+            [destination, source, nil],
             buffers: [
                 .bytes(Array(placed.placement.laid(parts, chain: placed.chain))), .bytes(Array(placed.record), accesses: read([source].compactMap(\.self) + reads)), .array(palette),
                 .array(held.isEmpty ? [MTLResourceID()] : held.map(\.gpuResourceID), accesses: read(held))
             ])
-        try EffectLibrary.encode(
-            [Pass(placed.function(function.kernel), bindings: bindings, library: .bundle(function.bundle), constants: constants)], into: &graph, label: "Effects.\(function.kernel)")
+        try graph.encode(Pass(placed.function(function.kernel), bindings: bindings, library: .bundle(function.bundle)), label: "Effects.\(function.kernel)")
     }
 }
 

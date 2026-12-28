@@ -50,7 +50,7 @@ public import SwiftUI
         unsafe foil == nil && flakes == nil
             ? nil
             : effect_layer_finish(
-                body: body, flakes: flakes?.scatter.record(at: frame.context.time) ?? metal_scatter_parameters(), flake: flakes?.record(in: frame) ?? effect_layer_flake(),
+                body: body, flakes: flakes?.scatter.record(at: frame.context.time, stream: "flakes") ?? metal_scatter_parameters(), flake: flakes?.record(in: frame) ?? effect_layer_flake(),
                 foil: foil?.record(in: frame) ?? effect_layer_foil(), reserved: (0, 0, 0))
     }
 

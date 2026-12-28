@@ -1,6 +1,7 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -40,7 +41,7 @@ typedef struct SUBJECT(form) material_anatomy {
     float bow PARAMETER(parameter_unit_per_meter, 0.0F, 100.0F, "Curvature of a row where it crosses the spine, straightening toward the flanks") USUAL(0.0F, 6.0F);
     float stretch PARAMETER(parameter_unit_one, -0.5F, 1.0F, "Elongation along the spine");
     float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Lie of the skin that strays by small places too at 0, by whole regions alone at 1") USUAL(0.5F, 0.9F);
-    float drift PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance the lie of the skin strays from the spine over one region");
+    float drift PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Standard deviation of how far the lie of the skin strays from the spine, over one region");
     float region PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of a region of the animal") USUAL(0.05F, 0.6F);
 #ifdef __METAL_VERSION__
     auto widened(const float counted) const -> float;
@@ -61,7 +62,7 @@ typedef struct SUBJECT(form) material_rows {
 #ifdef __METAL_VERSION__
     auto laid() const -> bool { return metal::min(pitch.x, pitch.y) > 0.0F; }
 
-    auto around(const struct Skin_place& skin, const uint seed, const float scale = 1.0F) const -> metal::array<struct Row_member, row_neighbors>;
+    auto around(const struct Skin_place& skin, const uint seed, const float scale = 1.0F, const float turn = 0.0F) const -> metal::array<struct Row_member, row_neighbors>;
 
     auto parts(const float width, const float draw = 0.5F) const -> float { return metal::max(metal::rint(safe_div(pitch.x, pitch.y * width * division) + 0.5F * draw - 0.25F), 1.0F); }
 
@@ -77,14 +78,11 @@ typedef struct SUBJECT(form) material_rows {
 struct Skin_place {
     material_anatomy body;
     Surface_location at;
-    metal::float2x2 frame MEANING("Takes a place on the tile to along and across");
-    float2 tile MEANING("Sides of a tile the rows come round on, 0 where the body widens or bends them");
     Dual<2> along;
     Dual<2> across;
     Dual<2> tilt;
     Dual<2> counted;
     Dual<2> width;
-    Dual<2> region;
     Dual<2> belly;
     Dual<2> neck;
     Dual<2> pixel;
@@ -148,15 +146,16 @@ inline auto material_anatomy::mapped(const Surface_location at, const uint seed)
         Dual<2> gathered;
     };
 
-    const Wander strayed = drift > 0.0F ? wander<octaves>(at.point, region, softness, 1.0F, at.footprint(), seed) : Wander{};
+    const auto strayed = [&](const uint lane) {
+        return drift * region > 0.0F ? rough<octaves>(at, patch_wavelength * region, softness, branch(seed, lane)).without_unresolved_variance() * drift : Dual<2>();
+    };
     const float2 rearward = bearing(heading);
     const float2 drawn_out(1.0F / (1.0F + stretch), metal::sqrt(1.0F + stretch));
     const metal::float2x2 frame = metal::float2x2(float2(drawn_out.x, 0.0F), float2(0.0F, drawn_out.y)) * metal::transpose(rotation(rearward));
-    const metal::float2x2 tile = at.tile();
-    const bool level = flank == 0.0F && bow == 0.0F && reach * gathering == 0.0F && tile[0].y == 0.0F && tile[1].x == 0.0F;
-    const metal::float2x2 sides = level ? frame * tile : metal::float2x2(0.0F);
-    const Dual<2> x = along(strayed.relief(0), at).without_unresolved_variance() * drift;
-    const Dual<2> y = along(strayed.relief(1), at).without_unresolved_variance() * drift;
+    const bool level = flank == 0.0F && bow == 0.0F && reach * gathering == 0.0F;
+    const metal::float2x2 sides = level ? frame * at.tile() : metal::float2x2(0.0F);
+    const Dual<2> x = strayed(0U);
+    const Dual<2> y = strayed(1U);
     const auto lane = [&](const float2 axis) { return plane_axis(at, axis) + x * axis.x + y * axis.y; };
     const Dual<2> behind = lane(rearward);
     const Dual<2> beside = lane(float2(-rearward.y, rearward.x)) - spine;
@@ -185,14 +184,11 @@ inline auto material_anatomy::mapped(const Surface_location at, const uint seed)
     return {
         *this,
         laid,
-        frame,
-        level ? float2(tile[0].x, tile[1].y) : float2(0.0F),
         lengthwise,
         aside,
         turned / secant,
         side * counted,
         width,
-        strayed.uneven(3, at).standard.without_unresolved_variance(),
         breadth + transition > 0.0F ? max(smoothstep(0.0F, 1.0F, lowered), lie.gathered) : lie.gathered,
         neck > 0.0F ? 1.0F - smoothstep(nape, nape + neck, lengthwise) : Dual<2>(),
         laid.pixel()
@@ -201,11 +197,13 @@ inline auto material_anatomy::mapped(const Surface_location at, const uint seed)
 
 // --- [ROWS]
 
-inline auto material_rows::around(const Skin_place& skin, const uint seed, const float scale) const -> metal::array<Row_member, row_neighbors> {
+inline auto material_rows::around(const Skin_place& skin, const uint seed, const float scale, const float turn) const -> metal::array<Row_member, row_neighbors> {
     const float2 spaced = scale * float2(pitch);
-    const auto stood = inverted(skin.frame);
-    const Repeating_lattice repeat = repeating(stood * metal::float2x2(float2(0.0F, spaced.y), spaced * float2(1.0F, stagger)), skin.tile);
-    const float2 point = skin.frame * (repeat.stated * (stood * float2(skin.along.value, skin.counted.value)));
+    const auto axes = rotation(turn);
+    const Strand_guide lie{skin.along, skin.counted, false, 1.0F, metal::transpose(axes) * skin.at.tile()};
+    const auto whole = tile_axes(lie.tile);
+    const Repeating_lattice repeat = lie.fitted(metal::float2x2(float2(0.0F, spaced.y), spaced * float2(1.0F, stagger)));
+    const float2 point = whole * (repeat.stated * (inverted(whole) * (float2(skin.along.value, skin.counted.value) * axes)));
     const float2 block = metal::floor(point / spaced);
     const float2 local = metal::fma(-block, spaced, point);
     const float2 place = local / spaced;
@@ -235,7 +233,7 @@ inline auto material_rows::around(const Skin_place& skin, const uint seed, const
         const float alternate = (metal::fract(stagger * (line * (count - 1.0F) + part)) - 0.5F * stagger) * float(count > 1.0F);
         const float2 center(turn + (part + 0.5F + stray.x) / count, middle + alternate + stray.y);
         const float width = width_at(center.y);
-        return Row_member{metal::fma(-center, spaced, local), 0.5F * float2(spaced.x / count, width * spaced.y), width, site, words};
+        return Row_member{axes * metal::fma(-center, spaced, local), 0.5F * float2(spaced.x / count, width * spaced.y), width, site, words};
     });
 }
 

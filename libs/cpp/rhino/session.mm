@@ -46,7 +46,6 @@
 #include "rhino/viewport/modes.h"
 #include "rhino/viewport/picks.h"
 #include "rhino/viewport/views.h"
-#include "rhino/views.h"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/hosts/hosts.h"
 #include "rhino/widgets/hosts/hosts.hpp"

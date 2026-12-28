@@ -55,7 +55,8 @@ typedef enum __attribute__((enum_extensibility(closed))) field_reach : uint32_t 
     field_reach_texel,
     field_reach_piece MEANING("Once for a whole piece, at its middle and over its size"),
     field_reach_element MEANING("Once for each element of a scatter, at its place"),
-    field_reach_strand MEANING("Along a strand, by the distance from its start")
+    field_reach_strand MEANING("Along a strand, by the distance from its start"),
+    field_reach_surface MEANING("Once for the whole surface or picture, at its middle and over its size, as for a pattern that runs on across every piece")
 } field_reach;
 
 typedef struct field_control {

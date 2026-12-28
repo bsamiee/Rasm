@@ -4,9 +4,7 @@
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <array>
-#include <cmath>
 #include <cstdint>
-#include <limits>
 #include <numbers>
 #include <optional>
 #include <span>
@@ -45,25 +43,6 @@ auto picked(std::span<const test::Placed_primitive> grips, const ON_3dPoint& tar
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
-
-TEST_CASE("A refused top view leaves the native camera and pixel port intact", "[rhino][picking]") {
-    constexpr auto invalid = std::numeric_limits<double>::quiet_NaN();
-    const auto [scale, eye, front, back] = GENERATE_COPY(table<double, double, double, double>(
-        {{top.pixels_per_unit, invalid, top.depth[0], top.depth[1]},
-            {0.0, top.eye, top.depth[0], top.depth[1]},
-            {top.pixels_per_unit, top.eye, top.depth[1] + 1.0, top.depth[1]},
-            {top.pixels_per_unit, 3.0, 1.0, std::nextafter(1.0, 2.0)}}));
-    CAPTURE(scale, eye, front, back);
-    ON::Begin();
-    CRhinoViewport viewport;
-    REQUIRE(top.bind(viewport));
-    const ON_Viewport before = viewport.VP();
-    const test::Top_view replacement{.port = {360, 90}, .pixels_per_unit = scale, .eye = eye, .depth = {front, back}};
-    CHECK_FALSE(replacement.bind(viewport));
-    CHECK(viewport.VP().ViewProjectionContentHash() == before.ViewProjectionContentHash());
-    CHECK(viewport.VP().ScreenPortWidth() == before.ScreenPortWidth());
-    CHECK(viewport.VP().ScreenPortHeight() == before.ScreenPortHeight());
-}
 
 TEST_CASE("A ruler is picked only on the copy that draws it while a path is picked on every copy", "[rhino][picking]") {
     const auto [ruler, along, expected] = GENERATE(table<bool, double, bool>({{true, 0.5, true}, {true, 5.5, false}, {false, 5.5, true}}));

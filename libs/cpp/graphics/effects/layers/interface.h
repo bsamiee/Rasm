@@ -424,7 +424,8 @@ struct Mark_pictures {
     const auto arrival = [&](const float2 beside) { return field(place.beside(beside)); };
     const float apart = record.progress - arrival(float2(0.0F));
     const float steepness = metal::length(central_difference(arrival, float2(0.0F), 0.5F)) / at.pixel;
-    return record.progress >= 2.0F ? 1.0F / HALF_EPSILON : safe_div(apart, steepness, metal::copysign(1.0F / HALF_EPSILON, apart));
+    constexpr float whole = 1.0F / float(HALF_EPSILON);
+    return record.progress >= 2.0F ? whole : safe_div(apart, steepness, metal::copysign(whole, apart));
 }
 
 [[gnu::always_inline]] static inline auto drawn(const thread effect_front& record, const Site at) -> float4 {

@@ -212,9 +212,9 @@ struct Bucket_line {
     metal::simdgroup_barrier(metal::mem_flags::mem_device);
     const uint next = chart_buckets_per_anchor - plan.number % chart_buckets_per_anchor;
     const uint met = metal::simd_min(
-        fold_share<chart_anchors_per_line>(metal::subsat(plan.count + chart_buckets_per_anchor - 1U, next) / chart_buckets_per_anchor, worker, ~0U, [&](const uint at, const uint held) {
+        fold_share<chart_anchors_per_line>(metal::subsat(plan.count + chart_buckets_per_anchor - 1U, next) / chart_buckets_per_anchor, worker, ~0U, [&](const uint at, const uint least) {
             const uint place = anchor_at(plan.number + next + at * chart_buckets_per_anchor);
-            return own_earlier[place].number == own_anchors[place].number && own_earlier[place].size == own_anchors[place].size && own_anchors[place].size > 0.0F ? metal::min(held, at) : held;
+            return own_earlier[place].number == own_anchors[place].number && own_earlier[place].size == own_anchors[place].size && own_anchors[place].size > 0.0F ? metal::min(least, at) : least;
         }));
     const auto moved = [&] {
         constexpr float farthest = 0x1p20F;

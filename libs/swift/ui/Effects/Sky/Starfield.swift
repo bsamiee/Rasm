@@ -30,9 +30,11 @@ internal import simd
             let side = max(min(size.width, size.height), 1)
             let half = places.effectiveSpacing / 2
             let offset = place.map { place in SIMD2(Float(Double((place.x - 0.5) * size.width / side) - half), Float(Double((place.y - 0.5) * size.height / side) - half)) }
-            return scatter.record(at: time, travel: offset ?? .zero, stream: Self.self)
+            return scatter.record(at: time, travel: offset ?? .zero, stream: Starfield.stream, use: 2)
         }
     }
+
+    private static let stream = "starfield"
 
     public var stars: Scatter = Scatter(spacing: 1.0 / 130, size: 0.0009, brightness: -5.8, levels: 8, growth: 0.12, rise: 4.0 / 3)
     public var expectedCount: Int? = nil
@@ -100,7 +102,7 @@ internal import simd
         let exposure = Double(bounded(shutter))
         func drifted(_ seconds: Double) -> SIMD2<Float> { SIMD2(finite(Double(drift.x) * seconds), finite(Double(drift.y) * seconds)) }
         var field = effect_star_field()
-        field.stars = placement(in: frame.bounds.size).record(at: time, travel: drifted(time), zoom: flight.isFinite && flight != 0 ? flight * time : nil, stream: Self.self)
+        field.stars = placement(in: frame.bounds.size).record(at: time, travel: drifted(time), zoom: flight.isFinite && flight != 0 ? flight * time : nil, stream: Self.stream)
         field.stars.variation = pointwiseMax(field.stars.variation, SIMD2(abs(finite(radiusVariationStops)), abs(finite(brightnessVariationStops))))
         field.stars.separation = positionJitter.map { jitter in (1 - bounded(jitter, 0...1)) * field.stars.spacing } ?? field.stars.separation
         field.clusters = clusters?.record(in: frame.bounds.size, at: time) ?? field.clusters
@@ -121,12 +123,12 @@ internal import simd
 
     private func members(of field: effect_star_field, in frame: EffectFrame) -> [FieldMember<effect_star_field>] {
         let side = Float(min(frame.bounds.width, frame.bounds.height))
-        func clouds(_ draw: UInt32) -> Field {
+        func clouds(_ use: UInt32) -> Field {
             let wavelength = Float(max(cloudSize.isFinite ? cloudSize : 0, 0.001)) * side
             var noise = field_noise()
             noise.place = field_placement(basis: .site, origin: .init(x: Float(frame.bounds.width) / 2, y: Float(frame.bounds.height) / 2, z: 0), turn: .init())
             noise.wavelength = .init(x: wavelength, y: wavelength, z: 0)
-            (noise.basis, noise.seed) = (.perlin, stars.seed &+ draw)
+            (noise.basis, noise.seed) = (.perlin, field.stars.seed.use(use).hashed)
             noise.octaves = metal_octaves_parameters(detail: Float(max(cloudOctaves.isFinite ? cloudOctaves : 1, 1) - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
             return Field(noise)
         }

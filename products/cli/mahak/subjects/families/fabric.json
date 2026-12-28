@@ -408,7 +408,7 @@
         "name": "polyhaven-knitted-fleece",
         "reference": "Knitted Fleece_Poly Haven",
         "width": 0.26635669526830075,
-        "formed": [{ "stage": "material_knit", "base": "jersey", "yarn": { "color": [0.13, 0.105, 0.073], "melange": { "blend": { "share": 0.0 } }, "diameter": 0.00075, "looseness": 0.5 }, "loop": { "gauge": [0.0021, 0.0016] }, "hairs": { "strands": { "density": 0.03 }, "fuzz": 0.25 } }]
+        "formed": [{ "stage": "material_knit", "base": "jersey", "yarn": { "color": [0.13, 0.105, 0.073], "melange": { "blend": { "share": 0.0 } }, "diameter": 0.00075, "looseness": 0.5 }, "loop": { "gauge": [0.00195, 0.00176] }, "hairs": { "strands": { "density": 0.03 }, "fuzz": 0.25 } }]
     },
     {
         "name": "polyhaven-polar-fleece",

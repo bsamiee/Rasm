@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/effects/scene.hpp"
 #include "graphics/effects/storm.hpp"
 #include "graphics/scheduling/plan.h"
@@ -22,10 +23,10 @@ namespace graphics::effects {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::least_normal;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
@@ -144,7 +145,7 @@ auto plantable(const effect_ground_cover_scene& scene, std::span<const effect_gr
 // --- [PASSES]
 
 auto planned(const effect_ground_cover_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const auto plants = listed(scene.plants, scene.plants != nullptr ? scene.plant_count : 0U);
+    const auto plants = borrowed(scene.plants, scene.plant_count);
     return plantable(scene, plants).transform([&] {
         constexpr auto patches_at_once = 8192U;
         constexpr auto far = 1.0F;

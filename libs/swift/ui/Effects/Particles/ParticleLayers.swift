@@ -286,7 +286,7 @@ public enum ParticleLayers: Sendable {
                     let integration = shader_ribbon_domain(
                         minimum: SIMD4(domain.minimum, domain.curlScale), extent: SIMD4(domain.extent, Float(step.seconds)), viewport: pixels, encoding: .init())
                     let light = try startGuide.map { guide throws(RenderingError) in try graph.lightened(guide, in: frame.context) }
-                    let placed = try Optional(starts).arguments(at: step.time, over: frame.bounds.size.extent, reading: light, on: device)
+                    let placed = try Optional(starts).arguments(at: step.time, over: frame.bounds.size.extent, reading: light, stream: "curl-ribbons", on: device)
                     let advance = EffectLibrary.pass(
                         "curl_ribbons_step", textures: flowTextures,
                         buffers: [.buffer(history), .value(ribbonHead(after: step.index - 1, length: length)), .value(settings), .value(integration)] + placed, constants: constants,

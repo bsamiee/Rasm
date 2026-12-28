@@ -22,7 +22,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(relief) material_dressing {
     material_tool_marks_rows blades MEANING("Saws, chisels, boasters and claws that went over the face, their marks crossing where two did");
     material_marks_rows blows MEANING("Points, bush hammers and picks, the deepest mark showing where two of them met");
     material_margin margin MEANING("Band along the edges the other tools leave out");
-    material_patches place MEANING("Part of the face that was worked, all of it at a share of 1");
+    material_patches place MEANING("Part of the face that was worked, all of it at a share of 1") PER_SURFACE;
     material_roughness breaking MEANING("Relief of matter that burst under a flame or broke from a wedge, of no amplitude where none did");
     float depth PARAMETER(parameter_unit_meter,
         0.0F,

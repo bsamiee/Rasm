@@ -136,9 +136,17 @@ static inline auto spread(const Surface_location at, const constant Material_reg
 
 template <typename Texture>
 [[gnu::always_inline]] static inline auto spanning_duals(const Texture map, const Raster_place seat, const constant Material_region& region) -> metal::array<Dual<2>, 4> {
+    constexpr uint most = 4U;
     const float2 scale = float2(texture_extent(map)) / float2(extent_of(region));
-    const auto lanes = image_duals(map, region.domain, seat.at * scale);
-    return collected<4>([&](const uint lane) { return seat.seen(lanes[lane].pulled_back(metal::float2x2(float2(scale.x, 0.0F), float2(0.0F, scale.y)))); });
+    const metal::float2x2 steps(seat.steps[0] * scale, seat.steps[1] * scale);
+    const uint side = uint(metal::clamp(metal::ceil(0.5F * metal::max(metal::length(steps[0]), metal::length(steps[1]))), 1.0F, float(most)));
+    const float share = 1.0F / float(side * side);
+    const auto lanes = fold(Steps<most * most>(side * side), metal::array<Dual<2>, 4>{}, [&](const uint index, const metal::array<Dual<2>, 4> held) {
+        const float2 apart = (float2(uint2(index % side, index / side)) + 0.5F) / float(side) - 0.5F;
+        const auto own = image_duals(map, region.domain, seat.at * scale + steps * apart);
+        return collected<4>([&](const uint lane) { return held[lane] + own[lane] * share; });
+    });
+    return collected<4>([&](const uint lane) { return lanes[lane].pulled_back(steps); });
 }
 
 static inline auto values_of(const metal::array<Dual<2>, 4> lanes) -> float4 { return float4(lanes[0].value, lanes[1].value, lanes[2].value, lanes[3].value); }

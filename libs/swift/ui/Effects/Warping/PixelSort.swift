@@ -75,7 +75,7 @@ internal import simd
             Spans_parameters(
                 measure: measure, encoding: encoding, light: Light_weights(Gamut.sRGB.luminanceWeights), stops: isInStops ? 1 : 0, low: low, high: high, margin: min(margin, .greatestFiniteMagnitude),
                 descending: isDescending ? 1 : 0, jitter: max(0, jitter), length: pixels.map { pixels in UInt32(min(pixels, Double(Int32.max / 4))) } ?? 0, raggedness: min(max(raggedness, 0), 1),
-                angle: Float(angle.radians), share: share * Float(limit), seed: metal_seed_parameters(seed: seed, draw: 0, stream: Spans_parameters.self))
+                angle: Float(angle.radians), share: share * Float(limit), seed: metal_seed_parameters(seed: seed, stream: "pixel-sort"))
         }
     }
 

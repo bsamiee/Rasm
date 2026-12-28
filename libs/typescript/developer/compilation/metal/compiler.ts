@@ -29,13 +29,13 @@ const MetalCompiler = Object.assign(
         const base = Array.findFirst([process.env['METAL_AIR_CACHE_DIR'], process.env['CCHROOT']].filter(Predicate.isNotUndefined), String.isNonEmpty);
         const cacheName = 'metal-air';
         const metalCache = yield* Option.match(base, { onNone: () => UserDirectories.make().cache(cacheName), onSome: (dir) => Effect.succeed(join(dir, cacheName)) });
-        const { permit, remember, sidecar } = yield* CompilerCache(root, join(metalCache, 'places'));
+        const { capacity, permit, remember, sidecar } = yield* CompilerCache(root, join(metalCache, 'places'));
         const includes = new Includes({ root });
         const located = (path: string) => includes.located(resolve(root, path));
         const xcrun = (words: Array.NonEmptyReadonlyArray<string>, options?: Parameters<typeof runProcess<never, never>>[1]) => runProcess(['nice', 'xcrun', '--sdk', 'macosx', ...words], { cwd: root, accepts: ({ status }) => status._tag === 'Exited', ...options });
         const queried = Effect.map(
             Effect.forEach([['--show-sdk-build-version'], ['metal', '--version']] as const, (words) => xcrun(words, { accepts: (result) => result.hasExitCode(0) })),
-            (ended) => ended.map(({ stdout }) => stdout.split('\n', 1).join('')).join(' '),
+            (ended) => ended.map(({ lines }) => lines[0]).join(' '),
         );
         const toolchain = stated ?? (yield* queried);
         const identity = [DRIVER, toolchain, ENVIRONMENT.map((name) => process.env[name])];
@@ -94,7 +94,7 @@ const MetalCompiler = Object.assign(
                 permit(Effect.all([Clock.currentTimeMillis, xcrun(['metal', ...options, ...files, '-o', output])])).pipe(Effect.map(([started, ended]) => ({ started, text: ended.stderr, failed: !ended.hasExitCode(0), files: ended.hasExitCode(0) ? Option.some(read) : Option.none() }))),
             );
         });
-        return { xcrun, permit, sidecar, link, compile: compiling(['-gline-tables-only', '-frecord-sources', '-c']), analyze: compiling(['--analyze', '--analyzer-output', 'text']) };
+        return { capacity, xcrun, permit, sidecar, link, compile: compiling(['-gline-tables-only', '-frecord-sources', '-c']), analyze: compiling(['--analyze', '--analyzer-output', 'text']) };
     }),
     { environment: ENVIRONMENT },
 );

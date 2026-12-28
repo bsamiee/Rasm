@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "formats.hpp"
 #include "graphics/scheduling/plan.hpp"
@@ -19,8 +20,8 @@
 
 #pragma clang assume_nonnull begin
 
+using data::outcomes::borrowed;
 using data::outcomes::each;
-using graphics::scheduling::listed;
 
 namespace graphics::emulation {
 
@@ -56,7 +57,7 @@ auto stored(Storage& storage, const scheduling_resource& resource) -> Held {
 
 auto view_of(const Image& whole, const scheduling_argument& argument) -> View {
     const auto at = argument.level > 0U ? argument.level - 1U : 0U;
-    auto level = listed(whole.level, whole.levels)[at];
+    auto level = borrowed(whole.level, whole.levels)[at];
 #pragma clang unsafe_buffer_usage begin
     level.first = static_cast<std::byte*>(level.first) + (argument.plane > 0U ? argument.plane - 1U : 0U) * level.slice;
 #pragma clang unsafe_buffer_usage end
@@ -90,7 +91,7 @@ struct Pass_storage {
         };
         const auto record = [&] {
             auto& held_record = copied(argument.size);
-            std::ranges::copy(listed(static_cast<const std::byte*>(argument.bytes), argument.size), held_record.begin());
+            std::ranges::copy(borrowed(static_cast<const std::byte*>(argument.bytes), argument.size), held_record.begin());
             bindings.buffers[argument.slot] = held_record.data();
         };
         const auto name = [&] {
@@ -129,11 +130,11 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
     const auto run_pass = [&]() -> std::expected<void, std::string> {
         Pass_storage storage{};
         auto& bindings = storage.bindings;
-        const auto arguments = listed(pass.arguments, pass.argument_count);
+        const auto arguments = borrowed(pass.arguments, pass.argument_count);
         const auto named = [](const scheduling_argument& argument) static { return argument.kind == scheduling_argument_kind_handle; };
         std::ranges::for_each(arguments | std::views::filter(std::not_fn(named)), [&](const scheduling_argument& argument) { storage.bind(argument, held); });
         std::ranges::for_each(arguments | std::views::filter(named), [&](const scheduling_argument& argument) { storage.bind(argument, held); });
-        std::ranges::for_each(listed(pass.constants, pass.constant_count), [&](const scheduling_constant& constant) { bindings.state(constant.index, constant.value); });
+        std::ranges::for_each(borrowed(pass.constants, pass.constant_count), [&](const scheduling_constant& constant) { bindings.state(constant.index, constant.value); });
         const bool decided = pass.group[0] == 0U;
         const std::array<std::uint32_t, 3U> lanes{pass.unit == scheduling_unit_simdgroups ? bindings.lanes : 1U, 1U, 1U};
         const std::array<std::uint32_t, 3U> stated{pass.group[0], std::max(pass.group[1], 1U), std::max(pass.group[2], 1U)};
@@ -198,8 +199,8 @@ auto run(const scheduling_plan& plan, std::span<const Supplied> supplied, std::u
         }
         __builtin_verbose_trap("scheduling_source", "a resource comes from no source a case names");
     };
-    return each(listed(plan.resources, plan.resource_count), place).and_then([&] {
-        return each(listed(plan.passes, plan.pass_count), [&](const scheduling_pass& pass) { return formed(pass, storage.held, workers); });
+    return each(borrowed(plan.resources, plan.resource_count), place).and_then([&] {
+        return each(borrowed(plan.passes, plan.pass_count), [&](const scheduling_pass& pass) { return formed(pass, storage.held, workers); });
     });
 }
 

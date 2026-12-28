@@ -12,6 +12,8 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @MemberwiseInit(.public) public struct ScatteredShapes: DrawnEffect {
+    private static let stream = "shapes"
+
     public var shapes: Scatter = Scatter(spacing: 0.16, size: 0.06, density: 0.6, evenness: 0.5, levels: 2, growth: 0.6)
     public var sides: CGSize = CGSize(width: 0.7, height: 0.7)
     public var cornerRadius: CGFloat = 0.045
@@ -31,16 +33,16 @@ public import SwiftUI
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let half = SIMD2(Float(sides.width.unit), Float(sides.height.unit))
-        let outline = metal_field_instruction_parameters(
-            operation: .box, frame: .identity, first: SIMD4(half.x, half.y, Float(max(0, cornerRadius)), Float(cornerSmoothness.unit)), second: .zero)
+        let outline = metal_field_instruction_parameters(operation: .box, frame: .identity, first: SIMD4(half.x, half.y, Float(max(0, cornerRadius)), Float(cornerSmoothness.unit)), second: .zero)
         let rim = Float(max(0, rimWidth))
         let length = 1 / CGFloat(max(edgeFrequency, .leastNormalMagnitude))
-        let edge = Noise(octaves: Octaves(detail: Float(edgeOctaves - 1)), dimensions: 2).layout(cell: CGSize(width: length, height: length), time: 0, seed: edgeSeed)
+        let edge = Noise(octaves: Octaves(detail: Float(edgeOctaves - 1)), dimensions: 2).layout(
+            cell: CGSize(width: length, height: length), time: 0, seed: metal_seed_parameters(seed: edgeSeed, stream: Self.stream))
         let style = Shape_layer(
             frame: .identity, edge: edge, band: Float(frame.context.pixelLength) / max(1, frame.bounds.size.extent.min()), outline_offset: -rim / 2, outline_width: rim,
             roughness: Float(max(0, edgeRoughness)), inverted: 0)
         let layer = effect_population_layer(
-            population: metal_population_parameters(elements: shapes.record(at: frame.context.time, stream: Self.self), clusters: .init(), cluster: .init()),
+            population: metal_population_parameters(elements: shapes.record(at: frame.context.time, stream: Self.stream), clusters: .init(), cluster: .init()),
             sprite: population_sprite(program: metal_field_program_parameters(count: 1, depth: 1), style: style, radius: hypot(half.x, half.y), colors: 2))
         let colors = [
             frame.context.resolveColor(primaryColor, fallback: \.accent, opacity: fillOpacity.unit), frame.context.resolveColor(secondaryColor, fallback: \.selection, opacity: fillOpacity.unit),

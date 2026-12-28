@@ -69,7 +69,7 @@ const frames = (held: Buffer, piece: Uint8Array) => {
 
 const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
     const fs = yield* FileSystem.FileSystem;
-    const { permit, remember } = yield* CompilerCache(root);
+    const { capacity, permit, remember } = yield* CompilerCache(root);
     const { stdout } = yield* runProcess(['clangd', '--version'], { cwd: root });
     const { stdout: listed } = yield* runProcess(['git', 'ls-files', '-coz', '--exclude-standard', '--', ...Includes.extensions.map((extension) => `*.${extension}`)], { cwd: root });
     const { roots, located } = new Includes({ root });
@@ -127,7 +127,7 @@ const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
             );
         });
     });
-    const workers = yield* Pool.makeWithTTL({ acquire: ScopedCache.make({ capacity: 1, lookup: openWorker }), min: 0, max: CompilerCache.concurrency, timeToLive: Duration.infinity });
+    const workers = yield* Pool.makeWithTTL({ acquire: ScopedCache.make({ capacity: 1, lookup: openWorker }), min: 0, max: capacity, timeToLive: Duration.infinity });
     const diagnosed = Effect.fnUntraced(function* (file: string, config?: string) {
         const directory = UndefinedOr.map(config, (path) => dirname(resolve(root, path)));
         const { params } = yield* Pool.use(workers, (worker) =>
@@ -148,6 +148,7 @@ const Clangd = Effect.fnUntraced(function* (root: string, database?: string) {
     });
 
     return {
+        capacity,
         files: Array.dedupe([...listed.split('\0'), ...shaders]).filter((file) => file !== '' && NxWorkspace.isContained(file) && existsSync(join(root, file))),
         diagnose: Effect.fnUntraced(function* (file: string) {
             const configs = NxWorkspace.ancestors(file)

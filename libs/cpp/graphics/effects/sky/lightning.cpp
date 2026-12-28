@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"
@@ -169,7 +170,7 @@ auto bolt_of(const effect_lightning& lightning) -> Bolt {
     const Draws draws{lightning.channel.bends};
     const auto seconds = double{lightning.seconds};
     const auto shutter = double{lightning.shutter};
-    auto rows = grown(lightning.channel, scheduling::listed(lightning.way, lightning.way_count));
+    auto rows = grown(lightning.channel, data::outcomes::borrowed(lightning.way, lightning.way_count));
     const auto struck = std::ranges::fold_left(rows, 0.0, [](double held, const field_branch_station& to) static { return to.order > 0U ? held : std::max(held, double{to.arrival}); });
     const auto kept = [&](double start, float fall) {
         const auto time = std::max(double{fall}, 1e-9);
@@ -298,7 +299,7 @@ auto lamps_of(const effect_lightning& lightning, std::size_t capacity) -> std::v
 // --- [PASSES]
 
 auto drawable(const effect_lightning& lightning) -> std::expected<void, scheduling_refusal> {
-    const auto count = scheduling::listed(lightning.way, lightning.way_count).size();
+    const auto count = data::outcomes::borrowed(lightning.way, lightning.way_count).size();
     const auto pieces = std::bit_width(std::size_t{field_tree_leaf_limit} / (4U * std::max(count, 1UZ)));
     return every(within("way_count", static_cast<double>(count), 2.0, static_cast<double>(field_tree_leaf_limit) / 4.0),
         within("channel.width", double{lightning.channel.width}, 0.0, greatest_finite),
@@ -326,9 +327,7 @@ auto planned(const effect_lightning& lightning, const scheduling_request& reques
 
 template <typename Item>
 auto written(const std::vector<Item>& items, void* _Nullable storage, std::size_t capacity) -> std::size_t {
-#pragma clang unsafe_buffer_usage begin
-    const std::span room{static_cast<std::byte*>(storage), storage != nullptr && items.size() <= capacity ? items.size() * sizeof(Item) : 0UZ};
-#pragma clang unsafe_buffer_usage end
+    const auto room = data::outcomes::borrowed(static_cast<std::byte*>(storage), items.size() <= capacity ? items.size() * sizeof(Item) : 0UZ);
     std::ranges::copy(std::as_bytes(std::span{items}).first(room.size()), room.begin());
     return items.size();
 }
@@ -341,7 +340,7 @@ auto written(const std::vector<Item>& items, void* _Nullable storage, std::size_
 
 extern "C" auto effect_lightning_grow(const effect_lightning_channel* channel, const field_branch_station* way, std::size_t way_count, field_branch_station* grown, std::size_t capacity) noexcept
     -> std::size_t {
-    return graphics::effects::written(graphics::effects::grown(*channel, graphics::scheduling::listed(way, way_count)), grown, capacity);
+    return graphics::effects::written(graphics::effects::grown(*channel, data::outcomes::borrowed(way, way_count)), grown, capacity);
 }
 
 extern "C" auto effect_lightning_write(const effect_lightning* lightning, void* block, std::size_t size) noexcept -> std::size_t {

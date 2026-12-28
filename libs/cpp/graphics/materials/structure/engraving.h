@@ -51,7 +51,7 @@ struct Engraved_face {
     const Path_tree tree = lay.path.tree();
     const field_nearest own = way.line;
     const float3 point = way.seen.point;
-    const Path_search search{reach, lay.path.width};
+    const Path_search search{reach, lay.path.width, at.normal()};
     const float beside = 2.0F * (lay.path.width * own.width + reach);
     const Path_place other = tree.walked(
         Path_place::beyond(reach),

@@ -40,7 +40,10 @@ using graphics::scheduling::plane;
 using graphics::scheduling::Reads;
 using graphics::scheduling::Record;
 using graphics::scheduling::Resource;
+using graphics::scheduling::sized;
 using graphics::scheduling::stated;
+using graphics::scheduling::storage;
+using graphics::scheduling::texture;
 using graphics::scheduling::within;
 
 namespace {
@@ -56,21 +59,10 @@ struct Mip_chain {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [ARGUMENTS]
-
-auto texture(std::uint32_t slot, Resource resource, scheduling_access access = scheduling_access_read, std::uint32_t level = 0U) -> scheduling_argument {
-    return {.kind = scheduling_argument_kind_texture, .slot = slot, .resource = std::to_underlying(resource), .access = access, .level = level};
-}
-
-auto storage(std::uint32_t slot, Resource resource, scheduling_access access = scheduling_access_read, std::uint64_t offset = 0U) -> scheduling_argument {
-    return {.kind = scheduling_argument_kind_buffer, .slot = slot, .resource = std::to_underlying(resource), .access = access, .offset = offset};
-}
-
 // --- [REFUSALS]
 
 auto accepted(const Relief_domain& domain, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    return every(within("width", request.width, 1.0, relief_side),
-        within("height", request.height, 1.0, relief_side),
+    return every(sized(request, relief_side),
         within("domain.texel_size.x", double{domain.texel_size.x}, least_normal, greatest_finite),
         within("domain.texel_size.y", double{domain.texel_size.y}, least_normal, greatest_finite));
 }

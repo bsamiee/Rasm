@@ -49,13 +49,15 @@ EffectCase(Blur(radius: 4), ["radius": "4"], answer: changes(detail: 0.08...0.3)
 `registerMetalWorkload` in `Workload.swift` measures any other work. This `Workload` records one frame and states claims about its picture:
 
 ```swift
-registerMetalWorkload("CelebrationBurst.encode", tags: ["particles": "96"]) { resolution async throws(RenderingError) in
+registerMetalWorkload("TrailAgents.encode", tags: ["agents": "4096"]) { resolution async throws(RenderingError) in
     let output = try resolution.output()
-    let burst = CelebrationBurst(startTime: 0, count: 96)
+    let foods = try resolution.textures(on: output.device, scalarR16Texture)
+    let session = ComputeEffectSession(device: output.device)
+    let (trails, frame) = (TrailAgents(count: 4_096, seed: 17), EffectFrame(covering: output))
     return Workload(into: output) { step, graph throws(RenderingError) in
-        try burst.encode(at: step.isMultiple(of: 2) ? 0.35 : 0.7, destination: output, context: .idle, budget: .full, into: &graph)
+        try trails.encode(food: foods[cycling: step], destination: output, ink: SIMD4(0.95, 0.85, 0.3, 1), session: session, in: frame.at(Double(step) / 60), into: &graph)
     } answer: { _, picture in
-        [picture.drawn(on: 1e-4...0.5)]
+        [picture.drawn(on: 5e-4...0.98)]
     }
 }
 ```
@@ -161,13 +163,17 @@ Each case group names the production change that turns it red and the metric tha
 - `Camera` `LightShafts.encode`: `LightShafts` takes `imaging_shafts_sample_limit` samples at every budget (`gpu_ns`)
 - `Charts` `ScaledColors.encode`: `differences::between` searches on past a match no eye can tell apart (`gpu_ns`)
 - `Charts` `SeriesLayer.passes`: a line draws every sample in place of its buckets, or each line takes a pass of its own (`gpu_ns`, `instructions`)
+- `Charts` `SeriesLayer.liveChalk`: `ChartSignal.append` writes more than the new samples, or each line takes a pass or a page of its own (`gpu_ns`, `instructions`)
 - `Charts` `WaveformLayer.passes`: samples are reduced again for each of its three bars (`gpu_ns`)
 - `Charts` `BinLayer.passes`: `chart_bins_add` runs for each cell over all points (`gpu_ns`)
 - `Charts` `MarkLayer.passes`: a layer uploads its columns again for each frame (`instructions`)
+- `Charts` `MarkLayer.zoom`: `chart_marks_drawing` draws marks that lie outside the page or have given way to their cells, in place of leaving them to `chart_marks_seen` (`gpu_ns`)
 - `Charts` `BarLayer.treemap`: `chart_bars_fragment` works out a cushion for flat bars (`gpu_ns`)
 - `Charts` `PictureLayer.passes`: `chart_scaled_colors` takes neighbor taps in place of the analytic corner (`gpu_ns`)
 - `Charts` `PictureRing.appendAndDraw`: `PictureRing.appending` rewrites the ring per append (`gpu_ns`)
 - `Charts` `StreakLayer.passes`: `chart_flow_streaks` steps past its stated length, or its noise is drawn again for each frame (`gpu_ns`)
+- `Charts` `TrailLayer.passes`: `chart_flow_trails` walks a trail before its birth or past its tail (`gpu_ns`)
+- `Charts` `RadialGauge.layers`: `chart_bars_fragment` works out a glow for bars that have none, or each tick takes a draw of its own (`gpu_ns`, `instructions`)
 - `Color` `Grade.encode`: `imaging_color_run` works out steps the grade has none of (`gpu_ns`), or `Grade` lays its steps out again for each frame (`encode_ns`)
 - `Color` `Grade.encode`, step `exposureOverField`: `fields_answered` walks the fields again for each step of the grade (`gpu_ns`)
 - `Color` `Grade.encode`, step `quantized`: `Dither_parameters::threshold` works out every kind of threshold for the one it uses (`gpu_ns`)
@@ -197,7 +203,6 @@ Each case group names the production change that turns it red and the metric tha
 - `Layers` `Caustics.encode`: a wave that lies still is summed with the ones that move (`gpu_ns`)
 - `Layers` `IndirectLight.encode`: `effect_indirect_light_plan` traces every level where the reach needs one (`gpu_ns`)
 - `Layers` `AlphaOutline.encode`: `AlphaOutline` measures the distance field beside the nearest sites (`gpu_ns`)
-- `Layers` `RadialGaugeEffect.encode`: `Gauge` loops over every tick per pixel (`gpu_ns`)
 - `Layers` `RegionSheet.encode`: `effect_layer_sheet_plan` draws each group on its own in place of one draw for those that read the same pictures (`gpu_ns`)
 - `Model` `ModelScene.encode`: a surface, a cut or a layer takes a draw or a pass for each body (`gpu_ns`, `instructions`)
 - `Painting` `GlyphMosaic.encode`: `GlyphMosaic` loads its sheet of characters again for each frame (`gpu_created_bytes`)
@@ -205,11 +210,9 @@ Each case group names the production change that turns it red and the metric tha
 - `Painting` `HatchedLines.encode`: `hatched` finds the rows of a layer that lays no ink at the pixel (`gpu_ns`)
 - `Painting` `Painting.encode`: `imaging_paint_plan` runs its rounds at full size in place of a grid for each scale (`gpu_ns`)
 - `Painting` `Stipple.encode`: `imaging_stipple_plan` finds nearest dots twice a round (`gpu_ns`)
-- `Particles` `SpatialCellIndex.encode`: `SpatialCellIndex` scans cells serially in place of hierarchical levels (`gpu_ns`)
 - `Particles` `ParticleLayers.imageMorph`: prepared coverage sorts image points per frame (`gpu_ns`)
 - `Particles` `ParticleLayers.curlRibbons`: ribbons cache keys on time, reallocating samples (`alloc_count`)
-- `Particles` `ParticleSystem.encode`: flocking scans all particles in place of `SpatialCellIndex` cells (`gpu_ns`)
-- `Particles` `CelebrationBurst.encode`: drag integrals move into the per-vertex shader (`gpu_ns`)
+- `Particles` `ParticleSystem.encode`: a flock heeds every particle in place of those in the cells around it, or a step runs over its whole room in place of the living (`gpu_ns`)
 - `Particles` `BokehParticles`, `FluidDust`, `ScatteredShapes`: `effect_population_layer` visits cells that none of its elements reach (`gpu_ns`)
 - `Particles` `TrailAgents.encode`: `TrailAgents` cache keys on time, reallocating agents and fields (`alloc_count`)
 - `Particles` `FlowTrails.advance`: `advance` splits fade and trails into separate render passes (`gpu_ns`)
@@ -233,8 +236,8 @@ Each case group names the production change that turns it red and the metric tha
 - `Vector` `VectorDrawing.init`: `VectorRows` copies an outline again for each shape that names it (`alloc_bytes`)
 - `Vector` `Pass.vector`: `VectorScene.prepared` runs its counting passes again for a scene it holds, or a changed scene counts more than twice (`gpu_ns`)
 - `Vector` `GlyphAtlas.buildAndRender`: `vector_multichannel_distance` visits every arc of an outline in place of the branches near its texel (`gpu_ns`)
-- `Vector` `GlyphVisualization.draw`: band indices sort curves per band (`instructions`)
-- `Vector` `PathVisualization.draw`: `StrokeMarks` turns private in place of memoryless (`gpu_ns`)
+- `Vector` `GlyphField.pass`: a letter visits every curve of its outline in place of those in its band (`gpu_ns`), or `GlyphField` writes its outlines again for each frame (`instructions`)
+- `Vector` `VectorLine.pass`: each line takes a draw of its own (`gpu_ns`), or `VectorLine.points(along:)` flattens a curve again for each frame (`instructions`)
 - `Vector` `VectorDeposit.drawn`: `vector_deposit` evaluates the page or the grain more than once a pixel (`gpu_ns`)
 - `Video` `DisplayFace.encode`, `PlayedVideo.encode`: `imaging_video_plan` solves the signal of a clip that reaches its display without one (`gpu_ns`)
 - `Video` `BlockGlitch.encode`: `Glitch::place` visits blocks where nothing breaks, or drags them where no picture of motion is given (`gpu_ns`)

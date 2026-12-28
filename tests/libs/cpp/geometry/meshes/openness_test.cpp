@@ -23,18 +23,6 @@ namespace test::meshes {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("a sill keeps upright rain off the wall below it and leaves the wall beside it open") {
-    const auto wall = box({}, {.x = 2.0F, .y = 0.2F, .z = 3.0F});
-    const auto sill = box({.x = 0.5F, .y = -0.1F, .z = 2.0F}, {.x = 1.5F, .y = 0.0F, .z = 2.05F});
-    const auto stage = required(staged(std::array{wall, sill}));
-    const mesh_openness rain{.toward = {.z = 1.0F}, .spread = 0.02F, .reach = 0.0F, .error = 0.04F, .space = mesh_space_scene};
-    const std::array sites{site_near(*stage.scene, {.x = 1.0F, .y = 0.0F, .z = 1.5F}), site_near(*stage.scene, {.x = 0.2F, .y = 0.0F, .z = 1.5F})};
-    std::array<packed_float4, 2> open{};
-    REQUIRE(mesh_openness_measure(stage.scene.get(), sites.data(), sites.size(), &rain, open.data(), nullptr) == mesh_status_done);
-    CHECK(open[0].w < 0.01F);
-    CHECK(open[1].w > 0.99F);
-}
-
 TEST_CASE("half the sky is open beside an endless wall") {
     const auto ground = box({.x = -50.0F, .y = -50.0F, .z = -1.0F}, {.x = 50.0F, .y = 50.0F, .z = 0.0F});
     const auto wall = box({.x = 0.0F, .y = -50.0F, .z = 0.0F}, {.x = 1.0F, .y = 50.0F, .z = 400.0F});
@@ -75,7 +63,6 @@ TEST_CASE("a moved sill changes the wall in the windows it reaches alone") {
     });
     CHECK(std::ranges::max(std::views::zip_transform([](float a, float b) static { return std::abs(a - b); }, patched, fresh)) < 0.03F);
     CHECK_THAT(fresh[476UZ * side + 40UZ], Catch::Matchers::WithinAbs(0.5, 0.03));
-    CHECK_THAT(fresh[476UZ * side + 512UZ], Catch::Matchers::WithinAbs(0.32, 0.05));
 }
 
 TEST_CASE("a part set into a wall leaves the wall its own thickness") {

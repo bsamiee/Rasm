@@ -6,6 +6,7 @@
 #include <ranges>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 
@@ -13,9 +14,9 @@ namespace graphics::imaging {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::any_size;
 using scheduling::as_role;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::within;
@@ -31,7 +32,7 @@ auto planned(const imaging_motion_stack& stack, const scheduling_request& reques
             {.resources = std::views::indices(stack.count) | std::views::transform([&](std::uint32_t layer) {
                  return plan.required(imaging_motion_role_layer + layer, motion);
              }) | std::ranges::to<std::vector>(),
-                .records = {Record{listed(stack.layers, stack.count)}, Record{stack.count}, Record{stack.seconds}}});
+                .records = {Record{borrowed(stack.layers, stack.count)}, Record{stack.count}, Record{stack.seconds}}});
         return plan;
     });
 }

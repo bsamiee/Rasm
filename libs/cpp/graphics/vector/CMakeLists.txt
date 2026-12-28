@@ -14,7 +14,7 @@ add_library(
     windows.cpp
 )
 target_interface(${PROJECT_NAME})
-target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi rasm-shading)
+target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi rasm-shading PRIVATE rasm-outcomes)
 if(TARGET rasm-scheduling)
     add_library(rasm-vector-pictures STATIC picture.mm)
     target_sources(rasm-vector-pictures PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES picture.h)

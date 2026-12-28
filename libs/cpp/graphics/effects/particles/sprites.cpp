@@ -25,17 +25,17 @@ namespace graphics::effects {
 
 namespace {
 
-using scheduling::as_role;
 using scheduling::buffer;
+using scheduling::constant;
 using scheduling::counting;
 using scheduling::counts;
 using scheduling::every;
 using scheduling::grouped;
 using scheduling::pairs;
 using scheduling::Plan;
-using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::sized;
 using scheduling::within;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -104,8 +104,7 @@ auto drawable(const effect_sprites& drawing, const scheduling_request& request) 
     return every(within("tiles", drawing.tiles, 4.0, effect_sprite_tile_limit),
         within("rounds", drawing.rounds, 1.0, effect_sprite_round_limit),
         within("capacity", static_cast<double>(drawing.capacity) * drawing.tiles, 0.0, std::numeric_limits<std::uint32_t>::max()),
-        within("width", request.width, 1.0, grid_longest_side),
-        within("height", request.height, 1.0, grid_longest_side));
+        sized(request));
 }
 
 auto drawn(Plan& plan, const effect_sprites& drawing, const scheduling_request& request, const Sprite_reads& reads, Sprite_pictures into) -> Sprite_pictures {
@@ -116,10 +115,6 @@ auto drawn(Plan& plan, const effect_sprites& drawing, const scheduling_request& 
         auto grid = tiles.grid;
         grid.last = round + 1U == drawing.rounds ? 1U : 0U;
         const auto resumes = resumed != Resource::none;
-        const std::array constants{
-            scheduling_constant{.index = effect_sprites_constant_order, .value = drawing.order, .type = scheduling_constant_type_uint},
-            scheduling_constant{.index = effect_sprites_constant_resumes, .value = resumes ? 1U : 0U, .type = scheduling_constant_type_bool}
-        };
         const auto waiting = plan.scratch(pairs(tiles.finest));
         const auto next = plan.scratch(buffer(sizeof(std::uint32_t), true));
         const auto held = std::views::repeat(resumed, resumes ? 1 : 0);
@@ -135,7 +130,9 @@ auto drawn(Plan& plan, const effect_sprites& drawing, const scheduling_request& 
         std::ranges::for_each(counted, bind(scheduling_access_read));
         const std::vector begun{Record{}, Record{tiles.finest}, Record{grid}, Record{drawing}};
         const std::vector gone_on{Record{grid}, Record{drawing}};
-        plan.add(groups.over({.function = "effect_sprites_draw", .constants = constants.data(), .constant_count = constants.size()}), std::move(arguments), {.records = resumes ? gone_on : begun});
+        plan.add(groups.over({.function = "effect_sprites_draw"}),
+            std::move(arguments),
+            {.records = resumes ? gone_on : begun, .constants = {constant(effect_sprites_constant_order, drawing.order), constant(effect_sprites_constant_resumes, resumes)}});
         std::ranges::for_each(std::views::iota(round + 1U, std::min(round + 2U, drawing.rounds)), [&](std::uint32_t later) { self(later, grouped(plan, tiles.finest, 1U, next), waiting, next); });
     };
     go_on(0U, {.most = tiles.finest, .counted = Resource::none}, Resource::none, Resource::none);

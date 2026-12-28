@@ -1,5 +1,6 @@
 public import CoreGraphics
 internal import MemberwiseInit
+internal import Rendering
 public import ShadingLayout
 public import SwiftUI
 
@@ -54,7 +55,7 @@ public import SwiftUI
     public var drift: CGSize = .zero
     public var evolution: CGFloat = 0
 
-    internal func layout(cell: CGSize, rise: CGFloat = 0, evolution extra: CGFloat = 0, time: Double, seed: UInt32 = 0) -> field_noise {
+    internal func layout(cell: CGSize, rise: CGFloat = 0, evolution extra: CGFloat = 0, time: Double, seed: metal_seed_parameters = .init()) -> field_noise {
         let turned = Double(evolution + extra) * time
         let length = SIMD2(max(.leastNormalMagnitude, Float(cell.width)), max(.leastNormalMagnitude, Float(cell.height)))
         let unit = basis.unit
@@ -63,7 +64,7 @@ public import SwiftUI
         source.place.origin = .init(
             x: Float(Double(drift.width) * time), y: Float(Double(drift.height + rise) * time),
             z: -length.x * Float(basis.period.map { period in turned.truncatingRemainder(dividingBy: period) } ?? turned))
-        source.seed = seed
+        source.seed = seed.hashed
         source.octaves = octaves.layout
         source.distortion = max(0, distortion)
         source.stages = min(stages, metal_noise_limit_stages.rawValue)

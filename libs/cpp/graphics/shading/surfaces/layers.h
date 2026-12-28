@@ -511,7 +511,7 @@ struct Base_lobes {
         const auto side = [&](const float outward, const float3 color, const float3 kept, const float glowing) {
             const auto response = responding<1U>(color * kept, metamerism, Steady{}, [&](const Incidence at) { return at.density * kept * respread(at.inside * frame); });
             const bool shows = metal::any(color > 0.0F) || glow.yield * glowing > 0.0F;
-            const Received found = shows ? around.received(Mirror_lobe::lambertian(outward * normal()), response, glow) : Received{float3(0.0F), float3(0.0F)};
+            const Received found = shows ? around.received(Mirror_lobe::lambertian(outward * normal()), response, glow) : Received{};
             return found.radiance + glowing * entered * found.glow;
         };
         const float3 scattered = side(1.0F, outgoing.upward, 1.0F - safe_div(spread, outgoing.upward), 1.0F - glow_passed) + side(-1.0F, outgoing.downward, float3(1.0F), glow_passed);
@@ -736,9 +736,7 @@ struct Over_lobes {
                 };
                 return rises ? crossed() : response(at);
             };
-            const auto passing =
-                responding<Response::fewest>(usual * response.color, response.metamerism, [&](const float3 axis, const float slope) { return response.flashing(axis, slope); }, entering);
-            const Received beyond = around.received(rises && !lobe.diffuse ? lobe.immersed(normal, index) : lobe, passing, body);
+            const Received beyond = around.received(rises && !lobe.diffuse ? lobe.immersed(normal, index) : lobe, seen_through(response, usual, entering), body);
             return {beyond.radiance, usual.b * beyond.glow};
         }
     };
@@ -755,7 +753,7 @@ struct Over_lobes {
             const auto spread = [&] { return around.received(Mirror_lobe::lambertian(top.frame[2]), responding<mirrors ? 1U : 4U>(upward, float4(0.0F), Steady{}, respread)).radiance; };
             const auto passed = [&] { return around.received(Mirror_lobe::lambertian(-top.frame[2]), Cosine_response{repeated.transmitted}).radiance; };
             const float3 scattered = (metal::any(upward > 0.0F) ? spread() : float3(0.0F)) + (metal::any(repeated.transmitted > 0.0F) ? passed() : float3(0.0F));
-            const Seen_light beneath = metal::any(through > 0.0F) ? below[0].lit(Beneath<Around>{*this, around}) * through : Seen_light{float3(0.0F), float3(0.0F)};
+            const Seen_light beneath = metal::any(through > 0.0F) ? below[0].lit(Beneath<Around>{*this, around}) * through : Seen_light{};
             if constexpr (mirrors) {
                 const auto mirror = [&] {
                     const auto lobe = Mirror_lobe::about(metal::reflect(-view, top.frame[2]), top.frame[2], top.lobe.facets.tensor(top.frame), top.lobe.facets.alpha(view * top.frame));
@@ -767,7 +765,7 @@ struct Over_lobes {
                 return Seen_light{scattered, float3(0.0F)} + beneath;
             }
         };
-        const Seen_light covering = coverage > 0.0F ? covered() : Seen_light{float3(0.0F), float3(0.0F)};
+        const Seen_light covering = coverage > 0.0F ? covered() : Seen_light{};
         return coverage < 1.0F ? covering + below[Lobe::media - 1U].lit(around) * float3(1.0F - coverage) : covering;
     }
 

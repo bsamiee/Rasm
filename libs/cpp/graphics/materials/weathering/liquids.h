@@ -41,7 +41,7 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_liquid {
     material_foam foam;
     float level PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Height the liquid stands at over the same zero as the ground, adding to what flowed there");
     float film PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Film left on ground above that level") USUAL(0.0F, 0.0002F);
-    material_roughness waves MEANING("Waves on it where it stands deep enough, none for a still one");
+    material_roughness waves MEANING("Waves on it where it stands deep enough, none for a still one") PER_SURFACE;
     float contact PARAMETER(parameter_unit_radian, 0.0F, 1.57F, "Angle its edge meets the ground at");
     float capillary PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height surface tension lifts its edge over, 0.0027 for water");
     float rise PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Height above the level that pores draw it to") USUAL(0.0F, 0.1F);

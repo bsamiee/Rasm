@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/effects/particles/sprites.h"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hpp"
@@ -25,7 +26,6 @@ namespace graphics::simulation {
 namespace {
 
 using scheduling::buffer;
-using scheduling::Handle;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::within;
@@ -40,7 +40,7 @@ struct Shown {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto shown(const simulation_particle_drawing& drawing) -> std::expected<Shown, scheduling_refusal> {
-    const auto looks = scheduling::listed(drawing.looks, drawing.look_count);
+    const auto looks = data::outcomes::borrowed(drawing.looks, drawing.look_count);
     const std::expected<Shown, scheduling_refusal> blank{
         Shown{.record = {.sight = drawing.sight, .time = static_cast<float>(drawing.time), .looks = static_cast<std::uint32_t>(looks.size()), .first = {}}}
     };

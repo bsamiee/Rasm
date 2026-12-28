@@ -36,7 +36,7 @@ auto unit_box() -> Solid { return box({}, {.x = 1.0F, .y = 1.0F, .z = 1.0F}); }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("the mesh whose rows are refused is named, and so is a stretched placement") {
+TEST_CASE("the mesh whose rows are refused is named, a stretched placement is refused, and abandoned work leaves no shape") {
     const auto whole = unit_box();
     auto torn = whole;
     torn.triangles.back() = 8U;
@@ -54,6 +54,11 @@ TEST_CASE("the mesh whose rows are refused is named, and so is a stretched place
     CHECK(refusal(lost) == 1UZ);
     const mesh_frame stretched{.x = {.x = 2.0F}, .y = {.y = 1.0F}, .z = {.z = 1.0F}, .origin = {}};
     CHECK(staged(std::span{&whole, 1UZ}, stretched).error_or(mesh_status_done) == mesh_status_invalid);
+    const auto body = whole.body();
+    const std::uint32_t cancelled = 1U;
+    mesh_shape* made{};
+    CHECK(mesh_shapes_create(&body, 1UZ, &cancelled, nullptr, nullptr, &made) == mesh_status_cancelled);
+    CHECK(made == nullptr);
 }
 
 TEST_CASE("a mirrored frame scales the shape to meters and keeps its outside out") {
@@ -113,15 +118,6 @@ TEST_CASE("faces that repeat their vertices still share their edges, named by th
     REQUIRE(count == 18UZ);
     CHECK(std::ranges::all_of(viewed(edges, count), [](const mesh_edge& edge) static { return edge.ends[0] < 8U && edge.ends[1] < 8U && edge.faces[1] != none; }));
     CHECK(std::ranges::all_of(viewed(sides, 36UZ), [&](std::uint32_t side) { return side < count; }));
-}
-
-TEST_CASE("abandoned work leaves no shape") {
-    const auto solid = unit_box();
-    const auto body = solid.body();
-    const std::uint32_t cancelled = 1U;
-    mesh_shape* made{};
-    REQUIRE(mesh_shapes_create(&body, 1UZ, &cancelled, nullptr, nullptr, &made) == mesh_status_cancelled);
-    CHECK(made == nullptr);
 }
 
 }

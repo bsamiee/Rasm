@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/imaging/masks/chains.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -191,10 +192,10 @@ TEST_CASE("Each picture of a chain takes the role of its slot and a handle behin
     std::vector<std::byte> storage(imaging_selection_plan(&selection, &request, nullptr, 0U, nullptr));
     REQUIRE(imaging_selection_plan(&selection, &request, storage.data(), storage.size(), nullptr) == storage.size());
     const auto& plan = *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
-    const auto resources = graphics::scheduling::listed(plan.resources, plan.resource_count);
-    const auto passes = graphics::scheduling::listed(plan.passes, plan.pass_count);
+    const auto resources = data::outcomes::borrowed(plan.resources, plan.resource_count);
+    const auto passes = data::outcomes::borrowed(plan.passes, plan.pass_count);
     REQUIRE(passes.size() == 1U);
-    const auto handles = graphics::scheduling::listed(passes[0].arguments, passes[0].argument_count)
+    const auto handles = data::outcomes::borrowed(passes[0].arguments, passes[0].argument_count)
                          | std::views::filter([](const scheduling_argument& argument) static { return argument.kind == scheduling_argument_kind_handle; })
                          | std::views::transform([&](const scheduling_argument& argument) { return std::pair{resources[argument.resource - 1U].role, argument.offset}; });
     CHECK_THAT(handles, Catch::Matchers::RangeEquals(std::array{std::pair{roles[0], std::uint64_t{chain.size()}}, std::pair{roles[1], std::uint64_t{chain.size()} + sizeof(metal_table_texture)}}));

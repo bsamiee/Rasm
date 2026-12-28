@@ -2,7 +2,7 @@
 
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/special_functions.h"
-#include "obstacles.h"
+#include "graphics/shading/textures.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -15,6 +15,18 @@ static inline auto velocity_at(const metal::texture2d<float, metal::access::samp
     return float2(velocity.sample(fluid_linear, p - float2(0.5F, 0.0F)).x, velocity.sample(fluid_linear, p - float2(0.0F, 0.5F)).y) * metal::saturate(p);
 }
 
+static inline auto open_volume(const metal::texture2d<float> obstacles, const float2 point) -> float {
+    return metal::is_null_texture(obstacles) ? 1.0F : 1.0F - metal::saturate(obstacles.sample(fluid_linear, point).r);
+}
+
+static inline auto open_faces(const metal::texture2d<float> obstacles, const uint2 at) -> float4 {
+    const auto measured = [&] {
+        const auto beside = [&](const int across, const int down) { return obstacles.read(edge_texels, int2(at), int2(across, down)).r; };
+        return 1.0F - metal::saturate(metal::max(beside(0, 0), float4(beside(1, 0), beside(0, 1), beside(-1, 0), beside(0, -1))));
+    };
+    return metal::is_null_texture(obstacles) ? float4(1.0F) : measured();
+}
+
 static inline auto face_apertures(const metal::texture2d<float> obstacles, const uint2 p, const uint2 extent) -> float4 {
     return metal::select(float4(0.0F), open_faces(obstacles, p), bool4(p + 1U < extent, p > 0U));
 }
@@ -22,15 +34,13 @@ static inline auto face_apertures(const metal::texture2d<float> obstacles, const
 static inline auto backtrace(const metal::texture2d<float, metal::access::sample> velocity, const metal::texture2d<float> obstacles, const float2 p, const float dt) -> float2 {
     const float2 midpoint = p - (0.5F * dt) * velocity_at(velocity, p);
     const float2 departure = p - dt * velocity_at(velocity, midpoint);
-    const float open = metal::is_null_texture(obstacles) ? 1.0F : metal::min(open_volume(obstacles, midpoint), open_volume(obstacles, departure));
+    const float open = metal::min(open_volume(obstacles, midpoint), open_volume(obstacles, departure));
     return metal::mix(p, departure, open);
 }
 
 static inline auto confinement(const metal::texture2d<float, metal::access::read> vorticity, const uint2 at) -> float2 {
-    constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
-    const int2 p = int2(at);
-    const float4 around(vorticity.read(edge, p, int2(1, 0)).r, vorticity.read(edge, p, int2(0, 1)).r, vorticity.read(edge, p, int2(-1, 0)).r, vorticity.read(edge, p, int2(0, -1)).r);
-    const float4 spin = metal::abs(around);
+    const auto beside = [&](const int across, const int down) { return clamped(vorticity, int2(at), int2(across, down)).r; };
+    const float4 spin = metal::abs(float4(beside(1, 0), beside(0, 1), beside(-1, 0), beside(0, -1)));
     return safe_normalize(spin.xy - spin.zw).yx * float2(1.0F, -1.0F) * vorticity.read(at).r;
 }
 
@@ -59,7 +69,7 @@ static inline auto confinement(const metal::texture2d<float, metal::access::read
     const float2 advected(velocity_at(velocity, u).x, velocity_at(velocity, v).y);
     const float2 swirl = is_function_constant_defined(fluid_swirls) && fluid_swirls ? motion.w * confinement(vorticity, gid) : float2(0.0F);
     const float2 acceleration = force.read(gid).xy + float2(0.0F, -motion.z * dye.read(gid).a) + swirl;
-    const float2 aperture = face_apertures(obstacles, gid, uint2(output.get_width(), output.get_height())).xy;
+    const float2 aperture = face_apertures(obstacles, gid, texture_extent(output)).xy;
     output.write(float4(metal::select(float2(0.0F), metal::fma(dt, acceleration, advected * motion.y), aperture > 0.0F), 0.0F, 1.0F), gid);
 }
 
@@ -70,7 +80,7 @@ static inline auto confinement(const metal::texture2d<float, metal::access::read
     constexpr metal::sampler zero(metal::coord::pixel, metal::address::clamp_to_zero);
     const int2 p = int2(gid);
     const float4 faces(velocity.read(gid).xy, velocity.read(zero, p, int2(-1, 0)).x, velocity.read(zero, p, int2(0, -1)).y);
-    const float4 apertures = face_apertures(obstacles, gid, uint2(output.get_width(), output.get_height()));
+    const float4 apertures = face_apertures(obstacles, gid, texture_extent(output));
     output.write(float4(metal::dot(faces, apertures * float4(1.0F, 1.0F, -1.0F, -1.0F)), 0.0F, 0.0F, 1.0F), gid);
 }
 
@@ -100,10 +110,8 @@ static inline auto confinement(const metal::texture2d<float, metal::access::read
     metal::texture2d<float, metal::access::read> pressure [[texture(2)]],
     const metal::texture2d<float> obstacles [[texture(3)]],
     const uint2 gid [[thread_position_in_grid]]) {
-    constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
-    const int2 p = int2(gid);
-    const float2 gradient = float2(pressure.read(edge, p, int2(1, 0)).r, pressure.read(edge, p, int2(0, 1)).r) - pressure.read(gid).r;
-    const float2 aperture = face_apertures(obstacles, gid, uint2(output.get_width(), output.get_height())).xy;
+    const float2 gradient = float2(clamped(pressure, int2(gid), int2(1, 0)).r, clamped(pressure, int2(gid), int2(0, 1)).r) - pressure.read(gid).r;
+    const float2 aperture = face_apertures(obstacles, gid, texture_extent(output)).xy;
     const float2 projected = velocity.read(gid).xy - gradient;
     output.write(float4(metal::select(float2(0.0F), projected, aperture > 0.0F), 0.0F, 1.0F), gid);
 }

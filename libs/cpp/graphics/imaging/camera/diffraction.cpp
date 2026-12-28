@@ -10,6 +10,7 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
+#include "graphics/shading/kernel.h"
 #include "lens.h"
 #include "lens.hpp"
 
@@ -25,11 +26,10 @@ using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::sized;
 using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-constexpr std::uint32_t widest_texture = 16384U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -55,7 +55,7 @@ auto sampled(const imaging_diffraction& diffraction, const scheduling_request& r
     return {
         .pupil = static_cast<std::uint32_t>(std::clamp(std::ceil(margin * std::max(width, height) * turns), least, float{imaging_diffraction_pupil_limit})),
         .finer = static_cast<std::uint32_t>(
-            std::clamp(std::ceil(0.5F * samples_per_wave * turns / std::min(diffraction.iris.squeeze, 1.0F)), 1.0F, std::clamp(std::floor(float{widest_texture} / side), 1.0F, finest)))
+            std::clamp(std::ceil(0.5F * samples_per_wave * turns / std::min(diffraction.iris.squeeze, 1.0F)), 1.0F, std::clamp(std::floor(static_cast<float>(grid_longest_side) / side), 1.0F, finest)))
     };
 }
 
@@ -87,8 +87,7 @@ auto planned(imaging_diffraction diffraction, const scheduling_request& request)
     const auto& bands = diffraction.bands;
     auto beside = diffraction.glass;
     beside.vanes = 0U;
-    return every(within("width", request.width, 1.0, widest_texture),
-        within("height", request.height, 1.0, widest_texture),
+    return every(sized(request),
         within("radius", diffraction.radius, least_normal, greatest_finite),
         within("dispersion", diffraction.dispersion, 0.0, 1.0),
         within("bands", std::min({bands.x, bands.y, bands.z}), std::max({bands.x, bands.y, bands.z}) > 0.0F ? least_normal : 0.0, greatest_finite),

@@ -72,7 +72,8 @@ internal import simd
         let (cosine, sine) = (Float(cos(angle.radians)) / side, Float(sin(angle.radians)) / side)
         let middle = SIMD2(Float(center.x), Float(center.y)) * pixels
         let placed = metal_packed_float3x2(rows: (SIMD2(cosine, -sine), SIMD2(sine, cosine) * -1, SIMD2(-(cosine * middle.x) + sine * middle.y, sine * middle.x + cosine * middle.y)))
-        let sway = bend?.noise.layout(cell: cell, time: frame.context.time, seed: seed) ?? .init()
+        let seeded = metal_seed_parameters(seed: seed, stream: "noise-texture")
+        let sway = bend?.noise.layout(cell: cell, time: frame.context.time, seed: seeded) ?? .init()
         let light = matter.light == .zero ? .zero : simd_normalize(matter.light) * Float(min(cell.width, cell.height))
         let toward = matter.sun.map { sun in (SIMD2(Float(sun.center.x), Float(sun.center.y)) * pixels - middle, Float(max(sun.distance, 0))) }
         let sun = toward.map { offset, distance in SIMD3(cosine * offset.x - sine * offset.y, -(sine * offset.x) - cosine * offset.y, distance) } ?? .zero
@@ -82,7 +83,7 @@ internal import simd
             lit: matter.lit.unit, risen: matter.risen.unit, level: matter.level, forward: max(matter.sun?.glow ?? 0, 0),
             lean: min(max(matter.sun?.gathering ?? 0, -0.99), 0.99))
         let density = imaging_noise_density(
-            noise: noise.layout(cell: cell, time: frame.context.time, seed: seed), bend: sway, lean: SIMD2(matter.lean, 0), bend_reach: Float(bend?.reach ?? 0),
+            noise: noise.layout(cell: cell, time: frame.context.time, seed: seeded), bend: sway, lean: SIMD2(matter.lean, 0), bend_reach: Float(bend?.reach ?? 0),
             vortex_radius: Float(max(vortex?.radius ?? 0, 0)), vortex_twist: Float((vortex?.twist.radians ?? 0) / (2 * .pi)), vortex_tunnel: Float(vortex?.tunnel ?? 0),
             vortex_turns: Float(turns - turns.rounded(.down)), vortex_arms: UInt32(min(max(vortex?.arms ?? 1, 1), 64)),
             envelope: .init(SIMD3(envelope.width > 0 ? Float(1 / envelope.width) : 0, envelope.height > 0 ? Float(1 / envelope.height) : 0, 0)), contrast: Float(max(0, contrast)),

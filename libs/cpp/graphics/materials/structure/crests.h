@@ -22,9 +22,9 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(wear, 1.0F) SUBJECT(relief) material_crests {
-    float wavelength PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance between crests along the way that formed them, 0 for none") USUAL(0.03F, 30.0F) SUBJECT(pattern) PER_PIECE;
+    float wavelength PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance between crests along the way that formed them, 0 for none") USUAL(0.03F, 30.0F) SUBJECT(pattern) PER_SURFACE;
     float steepness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height of a crest over that distance, falling to 0 where crests die out") USUAL(0.04F, 0.25F) SUBJECT(relief);
-    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Way the wind, the water or the flow ran where it follows no drawing") SUBJECT(pattern) PER_PIECE;
+    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Way the wind, the water or the flow ran where it follows no drawing") SUBJECT(pattern) PER_SURFACE;
     float compression PARAMETER(parameter_unit_one,
         0.0F,
         1.0F,
@@ -35,14 +35,14 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(relief) material_crests {
         "Distance the wind, the water, the flow or the rake had come by each place. Crests stand on its level lines, so the distance from a drawn line lays them beside it and the distance along one "
         "lays them across") SUBJECT(pattern);
     float run PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Mean length of a crest over the wavelength before it ends on its neighbor, 0 for crests that never end, as the teeth of a rake draw them")
-        USUAL(2.0F, 20.0F) SUBJECT(pattern) PER_PIECE;
-    float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of half a turn the crests spread over") USUAL(0.05F, 0.5F) SUBJECT(pattern) PER_PIECE;
+        USUAL(2.0F, 20.0F) SUBJECT(pattern) PER_SURFACE;
+    float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of half a turn the crests spread over") USUAL(0.05F, 0.5F) SUBJECT(pattern) PER_SURFACE;
     float sharpness PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Brink over a flat trough at 1, sand at 0.5, straight flanks at 0, round ropes with creases between them at -1") SUBJECT(relief);
     float repose PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Steepest slope of the lee flank, which crests crowded together keep by standing lower. 0 where both flanks are alike") USUAL(0.5F, 0.6F)
         SUBJECT(relief);
     float flows PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the tongues that ran down the lee flank over the height of the crest, most of it halfway down") USUAL(0.0F, 0.15F)
         SUBJECT(relief);
-    float tongue PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between those tongues along the crest") USUAL(0.01F, 0.5F) SUBJECT(pattern) PER_PIECE;
+    float tongue PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between those tongues along the crest") USUAL(0.01F, 0.5F) SUBJECT(pattern) PER_SURFACE;
     float sorting PARAMETER(parameter_unit_one, -2.0F, 2.0F, "Change of the logarithm of tone at a crest, where its coarse grains gather") USUAL(-0.3F, 0.3F) SUBJECT(color);
     float depth PARAMETER(
         parameter_unit_meter, 0.0F, 100.0F, "Loose matter formed into crests, at most what the surface holds, 0 for all of it. Low ground fills first and high ground is bare where it ran out")

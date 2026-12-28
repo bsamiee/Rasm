@@ -11,6 +11,7 @@
 #include <span>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "graphics/effects/scene.hpp"
 #include "graphics/effects/storm.hpp"
 #include "graphics/scheduling/plan.h"
@@ -22,12 +23,12 @@ namespace graphics::effects {
 
 namespace {
 
+using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::Handle;
 using scheduling::least_normal;
-using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
@@ -261,7 +262,7 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
         plan.output({.function = "effect_precipitation_drawn", .weight = static_cast<float>((populations.size() * look.sheets) + 1UZ)},
             as_role(effect_precipitation_role_picture, plan.picture(scheduling_format_any)),
             {.resources = {seen.picture, seen.depth, plan.supplied(effect_precipitation_role_cover), plan.supplied(effect_precipitation_role_shelter), seen.light, sent[0], sent[1], gusts},
-                .records = {Record{frame}, Record{populations}, Record{listed(scene.lamps, scene.lamp_count)}},
+                .records = {Record{frame}, Record{populations}, Record{borrowed(scene.lamps, scene.lamp_count)}},
                 .handles = handles});
         return plan;
     });

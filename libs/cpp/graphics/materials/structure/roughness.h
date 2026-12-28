@@ -59,6 +59,10 @@ typedef struct ROLE(field, 1.0F) SUBJECT(variation) material_patches {
 
 #ifdef __METAL_VERSION__
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float patch_wavelength MEANING("Wavelength of a noise over the size stated for its patches, which then rise 3.3 sizes apart") = M_SQRT2_F;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [COORDINATES]
@@ -82,14 +86,13 @@ static inline auto rough_volume(const Surface_location at, const float3 waveleng
 }
 
 static inline auto uneven(const Surface_location at, const float patch, const float deviation, const uint seed) -> Dual<2> {
-    return deviation * patch > 0.0F ? uneven(rough(at, patch, brownian, seed), deviation) : Dual<2>(1.0F);
+    return deviation * patch > 0.0F ? uneven(rough(at, patch_wavelength * patch, brownian, seed), deviation) : Dual<2>(1.0F);
 }
 
 inline auto material_roughness::operator()(const Surface_location at, const uint seed) const -> Dual<2> { return along(volume(at, seed), at); }
 
 inline auto material_roughness::volume(const Surface_location at, const uint seed) const -> Dual<3> {
     constexpr float oblique = 0.6F;
-    constexpr float spacing = M_SQRT2_F;
     const auto drawn = [&] {
         const auto axes = lay_axes(oblique, 1.0F) * lay_axes(direction, stretch);
         const Surface_location place = axes * at;
@@ -99,7 +102,7 @@ inline auto material_roughness::volume(const Surface_location at, const uint see
             return (shares.x > 0.0F ? gradient_noise(seed)(octave) * shares.x : flat) + (shares.y > 0.0F ? facet_noise(seed)(octave) * shares.y : flat);
         });
         const float steepness = metal::dot(shares * shares, float2(gradient_steepness, facet_steepness));
-        const auto level = self_affine<metal_octaves_limit_count>(placed(place), place.tile(), wavelength * spacing, hurst, finest * spacing, 0.0F, steepness, noise).height;
+        const auto level = self_affine<metal_octaves_limit_count>(placed(place), place.tile(), wavelength * patch_wavelength, hurst, finest * patch_wavelength, 0.0F, steepness, noise).height;
         return skewed(level, skew).pulled_back(axes) * amplitude;
     };
     return active() ? drawn() : Dual<3>();

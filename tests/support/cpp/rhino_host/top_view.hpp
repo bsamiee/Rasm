@@ -4,7 +4,6 @@
 #include <rhinoSdkViewport.h>
 
 #include <array>
-#include <cmath>
 #include <optional>
 
 namespace test {
@@ -20,23 +19,12 @@ struct Top_view {
     auto projection() const -> std::optional<ON_Viewport> {
         const auto [width, height] = port;
         const auto [near_depth, far_depth] = depth;
-        const ON_3dPoint location{0.0, 0.0, eye};
-        const auto build = [&] -> std::optional<ON_Viewport> {
-            const double center_x = 0.5 * width;
-            const double center_y = 0.5 * height;
-            const double half_width = center_x / pixels_per_unit;
-            const double half_height = center_y / pixels_per_unit;
-            ON_Viewport camera = ON_Viewport::DefaultTopViewYUp;
-            ON_Xform screen;
-            ON_Line ray;
-            const bool valid = camera.SetCameraLocation(location) && camera.SetFrustum(-half_width, half_width, -half_height, half_height, near_depth, far_depth)
-                               && camera.SetScreenPort(0, width, height, 0) && camera.GetXform(ON::world_cs, ON::screen_cs, screen) && screen.IsValid()
-                               && camera.GetFrustumLine(center_x, center_y, ray) && ray.IsValid();
-            return valid ? std::optional{camera} : std::nullopt;
-        };
-        const bool valid = width > 0 && height > 0 && std::isfinite(pixels_per_unit) && pixels_per_unit > 0.0 && ON_Viewport::IsValidCameraLocation(location) && 0.0 < near_depth
-                           && near_depth < far_depth && std::isfinite(far_depth);
-        return valid ? build() : std::nullopt;
+        const double half_width = 0.5 * width / pixels_per_unit;
+        const double half_height = 0.5 * height / pixels_per_unit;
+        ON_Viewport camera = ON_Viewport::DefaultTopViewYUp;
+        const bool valid = camera.SetCameraLocation(ON_3dPoint{0.0, 0.0, eye}) && camera.SetFrustum(-half_width, half_width, -half_height, half_height, near_depth, far_depth)
+                           && camera.SetScreenPort(0, width, height, 0) && camera.IsValid();
+        return valid ? std::optional{camera} : std::nullopt;
     }
 
     auto bind(CRhinoViewport& viewport) const -> bool {

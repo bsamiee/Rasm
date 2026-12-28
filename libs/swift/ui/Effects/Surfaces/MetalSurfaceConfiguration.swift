@@ -53,7 +53,7 @@ public import Rendering
     public var pacing: FramePacing.Limits = .init()
     public var drawableAccess: DrawableAccess = .renderAttachment
     public var frameLatency: FrameLatency? = nil
-    public var dynamicRangePreference: SurfaceDynamicRange? = nil
+    public var dynamicRangePreference: CALayer.DynamicRange? = nil
     public var contentsGravity: CALayerContentsGravity = .resize
     public var emptyFrame: EmptyFrame = .skip
     public var hiddenRetention: Duration? = .seconds(10)

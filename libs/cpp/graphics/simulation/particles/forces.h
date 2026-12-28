@@ -7,9 +7,9 @@
 #include "neighbors.h"
 #include "state.h"
 #ifdef __METAL_VERSION__
-#include "graphics/effects/particles/flight.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/simulation/fluids/combustion.h"
 #include "graphics/simulation/fluids/flow.h"
@@ -447,8 +447,18 @@ inline auto simulation_particle_heat::operator()(const Particle_flight held, con
 }
 
 inline auto simulation_particle_move::operator()(const Particle_flight held, const thread Particle_surroundings&) const -> Particle_flight {
-    const auto moved = Particle_motion<float3>{float3(held.particle.position), float3(held.particle.velocity)}.after(held.interval * pace, held.acceleration, held.drag, held.air);
-    Particle_flight next = held.going(moved.position, moved.velocity);
+    constexpr float shallowest = 0.05F;
+    const float interval = held.interval * pace;
+    const float depth = interval > 0.0F ? held.drag * interval : 0.0F;
+    const float decay = metal::exp(-depth);
+    const float mean = exprel(-depth, decay);
+    const float series = metal::fma(depth, metal::fma(depth, metal::fma(depth, -1.0F / 120.0F, 1.0F / 24.0F), -1.0F / 6.0F), 0.5F);
+    const float carried = depth < shallowest ? depth * series : 1.0F - mean;
+    const float fallen = depth < shallowest ? series : carried / depth;
+    const float3 velocity(held.particle.velocity);
+    const float3 impulse = held.acceleration * interval;
+    const float3 position = metal::fma(velocity * mean + held.air * carried + impulse * fallen, interval, float3(held.particle.position));
+    Particle_flight next = held.going(position, velocity * decay + held.air * -expm1(-depth, decay) + impulse * mean);
     next.acceleration = 0.0F;
     next.air = 0.0F;
     next.drag = 0.0F;

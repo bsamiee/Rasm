@@ -35,7 +35,7 @@ typedef struct SUBJECT(pattern) field_star_crack {
     float reach PARAMETER(parameter_unit_meter, 0.001F, 100.0F, "Distance over which concentric cracks and loose shards thin out by 2.72") USUAL(0.03F, 1.0F);
     float chord PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Concentric cracks run round at 0 and straight from one radial crack to the next at 1");
     float arc PARAMETER(parameter_unit_radian, 0.0F, 6.2832F, "Turn about the blow over which a concentric crack runs on before it ends, 0 for one cracked anew in each shard") USUAL(0.8F, 3.0F);
-    float drift PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Radius such a crack gains or loses over a whole turn, over its radius") USUAL(0.2F, 1.5F);
+    float drift PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Radius such a crack gains or loses over a whole turn, over its radius") USUAL(0.2F, 2.0F);
     float stepping PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Median step it takes where it meets a radial crack, over its radius, one in ten reaching six times that") USUAL(0.01F, 0.05F);
 #ifdef __METAL_VERSION__
     auto active() const -> bool { return metal::min(first, reach) > 0.0F && growth > 1.0F; }

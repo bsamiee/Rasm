@@ -8,6 +8,7 @@
 #include "baking/region.h"
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/shading/fields/evaluation.h"
+#include "graphics/shading/fields/preparation.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/dual.h"
@@ -106,6 +107,7 @@ struct Material_host {
     Field_textures textures;
     Bake_pixel texel;
     Pages pages;
+    bool once MEANING("Whether the surface held states the middle of its piece or of the whole, where a field is read once for either");
 
     auto extent() const -> float2 { return textures.extent(); }
 
@@ -128,7 +130,7 @@ struct Material_host {
     [[gnu::always_inline]] auto surface(const uint number) const -> Surface_state { return number != 0U ? surfaces[number - 1U].texels[texel.index] : held; }
 
     auto measured(const metal_table_texture map, const float4 absent) const -> Field_sample {
-        const Raster_place seat = raster_place(texel.pixel, held.site, region);
+        const Raster_place seat = once ? Raster_place::of(within(held.site, region), region) : raster_place(texel.pixel, held.site, region);
         const auto over = [&] {
             const auto lanes = image_duals(map, region.windowed != 0U ? region.measured : region.domain, seat.at + float2(region.windowed != 0U ? window_origin(region) : int2(0)));
             return collected<4>([&](const uint lane) { return seat.seen(lanes[lane]); });
@@ -148,14 +150,30 @@ struct Carried_relief {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto whole_piece(const thread Surface_state& held) -> Surface_location {
-    const Surface_location within = held.unit.within;
+[[gnu::always_inline]] static inline auto placed_whole(const Surface_state held, const field_reach reach, const constant Material_region& region) -> Surface_state {
     const float2 half_extent = float3(held.unit.half_extent).xy;
-    const metal::float2x2 rates(within.dx.xy, within.dy.xy);
-    const auto inverse = metal::float2x2(float2(rates[1].y, -rates[0].y), float2(-rates[1].x, rates[0].x)) * safe_div(1.0F, metal::determinant(rates));
-    const metal::float2x3 sides = metal::float2x3(held.site.dx, held.site.dy) * inverse;
-    return with<&Surface_location::point, &Surface_location::dx, &Surface_location::dy>(
-        held.site, held.site.point - sides * within.point.xy, sides[0] * (2.0F * half_extent.x), sides[1] * (2.0F * half_extent.y));
+    const auto placed_at = [&](const Surface_location site, const Surface_location stock, const Surface_location within) __attribute__((always_inline)) {
+        return held.with<&Surface_state::site, &Surface_state::stock, &Surface_state::unit>(site, stock, with<&Surface_unit::within>(held.unit, within));
+    };
+    const auto piece = [&]() __attribute__((always_inline)) {
+        const Surface_location within = held.unit.within;
+        const metal::float2x3 rates = reciprocal_steps(within);
+        const float2 back = within.point * rates;
+        const float2 along = 2.0F * half_extent.x * float2(rates[0].x, rates[1].x);
+        const float2 up = 2.0F * half_extent.y * float2(rates[0].y, rates[1].y);
+        const float2 down = metal::determinant(metal::float2x2(along, up)) < 0.0F ? -up : up;
+        const auto over = [&](const Surface_location at) __attribute__((always_inline)) {
+            const metal::float2x3 steps(at.dx, at.dy);
+            return with<&Surface_location::point, &Surface_location::dx, &Surface_location::dy>(at, at.point - steps * back, steps * along, steps * down);
+        };
+        return placed_at(over(held.site), over(held.stock), over(within));
+    };
+    const auto surface = [&]() __attribute__((always_inline)) {
+        const float2 size = size_of(region);
+        const Surface_location whole = tiled(placed(planar(float3(0.5F * size, 0.0F), size), region), region);
+        return placed_at(whole, whole, whole * float3(1.0F, -1.0F, 1.0F));
+    };
+    return reach == field_reach_piece && present(half_extent) ? piece() : surface();
 }
 
 template <auto... Part, typename Stage>
@@ -272,8 +290,7 @@ template <typename... Type>
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
     device Field_sample* after [[buffer(4)]],
-    const device Texture_picture* pictures [[buffer(5)]],
-    const device material_held_surface* surfaces [[buffer(6)]],
+    const device material_held_surface* surfaces [[buffer(5)]],
     constant Material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]],
     const device Material_point* points [[buffer(material_points_buffer), function_constant(material_has_points)]],
     constant Material_pages& table [[buffer(material_pages_buffer), function_constant(material_has_points)]],
@@ -283,14 +300,12 @@ template <typename... Type>
     const auto pages = [&] { return Prepared_pages{table, listed, slots, points[texel.index].entry}; };
     const auto past = [&] { return Stage_history{history, texel.index}; };
     const auto run = [&]() __attribute__((always_inline)) {
-        const Surface_state held = material_has_losses ? past().given(before[texel.index]) : before[texel.index];
-        const bool whole = reach == field_reach_piece && present(float3(held.unit.half_extent));
-        const Material_host<decltype(pages)> host{held, surfaces, region, {pictures, size_of(region)}, texel, pages};
-        const Field_site at(whole ? whole_piece(held) : held.site);
-        fields_read(chain, Field_types<Type...>{}, at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
-            const uint place = read.step().result;
-            place != 0U ? void(after[(place - 1U) * region.stride * region.stride + texel.index] = whole ? Field_sample(found.value) : found) : void();
-            return count + 1U;
+        const bool once = reach == field_reach_piece || reach == field_reach_surface;
+        const Surface_state met = material_has_losses ? past().given(before[texel.index]) : before[texel.index];
+        const Surface_state held = once ? placed_whole(met, reach, region) : met;
+        const Material_host<decltype(pages)> host{held, surfaces, region, Field_textures::behind(chain, size_of(region)), texel, pages, once};
+        fields_taken(chain, Field_types<Type...>{}, Field_site(held.site), host, [&](const uint index, const Field_sample found) {
+            after[index * region.stride * region.stride + texel.index] = once ? Field_sample(found.value) : found;
         });
     };
     const bool skips = material_has_losses ? past().skipped() : false;
@@ -312,7 +327,7 @@ template <typename Record>
 #if __has_include(<metal_kernels>)
 template <typename Stage>
 [[kernel]] void material_loss_kind(device Material_loss& kind [[buffer(0)]]) {
-    kind = displaces<Stage> ? material_loss_broken : material_loss_worn;
+    kind = displaces<Stage>() ? material_loss_broken : material_loss_worn;
 }
 
 #define MATERIAL_LOSS_KIND(stage) \

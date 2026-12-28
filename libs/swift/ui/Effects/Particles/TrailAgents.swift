@@ -63,7 +63,7 @@ internal import simd
         case 0:
             return [
                 EffectLibrary.pass(
-                    "trail_agents_seed", textures: [food], buffers: [.buffer(state.agents), .value(seed)] + (try starts.arguments(at: step.time, over: extent, on: food.device)), grid: points)
+                    "trail_agents_seed", textures: [food], buffers: [.buffer(state.agents), .value(seed)] + (try starts.arguments(at: step.time, over: extent, stream: "trail-agents", on: food.device)), grid: points)
             ] + (try Pass.fields([FieldTarget(.value(0), into: after)], over: FieldBox(SIMD2(1, 1))).passes)
         default:
             let side = Double(min(food.width, food.height))

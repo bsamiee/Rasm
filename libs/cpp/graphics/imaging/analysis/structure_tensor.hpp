@@ -1,7 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <cstdint>
 #include <initializer_list>
@@ -42,9 +41,8 @@ inline auto form(scheduling::Plan& plan,
     const auto shown = [](const Form_guide& guide) static { return guide.picture != scheduling::Resource::none; };
     const auto* const leading = std::ranges::find_if(guides, shown);
     return std::ranges::fold_left(guides | std::views::filter(shown) | std::views::reverse, scheduling::Resource::none, [&](scheduling::Resource under, const Form_guide& guide) {
-        const std::array constants{scheduling_constant{.index = structure_constant_source, .value = guide.source, .type = scheduling_constant_type_uint}};
         std::vector gathered{plan.run(
-            {.function = "imaging_structure_tensor", .constants = constants.data(), .constant_count = constants.size()}, leveled(0U), {.resources = {guide.picture, outlines}})};
+            {.function = "imaging_structure_tensor"}, leveled(0U), {.resources = {guide.picture, outlines}, .constants = {scheduling::constant(structure_constant_source, guide.source)}})};
         std::ranges::for_each(levels, [&](std::uint32_t level) { gathered.push_back(staged("imaging_structure_gather", level + 1U, leveled(level + 1U), {gathered.back(), outlines})); });
         return std::ranges::fold_left(
             std::views::indices(static_cast<std::uint32_t>(gathered.size())) | std::views::reverse, scheduling::Resource::none, [&](scheduling::Resource above, std::uint32_t level) {

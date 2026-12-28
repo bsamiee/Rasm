@@ -16,6 +16,7 @@
 #include <tuple>
 #include <vector>
 
+#include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -85,8 +86,8 @@ public:
           size_{placed(stated.domain.size)},
           period_{-simd_float(repeating) * size_},
           flat_{size_.z < step},
-          openness_{scheduling::listed(stated.openness, total())},
-          opening_{scheduling::listed(stated.opening, total())} {}
+          openness_{data::outcomes::borrowed(stated.openness, total())},
+          opening_{data::outcomes::borrowed(stated.opening, total())} {}
 
     auto size() const -> simd_float3 { return size_; }
 

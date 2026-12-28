@@ -10,7 +10,7 @@
 
 typedef struct ROLE(finish, 0.3F) SUBJECT(joints) material_filling {
     material_constituent filler MEANING("Resin, cement, lime, wax or putty pressed into the open pores, and into cuts where grooves asks for it, and wiped level");
-    material_patches place MEANING("Pores it reached, all of them at a share of 1, the rest left open where it missed or fell out");
+    material_patches place MEANING("Pores it reached, all of them at a share of 1, the rest left open where it missed or fell out") PER_SURFACE;
     float sinking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the depth of a pore it sank below the face as it dried") USUAL(0.0F, 0.5F);
     float least PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Shallowest hole it was pressed into, 0 for every pore, past their depth for splits, checks and tunnels alone") USUAL(0.0F, 0.004F);
     float grooves PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the depth of a cut or an engraving it fills, 1 wiped level with the ground around it, 0 for the pores alone");

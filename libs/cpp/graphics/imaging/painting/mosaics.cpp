@@ -30,14 +30,17 @@ namespace {
 
 using scheduling::any_size;
 using scheduling::as_role;
+using scheduling::constant;
 using scheduling::every;
-using scheduling::least_normal;
+using scheduling::includes;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reach;
 using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
+using scheduling::sized;
+using scheduling::supplies;
 using scheduling::within;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -163,15 +166,10 @@ auto Commission::of(Plan& plan, const imaging_mosaic& work) -> Commission {
 }
 
 auto summed(Plan& plan, const Commission& order, imaging_mosaic_summed what, const scheduling_resource& read, std::vector<Resource> resources, const scheduling_resource& table) -> Resource {
-    const std::array constants{scheduling_constant{.index = mosaic_constant_summed, .value = what, .type = scheduling_constant_type_uint}};
     const auto sums = plan.scratch(scheduling::buffer(std::uint64_t{table.extent[0]} * table.extent[1] * sizeof(imaging_mosaic_sum), true));
-    plan.update({.function = "imaging_mosaic_sums",
-                    .constants = constants.data(),
-                    .constant_count = constants.size(),
-                    .grid = {(read.extent[0] + imaging_mosaic_strip - 1U) / imaging_mosaic_strip, read.extent[1], 1U},
-                    .cut = scheduling_axis_flags_all},
+    plan.update({.function = "imaging_mosaic_sums", .grid = {(read.extent[0] + imaging_mosaic_strip - 1U) / imaging_mosaic_strip, read.extent[1], 1U}, .cut = scheduling_axis_flags_all},
         sums,
-        {.resources = std::move(resources), .records = {Record{order.laying}}});
+        {.resources = std::move(resources), .records = {Record{order.laying}}, .constants = {constant(mosaic_constant_summed, what)}});
     return sums;
 }
 
@@ -301,30 +299,28 @@ auto laid_out(Plan& plan, const Commission& order) -> Laid {
 
 // --- [REFUSALS]
 
-auto carried(const imaging_mosaic& work, const scheduling_request& request, const Plan& plan) -> std::expected<void, scheduling_refusal> {
+auto carried(const imaging_mosaic& work, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     constexpr double widest = std::numeric_limits<std::uint16_t>::max();
     constexpr double longest = 8.0;
     constexpr double rounds = 32.0;
     constexpr double finest = 16.0;
     constexpr double proportions = 16.0;
-    const bool brought = plan.holds(imaging_mosaic_role_pieces);
-    const bool stood = plan.holds(imaging_mosaic_role_tesserae);
+    const bool brought = includes(request.held, imaging_mosaic_role_pieces);
+    const bool stood = includes(request.held, imaging_mosaic_role_tesserae);
     const bool part = work.whole.x != request.width || work.whole.y != request.height;
     const bool measured = !brought && work.arrangement != imaging_mosaic_arrangement_drawing;
     const bool cuts = measured && work.arrangement != imaging_mosaic_arrangement_lattice;
     const bool pointed = cuts && work.arrangement == imaging_mosaic_arrangement_points && !stood;
     const double pixel = 1.0 / std::max(std::min(work.whole.x, work.whole.y), 1U);
-    const auto needs = [&](bool wanted, imaging_mosaic_role role, const char* control) { return within(control, plan.holds(role) ? 1.0 : 0.0, wanted ? 1.0 : 0.0, 1.0); };
-    return every(within("width", request.width, 1.0, widest),
-        within("height", request.height, 1.0, widest),
+    return every(sized(request, widest),
         within("origin.x", work.origin.x, 0.0, static_cast<double>(work.whole.x) - request.width),
         within("origin.y", work.origin.y, 0.0, static_cast<double>(work.whole.y) - request.height),
-        needs(true, imaging_mosaic_role_picture, "picture"),
-        needs(brought, imaging_mosaic_role_edges, "edges"),
-        needs(part, imaging_mosaic_role_colors, "colors"),
-        needs(part && cuts, imaging_mosaic_role_tesserae, "tesserae"),
-        needs(!brought && !measured, imaging_mosaic_role_drawing, "drawing"),
-        needs(pointed, imaging_mosaic_role_points, "points"),
+        supplies(request, imaging_mosaic_role_picture, "picture"),
+        supplies(request, imaging_mosaic_role_edges, "edges", brought),
+        supplies(request, imaging_mosaic_role_colors, "colors", part),
+        supplies(request, imaging_mosaic_role_tesserae, "tesserae", part && cuts),
+        supplies(request, imaging_mosaic_role_drawing, "drawing", !brought && !measured),
+        supplies(request, imaging_mosaic_role_points, "points", pointed),
         within("numbers", work.numbers, measured ? 0.0 : 1.0, std::numeric_limits<std::int32_t>::max()),
         within("texels", std::min(work.texels.x, work.texels.y), pointed || (cuts && stood) ? 1.0 : 0.0, widest),
         within("size", measured ? double{work.size} : pixel, pixel, longest),
@@ -337,7 +333,7 @@ auto carried(const imaging_mosaic& work, const scheduling_request& request, cons
 
 auto planned(const imaging_mosaic& work, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     Plan plan{request, imaging_mosaic_role_shown};
-    return carried(work, request, plan).transform([&] {
+    return carried(work, request).transform([&] {
         const auto order = Commission::of(plan, work);
         const auto laid = laid_out(plan, order);
         const auto table = [&](imaging_mosaic_role role) { return plan.supplied(role, any_size(order.image)); };

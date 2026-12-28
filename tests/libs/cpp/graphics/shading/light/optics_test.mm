@@ -13,7 +13,7 @@
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/shading/light/optics.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/surfaces/substances.h"
 }
 
@@ -41,9 +41,8 @@ TEST_CASE_METHOD(shading::Probes, "Visible wavelengths disperse in refractive in
         Spectrum{.curve = dielectric_diamond.index, .indices = {2.4354, 2.4175, 2.4099}},
         Spectrum{.curve = dielectric_water.index, .indices = {1.33712, 1.33300, 1.33115}}
     };
-    const auto glasses =
-        published | std::views::transform([](const Spectrum& substance) static { return metal_lens_glass{.curve = substance.curve, .index = 1.5F, .spread = 5.0F}; }) | std::ranges::to<std::vector>();
-    const auto result = probe<std::array<float, 4>, spectral_cases>("spectral_probe", glasses.size(), glasses);
+    const auto curves = published | std::views::transform(&Spectrum::curve) | std::ranges::to<std::vector>();
+    const auto result = probe<std::array<float, 4>, spectral_cases>("spectral_probe", curves.size(), curves);
     std::ranges::for_each(result.zip(published), [](const auto& observation) static {
         const auto& [sample, indices, colored, neutral] = observation;
         const auto& [curve, expected] = sample;
@@ -56,15 +55,6 @@ TEST_CASE_METHOD(shading::Probes, "Visible wavelengths disperse in refractive in
         CHECK(neutral[1] > neutral[2]);
         CHECK_THAT(neutral[3], WithinAbs(1.0, 1e-6));
     });
-}
-
-TEST_CASE_METHOD(shading::Probes, "Monochromatic transmission displaces the coverage ramp by where the ray of Snell's law meets the flat back of the lens", "[gpu][shading][optics]") {
-    const double theta = std::asin(0.6);
-    const double refracted = std::asin(std::sin(theta) / 1.5);
-    const double alpha = 0.75 - (0.05 * 12.0 * std::tan(theta - refracted));
-    const auto result =
-        probe<std::array<float, 4>, std::array{shading_spectral_case_colored}>("spectral_probe", 1, std::array{metal_lens_glass{.curve = dielectric_n_bk7.index, .index = 1.5F, .spread = 0.0F}});
-    CHECK_THAT(result.front(), Catch::Matchers::RangeEquals(std::array{0.25 * alpha, 0.5 * alpha, 0.75 * alpha, alpha}, test::Tolerance{2e-6}));
 }
 
 }

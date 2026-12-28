@@ -12,6 +12,7 @@ internal import ShadingLayout
     public var context: EffectContext = .idle
     public var budget: EffectBudget = .full
     public var canvas: CGRect? = nil
+    @Init(.ignore) internal var window: CGPoint? = nil
     @Init(.ignore) internal var grids: FieldGrids? = nil
 }
 
@@ -37,7 +38,8 @@ extension EffectFrame {
     public func points(_ length: EffectLength) -> Double { length.points + length.share * Double(min(bounds.width, bounds.height)) }
 
     public func reads(passes: Int = 1) -> Int {
-        let pixels = Double(max(1, bounds.width * bounds.height / (context.pixelLength * context.pixelLength)))
+        let drawn = canvas.map(bounds.intersection) ?? bounds
+        let pixels = Double(max(1, drawn.width * drawn.height / (context.pixelLength * context.pixelLength)))
         let share = Double(budget.readsPerFrame) / (pixels * Double(max(1, passes)))
         let range = EffectBudget.readsPerPixel
         return Int(min(max(share, Double(range.lowerBound)), Double(range.upperBound)))
@@ -45,8 +47,14 @@ extension EffectFrame {
 
     internal var margin: SIMD4<Float> {
         let whole = canvas ?? bounds
-        let sides = SIMD4(Float(bounds.minX - whole.minX), Float(bounds.minY - whole.minY), Float(whole.maxX - bounds.maxX), Float(whole.maxY - bounds.maxY))
-        return pointwiseMax(sides, .zero)
+        return SIMD4(Float(bounds.minX - whole.minX), Float(bounds.minY - whole.minY), Float(whole.maxX - bounds.maxX), Float(whole.maxY - bounds.maxY))
+    }
+
+    internal func viewed(in view: CGRect, showing layer: CGRect?, over canvas: CGRect? = nil, reading grids: FieldGrids? = nil) -> Self {
+        var frame = self
+        (frame.bounds, frame.canvas) = (layer.map { layer in layer.offsetBy(dx: view.minX, dy: view.minY) } ?? view, canvas ?? view)
+        (frame.window, frame.grids) = (layer == nil ? nil : view.origin, grids)
+        return frame
     }
 
     public func with(_ edit: (inout EffectContext) -> Void) -> Self {

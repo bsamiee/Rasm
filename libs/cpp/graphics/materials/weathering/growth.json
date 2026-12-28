@@ -21,11 +21,6 @@
         "brass_oxide": { "fresh": { "color": [0.24, 0.13, 0.05], "roughness": 0.42 }, "aged": { "color": [0.1, 0.06, 0.03], "roughness": 0.4 }, "turning": 6.0, "scattering": 120000.0, "porosity": 0.08, "ior": 2.35 }
     },
     "material_preference": { "damp_masonry": { "seam": 1.5, "pit": 0.5, "moisture": 2.0, "runoff": -2.0, "reach": 0.008, "clustering": 1.5, "cluster": 0.35 } },
-    "material_place": {
-        "north_wall": { "base": "town_wall", "since": 1966, "bearing": 0.0 },
-        "churchyard": { "base": "north_wall", "since": 1906 },
-        "damp_room": { "climate": "cellar", "since": 2010, "until": 2026 }
-    },
     "material_setting": {
         "north_wall": { "places": ["north_wall"] },
         "churchyard": { "places": ["churchyard"] },

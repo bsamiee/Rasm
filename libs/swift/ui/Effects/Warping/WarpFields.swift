@@ -149,7 +149,7 @@ extension Warp {
             Warp_waves(
                 map: .init(), center: center.vector, wavelength: SIMD2(wavelength.lowerBound, wavelength.upperBound), amplitude: SIMD2(amplitude.lowerBound, amplitude.upperBound), amount: amount,
                 direction: Float(direction.radians), spread: Float(spread.radians), phase: Float(phase - time * rate), decay: max(0, decay), turn: Float(turn.radians), radius: max(0, radius),
-                profile: profile, count: min(count, Self.counts.upperBound), seed: metal_seed_parameters(seed: seed, draw: 0, stream: Warp_waves.self))
+                profile: profile, count: min(count, Self.counts.upperBound), seed: metal_seed_parameters(seed: seed, stream: "wave-warp"))
         }
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
@@ -175,7 +175,7 @@ extension Warp {
 
         public func maps(in frame: EffectFrame) -> [WarpMap] {
             let record = Warp_turbulence(
-                map: .init(), noise: noise.layout(cell: cell, rise: rise, evolution: evolution, time: frame.context.time, seed: UInt32(bitPattern: seed)), amount: amount)
+                map: .init(), noise: noise.layout(cell: cell, rise: rise, evolution: evolution, time: frame.context.time, seed: metal_seed_parameters(seed: seed, stream: "turbulence")), amount: amount)
             return [WarpMap(record)]
         }
     }

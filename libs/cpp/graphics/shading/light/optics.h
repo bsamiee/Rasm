@@ -1,40 +1,14 @@
 #pragma once
 
+#ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
 constexpr constant float3 rgb_wavelengths(0.6114F, 0.5491F, 0.4642F);
 constexpr constant float conductor_edge_cosine = 1.0F / 7.0F;
-#endif
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct SUBJECT(light) metal_lens_glass {
-    metal_refractive_index curve MEANING("Refractive index by wavelength");
-    float index PARAMETER(parameter_unit_one, 0.0F, 5.0F, "Index at the helium d line in place of the curve's own, 0 to keep that") USUAL(1.3F, 2.5F);
-    float spread PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Factor on the dispersion of the curve, 1 as measured and 0 for none") USUAL(0.0F, 5.0F);
-#ifdef __METAL_VERSION__
-    auto reference() const -> float;
-#endif
-    SPECTRUM
-} metal_lens_glass;
-
-static_assert(sizeof(metal_lens_glass) == 48U && alignof(metal_lens_glass) == 4U);
-
-#ifdef __METAL_VERSION__
-struct Lens_surface {
-    float3 normal;
-    float height;
-
-    auto crossing(const float index) const -> float3 {
-        const float3 ray = metal::refract(float3(0.0F, 0.0F, -1.0F), normal, 1.0F / index);
-        return ray * (height / -ray.z);
-    }
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -158,29 +132,15 @@ struct Conductor {
 
 // --- [LENSES]
 
-inline auto metal_lens_glass::reference() const -> float { return index > 0.0F ? index : curve({float4(fraunhofer_wavelengths.y), 0.0F}).x; }
-
-inline auto metal_lens_glass::operator()(const Wavelengths at) const -> float4 { return reference() + spread * (curve(at) - curve({float4(fraunhofer_wavelengths.y), 0.0F})); }
-
 static inline auto relative_illumination(const float axial_squared, const float transverse_squared) -> float {
     const float cosine_squared = safe_div(axial_squared, axial_squared + transverse_squared);
     return cosine_squared * cosine_squared;
 }
 
-template <typename Tap, typename Place>
-[[gnu::always_inline]] static inline auto lens_light(const Tap tap, const Place place, const metal_lens_glass glass, const float pixel) -> float4 {
-    const auto bent = [&](const float length) { return place(glass({float4(length), 0.0F}).x); };
-    const float taps = metal::ceil(metal::length(bent(visible_light.shortest) - bent(visible_light.longest)) / pixel);
-    const auto spread = [&] { return dispersed(uint(metal::min(taps, float(visible_light.count))), [&](const float length) { return float4(tap(bent(length))); }); };
-    return taps > 0.0F ? spread() : float4(tap(place(glass.reference())));
-}
-
 // --- [HIGHLIGHTS]
 
-static inline auto highlight_band(const float distance, const float width) -> float { return 1.0F - metal::smoothstep(0.0F, metal::max(width, FLT_MIN), metal::abs(distance)); }
-
 static inline auto specular_sweep_band(const float2 uv, const float2 direction, const float progress, const float width) -> float {
-    return highlight_band(metal::dot(uv - 0.5F, safe_normalize(direction)) - (2.0F * progress - 1.0F), width);
+    return 1.0F - metal::smoothstep(0.0F, metal::max(width, FLT_MIN), metal::abs(metal::dot(uv - 0.5F, safe_normalize(direction)) - (2.0F * progress - 1.0F)));
 }
 
 #endif

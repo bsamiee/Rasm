@@ -19,7 +19,6 @@ Tags:
     - { Name: metal_distribution_code, EnumKind: CFClosedEnum }
     - { Name: metal_cluster_parameters, SwiftConformsTo: Swift.Equatable }
     - { Name: lamp_spectrum, EnumKind: CFClosedEnum }
-    - { Name: metal_lens_glass, SwiftConformsTo: Swift.Equatable }
     - { Name: metal_grating, SwiftConformsTo: Swift.Equatable }
     - { Name: shading_ornament_strap, SwiftConformsTo: Swift.Equatable }
     - { Name: shading_color_encoding, SwiftConformsTo: Swift.Equatable }
