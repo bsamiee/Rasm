@@ -171,6 +171,7 @@ def test_record_file_update_leaves_the_file_when_the_change_or_the_lock_refuses(
     """A fault from the change answers as it is, one that changes nothing writes nothing, a file another process holds answers `LOCKED` once the wait ends, and a missing one needs `initial`."""
     store = RecordFile(path=tmp_path / "shared.json", decoder=_DECODER)
     refused(store.update(Ok), Reason.UNREADABLE, subject=str(store.path), cause=FileNotFoundError)
+    assert not tuple(tmp_path.iterdir())
 
     held = _Entry(zeta="held", alpha=1)
     assert settled(store.update(Ok, initial=held)) == Update(before=held, after=held)

@@ -100,7 +100,7 @@ class RecordFile[T](msgspec.Struct, frozen=True, kw_only=True):
 
         Args:
             change: Answers the record to write, a fault leaving the file as it is. An update that starts over calls it again with the newer record, so it can have no effect besides its answer.
-            initial: Record to change while the file is missing or empty. A missing one is an `UNREADABLE` fault without it.
+            initial: Record to change while the file is missing or empty. A missing one is an `UNREADABLE` fault without it, and neither its folder nor a lock file is made.
             timeout: Longest wait for other updates, for readers holding the file open and for the drive. Zero tries once, `timedelta.max` waits without a limit.
 
         Returns:
@@ -134,8 +134,8 @@ class RecordFile[T](msgspec.Struct, frozen=True, kw_only=True):
                     return Ok(refused)
 
         def attempt() -> Outcome[Outcome[Update[T]]]:
-            read = partial(read_bytes, self.path) if initial is None else self._content
-            return with_lock(self.path.with_name(f".{self.path.name}.lock"), lambda: read().bind(changed), timeout=left())
+            read, present = (partial(read_bytes, self.path), read_with(Path.stat, self.path)) if initial is None else (self._content, Ok(None))
+            return present.bind(lambda _: with_lock(self.path.with_name(f".{self.path.name}.lock"), lambda: read().bind(changed), timeout=left()))
 
         return Retrying(
             retry=retry_if_result(_interrupted),
