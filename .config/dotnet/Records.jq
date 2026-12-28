@@ -274,6 +274,6 @@ def filling: choices as $choices | . as $record | "    internal static \(.name) 
   def filled(fill): "internal static unsafe class \($space | split(".") | last)Parameters {", ($listed[] | fill), "}";
   ($form | split(";")) as $forms | ($forms != ["Parameters"]) as $declares | ($forms != ["Records"]) as $fills | ([chosen] != []) as $chooses
 | ([(select($declares) | "System.ComponentModel", "System.ComponentModel.DataAnnotations", (select(references("Rasm.Editing")) | "Rasm.Editing.Properties")),
-      (select($chooses and references("Rasm.Imaging")) | "Rasm.Imaging"),
+      (select(($declares or $chooses) and references("Rasm.Imaging")) | "Rasm.Imaging"),
       (select($fills) | "System.Numerics", "Rasm.ClangSharp", ($usings | split(";")[] | select(. != "")))] | unique[] | "using \(.);"),
   "", "namespace \(if $declares then $space else $namespace end);", "", (select($declares) | declared), chosen, (select($fills and $listed != []) | filled(if [properties | select(.follows)] == [] then filling else stated end))
