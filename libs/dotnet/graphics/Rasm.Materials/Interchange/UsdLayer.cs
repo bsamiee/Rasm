@@ -517,7 +517,8 @@ internal static class UsdPackage {
 
     internal static IO<Seq<(string Name, byte[] Data)>> Entries(Func<Stream> open, Func<ZipArchiveEntry, bool> wanted)
         => IO.liftAsync(async env => {
-            await using ZipArchive archive = new(open(), ZipArchiveMode.Read);
+            await using Stream source = open();
+            await using ZipArchive archive = new(source, ZipArchiveMode.Read);
             ImmutableArray<(string Name, byte[] Data)>.Builder files = ImmutableArray.CreateBuilder<(string Name, byte[] Data)>();
             foreach (ZipArchiveEntry entry in archive.Entries.Where(wanted)) {
                 byte[] content = new byte[entry.Length];
