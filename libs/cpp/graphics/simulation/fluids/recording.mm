@@ -56,9 +56,11 @@ constexpr std::array layers{
     Layer{simulation_fluid_role_velocity, MTLPixelFormatRGBA16Float, {"face_velocity", "velocity_weight"}, true},
     Layer{simulation_fluid_role_pressure, MTLPixelFormatR32Float, {"pressure"}},
     Layer{simulation_fluid_role_matter, MTLPixelFormatRGBA16Float, {"temperature", "fuel", "density", "products"}},
+    Layer{simulation_fluid_role_air, MTLPixelFormatR32Float, {"reference_temperature"}},
     Layer{simulation_fluid_role_color, MTLPixelFormatRGBA16Float, {"color", "color_weight"}, true},
     Layer{simulation_fluid_role_age, MTLPixelFormatRG16Float, {"age", "age_weight"}},
     Layer{simulation_fluid_role_faces, MTLPixelFormatRGBA16Float, {"open_faces", "openness"}, true},
+    Layer{simulation_fluid_role_walls, MTLPixelFormatRGBA16Float, {"wall_velocity", "resistance"}, true},
     Layer{simulation_fluid_role_burning, MTLPixelFormatRG16Float, {"expansion", "burning"}},
     Layer{simulation_fluid_role_motion, MTLPixelFormatRGBA16Float, {"velocity", "divergence"}, true},
     Layer{simulation_fluid_role_picture, MTLPixelFormatRG16Float, {"motion_x", "motion_y"}},
@@ -98,7 +100,8 @@ auto written(const Snapshot& snapshot, const Layer& layer, MTLSize size, const c
     grid->setName(name);
     grid->setSaveFloatAsHalf(!layer.wide() && layer.role != simulation_fluid_role_matter && layer.role != simulation_fluid_role_color);
     grid->insertMeta("cells", openvdb::Vec3IMetadata{cells(size)});
-    grid->setGridClass(layer.role == simulation_fluid_role_velocity && std::same_as<Grid, openvdb::Vec3SGrid> ? openvdb::GRID_STAGGERED : openvdb::GRID_UNKNOWN);
+    const bool staggered = layer.role == simulation_fluid_role_velocity || layer.role == simulation_fluid_role_faces || layer.role == simulation_fluid_role_walls;
+    grid->setGridClass(staggered && std::same_as<Grid, openvdb::Vec3SGrid> ? openvdb::GRID_STAGGERED : openvdb::GRID_UNKNOWN);
     auto access = grid->getAccessor();
     std::ranges::for_each(coordinates(size), [&](const auto& item) {
         const auto& [index, coordinate] = item;
