@@ -74,8 +74,8 @@ public sealed class SheetsTests {
         => Assert.All(DraftingConvention.Iso.Sizes, static size => {
             Sheet sheet = new(size, SheetOrientation.Landscape);
 
-            Assert.Equal(LineWidth.Width070, sheet.Frame.Strokes[0].Width);
-            Assert.Equal([LineWidth.Width035, LineWidth.Width070], sheet.Frame.Strokes.Map(static stroke => stroke.Width).Distinct().Order());
+            Assert.Equal(LineWidth.Width070, sheet.Frame.Strokes[0].Style.Width);
+            Assert.Equal([LineWidth.Width035, LineWidth.Width070], sheet.Frame.Strokes.Map(static stroke => stroke.Style.Width).Distinct().Order());
         });
 
     [Fact]
@@ -84,8 +84,8 @@ public sealed class SheetsTests {
             (new(SheetSize.Standard.A4, SheetOrientation.Portrait), 105m, 10m),
             (new(SheetSize.Standard.A3, SheetOrientation.Landscape), 210m, 20m)), static row => {
                 UnitsNet.Length middle = UnitsNet.Length.FromMillimeters(row.Middle);
-                (LineWidth _, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> points) = Assert.Single(row.Sheet.Frame.Strokes,
-                    stroke => stroke.Width == LineWidth.Width070 && stroke.Points.Exists(point => point == (middle, UnitsNet.Length.Zero)));
+                (StrokeStyle _, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> points) = Assert.Single(row.Sheet.Frame.Strokes,
+                    stroke => stroke.Style.Width == LineWidth.Width070 && stroke.Points.Exists(point => point == (middle, UnitsNet.Length.Zero)));
 
                 Assert.Equal([(middle, UnitsNet.Length.Zero), (middle, UnitsNet.Length.FromMillimeters(row.End))], points);
             });

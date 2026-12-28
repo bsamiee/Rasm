@@ -8,18 +8,6 @@ namespace Rasm.Drafting.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Poche(Option<HatchFill> Fill, StrokeStyle Outline, UnitsNet.Length Clearance) {
-    public static Clause Source { get; } = Publication.Iso128Part50.At("5 to 10");
-
-    public static Poche Of(SectionMaterial material, UnitsNet.Length thickness, DrawingScale scale, LineGroup lines) {
-        LineWidth pen = lines.Stroke(LineRole.Hatching).Width;
-        Option<HatchFill> fill = material.At(scale, pen);
-        return scale.ToPaper(thickness) < pen.MinimumGap * 2
-            ? new(HatchFill.Tinted.Solid, lines.Stroke(LineRole.Hatching), UnitsNet.Length.FromMillimeters(0.7m))
-            : new(fill, lines.Stroke(fill.IsSome ? LineRole.HatchedCut : LineRole.Cut), UnitsNet.Length.Zero);
-    }
-}
-
 public closed partial class SectionMaterial {
     private SectionMaterial(Seq<(Option<DrawingScale> Above, HatchFill Fill)> fills) => Fills = fills;
 
@@ -29,6 +17,34 @@ public closed partial class SectionMaterial {
 
     public Option<HatchFill> At(DrawingScale scale, LineWidth pen)
         => Fills.Filter(row => row.Above.ForAll(limit => scale > limit) && row.Fill.Legible(scale, pen)).Last.Map(row => row.Fill.At(scale, pen));
+
+    // --- [CUT_AREAS]
+
+    public static Clause CutSource => Publication.Iso128Part50.At("5 to 10");
+
+    public (Option<HatchFill> Fill, StrokeStyle Outline, UnitsNet.Length Clearance) Poche(UnitsNet.Length thickness, DrawingScale scale, LineGroup lines) {
+        LineWidth pen = lines.Stroke(LineRole.Hatching).Width;
+        Option<HatchFill> fill = At(scale, pen);
+        return scale.ToPaper(thickness) < pen.MinimumGap * 2
+            ? (Some<HatchFill>(HatchFill.Tinted.Solid), lines.Stroke(LineRole.Hatching), UnitsNet.Length.FromMillimeters(0.7m))
+            : (fill, lines.Stroke(fill.IsSome ? LineRole.HatchedCut : LineRole.Cut), UnitsNet.Length.Zero);
+    }
+
+    public static DrawingMarks Legend(Seq<SectionMaterial> used, StyleMetrics style) {
+        LineWidth pen = style.Lines.Stroke(LineRole.Hatching).Width;
+        UnitsNet.Length height = style.BaselineSpacing * 2;
+        UnitsNet.Length pitch = height + style.BaselineSpacing;
+        Seq<(SectionMaterial Material, Option<HatchFill> Fill, SheetBounds Swatch)> rows = used.Distinct().Map((material, index) => (
+            material,
+            material.At(style.Scale, pen) || material.Fills.Last.Map(row => row.Fill.At(style.Scale, pen)),
+            new SheetBounds(UnitsNet.Length.Zero, pitch * -index - height, height * 2, pitch * -index))).Strict();
+        return new(
+            rows.Map(row => (style.Lines.Stroke(row.Fill.IsSome ? LineRole.HatchedCut : LineRole.Cut), row.Swatch.Outline)),
+            rows.Map(row => (row.Material.Name, (row.Swatch.Right + style.Height, row.Swatch.Center.Y), style.Height, LabelAnchor.Left)),
+            rows.Choose(static row => row.Fill.Map(fill => (fill, row.Swatch.Outline))));
+    }
+
+    // --- [EQUALITY]
 
     public override bool Equals([NotNullWhen(true)] object? obj) => obj is SectionMaterial other && (Name, Source, Fills).Equals((other.Name, other.Source, other.Fills));
     public override int GetHashCode() => (Name, Source, Fills).GetHashCode();
@@ -148,33 +164,4 @@ public closed partial class SectionMaterial {
                     DraftingReason.Order, name))
                 .Apply((_, _) => new Custom(name.Trim(), fills.Strict())).As();
     }
-}
-
-public sealed record MaterialLegend {
-    private MaterialLegend(Seq<(SectionMaterial Material, Option<HatchFill> Fill, SheetBounds Swatch)> rows, LineGroup lines, UnitsNet.Length textHeight)
-        => (Rows, Lines, TextHeight) = (rows, lines, textHeight);
-
-    public Seq<(SectionMaterial Material, Option<HatchFill> Fill, SheetBounds Swatch)> Rows { get; }
-    public LineGroup Lines { get; }
-    public UnitsNet.Length TextHeight { get; }
-
-    public static Clause Source { get; } = Publication.Iso128Part50.At("10");
-
-    public static MaterialLegend Of(Seq<SectionMaterial> used, StyleMetrics style) {
-        LineWidth pen = style.Lines.Stroke(LineRole.Hatching).Width;
-        UnitsNet.Length height = style.BaselineSpacing * 2;
-        UnitsNet.Length pitch = height + style.BaselineSpacing;
-        return new(
-            used.Distinct().Map((material, index) => (
-                material,
-                material.At(style.Scale, pen) || material.Fills.Last.Map(row => row.Fill.At(style.Scale, pen)),
-                new SheetBounds(UnitsNet.Length.Zero, pitch * -index - height, height * 2, pitch * -index))).Strict(),
-            style.Lines, style.Height);
-    }
-
-    public SheetMarks Marks
-        => new(
-            Rows.Map(row => (Lines.Stroke(row.Fill.IsSome ? LineRole.HatchedCut : LineRole.Cut).Width, row.Swatch.Outline)),
-            Rows.Map(row => (row.Material.Name, (row.Swatch.Right + TextHeight, row.Swatch.Center.Y), TextHeight, LabelAnchor.Left)),
-            Rows.Choose(static row => row.Fill.Map(fill => (fill, row.Swatch))));
 }

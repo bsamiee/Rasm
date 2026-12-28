@@ -59,6 +59,8 @@ public sealed record StrokeStyle(LineType Type, LineWidth Width, LineCap Cap) {
     public Ratio Screening { get; init => field = UnitMath.Clamp(value, Ratio.Zero, s_full); } = s_full;
     public Ratio Transparency { get; init => field = UnitMath.Clamp(value, Ratio.Zero, s_full); } = Ratio.Zero;
 
+    public static implicit operator StrokeStyle(LineWidth width) => new(LineType.Continuous, width, LineCap.Butt);
+
     public bool IsContinuous => Type.IsContinuous;
     public IterableNE<UnitsNet.Length> Pattern => Type.Pattern(Width, Cap);
     public UnitsNet.Length Period => Type.Period(Width, Cap);

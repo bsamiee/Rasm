@@ -82,22 +82,22 @@ public sealed class MaterialsTests {
     [Fact]
     public void AnUnhatchedCutTakesTheExtraWideOutlineAndAThinOneIsBlackened() {
         DrawingScale hundredth = DrawingScale.FromTerms(1, 100).ThrowIfFail();
-        Poche plain = Poche.Of(SectionMaterial.Ncs.BoardInsulation, UnitsNet.Length.FromMeters(1), hundredth, LineGroup.Group050);
-        Poche hatched = Poche.Of(SectionMaterial.Din.Brick, UnitsNet.Length.FromMeters(1), hundredth, LineGroup.Group050);
-        Poche thin = Poche.Of(SectionMaterial.Din.Brick, UnitsNet.Length.FromMillimeters(12), hundredth, LineGroup.Group050);
+        (Option<HatchFill> none, StrokeStyle bold, _) = SectionMaterial.Ncs.BoardInsulation.Poche(UnitsNet.Length.FromMeters(1), hundredth, LineGroup.Group050);
+        (Option<HatchFill> hatched, StrokeStyle wide, _) = SectionMaterial.Din.Brick.Poche(UnitsNet.Length.FromMeters(1), hundredth, LineGroup.Group050);
+        (Option<HatchFill> solid, _, UnitsNet.Length clearance) = SectionMaterial.Din.Brick.Poche(UnitsNet.Length.FromMillimeters(12), hundredth, LineGroup.Group050);
 
-        Assert.Equal((true, LineWidth.Width100), (plain.Fill.IsNone, plain.Outline.Width));
-        Assert.Equal((true, LineWidth.Width050), (hatched.Fill.IsSome, hatched.Outline.Width));
-        Assert.Equal((Some<HatchFill>(HatchFill.Tinted.Solid), UnitsNet.Length.FromMillimeters(0.7m)), (thin.Fill, thin.Clearance));
+        Assert.Equal((true, LineWidth.Width100), (none.IsNone, bold.Width));
+        Assert.Equal((true, LineWidth.Width050), (hatched.IsSome, wide.Width));
+        Assert.Equal((Some<HatchFill>(HatchFill.Tinted.Solid), UnitsNet.Length.FromMillimeters(0.7m)), (solid, clearance));
     }
 
     [Fact]
     public void ALegendShowsEachMaterialOnceWithItsNameBesideTheSwatch() {
-        MaterialLegend legend = MaterialLegend.Of([SectionMaterial.Ncs.Brick, SectionMaterial.Ncs.Concrete, SectionMaterial.Ncs.Brick],
+        DrawingMarks legend = SectionMaterial.Legend([SectionMaterial.Ncs.Brick, SectionMaterial.Ncs.Concrete, SectionMaterial.Ncs.Brick],
             new StyleMetrics(SheetSize.Standard.ArchD, DrawingScale.FromTerms(1, 48).ThrowIfFail()));
 
-        Assert.Equal(["brick, common/face", "concrete, cast in place"], legend.Marks.Labels.Map(static label => label.Text));
-        Assert.Equal(legend.Rows.Map(static row => row.Swatch), legend.Marks.Fills.Map(static fill => fill.Area));
-        Assert.True(legend.Rows[0].Swatch.Bottom > legend.Rows[1].Swatch.Top);
+        Assert.Equal(["brick, common/face", "concrete, cast in place"], legend.Labels.Map(static label => label.Text));
+        Assert.Equal(legend.Strokes.Map(static stroke => stroke.Points), legend.Fills.Map(static fill => fill.Outline));
+        Assert.True(legend.Fills[0].Outline[0].Y > legend.Fills[1].Outline[2].Y);
     }
 }

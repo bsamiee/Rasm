@@ -3,6 +3,7 @@ using System.Globalization;
 using NodaTime;
 using NodaTime.Text;
 using Rasm.Drafting.Annotation;
+using Rasm.Drafting.Linework;
 using UnitsNet;
 
 namespace Rasm.Drafting.Sheets;
@@ -177,7 +178,8 @@ public sealed record RevisionTableForm {
 
     // --- [MARKS]
 
-    internal SheetMarks Marks(Seq<Revision> revisions, StyleMetrics style) {
+    internal DrawingMarks Marks(Seq<Revision> revisions, StyleMetrics style) {
+        StrokeStyle thin = style.Lines.Narrow;
         SheetBounds Cell(UnitsNet.Length left, UnitsNet.Length width, int row) => new(left, RowHeight * -(row + 1), left + width, RowHeight * -row);
         UnitsNet.Length height = UnitMath.Min(style.Height, RowHeight / 2);
         Seq<UnitsNet.Length> lefts = Columns.Scan(UnitsNet.Length.Zero, static (at, column) => at + column.Width).Strict();
@@ -187,7 +189,7 @@ public sealed record RevisionTableForm {
             + revisions.Map((revision, row) => Columns.Map((column, index) => (
                 Area: Cell(lefts[index], column.Width, row + 2), Text: column.Text(revision).IfNone(""), column.Anchor))).Flatten();
         return new(
-            cells.Map(cell => (style.Lines.Narrow, cell.Area.Outline)),
+            cells.Map(cell => (thin, cell.Area.Outline)),
             cells.Filter(static cell => cell.Text.Length > 0).Map(cell => (
                 cell.Text, (cell.Anchor is LabelAnchor.Left ? cell.Area.Left + style.LineThickness * 4 : cell.Area.Center.X, cell.Area.Center.Y), height, cell.Anchor)));
     }

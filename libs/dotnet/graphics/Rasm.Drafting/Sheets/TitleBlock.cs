@@ -192,10 +192,10 @@ public sealed record TitleBlockForm {
 
     // --- [MARKS]
 
-    internal SheetMarks Marks(TitleBlock block, StyleMetrics style) {
-        LineWidth thin = style.Lines.Narrow;
+    internal DrawingMarks Marks(TitleBlock block, StyleMetrics style) {
+        StrokeStyle thin = style.Lines.Narrow;
         return new(
-            (style.Lines.Wide, new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, Width, Height).Outline).Cons(Cells.Map(cell => (thin, cell.Area.Outline))),
+            ((StrokeStyle)style.Lines.Wide, new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, Width, Height).Outline).Cons(Cells.Map(cell => (thin, cell.Area.Outline))),
             Cells.Bind(cell => {
                 Seq<string> texts = cell.Fields.Choose(field => block.Text(field)).Strict();
                 UnitsNet.Length height = UnitMath.Min(style.Height, cell.Area.Height / (texts.Count + 1));

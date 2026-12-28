@@ -122,17 +122,16 @@ public sealed record ScaleBar {
                     .IfNone(QuantityValue.FromPowerOfTen(1, power)), unit), divisions);
             });
 
-    public SheetMarks Marks(StyleMetrics style) {
+    public DrawingMarks Marks(StyleMetrics style) {
         UnitsNet.Length step = Scale.ToPaper(Division);
         UnitsNet.Length height = style.Height / 2;
-        LineWidth line = style.Lines.Stroke(LineRole.Dimension).Width;
         return new(
-            [(line, new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, PaperLength, height).Outline)],
+            [(style.Lines.Stroke(LineRole.Dimension), new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, PaperLength, height).Outline)],
             toSeq(Enumerable.Range(0, Count + 1)).Map(at => (
                 string.Create(CultureInfo.InvariantCulture, $"{(Division * at).Value}") + (at == Count ? $" {UnitsNet.Length.GetAbbreviation(Division.Unit, CultureInfo.InvariantCulture)}" : ""),
                 (step * at, height + style.Height), style.Height, LabelAnchor.Center)),
             toSeq(Enumerable.Range(0, Count)).Filter(int.IsEvenInteger)
-                .Map<(HatchFill, SheetBounds)>(at => (HatchFill.Tinted.Solid, new SheetBounds(step * at, UnitsNet.Length.Zero, step * (at + 1), height))));
+                .Map<(HatchFill, Seq<(UnitsNet.Length X, UnitsNet.Length Y)>)>(at => (HatchFill.Tinted.Solid, new SheetBounds(step * at, UnitsNet.Length.Zero, step * (at + 1), height).Outline)));
     }
 }
 

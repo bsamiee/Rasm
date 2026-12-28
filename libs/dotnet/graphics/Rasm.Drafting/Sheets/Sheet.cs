@@ -88,43 +88,45 @@ public sealed record Sheet {
 
     // --- [MARKS]
 
-    public SheetMarks Frame {
+    public DrawingMarks Frame {
         get {
             SheetFrame frame = Convention.Frame;
             (UnitsNet.Length width, UnitsNet.Length height) = Extent;
             (UnitsNet.Length left, UnitsNet.Length bottom, UnitsNet.Length right, UnitsNet.Length top) = DrawingSpace;
+            StrokeStyle thin = frame.GridLine;
             bool titled = Convention.TitleBlocks.Exists(forms => width / 2 >= right - forms.At(Size).Width);
-            return new SheetMarks([(frame.FrameLine, DrawingSpace.Outline)])
+            return new DrawingMarks([(frame.FrameLine, DrawingSpace.Outline)])
                 + Edges(_columns, (left, right), width / 2, Column, static (along, across) => (along, across), (top, height), (bottom, UnitsNet.Length.Zero), !titled)
                 + Edges(_rows, (bottom, top), height / 2, (grid, index) => grid.Row(index, _rows.Count + 1), static (along, across) => (across, along),
                     (right, width), (left, UnitsNet.Length.Zero), reachesIn: true)
-                + new SheetMarks(frame.Trimming.ToSeq().Bind(mark =>
+                + new DrawingMarks(frame.Trimming.ToSeq().Bind(mark =>
                     from x in Seq((At: UnitsNet.Length.Zero, Toward: 1), (At: width, Toward: -1))
                     from y in Seq((At: UnitsNet.Length.Zero, Toward: 1), (At: height, Toward: -1))
-                    select (frame.GridLine, Seq<(UnitsNet.Length X, UnitsNet.Length Y)>(
+                    select (thin, Seq<(UnitsNet.Length X, UnitsNet.Length Y)>(
                             (mark.Long, UnitsNet.Length.Zero), (mark.Long, mark.Short), (mark.Short, mark.Short), (mark.Short, mark.Long), (UnitsNet.Length.Zero, mark.Long))
                         .Map(corner => (x.At + corner.X * x.Toward, y.At + corner.Y * y.Toward)))));
         }
     }
 
-    public SheetMarks TitleBlock(TitleBlock block, TitleBlockForm form, StyleMetrics style)
+    public DrawingMarks TitleBlock(TitleBlock block, TitleBlockForm form, StyleMetrics style)
         => form.Marks(block, style).Moved(DrawingSpace.Right - form.Width, DrawingSpace.Bottom);
 
-    public SheetMarks RevisionTable(Seq<Revision> revisions, RevisionTableForm form, StyleMetrics style)
+    public DrawingMarks RevisionTable(Seq<Revision> revisions, RevisionTableForm form, StyleMetrics style)
         => form.Marks(revisions, style).Moved(DrawingSpace.Right - form.Width, DrawingSpace.Top);
 
-    private SheetMarks Edges(
+    private DrawingMarks Edges(
         Seq<UnitsNet.Length> divisions, (UnitsNet.Length Near, UnitsNet.Length Far) span, UnitsNet.Length middle,
         Func<ZoneGrid, int, string> label, Func<UnitsNet.Length, UnitsNet.Length, (UnitsNet.Length X, UnitsNet.Length Y)> at,
         (UnitsNet.Length Inner, UnitsNet.Length Outer) first, (UnitsNet.Length Inner, UnitsNet.Length Outer) second, bool reachesIn) {
         SheetFrame frame = Convention.Frame;
+        StrokeStyle thin = frame.GridLine;
         Seq<(ZoneGrid Grid, UnitsNet.Length Inner, UnitsNet.Length Outer)> bands = frame.Zones.ToSeq()
             .Bind(grid => (grid.AllEdges.At(Size) ? Seq(first, second) : Seq(first)).Map(band => (grid, band.Inner, band.Outer)));
         return new(
-            bands.Bind(band => divisions.Map(division => (Width: frame.GridLine, Points: Seq(at(division, band.Inner), at(division, band.Outer)))))
+            bands.Bind(band => divisions.Map(division => (Style: thin, Points: Seq(at(division, band.Inner), at(division, band.Outer)))))
                 + frame.Centring.ToSeq().Bind(mark => Seq((Band: first, Reaches: true), (Band: second, Reaches: reachesIn)).Map(edge => {
                     UnitsNet.Length reach = edge.Reaches ? mark.Reach : UnitsNet.Length.Zero;
-                    return (Width: mark.Line, Points: Seq(at(middle, edge.Band.Outer), at(middle, edge.Band.Inner < edge.Band.Outer ? edge.Band.Inner - reach : edge.Band.Inner + reach)));
+                    return (Style: (StrokeStyle)mark.Line, Points: Seq(at(middle, edge.Band.Outer), at(middle, edge.Band.Inner < edge.Band.Outer ? edge.Band.Inner - reach : edge.Band.Inner + reach)));
                 })),
             bands.Bind(band => Spans(divisions, span).Map((zone, index) =>
                 (label(band.Grid, index), at((zone.Near + zone.Far) / 2, (band.Inner + band.Outer) / 2), band.Grid.TextHeight, LabelAnchor.Center))));

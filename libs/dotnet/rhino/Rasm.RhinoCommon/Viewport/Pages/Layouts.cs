@@ -170,7 +170,7 @@ public static class Layouts {
            from lettering in style.Lettering.Find(doc.DimStyles)
            let units = doc.PageUnits
            let frame = sheet.Frame
-           let marks = (frame.Strokes.Map(stroke => Stroked(PlotWeight.Of(stroke.Width).ToHost(), stroke.Points.Map(point => Placed(units, point)).Strict()))
+           let marks = (frame.Strokes.Map(stroke => Stroked(PlotWeight.Of(stroke.Style.Width).ToHost(), stroke.Points.Map(point => Placed(units, point)).Strict()))
                + frame.Labels.Map(label => Lettered(lettering, label.Text, Placed(units, label.At), Quantities.As(label.Height, units), label.Anchor))).Strict()
            let name = $"{style.Key} {ContentKeys.Of(style.Key, stream => marks.Fold(stream.Integer(layer.Index), static (held, mark) => mark.Fields(held))).Id:N}"
            from definition in Defined(doc, name, style.Key, layer.Index, marks.Map(static mark => mark.Shape))
@@ -212,12 +212,12 @@ public static class Layouts {
                 Step.Set(static (ObjectAttributes value) => value.PlotWeight, stroke)))));
 
     private static (Func<XxHash128, XxHash128> Fields, IO<(GeometryBase Geometry, Option<double> Weight)> Shape) Stroked(double plotted, Seq<Point3d> points)
-        => (stream => stream.Text(nameof(SheetMarks.Strokes)).Number(plotted).Rows(points, static (held, point) => held.Number(point.X).Number(point.Y)),
+        => (stream => stream.Text(nameof(DrawingMarks.Strokes)).Number(plotted).Rows(points, static (held, point) => held.Number(point.X).Number(point.Y)),
             use(() => new PolylineCurve(points)).Map<(GeometryBase, Option<double>)>(curve => (curve, plotted)));
 
     private static (Func<XxHash128, XxHash128> Fields, IO<(GeometryBase Geometry, Option<double> Weight)> Shape) Lettered(
         DimensionStyle lettering, string text, Point3d at, double height, LabelAnchor anchor)
-        => (stream => stream.Text(nameof(SheetMarks.Labels)).Id(lettering.Id).Number(height).Text(text).Number(at.X).Number(at.Y).Integer((int)anchor),
+        => (stream => stream.Text(nameof(DrawingMarks.Labels)).Id(lettering.Id).Number(height).Text(text).Number(at.X).Number(at.Y).Integer((int)anchor),
             use(Calls.Of(() => TextEntity.Create(text, Plane.WorldXY with { Origin = at }, lettering, wrapped: false, rectWidth: 0, rotationRadians: 0)))
                 .Bind(entity => EditStage.InPlace<TextEntity>().Apply(entity, [
                     Step.Set(static (TextEntity held) => held.Justification, anchor switch {

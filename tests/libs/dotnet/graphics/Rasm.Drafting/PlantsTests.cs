@@ -1,5 +1,6 @@
 using Rasm.Drafting.Linework;
 using Rasm.Drafting.Materials;
+using Rasm.Drafting.Sheets;
 using Xunit;
 
 namespace Rasm.Drafting.Tests;
@@ -9,7 +10,7 @@ namespace Rasm.Drafting.Tests;
 public sealed class PlantsTests {
     [Fact]
     public void AnExistingTreeHasAThinCrownAndAThickTrunkRingOfItsMeasuredDiameter() {
-        PlantMarks marks = PlantSymbol.Iso11091.At(UnitsNet.Length.FromMeters(6), DrawingScale.FromTerms(1, 50).ThrowIfFail(),
+        DrawingMarks marks = PlantSymbol.Iso11091.At(UnitsNet.Length.FromMeters(6), DrawingScale.FromTerms(1, 50).ThrowIfFail(),
             PlantStatus.Existing, LineGroup.Group050, UnitsNet.Length.FromMeters(0.4m)).ThrowIfFail();
 
         Assert.Equal([(LineWidth.Width025, UnitsNet.Length.FromMeters(3)), (LineWidth.Width050, UnitsNet.Length.FromMeters(0.2m))],
@@ -19,7 +20,7 @@ public sealed class PlantsTests {
 
     [Fact]
     public void AProposedTreeHasAThickCrownAndAThinCross() {
-        PlantMarks marks = PlantSymbol.Iso11091.At(UnitsNet.Length.FromMeters(6), DrawingScale.FromTerms(1, 50).ThrowIfFail(), PlantStatus.Proposed, LineGroup.Group050).ThrowIfFail();
+        DrawingMarks marks = PlantSymbol.Iso11091.At(UnitsNet.Length.FromMeters(6), DrawingScale.FromTerms(1, 50).ThrowIfFail(), PlantStatus.Proposed, LineGroup.Group050).ThrowIfFail();
         (Seq<(UnitsNet.Length X, UnitsNet.Length Y)> level, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> upright) = (marks.Strokes[1].Points, marks.Strokes[2].Points);
 
         Assert.Equal([LineWidth.Width050, LineWidth.Width025, LineWidth.Width025], marks.Strokes.Map(static stroke => stroke.Style.Width));
@@ -34,7 +35,7 @@ public sealed class PlantsTests {
 
     [Fact]
     public void ATreeGainsLimbsAndThenATintAsTheScaleGrows() {
-        PlantMarks At(int model) => PlantSymbol.Broadleaf.At(UnitsNet.Length.FromMeters(8), DrawingScale.FromTerms(1, model).ThrowIfFail(), PlantStatus.Proposed, LineGroup.Group050).ThrowIfFail();
+        DrawingMarks At(int model) => PlantSymbol.Broadleaf.At(UnitsNet.Length.FromMeters(8), DrawingScale.FromTerms(1, model).ThrowIfFail(), PlantStatus.Proposed, LineGroup.Group050).ThrowIfFail();
 
         Assert.Equal(3, At(500).Strokes.Count);
         Assert.True(At(200).Strokes.Count > At(500).Strokes.Count);
