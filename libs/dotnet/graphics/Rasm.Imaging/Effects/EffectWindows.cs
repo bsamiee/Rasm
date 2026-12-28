@@ -72,23 +72,25 @@ internal sealed record EffectWindows {
         Atom<Option<(Rectangle Part, Seq<PixelFrame> Frames)>> latest = Atom(Option<(Rectangle Part, Seq<PixelFrame> Frames)>.None);
         int ahead = int.Max(1, (int)long.Min(2L * Reach.Pixels, HeldBytes / (16L * shown.Width * int.Max(1, contents.Count))));
         return from whole in PixelExtent.Validated(Parts.Width, Parts.Height)
-               from streams in contents.Map((content, index) => new PixelReader(whole, shown, content, region =>
-                   from drawn in latest.ValueIO
-                   from frames in drawn.Filter(row => row.Part.Contains(region)).Match(
-                       Some: static row => IO.pure(row.Frames),
-                       None: () => {
-                           Rectangle part = region with { Height = int.Clamp(ahead, region.Height, shown.Bottom - region.Y) };
-                           return Joined(whole, part).Bind(made => latest.SwapIO(_ => Some((part, made))).Map(_ => made));
-                       })
-                   select frames[index]).Rebased()).Traverse(identity).As()
+               from streams in contents.Map((content, index) => new PixelReader(whole, shown, content, region => Read(whole, region).Map(frames => frames[index])).Rebased()).Traverse(identity).As()
                select streams.Strict();
+
+        IO<Seq<PixelFrame>> Read(PixelExtent whole, Rectangle region)
+            => latest.ValueIO.Bind(drawn => drawn.Filter(row => row.Part.Contains(region)).Match(
+                Some: static row => IO.pure(row.Frames),
+                None: () => {
+                    Rectangle part = region with { Height = int.Clamp(ahead, region.Height, shown.Bottom - region.Y) };
+                    return Joined(whole, part).Bind(made => latest.SwapIO(_ => Some((part, made))).Map(_ => made));
+                }));
 
         IO<Seq<PixelFrame>> Joined(PixelExtent whole, Rectangle part)
             => from size in IO.lift(PixelExtent.Validated(part.Width, part.Height))
                from rows in Cells(part).MapM(cell => draw(cell, Around(cell)).Map(frames => (Cell: cell, Frames: frames)))
-               select contents.Map((content, index) => new PixelFrame(part.Location, size, whole, content, block => rows.Iter(row =>
-                   row.Frames[index].View.Span.CopyTo(MemoryMarshal.Cast<float, Vector4>(block).AsSpan2D(size.Height, size.Width)
-                       .Slice(row.Cell.Y - part.Y, row.Cell.X - part.X, row.Cell.Height, row.Cell.Width))))).Strict();
+               select contents.Map((content, index) => new PixelFrame(part.Location, size, whole, content, block => {
+                   Span2D<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(block).AsSpan2D(size.Height, size.Width);
+                   foreach ((Rectangle cell, Seq<PixelFrame> frames) in rows)
+                       frames[index].View.Span.CopyTo(pixels.Slice(cell.Y - part.Y, cell.X - part.X, cell.Height, cell.Width));
+               })).Strict();
     }
 }
 
