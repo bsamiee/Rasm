@@ -82,11 +82,12 @@ public static class SkyLighting {
     public static IO<Option<Sky>> Of(RhinoDoc doc) => Shown(doc).Map(static held => held.Map(static row => row.Weather));
 
     [Description("""
-        Draws the sky again whenever the sun of the model stands elsewhere, by place, day, hour or hand, also after an undo. The environment keeps its place and takes a new picture, so nothing enters the undo list.
+        Draws the sky again whenever the sun of the model stands elsewhere, by place, day, hour or hand, also after an undo, and where a model comes without its picture. The environment keeps its place and takes a new picture, so nothing enters the undo list.
         A later move takes the place of a sky still being drawn. The strength a person gives the sun stays until then, and a job that moves the sun for a picture changes nothing here
         """)]
     public static IO<Unit> Follow(RhinoDoc doc, int height = Fine)
-        => (RenderEvents.SettingsChanged.In(doc).Choose(static change => Conversions.Present(change.Setting is RenderSetting.Sun, unit)) + RenderJob.Changed).Within(_ =>
+        => (RenderEvents.SettingsChanged.In(doc).Choose(static change => Conversions.Present(change.Setting is RenderSetting.Sun, unit)) + RenderJob.Changed
+                + new HostEvent<Unit>(nameof(Follow), static deliver => IO.lift(() => deliver(unit)))).Within(_ =>
             from running in RenderJob.Running
             from held in running.Exists(row => row.Document.RuntimeSerialNumber == doc.RuntimeSerialNumber) ? IO.pure(Option<(RenderEnvironment Environment, Sky Weather)>.None) : Shown(doc)
             from drawn in held.Traverse(row => Renewed(doc, row.Environment, row.Weather, height)).As()
@@ -94,14 +95,16 @@ public static class SkyLighting {
 
     private static IO<Unit> Renewed(RhinoDoc doc, RenderEnvironment environment, Sky weather, int height)
         => from moment in RenderSettingsSource.Read(doc, static settings => settings.Sun, sun => Standing(weather, sun))
-           from drawn in unless(Stands(weather, moment.Sky),
+           from texture in IO.lift(() => Contents.ChildAt(environment, environment.TextureChildSlotName)).OnMainThread
+           from held in IO.lift(() => File.Exists(Utilities.FindFile(doc, texture.Filename))).OnMainThread
+           let stands = Stands(weather, moment.Sky)
+           from drawn in unless(held && stands,
                from root in IO.lift(static () => Session.SettingsFolder)
                from filed in Filed(doc, moment, NodaTime.Duration.Zero, height, Path.Join(root.To(), nameof(SkyLighting)), None)
                from shown in Commits.Drawn(doc, new Redraw.AllViews(), Unrecorded(doc,
-                   from texture in IO.lift(() => Contents.ChildAt(environment, environment.TextureChildSlotName))
                    from pictured in Contents.Edit(texture, Step.Set<RenderContent, string>(static image => image.Filename, static (image, path) => image.Filename = path, filed.Around.To()))
                    from kept in s_weather.Write(environment, filed.Shown)
-                   from sunned in RenderSettingsSource.Edit(doc, Sunned(filed.Sun))
+                   from sunned in unless(stands, RenderSettingsSource.Edit(doc, Sunned(filed.Sun))).As()
                    select unit))
                select shown).As()
            select unit;
