@@ -617,7 +617,7 @@ public sealed class EtoPaneHost : IOverlayHost {
                 if (_disposed || !seat.Pane.ForAll(_panes.ContainsKey)) return unit;
                 Released(seat);
                 PointF offset = image.Map(static made => new PointF(made.Width / 2f, made.Height / 2f)).IfNone(PointF.Empty);
-                await EtoTransfer.DragAsync(seat.Surface, request.Transfer, DragEffects.All, image.ValueUnsafe(), offset).ConfigureAwait(true);
+                await EtoTransfer.DragAsync(seat.Surface, request.Transfer, DragEffects.All, image.ValueUnsafe(), offset, request.Outside).ConfigureAwait(true);
                 return unit;
             }).Ensuring(IO.lift(() => UiThread.Run(() => image.Iter(static made => made.Dispose())))).RunSafeAsync().ConfigureAwait(true);
             _ = UiThread.Observed(outcome, nameof(Dragged), Some(ReportFailure));

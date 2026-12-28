@@ -2,6 +2,7 @@ using AppKit;
 using CoreGraphics;
 using Foundation;
 using ObjCRuntime;
+using Rasm.Editing;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Interactions;
 using SkiaSharp;
@@ -12,7 +13,7 @@ namespace Rasm.Skia.AppKit.Input;
 
 [Register]
 internal sealed class AppKitDragging : NSObject, INSDraggingSource {
-    private HashMap<nint, string> _carried;
+    private HashMap<nint, (Option<string> Token, Option<Func<EditPhase, IO<bool>>> Outside)> _carried;
     private Option<(nint Sequence, nint ChangeCount, Option<DataTransfer> Value)> _read;
 
     internal AppKitDragging() { }
@@ -44,7 +45,7 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
         return Try.lift(Fin<Unit> () => AppKitPasteboard.WithWriters(request.Transfer, token, writers =>
                 AppKitPasteboard.Owned(toSeq(writers.Index()).Map(held => new Func<NSDraggingItem>(() => Item(held.Item, preview.Filter(_ => held.Index is 0), request.At))),
                     items => Optional(source.BeginDraggingSession([.. items], dragged, this)).ToFin(Fault.Of(SkiaReason.Refused, request.Pane))
-                        .Map(session => token.Iter(identity => _carried = _carried.Add(session.DraggingSequenceNumber, identity))))))
+                        .Map(session => { _carried = _carried.Add(session.DraggingSequenceNumber, (token, request.Outside)); }))))
             .Run().MapFail(error => token.Iter(LocalTransfer.Released).Return(error));
     }
 
@@ -60,22 +61,33 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
     public NSDragOperation Masked(NSDraggingSession session, NSDraggingContext context)
         => context switch {
             NSDraggingContext.WithinApplication => NSDragOperation.Copy | NSDragOperation.Move,
-            NSDraggingContext.OutsideApplication => LocalTransfer.Resolve(_carried.Find(session.DraggingSequenceNumber)
+            NSDraggingContext.OutsideApplication => LocalTransfer.Resolve(_carried.Find(session.DraggingSequenceNumber).Bind(static held => held.Token)
                     || Optional(session.DraggingPasteboard.GetStringForType(LocalTransfer.Format)))
                 .Exists(static transfer => transfer is DataTransfer.Keys) ? NSDragOperation.None : NSDragOperation.Copy,
         };
 
+    [Export("draggingSession:movedToPoint:")]
+    public void Moved(NSDraggingSession session, CGPoint _)
+        => _carried.Find(session.DraggingSequenceNumber).Bind(static held => held.Outside).Iter(outside =>
+            session.AnimatesToStartingPositionsOnCancelOrFail = !Followed(outside, EditPhase.Step));
+
+    private static bool Followed(Func<EditPhase, IO<bool>> outside, EditPhase phase)
+        => MainThread.Observed(outside(phase).RunSafe(), nameof(HostRequest.Drag.Outside), None).IfFail(alternative: false);
+
     [Export("draggingSession:endedAtPoint:operation:")]
-    public void Ended(NSDraggingSession session, CGPoint _, NSDragOperation _1) {
+    public void Ended(NSDraggingSession session, CGPoint _, NSDragOperation operation) {
         nint sequence = session.DraggingSequenceNumber;
-        _carried.Find(sequence).Iter(LocalTransfer.Released);
+        Option<(Option<string> Token, Option<Func<EditPhase, IO<bool>>> Outside)> ended = _carried.Find(sequence);
         _carried = _carried.Remove(sequence);
+        ended.Bind(static held => held.Token).Iter(LocalTransfer.Released);
+        ended.Bind(static held => held.Outside).Iter(outside =>
+            Followed(outside, operation is NSDragOperation.None && NSEvent.CurrentPressedMouseButtons is 0u ? EditPhase.Commit : EditPhase.Cancel));
         _read = _read.Filter(held => held.Sequence != sequence);
     }
 
     protected override void Dispose(bool disposing) {
         if (disposing) {
-            _carried.Iter(static (_, token) => LocalTransfer.Released(token));
+            _carried.Iter(static (_, held) => held.Token.Iter(LocalTransfer.Released));
             (_carried, _read) = ([], None);
         }
 

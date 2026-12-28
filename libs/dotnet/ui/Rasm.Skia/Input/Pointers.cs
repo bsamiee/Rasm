@@ -242,12 +242,13 @@ internal sealed record Pointers {
            }
            select view;
 
+    internal static Option<Lift> Lifted(HitMap map, PointerCapture.Tracking tracking)
+        => tracking.Owner.Head.Bind(map.Presented).Bind(tree => Lift.At(tree, tracking.Owner));
+
     internal static Option<View> Previewed(HitMap map, PointerCapture.Tracking tracking)
-        => from lifting in tracking.Track.Lifted
-           from tree in tracking.Owner.Head.Bind(map.Presented)
-           from held in tree.At(tracking.Owner)
-           from lift in Lift.At(tree, tracking.Owner)
+        => from lift in Lifted(map, tracking)
            from preview in lift.Preview
+           from held in tracking.Owner.Head.Bind(map.Presented).Bind(tree => tree.At(tracking.Owner))
            from local in held.Place.Local(tracking.Press.At)
            from at in held.Place.Plotted(held.Layout).Match(Some: plot => plot.At(local), None: () => Some((Vector2)(local - held.Frame.Location)))
            select preview(at);
