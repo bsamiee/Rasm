@@ -352,8 +352,8 @@
             "seed": 392
         },
         "rubbed_links": {
-            "source": "Links, hooks and laps that rub each other bright. Depth and reach are estimates",
-            "passes": [{ "base": "leather", "tool": { "removal": 1.8e-5, "bridging": 0.0 } }],
+            "source": "Links, hooks and laps that rub each other bright, through the 86 µm of rust that four years in a cellar lay where they touch and a little into the steel. Depth and reach are estimates",
+            "passes": [{ "base": "leather", "tool": { "removal": 0.0001, "bridging": 0.0 } }],
             "load": {
                 "field": { "stage": "material_reading", "property": "contact" },
                 "knots": [

@@ -173,11 +173,23 @@
         "platinum_ring": { "width": 0.05, "stages": [{ "stage": "material_alloy", "base": "platinum" }, { "chain": "plated_finish" }] },
         "rubbed_patina": {
             "synonyms": ["handled bronze", "rubbed bronze", "touched bronze statue"],
-            "source": "A patina of 45 years in town, rubbed bright by hands wherever they reach. How far is an estimate",
+            "source": "A patina of 45 years in town, 37 µm of green over brown by the model. Hands rub it off every crest a palm bears on and bring up the bronze, and take a third of it off the flats, which stay green. How hard they rub and how round a crest has to be are estimates",
             "width": 0.3,
             "stages": [
                 { "stage": "material_corrosion", "base": "aged_bronze" },
-                { "stage": "material_abrasion", "base": "handled", "years": 45.0 }
+                {
+                    "stage": "material_abrasion",
+                    "base": "handled",
+                    "load": {
+                        "field": { "stage": "material_curvature", "radius": 0.01 },
+                        "knots": [
+                            [0.0, 0.15],
+                            [40.0, 1.0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "years": 45.0
+                }
             ]
         },
         "handling_marks": {
@@ -316,14 +328,14 @@
         },
         "gold_overlaid_iron": {
             "synonyms": ["gold overlay on iron", "nunome zogan", "damascened iron", "koftgari"],
-            "source": "Sword guard of the early 1800s, Cleveland 1919.421, CC0: gold lines 0.35 to 0.5 mm wide that stand proud with rounded edges, on iron hatched near 0.12 mm apart to beyond each figure. The scroll is drawn here. Heights and the patina of the iron are estimates",
+            "source": "Sword guard of the early 1800s, Cleveland 1919.421, CC0: gold lines 0.35 to 0.5 mm wide that stand proud with rounded edges, on iron hatched near 0.12 mm apart to beyond each figure. The scroll is drawn here. Heights are estimates, and so is the patina of the iron, which kept in its case took an eighth of what bare steel does indoors and lies 13 µm thick over cuts of 40",
             "width": 0.04,
             "fields": { "wire": { "stage": "field_stroke", "waypoints": "M.004 .03C.008 .012 .02 .008 .026 .016C.031 .023 .024 .031 .018 .026C.014 .022 .018 .017 .021 .019M.012 .015C.008 .01 .01 .005 .015 .005M.027 .018C.033 .016 .037 .02 .036 .027", "reach": 0.004 } },
             "stages": [
                 { "stage": "material_alloy", "base": "iron" },
                 { "stage": "material_metal_finish", "base": "belt_180" },
                 { "stage": "material_metal_finish", "base": "hatching" },
-                { "stage": "material_corrosion", "base": "layered_rust", "climate": "indoor", "age": 60.0 },
+                { "stage": "material_corrosion", "base": "layered_rust", "system": { "corrosivity": -3.0 }, "climate": "indoor", "age": 60.0 },
                 { "stage": "material_abrasion", "base": "handled", "years": 2.5 },
                 {
                     "stage": "material_mounting",
