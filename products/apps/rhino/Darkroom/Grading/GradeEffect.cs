@@ -40,25 +40,20 @@ internal sealed record DocumentGrade(EffectChain Stack, Option<Guid> ActiveLook)
                 select written, redraw, echo: true).Map(unit));
 
     internal static IO<DocumentGrade> Read(RenderSettingsSource target)
-        => RenderSettingsSource.Read(target, static settings => {
-            RenderSettingsSource source = new RenderSettingsSource.Detached(settings);
-            return from stack in EffectList.State<GradeEffect, EffectChain>(source)
-                   from active in RenderSettingsSource.Dictionary(source).Load(Active)
-                   select new DocumentGrade(stack, active.IfNone(Option<Guid>.None));
-        }).OnMainThread;
+        => RenderSettingsSource.Read(target, static settings =>
+            from stack in EffectList.State<GradeEffect, EffectChain>(new RenderSettingsSource.Detached(settings))
+            from active in IO.lift(() => Active.Read(settings))
+            select new DocumentGrade(stack, active.Flatten())).OnMainThread;
 
-    internal IO<Unit> Write(RhinoDoc doc) => StackEffect.Write<GradeEffect>(doc, Stack, Selected(ActiveLook));
+    internal IO<Unit> Write(RhinoDoc doc) => StackEffect.Write<GradeEffect>(doc, Stack, Active.Save<RenderSettings>(ActiveLook));
 
     private static IO<Unit> Written(RhinoDoc doc, bool sameStack, bool sameLook, DocumentGrade next)
         => (sameStack, sameLook) switch {
             (true, true) => unitIO,
-            (true, false) => RenderSettingsSource.Edit(doc, Selected(next.ActiveLook)),
+            (true, false) => RenderSettingsSource.Edit(doc, Active.Save<RenderSettings>(next.ActiveLook)),
             (false, true) => StackEffect.Write<GradeEffect>(doc, next.Stack),
             (false, false) => next.Write(doc),
         };
-
-    private static Step<RenderSettings> Selected(Option<Guid> active)
-        => Step.Write<RenderSettings>(settings => DictionaryOwner.Of(IO.pure(settings)).Save(Active, active));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
