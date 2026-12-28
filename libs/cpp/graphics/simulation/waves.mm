@@ -16,13 +16,8 @@ namespace graphics::simulation {
 class Waves {
 public:
     struct Scene {
-        float speed;
-        float damping;
-        float absorption;
+        simulation_wave_scene stated;
         Bodies bodies;
-        id<MTLTexture> _Nullable forcing;
-        id<MTLTexture> _Nullable speeds;
-        id<MTLTexture> _Nullable raised;
         Needs needs;
     };
 
@@ -99,28 +94,22 @@ auto Waves::scene(const simulation_wave_scene& stated, double frame) const -> st
     return Kept_fields::of(stated.follows)
         .and_then([&](std::shared_ptr<const Kept_fields> follows) { return Bodies::of(borrowed(stated.bodies, stated.body_count), std::move(follows), list); })
         .and_then([&](Bodies bodies) {
-            Scene made{
-                .speed = stated.speed,
-                .damping = stated.damping,
-                .absorption = stated.absorption,
-                .bodies = std::move(bodies),
-                .forcing = stated.forcing,
-                .speeds = stated.speeds,
-                .raised = stated.raised
-            };
+            Scene made{.stated = stated, .bodies = std::move(bodies)};
+            made.stated.bodies = nullptr;
+            made.stated.follows = {};
             made.needs = {.named = named(*made.bodies.follows), .passing = stated.passing != 0U};
-            std::ranges::for_each(std::array{made.forcing, made.speeds, made.raised}, [&](id<MTLTexture> _Nullable held) { made.needs.named.append_range(filled(held)); });
+            std::ranges::for_each(std::array{stated.forcing, stated.speeds, stated.raised}, [&](id<MTLTexture> _Nullable held) { made.needs.named.append_range(filled(held)); });
             auto call = called(made, frame);
             return Plan::accepted(call.record, Plan::operation(call.record, call.resources).request).transform([&] { return std::move(made); });
         });
 }
 
 auto Waves::joined(const Scene& held, const Scene& next) const -> Scene {
-    const bool raised_before = next.raised == nil && held.raised != nil;
+    const id<MTLTexture> _Nullable before = next.stated.raised == nil ? held.stated.raised : nil;
     auto both = next;
-    both.raised = raised_before ? held.raised : next.raised;
-    both.needs.named.append_range(filled(raised_before ? held.raised : nil));
-    both.needs.passing = next.needs.passing || (raised_before && held.needs.passing);
+    both.stated.raised = before != nil ? before : next.stated.raised;
+    both.needs.named.append_range(filled(before));
+    both.needs.passing = next.needs.passing || (before != nil && held.needs.passing);
     return both;
 }
 
@@ -131,14 +120,14 @@ auto Waves::called(const Scene& scene, double interval) const -> Call {
         .record = {
             .domain = domain_,
             .cells = {static_cast<std::uint32_t>(cells_.width), static_cast<std::uint32_t>(cells_.height), static_cast<std::uint32_t>(cells_.depth)},
-            .speed = scene.speed,
-            .damping = scene.damping,
-            .absorption = scene.absorption,
+            .speed = scene.stated.speed,
+            .damping = scene.stated.damping,
+            .absorption = scene.stated.absorption,
             .interval = static_cast<float>(interval)
         }
     };
-    call.resources[simulation_wave_role_forcing].resource = scene.forcing;
-    call.resources[simulation_wave_role_speeds].resource = scene.speeds;
+    call.resources[simulation_wave_role_forcing].resource = scene.stated.forcing;
+    call.resources[simulation_wave_role_speeds].resource = scene.stated.speeds;
     return call;
 }
 
@@ -148,7 +137,7 @@ auto Waves::solved(Step& step, const Scene& scene, const State& before, double i
         next.standing = standing;
         auto call = called(scene, interval);
         call.resources[simulation_wave_role_openness].resource = standing.enclosure.faces;
-        call.resources[simulation_wave_role_raised].resource = step.begins ? scene.raised : nil;
+        call.resources[simulation_wave_role_raised].resource = step.begins ? scene.stated.raised : nil;
         return step.run(Plan::operation(call.record, call.resources, 0U, &next.frames)).transform([&](const std::shared_ptr<const Lease>& lease) {
             next.surface = static_cast<id<MTLTexture>>(call.resources[simulation_wave_role_surface].resource);
             next.leases.push_back(lease);

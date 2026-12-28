@@ -36,7 +36,7 @@ auto looking_down(float angle, float height = 10.0F) -> shading_camera_view {
 
 auto black_water(const shading_camera_view& view) -> effect_water_scene {
     return {
-        .look = {.absorption = {1.0F, 1.0F, 1.0F}, .ior = 1.333F, .depth = 100.0F},
+        .look = {.absorption = {1.0F, 1.0F, 1.0F}, .ior = 1.333F, .depth = 100.0F, .breaking = {1.0F, 2.0F}},
         .view = view,
         .surroundings = {.turn = {0.0F, 0.0F, 0.0F, 1.0F}, .gain = {1.0F, 1.0F, 1.0F}},
         .steps = 24U,
