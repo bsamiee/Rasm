@@ -245,7 +245,7 @@ def _dotted(line: _Line, side: Side, nuqta: float, gap: float, /) -> tuple[tuple
     def met(owner: int, seat: _Seat, /, *, after: bool) -> Iterator[tuple[int, _Obstacle]]:
         """Neighbors whose dots a letter's own come too near to where each stands beside the other, as obstacles for this letter."""
         letters, places = beside(owner, after=after)
-        for letter, place in zip(letters.tolist(), places, strict=True):
+        for letter, place in zip(map(int, letters), places, strict=True):
             if letter not in seats:
                 continue
             mine, theirs = stands(owner, letter, after=after), stands(letter, owner, after=not after)

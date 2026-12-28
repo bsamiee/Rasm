@@ -186,7 +186,8 @@ def test_two_alike_digits_of_one_language_are_found_and_shared_ones_across_langu
     zero, one = (400, ((50, 0, 350, 400),)), (400, ((150, 0, 250, 600),))
     assert not _found(Check.DIGITS, draw_ttf({"uni06F0": zero, "uni06F1": one, "uni0660": zero}))
     (finding,) = _found(Check.DIGITS, draw_ttf({"uni06F0": zero, "uni06F1": zero}))
-    assert (finding.subject, finding.measured, finding.bound) == ("uni06F0 uni06F1", pytest.approx(1.0), 0.9)
+    assert (finding.subject, finding.bound) == ("uni06F0 uni06F1", 0.9)
+    assert finding.measured == pytest.approx(1.0)
 
 
 def test_the_line_stays_in_its_band_and_the_windows_metrics_cover_every_glyph() -> None:

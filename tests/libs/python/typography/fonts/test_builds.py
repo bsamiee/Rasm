@@ -122,7 +122,7 @@ def test_a_build_keeps_the_license_its_original_states() -> None:
         tables.save(buffer)
         original = OpenTypeFont(data=buffer.getvalue())
     build = settled(imported(original, NASKH).bind(Build.of))
-    assert (build.font.info.embedding, build.font.info.names) == ((3,), {9: "A Designer", 13: "Licensed to one press"})
+    assert (build.font.info.embedding, build.font.info.names) == ((3,), frozendict({9: "A Designer", 13: "Licensed to one press"}))
     assert (build.ufo.info.openTypeNameLicense, build.ufo.info.openTypeOS2Type) == ("Licensed to one press", [3])
 
 

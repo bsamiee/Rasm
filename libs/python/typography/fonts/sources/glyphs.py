@@ -40,7 +40,7 @@ class Side(StrEnum):
 
 
 class Role(StrEnum):
-    """Part a glyph plays in text. A sign is any spacing glyph no other role holds: punctuation, symbols and letters of scripts that never join."""
+    """Part a glyph plays in text. A sign is any spacing glyph no other role holds: punctuation, symbols, mathematical letters and letters of scripts that never join."""
 
     LETTER = auto()
     MARK = auto()

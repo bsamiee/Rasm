@@ -259,5 +259,5 @@ def test_a_refused_outline_names_its_glyph_and_the_step_that_drew_it() -> None:
     """An outline past what skia-pathops can represent fails the cleanup of its own glyph, whose name and step the fault gives."""
     source = settled(imported(OpenTypeFont(data=draw_ttf(BEH | {"uni062A": (600, ((0, 0, 600, 150),))})), NASKH))
     broken = source.replaced(copy.replace(source.named["uni062A"], outline=Box(0.0, 0.0, 1e39, 150.0).outline))
-    (fault,) = refused(drawn(broken, steps=(Step.CLEANUP,)), Reason.FAILED, subject="Probe-Regular cleanup")
-    assert "uni062A" in fault.message
+    faults = refused(drawn(broken, steps=(Step.CLEANUP,)), Reason.FAILED, subject="Probe-Regular cleanup")
+    assert ["uni062A" in fault.message for fault in faults] == [True]

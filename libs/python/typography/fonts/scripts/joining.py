@@ -44,8 +44,8 @@ def _cursive() -> frozenset[str]:
 
 
 def cursive(code: int, /) -> bool:
-    """Whether a character's joining behavior is listed or its script joins, as the small letters of Quranic text do not join and go unlisted."""
-    return code in _table() or script(chr(code)) in _cursive()
+    """Whether a character's joining behavior is listed or its script joins, as the small letters of Quranic text do not join and go unlisted. The mathematical letters, font variants to Unicode, are signs of a formula."""
+    return code in _table() or (script(chr(code)) in _cursive() and not unicodedata.decomposition(chr(code)).startswith("<font>"))
 
 
 def joining_group(code: int, /) -> str | None:

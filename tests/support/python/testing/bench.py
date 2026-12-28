@@ -87,9 +87,9 @@ def darwin_counters() -> dict[str, int]:
 
 def _process_counters() -> dict[str, int]:
     """Returns the counters of Darwin, or those Linux keeps of a process's reads and writes."""
-    if sys.platform != "linux":
-        return darwin_counters()
-    return {name: int(count) for name, count in (line.split(": ") for line in Path("/proc/self/io").read_text(encoding="ascii").splitlines())}
+    if sys.platform == "linux":
+        return {name: int(count) for name, count in (line.split(": ") for line in Path("/proc/self/io").read_text(encoding="ascii").splitlines())}
+    return darwin_counters()
 
 
 def _spent(read: Callable[[], dict[str, int]], run: Callable[[], object], calls: int, /) -> dict[str, float]:

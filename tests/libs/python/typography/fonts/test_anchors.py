@@ -64,7 +64,7 @@ def test_anchors_seat_a_below_mark_under_the_baseline_of_a_raised_letter(stepped
     """An isolated hamza drawn over the baseline takes its kasratan under the baseline, where every other letter takes it."""
     glyphs = {"uni0627": (300, ((100, 0, 200, 700),)), "uni0621": (400, ((100, 150, 300, 350),)), "uni064D": (0, ((-60, -80, 60, 0),))}
     source = stepped(NASKH, draw_ttf(glyphs), Step.ANCHORS)
-    assert [anchor.y <= 0 for anchor in source.named["uni0621"].anchors if anchor.name.startswith("bottom")] == [True, True]
+    assert {anchor.name: anchor.y <= 0 for anchor in source.named["uni0621"].anchors if anchor.name.startswith("bottom")} == {"bottom": True, "bottomwide": True, "bottomsign": True}
 
 
 def test_anchors_move_a_dot_group_no_further_than_its_height(stepped: Callable[[Face, bytes, Step], Source]) -> None:
