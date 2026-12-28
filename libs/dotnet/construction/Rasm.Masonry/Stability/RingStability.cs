@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Geometry;
 using Rasm.Geometry.Statics;
@@ -38,6 +39,9 @@ public sealed class RingStability {
 
     public double SafetyFactor { get; }
 
+    [Description("Thrust along the span as a share of the weight, at the foot that takes the more of it. On a sloping span that is the lower one")]
+    public double Push { get; }
+
     public Option<(double Least, Option<double> Greatest)> PushRange { get; }
 
     public Option<ThrustBand> LeastWithin { get; }
@@ -50,7 +54,9 @@ public sealed class RingStability {
         Weight = Complex.Abs(ring.Resultant) / Complex.Abs(gravity);
         (Line, SafetyFactor) = (assessment.Line, assessment.SafetyFactor);
         LeastWithin = assessment.Compression.Map(static held => held.Band);
-        PushRange = assessment.Compression.Map(held => (held.Least.Thrust / Weight, held.Greatest.Map(high => high.Thrust / Weight)));
+        double downhill = double.Max(0d, ring.Resultant.Real);
+        Push = (Line.Thrust + downhill) / Weight;
+        PushRange = assessment.Compression.Map(held => ((held.Least.Thrust + downhill) / Weight, held.Greatest.Map(high => (high.Thrust + downhill) / Weight)));
         Wall = wall.Filter(_ => ring.Blocks.Exists(static loads => loads.Count > 1));
         Mortared = section.Ring is { Joint: > 0d, Count: > 1 };
         Beds = Line.Joints.Map((joint, ordinal) => new BedThrust(ordinal, joint, joint.Governing(),
@@ -59,8 +65,6 @@ public sealed class RingStability {
         _thirds = new(() => MiddleThirds(section));
         _traces = new(() => LeastWithin.IsSome ? Traced() : Seq((BedPressure.Departure, Line.Polygon.Vertices)));
     }
-
-    public double Push => Line.Thrust / Weight;
 
     public bool Stands => Limiting is not BedPressure.Departure;
 
