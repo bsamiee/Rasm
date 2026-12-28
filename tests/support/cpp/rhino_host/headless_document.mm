@@ -9,6 +9,7 @@
 #include <optional>
 
 #include "background.h"
+#include "geometry_kernel.hpp"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -31,7 +32,7 @@ auto start() -> bool {
         };
         return RhinoApp().IsHeadless() && std::atexit(finish) == 0;
     };
-    return background_install(domain.fileSystemRepresentation, alerts.fileSystemRepresentation) && launch();
+    return test::claim_rhino() && background_install(domain.fileSystemRepresentation, alerts.fileSystemRepresentation) && launch();
 }
 
 }
