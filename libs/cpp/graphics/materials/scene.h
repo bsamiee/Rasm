@@ -149,8 +149,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_method : uint3
     material_method_formed MEANING("As shaded, with each program formed at the pixels of the picture, sharp however near the camera comes. Rain, wash and regions stay as coarse as one look over the "
                                    "whole surface finds them, and strands, given rows and drawn units show their maps"),
     material_method_surfaces MEANING("What a filter reads beside a traced picture, seen through clear panes: the color of the surfaces in the radiance and their normals in the reflected part. Both "
-                                     "gather over the samples, 32 for a "
-                                     "still")
+                                     "gather over the samples, 32 for a still")
 } material_method;
 
 typedef struct material_sampling {

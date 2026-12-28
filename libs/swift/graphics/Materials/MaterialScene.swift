@@ -378,7 +378,12 @@ extension MaterialSurface: Equatable {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: picture.width, height: picture.height, mipmapped: false)
         descriptor.usage = [.shaderRead, .shaderWrite]
         descriptor.storageMode = .private
-        return try library.device.texture(descriptor)
+        let alignment = library.device.minimumLinearTextureAlignment(for: descriptor.pixelFormat)
+        let row = (picture.width * MemoryLayout<SIMD4<Float16>>.stride + alignment - 1) / alignment * alignment
+        switch try library.device.buffer(of: UInt8.self, count: row * picture.height).makeTexture(descriptor: descriptor, offset: 0, bytesPerRow: row) {
+        case let texture?: return texture
+        case nil: throw .unavailable(.texture(width: picture.width, height: picture.height))
+        }
     }
 
     private func draw(_ shots: [material_shot], by studio: Studio?, into picture: Picture, pace: scheduling_pace) async throws(RenderingError) {
