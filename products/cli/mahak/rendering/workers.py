@@ -81,6 +81,8 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
     async def drawn(self, drawing: Drawing, windows: tuple[Window, ...], /) -> Outcome[Evidence]:
         """Draws the windows of a surface that no earlier run drew.
 
+        A place that fails is asked again for what is left as long as each try brings a window, and once more after one that brings none.
+
         Returns:
             Every picture with what drawing it found, a refused window among those omitted, or a fault where the surface was never formed.
         """
@@ -90,11 +92,20 @@ class Renderer(msgspec.Struct, frozen=True, kw_only=True):
             jobs = await to_thread.run_sync(drawing.jobs, tuple(lacking.values()), Path(scratch))
             match make_folder(self.folder / "views").bind(lambda _: jobs):
                 case Ok(held):
-                    work = tuple(Work(job=job, maps=maps, folder=folder) for folder, (job, maps) in zip(lacking, held, strict=True))
-                    sent = accumulated(await gathered(*(self.sent(drawing.files, batch) for batch in batched(work, TOGETHER if self.words else max(len(work), 1)))))
+                    sent = await self.tried(drawing.files, tuple(Work(job=job, maps=maps, folder=folder) for folder, (job, maps) in zip(lacking, held, strict=True)), spare=True)
                 case Error() as refused:
                     return refused
         return await to_thread.run_sync(lambda: sent.bind(lambda answers: evidence(drawing, windows, folders, {folder: said for _, left in answers for folder, said in left.items()})))
+
+    async def tried(self, files: Mapping[str, bytes | Path], work: tuple[Work, ...], /, *, spare: bool) -> Outcome[tuple[tuple[Worker, Mapping[Path, tuple[str, ...]]], ...]]:
+        """Sends windows side by side, and those a failure left again."""
+        sent = accumulated(await gathered(*(self.sent(files, batch) for batch in batched(work, TOGETHER if self.words else max(len(work), 1)))))
+        left = tuple(held for held in work if not (held.folder / REPORT).is_file())
+        match sent:
+            case Error() if spare or len(left) < len(work):
+                return await self.tried(files, left, spare=len(left) < len(work))
+            case _:
+                return sent
 
     async def sent(self, files: Mapping[str, bytes | Path], work: tuple[Work, ...], /) -> Outcome[tuple[Worker, Mapping[Path, tuple[str, ...]]]]:
         """Draws windows sharing the files that form their surface and keeps each as it is done, with what refused the rest by their folder."""
