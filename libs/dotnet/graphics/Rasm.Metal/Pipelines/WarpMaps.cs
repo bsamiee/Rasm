@@ -49,11 +49,9 @@ internal static class WarpMaps {
 
     [Description("Places a warp reads, as shares of its source. Heights run upward for other programs, and downward and past the edges for a later chain")]
     internal static Fin<Picture> Places(Warp warp, Picture input, Option<ProceduralField.STMap> exchanged = default, Option<PixelExtent> extent = default)
-        => Chained(warp, input).Map(record => new KernelRun(KernelRecord.Kernel(ShaderFunction.ImagingWarpPlaces) with {
+        => Chained(warp, input, exchanged.Map(static map => map.Source)).Map(record => new KernelRun(KernelRecord.Kernel(ShaderFunction.ImagingWarpPlaces) with {
             Record = record,
-            Reads = [KernelRows.Of(exchanged.Map(map => new Warp_placement {
-                width = (uint)map.Source.Width, height = (uint)map.Source.Height, moment = (uint)(warp.Moments.Count / 2), exchanged = 1u,
-            }).IfNone(default(Warp_placement)))],
+            Reads = [KernelRows.Of(exchanged.Map(_ => new Warp_placement { moment = (uint)(warp.Moments.Count / 2), exchanged = 1u }).IfNone(default(Warp_placement)))],
             Constants = [Followed(warp)],
         }, new KernelOutput.Picture(extent) { Like = input }).Picture());
 
@@ -62,16 +60,17 @@ internal static class WarpMaps {
 
     // --- [CHAINS]
 
-    private static Fin<BoundRecord<KernelResource>> Chained(Warp warp, Picture input)
+    private static Fin<BoundRecord<KernelResource>> Chained(Warp warp, Picture input, Option<PixelExtent> source = default)
         => from counted in Fault.Unless(warp.Moments.Count <= InternalMetalTypes.warp_most_moments, ImagingReason.Miscounted, warp.Moments.Count)
            from chains in warp.Moments.Traverse(maps => Within(maps, warp.Sampler, input).Bind(held => held.Traverse(map => Step(map, input)).As())
                .Map(static steps => s_moment.Followed(steps))).As()
            from record in BoundRecord.Of<Warp_sampling, KernelResource>(bind => new Warp_sampling {
                softened = warp.Softened.Map<metal_table_texture>(picture => bind(picture)).IfNone(default(metal_table_texture)),
-               sampling = warp.Sampler.Sampling.Code, reach = warp.Sampler.Sampling.Reach, across = warp.Sampler.Across.Code, down = warp.Sampler.Down.Code,
+               sampling = warp.Sampler.Sampling.Code, reach = warp.Sampler.Sampling.Reach, overshoot = 0.75f, across = warp.Sampler.Across.Code, down = warp.Sampler.Down.Code,
                share = warp.Share.Value, feather = warp.Seam, dispersion = warp.Dispersion, axis = warp.Fringe.Map(static lens => lens.Axis).IfNone(Vector2.Zero),
                fringe = warp.Fringe.Map(static lens => lens.Amount).IfNone(0f), fringe_power = warp.Fringe.Map(static lens => lens.Power).IfNone(0f), taps = (uint)warp.Taps,
                shutter = warp.Shutter.Parameters(), moments = (uint)warp.Moments.Count, frames = (uint)warp.Earlier.Count + 1u,
+               region = source.Map(static held => new Sample_region { right = held.Width, bottom = held.Height }).IfNone(default(Sample_region)),
            }).Followed(chains).Following(warp.Share, static plane => plane, static (ref Warp_sampling held) => ref held.share, static (ref Warp_sampling held) => ref held.fields)
            select record;
 
