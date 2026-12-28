@@ -616,21 +616,9 @@ private:
                     const Pointer pointer{.point = viewless(list, now).placements[shown.index].frame.origin, .at = now};
                     return press(shown.list, shown.index, pointer, doc_serial, port);
                 };
-                const auto press = [&](rhino_input_kind kind) -> std::expected<Hold, values::Rhino_error> {
-                    switch (kind) {
-                    case rhino_input_kind_hold:
-                        return start();
-                    case rhino_input_kind_choose:
-                        return widgets::press(shown.list, std::span{&part.input.component, 1U}, doc_serial, now, shown.index);
-                    case rhino_input_kind_passive:
-                    case rhino_input_kind_press:
-                    case rhino_input_kind_enclose:
-                    case rhino_input_kind_carry:
-                        return std::unexpected{values::Rhino_error::declined};
-                    }
-                    return std::unexpected{values::Rhino_error::declined};
-                };
-                return press(part.input.kind)
+                const auto choose = [&] { return press(shown.list, std::span{&part.input.component, 1U}, doc_serial, now, shown.index); };
+                auto pressed = part.input.kind == rhino_input_kind_hold ? start() : part.input.kind == rhino_input_kind_choose ? choose() : std::unexpected{values::Rhino_error::declined};
+                return std::move(pressed)
                     .transform([&](Hold held) {
                         const rhino_range named = part.tooltip.count != 0U ? part.tooltip : rows.singular;
                         const ON_wString prompt = named.count != 0U ? text_of(rows, named) : ON_wString{};
