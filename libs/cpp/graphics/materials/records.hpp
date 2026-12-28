@@ -6,9 +6,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <functional>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -17,6 +19,7 @@
 #include <vector>
 
 #include "catalog.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "design.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "library.h"
@@ -144,8 +147,6 @@ struct Decoder {
 
     auto steps(std::vector<Step>& held, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal>;
 
-    auto named_steps(std::map<std::string, Step>& held, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal>;
-
     auto record(Record& held, const glz::generic& value, const std::string& place, const Record* _Nullable standing) const -> std::expected<void, Refusal>;
 };
 
@@ -175,6 +176,38 @@ auto index_of(std::string_view token) -> std::optional<std::size_t>;
 auto refused(material_refusal kind, const std::string& place, std::string_view reason, std::array<double, 2U> fits = {}) -> std::unexpected<Refusal>;
 
 auto offered(std::string_view wanted, std::vector<std::string> names) -> std::string;
+
+inline auto accepted() -> std::expected<void, Refusal> { return {}; }
+
+// --- [LISTS]
+
+auto shown(const glz::generic& value) -> std::string;
+
+auto is_name(std::string_view text) -> bool;
+
+auto keys_of(const auto& rows) -> std::vector<std::string> { return rows | std::views::keys | std::ranges::to<std::vector<std::string>>(); }
+
+template <typename Row>
+auto change_named(std::map<std::string, Row>& held, const glz::generic& value, const std::string& place, auto read) -> std::expected<void, Refusal> {
+    const auto* const rows = value.get_if<glz::generic::object_t>();
+    const auto change = [&](const auto& row) -> std::expected<void, Refusal> {
+        const auto at = joined(place, row.first);
+        const auto known = held.find(row.first);
+        const auto write = [&] {
+            auto next = known != held.end() ? known->second : Row{};
+            return read(next, row.second, at).transform([&] { held.insert_or_assign(row.first, std::move(next)); });
+        };
+        return !is_name(row.first)     ? refused(material_refusal_unfit, at, "is no name. A name has no dot or bracket and is not empty")
+               : !row.second.is_null() ? write()
+               : known == held.end()   ? refused(material_refusal_absent, at, std::format("does not stand there. {}", offered(row.first, keys_of(held))))
+                                       : accepted().transform([&] { held.erase(known); });
+    };
+    return rows != nullptr ? data::outcomes::each(*rows, change) : refused(material_refusal_unfit, place, std::format("is {}, no object of names", shown(value)));
+}
+
+// --- [NODES]
+
+auto name_in(const material_node& node) -> std::string;
 
 // --- [PRESETS]
 
