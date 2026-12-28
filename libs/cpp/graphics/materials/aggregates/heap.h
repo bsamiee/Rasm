@@ -146,7 +146,7 @@ struct Heap {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto guided(const material_guide guide, const float2 middle, const float breadth, const float otherwise) -> float {
+static inline auto guided(const material_guide guide, const float3 middle, const float breadth, const float otherwise) -> float {
     return guide.stated() ? guide.mean(middle, metal::float2x2(breadth)) : otherwise;
 }
 
@@ -238,7 +238,7 @@ inline auto material_heap::unseen(const Surface_location& at, const Heap_reach r
 
 inline auto material_heap::typical(const Surface_location& at, const Heap_reach reach, const uint kind) const -> Heaped {
     constexpr float2 inside(0.45F, 0.15F);
-    const auto here = [&](const material_guide guide, const float otherwise) { return guided(guide, at.point.xy, at.footprint(), otherwise); };
+    const auto here = [&](const material_guide guide, const float otherwise) { return guided(guide, at.point, at.footprint(), otherwise); };
     const float size = 0.5F * (1.0F + least) * metal::sqrt(area(at));
     return {
         .point = inside * size * float2(reach.length, reach.width),
@@ -266,7 +266,7 @@ template <typename Section>
         const auto placed = [&](const Heap held, const Boolean_element<2> plant) __attribute__((always_inline)) {
             const uint4 words = pcg(plant.words + 1U);
             const float2 offset = plant.local.value() * plant.radius;
-            const float2 middle = at.point.xy - offset;
+            const float3 middle = at.point - float3(offset, 0.0F);
             const float breadth = 2.0F * plant.radius;
             const auto standing = [&]() __attribute__((always_inline)) {
                 const float kept = metal::saturate(guided(stature, middle, breadth, 1.0F));

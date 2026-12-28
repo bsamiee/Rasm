@@ -242,9 +242,9 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
         const auto& site = held.site;
         const float2 draw = unit_draws(before.piece, seed, 12U).xy;
         const auto steps = reciprocal_steps(glass.at);
-        const auto on_site = [&](const float2 travel) { return metal::float2x2(site.dx.xy, site.dy.xy) * (float3(travel, 0.0F) * steps); };
-        const float2 middle = site.point.xy + on_site(before.middle - glass.at.point.xy);
-        const bool fell = draw.x < fallen.mean(middle, metal::float2x2(on_site(before.sides[0]), on_site(before.sides[1])));
+        const auto on_site = [&](const float2 travel) { return metal::float2x3(site.dx, site.dy) * (float3(travel, 0.0F) * steps); };
+        const float3 middle = site.point + on_site(before.middle - glass.at.point.xy);
+        const bool fell = draw.x < fallen.mean(middle, metal::float2x3(on_site(before.sides[0]), on_site(before.sides[1])));
         const bool dropped = draw.y < before.dropped;
         return fell || (dropped && !glass.plied()) ? with<&Broken_glass::rim>(before, min(before.rim, 0.5F * glass.at.footprint() - before.wall))
                : dropped                           ? Broken_glass{.pieces = held.pieces, .gone = glass.ply, .spalled = before.spalled, .rim = before.rim, .piece = before.piece}

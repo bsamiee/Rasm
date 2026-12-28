@@ -50,7 +50,7 @@ typedef struct SUBJECT(pattern) material_stitch_lines {
 
     auto covering(const Surface_location& at) const -> Dual<2> { return figure.field != 0U ? shape_coverage(figure.edge(at)) : Dual<2>(1.0F); }
 
-    auto holds(struct Stitch_station own, float width, float2 point) const -> bool;
+    auto holds(struct Stitch_station own, float width, float3 point) const -> bool;
     auto spacings(float step, float cycle = 1.0F) const -> metal::array<shading_pattern_steps, 3>;
     auto laid(Pattern_period period, float step, uint seed, float cycle = 1.0F, float width = 0.0F, float thickness = 0.0F) const -> struct Stitch_rows;
 #endif
@@ -343,8 +343,8 @@ struct Sewn_pieces {
 
 // --- [LINES]
 
-inline auto material_stitch_lines::holds(const Stitch_station own, const float width, const float2 point) const -> bool {
-    return figure.field == 0U || figure.mean(point + own.middle(), own.sides(width)) <= 0.0F;
+inline auto material_stitch_lines::holds(const Stitch_station own, const float width, const float3 point) const -> bool {
+    return figure.field == 0U || figure.mean(point + float3(own.middle(), 0.0F), own.sides(width)) <= 0.0F;
 }
 
 inline auto material_stitch_lines::spacings(const float step, const float cycle) const -> metal::array<shading_pattern_steps, 3> {
@@ -786,8 +786,9 @@ template <typename State, typename Step>
                         .round = line.round,
                         .crown = with<&Strand_crown::top>(crown, crown.top + thick * line.over.value)
                     };
-                    return lines.holds(own, metal::max(line.width, thick), point) ? work.strung(stack, anew ? cut.cord : work.named(line.number), stitch, placed, stride, path, point, footprint)
-                                                                                  : stack;
+                    return lines.holds(own, metal::max(line.width, thick), float3(point, ground.site.point.z))
+                               ? work.strung(stack, anew ? cut.cord : work.named(line.number), stitch, placed, stride, path, point, footprint)
+                               : stack;
                 });
             });
         };
@@ -877,7 +878,7 @@ template <typename State, typename Step>
                 const metal::float2x2 axes = rotation(safe_normalize(sides[0]));
                 const auto lying = [&] {
                     const float resting = metal::atan(safe_div(thickness, line.pitch));
-                    const float stroke = brushed.mean(point - offset, sides) * (1.0F + 2.0F * brink) - brink;
+                    const float stroke = brushed.mean(at.point - float3(offset, 0.0F), sides) * (1.0F + 2.0F * brink) - brink;
                     return bearing(metal::mix(resting, M_PI_F - resting, metal::smoothstep(-brink, brink, stroke - draw.x)));
                 };
                 const float2 turned = strung ? float2(1.0F, 0.0F) : lying();
@@ -918,7 +919,7 @@ template <typename State, typename Step>
                 const float cored = strung && face.lining > 0.0F ? shape_coverage(abs(v) - girth * face.magnified()).value : 0.0F;
                 return {(strung ? rounded() : hanging() + laid * (0.5F * thread_diameter)) + bridged.pulled_back(steps), cover, laid, key, turned.x < 0.0F, cored};
             };
-            return lines.holds(own, 2.0F * tall, point) ? found.joined(placed_piece()) : found;
+            return lines.holds(own, 2.0F * tall, at.point) ? found.joined(placed_piece()) : found;
         };
         return rows.stitched(line, thread_diameter > 0.0F ? pieces.joined(threaded()) : pieces, hung);
     };
@@ -945,7 +946,7 @@ template <typename State, typename Step>
         const Surface_state close = pieced(pieced(held, pieces.lower), pieces.upper);
         const auto distant = [&]() __attribute__((always_inline)) {
             const Dual<2> cover = -expm1(-rows.visited(point, tall + pixel, Dual<2>(), filled)) * lines.covering(at);
-            const float turned = strung ? 0.0F : metal::saturate(brushed.mean(point, steps));
+            const float turned = strung ? 0.0F : metal::saturate(brushed.mean(at.point, steps));
             const Surface_state far = shown(held, phase_mixed(face.surface(1.0F, strung ? face.magnified() : 0.0F), back.surface(1.0F, 0.0F), turned), cover, held.element);
             const Surface_state met = seen > 0.0F ? close.with<&Surface_state::surface>(phase_mixed(far.surface, close.surface, seen)) : far;
             return met.raised(at.unresolved_slopes((strung ? body * body : 2.0F * lean * lean + cup * cup) * cover.value, seen));

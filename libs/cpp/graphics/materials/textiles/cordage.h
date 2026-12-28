@@ -968,7 +968,7 @@ inline auto material_plaiting::spacings() const -> metal::array<shading_pattern_
         const float highest = fold(Steps<field_rows_limit>(knot.count), form.rise, [&](const uint index, const float most) { return metal::max(most, knot.first[index].crown(1.0F, thickness).top); });
         const Cordage work = Cordage::of(cords, {}, wear, held, float2(highest, 1.5F * cords.first[0].strand.unevenness * thickness), seed);
 
-        const auto torn_at = [&](const float2 place) { return torn ? tears.mean(place, metal::float2x2(thickness)) : uncut; };
+        const auto torn_at = [&](const float2 place) { return torn ? tears.mean(float3(place, held.stock.point.z), metal::float2x2(thickness)) : uncut; };
         const auto knotted = [&](const int2 site, const bool upper) -> Net_knot {
             const bool apart = upper && upright > 0.0F;
             const uint4 key = pcg(uint4(as_type<uint2>(lattice.wrapped(site)), seed, 11U + uint(apart)));

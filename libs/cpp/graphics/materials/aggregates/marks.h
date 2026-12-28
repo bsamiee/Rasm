@@ -205,7 +205,7 @@ inline auto material_clustering::ceiling() const -> float {
 
 inline auto material_clustering::accepted(const Surface_location& middle, const float breadth, const uint seed) const -> float {
     const auto crowded = [&] { return metal::exp(contrast * metal::min(wave(middle, seed).value - 1.0F, 0.0F)); };
-    const float share = rich.stated() ? metal::saturate(safe_div(rich.mean(middle.point.xy, metal::float2x2(breadth)), richest())) : 1.0F;
+    const float share = rich.stated() ? metal::saturate(safe_div(rich.mean(middle.point, metal::float2x2(breadth)), richest())) : 1.0F;
     return crowds() ? share * crowded() : share;
 }
 

@@ -1287,7 +1287,7 @@ template <bool Clear, typename Rich, typename... Around>
             const float above = place.center.value + wash.level.value - own.level.value;
             const float propped = metal::min(metal::max(own.depth.value + stand, 0.0F), metal::max(middle(support, site.center) - seating(site), 0.0F));
             const float reach = safe_div(0.5F, height);
-            const float threshold = exposure.pullout.stated() ? metal::saturate(exposure.pullout.mean((cut.point + site.center).xy, metal::float2x2(0.0F))) : own.hold.value;
+            const float threshold = exposure.pullout.stated() ? metal::saturate(exposure.pullout.mean(cut.point + site.center, metal::float2x2(0.0F))) : own.hold.value;
             const float needed = metal::max(threshold + exposure.hold_spread * (2.0F * draw.x - 1.0F), debonding > 0.0F ? 0.5F : -INFINITY);
             const float reserve = metal::saturate(0.5F - (above + propped) * reach) - needed;
             const float hidden_spread = sizeof...(Around) > 0U || exposure.pullout.stated() ? 0.0F : metal::sqrt(wash.hold.variance + (level.variance + opened.variance) * reach * reach);
@@ -1302,7 +1302,7 @@ template <bool Clear, typename Rich, typename... Around>
             const Window window{grains, normal, base, lattice_at(cut.point, 1.0F / grains.pitch), cut, removed.value - metal::max(sunk, 0.0F), metal::max(-sunk, 0.0F), beside, exposure.proud};
             const auto selected = [&](const Surface_location there) {
                 const auto limited = [&] {
-                    const float rate = metal::clamp(sorting.mean(there.point.xy, metal::float2x2(grains.sizes.coarse)), -1.0F, 1.0F);
+                    const float rate = metal::clamp(sorting.mean(there.point, metal::float2x2(grains.sizes.coarse)), -1.0F, 1.0F);
                     return enrichment(rate, 0.0F) * metal::exp(rate * grains.sizes.halvings);
                 };
                 return rich(there) * ((sorted ? limited() : 1.0F) / richest);

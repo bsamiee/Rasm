@@ -122,11 +122,10 @@ auto Evaluations::chain_of(std::span<const std::uint32_t> results, const std::ma
 
 auto Evaluations::chained(std::span<const std::uint32_t> results, const std::map<std::uint32_t, Field_maps>& maps) const -> Chain {
     auto chain = chain_of(results, maps);
-    auto made = chain.value_or(Chain{});
     auto& outcome = recorder_.storing.outcome;
-    outcome = outcome.and_then(
-        [&] { return std::move(chain).transform([](const Chain&) static {}).transform_error([&](const field_lowered& answer) { return field_failure(program_->surfaces.fields, answer); }); });
-    return made;
+    outcome =
+        outcome.and_then([&] { return chain.transform([](const Chain&) static {}).transform_error([&](const field_lowered& answer) { return field_failure(program_->surfaces.fields, answer); }); });
+    return std::move(chain).value_or(Chain{});
 }
 
 auto Evaluations::lower(std::size_t evaluation) -> void {

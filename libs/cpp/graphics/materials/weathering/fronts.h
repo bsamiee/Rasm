@@ -237,8 +237,8 @@ struct Front_ground {
         const float side = metal::ldexp(sites.spacing, -site.w);
         const float3 center(lattice.cell * metal::ldexp(float2(site.xy) + draws.xy, int2(-site.w)), flat ? 0.0F : (float(site.z) + later.z) * side);
         const float3 own = center * axes;
-        const auto share = [&] { return spatial_guides() ? starts.mean(center, metal::float2x3(float3(0.0F), float3(0.0F))) : starts.mean(rotation(axis) * own.xy, metal::float2x2(0.0F)); };
-        const bool opens = !starts.stated() || later.w < share();
+        const float3 middle = spatial_guides() ? center : float3(rotation(axis) * own.xy, 0.0F);
+        const bool opens = !starts.stated() || later.w < starts.mean(middle, metal::float2x2(0.0F));
         return {
             own.xy,
             -sites.delay * metal::log(draws.z),

@@ -63,9 +63,13 @@ struct Seen_point {
     auto spread(const metal::texture2d<float, metal::access::read> steps, constant material_pages& table, const uint2 pixel, const float spacing) const -> Surface_location {
         const float4 step = steps.read(pixel);
         const float4 moved = present(step) ? spacing * step : float4(0.0F);
-        const metal::float2x2 sides(rotated(back_of(table), float3(moved.xy, 0.0F)).xy, rotated(back_of(table), float3(moved.zw, 0.0F)).xy);
-        const metal::float2x2 footprint = footprint_along(sides, table.texel);
-        return {at, float3(footprint[0], 0.0F), float3(footprint[1], 0.0F)};
+        const float3 dx = rotated(back_of(table), float3(moved.xy, 0.0F));
+        const float3 dy = rotated(back_of(table), float3(moved.zw, 0.0F));
+        const auto plane = [&] {
+            const auto footprint = footprint_along(metal::float2x2(dx.xy, dy.xy), table.texel);
+            return Surface_location{at, float3(footprint[0], 0.0F), float3(footprint[1], 0.0F)};
+        };
+        return table.texel > 0.0F ? plane() : Surface_location{at, dx, dy};
     }
 
 private:

@@ -256,12 +256,12 @@ inline auto material_application::spacings() const -> metal::array<shading_patte
                     const float2 center = lattice.cell * (cell + 0.5F + straying * (draws.xy - 0.5F));
                     const auto over = [&] {
                         return area(with<&Surface_location::point, &Surface_location::dx, &Surface_location::dy, &Surface_location::curvature>(
-                            at, float3(center, 0.0F), float3(sides[0], 0.0F), float3(sides[1], 0.0F), metal::float3x3(0.0F)));
+                            at, float3(center, at.point.z), float3(sides[0], 0.0F), float3(sides[1], 0.0F), metal::float3x3(0.0F)));
                     };
                     const Dual<2> inside = area.field != 0U ? over() : Dual<2>(1.0F);
                     const float2 inward = inside.slope / size;
                     const float beside = bordering && metal::any(inward != 0.0F) ? metal::precise::atan2(-inward.x, inward.y) : 0.0F;
-                    const float turned = swing * (2.0F * draws.z - 1.0F) + turn.mean(center, sides) + beside;
+                    const float turned = swing * (2.0F * draws.z - 1.0F) + turn.mean(float3(center, at.point.z), sides) + beside;
                     const metal::float2x2 frame = base * rotation(turned);
                     const Dual<2> along = plane_axis(at, frame[0]) - metal::dot(center, frame[0]);
                     const Dual<2> across = plane_axis(at, frame[1]) - metal::dot(center, frame[1]);

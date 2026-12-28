@@ -806,8 +806,6 @@ extern "C" auto material_program_sample(
         constexpr auto side = 512UZ;
         const auto& library = *program->state->library;
         const auto size = MTLSizeMake(std::clamp(count, 1UZ, side), std::clamp(pieces(count, side), 1UZ, side), 1U);
-        const auto texels = static_cast<std::uint32_t>(std::clamp(std::ceil(program->state->width() / footprint), 1.0F, 0x1p31F));
-        const material_domain domain{.placement = {.texel = footprint}, .width = texels, .height = texels, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp};
         Storing storing{.memory = library.queue->memory()};
         const auto image = [&] { return storing.kept([&] { return texture(storing.memory, {.format = MTLPixelFormatRGBA32Float, .extent = size}, MTLResourceStorageModeShared); }); };
         const std::array planes{image(), image(), image()};
@@ -834,11 +832,15 @@ extern "C" auto material_program_sample(
             });
         };
         const auto opened = [&] {
-            return open_sampler({.program = program->state, .domain = domain, .environment = Environment{material_environment{}}, .spatial = true}, 0U, scheduling_pace_shared);
+            const auto texels = static_cast<std::uint32_t>(std::clamp(std::ceil(program->state->width() / footprint), 1.0F, 0x1p31F));
+            const material_domain domain{.placement = {.texel = footprint}, .width = texels, .height = texels, .across = shading_texture_wrap_clamp, .down = shading_texture_wrap_clamp};
+            return validate_sampling(*program->state, domain, {}).and_then([&] {
+                return open_sampler({.program = program->state, .domain = domain, .environment = Environment{material_environment{}}, .spatial = true}, 0U, scheduling_pace_shared);
+            });
         };
         return count == 0U                                        ? std::expected<void, Failure>{}
                : !(footprint > 0.0F) || !std::isfinite(footprint) ? failure(Cause::invalid, "a sample states the finite width it covers in meters")
-                                                                  : storing.outcome.and_then([&] { return validate_sampling(*program->state, domain, {}); }).and_then(opened).and_then(sampled);
+                                                                  : storing.outcome.and_then(opened).and_then(sampled);
     }));
 }
 

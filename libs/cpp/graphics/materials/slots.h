@@ -56,6 +56,7 @@ typedef struct SLOT(guide) material_guide {
     auto operator()(const Surface_location& at) const -> Dual<2>;
     auto edge(const Surface_location& at) const -> Dual<2>;
     auto mean(float3 middle, metal::float2x3 sides) const -> float;
+    auto mean(float3 middle, metal::float2x2 sides) const -> float;
     auto mean(float2 middle, metal::float2x2 sides) const -> float;
 #endif
 } material_guide;
@@ -134,8 +135,8 @@ inline auto material_guide::mean(const float3 middle, const metal::float2x3 side
     return spatial_guides() ? (*this)(Surface_location{middle, sides[0], sides[1]}).value : response(field != 0U ? map.mean(middle.xy, metal::float2x2(sides[0].xy, sides[1].xy)) : 0.0F).x;
 }
 
-inline auto material_guide::mean(const float2 middle, const metal::float2x2 sides) const -> float {
-    return mean(float3(middle, 0.0F), metal::float2x3(float3(sides[0], 0.0F), float3(sides[1], 0.0F)));
-}
+inline auto material_guide::mean(const float3 middle, const metal::float2x2 sides) const -> float { return mean(middle, metal::float2x3(float3(sides[0], 0.0F), float3(sides[1], 0.0F))); }
+
+inline auto material_guide::mean(const float2 middle, const metal::float2x2 sides) const -> float { return mean(float3(middle, 0.0F), sides); }
 
 #endif

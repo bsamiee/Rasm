@@ -9,6 +9,7 @@
 #include "unit_list.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/imaging/relief/domain.h"
 #include "graphics/materials/loss.h"
 #include "graphics/materials/slots.h"
 #include "graphics/shading/fields/filtered.h"
@@ -1175,9 +1176,9 @@ static inline auto site_in_view(const Surface_state& held) -> Surface_location {
 
 MEANING("Mean of what a guide answers over a whole unit on its wall") static inline auto over_unit(const material_guide& guide, const float3 middle, const float3 half_extent, const float3 along)
     -> float {
-    const float2 lengthwise = 2.0F * half_extent.x * float2(along.x, -along.y);
-    const float2 upright = 2.0F * half_extent.y * float2(along.y, along.x);
-    return guide.mean(float2(middle.x, -middle.y), metal::float2x2(lengthwise, upright));
+    const float3 lengthwise = 2.0F * half_extent.x * raster_up(along);
+    const float3 upright = 2.0F * half_extent.y * float3(along.yx, 0.0F);
+    return guide.mean(raster_up(middle), metal::float2x3(lengthwise, upright));
 }
 
 static inline auto from_corner(const Surface_state& held) -> Surface_location {
