@@ -85,6 +85,7 @@
             ]
         },
         "acid_etched": {
+            "synonyms": ["frosted glass", "satin glass"],
             "sheet": {
                 "matrix": "low_iron_glass",
                 "faces": [
@@ -95,6 +96,7 @@
             }
         },
         "sandblasted": {
+            "synonyms": ["frosted glass"],
             "sheet": {
                 "matrix": "clear_glass",
                 "faces": [
