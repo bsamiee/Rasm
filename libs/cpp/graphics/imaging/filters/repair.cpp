@@ -86,7 +86,7 @@ auto compared(const Donors& donors, Resource picture, Resource holes) -> Reads {
 
 auto spread_out(Plan& plan, const Donors& donors, Resource picture, Resource holes, const scheduling_resource& content, float widest) -> Spread {
     auto levels = halvings(content);
-    levels.resize(widest > 0.0F ? std::min<std::size_t>(levels.size(), std::bit_width(static_cast<std::uint32_t>(std::ceil(0.5F * widest))) + 1U) : levels.size());
+    levels.resize(widest > 0.0F ? std::min<std::size_t>(levels.size(), std::bit_width(static_cast<std::uint32_t>(std::ceil(0.5F * widest)) + 1U)) : levels.size());
     Spread spread{.known = {plan.run({.function = "imaging_repair_differences"}, content, compared(donors, picture, holes))}, .joined = {}};
     std::ranges::for_each(levels | std::views::drop(1),
         [&](const scheduling_resource& level) { spread.known.push_back(plan.run({.function = "imaging_spread_reduced"}, level, {.resources = {spread.known.back()}, .reach = {square(2U)}})); });
@@ -117,7 +117,7 @@ auto found_places(Plan& plan, const Picture_repair& settings, const Spread& spre
         static_cast<std::size_t>(std::ranges::count_if(levels, [&](const scheduling_resource& level) { return static_cast<float>(std::min(level.extent[0], level.extent[1])) >= 4.0F * side; }));
     const bool told = settings.widest > 0.0F;
     const auto wanted = told ? static_cast<std::size_t>(std::max(std::ilogb(settings.widest / side) + 2, 1)) : levels.size();
-    const auto coarsest = std::min(wanted, std::max(fitting, 1UZ)) - 1U;
+    const auto coarsest = std::min({wanted, std::max(fitting, 1UZ), spread.known.size()}) - 1U;
     std::uint32_t draw{};
     Resource places{};
     std::ranges::for_each(std::views::indices(coarsest + 1U) | std::views::reverse, [&](std::size_t level) {
