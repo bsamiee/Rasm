@@ -8,15 +8,6 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum FilterFunction: String, EffectFunction {
-    case kuwahara = "imaging_kuwahara"
-
-    var name: String { "\(rawValue)_view" }
-    var textureName: String? { nil }
-    var usage: Shader.UsageType { .layerEffect }
-    var dithersColor: Bool { true }
-}
-
 @MemberwiseInit(.public) public struct Blur: RenderedEffect {
     public enum Opening: Equatable, Sendable {
         case even(softness: Float = 0.42)

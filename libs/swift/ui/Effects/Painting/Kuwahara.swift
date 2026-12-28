@@ -32,7 +32,7 @@ internal import SwiftUI
         let tensor = Float(frame.context.pixelLength) + Float(3).squareRoot() * side * brush.uniformity
         let stretch = max(1 + max(brush.eccentricity, 0), 1 / (1 + min(brush.eccentricity, 0)))
         let isWhole = brush.hold == 0 && regions == nil && form == nil
-        return EffectDraw(FilterFunction.kuwahara, brush, reach: .square(max(side * brush.radius * stretch, tensor)), spread: .zero, inlineFailure: isWhole ? nil : .textureInputs)
+        return EffectDraw(brush, reach: .square(max(side * brush.radius * stretch, tensor)), spread: .zero, dithers: true, refusal: isWhole ? nil : .textureInputs)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
