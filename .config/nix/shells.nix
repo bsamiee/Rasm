@@ -454,6 +454,7 @@
             pkgs.gersemi
             pkgs.gh-actions-lock
             pkgs.local.jscpd
+            pkgs.local.pandoc
             pkgs.local.pkl
             pkgs.local.tombi
             pkgs.nixfmt

@@ -61,6 +61,7 @@ local web: Mapping<String, Step> = new {
 
   ["dprint"] = (Builtins.dprint) {
     glob = List("**/*.{css,html}")
+    exclude = "docs/**/*.html"
     depends = "stylelint"
   }
 }
@@ -204,6 +205,22 @@ local configured: Mapping<String, Step> = new {
   // --- [FORMATS]
 
   ["nix-fmt"] = Builtins.nix_fmt
+
+  ["pandoc"] = new Step {
+    glob = List("docs/**/*.{md,html}", ".config/pandoc/*")
+    depends = List("dprint", "oxfmt")
+    shell = bash
+    fix =
+      writes(
+        #"""
+        shopt -s globstar
+        guides=({{files}})
+        [[ " ${guides[*]}" != *" .config/pandoc/"* ]] || guides=(docs/**/*.html)
+        printf '%s\n' "${guides[@]%.*}" | sort -u | while read -r guide; do [[ ! -f $guide.html ]] || printf '%s\0' "$guide"; done |
+          xargs -0 -r -P 0 -I '{}' pandoc --defaults .config/pandoc/guide.yaml '{}.md' --output '{}.html'
+        """#,
+      )
+  }
 
   ["pkl-format"] = Builtins.pkl_format
 
