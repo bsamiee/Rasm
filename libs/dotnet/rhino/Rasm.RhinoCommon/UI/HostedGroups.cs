@@ -1,12 +1,12 @@
 using Rasm.Editing;
 using Rasm.Editing.Fields;
-using Rasm.Eto;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Eto;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
 using Rasm.Traversals;
@@ -65,7 +65,7 @@ public static class HostedGroups {
                Write = commit => source.Write(commit) >> edited.Post(unit),
            }
            let reset = Reset(groups)
-           from host in use(() => new ViewportPaneHost(control.Host, scope.Document, None))
+           from host in use(ViewportPaneHost.Open(control.Host, scope.Document))
            from appearance in host.Appearance
            from store in Scoped(tracked, appearance.Format)
            from layout in IO.lift(() => scope.Settings.Map(node => Preference.Of(node,

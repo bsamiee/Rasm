@@ -180,7 +180,7 @@ internal static class Routing {
         internal Option<Mount> Performed(HitMap map, PartOwner owner, Seq<Key> over, Gesture gesture)
             => (owner.Part, gesture) switch {
                 (Part.Browse browse, Gesture.Perform { Action.Activates: true }) => owner.Path.Head.Map(pane =>
-                    mount.Requested(new PaneChange.Browsing(pane, new Key.Path(owner.Path), browse.Rules, browse.Current, owner.Bounds)).Handled),
+                    mount.Requested(new HostRequest.Browse(pane, new Key.Path(owner.Path), browse.Rules, browse.Current, owner.Bounds)).Handled),
                 (Part, Gesture) => from tree in owner.Path.Head.Bind(map.Presented)
                                    from reply in new HitTarget(tree, owner, over).Performed(mount.Keys.Editing(owner), gesture with { Convention = mount.Theme.Host.Modifiers })
                                    let activated = gesture is Gesture.Perform { Action.Activates: true } ? Some(owner.Path) : None
@@ -191,7 +191,7 @@ internal static class Routing {
         private Mount Copied(Gesture gesture, Reply reply)
             => gesture switch {
                 Gesture.Perform { Action: var act } when act == InputAction.Copy || act == InputAction.Cut => reply.Track.Bind(static track => track.Lifted)
-                    .Map(lifted => mount.Lifting(lifted.Map(static PaneChange (transfer) => new PaneChange.Copied(transfer)))).IfNone(mount),
+                    .Map(lifted => mount.Lifting(lifted.Map(static HostRequest (transfer) => new HostRequest.Copy(transfer)))).IfNone(mount),
                 Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Perform or Gesture.Text or Gesture.EditText => mount,
             };
 
@@ -351,7 +351,7 @@ internal static class Routing {
                let entered = mount.Keys.Focused == Some(focus) ? mount : mount.Refocused(Some(focus))
                select (entered with {
                    Pointers = entered.Pointers with { Nearest = Some(new Nearest(focus, toHashMap(read.Map(static held => (held.Series, held.Datum))))) },
-                   Dispatch = entered.Dispatch.Told(tree.Pane, new AccessibilityNotice.Announced(new Key.Path(focus),
+                   Dispatch = entered.Dispatch.Requesting(new HostRequest.Announce(new Key.Path(focus),
                        mount.Laid.Theme.Host.Format.Culture.TextInfo.Listed(read.Map(static held => held.Spoken)), AccessLive.Polite)),
                }).Handled;
 

@@ -112,7 +112,7 @@ internal sealed class MountedPanel : IDisposable {
     internal static ulong LayoutDigest((Mount Next, Dispatch Dispatch) step)
         => DigestValidator.HashSpan([
             .. toSeq(step.Next.Spoken.Values).Bind(static tree => tree.Flattened).Map(static node => node.Frame),
-            .. toSeq(step.Dispatch.Changes.OfType<PaneChange.Painted>()).Bind(static paint => paint.Damage),
+            .. toSeq(step.Dispatch.Damaged.Values).Bind(static damage => damage.Areas),
         ]);
 
     // --- [CLEANUP]

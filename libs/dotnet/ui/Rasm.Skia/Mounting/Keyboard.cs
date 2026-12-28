@@ -136,7 +136,7 @@ internal static class KeyboardRouting {
                     Pastes = mount.Keys.Pastes.Add((mount.Keys.Asked, path, mount.Keys.Revision(mount.Laid.Map, path))),
                     Asked = mount.Keys.Asked + 1u,
                 },
-            }).Requested(new PaneChange.Pasting(pane, mount.Keys.Asked)).Handled);
+            }).Requested(new HostRequest.Paste(pane, mount.Keys.Asked)).Handled);
 
         internal Mount Pasted(Key pane, InputEvent.Pasted pasted)
             => mount.Keys.Pastes.Find(held => held.Request == pasted.Request && held.Path.Head == Some(pane)).Map(asked => {

@@ -1,5 +1,5 @@
+using System.Collections.Concurrent;
 using System.Globalization;
-using Microsoft.VisualStudio.Threading;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
@@ -33,6 +33,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         internal Option<PendingChord<Binding>> Pending { get; init; }
         internal LivePictures.State Pictures { get; init; } = new();
         internal FrameSchedule Schedule { get; init; } = new FrameSchedule.Event();
+        internal Presentation Presented { get; init; } = Presentation.Empty;
         private uint Told { get; init; }
 
         internal SessionView View => new(Mount.Stage, State.Layout.Panel, State.Layout.Tool, State.Hidden) {
@@ -54,6 +55,15 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         internal Option<IO<Unit>> Released { get; init; }
     }
 
+    private sealed record Turn(Func<Held, Fin<(Held Next, Dispatch Dispatch)>> Step) {
+        internal Option<Action> Dropped { get; init; }
+    }
+
+    private sealed record TurnResult(Turn Turn, Fin<Unit> Outcome) {
+        internal bool Taken { get; init; }
+        internal Seq<IO<Unit>> Effects { get; init; }
+    }
+
     private static readonly Seq<(Key Key, Seq<Key> Segments)> s_properties = toSeq(Property.Derived<TState>()
         .Map(static property => (property.Key, new Key.Path([property.Key]).Segments))
         .Filter(static property => !property.Segments.IsEmpty).OrderByDescending(static property => property.Segments.Count)).Strict();
@@ -69,19 +79,21 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private readonly TimeProvider _clock;
     private readonly long _epoch;
     private readonly NodaTime.Duration _origin;
-    private readonly Option<(SynchronizationContext Context, JoinableTaskContext Threading)> _context;
     private readonly ITimer _timer;
     private readonly Conduit<SessionState, SessionState> _changes = Conduit.make(Buffer<SessionState>.Newest(1));
     private readonly Atom<Seq<IO<Unit>>> _subscriptions = Atom(Seq<IO<Unit>>());
-    private readonly TurnGate<Func<Held, Fin<(Held Next, Dispatch Dispatch)>>> _turns = new();
-    private readonly Lock _stateGate = new();
+    private readonly ConcurrentQueue<Turn> _turns = new();
+    private HashSet<ResourceCache<OutlineKey, Outline>> _outlines;
+    private Presentation _shown = Presentation.Empty;
     private Option<NodaTime.Duration> _deadline;
-    private Option<bool> _hostRunning;
     private Held _applied;
+    private bool _turning;
+    private bool _closed;
+    private bool _released;
 
     private InterfaceSession(IPaneHost host, IO<Snapshot<TState>> snapshot, StateSource<SessionLayout> layout, Interface<TState> declared,
-        TimeProvider clock, Option<(SynchronizationContext Context, JoinableTaskContext Threading)> context, Held held) {
-        (_host, _layout, _declared, _clock, _context, _applied, _epoch) = (host, layout, declared, clock, context, held, clock.GetTimestamp());
+        TimeProvider clock, Held held) {
+        (_host, _layout, _declared, _clock, _applied, _epoch) = (host, layout, declared, clock, held, clock.GetTimestamp());
         _origin = clock.GetElapsedTime(0L, _epoch).ToDuration();
         _refresh = snapshot.Bind(next => Stepped(current => {
             Snapshot<TState> shown = next with { Hovered = current.State.Hovered };
@@ -110,25 +122,22 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     public Source<SessionState> Changed => _changes.Source;
 
-    public IO<Mount> Mounted => IO.lift(() => Volatile.Read(ref _applied).Mount);
+    public IO<Presentation> Presented => IO.lift(() => Volatile.Read(ref _applied).Presented);
+
+    private bool Closed => Volatile.Read(ref _closed);
 
     private NodaTime.Duration Now => _clock.GetElapsedTime(_epoch).ToDuration();
 
     // --- [LIFECYCLE]
 
     internal static IO<InterfaceSession<TState>> Opened(IPaneHost host, Store<TState> store, StateSource<SessionLayout> layout, Interface<TState> declared, TimeProvider clock)
-        => (from context in IO.lift(static () => Optional(SynchronizationContext.Current).Map(static held => (Context: held, Thread: Thread.CurrentThread)))
-            from stage in host.Stage
-            from appearance in host.Appearance
-            from snapshot in store.Now
-            from theme in IO.lift(() => declared.Theme(Theme.Of(appearance)).Solved(appearance))
-            from kept in layout.Read
-            select new InterfaceSession<TState>(host, store.Now, layout, declared, clock,
-                context.Map(static held => (held.Context, new JoinableTaskContext(held.Thread, held.Context))), new Held(
-                    Mount.Over(stage, theme, appearance.Fonts),
-                    new SessionState(kept.Head.IfNone(() => declared.InitialLayout)),
-                    snapshot,
-                    0L)))
+        => host.Invoke((from stage in host.Stage
+                        from appearance in host.Appearance
+                        from snapshot in store.Now
+                        from theme in IO.lift(() => declared.Theme(Theme.Of(appearance)).Solved(appearance))
+                        from kept in layout.Read
+                        select new InterfaceSession<TState>(host, store.Now, layout, declared, clock, new Held(
+                            Mount.Over(stage, theme, appearance.Fonts), new SessionState(kept.Head.IfNone(() => declared.InitialLayout)), snapshot, 0L)))
             .Transferring(
                 session => from shown in session.Stepped(held => session.Reshown(held, held.State))
                            from listened in session.Subscribe(host.Listen(session.Answered), _ => host.Listen(static _ => IO.pure(value: false)))
@@ -139,7 +148,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                                    session.Reshown(held, held.State with { Layout = read.Head.IfNone(held.State.Layout) }))))
                                    .Map(static _ => Reduced.Continue(unit))).Fork(), static fork => fork.Cancel)
                            select session,
-                static session => IO.lift(session.Dispose));
+                static session => IO.lift(session.Dispose)));
 
     private IO<Unit> Subscribe<T>(IO<T> acquire, Func<T, IO<Unit>> release)
         => acquire.Transferring(held => {
@@ -148,28 +157,24 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         }, held => release(held));
 
     public void Dispose() {
-        Option<Seq<Action>> closed = _turns.Close();
-        if (closed.IsNone) return;
-        Held held;
-        lock (_stateGate) {
-            _deadline = None;
-            held = _applied;
-            _timer.Dispose();
-        }
+        if (!Interlocked.Exchange(ref _closed, value: true))
+            _ = _host.Invoke(Drained).RunSafe().Map(static _ => unit).IfFail(_ => Released());
+    }
 
-        closed.Iter(static dropped => dropped.Iter(static release => release()));
-        Seq<IO<Unit>> releasing = held.Questions.Map(static question => question.Dismissed)
+    private Unit Released() {
+        if (Interlocked.Exchange(ref _released, value: true)) return unit;
+        Held held = _applied;
+        _timer.Dispose();
+        _ = Dropped();
+        (_subscriptions.Value.Rev()
+            + held.Questions.Map(static question => question.Dismissed)
             + held.Mount.Released
-            + toSeq(held.Holding.Values).Map(static holding => holding.Released);
-        Seq<PaneChange> closes = held.Mount.Panes.Map(static PaneChange (pane) => new PaneChange.Closed(pane.Pane));
-        (_subscriptions.Value.Rev() + releasing
-            + (closes.IsEmpty ? Seq<IO<Unit>>() : Seq(_host.Apply(closes)))
-            + Seq(_host.Run(frames: false)))
+            + toSeq(held.Holding.Values).Map(static holding => holding.Released)
+            + Seq(_host.Present(Presentation.Empty)))
             .Iter(static effect => ignore(effect.RunSafe()));
-        _context.Iter(static seat => seat.Threading.Dispose());
-        DisposeUnsharedOutlines(held.Mount.Laid.Trees, []);
+        toSeq(_outlines).Iter(static cache => cache.Dispose());
         _pictures.Close(held.Pictures);
-        ignore(_changes.Complete().RunSafe());
+        return ignore(_changes.Complete().RunSafe());
     }
 
     // --- [STEPS]
@@ -180,8 +185,8 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         => Stepped(held => Unchanged(held with { SceneHover = key })).Map(static _ => unit);
 
     public IO<Option<TAnswer>> Ask<TAnswer>(Question<TAnswer> question) where TAnswer : notnull
-        => (from mount in Mounted
-            from store in use(Store.Open(StateSource.Held(question.Initial), mount.Theme.Host.Format)).Uninterrupted
+        => (from shown in Observed
+            from store in use(Store.Open(StateSource.Held(question.Initial), shown.Theme.Host.Format)).Uninterrupted
             from first in store.Now
             let answered = new TaskCompletionSource<Option<TAnswer>>(TaskCreationOptions.RunContinuationsAsynchronously)
             from dialog in use(Stepped(held => Reshown(held with {
@@ -209,8 +214,10 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
            let panes = still.Panes.Filter(pane => still.Stage.Detached(pane.Region) == window && pane.Clip.IntersectsWith(area))
            from picture in (Composition.Mounted(area.Size, panes, area.Location) with { Behind = behind })
                .Image(new SKImageInfo(0, 0), scale)
-               .Ensuring(IO.lift(() => DisposeUnsharedOutlines(still.Laid.Trees, mount.Laid.Trees)))
+               .Ensuring(IO.lift(() => DisposeUnsharedOutlines(still.Laid, mount.Laid)))
            select picture;
+
+    public IO<Option<SKSize>> Preferred(Key pane, SKSize offered) => IO.lift(() => Volatile.Read(ref _applied).Mount.Preferred(pane, offered));
 
     private IO<Unit> Relaid(Func<SessionLayout, SessionLayout> change) => _layout.Write(new Commit<SessionLayout>(nameof(SessionLayout), layout => change(layout)));
 
@@ -248,7 +255,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     private IO<bool> Answered(HostSignal signal)
         => signal switch {
-            HostSignal.Received received => Responded(held => Untaken(held, received.Event, held.Mount.Receive(received.Pane, received.Event, Now))),
+            HostSignal.Received received => Responded(held => Untaken(held, received.Event, held.Mount.Received(held.Presented, received.Event, received.Pane, Now))),
             HostSignal.Staged staged => Stepped(held =>
                 from settled in Settled(held, held.Mount.Measured(staged.Stage, held.Mount.Theme, Now))
                 let released = staged.Stage.Activity == Activity.Active ? (settled.Next, Dispatch: Dispatch.Empty)
@@ -268,7 +275,6 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                 (false, false, true) => Unsearched(held),
                 (false, false, false) => Unchanged(held),
             }).Map(static _ => false),
-            HostSignal.Animating animating => Stepped(held => Settled(held, held.Mount.Animating(animating.Pane, animating.Nodes, Now))).Map(static _ => false),
         };
 
     // --- [KEYS]
@@ -407,165 +413,89 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             });
         }));
 
-    private IO<bool> Stepped(Func<Held, Fin<(Held Next, Dispatch Dispatch)>> step, Option<Action> onDrop = default, Option<Action> onEnqueued = default)
-        => IO.liftVAsync(async env => {
-            Option<(Fin<bool> Taken, Seq<IO<Unit>> Effects)> turn = await _turns.RunAsync(step, onDrop, onEnqueued, ApplyAsync, env.Token).ConfigureAwait(false);
-            (Fin<bool> taken, Seq<IO<Unit>> effects) = turn.IfNone((false, []));
-            if (!_turns.IsDisposed && !effects.IsEmpty) {
-                Fin<Unit> completed = await effects.IterM(identity).RunSafeAsync(env).ConfigureAwait(false);
-                return taken.Bind(answer => completed.Map(_ => answer)).ThrowIfFail();
-            }
+    private IO<bool> Stepped(Func<Held, Fin<(Held Next, Dispatch Dispatch)>> step)
+        => from turn in IO.lift(() => new Turn(step))
+           from ran in _host.Invoke(IO.lift(() => Queued(turn)).Bind(_ => Drained))
+           from followed in Followed(ran)
+           select ran.Exists(result => ReferenceEquals(result.Turn, turn) && result.Taken);
 
-            return taken.ThrowIfFail();
+    private IO<Unit> Posted<T>(IO<T> step) => _host.Invoke(step).Map(static _ => unit).Catch(static _ => unitIO).As();
 
-            async ValueTask<(Fin<bool> Taken, Seq<IO<Unit>> Effects)> ApplyAsync() {
-                Fin<(bool Taken, Seq<IO<Unit>> Effects)> primary = await IO.liftVAsync(inner => ExecuteTurnAsync(step, onDrop, inner))
-                    .RunSafeAsync(env).ConfigureAwait(false);
-                Seq<IO<Unit>> pending = primary.Map(static done => done.Effects).IfFail(Seq<IO<Unit>>());
-                while (_turns.DequeueReentrant() is { IsSome: true } queued) {
-                    (Func<Held, Fin<(Held Next, Dispatch Dispatch)>> next, Option<Action> drop) = queued.ValueUnsafe();
-                    Fin<(bool Taken, Seq<IO<Unit>> Effects)> reentered = await IO.liftVAsync(inner => ExecuteTurnAsync(next, drop, inner)).RunSafeAsync(env).ConfigureAwait(false);
-                    pending += reentered.Map(static done => done.Effects).IfFail(Seq<IO<Unit>>());
-                }
-
-                return (primary.Map(static done => done.Taken), pending);
-            }
-        });
-
-    private async ValueTask<(bool Taken, Seq<IO<Unit>> Effects)> ExecuteTurnAsync(
-        Func<Held, Fin<(Held Next, Dispatch Dispatch)>> step, Option<Action> onDrop, EnvIO env) {
-        Held prior;
-        lock (_stateGate) {
-            if (_turns.IsDisposed) {
-                onDrop.Iter(static release => release());
-                return (false, []);
-            }
-
-            prior = _applied;
-        }
-
-        Fin<(Held Next, Dispatch Dispatch, LivePictures.Plan Pictures)> planned = _turns.RunReentrant(() => step(prior)
-            .Bind(next => _turns.IsDisposed ? Unchanged(prior) : Refreshed(prior, next))
-            .Bind(shown => Planned(prior, shown.Next, shown.Dispatch)));
-        (Held nextHeld, Dispatch dispatch, LivePictures.Plan picturePlan) = planned.ThrowIfFail();
-        Held committed = nextHeld with { Revision = prior.Revision + 1L };
-        Fin<Unit> applied = dispatch.Changes.IsEmpty ? unit
-            : await OnHost(IO.lift(() => _host.Apply(dispatch.Changes)).Flatten()).RunSafeAsync(env).ConfigureAwait(false);
-        if (applied is Fin<Unit>.Fail(var failure)) {
-            Option<PaneApplyRestored> receipt = failure is { Count: 1, Head: PaneApplyRestored restored } ? Some(restored) : None;
-            bool hostRestored = receipt.Exists(marker => ReferenceEquals(marker.Host, _host));
-            Error cause = receipt.Map(static marker => marker.Cause).IfNone(failure);
-            Fin<Unit> recovery = await RecoverFailedApplyAsync(
-                prior, committed, dispatch, picturePlan, restorePrior: !_turns.IsDisposed, hostRestored, env).ConfigureAwait(false);
-            throw recovery.Match(Succ: _ => cause, Fail: cleanup => cause + cleanup).ToErrorException();
-        }
-
-        bool disposedDuringApply;
-        bool updateRun;
-        bool nextFrames = committed.Schedule is FrameSchedule.Frame;
-        lock (_stateGate) {
-            disposedDuringApply = _turns.IsDisposed;
-            if (!disposedDuringApply) {
-                Volatile.Write(ref _applied, committed);
-                updateRun = _hostRunning != Some(nextFrames);
-            } else {
-                updateRun = false;
-            }
-        }
-
-        if (disposedDuringApply) {
-            Fin<Unit> recovery = await RecoverFailedApplyAsync(
-                prior, committed, dispatch, picturePlan, restorePrior: false, hostRestored: false, env).ConfigureAwait(false);
-            _ = recovery.ThrowIfFail();
-            return (false, []);
-        }
-
-        DisposeUnsharedOutlines(prior.Mount.Laid.Trees, committed.Mount.Laid.Trees);
-        Seq<IO<Unit>> pictureEffects = _pictures.Enact(picturePlan, (well, job) =>
-            IO.liftVAsync(() => well.Picture.Render(well.Pixels).RunAsync(job.Scope)).Try().Run().As()
-                .Ensuring(IO.lift(() => _pictures.MarkSettled(job.Token)))
-                .Bind(result => {
-                    ImageSource? unclaimed = result.IsSucc ? result.ThrowIfFail() : null;
-                    int queued = 0;
-                    Action release = () => Interlocked.Exchange(ref unclaimed, value: null)?.Dispose();
-                    return Posted(Stepped(held => {
-                        _ = Interlocked.Exchange(ref unclaimed, value: null);
-                        return Unchanged(held with { Pictures = _pictures.Completed(held.Pictures, well, job, result, _turns.IsDisposed) });
-                    }, Some(release), Some(() => Volatile.Write(ref queued, 1))))
-                        .Ensuring(IO.lift(() => {
-                            if (Volatile.Read(ref queued) is 0) release();
-                        }));
-                })
-                .Ensuring(IO.lift(job.Scope.Dispose)).Fork().Map(static _ => unit));
-        if (!pictureEffects.IsEmpty)
-            _ = await pictureEffects.IterM(identity).RunAsync(env).ConfigureAwait(false);
-        _ = Armed();
-        if (!dispatch.Lifted.IsEmpty) {
-            Seq<PaneChange> lifted = await dispatch.Lifted.MapM(static lift => lift).RunAsync(env).ConfigureAwait(false);
-            if (!lifted.IsEmpty)
-                _ = await OnHost(_host.Apply(lifted)).RunAsync(env).ConfigureAwait(false);
-        }
-
-        if (updateRun) {
-            _ = await OnHost(_host.Run(nextFrames)).RunAsync(env).ConfigureAwait(false);
-            lock (_stateGate) _hostRunning = Some(nextFrames);
-        }
-
-        if (prior.State != committed.State)
-            _ = await _changes.Post(committed.State).RunAsync(env).ConfigureAwait(false);
-        return (dispatch.Taken, dispatch.Effects);
+    private Unit Queued(Turn turn) {
+        _turns.Enqueue(turn);
+        return Closed ? Dropped() : unit;
     }
 
-    private IO<Unit> OnHost(IO<Unit> action) {
-        return IO.liftVAsync(env => _context.Filter(static seat => !seat.Threading.IsOnMainThread).Match(
-            Some: seat => OnContextAsync(seat.Threading.Factory, () => AppliedAsync(env), env.Token),
-            None: () => AppliedAsync(env)));
-
-        ValueTask<Unit> AppliedAsync(EnvIO env) => _turns.RunReentrant(() => action.RunAsync(env));
+    private Unit Dropped() {
+        while (_turns.TryDequeue(out Turn? turn)) turn.Dropped.Iter(static release => release());
+        return unit;
     }
 
-    private async ValueTask<Fin<Unit>> RecoverFailedApplyAsync(
-        Held prior, Held failed, Dispatch dispatch, LivePictures.Plan picturePlan, bool restorePrior, bool hostRestored, EnvIO env) {
-        Seq<PaneChange> recovery = hostRestored && restorePrior ? [] : Recovery();
-        using EnvIO cleanup = EnvIO.New(env.Resources, CancellationToken.None, env.Source, env.SyncContext);
-        return await recovery.Map(change => OnHost(IO.lift(() => _host.Apply([change])).Flatten()).Map(static _ => unit)
-                .Catch(error => Redundant(change, error) ? unitIO : IO.fail<Unit>(error)).As())
-            .RunEvery()
-            .Ensuring(IO.lift(() => picturePlan.Abandon(prior.Pictures)))
-            .Ensuring(IO.lift(() => DisposeUnsharedOutlines(failed.Mount.Laid.Trees, prior.Mount.Laid.Trees)))
-            .RunSafeAsync(cleanup).ConfigureAwait(false);
+    private IO<Seq<TurnResult>> Drained
+        => IO.lift(() => !Interlocked.Exchange(ref _turning, value: true)).Bind(owned => owned
+            ? Monad.recur(Seq<TurnResult>(), Advanced).As().Ensuring(IO.lift(Rested))
+            : IO.pure(Seq<TurnResult>())).Uninterrupted;
 
-        Seq<PaneChange> Recovery() {
-            HashSet<Key> opened = toHashSet(dispatch.Changes.Choose(static change => change is PaneChange.Opened entry ? Some(entry.Pane) : None));
-            HashSet<Key> retiring = restorePrior ? opened : opened.Union(toHashSet(prior.Mount.Panes.Map(static pane => pane.Pane)));
-            Seq<PaneChange> closed = toSeq(retiring).Map(static PaneChange (pane) => new PaneChange.Closed(pane));
-            return (closed + (restorePrior ? Restored(opened) : [])).Strict();
-        }
+    private K<IO, Next<Seq<TurnResult>, Seq<TurnResult>>> Advanced(Seq<TurnResult> ran)
+        => !Closed && _turns.TryDequeue(out Turn? turn)
+            ? Taken(turn).Map(result => Next.Loop<Seq<TurnResult>, Seq<TurnResult>>(ran.Add(result)))
+            : IO.pure(Next.Done<Seq<TurnResult>, Seq<TurnResult>>(ran));
 
-        static bool Redundant(PaneChange change, Error error)
-            => error is { Count: 1, Head: Fault<SkiaReason> fault } && change switch {
-                PaneChange.Closed => fault.HasReason(SkiaReason.Missing),
-                PaneChange.Opened => fault.HasReason(SkiaReason.Repeated),
-                PaneChange.Moved or PaneChange.Backed or PaneChange.Touchable or PaneChange.Painted or PaneChange.Placed or PaneChange.Spoken
-                    or PaneChange.Pointing or PaneChange.Entering or PaneChange.Focused or PaneChange.Lifted or PaneChange.Copied
-                    or PaneChange.Pasting or PaneChange.Browsing => false,
+    private Unit Rested() {
+        _turning = false;
+        return Closed ? Released() : unit;
+    }
+
+    private IO<TurnResult> Taken(Turn turn)
+        => (from done in IO.lift(() => Committed(turn.Step))
+            from outcome in Outward(done.Prior, done.Next, done.Dispatch, done.Pictures).RunEvery().Try().runFin.As()
+            select new TurnResult(turn, outcome) { Taken = done.Dispatch.Taken, Effects = done.Dispatch.Effects })
+            .Catch(error => IO.pure(new TurnResult(turn, error))).As();
+
+    private Fin<(Held Prior, Held Next, Dispatch Dispatch, LivePictures.Plan Pictures)> Committed(Func<Held, Fin<(Held Next, Dispatch Dispatch)>> step) {
+        Held prior = _applied;
+        return step(prior).Bind(next => Refreshed(prior, next)).Bind(shown => Planned(prior, shown.Next, shown.Dispatch)).Map(planned => {
+            Mount mount = planned.Next.Mount;
+            bool animates = planned.Next.Schedule is FrameSchedule.Frame;
+            Held next = planned.Next with {
+                Revision = prior.Revision + 1L,
+                Presented = ReferenceEquals(mount, prior.Mount) && prior.Presented.Animates == animates ? prior.Presented
+                    : mount.Presenting(prior.Mount, prior.Presented, planned.Dispatch.Damaged, animates),
             };
-
-        Seq<PaneChange> Restored(HashSet<Key> opened) {
-            HashSet<Key> reopened = opened.Union(toHashSet(dispatch.Changes.Choose(static change => change is PaneChange.Closed entry ? Some(entry.Pane) : None)));
-            Mount held = prior.Mount;
-            (Seq<PaneChange> spoken, Seq<PaneChange> shown) = Dispatch.Empty.Emitted(Mount.Over(held.Stage, held.Theme, held.Laid.Fonts), held, prior.Schedule).Changes
-                .Filter(change => change switch {
-                    PaneChange.Opened entry => reopened.Contains(entry.Pane),
-                    PaneChange.Moved or PaneChange.Backed or PaneChange.Touchable or PaneChange.Painted or PaneChange.Placed or PaneChange.Spoken => true,
-                    PaneChange.Closed or PaneChange.Pointing or PaneChange.Entering or PaneChange.Focused
-                        or PaneChange.Lifted or PaneChange.Copied or PaneChange.Pasting or PaneChange.Browsing => false,
-                }).Partition(static change => change is PaneChange.Spoken);
-            return shown + Seq<PaneChange>(new PaneChange.Entering(held.Keys.Entering))
-                + toSeq(spoken.OfType<PaneChange.Spoken>().Select(static PaneChange (change) => change with { Notices = [] }))
-                + Seq<PaneChange>(new PaneChange.Pointing(held.Pointers.Cursor), new PaneChange.Focused(held.Keys.Pane));
-        }
+            _outlines = _outlines.Union(Outlined(mount.Laid));
+            Volatile.Write(ref _applied, next);
+            return (prior, next, planned.Dispatch, planned.Pictures);
+        });
     }
+
+    private Seq<IO<Unit>> Outward(Held prior, Held next, Dispatch dispatch, LivePictures.Plan pictures)
+        => (ReferenceEquals(next.Presented, _shown) ? [] : Seq(_host.Present(next.Presented).Bind(_ => IO.lift(() => Kept(next)))))
+            + _pictures.Enact(pictures, Rendered)
+            + Seq(IO.lift(Armed))
+            + dispatch.Requests.Map(_host.Request)
+            + dispatch.Lifted.Map(lifted => lifted.Bind(_host.Request))
+            + (prior.State == next.State ? [] : Seq(_changes.Post(next.State)));
+
+    private Unit Kept(Held shown) {
+        HashSet<ResourceCache<OutlineKey, Outline>> drawn = Outlined(shown.Mount.Laid);
+        toSeq(_outlines.Except(drawn)).Iter(static cache => cache.Dispose());
+        (_outlines, _shown) = (drawn, shown.Presented);
+        return unit;
+    }
+
+    private IO<Unit> Followed(Seq<TurnResult> ran) {
+        Seq<IO<Unit>> effects = Closed ? [] : ran.Bind(static result => result.Effects).Strict();
+        return ((effects.IsEmpty ? [] : Seq(_host.Invoke(effects.IterM(identity)))) + ran.Map(static result => IO.lift(result.Outcome))).RunEvery();
+    }
+
+    private IO<Unit> Rendered(LivePictures.Well well, LivePictures.Job job)
+        => IO.liftVAsync(() => well.Picture.Render(well.Pixels).RunAsync(job.Scope)).Try().Run().As()
+            .Ensuring(IO.lift(() => _pictures.MarkSettled(job.Token)))
+            .Bind(result => IO.lift(() => Queued(new Turn(held => Unchanged(held with { Pictures = _pictures.Completed(held.Pictures, well, job, result) })) {
+                Dropped = Some<Action>(() => result.Iter(static image => image.Dispose())),
+            })))
+            .Bind(_ => Posted(Drained.Bind(Followed)))
+            .Ensuring(IO.lift(job.Scope.Dispose)).Fork().Map(static _ => unit);
 
     private Fin<(Held Next, Dispatch Dispatch)> Refreshed(Held prior, (Held Next, Dispatch Dispatch) stepped) {
         Option<Key> hover = Hovered(stepped.Next);
@@ -580,7 +510,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             || !culture.Equals(prior.Mount.Theme.Host.Format.Culture) ? Reshown(notified, next.State) : Unchanged(next))
             .Map(shown => (shown.Next, stepped.Dispatch.Combine(shown.Dispatch)))
             .MapFail(error => {
-                DisposeUnsharedOutlines(next.Mount.Laid.Trees, prior.Mount.Laid.Trees);
+                DisposeUnsharedOutlines(next.Mount.Laid, prior.Mount.Laid);
                 return error;
             });
     }
@@ -594,9 +524,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         return prepared.Map(shown => {
             Dispatch dispatch = output.Combine(shown.Dispatch);
             LivePictures.Plan plan = _pictures.Planned(prior.Pictures, held.Pictures, resolved, shown.Next,
-                held.Snapshot.Held.IsSome, held.Snapshot.Held == prior.Snapshot.Held, held.Snapshot.Held,
-                () => _context.Match(Some: static seat => EnvIO.New(token: CancellationToken.None, syncContext: seat.Context),
-                    None: static () => EnvIO.New(token: CancellationToken.None)));
+                held.Snapshot.Held.IsSome, held.Snapshot.Held == prior.Snapshot.Held, held.Snapshot.Held);
             return (held with {
                 Mount = shown.Next,
                 Pictures = plan.Next,
@@ -604,51 +532,24 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             }, dispatch, plan);
         })
             .MapFail(error => {
-                DisposeUnsharedOutlines(mount.Laid.Trees, prior.Mount.Laid.Trees);
+                DisposeUnsharedOutlines(mount.Laid, prior.Mount.Laid);
                 toSeq((held.Pictures.Leases + resolved.Leases).Except(prior.Pictures.Leases)).Iter(static lease => lease.Dispose());
                 return error;
             });
     }
 
-    private static void DisposeUnsharedOutlines(HashMap<Key, PaneTree> source, HashMap<Key, PaneTree> keeping) {
-        if (source.IsEmpty) return;
-        HashSet<ResourceCache<OutlineKey, Outline>> retained = toHashSet(keeping.Values.ToSeq().Map(static tree => tree.Outlines));
-        source.Values.ToSeq().Map(static tree => tree.Outlines).Filter(cache => !retained.Contains(cache)).Distinct().Iter(static cache => cache.Dispose());
-    }
+    private static HashSet<ResourceCache<OutlineKey, Outline>> Outlined(StageLayout laid) => toHashSet(laid.Trees.Values.ToSeq().Map(static tree => tree.Outlines));
 
-    private IO<Unit> Posted(IO<bool> step)
-        => IO.liftVAsync(env => _context.Filter(static seat => !seat.Threading.IsOnMainThread).Match(
-            Some: seat => OnContextAsync(seat.Threading.Factory, async () => {
-                using EnvIO environment = EnvIO.New(env.Resources, env.Token, env.Source, seat.Context);
-                return await step.RunSafeAsync(environment).ConfigureAwait(false);
-            }, env.Token),
-            None: () => step.RunSafeAsync(env))).Map(unit);
-
-    private static async ValueTask<TResult> OnContextAsync<TResult>(JoinableTaskFactory threading, Func<ValueTask<TResult>> run, CancellationToken token) {
-        await threading.SwitchToMainThreadAsync(token);
-        return await run().ConfigureAwait(false);
-    }
+    private static void DisposeUnsharedOutlines(StageLayout source, StageLayout keeping)
+        => toSeq(Outlined(source).Except(Outlined(keeping))).Iter(static cache => cache.Dispose());
 
     private Unit Armed() {
-        lock (_stateGate) {
-            if (_turns.IsDisposed) return unit;
-            Option<NodaTime.Duration> next = _applied.Schedule is FrameSchedule.At at ? Some(at.Due) : None;
-            if (next != _deadline) {
-                TimeSpan due = next.Map(at => TimeSpan.FromMilliseconds(double.Ceiling(double.Max(0d, (at - Now).TotalMilliseconds))))
-                    .IfNone(Timeout.InfiniteTimeSpan);
-                if (_timer.Change(due, Timeout.InfiniteTimeSpan)) _deadline = next;
-            }
-        }
-
+        Option<NodaTime.Duration> next = _applied.Schedule is FrameSchedule.At at ? Some(at.Due) : None;
+        TimeSpan due = next.Map(at => TimeSpan.FromMilliseconds(double.Ceiling(double.Max(0d, (at - Now).TotalMilliseconds)))).IfNone(Timeout.InfiniteTimeSpan);
+        _deadline = next == _deadline || _timer.Change(due, Timeout.InfiniteTimeSpan) ? next : _deadline;
         return unit;
     }
 
-    private void Elapsed() {
-        lock (_stateGate) {
-            if (_turns.IsDisposed) return;
-            _deadline = None;
-        }
-
-        ignore(Posted(Stepped(held => Settled(held, held.Mount.Advance(Now)))).RunSafe());
-    }
+    private void Elapsed()
+        => ignore(Posted(IO.lift(() => { _deadline = None; }).Bind(_ => Stepped(held => Settled(held, held.Mount.Advance(Now))))).RunSafe());
 }

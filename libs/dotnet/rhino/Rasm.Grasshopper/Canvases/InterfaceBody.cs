@@ -18,10 +18,6 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
-using Rasm.Eto.Input;
-using Rasm.Eto.Panes;
-using Rasm.Eto.Rendering;
-using Rasm.Eto.Styling;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
@@ -30,12 +26,13 @@ using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Skia.Eto;
+using Rasm.Skia.Eto.Input;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
-using Rasm.Skia.Rendering;
 using Rasm.Typography;
 using SkiaSharp;
 
@@ -55,65 +52,38 @@ public sealed record Solved<TInput, TOutput>(TInput Input, Option<TOutput> Outpu
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class InterfaceBody {
-    private sealed class BodyPaneHost<TState>(TimeProvider clock, IDocumentObject owner, Func<Fin<StateSource<TState>>> source, Interface<TState> declaration)
-        : Responses, IPaneHost, IResponsive where TState : notnull {
+    private sealed class HostedInterface<TState>(TimeProvider clock, IDocumentObject owner, Func<Fin<StateSource<TState>>> source, Interface<TState> declaration)
+        : Responses, IResponsive, IDisposable where TState : notnull {
+        private sealed record Opened(EnvIO Scope, CanvasHost Host, InterfaceSession<TState> Session, RasterSurface Raster);
+
         private readonly FontCollection _fonts = CanvasAppearance.Typography();
-        private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
-        private Stage _stage = new(SKRect.Create(StandardLayout.LargeObjectWidth, StandardLayout.LargeObjectHeight), 1f);
         private RectangleF _box;
-        private HostLedger _ledger = HostLedger.Empty;
-        private HostLedger _drawn = HostLedger.Empty;
-        private HashMap<Key, int> _order;
-        private Option<(PaneTicket Ticket, PointerButton Button)> _pressed;
-        private Option<PaneTicket> _hovered;
-        private Option<(PaneTicket Source, Skia.Parts.Transfer Value, Option<PaneTicket> Target)> _drag;
+        private Option<PointerButton> _pressed;
         private Canvas? _canvas;
+        private Context? _drawing;
         private ObjectSolutionState? _openedAt;
-        private (EnvIO Scope, InterfaceSession<TState> Session, RasterSurface Raster)? _opened;
+        private Opened? _opened;
         private Option<Error> _error;
         private bool _disposed;
         private bool _dirty = true;
-        private bool _frames;
 
         public Responses Responder => this;
 
+        private Presentation Shown => _opened?.Host.Shown ?? Presentation.Empty;
+
         // --- [LIFECYCLE]
-
-        private IO<Canvas> Canvas => IO.lift(() => Conversions.Required(_canvas, subject: nameof(Editor.Canvas)));
-
-        public IO<Stage> Stage => IO.lift(() => _stage);
-
-        public IO<HostAppearance> Appearance => Canvas.Bind(canvas => Styled(canvas, ShadeState.Of(owner, canvas)));
 
         private IO<HostAppearance> Styled(Canvas canvas, ShadeState state)
             => EtoAppearance.Read(canvas, _fonts).Map(platform => CanvasAppearance.Of(platform, canvas.Skin, state));
 
-        public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer) => IO.lift(() => { _answer = answer; });
-
-        private IO<Unit> Watch(Canvas canvas) {
-            IO<Unit> Appeared(HostAppearance style) => _answer(new HostSignal.Appeared(style)).Map(unit);
-            return from watched in Scopes.Acquired(EtoAppearance.Watch(canvas, Appearance.Bind(Appeared)))
-                   from themed in CanvasAppearance.Watch(canvas, owner).Within(shade => Styled(canvas, shade).Bind(Appeared))
-                   from focus in HostEvent.Of<EventHandler, Unit>(handler => LostFocus += handler, handler => LostFocus -= handler,
-                       static deliver => (_, _) => deliver(unit)).Within(_ => IO.lift(Cleared))
-                   from swapped in CanvasEvents.DocumentChanged(canvas).Within(_ => IO.lift(() =>
-                       ReferenceEquals(canvas, _canvas) && canvas.Document != owner.Document ? Close() : unit), Delivery.Posted)
-                   select unit;
-        }
-
-        public IO<Unit> Apply(Seq<PaneChange> changes)
-            => IO.lift(() => _ledger.Apply(changes, static _ => true)).Bind(step => {
-                _ledger = step.Next;
-                _pressed = _pressed.Filter(held => _ledger.Owns(held.Ticket));
-                _hovered = _hovered.Filter(_ledger.Owns);
-                _drag = _drag.Filter(held => _ledger.Owns(held.Source));
-                _dirty |= step.Redraw;
-                _drawn = _dirty ? _drawn : _ledger;
-                step.Actions.Iter(action => Platform(action));
-                return when(_dirty, Redrawn).As();
-            });
-
-        public IO<Unit> Run(bool frames) => IO.lift(() => { _frames = frames; }) >> when(frames, Redrawn).As();
+        private IO<Unit> Watch(Canvas canvas, CanvasHost host)
+            => from watched in Scopes.Acquired(EtoAppearance.Watch(canvas, IO.lift(() => ShadeState.Of(owner, canvas)).Bind(state => Styled(canvas, state)).Bind(host.Restyle)))
+               from themed in CanvasAppearance.Watch(canvas, owner).Within(shade => Styled(canvas, shade).Bind(host.Restyle))
+               from focus in HostEvent.Of<EventHandler, Unit>(handler => LostFocus += handler, handler => LostFocus -= handler,
+                   static deliver => (_, _) => deliver(unit)).Within(_ => IO.lift(Cleared))
+               from swapped in CanvasEvents.DocumentChanged(canvas).Within(_ => IO.lift(() =>
+                   ReferenceEquals(canvas, _canvas) && canvas.Document != owner.Document ? Close() : unit), Delivery.Posted)
+               select unit;
 
         public void Dispose() {
             try {
@@ -126,48 +96,46 @@ public static class InterfaceBody {
 
         private Unit Close() {
             EnvIO? scope = _opened?.Scope;
-            _opened = null;
             try {
                 Cleared();
             } finally {
+                _opened = null;
                 try {
                     scope?.Dispose();
                 } finally {
-                    (_ledger, _pressed, _hovered, _drag, _canvas, _openedAt, _error) = (_ledger.Cleared(), None, None, None, null, null, None);
-                    (_frames, _dirty, _drawn, _order) = (false, true, HostLedger.Empty, default);
-                    _answer = static _ => IO.pure(value: false);
+                    (_pressed, _canvas, _openedAt, _error, _dirty) = (None, null, null, None, true);
                 }
             }
 
             return unit;
         }
 
-        private IO<Unit> Redrawn => IO.lift(() => _canvas?.ScheduleRedraw());
-
         private bool Attached => !_disposed && _canvas?.Document is { } document && ReferenceEquals(owner.Document, document);
 
         private Unit Open(Canvas canvas, Stage stage) {
             _ = Close();
-            (_stage, _canvas, _openedAt) = (stage, canvas, owner.State);
+            (_canvas, _openedAt) = (canvas, owner.State);
             _ = Session.Run(Scopes.Transfer(
                 static () => EnvIO.New(token: CancellationToken.None),
                 scope => (
                     from state in IO.lift(source)
-                    from appearance in Appearance
+                    from appearance in Styled(canvas, ShadeState.Of(owner, canvas))
                     from store in Scopes.Acquired(Editing.Store.Open(state, appearance.Format))
+                    from host in Scopes.Acquired(IO.lift(() => new CanvasHost(appearance, clock) { Invalidated = Redraw, Requested = Requested }))
+                    from sized in host.Resize(stage)
                     let start = declaration.Start.IfNone(() => new Key.Named(owner.Nomen.Name))
-                    from session in Scopes.Acquired(declaration.Open(this, store, StateSource.Held(new SessionLayout(start)), clock))
+                    from session in Scopes.Acquired(declaration.Open(host, store, StateSource.Held(new SessionLayout(start)), clock))
                     from raster in Scopes.Acquired(IO.lift(static () => new RasterSurface()))
-                    from watched in Watch(canvas)
-                    select (Scope: scope, Session: session, Raster: raster)).Scoped(Some(scope))))
-                .Match(Succ: mounted => ignore(_opened = mounted), Fail: error => ignore(_error = Some(error)));
+                    from watched in Watch(canvas, host)
+                    select new Opened(scope, host, session, raster)).Scoped(Some(scope))))
+                .Match(Succ: opened => ignore(_opened = opened), Fail: error => ignore(_error = Some(error)));
             return unit;
         }
 
         private void Cleared() {
-            _ = (_ledger.KeyboardOwner || _pressed.Map(static held => held.Ticket.Pane)).Iter(pane => Sent(pane, new InputEvent.Unfocused()));
+            _ = _pressed.Iter(button => Sent(new InputEvent.Pointer(EditPhase.Cancel, SKPoint.Empty, button, 0)));
+            _ = Shown.KeyboardOwner.Iter(_ => Sent(new InputEvent.Unfocused()));
             _pressed = None;
-            _ = Dropped(EditPhase.Cancel, PointF.Empty, default);
             MouseLeave();
         }
 
@@ -184,51 +152,40 @@ public static class InterfaceBody {
                 _ => unit,
             };
             _ = (Attached ? _opened : null) switch {
-                { } live when exported => Session.Run(Exported(live.Session, context.Graphics, box, stage))
+                { } live when exported => Session.Run(Exported(live.Session, context.Graphics, box, stage.Scale))
                     .IfFail(error => DrawError(context.Graphics, skin, shade, box, error)),
-                { } live when stage == _stage && !_frames && !_dirty => live.Raster.Drawn(context.Graphics, box)
-                    .IfFail(error => Failed(context.Graphics, skin, shade, box, error)),
-                { } live => Session.Run(Painted(live.Session, live.Raster, context.Graphics, box, stage))
-                    .IfFail(error => Failed(context.Graphics, skin, shade, box, error)),
+                { } live => Painted(live, context, box, stage).IfFail(error => {
+                    (_error, _dirty) = (Some(error), true);
+                    return DrawError(context.Graphics, skin, shade, box, error);
+                }),
                 null => _error.Iter(error => DrawError(context.Graphics, skin, shade, box, error)),
             };
-            _ = Conversions.Present(_frames && !exported && Attached, context).Iter(static drawing => drawing.Invalidate());
         }
 
-        private IO<Unit> Painted(InterfaceSession<TState> session, RasterSurface raster, Graphics graphics, RectangleF box, Stage stage)
-            => from resized in stage == _stage ? unitIO : IO.lift(() => {
-                _stage = stage;
-                _dirty = true;
-            }) >> _answer(new HostSignal.Staged(stage)).Map(unit)
-               from ticked in _frames ? _answer(new HostSignal.Ticked(NodaTime.Duration.FromTimeSpan(clock.GetElapsedTime(0L)))).Map(unit) : unitIO
-               from drawn in _dirty ? Captured(session, raster, graphics, box, stage) : IO.lift(() => raster.Drawn(graphics, box))
-               select drawn;
+        private Fin<Unit> Painted(Opened live, Context context, RectangleF box, Stage stage) {
+            _drawing = context;
+            try {
+                return Session.Run(live.Host.Resize(stage)).Bind(_ => _dirty ? Repainted() : live.Raster.Drawn(context.Graphics, box));
+            } finally {
+                _drawing = null;
+            }
 
-        private static IO<Unit> Exported(InterfaceSession<TState> session, Graphics graphics, RectangleF box, Stage stage)
-            => (from panes in session.Mounted.Map(Paintable)
-                from raster in use(static () => new RasterSurface())
-                from drawn in Rasterized(raster, graphics, box, stage, panes)
+            Fin<Unit> Repainted() {
+                _dirty = false;
+                return live.Raster.Drawn(context.Graphics, box, stage.Scale, canvas => live.Host.Draw(canvas).Run()).Map(_ => ignore(_error = None));
+            }
+        }
+
+        private static IO<Unit> Exported(InterfaceSession<TState> session, Graphics graphics, RectangleF box, float scale)
+            => (from raster in use(static () => new RasterSurface())
+                from picture in use(session.Picture(None, scale))
+                from drawn in IO.lift(() => raster.Drawn(graphics, picture, box))
                 select drawn).Bracket();
 
-        private IO<Unit> Captured(InterfaceSession<TState> session, RasterSurface raster, Graphics graphics, RectangleF box, Stage stage)
-            => from started in IO.lift(() => { _dirty = false; })
-               from panes in session.Mounted.Map(Paintable)
-               let snapshot = _ledger
-               let order = toHashMap(panes.Map(static (pane, index) => (pane.Pane, index)))
-               from drawn in Rasterized(raster, graphics, box, stage, panes)
-               from updated in IO.lift(() => { (_drawn, _order, _error) = (snapshot, order, None); })
-               select unit;
-
-        private static Seq<MountedPane> Paintable(Mount mount)
-            => mount.Panes.Filter(pane => mount.Stage.Detached(pane.Region).IsNone).Strict();
-
-        private static IO<Unit> Rasterized(RasterSurface raster, Graphics graphics, RectangleF box, Stage stage, Seq<MountedPane> panes)
-            => Scopes.Acquired(Composition.Mounted(stage.Bounds.Size, panes).Image(new SKImageInfo(0, 0), stage.Scale))
-                .Bind(pixels => IO.lift(() => raster.Drawn(graphics, pixels, box))).Bracket();
-
-        private Unit Failed(Graphics graphics, Skin skin, Shade shade, RectangleF box, Error error) {
-            (_drawn, _order, _error, _dirty) = (HostLedger.Empty, default, Some(error), true);
-            return DrawError(graphics, skin, shade, box, error);
+        private void Redraw() {
+            _dirty = true;
+            if (_drawing is { } context) context.Invalidate();
+            else _canvas?.ScheduleRedraw();
         }
 
         private static Unit DrawError(Graphics graphics, Skin skin, Shade shade, RectangleF box, Error error) {
@@ -238,125 +195,90 @@ public static class InterfaceBody {
             return unit;
         }
 
+        // --- [REQUESTS]
+
+        private IO<Unit> Requested(HostRequest request)
+            => IO.lift(() => request switch {
+                HostRequest.Copy copy => EtoTransfer.Copy(copy.Transfer),
+                HostRequest.Paste paste => Asked(_ => EtoTransfer.Read(Clipboard.Instance).Map<InputEvent>(transfer => new InputEvent.Pasted(transfer, paste.Request))),
+                HostRequest.Browse browse => Asked(canvas => Some<InputEvent>(new InputEvent.Picked(browse.Field, canvas.Browse(browse.Rules, browse.Current)))),
+                HostRequest.Drag or HostRequest.Announce or HostRequest.Haptic => unit,
+            });
+
+        private Unit Asked(Func<Canvas, Option<InputEvent>> read) {
+            (Canvas? canvas, Opened? opened) = (_canvas, _opened);
+            Application.Instance.AsyncInvoke(() => Optional(canvas).Filter(_ => Current()).Bind(read).Filter(_ => Current()).Iter(input => Sent(input)));
+            return unit;
+
+            bool Current() => Attached && ReferenceEquals(_canvas, canvas) && ReferenceEquals(_opened, opened);
+        }
+
         // --- [INPUT]
 
-        public Cursor? CursorAt(PointF local)
-            => Aimed(new PointF(_box.Left + local.X, _box.Top + local.Y), Touches.None).Map(_ => RasterPaneHost.Pointer(_ledger.Cursor)).ValueUnsafe();
+        public Cursor? CursorAt(PointF local) => Shown.Hit(new SKPoint(local.X, local.Y), Touches.None).Map(_ => Shown.Cursor.Cursor).ValueUnsafe();
 
         public bool ShowTooltipAt(PointF _) => _error.Exists(error => {
             Frame.Show(owner.Icon, owner.Nomen.Name, error.Message, errors: true);
             return true;
         });
 
-        private Unit Platform((PaneChange Change, Option<PaneTicket> Ticket) action)
-            => action.Change switch {
-                PaneChange.Copied copied => EtoTransfer.Copy(copied.Transfer),
-                PaneChange.Lifted lifted => action.Ticket.Iter(ticket => _drag = Some((ticket, lifted.Transfer, Option<PaneTicket>.None))),
-                PaneChange.Pasting pasting => action.Ticket.Iter(ticket => Request(ticket,
-                    _ => EtoTransfer.Read(Clipboard.Instance).Map<InputEvent>(transfer => new InputEvent.Pasted(transfer, pasting.Request)))),
-                PaneChange.Browsing browsing => action.Ticket.Iter(ticket => Request(ticket,
-                    canvas => new InputEvent.Picked(browsing.Field, RasterPaneHost.Browse(canvas, browsing.Rules, browsing.Current)))),
-                PaneChange.Opened or PaneChange.Moved or PaneChange.Backed or PaneChange.Touchable or PaneChange.Painted or PaneChange.Placed or PaneChange.Spoken
-                    or PaneChange.Pointing or PaneChange.Entering or PaneChange.Focused or PaneChange.Closed => unit,
+        private SKPoint Local(PointF point) => new(point.X - _box.Left, point.Y - _box.Top);
+
+        private bool Sent(InputEvent input) => Attached && _opened is { } live && Session.Run(live.Host.Send(input)).IfFail(alternative: false);
+
+        private Response Keyboard(InputEvent input)
+            => (Shown.KeyboardOwner.IsSome || _opened is { Host.Dragging: true }) && Sent(input) ? Response.Handled : Response.Ignored;
+
+        private Response Pressed(ResponseMouseArgs args, int clicks) {
+            if (_pressed.IsSome) return Response.Handled;
+            _pressed = args.Buttons.Button.Filter(button => Sent(Pointer(EditPhase.Begin, args, button, clicks)));
+            return _pressed.IsSome ? Response.Capture : Response.Ignored;
+        }
+
+        private Response Moved(EditPhase phase, ResponseMouseArgs args) {
+            Option<PointerButton> held = _pressed;
+            _ = held.Iter(button => Sent(Pointer(phase, args, button, 0)));
+            _pressed = phase == EditPhase.Commit ? None : held;
+            return held.IsNone ? Response.Ignored : phase == EditPhase.Commit && Shown.KeyboardOwner.IsNone ? Response.Release : Response.Handled;
+        }
+
+        private InputEvent.Pointer Pointer(EditPhase phase, ResponseMouseArgs args, PointerButton button, int clicks)
+            => new(phase, Local(args.ContentLocation), button, clicks) {
+                Stylus = new Stylus(Fraction.Clamped(args.Pressure), Vector2.Zero, Eraser: false),
+                Modifiers = args.Modifiers.KeyModifiers,
             };
 
-        private Unit Request(PaneTicket ticket, Func<Canvas, Option<InputEvent>> read)
-            => (from canvas in Optional(_canvas)
-                from document in Optional(canvas.Document)
-                select (Canvas: canvas, Document: document))
-                .Iter(mount => Application.Instance.AsyncInvoke(() => {
-                    bool Current() => Attached && ReferenceEquals(_canvas, mount.Canvas) && ReferenceEquals(owner.Document, mount.Document)
-                        && _ledger.Owns(ticket);
-                    _ = Some(mount.Canvas).Filter(_ => Current()).Bind(read).Filter(_ => Current())
-                        .Iter(input => Sent(ticket.Pane, input));
-                }));
+        public override Response MouseDown(ResponseMouseArgs e) => Pressed(e, 1);
 
-        private Option<(PaneTicket Ticket, SKPoint At)> Aimed(PointF point, Touches takes, bool captured = false) {
-            SKPoint at = new(point.X - _box.Left, point.Y - _box.Top);
-            return !Attached ? None : captured ? _pressed.Bind(held => _drawn.Find(held.Ticket)).Map(seat => (seat.Ticket, seat.ToLocal(at)))
-                : _drawn.Hit(at, takes, seat => _ledger.Owns(seat.Ticket) && _order.ContainsKey(seat.Ticket.Pane) && seat.Frame.Contains(at),
-                    seat => _order[seat.Ticket.Pane]).Map(static hit => (hit.Pane.Ticket, hit.Local));
-        }
+        public override Response MouseDrag(ResponseMouseArgs e) => Moved(EditPhase.Step, e);
 
-        private bool Sent(Key pane, InputEvent input) => Attached && Session.Run(_answer(new HostSignal.Received(pane, input))).IfFail(alternative: false);
+        public override Response MouseUp(ResponseMouseArgs e) => Moved(EditPhase.Commit, e);
 
-        private Response Keyboard(InputEvent input) => _ledger.KeyboardOwner.Exists(pane => Sent(pane, input)) ? Response.Handled : Response.Ignored;
+        public override Response MouseDoubleClick(ResponseMouseArgs e) => Pressed(e, 2);
 
-        private Response Pointed(EditPhase phase, ResponseMouseArgs args, int clicks)
-            => phase == EditPhase.Begin && _pressed.IsSome ? Response.Handled
-                : _drag.IsSome ? Dropped(phase, args.ContentLocation, RasterPaneHost.Modifiers(args.Modifiers))
-                : Routed(phase, args, clicks, _pressed);
+        public override void MouseOver(ResponseMouseArgs e) => _ = Sent(new InputEvent.Hover(Local(e.ContentLocation)) { Modifiers = e.Modifiers.KeyModifiers });
 
-        private Response Dropped(EditPhase phase, PointF at, KeyModifiers modifiers) {
-            _ = _drag.Iter(held => {
-                Option<(PaneTicket Ticket, SKPoint At)> aim = phase == EditPhase.Cancel ? None : Aimed(at, Touches.Press);
-                _ = held.Target.Filter(_ledger.Owns).Filter(previous => aim.ForAll(next => previous != next.Ticket))
-                    .Iter(previous => Sent(previous.Pane, new InputEvent.Drop(EditPhase.Cancel, SKPoint.Empty, held.Value)));
-                _drag = phase == EditPhase.Step && _ledger.Owns(held.Source) ? Some((held.Source, held.Value, aim.Map(static row => row.Ticket))) : None;
-                _ = aim.Filter(row => _ledger.Owns(held.Source) && _ledger.Owns(row.Ticket))
-                    .Iter(row => Sent(row.Ticket.Pane, new InputEvent.Drop(phase, row.At, held.Value) { Modifiers = modifiers }));
-            });
-            _pressed = phase == EditPhase.Step ? _pressed : None;
-            return _pressed.IsNone && _ledger.KeyboardOwner.IsNone ? Response.Release : Response.Handled;
-        }
-
-        private Response Routed(EditPhase phase, ResponseMouseArgs args, int clicks, Option<(PaneTicket Ticket, PointerButton Button)> pressed) {
-            Option<(PaneTicket Ticket, PointerButton Button)> taken =
-                from button in phase == EditPhase.Begin ? RasterPaneHost.Button(args.Buttons) : pressed.Map(static held => held.Button)
-                from aim in Aimed(args.ContentLocation, button.Takes, captured: phase != EditPhase.Begin)
-                where Sent(aim.Ticket.Pane, new InputEvent.Pointer(phase, aim.At, button, clicks) {
-                    Stylus = new Stylus(Fraction.Clamped(args.Pressure), Vector2.Zero, Eraser: false),
-                    Modifiers = RasterPaneHost.Modifiers(args.Modifiers),
-                })
-                select (aim.Ticket, button);
-            _pressed = phase == EditPhase.Begin ? taken.Filter(row => _ledger.Owns(row.Ticket)) : phase == EditPhase.Commit ? None : _pressed;
-            return (phase, pressed.IsSome, taken.IsSome) switch {
-                (var act, _, true) when act == EditPhase.Begin => _pressed.IsSome ? Response.Capture : Response.Handled,
-                (var act, true, _) when act == EditPhase.Commit && _ledger.KeyboardOwner.IsNone => Response.Release,
-                (_, true, _) => Response.Handled,
-                _ => Response.Ignored,
-            };
-        }
-
-        public override Response MouseDown(ResponseMouseArgs e) => Pointed(EditPhase.Begin, e, 1);
-
-        public override Response MouseDrag(ResponseMouseArgs e) => Pointed(EditPhase.Step, e, 0);
-
-        public override Response MouseUp(ResponseMouseArgs e) => Pointed(EditPhase.Commit, e, 0);
-
-        public override Response MouseDoubleClick(ResponseMouseArgs e) => Pointed(EditPhase.Begin, e, 2);
-
-        public override void MouseOver(ResponseMouseArgs e) => Hover(Aimed(e.ContentLocation, Touches.None), RasterPaneHost.Modifiers(e.Modifiers));
-
-        public override void MouseLeave() => Hover(None, default);
-
-        private void Hover(Option<(PaneTicket Ticket, SKPoint At)> aim, KeyModifiers modifiers) {
-            _ = _hovered.Filter(previous => aim.ForAll(next => next.Ticket != previous)).Iter(previous => Sent(previous.Pane, new InputEvent.Hover(None)));
-            _hovered = aim.Map(static held => held.Ticket).Filter(_ledger.Owns);
-            _ = aim.Filter(held => _ledger.Owns(held.Ticket)).Iter(held => Sent(held.Ticket.Pane, new InputEvent.Hover(held.At) { Modifiers = modifiers }));
-        }
+        public override void MouseLeave() => _ = Sent(new InputEvent.Hover(None));
 
         public override Response MouseWheel(ResponseMouseArgs e)
-            => Aimed(e.ContentLocation, Touches.Scroll).Exists(aim => Sent(aim.Ticket.Pane, new InputEvent.Scroll(EditPhase.Step, aim.At, new Vector2(-e.Delta.Width, -e.Delta.Height)) {
-                Modifiers = RasterPaneHost.Modifiers(e.Modifiers),
+            => Sent(new InputEvent.Scroll(EditPhase.Step, Local(e.ContentLocation), new Vector2(-e.Delta.Width, -e.Delta.Height)) {
+                Modifiers = e.Modifiers.KeyModifiers,
                 IsDirectionInvertedFromDevice = e.UnderlyingEtoEventArgs.IsDirectionInverted,
-            })) ? Response.Handled : Response.Ignored;
+            }) ? Response.Handled : Response.Ignored;
 
         public override Response Rotation(ResponseRotationArgs e)
-            => Aimed(e.ContentLocation, Touches.Magnify).Exists(aim => Sent(aim.Ticket.Pane, new InputEvent.Rotate(
-                e.IsNewGesture ? EditPhase.Begin : EditPhase.Step, aim.At, float.DegreesToRadians(e.Rotation)))) ? Response.Handled : Response.Ignored;
+            => Sent(new InputEvent.Rotate(e.IsNewGesture ? EditPhase.Begin : EditPhase.Step, Local(e.ContentLocation), float.DegreesToRadians(e.Rotation)))
+                ? Response.Handled : Response.Ignored;
 
         public override Response TextInput(TextInputEventArgs e)
             => Keyboard(new InputEvent.Inserted(e.Text) {
-                Field = _ledger.Entering.Map(static session => session.Field),
-                Revision = _ledger.Entering.Map(static session => session.Revision),
+                Field = Shown.Entering.Map(static session => session.Field),
+                Revision = Shown.Entering.Map(static session => session.Revision),
             });
 
-        public override Response KeyDown(KeyEventArgs e)
-            => e.Key is Keys.Escape && _drag.IsSome ? Dropped(EditPhase.Cancel, PointF.Empty, RasterPaneHost.Modifiers(e.Modifiers))
-                : RasterPaneHost.Keyed(e).Map(held => Keyboard(new InputEvent.Pressed(held.Key) { Modifiers = held.Modifiers })).IfNone(Response.Ignored);
+        public override Response KeyDown(KeyEventArgs e) => e.Stroke.Map(held => Keyboard(new InputEvent.Pressed(held.Key) { Modifiers = held.Modifiers })).IfNone(Response.Ignored);
 
-        public override Response KeyUp(KeyEventArgs e) => RasterPaneHost.Keyed(e).Map(held => Keyboard(new InputEvent.Released(held.Key) { Modifiers = held.Modifiers })).IfNone(Response.Ignored);
+        public override Response KeyUp(KeyEventArgs e) => e.Stroke.Map(held => Keyboard(new InputEvent.Released(held.Key) { Modifiers = held.Modifiers })).IfNone(Response.Ignored);
     }
 
     private sealed record Field(Grasshopper2.Components.Side Side, StateShape Shape, Seq<StateMember> Members, Option<Port> Port, Seq<Field> Children) {
@@ -489,7 +411,7 @@ public static class InterfaceBody {
 
     private static BodyFace Faced<TState>(TimeProvider clock, IDocumentObject owner, Func<Fin<StateSource<TState>>> source, Interface<TState> declaration) where TState : notnull
         => Session.Run(Scopes.Transfer(
-            () => new BodyPaneHost<TState>(clock, owner, source, declaration),
+            () => new HostedInterface<TState>(clock, owner, source, declaration),
             static host => IO.pure(new BodyFace(
                 static () => (new SizeF(StandardLayout.LargeObjectWidth, StandardLayout.LargeObjectHeight), new SizeF(float.MaxValue, float.MaxValue)),
                 (_, context, skin, shade, box) => host.Draw(context, skin, shade, box)) {

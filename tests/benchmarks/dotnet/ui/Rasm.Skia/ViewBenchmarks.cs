@@ -4,7 +4,6 @@ using Rasm.Benchmarking;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Skia.Benchmarks.Mounting;
-using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Panels;
@@ -36,7 +35,7 @@ public class ViewBenchmarks : IDisposable {
             _start = start;
             _contents = Inspector(Rows, revision: 1u);
             (Mount next, Dispatch output) = Drawn().ThrowIfFail();
-            Seq<SKRect> damage = toSeq(output.Changes.OfType<PaneChange.Painted>()).Bind(static paint => paint.Damage).Strict();
+            Seq<SKRect> damage = toSeq(output.Damaged.Values).Bind(static damage => damage.Areas).Strict();
             bool confined = damage.Head.Map(first => damage.Tail.Fold(first, SKRect.Union))
                 .Exists(static union => !union.IsEmpty && union.Height < MountedPanel.Viewport.Height / 4f);
             DigestValidator.Require(nameof(Drawn), confined

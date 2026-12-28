@@ -1,6 +1,5 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
-using Rasm.Skia.Hosting;
 using Rasm.Skia.Mounting;
 using SkiaSharp;
 
@@ -28,13 +27,12 @@ public class MountBenchmarks : IDisposable {
             _start = start;
             _contents = MountedPanel.Queue([.. MountedPanel.RenderQueue(1, TextScript.MixedBidi, revision: 1u), .. rows.Skip(1)]);
             (Mount next, Dispatch output) = Show().ThrowIfFail();
-            Seq<SKRect> damage = toSeq(output.Changes.OfType<PaneChange.Painted>()).Bind(static paint => paint.Damage).Strict();
+            Seq<SKRect> damage = toSeq(output.Damaged.Values).Bind(static damage => damage.Areas).Strict();
             Option<SKRect> affected = damage.Head.Map(first => damage.Tail.Fold(first, SKRect.Union));
-            bool painted = output.Changes.OfType<PaneChange.Painted>().Any();
             bool intact = affected.Exists(static union => !union.IsEmpty && union.Height < MountedPanel.Viewport.Height / 4f)
                 && MountedPanel.Row(next, 0u).Spoken.Label != MountedPanel.Row(start, 0u).Spoken.Label
                 && MountedPanel.Row(next, (uint)(Rows - 1)).Spoken.Label == MountedPanel.Row(start, (uint)(Rows - 1)).Spoken.Label;
-            DigestValidator.Require(nameof(Show), next.Panes.Count is 1 && painted && intact);
+            DigestValidator.Require(nameof(Show), next.Panes.Count is 1 && intact);
             _expected = MountedPanel.LayoutDigest((next, output));
         } catch {
             Dispose();

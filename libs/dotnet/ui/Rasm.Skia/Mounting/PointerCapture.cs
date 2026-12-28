@@ -132,7 +132,7 @@ internal closed record PointerCapture {
         Mount focused = mount with { Keys = mount.Keys.Refocused(Routing.Element(map, owner.Path, over)) };
         return owner.Part switch {
             Parts.Part.Browse browse => owner.Path.Head.Map(pane =>
-                focused.Requested(new PaneChange.Browsing(pane, new Key.Path(owner.Path), browse.Rules, browse.Current, owner.Bounds)).Handled),
+                focused.Requested(new HostRequest.Browse(pane, new Key.Path(owner.Path), browse.Rules, browse.Current, owner.Bounds)).Handled),
             Parts.Part.Press or Parts.Part.Choose or Parts.Part.Drag or Parts.Part.Navigate or Parts.Part.Trace or Parts.Part.Select or Parts.Part.Enter or Parts.Part.Chord
                 => from tree in owner.Path.Head.Bind(map.Presented)
                    let trail = owner.Part switch {
@@ -226,6 +226,6 @@ internal closed record PointerCapture {
                 where Pointers.Aimed(map, pane, press.At).IsNone
                 let preview = Pointers.Previewed(map, live).Map(view => next.Laid.Painted(pane, view, now))
                 select (next with { Pointers = next.Pointers with { Capture = None } }).WithEffects(live.Released + live.Track.Released(press with { Tree = part.Owner.Head.Bind(map.Presented) }))
-                    .Lifting(lifted.Map(PaneChange (transfer) => new PaneChange.Lifted(pane, transfer, press.At) { Preview = preview }))).IfNone(next);
+                    .Lifting(lifted.Map(HostRequest (transfer) => new HostRequest.Drag(pane, transfer, press.At) { Preview = preview }))).IfNone(next);
     }
 }

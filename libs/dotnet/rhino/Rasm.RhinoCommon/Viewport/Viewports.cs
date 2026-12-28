@@ -45,7 +45,7 @@ public static class Viewports {
         HostEvent.Of<PageViewSpaceChangeEventArgs>(static h => RhinoPageView.PageViewSpaceChange += h, static h => RhinoPageView.PageViewSpaceChange -= h)
             .Documented(static args => Conversions.Serial(args.PageView?.Document));
 
-    private static DocumentEvent<ViewEventArgs> Activated { get; } =
+    public static DocumentEvent<ViewEventArgs> Activated { get; } =
         HostEvent.Of<ViewEventArgs>(static h => RhinoView.SetActive += h, static h => RhinoView.SetActive -= h)
             .Documented(static args => Conversions.Serial(args.View.Document));
 

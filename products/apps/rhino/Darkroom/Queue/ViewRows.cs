@@ -177,7 +177,7 @@ internal static class ViewRows {
     }
 
     private static IO<Unit> EnvironmentFor(Workspace workspace, QueuedRender entry)
-        => from held in Contents.Rows<RenderEnvironment>(workspace.Document)
+        => from held in Contents.Rows(workspace.Document, RenderContentKind.Environment)
            let names = toHashMap(held.Map(static content => (content.Id, content.Name)))
            from chosen in Chosen(workspace, "Views.Environment", entry.Environment, [None, .. held.Map(static content => Some(content.Id))],
                id => new Item<Option<Guid>>(id.Match(
@@ -278,7 +278,7 @@ internal static class ViewRows {
            from name in IO.lift(StateName.Validated(NextName(named, basis)))
            let entry = QueuedRender.Of(new RenderView.Named(name)) with { Series = series }
            let label = Wording.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label))
-           let view = new NamedViewState(name) { Source = source, Camera = camera }
+           let view = camera.Map<NamedState>(held => new NamedCameraState(name, held) { Template = Some(source) }).IfNone(() => new NamedViewState(name, source))
            from committed in Commits.Commit(workspace.Document, label,
                from namedView in NamedStates.Apply(workspace.Document, [view])
                from id in QueuedRender.Identify(workspace.Document, entry.View)
@@ -323,16 +323,18 @@ internal static class ViewRows {
 
     internal static IO<Unit> Land(RhinoDoc doc, CameraView camera, Option<Guid> viewport = default)
         => (from shown in FinishingPanel.Interface.Show(doc)
-            from mount in shown.Session.Mounted
-            from target in Viewports.With(doc, viewport.Map<ViewportTarget>(static id => new ViewportTarget.Id(id)).IfNone(static () => new ViewportTarget.Active()),
-                static row => IO.pure(row.Target))
+            from look in shown.Session.Observed
+            from port in Viewports.With(doc, viewport.Map<ViewportTarget>(static id => new ViewportTarget.Id(id)).IfNone(static () => new ViewportTarget.Active()),
+                static row => IO.pure((row.Target, Redraw: new Redraw.View(row.View))))
+            let target = port.Target
             let timing = PanelInterface.Move
             from here in new CameraSource.Port(target).Read(doc)
             from destination in IO.lift(camera.In(here.Unit).Sized(here.Pixels))
-            from moved in destination.SameProjection(here) ? unitIO : mount.Theme.Motion == MotionLevel.Full
-                ? new CameraMove(target, start => CameraTrack.Between(start, destination, timing.Length, timing.Easing)) { Clock = DarkroomPlugIn.Clock }
-                    .Drive(doc).Bind(static motion => motion.Completed)
-                : destination.Write(doc, target).Map(unit)
+            from moved in destination.SameProjection(here) ? unitIO : look.Theme.Motion == MotionLevel.Full
+                ? new CameraMove(target, destination, timing.Length,
+                    share => timing.Easing.At(Fraction.Clamped((float)share)).Map(static at => at.Progress).IfNone(share),
+                    port.Redraw) { Clock = DarkroomPlugIn.Clock }.Drive(doc).Bind(static motion => motion.Completed)
+                : destination.Write(doc, target, port.Redraw).Map(unit)
             select unit).Bracket().OnMainThread;
 
     internal static IO<Unit> Select(Workspace workspace, QueuedRender entry)

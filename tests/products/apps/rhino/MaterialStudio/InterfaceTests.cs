@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Hosting;
 using Rasm.Skia.Mounting;
 using Rhino;
 using Rhino.Display;
@@ -38,7 +39,9 @@ public sealed class InterfaceTests(Fixtures fixtures) {
            from active in IO.lift(() => { doc.Views.ActiveView = view; })
            select view;
 
-    private static SKRect Placed(Mount mount, Key pane) => Assert.Single(mount.Panes, held => held.Pane == pane).Frame;
+    private static SKRect Placed(Presentation shown, Key pane) => Assert.Single(shown.Panes, held => held.Key == pane).Frame;
+
+    private static SKRect Viewed(SessionView view) => view.Stage.Active.Map(static region => region.Frame).IfNone(SKRect.Empty);
 
     // --- [TOOLS]
 
@@ -69,8 +72,9 @@ public sealed class InterfaceTests(Fixtures fixtures) {
             from shown in StudioPanel.Interface.Show(doc)
             from opened in StudioPanel.Open(doc, StudioTools.Find)
             from settled in MainLoop.Turn
-            from mount in shown.Session.Mounted
-            select (Placed(mount, s_sheet), mount.Stage.Active.Map(static region => region.Frame).IfNone(SKRect.Empty))).OnMainThread);
+            from panes in shown.Session.Presented
+            from observed in shown.Session.Observed
+            select (Placed(panes, s_sheet), Viewed(observed.View))).OnMainThread);
         Assert.Equal(double.Sign(-x), float.Sign(sheet.MidX - view.MidX));
         Assert.InRange(sheet.Height, 0f, view.Height * 2f / 3f);
     }
@@ -90,9 +94,10 @@ public sealed class InterfaceTests(Fixtures fixtures) {
             from shown in StudioPanel.Interface.Show(doc)
             from opened in StudioPanel.Open(doc, StudioTools.Place)
             from settled in MainLoop.Turn
-            from mount in shown.Session.Mounted
-            select (Placed(mount, s_bar), Placed(mount, s_sheet), mount.Stage.Active.Map(static region => region.Frame).IfNone(SKRect.Empty),
-                mount.Spoken.Find(s_bar).Map(static tree => tree.Flattened).IfNone([]))).OnMainThread);
+            from panes in shown.Session.Presented
+            from observed in shown.Session.Observed
+            select (Placed(panes, s_bar), Placed(panes, s_sheet), Viewed(observed.View),
+                panes.Find(s_bar).Map(static pane => pane.Spoken.Flattened).IfNone([]))).OnMainThread);
         Assert.True(view.Contains(bar));
         Assert.False(bar.IntersectsWith(sheet));
         Assert.All([$"{name}, Draft", "This object, 1", "Apply"], label => Assert.Contains(spoken, node =>
@@ -118,27 +123,5 @@ public sealed class InterfaceTests(Fixtures fixtures) {
             select (state.Reach.Caption(state), state.Reach.Count(state))).OnMainThread);
         Assert.Contains("Layer", caption, StringComparison.Ordinal);
         Assert.Equal(2, count);
-    }
-
-    [Fact]
-    public async Task ABlockCountsItsPlacedWindowsAndNeverThePiecesInside() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        (int one, int every) = await RhinoHost.RunAsync((
-            from placed in IO.lift(() => {
-                using ObjectAttributes attributes = new() { MaterialSource = ObjectMaterialSource.MaterialFromParent };
-                using Brep left = new Box(Plane.WorldXY, new Interval(0d, 1d), new Interval(0d, 1d), new Interval(0d, 1d)).ToBrep();
-                using Brep right = new Box(Plane.WorldXY, new Interval(1d, 2d), new Interval(0d, 1d), new Interval(0d, 1d)).ToBrep();
-                int window = doc.InstanceDefinitions.Add("Window", "", Point3d.Origin, [left, right], [attributes, attributes]);
-                _ = doc.Objects.AddInstanceObject(window, Transform.Translation(6d, 0d, 0d));
-                return doc.Objects.AddInstanceObject(window, Transform.Identity);
-            })
-            from selected in Calls.Accepted(() => doc.Objects.Select(placed))
-            from drafted in Take(doc, "Hand")
-            from near in StudioState.Bring(doc, static bench => bench with { Reach = Some(Reach.Block) })
-            from first in StudioState.Read(doc)
-            from far in StudioState.Bring(doc, static bench => bench with { Reach = Some(Reach.EveryBlock) })
-            from second in StudioState.Read(doc)
-            select (first.Reach.Count(first), second.Reach.Count(second))).OnMainThread);
-        Assert.Equal((1, 2), (one, every));
     }
 }

@@ -164,7 +164,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         target.Canvas.Clear(SKColors.Blue);
         using Painter painter = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
 
-        _ = painter.Draw(target.Canvas, painting, [SKRect.Create(19f, 6f, 28f, 17f)]).Run();
+        painter.Render(target.Canvas, painting, PaneBackdrop.Empty, Some(Seq(SKRect.Create(19f, 6f, 28f, 17f)))).Run().Dispose();
         using SKPixmap pixels = target.PeekPixels();
 
         Assert.Equal(SKColors.Red, pixels.GetPixelColor(28, 13));
@@ -189,7 +189,7 @@ public sealed class RenderingTests(RasterFixture raster) {
                 using SKImage behind = Snapshots.Draw(info, static background => background.Clear(SKColors.Cyan));
                 using Painter painter = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
                 SKRect coverage = partial ? SKRect.Inflate(bounds, -24f, 0f) : bounds;
-                _ = painter.Draw(canvas, Assert.Single(composition.Panes).Painting, [], Some((behind, coverage))).Run();
+                painter.Render(canvas, Assert.Single(composition.Panes).Painting, new PaneBackdrop { Behind = Some((behind, coverage)) }, Some(Seq<SKRect>())).Run().Dispose();
             })
             : composition.Image(info, 1f).Run();
         using SKPixmap pixels = drawn.PeekPixels();
@@ -354,7 +354,7 @@ public sealed class RenderingTests(RasterFixture raster) {
             View mark = new View.Mark(field) { Style = new(StyleRole.Series) { Rules = sheet } }.Grown();
             View plot = new View.Plotted(PlotPlane.Cartesian.Unit, new Pinned(PlotPlane.Cartesian.Unit.Center, mark) { Span = new Vector2(1f, 1f) }).Grown();
             Painting painting = Assert.Single(raster.Composed(plot, bounds).Panes).Painting;
-            _ = painter.Draw(surface.Canvas, painting, [bounds]).Run();
+            painter.Render(surface.Canvas, painting, PaneBackdrop.Empty, Some(Seq(bounds))).Run().Dispose();
             using SKPixmap pixels = surface.PeekPixels();
 
             return pixels.GetPixelColor(16, 32);
@@ -372,7 +372,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         Painting painting = Assert.Single(raster.Composed(new View.Image(picture).Grown(), SKRect.Create(96f, 64f)).Panes).Painting;
         using (Painter painter = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown))) {
             try {
-                _ = painter.Draw(target.Canvas, painting, []).Run();
+                painter.Render(target.Canvas, painting, PaneBackdrop.Empty, Some(Seq<SKRect>())).Run().Dispose();
             } finally {
                 picture.Dispose();
             }
@@ -380,7 +380,7 @@ public sealed class RenderingTests(RasterFixture raster) {
             Assert.Equal(0, releases);
             target.Canvas.Clear(SKColors.Transparent);
 
-            _ = painter.Draw(target.Canvas, painting, []).Run();
+            painter.Render(target.Canvas, painting, PaneBackdrop.Empty, Some(Seq<SKRect>())).Run().Dispose();
             using SKPixmap pixels = target.PeekPixels();
 
             Assert.Equal(SKColors.Coral, pixels.GetPixelColor(48, 32));
@@ -398,7 +398,7 @@ public sealed class RenderingTests(RasterFixture raster) {
         using SKSurface target = Snapshots.Raster(info);
         using Painter painter = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
         try {
-            Expect.FailedReason(painter.Draw(target.Canvas, painting, []).RunSafe(), SkiaReason.Unreadable);
+            Expect.FailedReason(painter.Render(target.Canvas, painting, PaneBackdrop.Empty, Some(Seq<SKRect>())).RunSafe(), SkiaReason.Unreadable);
         } finally {
             picture.Dispose();
         }

@@ -54,13 +54,13 @@ public class PainterBenchmarks : IDisposable {
             Painter painter = new(new PaintDevice.Raster(), format, properties);
             _painter = painter;
             SKCanvas canvas = surface.Canvas;
-            _ = painter.Draw(canvas, painting, []).Run();
+            painter.Render(canvas, painting, PaneBackdrop.Empty, Some(Seq<SKRect>())).Run().Dispose();
             ulong full = PixelDigest(surface);
             Seq<SKRect> damage = Regime switch {
                 PaintRegime.FullPane => [],
                 PaintRegime.OneRow => [_row],
             };
-            _paint = painter.Draw(canvas, painting, damage);
+            _paint = painter.Render(canvas, painting, PaneBackdrop.Empty, Some(damage)).Map(static lease => fun(lease.Dispose)());
             ulong erased = EraseRow(surface, _row);
             _ = Draw();
             _expected = PixelDigest(surface);

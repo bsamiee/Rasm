@@ -60,9 +60,9 @@ public sealed class TextFieldTests(RasterFixture ui) {
         InputEvent.Perform Act(InputAction action) => new(action, new EventTarget.Focused());
         Mount selected = Dispatch(ui.Open(new TextField(note), new SKSize(240f, 80f)), (Act(InputAction.Next), 1, None), (Act(InputAction.SelectAll), 2, None));
 
-        Seq<PaneChange> copied = selected.Receive(Pane, Act(InputAction.Copy), NodaTime.Duration.FromMilliseconds(3)).Dispatch.Lifted.Map(static lifted => lifted.Run());
+        Seq<HostRequest> copied = selected.Receive(Pane, Act(InputAction.Copy), NodaTime.Duration.FromMilliseconds(3)).Dispatch.Lifted.Map(static lifted => lifted.Run());
 
-        Assert.Equal(expected, copied.OfType<PaneChange.Copied>().Select(static change => Assert.IsType<Transfer.Text>(change.Transfer).Value), StringComparer.Ordinal);
+        Assert.Equal(expected, copied.OfType<HostRequest.Copy>().Select(static copy => Assert.IsType<Transfer.Text>(copy.Transfer).Value), StringComparer.Ordinal);
     }
 
     [Fact]

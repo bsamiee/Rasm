@@ -44,8 +44,6 @@ public closed record AccessibilityNotice {
 
     public sealed record LayoutChanged(Key Element, AccessChangeKind Details) : AccessibilityNotice;
 
-    public sealed record Detent(Key Element, DetentKind Kind) : AccessibilityNotice;
-
     internal static Seq<AccessibilityNotice> Between(Key pane, AccessibilityTree was, AccessibilityTree now, QuantityFormat format) {
         const AccessChangeKind Shape = AccessChangeKind.Role | AccessChangeKind.Structure;
         Seq<(Key Element, AccessChangeKind Details, Option<AccessibilityNotice> Announcement)> changes = now.Flattened.Map(node => {

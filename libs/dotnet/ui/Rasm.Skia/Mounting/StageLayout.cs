@@ -36,7 +36,6 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
     internal HashMap<Key, SkiaReason> Unfit { get; init; }
     internal Openings Openings { get; init; } = Openings.Idle;
     internal Tweens Tweens { get; init; } = Tweens.Idle;
-    internal HashSet<Seq<Key>> Animated { get; init; }
     private HashMap<Key, PaneFade> Fading { get; init; }
     internal NodaTime.Duration LastTick { get; init; }
 
@@ -72,7 +71,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
                 NodePlace.Absolute(liveGeometry.Clip, shownFrame.Frame.Location))).Strict();
 
     internal Seq<Seq<Key>> Clocks
-        => (Panes.Bind(static pane => pane.Tree.Timed.Map(static layout => layout.Path)) + toSeq(Animated))
+        => Panes.Bind(static pane => pane.Tree.Timed.Map(static layout => layout.Path))
             .Filter(path => path.Head.Bind(Trees.Find).Bind(tree => tree.Index.Find(path))
                 .Exists(static layout => layout.Style.Motion == MotionLevel.Full) && IsConservativelyVisible(path));
 
@@ -577,12 +576,6 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, FontCollectio
             + changed.Choose(path => path.Head.Bind(Map.Presented)
                 .Bind(tree => tree.Bounds(path).Map(bounds => (tree.Pane, Damage: new Damage([bounds]))))))
             .Fold(Dispatch.Empty, static (held, entry) => held.Damaging(entry.Pane, entry.Damage));
-
-    internal StageLayout Animating(Key pane, HashSet<Key> nodes)
-        => this with {
-            Animated = Animated.Filter(path => path.Head != Some(pane))
-                .Union(Trees.Find(pane).Map(tree => toHashSet(tree.Index.Keys.Filter(path => nodes.Exists(node => node.Ends(path))))).IfNone([])),
-        };
 
     // --- [PAINTING]
 

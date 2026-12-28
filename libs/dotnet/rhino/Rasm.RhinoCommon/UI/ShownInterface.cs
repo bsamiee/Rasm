@@ -1,6 +1,5 @@
 using Eto.Drawing;
 using Rasm.Editing;
-using Rasm.Eto;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -10,6 +9,7 @@ using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
+using Rasm.Skia.Eto;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Mounting;
 using Rhino;
@@ -47,7 +47,6 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
     private static IO<ShownInterface<TState>> Acquired(PanelDefinition<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
         => from control in use(() => new InterfaceControl(declared.Clock, ViewportPaneHost.InterceptsKey(doc)))
            from view in atomIO(Option<PanelView>.None)
-           from opened in atomIO(Option<ViewportPaneHost>.None)
            from store in Scoped(state, RhinoQuantities.Of(doc))
            from model in new WidgetDefinition<TState>(declared.Model) { Clock = declared.Clock }
                .Show(new WidgetSource<TState>.State(state, new WidgetHost.Overlay { Document = Some(doc) }.Where(view => declared.Viewports(view.View))) {
@@ -55,12 +54,10 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
                    Panel = view,
                }, store)
            from area in use(ViewportArea.Open(doc, control.Host, declared.Viewports, model.Targets,
-               state.Read.Map(targets => targets.Bind(declared.Subjects).Filter(static box => box.IsValid).Strict()), model.Pictures,
-               signal => opened.ValueIO.Bind(held => held.Map(pane => pane.Sent(signal)).IfNone(() => IO.pure(value: false)))))
-           from host in use(() => new ViewportPaneHost(control.Host, doc, area) { PointerDepth = declared.PointerDepth })
+               state.Read.Map(targets => targets.Bind(declared.Subjects).Filter(static box => box.IsValid).Strict()), model.Pictures))
+           from host in use(ViewportPaneHost.Open(control.Host, doc, area, declared.PointerDepth))
            from dock in DockedPane.Joined(doc, panel, declared.Layout)
            from session in use(declared.Interface.Open(host, store, dock.Layout, declared.Clock))
-           from seated in opened.SwapIO(_ => Some(host))
            let refresh =
                from next in session.Observed
                let current = new PanelView(next.View, next.Theme, next.Hovered, host.Positions(next.View.Stage))
@@ -69,16 +66,16 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
                from applied in when(placed, dock.Apply(current.Session.Panel)).As()
                select unit
            from synced in refresh
-           from mounted in IO.lift(() => ignore(host.Refreshed = refresh))
-           from captured in area.Captured(session.Mounted)
+           from mounted in IO.lift(() => ignore(host.Presented = refresh))
+           from captured in area.Captured(session.Presented)
            from pointed in HostEvent.Of(model.Pointed.Changed).PerTurn().Within(_ => model.Pointed.Read.Bind(session.PointScene))
            from seeded in model.Pointed.Read.Bind(session.PointScene)
-           let sized = session.Mounted.Bind(mount => IO.lift(() => mount.Panes
-               .Find(static pane => pane.Plane == PanePlane.Docked)
-               .Bind(pane => mount.Preferred(pane.Pane, SKSize.Empty))
-               .Map(least => new Size((int)MathF.Ceiling(least.Width), (int)MathF.Ceiling(least.Height)))
-               .Filter(size => size != control.MinimumSize)
-               .Iter(size => control.MinimumSize = size)))
+           let sized = session.Presented
+               .Bind(shown => shown.Panes.Find(static pane => pane.Plane == PanePlane.Docked).Traverse(pane => session.Preferred(pane.Key, SKSize.Empty)).As())
+               .Bind(least => IO.lift(() => least.Flatten()
+                   .Map(static held => new Size((int)MathF.Ceiling(held.Width), (int)MathF.Ceiling(held.Height)))
+                   .Filter(size => size != control.MinimumSize)
+                   .Iter(size => control.MinimumSize = size)))
            from measured in sized
            from resized in HostEvent.Of<EventArgs>(handler => control.SizeChanged += handler, handler => control.SizeChanged -= handler).Within(_ => sized)
            from changed in HostEvent.Of(session.Changed).Within(_ => refresh >> sized)

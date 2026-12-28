@@ -22,13 +22,6 @@ public closed record FrameSchedule {
         };
 }
 
-public sealed record Waits {
-    public NodaTime.Duration Rest { get; init; } = NodaTime.Duration.FromMilliseconds(700);
-    public NodaTime.Duration Chord { get; init; } = NodaTime.Duration.FromSeconds(2);
-    public NodaTime.Duration Held { get; init; } = NodaTime.Duration.FromMilliseconds(500);
-    public (NodaTime.Duration Least, NodaTime.Duration Each) Reading { get; init; } = (NodaTime.Duration.FromSeconds(3), NodaTime.Duration.FromMilliseconds(60));
-}
-
 internal sealed record Countdown(NodaTime.Duration Left, Option<NodaTime.Duration> Since) {
     internal static Countdown Expired { get; } = new(NodaTime.Duration.Zero, None);
 

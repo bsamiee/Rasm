@@ -35,7 +35,7 @@ public sealed class DecodingTests(RasterFixture raster) {
         Assert.All([1, 2, 3, 6, 7, 9], tick => {
             NodaTime.Duration now = NodaTime.Duration.FromMilliseconds(100 * tick + 50);
             Painting painting = Assert.Single(mounted.Advance(now).Next.Panes).Painting;
-            _ = painter.Draw(target.Canvas, painting, []).Run();
+            painter.Render(target.Canvas, painting, PaneBackdrop.Empty, Some(Seq<SKRect>())).Run().Dispose();
 
             using SKCodec reader = SKCodec.Create(film.Data);
             using SKBitmap reference = new(info);

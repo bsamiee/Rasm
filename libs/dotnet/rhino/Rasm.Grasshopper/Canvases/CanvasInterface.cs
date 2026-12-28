@@ -1,5 +1,3 @@
-using System.Runtime.Versioning;
-using AppKit;
 using Eto.Drawing;
 using Eto.Forms;
 using Grasshopper2.Doc;
@@ -8,13 +6,12 @@ using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Interactions;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
-using Rasm.Eto;
-using Rasm.Eto.Panes;
 using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
+using Rasm.Skia.Eto;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
@@ -67,7 +64,7 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
     }
 }
 
-internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document document, Func<Document, HashMap<Key, Guid>> targets, FontCollection fonts) : IPaneHost {
+internal sealed class CanvasPaneHost(IOverlayHost docked, Canvas canvas, Document document, Func<Document, HashMap<Key, Guid>> targets, FontCollection fonts) : IPaneHost {
     private static readonly Key s_region = new Key.Named(nameof(Canvas));
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly Ref<Option<Owned<Unit>>> _motion = Ref(Option<Owned<Unit>>.None);
@@ -77,9 +74,9 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document do
     private bool Interacting => canvas.FocusObject is PanInteraction or ZoomInteraction;
     private bool Moving => _motion.Value.IsSome || Interacting;
 
-    public IO<Stage> Stage => docked.Hosted.Stage.Map(Staged);
+    public IO<Stage> Stage => docked.Stage.Map(Staged);
 
-    public IO<HostAppearance> Appearance => docked.Hosted.Appearance.Map(Appeared);
+    public IO<HostAppearance> Appearance => docked.Appearance.Map(Appeared);
 
     private HostAppearance Appeared(HostAppearance platform) => CanvasAppearance.Of(platform with { Fonts = fonts }, canvas.Skin);
 
@@ -104,10 +101,10 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document do
     public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer) => IO.lift(() => { _answer = answer; });
 
     internal IO<Unit> Watch
-        => from forwarded in docked.Hosted.Listen(signal => signal switch {
+        => from forwarded in docked.Listen(signal => signal switch {
             HostSignal.Staged staged => IO.lift(() => Staged(staged.Stage)).Bind(Answered).Map(static _ => false),
             HostSignal.Appeared appeared => OwnsDocument ? _answer(new HostSignal.Appeared(Appeared(appeared.Appearance))) : IO.pure(value: false),
-            HostSignal.Received or HostSignal.Pointed or HostSignal.Ticked or HostSignal.Closed or HostSignal.Animating => OwnsDocument ? _answer(signal) : IO.pure(value: false),
+            HostSignal.Received or HostSignal.Pointed or HostSignal.Ticked or HostSignal.Closed => OwnsDocument ? _answer(signal) : IO.pure(value: false),
         })
            let restage = Stage.Bind(Answered)
            let settle = IO.lift(() => Interacting).Bind(held => unless(held, Scopes.Clear(_motion)
@@ -121,7 +118,7 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document do
                from settled in Scopes.Released(Scopes.Clear(_motion))
                from projected in HostEvent.Of<ProjectionChangedEventArgs>(handler => canvas.ProjectionChanged += handler, handler => canvas.ProjectionChanged -= handler)
                    .Within(_ => moved)
-               from resized in when(docked is PaneHost.Raster, Windowed).As()
+               from resized in when(OperatingSystem.IsWindows(), Resized).As()
                select unit).Scoped(Some(_scope))
            from measured in restage
            select unit;
@@ -131,35 +128,30 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document do
             _staged.Exchange(_ => Some(next)).Bind(last => _answer(new HostSignal.Staged(next)).Map(unit)
                 .Catch(error => _staged.Exchange(current => current == Some(next) ? last : current).Map(unit) >> IO.fail<Unit>(error)).As())).As();
 
-    private IO<Unit> Windowed
+    private IO<Unit> Resized
         => (HostEvent.Of<EventArgs>(handler => canvas.SizeChanged += handler, handler => canvas.SizeChanged -= handler).Signal()
-            + HostEvent.Of<EventArgs>(handler => canvas.Shown += handler, handler => canvas.Shown -= handler).Signal()
-            + Optional(canvas.ParentWindow).Map(static editor => HostEvent.Of<EventArgs>(handler => editor.SizeChanged += handler, handler => editor.SizeChanged -= handler).Signal()
-                + HostEvent.Of<EventArgs>(handler => editor.LocationChanged += handler, handler => editor.LocationChanged -= handler).Signal()
-                + HostEvent.Of<EventArgs>(handler => editor.LogicalPixelSizeChanged += handler, handler => editor.LogicalPixelSizeChanged -= handler).Signal()
-                + HostEvent.Of<EventArgs>(handler => editor.WindowStateChanged += handler, handler => editor.WindowStateChanged -= handler).Signal())
-                .IfNone(HostEvent.Empty<Unit>())).PerTurn().Within(_ => Cover);
+            + HostEvent.Of<EventArgs>(handler => canvas.Shown += handler, handler => canvas.Shown -= handler).Signal()).PerTurn().Within(_ => Cover);
 
-    public IO<Unit> Cover => docked switch {
-        PaneHost.AppKit appKit when OperatingSystem.IsMacOS() => Covering(appKit.Host, canvas),
-        PaneHost.Raster raster => Optional(canvas.ParentWindow)
-            .Map(editor => raster.Host.Cover(editor, HashMap((s_region, (editor, canvas.RectangleToScreen(new RectangleF(canvas.Size)))))))
-            .IfNone(() => IO.fail<Unit>(Fault.Of(RhinoReason.Missing, nameof(canvas.ParentWindow)))),
-        PaneHost.AppKit => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, docked)),
-    };
+    public IO<Unit> Cover
+        => IO.lift(() => OperatingSystem.IsWindows()
+            ? Conversions.Required(canvas.ParentWindow, subject: nameof(canvas.ParentWindow)).Map(editor => new CoveredView(s_region, editor.NativeHandle) {
+                Part = Placed(editor.RectangleFromScreen(canvas.RectangleToScreen(new RectangleF(canvas.Size)))),
+            })
+            : Fin.Succ(new CoveredView(s_region, canvas.NativeHandle))).Bind(covered => docked.Cover([covered]));
 
-    [SupportedOSPlatform("macos")]
-    private static IO<Unit> Covering(AppKitPaneHost host, Canvas canvas)
-        => IO.lift(() => Conversions.Cast<NSView>(canvas.ControlObject)).Bind(view => host.Cover(None, HashMap((s_region, view))));
+    private static SKRect Placed(RectangleF frame) => SKRect.Create(frame.X, frame.Y, frame.Width, frame.Height);
 
-    public IO<Unit> Apply(Seq<PaneChange> changes)
-        => IO.lift(() => OwnsDocument ? changes.Map(static change => change switch {
-            PaneChange.Opened opened when opened.Plane == PanePlane.Framed => opened with { Plane = PanePlane.Above },
-            PaneChange.Moved moved => moved with { Region = Some(s_region) },
-            _ => change,
-        }) : changes.Filter(static change => change is PaneChange.Closed)).Bind(docked.Hosted.Apply).OnMainThread;
+    public IO<Unit> Present(Presentation next)
+        => IO.lift(() => OwnsDocument ? next with {
+            Panes = next.Panes.Map(static pane => pane with {
+                Plane = pane.Plane == PanePlane.Framed ? PanePlane.Above : pane.Plane,
+                Region = Some(s_region),
+            }).Strict(),
+        } : Presentation.Empty).Bind(docked.Present);
 
-    public IO<Unit> Run(bool frames) => docked.Hosted.Run(frames);
+    public IO<Unit> Request(HostRequest request) => IO.lift(() => OwnsDocument).Bind(owned => when(owned, docked.Request(request)).As());
+
+    public IO<T> Invoke<T>(IO<T> work) => docked.Invoke(work);
 
     public void Dispose() => _scope.Dispose();
 }

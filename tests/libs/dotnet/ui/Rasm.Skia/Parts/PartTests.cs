@@ -188,9 +188,8 @@ public sealed class PartTests(RasterFixture ui) {
         (Mount moved, Dispatch first) = down.Receive(RasterFixture.Pane, target, NodaTime.Duration.FromMilliseconds(10));
         Dispatch repeated = moved.Receive(RasterFixture.Pane, target, NodaTime.Duration.FromMilliseconds(20)).Dispatch;
 
-        Assert.Equal(kind.ToSeq(), first.Changes.OfType<PaneChange.Spoken>().SelectMany(static change => change.Notices)
-            .OfType<AccessibilityNotice.Detent>().Select(static notice => notice.Kind));
-        Assert.Empty(repeated.Changes.OfType<PaneChange.Spoken>().SelectMany(static change => change.Notices).OfType<AccessibilityNotice.Detent>());
+        Assert.Equal(kind.ToSeq(), first.Requests.OfType<HostRequest.Haptic>().Select(static haptic => haptic.Kind));
+        Assert.Empty(repeated.Requests.OfType<HostRequest.Haptic>());
         first.Effects.Iter(static effect => effect.Run());
         Assert.Equal(expected, Assert.Single(edits.Value).Change(20f).ThrowIfFail(), 1e-3f);
     }

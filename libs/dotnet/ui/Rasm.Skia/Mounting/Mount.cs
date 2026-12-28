@@ -34,9 +34,7 @@ public sealed record MountedPane(Key Pane, PanePlane Plane, SKRect Frame, SKRect
 }
 
 public sealed record Mount {
-    public Waits Waits { get; init; } = new();
     public Seq<MountedPane> Panes { get; private init; }
-    public Presentation Presentation { get; private init; } = Presentation.Empty;
 
     internal StageLayout Laid { get; init; }
     internal Pointers Pointers { get; init; } = Pointers.Idle;
@@ -50,6 +48,8 @@ public sealed record Mount {
     public HashMap<Key, SkiaReason> Unfit => Laid.Unfit;
 
     public Stage Stage => Laid.Stage;
+
+    internal Waits Waits => Theme.Host.Waits;
 
     public SolvedTheme Theme => Laid.Theme;
 
@@ -117,8 +117,6 @@ public sealed record Mount {
 
     public (Mount Next, Dispatch Dispatch) Focus(Option<Key> node, NodaTime.Duration now)
         => Completed(Begun.Refocused(node.Bind(Laid.Resolved)), now);
-
-    public (Mount Next, Dispatch Dispatch) Animating(Key pane, HashSet<Key> nodes, NodaTime.Duration now) => Completed(Begun with { Laid = Laid.Animating(pane, nodes) }, now);
 
     public Option<SKSize> Preferred(Key pane, SKSize offered) => Laid.Preferred(pane, offered);
 
@@ -278,11 +276,10 @@ public sealed record Mount {
                 false => Timers.Next(Keys),
             };
         Mount next = this with { Panes = panes, Pointers = Pointers with { Cursor = cursor }, Dispatch = Dispatch.Empty };
-        Dispatch turn = Dispatch.Notified(prior, next);
-        return (next with { Presentation = next.Presenting(prior, turn.Damaged, schedule is FrameSchedule.Frame) }, turn.Emitted(prior, next, schedule));
+        return (next, Dispatch.Settled(prior, next, schedule));
     }
 
-    private Presentation Presenting(Mount prior, HashMap<Key, Damage> damaged, bool animates) {
+    internal Presentation Presenting(Mount prior, Presentation before, HashMap<Key, Damage> damaged, bool animates) {
         bool shown = Stage.Activity != Activity.Hidden;
         bool revealed = shown && prior.Stage.Activity == Activity.Hidden;
         return new Presentation(Panes.Map(Presented).Strict()) {
@@ -294,12 +291,12 @@ public sealed record Mount {
         };
 
         PresentedPane Presented(MountedPane pane) {
-            Option<PresentedPane> was = prior.Presentation.Find(pane.Pane).Filter(held => held.Plane == pane.Plane);
+            Option<PresentedPane> was = before.Find(pane.Pane).Filter(held => held.Plane == pane.Plane);
             Option<PaneTree> tree = Laid.Map.Sampled.Find(pane.Pane) | Laid.Trees.Find(pane.Pane);
             Option<PaneTree> live = tree.Filter(_ => Laid.Content(pane.Pane).IsSome);
-            bool placed = live.Exists(laid => prior.Laid.Map.Presented(pane.Pane).Exists(before => ReferenceEquals(before, laid)));
+            bool placed = live.Exists(laid => prior.Laid.Map.Presented(pane.Pane).Exists(earlier => ReferenceEquals(earlier, laid)));
             Seq<SKRect> area = damaged.Find(pane.Pane).Bind(damage => tree.Map(laid => damage.Sampled(laid).Areas.Strict())).IfNone([]);
-            Option<Painting> held = was.Filter(_ => !revealed).Map(static before => before.Painting);
+            Option<Painting> held = was.Filter(_ => !revealed).Map(static earlier => earlier.Painting);
             bool repaints = shown && !area.IsEmpty;
             return new PresentedPane(pane.Pane, pane.Plane, pane.Frame, held.Filter(_ => !repaints).IfNone(pane.Painting)) {
                 Region = pane.Region,
@@ -308,9 +305,9 @@ public sealed record Mount {
                 Captured = pane.Captured,
                 Damage = held.Filter(_ => repaints).Map(since => (since, area)),
                 Backdrops = pane.Backdrops,
-                Touches = was.Filter(_ => placed).Map(static before => before.Touches).IfNone(() => live.Map(static laid => laid.Touching().Strict()).IfNone([])),
+                Touches = was.Filter(_ => placed).Map(static earlier => earlier.Touches).IfNone(() => live.Map(static laid => laid.Touching().Strict()).IfNone([])),
                 Controls = tree.Map(static laid => laid.Placed).IfNone([]),
-                Spoken = (Laid.Spoken.Find(pane.Pane) | was.Map(static before => before.Spoken)).IfNone(AccessibilityTree.Empty),
+                Spoken = (Laid.Spoken.Find(pane.Pane) | was.Map(static earlier => earlier.Spoken)).IfNone(AccessibilityTree.Empty),
             };
         }
     }
@@ -350,9 +347,9 @@ public sealed record Mount {
 
     internal Mount Ran(Option<Seq<Key>> node, Seq<IO<Unit>> effects) => node.Filter(_ => !effects.IsEmpty).Map(path => this with { Busy = Busy.TryAdd(path) }).IfNone(this).WithEffects(effects);
 
-    internal Mount Requested(PaneChange change) => this with { Dispatch = Dispatch with { Changes = Dispatch.Changes.Add(change) } };
+    internal Mount Requested(HostRequest request) => this with { Dispatch = Dispatch.Requesting(request) };
 
-    internal Mount Lifting(IO<PaneChange> change) => this with { Dispatch = Dispatch with { Lifted = Dispatch.Lifted.Add(change) } };
+    internal Mount Lifting(IO<HostRequest> request) => this with { Dispatch = Dispatch with { Lifted = Dispatch.Lifted.Add(request) } };
 
     internal Mount Arranging((StageLayout Next, Dispatch Dispatch) step) => this with { Laid = step.Next, Dispatch = Dispatch.Combine(step.Dispatch) };
 

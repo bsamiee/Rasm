@@ -25,9 +25,6 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
 
     // --- [DRAWING]
 
-    public IO<Unit> Draw(SKCanvas canvas, Painting painting, Seq<SKRect> damage, Option<(SKImage Image, SKRect Frame)> backdrop = default, bool nativeBackdrop = false)
-        => DrawRetained(canvas, painting, damage, backdrop, nativeBackdrop).Map(static lease => lease.Using(static _ => unit));
-
     public IO<ResourceLease> Render(SKCanvas canvas, Painting painting, PaneBackdrop backdrop, Option<Seq<SKRect>> damage = default, float opacity = 1f)
         => IO.lift(() => Retaining(resources => float.Clamp(opacity, 0f, 1f) switch {
             > 0f and var alpha => Painted(canvas, _cache, resources, painting, backdrop.Native ? None : Some(backdrop.Behind.Match(
@@ -36,19 +33,14 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
             _ => unit,
         }));
 
-    public IO<ResourceLease> DrawRetained(SKCanvas canvas, Painting painting, Seq<SKRect> damage, Option<(SKImage Image, SKRect Frame)> backdrop = default, bool nativeBackdrop = false)
-        => IO.lift(() => Retaining(resources => Painted(canvas, _cache, resources, painting, backdrop.Match(
-            Some: static held => Some((Image: Some(held.Image), held.Frame)),
-            None: () => nativeBackdrop ? None : Some((Image: Option<SKImage>.None, Frame: painting.Bounds))), damage: Some(damage))));
-
-    public IO<Unit> Composite(SKCanvas canvas, Painting painting, float opacity, bool nativeBackdrop)
-        => CompositeRetained(canvas, painting, opacity, nativeBackdrop).Map(static lease => lease.Using(static _ => unit));
-
-    public IO<ResourceLease> CompositeRetained(SKCanvas canvas, Painting painting, float opacity, bool nativeBackdrop)
-        => IO.lift(() => Retaining(resources => float.Clamp(opacity, 0f, 1f) switch {
-            > 0f and var alpha => Painted(canvas, _cache, resources, painting, nativeBackdrop ? None : Some((Option<SKImage>.None, painting.Bounds)), alpha),
-            _ => unit,
-        }));
+    public IO<ResourceLease> Render(SKCanvas canvas, Seq<PresentedPane> panes, SKRect bounds, Option<SKImage> behind = default)
+        => IO.lift(() => Retaining(resources => panes.Filter(static pane => pane.Visible).FoldM(unit, (_, pane) => {
+            using CanvasScope placed = new(canvas);
+            canvas.Translate(SKPoint.Empty - bounds.Location);
+            canvas.ClipRect(pane.Clip, antialias: true);
+            canvas.Translate(pane.Frame.Location);
+            return Painted(canvas, _cache, resources, pane.Painting, Some((behind, SKRect.Create(pane.Local(bounds.Location), bounds.Size))), float.Clamp(pane.Opacity, 0f, 1f));
+        }).As()));
 
     private Fin<ResourceLease> Retaining(Func<ResourceLease, Fin<Unit>> draw) {
         lock (_drawGate) {

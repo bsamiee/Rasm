@@ -52,12 +52,7 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
         Seq<EnvIO> Cancelled,
         Seq<Lifetime<ImageSource>> Released,
         Seq<(Well Well, Job Job)> Started,
-        bool Waits) {
-        internal void Abandon(State prior) {
-            Started.Iter(static job => job.Job.Scope.Dispose());
-            toSeq((Next.Leases + Next.Retiring).Except(prior.Leases + prior.Retiring)).Iter(static lease => lease.Dispose());
-        }
-    }
+        bool Waits);
 
     private readonly IScopedCache<(object Identity, SKSizeI Pixels), ImageSource> _cache =
         new ConcurrentLruBuilder<(object Identity, SKSizeI Pixels), ImageSource>()
@@ -80,7 +75,7 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
     }
 
     internal Plan Planned(State prior, State incoming, State next, Mount mount,
-        bool dragging, bool sameDrag, Option<Key> field, Func<EnvIO> scope) {
+        bool dragging, bool sameDrag, Option<Key> field) {
         int starts = dragging && sameDrag ? next.Starts : 0;
         bool slow = dragging && sameDrag && next.Slow;
         int activeWorkers = int.Max(_unsettled.Count, next.Jobs.Count);
@@ -89,7 +84,7 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
         Seq<Well> pending = room is 0 ? [] : Pending(next, mount, dragging, slow, field)
             .Take(budget == int.MaxValue ? budget : budget + 1).Strict();
         Seq<(Well Well, Job Job)> started = pending.Take(budget)
-            .Map(well => (well, new Job(Interlocked.Increment(ref _nextToken), well.Key, scope()))).Strict();
+            .Map(well => (well, new Job(Interlocked.Increment(ref _nextToken), well.Key, EnvIO.New(token: CancellationToken.None)))).Strict();
         Seq<Lifetime<ImageSource>> retired = toSeq((prior.Retiring + prior.Leases + incoming.Leases).Except(next.Leases)).Strict();
         HashSet<ImageSource> drawn = retired.IsEmpty ? [] : toHashSet(mount.Panes.Bind(static pane => pane.Painting.Roots)
             .Bind(static root => root.Preorder).Choose(static layout => layout.View.Case<View.Image>().Map(static image => image.Source)));
@@ -148,8 +143,8 @@ internal sealed class LivePictures(LivePicturePolicy policy) {
             };
     }
 
-    internal State Completed(State state, Well well, Job job, Fin<ImageSource> result, bool disposed)
-        => state.Jobs.Find(well.Key).Filter(active => !disposed && active.Token == job.Token).Match(
+    internal State Completed(State state, Well well, Job job, Fin<ImageSource> result)
+        => state.Jobs.Find(well.Key).Filter(active => active.Token == job.Token).Match(
             Some: _ => {
                 Fin<Lifetime<ImageSource>> shown = result.Bind(image => Published(well, image));
                 return state with {
