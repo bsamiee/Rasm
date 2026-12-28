@@ -188,13 +188,13 @@ public static class Populations {
                 toSeq(Enumerable.Range(0, elements.Length)).Map(index => elements.Span[index]).Map(static element => (element.Site, element.Radius, element.Draws)).Strict());
 
         public IO<ReadOnlyMemory<PopulationElement>> Elements(PointPopulation population, float side = 1f, Vector2 center = default, float clearance = 0f, float contact = 0f)
-            => object.Spaced(population, side, center, clearance, contact, emission =>
+            => Spaced(population, side, center, clearance, contact, emission =>
                 Emitted<effect_population_element>(renderer, emission, effect_population_role.elements).Map(elements =>
                     (ReadOnlyMemory<PopulationElement>)Enumerable.Range(0, elements.Length).Select(index => elements.Span[index])
                         .Where(static element => element.share > 0f).Select(static element => new PopulationElement(element)).ToArray()));
 
         public IO<VectorDrawing> Scattered(VectorDrawing artwork, VectorScatter scatter)
-            => object.Spaced(scatter.Population, scatter.Side, scatter.Center, scatter.Clearance, scatter.Contact, emission =>
+            => Spaced(scatter.Population, scatter.Side, scatter.Center, scatter.Clearance, scatter.Contact, emission =>
                 Emitted<vector_placement>(renderer, emission, effect_population_role.marks,
                     new effect_population_marks { angle = scatter.Angle, margin = scatter.Margin, reach = scatter.Reach, weight = scatter.Weight },
                     [(effect_population_role.density, scatter.Density), (effect_population_role.directions, scatter.Directions),
@@ -203,24 +203,24 @@ public static class Populations {
                         Transform = artwork.Transform * mark.transform,
                         Opacity = Fraction.Clamped(artwork.Opacity * mark.tint.W),
                     }).Strict())));
+    }
 
-        private static IO<T> Spaced<T>(PointPopulation population, float side, Vector2 center, float clearance, float contact, Func<effect_population_emission, IO<T>> emit) {
-            int tiles = int.CreateSaturating(double.Ceiling(side / (PitchesPerTile * population.Pitch)));
-            return from valid in IO.lift(Fault.Unless(
-                       side is > 0f and < float.PositiveInfinity && tiles is >= 1 and <= MostTiles && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(center))
-                       && clearance >= 0f && contact is >= 0f and <= 1f, ImagingReason.Range, (side, center, clearance, contact)))
-                   from whole in IO.lift(Fault.Unless(population.Uniform, ImagingReason.Unsupported, population))
-                   from held in emit(Cut(tiles)) | @catch(error => Finer(error).IsSome, error => emit(Cut(Finer(error).IfNone(tiles))))
-                   select held;
+    private static IO<T> Spaced<T>(PointPopulation population, float side, Vector2 center, float clearance, float contact, Func<effect_population_emission, IO<T>> emit) {
+        int tiles = int.CreateSaturating(double.Ceiling(side / (PitchesPerTile * population.Pitch)));
+        return from valid in IO.lift(Fault.Unless(
+                   side is > 0f and < float.PositiveInfinity && tiles is >= 1 and <= MostTiles && Vector2.AllWhereAllBitsSet(Vector2.IsFinite(center))
+                   && clearance >= 0f && contact is >= 0f and <= 1f, ImagingReason.Range, (side, center, clearance, contact)))
+               from whole in IO.lift(Fault.Unless(population.Uniform, ImagingReason.Unsupported, population))
+               from held in emit(Cut(tiles)) | @catch(error => Finer(error).IsSome, error => emit(Cut(Finer(error).IfNone(tiles))))
+               select held;
 
-            effect_population_emission Cut(int count) => new() {
-                population = population.Parameters(static _ => default), within = Matrix3x2.CreateTranslation(-center) * Matrix3x2.CreateScale(1f / side) * Matrix3x2.CreateTranslation(new Vector2(0.5f)),
-                origin = center - new Vector2(side / 2f), tile = side / count, clearance = clearance, contact = contact, tiles = (uint)count,
-            };
+        effect_population_emission Cut(int count) => new() {
+            population = population.Parameters(static _ => default), within = Matrix3x2.CreateTranslation(-center) * Matrix3x2.CreateScale(1f / side) * Matrix3x2.CreateTranslation(new Vector2(0.5f)),
+            origin = center - new Vector2(side / 2f), tile = side / count, clearance = clearance, contact = contact, tiles = (uint)count,
+        };
 
-            Option<int> Finer(Error error)
-                => error.FindFault(MetalReason.Invalid).Bind(static fault => fault.SubjectAs<RefusedPlace>()).Filter(static place => place.Subject is TileControl).Bind(static place => place.Limits)
-                    .Map(limits => int.CreateSaturating(double.Ceiling(side / limits.Most))).Filter(static count => count <= MostTiles);
-        }
+        Option<int> Finer(Error error)
+            => error.FindFault(MetalReason.Invalid).Bind(static fault => fault.SubjectAs<RefusedPlace>()).Filter(static place => place.Subject is TileControl).Bind(static place => place.Limits)
+                .Map(limits => int.CreateSaturating(double.Ceiling(side / limits.Most))).Filter(static count => count <= MostTiles);
     }
 }
