@@ -18,7 +18,7 @@ internal sealed record Sentence<TState>(Group<TState> Group, Arrangement.Sentenc
         CultureInfo culture = context.Format.Culture;
         HashMap<string, View> faces = toHashMap(Words.Map(static word => (Token(word.Index), word.Face.WithState(StyleState.Borderless) with { BoxSizing = BoxSizing.Content })));
         ElementStyle style = ElementStyle.Styled(StyleRole.Sentence, new ViewStyle { Type = Arrangement.Role, Lengths = [(LengthProperty.Gap, new StyleLength(0f))] });
-        return new Flex(PhysicalAxis.Horizontal, Written(culture, faces).Map(text => Broken(text, culture)).IfNone([]).Map(slice => {
+        return new Flex(PhysicalAxis.Horizontal, Phrase(culture, faces).Map(text => Broken(text, culture)).IfNone([]).Map(slice => {
             Seq<View> pieces = toSeq(slice.Split(Slot)).Map((piece, index) => (int.IsOddInteger(index), piece) switch {
                 (true, _) => faces.Find($"{Slot}{piece}{Slot}"),
                 (false, { Length: > 0 }) => Some<View>(new Text(piece) { Role = Arrangement.Role || Some(TypeRole.Prose) }),
@@ -30,7 +30,7 @@ internal sealed record Sentence<TState>(Group<TState> Group, Arrangement.Sentenc
 
     private static string Token(int index) => string.Create(CultureInfo.InvariantCulture, $"{Slot}{index}{Slot}");
 
-    private Option<string> Written(CultureInfo culture, HashMap<string, View> faces) {
+    private Option<string> Phrase(CultureInfo culture, HashMap<string, View> faces) {
         string separator = Arrangement.Separator.IfNone(" ");
         Option<string> end = Arrangement.End.Filter(static text => text.Length > 0);
         Seq<string> clauses = Group.Template.Match(

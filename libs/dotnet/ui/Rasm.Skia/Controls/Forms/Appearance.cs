@@ -124,18 +124,18 @@ public static class Appearances {
         }
     }
 
-    extension<TState, T>(Field<TState, T> field) where TState : notnull where T : notnull {
+    extension<TState, T>(Field<TState, T> row) where TState : notnull where T : notnull {
         internal Option<Func<Bound<T>, View>> Drawing
-            => RowAppearance.Of(field).Control.Bind(static control => control is DrawnControl<T> { Draw: var draw } ? Some(draw) : None);
+            => RowAppearance.Of(row).Control.Bind(static control => control is DrawnControl<T> { Draw: var draw } ? Some(draw) : None);
 
         public Field<TState, T> Drawn(Func<Bound<T>, View> draw)
-            => field with { Appearance = RowAppearance.Of(field) with { Control = Some<FieldControl>(new DrawnControl<T>(draw)) } };
+            => row with { Appearance = RowAppearance.Of(row) with { Control = Some<FieldControl>(new DrawnControl<T>(draw)) } };
     }
 
-    extension<TRow, TState>(TRow field) where TRow : Field<TState> where TState : notnull {
+    extension<TRow, TState>(TRow row) where TRow : Field<TState> where TState : notnull {
         public TRow Sampled(Option<(int Count, Func<TState, Option<ItemPicture>> Picture)> samples)
-            => field with {
-                Appearance = RowAppearance.Of(field) with { Samples = samples.Map<FieldSamples>(static held => new FieldSamples<TState>(held.Count, held.Picture)) },
+            => row with {
+                Appearance = RowAppearance.Of(row) with { Samples = samples.Map<FieldSamples>(static held => new FieldSamples<TState>(held.Count, held.Picture)) },
             };
     }
 
