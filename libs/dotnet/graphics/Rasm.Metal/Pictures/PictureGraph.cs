@@ -457,7 +457,6 @@ internal sealed class PictureGraph {
             ProceduralField.Volumes volumes => LitVolumes.Encode(volumes, generated.Extent),
             ProceduralField.PaintedFlame flame => LitVolumes.Encode(flame),
             ProceduralField.Weather weather => Storms.Encode(weather, generated.Extent),
-            ProceduralField.WetPane pane => Storms.Encode(pane, generated.Extent),
             ProceduralField.GroundWeather ground => Grounds.Encode(ground, generated.Extent),
             ProceduralField.Sea sea => Waters.Encode(sea, generated.Extent),
             ProceduralField.IndirectLight light => Illumination.Encode(light, generated.Extent),

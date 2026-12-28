@@ -83,6 +83,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("A frame of the shot as the effect drawn finds it, at the size drawn or at one that stays whatever size is drawn")]
     internal Func<int, Option<PixelExtent>, Fin<(IEffect State, Picture Input, EffectContext Context)>> Ahead { get; init; } = static (frame, _) => Fault.Of(ImagingReason.Missing, (nameof(Shot), frame));
 
+    [Description("The effect drawn without any picture: a name of its settings at all times, and its settings at one time of the shot")]
+    internal (Func<UInt128> Key, Func<NodaTime.Duration, Fin<IEffect>> At) Alone { get; init; } = (static () => UInt128.Zero, static time => Fault.Of(ImagingReason.Missing, (nameof(Shot), time)));
+
     [Description("Names a frame of the shot as the effect drawn finds it, with the settings it is drawn by")]
     internal Func<int, UInt128> Key { get; init; } = static _ => UInt128.Zero;
 

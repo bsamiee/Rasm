@@ -350,11 +350,13 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                select ended;
 
         Option<UInt128> Named(int number)
-            => frame.Earlier(number).Map(held => new Picture.Generated(picture.Extent, held)).Bind(held => Graph(held, [], supplied).Bind(graph => graph.Digest(held))).ToOption();
+            => frame.Earlier(number).Map(Sized).Bind(held => Graph(held, [], supplied).Bind(graph => graph.Digest(held))).ToOption();
 
         Fin<StreamFrame> Numbered(int number) => number == frame.Number ? frame : frame.Earlier(number);
 
-        Picture.Generated Drawn(StreamFrame at) => ReferenceEquals(at, frame) ? picture : new Picture.Generated(picture.Extent, at);
+        Picture.Generated Drawn(StreamFrame at) => ReferenceEquals(at, frame) ? picture : Sized(at);
+
+        Picture.Generated Sized(StreamFrame at) => new(at.Passing.IfNone(picture.Extent), at);
     }
 
     private Fin<PictureGraph> Graph(GraphItem root, Seq<KernelResource> readings, Option<FramePixels> supplied)

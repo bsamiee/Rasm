@@ -1,11 +1,14 @@
 using System.ComponentModel;
 using System.Numerics;
+using Metal;
+using MetalPerformanceShaders;
 using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
@@ -48,15 +51,18 @@ internal static class Storms {
             ])
             select drawn);
 
-    internal static Work Encode(ProceduralField.WetPane pane, PixelExtent extent) {
-        bool runs = pane.Step > NodaTime.Duration.Zero && pane.Form.IsNone;
-        return Work.Draw((Pane: pane, Extent: extent, Runs: runs), extent, static (scope, held, destination) =>
-            from whole in held.Pane.Whole.Traverse(scope.Leveled).As()
-            from drawn in scope.Record(nameof(NativeMethods.effect_drops_plan), pins => Struck(held.Pane, held.Extent, pins), (effect_drops_role.picture, destination), [
-                (effect_drops_role.scene, held.Pane.Scene), (effect_drops_role.whole, whole), (effect_drops_role.form, held.Pane.Form),
-            ], keeps: held.Runs)
-            select drawn, stable: !runs);
-    }
+    [Description("Moves the drops on and shows the scene through them. One on the way to another moves them alone, and one that goes on from what its viewer saw last measures the time since then")]
+    internal static IO<Unit> Shown(CommandScope scope, PaneFrame pane, PixelExtent extent, MPSImage destination, bool keeps)
+        => from whole in pane.Whole.Traverse(scope.Leveled).As()
+           from passed in keeps && scope.Coding.IsNone ? scope.Elapsed(nameof(effect_drops), pane.Time.TotalSeconds) : IO.pure(pane.Interval.Map(static held => held.TotalSeconds).IfNone(0d))
+           let elapsed = (float)double.Min(passed, pane.Settings.Step.TotalSeconds)
+           from drawn in scope.Record(nameof(NativeMethods.effect_drops_plan), pins => Struck(pane, elapsed, extent, pins), extent,
+               pane.Passing.IsSome
+                   ? [(effect_drops_role.drops, new PlannedSource(Option<IMTLTexture>.None)), (effect_drops_role.film, new PlannedSource(Option<IMTLTexture>.None))]
+                   : [(effect_drops_role.picture, new PlannedSource(destination))],
+               [(effect_drops_role.scene, pane.Picture), (effect_drops_role.whole, whole), (effect_drops_role.form, pane.Form)],
+               keeps ? Some<object>(nameof(NativeMethods.effect_drops_plan)) : None)
+           select unit;
 
     internal static PlannedOperation Planned(ProceduralField.Weather weather, PixelExtent size)
         => PlannedOperation.Asked(nameof(NativeMethods.effect_precipitation_plan), pins => Falling(weather, pins), size, effect_precipitation_role.picture, [
@@ -64,8 +70,8 @@ internal static class Storms {
                 (effect_precipitation_role.surroundings, weather.Surroundings.IsSome)).Filter(static row => row.Item2).Map(static row => row.Item1),
         ]);
 
-    internal static PlannedOperation Planned(ProceduralField.WetPane pane, PixelExtent size)
-        => PlannedOperation.Asked(nameof(NativeMethods.effect_drops_plan), pins => Struck(pane, size, pins), size, effect_drops_role.picture, [
+    internal static PlannedOperation Planned(PaneFrame pane, PixelExtent size)
+        => PlannedOperation.Asked(nameof(NativeMethods.effect_drops_plan), pins => Struck(pane, (float)pane.Interval.Map(static held => held.TotalSeconds).IfNone(0d), size, pins), size, effect_drops_role.picture, [
             effect_drops_role.scene, .. pane.Whole.Map(static _ => effect_drops_role.whole).ToSeq(), .. pane.Form.Map(static _ => effect_drops_role.form).ToSeq(),
         ]);
 
@@ -77,10 +83,10 @@ internal static class Storms {
         };
     }
 
-    private static unsafe effect_drops_scene Struck(ProceduralField.WetPane pane, PixelExtent extent, PinnedMemory pins) {
+    private static unsafe effect_drops_scene Struck(PaneFrame pane, float elapsed, PixelExtent extent, PinnedMemory pins) {
         effect_drops drops = pane.Settings.Pane.Parameters();
         return new() {
-            time = pane.Time, storm = pane.Settings.Storm.Parameters(), drops = drops, elapsed = (float)pane.Step.TotalSeconds,
+            time = (pane.Settings.Start + pane.Time).TotalSeconds, storm = pane.Settings.Storm.Parameters(), drops = drops, elapsed = elapsed,
             part = pane.Window.Map(whole => {
                 Vector2 canvas = new(whole.Extent.Width, whole.Extent.Height);
                 Vector2 sides = new Vector2(extent.Width, extent.Height) / canvas * drops.size;
