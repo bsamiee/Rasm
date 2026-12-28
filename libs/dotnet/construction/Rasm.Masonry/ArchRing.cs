@@ -58,6 +58,19 @@ public sealed record RingEnds(Option<double> Left = default, Option<double> Righ
     public RingEnds Scaled(double along) => this with { Left = Left.Map(line => line * along), Right = Right.Map(line => line * along) };
 }
 
+[Description("Bricks laid level across the opening of an arch, their ends turn about with holes unless it is closed")]
+public sealed record ArchScreen(
+    double Length,
+    double Height,
+    [property: Description("How thick it is through the wall")] double Depth) {
+    [Description("How far behind the face of the wall it stands")]
+    public double Back { get; init; }
+
+    public bool Closed { get; init; }
+
+    public ArchScreen Scaled(double along, double through) => this with { Length = Length * along, Height = Height * along, Depth = Depth * through, Back = Back * through };
+}
+
 [Description("How the stones of an arch are cut and laid, in one unit of length. RingSection takes shares of the clear span")]
 public sealed record ArchRing(
     [property: Description("Thickness at the crown")] double Crown,
@@ -126,6 +139,10 @@ public sealed record ArchRing(
     [Description("Stones on each side of the keystone that rise and stand out toward it in equal steps, as in a triple keystone")]
     public int KeySteps { get; init => field = int.Max(0, value); }
 
+    // --- [SCREEN]
+
+    public Option<ArchScreen> Screen { get; init; }
+
     // --- [JAMBS]
 
     [Display(Name = "Jamb")]
@@ -154,6 +171,7 @@ public sealed record ArchRing(
         Joint = Joint * along,
         Depth = Depth * through,
         KeyProud = KeyProud * through,
+        Screen = Screen.Map(screen => screen.Scaled(along, through)),
         Orders = Orders.Map(order => order with {
             Kind = order.Kind with { Projection = order.Kind.Projection * through },
             Proud = order.Proud * through,

@@ -130,6 +130,9 @@ public sealed class RingSection {
             { Joint: not >= 0d } => Fault.Of(MasonryReason.JointClosed, ring.Joint),
             _ when !ring.Orders.ForAll(static order => double.IsFinite(order.Proud) && order.Toothed is >= 0d and < 1d && order.Returns is >= 0d and < double.PositiveInfinity && order.Length.ForAll(static length => length > 0d))
                 => Fault.Of(MasonryReason.BrickUnmeasured, ring.Orders),
+            _ when !ring.Screen.ForAll(static screen => Seq(screen.Length, screen.Height, screen.Depth).ForAll(static length => length is > 0d and < double.PositiveInfinity) && screen.Back is >= 0d and < double.PositiveInfinity)
+                => Fault.Of(MasonryReason.BrickUnmeasured, ring.Screen),
+            _ when !ring.Screen.ForAll(screen => double.Max(1d / screen.Length, double.Abs(shape.Rise) / screen.Height) <= ArchRing.MaximumStones) => Fault.Of(MasonryReason.StonesThin, ring.Screen),
             _ => new RingSection(shape, ring, ends.IfNone(static () => new RingEnds())) switch {
                 var section when !section.Spans.ForAll(static span => span.From < span.To) => Fault.Of(MasonryReason.JointsWide, ring.Joint),
                 var section when !section._courses.Bind(static course => course.Headers).ForAll(header =>
@@ -286,10 +289,28 @@ public sealed class RingSection {
 
     // --- [UNITS]
 
-    [Description("Every unit as it is laid, from the left foot: that jamb upward, each order from the soffit out, and the other jamb down. Edges follow the arch to the tolerance")]
+    [Description("Every unit as it is laid, from the left foot: that jamb upward, each order from the soffit out, the other jamb down, and the screen from the floor. Edges follow the arch to the tolerance")]
     public Seq<MasonryUnit> Units(double tolerance, double floor = 0d)
         => (Jambs(floor, -1).Bind(unit => Ended(unit, tolerance)) + _laid.GetOrAdd(tolerance, held => _courses.Map((course, index) => Laid(course, index, held)).Flatten().Bind(unit => Ended(unit, held)).Strict())
-            + Jambs(floor, 1).Rev().Bind(unit => Ended(unit, tolerance))).Strict();
+            + Jambs(floor, 1).Rev().Bind(unit => Ended(unit, tolerance)) + Ring.Screen.Filter(_ => Profile.Rise - floor > 4d * Ring.Joint + tolerance).ToSeq().Bind(screen => Screened(screen, tolerance, floor))).Strict();
+
+    [Description("Bricks of the screen in level courses, those along the edge cut to it. The middle of the opening holds one of the lowest")]
+    private Seq<MasonryUnit> Screened(ArchScreen screen, double tolerance, double floor) {
+        ArcPolygon opening = Profile.Line.Opening(tolerance, floor).Inflated(-Ring.Joint);
+        (double left, double bottom, double right, double top) = (opening.Bounds.Min.X, opening.Bounds.Min.Y, opening.Bounds.Max.X, opening.Bounds.Max.Y);
+        (double along, double up) = (screen.Length + Ring.Joint, screen.Height + Ring.Joint);
+        int reach = (int)double.Ceiling(double.Max(-left, right) / along) + 1;
+        UnitKind kind = UnitKind.Screen with { Projection = -screen.Back };
+        return toSeq(Range(0, (int)double.Ceiling((top - bottom) / up))).Bind(row => toSeq(Range(-reach, 2 * reach + 1))
+            .Filter(place => screen.Closed || int.IsEvenInteger(row + place)).Bind(place => Brick(row, place))).Strict();
+
+        Seq<MasonryUnit> Brick(int row, int place) {
+            (double middle, double low) = ((place + (screen.Closed && int.IsOddInteger(row) ? 0.5 : 0d)) * along, bottom + row * up);
+            ArcPolygon whole = ArcPolygon.Rectangle(middle - screen.Length / 2d, low, middle + screen.Length / 2d, low + screen.Height);
+            return toSeq(whole.Intersection(opening, tolerance).Filter(part => part.Area > Sliver * whole.Area).OrderByDescending(static part => part.Area)).Take(1)
+                .Map(part => MasonryUnit.Of(kind, new UnitAddress(place, row, -1), part, Complex.One) with { Depth = Some(screen.Back + screen.Depth) });
+        }
+    }
 
     private Seq<MasonryUnit> Laid(Course course, int index, double tolerance) {
         Option<int> key = Middle.Filter(_ => Ring.Keystone && course.Layer == _courses[_first].Layer);

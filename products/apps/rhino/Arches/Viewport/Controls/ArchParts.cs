@@ -592,6 +592,8 @@ internal static class ArchParts {
         Typed(ArchParameters.JambsFollow) with { Offered = static state => state.Arch.Stilt > 0d && state.Arch.Ring.Exists(static ring => ring.Orders.Count > 1) },
         Typed(ArchParameters.ToothedEdge) with { Offered = static state => state.Arch.Ring.IsSome },
         Typed(ArchParameters.Chequer) with { Offered = static state => state.Arch.Ring.Exists(static ring => RingOrders.Of(ring).Rings > 1) },
+        Typed(ArchParameters.Screen) with { Offered = static state => state.Arch.Ring.IsSome },
+        Typed(ArchParameters.ScreenBack) with { Offered = static state => state.Arch.Ring.Exists(static ring => ring.Screen.IsSome) },
         Typed(ArchParameters.Back) with { Offered = static state => state.Arch.Ring.IsSome },
         Typed(ArchParameters.BackWidth) with { Offered = static state => Backed(state).IsSome },
         Typed(ArchParameters.BackProud) with { Offered = static state => Backed(state).Exists(static back => back != RingBack.Lip) },

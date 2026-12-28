@@ -25,7 +25,14 @@ internal sealed record ArchStone(Arch Bay, MasonryUnit Unit) {
 
     public bool IsCrown => Unit.Address is { Place: 0, Course: 0, Layer: 0 };
 
-    public Interval Through => new(-Unit.Kind.Projection * Bay.Length, Unit.Depth.Map(depth => depth * Bay.Length).IfNone(Bay.Depth));
+    [Description("From its front to its back, into the wall. A stone set for a deeper wall comes forward, no farther than the face")]
+    public Interval Through {
+        get {
+            (double front, double rear) = (-Unit.Kind.Projection * Bay.Length, Unit.Depth.Map(depth => depth * Bay.Length).IfNone(Bay.Depth));
+            double past = double.Max(0d, rear - Bay.Depth);
+            return new(double.Max(double.Min(front, 0d), front - past), rear - past);
+        }
+    }
 
     public Seq<double> Measures
         => Seq(Through.T0, Through.T1).Bind(depth => Bay.Splayed(Unit.Face, depth).Shell.Bind(corner => {

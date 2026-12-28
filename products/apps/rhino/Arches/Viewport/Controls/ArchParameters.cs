@@ -42,6 +42,22 @@ internal sealed partial class RingBack {
         => orders.Last.Bind(static last => toSeq(Items).Find(back => back.Orders(1d, 0d).Last.Exists(outermost => outermost.Kind == last.Kind with { Projection = 0d }))).IfNone(Nothing);
 }
 
+[SmartEnum]
+internal sealed partial class ScreenLay {
+    public static readonly ScreenLay None = new(static _ => Option<ArchScreen>.None);
+    public static readonly ScreenLay Chequer = new(static ring => Of(ring, closed: false));
+    public static readonly ScreenLay Closed = new(static ring => Of(ring, closed: true));
+
+    [UseDelegateFromConstructor]
+    public partial Option<ArchScreen> Laid(ArchRing ring);
+
+    private static Option<ArchScreen> Of(ArchRing ring, bool closed) {
+        (double header, double held) = (RingOrders.Of(ring).Header, ring.Depth / 2d);
+        double depth = double.Min(header, held);
+        return ring.Screen.IfNone(() => new ArchScreen(header, header / 2d, depth) { Back = ring.Depth - depth }) with { Closed = closed };
+    }
+}
+
 internal sealed record RingOrders(int Rings, [property: Description("How far each ring stands back behind the one outside it")] double RingStep, ArchOrder Bearing, Option<ArchOrder> Strip) {
     private static readonly ArchOrder s_strip = new() { Strip = true, Thickness = 0.5, Kind = UnitKind.Strip };
 
@@ -471,6 +487,21 @@ internal static class ArchParameters {
     public static Property<ArchState, int> Chequer { get; } = Ruled(Laid(static orders => orders.Chequer, pulled: true), static state => {
         RingOrders orders = RingOrders.Of(state.Stone);
         return Scale.Count.Within(0d, Room(state, wide => orders.Chequer + double.Max(0d, double.Floor(wide / ((orders.Header + state.Stone.Joint) * int.Max(1, orders.Rings - 1))))));
+    });
+
+    public static Property<ArchState, ScreenLay> Screen { get; } = new(new Key.Named(nameof(Screen)), nameof(Screen), static state => state.Arch.Ring.Map(static ring =>
+        ring.Screen.Map(static screen => screen.Closed ? ScreenLay.Closed : ScreenLay.Chequer).IfNone(ScreenLay.None))) {
+        Help = "Bricks laid level across the opening under the ring",
+        Domain = static _ => new Domain<ScreenLay>.Offered(toSeq(ScreenLay.Items)),
+        Write = Some<Func<ArchState, ScreenLay, Fin<ArchState>>>(static (state, lay) => state.Fitted(state.Arch with { Ring = state.Arch.Ring.Map(ring => ring with { Screen = lay.Laid(ring) }) })),
+    };
+
+    public static Property<ArchState, double> ScreenBack { get; } = Length(new Property<ArchState, double>(new Key.Named(nameof(ScreenBack)), "Screen behind the face",
+        static state => state.Arch.Ring.Bind(static ring => ring.Screen).Map(static screen => screen.Back)) {
+        Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, back) => state.Fitted(state.Arch with { Ring = state.Arch.Ring.Map(ring => ring with { Screen = ring.Screen.Map(screen => screen with { Back = back }) }) })),
+    }, static state => {
+        double deepest = double.Max(0d, state.Stone.Depth - state.Stone.Screen.Map(static screen => screen.Depth).IfNone(0d));
+        return Scale.Length.Within(0d, Limit.Of(deepest, ArchReason.OrdersDeep)) with { Detents = [new(0d, "Level with the wall"), new(deepest / 2d, "In the middle"), new(deepest, "At the back")] };
     });
 
     public static Property<ArchState, RingBack> Back { get; } = Laid(static orders => orders.Back, pulled: true) with {
